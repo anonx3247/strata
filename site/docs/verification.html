@@ -1,0 +1,1031 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Verification · Strata</title><link rel="stylesheet" href="/style.css"></head><body>
+<header><b><a href="/">strata</a> <span class="muted">docs</span></b><nav><a href="/docs/">docs</a><a href="/about.html">about</a><a href="https://github.com/anonx3247/strata">repo</a></nav></header>
+<div class="docs">
+<nav class="sidebar"><h3>Guide</h3><a href="/docs/index.html" data-page="index">Overview</a><a href="/docs/language.html" data-page="language">The language</a><a href="/docs/verification.html" class="current">Verification</a><a href="/docs/tools.html" data-page="tools">Tools</a><h3>Annex</h3><a href="/docs/learn-strata.html" data-page="learn-strata">Learn Strata in Y minutes</a><a href="/docs/language-reference.html" data-page="language-reference">Language reference</a><a href="/docs/verification-reference.html" data-page="verification-reference">Verification reference</a><a href="/docs/tools-reference.html" data-page="tools-reference">Tools reference</a><h3>Standard library</h3><a href="/docs/std/index.html" data-page="std/index">Overview</a><a href="/docs/std/agent.html" data-page="std/agent">agent</a><a href="/docs/std/array.html" data-page="std/array">array</a><a href="/docs/std/cli.html" data-page="std/cli">cli</a><a href="/docs/std/code.html" data-page="std/code">code</a><a href="/docs/std/collections.html" data-page="std/collections">collections</a><a href="/docs/std/ffi.html" data-page="std/ffi">ffi</a><a href="/docs/std/fs.html" data-page="std/fs">fs</a><a href="/docs/std/http.html" data-page="std/http">http</a><a href="/docs/std/io.html" data-page="std/io">io</a><a href="/docs/std/json.html" data-page="std/json">json</a><a href="/docs/std/lemmas.html" data-page="std/lemmas">lemmas</a><a href="/docs/std/memory.html" data-page="std/memory">memory</a><a href="/docs/std/net.html" data-page="std/net">net</a><a href="/docs/std/orm.html" data-page="std/orm">orm</a><a href="/docs/std/process.html" data-page="std/process">process</a><a href="/docs/std/python.html" data-page="std/python">python</a><a href="/docs/std/regex.html" data-page="std/regex">regex</a><a href="/docs/std/rust.html" data-page="std/rust">rust</a><a href="/docs/std/sqlite.html" data-page="std/sqlite">sqlite</a><a href="/docs/std/term.html" data-page="std/term">term</a><a href="/docs/std/time.html" data-page="std/time">time</a><a href="/docs/std/toml.html" data-page="std/toml">toml</a><a href="/docs/std/ts.html" data-page="std/ts">ts</a><a href="/docs/std/typing.html" data-page="std/typing">typing</a><a href="/docs/std/unicode.html" data-page="std/unicode">unicode</a><a href="/docs/std/unicode_tables.html" data-page="std/unicode_tables">unicode_tables</a><a href="/docs/std/utf8.html" data-page="std/utf8">utf8</a><a href="/docs/std/web.html" data-page="std/web">web</a><h3>Internals</h3><a href="/docs/internals.html" data-page="internals">Internals</a><a href="/docs/binary-format.html" data-page="binary-format">The binary format</a></nav>
+<article>
+<h1 id="verification">Verification</h1>
+<p><code>strata verify</code> proves a program's contracts with an SMT
+solver. It runs each counterexample the solver finds to confirm it, and
+fuzzes whatever it can't prove. It also reports whether each function
+terminates. The examples below come from <a
+href="https://github.com/anonx3247/strata/tree/main/examples/math.strata"><code>examples/math.strata</code></a>,
+each followed by the output of
+<code>strata --file examples/math.strata verify --checks</code>.</p>
+<p>Each function gets one of these results:</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>result</th>
+<th>meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>✓</code></td>
+<td>proven</td>
+<td>the solver proved every check</td>
+</tr>
+<tr>
+<td><code>~</code></td>
+<td>fuzzed</td>
+<td>some checks couldn't be proven, and generated inputs found no
+failure. Each unproven check gives the reason</td>
+</tr>
+<tr>
+<td><code>✗</code></td>
+<td>failed</td>
+<td>a counterexample, from the solver (confirmed by running it) or from
+the fuzzer</td>
+</tr>
+<tr>
+<td><code>○</code></td>
+<td>incomplete</td>
+<td>the function still has a hole</td>
+</tr>
+</tbody>
+</table>
+<h2 id="refinements">Refinements</h2>
+<p>A refinement is a type with a constraint. Every place where a value
+must satisfy one (a result, an argument, a field, an assignment) is a
+check.</p>
+<pre class="strata">type Digit = Int where 0 &lt;= it &amp;&amp; it &lt;= 9
+
+/// Wrong: a digit plus one isn&#39;t always a digit.
+fn next_digit(d: Digit) -&gt; Digit {
+  d + 1
+}</pre>
+<pre class="output">✗ next_digit               Refinement violation (found by the solver)
+    input:   9
+    result of `next_digit`: 10 does not satisfy `Digit` (where 0 &lt;= it &amp;&amp; it &lt;= 9)</pre>
+<p>The solver found <code>d = 9</code>, and running
+<code>next_digit(9)</code> confirmed it. A counterexample is reported
+only after it fails when run.</p>
+<h2 id="refinements-and-contracts">Refinements and contracts</h2>
+<p>A parameter's refinement behaves like a <code>requires</code>: it is
+assumed on entry and checked for each argument at the call. A result's
+refinement behaves like an <code>ensures</code>: it is proven at each
+<code>return</code> and assumed by callers. A fact about one value is
+therefore written as a refinement, and contracts are for facts that
+relate values (<code>requires lo &lt;= hi</code>,
+<code>ensures it &gt;= price</code>). <code>strata check</code> warns
+about a <code>requires</code> that names one parameter, an
+<code>ensures</code> that names only <code>it</code> (or only one
+element of a tuple result), and a refinement that names another
+parameter. <code>strata fix</code> rewrites each one (see <a
+href="/docs/language.html#refinements-and-contracts-one-way-each">the
+language</a>). The rewrite doesn't change any verdict, since the same
+checks are made in their new places.</p>
+<p>A callee's contract is what a caller knows of the call.
+<code>let n: Natural = abs(y)</code> with
+<code>fn abs(x: Int) -&gt; Int where it &gt;= 0</code> needs no check,
+and a function whose facts say which variant it gives
+(<code>ensures (it is Some) == d.contains(k)</code>) lets a
+<code>match</code> on its call leave out the arms the facts rule out
+where the caller knows the condition
+(<code>if d.contains(k) { match lookup(d, k) { Some(v) =&gt; v } }</code>):
+<code>verify</code> proves that some arm matches. When the checker can
+decide the condition from the arguments' types (<code>o is Paid</code>),
+it narrows the call itself (see <a href="/docs/language.html">the language</a>).
+Either way the callee's contract is relied on, so it is checked when the
+callee returns until it is proven.</p>
+<p>Named results (<code>-&gt; (q: Natural, r: Natural)</code>) are the
+tuple's elements in an <code>ensures</code>. <code>verify</code> reads
+<code>q</code> as <code>it.0</code> and <code>r</code> as
+<code>it.1</code>, and reports a broken <code>ensures</code> in those
+terms (<code>ensures it.0 * b + it.1 == a</code>).</p>
+<h2 id="values-before-and-after-old">Values before and after:
+<code>old</code></h2>
+<p>A <code>mut</code> parameter, or <code>mut self</code>, changes
+during the call, so an <code>ensures</code> about it relates two values.
+In the clause, its name means its value when the function returns, and
+<code>old e</code> means <code>e</code> evaluated when the function
+started (<a
+href="/docs/language.html#refinements-and-contracts-one-way-each">the
+language</a>). <code>verify</code> saves the parameters' initial values
+and proves the clause at every exit. At a call, it reads the callee's
+<code>ensures</code> with the arguments' values before the call for
+<code>old</code> and the callee's final values for the rest, so callers
+can build on it:</p>
+<pre class="strata">fn bump(mut n: Int)
+  ensures n == old n + 1 {
+  n += 1
+}
+
+fn bump_twice(mut n: Int)
+  ensures n == old n + 2 {
+  bump(mut n)
+  bump(mut n)
+}
+
+fn push_positive(mut xs: List[Int], x: Int)
+  ensures len(xs) == old len(xs) + 1 {
+  if x &gt; 0 {
+    xs += [x]
+  }
+}</pre>
+<pre>✓ bump                     proven (1 check)
+✓ bump_twice               proven (1 check)
+✗ push_positive            Ensures violation (found by the solver)
+    input:   [], 0
+    postcondition of `push_positive` violated: ensures len(xs) == old len(xs) + 1 (before: len(xs) = 0, after: len(xs) = 0) (stack: push_positive)</pre>
+<p>Trait method contracts work the same way. Given
+<code>fn incr(mut self) ensures self.total() == old self.total() + 1</code>
+in a trait <code>Counter</code>, a generic
+<code>fn incr_twice[C: Counter](mut c: C) ensures c.total() == old c.total() + 2</code>
+that calls <code>mut c.incr()</code> twice is proven. A method known
+only by its contract is assumed to return the same result for the same
+values.</p>
+<p>When an <code>ensures</code> with <code>old</code> remains a run-time
+check, the program evaluates each <code>old e</code> on entry and keeps
+it until the check, so a failure can show both values. Keeping the value
+forces an in-place update of it to copy, so this happens only for checks
+that <code>verify</code> didn't prove.</p>
+<h2 id="trait-models">Trait models</h2>
+<p>A trait's <code>model</code> (<a
+href="/docs/language-reference.html#traits">the reference</a>) is the abstract
+state its contracts describe. Each implementation defines it for its
+type with <code>model name = e</code>. <code>verify</code> proves two
+things separately:</p>
+<ul>
+<li><strong>Each implementation</strong> meets the trait's contracts,
+with the model replaced by its definition. <code>MemDb.save</code> is
+proven to make <code>self.all</code> equal to
+<code>old self.all.with(id, o)</code>. An implementation that keeps only
+the last saved order
+(<code>model orders = match self.last { Some((k, o)) =&gt; Dict { k: o }, None =&gt; Dict {} }</code>)
+is refuted with a counterexample: one order already stored, a second one
+saved, two entries before and one after.</li>
+<li><strong>Code that uses the trait</strong> reasons only through the
+model. A model is an unknown value of its type and a function of the
+trait value it is read from. The same value gives the same model
+wherever it came from, for example the joined branches of an
+<code>if</code>, or <code>old db</code> when nothing changed it. The
+model is constrained by the invariants and the methods' contracts.
+<code>fn ship(mut db: Db, id: Int) -&gt; Result[(), String]</code>,
+which looks up the order and saves it as shipped, is proven to ensure
+<code>match old db.orders.get(id) { Some(o) =&gt; it is Ok &amp;&amp; db.orders == (old db.orders).with(id, Order { ..o, shipped: true }), None =&gt; it is Err &amp;&amp; db.orders == old db.orders }</code>.</li>
+</ul>
+<p>A trait's <code>invariant</code> refines the model of every
+implementing type. A value of the trait's type carries it as a
+refinement: a function taking <code>db: Db</code> knows it, and the new
+value of a <code>mut</code> argument is assumed to satisfy it. Each
+implementation's methods assume it for <code>self</code> and other
+<code>Self</code> parameters. They must preserve it in a
+<code>mut self</code> method and establish it for a result of type
+<code>Self</code>. A trait's <code>ensures</code> is proven in each
+<code>mut self</code> method.</p>
+<p>A contract that names a model is checked like any other. A proven one
+is left out of the compiled code. One that <code>verify</code> doesn't
+prove is fuzzed and stays a run-time check, which computes the model
+(the implementation's <code>model</code> definition) before and after
+each call: <code>std.sqlite</code>'s <code>rows</code> reads every
+table's keys. Prove it, or write it <code>assumed</code> to trust it
+instead.</p>
+<h2 id="laws-of-statements-and-shared-traits">Laws of statements and
+shared traits</h2>
+<p>A law can be a sequence of calls that ends in the condition that must
+hold (<a href="/docs/language-reference.html#traits">the reference</a>).
+<code>verify</code> checks it for each implementation as a function
+whose body is the law and whose result must be <code>true</code>. Its
+<code>Self</code> parameters are assumed to meet the trait's invariants,
+and the calls go through the implementation's methods.</p>
+<p>In <code>tests/cases/cli-shared_traits_and_laws</code>, a queue of
+task ids (<code>model pending: Set[Int]</code>,
+<code>model claimed: Set[Int]</code>) has an in-memory implementation.
+<code>verify</code> proves <code>enqueue_once</code> (enqueuing twice
+adds once) and <code>no_double_claim</code> (claiming twice succeeds at
+most once), and refutes <code>claim_after_enqueue</code> with the values
+and the steps:</p>
+<pre class="output">✗ law claim_after_enqueue for MemQueue Law violation (found by the solver)
+    input:   MemQueue { waiting: Set[Int] {}, taken: Set[Int] { 21 } }, 21
+    law `claim_after_enqueue` does not hold for `MemQueue` with q = MemQueue { waiting: Set[Int] {}, taken: Set[Int] { 21 } }, id = 21: after mut r := q; mut r.enqueue(id); mut r.claim(id)</pre>
+<p>Callers can't use proven laws as facts. Code that uses the trait sees
+only its contracts and invariants.</p>
+<p>The queue is a <code>shared trait</code>, used by many workers at
+once. Its invariants hold under every interleaving, because each method
+is one atomic step that preserves them from any state where they hold.
+For calling code, each call on a shared value starts from a model that
+may be any value the invariants allow, as if another worker had just
+acted. As a result:</p>
+<ul>
+<li><code>fn added(mut q: Queue, id: Int) -&gt; Int where it == 0 || it == 1</code>,
+which uses only the results of two <code>enqueue</code> calls, is
+proven.</li>
+<li><code>fn enqueued_now(mut q: Queue, id: Int) -&gt; Int ensures q.pending.contains(id) || q.claimed.contains(id)</code>
+is proven, since what the last call ensures holds until the next call on
+<code>q</code>.</li>
+<li><code>fn second_adds_nothing(mut q: Queue, id: Int) -&gt; Int where it == 0</code>,
+which relies on the first <code>enqueue</code>'s effect during the
+second, is not proven. The reason says why: "<code>q</code> when
+<code>enqueue</code> is called: <code>Queue</code> is shared, so another
+worker may have changed it since the last call (only the trait's
+invariants are known)".</li>
+</ul>
+<p>Inside an implementation, a call on its own field
+(<code>self.db</code>) keeps its facts, because the method is a single
+step. <code>check</code> enforces this: at most one call per path may
+change the outside state (see <a href="/docs/language-reference.html#traits">the
+reference</a>). A value of a concrete implementing type
+(<code>MemQueue</code>) is not shared, and its code runs alone.</p>
+<h2 id="recursion-and-termination">Recursion and termination</h2>
+<pre class="strata">/// n! is never 0.
+fn factorial(n: Natural) -&gt; Positive {
+  if n == 0 { 1 } else { n * factorial(n - 1) }
+}</pre>
+<pre class="output">✓ factorial                proven (2 checks)
+    proven:  argument `n` of `factorial`: Natural
+    proven:  result of `factorial`: Positive
+    terminates: `n` goes down on every recursive call and is never negative there</pre>
+<p>The recursive call is checked against <code>factorial</code>'s own
+contract. <code>n - 1</code> is a <code>Natural</code> there, since
+<code>n != 0</code>, and the result is <code>Positive</code> because
+both <code>n</code> and the recursive result are. Termination needs a
+measure: a number that decreases on every recursive call and is never
+negative. The verifier finds one by trying each integer parameter, each
+list's length, and the differences in the function's comparisons:</p>
+<pre class="strata">fn gcd(a: Natural, b: Natural) -&gt; Natural
+  ensures a &gt; 0 || b &gt; 0 ==&gt; it &gt; 0 {
+  if b == 0 { a } else { gcd(b, a % b) }
+}</pre>
+<pre class="output">✓ gcd                      proven (5 checks)
+    proven:  no division by zero
+    proven:  argument `a` of `gcd`: Natural
+    proven:  argument `b` of `gcd`: Natural
+    proven:  result of `gcd`: Natural
+    proven:  ensures a &gt; 0 || b &gt; 0 ==&gt; it &gt; 0
+    terminates: `b` goes down on every recursive call and is never negative there</pre>
+<p>When no single number decreases, a pair compared lexicographically
+may, as in Ackermann's function:</p>
+<pre class="strata">fn ackermann(m: Natural, n: Natural) -&gt; Positive {
+  if m == 0 {
+    n + 1
+  } else {
+    if n == 0 { ackermann(m - 1, 1) } else { ackermann(m - 1, ackermann(m, n - 1)) }
+  }
+}</pre>
+<pre class="output">✓ ackermann                proven (7 checks)
+    terminates: the pair (`m`, `n`), compared in order, goes down on every recursive call and is never negative there</pre>
+<h2 id="loops">Loops</h2>
+<p>A <code>for</code> loop over a list always terminates. In this
+example, every assignment must keep <code>total</code> a
+<code>Natural</code>, its declared type:</p>
+<pre class="strata">fn triangle(n: Natural) -&gt; Natural {
+  mut total: Natural = 0
+  for i in 1..=n {
+    total += i
+  }
+  total
+}</pre>
+<pre class="output">✓ triangle                 proven (3 checks)
+    proven:  `let` annotated `Natural`
+    proven:  assigning `total`: Natural
+    proven:  result of `triangle`: Natural
+    terminates: no recursion, and only `for` loops</pre>
+<p><strong>How a loop is verified.</strong> The variables a loop changes
+are given arbitrary values of their declared types, and one pass is
+checked from that state.</p>
+<ul>
+<li>After a <code>while</code>, the state is that state with the
+condition false, or the state at one of its <code>break</code>s, where
+the condition may still be true.</li>
+<li>A <code>loop</code> exits only at a <code>break</code>. Without one,
+the code after it is unreachable.</li>
+<li>After a <code>for</code>, the variables it changed have arbitrary
+values of their types.</li>
+<li>A pass ends at the end of the body or at a <code>continue</code>,
+and what must hold after a pass is checked at each.</li>
+</ul>
+<p>A <code>while</code> loop terminates when a bound derived from its
+condition decreases on every pass. A property that must hold after a
+loop usually needs a loop invariant, a fact true at the head of the loop
+every time.</p>
+<p><strong>Invariants derived from the code.</strong> The verifier first
+reads invariants off the loop's code, as a compiler finds induction
+variables. They hold by construction, so they are assumed without a
+search. <code>x₀</code> is <code>x</code>'s value on entry:</p>
+<ul>
+<li>An integer that every pass changes by the same amount on every path,
+including at a <code>continue</code> (<code>i += 1</code>,
+<code>j -= 2</code>), is an induction variable. Two of them keep a
+linear relation, such as <code>i - j == i₀ - j₀</code> or
+<code>2 * i - j == 2 * i₀ - j₀</code>.</li>
+<li>An integer that every assignment in the loop only increases keeps
+<code>x &gt;= x₀</code>, through branches and inner loops. The amount
+can be a literal or a length (<code>len</code>, <code>byte_len</code>).
+It is the other way round for one that only decreases.</li>
+<li>With <code>while i &lt; n</code>, where the loop doesn't change
+<code>n</code> and <code>i</code> goes up by at most 1 a pass,
+<code>i &lt;= n</code> holds if it holds on entry. One question to the
+solver checks that. If the answer is no,
+<code>i &lt;= n || i == i₀</code> holds anyway. <code>&lt;=</code>,
+<code>&gt;</code>, <code>&gt;=</code> and <code>!=</code> are handled
+the same way.</li>
+<li>A variable given only literals (or itself) is one of them or its
+value on entry. One given only values of at least <code>l</code>
+(literals, lengths, itself plus a non-negative amount) keeps
+<code>x &gt;= l</code> if that holds on entry, and the same goes for an
+upper bound.</li>
+<li>A list, dict or set that the loop only pushes to or inserts into
+doesn't get shorter (<code>len(xs) &gt;= len(xs₀)</code>). One that it
+only pops or removes from doesn't get longer.</li>
+</ul>
+<p>A variable that the loop doesn't change keeps its value without any
+invariant. A place passed <code>mut</code>, assigned a value of another
+form, or named again by a binding inside the loop gets none of these
+facts. Neither does a sized integer, since sized integers wrap. The same
+facts hold at the head of a <code>for</code> and a
+<code>loop</code>.</p>
+<p><strong>A <code>for</code> over a list keeps its function's
+<code>ensures</code> over the elements visited.</strong> When an
+<code>ensures</code> is about a variable the loop changes (the one the
+function returns), each <code>ensures</code> holds at the head of every
+pass with the elements visited so far in place of the list:
+<code>ensures it &lt;= len(xs)</code> becomes
+<code>n &lt;= len(xs[..k])</code> after <code>k</code> passes,
+<code>ensures all(xs, x -&gt; it.contains(x))</code> says every visited
+element is a key. Those that hold on entry and that one pass keeps are
+assumed (no other candidate is tried, and nothing is written). This
+covers results built from the elements: counts, filtered or mapped
+lists, dicts filled per element, <code>all</code> / <code>any</code>
+flags, and sums (<code>sum(xs)</code>, <code>sum(xs.map(f))</code>: the
+element a pass visits steps the list's prefix sum). With
+<code>enumerate(xs)</code> the visited part is that of <code>xs</code>.
+Not yet: an <code>ensures</code> that calls a function, and
+<code>ensures</code> comparing whole lists or counting through
+<code>filter</code> (<code>it == xs.filter(p)</code>,
+<code>it == len(xs.filter(p))</code>), which the solver's model of lists
+doesn't follow.</p>
+<pre class="strata">fn total(xs: List[Int]) -&gt; Int
+  ensures it == sum(xs) {
+  mut s := 0
+  for x in xs {
+    s += x
+  }
+  s
+}</pre>
+<pre class="output">✓ total                    proven (2 checks)
+    proven:  ensures it == sum(xs)
+    proven:  invariant of `for … in xs`: it == sum(xs) (it = s) over the elements visited (derived)</pre>
+<p><strong><code>verify</code> searches for nothing.</strong>
+<code>verify</code> and <code>build</code> use only the derived
+invariants and the <code>invariant</code> clauses written in the code,
+so a verdict depends on the code alone, and a run asks the solver
+nothing it didn't ask the time before. A check in or after a loop that
+these don't prove (an index, an <code>ensures</code>, an overflow, a
+written <code>invariant</code>) is fuzzed, and the result says which
+loop and variable it is about and how to go on:</p>
+<pre class="strata">fn isqrt(n: Natural) -&gt; Natural
+  ensures it * it &lt;= n {
+  mut r: Natural = 0
+  while (r + 1) * (r + 1) &lt;= n {
+    r += 1
+  }
+  r
+}</pre>
+<pre class="output">~ isqrt                    fuzzed: 200 cases, 0 discarded by `requires`; 4 of 5 checks proven
+    not proven: ensures it * it &lt;= n: the solver found a possible counterexample: n = 0, but running it did not fail; after `while (r + 1) * (r + 1) &lt;= n`, no invariant bounds `r`: write one, or run `strata fix isqrt` to search for one</pre>
+<p>The loop named is the latest one before the check (or around it) that
+changes a variable the check names; for an <code>ensures</code>, the
+variable the body ends with counts. A check that names no variable, such
+as <code>index in range</code>, names the loop it is in. A loop whose
+bound isn't shown to go down says the same
+(<code>may not terminate: …; write an </code>invariant<code>or a</code>decreases<code>for it, or run</code>strata
+fix NAME<code> to search for an invariant</code>).</p>
+<p><strong>The search runs where code is written.</strong>
+<code>strata edit</code> searches the loops of the functions it changes,
+and <code>strata fix NAME</code> searches on demand, for code written
+some other way (by <code>edit --no-search</code>, a merge, another
+tool). The search runs only in a function with a check failing in or
+after a loop with the derived invariants (or a loop not shown to end),
+and writes what it finds into the code as <code>invariant</code>
+clauses, with a warning (<code>fixed:</code> from <code>fix</code>):</p>
+<pre class="output">warning: in `isqrt`: added `invariant r * r &lt;= n` to `while (r + 1) * (r + 1) &lt;= n` (found by search)</pre>
+<pre class="strata">  while (r + 1) * (r + 1) &lt;= n
+    invariant r * r &lt;= n {
+    r += 1
+  }</pre>
+<p><code>verify</code> then proves the written invariants, and
+<code>isqrt</code> with them. The search uses these candidates:</p>
+<ul>
+<li>the condition's comparisons made non-strict (<code>i &lt; n</code>
+gives <code>i &lt;= n</code>, which still holds after the last
+pass)</li>
+<li>the function's <code>ensures</code>, about the variable it
+returns</li>
+<li>its <code>requires</code></li>
+<li>each integer the loop changes, compared with its value on entry,
+with 0, with the integer parameters, and with the other integers the
+loop changes</li>
+</ul>
+<p>At first only the candidates that name a variable of the failing
+checks or of the loop's condition are tried. All of them are tried only
+if a check still fails. Candidates that can be false on entry are
+dropped. Then one pass runs from any state where the remaining
+candidates, the derived invariants and the condition hold. Candidates
+that can be false after the pass (at the end of the body or at a
+<code>continue</code>) are dropped. This repeats until a pass drops
+nothing. The remaining candidates hold on entry and after every pass.
+Facts already given by the declared types are omitted. Of those, only
+the fewest that prove as much are written: each is left out while the
+function proves as many checks without it. And they are written only if,
+once written, <code>verify</code> proves them without a search (else a
+note says they aren't written).</p>
+<p>An invariant that nothing derives and no candidate states, such as
+the closed form of a sum, isn't found. The check stays fuzzed, unless
+the loop states the invariant. An <code>invariant e</code> clause goes
+on its own line between the loop's header and its body, like a
+function's <code>requires</code>. It is proven on entry and after every
+pass, including at each <code>continue</code>, and then assumed at the
+head together with the derived invariants, since each may depend on the
+others:</p>
+<pre class="strata">fn triangle_closed(n: Natural) -&gt; Natural
+  ensures 2 * it == n * (n + 1) {
+  mut total: Natural = 0
+  mut i: Natural = 0
+  while i &lt; n
+    invariant 2 * total == i * (i + 1) {
+    i += 1
+    total += i
+  }
+  total
+}</pre>
+<pre class="output">✓ triangle_closed          proven (10 checks)
+    proven:  `let` annotated `Natural`
+    proven:  `let` annotated `Natural`
+    proven:  invariant `2 * total == i * (i + 1)` on entry to `while i &lt; n`
+    proven:  assigning `i`: Natural
+    proven:  assigning `total`: Natural
+    proven:  invariant `2 * total == i * (i + 1)` after a pass of `while i &lt; n`
+    proven:  result of `triangle_closed`: Natural
+    proven:  ensures 2 * it == n * (n + 1)
+    proven:  invariant of `while i &lt; n`: i &gt;= i₀ (derived)
+    proven:  invariant of `while i &lt; n`: i &lt;= n (derived)
+    terminates: `while i &lt; n` ends: `n - i` goes down on every pass</pre>
+<p>How the invariants found are written:</p>
+<ul>
+<li>All of a run's invariants are written in one change. Only the module
+files of the changed definitions are re-encoded, since an
+<code>invariant</code> clause changes no signature and the search has
+just proven it. Only clauses that print as Strata and read back as the
+same tree are written. A function's loops and an implementation's
+methods' are written; a <code>for</code> over a list is searched with an
+index the code doesn't have, so what its search finds can't be written:
+its checks say so, and suggest a <code>while</code> over the indexes,
+which <code>strata fix</code> can search.</li>
+<li>In a package opened from its folder, the change is logged in
+<code>strata.log</code> as made by <code>edit</code> or <code>fix</code>
+(<code>"by":"edit"</code>) and committed, like the edit. With
+<code>--file</code>, it is written the way <code>--file F edit</code>
+writes.</li>
+<li>Only the program being edited is written. std and core are never
+written when they are dependencies.</li>
+<li>An invariant that refers to a variable's value before the loop
+(<code>x₀</code>) is written without new syntax. If neither the loop nor
+the statements since change the variables of the expression the variable
+was last set to, that expression is used: with <code>mut end := n</code>
+before the loop, the invariant is <code>invariant end &lt;= n</code>.
+Otherwise a binding is added just before the loop, with a name distinct
+from the function's names (<code>start_i := i</code>, then
+<code>invariant i &gt;= start_i</code>). The warning says so:
+<code>added `invariant i &gt;= start_i` to `while …` and `start_i := i` before it</code>.</li>
+<li>When nothing is found, the edit says which checks still fail:
+<code>warning: in `f`: not proven: …</code>.</li>
+<li>Inside a loop with written invariants, the search asks only within a
+single proof's budget: 0.5M units per question, stopping at the first
+unanswered one.</li>
+</ul>
+<p><strong>One search budget per run.</strong> All of an edit's or a
+<code>fix</code>'s searches, for termination and for checks, draw on one
+pool of solver resource units, which are deterministic, unlike time:
+2,000M units. Most functions need no search, so a run takes far less.
+Once the pool is used up, the loops not yet searched are reported:</p>
+<pre class="output">note: `quoted_end`: the invariant search budget was used up before `while …` was searched: write an `invariant` for that loop, or run `strata fix quoted_end` again (this run&#39;s budget was 2000M solver resource units)</pre>
+<p><code>verify --show-searches</code> lists what each loop's search
+cost and found; as <code>verify</code> searches nothing, it lists
+nothing.</p>
+<p>A written invariant is also checked at run time at the loop's head:
+on entry, after every pass and <code>continue</code>, and when the loop
+ends normally. It isn't checked at a <code>break</code>, whose state it
+doesn't have to describe. <code>for</code> and <code>loop</code> accept
+invariants too. A <code>for</code> loop's invariant can't name the loop
+variable, because it must hold before the first element and after the
+last, where the variable has no value.</p>
+<p>Termination is never assumed. Whether the Collatz sequence always
+reaches 1 is an open problem, so this loop's termination stays
+unproven:</p>
+<pre class="strata">fn collatz_steps(n: Positive) -&gt; Natural {
+  mut x: Positive = n
+  mut steps: Natural = 0
+  while x != 1 {
+    if x % 2 == 0 { x /= 2 } else { x = 3 * x + 1 }
+    steps += 1
+  }
+  steps
+}</pre>
+<pre class="output">✓ collatz_steps            proven (6 checks)
+    may not terminate: the loop `while x != 1`: no bound was shown to go down (tried `x - 1`, `1 - x`)</pre>
+<p>Its checks are proven, since every assignment keeps <code>x</code> a
+<code>Positive</code>; only termination is unknown. Marking a function
+<code>terminates</code> assumes termination, and the result reports it
+as assumed.</p>
+<p>A loop with no single decreasing bound is still handled when its
+measures are bounds from its condition or from the comparisons its body
+tests. They are tried alone, then in pairs compared lexicographically
+(the first decreases, or it stays the same and the second
+decreases):</p>
+<pre class="strata">fn grid(n: Int, m: Int) -&gt; Int {
+  mut i := 0
+  mut j := 0
+  mut count := 0
+  while i &lt; n {
+    if j &lt; m {
+      j += 1
+      count += 1
+    } else {
+      i += 1
+      j = 0
+    }
+  }
+  count
+}</pre>
+<pre class="output">    terminates: `while i &lt; n` ends: the pair (`n - i`, `m - j`), compared in order, goes down on every pass</pre>
+<p>Otherwise the measure can be written as a <code>decreases</code>
+clause: on a <code>while</code> or <code>loop</code>, on its own line
+between the header and the body (like <code>invariant</code>), or on a
+recursive function next to <code>requires</code>. It is an
+<code>Int</code> expression, or a tuple of them compared
+lexicographically, and must be non-negative where it decides
+termination. <code>verify</code> proves that it decreases at the end of
+every pass, or at every recursive call, and uses it for termination.
+Where it isn't proven, it is checked at run time, so a wrong measure
+stops the program with a fault instead of looping forever. A
+counterexample is confirmed by running it:</p>
+<pre class="strata">fn drain(a0: Natural, b0: Natural) -&gt; Int {
+  mut a := a0
+  mut b := b0
+  mut steps := 0
+  while a + b &gt; 0
+    decreases (a, b) {
+    if a &gt; 0 {
+      a -= 1
+      b = b0
+    } else {
+      b -= 1
+    }
+    steps += 1
+  }
+  steps
+}
+
+fn walk(a: Natural, b: Natural) -&gt; Int
+  decreases (a, b) {
+  if b &gt; 0 {
+    1 + walk(a, b - 1)
+  } else if a &gt; 0 {
+    1 + walk(a - 1, 3)
+  } else {
+    0
+  }
+}</pre>
+<pre class="output">    proven:  decreases `(a, b)` after a pass of `while a + b &gt; 0`
+    terminates: `while a + b &gt; 0` ends: its `decreases (a, b)` measure goes down on every pass
+    proven:  decreases `(a, b)` at a call of `walk`
+    terminates: its `decreases (a, b)` measure goes down on every recursive call and is never negative there</pre>
+<p>With <code>decreases (b, a)</code> instead, and
+<code>b = b0 + 1</code> where <code>a</code> decreases, the pass that
+lowers <code>a</code> raises <code>b</code>:</p>
+<pre class="output">✗ drain                    Assert violation (found by the solver)
+    input:   1, 0
+    decreases failed: `(b, a)` did not go down in a pass of `while a + b &gt; 0` (before: 0, 1, after: 1, 0) (stack: drain)</pre>
+<h2 id="lists">Lists</h2>
+<p>The verifier tracks a list's length and how its elements were
+produced, so it can prove that every element satisfies a property:</p>
+<pre class="strata">fn positive_squares(xs: List[Int]) -&gt; List[Positive] {
+  [x * x for x in xs where x &gt; 0]
+}
+
+fn is_prime(n: Int) -&gt; Bool
+  ensures it ==&gt; n &gt;= 2 {
+  n &gt;= 2 &amp;&amp; all(2..n, d -&gt; n % d != 0)
+}
+
+fn primes(limit: Natural) -&gt; List[Int where it &gt;= 2] {
+  (0..=limit).filter(is_prime)
+}</pre>
+<pre class="output">✓ positive_squares         proven (1 check)
+✓ is_prime                 proven (2 checks)
+    proven:  no division by zero
+    proven:  ensures it ==&gt; n &gt;= 2
+✓ primes                   proven (1 check)</pre>
+<p>The comprehension keeps the positive elements (a <code>filter</code>)
+and squares them (a <code>map</code>), so the results stay positive. In
+<code>is_prime</code>, every <code>d</code> in <code>2..n</code> is at
+least 2, so <code>n % d</code> never divides by zero.
+<code>primes</code> keeps only numbers that passed
+<code>is_prime</code>, whose contract says they are at least 2. Facts
+about every element can also come from a contract:</p>
+<pre class="strata">fn first_or_one(xs: List[Int]) -&gt; Positive
+  requires all(xs, x -&gt; x &gt; 0) {
+  match xs {
+    [x, ..] =&gt; x,
+    [] =&gt; 1,
+  }
+}</pre>
+<pre class="output">✓ first_or_one             proven (1 check)</pre>
+<p>Positions are tracked too. <code>xs[k]</code>, slices,
+<code>+</code>, <code>push</code>, <code>reverse</code> and list
+literals preserve which element is where, so a property relating
+neighbouring elements can be stated and preserved:</p>
+<pre class="strata">type Sorted = List[Int] where all(1..len(it), i -&gt; it[i - 1] &lt;= it[i])
+
+fn tail(xs: Sorted) -&gt; Sorted
+  requires len(xs) &gt; 0 {
+  xs[1..len(xs)]
+}
+
+fn add_max(xs: Sorted, x: Int) -&gt; Sorted
+  requires len(xs) == 0 || xs[len(xs) - 1] &lt;= x {
+  xs + [x]
+}
+
+fn add(xs: Sorted, x: Int) -&gt; Sorted {
+  xs + [x]
+}</pre>
+<pre class="output">✓ tail                     proven (1 check)
+✓ add_max                  proven (1 check)
+✗ add                      Refinement violation (found by the fuzzer)
+    input:   [-952, 0, 1000], -676
+    result of `add`: [-952, 0, 1000, -676] does not satisfy `Sorted` (…)</pre>
+<p><strong>How lists are encoded.</strong></p>
+<ul>
+<li>An element of a list with a checked type is modelled as a function
+of its position. Its integers, strings and booleans are SMT functions of
+the position, so equal positions hold equal elements. A list inside an
+element (a record field) is a function of both positions.</li>
+<li><code>all(xs, p)</code> and <code>all(lo..hi, i -&gt; …)</code>,
+once known, become a fact quantified over positions, which applies to
+the elements the code reads.</li>
+<li>A counterexample with a non-empty list shows up to 6 elements. The
+first elements of the parameters' lists are created with the function
+and requested when the model has a non-empty list.</li>
+<li>Nested quantified facts are encoded by polarity. An example is a
+conversation where every tool result answers a call in some earlier
+message:
+<code>all(0..len(it), i -&gt; … any(0..i, j -&gt; any(calls, c -&gt; c == id)))</code>.
+An <code>all</code> that is only ever known to be true gives its fact
+for every position. One that is only ever proven gives only what proves
+it: a position where it fails, or otherwise that it holds. An
+<code>any</code> inside a known <code>all</code> therefore becomes a
+witness position for the outer <code>all</code>, never a quantifier
+inside a quantifier. Appending calls and their results, or appending a
+result for a call that a <code>requires</code> refers to, is proven in
+milliseconds.</li>
+<li>Not supported: positions after <code>filter</code> and
+<code>sort</code>, where only "some element of the list" is known, and a
+witness shifted by a concatenation in front of it (<code>a + b</code> of
+two such conversations).</li>
+</ul>
+<h2 id="floats">Floats</h2>
+<p>A <code>Float</code> is a double that is never NaN or infinite, so
+each <code>+</code>, <code>-</code>, <code>*</code>, <code>/</code> and
+<code>%</code> on floats is a check that its result is finite. The
+solver proves or refutes it:</p>
+<pre class="strata">type Small = Float where abs(it) &lt;= 1000000.0
+
+fn sq(x: Small) -&gt; Float where it &gt;= 0.0 = x * x      // proven: finite, and not negative
+
+fn grow(x: Float) -&gt; Float = x * x                     // refuted: x = 1.7976931348623157e308</pre>
+<ul>
+<li>A float is an SMT real: the double's exact value, at most the
+largest double (about 1.8e308) either way. A literal is its double's
+exact value (<code>0.1</code> is 3602879701896397/2^55).</li>
+<li>Each operation is an SMT function of its operands, so the same
+operation on the same values is the same value. Its result is the exact
+one rounded: within 2^-53 of it, relatively (plus 2^-1075 for
+<code>*</code> and <code>/</code>, which can round into the subnormals),
+with the exact result's sign, and on its side of each operand's
+magnitude (rounding is monotone). The floating-point theory is not used:
+it bit-blasts each operation, which costs far more than the 2M budget of
+a query.</li>
+<li>The check that a result is finite is exact: a result overflows when
+the exact one reaches 2^1024 - 2^970 in magnitude (to nearest, ties to
+even). <code>x + 1.0</code> is proven for any <code>x</code>;
+<code>x * x</code> is refuted. A proven check compiles to nothing: the
+operation is the bare <code>fadd</code>, which lets LLVM vectorize a sum
+(<code>std.array</code>'s <code>sum_run_f64</code>).</li>
+<li><code>float(n)</code> is exact up to 2^53; <code>abs</code>,
+<code>min</code>, <code>max</code>, <code>floor</code>,
+<code>ceil</code> and <code>round</code> are exact; <code>sqrt</code> is
+known by bounds (0 at 0, between <code>x</code> and 1, at least 1 from 1
+on).</li>
+<li>Not known: exact results.
+<code>0.1 + 0.2 &gt; 0.3 - 0.0000001</code> is proven,
+<code>x + 0.0 == x</code> is not.</li>
+<li>Code that adds many floats proves its sums finite with a bound on
+the elements and a loop invariant that grows with the count
+(<code>std.array</code>'s <code>sum_run</code>:
+<code>abs(s) &lt;= float(2 * a) * sum_bound()</code>).</li>
+</ul>
+<h2 id="lemmas-and-written-proofs">Lemmas and written proofs</h2>
+<p>Some facts are out of the solver's reach on its own: a fact about
+every tree needs induction, and a query holding a whole function's facts
+can be too large to answer. A proof can then be written in small steps,
+each checked alone.</p>
+<p>A <code>lemma</code> is a function that exists only for
+<code>verify</code>. Its <code>ensures</code> is the fact it proves,
+from its <code>requires</code>, and its body holds the proof's steps. It
+is proven once, in a query of its own (its <code>requires</code> and its
+steps, nothing else), and cached like any verdict. A lemma is never
+compiled, and only proofs can call it. A call <code>name(args)</code> in
+a proof checks the lemma's <code>requires</code> where it is called and
+gives exactly its <code>ensures</code>, with the arguments filled in, as
+one fact. A lemma with no body is proven by the solver from its
+<code>requires</code> alone:</p>
+<pre class="strata">lemma double_le(a: Int, b: Int)
+  requires a &lt;= b
+  ensures a + a &lt;= b + b</pre>
+<p>A recursive lemma is a proof by induction: its recursive calls give
+its <code>ensures</code> for the smaller values. It must be shown to
+terminate, like any recursive function (<code>decreases</code> and
+measures apply). A lemma that may not terminate proves nothing, and its
+verdict says so:</p>
+<pre class="strata">type Tree =
+  | Leaf
+  | Node { left: Tree, value: Int where it &gt;= 0, right: Tree }
+
+fn sum(t: Tree) -&gt; Int {
+  match t {
+    Leaf =&gt; 0,
+    Node { left, value, right } =&gt; sum(left) + value + sum(right),
+  }
+}
+
+/// A tree&#39;s sum is never negative: by induction on the tree.
+lemma sum_natural(t: Tree)
+  ensures sum(t) &gt;= 0 {
+  match t {
+    Leaf =&gt; (),
+    Node { left, right, .. } =&gt; {
+      sum_natural(left)
+      sum_natural(right)
+    },
+  }
+}</pre>
+<p>The <code>match</code> splits the proof into cases, one for each
+branch. In the <code>Node</code> case, the two recursive calls give
+<code>sum(left) &gt;= 0</code> and <code>sum(right) &gt;= 0</code>, and
+the value's refinement gives the rest.</p>
+<p><code>assert e by lemma(args)</code> and
+<code>assert e by { steps }</code> use a proof inside a function or a
+lemma. <code>e</code> is proven in a small query of its own. That query
+holds the path's conditions and the facts the steps give, and none of
+the function's other facts. Then <code>e</code> is known from there on,
+as one fact. The steps can be lemma calls, <code>assert</code>s (a plain
+<code>assert</code> step is proven where it is, then becomes a fact of
+the proof), nested <code>assert … by</code>, <code>if</code> and
+<code>match</code> case splits, and <code>calc</code> chains. A loop
+that adds up the sums of trees needs the lemma: plain
+<code>verify</code> sees through <code>sum</code> only two levels deep.
+Past those levels <code>sum</code>'s results are any numbers to the
+solver, so a model it finds there may be no counterexample: a lemma over
+<code>sum</code> with no proof is open ("depends on what
+<code>sum</code> gives past the calls unfolded"), not refuted.</p>
+<pre class="strata">fn total(ts: List[Tree]) -&gt; Int where it &gt;= 0 {
+  mut s := 0
+  mut i := 0
+  while i &lt; len(ts)
+    invariant s &gt;= 0 {
+    t := ts[i]
+    assert sum(t) &gt;= 0 by sum_natural(t)
+    s += sum(t)
+    i += 1
+  }
+  s
+}</pre>
+<pre class="output">✓ sum_natural              proven (3 checks)
+✓ total                    proven (10 checks)</pre>
+<p>Without the <code>assert … by</code>, the invariant
+<code>s &gt;= 0</code> isn't proven after a pass, because the solver
+knows nothing of <code>sum(ts[i])</code>.</p>
+<p><code>calc { a == b; _ &lt;= c }</code> proves a chain one step at a
+time, each step in its own query. Each <code>_</code> is the right side
+of the step before it. Inside a proof, a step sees that proof's facts.
+The chain then gives <code>a &lt;= c</code>. A chain of <code>==</code>,
+<code>&lt;=</code> and <code>&lt;</code> gives <code>&lt;</code> if any
+step is <code>&lt;</code>, <code>&lt;=</code> if any step is
+<code>&lt;=</code>, and <code>==</code> otherwise. The same holds for
+<code>&gt;=</code> and <code>&gt;</code>, and a chain of
+<code>==&gt;</code> and <code>==</code> gives <code>==&gt;</code>.</p>
+<pre class="strata">fn chain(x: Int, y: Int) -&gt; Int
+  requires x &lt;= y {
+  assert x + x &lt;= y + y by double_le(x, y)
+  calc {
+    x + x &lt;= y + y
+    _ == 2 * y
+  }
+  x + x
+}</pre>
+<p><code>std.lemmas</code> holds facts about the builtin collections,
+each proven: the frames of dicts (<code>frame_with</code>: writing
+<code>k</code> changes nothing outside the keys <code>ks</code> and
+<code>k</code>, <code>frame_without</code>, and
+<code>frame_grows</code>: two dicts that are the same outside
+<code>ks</code> are also the same outside <code>ks</code> and
+<code>k</code>), and <code>with_reads</code>, <code>with_keeps</code>
+and <code>with_twice</code>. A loop that writes some keys of a dict
+proves that the others are left alone:</p>
+<pre class="strata">from std.lemmas use frame_with, frame_grows
+
+fn zeroed(d: Dict[Int, Int], ks: List[Int]) -&gt; Dict[Int, Int]
+  ensures it.excluding(set(ks)) == d.excluding(set(ks)) {
+  mut out := d
+  mut done := Set[Int] {}
+  mut i := 0
+  while i &lt; len(ks)
+    invariant i &gt;= 0
+    invariant out.excluding(done) == d.excluding(done)
+    invariant done == set(ks[..i]) {
+    k := ks[i]
+    assert out.with(k, 0).excluding(done.with(k)) == d.excluding(done.with(k)) by {
+      frame_with(out, k, 0, done)
+      frame_grows(out, d, done, k)
+    }
+    out = out.with(k, 0)
+    done = done.with(k)
+    i += 1
+  }
+  out
+}</pre>
+<p>Proofs are part of the stored code, but <code>strata view</code>
+hides them by default (see <a
+href="/docs/tools-reference.html#proofs-in-views">Tools</a>).
+<code>assert … by</code>, <code>calc</code> and lemmas compile to
+nothing. A step that fails to prove is reported like any check
+(<code>not proven: assert sum(t) &gt;= 0 by …</code>). A lemma is proven
+or it isn't: it is never fuzzed. A counterexample the solver finds is
+the lemma's verdict, unless the counterexample depends on something the
+solver doesn't model (a recursive function's calls past those unfolded
+among them). Then the lemma's contract is evaluated on it: the
+counterexample stands if the contract fails, and otherwise the lemma
+stays open.</p>
+<h2 id="bugs-the-solver-finds">Bugs the solver finds</h2>
+<pre class="strata">/// Wrong: an empty list has no average.
+fn average(xs: List[Int]) -&gt; Int {
+  sum(xs) / len(xs)
+}</pre>
+<pre class="output">✗ average                  Runtime violation (found by the solver)
+    input:   []
+    division by zero (stack: average)</pre>
+<h2 id="what-is-proven-isnt-checked-again">What is proven isn't checked
+again</h2>
+<p>A program checks its contracts at run time: <code>requires</code>,
+<code>ensures</code>, refined types, <code>assert</code>,
+<code>invariant</code> and indexes. Once <code>verify</code> has proven
+a check, <code>strata build</code> and <code>strata run</code> leave it
+out of the compiled code, so proven code doesn't pay for it.
+<code>build</code> first verifies whatever changed since it was last
+verified, using cached results for the rest, so each build is as proven
+as possible:</p>
+<pre class="output">$ strata --file t.strata build
+verified 3 changed: 3 proven, 0 fuzzed
+built t: 7 runtime checks left out (proven by `strata verify`), 0 kept</pre>
+<ul>
+<li><p><strong>Each check counts separately.</strong> A function that
+<code>verify</code> only fuzzed still drops the checks it proved and
+keeps the others. A function with a counterexample keeps all its
+checks.</p></li>
+<li><p><strong>Entry checks</strong> (parameter types,
+<code>requires</code>) are proven at each call site. They are dropped
+when every call proved them: every function that refers to it proved its
+call, and nothing else refers to it (a contract, a type's refinement, a
+test, a trait method). If even one caller doesn't prove the call, the
+checks stay for every caller.</p></li>
+<li><p><strong>Assumptions keep their checks.</strong> A proof may rest
+on another function's <code>ensures</code>, or on code
+<code>verify</code> can't see (outside code, a capability). That
+function's checks stay unless they are proven themselves, so a broken
+assumption faults where it breaks.</p></li>
+<li><p><strong>Only proofs of the current code count.</strong>
+<code>verify</code> stores each proof with the function's hash and the
+hashes of everything it depends on, in the cache
+(<code>verify-strata/proofs/</code>; see the <a
+href="/docs/verification-reference.html#caching">verification reference</a>).
+<code>build</code> verifies what changed first, and leaves out exactly
+the checks that verifying these sources proves: earlier runs only save
+the work, so a build's bytes never depend on what is in the cache.
+<code>build --no-verify</code> keeps every check.</p></li>
+<li><p><strong><code>run</code> doesn't wait for proofs.</strong> If the
+program changed since it was last verified, it starts immediately with
+every unproven check, while <code>verify</code> runs alongside in a
+separate, lower-priority process. When <code>verify</code> finishes, the
+program compiled without the proven checks is swapped in while it runs.
+Each function whose code changed gets the new version, and every later
+call uses it; a call already in progress finishes in the old version.
+The verdicts are kept, so the next run starts with the proven code.
+Notes go to stderr, one at the start and a summary when the program
+ends:</p>
+<pre class="output">$ strata run t.strata
+note: verifying alongside: the program starts with every check, and the proven code is swapped in while it runs
+...
+note: verified alongside (verified 2 changed: 2 proven, 0 fuzzed): 1 function swapped to its proven code while running</pre>
+<p>A check that fails before the proof arrives still fails as a fault,
+and any counterexample appears in the summary. By default, only a run
+with stderr on a terminal verifies alongside, so a script reading a
+program's output leaves no verifier running.
+<code>--verify-alongside</code> forces it, <code>--no-verify</code>
+disables it, and <code>--wait-for-proofs</code> verifies first, as
+<code>build</code> does. Calls go through swappable slots only in runs
+with a verifier alongside. Other runs, and every built executable, call
+functions directly.</p></li>
+<li><p><strong><code>--all-checks</code></strong> compiles every check
+back in (<code>build</code>, <code>run</code>). The fuzzer and the
+cross-check always run with every check, because they are how a prover
+mistake would show up.</p></li>
+</ul>
+<p>Trait methods are covered too; their proofs are stored under
+<code>verify</code>'s names for them (<code>Money.combine</code>). A
+proven division calls the runtime's division without its zero check.</p>
+<p>The whole standard library is proven, and the test
+<code>std_is_proven</code> keeps it that way. Its precompiled library
+leaves out the checks <code>verify</code> proves inside its functions:
+when the library is built (once per std and codegen version,
+<code>codegen.output_version</code>, at first use or by
+<code>tools/release.sh</code>), std is verified, with no fuzzing, and
+its proofs go to the library's codegen. Verdicts come from the verdict
+cache when std didn't change, so this takes seconds after the first
+time. Checks on arguments and <code>requires</code> stay at each
+function's entry, because each calling program proves them or doesn't. A
+function with entry checks is also compiled without them
+(<code>K#unchecked</code>), and a call whose checks the caller proved
+calls that copy, both from a program and inside std
+(<code>matmul</code>'s calls of <code>dot_run_f64</code>).
+<code>--all-checks</code> compiles std with the program and keeps every
+check; <code>STRATA_STD_CHECKS=1</code> builds the library with every
+check. Checks that run in C (a string index, <code>split</code>'s
+separator) always remain.</p>
+<h3 id="assumed-contracts-trusted-never-checked">Assumed contracts:
+trusted, never checked</h3>
+<p>An unproven contract remains a run-time check, and some checks cost
+too much to keep. Examples are an invariant of a whole data structure
+checked at every call, or a loop invariant that walks a list on every
+pass and makes the loop quadratic. Writing <code>assumed</code> before
+the clause leaves it to <code>verify</code> alone:</p>
+<pre class="strata">fn execute(mut b: Book, o: Order) -&gt; List[Event]
+  assumed requires book_ok(b)
+  assumed ensures book_ok(b)
+  ensures len(it) &gt;= 1
+{
+  for l in b.levels
+    assumed invariant sorted(b.levels)
+  {
+    …
+  }
+}</pre>
+<p>A proven contract is already dropped from the compiled code, so
+<code>assumed</code> only matters for contracts that <code>verify</code>
+doesn't prove. It marks the contract as trusted instead of checked,
+which is <code>verify</code>'s <strong>assumed</strong> level
+(<code>≈</code>), the same level as capability code and
+<code>extern c</code>.</p>
+<ul>
+<li><code>verify</code> handles an assumed contract like any other. It
+proves it, and the function is then proven, or refutes it with a
+counterexample, which is a failure. Its checks are marked
+<code>(assumed: not checked when the program runs)</code>. If it is
+neither proven nor refuted (fuzzed without a failure), the function is
+reported as assumed rather than fuzzed, naming the contract:
+<code>≈ f  assumed: not proven: ensures … (assumed: trusted, never checked when the program runs)</code>.
+<code>--require proven</code> accepts it, as it accepts other assumed
+code, and lists it.</li>
+<li>An assumed <code>requires</code> is taken as true inside the
+function and must be proven at its calls.</li>
+<li>The compiled program never checks an assumed contract, proven or
+not. <code>strata build</code> warns about the assumed contracts that
+<code>verify</code> didn't prove
+(<code>N assumed contracts aren't proven: …</code>) and continues.</li>
+<li><code>strata run --check-assumed</code> and
+<code>strata test --check-assumed</code> compile them in, to check them
+on real runs. The fuzzer always checks them.</li>
+<li>An assumed contract stays a clause. <code>check</code> doesn't
+suggest turning one that constrains a single parameter into a
+refinement, since refinements are checked at run time.</li>
+</ul>
+<p><code>strata build</code> also reports a written contract that
+remains a costly run-time check: an unproven loop <code>invariant</code>
+(O(n) per pass when it walks a list), or a <code>requires</code> or
+<code>ensures</code> that walks a list (<code>all</code>,
+<code>any</code>, <code>sum</code>, <code>filter</code>, a
+comprehension). It suggests proving the contract or marking it assumed.
+In the order book benchmark, marking its book-wide invariants assumed
+reduced a run of 32,000 commands from 18.1 s to 2.5 s.</p>
+<p>The <a href="/docs/verification-reference.html">verification reference</a>
+lists every result, option and setting of
+<code>strata verify</code>.</p>
+</article>
+<nav class="on-this-page"></nav>
+</div>
+<script src="/highlight.js"></script><script src="/nav.js"></script>
+</body></html>

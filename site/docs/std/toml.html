@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>std.toml · Strata</title><link rel="stylesheet" href="/style.css"></head><body>
+<header><b><a href="/">strata</a> <span class="muted">docs</span></b><nav><a href="/docs/">docs</a><a href="/about.html">about</a><a href="https://github.com/anonx3247/strata">repo</a></nav></header>
+<div class="docs">
+<nav class="sidebar"><h3>Guide</h3><a href="/docs/index.html" data-page="index">Overview</a><a href="/docs/language.html" data-page="language">The language</a><a href="/docs/verification.html" data-page="verification">Verification</a><a href="/docs/tools.html" data-page="tools">Tools</a><h3>Annex</h3><a href="/docs/learn-strata.html" data-page="learn-strata">Learn Strata in Y minutes</a><a href="/docs/language-reference.html" data-page="language-reference">Language reference</a><a href="/docs/verification-reference.html" data-page="verification-reference">Verification reference</a><a href="/docs/tools-reference.html" data-page="tools-reference">Tools reference</a><h3>Standard library</h3><a href="/docs/std/index.html" data-page="std/index">Overview</a><a href="/docs/std/agent.html" data-page="std/agent">agent</a><a href="/docs/std/array.html" data-page="std/array">array</a><a href="/docs/std/cli.html" data-page="std/cli">cli</a><a href="/docs/std/code.html" data-page="std/code">code</a><a href="/docs/std/collections.html" data-page="std/collections">collections</a><a href="/docs/std/ffi.html" data-page="std/ffi">ffi</a><a href="/docs/std/fs.html" data-page="std/fs">fs</a><a href="/docs/std/http.html" data-page="std/http">http</a><a href="/docs/std/io.html" data-page="std/io">io</a><a href="/docs/std/json.html" data-page="std/json">json</a><a href="/docs/std/lemmas.html" data-page="std/lemmas">lemmas</a><a href="/docs/std/memory.html" data-page="std/memory">memory</a><a href="/docs/std/net.html" data-page="std/net">net</a><a href="/docs/std/orm.html" data-page="std/orm">orm</a><a href="/docs/std/process.html" data-page="std/process">process</a><a href="/docs/std/python.html" data-page="std/python">python</a><a href="/docs/std/regex.html" data-page="std/regex">regex</a><a href="/docs/std/rust.html" data-page="std/rust">rust</a><a href="/docs/std/sqlite.html" data-page="std/sqlite">sqlite</a><a href="/docs/std/term.html" data-page="std/term">term</a><a href="/docs/std/time.html" data-page="std/time">time</a><a href="/docs/std/toml.html" class="current">toml</a><a href="/docs/std/ts.html" data-page="std/ts">ts</a><a href="/docs/std/typing.html" data-page="std/typing">typing</a><a href="/docs/std/unicode.html" data-page="std/unicode">unicode</a><a href="/docs/std/unicode_tables.html" data-page="std/unicode_tables">unicode_tables</a><a href="/docs/std/utf8.html" data-page="std/utf8">utf8</a><a href="/docs/std/web.html" data-page="std/web">web</a><h3>Internals</h3><a href="/docs/internals.html" data-page="internals">Internals</a><a href="/docs/binary-format.html" data-page="binary-format">The binary format</a></nav>
+<article>
+<h1 id="stdtoml">std.toml</h1>
+<p>TOML 1.1 text (<a
+href="https://toml.io/en/v1.1.0">https://toml.io/en/v1.1.0</a>) read
+into values and written from them, and <code>derive Toml</code> for
+records and sum types. <code>parse</code> checks every rule of TOML 1.1.
+Not supported: <code>inf</code> and <code>nan</code>, since a Strata
+<code>Float</code> is finite.</p>
+<h2 id="types">Types</h2>
+<h3 id="tomlvalue">TomlValue</h3>
+<pre class="strata">type TomlValue =
+  | Text(String)
+  | Integer(Int)
+  | Number(Real)
+  | Boolean(Bool)
+  | Moment(DateTime)
+  | Array(List[TomlValue])
+  | Table(List[(String, TomlValue)])</pre>
+<p>A TOML value. A float is a <code>Real</code>, read exactly
+(<code>0.1</code> is one tenth) and written back with the shortest exact
+digits.</p>
+<h3 id="datetime">DateTime</h3>
+<pre class="strata">type DateTime = {
+  date: Option[Date],
+  time: Option[Time],
+  offset: Option[Offset],
+}</pre>
+<p>TOML's four kinds of date and time: an offset date-time has all three
+parts, a local date-time no offset, a local date only the date, a local
+time only the time.</p>
+<h3 id="date">Date</h3>
+<pre class="strata">type Date = { year: Int, month: Int, day: Int }</pre>
+<p>A date: <code>1979-05-27</code>.</p>
+<h3 id="time">Time</h3>
+<pre class="strata">type Time = { hour: Int, minute: Int, second: Int, nanosecond: Int }</pre>
+<p>A time of day: <code>07:32:00.999</code>. Seconds may be left out:
+<code>07:32</code>.</p>
+<h3 id="offset">Offset</h3>
+<pre class="strata">type Offset =
+  | Utc
+  | Minutes(Int)</pre>
+<p>A time's offset from UTC: <code>Z</code>, or <code>+01:30</code> (90
+minutes).</p>
+<h2 id="traits">Traits</h2>
+<h3 id="toml">Toml</h3>
+<pre class="strata">derivable(Record | Union) trait Toml {
+  /// The value as TOML.
+  fn to_toml(self) -&gt; Result[TomlValue, String]
+  /// The value as a TOML document. Only a table, such as a record&#39;s, is one.
+  fn write_toml(self) -&gt; Result[String, String]
+  /// `path` says where the value is, for messages. `&quot;&quot;` at the top.
+  derived fn to_toml_at(self, path: String) -&gt; Result[TomlValue, String]
+  /// Every refinement checked. `path` says where the value is, for messages. `&quot;&quot;` at the top.
+  derived fn from_toml_at(
+    v: TomlValue,
+    path: String,
+    keys: UnknownKeys,
+  ) -&gt; Result[Self, String]
+  /// A value read from TOML, every refinement checked.
+  fn from_toml(v: TomlValue) -&gt; Result[Self, String]
+  /// `from_toml`, with what to do with keys a record doesn&#39;t have.
+  fn from_toml_with(v: TomlValue, keys: UnknownKeys) -&gt; Result[Self, String]
+  /// A value read from a TOML document: `Config.read_toml(text)`.
+  fn read_toml(text: String) -&gt; Result[Self, String]
+}</pre>
+<p>A record or a sum type read from TOML and written to it. The TOML is
+what a person writes in a configuration file:</p>
+<ul>
+<li>A record is a table of its fields. A field left out takes its
+default.</li>
+</ul>
+<p>An <code>Option</code> field is left out for <code>None</code>, since
+TOML has no null, so <code>Option</code> is only for fields.</p>
+<ul>
+<li>A union member that is a record, an atom or tuple-shaped is a
+table</li>
+</ul>
+<p>whose <code>type</code> names it, with its fields:
+<code>{ type = "Circle", r = 2 }</code>. One positional field is
+<code>value</code>.</p>
+<ul>
+<li>An atom may also be the bare string <code>"Dot"</code>. A union
+whose members are</li>
+</ul>
+<p>all atoms is just the string.</p>
+<ul>
+<li>Any other member is read as the first one the TOML fits.</li>
+<li><code>Int</code> is a 64-bit integer, and writing a larger one is an
+error. <code>Float</code></li>
+</ul>
+<p>is a float, or an integer when reading.</p>
+<ul>
+<li><code>List[T]</code> and tuples are arrays.
+<code>Dict[String, V]</code> is a table. A</li>
+</ul>
+<p><code>distinct</code> type is its underlying value.
+<code>Date</code>, <code>Time</code> and <code>DateTime</code> are
+TOML's dates and times.</p>
+<ul>
+<li>Keys a record doesn't have are ignored, unless
+<code>unknown_keys = "error"</code></li>
+</ul>
+<p>is set under <code>[toml]</code>. <code>from_toml_with</code> chooses
+for one call.</p>
+<ul>
+<li>Members whose TOML overlaps (<code>Int | Float</code>, two lists,
+two members named</li>
+</ul>
+<p>alike) are an error at the <code>derive</code>. The methods are named
+for TOML, so a type may derive <code>Json</code> too.</p>
+<h2 id="functions">Functions</h2>
+<h3 id="lookup">lookup</h3>
+<pre class="strata">fn lookup(
+  table: List[(String, TomlValue)],
+  path: List[String],
+) -&gt; Option[TomlValue]</pre>
+<p>The value at a path of keys in a table:
+<code>lookup(doc, ["server", "port"])</code>.</p>
+<h3 id="stringify">stringify</h3>
+<pre class="strata">fn stringify(table: List[(String, TomlValue)]) -&gt; String</pre>
+<p>A table as a TOML document. Its values come first, then a
+<code>[header]</code> section for each table in it, and a
+<code>[[header]]</code> for each table of each array of tables. A table
+inside an array of other values is written inline.</p>
+<h3 id="quote">quote</h3>
+<pre class="strata">fn quote(s: String) -&gt; String</pre>
+<p>A string as a TOML basic string.</p>
+<h3 id="parse">parse</h3>
+<pre class="strata">fn parse(text: String) -&gt; Result[List[(String, TomlValue)], String]</pre>
+<p>Parses TOML text into its root table, keys in the order written. A
+document that breaks a rule is an <code>Err</code> saying where
+(<code>line:column: ...</code>): keys and tables defined twice, tables
+extended once closed, integers beyond 64 bits, dates that don't exist
+(<code>2023-02-29</code>), control characters. A byte-order mark first
+is skipped.</p>
+<h2 id="implementations">Implementations</h2>
+<ul>
+<li><code>impl Toml for Int</code></li>
+<li><code>impl Toml for Float</code></li>
+<li><code>impl Toml for Bool</code></li>
+<li><code>impl Toml for String</code></li>
+<li><code>impl Toml for DateTime</code></li>
+<li><code>impl Toml for Date</code></li>
+<li><code>impl Toml for Time</code></li>
+<li><code>impl[T: Toml] Toml for List[T]</code></li>
+<li><code>impl[V: Toml] Toml for Dict[String, V]</code></li>
+<li><code>impl Toml for Real</code>: A <code>Real</code> is a TOML
+number when a reader of IEEE doubles gets exactly it back
+(<code>Real.fits_double</code>): <code>0.1</code>, <code>2.5</code>, a
+whole number within -9223372036854775808 to 9223372036854775807 as an
+integer, a larger exact double.</li>
+</ul>
+</article>
+<nav class="on-this-page"></nav>
+</div>
+<script src="/highlight.js"></script><script src="/nav.js"></script>
+</body></html>

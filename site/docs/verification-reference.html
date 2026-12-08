@@ -1,0 +1,831 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Verification reference · Strata</title><link rel="stylesheet" href="/style.css"></head><body>
+<header><b><a href="/">strata</a> <span class="muted">docs</span></b><nav><a href="/docs/">docs</a><a href="/about.html">about</a><a href="https://github.com/anonx3247/strata">repo</a></nav></header>
+<div class="docs">
+<nav class="sidebar"><h3>Guide</h3><a href="/docs/index.html" data-page="index">Overview</a><a href="/docs/language.html" data-page="language">The language</a><a href="/docs/verification.html" data-page="verification">Verification</a><a href="/docs/tools.html" data-page="tools">Tools</a><h3>Annex</h3><a href="/docs/learn-strata.html" data-page="learn-strata">Learn Strata in Y minutes</a><a href="/docs/language-reference.html" data-page="language-reference">Language reference</a><a href="/docs/verification-reference.html" class="current">Verification reference</a><a href="/docs/tools-reference.html" data-page="tools-reference">Tools reference</a><h3>Standard library</h3><a href="/docs/std/index.html" data-page="std/index">Overview</a><a href="/docs/std/agent.html" data-page="std/agent">agent</a><a href="/docs/std/array.html" data-page="std/array">array</a><a href="/docs/std/cli.html" data-page="std/cli">cli</a><a href="/docs/std/code.html" data-page="std/code">code</a><a href="/docs/std/collections.html" data-page="std/collections">collections</a><a href="/docs/std/ffi.html" data-page="std/ffi">ffi</a><a href="/docs/std/fs.html" data-page="std/fs">fs</a><a href="/docs/std/http.html" data-page="std/http">http</a><a href="/docs/std/io.html" data-page="std/io">io</a><a href="/docs/std/json.html" data-page="std/json">json</a><a href="/docs/std/lemmas.html" data-page="std/lemmas">lemmas</a><a href="/docs/std/memory.html" data-page="std/memory">memory</a><a href="/docs/std/net.html" data-page="std/net">net</a><a href="/docs/std/orm.html" data-page="std/orm">orm</a><a href="/docs/std/process.html" data-page="std/process">process</a><a href="/docs/std/python.html" data-page="std/python">python</a><a href="/docs/std/regex.html" data-page="std/regex">regex</a><a href="/docs/std/rust.html" data-page="std/rust">rust</a><a href="/docs/std/sqlite.html" data-page="std/sqlite">sqlite</a><a href="/docs/std/term.html" data-page="std/term">term</a><a href="/docs/std/time.html" data-page="std/time">time</a><a href="/docs/std/toml.html" data-page="std/toml">toml</a><a href="/docs/std/ts.html" data-page="std/ts">ts</a><a href="/docs/std/typing.html" data-page="std/typing">typing</a><a href="/docs/std/unicode.html" data-page="std/unicode">unicode</a><a href="/docs/std/unicode_tables.html" data-page="std/unicode_tables">unicode_tables</a><a href="/docs/std/utf8.html" data-page="std/utf8">utf8</a><a href="/docs/std/web.html" data-page="std/web">web</a><h3>Internals</h3><a href="/docs/internals.html" data-page="internals">Internals</a><a href="/docs/binary-format.html" data-page="binary-format">The binary format</a></nav>
+<article>
+<h1 id="verification-reference">Verification reference</h1>
+<p>This page covers what <code>strata verify</code> reports and how to
+tune it. It adds detail to <a
+href="/docs/verification.html">verification</a>.</p>
+<h2 id="results">Results</h2>
+<p><code>strata verify</code> turns every contract into proof
+obligations and gives each function one of these results:</p>
+<ul>
+<li><strong>proven</strong> (<code>✓</code>): the SMT solver proved
+every check. <code>--checks</code> lists them.</li>
+<li><strong>fuzzed</strong> (<code>~</code>): some checks couldn't be
+proven, so the function was run on generated inputs and nothing failed.
+Each unproven check gives the reason, for example <em>depends on
+<code>fold</code> is not modelled</em>.</li>
+<li><strong>failed</strong> (<code>✗</code>): a counterexample. A
+counterexample from the solver is compiled and run first, and reported
+only if it fails. Otherwise the fuzzer looks for one.</li>
+<li><strong>incomplete</strong> (<code>○</code>): the function still has
+a hole.</li>
+<li><strong>assumed</strong> (<code>≈</code>): trusted, not checked.
+This covers code that calls the system: a capability's own code
+(<code>capability ...</code>, such as std's <code>Terminal</code>,
+<code>Disk</code> and <code>Process</code>, or a program's own), C
+reached through <code>extern c</code>, and Python, Rust and TypeScript
+functions (<code>extern python</code>, <code>extern rust</code>,
+<code>extern ts</code>, never run, with contracts checked at run time).
+It also covers functions whose only unproven checks are
+<code>assumed</code> contracts (below).</li>
+</ul>
+<p>The contracts of assumed code are taken as true where it is called,
+and the surrounding code is checked as usual. A function that calls C or
+takes a capability is proven from those contracts. Compiled code still
+checks a C function's <code>ensures</code> at each call, since nothing
+proves it. Only running differs: code that takes a capability isn't
+fuzzed, because only <code>strata run</code> provides one, and checks
+the solver doesn't prove are reported as skipped, with the reason.
+Nothing <code>verify</code> runs gets a real capability: a function
+generic over a capability trait (<code>[F: Files]</code>) is fuzzed with
+an implementation that isn't a capability (<code>MemFiles</code>, never
+<code>Disk</code>) or with the trait's mock, and one that would make a
+capability (a type holding a <code>Disk</code>) isn't fuzzed. Nothing
+<code>verify</code> runs reaches an <code>extern</code> function either
+(<code>extern c</code>, <code>extern python</code>): code that calls
+one, directly or through what it calls (lambdas, and every method of a
+name it calls, a capability's left out since it never runs), is never
+fuzzed, cross-checked or run on the solver's counterexamples, since the
+C would run for real. Its proofs are still attempted, so a proven
+function stays proven; otherwise it is skipped, with the reason:
+<code>not run: reaches `extern c` `mkdir` (via make)</code>. The calls
+are followed once for the whole program, over its call graph.</p>
+<p>Derived code is checked too. <code>derive Json for Signup</code>
+generates <code>Signup.to_json</code> and the other methods, plus copies
+of <code>std.json</code>'s helpers specialized for <code>Signup</code>'s
+fields (<code>std.json.encode_as.for.Signup.</code> then eight hex
+digits of the values it was made for). These are listed and checked with
+it, so a fault that only some field types can cause is reported there.
+An example is an <code>Int</code> field that may exceed what JSON holds
+exactly, with <code>integers = "proven"</code> under
+<code>[json]</code>.</p>
+<h2 id="what-is-checked">What is checked</h2>
+<p>The checks are exactly those that compiled code makes at run
+time:</p>
+<ul>
+<li>a callee's parameter refinements and <code>requires</code></li>
+<li>the refinements of constructed values and assigned fields</li>
+<li>annotated bindings</li>
+<li><code>assert</code></li>
+<li>division by zero</li>
+<li>the function's own result type and <code>ensures</code></li>
+</ul>
+<p>Calls are checked against the callee's contract, never its body,
+which is how modules stay independent. A function passed by name
+(<code>lines.map(line_total)</code>) is checked against one arbitrary
+element of the list.</p>
+<p><strong><code>old</code> in <code>ensures</code>.</strong>
+<code>old e</code> is <code>e</code> evaluated when the function
+started, for <code>mut</code> parameters and <code>mut self</code>.
+Elsewhere in the clause, they mean their values at exit.</p>
+<ul>
+<li><code>verify</code> proves the clause at each exit (the end and
+every early <code>return</code>), with the parameters' values there and
+<code>old</code> read over the values on entry.</li>
+<li>At a call seen through the callee's contract, the <code>mut</code>
+arguments come back as new values of their types, related to the values
+before the call by the <code>ensures</code>, and those values are
+written back.</li>
+<li>A method known only by its contract (a trait method called on a type
+parameter's value) returns the same result for the same arguments. So
+<code>c.total()</code> before and after <code>mut c.incr()</code> are
+related by <code>incr</code>'s contract.</li>
+<li>In compiled code, an unproven <code>ensures</code> with
+<code>old</code> evaluates each <code>old e</code> on entry
+(<code>codegen.keep_olds</code>), keeps it until the check at the exit,
+and shows it in the fault next to the final value:
+<code>(before: len(xs) = 1, after: len(xs) = 1)</code>.</li>
+<li>In the tree, it is <code>Old(Expr)</code>, expression tag 40.</li>
+</ul>
+<p><strong>Assumed contracts.</strong> <code>assumed requires e</code>,
+<code>assumed ensures e</code> and a loop's
+<code>assumed invariant e</code> are verified exactly like the same
+clauses without <code>assumed</code>. Their checks are reported with
+<code>(assumed: not checked when the program runs)</code>, including at
+calls to a callee with an assumed <code>requires</code> or
+<code>ensures</code>.</p>
+<ul>
+<li>A function whose only unproven checks belong to assumed contracts,
+none refuted, is reported <strong>assumed</strong> (<code>≈</code>,
+<code>main.assumed_verdict</code>), naming the contracts.
+<code>--require proven</code> accepts it like other assumed code. Its
+verdict is cached, its proofs are recorded, and the contracts it did
+prove are still dropped from the compiled code.</li>
+<li>The code generator leaves assumed contracts out whatever
+<code>verify</code> found (<code>codegen.assumed_compiled</code>). An
+assumed <code>requires</code> becomes <code>true</code>, so the other
+clauses keep their numbers. <code>--check-assumed</code>
+(<code>run</code>, <code>test</code>) compiles them in, and verify's
+fuzz drivers always check them.</li>
+<li><code>build</code> prints one warning list covering each unproven
+assumed contract and each written contract kept as a run-time check that
+walks a list (<code>walks_list</code>: <code>all</code>,
+<code>any</code>, <code>sum</code>, <code>fold</code>,
+<code>filter</code>, <code>map</code>, <code>count</code>,
+<code>sorted</code>, a comprehension). A call to a function that walks a
+list isn't detected.</li>
+<li><code>assumed</code> is a keyword only before <code>requires</code>,
+<code>ensures</code> and <code>invariant</code>.</li>
+<li>In the tree, it is <code>Assumed(Expr)</code> around the clause's
+condition, expression tag 41.</li>
+</ul>
+<p><strong>Refinements and contracts make the same checks.</strong> A
+parameter's refinement is checked where a <code>requires</code> is (at
+each call, and assumed in the body), and a result's where an
+<code>ensures</code> is. That is why <code>strata check</code> asks for
+single-value facts as refinements and keeps contracts for relations:
+moving a fact changes no verdict. A <code>requires</code> that names one
+parameter, an <code>ensures</code> that names only <code>it</code> or
+one element of a tuple result, and a refinement that names another
+parameter are warnings, which <code>strata fix</code> rewrites. Named
+results (<code>-&gt; (next: Q, added: Natural)</code>) are read in
+<code>ensures</code> as the tuple's elements (<code>next</code> is
+<code>it.0</code>) and reported by name.</p>
+<h2 id="how-the-encoding-works">How the encoding works</h2>
+<p>The prover lives in <code>compiler/smt</code>. It executes the body
+symbolically, with values as SMT terms.</p>
+<p><strong>Datatypes.</strong> Records, sums, tuples and unions are SMT
+datatypes (<code>declare-datatypes</code>). A parameter's outer level is
+its fields. A part that is itself structured is a single term of its
+type's datatype, opened through the datatype's selectors the first time
+a field is read or a pattern looks inside. A value of a large recursive
+type, such as a syntax tree, therefore costs only what the function
+reads of it. The solver knows the datatype axioms by itself: equal
+values have equal parts, different constructors make different values,
+and a value is never one of its own parts (<code>t != t.left</code> is
+proven). A type's refinements are a predicate on the term, defined for
+each term the code opens. A list inside a datatype value is a term of a
+list sort, with its length and items as functions of the term.</p>
+<p><strong>Lists.</strong> A list is known by its length and by how its
+elements were produced: a checked type, a literal, <code>range</code>,
+<code>filter</code>, <code>map</code>, <code>+</code>,
+<code>push</code>, or a part of another list. Elements are tracked
+position by position where possible. <code>all(xs, p)</code> is proven
+on an arbitrary element and, once known, gives <code>p</code> for every
+element the code reads.</p>
+<p><strong>Unions.</strong> A value of a union
+(<code>Square | Circle</code>) is a tag saying which member it holds,
+plus a value for each member. A member value passed where the union is
+expected, or branches returning different members, are combined into
+one. A <code>match</code> arm narrows it to its member.</p>
+<p><strong>Control flow.</strong> Branches are merged with
+<code>ite</code>. A loop keeps, for the variables it changes, only their
+declared types and its invariants, inferred or written. After a
+<code>while</code>, it also knows the condition is false, unless a
+<code>break</code> exited.</p>
+<p><strong>Queries.</strong> Each check becomes the question "can its
+negation be true under what is known here?", sent to the solver (Z3 or
+cvc5) as SMT-LIB text. <code>unsat</code> means proven. <code>sat</code>
+comes with a model, which becomes the counterexample. Debug flags
+(<code>--smt</code> and <code>--obligations</code> take the functions
+<code>verify</code> would ask the solver about, for the same selection,
+implementations' methods and laws included; termination is analysed only
+for what they reach):</p>
+<ul>
+<li><code>verify --smt</code> prints the queries.</li>
+<li><code>verify --obligations</code> prints each obligation with the
+solver's answer (<code>proven</code>, <code>refuted</code> or
+<code>unknown</code>), without running anything.</li>
+<li><code>verify --termination</code> prints each function's termination
+verdict and whether contracts may see through it.</li>
+<li><code>verify --fuzz</code> prints the fuzzer's verdict alone, with
+no solver.</li>
+</ul>
+<p><strong>Dicts and sets.</strong> A dict is an SMT array from each key
+to an <code>Option</code> of its value, and a set is an array from each
+item to a <code>Bool</code>. Each has its size as a function of the
+array.</p>
+<ul>
+<li><code>get</code>, <code>contains</code>, <code>len</code>,
+<code>insert</code>, <code>remove</code>, literals, and set
+<code>union</code>, <code>intersection</code> and
+<code>difference</code> are array terms (<code>select</code>,
+<code>store</code>, a constant array for <code>{}</code>).</li>
+<li>The size changes by one when an <code>insert</code> adds a new key
+or a <code>remove</code> deletes an existing one. These are facts about
+each operation, with no quantifier.</li>
+<li>Two dicts are equal when they have the same entries, so
+<code>b == old b</code> holds after a function that puts back what it
+took out.</li>
+<li>A <code>for</code> over a dict's entries or a set's items reads each
+from the array.</li>
+<li>A value read from a dict is valid for the dict's value type (a
+<code>Dict[Int, Loc]</code> whose <code>Loc</code> has
+<code>price &gt; 0</code>), because each operation carries the dict's
+validity to the next.</li>
+<li><code>keys</code>, <code>values</code>, <code>set(xs)</code> and
+<code>dict(pairs)</code> of a non-literal list are known only by their
+sizes.</li>
+<li>A counterexample shows an input dict or set as a literal of its
+first entries (<code>Set[String] { "x", "" }</code>).</li>
+</ul>
+<p><strong>Unmodelled values.</strong> Anything not modelled becomes an
+unknown value. This includes positions after <code>filter</code> and
+<code>sort</code>, most higher-order builtins, and unions whose members
+can share a shape (<code>List[Int] | List[String]</code>) or include a
+type parameter. An unknown value can only make a proof fail, never make
+a false proof succeed, and the reason is kept for the report.
+<code>Int</code> is a mathematical integer, as at run time.</p>
+<p><strong>Strings.</strong> An SMT string is a sequence of code points,
+so <code>len(s.code_points())</code> is its exact length. String
+positions are byte offsets. <code>byte_len(s)</code> is a function of
+the string known to lie between its number of code points and four times
+that, and equal to it on an ASCII string. <code>byte_slice</code>,
+<code>index_of</code> and a match's position are exact on ASCII strings
+and bounded on others, so refinements on lengths and positions stay
+provable.</p>
+<ul>
+<li>Modelled exactly: <code>+</code>, <code>contains</code>,
+<code>starts_with</code>, <code>ends_with</code>, <code>chars</code>
+(its length, and each element one character), <code>replace</code> with
+a non-empty pattern, <code>to_string</code> of an <code>Int</code>,
+<code>Bool</code> or <code>String</code>, and
+<code>is_digit</code>.</li>
+<li><code>replace</code> with an empty pattern is unknown, because it
+puts the replacement around every character, which SMT's
+<code>replace_all</code> doesn't do.</li>
+<li><code>parse_int</code> is exact for digits with an optional
+<code>-</code>, and for strings with no digit (<code>None</code>). Other
+forms (whitespace, <code>+</code>, <code>_</code>) are unknown.</li>
+<li><code>trim</code> keeps only a length bound.</li>
+<li><code>to_upper</code>, <code>to_lower</code>, <code>is_alpha</code>,
+<code>split</code>, <code>lines</code>, <code>repeat</code> and
+<code>reverse</code> are unknown.</li>
+<li><code>chr</code> checks that its argument is a character, and
+<code>ord</code> that its argument is one character.</li>
+</ul>
+<p><strong>Regular expressions.</strong>
+<code>matches(s, "regex")</code> becomes a regular-expression constraint
+with <code>std.regex</code>'s semantics;
+<code>std.regex.smt_model</code> builds the prover's model. Strata
+regexes are Unicode regexes: <code>\d</code> is any decimal digit,
+<code>\w</code> and <code>\s</code> are Unicode classes,
+<code>\p{..}</code> works, <code>.</code> is any character except
+<code>\n</code>, and <code>(?i)</code> is Unicode case folding.</p>
+<ul>
+<li>The pattern is parsed by <code>std.regex</code> and translated
+exactly: literals, classes, groups, alternation, repetition, and
+<code>^</code> and <code>$</code> at the very start or end.</li>
+<li>Word boundaries, multi-line anchors and anchors elsewhere are
+unknown.</li>
+<li>Z3 can't decide classes with hundreds of ranges (<code>\w</code>,
+<code>\p{L}</code>, Unicode <code>\d</code>), so such a class is bounded
+from both sides: <code>matches</code> is true on a subset of its ranges
+and false outside a superset.</li>
+<li>When one string is matched against two patterns, the relation
+between their languages (inclusion or disjointness) is computed exactly
+from the patterns' automata and added as a fact. So <code>\d{3}</code>
+implies <code>\d+</code>, and <code>[a-z]+</code> implies
+<code>\w+</code>.</li>
+</ul>
+<p><strong>Strings past U+2FFFF.</strong> SMT-LIB strings hold the code
+points U+0000 to U+2FFFF; both Z3 and cvc5 stop there. Strata strings go
+up to U+10FFFF, so a proof about strings covers only strings whose
+characters are all at most U+2FFFF. A string literal with a later
+character (planes 3 to 16: rare CJK, tags, private use) is unknown. The
+cross-check, which runs proven functions on generated inputs, covers the
+rest.</p>
+<p><strong>Helpers in contracts.</strong> A contract can call an
+ordinary function, as in <code>type Digit = Int where small(it)</code>
+with
+<code>fn small(n: Int) -&gt; Bool { 0 &lt;= n &amp;&amp; n &lt; 10 }</code>.
+Inside a contract, a helper that terminates and can't fail is seen
+through: its body is used, not only its contract. A large body (2000
+bytes of SMT or more), or one that calls a recursive helper (below), is
+stated once in each query that uses it, as an SMT definition
+(<code>define-fun</code>) that each use applies; a helper whose
+<code>ensures it == e</code> says what it gives is defined by
+<code>e</code>. A helper that calls a recursive one is seen through too.
+A small body is used at each call, as is one over lists, dicts or sets
+(what is known of their elements is stated where the code reads them,
+which a definition would hide) and one that isn't a single term of its
+parameters (it makes values the solver knows nothing about, such as a
+dict's entries, <code>set</code> or <code>filter</code>). So
+<code>fn zero() -&gt; Digit { 0 }</code> is proven and
+<code>fn ten() -&gt; Digit { 10 }</code> is refuted. A helper that may
+not terminate is never seen through, because unfolding it could let the
+solver prove false things. A helper marked <code>terminates</code> is
+seen through, and the proof records that it relied on the mark.</p>
+<p><strong>Spec functions.</strong> A function of the program's own (not
+core's or std's) that runtime code never calls, only contracts and
+proofs, that a lemma names, and whose body quantifies or makes a set
+(<code>all</code>, <code>any</code>, <code>count</code>,
+<code>filter</code>, <code>set</code>, a comprehension) is a spec
+function, found without a keyword: examples/tasks'
+<code>tasks_kept</code>, <code>new_pending</code>,
+<code>all_locked</code>. Outside a proof, a call of one is a symbol of
+its arguments: two calls on equal arguments are equal, in the function's
+queries, a lemma's and an <code>assert … by</code>'s, so a lemma's
+<code>ensures tasks_kept(a, b)</code> is the
+<code>tasks_kept(a, b)</code> a loop invariant states. Its body is seen
+through only in a proof: a lemma, a law, and an
+<code>assert … by</code>'s condition and steps, where the body's
+quantifiers stay in small queries. In a function's own queries what is
+known of it comes from the lemmas its proofs call. A helper no lemma
+names, and a small helper with no quantifier (<code>holds</code>,
+<code>after_attempt</code>), is seen through as before: the proofs
+written without lemmas need that. Any function seen through its contract
+is also one function of its arguments: equal arguments, equal
+results.</p>
+<p>A written loop <code>invariant</code> sees through helpers the same
+way (<code>invariant head_first(steps, orders)</code>).</p>
+<p>A function given to <code>all</code>, <code>any</code>,
+<code>filter</code> and the like is read as a contract would read it, so
+the helpers it calls are seen through. A call of the function being
+checked is the exception: in the function's own code it is known by its
+contract, as a recursive call made directly is
+(<code>if ms.all(m -&gt; refn(types, m, lit, fuel - 1) == Plain)</code>
+in <code>compiler/contracts</code>). Seen through, its body would be
+seen through again at each element the function is applied to,
+nested.</p>
+<p>A recursive helper that calls only itself, terminates and can't
+otherwise fail (<code>fn count(t: Tree) -&gt; Natural</code>,
+<code>find</code> down a search tree) becomes an SMT function of its
+arguments inside a contract. Its body is stated once in each query that
+uses it, as an SMT definition whose recursive calls are applications of
+the function. At each use, the application is said equal to that
+definition's, and so are the recursive calls inside it, two levels deep,
+each with the helper's contract. The same arguments therefore give the
+same result wherever it is called. A contract about the helper is then
+proven using the helper's own contract at its recursive calls. For
+example,
+<code>ensures count(it.0) == count(t) + if it.1 { 1 } else { 0 }</code>
+is proven for an AVL tree's insertion, rotations included. std's
+<code>SortedDict</code> and <code>SortedSet</code> state their sizes and
+what <code>insert</code> and <code>remove</code> find this way.</p>
+<p><strong>Lists in contracts.</strong></p>
+<ul>
+<li>Elements are known by position where the list's construction allows
+it: a parameter, a literal, a concatenation, a slice.</li>
+<li>At a loop's head, a list the loop changes is any valid list of its
+declared type (<code>mut q: List[Resting]</code>). Each element taken
+(<code>o := q[i]</code>) is therefore a valid <code>Resting</code>, and
+facts about its fields
+(<code>o.remaining - min(r, o.shown) &gt;= 0</code>) are proven.</li>
+<li>Two lists the code compares
+(<code>invariant n == 0 ==&gt; q == orders</code>), once known equal,
+agree at the positions the code reads from either. The facts are made
+only at those positions, with no quantifier.</li>
+<li><code>all</code> and <code>any</code> nest.
+<code>all(0..len(ms), i -&gt; … any(0..i, j -&gt; …))</code> is proven
+for one call whose result is appended to a conversation of that type.
+Several such calls are not yet cheap (see IDEAS.md).</li>
+<li><code>sum(xs)</code>, <code>sum(xs.map(f))</code> and
+<code>fold(xs, init, (acc, x) -&gt; acc + e)</code> are modelled by how
+the list was produced: a literal's elements, the two parts of a
+concatenation (so <code>sum(xs + [x]) == sum(xs) + x</code>), and the
+positions a slice takes from its source
+(<code>sum(xs[..k]) + sum(xs[k..]) == sum(xs)</code>). Any other list
+has its own prefix-sum function, 0 at 0, and a slice's sum is the
+difference of two of its values.</li>
+<li>Bounds on the elements carry over to a sum: at least 0 when no
+element is negative, at least the length when each is at least 1, and at
+most (or at least) the length times <code>m</code> when a fact about
+every element (<code>all(xs, x -&gt; x &lt;= m)</code>) gives one.</li>
+<li><code>fold</code> with any operator other than <code>+</code> is not
+modelled.</li>
+</ul>
+<h2 id="termination">Termination</h2>
+<p><code>verify</code> also reports whether each function always
+finishes.</p>
+<p><strong>terminates</strong>, when shown automatically:</p>
+<ul>
+<li><p>No recursion, and only <code>for</code> loops.</p></li>
+<li><p>A <code>while a &lt; b</code> loop (also <code>&lt;=</code>,
+<code>&gt;</code>, <code>&gt;=</code>, <code>!=</code>) whose bound
+<code>b - a</code> the solver proves decreases on every pass that
+doesn't end the loop. Candidate bounds come from the condition's
+comparisons (joined by <code>&amp;&amp;</code> or <code>||</code>), then
+from the comparisons the body tests (<code>if</code> and inner
+<code>while</code> conditions over variables known before the loop), up
+to 4. Each is tried alone, then in pairs compared lexicographically,
+which finds loops where one quantity decreases while the ones before it
+stay the same. Examples: <code>(n - i, m - j)</code> for
+<code>while i &lt; n { if j &lt; m { j += 1 } else { i += 1; j = 0 } }</code>,
+and <code>(len(a) - i, len(b) - j)</code> for a merge's
+<code>while i &lt; len(a) &amp;&amp; j &lt; len(b)</code>.</p></li>
+<li><p>A <code>while</code> or <code>loop</code> with a
+<code>decreases</code> clause whose measure the solver proves decreases
+on every pass (below).</p></li>
+<li><p>Recursion where some argument is a smaller piece of a parameter,
+taken apart by a <code>match</code>
+(<code>[_, ..rest] =&gt; 1 + length(rest)</code>).</p></li>
+<li><p>Recursion with a measure: an integer expression of the parameters
+that the solver proves is non-negative at each recursive call and
+smaller for the call's arguments. These candidates are tried
+automatically:</p>
+<ul>
+<li>each integer parameter (<code>fact(n - 1)</code>,
+<code>gcd(b, a % b)</code>)</li>
+<li>the length of each list or string parameter
+(<code>total(drop(xs, 1))</code>)</li>
+<li>for each comparison in the body, the distance between its sides
+(<code>100 - n</code> in <code>up(n + 1)</code> under
+<code>n &lt;= 100</code>, <code>hi - lo</code> in a binary search)</li>
+<li>pairs of these, compared lexicographically (<code>(m, n)</code> for
+Ackermann's function)</li>
+</ul>
+<p>A function with a <code>decreases</code> clause has that measure as
+its only candidate.</p></li>
+</ul>
+<p>In every case, everything the function calls must terminate too.</p>
+<p><strong>may not terminate</strong>, with the reason: a
+<code>loop</code> without a <code>decreases</code> clause, other
+recursion, mutual recursion, a <code>decreases</code> measure not shown
+to decrease, or a call to such a function.</p>
+<p><strong>assumed</strong>: the function is marked
+<code>terminates</code>, after its contract:
+<code>fn f(x: Int) -&gt; Int terminates { … }</code>. Its callers
+terminate only if it does.</p>
+<p><strong><code>decreases</code> clauses.</strong> When no candidate
+works, the measure can be written: <code>decreases e</code> on a
+<code>while</code> or <code>loop</code>, on its own line between the
+header and the body (like <code>invariant</code>), or on a recursive
+function, next to <code>requires</code> and <code>ensures</code>.</p>
+<ul>
+<li><code>e</code> is an <code>Int</code> expression or a tuple of them
+compared lexicographically. With
+<code>decreases (left, len(book.orders))</code>, each pass either lowers
+<code>left</code>, or keeps it and lowers the other.</li>
+<li>The deciding component must be at least 0 before the pass or call
+and lower after it, and the components before it must satisfy the
+same.</li>
+<li>A loop or function has at most one clause. A <code>for</code> loop
+takes none, since it always ends.</li>
+<li>It is a check like any other. <code>verify</code> proves it at the
+end of each pass (<code>decreases </code>(a,
+b)<code>after a pass of</code>while
+…<code>), including at each `continue` that doesn't exit, and at each recursive call (`decreases `(m, n)` at a call of `ack</code>),
+using the parameters' entry values and the call's arguments. The
+termination verdict uses it as the only candidate
+(<code>terminates: </code>while …<code>ends: its</code>decreases (a,
+b)<code> measure goes down on every pass</code>).</li>
+<li>When not proven, it is checked at run time, like
+<code>invariant</code>. A loop's measure is saved at the start of a pass
+and compared at the next
+(<code>decreases failed: </code>k<code>did not go down in a pass of</code>while
+i &gt; 0<code> (before: 3, after: 3)</code>). A recursive function's
+measure is computed on entry and compared with the arguments' measure at
+each recursive call. The code generator's functions are
+<code>decreases_start</code>, <code>decreases_pass</code>,
+<code>decreases_entry</code> and <code>decreases_call</code> in
+<code>compiler/codegen</code>. A solver counterexample is therefore run
+and confirmed, and a loop with a wrong measure stops with a fault
+instead of running forever. The verdict then says
+<code>may not terminate: … its </code>decreases
+…<code> was not shown to go down on every pass (it is checked when the program runs)</code>.</li>
+<li>In the tree, a loop's clause is a <code>Decreases</code> statement
+among the first statements of its body, with its
+<code>invariant</code>s. A function's clause is the first statement of
+its body. Both are printed where they were written.</li>
+</ul>
+<p><code>verify NAME</code> analyses termination only for what the
+selected functions reach, since a function's verdict depends only on
+what it calls. Checking one function therefore doesn't pay for every
+loop in the program and std.</p>
+<h2 id="policies">Policies</h2>
+<p>A package's <code>strata.toml</code> states what <code>verify</code>
+requires. Each rule is a list of modules: <code>"*"</code> for all of
+them, <code>"main"</code> for the root module, and a module includes the
+modules below it.</p>
+<pre class="toml">[verify]
+proven = [&quot;core&quot;]        # every check proven, not just fuzzed
+terminates = [&quot;*&quot;]       # every function shown (or marked) to terminate
+no_recursion = [&quot;core&quot;]  # no recursion at all, even recursion that terminates</pre>
+<ul>
+<li>Recursion is allowed unless <code>no_recursion</code> forbids
+it.</li>
+<li>A run that breaks a rule fails and lists each violation.</li>
+<li><code>proven</code> accepts assumed code, and the run lists
+everything it accepted that way.</li>
+<li><code>verify --require proven,terminates,no-recursion</code> applies
+the same rules to everything checked, in a package or not.</li>
+<li>Loading the package fails if a rule names a module it doesn't
+have.</li>
+</ul>
+<h2 id="testing-what-the-solver-cant-prove">Testing what the solver
+can't prove</h2>
+<p><strong>Cross-check.</strong> A proven function that terminates is
+still run on a few generated inputs: <code>--cross-check N</code>, 20 by
+default, 0 to disable. If one fails, the prover was wrong, and
+<code>verify</code> reports a failure <em>found by the cross-check</em>,
+flagged as a prover bug. Each run has a step budget. A run that exceeds
+it, or overflows the stack, proves nothing either way and is set aside,
+since proven code can still be far too costly to run (Ackermann's
+function, for example).</p>
+<p><strong>Inputs built by the program.</strong> A strong
+<code>requires</code> rejects most random inputs: of 800 random order
+books, 12 met <code>requires book_ok(b)</code>. Under a
+<code>requires</code>, an argument whose type is one of the program's
+records or sums is therefore usually built the way the program builds
+one.</p>
+<ul>
+<li>In three cases out of four, the fuzz driver calls a builder: one of
+the program's functions that returns the type without taking one
+(<code>empty_book()</code>). It then calls a stepper up to 10 times, or
+not at all. A stepper takes the value <code>mut</code>
+(<code>new_order(mut b, c)</code>) or takes it and returns a new one
+(<code>insert(l, p, o) -&gt; Ladder</code>). Arguments are generated.
+The fourth case is generated randomly.</li>
+<li>A step whose <code>requires</code> doesn't hold on its arguments is
+skipped.</li>
+<li>When some builders or steppers have an <code>ensures</code>, only
+those are used, since a function that merely hands back a value from a
+random input rarely preserves an invariant.</li>
+<li>Never used: the function being fuzzed, generic functions,
+<code>extern c</code> functions, std's and core's functions, and
+functions with a parameter for which no value can be generated (a
+capability).</li>
+<li>The built value is still checked against the <code>requires</code>
+when the function is called, so a builder or stepper that breaks the
+invariant only costs a discarded case.</li>
+<li>A fault while building (a builder's own <code>requires</code> unmet,
+a bug in a stepper) happens in a separate frame
+(<code>strata_fuzz_build</code>) and discards the case. The stepper's
+own verdict reports its bugs.</li>
+<li>The count stays accurate: "200 cases, 69 discarded by
+<code>requires</code>" includes both kinds of discard.</li>
+<li>On the order book, the engine's handlers went from 12 cases (788
+discarded) to 200 (69 discarded, nearly all random ones), and the
+ladder's from 200 cases (278 discarded) to 200 (36 discarded).</li>
+<li>If the driver can't be compiled with the builders (for example, a
+stepper that doesn't compile), it is compiled without them.</li>
+</ul>
+<p><strong>Inputs from the solver.</strong> Random values rarely satisfy
+some types, such as a list of consecutive integers, or a record whose
+indices must stay within its own list. When the fuzzer can't generate
+inputs ("could not generate a value", or every input broke the
+<code>requires</code>), the solver generates them. It looks for values
+that satisfy the parameters' types and the <code>requires</code>, with
+lists of at most 6 elements. Up to 20 of them, each different from the
+previous ones, are run as the fuzzer's cases. A failure is reported as
+<em>found by the fuzzer, on inputs from the solver</em>:</p>
+<pre class="output">✗ last                     Ensures violation (found by the fuzzer, on inputs from the solver)
+    input:   [-1, 0, 1, 2]</pre>
+<p><strong>Order of work.</strong> The solver runs first and the fuzzer
+second, so every result is the same from run to run. The cross-check can
+therefore detect a prover bug.</p>
+<h2 id="caching">Caching</h2>
+<p><strong>Verdicts.</strong> Each check's verdict is kept between runs
+in the cache (<code>~/.cache/strata/verify-strata/checks/</code>, moved
+by <code>STRATA_CACHE</code>), one file per check. Each file is written
+whole and renamed into place, so concurrent runs can share them safely.
+The key includes:</p>
+<ul>
+<li>the check's name</li>
+<li>the closure hash of its definition, covering everything it depends
+on, read from the module files' headers</li>
+<li>the number of cases and of cross-checked cases, and the seed</li>
+<li>the solver's name and version</li>
+<li>std's, core's and the prelude's hashes</li>
+<li>the <code>strata</code> binary (its SHA-256), so a rebuilt compiler
+checks again</li>
+</ul>
+<p>A changed definition is checked again, along with what depends on it,
+and nothing else is. A cached verdict is printed like a fresh one,
+followed by <code>(cached)</code>, and <code>--require</code> and
+<code>[verify]</code> apply to it the same way. <code>--no-cache</code>
+checks everything again and stores the new verdicts.</p>
+<p>A verdict where the solver gave up is cached, because the solver's
+resource limit is deterministic and it would give up again. Each query
+asks the solver why it gave up. A verdict where the solver timed out
+(the 20-second backstop, which a busy machine may hit), gave no answer,
+or gave no reason is not cached.</p>
+<p><strong>Proofs.</strong> A proof is also stored by what it relies on
+(<code>verify-strata/proofs/</code>): the check's own code, the
+interface (signature and contract) of each callee seen only through its
+contract, and what that contract names (not what the callee's body
+calls), the code of each callee seen through, and everything else it
+reaches through code. The number of cases is not part of the key. An
+implementation counts by its parts (<code>store.impl_parts</code>): a
+check of one of its methods, of a default method of its trait or of a
+law relies on that part, the implementation without its methods (its
+trait, type, models) and the parts of the methods it calls, not on the
+others. A trait counts by its parts too: its header (name, type
+parameters, supertraits, models, invariants), each method's signature
+and contract (a default's body left out), each law. An implementation's
+method relies on its trait's part of that method and of the methods it
+calls; a default method it takes relies on that default's body. Any
+other definition that calls an implementation's methods relies on those
+parts and that header, not on the whole implementation; one that calls a
+trait's methods relies on the trait's header, those methods' parts and
+its implementations' parts of them. So a change to one trait method's
+contract checks again that method of each implementation and what sees
+it. A method the prover sees only by its contract
+(<code>Methods.impl_seen</code>) counts by its signature and contract,
+followed only to what they name, as a function does. So a change to one
+method's body checks again only that method, and a change to its
+contract also what calls it. The verdicts' and the certificate's keys
+count implementations the same way. When a callee's body changes but its
+contract doesn't, its callers' proofs are kept and only their
+cross-checks run again, since the cross-check runs the callees.
+<code>--proofs FILE</code> stores the record elsewhere.
+<code>build</code> verifies into a record of its own, started empty, and
+keeps it as the program's record afterwards: what it leaves out is what
+verifying these sources proves, never what earlier runs (a selection,
+other settings) left in the record. A definition not verified in a run
+keeps its record while its code is unchanged.
+<code>compiler proofs FILE</code> prints the current proofs, in the form
+<code>codegen --proofs</code> reads, including the entry checks every
+caller proved (<code>entry F argument P</code>,
+<code>entry F requires I</code>). Those are the checks that
+<code>build</code> and <code>run</code> leave out.</p>
+<p><strong>The certificate.</strong> A package's verdicts are also
+written to <code>strata.proofs</code> in its folder, committed with its
+code, so a fresh clone knows what is proven without a cache. It is text,
+one line per check, sorted, so it diffs and merges line by line: the
+check's label, its key, the closure hash of its code, what proved its
+checks, and its verdict (proven, fuzzed, refuted, assumed, skipped, with
+the checks it covers), escaped onto one line. What proved them is
+<code>static N</code> for the checks true for all values, proven with no
+solver query, and <code>z3 N</code> for those Z3 proved
+(<code>static 1, z3 2</code>), or <code>-</code> when none is proven.
+Lemmas, <code>assert … by</code> and <code>calc</code> steps are proven
+by Z3 too: there is no proof kernel yet. Nothing else is in it: no
+terms, no solver text. The key is the SHA-256 of the check's label, what
+its proof relies on (as for the proofs above: its own code, the contract
+of each callee seen only through its contract, followed only to what
+that contract names, and the code of each callee seen through), the
+settings (cases, cross-checks, seed, the solver's version, std, the
+package's <code>[verify]</code>), the compiler's release version and the
+prover's version (<code>prover_version</code> in compiler/main, raised
+by hand when a change to the prover could change a verdict). Neither the
+<code>strata</code> binary, the solver's path nor the package's folder
+is in it (paths in the package's settings are written from its folder),
+so a rebuilt compiler of the same release, another machine, or a clone
+in another folder reads the same lines. <code>verify</code> reads it
+after the cache: a line whose key is the check's key now is taken as is,
+shown <code>(cached)</code>. When the closure hash differs too (a
+callee's body changed, its contract didn't), a proven line is kept and
+only its cross-check runs again, since the cross-check runs the callees;
+a fuzzed or other verdict, which came from running that code, is checked
+again. Everything else is checked, and the file is rewritten with this
+run's lines (a selection keeps the other lines). <code>build</code>'s
+runs only read it. <code>--recheck</code> ignores the file and the
+cache, and checks everything; deleting the file does the same for the
+file.</p>
+<p>What the file trusts is whoever committed it: a line is a claim that
+this compiler proved that check of that code, not a proof the reader can
+check again. Its keys tie it to the code: a changed definition, or a
+change to what its proof relies on, gets a new key, so it never keeps an
+old verdict, and another release or prover version matches no line.
+Builds leave out the checks its proven lines name, as they do the
+cache's.</p>
+<p><strong>Loop findings.</strong> Termination's findings for each
+function's loops are stored the same way
+(<code>verify-strata/loops/</code>). That includes std's own functions
+(a loop's bound, a recursion's measure), keyed by the code involved.
+Functions generated from std for a program
+(<code>std.json.encode_as.for.Signup.…</code>) belong to the program and
+are analysed every time.</p>
+<p><strong>Status.</strong> Each definition's status (the worst verdict
+among its checks) is stored in <code>verify-strata/status/</code> by
+closure hash, for viewers. <code>compiler verdicts FILE</code> lists
+them. <code>strata diff</code> reads each definition's latest verdict
+from <code>STRATA_VERDICTS</code> if set, otherwise from
+<code>&lt;git common dir&gt;/strata/verdicts</code> (shared by every
+worktree), otherwise from the cache.</p>
+<p>Fuzz drivers are compiled only for definitions with a check to
+run.</p>
+<h2 id="the-verifier">The verifier</h2>
+<p><code>strata verify</code> runs the verifier in
+<code>compiler/main</code> (<code>compiler verify</code>) on a script
+(<code>--file</code>) or on the package around the current folder.</p>
+<ul>
+<li>The program is checked first, as <code>strata check</code> checks
+it. If it has errors, they are printed and nothing is verified.</li>
+<li>A selection (<code>verify NAME</code>, <code>prefix*</code>,
+<code>module:m</code>, <code>slice:NAME</code>, a module's name, or a
+method's: <code>memory.MemQueue.claim</code> checks only that method of
+its implementation) chooses which definitions are checked, and the
+package's <code>[verify]</code> rules apply.</li>
+<li>It checks functions, a type's inherent methods, implementations'
+methods (through wrappers that call them), laws, and the copies a
+<code>derive</code> generates.</li>
+<li>Proofs come from <code>compiler/smt</code>, and fuzz drivers from
+<code>compiler/codegen</code>, run in the compiler's own JIT.</li>
+<li><code>build</code> verifies first
+(<code>compiler verify --quiet</code>), printing one line on stderr
+about the checks not verified before.</li>
+<li>A call to an <code>extern c</code> function is assumed through its
+contract.</li>
+<li>It loads only the std definitions the program reaches, and builds
+and loads a package's <code>[native]</code> C for the code it runs.</li>
+</ul>
+<p><strong>Parallelism.</strong> <code>--jobs N</code> checks N
+functions at once, with at most N solver processes (default:
+<code>STRATA_JOBS</code>, else the cores, at most 4; past 4 the wall
+time hardly falls and CPU time rises). A function's obligations are
+split into pieces, an even share for each process and at least 16 each;
+a piece is one solver script, each obligation between <code>push</code>
+and <code>pop</code>. The pieces are joined back in order, so the output
+doesn't depend on N.</p>
+<ul>
+<li>Z3 stays running, N processes for the whole run, and each script is
+sent after <code>(reset)</code> with its limits set again. Starting Z3
+takes longer than most queries, so it is paid once per process. A script
+already answered in the run isn't sent again.</li>
+<li>A solver that is a script, or that doesn't answer a command as it
+reads it, gets one process per script instead.
+<code>STRATA_SOLVER_POOL=0</code> forces this.</li>
+<li><code>STRATA_SOLVER_LOG=FILE</code> writes one line per script: its
+time, flags, size, hash and first answer.</li>
+<li><code>STRATA_SOLVER_DUMP=DIR</code> writes each script asked as
+<code>DIR/HASH.smt2</code>, then the solver's output as
+<code>; out:</code> comments. A function's batch and single queries
+start with <code>; fn NAME</code> (only while dumping, so scripts and
+their hashes are otherwise the same).
+<code>tools/obligation_theories.py</code> reads these dumps.</li>
+<li>Termination's loop bounds and recursion measures are found the same
+way.</li>
+<li>Each query bounds the string lengths it uses below 2^64. Without
+that bound, Z3 tries to build a string of 10^308 characters to refute
+<code>len(s) &lt; 10^308</code>.</li>
+</ul>
+<p><strong>Loop-invariant searches.</strong> <code>verify</code> and
+<code>build</code> encode with <code>Methods.search</code> 0: each loop
+gets its derived invariants (<code>smt.loop_facts</code>) and its
+written ones, and a loop whose search is left out is noted
+(<code>Vc.skipped</code>, <code>Vc.skipped_loops</code>: the checks made
+before it and up to the end of its body, its head and the variables it
+changes). A check not proven in or after such a loop gets a hint naming
+the loop and the variable, and <code>strata fix NAME</code>
+(<code>main.loop_hint</code>); termination's "no bound was shown to go
+down" gets one too (<code>termination.analyze_with</code>). Verdicts,
+proofs and termination findings are cached under keys that say so
+(<code>loops derived</code>).</p>
+<p>The search runs in <code>verify --find-invariants BY</code>
+(<code>main.find_invariants</code>), which <code>strata edit</code> (the
+changed functions and implementations with loops,
+<code>main.loop_functions</code>) and <code>strata fix</code>
+(<code>main.fix_loops</code>) run through
+<code>main.search_invariants</code>, from Strata's home, with no check
+of the program, no fuzzing and no report. The chosen functions with
+loops are encoded with search 0, then a function with a check failing
+after a skipped loop is encoded again with the candidates naming the
+failing checks' words (<code>search</code> 1), then with all of them
+(<code>search</code> 2) (<code>main.solved_together</code>); termination
+encodes a function whose loop isn't shown to end again with the search
+(<code>Analysis.found_loops</code>). Each loop's inference
+(<code>smt.while_loop</code>) records what it found and what its search
+cost (<code>LoopFound</code>, <code>searched</code>): Z3's resource
+units, from <code>(get-info :rlimit)</code> after each search query, and
+the time.</p>
+<ul>
+<li>Every invariant a search found (<code>found_by_search</code>) is
+written into the program as <code>invariant</code> clauses
+(<code>main.write_found</code>, <code>main.with_found</code>; a
+function's loops and an implementation's methods'). This is one edit:
+the changed module files are re-encoded, and each changed definition is
+written, parsed and resolved again, and kept only if it produces the
+same tree. The exit code says whether anything was written (0, else
+3).</li>
+<li>A value before the loop (<code>$entry_x</code>) is named in code by
+<code>main.entry_forms</code>. It is the expression <code>x</code> was
+set to just before the loop, when that expression uses only variables
+that neither the loop nor the statements since change
+(<code>value_before</code>). Otherwise it is a binding
+<code>start_x := x</code> added just before the loop.</li>
+<li>When the package was opened from its folder, the edit is logged
+(<code>"by":"edit"</code> or <code>"by":"fix"</code>) and committed
+(<code>--log</code>).</li>
+<li>Every search query is a job flagged <code>budget</code> in
+<code>c/solver.c</code>. The run's budget (default 2,000M units,
+<code>search_budget</code>; <code>solver_budget</code>) is charged the
+units each script actually used; an answer from the run's memo costs
+nothing. Once the budget is used up, a search is answered
+<code>budget</code> without running, and the loops left are reported
+(<code>search_notes</code>).</li>
+<li>A loop with written invariants asks its inference questions as
+<code>probe</code>s, 0.5M units each, stopping at the first unanswered
+one.</li>
+</ul>
+<h2 id="solvers">Solvers</h2>
+<p><code>z3</code> is found on the <code>PATH</code>.
+<code>STRATA_SOLVER</code> names another solver binary, for example
+<code>STRATA_SOLVER=cvc5</code>. A solver whose <code>--version</code>
+names cvc5 is run with cvc5's flags, and any other is run like Z3. Both
+get the same SMT-LIB queries. Without a solver, everything is
+fuzzed.</p>
+<p>Each query has a deterministic resource limit instead of a timeout
+(<code>rlimit</code> for Z3, <code>--rlimit-per</code> for cvc5), with a
+20-second time limit only as a backstop, so results can be cached by
+content hash. A proof gets 2M Z3 units, a tenth of what a model search
+gets (inferring loop invariants, generating inputs). Every proof in std,
+the examples and the compiler takes under 0.5M. A query that exceeds the
+limit is reported as "the solver gave up", and the fuzzer looks for a
+counterexample. The solver's version is part of the cache key.</p>
+<p>The test suite passes with either solver. cvc5 has no Homebrew
+formula; install it with
+<code>brew tap cvc5/cvc5 &amp;&amp; brew install cvc5</code>, or from
+its releases.</p>
+</article>
+<nav class="on-this-page"></nav>
+</div>
+<script src="/highlight.js"></script><script src="/nav.js"></script>
+</body></html>

@@ -1,0 +1,661 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The binary format · Strata</title><link rel="stylesheet" href="/style.css"></head><body>
+<header><b><a href="/">strata</a> <span class="muted">docs</span></b><nav><a href="/docs/">docs</a><a href="/about.html">about</a><a href="https://github.com/anonx3247/strata">repo</a></nav></header>
+<div class="docs">
+<nav class="sidebar"><h3>Guide</h3><a href="/docs/index.html" data-page="index">Overview</a><a href="/docs/language.html" data-page="language">The language</a><a href="/docs/verification.html" data-page="verification">Verification</a><a href="/docs/tools.html" data-page="tools">Tools</a><h3>Annex</h3><a href="/docs/learn-strata.html" data-page="learn-strata">Learn Strata in Y minutes</a><a href="/docs/language-reference.html" data-page="language-reference">Language reference</a><a href="/docs/verification-reference.html" data-page="verification-reference">Verification reference</a><a href="/docs/tools-reference.html" data-page="tools-reference">Tools reference</a><h3>Standard library</h3><a href="/docs/std/index.html" data-page="std/index">Overview</a><a href="/docs/std/agent.html" data-page="std/agent">agent</a><a href="/docs/std/array.html" data-page="std/array">array</a><a href="/docs/std/cli.html" data-page="std/cli">cli</a><a href="/docs/std/code.html" data-page="std/code">code</a><a href="/docs/std/collections.html" data-page="std/collections">collections</a><a href="/docs/std/ffi.html" data-page="std/ffi">ffi</a><a href="/docs/std/fs.html" data-page="std/fs">fs</a><a href="/docs/std/http.html" data-page="std/http">http</a><a href="/docs/std/io.html" data-page="std/io">io</a><a href="/docs/std/json.html" data-page="std/json">json</a><a href="/docs/std/lemmas.html" data-page="std/lemmas">lemmas</a><a href="/docs/std/memory.html" data-page="std/memory">memory</a><a href="/docs/std/net.html" data-page="std/net">net</a><a href="/docs/std/orm.html" data-page="std/orm">orm</a><a href="/docs/std/process.html" data-page="std/process">process</a><a href="/docs/std/python.html" data-page="std/python">python</a><a href="/docs/std/regex.html" data-page="std/regex">regex</a><a href="/docs/std/rust.html" data-page="std/rust">rust</a><a href="/docs/std/sqlite.html" data-page="std/sqlite">sqlite</a><a href="/docs/std/term.html" data-page="std/term">term</a><a href="/docs/std/time.html" data-page="std/time">time</a><a href="/docs/std/toml.html" data-page="std/toml">toml</a><a href="/docs/std/ts.html" data-page="std/ts">ts</a><a href="/docs/std/typing.html" data-page="std/typing">typing</a><a href="/docs/std/unicode.html" data-page="std/unicode">unicode</a><a href="/docs/std/unicode_tables.html" data-page="std/unicode_tables">unicode_tables</a><a href="/docs/std/utf8.html" data-page="std/utf8">utf8</a><a href="/docs/std/web.html" data-page="std/web">web</a><h3>Internals</h3><a href="/docs/internals.html" data-page="internals">Internals</a><a href="/docs/binary-format.html" class="current">The binary format</a></nav>
+<article>
+<h1 id="the-binary-format">The binary format</h1>
+<p>Strata code is stored as its syntax tree, in a binary format specific
+to Strata. A <code>.strata</code> file is either a <strong>module
+file</strong> (<code>main.strata</code>,
+<code>shop/orders.strata</code>) or a <strong>bundle</strong> holding a
+whole program. Text is a view of it.</p>
+<ul>
+<li><strong>Text goes in through an edit.</strong>
+<code>strata edit</code> (from stdin or an editor) and
+<code>strata add FILE</code> parse text and store the result. Nothing
+else reads text, and a <code>.strata</code> file that holds text is
+refused.</li>
+<li><strong>Text comes out through <code>view</code>.</strong>
+<code>strata view MODULE</code> prints a module in reading order
+(docs/tools.md, "Views"), <code>view --split DIR</code> writes one text
+file per module (<code>shop/orders.st</code>), and
+<code>view SELECTOR --level 0|1|2</code> shows definitions at a level of
+detail.</li>
+<li><code>strata pack app.strata</code> writes a bundle, which
+<code>--file</code>, <code>run</code> and every view read like a
+package. <code>strata pack --prelude FILE</code> writes the prelude's
+definitions (its types and code, under the names programs use) as a
+module file, for Strata code that evaluates trees
+(<code>compiler/eval</code>).</li>
+<li><code>strata header core.strata</code> prints a module file's table
+of contents: each definition's id, hashes and dependencies, then the ids
+of its variants and of what it refers to elsewhere. <code>--tree</code>
+prints each definition (of a bundle too) as a <code>compiler/ast</code>
+value, one per line. <code>--text</code> prints it as the printer writes
+it, as stored, with qualified references (<code>view</code> shortens
+them).</li>
+<li>In git, <code>strata setup-git</code> makes <code>git diff</code>
+and <code>git log -p</code> show <code>.strata</code> files as text, and
+merges them definition by definition. A conflict is left as text, and
+<code>strata resolve FILE...</code> stores it again once fixed, if the
+package checks with it.</li>
+</ul>
+<p>The encoder and decoder are hand-written, with no serialization
+library, in <code>compiler/binary</code>. They work on the tree defined
+in <code>compiler/ast</code>, and compute hashes with macOS's SHA-256
+(CommonCrypto's <code>CC_SHA256</code>, through
+<code>compiler/c/cache.c</code>). Every module file in the repository
+round-trips through them
+(<code>cli-every_example_round_trips_through_render</code>). This page
+is the format's specification, kept in step with
+<code>compiler/binary</code>.</p>
+<p>Design:</p>
+<ul>
+<li><strong>A header inside the module file.</strong> Like a C header,
+it comes first and lists every definition: its id, name, kind,
+visibility, three hashes, its dependencies and its size in bytes.
+Listing a module, building the dependency graph or finding what changed
+reads only the header: 14 µs for all of <code>examples/tasks</code>,
+against about 170 µs to decode everything.</li>
+<li><strong>Interface first, bodies after.</strong> Each definition's
+bytes start with its interface (types, signatures, contracts, laws),
+with each body written as <code>()</code>. The bodies follow. Checking
+code against a module needs only the interfaces, so a reader can stop
+there.</li>
+<li><strong>Definitions with their own strings.</strong> Each definition
+carries its own strings. Its references are indices into its file's id
+table, so its bytes mean the same only next to that table.</li>
+<li><strong>References by id</strong> (see <a
+href="#references-by-id">References by id</a>). Every definition and
+variant has a stable id, a random 32-bit number given when it is first
+stored, unique within its module. A definition refers to another by its
+module and id, and the module file's header says which name each has.
+Renaming a definition changes one name in its module's header: no
+definition that uses it changes.</li>
+<li><strong>Qualified names in memory.</strong> In memory, and in every
+pass of the compiler, a reference is its qualified name
+(<code>orders.Line</code>), however it was written (<code>Line</code>
+under <code>from orders use Line</code>, or <code>orders.Line</code>
+under <code>use orders</code>). A call to another module's function is a
+call of that name: <code>orders.ship(x)</code> is
+<code>Call(Var("orders.ship"), [x])</code>, not a method call on
+<code>orders</code>. Locals, fields, method calls (resolved from their
+receiver), and names that resolve to nothing are kept as written. When
+code is shown, each reference is written as short as the module's
+<code>use</code>s allow, so text is normalized: <code>orders.Line</code>
+written where <code>Line</code> is imported shows as <code>Line</code>.
+A module file shown alone (<code>git diff</code>) uses its own
+<code>use</code> lines. The conversions are <code>stored</code> and
+<code>written</code> in <code>compiler/resolve</code>; the encoder turns
+each qualified name into its id, and the decoder back.</li>
+<li><strong>Exact.</strong> Decoding returns exactly the tree that was
+encoded, including comments, docs, blank lines between groups, big
+integers (as their digits) and floats (as their bits).</li>
+<li><strong>Canonical.</strong> A tree has one encoding. Strings are
+numbered in the order they are first written, integers use the shortest
+form, and the decoder refuses anything else. A header's dependency lists
+can go stale when another module changes outside strata, or when an edit
+changes what an untouched definition would now depend on, because an
+edit writes only the files it changes and keeps each untouched
+definition's bytes and entry. <code>strata upgrade</code> rewrites every
+file.</li>
+<li><strong>Safe to read.</strong> A truncated or corrupt file is an
+error, never a crash. Lengths can't exceed the rest of the file, nesting
+deeper than 10,000 levels is refused, a reference to an id the header
+doesn't name is refused, and a definition that isn't in the file's
+module, or doesn't match the kind and visibility in its header entry, is
+rejected. Hashes are computed when a definition is stored and trusted
+when it is read, so reading doesn't rehash.
+<code>binary.read_checked</code> also encodes each definition again in
+the named form and checks it against its hash, which catches any change
+inside a definition or to a name in the header
+(<code>compiler-bad_input</code>). The ids in the header aren't checked:
+a damaged one reads as another id (references find their names by index,
+so the tree reads the same but for that id).</li>
+</ul>
+<p>A file of another format version is rejected. See <a
+href="#changing-the-format">Changing the format</a>.</p>
+<h2 id="files">Files</h2>
+<pre class="output">module-file = &quot;STRATA&quot; version:uint 0  header  definitions
+bundle      = &quot;STRATA&quot; version:uint 1  manifest:option(raw-string)  modules:list(raw-bytes)</pre>
+<ul>
+<li>A file starts with the six ASCII bytes <code>STRATA</code>
+(<code>53 54 52 41 54 41</code>), the format <code>version</code>, then
+<code>0</code> for a module file or <code>1</code> for a bundle. The
+version is <code>1</code>; while the format is unsettled, changes
+convert the files instead of bumping it.</li>
+<li>A bundle holds the package's <code>strata.toml</code> as written
+(none for a script), then each module file as its length and bytes, in
+the order the modules first appear in the program.</li>
+</ul>
+<h3 id="the-header">The header</h3>
+<pre class="output">header = strings:list(raw-string)  module:str  variants:list(Name)  refs:list(Ref)  entries:list(Entry)
+Name   = id  name:str
+Ref    = module:str  id  name:str
+Entry  = id  name:str  kind:byte  public:bool  hash:32 bytes  interface_hash:32 bytes  code_hash:32 bytes
+         deps:list(str)  size:uint  interface_size:uint</pre>
+<ul>
+<li>The header's strings are its own table (names, the module path,
+dependencies). They are all text.</li>
+<li><code>module</code> is the dotted module path (<code>""</code> for
+the root module).</li>
+<li><code>variants</code>: the id and qualified name
+(<code>shop.Paid</code>) of each variant of the module's sums that is
+stored by id, in the order of the definitions.</li>
+<li><code>refs</code>: the module, id and qualified name of each
+definition or variant of another module that the definitions refer to by
+id, in increasing order of module (by bytes), then id. The name is the
+one it had when the file was written: the module that has the id is what
+names it (see <a href="#references-by-id">References by id</a>).</li>
+<li>The file's <strong>id table</strong> is the entries' keys in order
+(the file's module and each one's id), then the <code>variants</code>',
+then the <code>refs</code>'. A definition refers to a key by its index
+in this table. Each id is written once, here. A key given twice is
+refused.</li>
+<li><code>id</code> is a definition's stable id.</li>
+<li><code>name</code> is what <code>strata</code> calls the definition:
+<code>total</code>, <code>Order</code>, <code>test "totals"</code>,
+<code>impl Show for Order</code>, <code>use orders</code>. Its qualified
+name (<code>shop.total</code>, bare in the root module) is the name of
+its id.</li>
+<li><code>kind</code> is the <code>DeclKind</code> tag below.</li>
+<li><code>deps</code> are the qualified names of the definitions it
+refers to, sorted.</li>
+<li>The definitions follow the header back to back, in the order of the
+entries. A definition's offset is the end of the header plus the sizes
+of those before it, and the file ends exactly after the last one.</li>
+</ul>
+<p>The three hashes are SHA-256:</p>
+<table>
+<thead>
+<tr>
+<th>Hash</th>
+<th>Of</th>
+<th>Changes when</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>hash</code></td>
+<td>the definition's named bytes</td>
+<td>anything changes, a comment or a name it uses included</td>
+</tr>
+<tr>
+<td><code>interface_hash</code></td>
+<td>the interface part of the named bytes with every comment and doc
+removed</td>
+<td>what other code relies on changes: types, signatures, contracts,
+laws, visibility, its module</td>
+</tr>
+<tr>
+<td><code>code_hash</code></td>
+<td>the named bytes with every comment and doc removed</td>
+<td>what it does changes (verification results are keyed by it)</td>
+</tr>
+</tbody>
+</table>
+<p>The named bytes are the definition encoded with every reference as
+its name instead of its id (<code>binary.encode_definition</code>). So
+the hashes are of the content as text shows it, and the id is not part
+of them: two definitions with the same text have the same hashes, and a
+rename changes the hashes of the renamed definition and of each user, as
+their text changes, though the users' stored bytes don't. Caches keyed
+by hashes (verdicts, compile-time values, compiled code) see names, as
+they did before ids. Storing an entry encodes its definition twice: once
+named, for the hashes and to find the names it binds, once by id.</p>
+<p>"Comments and docs removed" means: every <code>comments</code> and
+<code>doc</code> list emptied, and every <code>Comment</code> statement
+dropped. A block left with no statements becomes its result:
+<code>{ // note ⏎ x }</code> is <code>x</code>. <code>strata</code>
+shows a hash as its first 8 bytes in hex.</p>
+<h3 id="a-definition">A definition</h3>
+<pre class="output">definition = interface-strings:list(Item)  Decl     (each body written as Unit)
+             body-strings:list(Item)       bodies:list(Expr)
+Item       = 2·n:uint  n bytes of UTF-8          a text of n bytes
+           | 2·k+1:uint                         the id at index k of the file&#39;s id table</pre>
+<p>The interface part comes first: its strings, then the
+<code>Decl</code> with each body replaced by <code>()</code>
+(<code>Unit</code>, one byte). The body part follows: the strings the
+bodies add, with indices continuing after the interface's, then the
+bodies. <code>interface_size</code> in the header is the size of the
+interface part.</p>
+<p>An item of a string table is a text, or a reference by id: one
+<code>uint</code>, whose lowest bit says which. A reference costs one
+byte for the first 64 ids of the file's table and two up to 8,192. A
+<code>str</code> that is a reference reads as the qualified name the
+header gives its id. Writing a module file again rewrites the string
+tables of the definitions it keeps for the new id table; the rest of
+their bytes is copied. Where a definition's or variant's own name is (a
+<code>TypeDecl</code>'s, a top-level <code>FnDecl</code>'s, a
+<code>TraitDecl</code>'s, a <code>CapabilityDecl</code>'s, an extern
+type's), or a name of <code>from m use x</code>, it reads short: without
+its module (without <code>m.</code>).</p>
+<p>The bodies, in order, are:</p>
+<ul>
+<li>a function's body</li>
+<li>a test's body</li>
+<li>the body of each function of a capability, in order</li>
+<li>the body of each method of a trait, in order (<code>()</code> for a
+method without a default)</li>
+<li>the body of each method of an impl, in order</li>
+</ul>
+<p>Types and <code>use</code> have none. Everything else is interface:
+signatures, <code>requires</code> / <code>ensures</code>, laws, fields,
+variants, refinements.</p>
+<h2 id="primitives">Primitives</h2>
+<table>
+<thead>
+<tr>
+<th>Notation</th>
+<th>Encoding</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>uint</code></td>
+<td>unsigned LEB128: 7 bits at a time, least significant first, the high
+bit set on every byte but the last. Shortest form only (no trailing
+<code>0x80 … 0x00</code>), at most 64 bits. <code>300</code> is
+<code>ac 02</code>.</td>
+</tr>
+<tr>
+<td><code>int</code></td>
+<td>a 64-bit signed integer, zigzag-encoded then written as a
+<code>uint</code>: <code>0, -1, 1, -2, 2, …</code> become
+<code>0, 1, 2, 3, 4, …</code>
+(<code>(n &lt;&lt; 1) ^ (n &gt;&gt; 63)</code>).</td>
+</tr>
+<tr>
+<td><code>float</code></td>
+<td>the 8 bytes of the IEEE 754 double, little-endian.</td>
+</tr>
+<tr>
+<td><code>bool</code></td>
+<td>one byte, <code>0</code> or <code>1</code>.</td>
+</tr>
+<tr>
+<td><code>id</code></td>
+<td>4 bytes, least significant first: an unsigned 32-bit integer, never
+0 (an <code>ast.Id</code>, a <code>U32</code>, in memory).</td>
+</tr>
+<tr>
+<td><code>char</code></td>
+<td>a Unicode scalar value, as a <code>uint</code>.</td>
+</tr>
+<tr>
+<td><code>raw-string</code></td>
+<td>length in bytes (<code>uint</code>), then the UTF-8 bytes. Only in a
+header's string table (and a bundle's manifest); a definition's table
+has <code>Item</code>s.</td>
+</tr>
+<tr>
+<td><code>raw-bytes</code></td>
+<td>length (<code>uint</code>), then the bytes.</td>
+</tr>
+<tr>
+<td><code>str</code></td>
+<td>a <code>uint</code>: the string's index in the current table (from
+0).</td>
+</tr>
+<tr>
+<td><code>list(T)</code></td>
+<td>the number of items (<code>uint</code>), then each item.</td>
+</tr>
+<tr>
+<td><code>option(T)</code></td>
+<td>one byte: <code>0</code> for none, <code>1</code> followed by the
+value.</td>
+</tr>
+<tr>
+<td><code>(A, B)</code></td>
+<td><code>A</code> then <code>B</code>.</td>
+</tr>
+<tr>
+<td>a struct</td>
+<td>its fields, in the order listed below.</td>
+</tr>
+<tr>
+<td>an enum</td>
+<td>one tag byte, then the fields of that variant, in order.</td>
+</tr>
+</tbody>
+</table>
+<p>When writing, a string gets the next index the first time it is
+written, and each table holds its strings in that order. A reader just
+looks strings up by index.</p>
+<h2 id="the-tree">The tree</h2>
+<p><code>comments</code> are the <code>//</code> lines above a node
+(<code>""</code> stands for a blank line between groups),
+<code>doc</code> the <code>///</code> lines.</p>
+<h3 id="definitions">Definitions</h3>
+<pre class="output">Decl        = comments:list(str)  doc:list(str)  module:str  public:bool  kind:DeclKind
+DeclKind    = 0 TypeDecl | 1 FnDecl | 2 TestDecl | 3 TraitDecl | 4 ImplDecl | 5 UseDecl | 6 ExternDecl
+            | 7 CapabilityDecl | 8 DeriveFnDecl
+
+TypeDecl    = distinct:bool  name:str  params:list(str)  body:TypeBody  refinement:option(Expr)  mock:bool
+TypeBody    = 0 Alias(TypeExpr) | 1 Record(list(Field)) | 2 Sum(list(Variant))
+Field       = comments:list(str)  doc:list(str)  name:str  ty:TypeExpr  default:option(Expr)
+Variant     = comments:list(str)  doc:list(str)  name:str  payload:Payload
+Payload     = 0 None | 1 Positional(list(TypeExpr)) | 2 Record(list(Field))
+            | 3 Type(TypeExpr)        a union member defined elsewhere (`Circle` in `Circle | Square { .. }`)
+
+FnDecl      = doc:list(str)  comments:list(str)  name:str  type_params:list(str)  bounds:list(Bound)
+              params:list(Param)  ret:Result  requires:list(Expr)  ensures:list(Expr)
+              flags:byte  body:Expr  comptime:bool  derived:bool
+Result      = TypeExpr | 5 names:list(str) TypeExpr     -&gt; (next: Q, added: Int): the names, then the tuple
+Param       = name:str  ty:TypeExpr  mutable:bool  comptime:bool
+Bound       = param:str  traits:list(TypeExpr)
+
+TestDecl    = name:str  params:list(Param)  body:Expr
+TraitDecl   = name:str  params:list(str)  supers:list(TypeExpr)  methods:list(TraitMethod)  laws:list(Law)
+              derivable:option(Derivable)  flags:byte  [models:list(ModelDecl)  invariants:list(Expr)  ensures:list(Expr)]
+              (flags: 1 a capability trait, 2 the bracketed part follows, 4 a `shared` trait)
+ModelDecl   = comments:list(str)  doc:list(str)  name:str  ty:TypeExpr
+Derivable   = kind:TypeExpr  requires:list(Expr)
+TraitMethod = comments:list(str)  doc:list(str)  decl:FnDecl  default:bool
+Law         = comments:list(str)  doc:list(str)  name:str  params:list(Param)  body:Expr
+ImplDecl    = type_params:list(str)  bounds:list(Bound)  trait_name:str  trait_args:list(TypeExpr)
+              for_type:TypeExpr  methods:list(FnDecl)  flags:byte  [models:list(ModelDef)]  [clauses:list(DeriveClause)]
+              (flags: 1 `derive`, 2 the models follow, 4 a derive&#39;s clauses follow)
+ModelDef    = comments:list(str)  name:str  value:Expr
+DeriveClause = comments:list(str)  name:str  names:list(str)    key code, key (shelf, slot)
+UseDecl     = path:str  alias:option(str)  items:option(list(UseItem))     use m [as a] (no items), from m use x, y as z
+UseItem     = name:str  alias:option(str)
+ExternDecl  = lang:Lang  item:ExternItem
+Lang        = 0 C | 1 Builtin | 2 Python(module:str) | 3 Rust(crate:str) | 4 Ts(module:str)
+CapabilityDecl = name:str  methods:list(FnDecl)
+DeriveFnDecl = trait_name:str  function:str  derived:bool  exports:list(str str)  files:list(str str)
+ExternItem  = 0 Fn(FnDecl) | 1 Type(name:str)</pre>
+<p><code>module</code> is the dotted module path (<code>""</code> for
+the root module). A top-level function keeps its doc and comments on its
+<code>Decl</code>; <code>FnDecl.doc</code> / <code>comments</code> are
+for methods inside an <code>impl</code>. An inherent
+<code>impl Item { … }</code> has <code>trait_name = ""</code>.
+<code>derive Trait for Type { … }</code> is an <code>ImplDecl</code>
+with <code>derived</code> set (its <code>methods</code> are the ones
+written by hand); <code>comptime fn</code> and <code>derived fn</code>
+set those flags of <code>FnDecl</code>; its <code>flags</code> byte is
+the sum of <code>1</code> for <code>terminates</code>, <code>2</code>
+for <code>noalloc</code>, <code>4</code> for a <code>lemma</code> and
+<code>8</code> for <code>blocking</code> (so a file that stored it as a
+<code>bool</code> reads the same),
+<code>derivable(t: Record) trait …</code> the trait's
+<code>derivable</code>. <code>derive Trait for function</code> (a
+lowercase name after <code>for</code>) is a <code>DeriveFnDecl</code>
+with <code>derived</code> set and no <code>exports</code> or
+<code>files</code> (what deriving makes, held only in memory: each
+exported symbol with its function, each file's extension with the
+function giving its part); its header <code>kind</code> is
+<code>8</code>. <code>items</code> is none for <code>use m</code> (the
+module, bound to <code>alias</code> or its last name) and the names of
+<code>from m use x, y as z</code> otherwise. An <code>extern c fn</code>
+is an <code>ExternItem.Fn</code> whose <code>FnDecl</code> has no body
+(<code>()</code>, so it has no body part) and whose name is the C
+symbol; <code>extern c type</code> is <code>ExternItem.Type</code>;
+<code>extern python "m" fn</code> is an <code>ExternItem.Fn</code> with
+the <code>Lang</code> <code>Python("m")</code>. Its header
+<code>kind</code> is <code>6</code>.
+<code>capability Name { ... }</code> is a <code>CapabilityDecl</code>
+(its functions written without <code>self</code>; their bodies are its
+body part, in order), <code>capability trait</code> sets the trait's
+<code>capability</code>, and a test's <code>params</code> are the
+capabilities it asks for.</p>
+<h3 id="types">Types</h3>
+<pre class="output">TypeExpr    = 0 Named(name:str, args:list(TypeExpr))      Int, List[T], T
+            | 1 Fn(params:list(TypeExpr), ret:TypeExpr)   (A, B) -&gt; C
+            | 2 Unit                                      ()
+            | 3 Refined(base:TypeExpr, pred:Expr)         Int where it &gt; 0
+            | 4 Union(list(TypeExpr))                     A | B
+            | 5 Row(list(str TypeExpr))                   { id: Int, total: Cents, .. } (a bound, or a parameter&#39;s type)</pre>
+<h3 id="expressions">Expressions</h3>
+<pre class="output">Expr = 0  Int(int)                       1  BigInt(digits:str)       2  Float(float)
+     | 3  Tuple(list(Expr))              4  Str(str)                 5  Bool(bool)
+     | 6  Unit                           7  Var(str)                 8  Hole(name:str)
+     | 9  List(list(Expr))               10 Ctor(name:str, CtorArgs)
+     | 11 Call(f:Expr, args:list(Expr))  12 Method(recv:Expr, name:str, args:list(Expr))
+     | 13 Field(Expr, name:str)          14 Lambda(list(LamParam), body:Expr)
+     | 15 Bin(BinOp, Expr, Expr)         16 Un(UnOp, Expr)           17 Is(Expr, variant:str)
+     | 18 If(cond:Expr, then:Expr, else:Expr)
+     | 19 Match(scrutinee:Expr, as:option(str), arms:list(Arm))
+     | 20 Mut(Expr)                      21 Block(list(Stmt), last:Expr)
+     | 22 Mock(TypeExpr)                 23 Return(Expr)             24, 25: unused
+     | 26 Interp(list(StrPart))
+     | 27, 28, 29: unused
+     | 30 Dict(types:list(TypeExpr), list((Expr, Expr)))            a dict value from compile-time code
+     | 31 Set(types:list(TypeExpr), list(Expr))                     a set value from compile-time code
+     | 32 unused
+     | 33 Comptime(Expr)                                            comptime e
+     | 34 Scope(Expr)                                               scope { … }
+     | 35 Spawn(Expr)                                               spawn e
+     | 36 Await(Expr)                                               await h
+     | 37 Select(list(SelectArm))                                   select { rx.recv() as x =&gt; … }
+     | 38 Race(list(SelectArm))                                     race { e as x =&gt; … }
+     | 39 SupervisedSpawn(Expr)                                     supervised spawn e
+     | 40 Old(Expr)                                                 old e (in an `ensures`: e where the function started)
+     | 41 Assumed(Expr)                                             assumed requires/ensures/invariant e (verify only)
+     | 42 unused (read as the call `...(e)`: a spread the parser gives, stored written out)
+
+CtorArgs = 0 None | 1 Positional(list(Expr)) | 2 Record(list((str, Expr)))
+         | 3 Update(base:Expr, list((str, Expr)))   (read as Record with the base first, named `..`; never written)
+LamParam = name:str  ty:option(TypeExpr)
+CompFor  = pat:Pattern  iter:Expr  cond:option(Expr)
+CompKind = 0 List | 1 Set | 2 Dict        (a Dict comprehension&#39;s element is a Tuple of the key and value)
+SelectArm = comments:list(str)  op:Expr  name:option(str)  body:Expr      (in a `select`, `op` is `rx.recv()`, `tx.send(v)` or `await h`; in a `race`, any expression, run as a task)
+Arm      = comments:list(str)  pat:Pattern  body:Expr
+StrPart  = 0 Lit(str) | 1 Expr(Expr, spec:option(FmtSpec))
+FmtSpec  = fill:char  align:option(char)  plus:bool  zero:bool  width:uint  precision:option(uint)
+
+BinOp    = 0 +  1 -  2 *  3 /  4 %  5 ==  6 !=  7 &lt;  8 &lt;=  9 &gt;  10 &gt;=  11 &amp;&amp;  12 ||  13 ==&gt;
+         | 14 &amp;  15 |  16 ^  17 &lt;&lt;  18 &gt;&gt;
+UnOp     = 0 -  1 !</pre>
+<p><code>x!</code>, <code>x?</code>, <code>x except e { … }</code>,
+<code>x or { … }</code>, <code>x except v</code> and <code>x or v</code>
+are stored as the <code>Match</code> they stand for
+(<code>compiler/sugar</code>), with names starting with <code>$</code>,
+which no program can write: <code>x!</code> is
+<code>match x { Ok($v) =&gt; $v, Err($e) =&gt; return Err($e) }</code>,
+<code>x or v</code> is
+<code>match x { Some($v) =&gt; $v, None =&gt; v }</code>.
+<code>view</code> shows such a match as the sugar again. The other sugar
+is stored as calls of builtins: <code>a..b</code> is
+<code>range(a, b)</code> (<code>a..=b</code>:
+<code>range(a, b + 1)</code>), <code>xs[i]</code> is
+<code>at(xs, i)</code>, <code>xs[a..b]</code> is
+<code>slice(xs, a, b)</code>, <code>xs[i] = v</code> is
+<code>xs = set_at(xs, i, v)</code>, <code>[e for x in xs where c]</code>
+is <code>map(filter(xs, x -&gt; c), x -&gt; e)</code>,
+<code>Dict { k: v }</code> is <code>dict([(k, v)])</code>,
+<code>Set { x }</code> is <code>set([x])</code>, and
+<code>loop { … }</code> is <code>while true { … }</code>
+(<code>compiler/sugar</code> lists every form). A module can't name a
+function after one of these builtins, so such a call is always the
+builtin. Tags 24, 25, 27, 28, 29, 32 and the statement tag 5 are not
+written; a file that has them is read with each as its core form, so
+that <code>diff</code>, <code>tour</code> and merges work across the
+change. 30 and 31 are written only for a dict or set value that
+compile-time code gives back; read, they become <code>dict</code> and
+<code>set</code> calls.</p>
+<p><code>BigInt</code> is an integer literal too large for 64 bits, as
+its decimal digits.</p>
+<p>Arithmetic and comparison are stored as calls of their traits'
+methods (<code>core.ops</code>), never as <code>Bin</code> or
+<code>Un</code>: <code>a + b</code> is
+<code>Call(Var("Add.add"), [a, b])</code>, <code>a - b</code>
+<code>Sub.sub</code>, <code>a * b</code> <code>Mul.mul</code>,
+<code>a / b</code> <code>Div.div</code>, <code>a % b</code>
+<code>Rem.rem</code>, <code>-a</code>
+<code>Call(Var("Neg.neg"), [a])</code>, <code>a == b</code>
+<code>Eq.eq</code>, <code>a != b</code>
+<code>Un(!, Call(Var("Eq.eq"), [a, b]))</code>, <code>a &lt; b</code>
+<code>Ord.lt</code>, <code>&lt;=</code> <code>Ord.le</code>,
+<code>&gt;</code> <code>Ord.gt</code>, <code>&gt;=</code>
+<code>Ord.ge</code>. These callee names are never resolved: they always
+mean core's traits, whatever a module calls <code>Add</code>.
+<code>Bin</code> holds only
+<code>&amp;&amp; || ==&gt; &amp; | ^ &lt;&lt; &gt;&gt;</code>, and
+<code>Un</code> only <code>!</code>; the reader still accepts the other
+tags, which the writer turns into calls.</p>
+<h3 id="statements-and-patterns">Statements and patterns</h3>
+<pre class="output">Stmt    = 0 Let(Pattern, option(TypeExpr), Expr)   1 Var(name:str, option(TypeExpr), Expr)
+        | 2 Assign(place:Expr, Expr)               3 While(cond:Expr, body:Expr)
+        | 4 For(Pattern, Expr, body:Expr)          5 unused
+        | 6 Break   7 Continue   8 Expr(Expr)   9 Assert(Expr)   10 Comment(list(str))
+        | 11 ComptimeFor(Pattern, Expr, body:Expr)          comptime for v in Self.members { … }
+        | 12 Invariant(Expr)                                 a loop&#39;s `invariant e`, first in its body
+        | 13 Decreases(Expr)                                 a loop&#39;s `decreases e`, first in its body (with
+                                                             its invariants); a function&#39;s, its body&#39;s first
+        | 14 AssertBy(cond:Expr, proof:Expr)                 assert e by lemma(args), assert e by { steps } (verify only)
+        | 15 Calc(list(Expr))                                calc { a == b; _ &lt;= c } (verify only; `_` is Var(&quot;_&quot;))
+
+Pattern = 0 Wild   1 Bind(str)   2 Int(int)   3 Str(str)   4 Bool(bool)
+        | 5 Ctor(name:str, CtorPat)
+        | 6 List(list(Pattern), rest:option(str))     [a, ..rest]
+        | 7 Tuple(list(Pattern))   8 Cond(Expr)   9 Or(list(Pattern))
+        | 10 For(arm:Pattern, each:Pattern, list:Expr)     v =&gt; e for v in Self.members
+CtorPat = 0 None | 1 Positional(list(Pattern)) | 2 Record(list((str, Pattern)), dots:bool)
+        | 3 Type(list(Pattern))                          a type&#39;s arguments: List[Int], Option[x]</pre>
+<h2 id="an-example">An example</h2>
+<p><code>fn one() -&gt; Int { 1 }</code>, a script, is stored as a
+155-byte file:</p>
+<pre class="output">53 54 52 41 54 41   &quot;STRATA&quot;
+01 00               version 1, a module file
+header:
+   02 00 03 6f 6e 65    2 strings: &quot;&quot;, &quot;one&quot;
+   00                   module &quot;&quot; (the root)
+   00                   no variants
+   00                   no references to other modules
+   01                   1 entry:
+      99 e9 81 f2          id (key 0 of the file&#39;s id table: module &quot;&quot;, this id)
+      01 01 00             name &quot;one&quot;, a function, private
+      f1 c8 b0 … (32)      hash (of the named bytes)
+      e8 95 15 … (32)      interface_hash
+      f1 c8 b0 … (32)      code_hash (the same as hash: no comments)
+      00                   no dependencies
+      1f 1b                31 bytes, 27 of them interface
+the definition:
+   03                              3 strings:
+      00                              &quot;&quot; (a text of 0 bytes)
+      01                              the id at index 0: `one` (its own name)
+      06 49 6e 74                     &quot;Int&quot; (a text of 3 bytes)
+   00 00 00 00 01                  no comments or doc, module &quot;&quot;, private; a function:
+   00 00 01 00 00 00               no doc, no comments, name: string 1 (the id of `one`), no type parameters, bounds, parameters
+   00 02 00                        returns Named(&quot;Int&quot;, [])
+   00 00 00                        no requires, no ensures, no flags (not `terminates`, not `noalloc`, not `blocking`)
+   06                              its body, left out: ()
+   00 00                           not `comptime`, not derived
+   00                              the bodies add no strings
+   01 00 02                        1 body: Int(1)  (1 zigzag-encodes to 2)</pre>
+<p>(The id is random; the hashes shown are examples.)</p>
+<h2 id="references-by-id">References by id</h2>
+<p>Every definition and every variant of a sum has an id: 32 random
+bits, never 0 (<code>arc4random_buf</code>, <code>binary.new_id</code>),
+an <code>ast.Id</code> (a <code>U32</code>; the width is that type,
+<code>binary.id_bytes</code>, <code>byte_id</code> and
+<code>new_id</code>, and c/cache.c's <code>binary_new_id</code>). An id
+is unique within its module: a reference names a module and an id
+(<code>ast.Key</code>). It is given by the encoder to a definition that
+has none (<code>binary.assign_ids</code>) and kept in
+<code>Decl.id</code> and <code>Variant.id</code> in memory. Writing a
+module file again keeps each definition's id: one without an id (just
+parsed from text) takes the id of the definition of the same module,
+name and kind in the previous version or in the file, else a new one. An
+id another definition of the module already has is drawn again. So
+<code>edit</code> keeps a definition's id when it replaces it, and
+<code>rename</code> keeps it as it changes the name; <code>move</code>
+keeps it too unless the new module has it already, but a moved
+definition is another key, and what refers to it is written again by
+<code>move</code>. A definition deleted and written again under another
+name with <code>edit</code> is a new definition with a new id; only
+<code>rename</code> and <code>move</code> keep one across names.</p>
+<p>What is written by id. In every place that can name a definition (a
+variable, a constructor, a type's name, a pattern's constructor, an
+<code>is</code> variant, an impl's trait, a derive's trait and function,
+a definition's own name, a variant's name, a name of
+<code>from m use x</code>), a qualified name that is the name of a known
+id is written as a reference to that id. The ids known are the program's
+(every module of the package) and the ones std and other packages give
+the names the file already refers to. A variant named as its own type
+(the one variant of <code>pub type Nothing</code>) has no id of its own:
+its name is stored as text, and every use of the name is the type's id.
+Three cases stay text:</p>
+<ul>
+<li>a name no id has: builtins, core's global names, names that resolve
+to nothing, and a name two definitions give (a builtin's overloads, a
+variant named as another type of its module);</li>
+<li>a bare name (the root module's) that the definition also binds as a
+parameter, local, field or type parameter, anywhere in it: the encoder
+can't tell which one a use means, so it keeps the text (the named pass
+lists the names a definition binds);</li>
+<li>trait methods, impl methods, fields and locals, which are named by
+text.</li>
+</ul>
+<p>Reading. A file is read with its own header: each id as the header
+names it. A package is read with every module's header first
+(<code>decoded_files</code>), and each reference is read as the name the
+module that has its key gives it, which differs from the referring
+file's when the two were written apart: a branch renamed the definition,
+another added a use, and git merged the two files without the driver.
+One case is told apart: when the referring file's name for the key is
+still the name of a definition of the package, the owner gave that
+definition another id (a merge does, see below), and the reference keeps
+its name (<code>binary.owner_names</code>). The referring file's copy of
+the name is brought up to date the next time it is written
+(<code>strata upgrade</code> rewrites every file).</p>
+<p>What it gives:</p>
+<ul>
+<li>A rename changes the name in one header. Every other module's
+definitions keep their bytes; each module that refers to it has its own
+copy of the name in its header, which is updated.</li>
+<li><code>strata diff</code> pairs a definition, and a variant, by its
+key: one with the same module and id and a new name is renamed, even if
+its body changed too. A move is another key: it is reported from the
+log.</li>
+<li><code>strata merge-file</code> reads each id by one name on all
+three sides (the name one side changed it to, ours first), so a rename
+on one side is followed by the other side's new uses with nothing
+guessed. Two new definitions with one name, one on each side, have
+different ids: a name clash, reported as a conflict. Two definitions of
+the module with one id, one from each side (two branches drew the same
+32 bits), keep it for the first and draw another for the second, and
+merge-file says so.</li>
+<li><code>strata sync</code> after a move written apart from new uses
+moves them too (the old name is read for the old key, and the move is
+done again on the merged code).</li>
+</ul>
+<p>Limits: an edit that adds the first reference to a std name in a
+package stores it as text until <code>strata upgrade</code> (the ids of
+std are known only for names a module already refers to);
+<code>strata resolve FILE</code>, which stores a conflict resolved by
+hand from text, gives that module's definitions new ids.</p>
+<h2 id="changing-the-format">Changing the format</h2>
+<p>Code is stored in this format, so a change to the tree (a new node, a
+new field) changes the files of every package and script in the
+repository. Until the format is settled, <code>VERSION</code> stays
+<code>1</code>, and the files are converted in the same change:</p>
+<ol type="1">
+<li>With the strata from before the change, write each file's text:
+<code>strata view main --file F --proofs &gt; F.st</code>
+(<code>--proofs</code>: with the proof material the default view hides),
+or <code>view --split DIR</code> for a package.</li>
+<li>Make the change and build.</li>
+<li>Read the text back in: <code>strata --file F edit &lt; F.st</code>
+for a script, or <code>strata --file PKG/ edit MODULE &lt; M.st</code>
+for each module of a package. Do the standard library first; its modules
+are <code>std.io</code>, …, and the compiled prelude,
+<code>runtime/prelude.strata</code>, is module
+<code>strata.compiled</code>.</li>
+<li>Run <code>strata upgrade</code>, which rewrites every package and
+script in the repository in the current form, updating the headers'
+dependency lists, and prints each file it rewrites.</li>
+</ol>
+<p>Adding a node at the end of a list of tags keeps existing files
+readable, so it needs no conversion. Adding a field to a node, or
+changing a node, does. Once the format is settled, the version will
+count changes, and the reader may accept older versions.</p>
+</article>
+<nav class="on-this-page"></nav>
+</div>
+<script src="/highlight.js"></script><script src="/nav.js"></script>
+</body></html>

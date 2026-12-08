@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>std.typing · Strata</title><link rel="stylesheet" href="/style.css"></head><body>
+<header><b><a href="/">strata</a> <span class="muted">docs</span></b><nav><a href="/docs/">docs</a><a href="/about.html">about</a><a href="https://github.com/anonx3247/strata">repo</a></nav></header>
+<div class="docs">
+<nav class="sidebar"><h3>Guide</h3><a href="/docs/index.html" data-page="index">Overview</a><a href="/docs/language.html" data-page="language">The language</a><a href="/docs/verification.html" data-page="verification">Verification</a><a href="/docs/tools.html" data-page="tools">Tools</a><h3>Annex</h3><a href="/docs/learn-strata.html" data-page="learn-strata">Learn Strata in Y minutes</a><a href="/docs/language-reference.html" data-page="language-reference">Language reference</a><a href="/docs/verification-reference.html" data-page="verification-reference">Verification reference</a><a href="/docs/tools-reference.html" data-page="tools-reference">Tools reference</a><h3>Standard library</h3><a href="/docs/std/index.html" data-page="std/index">Overview</a><a href="/docs/std/agent.html" data-page="std/agent">agent</a><a href="/docs/std/array.html" data-page="std/array">array</a><a href="/docs/std/cli.html" data-page="std/cli">cli</a><a href="/docs/std/code.html" data-page="std/code">code</a><a href="/docs/std/collections.html" data-page="std/collections">collections</a><a href="/docs/std/ffi.html" data-page="std/ffi">ffi</a><a href="/docs/std/fs.html" data-page="std/fs">fs</a><a href="/docs/std/http.html" data-page="std/http">http</a><a href="/docs/std/io.html" data-page="std/io">io</a><a href="/docs/std/json.html" data-page="std/json">json</a><a href="/docs/std/lemmas.html" data-page="std/lemmas">lemmas</a><a href="/docs/std/memory.html" data-page="std/memory">memory</a><a href="/docs/std/net.html" data-page="std/net">net</a><a href="/docs/std/orm.html" data-page="std/orm">orm</a><a href="/docs/std/process.html" data-page="std/process">process</a><a href="/docs/std/python.html" data-page="std/python">python</a><a href="/docs/std/regex.html" data-page="std/regex">regex</a><a href="/docs/std/rust.html" data-page="std/rust">rust</a><a href="/docs/std/sqlite.html" data-page="std/sqlite">sqlite</a><a href="/docs/std/term.html" data-page="std/term">term</a><a href="/docs/std/time.html" data-page="std/time">time</a><a href="/docs/std/toml.html" data-page="std/toml">toml</a><a href="/docs/std/ts.html" data-page="std/ts">ts</a><a href="/docs/std/typing.html" class="current">typing</a><a href="/docs/std/unicode.html" data-page="std/unicode">unicode</a><a href="/docs/std/unicode_tables.html" data-page="std/unicode_tables">unicode_tables</a><a href="/docs/std/utf8.html" data-page="std/utf8">utf8</a><a href="/docs/std/web.html" data-page="std/web">web</a><h3>Internals</h3><a href="/docs/internals.html" data-page="internals">Internals</a><a href="/docs/binary-format.html" data-page="binary-format">The binary format</a></nav>
+<article>
+<h1 id="stdtyping">std.typing</h1>
+<h2 id="types">Types</h2>
+<h3 id="choice">Choice</h3>
+<pre class="strata">type Choice = Type
+  where it.kind is Union &amp;&amp; all(it.members, m -&gt; m.kind is Atom)</pre>
+<p>A union whose members are all atoms:
+<code>type Level = Quiet | Loud</code>.</p>
+<h3 id="type">Type</h3>
+<pre class="strata">type Type = {
+  /// What it is called: `Option`, `Port`, a member&#39;s name. A refined type has its base&#39;s name.
+  /// `None` for `()`, a union written out, or a function type.
+  name: Option[String],
+  /// Its full name, which tells core&#39;s and std&#39;s types from a program&#39;s own
+  /// of the same name: `core.types.Option`, `core.real.Real`, `Int`,
+  /// `shop.Item` (a module&#39;s), `Item` (the root module&#39;s). `&quot;&quot;` where
+  /// `name` is `None`.
+  path: String = &quot;&quot;,
+  /// Its doc comment, line by line.
+  doc: List[String],
+  kind: Kind,
+  /// Type arguments: `[String]` for `Option[String]`.
+  args: List[Type],
+  /// As written (`List[(Int, Int)]`), for messages.
+  written: String,
+  /// Its refinement as written (`it &gt; 0`), if any.
+  condition: Option[String],
+  /// The fields of a record, or of a union member with named fields.
+  fields: List[Field],
+  /// The elements of a tuple (`(Int, String)`) or a tuple-shaped member (`Circle(Float)`).
+  elements: List[Type],
+  /// A union&#39;s members in order. A union among them gives its own members.
+  /// `type Option[T] = Some(T) | None` has `Some(T)` and `None`.
+  members: List[Type],
+  /// A function type&#39;s parameters and result.
+  params: List[Type],
+  result: Option[Type],
+  /// A function&#39;s named parameters, for `derive C for add` where `Self` is the function `add`.
+  parameters: List[Field] = [],
+  /// What an alias or a `distinct` type stands for: `Int where it &gt; 0` for `type Count = Int where it &gt; 0`.
+  /// Its `name` is its own.
+  base: Option[Type] = None,
+  /// The clauses of the derive block it is derived with, on `Self` in a
+  /// `derived fn` (`derive Table for Todo { key code }`: `key` and
+  /// `[&quot;code&quot;]`); empty elsewhere.
+  clauses: List[Clause] = [],
+}</pre>
+<p>A type, known while compiling: <code>Int</code>,
+<code>Option[String]</code>, a record, a union or one of its members,
+<code>Int where it &gt; 0</code>, <code>(Int) -&gt; Bool</code>. Only
+the lists of its kind are filled. The others are empty. In a
+<code>derived fn</code>, where <code>Self</code> is the type derived
+for:</p>
+<ul>
+<li><code>comptime e</code> is evaluated while compiling and its value
+written in its</li>
+</ul>
+<p>place.</p>
+<ul>
+<li><code>comptime for f in Self.fields { .. }</code> writes the body
+once per field.</li>
+<li><code>match self { m =&gt; e for m in Self.members }</code> writes
+one arm per member.</li>
+</ul>
+<p>In the arm, <code>self</code> is that member, <code>f.of(self)</code>
+reads its field <code>f</code>, and <code>self.0</code> its first
+element.</p>
+<ul>
+<li><code>match comptime Self { Record =&gt; .., Union =&gt; .. }</code>
+and `match comptime</li>
+</ul>
+<p>f.type { Int =&gt; .., Option[x] =&gt; ..
+}<code>keep the one arm that fits.</code>x<code>is then a type too.</code>if
+comptime c { .. } else { .. }` keeps the branch taken.</p>
+<ul>
+<li><code>Self.make(f -&gt; e)</code> builds the record, <code>e</code>
+giving each field's value.</li>
+</ul>
+<p><code>Self.try_make(f -&gt; e)</code> takes a <code>Result</code> per
+field and returns the first <code>Err</code>, else <code>Ok</code> of
+the value.</p>
+<ul>
+<li><code>m.make(..)</code> and <code>m.try_make(..)</code> build the
+member <code>m</code> known while</li>
+</ul>
+<p>compiling. <code>m.make()</code> builds an atom,
+<code>m.make((i, e) -&gt; x)</code> a tuple-shaped member from each
+element's index and type.</p>
+<ul>
+<li><code>T.m(..)</code> calls the method <code>m</code> of a type known
+while compiling: <code>x</code> in</li>
+</ul>
+<p><code>Option[x] =&gt;</code>, <code>t</code> for a
+<code>comptime t: Type</code>, <code>f.type</code>,
+<code>Self</code>.</p>
+<ul>
+<li><code>t.check(x)</code> is <code>Ok(())</code> when <code>x</code>
+meets the refinements of <code>t</code>, else</li>
+</ul>
+<p><code>Err</code> with what it breaks.</p>
+<ul>
+<li>For a <code>distinct</code> type <code>t</code>,
+<code>match comptime t { Distinct[x] =&gt; .. }</code></li>
+</ul>
+<p>binds what it is made of, and <code>t(v)</code> makes one.</p>
+<ul>
+<li>A function with a <code>comptime</code> parameter (`fn read(comptime
+f: Field,</li>
+</ul>
+<p>..)<code>) is compiled once per value given, so </code>f.type` is a
+real type there.</p>
+<h3 id="kind">Kind</h3>
+<pre class="strata">type Kind =
+  // has `fields`
+  | Record
+  // has `elements`
+  | Tuple
+  // has `members`
+  | Union
+  // has `params` and `result`
+  | Function
+  // one value: a type without fields (`Quiet`, `None`)
+  | Atom
+  // one value: `()`
+  | Unit
+  // `Int`, `Float`, `Bool`, `String`, `List[x]`, `Set[x]`, `Dict[k, v]`, told apart by name and `args`
+  | Builtin
+  // a type parameter (`T` of `Pair[T]`)
+  | Param</pre>
+<p>What a type's values are made of. A trait is <code>derivable</code>
+for a kind, a <code>Choice</code>, or a union of them
+(<code>Record | Union</code>).</p>
+<h3 id="field">Field</h3>
+<pre class="strata">type Field = {
+  name: String,
+  /// Its doc comment, line by line.
+  doc: List[String] = [],
+  type: Type,
+  /// Its default value as written: `Some(&quot;1&quot;)` for `times: Int = 1`.
+  default: Option[String] = None,
+}</pre>
+<p>A field of a record, or a parameter of a function. A parameter's
+<code>default</code> is <code>None</code>.</p>
+<h3 id="clause">Clause</h3>
+<pre class="strata">type Clause = { name: String, names: List[String] }</pre>
+<p>A clause of a derive block: its word and the names after it
+(<code>key (project, slug)</code>: <code>key</code> and
+<code>["project", "slug"]</code>). What it means is the trait's.</p>
+<h2 id="functions">Functions</h2>
+<h3 id="compile_error">compile_error</h3>
+<pre class="strata">fn compile_error[T](comptime message: String) -&gt; T</pre>
+<p>Stops the <code>derive</code> with <code>message</code> as an error
+at the <code>derive</code>. Written in an arm of
+<code>match comptime</code> that only some types reach.</p>
+<h3 id="setting">setting</h3>
+<pre class="strata">fn setting(comptime key: String) -&gt; Option[String]</pre>
+<p>The package's <code>strata.toml</code> setting, known while
+compiling: <code>setting("json.unknown_keys")</code> is
+<code>[json]</code>'s <code>unknown_keys</code>.</p>
+<h3 id="implements">implements</h3>
+<pre class="strata">fn implements(comptime t: Type, comptime trait_name: String) -&gt; Bool</pre>
+<p>Whether the type <code>t</code> has an <code>impl</code> (or a
+<code>derive</code>) of the trait named <code>trait_name</code>
+(<code>"Json"</code>, or qualified): known while compiling, so
+<code>if comptime implements(t, "Json") { .. }</code> keeps the branch
+that fits.</p>
+<h3 id="record">record</h3>
+<pre class="strata">fn record(fields: List[Field]) -&gt; Type where it.kind is Record
+  ensures it.fields == fields</pre>
+<p>The record type with these fields, made by a type function:
+<code>type Patch[T: Record] = Record { fields: … }</code> is stored as a
+call of it.</p>
+<h3 id="applied">applied</h3>
+<pre class="strata">fn applied(name: String, args: List[Type]) -&gt; Type
+  ensures it.name == Some(name) &amp;&amp; it.args == args</pre>
+<p>The type <code>name[args]</code> as a type function's body names it:
+<code>Change[f.type]</code> is stored as
+<code>applied("Change", [f.type])</code>. Only its name and arguments
+are filled: its kind is <code>Param</code>.</p>
+<h3 id="default_of">default_of</h3>
+<pre class="strata">fn default_of[T](value: T) -&gt; String</pre>
+<p>A field's default given as code in a type function's body:
+<code>Field { name: f.name, type: Change[f.type], default: Keep }</code>
+is stored as <code>default: Some(default_of(Keep))</code>. While
+compiling, the made type's default is <code>value</code> itself; run, it
+is <code>value</code>'s text.</p>
+</article>
+<nav class="on-this-page"></nav>
+</div>
+<script src="/highlight.js"></script><script src="/nav.js"></script>
+</body></html>

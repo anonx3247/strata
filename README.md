@@ -85,4 +85,4 @@ strata holes                       # what's left to implement
 - References: [the language](docs/language-reference.md), [verification](docs/verification-reference.md) and [the tools](docs/tools-reference.md).
 - [Internals](docs/internals.md): the source layout, `core` and the compiler. [The binary format](docs/binary-format.md) describes `.strata` files.
 - [IDEAS.md](IDEAS.md): decisions, open questions and plans.
-- [site/](site/README.md): the website, strata-lang.dev, with a landing page and a tour built from the real tools' output. [docs-site/](docs-site/README.md) publishes these docs there.
+- [site/](site/README.md): the website, strata-lang.dev: a front page, About and the docs as plain HTML.

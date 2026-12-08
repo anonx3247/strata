@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>std.agent · Strata</title><link rel="stylesheet" href="/style.css"></head><body>
+<header><b><a href="/">strata</a> <span class="muted">docs</span></b><nav><a href="/docs/">docs</a><a href="/about.html">about</a><a href="https://github.com/anonx3247/strata">repo</a></nav></header>
+<div class="docs">
+<nav class="sidebar"><h3>Guide</h3><a href="/docs/index.html" data-page="index">Overview</a><a href="/docs/language.html" data-page="language">The language</a><a href="/docs/verification.html" data-page="verification">Verification</a><a href="/docs/tools.html" data-page="tools">Tools</a><h3>Annex</h3><a href="/docs/learn-strata.html" data-page="learn-strata">Learn Strata in Y minutes</a><a href="/docs/language-reference.html" data-page="language-reference">Language reference</a><a href="/docs/verification-reference.html" data-page="verification-reference">Verification reference</a><a href="/docs/tools-reference.html" data-page="tools-reference">Tools reference</a><h3>Standard library</h3><a href="/docs/std/index.html" data-page="std/index">Overview</a><a href="/docs/std/agent.html" class="current">agent</a><a href="/docs/std/array.html" data-page="std/array">array</a><a href="/docs/std/cli.html" data-page="std/cli">cli</a><a href="/docs/std/code.html" data-page="std/code">code</a><a href="/docs/std/collections.html" data-page="std/collections">collections</a><a href="/docs/std/ffi.html" data-page="std/ffi">ffi</a><a href="/docs/std/fs.html" data-page="std/fs">fs</a><a href="/docs/std/http.html" data-page="std/http">http</a><a href="/docs/std/io.html" data-page="std/io">io</a><a href="/docs/std/json.html" data-page="std/json">json</a><a href="/docs/std/lemmas.html" data-page="std/lemmas">lemmas</a><a href="/docs/std/memory.html" data-page="std/memory">memory</a><a href="/docs/std/net.html" data-page="std/net">net</a><a href="/docs/std/orm.html" data-page="std/orm">orm</a><a href="/docs/std/process.html" data-page="std/process">process</a><a href="/docs/std/python.html" data-page="std/python">python</a><a href="/docs/std/regex.html" data-page="std/regex">regex</a><a href="/docs/std/rust.html" data-page="std/rust">rust</a><a href="/docs/std/sqlite.html" data-page="std/sqlite">sqlite</a><a href="/docs/std/term.html" data-page="std/term">term</a><a href="/docs/std/time.html" data-page="std/time">time</a><a href="/docs/std/toml.html" data-page="std/toml">toml</a><a href="/docs/std/ts.html" data-page="std/ts">ts</a><a href="/docs/std/typing.html" data-page="std/typing">typing</a><a href="/docs/std/unicode.html" data-page="std/unicode">unicode</a><a href="/docs/std/unicode_tables.html" data-page="std/unicode_tables">unicode_tables</a><a href="/docs/std/utf8.html" data-page="std/utf8">utf8</a><a href="/docs/std/web.html" data-page="std/web">web</a><h3>Internals</h3><a href="/docs/internals.html" data-page="internals">Internals</a><a href="/docs/binary-format.html" data-page="binary-format">The binary format</a></nav>
+<article>
+<h1 id="stdagent">std.agent</h1>
+<p>An LLM agent loop: the model calls tools, the loop runs them and
+answers, until a reply calls none. The model is a <code>Model</code>:
+<code>Claude</code> calls Anthropic's Messages API over HTTPS, or a mock
+in tests. A tool is a <code>Tool</code>: a function with
+<code>derive Tool</code>, or any type implementing it.</p>
+<h2 id="types">Types</h2>
+<h3 id="toolcall">ToolCall</h3>
+<pre class="strata">type ToolCall = { id: String, name: String, input: JsonValue }</pre>
+<p>The model asks to run the tool <code>name</code> with
+<code>input</code>. <code>id</code> pairs it with its result.</p>
+<h3 id="agenterror">AgentError</h3>
+<pre class="strata">type AgentError = HttpError | ApiError | BadReply | Refused | OutOfTokens | TooManyTurns | NoKey</pre>
+<p>Why a run stopped without an answer.</p>
+<h3 id="apierror">ApiError</h3>
+<pre class="strata">type ApiError = { status: Int, kind: String, message: String }</pre>
+<p>The API answered with an error: its status, kind and message.</p>
+<h3 id="badreply">BadReply</h3>
+<pre class="strata">type BadReply = { reason: String }</pre>
+<p>The API's answer isn't what this module reads.</p>
+<h3 id="refused">Refused</h3>
+<pre class="strata">type Refused</pre>
+<p>The model declined to answer.</p>
+<h3 id="outoftokens">OutOfTokens</h3>
+<pre class="strata">type OutOfTokens</pre>
+<p>The reply reached the provider's output limit before it ended.</p>
+<h3 id="toomanyturns">TooManyTurns</h3>
+<pre class="strata">type TooManyTurns = { turns: Int }</pre>
+<p>The model still called tools after this many turns.</p>
+<h3 id="nokey">NoKey</h3>
+<pre class="strata">type NoKey</pre>
+<p>The environment has no <code>ANTHROPIC_API_KEY</code>.</p>
+<h3 id="message">Message</h3>
+<pre class="strata">type Message = { role: Role, content: List[Content] }</pre>
+<p>One turn of the conversation. The system prompt is the first message,
+a <code>System</code> one.</p>
+<h3 id="role">Role</h3>
+<pre class="strata">type Role =
+  | System
+  | Agent
+  | User</pre>
+<p>Who speaks. Each provider maps it to its own word (assistant, model,
+developer, …).</p>
+<h3 id="content">Content</h3>
+<pre class="strata">type Content =
+  | Text(String)
+  /// The model&#39;s reasoning: its text, and the provider&#39;s signature to send back with it.
+  | Reasoning { text: String, signature: Option[String] }
+  | ToolCall
+  /// What the tool `id` gave back; `failed` marks an error the model should see. Only in a `User` message.
+  | ToolResult { id: String, output: String, failed: Bool }</pre>
+<p>A part of a message.</p>
+<h3 id="chunk">Chunk</h3>
+<pre class="strata">type Chunk =
+  | TextChunk(String)
+  | ReasoningChunk(String)
+  | ToolCall
+  | End(Message)
+  | AgentError</pre>
+<p>One piece of a streamed response. <code>End</code> carries the whole
+message; an <code>AgentError</code> ends the stream.</p>
+<h3 id="stream">Stream</h3>
+<pre class="strata">type Stream = { source: Source }</pre>
+<p>The chunks of a streamed message as they arrive (an
+<code>Iterator</code>), holding the open connection.
+<code>Stream.of(chunks)</code> makes one from a list, for mocks.</p>
+<h3 id="source">Source</h3>
+<pre class="strata">type Source =
+  | Listed(List[Chunk])
+  | Live(Sse)</pre>
+<p>Where a stream's chunks come from.</p>
+<h3 id="sse">Sse</h3>
+<pre class="strata">type Sse = {
+  claude: Claude,
+  conversation: List[Message],
+  tools: List[Tool],
+  body: Option[Body],
+  reading: Reading,
+  done: Bool,
+  /// How many times the API paused this turn (`pause_turn`).
+  pauses: Int where 0 &lt;= it &amp;&amp; it &lt;= pause_limit() = 0,
+}</pre>
+<p>A streamed response being read: the request, the open body, the
+content so far by the API's block index, and chunks ready to give.</p>
+<h3 id="claude">Claude</h3>
+<pre class="strata">type Claude = {
+  net: Net,
+  key: String,
+  model: String = &quot;claude-opus-5-5&quot;,
+  max_tokens: Natural = 16000,
+  /// `low`, `medium`, `high`, `xhigh` or `max`: how much the model thinks.
+  effort: String = &quot;high&quot;,
+  url: String = &quot;https://api.anthropic.com/v1/messages&quot;,
+}</pre>
+<p>Claude through Anthropic's Messages API
+(<code>POST /v1/messages</code>). Make one with
+<code>claude(net, env)</code>.</p>
+<h3 id="reading">Reading</h3>
+<pre class="strata">type Reading = {
+  content: List[Content] = [],
+  /// The API&#39;s block index to its place in `content`.
+  slots: Dict[Int, Int] = Dict {},
+  /// A tool call&#39;s input as it arrives, by block index.
+  inputs: Dict[Int, String] = Dict {},
+  queued: List[Chunk] = [],
+  stop: String = &quot;&quot;,
+}</pre>
+<p>What the events of a streamed reply have said so far: the content by
+the API's block index, and chunks ready to give. <code>on_event</code>
+reads one event into it; it holds no connection.</p>
+<h3 id="turn">Turn</h3>
+<pre class="strata">type Turn = { queued: List[ToolCall] = [], reply: Option[Message] = None }</pre>
+<p>A streamed reply as its chunks arrive: the tool calls to run, and the
+message once it ends.</p>
+<h2 id="methods">Methods</h2>
+<h3 id="streamof">Stream.of</h3>
+<pre class="strata">fn of(chunks: List[Chunk]) -&gt; Stream</pre>
+<p>A stream of these chunks.</p>
+<h3 id="claudeheaders">Claude.headers</h3>
+<pre class="strata">fn headers(self) -&gt; List[(String, String)]</pre>
+<p>The request's headers.</p>
+<h2 id="traits">Traits</h2>
+<h3 id="model">Model</h3>
+<pre class="strata">capability trait Model {
+  /// The next message, the model&#39;s, given the conversation (a system
+  /// message first, if any, and ending with a user message) and the tools.
+  fn response(
+    mut self,
+    conversation: List[Message],
+    tools: List[Tool],
+  ) -&gt; Result[Message, AgentError]
+  /// The next message as it is written: its chunks, then `End` with the
+  /// whole message, or an `AgentError`.
+  fn stream(mut self, conversation: List[Message], tools: List[Tool]) -&gt; Stream
+}</pre>
+<p>A model that continues a conversation: <code>Claude</code>, or a
+mock.</p>
+<h3 id="tool">Tool</h3>
+<pre class="strata">derivable(Function) trait Tool {
+  /// The name the model calls it by.
+  derived fn name(self) -&gt; String
+  /// What it does, for the model.
+  derived fn description(self) -&gt; String
+  /// The JSON Schema of its input.
+  derived fn schema(self) -&gt; JsonValue
+  /// Runs it on the model&#39;s input: the output as JSON text, or why it failed.
+  derived fn call(self, input: JsonValue) -&gt; Result[String, String]
+}</pre>
+<p>A tool the model may call: its name, what it does, the JSON Schema of
+its input, and the code that runs it on the model's input, giving the
+output as JSON text or a failure the model sees.
+<code>derive Tool for add</code> makes the function <code>add</code>,
+used as a value, a tool: its doc comment is the description, the schema
+comes from its parameters' types (each with a JSON form), and the call
+reads them from the input and writes the <code>Ok</code> value back as
+JSON; an <code>Err</code> is a failed call.
+<code>derive Tool(bind: net) for search</code> leaves <code>net</code>
+out of the schema: the use gives it, <code>search.with(net)</code>. Any
+other type can implement it.</p>
+<h2 id="functions">Functions</h2>
+<h3 id="user">user</h3>
+<pre class="strata">fn user(text: String) -&gt; Message</pre>
+<p>A message from the user.</p>
+<h3 id="system">system</h3>
+<pre class="strata">fn system(text: String) -&gt; Message</pre>
+<p>The system prompt, the conversation's first message.</p>
+<h3 id="input_schema">input_schema</h3>
+<pre class="strata">fn input_schema(f: Type) -&gt; JsonValue</pre>
+<p>The JSON Schema of a function's input: an object with a property per
+parameter not bound, each required unless it is an
+<code>Option</code>.</p>
+<h3 id="schema_of">schema_of</h3>
+<pre class="strata">fn schema_of(t: Type, depth: Int) -&gt; JsonValue</pre>
+<p>The JSON Schema of a type's JSON form (<code>std.json</code>'s):
+<code>Int</code> an integer, <code>List[T]</code> an array, a record an
+object of its fields, a union of atoms an <code>enum</code> of their
+names, another union <code>anyOf</code> its members, a refinement its
+base with the condition as its description. Past 8 levels (a recursive
+type), any value.</p>
+<h3 id="request_json">request_json</h3>
+<pre class="strata">fn request_json(
+  model: String,
+  max_tokens: Natural,
+  effort: String,
+  conversation: List[Message],
+  tools: List[Tool],
+  stream: Bool,
+) -&gt; String</pre>
+<p>The request's JSON: the <code>System</code> messages' text as
+<code>system</code>, the others as <code>messages</code>, the model's
+reasoning summarized.</p>
+<h3 id="text_of">text_of</h3>
+<pre class="strata">fn text_of(m: Message) -&gt; String</pre>
+<p>The text of a message, its parts joined.</p>
+<h3 id="read_event">read_event</h3>
+<pre class="strata">fn read_event(mut body: Body) -&gt; Result[Option[String], AgentError]</pre>
+<p>The next event's data, its <code>data:</code> lines joined:
+<code>None</code> at the end of the stream.</p>
+<h3 id="on_event">on_event</h3>
+<pre class="strata">fn on_event(mut r: Reading, data: String) -&gt; Result[(), AgentError]</pre>
+<p>What one event's data changes, and the chunks it gives.</p>
+<h3 id="run">run</h3>
+<pre class="strata">fn run(
+  mut model: Model,
+  mut conversation: List[Message],
+  tools: List[Tool],
+  max_turns: Natural,
+) -&gt; Result[List[Message], AgentError]</pre>
+<p>Asks the model for replies until one calls no tools: each reply is
+added to <code>conversation</code>, then the results of its tool calls,
+in one <code>User</code> message. At most <code>max_turns</code>
+replies. Returns the conversation.</p>
+<h3 id="calls_of">calls_of</h3>
+<pre class="strata">fn calls_of(m: Message) -&gt; List[ToolCall]</pre>
+<p>The tool calls of a message, in order.</p>
+<h3 id="answer">answer</h3>
+<pre class="strata">fn answer(tools: List[Tool], c: ToolCall) -&gt; Content</pre>
+<p>Runs the tool a call names, as its result. An unknown tool is a
+failed result, so the model can correct itself.</p>
+<h3 id="run_streamed">run_streamed</h3>
+<pre class="strata">fn run_streamed(
+  mut model: Model,
+  mut conversation: List[Message],
+  tools: List[Tool],
+  max_turns: Natural,
+  mut console: Console,
+  reasoning: Bool,
+) -&gt; Result[List[Message], AgentError]</pre>
+<p><code>run</code>, with each reply streamed: its text written to
+<code>console</code> as it comes (its reasoning too, when
+<code>reasoning</code>), each tool call run once the reply ends.</p>
+<h3 id="take_chunk">take_chunk</h3>
+<pre class="strata">fn take_chunk(
+  mut turn: Turn,
+  c: Chunk,
+  reasoning: Bool,
+) -&gt; Result[String, AgentError]</pre>
+<p>Takes one chunk into <code>turn</code>: the text to show (reasoning
+only when <code>reasoning</code>; <code>""</code> for none), or the
+error a chunk carries.</p>
+<h3 id="claude-1">claude</h3>
+<pre class="strata">fn claude(net: Net, env: Environment) -&gt; Result[Claude, AgentError]</pre>
+<p><code>Claude</code> with the key in the environment's
+<code>ANTHROPIC_API_KEY</code>.</p>
+<h3 id="read_message">read_message</h3>
+<pre class="strata">fn read_message(body: String) -&gt; Result[(List[Content], String), AgentError]</pre>
+<p>A response's blocks as content, and why it stopped.</p>
+<h3 id="pause_limit">pause_limit</h3>
+<pre class="strata">fn pause_limit() -&gt; Int where it == 8</pre>
+<p>How many times a turn may be paused (<code>pause_turn</code>) and
+sent back: 8.</p>
+<h3 id="event_data">event_data</h3>
+<pre class="strata">fn event_data(line: String where starts_with(it, &quot;data:&quot;)) -&gt; String</pre>
+<p>A <code>data:</code> line's value: what follows <code>data:</code>,
+less one space after it.</p>
+<h2 id="implementations">Implementations</h2>
+<ul>
+<li><code>impl Iterator[Chunk] for Stream</code></li>
+<li><code>impl Model for Claude</code></li>
+</ul>
+</article>
+<nav class="on-this-page"></nav>
+</div>
+<script src="/highlight.js"></script><script src="/nav.js"></script>
+</body></html>

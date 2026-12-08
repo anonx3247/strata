@@ -1,0 +1,481 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>std.sqlite · Strata</title><link rel="stylesheet" href="/style.css"></head><body>
+<header><b><a href="/">strata</a> <span class="muted">docs</span></b><nav><a href="/docs/">docs</a><a href="/about.html">about</a><a href="https://github.com/anonx3247/strata">repo</a></nav></header>
+<div class="docs">
+<nav class="sidebar"><h3>Guide</h3><a href="/docs/index.html" data-page="index">Overview</a><a href="/docs/language.html" data-page="language">The language</a><a href="/docs/verification.html" data-page="verification">Verification</a><a href="/docs/tools.html" data-page="tools">Tools</a><h3>Annex</h3><a href="/docs/learn-strata.html" data-page="learn-strata">Learn Strata in Y minutes</a><a href="/docs/language-reference.html" data-page="language-reference">Language reference</a><a href="/docs/verification-reference.html" data-page="verification-reference">Verification reference</a><a href="/docs/tools-reference.html" data-page="tools-reference">Tools reference</a><h3>Standard library</h3><a href="/docs/std/index.html" data-page="std/index">Overview</a><a href="/docs/std/agent.html" data-page="std/agent">agent</a><a href="/docs/std/array.html" data-page="std/array">array</a><a href="/docs/std/cli.html" data-page="std/cli">cli</a><a href="/docs/std/code.html" data-page="std/code">code</a><a href="/docs/std/collections.html" data-page="std/collections">collections</a><a href="/docs/std/ffi.html" data-page="std/ffi">ffi</a><a href="/docs/std/fs.html" data-page="std/fs">fs</a><a href="/docs/std/http.html" data-page="std/http">http</a><a href="/docs/std/io.html" data-page="std/io">io</a><a href="/docs/std/json.html" data-page="std/json">json</a><a href="/docs/std/lemmas.html" data-page="std/lemmas">lemmas</a><a href="/docs/std/memory.html" data-page="std/memory">memory</a><a href="/docs/std/net.html" data-page="std/net">net</a><a href="/docs/std/orm.html" data-page="std/orm">orm</a><a href="/docs/std/process.html" data-page="std/process">process</a><a href="/docs/std/python.html" data-page="std/python">python</a><a href="/docs/std/regex.html" data-page="std/regex">regex</a><a href="/docs/std/rust.html" data-page="std/rust">rust</a><a href="/docs/std/sqlite.html" class="current">sqlite</a><a href="/docs/std/term.html" data-page="std/term">term</a><a href="/docs/std/time.html" data-page="std/time">time</a><a href="/docs/std/toml.html" data-page="std/toml">toml</a><a href="/docs/std/ts.html" data-page="std/ts">ts</a><a href="/docs/std/typing.html" data-page="std/typing">typing</a><a href="/docs/std/unicode.html" data-page="std/unicode">unicode</a><a href="/docs/std/unicode_tables.html" data-page="std/unicode_tables">unicode_tables</a><a href="/docs/std/utf8.html" data-page="std/utf8">utf8</a><a href="/docs/std/web.html" data-page="std/web">web</a><h3>Internals</h3><a href="/docs/internals.html" data-page="internals">Internals</a><a href="/docs/binary-format.html" data-page="binary-format">The binary format</a></nav>
+<article>
+<h1 id="stdsqlite">std.sqlite</h1>
+<h2 id="types">Types</h2>
+<h3 id="column">Column</h3>
+<pre class="strata">type Column = {
+  name: String,
+  /// `INTEGER`, `REAL`, `TEXT`, or `BLOB` (JSONB).
+  sql_type: String,
+  /// Whether it may be NULL: an `Option` field.
+  nullable: Bool,
+  /// Whether it is the table&#39;s key, or one of its columns.
+  key: Bool,
+  /// The table and column its values are keys of (a `Key[T]` field):
+  /// `REFERENCES`.
+  references: Option[(String, String)],
+  /// Its field&#39;s refinement, as written (`it != &quot;&quot;`).
+  condition: Option[String],
+  /// Its field&#39;s default as written: `false`. It is the `DEFAULT` when it is a literal.
+  default: Option[String] = None,
+  /// Whether SQLite gives its values: the default key `id`, an integer (the
+  /// row id).
+  generated: Bool = false,
+  /// Whether it holds JSONB (a record, union, list or dict deriving
+  /// `Json`): written with `jsonb(?)`, read with `json(..)`.
+  json: Bool = false,
+  /// Whether it holds a `Real`&#39;s exact text (`0.1`, `1/3`). SQL would
+  /// compare it as text, so no `CHECK` compares it: reading checks it.
+  exact: Bool = false,
+}</pre>
+<p>A column of a table, as <code>CREATE TABLE</code> declares it.</p>
+<h3 id="sqlvalue">SqlValue</h3>
+<pre class="strata">type SqlValue = KeyValue | Float | Bool</pre>
+<p>A value crossing to SQLite or back: what SQLite stores, plus
+<code>Bool</code>. A <code>Bool</code> is stored as 0 or 1 and read back
+as an <code>Int</code>. A value that may be NULL is an
+<code>Option[SqlValue]</code>, <code>None</code> for NULL. Not
+supported: blobs. SQL's <code>hex</code> and <code>unhex</code> pass
+them as text.</p>
+<h3 id="keyvalue">KeyValue</h3>
+<pre class="strata">type KeyValue = Int | String</pre>
+<p>A key as the model <code>Database.rows</code> holds it: a key of one
+integer column its value (a <code>Bool</code>'s 0 or 1), of one text
+column its text, any other (a <code>REAL</code> column, a key of several
+columns) its values written out (<code>[1, "a"]</code>).</p>
+<h3 id="sqlite">Sqlite</h3>
+<pre class="strata">capability Sqlite {
+  /// The database in the file `path`, created if missing.
+  fn open(path: String) -&gt; Result[Connection, SqlError]
+    assumed ensures match it {
+      Ok(c) =&gt; !c.in_transaction(),
+      Err(_) =&gt; true,
+    }
+  /// A new, empty database in memory, gone once closed.
+  fn memory() -&gt; Result[Connection, SqlError]
+    assumed ensures match it {
+      Ok(c) =&gt; len(c.rows()) == 0 &amp;&amp; !c.in_transaction(),
+      Err(_) =&gt; true,
+    }
+  /// The SQLite library&#39;s version, such as `3.51.0`.
+  fn version() -&gt; String
+}</pre>
+<p>SQLite itself. Only the runtime makes one, for <code>main</code> and
+tests that ask for it.</p>
+<h3 id="connection">Connection</h3>
+<pre class="strata">type Connection = { handle: Sqlite3, path: String }</pre>
+<p>A database SQLite opened with <code>sqlite.open(path)</code>. Close
+it when done.</p>
+<h3 id="sqlerror">SqlError</h3>
+<pre class="strata">type SqlError =
+  /// The database couldn&#39;t be opened: a missing folder, no permission.
+  | CantOpen { path: String, message: String }
+  /// A constraint refused the change: `UNIQUE`, `NOT NULL`, `CHECK`, a foreign key.
+  | Constraint { message: String }
+  /// Another connection holds the database (SQLITE_BUSY, SQLITE_LOCKED).
+  | Busy { message: String }
+  /// Column `column` holds another type than the one asked for.
+  | WrongType { column: Int, wanted: String, found: String }
+  /// There is no column `column`. The rows have `count`.
+  | NoColumn { column: Int, count: Int }
+  /// There is no parameter `index`. The statement has `count`.
+  | NoParameter { index: Int, count: Int }
+  /// `given` values for a statement with `wanted` parameters.
+  | WrongParameters { given: Int, wanted: Int }
+  /// A value SQLite can&#39;t hold or this module can&#39;t read: an integer beyond 64 bits, a NUL in text, a blob.
+  | NotRepresentable { message: String }
+  /// Any other SQLite error, with its result code and message.
+  | SqlFailed { code: Int, message: String }
+  /// A row read back that its record type refuses (`std.orm`): a value breaks a refinement.
+  | BadRow { table: String, message: String }</pre>
+<p>Why a database operation failed.</p>
+<h3 id="row">Row</h3>
+<pre class="strata">type Row = { values: List[Option[SqlValue]] }</pre>
+<p>A result row's values, by column: <code>None</code> for NULL.</p>
+<h3 id="statement">Statement</h3>
+<pre class="strata">type Statement = { handle: Sqlite3Stmt, sql: String }</pre>
+<p>A prepared statement from <code>db.prepare(sql)</code>. Bind its
+parameters, step through its rows, read their columns. Finalize it when
+done.</p>
+<h3 id="sqlorder">SqlOrder</h3>
+<pre class="strata">type SqlOrder[T] = { ordered: Bool }</pre>
+<p>Whether SQL orders values of <code>T</code> as Strata does.</p>
+<h3 id="schema">Schema</h3>
+<pre class="strata">type Schema = {
+  table: String,
+  columns: List[Column],
+  /// The columns of its key, in order: one (`PRIMARY KEY` on it) or
+  /// several (`PRIMARY KEY (a, b)`). With none, a row&#39;s key is its row id.
+  key: List[String] = [],
+  /// A condition on each row as Strata writes it (`it.start &lt;= it.end`),
+  /// a `CHECK` where SQL can say it.
+  condition: Option[String] = None,
+}</pre>
+<p>A table as the database keeps it: its name, its columns in order, the
+columns of its key, and a condition on whole rows. Written by hand, or
+made from a record type by <code>std.orm</code>
+(<code>Todo.schema()</code>).</p>
+<h3 id="comparison">Comparison</h3>
+<pre class="strata">type Comparison =
+  /// Equal, with NULL equal to NULL (SQL&#39;s `IS`).
+  | Is
+  /// Not equal, with NULL equal to NULL (SQL&#39;s `IS NOT`).
+  | IsNot
+  /// Less than (`&lt;`). A comparison with NULL holds for no row.
+  | Below
+  /// At most (`&lt;=`).
+  | AtMost
+  /// Greater than (`&gt;`).
+  | Above
+  /// At least (`&gt;=`).
+  | AtLeast</pre>
+<p>How a column is compared with a value in a <code>Filter</code>.</p>
+<h3 id="filter">Filter</h3>
+<pre class="strata">type Filter =
+  /// Rows whose column `column` compares to `value` as `comparison` says
+  /// (`None`: NULL).
+  | Compared { column: String, comparison: Comparison, value: Option[SqlValue] }
+  /// Rows meeting both.
+  | Both { left: Filter, right: Filter }
+  /// Rows meeting either.
+  | Either { left: Filter, right: Filter }
+  /// Rows not meeting it, those a comparison with NULL leaves out included.
+  | Negated { filter: Filter }</pre>
+<p>Which rows to read, count or delete: columns compared with values,
+combined. The values are passed as parameters, never as SQL text.</p>
+<h3 id="order">Order</h3>
+<pre class="strata">type Order = { column: String, descending: Bool = false }</pre>
+<p>An order of rows: by <code>column</code>, smallest first unless
+<code>descending</code>.</p>
+<h3 id="selection">Selection</h3>
+<pre class="strata">type Selection = {
+  filter: Option[Filter] = None,
+  order: List[Order] = [],
+  limit: Option[Natural] = None,
+}</pre>
+<p>The rows a read selects: those meeting <code>filter</code> (every row
+without one), in <code>order</code> (the first given first), at most
+<code>limit</code>.</p>
+<h2 id="methods">Methods</h2>
+<h3 id="rowvalue">Row.value</h3>
+<pre class="strata">fn value(self, i: Int) -&gt; Result[Option[SqlValue], SqlError]</pre>
+<p>The value of column <code>i</code>, from 0: <code>None</code> for
+NULL.</p>
+<h3 id="rowint">Row.int</h3>
+<pre class="strata">fn int(self, i: Int) -&gt; Result[Int, SqlError]</pre>
+<p>Column <code>i</code> as an integer.</p>
+<h3 id="rowfloat">Row.float</h3>
+<pre class="strata">fn float(self, i: Int) -&gt; Result[Float, SqlError]</pre>
+<p>Column <code>i</code> as a float. An integer column converts
+(SQLite's are 64-bit; a larger <code>Int</code>, which no column holds,
+is <code>WrongType</code>).</p>
+<h3 id="rowreal">Row.real</h3>
+<pre class="strata">fn real(self, i: Int) -&gt; Result[Real, SqlError]</pre>
+<p>Column <code>i</code> as an exact <code>Real</code>: text as
+<code>Real</code> writes it (<code>0.1</code>, <code>1/3</code>, how
+<code>Real</code>s are stored), an integer, or a float by its shortest
+digits.</p>
+<h3 id="rowtext">Row.text</h3>
+<pre class="strata">fn text(self, i: Int) -&gt; Result[String, SqlError]</pre>
+<p>Column <code>i</code> as text.</p>
+<h3 id="rowbool">Row.bool</h3>
+<pre class="strata">fn bool(self, i: Int) -&gt; Result[Bool, SqlError]</pre>
+<p>Column <code>i</code> as a boolean: an integer, 0 for
+<code>false</code>.</p>
+<h3 id="rowis_null">Row.is_null</h3>
+<pre class="strata">fn is_null(self, i: Int) -&gt; Result[Bool, SqlError]</pre>
+<p>Whether column <code>i</code> is NULL.</p>
+<h3 id="connectionprepare">Connection.prepare</h3>
+<pre class="strata">fn prepare(self, sql: String) -&gt; Result[Statement, SqlError]</pre>
+<p>Compiles one statement.</p>
+<h3 id="connectionclose">Connection.close</h3>
+<pre class="strata">fn close(mut self) -&gt; Result[(), SqlError]</pre>
+<p>Closes the connection. What it prepared must be finalized first.</p>
+<h3 id="connectionautocommit">Connection.autocommit</h3>
+<pre class="strata">fn autocommit(self) -&gt; Bool</pre>
+<p>Whether no transaction is open.</p>
+<h3 id="statementparameter_count">Statement.parameter_count</h3>
+<pre class="strata">fn parameter_count(self) -&gt; Int where 0 &lt;= it &amp;&amp; it &lt;= 2147483647</pre>
+<p>How many <code>?</code> parameters the statement has.</p>
+<h3 id="statementcolumn_count">Statement.column_count</h3>
+<pre class="strata">fn column_count(self) -&gt; Int where 0 &lt;= it &amp;&amp; it &lt;= 2147483647</pre>
+<p>How many columns its rows have.</p>
+<h3 id="statementcolumn_name">Statement.column_name</h3>
+<pre class="strata">fn column_name(self, i: Int) -&gt; Result[String, SqlError]</pre>
+<p>The name of column <code>i</code>, from 0.</p>
+<h3 id="statementbind">Statement.bind</h3>
+<pre class="strata">fn bind(mut self, i: Int, v: Option[SqlValue]) -&gt; Result[(), SqlError]</pre>
+<p>Binds parameter <code>i</code> to <code>v</code> (<code>None</code>:
+NULL). Parameters count from 1, as in SQLite.</p>
+<h3 id="statementbind_all">Statement.bind_all</h3>
+<pre class="strata">fn bind_all(mut self, params: List[Option[SqlValue]]) -&gt; Result[(), SqlError]</pre>
+<p>Binds every parameter in order. <code>params</code> must have one
+value per parameter.</p>
+<h3 id="statementstep">Statement.step</h3>
+<pre class="strata">fn step(mut self) -&gt; Result[Bool, SqlError]</pre>
+<p>Steps to the next row. <code>true</code> when there is one to read,
+<code>false</code> once done.</p>
+<h3 id="statementvalue">Statement.value</h3>
+<pre class="strata">fn value(self, i: Int) -&gt; Result[Option[SqlValue], SqlError]</pre>
+<p>Column <code>i</code> of the current row: <code>None</code> for
+NULL.</p>
+<h3 id="statementrow">Statement.row</h3>
+<pre class="strata">fn row(self) -&gt; Result[Row, SqlError]</pre>
+<p>The current row, every column.</p>
+<h3 id="statementreset">Statement.reset</h3>
+<pre class="strata">fn reset(mut self) -&gt; Result[(), SqlError]</pre>
+<p>Goes back to before the first row, keeping the bindings.</p>
+<h3 id="statementfinalize">Statement.finalize</h3>
+<pre class="strata">fn finalize(mut self)</pre>
+<p>Frees the statement. It can't be used after.</p>
+<h2 id="traits">Traits</h2>
+<h3 id="sql">Sql</h3>
+<pre class="strata">trait Sql {
+  /// This value as SQLite stores it: `None` for NULL.
+  fn to_sql(self) -&gt; Option[SqlValue]
+  /// Whether SQL orders these values as Strata does (`&lt;`, `ORDER BY`): not a
+  /// `Real`, stored as its exact text.
+  fn sql_order() -&gt; SqlOrder[Self]
+}</pre>
+<p>Values that cross to SQLite as an <code>SqlValue</code>, or as
+NULL.</p>
+<h3 id="database">Database</h3>
+<pre class="strata">capability trait Database {
+  /// Each row as its table and its key (`key_of`). SQL run by hand
+  /// (`execute`, `run`) doesn&#39;t say how it changes, so after it is unknown.
+  model rows: Set[(String, KeyValue)]
+  /// Whether a transaction is open (`begin`). Inside one no other
+  /// connection writes, so `rows` changes only by this program&#39;s
+  /// operations, and `insert` requires a record the database will take.
+  model in_transaction: Bool
+
+  /// Makes the table `schema` describes, if it is missing. No row changes.
+  fn create_table(mut self, schema: Schema) -&gt; Result[(), SqlError]
+    ensures self.rows == old self.rows
+      &amp;&amp; self.in_transaction == old self.in_transaction
+  /// Adds a row: `values` a column&#39;s each, in order, `None` for NULL (a column whose
+  /// values the database gives, `generated`, is left out). Returns its
+  /// key, which was no row&#39;s before. A row the database refuses (a key in
+  /// use, a reference to no row, a `CHECK`) is `Constraint`, and nothing
+  /// changes.
+  fn insert_row(
+    mut self,
+    schema: Schema,
+    values: List[Option[SqlValue]],
+  ) -&gt; Result[KeyValue, SqlError]
+    ensures self.in_transaction == old self.in_transaction
+    ensures match it {
+      Ok(k) =&gt; !contains(old self.rows, (schema.table, k))
+        &amp;&amp; self.rows == with(old self.rows, (schema.table, k)),
+      Err(_) =&gt; self.rows == old self.rows,
+    }
+  /// Writes `values` (a column&#39;s each, in order) over the row with their
+  /// key: whether there was one. No key is added or removed.
+  fn update_row(
+    mut self,
+    schema: Schema,
+    values: List[Option[SqlValue]],
+  ) -&gt; Result[Bool, SqlError]
+    ensures self.rows == old self.rows
+      &amp;&amp; self.in_transaction == old self.in_transaction
+  /// Deletes the row whose key&#39;s columns hold `key`: whether there was
+  /// one. A row another row references isn&#39;t deleted: `Constraint`.
+  fn delete_row(
+    mut self,
+    schema: Schema,
+    key: List[SqlValue],
+  ) -&gt; Result[Bool, SqlError]
+    ensures self.in_transaction == old self.in_transaction
+    ensures match it {
+      Ok(true) =&gt; contains(old self.rows, (schema.table, key_value_of(key)))
+        &amp;&amp; self.rows == without(old self.rows, (schema.table, key_value_of(key))),
+      Ok(false) =&gt; !contains(old self.rows, (schema.table, key_value_of(key)))
+        &amp;&amp; self.rows == old self.rows,
+      Err(_) =&gt; self.rows == old self.rows,
+    }
+  /// The row whose key&#39;s columns hold `key`, its columns in the schema&#39;s
+  /// order, if there is one.
+  fn load_row(
+    self,
+    schema: Schema,
+    key: List[SqlValue],
+  ) -&gt; Result[Option[Row], SqlError]
+    ensures match it {
+      Ok(Some(_)) =&gt; contains(self.rows, (schema.table, key_value_of(key))),
+      Ok(None) =&gt; !contains(self.rows, (schema.table, key_value_of(key))),
+      Err(_) =&gt; true,
+    }
+  /// The rows `selection` selects, their columns in the schema&#39;s order.
+  /// Comparing or ordering an `exact` column is `NotRepresentable`.
+  fn select_rows(
+    self,
+    schema: Schema,
+    selection: Selection,
+  ) -&gt; Result[List[Row], SqlError]
+  /// How many rows meet `filter` (every row without one).
+  fn count_rows(
+    self,
+    schema: Schema,
+    filter: Option[Filter],
+  ) -&gt; Result[Natural, SqlError]
+  /// Deletes the rows meeting `filter` (every row without one). Returns
+  /// how many.
+  fn delete_rows(
+    mut self,
+    schema: Schema,
+    filter: Option[Filter],
+  ) -&gt; Result[Natural, SqlError]
+  /// Runs one statement with its `?` parameters in order (`None` binds
+  /// NULL). Returns how many rows it changed.
+  fn execute(
+    mut self,
+    sql: String,
+    params: List[Option[SqlValue]],
+  ) -&gt; Result[Int, SqlError]
+  /// Runs one statement with its parameters. Returns its rows.
+  fn query(
+    self,
+    sql: String,
+    params: List[Option[SqlValue]],
+  ) -&gt; Result[List[Row], SqlError]
+  /// Runs statements without parameters one after the other, such as a schema.
+  fn run(mut self, sql: String) -&gt; Result[(), SqlError]
+  /// The row id of the last row inserted.
+  fn last_insert_id(self) -&gt; Int
+  /// Starts a transaction, taking the database&#39;s write lock (SQLite&#39;s
+  /// `BEGIN IMMEDIATE`): until `commit` or `rollback` no other connection
+  /// writes. `Busy` if another holds it.
+  fn begin(mut self) -&gt; Result[(), SqlError]
+    requires !self.in_transaction
+    ensures self.rows == old self.rows
+    ensures match it {
+      Ok(_) =&gt; self.in_transaction,
+      Err(_) =&gt; !self.in_transaction,
+    }
+  /// Keeps what the transaction changed: the rows are the transaction&#39;s.
+  /// `Busy` keeps the transaction open.
+  fn commit(mut self) -&gt; Result[(), SqlError]
+    requires self.in_transaction
+    ensures self.rows == old self.rows
+    ensures match it {
+      Ok(_) =&gt; !self.in_transaction,
+      Err(_) =&gt; true,
+    }
+  /// Undoes what the transaction changed.
+  fn rollback(mut self) -&gt; Result[(), SqlError]
+    requires self.in_transaction
+    ensures !self.in_transaction
+  /// Makes the table of records `R` (`Todo.table()`), if it is missing.
+  /// No row changes.
+  fn create[R: Table](mut self, table: TableOf[R]) -&gt; Result[(), SqlError]
+    ensures self.rows == old self.rows
+      &amp;&amp; self.in_transaction == old self.in_transaction
+  /// Adds `record` as a row of its table. Returns its key: the one the
+  /// database gives (the default key `id`), else the record&#39;s own. A row
+  /// the database refuses is `Constraint`, and nothing changes. Inside a
+  /// transaction the rows its keys name must exist and its key be new.
+  fn insert[R: Table](mut self, record: R) -&gt; Result[Key[R], SqlError]
+    requires !self.in_transaction
+      || record.references_held(self.rows)
+        &amp;&amp; record.key_is_new(self.rows)
+    ensures self.in_transaction == old self.in_transaction
+    ensures match it {
+      Ok(k) =&gt; !contains(old self.rows, (R.table().schema.table, k.value))
+        &amp;&amp; self.rows == with(old self.rows, (R.table().schema.table, k.value)),
+      Err(_) =&gt; self.rows == old self.rows,
+    }
+  /// Writes `record` over the row with its key: whether there was one.
+  fn update[R: Table](mut self, record: R) -&gt; Result[Bool, SqlError]
+    ensures self.rows == old self.rows
+      &amp;&amp; self.in_transaction == old self.in_transaction
+  /// Deletes the row with the key `key`: whether there was one. A row
+  /// another row references isn&#39;t deleted: `Constraint`.
+  fn delete[R: Table](mut self, key: Key[R]) -&gt; Result[Bool, SqlError]
+    ensures self.in_transaction == old self.in_transaction
+    ensures match it {
+      Ok(true) =&gt; contains(old self.rows, (R.table().schema.table, key.value))
+        &amp;&amp; self.rows == without(old self.rows, (R.table().schema.table, key.value)),
+      Ok(false) =&gt; !contains(old self.rows, (R.table().schema.table, key.value))
+        &amp;&amp; self.rows == old self.rows,
+      Err(_) =&gt; self.rows == old self.rows,
+    }
+  /// The row with the key `key`, as a record, if there is one.
+  fn load[R: Table](self, key: Key[R]) -&gt; Result[Option[R], SqlError]
+    ensures match it {
+      Ok(Some(_)) =&gt; contains(self.rows, (R.table().schema.table, key.value)),
+      Ok(None) =&gt; !contains(self.rows, (R.table().schema.table, key.value)),
+      Err(_) =&gt; true,
+    }
+  /// The records `query` selects (`Todo.filter(Todo.done.eq(false))`).
+  fn select[R: Table](self, query: Query[R]) -&gt; Result[List[R], SqlError]
+  /// The first record `query` selects, if any.
+  fn first[R: Table](self, query: Query[R]) -&gt; Result[Option[R], SqlError]
+  /// How many records `query` selects (its order and limit aside).
+  fn count[R: Table](self, query: Query[R]) -&gt; Result[Natural, SqlError]
+  /// Deletes the records `query` selects (its order and limit aside).
+  /// Returns how many.
+  fn delete_where[R: Table](
+    mut self,
+    query: Query[R],
+  ) -&gt; Result[Natural, SqlError]
+}</pre>
+<p>A database: tables of rows, changed through typed operations or SQL.
+The operations' contracts say how they change the model
+<code>rows</code>, so code using them is proven through the contracts
+alone. A <code>Connection</code> is one (its contracts are trusted:
+SQLite keeps them); a <code>mock Database</code> with its own
+<code>rows</code> is another.</p>
+<h2 id="functions">Functions</h2>
+<h3 id="sql-1">sql</h3>
+<pre class="strata">fn sql[T: Sql](x: T) -&gt; Option[SqlValue]</pre>
+<p><code>x</code> as SQLite stores it: <code>None</code> for NULL (an
+<code>Option</code>'s <code>None</code>).</p>
+<h3 id="key_value_of">key_value_of</h3>
+<pre class="strata">fn key_value_of(values: List[SqlValue]) -&gt; KeyValue
+  ensures match values {
+    [v] =&gt; match v {
+      Int =&gt; match it {
+        Int =&gt; it == v,
+        String =&gt; false,
+      },
+      String =&gt; match it {
+        String =&gt; it == v,
+        Int =&gt; false,
+      },
+      _ =&gt; true,
+    },
+    _ =&gt; true,
+  }</pre>
+<p>The <code>KeyValue</code> of a row's key: its columns' values, in
+order.</p>
+<h3 id="key_of">key_of</h3>
+<pre class="strata">fn key_of(schema: Schema, values: List[Option[SqlValue]]) -&gt; KeyValue</pre>
+<p>The key of a row of the table <code>schema</code> describes, as the
+model <code>rows</code> holds it: the values of its key's columns
+(<code>key_value_of</code>).</p>
+<h3 id="create_sql">create_sql</h3>
+<pre class="strata">fn create_sql(schema: Schema) -&gt; String</pre>
+<p>The SQL <code>create_table</code> runs for the table
+<code>schema</code> describes.</p>
+<h2 id="implementations">Implementations</h2>
+<ul>
+<li><code>impl Sql for Int</code></li>
+<li><code>impl Sql for Float</code></li>
+<li><code>impl Sql for String</code></li>
+<li><code>impl Sql for Bool</code></li>
+<li><code>impl[T: Sql] Sql for Option[T]</code></li>
+<li><code>impl Database for Connection</code></li>
+<li><code>impl Sql for Real</code>: A <code>Real</code> is stored
+exactly, as text (<code>0.1</code>, <code>1/3</code>): SQLite's
+<code>REAL</code> is a <code>Float</code>.</li>
+</ul>
+</article>
+<nav class="on-this-page"></nav>
+</div>
+<script src="/highlight.js"></script><script src="/nav.js"></script>
+</body></html>

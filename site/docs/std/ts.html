@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>std.ts · Strata</title><link rel="stylesheet" href="/style.css"></head><body>
+<header><b><a href="/">strata</a> <span class="muted">docs</span></b><nav><a href="/docs/">docs</a><a href="/about.html">about</a><a href="https://github.com/anonx3247/strata">repo</a></nav></header>
+<div class="docs">
+<nav class="sidebar"><h3>Guide</h3><a href="/docs/index.html" data-page="index">Overview</a><a href="/docs/language.html" data-page="language">The language</a><a href="/docs/verification.html" data-page="verification">Verification</a><a href="/docs/tools.html" data-page="tools">Tools</a><h3>Annex</h3><a href="/docs/learn-strata.html" data-page="learn-strata">Learn Strata in Y minutes</a><a href="/docs/language-reference.html" data-page="language-reference">Language reference</a><a href="/docs/verification-reference.html" data-page="verification-reference">Verification reference</a><a href="/docs/tools-reference.html" data-page="tools-reference">Tools reference</a><h3>Standard library</h3><a href="/docs/std/index.html" data-page="std/index">Overview</a><a href="/docs/std/agent.html" data-page="std/agent">agent</a><a href="/docs/std/array.html" data-page="std/array">array</a><a href="/docs/std/cli.html" data-page="std/cli">cli</a><a href="/docs/std/code.html" data-page="std/code">code</a><a href="/docs/std/collections.html" data-page="std/collections">collections</a><a href="/docs/std/ffi.html" data-page="std/ffi">ffi</a><a href="/docs/std/fs.html" data-page="std/fs">fs</a><a href="/docs/std/http.html" data-page="std/http">http</a><a href="/docs/std/io.html" data-page="std/io">io</a><a href="/docs/std/json.html" data-page="std/json">json</a><a href="/docs/std/lemmas.html" data-page="std/lemmas">lemmas</a><a href="/docs/std/memory.html" data-page="std/memory">memory</a><a href="/docs/std/net.html" data-page="std/net">net</a><a href="/docs/std/orm.html" data-page="std/orm">orm</a><a href="/docs/std/process.html" data-page="std/process">process</a><a href="/docs/std/python.html" data-page="std/python">python</a><a href="/docs/std/regex.html" data-page="std/regex">regex</a><a href="/docs/std/rust.html" data-page="std/rust">rust</a><a href="/docs/std/sqlite.html" data-page="std/sqlite">sqlite</a><a href="/docs/std/term.html" data-page="std/term">term</a><a href="/docs/std/time.html" data-page="std/time">time</a><a href="/docs/std/toml.html" data-page="std/toml">toml</a><a href="/docs/std/ts.html" class="current">ts</a><a href="/docs/std/typing.html" data-page="std/typing">typing</a><a href="/docs/std/unicode.html" data-page="std/unicode">unicode</a><a href="/docs/std/unicode_tables.html" data-page="std/unicode_tables">unicode_tables</a><a href="/docs/std/utf8.html" data-page="std/utf8">utf8</a><a href="/docs/std/web.html" data-page="std/web">web</a><h3>Internals</h3><a href="/docs/internals.html" data-page="internals">Internals</a><a href="/docs/binary-format.html" data-page="binary-format">The binary format</a></nav>
+<article>
+<h1 id="stdts">std.ts</h1>
+<p>Calls to TypeScript functions declared
+<code>extern ts "module" fn …</code>. A module wraps them in a
+capability, so a signature shows what code can reach TypeScript.</p>
+<h2 id="types">Types</h2>
+<h3 id="tserror">TsError</h3>
+<pre class="strata">type TsError =
+  /// The function threw, or couldn&#39;t be found (a module or a function missing).
+  /// `name` is the error&#39;s name, such as `RangeError`; `stack` its stack, if it has one.
+  | Thrown { name: String, message: String, stack: String }
+  /// The worker couldn&#39;t start (no `node`) or ended while answering. The next call starts a new one.
+  | WorkerFailed { message: String }
+  /// The result isn&#39;t the declared type, or has no JSON form (a `bigint`, `NaN`). `message` says why.
+  | BadReply { message: String }
+  /// An argument has no JSON form, such as an integer beyond 2^53.
+  | NotEncodable { message: String }</pre>
+<p>Why a call of a TypeScript function failed.</p>
+<ul>
+<li>Values cross as JSON through the derived <code>Json</code> trait.
+The result is</li>
+</ul>
+<p>read with the declared type's <code>from_json</code>, refinements
+checked.</p>
+<ul>
+<li>A function declared to return <code>Result[(), TsError]</code> may
+return</li>
+</ul>
+<p>anything. A function returning a promise is awaited.</p>
+<ul>
+<li>Calls go to one worker process, started on the first call and
+kept</li>
+</ul>
+<p>for the run. It runs <code>node</code> from <code>PATH</code>, or
+<code>[ts] executable</code> in strata.toml (<code>bun</code> and
+<code>deno</code> work too). Node runs <code>.ts</code> files by
+stripping their types (Node 22.18 and later).</p>
+<ul>
+<li>A module <code>"text_utils"</code> is <code>text_utils.ts</code> (or
+<code>.mts</code>, <code>.js</code>, <code>.mjs</code>)</li>
+</ul>
+<p>in the package's folder or the folders of <code>[ts] path</code>,
+else a package in their <code>node_modules</code>.</p>
+<ul>
+<li>Calls from several tasks take turns on the worker.</li>
+<li>What the code prints (<code>console.log</code>) goes to standard
+error. Standard</li>
+</ul>
+<p>output holds the replies.</p>
+<ul>
+<li><code>verify</code> never runs a TypeScript function. Its contracts
+are checked</li>
+</ul>
+<p>when it runs.</p>
+</article>
+<nav class="on-this-page"></nav>
+</div>
+<script src="/highlight.js"></script><script src="/nav.js"></script>
+</body></html>

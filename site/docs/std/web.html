@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>std.web · Strata</title><link rel="stylesheet" href="/style.css"></head><body>
+<header><b><a href="/">strata</a> <span class="muted">docs</span></b><nav><a href="/docs/">docs</a><a href="/about.html">about</a><a href="https://github.com/anonx3247/strata">repo</a></nav></header>
+<div class="docs">
+<nav class="sidebar"><h3>Guide</h3><a href="/docs/index.html" data-page="index">Overview</a><a href="/docs/language.html" data-page="language">The language</a><a href="/docs/verification.html" data-page="verification">Verification</a><a href="/docs/tools.html" data-page="tools">Tools</a><h3>Annex</h3><a href="/docs/learn-strata.html" data-page="learn-strata">Learn Strata in Y minutes</a><a href="/docs/language-reference.html" data-page="language-reference">Language reference</a><a href="/docs/verification-reference.html" data-page="verification-reference">Verification reference</a><a href="/docs/tools-reference.html" data-page="tools-reference">Tools reference</a><h3>Standard library</h3><a href="/docs/std/index.html" data-page="std/index">Overview</a><a href="/docs/std/agent.html" data-page="std/agent">agent</a><a href="/docs/std/array.html" data-page="std/array">array</a><a href="/docs/std/cli.html" data-page="std/cli">cli</a><a href="/docs/std/code.html" data-page="std/code">code</a><a href="/docs/std/collections.html" data-page="std/collections">collections</a><a href="/docs/std/ffi.html" data-page="std/ffi">ffi</a><a href="/docs/std/fs.html" data-page="std/fs">fs</a><a href="/docs/std/http.html" data-page="std/http">http</a><a href="/docs/std/io.html" data-page="std/io">io</a><a href="/docs/std/json.html" data-page="std/json">json</a><a href="/docs/std/lemmas.html" data-page="std/lemmas">lemmas</a><a href="/docs/std/memory.html" data-page="std/memory">memory</a><a href="/docs/std/net.html" data-page="std/net">net</a><a href="/docs/std/orm.html" data-page="std/orm">orm</a><a href="/docs/std/process.html" data-page="std/process">process</a><a href="/docs/std/python.html" data-page="std/python">python</a><a href="/docs/std/regex.html" data-page="std/regex">regex</a><a href="/docs/std/rust.html" data-page="std/rust">rust</a><a href="/docs/std/sqlite.html" data-page="std/sqlite">sqlite</a><a href="/docs/std/term.html" data-page="std/term">term</a><a href="/docs/std/time.html" data-page="std/time">time</a><a href="/docs/std/toml.html" data-page="std/toml">toml</a><a href="/docs/std/ts.html" data-page="std/ts">ts</a><a href="/docs/std/typing.html" data-page="std/typing">typing</a><a href="/docs/std/unicode.html" data-page="std/unicode">unicode</a><a href="/docs/std/unicode_tables.html" data-page="std/unicode_tables">unicode_tables</a><a href="/docs/std/utf8.html" data-page="std/utf8">utf8</a><a href="/docs/std/web.html" class="current">web</a><h3>Internals</h3><a href="/docs/internals.html" data-page="internals">Internals</a><a href="/docs/binary-format.html" data-page="binary-format">The binary format</a></nav>
+<article>
+<h1 id="stdweb">std.web</h1>
+<p>HTML pages built as values, written as markup or with one function
+per element, rendered by <code>render</code> or <code>document</code>.
+Markup (<code>&lt;p class="x"&gt;{name}&lt;/p&gt;</code>) is read by the
+parser as calls to this module (<code>element</code>, <code>attr</code>,
+<code>children</code>). Text and values are escaped when rendered,
+unless given to <code>raw_html</code>. A page with events has a message
+type <code>M</code>. A page without events is an
+<code>Html[()]</code>.</p>
+<h2 id="types">Types</h2>
+<h3 id="tagname">TagName</h3>
+<pre class="strata">type TagName = String
+  where matches(it, &quot;[a-z][a-z0-9]*(-[a-z0-9]+)*&quot;) &amp;&amp; it != &quot;script&quot;</pre>
+<p>Lowercase letters, digits and dashes: <code>div</code>,
+<code>my-card</code>. Not <code>script</code>: pages can't hold scripts
+(<code>raw_html</code> can).</p>
+<h3 id="attrname">AttrName</h3>
+<pre class="strata">type AttrName = String
+  where matches(it, &quot;[a-zA-Z_:][-a-zA-Z0-9_:.]*&quot;)
+    &amp;&amp; !matches(it, &quot;[oO][nN].*&quot;)
+    &amp;&amp; !matches(it, &quot;[sS][rR][cC][dD][oO][cC]&quot;)</pre>
+<p>An attribute's name. Names starting with <code>on</code> are inline
+scripts, which pages can't hold. Use <code>on(event, msg)</code>
+instead. Nor can they hold <code>srcdoc</code>, a whole page inside an
+<code>iframe</code>.</p>
+<h3 id="eventname">EventName</h3>
+<pre class="strata">type EventName = String
+  where matches(it, &quot;[a-z]+&quot;)</pre>
+<p>A DOM event's name without <code>on</code>: <code>click</code>,
+<code>submit</code>, <code>input</code>.</p>
+<h3 id="keyname">KeyName</h3>
+<pre class="strata">type KeyName = String
+  where matches(it, &quot;(ctrl\+)?(alt\+)?(meta\+)?.+&quot;)</pre>
+<p>A key for <code>on_key</code>: what the key types (<code>a</code>,
+<code>/</code>, <code>?</code>) or its name (<code>Escape</code>,
+<code>Enter</code>, <code>ArrowLeft</code>). Modifiers come first, in
+this order: <code>ctrl+</code>, <code>alt+</code>, <code>meta+</code>.
+<code>meta+p</code> is ⌘P on a Mac. Shift is not named. It is in what
+the key types (<code>?</code>, <code>A</code>).</p>
+<h3 id="child">Child</h3>
+<pre class="strata">type Child[M] = Html[M] | String | Int | List[Html[M]]</pre>
+<p>What goes between an element's tags in markup
+(<code>&lt;p&gt;{x}&lt;/p&gt;</code>): an element, text, a number, or a
+list of elements.</p>
+<h3 id="html">Html</h3>
+<pre class="strata">type Html[M] = { node: Node[M] }</pre>
+<p>HTML whose events carry messages of type <code>M</code>. Only this
+module's functions make one, so names are checked once, where it is made
+(<code>element</code>, <code>attr</code>). Text is escaped when
+rendered, so it can't inject markup.</p>
+<h3 id="attr">Attr</h3>
+<pre class="strata">type Attr[M] = { kind: AttrKind[M] }</pre>
+<p>An attribute of an element. Made by <code>attr</code>,
+<code>flag</code> and <code>on</code>.</p>
+<h3 id="attrvalue">AttrValue</h3>
+<pre class="strata">type AttrValue = String | Int | Bool</pre>
+<p>What <code>name={value}</code> holds in markup: text, a number, or a
+flag that is there when <code>true</code>.</p>
+<h2 id="functions">Functions</h2>
+<h3 id="dispatch">dispatch</h3>
+<pre class="strata">fn dispatch[M](
+  h: Html[M],
+  id: Int,
+  value: String,
+  fields: Dict[String, String],
+) -&gt; Option[M]</pre>
+<p>The message of handler number <code>id</code> of the page
+<code>h</code>, or <code>None</code> if there is no such handler. A
+handler's message is its own (<code>on</code>, <code>every</code>,
+<code>on_key</code>), or made from a field's <code>value</code> or a
+form's <code>fields</code>. The runtime calls it with the page the user
+sees when a <code>data-handle-…</code> event comes.</p>
+<h3 id="a">a</h3>
+<pre class="strata">fn a[M](attrs: List[Attr[M]], children: List[Html[M]]) -&gt; Html[M]</pre>
+<h3 id="element">element</h3>
+<pre class="strata">fn element[M](
+  tag: TagName,
+  attrs: List[Attr[M]],
+  children: List[Html[M]],
+) -&gt; Html[M]
+  requires len(children) == 0
+    || !matches(
+      tag,
+      &quot;area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr&quot;,
+    )</pre>
+<p>Any element. Void elements (<code>br</code>, <code>img</code>,
+<code>input</code>, …) can't have children. The condition is
+<code>is_void</code> written out, so the prover sees it.</p>
+<h3 id="children">children</h3>
+<pre class="strata">fn children[M](items: List[Child[M]]) -&gt; List[Html[M]]</pre>
+<p>The children of an element written as markup, in order: text and
+numbers become escaped text, a list's elements are put in its place.
+Cost: O(n) in the children.</p>
+<h3 id="text">text</h3>
+<pre class="strata">fn text[M](s: String) -&gt; Html[M]</pre>
+<p>Text, escaped when rendered.</p>
+<h3 id="id">id</h3>
+<pre class="strata">fn id[M](value: String) -&gt; Attr[M]</pre>
+<h3 id="attr-1">attr</h3>
+<pre class="strata">fn attr[M](name: AttrName, value: String) -&gt; Attr[M]</pre>
+<p>Any attribute: <code>name="value"</code>. The value of an attribute
+holding a URL (<code>href</code>, <code>src</code>, <code>action</code>,
+…) goes through <code>safe_url</code>.</p>
+<h3 id="name">name</h3>
+<pre class="strata">fn name[M](value: String) -&gt; Attr[M]</pre>
+<h3 id="value">value</h3>
+<pre class="strata">fn value[M](v: String) -&gt; Attr[M]</pre>
+<h3 id="document">document</h3>
+<pre class="strata">fn document[M](
+  title_text: String,
+  head_items: List[Html[M]],
+  body_items: List[Html[M]],
+) -&gt; String</pre>
+<p>A whole page: the doctype, a <code>&lt;head&gt;</code> with the title
+and <code>head</code>, and a <code>&lt;body&gt;</code> holding
+<code>body</code>.</p>
+<h3 id="title">title</h3>
+<pre class="strata">fn title[M](attrs: List[Attr[M]], children: List[Html[M]]) -&gt; Html[M]</pre>
+<h3 id="render">render</h3>
+<pre class="strata">fn render[M](h: Html[M]) -&gt; String</pre>
+<p><code>h</code> as HTML text.</p>
+<h3 id="escape_text">escape_text</h3>
+<pre class="strata">fn escape_text(s: String) -&gt; String</pre>
+<p><code>s</code> with <code>&amp;</code>, <code>&lt;</code> and
+<code>&gt;</code> escaped, for text between tags.</p>
+<h3 id="escape_attr">escape_attr</h3>
+<pre class="strata">fn escape_attr(s: String) -&gt; String</pre>
+<p><code>s</code> escaped for an attribute value between double
+quotes.</p>
+<h3 id="is_void">is_void</h3>
+<pre class="strata">fn is_void(tag: String) -&gt; Bool</pre>
+<p>Elements that have no children and no closing tag.</p>
+<h3 id="style_sheet">style_sheet</h3>
+<pre class="strata">fn style_sheet[M](css: String) -&gt; Html[M]</pre>
+<p>A <code>&lt;style&gt;</code> element holding a style sheet.</p>
+<h3 id="style_link">style_link</h3>
+<pre class="strata">fn style_link[M](url: String) -&gt; Html[M]</pre>
+<p>A <code>&lt;link rel="stylesheet"&gt;</code> to the style sheet at
+<code>url</code>.</p>
+<h3 id="div">div</h3>
+<pre class="strata">fn div[M](attrs: List[Attr[M]], children: List[Html[M]]) -&gt; Html[M]</pre>
+<h3 id="span">span</h3>
+<pre class="strata">fn span[M](attrs: List[Attr[M]], children: List[Html[M]]) -&gt; Html[M]</pre>
+<h3 id="p">p</h3>
+<pre class="strata">fn p[M](attrs: List[Attr[M]], children: List[Html[M]]) -&gt; Html[M]</pre>
+<h3 id="h1">h1</h3>
+<pre class="strata">fn h1[M](attrs: List[Attr[M]], children: List[Html[M]]) -&gt; Html[M]</pre>
+<h3 id="h2">h2</h3>
+<pre class="strata">fn h2[M](attrs: List[Attr[M]], children: List[Html[M]]) -&gt; Html[M]</pre>
+<h3 id="h3">h3</h3>
+<pre class="strata">fn h3[M](attrs: List[Attr[M]], children: List[Html[M]]) -&gt; Html[M]</pre>
+<h3 id="strong">strong</h3>
+<pre class="strata">fn strong[M](attrs: List[Attr[M]], children: List[Html[M]]) -&gt; Html[M]</pre>
+<h3 id="em">em</h3>
+<pre class="strata">fn em[M](attrs: List[Attr[M]], children: List[Html[M]]) -&gt; Html[M]</pre>
+<h3 id="code">code</h3>
+<pre class="strata">fn code[M](attrs: List[Attr[M]], children: List[Html[M]]) -&gt; Html[M]</pre>
+<h3 id="pre">pre</h3>
+<pre class="strata">fn pre[M](attrs: List[Attr[M]], children: List[Html[M]]) -&gt; Html[M]</pre>
+<h3 id="ul">ul</h3>
+<pre class="strata">fn ul[M](attrs: List[Attr[M]], children: List[Html[M]]) -&gt; Html[M]</pre>
+<h3 id="ol">ol</h3>
+<pre class="strata">fn ol[M](attrs: List[Attr[M]], children: List[Html[M]]) -&gt; Html[M]</pre>
+<h3 id="li">li</h3>
+<pre class="strata">fn li[M](attrs: List[Attr[M]], children: List[Html[M]]) -&gt; Html[M]</pre>
+<h3 id="table">table</h3>
+<pre class="strata">fn table[M](attrs: List[Attr[M]], children: List[Html[M]]) -&gt; Html[M]</pre>
+<h3 id="thead">thead</h3>
+<pre class="strata">fn thead[M](attrs: List[Attr[M]], children: List[Html[M]]) -&gt; Html[M]</pre>
+<h3 id="tbody">tbody</h3>
+<pre class="strata">fn tbody[M](attrs: List[Attr[M]], children: List[Html[M]]) -&gt; Html[M]</pre>
+<h3 id="tr">tr</h3>
+<pre class="strata">fn tr[M](attrs: List[Attr[M]], children: List[Html[M]]) -&gt; Html[M]</pre>
+<h3 id="th">th</h3>
+<pre class="strata">fn th[M](attrs: List[Attr[M]], children: List[Html[M]]) -&gt; Html[M]</pre>
+<h3 id="td">td</h3>
+<pre class="strata">fn td[M](attrs: List[Attr[M]], children: List[Html[M]]) -&gt; Html[M]</pre>
+<h3 id="header">header</h3>
+<pre class="strata">fn header[M](attrs: List[Attr[M]], children: List[Html[M]]) -&gt; Html[M]</pre>
+<h3 id="footer">footer</h3>
+<pre class="strata">fn footer[M](attrs: List[Attr[M]], children: List[Html[M]]) -&gt; Html[M]</pre>
+<h3 id="nav">nav</h3>
+<pre class="strata">fn nav[M](attrs: List[Attr[M]], children: List[Html[M]]) -&gt; Html[M]</pre>
+<h3 id="section">section</h3>
+<pre class="strata">fn section[M](attrs: List[Attr[M]], children: List[Html[M]]) -&gt; Html[M]</pre>
+<h3 id="article">article</h3>
+<pre class="strata">fn article[M](attrs: List[Attr[M]], children: List[Html[M]]) -&gt; Html[M]</pre>
+<h3 id="form">form</h3>
+<pre class="strata">fn form[M](attrs: List[Attr[M]], children: List[Html[M]]) -&gt; Html[M]</pre>
+<h3 id="label">label</h3>
+<pre class="strata">fn label[M](attrs: List[Attr[M]], children: List[Html[M]]) -&gt; Html[M]</pre>
+<h3 id="button">button</h3>
+<pre class="strata">fn button[M](attrs: List[Attr[M]], children: List[Html[M]]) -&gt; Html[M]</pre>
+<h3 id="textarea">textarea</h3>
+<pre class="strata">fn textarea[M](attrs: List[Attr[M]], children: List[Html[M]]) -&gt; Html[M]</pre>
+<h3 id="select">select</h3>
+<pre class="strata">fn select[M](attrs: List[Attr[M]], children: List[Html[M]]) -&gt; Html[M]</pre>
+<h3 id="option">option</h3>
+<pre class="strata">fn option[M](attrs: List[Attr[M]], children: List[Html[M]]) -&gt; Html[M]</pre>
+<h3 id="input">input</h3>
+<pre class="strata">fn input[M](attrs: List[Attr[M]]) -&gt; Html[M]</pre>
+<p>An <code>&lt;input&gt;</code>. A void element, so attributes
+only.</p>
+<h3 id="img">img</h3>
+<pre class="strata">fn img[M](attrs: List[Attr[M]]) -&gt; Html[M]</pre>
+<p>An <code>&lt;img&gt;</code>. A void element, so attributes only.</p>
+<h3 id="br">br</h3>
+<pre class="strata">fn br[M]() -&gt; Html[M]</pre>
+<p>A line break.</p>
+<h3 id="hr">hr</h3>
+<pre class="strata">fn hr[M]() -&gt; Html[M]</pre>
+<p>A horizontal rule.</p>
+<h3 id="class">class</h3>
+<pre class="strata">fn class[M](names: String) -&gt; Attr[M]</pre>
+<h3 id="href">href</h3>
+<pre class="strata">fn href[M](url: String) -&gt; Attr[M]</pre>
+<h3 id="src">src</h3>
+<pre class="strata">fn src[M](url: String) -&gt; Attr[M]</pre>
+<h3 id="alt">alt</h3>
+<pre class="strata">fn alt[M](text: String) -&gt; Attr[M]</pre>
+<h3 id="style">style</h3>
+<pre class="strata">fn style[M](css: String) -&gt; Attr[M]</pre>
+<h3 id="input_type">input_type</h3>
+<pre class="strata">fn input_type[M](kind: String) -&gt; Attr[M]</pre>
+<p>The <code>type</code> attribute of an <code>input</code> or a
+<code>button</code>. <code>type</code> is a keyword.</p>
+<h3 id="placeholder">placeholder</h3>
+<pre class="strata">fn placeholder[M](text: String) -&gt; Attr[M]</pre>
+<h3 id="label_for">label_for</h3>
+<pre class="strata">fn label_for[M](input_id: String) -&gt; Attr[M]</pre>
+<p>The <code>for</code> attribute of a <code>label</code>.
+<code>for</code> is a keyword.</p>
+<h3 id="disabled">disabled</h3>
+<pre class="strata">fn disabled[M]() -&gt; Attr[M]</pre>
+<h3 id="flag">flag</h3>
+<pre class="strata">fn flag[M](name: AttrName) -&gt; Attr[M]</pre>
+<p>An attribute without a value, such as <code>required</code>.</p>
+<h3 id="checked">checked</h3>
+<pre class="strata">fn checked[M]() -&gt; Attr[M]</pre>
+<h3 id="required">required</h3>
+<pre class="strata">fn required[M]() -&gt; Attr[M]</pre>
+<h3 id="on_click">on_click</h3>
+<pre class="strata">fn on_click[M](msg: M) -&gt; Attr[M]</pre>
+<p>Sends <code>msg</code> when the element is clicked.</p>
+<h3 id="on">on</h3>
+<pre class="strata">fn on[M](event: EventName, msg: M) -&gt; Attr[M]</pre>
+<p>Sends <code>msg</code> to the program when <code>event</code> happens
+on the element.</p>
+<h3 id="on_submit">on_submit</h3>
+<pre class="strata">fn on_submit[M](msg: M) -&gt; Attr[M]</pre>
+<p>Sends <code>msg</code> when the form is submitted.</p>
+<h3 id="on_input">on_input</h3>
+<pre class="strata">fn on_input[M](make: (String) -&gt; M) -&gt; Attr[M]</pre>
+<p>Sends <code>make(value)</code> as the user types in a field
+(<code>input</code>, <code>textarea</code>):
+<code>on_input(s -&gt; SetTitle { title: s })</code>.</p>
+<h3 id="on_change">on_change</h3>
+<pre class="strata">fn on_change[M](make: (String) -&gt; M) -&gt; Attr[M]</pre>
+<p>Sends <code>make(value)</code> when the field's value changes
+(<code>select</code>, checkbox). A checkbox's value is
+<code>"true"</code> or <code>"false"</code>.</p>
+<h3 id="on_submit_form">on_submit_form</h3>
+<pre class="strata">fn on_submit_form[M](make: (Dict[String, String]) -&gt; M) -&gt; Attr[M]</pre>
+<p>Sends <code>make(fields)</code> when the form is submitted, with its
+fields by name:
+<code>on_submit_form(fields -&gt; Add { fields })</code>. An unchecked
+checkbox is not among them.</p>
+<h3 id="every">every</h3>
+<pre class="strata">fn every[M](ms: Int where it &gt;= 100, msg: M) -&gt; Attr[M]</pre>
+<p>Sends <code>msg</code> every <code>ms</code> milliseconds while the
+element is on the page: <code>div([every(1500, Refresh)], [...])</code>.
+A message isn't sent while the previous one is still being handled, so a
+slow <code>update</code> doesn't pile them up.</p>
+<h3 id="key_bindings">key_bindings</h3>
+<pre class="strata">fn key_bindings[M](bindings: List[(KeyName, M)]) -&gt; Html[M]</pre>
+<p>Several keys and their messages (see <code>on_key</code>), as an
+element that shows nothing. Put it anywhere in the view.</p>
+<h3 id="on_key">on_key</h3>
+<pre class="strata">fn on_key[M](key: KeyName, msg: M) -&gt; Attr[M]</pre>
+<p>Sends <code>msg</code> when <code>key</code> is pressed anywhere on
+the page while the element is on it. The browser doesn't also act on the
+key. While the user types in a field, only keys with <code>ctrl+</code>
+or <code>meta+</code>, and <code>Escape</code>, are sent. One key per
+element. For several, use <code>key_bindings</code>.</p>
+<h3 id="focused">focused</h3>
+<pre class="strata">fn focused[M]() -&gt; Attr[M]</pre>
+<p>The element takes the keyboard focus when it appears with this
+attribute, or the attribute appears on it.</p>
+<h3 id="revealed">revealed</h3>
+<pre class="strata">fn revealed[M]() -&gt; Attr[M]</pre>
+<p>The page scrolls as little as needed to show the element when it
+appears with this attribute, or the attribute appears on it.</p>
+<h3 id="attribute">attribute</h3>
+<pre class="strata">fn attribute[M](name: AttrName, value: AttrValue) -&gt; Attr[M]</pre>
+<p>An attribute written <code>name={value}</code> in markup:
+<code>class={c}</code>, <code>colspan={2}</code>,
+<code>disabled={busy}</code> (a flag, left out when
+<code>false</code>).</p>
+<h3 id="raw_html">raw_html</h3>
+<pre class="strata">fn raw_html[M](html: String) -&gt; Html[M]</pre>
+<p>HTML written into the page as it is, not escaped. Only for markup
+from a source you trust: text from users must go through
+<code>text</code>.</p>
+<h3 id="holds_url">holds_url</h3>
+<pre class="strata">fn holds_url(name: String) -&gt; Bool</pre>
+<p>Whether the attribute <code>name</code> holds a URL a browser follows
+or loads.</p>
+<h3 id="safe_url">safe_url</h3>
+<pre class="strata">fn safe_url(url: String) -&gt; String where allowed_scheme(scheme(it))
+  ensures it == &quot;#&quot; || it == url</pre>
+<p><code>url</code>, or <code>#</code> when its scheme isn't one a page
+may link to: <code>http</code>, <code>https</code>, <code>mailto</code>,
+<code>tel</code>, or none (a relative URL). So <code>javascript:</code>
+and <code>data:</code> URLs can't run code.</p>
+<h3 id="allowed_scheme">allowed_scheme</h3>
+<pre class="strata">fn allowed_scheme(s: String) -&gt; Bool</pre>
+<p>The schemes <code>safe_url</code> keeps.</p>
+<h3 id="scheme">scheme</h3>
+<pre class="strata">fn scheme(url: String) -&gt; String
+  ensures !starts_with(url, &quot;#&quot;) || it == &quot;&quot;</pre>
+<p>The scheme of <code>url</code>, lowercase, as a browser reads it:
+what comes before the first <code>:</code> when no <code>/</code>,
+<code>?</code> or <code>#</code> comes first, without the spaces, tabs,
+line breaks and control characters a browser skips. <code>""</code> when
+it has none (a relative URL).</p>
+</article>
+<nav class="on-this-page"></nav>
+</div>
+<script src="/highlight.js"></script><script src="/nav.js"></script>
+</body></html>
