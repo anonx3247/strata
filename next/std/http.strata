@@ -1,0 +1,341 @@
+//! HTTP/1.1 over `Net` (SPEC.md 13.2): a client, and a server with a `Router` whose handlers each run in a supervised task of their own, under limits on a request's size and deadlines on its reading and writing. One request per connection; bodies are text.
+
+use net.{Net, Connection, Listener}
+use io.IoError
+use time.{Clock, Duration}
+use core.channel.Deadline
+
+/// A header line: its name and its value.
+pub type Header = { pub name: String, pub value: String }
+
+/// A request: its method, its path, its headers and its body.
+pub type Request = {
+  pub method: String,
+  pub path: String,
+  pub headers: []Header,
+  pub body: String,
+}
+
+/// A response: its status, its headers and its body.
+pub type Response = { pub status: Int, pub headers: []Header, pub body: String }
+
+/// The bounds a server holds each request to: the bytes of its head and of its body, the time to read it and to write its response, and how many connections `serve` takes before it returns (none: no end).
+pub type Limits = {
+  pub head_bytes: Int where it > 0,
+  pub body_bytes: Int where it >= 0,
+  pub read_time: Duration,
+  pub write_time: Duration,
+  pub connections: Int?,
+}
+
+/// The limits a server has unless it is given others: 8 KB of head, 1 MB of body, 10 seconds to read a request and 10 to write its response, no end.
+pub fn default_limits() -> Limits {
+  Limits {
+    head_bytes: 8192,
+    body_bytes: 1048576,
+    read_time: Duration { nanoseconds: 10000000000 },
+    write_time: Duration { nanoseconds: 10000000000 },
+    connections: None,
+  }
+}
+
+/// A route: requests with this method and path go to its handler.
+pub type Route = {
+  pub method: String,
+  pub path: String,
+  pub handler: (Request) -> Response,
+}
+
+/// The routes of a server, tried in order.
+pub type Router = { pub routes: []Route }
+
+/// A response with a status and a text body, and no other header.
+pub fn text_response(status: Int, body: String) -> Response {
+  Response {
+    status,
+    headers: [Header { name: "Content-Type", value: "text/plain" }],
+    body,
+  }
+}
+
+/// The reason phrase of a status.
+pub fn reason(_status: Int) -> String {
+  match _status {
+    200 => "OK",
+    400 => "Bad Request",
+    404 => "Not Found",
+    408 => "Request Timeout",
+    413 => "Content Too Large",
+    500 => "Internal Server Error",
+    _ => "Status",
+  }
+}
+
+impl Router {
+  /// The response of the first route that matches the request, or 404.
+  pub fn handle(self, request: Request) -> Response {
+    for route in self.routes {
+      if route.method == request.method && route.path == request.path {
+        return route.handler(request)
+      }
+    }
+    text_response(
+      status: 404,
+      body: f"no route for {request.method} {request.path}",
+    )
+  }
+}
+
+/// The value of a header, by its name in any case.
+pub fn header_value(headers: []Header, name: String) -> String? {
+  for header in headers {
+    if header.name.lowercase() == name.lowercase() {
+      return header.value
+    }
+  }
+  None
+}
+
+/// A message's head and body read from a connection: the head's lines before the empty line, and the body its `Content-Length` gives, under limits on both.
+type Message = { lines: []String, headers: []Header, body: String }
+
+/// Why a message could not be read: the status a server answers with, and what went wrong.
+type Unread = { status: Int, message: String }
+
+/// The headers of a head's lines after the first.
+fn headers_of(_lines: []String) -> []Header {
+  mut headers: []Header = []
+  mut first := true
+  for line in _lines {
+    if first {
+      first = false
+    } else {
+      parts := line.split(":")
+      if parts.len() >= 2 {
+        name := parts[0].trimmed()
+        value := line.slice(
+          from: parts[0].byte_len() + 1,
+          to: line.byte_len(),
+        ).trimmed()
+        mut headers.push(Header { name, value })
+      }
+    }
+  }
+  headers
+}
+
+/// Reads one message from a connection until a deadline, its head at most `head_bytes` and its body at most `body_bytes`.
+fn read_message(
+  connection: Connection,
+  head_bytes, body_bytes: Int,
+  until: Deadline,
+  cap net: Net,
+) -> Message ! Unread {
+  mut received := ""
+  while !received.contains("\r\n\r\n") {
+    if received.byte_len() > head_bytes {
+      return Unread { status: 413, message: "the head is too large" }
+    }
+    more := match net.read(connection, most: 4096, until: Some(until)) {
+      Ok(text_) => text_,
+      Err(problem) => return Unread { status: 408, message: problem.message },
+    }
+    if more == "" {
+      return Unread { status: 400, message: "the connection ended in the head" }
+    }
+    received += more
+  }
+  pieces := received.split("\r\n\r\n")
+  head := pieces[0]
+  if head.byte_len() > head_bytes {
+    return Unread { status: 413, message: "the head is too large" }
+  }
+  lines := head.split("\r\n")
+  headers := headers_of(lines)
+  length := match header_value(headers, name: "Content-Length") {
+    Some(text_) => text_.parse_int() or -1,
+    None => 0,
+  }
+  if length < 0 {
+    return Unread { status: 400, message: "the length is not a number" }
+  }
+  if length > body_bytes {
+    return Unread { status: 413, message: "the body is too large" }
+  }
+  mut body := received.slice(from: head.byte_len() + 4, to: received.byte_len())
+  while body.byte_len() < length {
+    more := match net.read(
+      connection,
+      most: length - body.byte_len(),
+      until: Some(until),
+    ) {
+      Ok(text_) => text_,
+      Err(problem) => return Unread { status: 408, message: problem.message },
+    }
+    if more == "" {
+      return Unread { status: 400, message: "the connection ended in the body" }
+    }
+    body += more
+  }
+  Message { lines, headers, body }
+}
+
+/// A head's first line, its headers with `Content-Length` set, and a body, as the bytes sent.
+fn written(first: String, headers: []Header, body: String) -> String {
+  mut text_ := first + "\r\n"
+  for header in headers {
+    if header.name.lowercase() != "content-length" {
+      text_ += f"{header.name}: {header.value}\r\n"
+    }
+  }
+  text_
+    + f"Content-Length: {body.byte_len()}\r\nConnection: close\r\n\r\n{body}"
+}
+
+/// Sends a request to a port of a host and gives its response, reading and writing until a deadline.
+pub fn request(
+  host: String,
+  port: Int,
+  request: Request,
+  until: Deadline,
+  cap net: Net,
+) -> Response ! IoError {
+  connection := net.connect(host, port)!
+  sent := written(
+    first: f"{request.method} {request.path} HTTP/1.1",
+    headers: [Header { name: "Host", value: host }] + request.headers,
+    body: request.body,
+  )
+  match net.write(connection, text: sent, until: Some(until)) {
+    Ok(_) => {},
+    Err(problem) => {
+      net.close(connection)
+      return problem
+    },
+  }
+  read := read_message(
+    connection,
+    head_bytes: 65536,
+    body_bytes: 67108864,
+    until,
+    cap net,
+  )
+  net.close(connection)
+  message := match read {
+    Ok(message) => message,
+    Err(unread) => return IoError {
+      code: unread.status,
+      message: unread.message,
+    },
+  }
+  words := message.lines[0].split(" ")
+  status := if words.len() >= 2 {
+    words[1].parse_int() or 0
+  } else {
+    0
+  }
+  Response { status, headers: message.headers, body: message.body }
+}
+
+/// A `GET` of a path from a port of a host.
+pub fn get(
+  host: String,
+  port: Int,
+  path: String,
+  until: Deadline,
+  cap net: Net,
+) -> Response ! IoError {
+  request(
+    host,
+    port,
+    request: Request { method: "GET", path, headers: [], body: "" },
+    until,
+    cap net,
+  )
+}
+
+/// Serves one connection: reads its request under the limits, runs the router's handler in a supervised task, and writes the response, 500 when the handler panicked.
+fn serve_connection(
+  connection: Connection,
+  router: Router,
+  limits: Limits,
+  cap net: Net,
+  cap clock: Clock,
+) {
+  read := read_message(
+    connection,
+    head_bytes: limits.head_bytes,
+    body_bytes: limits.body_bytes,
+    until: clock.after(limits.read_time),
+    cap net,
+  )
+  response: Response = match read {
+    Err(unread) => text_response(status: unread.status, body: unread.message),
+    Ok(message) => {
+      words := message.lines[0].split(" ")
+      if words.len() != 3 {
+        text_response(
+          status: 400,
+          body: "the request line is not `METHOD PATH VERSION`",
+        )
+      } else {
+        request := Request {
+          method: words[0],
+          path: words[1],
+          headers: message.headers,
+          body: message.body,
+        }
+        scope {
+          handled: Task[Response ! Panic] = supervised spawn router.handle(
+            request,
+          )
+          match await handled {
+            Ok(response) => response,
+            Err(failure) => text_response(
+              status: 500,
+              body: f"the handler panicked: {failure.message}",
+            ),
+          }
+        }
+      }
+    },
+  }
+  _ := net.write(
+    connection,
+    text: written(
+      first: f"HTTP/1.1 {response.status} {reason(response.status)}",
+      headers: response.headers,
+      body: response.body,
+    ),
+    until: Some(clock.after(limits.write_time)),
+  )
+  net.close(connection)
+}
+
+/// Serves the connections a listener gets, each in a supervised task of its own, until it has taken `limits.connections` of them: how many it served.
+pub fn serve(
+  listener: Listener,
+  router: Router,
+  limits: Limits,
+  cap net: Net,
+  cap clock: Clock,
+) -> Int {
+  mut served := 0
+  scope {
+    while limits.connections == None || Some(served) != limits.connections {
+      connection := match net.accept(listener, until: None) {
+        Ok(connection) => connection,
+        Err(_) => return served,
+      }
+      connection_task: Task[() ! Panic] = supervised spawn serve_connection(
+        connection,
+        router,
+        limits,
+        cap net,
+        cap clock,
+      )
+      served += 1
+    }
+  }
+  served
+}
