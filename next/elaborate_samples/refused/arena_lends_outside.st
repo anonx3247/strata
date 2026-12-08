@@ -2,7 +2,7 @@
 fn f(rows: List[Int]) -> Int {
   mut kept: List[Int] = []
   arena (rows, kept) {
-    mut kept.push(rows.len())
+    mut kept.push(rows.len().to_int())
   }
-  kept.len()
+  kept.len().to_int()
 }
