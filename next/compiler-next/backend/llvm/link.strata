@@ -1,6 +1,8 @@
 //! Linking: a program's LLVM IR text run through the passes that are always on, then made an executable with the C runtime by `clang`.
 
+use std.fs.Files
 use std.process.Process
+use bytes.sha256.{sha256, hexadecimal}
 
 /// The passes every build runs (SPEC.md 14.5, no `-O` levels): locals in registers (SROA, `mem2reg`), one peephole pass (`instcombine`), and inlining of functions under a size limit. Everything else LLVM could do is left to suggestions.
 fn always_on_passes() -> String {
@@ -12,18 +14,18 @@ fn inline_limit() -> Int {
   25
 }
 
-/// Compiles the LLVM IR at `llvm_path` with the runtime's C source at `runtime_path` into the executable `output`, with frame pointers kept: the runtime reads a parked task's calls from them. The IR goes through `always_on_passes` with LLVM's `opt` (`$NEXT_OPT`, else Homebrew's), then is compiled to an object by the `llc` beside that `opt`, with no pass of its own (`-O0`): the IR `opt` writes is of its LLVM, which the system's `clang` may not read; `clang` compiles the runtime and links. `task_stack` is the size in bytes of a task's stack that the program's strata.toml gives, or 0: the runtime is compiled with it as its own (SPEC.md 9.10).
+/// Compiles the LLVM IR at `llvm_path` with the runtime's C source at `runtime_path` into the executable `output`, with frame pointers kept: the runtime reads a parked task's calls from them. The IR goes through `always_on_passes` with LLVM's `opt` (`$NEXT_OPT`, else Homebrew's), as bitcode to the `llc` beside that `opt`, which compiles it to an object with no pass of its own (`-O0`): the IR `opt` writes is of its LLVM, which the system's `clang` may not read; `clang` compiles the runtime (`runtime_object`) and links. `task_stack` is the size in bytes of a task's stack that the program's strata.toml gives, or 0: the runtime is compiled with it as its own (SPEC.md 9.10).
 pub fn link(
   llvm_path, runtime_path, output: String,
   task_stack: Int = 0,
+  cap disk: Files,
   cap process: Process,
 ) -> () ! String {
-  passed := output + ".passed.ll"
+  passed := output + ".passed.bc"
   opt := process.variable("NEXT_OPT") or "/opt/homebrew/opt/llvm/bin/opt"
   match process.run(
     program: opt,
     arguments: [
-      "-S",
       "-passes=" + always_on_passes(),
       f"-inline-threshold={inline_limit()}",
       "-o",
@@ -37,20 +39,15 @@ pub fn link(
     },
     Err(problem) => return "opt: " + problem.message,
   }
-  runtime_object := output + ".runtime.o"
-  mut runtime_arguments := ["-c", "-O1", "-fno-omit-frame-pointer"]
-  if task_stack > 0 {
-    mut runtime_arguments.push(f"-DSTRATA_TASK_STACK={task_stack}")
-  }
-  match process.run(
-    program: "clang",
-    arguments: runtime_arguments + ["-o", runtime_object, runtime_path],
-    input: "",
+  runtime_object := match runtime_object(
+    runtime_path,
+    output,
+    task_stack,
+    cap disk,
+    cap process,
   ) {
-    Ok(finished) => if finished.code != 0 {
-      return "clang: " + finished.errors
-    },
-    Err(problem) => return "clang: " + problem.message,
+    Ok(made) => made,
+    Err(problem) => return problem,
   }
   program_object := output + ".o"
   match process.run(
@@ -101,5 +98,56 @@ pub fn program_path(_output: String) -> String {
     _output
   } else {
     "./" + _output
+  }
+}
+
+/// The runtime compiled to an object by `clang`, from the cache folder `$HOME/.cache/strata-next/runtime` when it holds one for the same source bytes and flags, else compiled there (or beside `output` with no `HOME`). An object is written under a name of its own, then renamed into place, so that builds at the same time never read one half written.
+fn runtime_object(
+  runtime_path, output: String,
+  task_stack: Int,
+  cap disk: Files,
+  cap process: Process,
+) -> String ! String {
+  mut arguments := ["-c", "-O1", "-fno-omit-frame-pointer"]
+  if task_stack > 0 {
+    mut arguments.push(f"-DSTRATA_TASK_STACK={task_stack}")
+  }
+  source := match disk.read_bytes(runtime_path) {
+    Ok(bytes) => bytes,
+    Err(problem) => return Err("clang: " + problem.message),
+  }
+  folder := match process.variable("HOME") {
+    Some(home) => home + "/.cache/strata-next/runtime",
+    None => "",
+  }
+  cached := if folder == "" {
+    output + ".runtime.o"
+  } else {
+    key := sha256(source + join(parts: arguments, separator: " ").bytes())
+    folder + "/" + hexadecimal(key.take(16)) + ".o"
+  }
+  if folder != "" && disk.exists(cached) {
+    return Ok(cached)
+  }
+  if folder != "" {
+    match disk.make_folder(folder) {
+      Ok(_) => (),
+      Err(problem) => return Err("clang: " + problem.message),
+    }
+  }
+  partial := cached + "." + hexadecimal(sha256(output.bytes()).take(8))
+  match process.run(
+    program: "clang",
+    arguments: arguments + ["-o", partial, runtime_path],
+    input: "",
+  ) {
+    Ok(finished) => if finished.code != 0 {
+      return Err("clang: " + finished.errors)
+    },
+    Err(problem) => return Err("clang: " + problem.message),
+  }
+  match disk.rename(from: partial, to: cached) {
+    Ok(_) => Ok(cached),
+    Err(problem) => Err("clang: " + problem.message),
   }
 }
