@@ -27,6 +27,7 @@ use storage.store.{
 use package.loading.{load_files, written_module, elaborate_into}
 use package.planning.{Change, plan, stale_modules}
 use package.current.load_current
+use package.format.format_package
 use storage.conflicts.conflicts_in
 use command.edit.edit
 use command.rename.rename
@@ -866,8 +867,8 @@ integration test a_write_killed_between_its_steps_leaves_the_files_as_before_or_
   assert left_after == written.len() + 2
 }
 
-/// a module file changed by hand is read again from its text; one out of canonical form has no cache until it is reprinted
-integration test text_changed_by_hand_is_read_again_and_out_of_form_is_reprinted(
+/// a module file changed by hand is read again from its text and cached as written, in canonical form or not; `fmt` reprints one out of form
+integration test text_changed_by_hand_is_read_again_and_out_of_form_is_reprinted_by_format(
   cap disk: Files,
 ) {
   core := stored_core(cap disk) except {
@@ -892,13 +893,11 @@ integration test text_changed_by_hand_is_read_again_and_out_of_form_is_reprinted
     folder,
     name: None,
     dependencies: [core],
-    reprint: false,
     cap disk,
   ) except {
     assert false
     return
   }
-  assert read.reprinted == []
   assert read.loaded.files.stored.len() == 3
   assert read.loaded.files.stored.all(file -> file.fresh)
   assert disk.read(alone) == Ok(tripled)
@@ -908,30 +907,35 @@ integration test text_changed_by_hand_is_read_again_and_out_of_form_is_reprinted
     folder,
     name: None,
     dependencies: [core],
-    reprint: false,
     cap disk,
   ) except {
     assert false
     return
   }
-  assert left.reprinted.len() == 1
   assert left.loaded.files.stored.len() == 3
-  assert left.loaded.files.stored.any(file -> file.file == alone && !file.fresh)
+  assert left.loaded.files.stored.all(file -> file.fresh)
   assert left.loaded.package.modules.len() == 3
   assert disk.read(alone) == Ok(out_of_form)
-  fixed := load_current(
+  fixed := format_package(
     folder,
     name: None,
     dependencies: [core],
-    reprint: true,
+    write: true,
     cap disk,
   ) except {
     assert false
     return
   }
-  assert fixed.reprinted.len() == 1
-  assert fixed.loaded.files.stored.len() == 3
+  assert fixed.len() == 1
   assert disk.read(alone) == Ok(tripled)
+  assert format_package(
+    folder,
+    name: None,
+    dependencies: [core],
+    write: false,
+    cap disk,
+  )
+    == Ok([])
 }
 
 /// the lock is held by one process, and the lock of a process that is gone is taken
@@ -1007,13 +1011,11 @@ integration test a_body_is_edited_with_its_module_alone_and_an_interface_is_not(
     folder,
     name: None,
     dependencies: [core],
-    reprint: false,
     cap disk,
   ) except {
     assert false
     return
   }
-  assert read.reprinted == []
   assert read.read_again == 0
   assert check_package(
     files: read.loaded.files,
@@ -1081,7 +1083,7 @@ fn walk_text() -> String {
   "use bag.Bag\n\nimpl Iterable[Int] for Bag {\n  fn iter(self) -> Iterator[Int] {\n    self.items.iter()\n  }\n}\n"
 }
 
-/// a module out of canonical form whose loop goes through an impl of a module that uses it is reported as out of form, and nothing else
+/// a module out of canonical form whose loop goes through an impl of a module that uses it is read, and `fmt --check` reports it as out of form without writing it
 integration test a_module_out_of_form_is_read_once_among_the_modules_that_use_it(
   cap disk: Files,
 ) {
@@ -1113,15 +1115,24 @@ integration test a_module_out_of_form_is_read_once_among_the_modules_that_use_it
       folder,
       name: None,
       dependencies: [core],
-      reprint: false,
       cap disk,
     ) except {
       assert false
       return
     }
-    assert read.reprinted.len() == 1
     assert read.loaded.package.modules.len() == 2
   }
+  checked := format_package(
+    folder,
+    name: None,
+    dependencies: [core],
+    write: false,
+    cap disk,
+  ) except {
+    assert false
+    return
+  }
+  assert checked.len() == 1
   assert disk.read(file) == Ok(out_of_form)
 }
 
@@ -1146,21 +1157,19 @@ integration test conflicts_are_listed_refused_and_resolved_by_an_edit(
     folder,
     name: None,
     dependencies: [core],
-    reprint: false,
     cap disk,
   ) except {
     assert false
     return
   }
   assert read.conflicts.len() == 2
-  assert read.reprinted == []
   assert read.loaded.package.modules.len() == 3
   assert disk.read(file) == Ok(conflicted_text())
-  assert load_current(
+  assert format_package(
     folder,
     name: None,
     dependencies: [core],
-    reprint: true,
+    write: true,
     cap disk,
   ) is Err(_)
   assert disk.read(file) == Ok(conflicted_text())
@@ -1178,7 +1187,6 @@ integration test conflicts_are_listed_refused_and_resolved_by_an_edit(
     folder,
     name: None,
     dependencies: [core],
-    reprint: true,
     cap disk,
   ) except {
     assert false
@@ -1242,14 +1250,12 @@ integration test a_rename_rewrites_every_use_and_keeps_the_id(cap disk: Files) {
     folder,
     name: None,
     dependencies: [core],
-    reprint: false,
     cap disk,
   ) except {
     assert false
     return
   }
   assert after.read_again == 0
-  assert after.reprinted == []
   assert id_named(files: after.loaded.files, path: shapes, name: "surface")
     == id
   assert check_package(
@@ -1322,14 +1328,12 @@ integration test members_are_renamed_with_every_use_and_every_id_kept(
     folder,
     name: None,
     dependencies: [core],
-    reprint: false,
     cap disk,
   ) except {
     assert false
     return
   }
   assert after.read_again == 0
-  assert after.reprinted == []
   earlier := stored_at(files: before, path: figures) or {
     assert false
     return

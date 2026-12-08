@@ -87,7 +87,7 @@ fn edit_once(
       None => (),
     }
   }
-  current := load_current(folder, name, dependencies, reprint: false, cap disk)!
+  current := load_current(folder, name, dependencies, cap disk)!
   files := current.loaded.files
   planned := plan(files, changes, also: [], dependencies, seed)!
   mut texts: []FileText = []

@@ -291,13 +291,15 @@ fn hook_mark() -> String {
   "# written by `next setup-git`: module files are committed canonical and checked"
 }
 
-/// The pre-commit hook: `check` on each package that holds a staged module
+/// The pre-commit hook: `fmt --check` and `check` on each package that holds a staged module
 /// file; a package is the nearest folder above the file that holds a
 /// `strata.toml`, or the file's own folder.
 fn hook_text(_next: String) -> String {
   "#!/bin/sh\n"
     + hook_mark()
     + "\nstatus=0\nfor folder in $(git diff --cached --name-only --diff-filter=ACMR -- '*.strata' | while read -r file; do\n  own=$(dirname \"$file\")\n  folder=$own\n  while [ \"$folder\" != . ] && [ ! -f \"$folder/strata.toml\" ]; do folder=$(dirname \"$folder\"); done\n  if [ -f \"$folder/strata.toml\" ]; then echo \"$folder\"; else echo \"$own\"; fi\ndone | sort -u); do\n  "
+    + _next
+    + " fmt --check \"$folder\" || status=1\n  "
     + _next
     + " check \"$folder\" || status=1\ndone\nexit $status\n"
 }
@@ -329,7 +331,7 @@ fn add_hook(
   held := disk.read(hook) except ""
   if held != "" && !held.contains(hook_mark()) {
     console.print(
-      f"{hook} is not one `setup-git` wrote: it is left as it is; have it run `{next} check` on the packages changed",
+      f"{hook} is not one `setup-git` wrote: it is left as it is; have it run `{next} fmt --check` and `{next} check` on the packages changed",
     )
     return 0
   }
