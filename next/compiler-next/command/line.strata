@@ -258,6 +258,7 @@ pub fn plain_flags() -> []String {
     "--dry-run",
     "--trace",
     "--mir",
+    "--check",
   ]
 }
 
@@ -293,9 +294,11 @@ pub fn usage() -> String {
       "",
       "  check FOLDER [--full]   read the package in FOLDER (each module from its text NAME.strata, through its cache",
       "                          under .strata/cache while the text and its stamps are unchanged) and print its",
-      "                          problems as path:line:column: message; a file out of canonical form is one;",
+      "                          problems as path:line:column: message;",
       "                          --full reads every module again from its text",
-      "  fix FOLDER              reprint the module files that are not in canonical form",
+      "  fmt FOLDER [--check]    reprint the module files that are not in canonical form, naming each;",
+      "                          --check names them and writes nothing (exit code 1 when there is one)",
+      "  fix FOLDER              write each function that only builds a value as its literal",
       "    --invariants [NAME]   then search the loops of the functions with a check not proven (or of NAME) for",
       "                          invariants, and write those that are proven and prove more; --dry-run writes",
       "                          nothing, --trace says what each round drops",
@@ -655,15 +658,11 @@ pub fn load(
   cap process: Process,
 ) -> LoadedProgram ! []Report {
   around := load_around(options, cap disk, cap process)!
-  reprint := options.command == "run"
-    || options.command == "build"
-    || options.command == "test"
   if around.name is Some(_) {
     program := load_current(
       folder: options.folder,
       name: around.name,
       dependencies: around.packages,
-      reprint,
       cap disk,
     )!
     return LoadedProgram {
@@ -677,7 +676,6 @@ pub fn load(
     folder: options.folder,
     name: None,
     dependencies: dependencies.direct,
-    reprint,
     cap disk,
   )!
   LoadedProgram {

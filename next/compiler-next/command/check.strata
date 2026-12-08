@@ -1,7 +1,6 @@
-//! `check` (SPEC.md 14.4, 2.10 and 4.7): a package is read as its text is
-//! now: a module whose text changed, or whose stamps no longer hold, is
-//! read again from its text and checked; a module file that is not
-//! canonical is refused. `--full` reads every module again and compares
+//! `check` (SPEC.md 14.4 and 4.7): a package is read as its text is now:
+//! a module whose text changed, or whose stamps no longer hold, is read
+//! again from its text as written and checked. `--full` reads every module again and compares
 //! each with its cache.
 
 use std.io.Console
@@ -13,7 +12,7 @@ use storage.hashes.module_hashes
 use storage.store.PackageFiles
 use package.loading.load_files
 use package.current.load_current
-use package.planning.plan
+use package.planning.plan_trees
 use command.edit.{say_problems, json_text}
 use elaborate.unused_members
 use command.line.{Options, load_around, report_problems}
@@ -117,7 +116,7 @@ pub fn check_package(
     }
   }
   if again.len() > 0 {
-    match plan(files, changes: [], also: again, dependencies, seed: "") {
+    match plan_trees(files, changes: [], also: again, dependencies, seed: "") {
       Ok(planned) => {
         for stored in planned.modules {
           for file in files.stored {
@@ -154,8 +153,7 @@ pub fn check_package(
 }
 
 /// `next check FOLDER [--full]`: prints each problem at its place; the
-/// exit code is 1 when there is one. A module file that is not canonical
-/// (SPEC.md 2.10) is one.
+/// exit code is 1 when there is one.
 pub fn run_check(
   folder: String,
   name: String?,
@@ -168,22 +166,13 @@ pub fn run_check(
     folder,
     name,
     dependencies,
-    reprint: false,
     cap disk,
   ) except problems {
     say_problems(messages: problems, json, cap console)
     return 1
   }
-  if current.reprinted.len() > 0 || current.conflicts.len() > 0 {
-    mut messages := current.conflicts
-    for module in current.reprinted {
-      mut messages.push(
-        Unplaced {
-          message: f"{module.file}: not in canonical form: `next fix {folder}` reprints it",
-        },
-      )
-    }
-    say_problems(messages, json, cap console)
+  if current.conflicts.len() > 0 {
+    say_problems(messages: current.conflicts, json, cap console)
     return 1
   }
   files := current.loaded.files

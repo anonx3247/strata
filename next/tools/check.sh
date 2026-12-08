@@ -3,8 +3,9 @@
 # (next/tools/bootstrap.sh; BUILD=1 builds it again), then
 #   next check   compiler-next, with core and std
 #                (an example's check reads core and std alone); before it,
-#                core, std and compiler-next read from text with no cache:
-#                each file must be in the built compiler's canonical form
+#                `next fmt --check` on core, std and compiler-next read from
+#                text with no cache: each file must be in the built
+#                compiler's canonical form
 #   packages     the sample packages with `[dependencies]`: accepted ones
 #                check and run, refused ones are refused as expected
 #   examples     each program of next/examples/run built through LLVM and
@@ -27,8 +28,9 @@
 #                A plain test's tasks run in the order a seed gives: the
 #                example `seeded` under six seeds, each twice.
 #   storage      text is the source: five edits of one module at once,
-#                none lost; a file out of canonical form is refused by
-#                `check`, reprinted by `fix` and by `build`; two branches of
+#                none lost; a file out of canonical form is read by `check`
+#                and `build` as written, left as it is, refused by
+#                `fmt --check` and reprinted by `fmt`; two branches of
 #                a git repository merged as text: both sides' changes, the
 #                modules that used a changed interface read again by
 #                `check`; the same through `next merge-file` once
@@ -64,8 +66,9 @@ not_yet=${NEXT_NOT_YET-}
 failed=0
 
 # core, std and compiler-next read from their text alone by the built
-# compiler, with no cache: a file the printer would write another way fails
-# the step, so a change to the printer comes with its reprint.
+# compiler's `fmt --check`, with no cache: a file the printer would write
+# another way fails the step, so a change to the printer comes with its
+# reprint.
 in_form() {
   local out="$root/next/target/form" package
   rm -rf "$out" && mkdir -p "$out" || return 1
@@ -73,7 +76,7 @@ in_form() {
     mkdir "$out/$package" || return 1
     (cd "$root/next/$package" && find . -name '*.strata' -not -path '*/.*/*' | cpio -pdm --quiet "$out/$package") || return 1
     [ ! -f "$root/next/$package/strata.toml" ] || cp "$root/next/$package/strata.toml" "$out/$package/" || return 1
-    run "$cap" 900 "$next" check "$out/$package" --core "$out/core" --std "$out/std" || { echo "run: next fix next/$package"; return 1; }
+    run "$cap" 900 "$next" fmt "$out/$package" --check --core "$out/core" --std "$out/std" || { echo "run: next fmt next/$package"; return 1; }
   done
 }
 
@@ -302,22 +305,25 @@ two_edits() {
   [ ! -e "$folder/.strata/edit.lock" ] && [ ! -L "$folder/.strata/edit.lock" ] || { echo "the lock is left"; return 1; }
 }
 
-# A module file out of canonical form: `check` refuses it and names it, `fix`
-# reprints it, and `build` reprints one before it builds.
+# A module file out of canonical form: `check` and `build` read it as it is
+# and leave it so; `fmt --check` names it and writes nothing; `fmt` reprints
+# it, and `fmt --check` then passes.
 canonical() {
   local folder="$root/next/target/storage/canonical"
   rm -rf "$folder" && mkdir -p "$folder/.next" && printf 'name = "form"\n' > "$folder/strata.toml" || return 1
   export NEXT_CORE="$core" NEXT_STD="$std" NEXT_RUNTIME="$runtime"
   printf 'fn main() -> Int { 0 }\n' > "$folder/main.strata"
-  "$next" check "$folder" > "$folder/check.txt" 2>&1 && { echo "check accepts a file out of canonical form"; return 1; }
-  grep -q 'main.strata: not in canonical form' "$folder/check.txt" || { echo "check does not name the file:"; cat "$folder/check.txt"; return 1; }
-  "$next" fix "$folder" | grep -q 'reprinted .*main.strata' || { echo "fix does not reprint the file"; return 1; }
-  printf 'fn main() -> Int {\n  0\n}\n' | cmp -s - "$folder/main.strata" || { echo "fix wrote:"; cat "$folder/main.strata"; return 1; }
-  "$next" check "$folder" || return 1
-  [ -f "$folder/.strata/cache/main.strata" ] || { echo "no cache file is written"; return 1; }
-  printf 'fn main() -> Int { 0 }\n' > "$folder/main.strata"
+  "$next" check "$folder" || { echo "check refuses a file out of canonical form"; return 1; }
+  [ -f "$folder/.strata/cache/main.strata" ] || { echo "no cache file is written for a file out of canonical form"; return 1; }
   "$next" build "$folder" --backend llvm -o "$folder/.next/out" || return 1
-  printf 'fn main() -> Int {\n  0\n}\n' | cmp -s - "$folder/main.strata" || { echo "build does not reprint the file"; return 1; }
+  printf 'fn main() -> Int { 0 }\n' | cmp -s - "$folder/main.strata" || { echo "build changed the file:"; cat "$folder/main.strata"; return 1; }
+  "$next" fmt "$folder" --check > "$folder/fmt.txt" 2>&1 && { echo "fmt --check accepts a file out of canonical form"; return 1; }
+  grep -q 'main.strata: not in canonical form' "$folder/fmt.txt" || { echo "fmt --check does not name the file:"; cat "$folder/fmt.txt"; return 1; }
+  printf 'fn main() -> Int { 0 }\n' | cmp -s - "$folder/main.strata" || { echo "fmt --check wrote the file"; return 1; }
+  "$next" fmt "$folder" | grep -q 'reprinted .*main.strata' || { echo "fmt does not reprint the file"; return 1; }
+  printf 'fn main() -> Int {\n  0\n}\n' | cmp -s - "$folder/main.strata" || { echo "fmt wrote:"; cat "$folder/main.strata"; return 1; }
+  "$next" fmt "$folder" --check || return 1
+  "$next" check "$folder" || return 1
 }
 
 # Two branches of a repository each edit a module of a chain `first` <-
@@ -433,7 +439,7 @@ for part in $parts; do
       integration= ;;
     storage)
       step "five edits at once" two_edits
-      step "check refuses, fix and build reprint" canonical
+      step "check and build read as written, fmt reprints" canonical
       step "git merges module files as text" git_text
       step "git merges through merge-file" git_driver ;;
     *) echo "check.sh: no part \`$part\` (check, packages, examples, invariants, fuzz, verdicts, kernel, tests, integration, storage)"; exit 2 ;;

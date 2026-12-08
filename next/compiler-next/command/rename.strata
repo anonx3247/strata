@@ -92,12 +92,7 @@ pub fn rename(
   if !is_name(new) {
     return Err([Unplaced { message: f"`{new}` is no name" }])
   }
-  current := load_current(folder, name, dependencies, reprint: false, cap disk)!
-  if current.reprinted.len() > 0 {
-    return [Unplaced {
-      message: f"{file.file}: not in canonical form: `next fix {folder}` reprints it",
-    } for file in current.reprinted]
-  }
+  current := load_current(folder, name, dependencies, cap disk)!
   if current.conflicts.len() > 0 {
     return current.conflicts
   }

@@ -19,6 +19,7 @@ use command.{
   merge,
   doc,
   fix,
+  fmt,
 }
 
 fn main(cap console: Console, cap disk: Files, cap process: Process) -> Int {
@@ -32,6 +33,7 @@ fn main(cap console: Console, cap disk: Files, cap process: Process) -> Int {
     "holes" => holes.command(options, cap console, cap disk, cap process),
     "edit" => edit.command(options, cap console, cap disk, cap process),
     "fix" => fix.command(options, cap console, cap disk, cap process),
+    "fmt" => fmt.command(options, cap console, cap disk, cap process),
     "build" | "run" | "dump" => build.command(
       options,
       cap console,

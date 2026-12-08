@@ -3,7 +3,7 @@ use std.process.Process
 use syntax.tree.{Module, Definition, ModulePath}
 use syntax.program.{Package, PackageModule, Report, Located, Unplaced}
 use print.settings.{Settings, default_settings}
-use package.planning.{Change, plan}
+use package.planning.{Change, plan_trees}
 use backend.llvm.link.program_path
 use storage.store.PackageFiles
 use backend.build_tests_llvm
@@ -227,7 +227,7 @@ fn with_tests(
   mut tries := 0
   while waiting.len() > 0 && tries < 8 {
     (text, starts) := joined(waiting)
-    match plan(
+    match plan_trees(
       files,
       changes: [Change { module: member.path, text, removals: [] }],
       also: [],

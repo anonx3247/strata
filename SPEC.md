@@ -10,7 +10,7 @@ Notation. Code examples follow section 2's syntax, and functions they call with 
 
 Strata is a language for programs that are proven correct where they can be and checked where they can't, written by people and coding agents together.
 
-- **One canonical text, checked as a tree.** Each module is a text file in the one form the printer writes, so it reads the same to everyone and in any tool. `strata` reads it into a typed tree with ids, kept in a cache that is never committed; `run`, `build` and an editor's save reprint the file canonically, and `check` refuses text that isn't. `strata edit` and `strata rename` check a change before writing it.
+- **One canonical text, checked as a tree.** Each module is a text file in the one form the printer writes, so it reads the same to everyone and in any tool. `strata` reads it into a typed tree with ids, kept in a cache that is never committed; `strata fmt` and an editor's save reprint the file canonically, and the pre-commit hook refuses text that isn't (user, 2026-12-08). `strata edit` and `strata rename` check a change before writing it.
 - **Contracts are proven.** Refinements, `requires`, `ensures` and laws are obligations, proven by a ladder (a static pass, then Z3, then a small kernel for written proofs). What is proven runs with no check; what isn't is checked when it runs.
 - **Effects are capabilities.** Files, the network, the console and the clock are values a function is given. A function given none is pure, and tests give mocks.
 - **Values never change.** Memory is counted, never by two threads; tasks are structured and run on one thread each; channels have a duty to close.
@@ -767,7 +767,7 @@ loop_clause = "invariant" expression | "decreases" expression { "," expression }
 - The printer writes the shortest form inference gives back exactly: a type left out wherever inference rebuilds it, a constructor left out wherever section 6.4 puts it back, and each sugar for the core form it stands for.
 - Layout is fixed: 2 spaces of indentation, lines broken at 80 columns (line breaks are printing, never stored), a broken line continued with its operator first, a list broken one item per line with a trailing comma. Comments go above definitions and statements, and at the end of the line for parameters, fields and members (section 3.2).
 - `view` alone may show more, never differently: `--types` writes every type as `(e: T)`, `--core` every sugar as its core form and every constructor inference put in, `--proofs` the proof material views hide. These are views, never written to a file.
-- **Canonical files.** A module file is canonical when it is `print` of the tree read from it. `run`, `build`, `test` and an editor's save (through the language server) reprint a file that isn't, before anything else, as `go run` and gofmt do. `check` refuses a file that isn't canonical, naming it, and `fix` reprints it.
+- **Canonical files.** A module file is canonical when it is `print` of the tree read from it. `fmt` and an editor's save (through the language server) reprint a file that isn't, as gofmt does; `fmt --check` names each and writes nothing, and the pre-commit hook of `setup-git` runs it (section 14.6). No other command prints a module or compares its text with the printer's (user, 2026-12-08): `check`, `run`, `build`, `test` read and cache the tree of the text as written, canonical or not, so reading a package costs no printing; `edit` and `rename` write canonical text for what they write.
 
 ### 2.11 Laws
 
@@ -1287,7 +1287,7 @@ law stored_is_typed(d: Definition where stored(it) && !has_conflicts(it))
 
 ## 4. The cache format and hashing
 
-A module's source is its text file, `NAME.strata` (or a folder's `module.strata`), canonical as section 2.10 says. A package is a folder of module files and folders, with a `strata.toml` (section 5). Only the text is committed.
+A module's source is its text file, `NAME.strata` (or a folder's `module.strata`), committed canonical as section 2.10 says; the cache holds the tree of the text as written, canonical or not. A package is a folder of module files and folders, with a `strata.toml` (section 5). Only the text is committed.
 
 `strata` keeps each module's tree, as section 3 gives it, in a **cache file** under the package's `.strata/cache/`, in the encoding below: its ids, types, call targets, hashes and stamps. The cache is never committed (`strata new` puts `.strata/` in `.gitignore`). It is rebuilt from the text whenever it is missing, older than the text, or unreadable, so deleting it loses nothing but time. Below, "file" means a cache file.
 
@@ -3394,7 +3394,7 @@ Every command behaves in one of two ways, decided when it starts:
 
 ### 14.3 Changing code
 
-**`edit [SELECTOR]`** writes code after checking it. A module file may also be changed by any editor or tool: the next read reprints and checks it (section 2.10), and `edit` is the way that checks before anything is written.
+**`edit [SELECTOR]`** writes code after checking it. A module file may also be changed by any editor or tool: the next read checks it as written, and `fmt` reprints it (section 2.10), and `edit` is the way that checks before anything is written.
 - **Text piped in** (`strata edit shop < definitions.txt`): the definitions given replace those of the same names in the module, or are added, names matched in their own scopes (section 3.1). An import line given replaces that import.
 - **At a terminal, with nothing piped in**: the selected definitions open in `$VISUAL`, else `$EDITOR`, as their canonical text. What is saved is the edit.
   - With no selector, a picker lists the package, each module and each definition (preview: its text); Enter opens the editor on the choice.
@@ -3410,6 +3410,8 @@ Every command behaves in one of two ways, decided when it starts:
 **Modules.** `new NAME` inside a package makes a module (an empty file; `new core.mem`, naming a folder, makes its `module.strata`), `rename` given a module renames its file and rewrites every `use` of it in the package (keys hold the module's path, so a module's rename changes the hashes of the definitions that refer into it, unlike a definition's rename), and `edit --rm MODULE` deletes an empty one; a module with definitions is emptied by `move` or `--rm` first.
 
 **`move NAME MODULE`** gives a definition a new key in another module and rewrites every reference to it in the package.
+
+**`fmt [--check]`** reprints each module file that is not canonical (section 2.10) and names it; with `--check` it names them, writes nothing and exits with 1 when there is one. Before writing it reads the package again from the printer's text, and refuses when that does not check (a printer bug, against `files_canonical`).
 
 **`fix`** writes what the tools can find (and `edit` writes the loop invariants it finds, listing each among its warnings): loop invariants (section 8.3), contracts made refinements, unused capabilities removed (`--dead`), functions that only build a value written as their literal at each call (section 6.4), each shown as a diff and written through `edit`'s path.
 
@@ -3427,7 +3429,7 @@ A rewrite is offered only when expanding the generic or compile-time code gives 
 
 ### 14.4 Checking and proving
 
-**`check`** checks the package, or a selector: that each module file is canonical (section 2.10), then names, types, mutability, capabilities, the duty to close. It reports each error with its place, the code around it highlighted, and what to write instead where there is one.
+**`check`** checks the package, or a selector, as its text is written: names, types, mutability, capabilities, the duty to close. It reports each error with its place, the code around it highlighted, and what to write instead where there is one.
 
 **`verify [SELECTOR]`** proves obligations (section 8) and streams one line per obligation as it is decided: its place, the condition, the verdict in its colour with the rung that gave it, and for a refuted one its counterexample as code. A law's line shows its `///` doc. It ends with the count per verdict.
 - `--rung static|z3|kernel`, `--require proven`, `--assumed` (lists every trusted contract), `--no-cache`, `--jobs N`.
@@ -3454,7 +3456,7 @@ A rewrite is offered only when expanding the generic or compile-time code gives 
 ### 14.6 Packages and git
 
 - Module files are text, so git, GitHub and any tool show, diff and review them as they are.
-- **`setup-git`** adds a pre-commit hook running `strata check` on the changed modules (canonical, and checked), and can set **`merge-file`** as the merge driver (section 4.9).
+- **`setup-git`** adds a pre-commit hook running `strata fmt --check` and `strata check` on the packages of the changed modules (canonical, and checked), and can set **`merge-file`** as the merge driver (section 4.9).
 - **`update`** moves git dependencies to their newest allowed commits and writes `strata.lock`; nothing else changes it (section 5.1).
 - **`check-certificate FILE`** rebuilds the program from its source, compares the executable's hash, and replays each proof (section 8.8), reporting each that doesn't.
 

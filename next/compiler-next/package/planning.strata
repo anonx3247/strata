@@ -87,6 +87,30 @@ pub fn plan(
   dependencies: []Package,
   seed: String,
 ) -> Planned ! []Report {
+  printed(planned_narrow(files, changes, also, dependencies, seed)!)
+}
+
+/// What `plan` gives with no text: the trees only, the printer not run
+/// (`texts` is empty), for a package read as its text is written.
+pub fn plan_trees(
+  files: PackageFiles,
+  changes: []Change,
+  also: []ModulePath,
+  dependencies: []Package,
+  seed: String,
+) -> Planned ! []Report {
+  narrow := planned_narrow(files, changes, also, dependencies, seed)!
+  Planned { ...narrow.planned, texts: [] }
+}
+
+/// The modules `plan` reads again, read alone first when they can be.
+fn planned_narrow(
+  files: PackageFiles,
+  changes: []Change,
+  also: []ModulePath,
+  dependencies: []Package,
+  seed: String,
+) -> Narrow ! []Report {
   if also.len() == 0 && changes.len() > 0 && !uses_its_users(files, changes) {
     match plan_with(
       files,
@@ -98,23 +122,21 @@ pub fn plan(
     ) {
       Ok(alone) => {
         if alone.stale.len() == 0 {
-          return printed(alone)
+          return alone
         }
-        wide := plan_with(
+        return plan_with(
           files,
           changes,
           also: alone.stale,
           dependencies,
           seed,
           with_users: true,
-        )!
-        return printed(wide)
+        )
       },
       Err(_) => (),
     }
   }
-  wide := plan_with(files, changes, also, dependencies, seed, with_users: true)!
-  printed(wide)
+  plan_with(files, changes, also, dependencies, seed, with_users: true)
 }
 
 /// A module's path as text, without its package.

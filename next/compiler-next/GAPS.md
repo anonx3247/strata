@@ -16,7 +16,7 @@ Module files are canonical text (SPEC.md 2.10) and trees are cached under `.stra
 - Ids are drawn from the package, the module and the place of a name (`renumber.drawn`), not at random, when a module is read for its cache: two commands reading one text at once write the same cache file, so readers need no lock. `edit --seed` still changes the ids of the names it adds.
 - The cache's SHA-256 of the text is the 32 bytes after the four offsets of the file's start (4.2 says "in its header"); `encode` writes zeros there and `store.write_cache` puts the hash in.
 - A cache is written only for a canonical file, so a cache whose hash is the text's says the file is canonical without printing it. A module read again only because a stamp no longer holds is not printed again: its text is taken as still canonical.
-- The pre-commit hook that refuses non-canonical files, and the language server's save, are not built. `fix`, `run`, `build` and `test` reprint; `check` refuses.
+- The language server's save is not built. `fmt` reprints; `fmt --check` (in the pre-commit hook and check.sh) refuses.
 - The samples under `elaborate_samples`, `examples` and `kernel-check` are `.strata` text never checked for canonical form (the refused samples are wrong on purpose).
 - The printer's settings for the short type forms are still fields of `Settings` (the tests of the long forms use them); no command sets them.
 - `view --types` with the short forms is not read back by any test.
@@ -109,7 +109,6 @@ A lambda's parameter with a leading `_` (5.6 allows the underscore "only on a fu
 - A conflict around whole definitions reads as ours: the tree holds no `Conflict` definition for it (SPEC.md 4.9). `check` lists it with both sides, from the text.
 - Markers are read where a statement or a definition goes. Elsewhere (between parameters, fields or match arms, or inside an expression that spans lines) they are a parse error at the marker.
 - A name a conflicted side binds is not in scope after the conflict: each side is a block of its own.
-- `fix` on a package holding a conflict reprints its other modules, then stops with the list of conflicts.
 - The printer writes the labels `ours`, `base` and `theirs`, whatever git wrote; a module holding markers is never reprinted or cached, so its file keeps git's labels until an edit.
 
 ## Open after `rename` and the pre-commit hook
