@@ -93,6 +93,26 @@ pub contract Ord: Eq {
   fn ge(self, other: Self) -> Bool
 }
 
+/// The smaller of two values: the first when neither is smaller (SPEC.md 12.4).
+pub fn min[T: Ord](_a, _b: T) -> T
+  ensures it <= _a && it <= _b && (it == _a || it == _b) {
+  if _b < _a {
+    _b
+  } else {
+    _a
+  }
+}
+
+/// The larger of two values: the first when neither is larger (SPEC.md 12.4).
+pub fn max[T: Ord](_a, _b: T) -> T
+  ensures it >= _a && it >= _b && (it == _a || it == _b) {
+  if _a < _b {
+    _b
+  } else {
+    _a
+  }
+}
+
 /// `xs[key]` and `mut xs[key] = value`.
 pub contract Index[K, V] {
   fn at(self, key: K) -> V
