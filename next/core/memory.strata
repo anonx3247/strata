@@ -11,6 +11,9 @@ use run_model.{
   reaches,
   points_to,
   inside,
+  arena_running,
+  written_by,
+  count_changed,
   is_frozen,
   is_static,
   WeakLink,
@@ -54,6 +57,17 @@ law arenas_closed(run: Run, region: ArenaId, outside, within: Block, at: Time)
   requires !inside(run, block: outside, arena_: region)
     && inside(run, block: within, arena_: region)
   holds !points_to(run, from: outside, to: within, at)
+
+/// An arena's body writes nothing outside it.
+law arena_sealed(run: Run, region: ArenaId, outside: Block, at: Time)
+  requires arena_running(run, arena_: region, at)
+    && !inside(run, block: outside, arena_: region)
+  holds !written_by(run, block: outside, arena_: region, at)
+
+/// No block made in an arena is ever counted.
+law arena_counts_nothing(run: Run, region: ArenaId, made: Block, at: Time)
+  requires inside(run, block: made, arena_: region)
+  holds !count_changed(run, block: made, at)
 
 /// Frozen blocks reach only frozen and static blocks.
 law frozen_closed(run: Run, shared, target: Block, at: Time)
