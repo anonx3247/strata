@@ -116,6 +116,17 @@ use backend.mir.{
   Program,
   Routine,
   ForeignFunction,
+  Crossing,
+  CScalar,
+  CInteger,
+  CFloat,
+  CBrainFloat,
+  CBoolean,
+  CPointer,
+  CPassing,
+  ByValue,
+  ThroughSlot,
+  NoValue,
   ValueType,
   Kind,
   Plain,
@@ -491,7 +502,12 @@ fn foreign_call(
     }
     mut l.foreign.insert(
       key: symbol,
-      value: ForeignFunction { name: symbol, parameters, result: Word },
+      value: ForeignFunction {
+        name: symbol,
+        parameters,
+        result: Word,
+        crossing: None,
+      },
     )
   }
   word(b: mut f.builder, operation: CallNamed { function: symbol, arguments })
@@ -510,6 +526,7 @@ fn declare_foreign(mut l: Lowering, symbol: String, parameters: usize) {
         name: symbol,
         parameters: parameters_,
         result: Word,
+        crossing: None,
       },
     )
   }
@@ -1440,6 +1457,332 @@ fn call_foreign(
     symbol: "strata_blocking_call",
     arguments: [function, held, count],
   )
+}
+
+/// The C scalar a value of a type crosses as (SPEC.md 11.1): a machine integer, a float, `Bool`, or a handle (a `distinct` type over core's `Ptr`, or over another that crosses).
+fn c_scalar(l: Lowering, declared: Expression) -> CScalar? {
+  type_ := without_names(index: l.index, type_: concrete(l, type_: declared))
+  if is_core(l, type_, module: "foreign", name: "Ptr") {
+    return CPointer
+  }
+  if is_core(l, type_, module: "types", name: "Bool") {
+    return CBoolean
+  }
+  match integer_name(index: l.index, type_) {
+    Some(name) => match integer_kind(name) {
+      Some(kind) => {
+        return CInteger {
+          width: low_bits(kind.width),
+          signed: kind.signed == 1,
+        }
+      },
+      None => {},
+    },
+    None => {},
+  }
+  if is_core(l, type_, module: "numbers", name: "f64") {
+    return CFloat { width: 64 }
+  }
+  if is_core(l, type_, module: "numbers", name: "f32") {
+    return CFloat { width: 32 }
+  }
+  if is_core(l, type_, module: "numbers", name: "f16") {
+    return CFloat { width: 16 }
+  }
+  if is_core(l, type_, module: "numbers", name: "bf16") {
+    return CBrainFloat
+  }
+  match head_key(type_) {
+    Some(key) => match entry_of(index: l.index, key) {
+      Some(TypeEntry { definition, .. }) => match definition.form {
+        TypeDefinition { distinct_: true, value, .. } => c_scalar(
+          l,
+          declared: value,
+        ),
+        _ => None,
+      },
+      _ => None,
+    },
+    None => None,
+  }
+}
+
+/// Whether a type is `Option[H]` of a handle `H`: a pointer that may be `NULL`.
+fn optional_handle(l: Lowering, declared: Expression) -> Bool {
+  type_ := concrete(l, type_: declared)
+  is_core(l, type_, module: "types", name: "Option")
+    && match type_arguments(type_).get(0) {
+      Some(held) => c_scalar(l, declared: held) is Some(CPointer),
+      None => false,
+    }
+}
+
+/// A float scalar: its result is checked to be finite.
+fn is_float_scalar(_scalar: CScalar) -> Bool {
+  _scalar is CFloat { .. } || _scalar is CBrainFloat
+}
+
+/// Calls the extern `symbol` of a package other than core with the words of its parameters (SPEC.md 11.1): a `String` as its bytes' address and length, a `CString` as a NUL-terminated copy (released as any value the call made), an `Option` of a handle as a pointer that may be `NULL`, a `mut` scalar through its slot; then reads the result back: a `CString` copied, a float checked finite, a `Result[T, ForeignError]` built.
+fn call_extern(
+  mut l: Lowering,
+  mut f: Frame,
+  symbol: String,
+  waits: Bool,
+  parameters: []Parameter,
+  declared: Expression,
+) -> ValueIndex {
+  mut words: []ValueIndex = []
+  mut passings: []CPassing = []
+  mut position: usize = 0
+  for parameter in parameters {
+    given := ValueIndex(position)
+    type_ := concrete(l, type_: parameter.type_)
+    if parameter.mode is Mutable {
+      match c_scalar(l, declared: type_) {
+        Some(scalar) => {
+          mut words.push(given)
+          mut passings.push(ThroughSlot(scalar))
+        },
+        None => report(
+          mut l,
+          message: f"a `mut` parameter of `{symbol}` that isn't a number or a handle doesn't cross to C yet",
+        ),
+      }
+    } else if is_core(
+      l,
+      type_: parameter.type_,
+      module: "foreign",
+      name: "CString",
+    ) {
+      routine := core_routine(
+        mut l,
+        module: "foreign",
+        name: "c_string_argument",
+        arguments: [],
+      )
+      copy := word(
+        b: mut f.builder,
+        operation: CallNamed { function: routine, arguments: [given] },
+      )
+      address := foreign_call(
+        mut l,
+        mut f,
+        symbol: "strata_text_address",
+        arguments: [copy],
+      )
+      mut words.push(address)
+      mut passings.push(ByValue(CPointer))
+    } else if is_core(
+      l,
+      type_: without_names(index: l.index, type_),
+      module: "text",
+      name: "String",
+    ) {
+      address := foreign_call(
+        mut l,
+        mut f,
+        symbol: "strata_text_address",
+        arguments: [given],
+      )
+      length := foreign_call(
+        mut l,
+        mut f,
+        symbol: "strata_text_length",
+        arguments: [given],
+      )
+      mut words.push(address)
+      mut passings.push(ByValue(CPointer))
+      mut words.push(length)
+      mut passings.push(ByValue(CInteger { width: 64, signed: false }))
+    } else if optional_handle(l, declared: type_) {
+      routine := core_routine(
+        mut l,
+        module: "foreign",
+        name: "pointer_or_null",
+        arguments: [],
+      )
+      address := word(
+        b: mut f.builder,
+        operation: CallNamed { function: routine, arguments: [given] },
+      )
+      mut words.push(address)
+      mut passings.push(ByValue(CPointer))
+    } else {
+      match c_scalar(l, declared: type_) {
+        Some(scalar) => {
+          mut words.push(given)
+          mut passings.push(ByValue(scalar))
+        },
+        None => report(
+          mut l,
+          message: f"a parameter of `{symbol}` doesn't cross to C yet",
+        ),
+      }
+    }
+    position += 1
+  }
+  whole := concrete(l, type_: declared)
+  in_result := is_core(l, type_: whole, module: "types", name: "Result")
+  given_type := if in_result {
+    type_arguments(whole).get(0) or unknown_type()
+  } else {
+    whole
+  }
+  written_given := if is_core(
+    l,
+    type_: declared,
+    module: "types",
+    name: "Result",
+  ) {
+    type_arguments(declared).get(0) or unknown_type()
+  } else {
+    declared
+  }
+  is_c_string := is_core(
+    l,
+    type_: written_given,
+    module: "foreign",
+    name: "CString",
+  )
+  is_optional_text := is_core(
+    l,
+    type_: given_type,
+    module: "types",
+    name: "Option",
+  )
+    && match type_arguments(given_type).get(0) {
+      Some(held) => is_core(l, type_: held, module: "foreign", name: "CString"),
+      None => false,
+    }
+  is_optional := optional_handle(l, declared: given_type)
+  unit := match given_type.form {
+    TupleType { elements } => elements.len() == 0,
+    _ => false,
+  }
+  scalar: CScalar? = if is_c_string || is_optional || is_optional_text {
+    CPointer
+  } else if unit {
+    None
+  } else {
+    c_scalar(l, declared: given_type)
+  }
+  passing := match scalar {
+    Some(found) => ByValue(found),
+    None => NoValue,
+  }
+  if !unit && scalar is None {
+    report(mut l, message: f"the result of `{symbol}` doesn't cross to C yet")
+  }
+  routine_name := "strata.c." + symbol
+  if !l.foreign.contains(routine_name) {
+    mut word_types: []ValueType = []
+    for _ in words {
+      mut word_types.push(Word)
+    }
+    mut l.foreign.insert(
+      key: routine_name,
+      value: ForeignFunction {
+        name: routine_name,
+        parameters: word_types,
+        result: Word,
+        crossing: Crossing { symbol, parameters: passings, result: passing },
+      },
+    )
+  }
+  raw := call_foreign(mut l, mut f, symbol: routine_name, waits, values: words)
+  float_result := match scalar {
+    Some(found) => is_float_scalar(found),
+    None => false,
+  }
+  if is_c_string && in_result {
+    routine := core_routine(
+      mut l,
+      module: "foreign",
+      name: "foreign_text_result",
+      arguments: [],
+    )
+    return word(
+      b: mut f.builder,
+      operation: CallNamed { function: routine, arguments: [raw] },
+    )
+  }
+  converted := if is_c_string || is_optional_text {
+    name := if is_optional_text {
+      "optional_text_result"
+    } else {
+      "plain_text_result"
+    }
+    routine := core_routine(mut l, module: "foreign", name, arguments: [])
+    word(
+      b: mut f.builder,
+      operation: CallNamed { function: routine, arguments: [raw] },
+    )
+  } else if is_optional {
+    routine := core_routine(
+      mut l,
+      module: "foreign",
+      name: "pointer_option",
+      arguments: [],
+    )
+    word(
+      b: mut f.builder,
+      operation: CallNamed { function: routine, arguments: [raw] },
+    )
+  } else {
+    raw
+  }
+  if !in_result {
+    if float_result {
+      routine := core_routine(
+        mut l,
+        module: "foreign",
+        name: "plain_float_result",
+        arguments: [],
+      )
+      return word(
+        b: mut f.builder,
+        operation: CallNamed { function: routine, arguments: [converted] },
+      )
+    }
+    return converted
+  }
+  finite := if float_result {
+    routine := core_routine(
+      mut l,
+      module: "foreign",
+      name: "finite_word",
+      arguments: [],
+    )
+    word(
+      b: mut f.builder,
+      operation: CallNamed { function: routine, arguments: [converted] },
+    )
+  } else {
+    constant(b: mut f.builder, value: 1)
+  }
+  routine := core_routine(
+    mut l,
+    module: "foreign",
+    name: "foreign_result",
+    arguments: [given_type],
+  )
+  word(
+    b: mut f.builder,
+    operation: CallNamed { function: routine, arguments: [converted, finite] },
+  )
+}
+
+/// The width of a machine integer as a `u8`: 8 … 64.
+fn low_bits(_width: usize) -> u8 {
+  if _width >= 64 {
+    64
+  } else if _width >= 32 {
+    32
+  } else if _width >= 16 {
+    16
+  } else {
+    8
+  }
 }
 
 /// Whether an extern checks anything at run time (SPEC.md 11.1): a `requires` or a refined parameter at each call; a non-`pure` one's `ensures` and refined result after it.
@@ -5576,7 +5919,8 @@ fn lower_call(
           ),
         },
         ForeignEntry { symbol, waits, home, trusted, .. } => if !trusted
-          && foreign_checks(l, home) {
+          && foreign_checks(l, home)
+          || home.module.package != "core" {
           lower_function_call(
             mut l,
             mut f,
@@ -7605,16 +7949,27 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
       finish_frame(mut l, mut f, value: result)
     },
     None => match instance.home.top.form {
-      Extern { blocking_, parameters, .. } => {
-        mut values: []ValueIndex = []
-        for index in 0..parameters.len() {
-          mut values.push(ValueIndex(index))
-        }
+      Extern { blocking_, parameters, result: declared, .. } => {
         symbol := name_of(
           index: l.index,
           key: Key { module: instance.home.module, id: instance.home.top.id },
         )
-        result := call_foreign(mut l, mut f, symbol, waits: blocking_, values)
+        result := if instance.home.module.package == "core" {
+          mut values: []ValueIndex = []
+          for index in 0..parameters.len() {
+            mut values.push(ValueIndex(index))
+          }
+          call_foreign(mut l, mut f, symbol, waits: blocking_, values)
+        } else {
+          call_extern(
+            mut l,
+            mut f,
+            symbol,
+            waits: blocking_,
+            parameters,
+            declared,
+          )
+        }
         finish_frame(mut l, mut f, value: result)
       },
       _ => {

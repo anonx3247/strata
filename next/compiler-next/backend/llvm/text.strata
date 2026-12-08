@@ -8,6 +8,16 @@ use backend.mir.{
   Terminator,
   ValueType,
   ForeignFunction,
+  Crossing,
+  CScalar,
+  CInteger,
+  CFloat,
+  CBrainFloat,
+  CBoolean,
+  CPointer,
+  ByValue,
+  ThroughSlot,
+  NoValue,
   Signature,
   signatures_of,
   slot_kind,
@@ -577,6 +587,186 @@ fn extern_line(_extern: ForeignFunction) -> String {
   f"declare {type_text(_extern.result)} {global_name(_extern.name)}({join(parts: parameters, separator: ", ")})"
 }
 
+/// The LLVM type of a C scalar.
+fn c_type_text(_scalar: CScalar) -> String {
+  match _scalar {
+    CInteger { width, .. } => f"i{width}",
+    CFloat { width } => if width == 16 {
+      "half"
+    } else if width == 32 {
+      "float"
+    } else {
+      "double"
+    },
+    CBrainFloat => "bfloat",
+    CBoolean => "i1",
+    CPointer => "ptr",
+  }
+}
+
+/// The attribute C's calling convention asks of a scalar narrower than 32 bits: how it is widened.
+fn c_extension_text(_scalar: CScalar) -> String {
+  match _scalar {
+    CInteger { width, signed } => if width >= 32 {
+      ""
+    } else if signed {
+      " signext"
+    } else {
+      " zeroext"
+    },
+    CBoolean => " zeroext",
+    _ => "",
+  }
+}
+
+/// The lines that convert the word `word` to the C scalar `name`.
+fn to_c_lines(name, word: String, scalar: CScalar, mut lines: []String) {
+  match scalar {
+    CInteger { width, .. } => if width == 64 {
+      mut lines.push(f"  {name} = add i64 {word}, 0")
+    } else {
+      mut lines.push(f"  {name} = trunc i64 {word} to i{width}")
+    },
+    CFloat { width } => if width == 64 {
+      mut lines.push(f"  {name} = bitcast i64 {word} to double")
+    } else {
+      mut lines.push(f"  {name}.d = bitcast i64 {word} to double")
+      mut lines.push(
+        f"  {name} = fptrunc double {name}.d to {c_type_text(scalar)}",
+      )
+    },
+    CBrainFloat => {
+      mut lines.push(f"  {name}.d = bitcast i64 {word} to double")
+      mut lines.push(f"  {name} = fptrunc double {name}.d to bfloat")
+    },
+    CBoolean => mut lines.push(f"  {name} = icmp ne i64 {word}, 0"),
+    CPointer => mut lines.push(f"  {name} = inttoptr i64 {word} to ptr"),
+  }
+}
+
+/// The lines that convert the C scalar `value` to the word `name`.
+fn from_c_lines(name, value: String, scalar: CScalar, mut lines: []String) {
+  match scalar {
+    CInteger { width, signed } => if width == 64 {
+      mut lines.push(f"  {name} = add i64 {value}, 0")
+    } else if signed {
+      mut lines.push(f"  {name} = sext i{width} {value} to i64")
+    } else {
+      mut lines.push(f"  {name} = zext i{width} {value} to i64")
+    },
+    CFloat { width } => if width == 64 {
+      mut lines.push(f"  {name} = bitcast double {value} to i64")
+    } else {
+      mut lines.push(
+        f"  {name}.d = fpext {c_type_text(scalar)} {value} to double",
+      )
+      mut lines.push(f"  {name} = bitcast double {name}.d to i64")
+    },
+    CBrainFloat => {
+      mut lines.push(f"  {name}.d = fpext bfloat {value} to double")
+      mut lines.push(f"  {name} = bitcast double {name}.d to i64")
+    },
+    CBoolean => mut lines.push(f"  {name} = zext i1 {value} to i64"),
+    CPointer => mut lines.push(f"  {name} = ptrtoint ptr {value} to i64"),
+  }
+}
+
+/// A C scalar as a result type: its widening attribute, then its type.
+fn c_result_text(_scalar: CScalar) -> String {
+  extension := c_extension_text(_scalar)
+  if extension == "" {
+    c_type_text(_scalar)
+  } else {
+    extension.slice(from: 1, to: extension.byte_len())
+      + " "
+      + c_type_text(_scalar)
+  }
+}
+
+/// The C function a crossing calls, declared with its C types, and the routine `name` that takes and gives words and calls it (SPEC.md 11.1).
+fn crossing_lines(name: String, crossing: Crossing, mut lines: []String) {
+  mut declared: []String = []
+  mut words: []String = []
+  mut passed: []String = []
+  mut before: []String = []
+  mut after: []String = []
+  mut index := 0
+  for passing in crossing.parameters {
+    word := f"%a{index}"
+    mut words.push(f"i64 {word}")
+    match passing {
+      ByValue(scalar) => {
+        mut declared.push(c_type_text(scalar) + c_extension_text(scalar))
+        to_c_lines(name: f"%p{index}", word, scalar, lines: mut before)
+        mut passed.push(
+          f"{c_type_text(scalar)}{c_extension_text(scalar)} %p{index}",
+        )
+      },
+      ThroughSlot(scalar) => {
+        mut declared.push("ptr")
+        mut before.push(f"  %s{index} = inttoptr i64 {word} to ptr")
+        mut before.push(f"  %t{index} = alloca {c_type_text(scalar)}")
+        mut before.push(f"  %w{index} = load i64, ptr %s{index}")
+        to_c_lines(
+          name: f"%i{index}",
+          word: f"%w{index}",
+          scalar,
+          lines: mut before,
+        )
+        mut before.push(
+          f"  store {c_type_text(scalar)} %i{index}, ptr %t{index}",
+        )
+        mut passed.push(f"ptr %t{index}")
+        mut after.push(
+          f"  %o{index} = load {c_type_text(scalar)}, ptr %t{index}",
+        )
+        from_c_lines(
+          name: f"%b{index}",
+          value: f"%o{index}",
+          scalar,
+          lines: mut after,
+        )
+        mut after.push(f"  store i64 %b{index}, ptr %s{index}")
+      },
+      NoValue => {},
+    }
+    index += 1
+  }
+  result_type := match crossing.result {
+    ByValue(scalar) => c_result_text(scalar),
+    _ => "void",
+  }
+  symbol := global_name(crossing.symbol)
+  mut lines.push(
+    f"declare {result_type} {symbol}({join(parts: declared, separator: ", ")})",
+  )
+  mut lines.push(
+    f"define internal i64 {global_name(name)}({join(parts: words, separator: ", ")}) alwaysinline \{",
+  )
+  for line in before {
+    mut lines.push(line)
+  }
+  arguments := join(parts: passed, separator: ", ")
+  match crossing.result {
+    ByValue(scalar) => {
+      mut lines.push(f"  %r = call {result_type} {symbol}({arguments})")
+      for line in after {
+        mut lines.push(line)
+      }
+      from_c_lines(name: "%g", value: "%r", scalar, mut lines)
+      mut lines.push("  ret i64 %g")
+    },
+    _ => {
+      mut lines.push(f"  call void {symbol}({arguments})")
+      for line in after {
+        mut lines.push(line)
+      }
+      mut lines.push("  ret i64 0")
+    },
+  }
+  mut lines.push("}")
+}
+
 /// The LLVM module of a well-formed program, with a C `main` that starts the runtime and runs the program's entry.
 pub fn llvm_text(_program: Program) -> String {
   mut out: TextBuilder = TextBuilder.empty()
@@ -606,8 +796,17 @@ pub fn llvm_text(_program: Program) -> String {
     put_line(mut out, line)
   }
   for declared in _program.externs {
-    if declared.name != "strata.poll" {
-      put_line(mut out, line: extern_line(declared))
+    match declared.crossing {
+      Some(crossing) => {
+        mut crossed: []String = []
+        crossing_lines(name: declared.name, crossing, lines: mut crossed)
+        for line in crossed {
+          put_line(mut out, line)
+        }
+      },
+      None => if declared.name != "strata.poll" {
+        put_line(mut out, line: extern_line(declared))
+      },
     }
   }
   put_line(mut out, line: "")
