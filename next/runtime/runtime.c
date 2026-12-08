@@ -56,6 +56,9 @@ typedef struct Heap {
   put_aside *aside;
   size_t aside_count, aside_room, release_depth;
   int releasing_aside;
+  // an arena's inputs (10.3), never counted while it runs: each block reached from one, then the count it had, put back at the arena's end
+  word *frozen_inputs;
+  size_t frozen_count, frozen_room;
 } Heap;
 
 // Bytes the runtime keeps between calls for a task: no block, so no heap (an arena's least of all) holds them.
@@ -89,6 +92,7 @@ typedef struct {
   int copy_frozen;
   int copy_thaw;  // the copy under way takes a frozen region's blocks too: the value leaves its `frozen` block
   int sharing;
+  struct Heap *freezing_inputs;  // the copy routine under way marks the blocks of an input of this arena as never counted
   struct Scope *share_scope;
 } Now;
 
@@ -628,7 +632,8 @@ word strata_allocate(word words) {
   } else {
     block = block_apart(&heap->apart, size, (word)heap->depth);
   }
-  block[-1] = 1;
+  // a block made in an arena (10.3) is never counted: the arena's end frees it with the rest
+  block[-1] = heap->depth > 0 ? IMMORTAL : 1;
   tally(heap, size, (word)block, __builtin_return_address(0));
   return (word)block;
 }
