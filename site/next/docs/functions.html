@@ -6,35 +6,60 @@
 <nav class="sidebar"></nav>
 <article>
 <h1>Functions</h1>
-<p class="todo">[YOU: functions, pure by default]</p>
-<h2>Pure functions</h2>
-<p class="todo">[YOU: parameters, named and positional (_x), generics]</p>
+<p>Functions in Strata type all of their arguments.
+They can take type arguments, allowing for generic function definitions.
+We can use shorthands to type multiple arguments at once. Unlike most languages,
+callers specify the names of each parameter when passing them around.
+They can be punned when the variable has the same name,
+or when a spread of a record occurs.
+And for any number of arguments that we wish to not be directly named,
+we can prefix them with underscore.</p>
+<h2 id="pure">Pure functions</h2>
+<p>Here <code>size</code> is generic and gets transformed into a function for each type
+it's called with at compile time, its <code>_tree</code> argument begins with an underscore so it isn't
+needed at the call site:</p>
 <pre class="strata">fn size[T](_tree: Tree[T]) -&gt; Int {
   match _tree {
     Leaf =&gt; 0,
     Node { left, right, .. } =&gt; size(left) + 1 + size(right),
   }
-}</pre>
-<p class="muted">draft example, from <code>next/examples/laws/main.strata</code></p>
-<h2>Changing values</h2>
-<p class="todo">[YOU: mut bindings, mut at the call site, values never change underneath you]</p>
-<pre class="strata">fn total(xs: []Int) -&gt; Int {
-  mut sum := 0
-  for x in xs {
-    sum += x
+}
+
+t := Node { left: Leaf, value: 3, right: Leaf }
+
+size(t)</pre>
+<p>In this example however the arguments are named:</p>
+<pre class="strata">fn greet(name: String) -&gt; String {
+  f"Hello, {name}!"
+}
+
+greet(name: "Bob")</pre>
+<h2 id="mutation">Changing values</h2>
+<p>Strata stays explicit with mutability, as we showed before, mutable variables are marked as such when initialised,
+but whenever a function modifies an input, it also marks the input as <code>mut</code>, this is also required at the call site</p>
+<pre class="strata">fn sort(mut xs: []Int) {
+  for i in 0..xs.len() {
+    for j in i..xs.len() {
+      if xs[i] &gt; xs[j] {
+        xs[i], xs[j] = xs[j], xs[i]
+      }
+    }
   }
-  sum
-}</pre>
-<p class="muted">draft example, from <code>next/examples/run/loop_invariants (invariant removed)</code></p>
-<h2>Capabilities</h2>
-<p class="todo">[YOU: effects are values passed with cap, marked at the call site]</p>
+}
+
+mut xs := [5, 43, 2, 1]
+
+sort(mut xs) // mut at call site</pre>
+<p>This means you can always know that a variable will be changed by a function at a glance.</p>
+<h2 id="capabilities">Capabilities</h2>
+<p>Similarly, as shown in the <a href="/next/docs/hello.html#capabilities">hello world</a> example, capabilities are also
+marked at the input and call site.</p>
 <pre class="strata">fn saved(path, text: String, cap files: Files) -&gt; Bool {
   match files.write(path, text) {
     Ok(_) =&gt; true,
     Err(_) =&gt; false,
   }
 }</pre>
-<p class="muted">draft example, from <code>next/examples/run/capabilities/main.strata</code></p>
 <nav class="pager"></nav>
 </article>
 <nav class="on-this-page"></nav>
