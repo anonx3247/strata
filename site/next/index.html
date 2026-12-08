@@ -4,8 +4,8 @@
 <header><b><a href="/next/">strata</a></b><nav><a href="/next/docs/">docs</a><a href="/">current site</a><a href="https://github.com/anonx3247/strata">repo</a></nav></header>
 <div class="wrap">
 <section class="hero"><div>
-<h1 class="todo">[YOU: the one-line pitch]</h1>
-<p class="todo">[YOU: two sentences: what Strata is and for whom]</p>
+<h1 class="todo">Strata</h1>
+<p class="todo">Contract programming for mortals</p>
 <pre>curl -fsSL https://strata-lang.dev/install.sh | sh</pre>
 <p class="links"><a href="/next/docs/install.html">Get started →</a><a href="/next/docs/">Read the docs →</a></p>
 </div>
@@ -14,23 +14,28 @@
   | Node { left: Tree[T], value: T, right: Tree[T] }
 
 /// Mirroring twice gives the tree back.
-law mirror_twice[T](_tree: Tree[T])
-  holds mirror(mirror(_tree)) == _tree</pre>
+law mirror_twice[T](tree: Tree[T])
+  holds mirror(mirror(tree)) == tree</pre>
 </section>
 <section class="features">
-<div><h2 class="todo">[YOU: contracts and laws]</h2><p class="todo">[YOU: one or two sentences]</p>
+<div><h2 class="todo">Code Contracts &amp; Laws</h2>
+<p class="todo">Express high-level invariants, relationships and rules your program
+follows and prove your program respects them.</p>
 <pre class="strata">/// A value with a copy of itself that is the same value.
 contract Copied: Eq {
   law copy_is_same(value: Self)
     holds value.copy() == value
   fn copy(self) -> Self
 }</pre></div>
-<div><h2 class="todo">[YOU: refinements]</h2><p class="todo">[YOU: one or two sentences]</p>
+<div><h2 class="todo">Preconditions &amp; Postcondtions</h2>
+<p class="todo">Express refinements in types or prove constraints on functions, eliminating
+the need for flaky or buggy unit tests with higher trust.</p>
 <pre class="strata">fn divide(_n: s64, divisor: s64 where it != 0) -> (quotient: s64, remainder: s64)
   ensures quotient * divisor + remainder == _n {
   (_n / divisor, _n % divisor)
 }</pre></div>
-<div><h2 class="todo">[YOU: structured concurrency]</h2><p class="todo">[YOU: one or two sentences]</p>
+<div><h2 class="todo">Fearless Concurrency</h2>
+<p class="todo">Go-like structured concurrency for safe, explicit, uncolored threaded programming.</p>
 <pre class="strata">fn main(cap console: Console) {
   words := ["a", "pipeline", "of", "three", "tasks"]
   total: Int = scope {
@@ -46,26 +51,37 @@ contract Copied: Eq {
   }
   console.print(f"total {total}")
 }</pre></div>
-<div><h2 class="todo">[YOU: memory: counted, arenas, frozen]</h2><p class="todo">[YOU: one or two sentences]</p>
-<pre class="strata">fn first_above(rows: [][]Int, limit: Int) -> []Int {
-  for row in rows {
-    found: []Int = arena (row, limit) {
-      mut hit: []Int = []
-      for cell in row {
-        if hit.len() == 0 &amp;&amp; cell * cell > limit {
-          hit = [cell * cell, cell]
-        }
+<div><h2 class="todo">Manual Memory When You Need it</h2>
+<p class="todo">Immutably reference counted valued by default, rust-like borrowed values, arena allocators, and  cross-thread frozen values when you need memory performance.</p>
+<pre class="strata">/// Reads its input in place: no allocation.
+noalloc fn checksum(bytes: [..]u8) -> u32 {
+  mut sum: u32 = 0
+  for byte in bytes {
+    sum = sum * 31 + u32(byte)
+  }
+  sum
+}
+
+fn main(cap files: Files, cap console: Console) -> () ! IoError {
+  data: Owned[[..]u8] = Owned(files.read_bytes("words.txt")!)
+  console.print(f"checksum {checksum(data)}")
+  words := split_words(move data)
+  frozen (words) {
+    scope {
+      for shard in 0..4 {
+        spawn report(words, shard, cap console)
       }
-      hit
-    }
-    if found.len() > 0 {
-      return found
     }
   }
-  []
+}
+
+fn report(words: []String, shard: Int, cap console: Console) {
+  longest := arena (words, shard) {
+    words.filter(w -> w.len() % 4 == shard).max_by(w -> w.len())
+  }
+  console.print(f"{shard}: {longest}")
 }</pre></div>
 </section>
-<p class="muted">Draft examples, trimmed from <code>next/examples</code>: laws/main, laws/impl_proofs, syntax, run/tasks_pipeline, run/arenas.</p>
 </div>
 <footer>strata · <a href="https://github.com/anonx3247/strata">repo</a></footer>
 <script src="/highlight.js"></script>
