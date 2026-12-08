@@ -168,6 +168,13 @@ Where both types meet, the wrappers are required, and the wrong type is still re
 <p class="todo">[YOU: a type with a condition; where it is checked]</p>
 <pre class="strata">type Positive = Int where it &gt; 0
 type Place = Int where it &gt;= 0</pre>
+<h2 id="generics">Generics</h2>
+<p class="todo">[YOU: type parameters on types and functions; bounds]</p>
+<pre class="strata">type Pair[A, B] = { first: A, second: B }
+
+fn largest[T: Ord](items: List[T]) -> Option[T] {
+  ...
+}</pre>
 <nav class="pager"></nav>
 </article>
 <nav class="on-this-page"></nav>
