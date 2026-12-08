@@ -547,7 +547,10 @@ fn definition_form(
       )
       conditions := value_conditions(site, type_parameters, start)
       if conditions.len() > 0 {
-        parts += [Words(" where "), joined(items: conditions, separator: " && ")]
+        parts += [
+          Words(" where "),
+          joined(items: conditions, separator: " && "),
+        ]
       }
       next += expression_size(target)
       mut lines: []Document = []

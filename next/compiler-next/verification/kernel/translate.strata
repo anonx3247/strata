@@ -468,7 +468,7 @@ fn width_range(name: String, width: Int) -> (Int, Int)? {
   if width < 1 {
     None
   } else if name == "core:numbers.Signed" {
-    (-(2 ** (width - 1)), 2 ** (width - 1) - 1)
+    (-2 ** (width - 1), 2 ** (width - 1) - 1)
   } else if name == "core:numbers.Unsigned" {
     (0, 2 ** width - 1)
   } else {
@@ -3772,17 +3772,17 @@ fn refinements(
       None => Ok([]),
     },
     TypeApplication { generic, arguments } => {
-      width: Int? = match arguments.get(0) {
+      width := match arguments.get(0) {
         Some(argument) => match argument.form {
-          Integer { value: Small(number) } => number,
+          Integer { value: Small(number) } => Some(number),
           _ => None,
         },
         None => None,
       }
       match (generic.form, width) {
-        (Global { key }, Some(bits)) => match width_range(
+        (Global { key }, Some(count)) => match width_range(
           name: qualified(t, key),
-          width: bits,
+          width: count,
         ) {
           Some(range) => Ok(
             [

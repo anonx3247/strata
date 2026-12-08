@@ -609,7 +609,12 @@ fn type_parameters(
     }
     index := count_node(mut state)
     mut state.generics.push(
-      GenericBinder { name: parameter.name, binder: index, bounds, value_type: None },
+      GenericBinder {
+        name: parameter.name,
+        binder: index,
+        bounds,
+        value_type: None,
+      },
     )
     name_node(mut state, index, name: parameter.name)
     mut stored.push(
@@ -696,7 +701,7 @@ fn value_parameter(
     },
   }
   truth := TypeNamed { key: state.core.bool, arguments: [] }
-  written_conditions := parameter.bounds.drop(1)
+  written_conditions: []WrittenExpression = parameter.bounds.drop(1)
   placeholder: usize = 4294967295
   mut state.generics.push(
     GenericBinder {
@@ -720,12 +725,16 @@ fn value_parameter(
   index := count_node(mut state)
   last := state.generics.len() - 1
   state.generics[last] = GenericBinder {
-      name: parameter.name,
+    name: parameter.name,
     binder: index,
     bounds: [],
     value_type: typed.type_,
   }
-  conditions := [rebound(expression: condition, from: placeholder, to: index) for condition in elaborated]
+  conditions := [rebound(
+    expression: condition,
+    from: placeholder,
+    to: index,
+  ) for condition in elaborated]
   name_node(mut state, index, name: parameter.name)
   TypeParameter {
     type_: typed.expression,

@@ -944,8 +944,14 @@ fn condition_allows(
   mut place: usize = 0
   for binder in binders {
     match instantiation.get(place) {
-      Some(argument) => match head(solver, world: state.world, declared: argument) {
-        TypeValue { value } => mut bindings.push(ValueBinding { binder, value }),
+      Some(argument) => match head(
+        solver,
+        world: state.world,
+        declared: argument,
+      ) {
+        TypeValue { value } => mut bindings.push(
+          ValueBinding { binder, value },
+        ),
         _ => (),
       },
       None => (),
@@ -958,7 +964,8 @@ fn condition_allows(
     expression: condition,
     it_value: 0,
     bindings,
-  ) != Some(0)
+  )
+    != Some(0)
 }
 
 /// The impls of a contract of core whose target is `target` and whose method

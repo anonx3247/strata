@@ -2080,7 +2080,12 @@ fn conditions_meet(
         world,
         core,
         conditions: left_conditions,
-        bindings: chosen_bindings(solver, arguments: left_arguments, free, chosen),
+        bindings: chosen_bindings(
+          solver,
+          arguments: left_arguments,
+          free,
+          chosen,
+        ),
       )
         && all_hold(
           world,
@@ -2183,7 +2188,8 @@ fn all_hold(
       expression: where_.condition,
       it_value: 0,
       bindings: values,
-    ) == Some(0) {
+    )
+      == Some(0) {
       return false
     }
   }

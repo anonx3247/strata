@@ -2754,16 +2754,22 @@ fn read_late(l: Lowering, expressions: []Expression) -> []Bool {
   late
 }
 
+/// The integer a value parameter's binder stands for in the instantiation being lowered.
+fn bound_integer(l: Lowering, binder: usize) -> Int? {
+  bound := l.bindings.get(binder)?
+  match bound.form {
+    Integer { value: Small(number) } => number,
+    _ => None,
+  }
+}
+
 /// The value of a place, read without walking its nodes: a variable, or a field or an element of a place.
 fn read_place(mut l: Lowering, mut f: Frame, place: Expression) -> ValueIndex {
   read := match place.form {
     Local { binder } => match f.variables.get(binder) {
       Some(variable) => read_variable(mut f, variable),
-      None => match l.bindings.get(binder) {
-        Some(Expression { form: Integer { value: Small(number) }, .. }) => constant(
-          b: mut f.builder,
-          value: number,
-        ),
+      None => match bound_integer(l, binder) {
+        Some(number) => constant(b: mut f.builder, value: number),
         _ => {
           report(mut l, message: "a place names a variable with no slot")
           constant(b: mut f.builder, value: 0)
@@ -3168,18 +3174,15 @@ fn lower_form(
     Text { value } => text_address(mut l, mut f, text: value),
     Local { binder } => match f.variables.get(binder) {
       Some(variable) => read_variable(mut f, variable),
-      None => match l.bindings.get(binder) {
-        Some(Expression { form: Integer { value: Small(number) }, .. }) => constant(
-          b: mut f.builder,
-          value: number,
-        ),
+      None => match bound_integer(l, binder) {
+        Some(number) => constant(b: mut f.builder, value: number),
         _ => {
-        report(
-          mut l,
-          message: f"the variable bound at node {binder} has no slot",
-        )
-        constant(b: mut f.builder, value: 0)
-      },
+          report(
+            mut l,
+            message: f"the variable bound at node {binder} has no slot",
+          )
+          constant(b: mut f.builder, value: 0)
+        },
       },
     },
     Global { key } => lower_global(mut l, mut f, expression, key),

@@ -575,8 +575,7 @@ pub fn primitive_for_subject(
 pub fn conversion_for(
   index: Index,
   written: String,
-  source: Expression,
-  result: Expression,
+  source, result: Expression,
 ) -> String {
   parts := written.split(".")
   if parts.len() != 5 {
@@ -587,6 +586,7 @@ pub fn conversion_for(
     match integer_name(index, type_: source) {
       Some(spelled) => {
         named[1] = spelled
+        ()
       },
       None => (),
     }
@@ -606,6 +606,7 @@ pub fn conversion_for(
     match integer_name(index, type_: target) {
       Some(spelled) => {
         named[2] = spelled
+        ()
       },
       None => (),
     }

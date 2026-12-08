@@ -73,7 +73,7 @@ use print.settings.{
   expression_size,
 }
 use elaborate.world.{Type, TypeFunction, FunctionInfo}
-use print.expressions.synthesizes
+use print.expressions.{synthesizes, integer_spelled_type}
 
 /// The form an expression is written in.
 pub type Reading =
@@ -436,7 +436,9 @@ pub fn read_call(site: Site, part: Placed) -> Reading? {
             _ => (),
           }
           Called {
-            callee: NamedCallee(function_name(site, target, key)),
+            callee: NamedCallee(
+              function_name(site, target, key, called: part.written.type_),
+            ),
             receiver: None,
             marked: false,
             arguments: named,
@@ -608,19 +610,38 @@ fn without_first(_arguments: []NamedArgument) -> []NamedArgument {
 /// The name a call with no receiver names its callee by: a function's name;
 /// `Type.name` for a method of an impl that takes no `self`; the type's name
 /// alone for a conversion (SPEC.md section 12.4); `T.name` for a method of a
-/// type parameter's bound.
-fn function_name(site: Site, target: Target, key: Key) -> String {
+/// type parameter's bound. An impl over `Signed[n]` or `Unsigned[n]` is
+/// named by the width in the call's type `called`: `s8`, `u32.checked`; so is
+/// a method of a core contract that takes no `self` (`u8.checked`).
+fn function_name(
+  site: Site,
+  target: Target,
+  key: Key,
+  called: Expression?,
+) -> String {
   match target {
     Static { definition, written_as } => {
       match signature_of(site, key: definition) {
         Some(signature) => match signature.target {
           Some(type_name) => {
-            if is_conversion(site, written_as) && !site.settings.core {
-              return type_name
+            owner := if type_name == "Signed" || type_name == "Unsigned" {
+              integer_within(site, called) or type_name
+            } else {
+              type_name
             }
-            return type_name + "." + signature.name
+            if is_conversion(site, written_as) && !site.settings.core {
+              return owner
+            }
+            return owner + "." + signature.name
           },
-          None => (),
+          None => if signature.method
+            && !takes_self(signature)
+            && definition.module.package == "core" {
+            match integer_within(site, called) {
+              Some(spelled) => return spelled + "." + signature.name,
+              None => (),
+            }
+          },
         },
         None => (),
       }
@@ -633,6 +654,39 @@ fn function_name(site: Site, target: Target, key: Key) -> String {
       + "."
       + name_of_key(site, key: method),
     _ => written_name(site, key),
+  }
+}
+
+/// `sN` or `uN` for the first `Signed[N]` or `Unsigned[N]` in a call's type
+/// `called` (`u8` in `Unsigned[8]?`): the width of a call of an impl over
+/// `Signed[n]` or `Unsigned[n]` that takes no `self`.
+fn integer_within(site: Site, called: Expression?) -> String? {
+  whole := called?
+  match whole.form {
+    TypeApplication { generic, arguments } => {
+      match integer_spelled_type(site, generic, arguments) {
+        Some(spelled) => return spelled,
+        None => (),
+      }
+      for argument in arguments {
+        match integer_within(site, called: argument) {
+          Some(spelled) => return spelled,
+          None => (),
+        }
+      }
+      None
+    },
+    SumType { members } => {
+      for member in members {
+        match integer_within(site, called: member) {
+          Some(spelled) => return spelled,
+          None => (),
+        }
+      }
+      None
+    },
+    Refinement { base, .. } => integer_within(site, called: base),
+    _ => None,
   }
 }
 
