@@ -68,6 +68,9 @@ pub fn command(
       cap disk,
     ) except left { return report_problems(problems: left, cap console) }
   }
+  if current.unprintable.len() > 0 {
+    return report_problems(problems: current.unprintable, cap console)
+  }
   for module in current.reprinted {
     console.print("reprinted " + module.file)
   }
