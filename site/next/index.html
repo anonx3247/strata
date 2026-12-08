@@ -63,11 +63,14 @@ the need for flaky or buggy unit tests with higher trust.</p>
 fn main(cap files: Files, cap console: Console) -> () ! IoError {
   log: Owned[[..]u8] = Owned(files.read_bytes("app.log")!)
   errors: Ref[Int] = ref(0)
-  failed := arena (log) { lines(log).filter(l -> l.starts_with("error")) }
+  failed := arena (log) {
+    lines(log).filter(l -> l.starts_with("error"))
+  }
   for line in failed {
     mut errors.mutate(mut count -> count += 1)
   }
-  console.print(f"{errors.snapshot()} errors, checksum {checksum(log)}")
+  console.print(f"{errors.snapshot()} errors")
+  console.print(f"checksum {checksum(log)}")
 }</pre></div>
 </section>
 </div>
