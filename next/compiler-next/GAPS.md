@@ -37,7 +37,7 @@ Tasks (SPEC.md 9, 10.3 to 10.5) run through `next/runtime/tasks.c` and the lower
   Left of the sealed-arena steps:
   4. updates in place: a block made in an arena is never held once, so a change of one copies it (a list built by `push` in a loop is copied each round); the bit per block of SPEC 10.3, or held-once proven statically, is not built;
   6. std's request handlers moved onto it; `in_arena` removed;
-  7. the laws `arena_sealed` and `arena_counts_nothing` proven or fuzzed.
+  7. the laws `arena_sealed` and `arena_counts_nothing` (core.memory) are stated over `run_model`, not proven or fuzzed.
   The size clause (`size mebibytes(n)`) is not parsed: its spelling awaits the user.
 - **Frozen** (10.4): `frozen (a, b, …) { body }` freezes each name into a region of its own, not one region for all, so a block reached from two names is copied twice.
 - **`Owned`** (10.7, to try): `send(move x)` of an `Owned` whose value is one block with memory of its own (64 words or more, holding no other value) moves the block with no copy; anything else is copied. The counting pass does not know `move`.
