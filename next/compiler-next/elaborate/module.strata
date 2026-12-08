@@ -71,6 +71,7 @@ use elaborate.world.{
   TestEntry,
   LawEntry,
   index_methods,
+  record_held_types,
   module_text,
   module_or_prefix,
   Type,
@@ -1248,6 +1249,8 @@ fn with_variances(mut world: World, core: CoreKeys, works: []Work) -> []Work {
       None => (),
     }
   }
+  type_keys := world.types.keys()
+  record_held_types(mut world, keys: type_keys)
   mut next: []Work = []
   for work in works {
     mut declared: []Declared? = []
