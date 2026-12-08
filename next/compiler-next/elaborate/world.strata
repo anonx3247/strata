@@ -373,10 +373,10 @@ pub fn held_keys_within(
 /// Records, for each of the named types with these keys, whether its values hold a function and the named types they hold, each looked into once.
 pub fn record_held_types(mut _world: World, keys: []Key) {
   for key in keys {
-    holds := named_parts(world: _world, key).any(
+    holds_one := named_parts(world: _world, key).any(
       part -> holds_function_within(world: _world, declared: part, seen: [key]),
     )
-    mut _world.function_holders.insert(key, value: holds)
+    mut _world.function_holders.insert(key, value: holds_one)
     mut found: []Key = []
     mut seen: []Key = []
     held_keys_within(
