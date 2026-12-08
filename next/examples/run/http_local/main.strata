@@ -3,18 +3,7 @@
 use std.io.Console
 use std.net.Net
 use std.time.{Clock, seconds}
-use std.http.{
-  Limits,
-  Request,
-  Response,
-  Route,
-  Router,
-  default_limits,
-  text_response,
-  get,
-  request,
-  serve,
-}
+use std.http.{Limits, Request, Response, Route, Router, default_limits, text_response, get, request, serve}
 
 fn hello(_request: Request) -> Response {
   text_response(status: 200, body: "hello from the server")
@@ -44,31 +33,21 @@ fn main(cap console: Console, cap net: Net, cap clock: Clock) {
       Route { method: "GET", path: "/broken", handler: broken },
     ],
   }
-  limits := Limits { ...default_limits(), body_bytes: 16, connections: 5 }
+  limits := Limits { ...default_limits(), body_bytes: 16, connections: Some(5) }
   until := clock.after(seconds(5))
   scope {
-    server: Task[Int] = spawn(on: Here) serve(
-      listener,
-      router,
-      limits,
-      cap net,
-      cap clock,
-    )
+    server := spawn(on: Here) serve(listener, router, limits, cap net, cap clock)
     port := listener.port
     for path in ["/", "/missing", "/broken"] {
       match get(host: "127.0.0.1", port, path, until, cap net) {
-        Ok(response) => console.print(
-          f"GET {path}: {response.status} {response.body}",
-        ),
+        Ok(response) => console.print(f"GET {path}: {response.status} {response.body}"),
         Err(_) => console.print(f"GET {path}: no response"),
       }
     }
     for body in ["short", "a body longer than sixteen bytes"] {
       sent := Request { method: "POST", path: "/echo", headers: [], body }
       match request(host: "127.0.0.1", port, request: sent, until, cap net) {
-        Ok(response) => console.print(
-          f"POST /echo: {response.status} {response.body}",
-        ),
+        Ok(response) => console.print(f"POST /echo: {response.status} {response.body}"),
         Err(_) => console.print("POST /echo: no response"),
       }
     }

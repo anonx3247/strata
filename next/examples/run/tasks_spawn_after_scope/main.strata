@@ -11,7 +11,7 @@ fn work() -> Int {
 }
 
 fn main(cap console: Console) {
-  mut later := () -> {}
+  mut later: () -> () = () -> {}
   scope {
     later = kept(start: () -> {
       _ := spawn work()

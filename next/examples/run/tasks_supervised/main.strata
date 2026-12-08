@@ -2,11 +2,11 @@
 
 use std.io.Console
 
-fn checked(numbers: []Int, index: Int) -> Int {
+fn checked(numbers: List[Int], index: Int) -> Int {
   numbers[index]
 }
 
-fn sum(numbers: []Int) -> Int {
+fn sum(numbers: List[Int]) -> Int {
   mut total := 0
   for number in numbers {
     total += number
@@ -14,7 +14,7 @@ fn sum(numbers: []Int) -> Int {
   total
 }
 
-fn waits_below(numbers: []Int) -> Int {
+fn waits_below(numbers: List[Int]) -> Int {
   scope {
     (never_tx, never_rx) := channel()
     waiting: Task[Int] = spawn {
@@ -30,9 +30,12 @@ fn waits_below(numbers: []Int) -> Int {
 fn main(cap console: Console) {
   numbers := [1, 2, 3]
   scope {
-    failing: Task[Int ! Panic] = supervised spawn checked(numbers, index: 5)
-    below: Task[Int ! Panic] = supervised spawn waits_below(numbers)
-    fine: Task[Int ! Panic] = supervised spawn sum(numbers)
+    failing: Task[Result[Int, Panic]] = supervised spawn checked(
+      numbers,
+      index: 5,
+    )
+    below: Task[Result[Int, Panic]] = supervised spawn waits_below(numbers)
+    fine: Task[Result[Int, Panic]] = supervised spawn sum(numbers)
     sibling: Task[Int] = spawn sum(numbers)
     match await failing {
       Ok(value) => console.print(f"no panic: {value}"),

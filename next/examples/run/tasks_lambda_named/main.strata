@@ -36,7 +36,5 @@ fn main(cap console: Console) {
   for number in results {
     total += number
   }
-  console.print(
-    f"the three tasks ended with the scope they were written in: {total}",
-  )
+  console.print(f"the three tasks ended with the scope they were written in: {total}")
 }

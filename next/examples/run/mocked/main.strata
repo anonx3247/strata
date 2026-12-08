@@ -68,7 +68,7 @@ test a_mock_written_out {
 }
 
 contract Ledger: Capability {
-  fn names(self) -> []String
+  fn names(self) -> List[String]
   fn seen(self) -> Set[Int]
   fn table(self) -> Dict[String, Int]
   fn pair(self) -> (Int, String)
