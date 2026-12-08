@@ -25,10 +25,8 @@ mut x := 3</pre>
 <h3 id="globals">Globals and constants</h3>
 <p>Some values can be global and shared program wide, these are defined ONLY within
 the <code>main</code> function:</p>
-<pre class="strata">global mut game_state: GameState
-
-fn main() {
-  game_state = game_state_init()
+<pre class="strata">fn main() {
+  global mut game_state: GameState = game_state_init()
 }</pre>
 <p>or at the top level for immutable constants</p>
 <pre class="strata">let SCREEN_WIDTH: Int = 1920
