@@ -2,7 +2,7 @@
 
 use std.io.Console
 
-fn checked(numbers: []Int, index: Int) -> Int {
+fn checked(numbers: List[Int], index: Int) -> Int {
   numbers[index]
 }
 
@@ -18,7 +18,7 @@ fn spin() -> Int {
 fn answer(job: Int) -> Int {
   if job % 7 == 0 {
     scope {
-      failing: Task[Int ! Panic] = supervised spawn checked(
+      failing: Task[Result[Int, Panic]] = supervised spawn checked(
         numbers: [job],
         index: 3,
       )

@@ -11,8 +11,8 @@ fn depth(levels: Int) -> Int {
 }
 
 fn main(cap console: Console) {
-  deep: Int = scope {
-    task_: Task[Int] = spawn depth(levels: 200000)
+  deep := scope {
+    task_ := spawn depth(levels: 200000)
     await task_
   }
   console.print(f"a task {deep} calls deep on the program's stack size")

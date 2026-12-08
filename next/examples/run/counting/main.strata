@@ -8,7 +8,7 @@ type Tree =
   | Leaf
   | Node { left: Tree, item: String, right: Tree }
 
-type Board = { cells: []Int, names: []String, origin: Point }
+type Board = { cells: List[Int], names: List[String], origin: Point }
 
 fn insert(tree: Tree, item: String) -> Tree {
   match tree {
@@ -21,7 +21,7 @@ fn insert(tree: Tree, item: String) -> Tree {
   }
 }
 
-fn listed(tree: Tree, mut items: []String) {
+fn listed(tree: Tree, mut items: List[String]) {
   match tree {
     Leaf => {},
     Node { left, item, right } => {
@@ -32,22 +32,22 @@ fn listed(tree: Tree, mut items: []String) {
   }
 }
 
-fn filled(_count: Int) -> []Int {
-  mut cells: []Int = []
+fn filled(_count: Int) -> List[Int] {
+  mut cells: List[Int] = []
   for index in 0.._count {
     mut cells.push(index)
   }
   cells
 }
 
-fn doubled(mut _cells: []Int) {
+fn doubled(mut _cells: List[Int]) {
   for index in 0.._cells.len() {
     _cells[index] = _cells[index] * 2
     ()
   }
 }
 
-fn total(_cells: []Int) -> Int {
+fn total(_cells: List[Int]) -> Int {
   mut sum := 0
   for cell in _cells {
     sum += cell
@@ -55,8 +55,8 @@ fn total(_cells: []Int) -> Int {
   sum
 }
 
-fn adders(_steps: []Int) -> []((Int) -> Int) {
-  mut made: []((Int) -> Int) = []
+fn adders(_steps: List[Int]) -> List[(Int) -> Int] {
+  mut made: List[(Int) -> Int] = []
   for step in _steps {
     mut made.push(value -> value + step + _steps.len())
   }
@@ -86,10 +86,10 @@ fn main(cap console: Console) {
   for word in "the quick brown fox jumps over the lazy dog".split(" ") {
     tree = insert(tree, item: word)
   }
-  mut words: []String = []
+  mut words: List[String] = []
   listed(tree, items: mut words)
   console.print(join(parts: words, separator: " "))
-  mut stack: []String = []
+  mut stack: List[String] = []
   for round in 0..1000 {
     mut stack.push(f"item {round}")
     if round % 3 == 0 {
@@ -97,7 +97,7 @@ fn main(cap console: Console) {
     }
   }
   console.print(f"{stack.len()} {stack.last() or "none"}")
-  mut counts: Dict[String, []Int] = Dict {}
+  mut counts: Dict[String, List[Int]] = Dict {}
   for number in 0..2000 {
     key := f"k{number % 7}"
     mut seen := counts.get(key) or []
@@ -110,7 +110,7 @@ fn main(cap console: Console) {
     f"{(shared.get("k0") or []).len()} {(counts.get("k0") or []).len()} {(counts.get("k3") or []).len()}",
   )
   functions := adders([1, 2, 3])
-  mut results: []Int = []
+  mut results: List[Int] = []
   for function in functions {
     mut results.push(function(10))
   }

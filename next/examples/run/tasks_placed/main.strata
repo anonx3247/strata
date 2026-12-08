@@ -2,7 +2,7 @@
 
 use std.io.Console
 
-fn sum(_numbers: []Int) -> Int {
+fn sum(_numbers: List[Int]) -> Int {
   mut total := 0
   for number in _numbers {
     total += number
@@ -19,21 +19,21 @@ fn depth(levels: Int) -> Int {
 }
 
 fn main(cap console: Console) {
-  mut parts: [][]Int = []
+  mut parts: List[List[Int]] = []
   for part in 0..8 {
-    mut numbers: []Int = []
+    mut numbers: List[Int] = []
     for number in 0..100 {
       mut numbers.push(part * 100 + number)
     }
     mut parts.push(numbers)
   }
-  totals: []Int = scope {
-    tasks: []Task[Int] = [(spawn sum(part)) for part in parts]
+  totals: List[Int] = scope {
+    tasks: List[Task[Int]] = [(spawn sum(part)) for part in parts]
     await tasks
   }
   console.print(f"the sum of 0 to 799, in 8 tasks: {sum(totals)}")
   placed: Bool = scope {
-    mut handles: []Task[Int] = []
+    mut handles: List[Task[Int]] = []
     for place in 0..carrier_count() {
       numbers := parts[place % 8]
       mut handles.push(spawn(on: Carrier(place)) sum(numbers))
