@@ -38,7 +38,7 @@ fn main(cap console: Console) {
       }
       if request % 10 == 0 {
         made: Int = arena (request) {
-          squares(count: request).len()
+          squares(count: request).len().to_int()
         }
         mut kept.push(f"request {request}: {made} squares")
       }
