@@ -36,7 +36,7 @@ Tasks (SPEC.md 9, 10.3 to 10.5) run through `next/runtime/tasks.c` and the lower
 - **Arenas** (10.3): sealed. The checker refuses what the body can't do (step 2). Lowering leaves no count operation in the body's blocks and allocates its blocks never counted (`IMMORTAL`), freed in one step at the end. Each input, and every block reached from it, is counted nowhere while the arena runs: its count is saved at the start (a generated walk per type, `strata$input_walk`, with core.memory's `arena_input_block` on each block; it stops at a block already never counted) and put back at the end (`arena_inputs_restore`), before the value is copied out deep, a block reached twice copied once. The inputs are held until the arena's end. A static text is told from an arena's block by its address lying in the program's image. The walk takes a closure's block but not what it captured.
   Left of the sealed-arena steps:
   4. updates in place: a block made in an arena is never held once, so a change of one copies it (a list built by `push` in a loop is copied each round); the bit per block of SPEC 10.3, or held-once proven statically, is not built;
-  6. std's request handlers moved onto it; `in_arena` removed;
+  6. done: std.http runs each handler in an arena (the request and the router its inputs), the router frozen for the connections;
   7. the laws `arena_sealed` and `arena_counts_nothing` (core.memory) are stated over `run_model`, not proven or fuzzed.
   The size clause (`size mebibytes(n)`) is not parsed: its spelling awaits the user.
 - **Frozen** (10.4): `frozen (a, b, …) { body }` freezes each name into a region of its own, not one region for all, so a block reached from two names is copied twice.
