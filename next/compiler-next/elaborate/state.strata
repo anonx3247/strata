@@ -145,7 +145,7 @@ pub type LocalBinding = {
   pub narrowing: Bool,
   pub task: Int, // how many task bodies and how many `scope` blocks enclosed the binder
   pub scopes: Int,
-  pub arena: Int, // how many arenas enclosed the binder
+  pub arenas_around: Int, // how many arenas enclosed the binder
 }
 
 /// An integer literal whose type was not known where it stood: checked once
@@ -454,7 +454,7 @@ pub fn bind_local(
     narrowing: false,
     task: state.task_depth,
     scopes: state.scopes,
-    arena: state.arenas.len(),
+    arenas_around: state.arenas.len(),
   }
   mut state.locals.push(value)
 }

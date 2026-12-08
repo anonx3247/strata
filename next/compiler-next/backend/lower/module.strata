@@ -3249,7 +3249,10 @@ fn lower_form(
     },
     Select { arms } => lower_select(mut l, mut f, arms),
     Race { arms } => lower_race(mut l, mut f, arms),
-    Arena { body, .. } => {
+    Arena { inputs, body } => {
+      for input in inputs {
+        skip(mut l, node: ExpressionNode(input))
+      }
       made := foreign_call(
         mut l,
         mut f,

@@ -8827,7 +8827,7 @@ fn holds_end_or_handle(state: State, declared: Type) -> Bool {
 
 /// A variable read in an arena (SPEC.md 10.3): one bound outside it is among the inputs of each arena between its binder and the read.
 fn arena_reads(mut state: State, position: Int, binding: LocalBinding) {
-  mut level := binding.arena
+  mut level := binding.arenas_around
   while level < state.arenas.len() {
     named := match state.arenas.get(level) {
       Some(enclosing) => enclosing.inputs.contains(binding.binder),
@@ -8847,7 +8847,7 @@ fn arena_reads(mut state: State, position: Int, binding: LocalBinding) {
 
 /// A variable changed in an arena (SPEC.md 10.3): only one bound inside it.
 fn arena_writes(mut state: State, position: Int, binding: LocalBinding) {
-  if binding.arena < state.arenas.len() {
+  if binding.arenas_around < state.arenas.len() {
     report(
       mut state,
       position,
