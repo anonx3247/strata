@@ -14,7 +14,7 @@ fn load(path: String) -> Result[String, Failure] {
 
 fn size(path: String) -> Result[Int, Failure] {
   text := load(path)!
-  text.byte_len()
+  text.byte_len().to_int()
 }
 
 fn size_or_zero(path: String) -> Int {

@@ -51,7 +51,7 @@ law append_length[T](a, b: List[T])
 fn checked(numbers: List[Int]) -> Int {
   assert (numbers + numbers).len()
     == numbers.len() + numbers.len() by append_length(a: numbers, b: numbers)
-  numbers.len()
+  numbers.len().to_int()
 }
 
 contract Combine: Eq {

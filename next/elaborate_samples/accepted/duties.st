@@ -48,7 +48,7 @@ fn early_exit(text: String) -> Result[Int, String] {
 }
 
 fn measured(_text: String) -> Result[Int, String] {
-  _text.byte_len()
+  _text.byte_len().to_int()
 }
 
 fn answered(reply: Reply[Int]) {
@@ -60,7 +60,7 @@ fn each_gets_a_copy(urls: List[String]) -> Int {
   scope {
     for url in urls {
       spawn {
-        tx.send(url.byte_len()) except return
+        tx.send(url.byte_len().to_int()) except return
       }
     }
     tx.close()
@@ -73,7 +73,7 @@ fn each_gets_a_copy(urls: List[String]) -> Int {
 }
 
 fn checksum(_buffer: Owned[List[Int]]) -> Int {
-  _buffer.held().len()
+  _buffer.held().len().to_int()
 }
 
 fn handed_on(

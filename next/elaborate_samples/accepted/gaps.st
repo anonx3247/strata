@@ -28,13 +28,13 @@ fn bind(mut xs: List[Option[Int]], index, bound: Int) {
 }
 
 fn read(_text: String) -> Result[List[Int], String] {
-  Ok([_text.byte_len()])
+  Ok([_text.byte_len().to_int()])
 }
 
 fn narrowed(_text: String) -> Result[Int, String] {
   values := read(_text)
   if values is Ok(_) {
-    return values!.len()
+    return values!.len().to_int()
   }
   0
 }

@@ -46,10 +46,10 @@ fn all_kinds(
     total += number
   }
   for name in names {
-    total += name.byte_len()
+    total += name.byte_len().to_int()
   }
   for (name, age) in ages {
-    total += age + name.byte_len()
+    total += age + name.byte_len().to_int()
   }
   for index in 0..3 {
     total += index

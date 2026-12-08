@@ -3,7 +3,7 @@
 fn count(words: List[String]) -> Int {
   mut total := 0
   for word in words {
-    total += word.byte_len()
+    total += word.byte_len().to_int()
   }
   total
 }
@@ -53,7 +53,7 @@ fn mixed(left: Int, right: s64) -> Int {
 }
 
 fn non_empty(words: NonEmpty[String], name: NonEmptyString) -> Int {
-  words.len() + name.byte_len()
+  words.len().to_int() + name.byte_len().to_int()
 }
 
 fn literals() -> (Int, List[Int], Option[Int]) {

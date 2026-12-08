@@ -165,7 +165,7 @@ fn head_and_rest(numbers: List[Int]) -> Int {
   match numbers {
     [] => 0,
     [only] => only,
-    [first, ..rest] => first + rest.len(),
+    [first, ..rest] => first + rest.len().to_int(),
   }
 }
 
@@ -187,7 +187,7 @@ fn pipeline(numbers: List[Int]) -> Int {
 fn bytes_of(text: String) -> Int {
   mut total := 0
   mut offset := 0
-  while offset < text.byte_len()
+  while offset < text.byte_len().to_int()
     invariant offset >= 0 {
     total += Int(text.byte_at(offset))
     offset += 1

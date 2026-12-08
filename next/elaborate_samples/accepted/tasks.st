@@ -36,7 +36,7 @@ fn guarded(numbers: List[Int]) -> Int {
     task: Task[Result[Int, Panic]] = supervised spawn sum(numbers)
     match await task {
       Ok(total) => total,
-      Err(failure) => failure.message.byte_len(),
+      Err(failure) => failure.message.byte_len().to_int(),
     }
   }
 }
@@ -61,7 +61,7 @@ fn produce(urls: List[String]) -> Int {
   scope {
     for url in urls {
       spawn {
-        tx.send(url.byte_len()) except return
+        tx.send(url.byte_len().to_int()) except return
       }
     }
     tx.close()
@@ -126,7 +126,7 @@ fn shared_routes(routes: List[String], connections: List[Int]) -> Int {
   frozen (routes) {
     scope {
       tasks: List[Task[Int]] = [(spawn connection
-        + routes.len()) for connection in connections]
+        + routes.len().to_int()) for connection in connections]
       sum(await tasks)
     }
   }
