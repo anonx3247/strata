@@ -14,7 +14,7 @@ use syntax.tree.{
   Law,
   Expression,
   ExpressionForm,
-  Integer,
+  Integer as IntegerLiteral,
   Decimal,
   Text,
   Local,
@@ -479,7 +479,7 @@ fn write_expression(mut writer: Writer, expression: Expression) {
   typed := expression.type_
   tag := expression_tag(expression.form)
   match expression.form {
-    Integer { value } => {
+    IntegerLiteral { value } => {
       put_head(mut writer, tag, typed)
       put_number(mut writer, number: value)
     },
@@ -663,7 +663,7 @@ fn write_expression(mut writer: Writer, expression: Expression) {
 /// An expression's tag (section 4.6).
 pub fn expression_tag(_form: ExpressionForm) -> usize {
   match _form {
-    Integer { .. } => 16,
+    IntegerLiteral { .. } => 16,
     Decimal { .. } => 17,
     Text { .. } => 18,
     Local { .. } => 19,
