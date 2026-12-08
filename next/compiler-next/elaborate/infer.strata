@@ -3448,8 +3448,11 @@ fn call_function(
               Local { binder } => {
                 mut is_mutable := false
                 for binding in state.locals {
-                  if binding.binder == binder && binding.mutable {
-                    is_mutable = true
+                  if binding.binder == binder {
+                    if binding.mutable {
+                      is_mutable = true
+                    }
+                    arena_writes(mut state, position, binding)
                   }
                 }
                 if !is_mutable {
