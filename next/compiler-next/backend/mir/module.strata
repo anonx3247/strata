@@ -799,6 +799,41 @@ pub fn values_read(_operation: Operation) -> []ValueIndex {
   }
 }
 
+/// Whether an operation reads `value`, without listing what it reads.
+pub fn reads_value(_operation: Operation, value: ValueIndex) -> Bool {
+  match _operation {
+    WordArithmetic { left, right, .. } => left == value || right == value,
+    Compare { left, right, .. } => left == value || right == value,
+    Overflows { left, right, .. } => left == value || right == value,
+    FloatRounded { value: read, .. } => read == value,
+    FloatFunction { value: read, .. } => read == value,
+    BitWord(bit) => bit == value,
+    Load { address, .. } => address == value,
+    Store { address, value: read, .. } => address == value || read == value,
+    Replace { address, value: read, .. } => address == value || read == value,
+    PartAddress { block, .. } => block == value,
+    WriteSlot { value: read, .. } => read == value,
+    SwapSlot { value: read, .. } => read == value,
+    Same(read) => read == value,
+    Take(read) => read == value,
+    Move(read) => read == value,
+    Unique { value: read, .. } => read == value,
+    CallNamed { arguments, .. } => arguments.contains(value),
+    CallAddress { address, arguments } => address == value
+      || arguments.contains(value),
+    Dup(read) => read == value,
+    TakeOut { value: read, block, .. } => read == value || block == value,
+    Drop { value: read, .. } => read == value,
+    Retain(read) => read == value,
+    Release { value: read, .. } => read == value,
+    _ => false,
+  }
+}
+
+/// `reads_value` agrees with `values_read`.
+law reads_value_is_values_read(operation: Operation, value: ValueIndex)
+  holds reads_value(operation, value) == values_read(operation).contains(value)
+
 /// The names of a program's routines whose result is counted: the caller of one holds what it gives.
 pub fn owning_routines(_program: Program) -> Set[String] {
   mut names: Set[String] = Set {}
