@@ -251,7 +251,9 @@ pub fn elaborate_package(
     )
   }
   mut unread: []Problem = []
-  first_world := read_works(base, works: first, problems: mut unread)
+  mut first_world := read_works(base, works: first, problems: mut unread)
+  first_keys := first_world.types.keys()
+  record_held_types(mut first_world, keys: first_keys)
   if is_core {
     core = find_builtin_keys(first_world)
   }
