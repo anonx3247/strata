@@ -58,6 +58,7 @@ use backend.mir.{
   owning_routines,
   values_read,
   reads_value,
+  well_formed,
 }
 
 /// The routine `counted` gives balances: on every path to a return each value the routine came to hold is given to one place or dropped once, a value given to a place it was only lent is first given a holder, a parameter the routine does not keep is never dropped without one, a `WriteSlot` is only to a slot holding nothing, and no slot is left holding a value.
@@ -72,6 +73,11 @@ law counted_balances(program: Program, routine: Routine)
       routine,
     ),
   )
+
+/// Counting keeps a program well formed: names defined once, each value fitting where it is used, the entry's signature (`build --check-mir` checks it on each build).
+law counting_keeps_well_formed(program: Program)
+  requires well_formed(program)
+  holds well_formed(counted_program(program))
 
 /// No instruction of a block follows a `Drop` of the block but another `Drop`: no value is used after the drop that may be its last.
 law drops_come_last(program: Program, routine: Routine)

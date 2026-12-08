@@ -34,6 +34,8 @@ fn run_tests_llvm(
     integration_: options.flags.contains("--integration"),
     runtime_path: runtime,
     output,
+    checks_mir: options.flags.contains("--check-mir")
+      || (process.variable("NEXT_CHECK_MIR") or "") != "",
     cap disk,
     cap process,
   ) except messages { return report_problems(problems: messages, cap console) }
