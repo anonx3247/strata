@@ -24,6 +24,77 @@ use syntax.token.{
   RawStringToken,
   StringToken,
   WildcardToken,
+  KeywordName,
+  PunctuationMark,
+  keyword_text,
+  punctuation_text,
+  keyword_of,
+  punctuation_of,
+  bytes_are,
+  token_text,
+  token_is,
+  KeywordAs,
+  KeywordBy,
+  KeywordDbg,
+  KeywordDecreases,
+  KeywordDerive,
+  KeywordElse,
+  KeywordEnsures,
+  KeywordExcept,
+  KeywordFn,
+  KeywordFor,
+  KeywordHolds,
+  KeywordInvariant,
+  KeywordOr,
+  KeywordRequires,
+  KeywordSelf,
+  KeywordSelfType,
+  KeywordWhere,
+  KeywordWith,
+  MarkAddAssign,
+  MarkAmpersand,
+  MarkAnd,
+  MarkArrow,
+  MarkAssign,
+  MarkBar,
+  MarkCaret,
+  MarkCloseBrace,
+  MarkCloseBracket,
+  MarkCloseParenthesis,
+  MarkColon,
+  MarkComma,
+  MarkDeclare,
+  MarkDivideAssign,
+  MarkDot,
+  MarkEllipsis,
+  MarkEqual,
+  MarkEquivalent,
+  MarkFatArrow,
+  MarkGreater,
+  MarkGreaterOrEqual,
+  MarkImplies,
+  MarkLess,
+  MarkLessOrEqual,
+  MarkMinus,
+  MarkMultiplyAssign,
+  MarkNotEqual,
+  MarkOpenBrace,
+  MarkOpenBracket,
+  MarkOpenParenthesis,
+  MarkOr,
+  MarkPercent,
+  MarkPipe,
+  MarkPlus,
+  MarkPower,
+  MarkQuestion,
+  MarkRange,
+  MarkRangeInclusive,
+  MarkRemainderAssign,
+  MarkShiftLeft,
+  MarkShiftRight,
+  MarkSlash,
+  MarkStar,
+  MarkSubtractAssign,
 }
 use syntax.tree.{LiteralNumber, Large, Small}
 
@@ -198,7 +269,9 @@ fn scan(bytes: []u8, start: usize, opening: usize?) -> Scan ! LexError
       } else {
         2
       }
-      mut tokens.push(Token { kind: Newline, position, space_before: space })
+      mut tokens.push(
+        Token { kind: Newline, position, length: size, space_before: space },
+      )
       mut spans.push(Span { start: position, end: position + size })
       position += size
       space = true
@@ -273,31 +346,33 @@ fn scan(bytes: []u8, start: usize, opening: usize?) -> Scan ! LexError
       if opening != None {
         return LexError { position, message: "a comment in an interpolation" }
       }
-      if kind is ModuleDocToken(_) && !module_doc_allowed {
+      if kind is ModuleDocToken && !module_doc_allowed {
         return LexError { position, message: "`//!` after the first token" }
       }
     } else {
       module_doc_allowed = false
     }
-    if kind == Punctuation("{") {
+    if kind == Punctuation(MarkOpenBrace) {
       if opening is Some(open) && position == open + 1 {
         return LexError { position: open, message: "`{{` in an f-string" }
       }
       depth += 1
     }
-    if kind == Punctuation("}") {
+    if kind == Punctuation(MarkCloseBrace) {
       depth -= 1
     }
-    mut tokens.push(Token { kind, position, space_before: space })
+    mut tokens.push(
+      Token { kind, position, length: end - position, space_before: space },
+    )
     mut spans.push(Span { start: position, end })
     space = is_comment(kind)
-    after_dot = kind == Punctuation(".")
+    after_dot = kind == Punctuation(MarkDot)
     position = end
   }
   if opening is Some(open) {
     return LexError { position: open, message: "an unclosed interpolation" }
   }
-  mut tokens.push(Token { kind: End, position, space_before: space })
+  mut tokens.push(Token { kind: End, position, length: 0, space_before: space })
   mut spans.push(Span { start: position, end: position })
   Scan { tokens, spans, end: position }
 }
@@ -522,10 +597,7 @@ fn read_token(
   }
   if is_word_start(byte) {
     end := word_end(bytes, start: position)
-    return Read {
-      kind: word_kind(ascii_text(bytes, start: position, end)),
-      end,
-    }
+    return Read { kind: word_kind(bytes, start: position, end), end }
   }
   if is_decimal_digit(byte) {
     return read_number(bytes, start: position, integer_only: after_dot)
@@ -535,17 +607,16 @@ fn read_token(
   }
   if byte == 63 && starts_word_at(bytes, position: position + 1) {
     end := word_end(bytes, start: position + 1)
-    name := ascii_text(bytes, start: position + 1, end)
-    if word_kind(name) is Identifier(_) {
-      return Read { kind: HoleToken(name), end }
+    if word_kind(bytes, start: position + 1, end) is Identifier {
+      return Read { kind: HoleToken, end }
     }
   }
-  punctuation := punctuation_at(bytes, position)
-  if punctuation != "" {
-    return Read {
-      kind: Punctuation(punctuation),
-      end: position + punctuation.byte_len(),
-    }
+  match punctuation_of(bytes, position) {
+    Some(mark) => return Read {
+      kind: Punctuation(mark),
+      end: position + punctuation_text(mark).byte_len(),
+    },
+    None => (),
   }
   _ := read_character(bytes, position)!
   LexError {
@@ -582,10 +653,7 @@ fn conflict_marker(bytes: []u8, position: usize) -> Read? {
     && !byte_is(bytes, position: end, value: 13) {
     end += 1
   }
-  Read {
-    kind: ConflictToken(ascii_text(bytes, start: position, end: position + 7)),
-    end,
-  }
+  Read { kind: ConflictToken, end }
 }
 
 /// Reads a string literal from its opening quote.
@@ -618,11 +686,10 @@ fn read_string(bytes: []u8, start: usize) -> Read ! LexError {
 
 /// Reads a raw string from its `r`.
 fn read_raw_string(bytes: []u8, start: usize) -> Read ! LexError {
-  mut value := ""
   mut position := start + 2
   while position < bytes.len() {
     if byte_is(bytes, position, value: 34) {
-      return Read { kind: RawStringToken(value), end: position + 1 }
+      return Read { kind: RawStringToken, end: position + 1 }
     }
     character := read_character(bytes, position)!
     if character.code == 10 {
@@ -631,7 +698,6 @@ fn read_raw_string(bytes: []u8, start: usize) -> Read ! LexError {
     if is_control(character.code) {
       return LexError { position, message: "a control character in a string" }
     }
-    value += character_text(character.code)
     position += character.size
   }
   LexError { position: start, message: unclosed_string() }
@@ -689,111 +755,24 @@ fn digit_at(bytes: []u8, position: usize) -> Bool {
   }
 }
 
-/// The token a word is: the wildcard, a keyword or an identifier.
-fn word_kind(_text: String) -> TokenKind
-  ensures it is Identifier(_)
-    ==> it == Identifier(_text) && !is_keyword(_text) {
-  if _text == "_" {
+/// The token the word from `start` up to `end` is: the wildcard, a keyword
+/// or an identifier.
+fn word_kind(bytes: []u8, start, end: usize) -> TokenKind
+  requires end >= start {
+  if bytes_are(bytes, start, end, expected: "_") {
     WildcardToken
-  } else if is_keyword(_text) {
-    Keyword(_text)
   } else {
-    Identifier(_text)
+    match keyword_of(bytes, start, end) {
+      Some(word) => Keyword(word),
+      None => Identifier,
+    }
   }
 }
 
+/// Whether a text is a keyword.
 pub fn is_keyword(_text: String) -> Bool {
-  keywords().contains(_text)
-}
-
-/// The keywords of section 1.3.
-pub fn keywords() -> []String {
-  [
-    "fn",
-    "type",
-    "distinct",
-    "contract",
-    "trait",
-    "impl",
-    "test",
-    "integration",
-    "law",
-    "lemma",
-    "extern",
-    "pub",
-    "use",
-    "as",
-    "mock",
-    "derive",
-    "with",
-    "blocking",
-    "pure",
-    "ghost",
-    "let",
-    "mut",
-    "cap",
-    "comptime",
-    "move",
-    "if",
-    "else",
-    "match",
-    "while",
-    "for",
-    "in",
-    "loop",
-    "return",
-    "break",
-    "continue",
-    "assert",
-    "dbg",
-    "except",
-    "or",
-    "true",
-    "false",
-    "is",
-    "self",
-    "Self",
-    "it",
-    "old",
-    "spawn",
-    "scope",
-    "await",
-    "select",
-    "race",
-    "supervised",
-    "arena",
-    "frozen",
-    "requires",
-    "ensures",
-    "holds",
-    "invariant",
-    "decreases",
-    "where",
-    "assumed",
-    "by",
-    "assume",
-    "calc",
-    "simplify",
-    "once",
-    "unfold",
-    "witness",
-    "arithmetic",
-    "nonlinear",
-    "bits",
-    "compute",
-    "auto",
-  ]
-}
-
-/// The text of the ASCII bytes from `start` to `end`.
-fn ascii_text(bytes: []u8, start, end: usize) -> String {
-  mut text := ""
-  mut index := start
-  while index >= 0 && index < end && index < bytes.len() {
-    text += character_text(Int(bytes[index]))
-    index += 1
-  }
-  text
+  bytes := text_bytes(_text)
+  keyword_of(bytes, start: 0, end: bytes.len()) != None
 }
 
 /// Reads a number literal from its first digit. With `integer_only`, the
@@ -1009,112 +988,83 @@ fn read_comment(bytes: []u8, start: usize) -> Read ! LexError {
   } else {
     start + 2
   }
-  if byte_is(bytes, position, value: 32) {
-    position += 1
-  }
-  mut text := ""
-  mut blanks := ""
   while position < bytes.len() {
     character := read_character(bytes, position)!
     if character.code == 10 {
       break
     }
-    if character.code == 32 || character.code == 9 {
-      blanks += character_text(character.code)
-    } else {
-      text += blanks + character_text(character.code)
-      blanks = ""
-    }
     position += character.size
   }
   kind: TokenKind = if is_module_doc {
-    ModuleDocToken(text)
+    ModuleDocToken
   } else if is_doc {
-    DocCommentToken(text)
+    DocCommentToken
   } else {
-    CommentToken(text)
+    CommentToken
   }
   Read { kind, end: position }
 }
 
-/// The longest punctuation that starts at a position; empty when none does.
-pub fn punctuation_at(bytes: []u8, position: usize) -> String {
-  three := ascii_text(bytes, start: position, end: position + 3)
-  if punctuation_of_three().contains(three) {
-    return three
+/// The text of a comment token after its marker (`//`, `///` or `//!`) and
+/// the one space after it, with the blanks at its end left out.
+pub fn comment_text(source: String, token: Token) -> String {
+  marker: usize = if token.kind is CommentToken {
+    2
+  } else {
+    3
   }
-  two := ascii_text(bytes, start: position, end: position + 2)
-  if punctuation_of_two().contains(two) {
-    return two
+  mut start := token.position + marker
+  end_of_token := token.position + token.length
+  if start < end_of_token && source.byte_at(start) == 32 {
+    start += 1
   }
-  one := ascii_text(bytes, start: position, end: position + 1)
-  if punctuation_of_one().contains(one) {
-    return one
+  mut end := end_of_token
+  while end > start
+    && (source.byte_at(end - 1) == 32 || source.byte_at(end - 1) == 9) {
+    end -= 1
   }
-  ""
+  if start > end || end > source.byte_len() {
+    ""
+  } else {
+    source.slice(from: start, to: end)
+  }
 }
 
-fn punctuation_of_three() -> []String {
-  ["<=>", "==>", "...", "..="]
+/// The name of a hole token, after its `?`.
+pub fn hole_name(source: String, token: Token) -> String {
+  end := token.position + token.length
+  if token.length == 0 || end > source.byte_len() {
+    ""
+  } else {
+    source.slice(from: token.position + 1, to: end)
+  }
 }
 
-fn punctuation_of_two() -> []String {
-  [
-    "..",
-    "|>",
-    "**",
-    "<<",
-    ">>",
-    ":=",
-    "->",
-    "=>",
-    "==",
-    "!=",
-    "<=",
-    ">=",
-    "&&",
-    "||",
-    "+=",
-    "-=",
-    "*=",
-    "/=",
-    "%=",
-  ]
+/// The text of a raw string token, between its `r"` and its `"`.
+pub fn raw_string_text(source: String, token: Token) -> String {
+  end := token.position + token.length
+  if token.length < 3 || end > source.byte_len() {
+    ""
+  } else {
+    source.slice(from: token.position + 2, to: end - 1)
+  }
 }
 
-fn punctuation_of_one() -> []String {
-  [
-    "(",
-    ")",
-    "[",
-    "]",
-    "{",
-    "}",
-    ",",
-    ":",
-    ".",
-    "=",
-    "<",
-    ">",
-    "+",
-    "-",
-    "*",
-    "/",
-    "%",
-    "!",
-    "?",
-    "|",
-    "&",
-    "^",
-  ]
+/// The seven characters a conflict marker token starts with.
+pub fn conflict_marker_text(source: String, token: Token) -> String {
+  if token.length < 7 || token.position + 7 > source.byte_len() {
+    ""
+  } else {
+    source.slice(from: token.position, to: token.position + 7)
+  }
 }
 
 /// Whether a token is a comment of any of the three kinds.
 pub fn is_comment(_kind: TokenKind) -> Bool {
   match _kind {
-    CommentToken(_) => true,
-    DocCommentToken(_) => true,
-    ModuleDocToken(_) => true,
+    CommentToken => true,
+    DocCommentToken => true,
+    ModuleDocToken => true,
     _ => false,
   }
 }
@@ -1139,21 +1089,21 @@ fn keep_marked(tokens: []Token, keeps: []Bool) -> []Token {
 fn layout_keeps(_tokens: []Token) -> []Bool
   ensures it.len() == _tokens.len() {
   mut keeps: []Bool = []
-  mut brackets: []String = []
+  mut brackets: []PunctuationMark = []
   mut previous: usize? = None
   mut index: usize = 0
   while index < _tokens.len()
     invariant keeps.len() == index {
     match _tokens[index].kind {
       Newline => {
-        innermost := if brackets.len() > 0 {
+        innermost: PunctuationMark? = if brackets.len() > 0 {
           brackets[brackets.len() - 1]
         } else {
-          ""
+          None
         }
         next := next_significant(tokens: _tokens, index)
-        dropped := innermost == "("
-          || innermost == "["
+        dropped := innermost == Some(MarkOpenParenthesis)
+          || innermost == Some(MarkOpenBracket)
           || match previous {
             Some(before) => before < _tokens.len()
               && continues_after(tokens: _tokens, index: before),
@@ -1161,15 +1111,20 @@ fn layout_keeps(_tokens: []Token) -> []Bool
           }
           || next < _tokens.len() && continues_before(_tokens[next].kind)
         before_comment := index + 1 < _tokens.len()
-          && _tokens[index + 1].kind is CommentToken(_)
+          && _tokens[index + 1].kind is CommentToken
         mut keeps.push(!dropped || before_comment)
       },
-      CommentToken(_) => mut keeps.push(true),
-      Punctuation(text) => {
-        if text == "(" || text == "[" || text == "{" {
-          mut brackets.push(text)
+      CommentToken => mut keeps.push(true),
+      Punctuation(mark) => {
+        if mark == MarkOpenParenthesis
+          || mark == MarkOpenBracket
+          || mark == MarkOpenBrace {
+          mut brackets.push(mark)
         }
-        if (text == ")" || text == "]" || text == "}") && brackets.len() > 0 {
+        if (mark == MarkCloseParenthesis
+          || mark == MarkCloseBracket
+          || mark == MarkCloseBrace)
+          && brackets.len() > 0 {
           brackets = brackets[0..brackets.len() - 1]
         }
         previous = Some(index)
@@ -1193,7 +1148,7 @@ fn next_significant(tokens: []Token, index: usize) -> usize
   while next < tokens.len() {
     match tokens[next].kind {
       Newline => (),
-      CommentToken(_) => (),
+      CommentToken => (),
       _ => return next,
     }
     next += 1
@@ -1205,50 +1160,50 @@ fn next_significant(tokens: []Token, index: usize) -> usize
 fn continues_after(tokens: []Token, index: usize) -> Bool
   requires index < tokens.len() {
   match tokens[index].kind {
-    Punctuation(text) => text == "{"
-      || text == ","
-      || is_continuing_operator(text),
-    Keyword(text) => text == "for" && ends_derive_line(tokens, index),
+    Punctuation(mark) => mark == MarkOpenBrace
+      || mark == MarkComma
+      || is_continuing_operator(mark),
+    Keyword(word) => word == KeywordFor && ends_derive_line(tokens, index),
     _ => false,
   }
 }
 
 /// The operators that continue a line across a newline (section 1.10).
-fn is_continuing_operator(_text: String) -> Bool {
+fn is_continuing_operator(_mark: PunctuationMark) -> Bool {
   [
-    "<=>",
-    "==>",
-    "|>",
-    "**",
-    "<<",
-    ">>",
-    ":=",
-    "->",
-    "=>",
-    "==",
-    "!=",
-    "<=",
-    ">=",
-    "&&",
-    "||",
-    "+=",
-    "-=",
-    "*=",
-    "/=",
-    "%=",
-    ":",
-    "=",
-    "<",
-    ">",
-    "+",
-    "-",
-    "*",
-    "/",
-    "%",
-    "|",
-    "&",
-    "^",
-  ].contains(_text)
+    MarkEquivalent,
+    MarkImplies,
+    MarkPipe,
+    MarkPower,
+    MarkShiftLeft,
+    MarkShiftRight,
+    MarkDeclare,
+    MarkArrow,
+    MarkFatArrow,
+    MarkEqual,
+    MarkNotEqual,
+    MarkLessOrEqual,
+    MarkGreaterOrEqual,
+    MarkAnd,
+    MarkOr,
+    MarkAddAssign,
+    MarkSubtractAssign,
+    MarkMultiplyAssign,
+    MarkDivideAssign,
+    MarkRemainderAssign,
+    MarkColon,
+    MarkAssign,
+    MarkLess,
+    MarkGreater,
+    MarkPlus,
+    MarkMinus,
+    MarkStar,
+    MarkSlash,
+    MarkPercent,
+    MarkBar,
+    MarkAmpersand,
+    MarkCaret,
+  ].contains(_mark)
 }
 
 /// Whether the line that ends with the `for` at `index` holds a `derive`
@@ -1262,7 +1217,7 @@ fn ends_derive_line(tokens: []Token, index: usize) -> Bool
     if kind is Newline {
       return false
     }
-    if kind == Keyword("derive") {
+    if kind == Keyword(KeywordDerive) {
       return true
     }
   }
@@ -1272,60 +1227,120 @@ fn ends_derive_line(tokens: []Token, index: usize) -> Bool
 /// Whether a newline before a token of this kind is dropped (rule 3).
 fn continues_before(_kind: TokenKind) -> Bool {
   match _kind {
-    Punctuation(text) => text == "}"
-      || text == ")"
-      || text == "]"
-      || text == "."
-      || text != "-" && is_continuing_operator(text),
-    Keyword(text) => is_continuing_keyword(text),
+    Punctuation(mark) => mark == MarkCloseBrace
+      || mark == MarkCloseParenthesis
+      || mark == MarkCloseBracket
+      || mark == MarkDot
+      || mark != MarkMinus && is_continuing_operator(mark),
+    Keyword(word) => is_continuing_keyword(word),
     _ => false,
   }
 }
 
 /// The keywords that continue the line before them (section 1.10).
-fn is_continuing_keyword(_text: String) -> Bool {
+fn is_continuing_keyword(_word: KeywordName) -> Bool {
   [
-    "else",
-    "or",
-    "except",
-    "with",
-    "where",
-    "requires",
-    "ensures",
-    "holds",
-    "decreases",
-    "invariant",
-    "by",
-    "as",
-  ].contains(_text)
+    KeywordElse,
+    KeywordOr,
+    KeywordExcept,
+    KeywordWith,
+    KeywordWhere,
+    KeywordRequires,
+    KeywordEnsures,
+    KeywordHolds,
+    KeywordDecreases,
+    KeywordInvariant,
+    KeywordBy,
+    KeywordAs,
+  ].contains(_word)
 }
 
-/// Tokens with every position set to 0, inside f-strings too: equal lists
-/// are equal token lists in the sense of section 1.11.
-pub fn without_positions(_tokens: []Token) -> []Token {
-  mut result: []Token = []
+/// A token as its text spells it, for comparing the tokens of two texts
+/// (section 1.11): its kind with no positions, the text it stands for when
+/// it is a span (a name, a hole, a conflict marker, a raw string or a
+/// comment; else empty), whether space comes before it, and for an
+/// f-string the tokens of each interpolation, spelled the same way.
+pub type SpelledToken = {
+  pub kind: TokenKind,
+  pub text: String,
+  pub space_before: Bool,
+  pub interpolations: [][]SpelledToken,
+}
+
+/// The tokens of `source` as it spells them.
+pub fn spelled(_tokens: []Token, source: String) -> []SpelledToken {
+  mut result: []SpelledToken = []
   for token in _tokens {
+    mut interpolations: [][]SpelledToken = []
     kind: TokenKind = match token.kind {
       FormatStringToken(parts) => {
-        mut cleared: []FormatPart = []
+        mut texts: []FormatPart = []
         for part in parts {
           match part {
-            FormatText(text) => mut cleared.push(FormatText(text)),
-            Interpolation(inner) => mut cleared.push(
-              Interpolation(without_positions(inner)),
-            ),
+            FormatText(text) => mut texts.push(FormatText(text)),
+            Interpolation(inner) => {
+              mut interpolations.push(spelled(inner, source))
+              mut texts.push(Interpolation([]))
+            },
           }
         }
-        FormatStringToken(cleared)
+        FormatStringToken(texts)
       },
       other => other,
     }
     mut result.push(
-      Token { kind, position: 0, space_before: token.space_before },
+      SpelledToken {
+        kind,
+        text: span_meaning(source, token),
+        space_before: token.space_before,
+        interpolations,
+      },
     )
   }
   result
 }
+
+/// The text a span token stands for: a name, a hole's name, a conflict
+/// marker's seven characters, a raw string's text or a comment's text;
+/// empty for any other token.
+pub fn span_meaning(source: String, token: Token) -> String {
+  match token.kind {
+    Identifier => token_text(source, token),
+    HoleToken => hole_name(source, token),
+    ConflictToken => conflict_marker_text(source, token),
+    RawStringToken => raw_string_text(source, token),
+    CommentToken => comment_text(source, token),
+    DocCommentToken => comment_text(source, token),
+    ModuleDocToken => comment_text(source, token),
+    _ => "",
+  }
+}
+
+/// Section 1.11: a token's span slices back to its text. A keyword spans
+/// its keyword's text, punctuation its mark's, a name a word that is no
+/// keyword; every span lies inside the text.
+pub law spans_slice_back_to_their_text(_text: String, index: usize)
+  holds match lex(_text) {
+    Ok(tokens) => index < tokens.len()
+      ==> tokens[index].position + tokens[index].length <= _text.byte_len()
+        && match tokens[index].kind {
+          Keyword(word) => token_is(
+            source: _text,
+            token: tokens[index],
+            expected: keyword_text(word),
+          ),
+          Punctuation(mark) => token_is(
+            source: _text,
+            token: tokens[index],
+            expected: punctuation_text(mark),
+          ),
+          Identifier => !is_keyword(
+            token_text(source: _text, token: tokens[index]),
+          ),
+          _ => true,
+        },
+    Err(_) => true,
+  }
 
 /// Section 1.11: tokens come in the order of the text, and never overlap.
 pub law tokens_in_order(bytes: []u8, index: usize)
@@ -1337,22 +1352,9 @@ pub law tokens_in_order(bytes: []u8, index: usize)
   }
 
 /// Section 1.11: an identifier is never a keyword.
-pub law identifiers_are_not_keywords(_text: String)
-  holds match word_kind(_text) {
-    Identifier(name) => !is_keyword(name),
-    _ => true,
-  }
-  by {
-    if _text == "_" {
-      simplify
-    } else {
-      if is_keyword(_text) {
-        simplify
-      } else {
-        simplify
-      }
-    }
-  }
+pub law identifiers_are_not_keywords(bytes: []u8, start, end: usize)
+  holds end >= start && word_kind(bytes, start, end) is Identifier
+    ==> keyword_of(bytes, start, end) == None
 
 /// The value of a string literal's text; `None` when the text is no string
 /// literal.
@@ -1484,18 +1486,22 @@ pub fn layout_only_drops_newlines(_bytes: []u8) -> Bool {
   }
 }
 
-/// Whether no identifier among tokens is a keyword, inside f-strings too.
-pub fn no_identifier_is_keyword(_tokens: []Token) -> Bool {
+/// Whether no identifier among a text's tokens spells a keyword, inside
+/// f-strings too.
+pub fn no_identifier_is_keyword(_tokens: []Token, source: String) -> Bool {
   for token in _tokens {
     match token.kind {
-      Identifier(name) => if is_keyword(name) {
+      Identifier => if is_keyword(token_text(source, token)) {
         return false
       },
       FormatStringToken(parts) => {
         for part in parts {
           match part {
             FormatText(_) => (),
-            Interpolation(inner) => if !no_identifier_is_keyword(inner) {
+            Interpolation(inner) => if !no_identifier_is_keyword(
+              inner,
+              source,
+            ) {
               return false
             },
           }
@@ -1507,61 +1513,81 @@ pub fn no_identifier_is_keyword(_tokens: []Token) -> Bool {
   true
 }
 
+/// The texts a text's span tokens stand for (`span_meaning`), each
+/// after its kind's marker; for a keyword or punctuation its text; empty
+/// for any other token. Empty for a text that doesn't lex.
+pub fn texts_of(_text: String) -> []String {
+  mut texts: []String = []
+  for token in lex(_text) except [] {
+    text := match token.kind {
+      Keyword(word) => keyword_text(word),
+      Punctuation(mark) => punctuation_text(mark),
+      HoleToken => "?" + span_meaning(source: _text, token),
+      CommentToken => "// " + span_meaning(source: _text, token),
+      DocCommentToken => "/// " + span_meaning(source: _text, token),
+      ModuleDocToken => "//! " + span_meaning(source: _text, token),
+      _ => span_meaning(source: _text, token),
+    }
+    mut texts.push(text)
+  }
+  texts
+}
+
 /// punctuation is read by longest match
 test punctuation_is_read_by_longest_match {
   assert kinds_of("a!=b")
-    == [Identifier("a"), Punctuation("!="), Identifier("b"), End]
+    == [Identifier, Punctuation(MarkNotEqual), Identifier, End]
   assert kinds_of("x..=y")
-    == [Identifier("x"), Punctuation("..="), Identifier("y"), End]
+    == [Identifier, Punctuation(MarkRangeInclusive), Identifier, End]
   assert kinds_of("x**2")
-    == [Identifier("x"), Punctuation("**"), IntegerToken(Small(2)), End]
+    == [Identifier, Punctuation(MarkPower), IntegerToken(Small(2)), End]
   assert kinds_of("a<=>b==>c...d")
     == [
-      Identifier("a"),
-      Punctuation("<=>"),
-      Identifier("b"),
-      Punctuation("==>"),
-      Identifier("c"),
-      Punctuation("..."),
-      Identifier("d"),
+      Identifier,
+      Punctuation(MarkEquivalent),
+      Identifier,
+      Punctuation(MarkImplies),
+      Identifier,
+      Punctuation(MarkEllipsis),
+      Identifier,
       End,
     ]
   assert kinds_of("a|>f")
-    == [Identifier("a"), Punctuation("|>"), Identifier("f"), End]
+    == [Identifier, Punctuation(MarkPipe), Identifier, End]
+  assert texts_of("a<=>b==>c...d")
+    == ["a", "<=>", "b", "==>", "c", "...", "d", ""]
 }
 
 /// words are identifiers, keywords, the wildcard or holes
 test words_are_identifiers_keywords_the_wildcard_or_holes {
   assert kinds_of("total Point _x s12 _")
-    == [
-      Identifier("total"),
-      Identifier("Point"),
-      Identifier("_x"),
-      Identifier("s12"),
-      WildcardToken,
-      End,
-    ]
+    == [Identifier, Identifier, Identifier, Identifier, WildcardToken, End]
   assert kinds_of("fn Self self debug dbg")
     == [
-      Keyword("fn"),
-      Keyword("Self"),
-      Keyword("self"),
-      Identifier("debug"),
-      Keyword("dbg"),
+      Keyword(KeywordFn),
+      Keyword(KeywordSelfType),
+      Keyword(KeywordSelf),
+      Identifier,
+      Keyword(KeywordDbg),
       End,
     ]
   assert kinds_of("?body ?conflict_1 x?")
+    == [HoleToken, HoleToken, Identifier, Punctuation(MarkQuestion), End]
+  assert kinds_of("x ?or y")
     == [
-      HoleToken("body"),
-      HoleToken("conflict_1"),
-      Identifier("x"),
-      Punctuation("?"),
+      Identifier,
+      Punctuation(MarkQuestion),
+      Keyword(KeywordOr),
+      Identifier,
       End,
     ]
-  assert kinds_of("x ?or y")
-    == [Identifier("x"), Punctuation("?"), Keyword("or"), Identifier("y"), End]
-  assert kinds_of("for\"x\"") == [Keyword("for"), StringToken("x"), End]
-  assert keywords().len() == 73
+  assert kinds_of("for\"x\"") == [Keyword(KeywordFor), StringToken("x"), End]
+  assert texts_of("total Point _x s12 _")
+    == ["total", "Point", "_x", "s12", "", ""]
+  assert texts_of("fn Self self debug dbg")
+    == ["fn", "Self", "self", "debug", "dbg", ""]
+  assert texts_of("?body ?conflict_1 x?")
+    == ["?body", "?conflict_1", "x", "?", ""]
 }
 
 /// number literals have their values
@@ -1600,17 +1626,17 @@ test number_literals_have_their_values {
     == [IntegerToken(Large(large_255)), End]
   assert kinds_of("pair.0.1")
     == [
-      Identifier("pair"),
-      Punctuation("."),
+      Identifier,
+      Punctuation(MarkDot),
       IntegerToken(Small(0)),
-      Punctuation("."),
+      Punctuation(MarkDot),
       IntegerToken(Small(1)),
       End,
     ]
   assert kinds_of("1..n")
-    == [IntegerToken(Small(1)), Punctuation(".."), Identifier("n"), End]
+    == [IntegerToken(Small(1)), Punctuation(MarkRange), Identifier, End]
   assert kinds_of("1.x")
-    == [IntegerToken(Small(1)), Punctuation("."), Identifier("x"), End]
+    == [IntegerToken(Small(1)), Punctuation(MarkDot), Identifier, End]
 }
 
 /// string literals have their values
@@ -1624,36 +1650,71 @@ test string_literals_have_their_values {
       StringToken("\0\r\\\""),
       End,
     ]
-  assert kinds_of("r\"\\d+\\.\\d+\"") == [RawStringToken(r"\d+\.\d+"), End]
-  assert kinds_of("r \"a\"") == [Identifier("r"), StringToken("a"), End]
+  assert kinds_of("r\"\\d+\\.\\d+\"") == [RawStringToken, End]
+  assert kinds_of("r \"a\"") == [Identifier, StringToken("a"), End]
+  assert texts_of("r\"\\d+\\.\\d+\"") == [r"\d+\.\d+", ""]
 }
 
 /// an f-string is its texts and the tokens of its interpolations
 test an_f_string_is_its_texts_and_the_tokens_of_its_interpolations {
-  name := Token { kind: Identifier("name"), position: 0, space_before: false }
-  call := [
-    Token { kind: Identifier("len"), position: 0, space_before: false },
-    Token { kind: Punctuation("("), position: 0, space_before: false },
-    Token { kind: Identifier("xs"), position: 0, space_before: false },
-    Token { kind: Punctuation(")"), position: 0, space_before: false },
-  ]
+  source := "f\"{name} has {len(xs)} items\""
   expected := [
-    Token {
+    SpelledToken {
       kind: FormatStringToken(
         [
-          Interpolation([name]),
+          Interpolation([]),
           FormatText(" has "),
-          Interpolation(call),
+          Interpolation([]),
           FormatText(" items"),
         ],
       ),
-      position: 0,
+      text: "",
       space_before: true,
+      interpolations: [
+        [
+          SpelledToken {
+            kind: Identifier,
+            text: "name",
+            space_before: false,
+            interpolations: [],
+          },
+        ],
+        [
+          SpelledToken {
+            kind: Identifier,
+            text: "len",
+            space_before: false,
+            interpolations: [],
+          },
+          SpelledToken {
+            kind: Punctuation(MarkOpenParenthesis),
+            text: "",
+            space_before: false,
+            interpolations: [],
+          },
+          SpelledToken {
+            kind: Identifier,
+            text: "xs",
+            space_before: false,
+            interpolations: [],
+          },
+          SpelledToken {
+            kind: Punctuation(MarkCloseParenthesis),
+            text: "",
+            space_before: false,
+            interpolations: [],
+          },
+        ],
+      ],
     },
-    Token { kind: End, position: 0, space_before: false },
+    SpelledToken {
+      kind: End,
+      text: "",
+      space_before: false,
+      interpolations: [],
+    },
   ]
-  assert without_positions(lex("f\"{name} has {len(xs)} items\"") except [])
-    == expected
+  assert spelled(lex(source) except [], source) == expected
   assert kinds_of("f\"\\{literal braces\\}\"")
     == [FormatStringToken([FormatText("{literal braces}")]), End]
   assert kinds_of("f\"\"") == [FormatStringToken([]), End]
@@ -1665,19 +1726,37 @@ test comments_keep_their_text {
     "//! Totals.\n/// The sum.\nx // note  \n////four\n//  two\n//",
   )
     == [
-      ModuleDocToken("Totals."),
+      ModuleDocToken,
       Newline,
-      DocCommentToken("The sum."),
+      DocCommentToken,
       Newline,
-      Identifier("x"),
-      CommentToken("note"),
+      Identifier,
+      CommentToken,
       Newline,
-      CommentToken("//four"),
+      CommentToken,
       Newline,
-      CommentToken(" two"),
+      CommentToken,
       Newline,
-      CommentToken(""),
+      CommentToken,
       End,
+    ]
+  assert texts_of(
+    "//! Totals.\n/// The sum.\nx // note  \n////four\n//  two\n//",
+  )
+    == [
+      "//! Totals.",
+      "",
+      "/// The sum.",
+      "",
+      "x",
+      "// note",
+      "",
+      "// //four",
+      "",
+      "//  two",
+      "",
+      "// ",
+      "",
     ]
 }
 
@@ -1720,13 +1799,7 @@ test newlines_are_dropped_by_the_rules_of_section_1_10 {
   assert newlines_kept("[ { a\n b } ]") == 1
   assert newlines_kept("fn f()\n  requires x\n  ensures y\n{\n}") == 1
   assert kinds_of("a + // why\n  b")
-    == [
-      Identifier("a"),
-      Punctuation("+"),
-      CommentToken("why"),
-      Identifier("b"),
-      End,
-    ]
+    == [Identifier, Punctuation(MarkPlus), CommentToken, Identifier, End]
 }
 
 /// line_column counts lines and code points from 1
@@ -1829,21 +1902,22 @@ test each_error_of_section_1_12_is_reported_at_its_position {
 test conflict_markers_are_tokens_at_the_start_of_a_line {
   assert kinds_of("<<<<<<< ours\na\n||||||| base\n=======\nb\n>>>>>>> theirs")
     == [
-      ConflictToken("<<<<<<<"),
+      ConflictToken,
       Newline,
-      Identifier("a"),
+      Identifier,
       Newline,
-      ConflictToken("|||||||"),
+      ConflictToken,
       Newline,
-      ConflictToken("======="),
+      ConflictToken,
       Newline,
-      Identifier("b"),
+      Identifier,
       Newline,
-      ConflictToken(">>>>>>>"),
+      ConflictToken,
       End,
     ]
-  assert !kinds_of("a\n  ======= b").contains(ConflictToken("======="))
-  assert !kinds_of("a\n=======b").contains(ConflictToken("======="))
+  assert texts_of("<<<<<<< ours\na")[0] == "<<<<<<<"
+  assert !kinds_of("a\n  ======= b").contains(ConflictToken)
+  assert !kinds_of("a\n=======b").contains(ConflictToken)
 }
 
 /// The number a literal stands for.

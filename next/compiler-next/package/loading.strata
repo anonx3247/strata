@@ -148,7 +148,7 @@ pub fn written_package(_source: SourcePackage) -> WrittenPackage ! []Report {
 pub fn written_module(_text: String) -> WrittenModule ! Problem {
   nowhere := ModulePath { package: "", path: [] }
   match lex(_text) {
-    Ok(tokens) => match parse_module(tokens) {
+    Ok(tokens) => match parse_module(tokens, source: _text) {
       Ok(written) => written,
       Err(found) => Problem {
         module: nowhere,

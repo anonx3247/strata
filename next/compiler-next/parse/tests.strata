@@ -129,7 +129,7 @@ pub fn read_module(_text: String) -> WrittenModule ! ParseError {
   tokens := lex(_text) except e {
     return ParseError { position: e.position, message: e.message }
   }
-  parse_module(tokens)
+  parse_module(tokens, source: _text)
 }
 
 /// Whether two texts write the same expression, and it parses.
@@ -142,7 +142,7 @@ pub fn read_expression(_text: String) -> WrittenExpression ! ParseError {
   tokens := lex(_text) except e {
     return ParseError { position: e.position, message: e.message }
   }
-  parse_expression(tokens)
+  parse_expression(tokens, source: _text)
 }
 
 /// The shape of the expression a text writes.
