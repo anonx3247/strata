@@ -18,16 +18,13 @@ type Reading =
   | Seen(Count)
   | Silent
 
-/// The first digit of a text, if it starts with one.
-fn leading_digit(_text: String) -> Digit? {
-  for character in _text.chars() {
-    code := Int(character.code())
-    if code >= 48 && code < 58 {
-      return Some(code - 48)
-    }
-    return None
+/// The digit a character code stands for, if it is one.
+fn digit_of(_code: Int) -> Digit? {
+  if _code >= 48 && _code < 58 {
+    _code - 48
+  } else {
+    None
   }
-  None
 }
 
 fn describe(_reading: Reading) -> String {
@@ -40,17 +37,28 @@ fn describe(_reading: Reading) -> String {
 }
 
 fn main(cap console: Console) {
-  digits := [leading_digit("7up"), leading_digit("x"), leading_digit("0"), leading_digit("9")]
+  digits := [digit_of(55), digit_of(120), digit_of(48), digit_of(57)]
   console.print(f"{digits}")
-  readings := [Level(3), Heat(-100000), Heat(100000), Seen(4294967295), Seen(0), Silent]
+  readings: []Reading = [
+    Level(3),
+    Heat(-100000),
+    Heat(100000),
+    Seen(4294967295),
+    Seen(0),
+    Silent,
+  ]
   for reading in readings {
     console.print(describe(reading))
   }
-  console.print(f"{Some(Level(9)) == Some(Level(9))} {Heat(5) == Heat(-5)} {Seen(1) == Seen(1)}")
-  mut total: Int = 0
-  for text in ["1", "2", "a", "3"] {
-    match leading_digit(text) {
-      Some(digit) => total += digit,
+  console.print(
+    f"{Some(Level(9)) == Some(Level(9))} {Heat(5) == Heat(-5)} {Seen(1) == Seen(1)}",
+  )
+  mut total := 0
+  for code in [49, 50, 97, 51] {
+    match digit_of(code) {
+      Some(digit) => {
+        total += digit
+      },
       None => {},
     }
   }
