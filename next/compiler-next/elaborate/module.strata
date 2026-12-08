@@ -256,6 +256,18 @@ pub fn elaborate_package(
       declare_module(work, seen: first_world, core, expressions: true),
     )
   }
+  for work in second {
+    for found in work.state.problems {
+      mut problems.push(
+        Problem { ...found, message: "SECOND " + found.message },
+      )
+    }
+  }
+  for work in first {
+    for found in work.state.problems {
+      mut problems.push(Problem { ...found, message: "FIRST " + found.message })
+    }
+  }
   mut unread_second: []Problem = []
   second_world := read_works(base, works: second, problems: mut unread_second)
   if is_core {
