@@ -2357,7 +2357,7 @@ total := scope {
 - `await h` waits for the task and gives its value. `await` on a tuple or a list of handles waits for all of them and gives a tuple or list of their values, in the same order.
 - A handle can't leave its scope: it can't be returned from it, stored in a value made outside it, or captured by another task. A task never awaited still runs to its end before its scope ends, and its value is dropped.
 - A spawned expression is a body of its own. `return`, `!` and `?` in it end the task with that value; `break` and `continue` can't leave it.
-- A lambda whose body spawns into an enclosing scope can't leave that scope, as a handle can't: it can't be returned, stored outside it, or captured by a task.
+- A lambda whose body spawns into an enclosing scope can't leave that scope, as a handle can't: it can't be returned, stored outside it, or captured by a task. `edit` refuses it where the lambda is written or named. A callee given such a lambda as an argument and keeping it (storing or returning it) is not refused yet: a future version will refuse it at compile time. Until then, a `spawn` into a scope that has ended panics, naming the problem, with the trace of the call that spawned.
 - A task captures the values it uses. Each crosses as section 9.6 says. A `mut` variable or `mut` parameter can't be captured by a task.
 
 ### 9.2 Panics and supervised tasks

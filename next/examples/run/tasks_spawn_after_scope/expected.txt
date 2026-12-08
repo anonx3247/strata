@@ -1,0 +1,5 @@
+a spawn inside its scope runs
+the scope ended
+panic: a `spawn` into a scope that has ended: a lambda that spawns was kept past the end of the scope it was written in (SPEC.md 9.1)
+  in tasks_spawn_after_scope:main.main$lambda2
+  in tasks_spawn_after_scope:main.main

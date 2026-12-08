@@ -2128,6 +2128,10 @@ word strata_task_spawn(word given, word closure, word result_copy, word result_r
   // a `spawn` in a lambda's body names no scope: it goes to the innermost one the running task has open
   Scope *scope = given ? (Scope *)given : me->scopes;
   if (!scope) fail("a `spawn` with no scope open in its task");
+  // a scope a task may spawn into is one it has open: a lambda kept past the end of the scope it was written in names an ended one
+  Scope *open = me->scopes;
+  while (open && open != scope) open = open->outer;
+  if (!open) fail("a `spawn` into a scope that has ended: a lambda that spawns was kept past the end of the scope it was written in (SPEC.md 9.1)");
   Task *task = calloc(1, sizeof *task + sizeof(Heap) + sizeof(Outside));
   task->heap = (Heap *)(task + 1);
   task->outside = (Outside *)(task->heap + 1);
