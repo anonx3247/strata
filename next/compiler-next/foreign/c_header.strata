@@ -39,8 +39,8 @@ pub type CDeclaration =
   | CConstant { pub name: String, pub value: Int }
 
 /// The words C writes as types that are no names (`unsigned`, `const`) or that start a declaration the importer passes over.
-pub fn c_type_words() -> Set[String] {
-  {
+pub fn c_type_words() -> []String {
+  [
     "const",
     "volatile",
     "restrict",
@@ -69,7 +69,7 @@ pub fn c_type_words() -> Set[String] {
     "__attribute__",
     "__asm",
     "__asm__",
-  }
+  ]
 }
 
 /// The tokens of preprocessed C text. A word, a number and a mark are as C reads them; anything else is skipped.
@@ -177,7 +177,7 @@ pub fn c_declarations(tokens: []CToken, headers: []String) -> []CDeclaration {
       Some(_) => {
         end := statement_end(tokens, from: at)
         if inside {
-          for declaration in declaration_of(tokens.slice(from: at, to: end), doc) {
+          for declaration in declaration_of(statement: tokens.slice(from: at, to: end), doc) {
             mut found.push(declaration)
           }
         }
@@ -313,19 +313,19 @@ pub fn first_paragraph(_comment: String) -> String {
     }
     if text == "" {
       if lines.len() > 0 {
-        return lines.join(" ")
+        return join(parts: lines, separator: " ")
       }
     } else {
       mut lines.push(text)
     }
   }
-  lines.join(" ")
+  join(parts: lines, separator: " ")
 }
 
 /// The binding module of a header's declarations: a handle type `distinct type H = Ptr` for each opaque struct, a constant for each constant, and an `extern c` for each function whose parameters and result all cross; the functions left out are named in the module's doc.
 pub fn binding_text(declarations: []CDeclaration, library: String) -> String {
-  mut typedefs: Dict[String, CTypeName] = {:}
-  mut handles: Set[String] = {}
+  mut typedefs: Dict[String, CTypeName] = Dict {}
+  mut handles: Set[String] = Set {}
   for declaration in declarations {
     match declaration {
       CTypedef { name, type_ } => {
@@ -339,8 +339,8 @@ pub fn binding_text(declarations: []CDeclaration, library: String) -> String {
   }
   mut lines: []String = []
   mut left_out: []String = []
-  mut seen: Set[String] = {}
-  for handle in handles.items() {
+  mut seen: Set[String] = Set {}
+  for handle in handles {
     name := type_name(struct_name(handle))
     if !seen.contains(name) {
       mut seen.insert(name)
@@ -378,11 +378,11 @@ pub fn binding_text(declarations: []CDeclaration, library: String) -> String {
   mut header := [f"//! The binding of {library}, generated from its header."]
   if left_out.len() > 0 {
     mut header.push(
-      f"//! Left out, a parameter or the result not crossing to C: {left_out.join(", ")}.",
+      f"//! Left out, a parameter or the result not crossing to C: {join(parts: left_out, separator: ", ")}.",
     )
   }
   mut header.push("")
-  (header + lines).join("\n")
+  join(parts: (header + lines), separator: "\n")
 }
 
 /// A type's name is a name a Strata type may have: it starts with a capital letter and holds no `_`.
@@ -401,7 +401,8 @@ law plain_names_kept(name: String)
 
 /// Reading through `typedef`s twice gives what reading once gives.
 law resolving_is_idempotent(type_: CTypeName, typedefs: Dict[String, CTypeName])
-  holds resolved(resolved(type_, typedefs), typedefs) == resolved(type_, typedefs)
+  holds resolved(type_: resolved(type_, typedefs), typedefs)
+    == resolved(type_, typedefs)
 
 /// A pointer to a pointer never crosses.
 law double_pointers_dont_cross(
@@ -466,7 +467,7 @@ fn statement_end(tokens: []CToken, from: usize) -> usize {
 fn declaration_of(statement: []CToken, doc: String) -> []CDeclaration {
   words := statement.filter(token -> !(token is CComment(_)))
   match words.get(0) {
-    Some(CWord("typedef")) => typedef_of(words.slice(from: 1, to: words.len())),
+    Some(CWord("typedef")) => typedef_of(words: words.slice(from: 1, to: words.len())),
     Some(CWord("struct")) => if words.len() == 2 {
       match words.get(1) {
         Some(CWord(name)) => [COpaqueStruct { name: "struct " + name }],
@@ -503,7 +504,7 @@ fn typedef_of(words: []CToken) -> []CDeclaration {
     mut found.push(CTypedef { name, type_: CTypeName { base, constant: false, pointers: 0 } })
     return found
   }
-  type_ := type_of(words.slice(from: 0, to: words.len() - 1))
+  type_ := type_of(words: words.slice(from: 0, to: words.len() - 1))
   if words.get(0) == Some(CWord("struct")) && type_.pointers == 0 {
     return [
       COpaqueStruct { name: type_.base },
@@ -592,12 +593,12 @@ fn function_of(words: []CToken, doc: String) -> CDeclaration? {
     Some(CWord(found)) => found,
     _ => return None,
   }
-  result := type_of(words.slice(from: 0, to: opening - 1))
+  result := type_of(words: words.slice(from: 0, to: opening - 1))
   closing := matching_close(words, opening)?
   inner := words.slice(from: opening + 1, to: closing)
   mut parameters: []CParameter = []
   mut variadic := false
-  for part in split_commas(inner) {
+  for part in split_commas(tokens: inner) {
     if part == [CMark("...")] {
       variadic = true
     } else if part == [CWord("void")] || part.len() == 0 {
@@ -608,13 +609,13 @@ fn function_of(words: []CToken, doc: String) -> CDeclaration? {
       match part.last() {
         Some(CWord(last)) => if part.len() >= 2 && !c_type_words().contains(last) && !is_known_type(part, last) {
           mut parameters.push(
-            CParameter { name: Some(last), type_: type_of(part.slice(from: 0, to: part.len() - 1)) },
+            CParameter { name: Some(last), type_: type_of(words: part.slice(from: 0, to: part.len() - 1)) },
           )
         } else {
-          mut parameters.push(CParameter { name: None, type_: type_of(part) })
+          mut parameters.push(CParameter { name: None, type_: type_of(words: part) })
         },
         _ => {
-          mut parameters.push(CParameter { name: None, type_: type_of(part) })
+          mut parameters.push(CParameter { name: None, type_: type_of(words: part) })
         },
       }
     }
@@ -697,7 +698,7 @@ fn type_of(words: []CToken) -> CTypeName {
       _ => {},
     }
   }
-  CTypeName { base: base.join(" "), constant, pointers }
+  CTypeName { base: join(parts: base, separator: " "), constant, pointers }
 }
 
 /// A word a type's base leaves out: qualifiers, storage, attributes, nullability.
@@ -732,49 +733,49 @@ fn struct_name(_base: String) -> String {
 
 /// The machine number a C number type is (SPEC.md 11.1), for macOS on arm64.
 fn number_type(_base: String) -> String? {
-  table: Dict[String, String] = {
-    "char": "s8",
-    "signed char": "s8",
-    "unsigned char": "u8",
-    "short": "s16",
-    "short int": "s16",
-    "signed short": "s16",
-    "unsigned short": "u16",
-    "unsigned short int": "u16",
-    "int": "s32",
-    "signed": "s32",
-    "signed int": "s32",
-    "unsigned": "u32",
-    "unsigned int": "u32",
-    "long": "s64",
-    "long int": "s64",
-    "signed long": "s64",
-    "unsigned long": "u64",
-    "unsigned long int": "u64",
-    "long long": "s64",
-    "long long int": "s64",
-    "unsigned long long": "u64",
-    "unsigned long long int": "u64",
-    "int8_t": "s8",
-    "int16_t": "s16",
-    "int32_t": "s32",
-    "int64_t": "s64",
-    "uint8_t": "u8",
-    "uint16_t": "u16",
-    "uint32_t": "u32",
-    "uint64_t": "u64",
-    "size_t": "u64",
-    "ssize_t": "s64",
-    "intptr_t": "s64",
-    "uintptr_t": "u64",
-    "float": "f32",
-    "double": "f64",
-    "_Float16": "f16",
-    "__bf16": "bf16",
-    "_Bool": "Bool",
-    "bool": "Bool",
+  match _base {
+    "char" => "s8",
+    "signed char" => "s8",
+    "unsigned char" => "u8",
+    "short" => "s16",
+    "short int" => "s16",
+    "signed short" => "s16",
+    "unsigned short" => "u16",
+    "unsigned short int" => "u16",
+    "int" => "s32",
+    "signed" => "s32",
+    "signed int" => "s32",
+    "unsigned" => "u32",
+    "unsigned int" => "u32",
+    "long" => "s64",
+    "long int" => "s64",
+    "signed long" => "s64",
+    "unsigned long" => "u64",
+    "unsigned long int" => "u64",
+    "long long" => "s64",
+    "long long int" => "s64",
+    "unsigned long long" => "u64",
+    "unsigned long long int" => "u64",
+    "int8_t" => "s8",
+    "int16_t" => "s16",
+    "int32_t" => "s32",
+    "int64_t" => "s64",
+    "uint8_t" => "u8",
+    "uint16_t" => "u16",
+    "uint32_t" => "u32",
+    "uint64_t" => "u64",
+    "size_t" => "u64",
+    "ssize_t" => "s64",
+    "intptr_t" => "s64",
+    "uintptr_t" => "u64",
+    "float" => "f32",
+    "double" => "f64",
+    "_Float16" => "f16",
+    "__bf16" => "bf16",
+    "_Bool" => "Bool",
+    "bool" => "Bool",
+    _ => None,
   }
-  table.get(_base)
 }
 
 /// A C integer literal's value: decimal, `0x` hexadecimal or `0` octal, its `u` and `l` suffixes dropped.
@@ -828,5 +829,5 @@ fn extern_line(
     written = [f"_{written.get(0) or ""}"]
   }
   given := strata_type(type_: result, typedefs, handles, is_result: true)?
-  f"extern c fn {name}({written.join(", ")}) -> {given}"
+  f"extern c fn {name}({join(parts: written, separator: ", ")}) -> {given}"
 }

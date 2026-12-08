@@ -19,7 +19,7 @@ pub fn command(
   cap process: Process,
 ) -> Int {
   header := options.folder
-  library := options.values.get("--library") or file_name(header).replace(".h", "")
+  library := options.values.get("--library") or file_name(header).replace(old_: ".h", new: "")
   preprocessed := process.run(
     program: "clang",
     arguments: ["-E", "-C", "-x", "c", header],
