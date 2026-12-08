@@ -1,6 +1,6 @@
 //! Taxes on amounts.
 
-use money.amounts.{Amount}
+use money.amounts.Amount
 
 /// A fifth of an amount.
 pub fn tax_on(_given: Amount) -> Amount {
