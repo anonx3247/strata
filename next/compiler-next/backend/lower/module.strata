@@ -10,6 +10,7 @@ use syntax.tree.{
   Expression,
   Parameter,
   Argument,
+  Field,
   FieldValue,
   Statement,
   Pattern,
@@ -249,7 +250,9 @@ use backend.lower.types.{
   type_key_naming,
   type_arguments,
   record_fields,
-  field_offset,
+  FieldSlot,
+  pack_slots,
+  slot_words,
   payload_type,
   tags_of,
   bind_type_parameters,
@@ -302,7 +305,12 @@ type Frame = {
   olds: Dict[usize, SlotIndex],
   /// The variables whose value the running task closes when it ends (SPEC.md 9.3), each with the routine that closes it.
   resources: Dict[usize, String],
+  /// The narrow fields lent to a callee as a slot's address, to be written back after the call (`write_back_lent`).
+  lent_back: []LentField = [],
 }
+
+/// A narrow field lent to a callee that changes it: the callee changes `slot`, whose value goes back to the field after the call.
+type LentField = { place: Expression, slot: SlotIndex }
 
 type InstanceKind =
   | FunctionInstance
@@ -731,6 +739,130 @@ fn make_block(
     offset += 1
   }
   word(b: mut f.builder, operation: Take(block))
+}
+
+/// The slot of the whole word `word`.
+fn whole_slot(_index: usize) -> FieldSlot {
+  FieldSlot { word: _index, bit: 0, width: 64, signed: false }
+}
+
+/// A machine integer type narrower than a word, which a record holds at its own size (SPEC.md 10.2).
+fn narrow_kind(l: Lowering, type_: Expression) -> IntegerKind? {
+  name := integer_name(index: l.index, type_: concrete(l, type_: type_))?
+  kind := integer_kind(name)?
+  if kind.width >= 64 {
+    return None
+  }
+  kind
+}
+
+/// The slots of a record's fields, by their types in the order the record declares them.
+fn record_slots(l: Lowering, types: []Expression) -> []FieldSlot {
+  mut kinds: []IntegerKind? = []
+  for type_ in types {
+    mut kinds.push(narrow_kind(l, type_))
+  }
+  pack_slots(kinds)
+}
+
+/// The slots of the fields of a record's declaration.
+fn declared_slots(l: Lowering, fields: []Field) -> []FieldSlot {
+  mut types: []Expression = []
+  for field in fields {
+    mut types.push(field.type_)
+  }
+  record_slots(l, types)
+}
+
+/// The slots of a record type's fields.
+fn slots_of_fields(l: Lowering, fields: []RecordField) -> []FieldSlot {
+  mut types: []Expression = []
+  for field in fields {
+    mut types.push(field.declared)
+  }
+  record_slots(l, types)
+}
+
+/// A word whose 64 bits are those of `value` taken modulo 2 to the 64.
+fn as_word(_value: Int) -> Int {
+  if _value >= 2 ** 63 {
+    _value - 2 ** 64
+  } else {
+    _value
+  }
+}
+
+/// The value a field holds in its slot of the block at `address`.
+fn load_slot(mut f: Frame, address: ValueIndex, slot: FieldSlot) -> ValueIndex {
+  loaded := word(
+    b: mut f.builder,
+    operation: Load { address, offset: slot.word },
+  )
+  if slot.width >= 64 {
+    return loaded
+  }
+  shifted := if slot.bit == 0 {
+    loaded
+  } else {
+    places := constant(b: mut f.builder, value: slot.bit)
+    operate(mut f, operator: ShiftRightUnsigned, left: loaded, right: places)
+  }
+  narrowed(mut f, value: shifted, width: slot.width, signed: slot.signed)
+}
+
+/// The packed word `former` with `value` written in a narrow slot.
+fn with_slot(
+  mut f: Frame,
+  former, value: ValueIndex,
+  slot: FieldSlot,
+) -> ValueIndex {
+  mask := constant(
+    b: mut f.builder,
+    value: as_word((2 ** Int(slot.width) - 1) * 2 ** Int(slot.bit)),
+  )
+  held := operate(mut f, operator: AndBits, left: former, right: mask)
+  cleared := operate(mut f, operator: XorBits, left: former, right: held)
+  places := constant(b: mut f.builder, value: slot.bit)
+  raised := operate(mut f, operator: ShiftLeft, left: value, right: places)
+  placed := operate(mut f, operator: AndBits, left: raised, right: mask)
+  operate(mut f, operator: OrBits, left: cleared, right: placed)
+}
+
+/// A new block holding `tag`, then each value in its slot: a value the routine holds.
+fn make_record_block(
+  mut l: Lowering,
+  mut f: Frame,
+  tag: Int,
+  values: []ValueIndex,
+  slots: []FieldSlot,
+) -> ValueIndex {
+  mut words: Dict[usize, ValueIndex] = Dict {}
+  mut position: usize = 0
+  for value in values {
+    match slots.get(position) {
+      Some(slot) => if slot.width >= 64 {
+        mut words.insert(key: slot.word, value)
+      } else {
+        former := match words.get(slot.word) {
+          Some(packed) => packed,
+          None => constant(b: mut f.builder, value: 0),
+        }
+        mut words.insert(
+          key: slot.word,
+          value: with_slot(mut f, former, value, slot),
+        )
+      },
+      None => {},
+    }
+    position += 1
+  }
+  mut ordered: []ValueIndex = []
+  mut at: usize = 1
+  while at <= slot_words(slots) {
+    mut ordered.push(words.get(at) or constant(b: mut f.builder, value: 0))
+    at += 1
+  }
+  make_block(mut l, mut f, tag, values: ordered)
 }
 
 /// The tag of a value of a sum: an atom's word, or the first word of a block.
@@ -1297,9 +1429,9 @@ fn hash_part(
   mut f: Frame,
   total: SlotIndex,
   type_: Expression,
-  offset: usize,
+  slot: FieldSlot,
 ) {
-  loaded := word(b: mut f.builder, operation: Load { address: 0, offset })
+  loaded := load_slot(mut f, address: 0, slot)
   hash_word(mut l, mut f, total, type_, loaded)
 }
 
@@ -1332,16 +1464,23 @@ fn hash_payload(
 ) {
   match payload.form {
     RecordType { fields, .. } => {
-      mut offset: usize = 1
+      slots := declared_slots(l, fields)
+      mut position: usize = 0
       for field in fields {
-        hash_part(mut l, mut f, total, type_: field.type_, offset)
-        offset += 1
+        hash_part(
+          mut l,
+          mut f,
+          total,
+          type_: field.type_,
+          slot: slots.get(position) or whole_slot(position + 1),
+        )
+        position += 1
       }
     },
     TupleType { elements } => {
       mut offset: usize = 1
       for element in elements {
-        hash_part(mut l, mut f, total, type_: element, offset)
+        hash_part(mut l, mut f, total, type_: element, slot: whole_slot(offset))
         offset += 1
       }
     },
@@ -1444,14 +1583,22 @@ fn lower_hash_instance(
         }
       },
       RecordType { .. } => {
-        mut offset: usize = 1
-        for field in record_fields(
+        fields := record_fields(
           index: l.index,
           source: l.source,
           type_: subject,
-        ) or [] {
-          hash_part(mut l, mut f, total, type_: field.declared, offset)
-          offset += 1
+        ) or []
+        slots := slots_of_fields(l, fields)
+        mut position: usize = 0
+        for field in fields {
+          hash_part(
+            mut l,
+            mut f,
+            total,
+            type_: field.declared,
+            slot: slots.get(position) or whole_slot(position + 1),
+          )
+          position += 1
         }
       },
       _ => {
@@ -1723,7 +1870,8 @@ fn zero_value(mut l: Lowering, mut f: Frame, type_: Expression) -> ValueIndex? {
     mut values.push(zero_value(mut l, mut f, type_: declared)?)
   }
   tag := tags_of(index: l.index, type_).get(0) or 0
-  make_block(mut l, mut f, tag, values)
+  slots := slots_of_fields(l, fields)
+  make_record_block(mut l, mut f, tag, values, slots)
 }
 
 /// The value the runtime gives for a capability parameter of `main` or of a test: the one value of std's type that implements the contract.
@@ -1859,10 +2007,10 @@ fn add_part_text(
   mut f: Frame,
   total: SlotIndex,
   type_: Expression,
-  offset: usize,
+  slot: FieldSlot,
   debug: Bool,
 ) {
-  loaded := word(b: mut f.builder, operation: Load { address: 0, offset })
+  loaded := load_slot(mut f, address: 0, slot)
   add_word_text(mut l, mut f, total, type_, loaded, debug)
 }
 
@@ -1913,14 +2061,22 @@ fn add_payload_text(
   match payload.form {
     RecordType { .. } => {
       add_literal(mut l, mut f, total, text: " { ")
-      mut offset: usize = 1
+      slots := slots_of_fields(l, fields)
+      mut position: usize = 0
       for field in fields {
-        if offset > 1 {
+        if position > 0 {
           add_literal(mut l, mut f, total, text: ", ")
         }
         add_literal(mut l, mut f, total, text: field.name + ": ")
-        add_part_text(mut l, mut f, total, type_: field.declared, offset, debug)
-        offset += 1
+        add_part_text(
+          mut l,
+          mut f,
+          total,
+          type_: field.declared,
+          slot: slots.get(position) or whole_slot(position + 1),
+          debug,
+        )
+        position += 1
       }
       add_literal(mut l, mut f, total, text: " }")
     },
@@ -1931,7 +2087,14 @@ fn add_payload_text(
         if offset > 1 {
           add_literal(mut l, mut f, total, text: ", ")
         }
-        add_part_text(mut l, mut f, total, type_: element, offset, debug)
+        add_part_text(
+          mut l,
+          mut f,
+          total,
+          type_: element,
+          slot: whole_slot(offset),
+          debug,
+        )
         offset += 1
       }
       add_literal(mut l, mut f, total, text: ")")
@@ -2624,13 +2787,7 @@ fn read_place(mut l: Lowering, mut f: Frame, place: Expression) -> ValueIndex {
     },
     FieldAccess { record, field } => {
       base := read_place(mut l, mut f, place: record)
-      word(
-        b: mut f.builder,
-        operation: Load {
-          address: base,
-          offset: field_place(mut l, record, field),
-        },
-      )
+      load_slot(mut f, address: base, slot: field_place(mut l, record, field))
     },
     TupleElement { tuple, index } => {
       base := read_place(mut l, mut f, place: tuple)
@@ -2687,22 +2844,30 @@ fn lower_operands(
   values
 }
 
-/// The word of a record's block that holds a field.
-fn field_place(mut l: Lowering, record: Expression, field: Key) -> usize {
+/// The slot of a record's block that holds a field.
+fn field_place(mut l: Lowering, record: Expression, field: Key) -> FieldSlot {
   subject := concrete(l, type_: record.type_)
-  match field_offset(index: l.index, source: l.source, type_: subject, field) {
-    Some(offset) => offset,
-    None => {
-      if is_wrapper(l, type_: subject) {
-        return 1
+  whole := FieldSlot { word: 1, bit: 0, width: 64, signed: false }
+  match record_fields(index: l.index, source: l.source, type_: subject) {
+    Some(fields) => {
+      slots := slots_of_fields(l, fields)
+      mut position: usize = 0
+      for field_ in fields {
+        if field_.id == field.id {
+          return slots.get(position) or whole
+        }
+        position += 1
       }
-      report(
-        mut l,
-        message: f"no field {key_text(field)} in the type {type_key(subject)}",
-      )
-      1
     },
+    None => {},
   }
+  if !is_wrapper(l, type_: subject) {
+    report(
+      mut l,
+      message: f"no field {key_text(field)} in the type {type_key(subject)}",
+    )
+  }
+  whole
 }
 
 /// Whether a type's values are a tag and one word: a `distinct` type.
@@ -2726,6 +2891,8 @@ fn is_wrapper(l: Lowering, type_: Expression) -> Bool {
 type PlaceWord =
   | InSlot { slot: SlotIndex }
   | AtAddress { address: ValueIndex, offset: usize }
+  /// A narrow field: bits of the word at `slot.word` of the block at `address`.
+  | InPackedWord { address: ValueIndex, slot: FieldSlot }
   | NoPlace
 
 /// Where a place's value is held, so that it can be changed where it is. A field's or an element's place is a word of the block its record's place holds, which is first made held once (`unique_block`). Everything is in the open block: the values it gives are used before the block changes.
@@ -2745,9 +2912,13 @@ fn place_word(mut l: Lowering, mut f: Frame, place: Expression) -> PlaceWord {
       },
     },
     FieldAccess { record, field } => {
-      offset := field_place(mut l, record, field)
+      slot := field_place(mut l, record, field)
       match unique_block(mut l, mut f, place: record) {
-        Some(block) => AtAddress { address: block, offset },
+        Some(block) => if slot.width >= 64 {
+          AtAddress { address: block, offset: slot.word }
+        } else {
+          InPackedWord { address: block, slot }
+        },
         None => NoPlace,
       }
     },
@@ -2810,6 +2981,10 @@ fn unique_block(
       )
       made
     },
+    InPackedWord { .. } => {
+      report(mut l, message: "a narrow field holds no block")
+      None
+    },
     NoPlace => None,
   }
 }
@@ -2834,11 +3009,57 @@ fn store_place(
       )
       _ := typed_read(mut l, mut f, value: former, type_: place.type_)
     },
+    InPackedWord { address, slot: field } => {
+      value := read_slot(mut f, slot)
+      store_packed(mut f, address, slot: field, value)
+    },
     NoPlace => {},
   }
 }
 
-/// The address of a place's word, for a callee that changes the place.
+/// Writes `value` in a narrow slot of the block at `address`, held once.
+fn store_packed(
+  mut f: Frame,
+  address: ValueIndex,
+  slot: FieldSlot,
+  value: ValueIndex,
+) {
+  former := word(
+    b: mut f.builder,
+    operation: Load { address, offset: slot.word },
+  )
+  packed := with_slot(mut f, former, value, slot)
+  _ := word(
+    b: mut f.builder,
+    operation: Replace { address, offset: slot.word, value: packed },
+  )
+}
+
+/// Writes back the narrow fields lent since the frame's list had `first` of them, after the call that changed them, and takes them off the list.
+fn write_back_lent(mut l: Lowering, mut f: Frame, first: usize) {
+  mut kept_: []LentField = []
+  mut position: usize = 0
+  for lent in f.lent_back {
+    if position < first {
+      mut kept_.push(lent)
+    }
+    position += 1
+  }
+  mut later: []LentField = []
+  position = 0
+  for lent in f.lent_back {
+    if position >= first {
+      mut later.push(lent)
+    }
+    position += 1
+  }
+  f.lent_back = kept_
+  for lent in later {
+    store_place(mut l, mut f, place: lent.place, slot: lent.slot)
+  }
+}
+
+/// The address of a place's word, for a callee that changes the place. A narrow field is copied to a slot whose address is lent, and written back after the call (`write_back_lent`).
 fn place_address(
   mut l: Lowering,
   mut f: Frame,
@@ -2851,6 +3072,12 @@ fn place_address(
     } else {
       word(b: mut f.builder, operation: PartAddress { block: address, offset })
     },
+    InPackedWord { address, slot } => {
+      loaded := load_slot(mut f, address, slot)
+      lent := kept(mut f, value: loaded)
+      mut f.lent_back.push(LentField { place, slot: lent })
+      word(b: mut f.builder, operation: SlotAddress(lent))
+    },
     NoPlace => constant(b: mut f.builder, value: 0),
   }
 }
@@ -2861,7 +3088,11 @@ fn lower_expression(
   mut f: Frame,
   expression: Expression,
 ) -> ValueIndex {
+  lent_before := f.lent_back.len()
   value := lower_form(mut l, mut f, expression)
+  if f.lent_back.len() > lent_before {
+    write_back_lent(mut l, mut f, first: lent_before)
+  }
   _ := take(mut l)
   match expression.type_ {
     Some(_) => typed_read(mut l, mut f, value, type_: expression.type_),
@@ -3064,13 +3295,7 @@ fn lower_form(
     },
     FieldAccess { record, field } => {
       base := lower_expression(mut l, mut f, expression: record)
-      word(
-        b: mut f.builder,
-        operation: Load {
-          address: base,
-          offset: field_place(mut l, record, field),
-        },
-      )
+      load_slot(mut f, address: base, slot: field_place(mut l, record, field))
     },
     TupleElement { tuple, index } => {
       base := lower_expression(mut l, mut f, expression: tuple)
@@ -4816,6 +5041,7 @@ fn lower_record(
     mut expressions.push(field.value)
   }
   operands := lower_operands(mut l, mut f, expressions)
+  slots := record_slots(l, types)
   mut values: []ValueIndex = []
   mut offset: usize = 1
   for id in declared {
@@ -4830,9 +5056,15 @@ fn lower_record(
     field_value := match found {
       Some(operand) => operand,
       None => if first == 1 {
-        loaded := word(
-          b: mut f.builder,
-          operation: Load { address: operands.get(0) or ValueIndex(0), offset },
+        loaded := load_slot(
+          mut f,
+          address: operands.get(0) or ValueIndex(0),
+          slot: slots.get(offset - 1) or FieldSlot {
+            word: offset,
+            bit: 0,
+            width: 64,
+            signed: false,
+          },
         )
         typed(
           mut l,
@@ -4847,7 +5079,7 @@ fn lower_record(
     mut values.push(field_value)
     offset += 1
   }
-  make_block(mut l, mut f, tag, values)
+  make_record_block(mut l, mut f, tag, values, slots)
 }
 
 /// A value of a named type built from its contents, checked against the refinements of its fields' types and of its own.
@@ -4885,15 +5117,17 @@ fn lower_construct(
           ) or unknown_type()
           match payload.form {
             RecordType { fields, .. } => {
+              field_slots := declared_slots(l, fields)
               mut offset: usize = 1
               for field in fields {
                 match placed.get(field.id) {
                   Some(found) => {
                     if refines(l, declared: found.declared) {
                       whole := read_slot(mut f, slot)
-                      loaded := word(
-                        b: mut f.builder,
-                        operation: Load { address: whole, offset },
+                      loaded := load_slot(
+                        mut f,
+                        address: whole,
+                        slot: field_slots.get(offset - 1) or whole_slot(offset),
                       )
                       held := typed(
                         mut l,
@@ -6335,6 +6569,7 @@ fn lower_field_patterns(
   fields: []FieldPattern,
   fail: BlockIndex,
 ) {
+  slots := record_slots(l, types)
   for field in fields {
     mut offset: usize = 0
     mut position: usize = 1
@@ -6351,9 +6586,15 @@ fn lower_field_patterns(
       )
     }
     subject := read_slot(mut f, slot)
-    loaded := word(
-      b: mut f.builder,
-      operation: Load { address: subject, offset },
+    loaded := load_slot(
+      mut f,
+      address: subject,
+      slot: slots.get(offset - 1) or FieldSlot {
+        word: offset,
+        bit: 0,
+        width: 64,
+        signed: false,
+      },
     )
     field_type := match types.get(offset - 1) {
       Some(declared_type) => Some(declared_type),
@@ -7211,11 +7452,11 @@ fn compare_words(
   mut l: Lowering,
   mut f: Frame,
   type_: Expression,
-  offset: usize,
+  slot: FieldSlot,
 ) {
-  first := word(b: mut f.builder, operation: Load { address: 0, offset })
+  first := load_slot(mut f, address: 0, slot)
   left := typed(mut l, mut f, value: first, type_)
-  second := word(b: mut f.builder, operation: Load { address: 1, offset })
+  second := load_slot(mut f, address: 1, slot)
   right := typed(mut l, mut f, value: second, type_)
   same := equal_values(mut l, mut f, type_, left, right)
   unless_equal(mut f, same)
@@ -7230,16 +7471,22 @@ fn compare_payload(
 ) {
   match payload.form {
     RecordType { fields, .. } => {
-      mut offset: usize = 1
+      slots := declared_slots(l, fields)
+      mut position: usize = 0
       for field in fields {
-        compare_words(mut l, mut f, type_: field.type_, offset)
-        offset += 1
+        compare_words(
+          mut l,
+          mut f,
+          type_: field.type_,
+          slot: slots.get(position) or whole_slot(position + 1),
+        )
+        position += 1
       }
     },
     TupleType { elements } => {
       mut offset: usize = 1
       for element in elements {
-        compare_words(mut l, mut f, type_: element, offset)
+        compare_words(mut l, mut f, type_: element, slot: whole_slot(offset))
         offset += 1
       }
     },
@@ -7438,14 +7685,21 @@ fn lower_equal_instance(
       }
     },
     RecordType { .. } => {
-      mut offset: usize = 1
-      for field in record_fields(
+      fields := record_fields(
         index: l.index,
         source: l.source,
         type_: subject,
-      ) or [] {
-        compare_words(mut l, mut f, type_: field.declared, offset)
-        offset += 1
+      ) or []
+      slots := slots_of_fields(l, fields)
+      mut position: usize = 0
+      for field in fields {
+        compare_words(
+          mut l,
+          mut f,
+          type_: field.declared,
+          slot: slots.get(position) or whole_slot(position + 1),
+        )
+        position += 1
       }
     },
     _ => {
@@ -7527,10 +7781,16 @@ fn payload_parts(mut l: Lowering, payload: Expression) -> []Part {
   mut parts: []Part = []
   match payload.form {
     RecordType { fields, .. } => {
-      mut offset: usize = 1
+      slots := declared_slots(l, fields)
+      mut position: usize = 0
       for field in fields {
-        add_part(mut l, mut parts, type_: field.type_, offset)
-        offset += 1
+        add_part(
+          mut l,
+          mut parts,
+          type_: field.type_,
+          offset: (slots.get(position) or whole_slot(position + 1)).word,
+        )
+        position += 1
       }
     },
     TupleType { elements } => {
@@ -7553,14 +7813,21 @@ fn parts_of(mut l: Lowering, subject: Expression) -> ([]TaggedParts)? {
     ),
     RecordType { .. } => {
       mut parts: []Part = []
-      mut offset: usize = 1
-      for field in record_fields(
+      fields := record_fields(
         index: l.index,
         source: l.source,
         type_: subject,
-      ) or [] {
-        add_part(mut l, mut parts, type_: field.declared, offset)
-        offset += 1
+      ) or []
+      slots := slots_of_fields(l, fields)
+      mut position: usize = 0
+      for field in fields {
+        add_part(
+          mut l,
+          mut parts,
+          type_: field.declared,
+          offset: (slots.get(position) or whole_slot(position + 1)).word,
+        )
+        position += 1
       }
       Some([TaggedParts { tag: -1, parts }])
     },
@@ -9370,11 +9637,11 @@ fn order_words(
   mut l: Lowering,
   mut f: Frame,
   type_: Expression,
-  offset: usize,
+  slot: FieldSlot,
 ) {
-  first := word(b: mut f.builder, operation: Load { address: 0, offset })
+  first := load_slot(mut f, address: 0, slot)
   left := typed(mut l, mut f, value: first, type_)
-  second := word(b: mut f.builder, operation: Load { address: 1, offset })
+  second := load_slot(mut f, address: 1, slot)
   right := typed(mut l, mut f, value: second, type_)
   order := order_value(mut l, mut f, given: type_, left, right)
   unless_same_order(mut f, order)
@@ -9384,20 +9651,26 @@ fn order_words(
 fn order_payload(mut l: Lowering, mut f: Frame, payload: Expression) {
   match payload.form {
     RecordType { fields, .. } => {
-      mut offset: usize = 1
+      slots := declared_slots(l, fields)
+      mut position: usize = 0
       for field in fields {
-        order_words(mut l, mut f, type_: field.type_, offset)
-        offset += 1
+        order_words(
+          mut l,
+          mut f,
+          type_: field.type_,
+          slot: slots.get(position) or whole_slot(position + 1),
+        )
+        position += 1
       }
     },
     TupleType { elements } => {
       mut offset: usize = 1
       for element in elements {
-        order_words(mut l, mut f, type_: element, offset)
+        order_words(mut l, mut f, type_: element, slot: whole_slot(offset))
         offset += 1
       }
     },
-    _ => order_words(mut l, mut f, type_: payload, offset: 1),
+    _ => order_words(mut l, mut f, type_: payload, slot: whole_slot(1)),
   }
 }
 
@@ -9488,14 +9761,21 @@ fn lower_order_instance(
         }
       },
       RecordType { .. } => {
-        mut offset: usize = 1
-        for field in record_fields(
+        fields := record_fields(
           index: l.index,
           source: l.source,
           type_: subject,
-        ) or [] {
-          order_words(mut l, mut f, type_: field.declared, offset)
-          offset += 1
+        ) or []
+        slots := slots_of_fields(l, fields)
+        mut position: usize = 0
+        for field in fields {
+          order_words(
+            mut l,
+            mut f,
+            type_: field.declared,
+            slot: slots.get(position) or whole_slot(position + 1),
+          )
+          position += 1
         }
       },
       _ => {

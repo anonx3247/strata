@@ -1,0 +1,79 @@
+//! Machine integers held at their own size in records (SPEC.md 10.2): narrow fields share words, and read, change, compare, hash and show as any field.
+
+use std.io.Console
+
+type Pixel = {
+  red: u8,
+  green: u8,
+  blue: u8,
+  alpha: u8,
+  name: String,
+  depth: s16,
+  offset: s32,
+}
+
+type Flags = { low: u3, sign: s5, wide: u60 }
+
+type Packet =
+  | Header { version: u4, length: u16 }
+  | Body { bytes: []u8, checksum: u32 }
+  with { channel: u6 }
+
+type Pair[T] = { first: T, second: T, count: u8 }
+
+fn brighten(mut _value: u8) {
+  _value = _value.saturating_add(100)
+}
+
+fn describe(_packet: Packet) -> String {
+  match _packet {
+    Header { channel, version, length } => f"header {version == 15} {length} on {channel == 63}",
+    Body { channel, bytes, checksum } => f"body {bytes.len()} {checksum} on {channel == 1}",
+  }
+}
+
+fn main(cap console: Console) {
+  mut pixel := Pixel {
+    red: 200,
+    green: 17,
+    blue: 255,
+    alpha: 0,
+    name: "sky",
+    depth: -16,
+    offset: -70000,
+  }
+  console.print(
+    f"{pixel.red} {pixel.green} {pixel.blue} {pixel.alpha} {pixel.depth} {pixel.offset}",
+  )
+  pixel.alpha = 128
+  pixel.depth += 31
+  brighten(mut pixel.green)
+  console.print(
+    f"{pixel.red} {pixel.green} {pixel.blue} {pixel.alpha} {pixel.depth} {pixel.offset}",
+  )
+  copy := Pixel { ...pixel, blue: 1 }
+  console.print(f"{copy == pixel} {copy.blue} {copy.green} {copy.name}")
+  match copy {
+    { red, depth, .. } => console.print(f"{red} {depth}"),
+  }
+  console.print(f"{pixel}")
+  mut flags := Flags { low: 5, sign: -16, wide: 1152921504606846975 }
+  flags.low = flags.low.wrapping_add(4)
+  flags.sign += 31
+  console.print(
+    f"{flags.low == 1} {flags.sign == 15} {flags.wide == 1152921504606846975}",
+  )
+  packets: []Packet = [
+    Header { channel: 63, version: 15, length: 65535 },
+    Body { channel: 1, bytes: [1, 2, 3], checksum: 4000000000 },
+  ]
+  for packet in packets {
+    console.print(describe(packet) + f" {packet.channel < 10}")
+  }
+  pair: Pair[s8] = Pair { first: -3, second: 100, count: 2 }
+  console.print(
+    f"{pair.first} {pair.second} {pair.count} {pair == Pair { first: -3, second: 100, count: 2 }}",
+  )
+  seen := Set { pixel, copy, pixel }
+  console.print(f"{seen.len()}")
+}

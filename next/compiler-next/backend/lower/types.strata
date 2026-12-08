@@ -35,6 +35,7 @@ use backend.lower.index.{
   head_key,
 }
 use backend.lower.layout.type_definition_parameters
+use backend.lower.numbers.IntegerKind
 
 /// A type without the refinements around it.
 pub fn unrefined(_type: Expression) -> Expression {
@@ -580,3 +581,81 @@ pub fn without_names(index: Index, type_: Expression) -> Expression {
     None => plain,
   }
 }
+
+/// Where a field's value sits in its record's block (SPEC.md 10.2): the whole word `word` when `width` is 64, else `width` bits of it from bit `bit`, read back sign-extended when `signed`.
+pub type FieldSlot = {
+  pub word: usize,
+  pub bit: usize,
+  pub width: usize,
+  pub signed: Bool,
+}
+
+/// The slots of fields laid out from the block's word 1, in order, given each field's machine integer kind (None: a whole word). A narrow kind shares words; a kind of more than 64 bits takes as many whole words as it needs, from `word` on. A narrow field goes into the word of the narrow fields before it while it fits, else starts a word of its own. The slots of a prefix of the fields don't depend on the fields after it, so a sum's shared fields sit alike in every member.
+pub fn pack_slots(_kinds: []IntegerKind?) -> []FieldSlot
+  ensures it.len() == _kinds.len() {
+  mut slots: []FieldSlot = []
+  mut next_word: usize = 1
+  mut open_word: usize = 0
+  mut open_bit: usize = 0
+  for kind in _kinds {
+    match kind {
+      Some(narrow) => if narrow.width >= 64 {
+        words := (narrow.width + 63) / 64
+        mut slots.push(
+          FieldSlot {
+            word: next_word,
+            bit: 0,
+            width: narrow.width,
+            signed: narrow.signed == 1,
+          },
+        )
+        next_word += words
+      } else {
+        if open_word == 0 || open_bit + narrow.width > 64 {
+          open_word = next_word
+          next_word += 1
+          open_bit = 0
+        }
+        mut slots.push(
+          FieldSlot {
+            word: open_word,
+            bit: open_bit,
+            width: narrow.width,
+            signed: narrow.signed == 1,
+          },
+        )
+        open_bit += narrow.width
+      },
+      None => {
+        mut slots.push(
+          FieldSlot { word: next_word, bit: 0, width: 64, signed: false },
+        )
+        next_word += 1
+      },
+    }
+  }
+  slots
+}
+
+/// How many words after the tag the slots take: the block of a record holds this many and its tag.
+pub fn slot_words(_slots: []FieldSlot) -> usize {
+  mut words: usize = 0
+  for slot in _slots {
+    last := slot.word + (slot.width + 63) / 64 - 1
+    if last > words {
+      words = last
+    }
+  }
+  words
+}
+
+/// SPEC.md 10.2: a field of at most 64 bits lies inside one word.
+law slot_within_word(kinds: []IntegerKind?, position: usize)
+  requires position < kinds.len()
+  holds pack_slots(kinds)[position].width > 64
+    || pack_slots(kinds)[position].bit + pack_slots(kinds)[position].width <= 64
+
+/// Laying out more fields leaves the slots of the fields before them where they were.
+law slots_of_prefix_stay(kinds, more: []IntegerKind?, position: usize)
+  requires position < kinds.len()
+  holds pack_slots(kinds + more)[position] == pack_slots(kinds)[position]

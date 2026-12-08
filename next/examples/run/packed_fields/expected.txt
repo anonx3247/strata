@@ -1,0 +1,10 @@
+200 17 255 0 -16 -70000
+200 117 255 128 15 -70000
+false 1 117 sky
+200 15
+Pixel { red: 200, green: 117, blue: 255, alpha: 128, name: sky, depth: 15, offset: -70000 }
+true true true
+header true 65535 on true false
+body 3 4000000000 on true true
+-3 100 2 true
+2
