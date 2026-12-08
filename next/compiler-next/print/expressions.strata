@@ -1076,7 +1076,7 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
             [
               listed(
                 opening: "(",
-                items: [expression(
+                items: [input_name(
                   site,
                   part: input,
                   place: inside(place),
@@ -1116,7 +1116,7 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
               [
                 listed(
                   opening: "(",
-                  items: [expression(
+                  items: [input_name(
                     site,
                     part: input,
                     place: inside(place),
@@ -4605,5 +4605,13 @@ pub fn law_proof_steps(part: Placed) -> Placed {
       placed(written: body, start)
     },
     _ => part,
+  }
+}
+
+/// A name an arena reads or a `frozen` block freezes, written as the name alone, with no type.
+fn input_name(site: Site, part: Placed, place: Place) -> Document {
+  match part.written.form {
+    Local { binder } => Words(binder_name(site, index: binder)),
+    _ => expression(site, part, place),
   }
 }

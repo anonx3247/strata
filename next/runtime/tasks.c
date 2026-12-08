@@ -72,8 +72,9 @@
 //
 // Arenas (10.3) and frozen values (10.4)
 //   word strata_arena_begin(void)     what the running task makes from here goes to a heap of its own
+//   word strata_arena_input(arena, value, copy)  the input and what it reaches are counted nowhere until the arena's end
 //   word strata_arena_copy(arena, value, copy)   the value copied to the heap around the arena, held by the caller
-//   word strata_arena_end(arena)      frees the arena's heap
+//   word strata_arena_end(arena)      frees the arena's heap in one step: its blocks were never counted
 //   word strata_frozen_copy(region, value, copy)   the value copied out of a frozen region, held by the caller
 //   word strata_freeze(value, copy)   copies the value once into a frozen region: the region
 //   word strata_frozen_value(region)  the frozen value: never counted, read by any task
@@ -1374,7 +1375,22 @@ word strata_copy_start(word value) {
   n->copy_answer = value;
   if (!is_block(value)) return 0;
   word *block = (word *)value;
-  if (block[-1] == IMMORTAL && !(n->copy_thaw && (block[-2] & FROZEN))) return 0;
+  // a never-counted block is static or frozen, and not copied, or an arena's (its depth not 0), and copied
+  if (n->freezing_inputs) {
+    // a block counted nowhere, or by another task's scope, stops the walk
+    if (block[-1] <= 0) return 0;
+    Heap *arena = n->freezing_inputs;
+    if (arena->frozen_count + 2 > arena->frozen_room) {
+      arena->frozen_room = arena->frozen_room ? arena->frozen_room * 2 : 32;
+      arena->frozen_inputs = realloc(arena->frozen_inputs, arena->frozen_room * sizeof *arena->frozen_inputs);
+      if (!arena->frozen_inputs) out_of_memory();
+    }
+    arena->frozen_inputs[arena->frozen_count++] = value;
+    arena->frozen_inputs[arena->frozen_count++] = block[-1];
+    block[-1] = IMMORTAL;
+    return value;
+  }
+  if (block[-1] == IMMORTAL && DEPTH_OF(block[-2]) == 0 && !(n->copy_thaw && (block[-2] & FROZEN))) return 0;
   if (n->sharing) {
     // a capture shared by its scope is not copied: its blocks are marked, and counted in the scope's table from here
     if (block[-1] == SHARED) return 0;
@@ -2448,6 +2464,7 @@ typedef struct {
   word function;
   word *arguments;
   word count, result;
+  int error;
 } Blocking;
 
 // Calls the function with as many words as it takes.
@@ -2465,6 +2482,7 @@ static void blocking_work(void *given) {
     case 7: call->result = ((word (*)(word, word, word, word, word, word, word))call->function)(a[0], a[1], a[2], a[3], a[4], a[5], a[6]); break;
     default: call->result = ((word (*)(word, word, word, word, word, word, word, word))call->function)(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]); break;
   }
+  call->error = errno;
 }
 
 word strata_blocking_call(word function, word arguments, word count) {
@@ -2473,6 +2491,8 @@ word strata_blocking_call(word function, word arguments, word count) {
   outside_call(blocking_work, &call);
   Task *me = me_now();
   if (me && cancelled(me)) task_stop(me);
+  // the call's errno, as the caller's thread would have seen it had the call run in place
+  errno = call.error;
   return call.result;
 }
 
@@ -2506,11 +2526,30 @@ word strata_arena_begin(void) {
   return (word)arena;
 }
 
-word strata_arena_copy(word given, word value, word copy) {
-  if (!copy) return value;
-  Heap *arena = (Heap *)given;
+// An input of an arena, read by its copy routine `copy`: it and every block reached from it are counted nowhere until the arena's end.
+word strata_arena_input(word given, word value, word copy) {
+  if (!copy || !is_block(value)) return 0;
   Now *n = now();
+  n->freezing_inputs = (Heap *)given;
+  ((word (*)(word))copy)(value);
+  n->freezing_inputs = NULL;
+  return 0;
+}
+
+word strata_arena_copy(word given, word value, word copy) {
+  Heap *arena = (Heap *)given;
+  // the inputs get their counts back first, so that the value copies a part it shares with one
+  for (size_t at = 0; at < arena->frozen_count; at += 2) ((word *)arena->frozen_inputs[at])[-1] = arena->frozen_inputs[at + 1];
+  arena->frozen_count = 0;
+  if (!copy) return value;
+  Now *n = now();
+  Memo memo = {0};
+  Memo *outer_memo = n->copy_memo;
+  n->copy_memo = &memo;
   Message message = message_of(value, copy, "the end of an arena");
+  n->copy_memo = outer_memo;
+  free(memo.from);
+  free(memo.to);
   Heap *inside = n->heap;
   n->heap = arena->outer;
   word copied = adopt(&message);
@@ -2522,15 +2561,9 @@ word strata_arena_end(word given) {
   Heap *arena = (Heap *)given;
   Now *n = now();
   n->heap = arena->outer;
-  // a block still live was never freed: its memory stays, so that an end among them is not left hanging
-  if (arena->live_blocks > 0) {
-    pthread_mutex_lock(&totals_lock);
-    ended_live_blocks += arena->live_blocks;
-    ended_live_words += arena->live_words;
-    pthread_mutex_unlock(&totals_lock);
-    return 0;
-  }
-  heap_end(arena, 1);
+  // nothing outside points into a sealed arena: its blocks, never counted, go all at once
+  free(arena->frozen_inputs);
+  heap_end(arena, 0);
   free(arena);
   return 0;
 }

@@ -1,5 +1,7 @@
 localhost has an address: true
+listen on the same port: the address is in use
 accept: the deadline passed
 the client heard: echo: hello
 then the connection ended: true
 the server heard: hello
+connect after closing: nothing listens there

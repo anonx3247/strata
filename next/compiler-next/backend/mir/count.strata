@@ -880,6 +880,7 @@ fn without_copies(facts: Facts, routine: Routine) -> Routine {
     result_kind: routine.result_kind,
     by_hand: routine.by_hand,
     lends: routine.lends,
+    uncounted: routine.uncounted,
   }
 }
 
@@ -1553,19 +1554,22 @@ pub fn counted(
   mut blocks: []BasicBlock = []
   mut index: usize = 0
   for block in direct.blocks {
-    mut blocks.push(
-      counted_block(
-        facts,
-        keeping,
-        routine,
-        block,
-        first: index == 0,
-        start: starts.get(index) or { Dict {} },
-        after: live_after(live, block),
-        mut values,
-        mut made,
-      ),
+    made_block := counted_block(
+      facts,
+      keeping,
+      routine,
+      block,
+      first: index == 0,
+      start: starts.get(index) or { Dict {} },
+      after: live_after(live, block),
+      mut values,
+      mut made,
     )
+    if routine.uncounted.contains(index) {
+      mut blocks.push(without_counts(block: made_block))
+    } else {
+      mut blocks.push(made_block)
+    }
     index += 1
   }
   mut value_kinds: []Kind = []
@@ -1596,6 +1600,26 @@ pub fn counted(
     by_hand: false,
     lends: routine.lends,
     kept,
+    uncounted: routine.uncounted,
+  }
+}
+
+/// A block of an arena's body with no count operation (SPEC.md 10.3): its blocks are never counted, and what it reads from outside the caller holds for the whole body.
+fn without_counts(block: BasicBlock) -> BasicBlock {
+  mut instructions: []Instruction = []
+  for instruction in block.instructions {
+    if !is_count_operation(instruction.operation) {
+      mut instructions.push(instruction)
+    }
+  }
+  BasicBlock { instructions, end: block.end }
+}
+
+/// Whether an operation changes a count: a `Dup`, a `TakeOut`, a `Drop`, or one written by hand.
+fn is_count_operation(_operation: Operation) -> Bool {
+  match _operation {
+    Dup(_) | TakeOut { .. } | Retain(_) | Drop { .. } | Release { .. } => true,
+    _ => false,
   }
 }
 

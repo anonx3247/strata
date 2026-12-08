@@ -3280,9 +3280,8 @@ fn lower_form(
     Select { arms } => lower_select(mut l, mut f, arms),
     Race { arms } => lower_race(mut l, mut f, arms),
     Arena { inputs, body } => {
-      for input in inputs {
-        skip(mut l, node: ExpressionNode(input))
-      }
+      body_start := new_block(mut f.builder)
+      end_block(b: mut f.builder, end: Jump(body_start), next: body_start)
       made := foreign_call(
         mut l,
         mut f,
@@ -3290,20 +3289,48 @@ fn lower_form(
         arguments: [],
       )
       slot := kept(mut f, value: made)
-      changed := changeable_in(f, body)
-      saved := held_once_more(mut f, changed)
+      for input in inputs {
+        read := lower_expression(mut l, mut f, expression: input)
+        input_kind := kind_read(mut l, type_: input.type_)
+        routine := copy_address(mut l, mut f, kind: input_kind)
+        arena_handle := read_slot(mut f, slot)
+        _ := foreign_call(
+          mut l,
+          mut f,
+          symbol: "strata_arena_input",
+          arguments: [arena_handle, read, routine],
+        )
+      }
+      changed: []Int = []
+      saved: []SlotIndex = []
       first := f.builder.slots
       mut f.regions.push(ArenaRegion { slot, changed, saved, first: first })
       value := lower_expression(mut l, mut f, expression: body)
       _ := mut f.regions.pop()
       kind := kind_read(mut l, type_: expression.type_)
-      leave_region(
+      outside := leave_region(
         mut l,
         mut f,
         region: ArenaRegion { slot, changed, saved, first: first },
         value,
         kind,
       )
+      for block in body_start.value..f.builder.current.value {
+        mut f.builder.uncounted.insert(block)
+      }
+      // the inputs are held to the arena's end, so that none is let go of inside its body, which counts nothing
+      for input in inputs {
+        match input.form {
+          Local { binder } => match f.variables.get(binder) {
+            Some(variable) => {
+              _ := read_variable(mut f, variable)
+            },
+            None => {},
+          },
+          _ => {},
+        }
+      }
+      outside
     },
     Frozen { inputs, bindings, body } => {
       mut givens: []ValueIndex = []

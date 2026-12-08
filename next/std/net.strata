@@ -18,7 +18,6 @@ use core.runtime.{
   runtime_descriptor_wait,
 }
 use core.channel.Deadline
-use io.IoError
 
 /// An IPv4 address: its four bytes, the first the highest.
 pub type Address = { pub bytes: s64 where 0 <= it < 4294967296 }
@@ -29,30 +28,65 @@ pub type Connection = { pub descriptor: s64 where it >= 0 }
 /// A socket listening for connections, and the port it listens on.
 pub type Listener = { pub descriptor: s64 where it >= 0, pub port: Int }
 
+/// Why a network operation failed: the C library's errors a program tells apart, and any other by its `errno` number.
+pub type NetError =
+  /// No host has the name.
+  | NameNotFound
+  /// The name service could not answer.
+  | NameServerFailed
+  /// Another socket has the address and port.
+  | AddressInUse
+  /// The address is not one of this machine's.
+  | AddressNotAvailable
+  /// Nothing listens on the port.
+  | ConnectionRefused
+  /// The other side reset the connection.
+  | ConnectionReset
+  /// The other side closed the connection before a write.
+  | ConnectionClosed
+  /// This machine gave up the connection.
+  | ConnectionAborted
+  /// The socket is not connected.
+  | NotConnected
+  /// The deadline passed, or the operating system's own.
+  | TimedOut
+  /// No route leads to the host.
+  | HostUnreachable
+  /// No route leads to the network.
+  | NetworkUnreachable
+  /// The network is down.
+  | NetworkDown
+  /// The program may not use the address or port.
+  | PermissionDenied
+  /// The program or the machine has as many open descriptors as it may.
+  | TooManyOpenFiles
+  /// Another error, by its `errno` number.
+  | OtherErrno { pub number: Int }
+
 /// TCP connections and listeners.
 pub contract Net: Capability {
   /// The IPv4 addresses of a host name, or of an address written as text.
-  fn lookup(self, _host: String) -> []Address ! IoError
+  fn lookup(self, _host: String) -> []Address ! NetError
   /// A connection to a port of a host.
-  fn connect(self, host: String, port: Int) -> Connection ! IoError
+  fn connect(self, host: String, port: Int) -> Connection ! NetError
   /// A listener on a port of a host's address; port 0 asks for any free port.
-  fn listen(self, host: String, port: Int) -> Listener ! IoError
+  fn listen(self, host: String, port: Int) -> Listener ! NetError
   /// The next connection a listener gets, waiting at most until a deadline.
-  fn accept(self, listener: Listener, until: Deadline?) -> Connection ! IoError
+  fn accept(self, listener: Listener, until: Deadline?) -> Connection ! NetError
   /// The next bytes a connection gets, at most `most`, waiting at most until a deadline: empty at the connection's end.
   fn read(
     self,
     connection: Connection,
     most: Int,
     until: Deadline?,
-  ) -> String ! IoError
+  ) -> String ! NetError
   /// Sends a text whole, waiting at most until a deadline.
   fn write(
     self,
     connection: Connection,
     text: String,
     until: Deadline?,
-  ) -> () ! IoError
+  ) -> () ! NetError
   /// Closes a connection.
   fn close(self, _connection: Connection)
   /// Closes a listener.
@@ -89,9 +123,7 @@ extern c fn send(descriptor, buffer, length, flags: s64) -> s64
 
 extern c fn close(_descriptor: s64) -> s32
 
-extern c fn strerror(_code: s64) -> s64
-
-extern c fn strlen(_text: s64) -> s64
+extern c fn __error() -> s64
 
 /// Flags and options of the BSD socket interface, as macOS numbers them.
 let address_family_ipv4: s64 = 2
@@ -108,14 +140,14 @@ let socket_error: s64 = 4103
 
 let do_not_wait: s64 = 128
 
-/// The error a socket has pending, as an `IoError` saying what failed, or `None` when it has none.
-fn socket_failure(descriptor: s64, doing: String) -> IoError? {
+/// The error a socket has pending, or `None` when it has none.
+fn socket_failure(_descriptor: s64) -> NetError? {
   value := runtime_allocate(1)
   _ := runtime_store(address: value, offset: 0, value: 0)
   length := runtime_allocate(1)
   _ := runtime_store(address: length, offset: 0, value: 4)
   _ := getsockopt(
-    descriptor,
+    descriptor: _descriptor,
     level: socket_level,
     name: socket_error,
     value,
@@ -128,26 +160,8 @@ fn socket_failure(descriptor: s64, doing: String) -> IoError? {
   if code == 0 {
     None
   } else {
-    IoError {
-      code: int_of(code),
-      message: f"{doing}: {text_at(strerror(code))}",
-    }
+    error_of(code)
   }
-}
-
-/// The text a C string at an address holds.
-fn text_at(_address: s64) -> String {
-  if _address == 0 {
-    return ""
-  }
-  length := strlen(_address)
-  made := runtime_text_new(length)
-  _ := runtime_copy_bytes(
-    to: runtime_text_address(made),
-    from: _address,
-    count: length,
-  )
-  owned_of(made)
 }
 
 /// A text as a C string in a raw block the caller frees.
@@ -200,18 +214,53 @@ fn until_time(_until: Deadline?) -> s64 {
   }
 }
 
-/// The error of a wait whose deadline passed.
-fn timed_out(_doing: String) -> IoError {
-  IoError { code: 60, message: f"{_doing}: the deadline passed" }
+/// The error an `errno` number names, as macOS numbers them.
+fn error_of(_number: s64) -> NetError {
+  match _number {
+    1 => PermissionDenied,
+    13 => PermissionDenied,
+    23 => TooManyOpenFiles,
+    24 => TooManyOpenFiles,
+    32 => ConnectionClosed,
+    48 => AddressInUse,
+    49 => AddressNotAvailable,
+    50 => NetworkDown,
+    51 => NetworkUnreachable,
+    53 => ConnectionAborted,
+    54 => ConnectionReset,
+    57 => NotConnected,
+    60 => TimedOut,
+    61 => ConnectionRefused,
+    65 => HostUnreachable,
+    _ => OtherErrno { number: int_of(_number) },
+  }
+}
+
+/// The error a `getaddrinfo` code names, as macOS numbers them: `EAI_AGAIN` and `EAI_FAIL` are the name service's, `EAI_SYSTEM` is `errno`'s.
+fn lookup_error(_code: s64) -> NetError {
+  match _code {
+    2 => NameServerFailed,
+    4 => NameServerFailed,
+    11 => last_error(),
+    _ => NameNotFound,
+  }
+}
+
+/// The C library's last error on this thread (`errno`).
+fn last_error() -> NetError {
+  error_of(
+    runtime_load_byte(address: __error(), offset: 0)
+      + runtime_load_byte(address: __error(), offset: 1) * 256,
+  )
 }
 
 /// A new TCP socket that never raises SIGPIPE.
-fn new_socket() -> s64 ! IoError {
+fn new_socket() -> s64 ! NetError {
   descriptor := s64(
     socket(domain: address_family_ipv4, kind: stream_socket, protocol: 0),
   )
   if descriptor < 0 {
-    return IoError { code: 24, message: "socket: no socket could be made" }
+    return last_error()
   }
   one := runtime_allocate(1)
   _ := runtime_store(address: one, offset: 0, value: 1)
@@ -227,7 +276,7 @@ fn new_socket() -> s64 ! IoError {
 }
 
 impl Net for SystemNet {
-  fn lookup(self, _host: String) -> []Address ! IoError {
+  fn lookup(self, _host: String) -> []Address ! NetError {
     hints := runtime_allocate(6)
     mut at: s64 = 0
     while at < 6 {
@@ -245,7 +294,7 @@ impl Net for SystemNet {
     _ := runtime_free(hints)
     _ := runtime_free(found)
     if code != 0 {
-      return IoError { code: int_of(code), message: f"no address for {_host}" }
+      return lookup_error(code)
     }
     mut addresses: []Address = []
     mut entry := list
@@ -267,26 +316,24 @@ impl Net for SystemNet {
       _ := freeaddrinfo(list)
     }
     if addresses.len() == 0 {
-      return IoError { code: 8, message: f"no address for {_host}" }
+      return NameNotFound
     }
     addresses
   }
-  fn connect(self, host: String, port: Int) -> Connection ! IoError {
+  fn connect(self, host: String, port: Int) -> Connection ! NetError {
     addresses := self.lookup(host)!
     descriptor := new_socket()!
     target := socket_address(address: addresses[0], port)
     code := s64(connect(descriptor, address: target, length: 16))
     _ := runtime_free(target)
     if code != 0 {
+      failure := last_error()
       _ := close(descriptor)
-      return IoError {
-        code: 61,
-        message: f"could not connect to {host} port {port}",
-      }
+      return failure
     }
     Connection { descriptor }
   }
-  fn listen(self, host: String, port: Int) -> Listener ! IoError {
+  fn listen(self, host: String, port: Int) -> Listener ! NetError {
     addresses := self.lookup(host)!
     descriptor := new_socket()!
     one := runtime_allocate(1)
@@ -302,10 +349,7 @@ impl Net for SystemNet {
     place := socket_address(address: addresses[0], port)
     if bind(descriptor, address: place, length: 16) != 0
       || listen(descriptor, backlog: 128) != 0 {
-      failure := IoError {
-        code: 48,
-        message: f"could not listen on {host} port {port}",
-      }
+      failure := last_error()
       _ := runtime_free(place)
       _ := close(descriptor)
       return failure
@@ -323,23 +367,20 @@ impl Net for SystemNet {
     self,
     listener: Listener,
     until: Deadline?,
-  ) -> Connection ! IoError {
+  ) -> Connection ! NetError {
     if runtime_descriptor_wait(
       descriptor: listener.descriptor,
       writing: 0,
       until: until_time(until),
     )
       == 0 {
-      return timed_out("accept")
+      return TimedOut
     }
     descriptor := s64(
       accept(descriptor: listener.descriptor, address: 0, length: 0),
     )
     if descriptor < 0 {
-      return IoError {
-        code: 53,
-        message: "accept: no connection could be taken",
-      }
+      return last_error()
     }
     one := runtime_allocate(1)
     _ := runtime_store(address: one, offset: 0, value: 1)
@@ -358,7 +399,7 @@ impl Net for SystemNet {
     connection: Connection,
     most: Int,
     until: Deadline?,
-  ) -> String ! IoError {
+  ) -> String ! NetError {
     room := if int_word(most) > 0 {
       int_word(most)
     } else {
@@ -374,7 +415,7 @@ impl Net for SystemNet {
       )
         == 0 {
         _ := runtime_free(buffer)
-        return timed_out("read")
+        return TimedOut
       }
       count = recv(
         descriptor: connection.descriptor,
@@ -383,7 +424,7 @@ impl Net for SystemNet {
         flags: do_not_wait,
       )
       if count < 0 {
-        match socket_failure(descriptor: connection.descriptor, doing: "read") {
+        match socket_failure(connection.descriptor) {
           Some(failure) => {
             _ := runtime_free(buffer)
             return failure
@@ -403,7 +444,7 @@ impl Net for SystemNet {
     connection: Connection,
     text: String,
     until: Deadline?,
-  ) -> () ! IoError {
+  ) -> () ! NetError {
     length := runtime_text_length(word_of(text))
     mut sent: s64 = 0
     while sent < length {
@@ -416,10 +457,7 @@ impl Net for SystemNet {
       if count >= 0 {
         sent += count
       } else {
-        match socket_failure(
-          descriptor: connection.descriptor,
-          doing: "write",
-        ) {
+        match socket_failure(connection.descriptor) {
           Some(failure) => return failure,
           None => {},
         }
@@ -429,7 +467,7 @@ impl Net for SystemNet {
           until: until_time(until),
         )
           == 0 {
-          return timed_out("write")
+          return TimedOut
         }
       }
     }
