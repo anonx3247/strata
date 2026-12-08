@@ -8,6 +8,8 @@ use runtime.{
   runtime_fail,
   runtime_load_byte,
   runtime_store_byte,
+  runtime_store,
+  held_once,
   runtime_copy_bytes,
   runtime_integer_text,
   runtime_text_address,
@@ -241,6 +243,74 @@ pub fn join(parts: []String, separator: String) -> String {
     first = false
   }
   owned_of(joined)
+}
+
+/// A text written a piece at a time into one block with room to spare, the room doubling when full: what a long text is built with instead of joining many small ones.
+pub type TextBuilder = {
+  block: String,
+  length: s64 where it >= 0,
+  room: s64 where it >= 0,
+}
+
+impl TextBuilder {
+  /// A builder with nothing written.
+  pub fn empty() -> TextBuilder {
+    TextBuilder { block: "", length: 0, room: 0 }
+  }
+  /// The number of bytes written.
+  pub fn byte_len(self) -> usize {
+    value_of(self.length)
+  }
+  /// The byte written at `_offset`.
+  pub fn byte_at(self, _offset: usize) -> u8
+    requires _offset < self.byte_len() {
+    value_of(
+      runtime_load_byte(address: bytes_of(self.block), offset: word_of(_offset)),
+    )
+  }
+  /// Writes `_text` after the bytes written: in place when one place holds the builder and its block and the block has room, else into a new block of twice the room.
+  pub fn append(mut self, _text: String)
+    ensures self.byte_len() == old self.byte_len() + _text.byte_len() {
+    added := length_of(_text)
+    total := self.length + added
+    if total > self.room || !(held_once(self) && held_once(self.block)) {
+      mut room := if self.room < 64 {
+        64
+      } else {
+        self.room * 2
+      }
+      while room < total {
+        room *= 2
+      }
+      grown := runtime_text_new(room)
+      _ := runtime_copy_bytes(
+        to: runtime_text_address(grown),
+        from: bytes_of(self.block),
+        count: self.length,
+      )
+      self.block = owned_of(grown)
+      self.room = room
+    }
+    _ := runtime_copy_bytes(
+      to: bytes_of(self.block) + self.length,
+      from: bytes_of(_text),
+      count: added,
+    )
+    self.length = total
+  }
+  /// The text written: the builder's own block, cut to the bytes written, when nothing else holds it; else a copy of those bytes.
+  pub fn finished(self) -> String
+    ensures it.byte_len() == self.byte_len() {
+    if held_once(self.block) && self.length > 0 {
+      _ := runtime_store(
+        address: word_of(self.block),
+        offset: 1,
+        value: self.length,
+      )
+      return self.block
+    }
+    part(text: self.block, from: 0, to: self.length)
+  }
 }
 
 /// The text these bytes are.

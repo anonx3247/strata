@@ -55,6 +55,8 @@ core="$root/next/core"
 std="$root/next/std"
 runtime="$root/next/runtime/runtime.c"
 export STRATA_JOBS=${STRATA_JOBS:-4}
+# every build checks its lowered program is well formed (`--check-mir`)
+export NEXT_CHECK_MIR=1
 if [ ! -x "$next" ] || [ "${BUILD:-}" = 1 ]; then
   "$root/next/tools/bootstrap.sh" || exit 1
 fi

@@ -9,13 +9,14 @@ use backend.mir.count.counted_program
 use backend.llvm.text.llvm_text
 use backend.llvm.link.link
 
-/// Builds the program of `packages` (core first, the program's own package last) as the executable `output`, beside its LLVM IR `output.ll`. `runtime_path` is the C runtime's source; `task_stack` the size of a task's stack that the program's strata.toml gives, or 0; `checks_invariants` checks each loop invariant not proven at run time. Else the problems, as messages.
+/// Builds the program of `packages` (core first, the program's own package last) as the executable `output`, beside its LLVM IR `output.ll`. `runtime_path` is the C runtime's source; `task_stack` the size of a task's stack that the program's strata.toml gives, or 0; `checks_invariants` checks each loop invariant not proven at run time; `checks_mir` checks the lowered program is well formed (a check of the compiler, for its tests). Else the problems, as messages.
 pub fn build_llvm(
   packages: []Package,
   runtime_path, output: String,
   left_out: Set[String],
   task_stack: Int = 0,
   checks_invariants: Bool = false,
+  checks_mir: Bool = false,
   cap disk: Files,
   cap process: Process,
 ) -> () ! []Report {
@@ -34,6 +35,7 @@ pub fn build_llvm(
     runtime_path,
     output,
     task_stack,
+    checks_mir,
     cap disk,
     cap process,
   )
@@ -46,6 +48,7 @@ pub fn build_tests_llvm(
   integration_: Bool,
   runtime_path, output: String,
   located: Bool = false,
+  checks_mir: Bool = false,
   cap disk: Files,
   cap process: Process,
 ) -> []LoweredTest ! []Report {
@@ -63,6 +66,7 @@ pub fn build_tests_llvm(
     lowered: counted_program(lowered.program),
     runtime_path,
     output,
+    checks_mir,
     cap disk,
     cap process,
   ) {
@@ -71,15 +75,16 @@ pub fn build_tests_llvm(
   }
 }
 
-/// A lowered program checked, written as `output.ll` and linked as `output`.
+/// A lowered program written as `output.ll` and linked as `output`; with `checks_mir`, checked well formed first.
 fn write_and_link(
   lowered: Program,
   runtime_path, output: String,
   task_stack: Int = 0,
+  checks_mir: Bool = false,
   cap disk: Files,
   cap process: Process,
 ) -> () ! []Report {
-  if !well_formed(lowered) {
+  if checks_mir && !well_formed(lowered) {
     return Err(
       [
         Unplaced {
@@ -100,6 +105,7 @@ fn write_and_link(
     runtime_path,
     output,
     task_stack,
+    cap disk,
     cap process,
   ) {
     Ok(_) => (),

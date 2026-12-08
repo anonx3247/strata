@@ -194,6 +194,7 @@ use backend.mir.builder.{
   set_kind,
 }
 use backend.mir.count.counted_program
+use syntax.bounds.Bounds
 use backend.lower.index.{
   Index,
   Home,
@@ -246,6 +247,7 @@ use backend.lower.types.{
   substituted,
   substituted_in,
   without_names,
+  refined_bounds,
   type_key,
   type_key_naming,
   type_arguments,
@@ -931,17 +933,21 @@ type Wrapper =
   /// In the word itself, with the tag: no block is allocated. `signed` says how the 32 bits read back.
   | InWord { signed: Bool }
 
-/// How the values of `member` that wrap a value of the type `payload` are held: for a sum's member, a machine integer of at most 32 bits in the member's own word; anything else in a block, and so is a `distinct` type, whose word is a field's place. Building a member, matching it, and its equality, hash and text all ask here.
+/// How the values of `member` that wrap a value of the type `payload` are held: for a sum's member, an integer whose values fit 32 bits in the member's own word (a machine integer of at most 32 bits, or one whose refinement bounds it: the range left out is the niche); anything else in a block, and so is a `distinct` type, whose word is a field's place. Building a member, matching it, and its equality, hash and text all ask here.
 fn wrapper_of(l: Lowering, member: Key, payload: Expression) -> Wrapper {
   if !(entry_of(index: l.index, key: member) is Some(MemberEntry { .. })) {
     return InBlock
   }
   plain := without_names(index: l.index, type_: payload)
+  range := refined_bounds(index: l.index, type_: payload)
+  if is_int(index: l.index, type_: plain) {
+    return int_wrapper(range)
+  }
   match integer_name(index: l.index, type_: plain) {
     Some(name) => if name != "usize" {
       match integer_kind(name) {
         Some(kind) => {
-          return integer_wrapper(kind)
+          return integer_wrapper(kind, range)
         },
         None => {},
       }
@@ -951,10 +957,45 @@ fn wrapper_of(l: Lowering, member: Key, payload: Expression) -> Wrapper {
   InBlock
 }
 
-/// How a sum's member that wraps a machine integer is held: in the member's word when the integer has at most 32 bits.
-fn integer_wrapper(_kind: IntegerKind) -> Wrapper {
+/// Whether a type is core's `Int`.
+fn is_int(index: Index, type_: Expression) -> Bool {
+  match type_.form {
+    Global { key } => key.module.package == "core"
+      && name_of(index, key) == "Int",
+    _ => false,
+  }
+}
+
+/// Whether every value in the range lies in `low ..= high`.
+fn within(range: Bounds, low, high: Int) -> Bool {
+  match (range.low, range.high) {
+    (Some(least), Some(most)) => low <= least && most <= high,
+    _ => false,
+  }
+}
+
+/// How a member that wraps an `Int` is held: its word itself, `2 * n + 1`, in the member's word when the refinement keeps that word in 32 signed bits.
+fn int_wrapper(range: Bounds) -> Wrapper {
+  if within(range, low: -1073741824, high: 1073741823) {
+    InWord { signed: true }
+  } else {
+    InBlock
+  }
+}
+
+/// The word of a small `Int` in the range `int_wrapper` holds in a word fits 32 signed bits.
+law int_word_fits(n: Int)
+  requires -1073741824 <= n <= 1073741823
+  holds -2147483648 <= 2 * n + 1 && 2 * n + 1 <= 2147483647
+
+/// How a sum's member that wraps a machine integer is held: in the member's word when the integer has at most 32 bits, or when its refinement keeps it in 32 bits, signed or not.
+fn integer_wrapper(_kind: IntegerKind, range: Bounds) -> Wrapper {
   if _kind.width <= 32 {
     InWord { signed: _kind.signed == 1 }
+  } else if within(range, low: -2147483648, high: 2147483647) {
+    InWord { signed: true }
+  } else if within(range, low: 0, high: 4294967295) {
+    InWord { signed: false }
   } else {
     InBlock
   }
@@ -5648,7 +5689,10 @@ fn lower_primitive(
           mut f,
           tag: ok_tag,
           value,
-          held: integer_wrapper(IntegerKind { width: wide, signed }),
+          held: integer_wrapper(
+            IntegerKind { width: wide, signed },
+            range: Bounds { low: None, high: None, apart: [] },
+          ),
         )
         effect(
           b: mut f.builder,
@@ -5691,7 +5735,10 @@ fn lower_primitive(
           mut f,
           tag: ok_tag,
           value,
-          held: integer_wrapper(IntegerKind { width: wide, signed }),
+          held: integer_wrapper(
+            IntegerKind { width: wide, signed },
+            range: Bounds { low: None, high: None, apart: [] },
+          ),
         )
         effect(
           b: mut f.builder,

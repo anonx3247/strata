@@ -1,0 +1,66 @@
+//! Refined integers in a member's word (SPEC.md 10.2): a refinement that keeps an integer in 32 bits leaves the rest of its word free, so `Some` of it, or a member of a sum of one's own, needs no block. `run --copies` shows no block made for them.
+
+use std.io.Console
+
+/// A digit.
+type Digit = Int where 0 <= it < 10
+
+/// A temperature in tenths of a degree, as a 64-bit machine integer.
+type Tenths = s64 where -100000 <= it <= 100000
+
+/// A count below 2^32, held unsigned.
+type Count = u64 where it < 4294967296
+
+/// A reading of a sensor.
+type Reading =
+  | Level(Digit)
+  | Heat(Tenths)
+  | Seen(Count)
+  | Silent
+
+/// The digit a character code stands for, if it is one.
+fn digit_of(_code: Int) -> Digit? {
+  if _code >= 48 && _code < 58 {
+    _code - 48
+  } else {
+    None
+  }
+}
+
+fn describe(_reading: Reading) -> String {
+  match _reading {
+    Level(level) => f"level {level}",
+    Heat(heat) => f"heat {heat}",
+    Seen(count) => f"seen {count}",
+    Silent => "silent",
+  }
+}
+
+fn main(cap console: Console) {
+  digits := [digit_of(55), digit_of(120), digit_of(48), digit_of(57)]
+  console.print(f"{digits}")
+  readings: []Reading = [
+    Level(3),
+    Heat(-100000),
+    Heat(100000),
+    Seen(4294967295),
+    Seen(0),
+    Silent,
+  ]
+  for reading in readings {
+    console.print(describe(reading))
+  }
+  console.print(
+    f"{Some(Level(9)) == Some(Level(9))} {Heat(5) == Heat(-5)} {Seen(1) == Seen(1)}",
+  )
+  mut total := 0
+  for code in [49, 50, 97, 51] {
+    match digit_of(code) {
+      Some(digit) => {
+        total += digit
+      },
+      None => {},
+    }
+  }
+  console.print(f"total {total}")
+}
