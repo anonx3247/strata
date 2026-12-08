@@ -8906,7 +8906,7 @@ fn arena_reads(mut state: State, position: usize, binding: LocalBinding) {
 }
 
 /// The variable a chain of field reads starts from: `x` of `x.f.g`.
-fn record_root(expression: Expression) -> Int? {
+fn record_root(expression: Expression) -> usize? {
   match expression.form {
     Local { binder } => binder,
     FieldAccess { record, .. } => record_root(expression: record),
