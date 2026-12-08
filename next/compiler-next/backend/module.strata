@@ -100,6 +100,7 @@ fn write_and_link(
     runtime_path,
     output,
     task_stack,
+    cap disk,
     cap process,
   ) {
     Ok(_) => (),
