@@ -106,6 +106,8 @@ pub type Operation =
   | WordConstant(Int)
   /// The address of the program's text at `text`: a block of a header word, the length in bytes, and the bytes.
   | TextAddress(usize)
+  /// The address of the program's integer at `integer`: an `Int` too large for a word, a block the program holds for its whole run.
+  | IntegerAddress(usize)
   /// The address of the function `function`.
   | FunctionAddress(String)
   /// WordArithmetic on two words that keeps the low 64 bits.
@@ -268,6 +270,8 @@ pub type Program = {
   pub functions: []Routine,
   pub externs: []ForeignFunction,
   pub texts: []String,
+  /// The non-negative integers literals write that a word can't hold, each made once, before the program runs.
+  pub integers: []Int,
   pub entry: String,
 }
 
@@ -386,6 +390,8 @@ fn instruction_fits(
     WordConstant(_) => instruction.gives == Word,
     TextAddress(text) => instruction.gives == Word
       && text < program.texts.len(),
+    IntegerAddress(integer) => instruction.gives == Word
+      && integer < program.integers.len(),
     FunctionAddress(function_) => instruction.gives == Word
       && signatures.contains(function_),
     WordArithmetic { left, right, .. } => instruction.gives == Word

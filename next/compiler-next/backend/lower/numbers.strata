@@ -154,11 +154,17 @@ fn int_primitive(_method: String) -> IntegerCall? {
 
 /// The decimal text of a natural number given as bytes, least significant first.
 pub fn decimal_of_bytes(_bytes: []u8) -> String {
+  f"{integer_of_bytes(_bytes)}"
+}
+
+/// The integer of a literal's bytes, least significant first.
+pub fn integer_of_bytes(_bytes: []u8) -> Int
+  ensures it >= 0 {
   mut value := 0
   for byte in _bytes.reversed() {
     value = value * 256 + Int(byte)
   }
-  f"{value}"
+  value
 }
 
 /// The methods of a machine integer type that lower to inline code.

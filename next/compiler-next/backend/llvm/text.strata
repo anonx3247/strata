@@ -44,6 +44,7 @@ use backend.mir.{
   LessOrEqualUnsigned,
   WordConstant,
   TextAddress,
+  IntegerAddress,
   FunctionAddress,
   WordArithmetic,
   Compare,
@@ -125,6 +126,24 @@ fn escaped_bytes(_text: String) -> String {
 fn text_constant(index: Int, text_: String) -> String {
   length := text_.byte_len()
   f"@text.{index} = private unnamed_addr constant \{ i64, i64, i64, [{length} x i8] \} \{ i64 -1, i64 0, i64 {length}, [{length} x i8] c\"{escaped_bytes(text_)}\" \}, align 8"
+}
+
+/// An `Int` block that is never freed (its count is -1, like a text's): the header word, the sign (0: integers literals write are not negative), the count of 32-bit limbs, then the limbs, least significant first.
+fn integer_constant(index: Int, value: Int) -> String
+  requires value >= 0 {
+  mut limbs: []String = []
+  mut rest := value
+  while rest > 0 {
+    mut limbs.push(f"i32 {rest % 4294967296}")
+    rest = rest / 4294967296
+  }
+  count := limbs.len()
+  if count % 2 == 1 {
+    mut limbs.push("i32 0")
+  }
+  room := limbs.len()
+  joined := join(parts: limbs, separator: ", ")
+  f"@integer.{index} = private unnamed_addr constant \{ i64, i64, i64, i64, [{room} x i32] \} \{ i64 -1, i64 0, i64 0, i64 {count}, [{room} x i32] [{joined}] \}, align 8"
 }
 
 fn operator_text(_operator: ArithmeticOperator) -> String {
@@ -229,6 +248,12 @@ fn instruction_lines(
       put_line(
         mut out,
         line: f"  {name} = ptrtoint ptr getelementptr (i8, ptr @text.{text}, i64 8) to i64",
+      )
+    },
+    IntegerAddress(integer) => {
+      put_line(
+        mut out,
+        line: f"  {name} = ptrtoint ptr getelementptr (i8, ptr @integer.{integer}, i64 8) to i64",
       )
     },
     FunctionAddress(function) => {
@@ -773,6 +798,11 @@ pub fn llvm_text(_program: Program) -> String {
   mut index := 0
   for text in _program.texts {
     put_line(mut out, line: text_constant(index, text_: text))
+    index += 1
+  }
+  index = 0
+  for integer in _program.integers {
+    put_line(mut out, line: integer_constant(index, value: integer))
     index += 1
   }
   put_line(mut out, line: "")
