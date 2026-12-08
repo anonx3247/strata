@@ -3391,7 +3391,7 @@ Every command behaves in one of two ways, decided when it starts:
 ### 14.3 Changing code
 
 **`edit [SELECTOR]`** writes code after checking it. A module file may also be changed by any editor or tool: the next read reprints and checks it (section 2.10), and `edit` is the way that checks before anything is written.
-- **Text piped in** (`strata edit shop < defs.st`): the definitions given replace those of the same names in the module, or are added, names matched in their own scopes (section 3.1). An import line given replaces that import.
+- **Text piped in** (`strata edit shop < definitions.txt`): the definitions given replace those of the same names in the module, or are added, names matched in their own scopes (section 3.1). An import line given replaces that import.
 - **At a terminal, with nothing piped in**: the selected definitions open in `$VISUAL`, else `$EDITOR`, as their canonical text. What is saved is the edit.
   - With no selector, a picker lists the package, each module and each definition (preview: its text); Enter opens the editor on the choice.
   - If the saved text doesn't check, the editor opens again on that text with the errors at the top as comments, each with its line. Saving the text unchanged, or quitting the editor without saving, gives up: nothing is written (exit 130).

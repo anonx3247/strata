@@ -1,6 +1,6 @@
-c/shapes.st: `point` is taken out, and 3 calls of it are written as its literal
-c/shapes.st: `circle` is taken out, and 1 calls of it are written as its literal
-c/shapes.st: `dot` is taken out, and 1 calls of it are written as its literal
+c/shapes.strata: `point` is taken out, and 3 calls of it are written as its literal
+c/shapes.strata: `circle` is taken out, and 1 calls of it are written as its literal
+c/shapes.strata: `dot` is taken out, and 1 calls of it are written as its literal
 //! Calls of functions that only build a value: `fix` writes each as its literal, by the bare name where it can import it, and as `shapes.Dot` where this module has a `Dot` of its own.
 
 use std.io.Console
