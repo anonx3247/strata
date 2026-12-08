@@ -210,7 +210,7 @@ punctuation = "<=>" | "==>" | "..." | "..=" | ".." | "|>" | "**" | "<<" | ">>"
 
 - The longest match wins: `a!=b` is `a`, `!=`, `b`, and `x..=y` is `x`, `..=`, `y`.
 - `..=` is a range only. `..` is a range (`a..b`, a slice with an open end `xs[..b]`), the rest of an open record type (`{ x: f64, .. }`) and a rest pattern (`[x, ..rest]`, `P { a, .. }`). Which one is decided by where it stands, never by types.
-- `**` is the power operator: `a ** b` is `Pow.pow(a, b)`, and `x**2` is `x`, `**`, `2` (section 2 gives its precedence).
+- `**` is the power operator: `a ** b` is `Pow.pow(a, b)`, its exponent always an integer (section 12.4), and `x**2` is `x`, `**`, `2` (section 2 gives its precedence).
 - `|>` is the pipe: `a |> f` is the call `f(a)` (section 2).
 - `...` is the spread: it puts a record's fields where fields are expected, in a call (`f(a, ...p)`) or in a record literal (`T { ...r, f: v }`, a record update).
 - `$`, `;`, `@`, `#`, `~`, `` ` ``, `'` and `\` outside a string are errors. No program can write a generated name. The tree tells generated nodes apart by their node ids and core forms (section 3).
@@ -3164,7 +3164,8 @@ contract Hash: Eq {
 - **Conversions** are core's one overload: `elaborate` picks the one for the argument's type, refinement included, as it picks an operator's impl, and the result type comes with it. They are named by the target type: `s8(x)` … `u64(x)`, `f16(x)`, `bf16(x)`, `f32(x)`, `f64(x)`, `Int(x)`, `Real(x)`. Each gives a plain value when every value of the argument's type fits (its refinement included), and `Result[_, OutOfRange]` otherwise (section 7.3).
 - Floats to integers: `truncated_s64(x)`, `rounded_s64(x)`, `floor_s64(x)`, `ceiling_s64(x)` and the same for every integer target, each a `Result[_, OutOfRange]`.
 - **Named arithmetic** on machine integers, for when overflow is wanted: `wrapping_add`, `wrapping_sub`, `wrapping_mul`, `saturating_add`, `saturating_sub`, `saturating_mul`, `checked_add`, … (giving `Option`), `rotate_left`, `rotate_right`, and `wrap_u8(x)` … to keep an integer's low bits.
-- On floats: `sqrt`, `abs`, `min`, `max`, `floor`, `ceiling`, `exp`, `ln`, `sin`, `cos` and the like, each with the obligation that its result is finite.
+- On floats: `sqrt`, `abs`, `min`, `max`, `floor` and `ceiling`, each with the obligation that its result is finite. There is no `exp`, `ln`, `sin`, `cos` or other transcendental function in core.
+- **Powers.** The exponent of `**` is an integer. On an integer type, `a ** n` needs `n >= 0`. On a float, `x ** n` (`n: Int`) is repeated multiplication by squaring, with each product rounded to the type; a negative `n` gives `1.0 / x ** -n`. A real or float exponent does not exist.
 - `/` and `%` on integers are Euclidean (section 7.3). `min(_a, _b)` and `max(_a, _b)` work on any `Ord`.
 
 ### 12.5 Text

@@ -39,6 +39,7 @@ use backend.mir.{
   Compare,
   Overflows,
   FloatRounded,
+  FloatFunction,
   FloatAdd,
   FloatSubtract,
   FloatMultiply,
@@ -257,6 +258,13 @@ fn instruction_lines(
       mut lines.push(f"  {name}.n = fptrunc double {name}.d to {narrow}")
       mut lines.push(f"  {name}.w = fpext {narrow} {name}.n to double")
       mut lines.push(f"  {name} = bitcast double {name}.w to i64")
+    },
+    FloatFunction { value, function } => {
+      mut lines.push(f"  {name}.d = bitcast i64 {value_name(value)} to double")
+      mut lines.push(
+        f"  {name}.r = call double @llvm.{function}.f64(double {name}.d)",
+      )
+      mut lines.push(f"  {name} = bitcast double {name}.r to i64")
     },
     BitWord(bit) => {
       mut lines.push(f"  {name} = zext i1 {value_name(bit)} to i64")
@@ -515,6 +523,9 @@ pub fn llvm_text(_program: Program) -> String {
         f"declare \{ i64, i1 \} @llvm.{sign}{name}.with.overflow.i64(i64, i64)",
       )
     }
+  }
+  for function in ["sqrt", "floor", "ceil"] {
+    mut lines.push(f"declare double @llvm.{function}.f64(double)")
   }
   mut lines.push("declare void @strata_dup(i64)")
   for line in count_lines() {
