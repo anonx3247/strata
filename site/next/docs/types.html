@@ -165,13 +165,10 @@ fn db_insert(val: DbType, row: Int, col: Int) {
 Where both types meet, the wrappers are required, and the wrong type is still refused.</aside>
 
 <h2 id="refinements">Refinements</h2>
-<p>Refinements allow you to specify constraints on your types, this
-means any value of said type is guaranteed to follow these constraints, and gives stronger guarantees
-when used in code. These checks are done at compile time when possible and left as
-runtime checks where they depend on runtime values.</p>
+<p>A refinement adds a constraint to a type: every value of the type is guaranteed to meet it, which gives the code using it stronger guarantees. The constraint is proven at compile time where possible, and checked at run time where it depends on values only known then.</p>
 <pre class="strata">type Positive = Int where it &gt; 0
 type Place = Int where it &gt;= 0</pre>
-<p>Here we can define a positive integer, but these constraints can be much more complex, e.g.</p>
+<p>Here you define a positive integer, and <code>Place</code>, an index that can't be negative, but constraints can be much more complex, e.g.:</p>
 <pre class="strata">fn is_prime(n: Int) -&gt; Bool {
   if n &lt; 2 {
     false
@@ -187,13 +184,12 @@ type Place = Int where it &gt;= 0</pre>
 
 type Prime = Int where is_prime(it)</pre>
 
-<h2 id="type-arguments">Type Arguments</h2>
-<p>Strata allows creating generic types, which take arguments,
-these can either be type arguments, which allows defining an abstract data structure:</p>
+<h2 id="type-arguments">Type arguments</h2>
+<p>Generic types take arguments. These can be types, which lets you define an abstract data structure:</p>
 <pre class="strata">type Pair[A, B] = { first: A, second: B }</pre>
-<p>or they can be small machine types or atoms, for example:</p>
-<pre class="strata">type FixedLenList[T, n: u32] = []T where len(it) == n</pre>
-<p>We'll get into more examples of generics when used for functions next.</p>
+<p>or values of small machine types or atoms, for example:</p>
+<pre class="strata">type Matrix[rows, cols: usize] = { cells: [rows * cols]f64 }</pre>
+<p>Generic functions are covered on the next page.</p>
 <nav class="pager"></nav>
 </article>
 <nav class="on-this-page"></nav>
