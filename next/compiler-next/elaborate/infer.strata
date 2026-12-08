@@ -3464,7 +3464,18 @@ fn call_function(
                 }
                 mut changed.push(binder)
               },
-              FieldAccess { .. } => (),
+              FieldAccess { record, .. } => match record_root(
+                expression: record,
+              ) {
+                Some(binder) => {
+                  for binding in state.locals {
+                    if binding.binder == binder {
+                      arena_writes(mut state, position, binding)
+                    }
+                  }
+                },
+                None => (),
+              },
               _ => report(
                 mut state,
                 position,
@@ -8530,7 +8541,7 @@ fn spawned(
   if state.lambda_depth > 0 && state.scopes == state.lambda_scopes {
     state.lambda_spawns = true
   }
-  size_type := named(state.core.int)
+  size_type := named(state.core.bytes)
   place_type := named(state.core.placement)
   stack_ := match stack {
     Some(size) => Some(check(mut state, written: size, expected: size_type)),
@@ -8891,6 +8902,15 @@ fn arena_reads(mut state: State, position: usize, binding: LocalBinding) {
       return
     }
     level += 1
+  }
+}
+
+/// The variable a chain of field reads starts from: `x` of `x.f.g`.
+fn record_root(expression: Expression) -> Int? {
+  match expression.form {
+    Local { binder } => binder,
+    FieldAccess { record, .. } => record_root(expression: record),
+    _ => None,
   }
 }
 

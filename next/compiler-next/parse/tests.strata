@@ -207,7 +207,7 @@ integration test every_sample_of_next_examples_parses(cap disk: Files) {
   assert names.len() >= 6
   mut problems: []String = []
   for sample in names {
-    if sample.ends_with(".st") {
+    if sample.ends_with(".strata") {
       text := disk.read("../examples/" + sample) except ""
       problem := problem_of(text)
       if text == "" || problem != "" {

@@ -54,7 +54,7 @@ use elaborate.patterns.{
 }
 use package.current.load_package
 
-/// A module's text, at the path of its file in its package (folders, then the file's name without `.st`).
+/// A module's text, at the path of its file in its package (folders, then the file's name without `.strata`).
 pub type Source = { pub path: []String, pub text: String }
 
 /// What stops each sample of a folder from elaborating as a one-module
@@ -170,22 +170,22 @@ pub fn problem_lines(
   lines
 }
 
-/// The texts of the `.st` files of a folder, each a module named after its
+/// The texts of the `.strata` files of a folder, each a module named after its
 /// file.
 pub fn sources_in(_folder: String, cap disk: Files) -> []Source {
   mut sources: []Source = []
   for name in disk.list(_folder) except [] {
-    if name.ends_with(".st") {
+    if name.ends_with(".strata") && !name.starts_with(".") {
       text := disk.read(_folder + "/" + name) except ""
       mut sources.push(
-        Source { path: [name.slice(from: 0, to: name.byte_len() - 3)], text },
+        Source { path: [name.slice(from: 0, to: name.byte_len() - 7)], text },
       )
     }
   }
   sources
 }
 
-/// The texts of the `.st` files under a folder and its folders, each at the
+/// The texts of the `.strata` files under a folder and its folders, each at the
 /// path of its file.
 pub fn sources_under(
   folder: String,
@@ -195,6 +195,9 @@ pub fn sources_under(
   mut sources: []Source = []
   for name in disk.list(folder) except [] {
     file := folder + "/" + name
+    if name.starts_with(".") {
+      continue
+    }
     if disk.is_folder(file) {
       if inside.len() < 8 {
         for source in sources_under(
@@ -205,11 +208,11 @@ pub fn sources_under(
           mut sources.push(source)
         }
       }
-    } else if name.ends_with(".st") {
+    } else if name.ends_with(".strata") {
       text := disk.read(file) except ""
       mut sources.push(
         Source {
-          path: inside + [name.slice(from: 0, to: name.byte_len() - 3)],
+          path: inside + [name.slice(from: 0, to: name.byte_len() - 7)],
           text,
         },
       )

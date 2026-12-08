@@ -465,8 +465,7 @@ fn load_listed(
         ],
       )
     }
-    if disk.exists(folder + "/" + dependency.name + ".st")
-      || disk.exists(folder + "/" + dependency.name + ".strata")
+    if disk.exists(folder + "/" + dependency.name + ".strata")
       || disk.is_folder(folder + "/" + dependency.name)
         && !disk.exists(folder + "/" + dependency.name + "/strata.toml") {
       return Err(

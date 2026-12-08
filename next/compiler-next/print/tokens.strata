@@ -530,7 +530,7 @@ integration test the_laws_of_section_1_11_hold_over_the_examples(
   names := disk.list("../examples") except []
   assert names.len() >= 6
   for name in names {
-    if name.ends_with(".st") {
+    if name.ends_with(".strata") {
       bytes := disk.read_bytes("../examples/" + name) except []
       assert bytes.len() > 0
       assert lex_bytes(bytes) is Ok(_)

@@ -64,6 +64,7 @@ pub type CoreKeys = {
   pub task: Key, // tasks and channels (SPEC.md 12.8)
   pub panic_type: Key,
   pub placement: Key,
+  pub bytes: Key, // a size of memory: a spawn's stack
   pub sender: Key,
   pub receiver: Key,
   pub reply: Key,
@@ -215,6 +216,7 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
     name: "Placement",
     mut missing,
   )
+  bytes := lookup(world: _world, module: "task", name: "Bytes", mut missing)
   sender := lookup(
     world: _world,
     module: "channel",
@@ -488,6 +490,7 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
     task,
     panic_type,
     placement,
+    bytes,
     sender,
     receiver,
     reply,

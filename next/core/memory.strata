@@ -1,5 +1,6 @@
 //! Ownership asked for (SPEC.md 10.7, to try; 12.9), and the laws of memory (10.8) over `run_model`: stated. The runtime keeps them by giving each task a heap of its own, a value that crosses as blocks copied for the task that takes it, and frozen blocks a count that is never changed; the examples run with every freed block poisoned and no block left at the end.
 
+use runtime.{runtime_allocate, runtime_load, runtime_store, runtime_copy_words}
 use run_model.{
   Run,
   Time,
@@ -11,6 +12,9 @@ use run_model.{
   reaches,
   points_to,
   inside,
+  arena_running,
+  written_by,
+  count_changed,
   is_frozen,
   is_static,
   WeakLink,
@@ -55,6 +59,17 @@ law arenas_closed(run: Run, region: ArenaId, outside, within: Block, at: Time)
     && inside(run, block: within, arena_: region)
   holds !points_to(run, from: outside, to: within, at)
 
+/// An arena's body writes nothing outside it.
+law arena_sealed(run: Run, region: ArenaId, outside: Block, at: Time)
+  requires arena_running(run, arena_: region, at)
+    && !inside(run, block: outside, arena_: region)
+  holds !written_by(run, block: outside, arena_: region, at)
+
+/// No block made in an arena is ever counted.
+law arena_counts_nothing(run: Run, region: ArenaId, made: Block, at: Time)
+  requires inside(run, block: made, arena_: region)
+  holds !count_changed(run, block: made, at)
+
 /// Frozen blocks reach only frozen and static blocks.
 law frozen_closed(run: Run, shared, target: Block, at: Time)
   requires is_frozen(run, block: shared)
@@ -76,3 +91,56 @@ law freezing_keeps_values[T: Eq](value: T, run: Run, original: Block, at: Time)
         kept == value
       }
     }
+
+/// The counts an arena's inputs had before it began (SPEC.md 10.3), in a block of the arena's own: how many words are used, the room, and the buffer of pairs (a block, its count).
+pub fn arena_inputs_start() -> s64 {
+  saved := runtime_allocate(3)
+  _ := runtime_store(address: saved, offset: 0, value: 0)
+  _ := runtime_store(address: saved, offset: 1, value: 32)
+  _ := runtime_store(address: saved, offset: 2, value: runtime_allocate(32))
+  saved
+}
+
+/// Takes a block of an arena's input out of counting until the arena's end, its count kept in `saved`: 1 when its words are to be walked; 0 for a word that is no block and a block counted nowhere (static, frozen, shared, an arena's, or taken already).
+pub fn arena_input_block(value, saved: s64 where it != 0) -> s64 {
+  if value % 2 != 0 || value < 1048576 {
+    return 0
+  }
+  count := runtime_load(address: value - 8, offset: 0)
+  if count <= 0 {
+    return 0
+  }
+  used := runtime_load(address: saved, offset: 0)
+  room := runtime_load(address: saved, offset: 1)
+  mut buffer := runtime_load(address: saved, offset: 2)
+  if used + 2 > room >= 0 && room <= 1000000000000 {
+    larger := runtime_allocate(room * 2)
+    _ := runtime_copy_words(to: larger, from: buffer, count: used)
+    _ := runtime_store(address: saved, offset: 1, value: room * 2)
+    _ := runtime_store(address: saved, offset: 2, value: larger)
+    buffer = larger
+  }
+  _ := runtime_store(address: buffer, offset: used, value)
+  _ := runtime_store(address: buffer, offset: used + 1, value: count)
+  _ := runtime_store(address: saved, offset: 0, value: used + 2)
+  _ := runtime_store(address: value - 8, offset: 0, value: -1)
+  1
+}
+
+/// Gives each block an arena's inputs reach the count it had before the arena began.
+pub fn arena_inputs_restore(saved: s64 where it != 0) -> s64 {
+  used := runtime_load(address: saved, offset: 0)
+  buffer := runtime_load(address: saved, offset: 2)
+  mut at: s64 = 0
+  while at + 1 < used
+    invariant at >= 0 {
+    block := runtime_load(address: buffer, offset: at)
+    _ := runtime_store(
+      address: block - 8,
+      offset: 0,
+      value: runtime_load(address: buffer, offset: at + 1),
+    )
+    at += 2
+  }
+  0
+}

@@ -2357,7 +2357,7 @@ total := scope {
 
 - `scope { body }` runs its body, then waits until every task spawned in it has ended. Its value is the body's.
 - `spawn e` starts a task that evaluates `e`, and gives its handle, a `Task[T]` where `T` is `e`'s type. A `spawn` must be written inside a `scope` block of the same function, a lambda's body included, so a task never outlives the call that started its scope. A helper that sets up a long-lived task (an actor, a pool) returns its parts, and its caller writes the `spawn` (section 9.6).
-- A task has its own stack (section 9.10), of the program's size or the one a spawn asks for: `spawn(stack: stack_size_from_mebibytes(64)) search(tree)` (section 2.6). Where it runs is the runtime's choice, or the one a spawn asks for with `on:` (section 9.9).
+- A task has its own stack (section 9.10), of the program's size or the one a spawn asks for: `spawn(stack: mebibytes(64)) search(tree)` (section 2.6). Where it runs is the runtime's choice, or the one a spawn asks for with `on:` (section 9.9).
 - `await h` waits for the task and gives its value. `await` on a tuple or a list of handles waits for all of them and gives a tuple or list of their values, in the same order.
 - A handle can't leave its scope: it can't be returned from it, stored in a value made outside it, or captured by another task. A task never awaited still runs to its end before its scope ends, and its value is dropped.
 - A spawned expression is a body of its own. `return`, `!` and `?` in it end the task with that value; `break` and `continue` can't leave it.
@@ -2536,13 +2536,13 @@ type Placement =
 - `Here`: the spawner's carrier. Tasks that mostly talk to each other ask for it: a round trip between two tasks on one carrier costs about 0.2 µs, between two carriers 9 to 13 µs on macOS under load (about 4 µs on a quiet machine, up to 160 µs in a Linux VM). A task that answers one request and ends, such as std.http's handler, is spawned `Here`.
 - `Carrier(i)`: carrier `i` modulo `carrier_count()`, the number of carriers. `Carrier(0)` is the program's main thread. `map_parallel` cuts its list into `carrier_count()` parts and places part `i` on carrier `i`.
 - `OwnThread`: a new OS thread that runs only this task. Every call the task makes runs in place on that thread, `blocking` ones included (section 9.13). It is for a C library that both waits and keeps state per thread, such as an embedded interpreter: an actor serving it is spawned `on: OwnThread`. Such a task costs a thread. A `Here` spawn from an `OwnThread` task is placed as `Anywhere`.
-- The options combine (`spawn(on: Here, stack: stack_size_from_mebibytes(1))`), and `supervised spawn(on: p) e` takes them too.
+- The options combine (`spawn(on: Here, stack: mebibytes(1))`), and `supervised spawn(on: p) e` takes them too.
 - Once placed, a task never moves. Under `strata test`, every task runs on the test's one carrier, so that the seed alone decides the order (section 9.7), except an `OwnThread` task, which keeps its thread: what it receives and sends crosses the carrier in the order the seed gives.
 
 ### 9.10 Stacks
 
 - A task's stack is reserved with `mmap` and a guard page below it. Pages are committed only when touched, so an idle task costs one page (16 KB on Apple silicon) and about 1 KB of records.
-- Its size is the program's (`task_stack` under `[run]` in `strata.toml`, in bytes or as `"8 MiB"`, 8 MiB by default; the environment variable `STRATA_TASK_STACK` overrides it) or the spawn's (`spawn(stack: stack_size_from_mebibytes(64))`). It costs address space, and memory only as deep as the task goes. It never grows or moves: frames can't be moved while C may hold pointers into them.
+- Its size is the program's (`task_stack` under `[run]` in `strata.toml`, in bytes or as `"8 MiB"`, 8 MiB by default; the environment variable `STRATA_TASK_STACK` overrides it) or the spawn's (`spawn(stack: mebibytes(64))`). It costs address space, and memory only as deep as the task goes. It never grows or moves: frames can't be moved while C may hold pointers into them.
 - A touch of the guard page is a stack overflow: the signal is taken on the carrier's own signal stack and becomes a panic of the task (section 9.2).
 - Up to 256 freed stacks are kept per carrier for reuse.
 - Switching tasks saves and restores the registers a call must keep: a short assembly routine per architecture. On x86-64 it also saves MXCSR and the x87 control word, which the System V ABI makes callee-saved. It doesn't use `ucontext`. Only stacks of the program's size are kept for reuse.
@@ -3391,7 +3391,7 @@ Every command behaves in one of two ways, decided when it starts:
 ### 14.3 Changing code
 
 **`edit [SELECTOR]`** writes code after checking it. A module file may also be changed by any editor or tool: the next read reprints and checks it (section 2.10), and `edit` is the way that checks before anything is written.
-- **Text piped in** (`strata edit shop < defs.st`): the definitions given replace those of the same names in the module, or are added, names matched in their own scopes (section 3.1). An import line given replaces that import.
+- **Text piped in** (`strata edit shop < definitions.txt`): the definitions given replace those of the same names in the module, or are added, names matched in their own scopes (section 3.1). An import line given replaces that import.
 - **At a terminal, with nothing piped in**: the selected definitions open in `$VISUAL`, else `$EDITOR`, as their canonical text. What is saved is the edit.
   - With no selector, a picker lists the package, each module and each definition (preview: its text); Enter opens the editor on the choice.
   - If the saved text doesn't check, the editor opens again on that text with the errors at the top as comments, each with its line. Saving the text unchanged, or quitting the editor without saving, gives up: nothing is written (exit 130).

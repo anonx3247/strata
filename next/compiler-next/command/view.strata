@@ -495,7 +495,7 @@ fn module_text(options: Options, cap disk: Files) -> String? {
 }
 
 /// `view --split DIR` (SPEC.md 14.2): each module of the package printed
-/// to `DIR/PATH.st`, a folder's own module to `DIR/PATH/module.st`, the
+/// to `DIR/PATH.strata`, a folder's own module to `DIR/PATH/module.strata`, the
 /// package read once. The files are for reading and searching: nothing
 /// reads them back.
 fn split_view(
@@ -519,9 +519,9 @@ fn split_view(
     }
     place := join(parts: [folder] + member.path.path, separator: "/")
     file := if is_folder {
-      place + "/module.st"
+      place + "/module.strata"
     } else {
-      place + ".st"
+      place + ".strata"
     }
     parts := file.split("/")
     match disk.make_folder(
@@ -616,12 +616,6 @@ fn program_around(
     }
     file := module_file(folder, path, cap disk)
     if !disk.exists(file) {
-      // a folder that is only a prefix, or a module still text
-      if disk.exists(
-        folder + "/" + join(parts: path.path, separator: "/") + ".st",
-      ) {
-        return None
-      }
       continue
     }
     match fresh_module(folder, path, cap disk) {

@@ -252,6 +252,21 @@ pub fn is_static(run: Run, block: Block) -> Bool {
   ?primitive
 }
 
+/// Whether an arena's body runs at a time.
+pub fn arena_running(run: Run, arena_: ArenaId, at: Time) -> Bool {
+  ?primitive
+}
+
+/// Whether an arena's body writes a word of a block at a time.
+pub fn written_by(run: Run, block: Block, arena_: ArenaId, at: Time) -> Bool {
+  ?primitive
+}
+
+/// Whether a block's count is changed at a time.
+pub fn count_changed(run: Run, block: Block, at: Time) -> Bool {
+  ?primitive
+}
+
 /// The count of a block at a time.
 pub fn count_at(run: Run, block: Block, at: Time) -> s64 {
   ?primitive
