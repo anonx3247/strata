@@ -1151,7 +1151,7 @@ static void *ticker(void *given) {
 // ---- stalls (9.13): a time-slice request still pending one look of the ticker later ----
 
 typedef struct {
-  char place[160];
+  char place[160], spawned[160];
   int64_t count, steps;
 } Stall;
 static Stall stalls[64];
@@ -1164,18 +1164,22 @@ static void place_of(void **frames, int count, char *place, size_t room) {
   snprintf(place, room, "%s", program_frames(frames, count, names, 1) ? names[0] : "?");
 }
 
+// A stall is noted where its task asks for attention, in the routine that held the carrier, with the site that spawned the task.
 static void stall_note(Carrier *c, int64_t steps) {
-  (void)c;
   void *frames[16];
-  char place[160];
+  char place[160], spawned[160] = "";
   place_of(frames, backtrace(frames, 16), place, sizeof place);
+  Task *task = __atomic_load_n(&c->current, __ATOMIC_RELAXED);
+  Dl_info info;
+  if (task && task->spawn_site && routine_at((char *)task->spawn_site - 1, &info) && info.dli_sname) snprintf(spawned, sizeof spawned, "%s", shown(info.dli_sname));
   pthread_mutex_lock(&report_lock);
   int at = 0;
-  while (at < stall_count && strcmp(stalls[at].place, place) != 0) at++;
+  while (at < stall_count && (strcmp(stalls[at].place, place) != 0 || strcmp(stalls[at].spawned, spawned) != 0)) at++;
   if (at < 64) {
     if (at == stall_count) {
       stall_count++;
       snprintf(stalls[at].place, sizeof stalls[at].place, "%s", place);
+      snprintf(stalls[at].spawned, sizeof stalls[at].spawned, "%s", spawned);
     }
     stalls[at].count++;
     stalls[at].steps += steps;
@@ -1185,7 +1189,10 @@ static void stall_note(Carrier *c, int64_t steps) {
 
 static void report_stalls(void) {
   for (int at = 0; at < stall_count; at++) {
-    fprintf(stderr, "stall: %s held its carrier %lld time%s past a time slice, %lld ms in all\n", stalls[at].place, (long long)stalls[at].count, stalls[at].count == 1 ? "" : "s", (long long)stalls[at].steps * (TICK_NANOSECONDS / 1000000));
+    fprintf(stderr, "stall: %s", stalls[at].place);
+    if (stalls[at].spawned[0]) fprintf(stderr, " (a task spawned in %s)", stalls[at].spawned);
+    else fprintf(stderr, " (the program's first task)");
+    fprintf(stderr, " held its carrier %lld time%s past a time slice, %lld ms in all\n", (long long)stalls[at].count, stalls[at].count == 1 ? "" : "s", (long long)stalls[at].steps * (TICK_NANOSECONDS / 1000000));
   }
   if (stall_count == 0) fprintf(stderr, "stalls: none\n");
 }
@@ -1193,25 +1200,36 @@ static void report_stalls(void) {
 // ---- copies between tasks (9.6, 10.5) ----
 
 typedef struct {
-  char place[160];
+  char place[160], type[160];
   const char *what;
   int64_t count, bytes, moved;
 } Copies;
 static Copies copies[256];
 static int copies_count;
 
-static void copy_note(const char *what, size_t bytes, size_t moved) {
+// A copy is noted by what made it, its place, and its type: the name of the routine that copied it.
+static void copy_note(const char *what, word copy, size_t bytes, size_t moved) {
   void *frames[16];
-  char place[160];
+  char place[160], type[160] = "?";
   place_of(frames, backtrace(frames, 16), place, sizeof place);
+  Dl_info info;
+  if (routine_at((void *)copy, &info) && info.dli_sname) {
+    const char *name = shown(info.dli_sname);
+    size_t length = strlen(name);
+    if (strncmp(name, "strata$copy<", 12) == 0 && length > 13) snprintf(type, sizeof type, "%.*s", (int)(length - 13), name + 12);
+    else if (strcmp(name, "strata_copy_closure") == 0) snprintf(type, sizeof type, "a task's captures");
+    else if (strcmp(name, "strata_copy_leaf") == 0) snprintf(type, sizeof type, "a block of plain words");
+    else snprintf(type, sizeof type, "%s", name);
+  }
   pthread_mutex_lock(&report_lock);
   int at = 0;
-  while (at < copies_count && (copies[at].what != what || strcmp(copies[at].place, place) != 0)) at++;
+  while (at < copies_count && (copies[at].what != what || strcmp(copies[at].place, place) != 0 || strcmp(copies[at].type, type) != 0)) at++;
   if (at < 256) {
     if (at == copies_count) {
       copies_count++;
       copies[at].what = what;
       snprintf(copies[at].place, sizeof copies[at].place, "%s", place);
+      snprintf(copies[at].type, sizeof copies[at].type, "%s", type);
     }
     copies[at].count++;
     copies[at].bytes += (int64_t)bytes;
@@ -1222,7 +1240,7 @@ static void copy_note(const char *what, size_t bytes, size_t moved) {
 
 static void report_copies(void) {
   for (int at = 0; at < copies_count; at++) {
-    fprintf(stderr, "copies: %lld at %s in %s, %lld bytes copied in all", (long long)copies[at].count, copies[at].what, copies[at].place, (long long)copies[at].bytes);
+    fprintf(stderr, "copies: %lld of %s at %s in %s, %lld bytes copied in all", (long long)copies[at].count, copies[at].type, copies[at].what, copies[at].place, (long long)copies[at].bytes);
     if (copies[at].moved > 0) fprintf(stderr, ", %lld bytes moved with no copy", (long long)copies[at].moved);
     fprintf(stderr, "\n");
   }
@@ -1450,7 +1468,7 @@ static Message message_of(word value, word copy, const char *what) {
   n->copy_to = &message;
   message.root = ((word (*)(word))copy)(value);
   n->copy_to = outer;
-  if (copies_on && message.blocks > 0) copy_note(what, (message.words - message.moved) * 8, message.moved * 8);
+  if (copies_on && message.blocks > 0) copy_note(what, copy, (message.words - message.moved) * 8, message.moved * 8);
   return message;
 }
 

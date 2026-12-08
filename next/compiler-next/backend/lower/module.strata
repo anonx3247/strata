@@ -236,6 +236,7 @@ use backend.lower.types.{
   substituted_in,
   without_names,
   type_key,
+  type_key_naming,
   type_arguments,
   record_fields,
   field_offset,
@@ -1175,12 +1176,13 @@ fn request_generated(
   stem: String,
   subject: Expression,
   kind: InstanceKind,
+  key_name: (Key) -> String = key_text,
 ) -> String {
   module := l.module
   request(
     mut l,
     instance: Instance {
-      name: stem + "<" + type_key(subject) + ">",
+      name: stem + "<" + type_key_naming(subject, key_name) + ">",
       home: Home {
         module,
         top: Definition {
@@ -3817,12 +3819,16 @@ fn copy_routine(mut l: Lowering, release: String) -> String {
     return "strata_resource_copy"
   }
   match l.released.get(release) {
-    Some(subject) => request_generated(
-      mut l,
-      stem: "strata$copy",
-      subject,
-      kind: CopyInstance { subject },
-    ),
+    Some(subject) => {
+      index := l.index
+      request_generated(
+        mut l,
+        stem: "strata$copy",
+        subject,
+        kind: CopyInstance { subject },
+        key_name: key -> f"{module_text(key.module)}.{name_of(index, key)}#{key.id}",
+      )
+    },
     None => {
       report(
         mut l,
