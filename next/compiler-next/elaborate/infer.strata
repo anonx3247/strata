@@ -5893,6 +5893,7 @@ fn lambda(
       },
     )
   }
+  hold_replies(mut state, locals_before: mark)
   value := match wanted_result {
     Some(result) => Typed {
       expression: check(mut state, written: body, expected: result),
@@ -6386,6 +6387,7 @@ fn statement_node(mut state: State, written: WrittenStatement) -> Statement {
         locals_before: locals_before_pattern,
         iterable,
       )
+      hold_replies(mut state, locals_before: locals_before_pattern)
       mut stored_invariants: []Expression = []
       for invariant_ in invariants {
         expected_2 := boolean(state)
@@ -9106,7 +9108,7 @@ fn is_reply(state: State, declared: Type) -> Bool {
 }
 
 /// Starts following the `Reply` variables a pattern just bound, so that a second `send` is refused.
-fn hold_replies(mut state: State, locals_before: Int) {
+pub fn hold_replies(mut state: State, locals_before: Int) {
   mut place := locals_before
   for binding in state.locals.drop(locals_before) {
     if is_reply(state, declared: binding.type_) {
