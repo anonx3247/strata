@@ -90,7 +90,7 @@ fn settle_form(context: SettleContext, form: ExpressionForm) -> ExpressionForm {
       if key.module != deferred_module() {
         return form
       }
-      match context.slots.get(key.id - 1) {
+      match context.slots.get(wrap_usize(key.id - 1)) {
         Some(declared) => type_expression(
           core: context.core,
           binders: context.binders,
@@ -105,14 +105,14 @@ fn settle_form(context: SettleContext, form: ExpressionForm) -> ExpressionForm {
         if definition.module != deferred_module() {
           return form
         }
-        match context.targets.get(definition.id - 1) {
+        match context.targets.get(wrap_usize(definition.id - 1)) {
           Some(Some(found)) => {
             mut settled_arguments: []Argument = []
             for argument in arguments {
               mut settled_arguments.push(
                 Argument {
                   parameter: found.parameters.get(
-                    argument.parameter.id - 1,
+                    wrap_usize(argument.parameter.id - 1),
                   ) or argument.parameter,
                   value: argument.value,
                 },
@@ -141,7 +141,7 @@ fn settle_typed(context: SettleContext, typed: Expression?) -> Expression? {
         if marker.type_ is Some(_) {
           return typed
         }
-        match context.slots.get(id - 1) {
+        match context.slots.get(wrap_usize(id - 1)) {
           Some(declared) => settle_expression(
             context,
             expression: type_expression(

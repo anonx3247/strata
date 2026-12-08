@@ -1872,7 +1872,7 @@ fn value_inside(
           function: "prepend",
           arguments: [
             Name("Integer"),
-            Number(Int(text.byte_at(position))),
+            Number(Int(text.byte_at(wrap_usize(position)))),
             bytes,
           ],
         )

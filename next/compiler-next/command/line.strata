@@ -590,7 +590,7 @@ pub fn normal_path(_path: String) -> String {
     if part == "." || part == "" && kept.len() > 0 {
       continue
     }
-    last := kept.get(kept.len().to_int() - 1) or ""
+    last := kept.last() or ""
     if part == ".." && kept.len() > 0 && last != ".." && last != "" {
       _ := mut kept.pop()
     } else {

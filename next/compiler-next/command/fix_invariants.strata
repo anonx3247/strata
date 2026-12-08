@@ -597,7 +597,7 @@ fn with_clauses(
   mut number := loops.len().to_int() - 1
   while number >= 0 {
     found := loops[number]
-    clauses := chosen.get(number) or []
+    clauses := chosen.get(wrap_usize(number)) or []
     number -= 1
     if clauses.len() == 0 {
       continue

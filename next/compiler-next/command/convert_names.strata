@@ -349,7 +349,7 @@ fn names_written_in(
     match imported {
       WholeModule { module: module_, alias } => mut found.push(
         alias or {
-          module_.path.get(module_.path.len().to_int() - 1) or module_.package
+          module_.path.last() or module_.package
         },
       ),
       Names { names, .. } => {
@@ -373,9 +373,7 @@ fn names_written_in(
         WholeModule { module: module_, alias } => if module_ == key.module {
           mut found.push(
             alias or {
-              module_.path.get(
-                module_.path.len().to_int() - 1,
-              ) or module_.package
+              module_.path.last() or module_.package
             },
           )
         },

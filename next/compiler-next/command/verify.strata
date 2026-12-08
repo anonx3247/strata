@@ -677,7 +677,7 @@ pub fn verify_packages(
           new: name,
         )
         if json {
-          node := match decided.get(position) {
+          node := match decided.get(wrap_usize(position)) {
             Some(line) => line.node,
             None => 0,
           }

@@ -148,7 +148,7 @@ pub fn rename(
       [Unplaced { message: f"{selector}: there is a `{new}` there already" }],
     )
   }
-  old_ := parts.get(parts.len().to_int() - 1) or ""
+  old_ := parts.last() or ""
   id := found or {
     return Err(
       [
@@ -274,7 +274,7 @@ fn plain(_place: String) -> String {
   }
   rest: String = _place.slice(from: 5, to: _place.byte_len())
   parts := rest.split(" for ")
-  parts.get(parts.len().to_int() - 1) or rest
+  parts.last() or rest
 }
 
 /// A module with `new` as the name of `key`, when the key is its own.
