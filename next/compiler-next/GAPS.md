@@ -73,6 +73,7 @@ Open:
 8. **`derive`** of `Eq`, `Hash`, `Debug` and `Display` is refused: they are built in for every type (SPEC.md 6.6). A derive of another trait (`derive Ord`, `derive Add for distinct type`) is reported as not built; derives with exceptions are not built.
 9. **A law's proof in an impl** (`law name by …`) is reported as not built.
 10. (built) The underscore rule (5.6): a leading `_` is refused on a field, a variable, a function, a constant, a law, a test, a module and a package.
+11. **An impl over a type parameter bound by a named sum, in core** (`impl[T: FixedWidth] Add for T`, with `type FixedWidth = s8 | … | usize` in numbers.strata) is not read into core's world: `read_definition` fails with "a type that names a local which is no type parameter" for each such impl. The same bound written inline (`T: s8 | u8 | …`) reads, and so does a named sum bound in a user package. Elaborate reports every read failure of both passes.
 
 ## Capabilities and mocks (6.9, 6.10)
 
