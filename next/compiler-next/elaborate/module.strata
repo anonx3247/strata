@@ -94,6 +94,7 @@ use elaborate.world.{
   TypeFunction,
   TypeRefined,
   TypeGeneric,
+  TypeValue,
   TypeVariable,
   FunctionInfo,
   TypeInfo,
@@ -1343,6 +1344,7 @@ fn mark_uses(
   mut marks: []Int,
 ) {
   match declared {
+    TypeValue { .. } => (),
     TypeGeneric { index } => if index >= 0 && index < marks.len() {
       before := marks.get(index) or 0
       marks[index] = if before == position || before == 0 {
@@ -2147,6 +2149,7 @@ fn named_in(declared: Type, mut found: []Key) {
       named_in(declared: result, mut found)
     },
     TypeRefined { base, .. } => named_in(declared: base, mut found),
+    TypeValue { .. } => (),
     TypeGeneric { .. } => (),
     TypeVariable { .. } => (),
   }
