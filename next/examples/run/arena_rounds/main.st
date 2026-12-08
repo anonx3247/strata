@@ -14,7 +14,7 @@ fn lengths(rounds: Int) -> Int {
         at += 1
       }
       for row in rows {
-        total += row[0].byte_len()
+        total += row[0].byte_len().to_int()
       }
     }
     round += 1

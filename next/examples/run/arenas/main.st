@@ -37,7 +37,7 @@ fn main(cap console: Console) {
         continue
       }
       label := f"{names[0]} {names[1]} {rounds}"
-      mut lengths.push(label.byte_len())
+      mut lengths.push(label.byte_len().to_int())
     }
   }
   console.print(f"{len(names)} names read, {len(lengths)} lengths kept, the last {lengths[3]}")

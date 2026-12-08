@@ -606,11 +606,15 @@ impl[K, V] Dict[K, V] {
         mut self.held_values.put(index: at, item: value)
       },
       None => {
-      table := table_with_room(keys: self.held_keys, table: self.table)
-      fill_slot(slots: table, hash: hash_of(key), index: self.held_keys.length)
-      mut self.held_keys.push(key)
-      mut self.held_values.push(value)
-      self.table = table
+        table := table_with_room(keys: self.held_keys, table: self.table)
+        fill_slot(
+          slots: table,
+          hash: hash_of(key),
+          index: self.held_keys.length,
+        )
+        mut self.held_keys.push(key)
+        mut self.held_values.push(value)
+        self.table = table
       },
     }
   }
@@ -623,15 +627,15 @@ impl[K, V] Dict[K, V] {
   pub fn remove(mut self, _key: K) {
     match self.place(_key) {
       Some(at) => {
-      mut keys := self.held_keys
-      mut values := self.held_values
-      mut keys.remove(at)
-      mut values.remove(at)
-      self = DictOf {
-        held_keys: keys,
-        held_values: values,
-        table: table_with_room(keys, table: value_of(0)),
-      }
+        mut keys := self.held_keys
+        mut values := self.held_values
+        mut keys.remove(at)
+        mut values.remove(at)
+        self = DictOf {
+          held_keys: keys,
+          held_values: values,
+          table: table_with_room(keys, table: value_of(0)),
+        }
       },
       None => {},
     }
@@ -767,7 +771,7 @@ impl[I: Integer] Finite for Range[I] {
 impl[I: Integer + Ord] Range[I] {
   /// Whether the range holds a number.
   pub fn contains(self, _number: I) -> Bool {
-    self.start <= _number && _number < self.end
+    self.start <= _number < self.end
   }
   /// Whether a test holds of every number of the range.
   pub fn all(self, _test: (I) -> Bool) -> Bool {

@@ -21,7 +21,7 @@ fn sum(_numbers: List[Int]) -> Int {
 fn longest(words: List[String], at_least: Int) -> Int {
   mut count := 0
   for word in words {
-    if word.byte_len() >= at_least {
+    if word.byte_len().to_int() >= at_least {
       count += 1
     }
   }

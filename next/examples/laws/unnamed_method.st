@@ -37,7 +37,7 @@ impl Tidy for Crate {
     }
   }
   fn count(self) -> Int {
-    self.items.len()
+    self.items.len().to_int()
   }
   fn tidied(self) -> Crate {
     Crate { items: put_back(items: self.items) }

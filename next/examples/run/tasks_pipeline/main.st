@@ -10,7 +10,7 @@ fn produce(words: List[String], out: Sender[String]) {
 
 fn measure(texts: Receiver[String], out: Sender[(String, Int)]) {
   for text in texts {
-    out.send((text, text.byte_len())) except return
+    out.send((text, text.byte_len().to_int())) except return
   }
 }
 

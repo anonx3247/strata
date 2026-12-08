@@ -13,8 +13,8 @@ fn main(cap console: Console, cap files: Files) {
         Ok(text) => {},
         Err(problem) => {
           failures += 1
-          if problem.message.byte_len() > longest {
-            longest = problem.message.byte_len()
+          if problem.message.byte_len().to_int() > longest {
+            longest = problem.message.byte_len().to_int()
           }
         },
       }

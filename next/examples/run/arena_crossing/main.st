@@ -21,7 +21,7 @@ fn lengths(rounds: Int) -> Int {
     label := f"round {round}"
     arena {
       inner := f"{label}!"
-      total += inner.byte_len()
+      total += inner.byte_len().to_int()
     }
     round += 1
   }
@@ -41,7 +41,7 @@ fn awaited(rounds: Int) -> Int {
       made: Task[String] = spawn label(round: now)
       arena {
         text: String = await made
-        total += text.byte_len()
+        total += text.byte_len().to_int()
       }
     }
     round += 1

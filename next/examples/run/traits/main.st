@@ -32,7 +32,7 @@ impl Shape for Square {
 
 impl[T] Shape for Stack[T] {
   fn area(self) -> Int {
-    self.items.len()
+    self.items.len().to_int()
   }
 }
 

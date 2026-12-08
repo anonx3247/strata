@@ -63,7 +63,7 @@ fn sum_and_count(_values: List[Int]) -> (Int, Int) {
   for value in _values {
     sum += value
   }
-  (sum, _values.len())
+  (sum, _values.len().to_int())
 }
 
 fn length_of(_value: Option[Int]) -> Int {

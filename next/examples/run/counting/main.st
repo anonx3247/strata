@@ -58,7 +58,7 @@ fn total(_cells: List[Int]) -> Int {
 fn adders(_steps: List[Int]) -> List[(Int) -> Int] {
   mut made: List[(Int) -> Int] = []
   for step in _steps {
-    mut made.push(value -> value + step + _steps.len())
+    mut made.push(value -> value + step + _steps.len().to_int())
   }
   made
 }
