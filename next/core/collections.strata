@@ -209,7 +209,7 @@ impl[T] []T {
   /// The item at an index inside the list.
   pub fn item(self, _index: usize) -> T
     requires _index < self.len() {
-    index_: s64 = word_of(_index)
+    index_ := word_of(_index)
     runtime_load(address: word_of(self.buffer), offset: index_ + header_words)
       |> value_of
       |> lent
@@ -490,8 +490,8 @@ impl[T] []T {
   }
   /// The items from `from` up to `to`, both kept inside the list.
   pub fn slice(self, from, to: usize) -> []T {
-    mut from_: s64 = word_of(from)
-    mut to_: s64 = word_of(to)
+    mut from_ := word_of(from)
+    mut to_ := word_of(to)
     if from_ < 0 {
       from_ = 0
     }
