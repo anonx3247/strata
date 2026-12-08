@@ -207,9 +207,9 @@ impl[T] Finite for []T {
 
 impl[T] []T {
   /// The item at an index inside the list.
-  pub fn item[I: Integer](self, _index: I where 0 <= it.to_int()) -> T
-    requires _index.to_int() < self.len().to_int() {
-    index_ := int_word(_index.to_int())
+  pub fn item(self, _index: Int where 0 <= it) -> T
+    requires _index < self.len().to_int() {
+    index_ := int_word(_index)
     runtime_load(address: word_of(self.buffer), offset: index_ + header_words)
       |> value_of
       |> lent
@@ -281,7 +281,7 @@ impl[T] []T {
       )
       release(before)
     } else {
-      self = self.with_item(index, item)
+      self = self.with_item(index: index.to_int(), item)
     }
   }
   /// Puts an item at an index, moving the items from there on up by one.
@@ -489,9 +489,9 @@ impl[T] []T {
     self.slice(from: _count.to_int(), to: self.len().to_int())
   }
   /// The items from `from` up to `to`, both kept inside the list.
-  pub fn slice[I: Integer](self, from, to: I) -> []T {
-    mut from_ := int_word(from.to_int())
-    mut to_ := int_word(to.to_int())
+  pub fn slice(self, from, to: Int) -> []T {
+    mut from_ := int_word(from)
+    mut to_ := int_word(to)
     if from_ < 0 {
       from_ = 0
     }
@@ -550,7 +550,7 @@ impl[T] []T {
 
 impl[I: Integer, T] Index[Range[I], []T] for []T {
   fn at(self, key: Range[I]) -> []T {
-    self.slice(from: key.start, to: key.end)
+    self.slice(from: key.start.to_int(), to: key.end.to_int())
   }
   fn set(mut self, key: Range[I], value: []T) {
     self = self.slice(from: 0, to: key.start.to_int())
@@ -712,7 +712,7 @@ impl[T] Eq for []T {
     }
     mut at: usize = 0
     for item in self {
-      if !same_value(left: item, right: other.item(at)) {
+      if !same_value(left: item, right: other.item(at.to_int())) {
         return false
       }
       at += 1
@@ -731,8 +731,8 @@ impl[K, V] Eq for Dict[K, V] {
       match other.place(key) {
         Some(place) => {
           if !same_value(
-            left: self.held_values.item(at),
-            right: other.held_values.item(place),
+            left: self.held_values.item(at.to_int()),
+            right: other.held_values.item(place.to_int()),
           ) {
             return false
           }
@@ -795,11 +795,11 @@ let header_words: s64 = 2
 impl[I: Integer, T] Index[I, T] for []T {
   fn at(self, key: I where 0 <= it.to_int()) -> T
     requires key.to_int() < self.len().to_int() {
-    lent(self.item(key))
+    lent(self.item(key.to_int()))
   }
   fn set(mut self, key: I where 0 <= it.to_int(), value: T)
     requires key.to_int() < self.len().to_int() {
-    mut self.put(index: key, item: value)
+    mut self.put(index: key.to_int(), item: value)
   }
 }
 

@@ -987,6 +987,23 @@ fn int_constant(mut f: Frame, value: Int) -> ValueIndex {
   constant(b: mut f.builder, value: value * 2 + 1)
 }
 
+/// The number of items of a list, as the word of a small `Int`: `length` is core's `List.len`, which gives a `usize`.
+fn list_count(mut f: Frame, length: String, list: ValueIndex) -> ValueIndex {
+  count := word(
+    b: mut f.builder,
+    operation: CallNamed { function: length, arguments: [list] },
+  )
+  doubled := word(
+    b: mut f.builder,
+    operation: WordArithmetic { operator: WrappingAdd, left: count, right: count },
+  )
+  one := constant(b: mut f.builder, value: 1)
+  word(
+    b: mut f.builder,
+    operation: WordArithmetic { operator: WrappingAdd, left: doubled, right: one },
+  )
+}
+
 /// A value kept in a new slot, for use after the open block has changed.
 fn kept(mut f: Frame, value: ValueIndex) -> SlotIndex {
   slot := new_slot(mut f.builder)
@@ -1345,10 +1362,7 @@ fn lower_hash_instance(
       name: "List.item",
       arguments: element,
     )
-    count := word(
-      b: mut f.builder,
-      operation: CallNamed { function: length, arguments: [0] },
-    )
+    count := list_count(mut f, length, list: 0)
     limit := kept(mut f, value: count)
     zero := int_constant(mut f, value: 0)
     counter := kept(mut f, value: zero)
@@ -5943,10 +5957,7 @@ fn lower_pattern(
         arguments: element,
       )
       subject := read_slot(mut f, slot)
-      count := word(
-        b: mut f.builder,
-        operation: CallNamed { function: length, arguments: [subject] },
-      )
+      count := list_count(mut f, length, list: subject)
       wanted := int_constant(mut f, value: elements.len().to_int())
       fits := if rest is Some {
         emit(
@@ -5989,10 +6000,7 @@ fn lower_pattern(
           )
           whole := read_slot(mut f, slot)
           from := int_constant(mut f, value: elements.len().to_int())
-          to := word(
-            b: mut f.builder,
-            operation: CallNamed { function: length, arguments: [whole] },
-          )
+          to := list_count(mut f, length, list: whole)
           held := word(
             b: mut f.builder,
             operation: CallNamed {
@@ -6388,10 +6396,7 @@ fn lower_for(
       b: mut f.builder,
       operation: WriteSlot { slot: counter, value: zero },
     )
-    count := word(
-      b: mut f.builder,
-      operation: CallNamed { function: length, arguments: [items] },
-    )
+    count := list_count(mut f, length, list: items)
     effect(b: mut f.builder, operation: WriteSlot { slot: limit, value: count })
   } else if same_key(
     left: head_of,
@@ -8787,14 +8792,8 @@ fn lower_order_instance(
       name: "List.item",
       arguments: element,
     )
-    count := word(
-      b: mut f.builder,
-      operation: CallNamed { function: length, arguments: [0] },
-    )
-    other_count := word(
-      b: mut f.builder,
-      operation: CallNamed { function: length, arguments: [1] },
-    )
+    count := list_count(mut f, length, list: 0)
+    other_count := list_count(mut f, length, list: 1)
     limit := kept(mut f, value: count)
     lengths := foreign_call(
       mut l,
