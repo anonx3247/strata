@@ -39,20 +39,18 @@ the need for flaky or buggy unit tests with higher trust.</p>
 }</pre></div>
 <div><h2>Fearless Concurrency</h2>
 <p>Go-like structured concurrency for safe, explicit, uncolored threaded programming.</p>
-<pre class="strata">fn main(cap console: Console) {
-  words := ["a", "pipeline", "of", "three", "tasks"]
-  total: Int = scope {
+<pre class="strata">fn total_length(words: []String) -> Int {
+  scope {
     (word_tx, word_rx) := channel()
     (size_tx, size_rx) := channel(capacity: 2)
     spawn produce(words, out: word_tx)
     spawn measure(texts: word_rx, out: size_tx)
     mut sum := 0
-    for pair in size_rx {
-      sum += pair.1
+    for size in size_rx {
+      sum += size
     }
     sum
   }
-  console.print(f"total {total}")
 }</pre></div>
 <div><h2>Manual Memory When You Need it</h2>
 <p>Immutably reference counted valued by default, rust-like borrowed values, arena allocators, and shared referenced when you need memory performance.</p>
@@ -60,17 +58,16 @@ the need for flaky or buggy unit tests with higher trust.</p>
   bytes.fold(0, (sum, byte) -> sum * 31 + u32(byte))
 }
 
-fn main(cap files: Files, cap console: Console) -> () ! IoError {
-  log: Owned[[..]u8] = Owned(files.read_bytes("app.log")!)
-  errors: Ref[Int] = ref(0)
-  failed := arena (log) {
-    lines(log).filter(l -> l.starts_with("error"))
+/// Counts the log's errors, then hands the log on without a copy.
+fn ingest(log: Owned[[..]u8], mut errors: Ref[Int],
+          out: Sender[Owned[[..]u8]]) -> u32 {
+  found := arena (log) {
+    lines(log).filter(l -> l.starts_with("error")).len()
   }
-  for line in failed {
-    mut errors.mutate(mut count -> count += 1)
-  }
-  console.print(f"{errors.snapshot()} errors")
-  console.print(f"checksum {checksum(log)}")
+  mut errors.mutate(mut count -> count += found)
+  sum := checksum(log)
+  out.send(move log)
+  sum
 }</pre></div>
 </section>
 </div>
