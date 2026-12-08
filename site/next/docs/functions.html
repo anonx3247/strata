@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Functions · Strata</title><link rel="stylesheet" href="/style.css"></head><body>
+<header><b><a href="/next/">strata</a> <span class="muted">docs</span></b><nav><a href="/next/docs/">docs</a><a href="/">current site</a><a href="https://github.com/anonx3247/strata">repo</a></nav></header>
+<div class="docs">
+<nav class="sidebar"></nav>
+<article>
+<h1>Functions</h1>
+<p class="todo">[YOU: functions, pure by default]</p>
+<h2>Pure functions</h2>
+<p class="todo">[YOU: parameters, named and positional (_x), generics]</p>
+<pre class="strata">fn size[T](_tree: Tree[T]) -&gt; Int {
+  match _tree {
+    Leaf =&gt; 0,
+    Node { left, right, .. } =&gt; size(left) + 1 + size(right),
+  }
+}</pre>
+<p class="muted">draft example, from <code>next/examples/laws/main.strata</code></p>
+<h2>Changing values</h2>
+<p class="todo">[YOU: mut bindings, mut at the call site, values never change underneath you]</p>
+<pre class="strata">fn total(xs: []Int) -&gt; Int {
+  mut sum := 0
+  for x in xs {
+    sum += x
+  }
+  sum
+}</pre>
+<p class="muted">draft example, from <code>next/examples/run/loop_invariants (invariant removed)</code></p>
+<h2>Capabilities</h2>
+<p class="todo">[YOU: effects are values passed with cap, marked at the call site]</p>
+<pre class="strata">fn saved(path, text: String, cap files: Files) -&gt; Bool {
+  match files.write(path, text) {
+    Ok(_) =&gt; true,
+    Err(_) =&gt; false,
+  }
+}</pre>
+<p class="muted">draft example, from <code>next/examples/run/capabilities/main.strata</code></p>
+<nav class="pager"></nav>
+</article>
+<nav class="on-this-page"></nav>
+</div>
+<script src="/highlight.js"></script><script src="/next/nav.js"></script>
+</body></html>

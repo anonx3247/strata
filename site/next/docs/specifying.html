@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Requires, ensures, invariants · Strata</title><link rel="stylesheet" href="/style.css"></head><body>
+<header><b><a href="/next/">strata</a> <span class="muted">docs</span></b><nav><a href="/next/docs/">docs</a><a href="/">current site</a><a href="https://github.com/anonx3247/strata">repo</a></nav></header>
+<div class="docs">
+<nav class="sidebar"></nav>
+<article>
+<h1>Requires, ensures, invariants</h1>
+<p class="todo">[YOU: saying what a function does, without proving it yet]</p>
+<h2>requires and ensures</h2>
+<p class="todo">[YOU: preconditions, postconditions, it]</p>
+<pre class="strata">pub fn clamp(_x, lo, hi: s64) -&gt; s64
+  requires lo &lt;= hi
+  ensures lo &lt;= it &lt;= hi {
+  if _x &lt; lo {
+    lo
+  } else if _x &gt; hi {
+    hi
+  } else {
+    _x
+  }
+}
+
+fn divide(_n: s64, divisor: s64 where it != 0) -&gt; (quotient: s64, remainder: s64)
+  ensures quotient * divisor + remainder == _n {
+  (_n / divisor, _n % divisor)
+}</pre>
+<p class="muted">draft example, from <code>next/examples/syntax.strata</code></p>
+<h2>Loop invariants</h2>
+<p class="todo">[YOU: invariant clauses]</p>
+<pre class="strata">fn total(xs: []Int) -&gt; Int {
+  mut sum := 0
+  for x in xs
+    invariant sum &gt;= 0 {
+    sum += x
+  }
+  sum
+}</pre>
+<p class="muted">draft example, from <code>next/examples/run/loop_invariants/main.strata</code></p>
+<h2>Laws on their own</h2>
+<p class="todo">[YOU: a law outside a contract]</p>
+<pre class="strata">/// Mirroring twice gives the tree back.
+law mirror_twice[T](_tree: Tree[T])
+  holds mirror(mirror(_tree)) == _tree</pre>
+<p class="muted">draft example, from <code>next/examples/laws/main.strata (proof removed)</code></p>
+<h2>What is checked when</h2>
+<p class="todo">[YOU: proven: no check; not proven: checked when it runs]</p>
+
+<nav class="pager"></nav>
+</article>
+<nav class="on-this-page"></nav>
+</div>
+<script src="/highlight.js"></script><script src="/next/nav.js"></script>
+</body></html>

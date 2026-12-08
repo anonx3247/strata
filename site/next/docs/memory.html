@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Memory · Strata</title><link rel="stylesheet" href="/style.css"></head><body>
+<header><b><a href="/next/">strata</a> <span class="muted">docs</span></b><nav><a href="/next/docs/">docs</a><a href="/">current site</a><a href="https://github.com/anonx3247/strata">repo</a></nav></header>
+<div class="docs">
+<nav class="sidebar"></nav>
+<article>
+<h1>Memory</h1>
+<p class="todo">[YOU: counted, not collected; values are never shared between threads]</p>
+<h2>Reference counting</h2>
+<p class="todo">[YOU: what is counted, in-place updates when unique]</p>
+
+<h2>Arenas</h2>
+<p class="todo">[YOU: arena (inputs) { … }: everything inside freed at once; the value leaves by copy]</p>
+<pre class="strata">fn first_above(rows: [][]Int, limit: Int) -&gt; []Int {
+  for row in rows {
+    found: []Int = arena (row, limit) {
+      mut hit: []Int = []
+      for cell in row {
+        if hit.len() == 0 {
+          squares: []Int = arena (cell) {
+            [cell * cell, cell]
+          }
+          if squares[0] &gt; limit {
+            hit = squares
+          }
+        }
+      }
+      hit
+    }
+    if found.len() &gt; 0 {
+      return found
+    }
+  }
+  []
+}</pre>
+<p class="muted">draft example, from <code>next/examples/run/arenas/main.strata</code></p>
+<h2>Frozen</h2>
+<p class="todo">[YOU: frozen (inputs) { … }: no counting inside]</p>
+<pre class="strata">fn pick(rows: [][]Int) -&gt; []Int {
+  rows[0]
+}
+
+fn main(cap console: Console) {
+  rows := [[1, 2, 3], [4, 5, 6]]
+  kept: []Int = frozen (rows) {
+    pick(rows)
+  }
+  chosen: Chosen = frozen (rows) {
+    choose(rows, at: 1)
+  }
+  total: Int = frozen (rows) {
+    rows[0][0] + rows[1][2]
+  }
+  …
+}</pre>
+<p class="muted">draft example, from <code>next/examples/run/frozen_leaves/main.strata</code></p>
+<nav class="pager"></nav>
+</article>
+<nav class="on-this-page"></nav>
+</div>
+<script src="/highlight.js"></script><script src="/next/nav.js"></script>
+</body></html>

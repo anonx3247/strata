@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Proofs · Strata</title><link rel="stylesheet" href="/style.css"></head><body>
+<header><b><a href="/next/">strata</a> <span class="muted">docs</span></b><nav><a href="/next/docs/">docs</a><a href="/">current site</a><a href="https://github.com/anonx3247/strata">repo</a></nav></header>
+<div class="docs">
+<nav class="sidebar"></nav>
+<article>
+<h1>Proofs</h1>
+<p class="todo">[YOU: how a law or ensures gets proven: the static pass, Z3, the kernel]</p>
+<h2>Automatic proofs</h2>
+<p class="todo">[YOU: what verify finds alone; strata verify output]</p>
+
+<h2>Written proofs</h2>
+<p class="todo">[YOU: by { … }: induction by calling the law, simplify, compute]</p>
+<pre class="strata">fn mirror[T](_tree: Tree[T]) -&gt; Tree[T] {
+  match _tree {
+    Leaf =&gt; Leaf,
+    Node { left, value, right } =&gt; Node {
+      left: mirror(right),
+      value,
+      right: mirror(left),
+    },
+  }
+}
+
+/// Mirroring twice gives the tree back.
+law mirror_twice[T](_tree: Tree[T])
+  holds mirror(mirror(_tree)) == _tree
+  by {
+    match _tree {
+      Leaf =&gt; compute,
+      Node { left, value, right } =&gt; {
+        mirror_twice(left)
+        mirror_twice(right)
+        simplify
+      },
+    }
+  }</pre>
+<p class="muted">draft example, from <code>next/examples/laws/main.strata</code></p>
+<h2>Proofs in impls</h2>
+<p class="todo">[YOU: proving a contract&#x27;s law for one impl]</p>
+<pre class="strata">impl Copied for Shelf {
+  law copy_is_same by {
+    match value {
+      _ =&gt; simplify by rebuilt_is_same,
+    }
+  }
+  fn copy(self) -&gt; Shelf {
+    Shelf { items: rebuilt(items: self.items) }
+  }
+}</pre>
+<p class="muted">draft example, from <code>next/examples/laws/impl_proofs.strata</code></p>
+<h2>Proof steps</h2>
+<p class="todo">[YOU: simplify, unfold, calc, witness, assume, decide procedures]</p>
+
+<nav class="pager"></nav>
+</article>
+<nav class="on-this-page"></nav>
+</div>
+<script src="/highlight.js"></script><script src="/next/nav.js"></script>
+</body></html>

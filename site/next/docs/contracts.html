@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Contracts and laws · Strata</title><link rel="stylesheet" href="/style.css"></head><body>
+<header><b><a href="/next/">strata</a> <span class="muted">docs</span></b><nav><a href="/next/docs/">docs</a><a href="/">current site</a><a href="https://github.com/anonx3247/strata">repo</a></nav></header>
+<div class="docs">
+<nav class="sidebar"></nav>
+<article>
+<h1>Contracts and laws</h1>
+<p class="todo">[YOU: contracts: what a type promises; impls keep the promise]</p>
+<h2>Contracts and impls</h2>
+<p class="todo">[YOU: methods, default methods, impls, bounds]</p>
+<pre class="strata">contract Shape {
+  fn area(self) -&gt; Int
+  fn describe(self, _prefix: String) -&gt; String {
+    f&quot;{_prefix} of area {self.area()}&quot;
+  }
+}
+
+impl Shape for Circle {
+  fn area(self) -&gt; Int {
+    3 * self.radius * self.radius
+  }
+}
+
+fn total[T: Shape](_shapes: []T) -&gt; Int {
+  mut sum := 0
+  for shape in _shapes {
+    sum += shape.area()
+  }
+  sum
+}</pre>
+<p class="muted">draft example, from <code>next/examples/run/traits/main.strata</code></p>
+<h2>Laws</h2>
+<p class="todo">[YOU: a contract states laws every impl must satisfy (stated here, proofs later)]</p>
+<pre class="strata">/// A value with a copy of itself that is the same value.
+contract Copied: Eq {
+  law copy_is_same(value: Self)
+    holds value.copy() == value
+  fn copy(self) -&gt; Self
+}</pre>
+<p class="muted">draft example, from <code>next/examples/laws/impl_proofs.strata</code></p>
+<nav class="pager"></nav>
+</article>
+<nav class="on-this-page"></nav>
+</div>
+<script src="/highlight.js"></script><script src="/next/nav.js"></script>
+</body></html>

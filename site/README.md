@@ -3,6 +3,7 @@
 Plain HTML, one stylesheet, no build step.
 
 - `index.html`: the front page. `about.html`: how the prototype was built.
+- `next/`: the front page and docs for the new language, being written; not linked from the current site. `[YOU: …]` on yellow marks text still to write, "draft example" code from `next/examples`.
 - `docs/*.html`, `docs/std/*.html`: the prototype's docs, converted once from `docs/*.md` with pandoc. Edit the HTML: the pages are no longer generated.
 - `highlight.js`: Strata highlighting for `<pre class="strata">` (and `rust`), with the keywords of SPEC.md 1.3 and of the prototype.
 - `nav.js`: a docs page's "on this page", from its `h2`s.

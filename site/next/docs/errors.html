@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Results and options · Strata</title><link rel="stylesheet" href="/style.css"></head><body>
+<header><b><a href="/next/">strata</a> <span class="muted">docs</span></b><nav><a href="/next/docs/">docs</a><a href="/">current site</a><a href="https://github.com/anonx3247/strata">repo</a></nav></header>
+<div class="docs">
+<nav class="sidebar"></nav>
+<article>
+<h1>Results and options</h1>
+<p class="todo">[YOU: no exceptions, no null: failures are values]</p>
+<h2>Errors</h2>
+<p class="todo">[YOU: T ! E, returning an error, ! to pass it on]</p>
+<pre class="strata">type Failure =
+  | Empty
+  | Negative { value: Int }
+
+fn checked(_value: Int) -&gt; Int ! Failure {
+  if _value &lt; 0 {
+    return Negative { value: _value }
+  }
+  if _value == 0 {
+    return Empty
+  }
+  _value
+}
+
+fn doubled(_value: Int) -&gt; Int ! Failure {
+  value := checked(_value)!
+  value * 2
+}</pre>
+<p class="muted">draft example, from <code>next/examples/run/handlers/main.strata</code></p>
+<h2>Options</h2>
+<p class="todo">[YOU: T?, ? to pass None on]</p>
+<pre class="strata">fn first_positive(_values: []Int) -&gt; Int? {
+  _values.find(v -&gt; v &gt; 0)
+}
+
+fn next_after(_values: []Int) -&gt; Int? {
+  first := first_positive(_values)?
+  first + 1
+}</pre>
+<p class="muted">draft example, from <code>next/examples/run/handlers/main.strata</code></p>
+<h2>Handling them</h2>
+<p class="todo">[YOU: or and except]</p>
+
+<nav class="pager"></nav>
+</article>
+<nav class="on-this-page"></nav>
+</div>
+<script src="/highlight.js"></script><script src="/next/nav.js"></script>
+</body></html>

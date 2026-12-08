@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Strata</title><link rel="stylesheet" href="/style.css"></head><body>
+<header><b><a href="/next/">strata</a></b><nav><a href="/next/docs/">docs</a><a href="/">current site</a><a href="https://github.com/anonx3247/strata">repo</a></nav></header>
+<div class="wrap">
+<section class="hero"><div>
+<h1 class="todo">[YOU: the one-line pitch]</h1>
+<p class="todo">[YOU: two sentences: what Strata is and for whom]</p>
+<pre>curl -fsSL https://strata-lang.dev/install.sh | sh</pre>
+<p class="links"><a href="/next/docs/install.html">Get started →</a><a href="/next/docs/">Read the docs →</a></p>
+</div>
+<pre class="strata">type Tree[T] =
+  | Leaf
+  | Node { left: Tree[T], value: T, right: Tree[T] }
+
+/// Mirroring twice gives the tree back.
+law mirror_twice[T](_tree: Tree[T])
+  holds mirror(mirror(_tree)) == _tree</pre>
+</section>
+<section class="features">
+<div><h2 class="todo">[YOU: contracts and laws]</h2><p class="todo">[YOU: one or two sentences]</p>
+<pre class="strata">/// A value with a copy of itself that is the same value.
+contract Copied: Eq {
+  law copy_is_same(value: Self)
+    holds value.copy() == value
+  fn copy(self) -> Self
+}</pre></div>
+<div><h2 class="todo">[YOU: refinements]</h2><p class="todo">[YOU: one or two sentences]</p>
+<pre class="strata">fn divide(_n: s64, divisor: s64 where it != 0) -> (quotient: s64, remainder: s64)
+  ensures quotient * divisor + remainder == _n {
+  (_n / divisor, _n % divisor)
+}</pre></div>
+<div><h2 class="todo">[YOU: structured concurrency]</h2><p class="todo">[YOU: one or two sentences]</p>
+<pre class="strata">fn main(cap console: Console) {
+  words := ["a", "pipeline", "of", "three", "tasks"]
+  total: Int = scope {
+    (word_tx, word_rx) := channel()
+    (size_tx, size_rx) := channel(capacity: 2)
+    spawn produce(words, out: word_tx)
+    spawn measure(texts: word_rx, out: size_tx)
+    mut sum := 0
+    for pair in size_rx {
+      sum += pair.1
+    }
+    sum
+  }
+  console.print(f"total {total}")
+}</pre></div>
+<div><h2 class="todo">[YOU: memory: counted, arenas, frozen]</h2><p class="todo">[YOU: one or two sentences]</p>
+<pre class="strata">fn first_above(rows: [][]Int, limit: Int) -> []Int {
+  for row in rows {
+    found: []Int = arena (row, limit) {
+      mut hit: []Int = []
+      for cell in row {
+        if hit.len() == 0 &amp;&amp; cell * cell > limit {
+          hit = [cell * cell, cell]
+        }
+      }
+      hit
+    }
+    if found.len() > 0 {
+      return found
+    }
+  }
+  []
+}</pre></div>
+</section>
+<p class="muted">Draft examples, trimmed from <code>next/examples</code>: laws/main, laws/impl_proofs, syntax, run/tasks_pipeline, run/arenas.</p>
+</div>
+<footer>strata · <a href="https://github.com/anonx3247/strata">repo</a></footer>
+<script src="/highlight.js"></script>
+</body></html>

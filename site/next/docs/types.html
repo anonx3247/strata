@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Types · Strata</title><link rel="stylesheet" href="/style.css"></head><body>
+<header><b><a href="/next/">strata</a> <span class="muted">docs</span></b><nav><a href="/next/docs/">docs</a><a href="/">current site</a><a href="https://github.com/anonx3247/strata">repo</a></nav></header>
+<div class="docs">
+<nav class="sidebar"></nav>
+<article>
+<h1>Types</h1>
+<p class="todo">[YOU: values and types, briefly]</p>
+<h2>Base types</h2>
+<p class="todo">[YOU: Int, Natural, Real, Bool, String, sized integers, floats]</p>
+
+<h2>Records</h2>
+<p class="todo">[YOU: records, field defaults, pub fields]</p>
+<pre class="strata">type Point = { x: f64 = 0.0, pub y: f64 = 0.0 }</pre>
+<p class="muted">draft example, from <code>next/examples/syntax.strata</code></p>
+<h2>Sums</h2>
+<p class="todo">[YOU: sums and their members; match]</p>
+<pre class="strata">type Shape =
+  | Circle { r: f64 }
+  | Square(f64)
+  | Empty</pre>
+<p class="muted">draft example, from <code>next/examples/syntax.strata</code></p>
+<pre class="strata">type Tree[T] =
+  | Leaf
+  | Node { left: Tree[T], value: T, right: Tree[T] }</pre>
+<p class="muted">draft example, from <code>next/examples/laws/main.strata</code></p>
+<h2>Refinements</h2>
+<p class="todo">[YOU: a type with a condition; where it is checked]</p>
+<pre class="strata">type Positive = Int where it &gt; 0
+type Place = Int where it &gt;= 0</pre>
+<p class="muted">draft example, from <code>next/examples/run/forms, run/gaps</code></p>
+<h2>Distinct types</h2>
+<p class="todo">[YOU: distinct type]</p>
+<pre class="strata">distinct type Meters = f64</pre>
+<p class="muted">draft example, from <code>next/examples/syntax.strata</code></p>
+<nav class="pager"></nav>
+</article>
+<nav class="on-this-page"></nav>
+</div>
+<script src="/highlight.js"></script><script src="/next/nav.js"></script>
+</body></html>

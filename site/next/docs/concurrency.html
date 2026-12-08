@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tasks and channels · Strata</title><link rel="stylesheet" href="/style.css"></head><body>
+<header><b><a href="/next/">strata</a> <span class="muted">docs</span></b><nav><a href="/next/docs/">docs</a><a href="/">current site</a><a href="https://github.com/anonx3247/strata">repo</a></nav></header>
+<div class="docs">
+<nav class="sidebar"></nav>
+<article>
+<h1>Tasks and channels</h1>
+<p class="todo">[YOU: structured concurrency: tasks live inside a scope]</p>
+<h2>Scopes and spawn</h2>
+<p class="todo">[YOU: scope, spawn, await]</p>
+
+<h2>Channels</h2>
+<p class="todo">[YOU: channel(), send, closing, for over a receiver]</p>
+<pre class="strata">use std.io.Console
+
+fn produce(words: []String, out: Sender[String]) {
+  for word in words {
+    out.send(word) except return
+  }
+}
+
+fn measure(texts: Receiver[String], out: Sender[(String, Int)]) {
+  for text in texts {
+    out.send((text, text.byte_len())) except return
+  }
+}
+
+fn main(cap console: Console) {
+  words := [&quot;a&quot;, &quot;pipeline&quot;, &quot;of&quot;, &quot;three&quot;, &quot;tasks&quot;]
+  total: Int = scope {
+    (word_tx, word_rx) := channel()
+    (size_tx, size_rx) := channel(capacity: 2)
+    spawn produce(words, out: word_tx)
+    spawn measure(texts: word_rx, out: size_tx)
+    mut sum := 0
+    for pair in size_rx {
+      console.print(f&quot;{pair.0}: {pair.1}&quot;)
+      sum += pair.1
+    }
+    sum
+  }
+  console.print(f&quot;total {total}&quot;)
+}</pre>
+<p class="muted">draft example, from <code>next/examples/run/tasks_pipeline/main.strata</code></p>
+<h2>Actors</h2>
+<p class="todo">[YOU: one task owns a state; requests with a Reply]</p>
+
+<h2>select, race, supervised</h2>
+<p class="todo">[YOU: the other forms]</p>
+
+<nav class="pager"></nav>
+</article>
+<nav class="on-this-page"></nav>
+</div>
+<script src="/highlight.js"></script><script src="/next/nav.js"></script>
+</body></html>
