@@ -15,10 +15,10 @@ fn choose(rows: [][]Int, at: Int) -> Chosen {
 fn main(cap console: Console) {
   rows := [[1, 2, 3], [4, 5, 6]]
   kept: []Int = frozen (rows) {
-    pick(rows: rows)
+    pick(rows)
   }
   chosen: Chosen = frozen (rows) {
-    choose(rows: rows, at: 1)
+    choose(rows, at: 1)
   }
   total: Int = frozen (rows) {
     rows[0][0] + rows[1][2]
@@ -30,6 +30,8 @@ fn main(cap console: Console) {
     round += 1
   }
   console.print(f"{kept[0]} {kept[1]} {kept[2]}")
-  console.print(f"{chosen.label}: {chosen.row[0]} {chosen.row[1]} {chosen.row[2]}")
+  console.print(
+    f"{chosen.label}: {chosen.row[0]} {chosen.row[1]} {chosen.row[2]}",
+  )
   console.print(f"{total} {fill.len()}")
 }

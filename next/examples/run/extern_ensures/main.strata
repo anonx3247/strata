@@ -2,8 +2,7 @@
 
 use std.io.Console
 
-extern c fn getpid() -> s64
-  ensures it < 0
+extern c fn getpid() -> s64 where it < 0
 
 fn main(cap console: Console) {
   console.print("before")

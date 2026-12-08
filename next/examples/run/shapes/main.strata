@@ -56,7 +56,7 @@ fn moved(_point: Point, step: Int = 1) -> Point {
 }
 
 fn main(cap console: Console) {
-  shapes: List[Shape] = [
+  shapes: []Shape = [
     Circle { label: "circle", radius: 2 },
     Rectangle { label: "rectangle", width: 3, height: 4 },
     Dot { label: "dot" },

@@ -2,7 +2,7 @@
 
 use std.io.Console
 
-fn third(_numbers: List[Int]) -> Int {
+fn third(_numbers: []Int) -> Int {
   _numbers[2]
 }
 
