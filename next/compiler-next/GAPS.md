@@ -38,7 +38,7 @@ Tasks (SPEC.md 9, 10.3 to 10.5) run through `next/runtime/tasks.c` and the lower
   4. updates in place: a block made in an arena is never held once, so a change of one copies it (a list built by `push` in a loop is copied each round); the bit per block of SPEC 10.3, or held-once proven statically, is not built;
   6. done: std.http runs each handler in an arena (the request and the router its inputs), the router frozen for the connections;
   7. the laws `arena_sealed` and `arena_counts_nothing` (core.memory) are stated over `run_model`, not proven or fuzzed.
-  The size clause (`size mebibytes(n)`) is not parsed: its spelling awaits the user.
+  The size clause, `arena (a) size mebibytes(8) { … }` (a `Bytes`, core.task), is not parsed yet.
 - **Frozen** (10.4): `frozen (a, b, …) { body }` freezes each name into a region of its own, not one region for all, so a block reached from two names is copied twice.
 - **`Owned`** (10.7, to try): `send(move x)` of an `Owned` whose value is one block with memory of its own (64 words or more, holding no other value) moves the block with no copy; anything else is copied. The counting pass does not know `move`.
 - **Helper threads** run `extern c blocking fn` calls, a file's read and write, a program run by `Process.run` and `read_line`. std's `net` waits on sockets through `strata_descriptor_wait` (kqueue) and calls `getaddrinfo` and `connect` as `extern c blocking fn`s. It is IPv4 only; a failed `connect` or `accept` gives no reason, since `errno` is not readable from Strata (`__error` is a name Strata refuses).
