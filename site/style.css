@@ -57,3 +57,4 @@ article ul, article ol { padding-left:1.4rem; }
 .hero.single { grid-template-columns:minmax(0,40rem); }
 aside { border-left:3px solid #c8c8c8; background:#f3f3f3; color:var(--muted); padding:.6rem 1rem; margin:1rem 0; }
 aside b { color:var(--fg); font-weight:600; margin-right:.4rem; }
+aside pre { margin:.6rem 0; background:#fafafa; }

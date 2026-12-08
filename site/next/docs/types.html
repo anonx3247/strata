@@ -86,25 +86,108 @@ norm(...p) // spreads out to norm(x: p.x, y: p.y)</pre>
 <p>Outside the module, given a <code>Point</code> value, the call</p>
 <pre class="strata">p.x</pre>
 <p>would fail however, as the value is private. <code>p.y</code> would work as it remains public.</p>
-<p>This means it can only be read within a method on a contract, but it cannot be read
-directly like <code>p.x</code>.</p>
 
 <h2 id="sums">Sums</h2>
-<p class="todo">[YOU: sums and their members; match]</p>
+<p>A sum type allows for saying a value can be any of a finite number of types,
+this is quite useful to group types into general categories, as well as for pattern matching, which
+allows us to make sure you were exhaustive and accounted for all variants of a sum.</p>
 <pre class="strata">type Shape =
   | Circle { r: f64 }
   | Square(f64)
-  | Empty</pre>
+  | Empty
+
+fn area(s: Shape) -> f64 {
+  match s {
+    Circle { r } => PI * r**2,
+    Square(sq) => sq**2,
+    Empty => 0.0
+  }
+}</pre>
+<aside><b>Note</b> Unlike Rust enums each 'variant' here is a dedicated type that exists, i.e. I can
+define a circle and a square, for example, or make other sums that contain these types:
+<pre class="strata">type Round = Circle | Ellipse { a, b: f64 }</pre>
+</aside>
+<p>Some of these types carry no value but themselves, like <code>Empty</code>, these are called atoms.
+Sum types also allow for expressing very powerful data structures, such as a recursive tree
+very succinctly:</p>
 <pre class="strata">type Tree[T] =
   | Leaf
   | Node { left: Tree[T], value: T, right: Tree[T] }</pre>
+<aside><b>Note</b> Here <code>Tree</code> has a type parameter <code>T</code>, we'll get into it later when talking about generics
+but this basically means it can be a tree containing values of any type <code>T</code>.</aside>
+
+<h3 id="sum-rules">Rules for sums</h3>
+<p>Some rules exist around creating types however, for example I can only build sums from existing
+types if they are part of my module, or if I at least add something and I cannot use the atoms
+of another module directly.</p>
+<pre class="strata">// in another module than shapes
+use shapes.{Shape, Circle, Square, Empty}
+
+type Flat = Square | Circle                        // error: adds nothing of its own
+type Polygon = Square | Triangle { base, height: f64 } // ok: adds Triangle
+type Blank = Empty | Missing                       // error: Empty is an atom of shapes
+type MaybeShape = Shape | Missing                  // ok: the whole sum Shape</pre>
+
+<h3 id="wrappers">Wrappers</h3>
+<p>We can also "wrap" types as the <code>Square</code> example above illustrates. This can also
+be useful for simply naming values e.g.</p>
+<pre class="strata">type Option[T] = Some(T) | None</pre>
+<p>This is a builtin type known as an option, it represents either a value, or no value.</p>
+<p>Notice the <code>Some()</code> wrapper around <code>T</code>, without it the type would expand to any existing type
+and so wrapping is obligatory for type parameters.</p>
+<p>We'll get into Options more in detail later as well.</p>
+
+<h2 id="distinct">Distinct types</h2>
+<p>Distinct types are when you want more than a simple alias: you want the
+type checker to ban certain values from mixing. This can be very useful, for example:</p>
+<pre class="strata">distinct type Meters = f64
+distinct type Feet = f64</pre>
+<p>If we were to store these simply as <code>f64</code> then I would be able to mix up units and send</p>
+<pre class="strata">distinct type Inches = f64
+
+x := Feet(35)
+
+fn inches(ft: Feet) -> Inches {
+  Inches(ft * 12)
+}
+
+y := Meters(32)
+
+inches(ft: y) // error</pre>
+<h3 id="distinct-sums">Distinct sums</h3>
+<p>The wrapping also allows defining sums that we would usually ban, for example if I were
+to write:</p>
+<pre class="strata">type DbType = Int | Real | String</pre>
+<p>then everywhere in code with <code>Int | Real | String</code> we would have <code>DbType</code>!</p>
+<pre class="strata">fn print(a: DbType) {
+  ...
+}
+
+fn db_insert(val: DbType, row: Int, col: Int) {
+  ...
+}</pre>
+<p>This is why we ban using types from other modules directly and only in a sum, to do
+this we must make it distinct:</p>
+<pre class="strata">distinct type DbType = Int | Real | String
+
+fn print(a: Int | Real | String) {
+  ...
+}
+
+fn db_insert(val: DbType, row: Int, col: Int) {
+  ...
+}</pre>
+<aside><b>Note</b> In most places you can omit the wrappers however at call sites, or return
+sites as the compiler will infer what values you mean, this means we can actually write:
+<pre class="strata">fn inches(ft: Feet) -> Inches {
+  ft * 12
+}</pre>
+unambiguously, but a location mixing both requires the wrappers and will still block the wrong types.</aside>
+
 <h2 id="refinements">Refinements</h2>
 <p class="todo">[YOU: a type with a condition; where it is checked]</p>
 <pre class="strata">type Positive = Int where it &gt; 0
 type Place = Int where it &gt;= 0</pre>
-<h2 id="distinct">Distinct types</h2>
-<p class="todo">[YOU: distinct type]</p>
-<pre class="strata">distinct type Meters = f64</pre>
 <nav class="pager"></nav>
 </article>
 <nav class="on-this-page"></nav>
