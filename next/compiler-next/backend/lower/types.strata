@@ -33,9 +33,11 @@ use backend.lower.index.{
   module_text,
   entry_of,
   head_key,
+  name_of,
 }
 use backend.lower.layout.type_definition_parameters
 use backend.lower.numbers.IntegerKind
+use syntax.bounds.{Bounds, both, bounds_of}
 
 /// A type without the refinements around it.
 pub fn unrefined(_type: Expression) -> Expression {
@@ -579,6 +581,41 @@ pub fn without_names(index: Index, type_: Expression) -> Expression {
       None => plain,
     },
     None => plain,
+  }
+}
+
+/// The interval the refinements of a type state of its values, through the names of refinements (`Digit` for `Int where 0 <= it < 10`); an end no refinement states is `None`.
+pub fn refined_bounds(index: Index, type_: Expression) -> Bounds {
+  open := Bounds { low: None, high: None, apart: [] }
+  match type_.form {
+    Refinement { base, predicate } => both(
+      first: refined_bounds(index, type_: base),
+      second: bounds_of(name: key -> name_of(index, key), predicate),
+    ),
+    _ => match head_key(type_) {
+      Some(key) => match entry_of(index, key) {
+        Some(TypeEntry { definition, .. }) => match definition.form {
+          TypeDefinition { distinct_: is_distinct, value, .. } => if is_distinct
+            || !(value.form is Refinement) {
+            open
+          } else {
+            refined_bounds(
+              index,
+              type_: substituted(
+                bindings: bindings_of(
+                  nodes: type_definition_parameters(definition),
+                  arguments: type_arguments(type_),
+                ),
+                type_: value,
+              ),
+            )
+          },
+          _ => open,
+        },
+        _ => open,
+      },
+      None => open,
+    },
   }
 }
 
