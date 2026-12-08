@@ -551,6 +551,9 @@ pub fn primitive_for_subject(
   subject: Expression,
 ) -> String {
   parts := written.split(".")
+  if parts.len() == 5 && (parts.get(0) or "") == "Conversion" {
+    return conversion_for(index, written, source: subject, result: subject)
+  }
   if parts.len() != 3 {
     return written
   }
@@ -566,6 +569,49 @@ pub fn primitive_for_subject(
       + (parts.get(2) or ""),
     None => written,
   }
+}
+
+/// The name of a conversion's primitive written once over `Signed[n]` or `Unsigned[n]` (`Conversion.Signed.Signed.Result.convert`) with the widths of its call in place: the source from the argument's type `source`, the target from the call's type `result` (an `Ok`'s type for a `Result`): `Conversion.s16.s8.Result.convert`. Any other name is as written.
+pub fn conversion_for(
+  index: Index,
+  written: String,
+  source, result: Expression,
+) -> String {
+  parts := written.split(".")
+  if parts.len() != 5 {
+    return written
+  }
+  mut named := parts
+  if (parts.get(1) or "") == "Signed" || (parts.get(1) or "") == "Unsigned" {
+    match integer_name(index, type_: source) {
+      Some(spelled) => {
+        named[1] = spelled
+        ()
+      },
+      None => (),
+    }
+  }
+  if (parts.get(2) or "") == "Signed" || (parts.get(2) or "") == "Unsigned" {
+    target := match result.form {
+      TypeApplication { arguments, .. } => if integer_name(
+        index,
+        type_: result,
+      ) is Some(_) {
+        result
+      } else {
+        arguments.get(0) or result
+      },
+      _ => result,
+    }
+    match integer_name(index, type_: target) {
+      Some(spelled) => {
+        named[2] = spelled
+        ()
+      },
+      None => (),
+    }
+  }
+  join(parts: named, separator: ".")
 }
 
 pub fn name_of(index: Index, key: Key) -> String {

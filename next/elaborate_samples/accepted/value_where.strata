@@ -1,0 +1,23 @@
+//! `where` on an impl's value parameters (SPEC.md 6.7): two impls whose `where`s cannot both hold, each chosen by the value.
+
+contract Sized {
+  fn size(self) -> Int
+}
+
+type Padded[width: u8] = { text: String }
+
+impl[n: u8] Sized for Padded[n] where n < 8 {
+  fn size(self) -> Int {
+    1
+  }
+}
+
+impl[n: u8] Sized for Padded[n] where n >= 8 {
+  fn size(self) -> Int {
+    Int(n)
+  }
+}
+
+fn sizes(small: Padded[3], large: Padded[12]) -> Int {
+  small.size() + large.size()
+}

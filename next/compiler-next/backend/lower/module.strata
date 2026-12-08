@@ -216,6 +216,7 @@ use backend.lower.index.{
   name_of,
   integer_name,
   primitive_for_subject,
+  conversion_for,
 }
 use backend.lower.layout.{
   FunctionLayout,
@@ -2794,14 +2795,26 @@ fn read_late(l: Lowering, expressions: []Expression) -> []Bool {
   late
 }
 
+/// The integer a value parameter's binder stands for in the instantiation being lowered.
+fn bound_integer(l: Lowering, binder: usize) -> Int? {
+  bound := l.bindings.get(binder)?
+  match bound.form {
+    Integer { value: Small(number) } => number,
+    _ => None,
+  }
+}
+
 /// The value of a place, read without walking its nodes: a variable, or a field or an element of a place.
 fn read_place(mut l: Lowering, mut f: Frame, place: Expression) -> ValueIndex {
   read := match place.form {
     Local { binder } => match f.variables.get(binder) {
       Some(variable) => read_variable(mut f, variable),
-      None => {
-        report(mut l, message: "a place names a variable with no slot")
-        constant(b: mut f.builder, value: 0)
+      None => match bound_integer(l, binder) {
+        Some(number) => constant(b: mut f.builder, value: number),
+        _ => {
+          report(mut l, message: "a place names a variable with no slot")
+          constant(b: mut f.builder, value: 0)
+        },
       },
     },
     FieldAccess { record, field } => {
@@ -3202,12 +3215,15 @@ fn lower_form(
     Text { value } => text_address(mut l, mut f, text: value),
     Local { binder } => match f.variables.get(binder) {
       Some(variable) => read_variable(mut f, variable),
-      None => {
-        report(
-          mut l,
-          message: f"the variable bound at node {binder} has no slot",
-        )
-        constant(b: mut f.builder, value: 0)
+      None => match bound_integer(l, binder) {
+        Some(number) => constant(b: mut f.builder, value: number),
+        _ => {
+          report(
+            mut l,
+            message: f"the variable bound at node {binder} has no slot",
+          )
+          constant(b: mut f.builder, value: 0)
+        },
       },
     },
     Global { key } => lower_global(mut l, mut f, expression, key),
@@ -5434,11 +5450,23 @@ fn lower_call(
             },
             None => {},
           }
-          name := primitive_for_subject(
-            index: l.index,
-            written,
-            subject: without_names(index: l.index, type_: subject),
-          )
+          name := if written.starts_with("Conversion.") {
+            conversion_for(
+              index: l.index,
+              written,
+              source: without_names(index: l.index, type_: subject),
+              result: without_names(
+                index: l.index,
+                type_: concrete(l, type_: expression.type_),
+              ),
+            )
+          } else {
+            primitive_for_subject(
+              index: l.index,
+              written,
+              subject: without_names(index: l.index, type_: subject),
+            )
+          }
           values := lower_arguments(mut l, mut f, arguments)
           if l.located && (name.ends_with(".div") || name.ends_with(".rem")) {
             noted := divisor_site(function: l.function, node: l.next)

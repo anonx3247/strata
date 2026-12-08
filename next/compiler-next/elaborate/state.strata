@@ -131,6 +131,8 @@ pub type GenericBinder = {
   pub name: String,
   pub binder: usize,
   pub bounds: []world.Bound,
+  /// A value parameter's type: the parameter is then a value in expressions (SPEC.md 6.7).
+  pub value_type: Type?,
 }
 
 /// A local variable in scope. `declared` is its type here, narrowed or not;

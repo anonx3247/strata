@@ -60,6 +60,7 @@ use syntax.sugar.{
 }
 use syntax.token.{Token, ModuleDocToken, FormatStringToken}
 use syntax.tree.{ForeignLanguage, C, Rust, Python, TypeScript}
+use syntax.written.is_value_parameter_name
 use syntax.written.{
   ParseError,
   WrittenModule,
@@ -68,6 +69,7 @@ use syntax.written.{
   WrittenDefinition,
   WrittenDefinitionForm,
   WrittenExpression,
+  WrittenRefinement,
   WrittenAnd,
   WrittenComptime,
   WrittenTupleType,
@@ -785,6 +787,43 @@ fn parse_impl(mut _p: Parser) -> Named ! ParseError {
   if accept_keyword(p: mut _p, text: "for") {
     implemented = Some(first)
     target = parse_type(mut _p)!
+  }
+  mut written_condition: WrittenExpression? = None
+  refined_target := target
+  match target.form {
+    WrittenRefinement { base, predicate } => {
+      target = base
+      written_condition = Some(predicate)
+    },
+    _ => (),
+  }
+  match written_condition {
+    Some(condition) => {
+      mut last: usize? = None
+      mut place: usize = 0
+      for parameter in type_parameters {
+        if is_value_parameter_name(parameter.name) {
+          last = Some(place)
+        }
+        place += 1
+      }
+      match last {
+        Some(found) => match type_parameters.get(found) {
+          Some(parameter) => {
+            type_parameters[found] = WrittenTypeParameter {
+              ...parameter,
+              bounds: parameter.bounds + [condition],
+            }
+            ()
+          },
+          None => (),
+        },
+        None => {
+          target = refined_target
+        },
+      }
+    },
+    None => (),
   }
   _p.head = false
   mut models: []WrittenModelValue = []

@@ -52,6 +52,8 @@ pub type Bound =
   | RecordBound { pub type_: Type }
   /// A sum as a bound: the parameter is one of `members`, never the sum. A written sum's members are read one level deep (`A | (B | C)` has the members `A` and `B | C`), a named sum's are its flattened ones.
   | MemberBound { pub members: []Type }
+  /// A `where` on value parameters (SPEC.md 6.7): `condition` holds for the values the definition's type parameters take, `binders[i]` being the binder of the type parameter at index `i`.
+  | ConditionBound { pub condition: Expression, pub binders: []usize }
 
 /// A type as elaboration computes with it. A stored type is an expression;
 /// `read` turns one into this and `types.type_expression` turns it back.

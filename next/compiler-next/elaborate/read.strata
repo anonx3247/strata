@@ -92,6 +92,7 @@ use elaborate.world.{
   ContractBound,
   RecordBound,
   MemberBound,
+  ConditionBound,
   ModelInfo,
 }
 use syntax.walk
@@ -771,7 +772,9 @@ fn bounds_of(_context: ReadContext) -> [][]Bound ! String {
                     )!,
                   },
                 ),
-                _ => return "a bound that is neither a contract nor a record",
+                _ => mut bounds.push(
+                  ConditionBound { condition: bound, binders: _context.binders },
+                ),
               }
             }
           },

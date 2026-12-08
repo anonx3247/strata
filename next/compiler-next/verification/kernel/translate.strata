@@ -463,24 +463,23 @@ fn parameter_name(frame: Frame, parameter: Parameter, index: Int) -> String {
   }
 }
 
-/// The range of a machine integer type of core, by its qualified name.
+/// The range of `Signed[width]` or `Unsigned[width]`, by the generic's qualified name.
+fn width_range(name: String, width: Int) -> (Int, Int)? {
+  if width < 1 {
+    None
+  } else if name == "core:numbers.Signed" {
+    (-2 ** (width - 1), 2 ** (width - 1) - 1)
+  } else if name == "core:numbers.Unsigned" {
+    (0, 2 ** width - 1)
+  } else {
+    None
+  }
+}
+
+/// The range of a machine integer type of core named without a width (`usize`), by its qualified name.
 fn machine_range(_name: String) -> (Int, Int)? {
-  if _name == "core:numbers.u8" {
-    (0, 255)
-  } else if _name == "core:numbers.u16" {
-    (0, 65535)
-  } else if _name == "core:numbers.u32" {
-    (0, 4294967295)
-  } else if _name == "core:numbers.u64" || _name == "core:numbers.usize" {
+  if _name == "core:numbers.usize" {
     (0, 18446744073709551615)
-  } else if _name == "core:numbers.s8" {
-    (-128, 127)
-  } else if _name == "core:numbers.s16" {
-    (-32768, 32767)
-  } else if _name == "core:numbers.s32" {
-    (-2147483648, 2147483647)
-  } else if _name == "core:numbers.s64" {
-    (-9223372036854775808, 9223372036854775807)
   } else {
     None
   }
@@ -3771,6 +3770,30 @@ fn refinements(
         _ => Ok([]),
       },
       None => Ok([]),
+    },
+    TypeApplication { generic, arguments } => {
+      width := match arguments.get(0) {
+        Some(argument) => match argument.form {
+          Integer { value: Small(number) } => Some(number),
+          _ => None,
+        },
+        None => None,
+      }
+      match (generic.form, width) {
+        (Global { key }, Some(count)) => match width_range(
+          name: qualified(t, key),
+          width: count,
+        ) {
+          Some(range) => Ok(
+            [
+              at_most(left: Number(range.0), right: Name(name)),
+              at_most(left: Name(name), right: Number(range.1)),
+            ],
+          ),
+          None => Ok([]),
+        },
+        _ => Ok([]),
+      }
     },
     _ => Ok([]),
   }

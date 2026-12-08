@@ -2,6 +2,7 @@
 
 use syntax.tree
 use elaborate.types
+use elaborate.value_arguments.{computed, ValueBinding}
 use syntax.tree.{
   Module,
   ModulePath,
@@ -59,6 +60,7 @@ use elaborate.world.{
   World,
   empty_world,
   MemberBound,
+  ConditionBound,
   Entry,
   EntryKind,
   TypeEntry,
@@ -2032,6 +2034,164 @@ fn instances_meet(
       return false
     }
     place += 1
+  }
+  conditions_meet(
+    solver: trial,
+    world,
+    core,
+    left,
+    right,
+    left_arguments,
+    right_arguments,
+  )
+}
+
+/// Whether the `where`s of two impls whose heads unify can hold together (SPEC.md 6.7): tried for every value from 0 to 255 of each value parameter still free; with more than two free, taken to hold together.
+fn conditions_meet(
+  solver: types.Solver,
+  world: World,
+  core: CoreKeys,
+  left, right: ImplInfo,
+  left_arguments, right_arguments: []Type,
+) -> Bool {
+  left_conditions := conditions_of(implementation: left)
+  right_conditions := conditions_of(implementation: right)
+  if left_conditions.len() == 0 && right_conditions.len() == 0 {
+    return true
+  }
+  mut free: []usize = []
+  for argument in left_arguments + right_arguments {
+    match types.resolve(solver, declared: argument) {
+      TypeVariable { index } => if !free.contains(index) {
+        mut free.push(index)
+      },
+      _ => (),
+    }
+  }
+  if free.len() > 2 {
+    return true
+  }
+  mut first := 0
+  while first < 256 {
+    mut second := 0
+    while second < 256 {
+      chosen := [first, second]
+      if all_hold(
+        world,
+        core,
+        conditions: left_conditions,
+        bindings: chosen_bindings(
+          solver,
+          arguments: left_arguments,
+          free,
+          chosen,
+        ),
+      )
+        && all_hold(
+          world,
+          core,
+          conditions: right_conditions,
+          bindings: chosen_bindings(
+            solver,
+            arguments: right_arguments,
+            free,
+            chosen,
+          ),
+        ) {
+        return true
+      }
+      if free.len() < 2 {
+        break
+      }
+      second += 1
+    }
+    if free.len() < 1 {
+      break
+    }
+    first += 1
+  }
+  false
+}
+
+/// A `where` on an impl's value parameters, with the binder of each of the impl's type parameters.
+type WhereCondition = { condition: tree.Expression, binders: []usize }
+
+/// An impl's `where`s on its value parameters.
+fn conditions_of(implementation: ImplInfo) -> []WhereCondition {
+  mut found: []WhereCondition = []
+  for of_parameter in implementation.bounds {
+    for bound in of_parameter {
+      match bound {
+        ConditionBound { condition, binders } => mut found.push(
+          WhereCondition { condition, binders },
+        ),
+        _ => (),
+      }
+    }
+  }
+  found
+}
+
+/// The values of an impl's value parameters: each known one, and each free one the value `chosen` gives it by its place in `free`.
+fn chosen_bindings(
+  solver: types.Solver,
+  arguments: []Type,
+  free: []usize,
+  chosen: []Int,
+) -> []ArgumentValue {
+  mut values: []ArgumentValue = []
+  mut place: usize = 0
+  for argument in arguments {
+    match types.resolve(solver, declared: argument) {
+      TypeValue { value } => mut values.push(ArgumentValue { place, value }),
+      TypeVariable { index } => {
+        mut slot: usize = 0
+        for candidate in free {
+          if candidate == index {
+            mut values.push(
+              ArgumentValue { place, value: chosen.get(slot) or 0 },
+            )
+          }
+          slot += 1
+        }
+      },
+      _ => (),
+    }
+    place += 1
+  }
+  values
+}
+
+/// The value of the type parameter at `place`.
+type ArgumentValue = { place: usize, value: Int }
+
+/// Whether none of the conditions computes to false with these values.
+fn all_hold(
+  world: World,
+  core: CoreKeys,
+  conditions: []WhereCondition,
+  bindings: []ArgumentValue,
+) -> Bool {
+  for where_ in conditions {
+    mut values: []ValueBinding = []
+    for given in bindings {
+      match where_.binders.get(given.place) {
+        Some(binder) => mut values.push(
+          ValueBinding { binder, value: given.value },
+        ),
+        None => (),
+      }
+    }
+    if computed(
+      world,
+      core,
+      expression: where_.condition,
+      it_value: 0,
+      bindings: values,
+    )
+      == Some(0) {
+      return false
+    }
   }
   true
 }

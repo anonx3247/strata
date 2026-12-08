@@ -18,13 +18,12 @@ use syntax.tree.{
   Dynamic,
   Bound,
   Refinement,
-  NodeIndex,
 }
 use elaborate.world.{World, Type, TypeNamed, TypeRefined}
 use elaborate.builtin_keys.{CoreKeys, integer_type}
 
 /// The value of each value parameter while a `where` is computed: the binder of its declaration and its integer.
-pub type ValueBinding = { pub binder: NodeIndex, pub value: Int }
+pub type ValueBinding = { pub binder: usize, pub value: Int }
 
 /// Whether `value` is a value of a value parameter's type `declared`: within its machine integer type's range, and meeting its refinement where that is computed (`computed`). A refinement that can't be computed allows the value; a type that is no machine integer allows none.
 pub fn allows(

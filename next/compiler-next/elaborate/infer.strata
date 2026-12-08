@@ -250,7 +250,7 @@ use elaborate.world.{
   structural_id,
   no_key,
 }
-use elaborate.value_arguments.{allows, is_value_type}
+use elaborate.value_arguments.{allows, is_value_type, computed, ValueBinding}
 use elaborate.builtin_keys.{
   OperatorMethod,
   IntegerType,
@@ -404,6 +404,7 @@ pub fn finish_types(mut _state: State) -> []Type {
         ) or "?",
         world.RecordBound { type_: declared } => show(state: _state, declared),
         world.MemberBound { members } => members_shown(state: _state, members),
+        world.ConditionBound { .. } => "its `where`",
       }
       message_2 := f"`{obligation.callee}` needs a type that meets `{wanted}`, and `{show(state: _state, declared: obligation.type_)}` does not"
       report(
@@ -613,6 +614,7 @@ fn meets(
 ) -> Bool {
   subject := head(solver, world: state.world, declared)
   match bound {
+    world.ConditionBound { .. } => true,
     world.MemberBound { members } => is_one_member(
       state,
       solver,
@@ -772,6 +774,7 @@ fn bound_contracts(state: State, index: usize) -> []BoundContract {
             }
           },
           world.RecordBound { .. } => (),
+          world.ConditionBound { .. } => (),
           world.MemberBound { members } => {
             for shared in contracts_of_every_member(state, members) {
               if !found.any(earlier -> earlier.contract_ == shared.contract_) {
@@ -908,6 +911,18 @@ fn bounds_met(
           if !meets(state, solver, declared: argument, bound, depth) {
             return false
           }
+          match bound {
+            world.ConditionBound { condition, binders } => if !condition_allows(
+              state,
+              solver,
+              condition,
+              binders,
+              instantiation,
+            ) {
+              return false
+            },
+            _ => (),
+          }
         }
       },
       None => (),
@@ -915,6 +930,42 @@ fn bounds_met(
     index += 1
   }
   true
+}
+
+/// Whether a `where` on value parameters can hold for an instantiation: false only when each value it reads is known and it computes to false.
+fn condition_allows(
+  state: State,
+  solver: Solver,
+  condition: Expression,
+  binders: []usize,
+  instantiation: []Type,
+) -> Bool {
+  mut bindings: []ValueBinding = []
+  mut place: usize = 0
+  for binder in binders {
+    match instantiation.get(place) {
+      Some(argument) => match head(
+        solver,
+        world: state.world,
+        declared: argument,
+      ) {
+        TypeValue { value } => mut bindings.push(
+          ValueBinding { binder, value },
+        ),
+        _ => (),
+      },
+      None => (),
+    }
+    place += 1
+  }
+  computed(
+    world: state.world,
+    core: state.core,
+    expression: condition,
+    it_value: 0,
+    bindings,
+  )
+    != Some(0)
 }
 
 /// The impls of a contract of core whose target is `target` and whose method
@@ -1438,6 +1489,18 @@ fn parameter_as_value(
     if generic.name == name
       && generic.binder >= 0
       && generic.binder < 4294967296 {
+      match generic.value_type {
+        Some(declared) => return Typed {
+          expression: make(
+            mut state,
+            position,
+            declared,
+            form: Local { binder: generic.binder },
+          ),
+          type_: declared,
+        },
+        None => (),
+      }
       for bound in generic.bounds {
         match bound {
           world.MemberBound { members } => {
@@ -2964,6 +3027,7 @@ fn field_access(
               },
               world.ContractBound { .. } => (),
               world.MemberBound { .. } => (),
+              world.ConditionBound { .. } => (),
             }
           }
         },
