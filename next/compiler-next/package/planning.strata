@@ -273,7 +273,7 @@ fn merged(
   }
   for removal in removals {
     if removal.starts_with("use ") {
-      wanted := removal.slice(from: 4, to: removal.byte_len())
+      wanted: String = removal.slice(from: 4, to: removal.byte_len())
       mut left: []WrittenImport = []
       for imported in imports {
         if join(parts: imported.path, separator: ".") != wanted {

@@ -66,7 +66,7 @@ pub fn line_column(text: String, position: usize) -> LineColumn {
   mut line: usize = 1
   mut column: usize = 1
   mut index: usize = 0
-  limit: usize = if position < text.byte_len() {
+  limit := if position < text.byte_len() {
     position
   } else {
     text.byte_len()
@@ -173,7 +173,7 @@ fn scan(bytes: []u8, start: usize, opening: usize?) -> Scan ! LexError
   mut tokens: []Token = []
   mut spans: []Span = []
   mut position := start
-  mut space := opening == None
+  mut space: Bool = opening == None
   mut depth := 0
   mut module_doc_allowed := true
   mut after_dot := false
@@ -238,7 +238,7 @@ fn scan(bytes: []u8, start: usize, opening: usize?) -> Scan ! LexError
           cursor = run.end + 1
           break
         }
-        inner := scan(bytes, start: run.end + 1, opening: Some(run.end))!
+        inner := scan(bytes, start: run.end + 1, opening: run.end)!
         if inner.end <= run.end {
           return LexError {
             position: run.end,
@@ -503,9 +503,13 @@ fn within(opening: usize?, error: LexError) -> LexError {
 /// Reads the token that starts at `position`, which holds no space, no
 /// line end and no f-string. `after_dot` says the token before is the
 /// punctuation `.`.
-fn read_token(bytes: []u8, position: usize, after_dot: Bool) -> Read ! LexError {
+fn read_token(
+  bytes: []u8,
+  position: usize,
+  after_dot: Bool,
+) -> Read ! LexError {
   byte := bytes.get(position) or 0
-  next := bytes.get(position + 1)
+  next: u8? = bytes.get(position + 1)
   match conflict_marker(bytes, position) {
     Some(marker) => return marker,
     None => (),
@@ -567,7 +571,7 @@ fn conflict_marker(bytes: []u8, position: usize) -> Read? {
       return None
     }
   }
-  after := bytes.get(position + 7)
+  after: u8? = bytes.get(position + 7)
   ends := after == None || after == Some(10) || after == Some(13)
   if !(after == Some(32) || byte == 61 && ends) {
     return None
@@ -794,9 +798,13 @@ fn ascii_text(bytes: []u8, start, end: usize) -> String {
 
 /// Reads a number literal from its first digit. With `integer_only`, the
 /// literal has no fraction and no exponent.
-fn read_number(bytes: []u8, start: usize, integer_only: Bool) -> Read ! LexError {
+fn read_number(
+  bytes: []u8,
+  start: usize,
+  integer_only: Bool,
+) -> Read ! LexError {
   malformed := LexError { position: start, message: "a malformed number" }
-  second := bytes.get(start + 1)
+  second: u8? = bytes.get(start + 1)
   if byte_is(bytes, position: start, value: 48)
     && (second == Some(120) || second == Some(98)) {
     base := if second == Some(120) {
@@ -835,7 +843,7 @@ fn read_number(bytes: []u8, start: usize, integer_only: Bool) -> Read ! LexError
     }
     if byte_is(bytes, position, value: 101)
       || byte_is(bytes, position, value: 69) {
-      sign := bytes.get(position + 1)
+      sign: u8? = bytes.get(position + 1)
       mut index := if sign == Some(43) || sign == Some(45) {
         position + 2
       } else {
@@ -843,8 +851,7 @@ fn read_number(bytes: []u8, start: usize, integer_only: Bool) -> Read ! LexError
       }
       if digit_at(bytes, position: index) {
         mut written := 0
-        while index < bytes.len()
-          && is_decimal_digit(bytes[index]) {
+        while index < bytes.len() && is_decimal_digit(bytes[index]) {
           written = written * 10 + (Int(bytes[index]) - 48)
           if written > exponent_limit() {
             return malformed

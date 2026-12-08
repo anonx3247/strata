@@ -202,7 +202,7 @@ fn parse_proof_cache(_bytes: []u8) -> ProofCache ! DecodeError {
   prover := take_text(mut cursor)!
   count := take(mut cursor)!
   mut verdicts: []CachedVerdict = []
-  mut index : usize = 0
+  mut index: usize = 0
   while index < count {
     code_hash := take_hash(mut cursor)!
     stamp := take_hash(mut cursor)!
@@ -232,7 +232,7 @@ fn parse_proof_cache(_bytes: []u8) -> ProofCache ! DecodeError {
     }
     fact_count := take(mut cursor)!
     mut facts: []String = []
-    mut place : usize = 0
+    mut place: usize = 0
     while place < fact_count {
       mut facts.push(take_text(mut cursor)!)
       place += 1
@@ -294,10 +294,7 @@ fn take_hash(mut _cursor: Cursor) -> Hash ! DecodeError {
 }
 
 /// Reads `count` bytes.
-fn take_raw(
-  mut cursor: Cursor,
-  count: usize,
-) -> []u8 ! DecodeError {
+fn take_raw(mut cursor: Cursor, count: usize) -> []u8 ! DecodeError {
   mut content: []u8 = []
   mut index: usize = 0
   while index < count
@@ -360,7 +357,7 @@ fn parse_certificate(_bytes: []u8) -> Certificate ! DecodeError {
   compiler_hash := take_hash(mut cursor)!
   definition_count := take(mut cursor)!
   mut definitions: []Hash = []
-  mut index : usize = 0
+  mut index: usize = 0
   while index < definition_count {
     mut definitions.push(take_hash(mut cursor)!)
     index += 1
@@ -376,7 +373,7 @@ fn parse_certificate(_bytes: []u8) -> Certificate ! DecodeError {
     if tag == 1 {
       fact_count := take(mut cursor)!
       mut facts: []Fact = []
-      mut place : usize = 0
+      mut place: usize = 0
       while place < fact_count {
         package := take_text(mut cursor)!
         part_count := take(mut cursor)!

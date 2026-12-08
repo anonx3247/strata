@@ -3275,7 +3275,7 @@ fn held_type(_written: Expression) -> Expression? {
 /// stored type with no expected type: each arm leaves, or gives a value of
 /// the `Result`'s first type by its form alone.
 fn some_arms_settle(site: Site, part: Placed, given: Expression) -> Bool {
-  payload := match given.form {
+  payload: Expression? = match given.form {
     TypeApplication { arguments, .. } => arguments.get(0),
     _ => None,
   }
@@ -4146,8 +4146,8 @@ fn hole_form(
     part: side,
     place: inside(place),
   ) for side in placed_in_order(items: choices, start: part.start)]
-  ours := sides.get(0) or Words("")
-  theirs := sides.get(1) or Words("")
+  ours: Document = sides.get(0) or Words("")
+  theirs: Document = sides.get(1) or Words("")
   if site.settings.conflict_blocks {
     mut entries: []Document = [
       Sequence([Words("ours: "), ours]),

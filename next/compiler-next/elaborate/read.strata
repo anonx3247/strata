@@ -394,7 +394,10 @@ fn read_definition(
           context: ReadContext {
             ...context,
             binders: all_binders.slice(from: 0, to: generics.to_int())
-              + all_binders.slice(from: start.to_int(), to: (start + own).to_int()),
+              + all_binders.slice(
+                from: start.to_int(),
+                to: (start + own).to_int(),
+              ),
           },
           definition: stated,
           home: FreeFunction,

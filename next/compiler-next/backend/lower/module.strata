@@ -995,12 +995,20 @@ fn list_count(mut f: Frame, length: String, list: ValueIndex) -> ValueIndex {
   )
   doubled := word(
     b: mut f.builder,
-    operation: WordArithmetic { operator: WrappingAdd, left: count, right: count },
+    operation: WordArithmetic {
+      operator: WrappingAdd,
+      left: count,
+      right: count,
+    },
   )
   one := constant(b: mut f.builder, value: 1)
   word(
     b: mut f.builder,
-    operation: WordArithmetic { operator: WrappingAdd, left: doubled, right: one },
+    operation: WordArithmetic {
+      operator: WrappingAdd,
+      left: doubled,
+      right: one,
+    },
   )
 }
 
@@ -3130,7 +3138,7 @@ fn lower_form(
       constant(b: mut f.builder, value: 0)
     },
     Continue => {
-      match f.loops.get(f.loops.len() - 1) {
+      match f.loops.get(f.loops.len().to_int() - 1) {
         Some(around) => {
           nothing := constant(b: mut f.builder, value: 0)
           _ := leave_regions(
@@ -3478,8 +3486,8 @@ fn member_value(
       mut position: usize = 0
       for parameter in parameters {
         kind := kind_read(mut l, type_: parameter.type_)
-        set_kind(b: mut inner.builder, value: ValueIndex(position + 1), kind)
-        slot := kept(f: mut inner, value: ValueIndex(position + 1))
+        set_kind(b: mut inner.builder, value: position + 1, kind)
+        slot := kept(f: mut inner, value: position + 1)
         mut inner.variables.insert(key: position, value: SlotVariable { slot })
         mut inner.kinds.insert(key: position, value: kind)
         position += 1
@@ -3750,8 +3758,8 @@ fn lower_closure(
       None => {},
     }
     node := take(mut l)
-    set_kind(b: mut inner.builder, value: ValueIndex(position), kind)
-    slot := kept(f: mut inner, value: ValueIndex(position))
+    set_kind(b: mut inner.builder, value: position, kind)
+    slot := kept(f: mut inner, value: position)
     mut inner.variables.insert(key: node, value: SlotVariable { slot })
     mut inner.kinds.insert(key: node, value: kind)
     position += 1
@@ -4412,7 +4420,7 @@ fn lower_race(mut l: Lowering, mut f: Frame, arms: []RaceArm) -> ValueIndex {
         } else {
           None
         },
-        outside: Some(before_race),
+        outside: before_race,
         own_task: true,
       )
       set_kind(b: mut f.builder, value: closure, kind: closure_kind(mut l))
@@ -5913,7 +5921,7 @@ fn lower_pattern(
         other := new_block(mut f.builder)
         mark := f.bound.len()
         lower_pattern(mut l, mut f, slot, pattern: alternative, fail: other)
-        own := f.bound.drop(mark)
+        own: []usize = f.bound.drop(mark)
         if place == 0 {
           first = own
         } else {
@@ -6193,7 +6201,7 @@ fn lower_statement(mut l: Lowering, mut f: Frame, statement: Statement) {
     },
     Assert { condition, proof } => {
       tested := lower_expression(mut l, mut f, expression: condition)
-      node := l.next
+      node: usize = l.next
         + match proof {
           Some(steps) => size(ExpressionNode(steps)),
           None => 0,
@@ -6634,7 +6642,7 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
         mut l,
         mut f,
         declared: parameter.type_,
-        start: layout.parameter_types.get(position) or 0,
+        start: layout.parameter_types.get(position) or Some(0),
         slot: given,
         what: f"an argument of `{instance.name}`{entry}",
         site,
@@ -8543,7 +8551,7 @@ fn leave_copying(
   mut position: usize = 0
   for binder in changed {
     kind_ := f.kinds.get(binder) or Plain
-    saved_slot := saved.get(position)
+    saved_slot: SlotIndex? = saved.get(position)
     position += 1
     if kind_ is Counted && saved_slot is Some(_) {
       before_slot := saved_slot or SlotIndex(0)
@@ -8740,7 +8748,12 @@ fn unless_same_order(mut f: Frame, order: ValueIndex) {
 }
 
 /// Orders the words at `offset` of the blocks the routine's two parameters hold, as values of `type`.
-fn order_words(mut l: Lowering, mut f: Frame, type_: Expression, offset: usize) {
+fn order_words(
+  mut l: Lowering,
+  mut f: Frame,
+  type_: Expression,
+  offset: usize,
+) {
   first := word(b: mut f.builder, operation: Load { address: 0, offset })
   left := typed(mut l, mut f, value: first, type_)
   second := word(b: mut f.builder, operation: Load { address: 1, offset })

@@ -313,7 +313,12 @@ pub fn remember_structural(
 
 /// Puts a name in the module's names under the id derived from it. A second
 /// name of the same id is a problem naming both (SPEC.md 3.4).
-pub fn remember_derived(mut state: State, position: usize, id: Id, name: String) {
+pub fn remember_derived(
+  mut state: State,
+  position: usize,
+  id: Id,
+  name: String,
+) {
   match with_derived_name(state.names, id, name) {
     Ok(table) => {
       state.names = table
@@ -466,7 +471,7 @@ pub fn is_written_name(_name: String) -> Bool {
 
 /// The local variable a name refers to: the innermost binding of that name.
 pub fn find_local(state: State, name: String) -> LocalBinding? {
-  mut index := state.locals.len() - 1
+  mut index := state.locals.len().to_int() - 1
   while index >= 0 {
     match state.locals.get(index) {
       Some(binding) => if binding.name == name {
@@ -539,7 +544,7 @@ fn is_upper(_byte: Int) -> Bool {
 
 /// Gives a variable a narrower type from here to where the scope is cut back.
 pub fn narrow(mut state: State, fact: Fact) {
-  mut index := state.locals.len() - 1
+  mut index := state.locals.len().to_int() - 1
   while index >= 0 {
     match state.locals.get(index) {
       Some(binding) => if binding.binder == fact.binder {
@@ -702,7 +707,11 @@ pub fn to_upper_camel(_name: String) -> String {
 
 /// Reports a function, method, parameter, field or test whose name isn't in
 /// `snake_case`.
-pub fn require_snake_case(mut state: State, position: usize, what, name: String) {
+pub fn require_snake_case(
+  mut state: State,
+  position: usize,
+  what, name: String,
+) {
   require_not_built_in(mut state, position, what, name)
   if !is_snake_case(name) {
     report(

@@ -252,7 +252,7 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
     return computed(library, goal, step: "the end of the proof")
   }
   environment := library.environment
-  rest := steps.drop(1)
+  rest: []Step = steps.drop(1)
   match steps[0] {
     Simplify { laws, once_only } => {
       facts := bool_facts(library, goal)
@@ -1207,7 +1207,7 @@ fn introduced(
 
 /// `names` cut or filled with `_` to `count` names.
 fn padded(names: []String, count: usize) -> []String {
-  mut result := names.take(count)
+  mut result: []String = names.take(count)
   while result.len() < count {
     mut result.push("_")
   }
@@ -1237,11 +1237,11 @@ fn split(
       reason: f"no `{subject}` is in scope",
     )
   }
-  outer := goal.context.take(position)
-  outer_names := goal.names.take(position)
+  outer: []Term = goal.context.take(position)
+  outer_names: []String = goal.names.take(position)
   subject_type := goal.context[position]
-  later := goal.context.drop(position + 1)
-  later_names := goal.names.drop(position + 1)
+  later: []Term = goal.context.drop(position + 1)
+  later_names: []String = goal.names.drop(position + 1)
   reduced := weak_head(
     environment,
     term: subject_type,

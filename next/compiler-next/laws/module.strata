@@ -1302,7 +1302,7 @@ fn definition_problems(
   }
   for key in module.local_names.keys() {
     if key.definition == definition.id {
-      named_node := ordered.get(key.node)
+      named_node: Node? = ordered.get(key.node)
       valid := match named_node {
         Some(StatementNode(_)) => true,
         Some(PatternNode(_)) => true,

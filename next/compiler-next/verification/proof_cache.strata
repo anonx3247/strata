@@ -251,7 +251,7 @@ fn least_of_length(_length: usize) -> Int {
 fn read_text(mut _reader: Reader) -> String ! CacheError {
   length := read_unsigned(mut _reader)!
   start := _reader.at
-  end := start + (usize(length) except { return CutShort { at: start } })
+  end := start + usize(length) except { return CutShort { at: start } }
   if end > _reader.bytes.len() {
     return CutShort { at: start }
   }

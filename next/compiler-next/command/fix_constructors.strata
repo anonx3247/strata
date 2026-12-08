@@ -476,7 +476,6 @@ fn moved(_index: usize, steps: []Step) -> Int? {
   index + shift
 }
 
-
 /// A node with each binder index below it moved as a round's steps say.
 fn renumbered(node: Node, steps: []Step) -> Node {
   changed := map_children(node, change: child -> renumbered(node: child, steps))

@@ -245,8 +245,7 @@ pub fn encode_buffer(
 fn check_ids(module: Module, table: IdTable) -> Bool ! EncodeError {
   for definition in module.definitions {
     place := table.positions.get(definition.id) or table.owners.len()
-    if place >= table.owners.len()
-      || table.owners[place] != place {
+    if place >= table.owners.len() || table.owners[place] != place {
       return EncodeError {
         message: "a definition's id is declared before the definition",
       }
@@ -498,6 +497,6 @@ pub fn preamble_length() -> usize {
 }
 
 /// Writes an offset in `width` bytes.
-fn put_offset(mut out: []u8, offset: usize, width: usize) {
+fn put_offset(mut out: []u8, offset, width: usize) {
   write_fixed(mut out, value: u64(offset), width)
 }

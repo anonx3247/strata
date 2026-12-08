@@ -291,11 +291,7 @@ fn nothing_known(_names: []String) -> Known {
 }
 
 /// `known`, with the difference of the variables at `high` and `low` at most `limit`.
-fn with_difference(
-  known: Known,
-  high, low: usize,
-  limit: Int,
-) -> Known
+fn with_difference(known: Known, high, low: usize, limit: Int) -> Known
   requires high < known.names.len() && low < known.names.len() {
   at := high * known.names.len() + low
   if known.has[at] && known.bound[at] <= limit {

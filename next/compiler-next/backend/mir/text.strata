@@ -135,7 +135,7 @@ fn heading(_routine: Routine) -> String {
   mut parameters: []String = []
   mut index: usize = 0
   for parameter in _routine.parameters {
-    mut parameters.push(match value_kind(routine: _routine, value: ValueIndex(index)) {
+    mut parameters.push(match value_kind(routine: _routine, value: index) {
       Plain => f"v{index}: {type_text(parameter)}",
       Counted { release } => f"v{index}: {type_text(parameter)} counted by \"{release}\"",
     })

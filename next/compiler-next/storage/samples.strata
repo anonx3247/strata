@@ -164,9 +164,9 @@ pub fn generator_after(seed: Int, last_id: usize) -> Generator {
 /// A generator for a seed.
 pub fn generator(_seed: Int) -> Generator {
   Generator {
-    state: (usize(_seed % 18446744073709551616) except 0)
-      .wrapping_mul(2654435761)
-      .wrapping_add(88172645463325252),
+    state: (usize(_seed % 18446744073709551616) except 0).wrapping_mul(
+      2654435761,
+    ).wrapping_add(88172645463325252),
     last_id: 0,
     ids: [],
   }
@@ -188,13 +188,10 @@ pub fn random_stored(_seed: Int) -> StoredModule {
 }
 
 /// The next number below `bound`.
-pub fn pick(
-  mut source: Generator,
-  bound: usize where it >= 1,
-) -> usize {
-  source.state = source.state
-    .wrapping_mul(6364136223846793005)
-    .wrapping_add(1442695040888963407)
+pub fn pick(mut source: Generator, bound: usize where it >= 1) -> usize {
+  source.state = source.state.wrapping_mul(6364136223846793005).wrapping_add(
+    1442695040888963407,
+  )
   source.state / 8589934592 % bound
 }
 
@@ -708,7 +705,7 @@ fn random_number(mut source: Generator, for_decimal: Bool) -> LiteralNumber {
     count := 9 + pick(mut source, bound: 4)
     mut index: usize = 0
     while index < count {
-      mut content.push(byte_of((pick(mut source, bound: 256)).to_int()))
+      mut content.push(byte_of(pick(mut source, bound: 256).to_int()))
       index += 1
     }
     mut content.push(byte_of((1 + pick(mut source, bound: 255)).to_int()))
@@ -1271,7 +1268,7 @@ fn random_hash(mut _source: Generator) -> Hash {
   mut index: usize = 0
   while index < 16
     invariant index <= 16 && hash.len() == index {
-    mut hash.push(byte_of((pick(source: mut _source, bound: 256)).to_int()))
+    mut hash.push(byte_of(pick(source: mut _source, bound: 256).to_int()))
     index += 1
   }
   hash

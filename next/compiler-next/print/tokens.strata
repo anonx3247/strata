@@ -405,7 +405,10 @@ pub fn render_decimal(digits: LiteralNumber, exponent: Int) -> String {
     } else {
       0
     }
-    length := count + point + 1 + integer_text(scale + count - split).byte_len().to_int()
+    length := count
+      + point
+      + 1
+      + integer_text(scale + count - split).byte_len().to_int()
     if length < best_length {
       best_length = length
       best_split = split

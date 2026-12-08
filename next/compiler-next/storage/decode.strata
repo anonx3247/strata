@@ -1324,7 +1324,10 @@ fn pop_expressions(
 }
 
 /// Takes the last `count` nodes off the stack as parameters, in order.
-fn pop_parameters(mut reader: Reader, count: usize) -> []Parameter ! DecodeError {
+fn pop_parameters(
+  mut reader: Reader,
+  count: usize,
+) -> []Parameter ! DecodeError {
   nodes := pop_nodes(mut reader, count)!
   mut taken: []Parameter = []
   for node in nodes {
@@ -1803,7 +1806,10 @@ fn take_node_index(mut _reader: Reader) -> NodeIndex ! DecodeError {
 }
 
 /// Takes the last `count` nodes off the stack as statements, in order.
-fn pop_statements(mut reader: Reader, count: usize) -> []Statement ! DecodeError {
+fn pop_statements(
+  mut reader: Reader,
+  count: usize,
+) -> []Statement ! DecodeError {
   nodes := pop_nodes(mut reader, count)!
   mut taken: []Statement = []
   for node in nodes {

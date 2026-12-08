@@ -28,13 +28,21 @@ pub fn integer_kind(_name: String) -> IntegerKind? {
 
 pub type IntegerCall =
   /// A call of the runtime's `symbol` with the operands, swapped or not, then `constants`.
-  | RuntimeCall { pub symbol: String, pub swapped: Bool, pub constants: []usize }
+  | RuntimeCall {
+    pub symbol: String,
+    pub swapped: Bool,
+    pub constants: []usize,
+  }
   /// The method `method` of a machine integer type, as inline code.
   | InlineOperation { pub method: String, pub width: usize, pub signed: usize }
   /// The operand itself: a conversion every value fits.
   | SameWord
   /// A conversion that gives `Ok` of the operand when it fits the type, and `Err(OutOfRange)` otherwise.
-  | CheckedConversion { pub from_signed: usize, pub width: usize, pub signed: usize }
+  | CheckedConversion {
+    pub from_signed: usize,
+    pub width: usize,
+    pub signed: usize,
+  }
   /// A conversion from `Int` that gives `Ok` of the operand's word when it fits the type, and `Err(OutOfRange)` otherwise.
   | CheckedFromInt { pub width: usize, pub signed: usize }
 

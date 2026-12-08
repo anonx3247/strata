@@ -348,7 +348,9 @@ fn names_written_in(
   for imported in module.imports {
     match imported {
       WholeModule { module: module_, alias } => mut found.push(
-        alias or { module_.path.get(module_.path.len() - 1) or module_.package },
+        alias or {
+          module_.path.get(module_.path.len().to_int() - 1) or module_.package
+        },
       ),
       Names { names, .. } => {
         for entry in names {
@@ -371,7 +373,9 @@ fn names_written_in(
         WholeModule { module: module_, alias } => if module_ == key.module {
           mut found.push(
             alias or {
-              module_.path.get(module_.path.len() - 1) or module_.package
+              module_.path.get(
+                module_.path.len().to_int() - 1,
+              ) or module_.package
             },
           )
         },
@@ -421,7 +425,10 @@ fn rename_locals(mut locals: Dict[NodeKey, String], top: Id, from, to: String) {
 }
 
 /// Renames the fields a type definition declares; the number renamed.
-fn convert_fields(definition: Definition, mut names: Dict[Id, String]) -> usize {
+fn convert_fields(
+  definition: Definition,
+  mut names: Dict[Id, String],
+) -> usize {
   match definition.form {
     TypeDefinition { value, .. } => convert_fields_of(
       declared: value,
@@ -433,7 +440,10 @@ fn convert_fields(definition: Definition, mut names: Dict[Id, String]) -> usize 
 
 /// Renames the fields of a declared record: the type's value, the record
 /// under its refinement, the record of each member its sum declares.
-fn convert_fields_of(declared: Expression, mut names: Dict[Id, String]) -> usize {
+fn convert_fields_of(
+  declared: Expression,
+  mut names: Dict[Id, String],
+) -> usize {
   match declared.form {
     RecordType { fields, .. } => {
       mut renamed: usize = 0

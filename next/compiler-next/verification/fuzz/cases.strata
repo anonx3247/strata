@@ -1159,7 +1159,9 @@ fn kept_text(
           parameter: Key { module: module.path, id: parameter_id },
           value: Expression {
             type_: parameter.type_,
-            form: Local { binder: node_index((indices.get(parameter_id) or 0).to_int()) },
+            form: Local {
+              binder: node_index((indices.get(parameter_id) or 0).to_int()),
+            },
           },
         },
       ),
@@ -1254,4 +1256,3 @@ fn promised(_contracts: []Clause) -> []Clause {
   }
   kept
 }
-

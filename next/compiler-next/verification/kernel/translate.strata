@@ -1863,7 +1863,7 @@ fn value_inside(
       ) or { return unsupported("a text with no `String` in core") }
       _ := named_type(mut t, key: string_key)!
       mut bytes := call(function: "empty", arguments: [Name("Integer")])
-      mut position := text.byte_len() - 1
+      mut position := text.byte_len().to_int() - 1
       while position >= 0 {
         bytes = call(
           function: "prepend",
@@ -1965,7 +1965,8 @@ fn value_inside(
           Some(FunctionEntry { home }) => {
             layouts := function_layouts(home.top)
             shapes := interfaces(home.top)
-            if home.method < layouts.len().to_int() && home.method < shapes.len().to_int() {
+            if home.method < layouts.len().to_int()
+              && home.method < shapes.len().to_int() {
               shape := shapes[home.method]
               generics := match home.top.form {
                 Impl { type_parameters: outer, .. } => outer
@@ -1973,7 +1974,9 @@ fn value_inside(
                 _ => shape.type_parameters,
               }
               actuals := call_types(
-                type_parameters: [node.to_int() for node in layouts[home.method].type_parameters],
+                type_parameters: [node.to_int() for node in layouts[
+                  home.method,
+                ].type_parameters],
                 parameters: shape.parameters,
                 arguments,
                 result: shape.result,
@@ -2060,7 +2063,11 @@ fn value_inside(
                 wanted := field_name(t, field: field.field)
                 for position in 0..constructor.fields.len() {
                   if constructor.fields[position] == wanted {
-                    parts[position] = inward(constructor, position: position.to_int(), term: one)
+                    parts[position] = inward(
+                      constructor,
+                      position: position.to_int(),
+                      term: one,
+                    )
                     ()
                   }
                 }
@@ -2103,7 +2110,11 @@ fn value_inside(
       mut given_fields: []NamedTerm = []
       for position in 0..fields.len() {
         mut given_fields.push(
-          inward(constructor: made, position: position.to_int(), term: fields[position]),
+          inward(
+            constructor: made,
+            position: position.to_int(),
+            term: fields[position],
+          ),
         )
       }
       call(function: made.name, arguments: items + given_fields)
@@ -2322,7 +2333,7 @@ type Entry = {
 /// `inner` after the bindings of `entries`, the first outermost. `whole` is `inner`'s type, read when a value is taken apart.
 fn wrapped(entries: []Entry, inner, whole: NamedTerm) -> NamedTerm {
   mut inner_ := inner
-  mut place := entries.len() - 1
+  mut place := entries.len().to_int() - 1
   while place >= 0 {
     entry := entries[place]
     inner_ = match entry.parts {
@@ -2365,10 +2376,15 @@ fn note_changed(
 ) -> () ! ProofError {
   match place.form {
     Local { binder } => {
-      if binder.to_int() < before && !found.any(known -> known.binder == binder.to_int()) {
+      if binder.to_int() < before
+        && !found.any(known -> known.binder == binder.to_int()) {
         domain := type_term(mut t, frame: f, type_: place.type_ or place)!
         mut found.push(
-          Changed { binder: binder.to_int(), name: bound_name(frame: f, binder: binder.to_int()), domain },
+          Changed {
+            binder: binder.to_int(),
+            name: bound_name(frame: f, binder: binder.to_int()),
+            domain,
+          },
         )
       }
       ()
@@ -3286,7 +3302,7 @@ fn tested(
     return arms[from].1
   }
   subject := work[0].0
-  rest := work.drop(1)
+  rest: [](String, Tested) = work.drop(1)
   match work[0].1 {
     Anything => tested(t, known, work: rest, root, arms, from, result),
     Taken { name, domain } => {
@@ -3337,7 +3353,8 @@ fn tested(
         }
         mut names: []String = []
         for place in 0..fields.len() {
-          mut names.push(if raw_of(constructor, position: place.to_int()) == "" {
+          mut names.push(if raw_of(constructor, position: place.to_int())
+            == "" {
             fields[place]
           } else {
             f"{fields[place]}.raw"
@@ -3348,7 +3365,8 @@ fn tested(
             mut names.push("_")
           }
         }
-        known_ := known + [Known { name: subject, position: index.to_int(), fields }]
+        known_ := known
+          + [Known { name: subject, position: index.to_int(), fields }]
         inner := if index.to_int() == position {
           mut more: [](String, Tested) = []
           for place in 0..parts.len() {
@@ -3446,7 +3464,8 @@ fn arms_of(
   for position in 0..info.constructors.len() {
     mut chosen: NamedArm? = None
     for candidate in found {
-      if chosen is None && (candidate.0 == position.to_int() || candidate.0 == -1) {
+      if chosen is None
+        && (candidate.0 == position.to_int() || candidate.0 == -1) {
         chosen = Some(candidate.1)
       }
     }
@@ -3823,7 +3842,9 @@ fn dictionary(
       )
       frame.self_name = name
       for type_parameter in type_parameters {
-        index := frame.next + size(TypeParameterNode(type_parameter)).to_int() - 1
+        index := frame.next
+          + size(TypeParameterNode(type_parameter)).to_int() -
+          1
         mut frame.binders.insert(key: index, value: name)
         frame.next = index + 1
       }
@@ -4040,7 +4061,8 @@ fn proof_inside(
         for position in 0..info.constructors.len() {
           mut chosen := false
           for candidate in found {
-            if !chosen && (candidate.0 == position.to_int() || candidate.0 == -1) {
+            if !chosen
+              && (candidate.0 == position.to_int() || candidate.0 == -1) {
               mut ordered.push(
                 ProofArm { names: candidate.1, proof: candidate.2 },
               )
@@ -4901,7 +4923,12 @@ fn instance(
       mut replaced,
       mut theorems,
     )!
-    inherited += dictionary(mut t, name: "Self", bound: above, with_laws)!.len().to_int()
+    inherited += dictionary(
+      mut t,
+      name: "Self",
+      bound: above,
+      with_laws,
+    )!.len().to_int()
     inherited_methods += dictionary(
       mut t,
       name: "Self",
@@ -4928,12 +4955,17 @@ fn instance(
     mut t,
     key: Key { module: entry.home.module, id: entry.home.top.id },
   )
-  whole := dictionary(mut t, name: "Self", bound, with_laws)!.drop(inherited)
+  whole: [](String, NamedTerm) = dictionary(
+    mut t,
+    name: "Self",
+    bound,
+    with_laws,
+  )!.drop(inherited)
   every_method := dictionary(mut t, name: "Self", bound, with_laws: false)!
   methods := every_method.len().to_int() - inherited_methods
   for position in 0..whole.len() {
     binder := whole[position]
-    short := binder.0.slice(from: 5, to: binder.0.byte_len())
+    short: String = binder.0.slice(from: 5, to: binder.0.byte_len())
     match binder.1 {
       where position.to_int() >= methods => {
         name := f"{qualified(t, key)}.{short}@{target_text}"
@@ -5243,7 +5275,8 @@ fn function_made(mut t: Translator, key: Key) -> String ! ProofError {
   note_read(mut t, key: Key { module: home.module, id: home.top.id })
   layouts := function_layouts(home.top)
   shapes := interfaces(home.top)
-  if home.method >= layouts.len().to_int() || home.method >= shapes.len().to_int() {
+  if home.method >= layouts.len().to_int()
+    || home.method >= shapes.len().to_int() {
     return unsupported(f"the method `{name}`")
   }
   layout := layouts[home.method]
@@ -5390,7 +5423,9 @@ fn law_made(mut t: Translator, key: Key) -> Theorem ! ProofError {
       )
       mut binders: [](String, NamedTerm) = []
       for type_parameter in type_parameters {
-        index := frame.next + size(TypeParameterNode(type_parameter)).to_int() - 1
+        index := frame.next
+          + size(TypeParameterNode(type_parameter)).to_int() -
+          1
         parameter := local_name(frame, index)
         mut frame.binders.insert(key: index, value: parameter)
         mut binders.push((parameter, Name("Type")))

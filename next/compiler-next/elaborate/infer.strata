@@ -963,7 +963,7 @@ fn impls_taking(
               && operands.len() > 1 {
               solver = state.solver
               backwards := fresh_in(mut solver, count: info.generics)
-              mut operand_place := operands.len() - 1
+              mut operand_place := operands.len().to_int() - 1
               mut fitted := true
               while operand_place >= 0 {
                 wanted: Type? = if operand_place == 0 && info.has_self {
@@ -1403,7 +1403,11 @@ fn generics_of(state: State, key: Key) -> usize {
 }
 
 /// A type parameter bound by a sum, used as a value (`match T { s64 => …, f64 => … }`, SPEC.md 6.7): the parameter's node, of the sum of its members, so a `match` over it names each member. `None` for any other name; a parameter with no sum bound is no value yet (types as values, L6).
-fn parameter_as_value(mut state: State, position: usize, name: String) -> Typed? {
+fn parameter_as_value(
+  mut state: State,
+  position: usize,
+  name: String,
+) -> Typed? {
   for generic in state.generics {
     if generic.name == name
       && generic.binder >= 0
@@ -5778,7 +5782,7 @@ fn lambda(
   mut nodes: []Parameter = []
   mut declared: []FunctionParameter = []
   for parameter in parameters {
-    known := wanted.get(nodes.len())
+    known: FunctionParameter? = wanted.get(nodes.len())
     typed := match parameter.type_ {
       Some(written_type) => {
         given := type_node(mut state, written: written_type)
@@ -5909,7 +5913,11 @@ fn lambda(
 }
 
 /// Nodes for a type that was not written: an untyped lambda parameter's.
-fn synthesized(mut state: State, position: usize, declared: Type) -> Expression {
+fn synthesized(
+  mut state: State,
+  position: usize,
+  declared: Type,
+) -> Expression {
   kind := type_of_types(state)
   if is_open_literal(state, declared) {
     return deferred_type(mut state, position, kind, declared)
@@ -6198,7 +6206,7 @@ fn statement_node(mut state: State, written: WrittenStatement) -> Statement {
   mut statement_name: String? = None
   stored: Statement = match written.form {
     WrittenBind { pattern, value } => {
-      size := bind_size(mut state, written: pattern) or {
+      size: usize = bind_size(mut state, written: pattern) or {
         report(
           mut state,
           position: pattern.position,
@@ -6308,7 +6316,7 @@ fn statement_node(mut state: State, written: WrittenStatement) -> Statement {
         not_built(mut state, position, what: "`comptime for`")
       }
       mark := state.locals.len()
-      size := bind_size(mut state, written: pattern) or {
+      size: usize = bind_size(mut state, written: pattern) or {
         report(
           mut state,
           position: pattern.position,
@@ -6993,7 +7001,7 @@ fn pattern_node(
       },
     },
     WrittenListPattern { elements, rest } => {
-      element := match top(state, declared: expected) {
+      element: Type? = match top(state, declared: expected) {
         TypeNamed { key, arguments } => if key == state.core.list {
           arguments.get(0)
         } else {
@@ -7094,7 +7102,7 @@ fn pattern_node(
         if !matched.contains(inner.matched) {
           mut matched.push(inner.matched)
         }
-        bound := state.locals.drop(mark)
+        bound: []LocalBinding = state.locals.drop(mark)
         if place == 0 {
           first_bound = bound
         } else {
@@ -8527,7 +8535,11 @@ fn await_type(state: State, declared: Type) -> Type? {
 }
 
 /// `await h` (SPEC.md 9.1).
-fn awaited(mut state: State, position: usize, tasks: WrittenExpression) -> Typed {
+fn awaited(
+  mut state: State,
+  position: usize,
+  tasks: WrittenExpression,
+) -> Typed {
   typed := infer(mut state, written: tasks, expected: None)
   if is_never(state, declared: typed.type_) {
     return failed(mut state, position)
@@ -8885,7 +8897,9 @@ fn frozen_block(
     )
   }
   leave_scope(mut state, count: mark)
-  state.frozen_names = state.frozen_names.take(state.frozen_names.len() - 1)
+  state.frozen_names = state.frozen_names.take(
+    state.frozen_names.len().to_int() - 1,
+  )
   Typed {
     expression: make(
       mut state,
@@ -8994,7 +9008,11 @@ fn is_owned(state: State, declared: Type) -> Bool {
 }
 
 /// Starts following the variables a binding just made that are given up once: those with the duty to close, outside a task's body, and the `Owned` ones.
-fn hold_linear(mut state: State, locals_before: usize, value: WrittenExpression) {
+fn hold_linear(
+  mut state: State,
+  locals_before: usize,
+  value: WrittenExpression,
+) {
   mut place := locals_before
   for binding in state.locals.drop(locals_before) {
     duty := has_duty(state, declared: binding.type_)
@@ -9401,8 +9419,8 @@ fn has_zero(state: State, declared: Type, depth: Int) -> Bool {
         return true
       }
       if key == keys.result {
-        success := arguments.get(0) or whole
-        failure := arguments.get(1) or whole
+        success: Type = arguments.get(0) or whole
+        failure: Type = arguments.get(1) or whole
         return has_zero(state, declared: success, depth: depth + 1)
           || has_empty_member(state, declared: failure)
       }

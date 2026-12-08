@@ -2140,7 +2140,7 @@ fn eval_call(
   )
   mut place := 0
   for parameter in signature.parameters {
-    value := match parameter.id {
+    value: Int? = match parameter.id {
       Some(id) => {
         mut given: Int? = None
         mut at := 0
@@ -2357,7 +2357,7 @@ fn eval_call(
         start: layout.body,
       )
       mut value := last
-      mut index := inside.returned.len() - 1
+      mut index := inside.returned.len().to_int() - 1
       while index >= 0 {
         (condition, returned) := inside.returned[index]
         value = chosen(
@@ -2733,7 +2733,7 @@ fn eval(
       Small(number) => integer(terms: mut walk.logic.terms, value: number),
       tree.Large(bytes) => {
         mut number := 0
-        mut place := bytes.len() - 1
+        mut place := bytes.len().to_int() - 1
         while place >= 0
           decreases place + 1 {
           number = number * 256 + Int(bytes[place])
@@ -3228,7 +3228,7 @@ fn eval(
       mut result := -1
       mut merged := env
       mut guard := walk.no
-      mut index := arms.len() - 1
+      mut index := arms.len().to_int() - 1
       while index >= 0 {
         if result < 0 {
           result = results[index]
@@ -3512,7 +3512,10 @@ fn run(mut walk: Walk, mut frame: Frame, statement: Statement, start: Int) {
         },
       )
       match place.form {
-        Local { binder } => mut frame.env.insert(key: binder.to_int(), value: term),
+        Local { binder } => mut frame.env.insert(
+          key: binder.to_int(),
+          value: term,
+        ),
         _ => match root_local(place) {
           Some(binder) => match frame.env.get(binder) {
             Some(current) => {
@@ -3578,7 +3581,9 @@ fn run(mut walk: Walk, mut frame: Frame, statement: Statement, start: Int) {
       after_head := if start < 0 {
         -1
       } else {
-        start + size(PatternNode(pattern)).to_int() + size(ExpressionNode(iterable)).to_int()
+        start
+          + size(PatternNode(pattern)).to_int()
+          + size(ExpressionNode(iterable)).to_int()
       }
       element := match iterable.type_ {
         Some(declared) => if head_key(unrefined(declared))
@@ -4456,7 +4461,10 @@ pub fn doubt_of(walk: Walk, obligation: Obligation) -> String? {
   mut roles: []String = []
   for entry in walk.gaps.items() {
     (term, role) := entry
-    if term >= 0 && term < marks.len().to_int() && marks[term] && !roles.contains(role) {
+    if term >= 0
+      && term < marks.len().to_int()
+      && marks[term]
+      && !roles.contains(role) {
       mut roles.push(role)
     }
   }
@@ -4574,7 +4582,8 @@ fn state_ensures_say_something(mut walk: Walk, typed: Frame) {
         mut alone := Frame { ...typed, emit: false }
         mut at := 0
         for parameter in signature.parameters {
-          if parameter.mode == Mutable && at < layout.parameters.len().to_int() {
+          if parameter.mode == Mutable
+            && at < layout.parameters.len().to_int() {
             declared := own_type(placed: own, type_: parameter.type_)
             sort := sort_of(logic: mut walk.logic, type_: declared)
             after := fresh(

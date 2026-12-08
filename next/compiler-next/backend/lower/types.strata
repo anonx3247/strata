@@ -188,7 +188,10 @@ pub fn type_arguments(_type: Expression) -> []Expression {
 }
 
 /// What `bindings` of a definition's type parameters a type's arguments give.
-fn bindings_of(nodes: []usize, arguments: []Expression) -> Dict[usize, Expression] {
+fn bindings_of(
+  nodes: []usize,
+  arguments: []Expression,
+) -> Dict[usize, Expression] {
   mut bindings: Dict[usize, Expression] = Dict {}
   mut position: usize = 0
   for node in nodes {

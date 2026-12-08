@@ -485,7 +485,7 @@ fn folder_path(edges: []FolderEdge, start, goal: []String) -> ([][]String)? {
   while next_way < ways.len() {
     way := ways.get(next_way) or []
     next_way += 1
-    last := way.get(way.len() - 1) or start
+    last := way.get(way.len().to_int() - 1) or start
     if last == goal {
       return way
     }
@@ -574,7 +574,7 @@ fn import_module(
       module_for(
         known,
         package,
-        parts: written.path.take(written.path.len() - 1),
+        parts: written.path.take(written.path.len().to_int() - 1),
       )
     },
   }
@@ -781,7 +781,7 @@ fn open_module(
             }
           },
           None => if !whole_path {
-            match written.path.get(written.path.len() - 1) {
+            match written.path.get(written.path.len().to_int() - 1) {
               Some(last) => mut wanted.push(
                 (last, written.alias, written.position),
               ),
@@ -791,7 +791,7 @@ fn open_module(
         }
         if whole_path && written.names is None {
           name := written.alias or {
-            module.path.get(module.path.len() - 1) or module.package
+            module.path.get(module.path.len().to_int() - 1) or module.package
           }
           if aliases.contains(name) {
             mut problems.push(
@@ -1105,7 +1105,7 @@ fn prelude_of(
           mut names.insert(key: name, value: entry)
         }
       }
-      match module.path.get(module.path.len() - 1) {
+      match module.path.get(module.path.len().to_int() - 1) {
         Some(last) => mut aliases.insert(
           key: last,
           value: ModuleAlias { module, source: None },

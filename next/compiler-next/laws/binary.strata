@@ -469,7 +469,7 @@ test a_changed_byte_is_refused_or_read_as_the_file_the_encoder_writes_none_fault
       changed := with_byte(
         bytes,
         position,
-        byte: byte_of((pick(mut source, bound: 256)).to_int()),
+        byte: byte_of(pick(mut source, bound: 256).to_int()),
       )
       match decode_file(bytes: changed, path: sample_path()) {
         Ok(read) => {
@@ -539,7 +539,7 @@ test bytes_of_no_file_are_refused {
     count := pick(mut source, bound: 120)
     mut index: usize = 0
     while index < count {
-      mut noise.push(byte_of((pick(mut source, bound: 256)).to_int()))
+      mut noise.push(byte_of(pick(mut source, bound: 256).to_int()))
       index += 1
     }
     assert decode_file(bytes: noise, path: sample_path()) is Err(_)
@@ -585,7 +585,7 @@ test the_header_is_read_alone_whatever_the_interfaces_and_bodies_hold {
           changed := with_byte(
             bytes,
             position,
-            byte: byte_of((pick(mut source, bound: 256)).to_int()),
+            byte: byte_of(pick(mut source, bound: 256).to_int()),
           )
           assert read_header(changed) == Ok(header)
           round += 1

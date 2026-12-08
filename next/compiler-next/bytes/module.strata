@@ -317,12 +317,7 @@ pub law bool_round_trip(before: []u8, value: Bool, after: []u8)
   }
 
 /// A buffer holds a fixed-width number where its bytes were written.
-pub law fixed_written_holds(
-  before: []u8,
-  value: u64,
-  width: usize,
-  after: []u8,
-)
+pub law fixed_written_holds(before: []u8, value: u64, width: usize, after: []u8)
   holds holds_fixed(
     bytes: before + fixed_bytes(value, width) + after,
     at: before.len(),
@@ -333,12 +328,7 @@ pub law fixed_written_holds(
 
 /// Whether a buffer holds a number in `width` bytes from `at`, least
 /// significant first.
-pub fn holds_fixed(
-  bytes: []u8,
-  at: usize,
-  value: u64,
-  width: usize,
-) -> Bool
+pub fn holds_fixed(bytes: []u8, at: usize, value: u64, width: usize) -> Bool
   decreases width {
   if width == 0 {
     value == 0

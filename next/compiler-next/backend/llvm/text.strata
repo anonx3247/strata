@@ -314,7 +314,7 @@ fn function_lines(
   mut parameters: []String = []
   mut own: usize = 0
   for parameter in function.parameters {
-    mut parameters.push(type_text(parameter) + " " + value_name(ValueIndex(own)))
+    mut parameters.push(type_text(parameter) + " " + value_name(own))
     own += 1
   }
   mut lines.push(

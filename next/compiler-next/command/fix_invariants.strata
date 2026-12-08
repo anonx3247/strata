@@ -594,7 +594,7 @@ fn with_clauses(
 ) -> (Module, Definition)? {
   mut current := module
   mut definition := top
-  mut number := loops.len() - 1
+  mut number := loops.len().to_int() - 1
   while number >= 0 {
     found := loops[number]
     clauses := chosen.get(number) or []
@@ -935,7 +935,7 @@ fn search(
       While { invariants, .. } => invariants.len(),
       _ => 0,
     }
-    held := (nodes_found.get(number) or []).drop(written)
+    held: []Int = (nodes_found.get(number) or []).drop(written)
     mut left: []Expression = []
     mut place: usize = 0
     for clause in clauses {

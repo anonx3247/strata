@@ -1332,7 +1332,7 @@ fn written_except_arms(site: Site, arms: []PlacedArm) -> ([]PlacedArm)? {
   if arms.len() == 0 {
     return arms
   }
-  last := arms.get(arms.len() - 1) or { return arms }
+  last := arms.get(arms.len().to_int() - 1) or { return arms }
   rest_binder: usize? = match last.arm.pattern.form {
     Binding { mutable } => if !mutable
       && local_name(site, index: last.start) == None {

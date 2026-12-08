@@ -66,7 +66,11 @@ pub type KernelError =
     pub constructor: usize,
     pub field: usize,
   }
-  | FieldTooLarge { pub member: usize, pub constructor: usize, pub field: usize }
+  | FieldTooLarge {
+    pub member: usize,
+    pub constructor: usize,
+    pub field: usize,
+  }
   | NotAType { pub statement: Term }
   | OutOfFuel
 
@@ -187,7 +191,7 @@ pub fn group_of(
   id: usize,
 ) -> (usize, usize) ! KernelError {
   entry := inductive_entry(environment, id)!
-  Ok((entry.first, entry.group_size))
+  (entry.first, entry.group_size)
 }
 
 /// How many constructors the inductive type `id` has.
@@ -304,7 +308,7 @@ fn applied_to_variables(head: Term, count, offset: usize) -> Term {
 }
 
 /// `term` with every variable at or above `cutoff` raised by `amount`.
-pub fn lift(term: Term, amount: usize, cutoff: usize) -> Term
+pub fn lift(term: Term, amount, cutoff: usize) -> Term
   ensures amount == 0 ==> it == term {
   match term {
     Variable(index) => if index >= cutoff {
@@ -706,7 +710,10 @@ fn case_position(
 }
 
 /// How many cases the recursors of the group starting at `first` take.
-fn case_count(environment: Environment, first, size: usize) -> usize ! KernelError {
+fn case_count(
+  environment: Environment,
+  first, size: usize,
+) -> usize ! KernelError {
   case_position(environment, first, member: size, index: 0)
 }
 
@@ -777,7 +784,7 @@ fn head_step(
               argument: major_arguments[parameters + field],
             }
           }
-          shared := arguments.take(before)
+          shared: []Term = arguments.take(before)
           for field in 0..fields {
             if constructor.recursive[field] is Some(target) {
               recursor := Recursor { inductive: entry.first + target, level }
@@ -1340,7 +1347,7 @@ pub fn define(
     fuel: default_fuel,
   )!
   id := environment.constants.len()
-  Ok((
+  (
     Environment {
       ...environment,
       constants: environment.constants
@@ -1354,7 +1361,7 @@ pub fn define(
         ],
     },
     id,
-  ))
+  )
 }
 
 /// Whether `term` is a sort under any number of `Pi`s, without reducing it.
@@ -1376,14 +1383,14 @@ pub fn declare(
     return NotAType { statement }
   }
   id := environment.constants.len()
-  Ok((
+  (
     Environment {
       ...environment,
       constants: environment.constants
         + [ConstantEntry { statement, value: None, oracle: None, basis: [] }],
     },
     id,
-  ))
+  )
 }
 
 /// Adds a constant of the type `statement` on the word of the oracle `oracle`: a statement an outside prover claims, with no proof. Every theorem whose proof uses it, directly or through a definition, names the oracle in its basis.
@@ -1394,7 +1401,7 @@ pub fn admit(
 ) -> (Environment, usize) ! KernelError {
   _ := sort_of(environment, context: [], term: statement, fuel: default_fuel)!
   id := environment.constants.len()
-  Ok((
+  (
     Environment {
       ...environment,
       constants: environment.constants
@@ -1403,7 +1410,7 @@ pub fn admit(
         ],
     },
     id,
-  ))
+  )
 }
 
 /// The oracle constants `term` rests on: those it names, and those the constants it names rest on.
@@ -1456,7 +1463,10 @@ fn mentions_from(term: Term, first: usize) -> Bool {
 }
 
 /// The group member a field's type is, applied to the group's own parameters, or None. `depth` is how many fields come before it.
-fn recursive_target(field: Term, first, size, parameters, depth: usize) -> usize? {
+fn recursive_target(
+  field: Term,
+  first, size, parameters, depth: usize,
+) -> usize? {
   (head, arguments) := spine(field)
   match head {
     Inductive(id) => {
@@ -1565,13 +1575,13 @@ pub fn add_inductives(
       },
     )
   }
-  Ok((
+  (
     Environment {
       ...environment,
       inductives: environment.inductives + entries,
     },
     first,
-  ))
+  )
 }
 
 /// A theorem's statement is a type in the environment that proved it, and its proof has that type.

@@ -88,8 +88,8 @@ pub fn missed(
     return any_value
   }
   flat := expanded(rows)
-  rest_types := types.drop(1)
-  rest_vector := vector.drop(1)
+  rest_types: []Type = types.drop(1)
+  rest_vector: []Shape = vector.drop(1)
   match vector.get(0) or ShapeAny {
     ShapeEither { options } => {
       for option in options {
@@ -344,10 +344,10 @@ fn missed_under(
     vector: given + rest_vector,
     types: declared + rest_types,
   ) {
-    Some(found) => [
-      constructor_text(world_, constructor, parts: found.take(arity)),
-    ]
-      + found.drop(arity),
+    Some(found) => Some(
+      [constructor_text(world_, constructor, parts: found.take(arity))]
+        + found.drop(arity),
+    ),
     None => None,
   }
 }

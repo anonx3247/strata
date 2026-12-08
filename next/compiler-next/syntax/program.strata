@@ -39,8 +39,8 @@ pub type ModulePlace = { pub path: []String, pub folder: []String }
 
 /// The place of the file with these folder names and file name, the file's without its ending.
 pub fn module_place(_parts: []String) -> ModulePlace {
-  folder := _parts.take((_parts.len() - 1).max(0))
-  match _parts.get(_parts.len() - 1) {
+  folder: []String = _parts.take(_parts.len().to_int() - 1)
+  match _parts.get(_parts.len().to_int() - 1) {
     Some(last) => if last == "module" {
       ModulePlace { path: folder, folder }
     } else {

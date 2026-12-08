@@ -1083,7 +1083,10 @@ law propagate_none_reads_back(position: usize, subject: WrittenExpression)
   by simplify
 
 /// SPEC.md 2.11 `sugar_pairs` for `x or { b }`: reading what `handle_none` built gives its parts back.
-law handle_none_reads_back(position: usize, subject, fallback: WrittenExpression)
+law handle_none_reads_back(
+  position: usize,
+  subject, fallback: WrittenExpression,
+)
   holds read_handle_none(handle_none(position, subject, fallback))
     == Some(HandledNone { subject, fallback })
   by simplify
@@ -1357,7 +1360,10 @@ pub fn read_option_type(_written: WrittenExpression) -> WrittenExpression?
 }
 
 /// `T?`: `Option[T]`.
-pub fn option_type(position: usize, inner: WrittenExpression) -> WrittenExpression
+pub fn option_type(
+  position: usize,
+  inner: WrittenExpression,
+) -> WrittenExpression
   ensures it.form
     == (WrittenBracket {
       base: core(position, item: CoreOption),

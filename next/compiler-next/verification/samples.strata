@@ -473,7 +473,7 @@ fn cache_story(
   check(
     mut failed,
     label: "a cut cache is refused",
-    passed: decode(written.take(written.len() - 1)) is Err(_),
+    passed: decode(written.take(written.len().to_int() - 1)) is Err(_),
     cap console,
   )
   match proofs_folder(cap disk) {

@@ -101,7 +101,7 @@ fn read_folder(
         },
       }
     } else if name.ends_with(".st") {
-      stem := name.slice(from: 0, to: name.byte_len() - 3)
+      stem: String = name.slice(from: 0, to: name.byte_len() - 3)
       if !names.contains(stem + ".strata") {
         match disk.read(file) {
           Ok(text) => mut files.texts.push(
@@ -494,7 +494,7 @@ fn make_folders_of(file: String, cap disk: Files) -> () ! String {
   if end <= 1 {
     return ()
   }
-  folder := file.slice(from: 0, to: end - 1)
+  folder: String = file.slice(from: 0, to: end - 1)
   if disk.is_folder(folder) {
     return ()
   }
@@ -586,7 +586,7 @@ fn finish_journal(
   }
   for line in text.split("\n") {
     if line.starts_with("write ") {
-      file := line.slice(from: 6, to: line.byte_len())
+      file: String = line.slice(from: 6, to: line.byte_len())
       if disk.exists(file + ".new") {
         if !goes_on(mut steps) {
           return ()
@@ -599,7 +599,7 @@ fn finish_journal(
         }
       }
     } else if line.starts_with("remove ") {
-      file := line.slice(from: 7, to: line.byte_len())
+      file: String = line.slice(from: 7, to: line.byte_len())
       if disk.exists(file) {
         if !goes_on(mut steps) {
           return ()

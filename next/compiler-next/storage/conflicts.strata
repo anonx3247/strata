@@ -8,7 +8,11 @@ use syntax.program.{Report, Located}
 
 /// A conflict in a text: the line of its first marker, and the text of
 /// each side.
-pub type ConflictPlace = { pub line: usize, pub ours: String, pub theirs: String }
+pub type ConflictPlace = {
+  pub line: usize,
+  pub ours: String,
+  pub theirs: String,
+}
 
 /// The conflicts of a text, in order; none for a text the lexer refuses.
 pub fn conflicts_in(_text: String) -> []ConflictPlace {

@@ -477,7 +477,7 @@ pub fn verify_packages(
         }
         reused += kept.len()
         text := report(kept)
-        for position in 0..text.len() - 1 {
+        for position in 0..text.len().to_int() - 1 {
           console.print(text[position].replace(old_: own_key, new: name))
         }
         continue
@@ -671,7 +671,7 @@ pub fn verify_packages(
         mut lines.push(line)
       }
       text := report(decided)
-      for position in 0..text.len() - 1 {
+      for position in 0..text.len().to_int() - 1 {
         shown := text[position].replace(
           old_: key_text(Key { module: placed.module, id: placed.function.id }),
           new: name,

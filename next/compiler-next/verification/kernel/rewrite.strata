@@ -935,11 +935,7 @@ pub fn abstracted(term, target: Term, depth: usize) -> Term {
 }
 
 /// `abstracted`, with `lifted` holding the target as it reads under each number of binders asked for so far.
-fn abstracted_at(
-  term, target: Term,
-  mut lifted: []Term,
-  depth: usize,
-) -> Term {
+fn abstracted_at(term, target: Term, mut lifted: []Term, depth: usize) -> Term {
   while lifted.len() <= depth {
     place := lifted.len()
     mut lifted.push(lift(term: target, amount: place, cutoff: 0))

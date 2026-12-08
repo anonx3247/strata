@@ -166,7 +166,7 @@ fn end_position(_p: Parser) -> usize {
   if _p.tokens.len() == 0 {
     0
   } else {
-    (_p.tokens.get(_p.tokens.len() - 1) or Token {
+    (_p.tokens.get(_p.tokens.len().to_int() - 1) or Token {
       kind: End,
       position: 0,
       space_before: true,
@@ -548,7 +548,10 @@ pub fn enter_head(mut _p: Parser) -> Bool {
 
 /// Whether the token at index `at` is the punctuation `text`.
 pub fn punctuation_at(p: Parser, at: usize, text: String) -> Bool {
-  punctuation_ahead(p, offset: at - p.at, text)
+  match p.tokens.get(at) {
+    Some(token) => token.kind == Punctuation(text),
+    None => false,
+  }
 }
 
 /// Moves past the punctuation `text`, which must be the current token.

@@ -1529,6 +1529,7 @@ fn binary_at(p: Parser, level: Int) -> Operator? {
 /// parenthesized form.
 fn parenthesized(p: Parser, first: usize) -> Bool {
   punctuation_at(p, at: first, text: "(")
+    && p.at > first
     && matching_close(p, open: first) == p.at - 1
 }
 

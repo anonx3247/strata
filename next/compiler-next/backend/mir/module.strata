@@ -122,7 +122,11 @@ pub type Operation =
   /// Writes the word `value` at `address` plus `offset` words, where no value was held: a word of a block just allocated, or a place whose value was taken out.
   | Store { pub address: ValueIndex, pub offset: usize, pub value: ValueIndex }
   /// Writes the word `value` at `address` plus `offset` words, and gives the word that was there, which the routine now holds. With an offset other than 0 the address is a block held once (the result of a `Unique`).
-  | Replace { pub address: ValueIndex, pub offset: usize, pub value: ValueIndex }
+  | Replace {
+    pub address: ValueIndex,
+    pub offset: usize,
+    pub value: ValueIndex,
+  }
   /// The address of the word at `offset` of a block held once (the result of a `Unique`): the place of a part, for a callee to change.
   | PartAddress { pub block: ValueIndex, pub offset: usize }
   /// The word in a slot.

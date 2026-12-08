@@ -1334,7 +1334,10 @@ fn counted_block(
             give_out(facts, mut r, value)
           }
           match carries {
-            Some(carried) => mut r.slot_carried.insert(key: slot, value: carried),
+            Some(carried) => mut r.slot_carried.insert(
+              key: slot,
+              value: carried,
+            ),
             None => mut r.slot_carried.remove(slot),
           }
           if facts.pinned.contains(slot) || holds_now(held, slot) {
@@ -1634,13 +1637,16 @@ fn sample_routine(
   }
 }
 
-fn sample_instruction(defines: ValueIndex, operation: Operation) -> Instruction {
+fn sample_instruction(
+  defines: ValueIndex,
+  operation: Operation,
+) -> Instruction {
   gives := match operation {
     WriteSlot { .. } => Nothing,
     Store { .. } => Nothing,
     _ => Word,
   }
-  Instruction { defines: defines, gives, operation }
+  Instruction { defines, gives, operation }
 }
 
 /// Sample routines the laws are run on: a result kept in a slot and returned; a parameter kept, stored in a block and returned; a slot written on one path of two and read after both; a loop that writes a slot again each time round.
