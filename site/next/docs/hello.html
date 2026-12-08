@@ -6,21 +6,18 @@
 <nav class="sidebar"></nav>
 <article>
 <h1>Hello, world</h1>
-<p>When you first start a Strata project,
-you can run <code>strata init</code> in a git repository, this will create a <code>strata.toml</code> file which declares the
-package, as well as a <code>main.strata</code> file, here let's edit that file and make it print out hello world:</p>
+<p>To start a Strata project, run <code>strata init</code> in a git repository. This creates a <code>strata.toml</code> file, which declares the package, and a <code>main.strata</code> file. Let's edit that file to print hello world:</p>
 <pre class="strata">use std.io.Console
 
 fn main(cap console: Console) {
   console.print("hello, world")
 }</pre>
 <h2 id="running">Running it</h2>
-<p>To run it, run</p>
+<p>To run it:</p>
 <pre>$ strata run
 hello, world</pre>
 <h2 id="modules">Modules</h2>
-<p>The entrypoint of all programs is the <code>main</code> function in the <code>main</code> module. Any Strata file is a module
-and modules can be organised together into a bigger module folder with a root-level <code>module.strata</code> e.g.</p>
+<p>The entry point of every program is the <code>main</code> function in the <code>main</code> module. Every Strata file is a module, and modules can be grouped in a folder, which becomes a module itself with a <code>module.strata</code> at its root, e.g.:</p>
 <pre>strata.toml
 main.strata              the module main
 geometry/
@@ -28,18 +25,16 @@ geometry/
   shapes.strata          the module geometry.shapes
   areas.strata           the module geometry.areas</pre>
 <h2 id="capabilities">Capabilities</h2>
-<p>Here the <code>main</code> function takes a <code>cap console: Console</code> argument, <code>Console</code> is a capability.
-Strata has many capabilities, in general anything that touches the outside of the program (here the terminal input / output for example) are called capabilities,
+<p>Here the <code>main</code> function takes a <code>cap console: Console</code> argument. <code>Console</code> is a capability.
+Strata has many capabilities: anything that touches the outside of the program (here, the terminal) is a capability,
 and they must be marked <code>cap</code> and passed as arguments to functions like <code>main</code>.</p>
 <p>This makes it immediately visible to anyone
 that the function has side effects, and what it is touching outside.</p>
 <p>The <code>Console</code> capability
-shows me it could take inputs from <code>stdin</code> and <code>stdout</code>, and <code>stderr</code>. If <code>main</code> had a <code>Files</code> or a <code>Net</code> capability
-I would know the program may read / write / edit files or access the network.</p>
+shows it can read <code>stdin</code> and write <code>stdout</code> and <code>stderr</code>. If <code>main</code> had a <code>Files</code> or a <code>Net</code> capability
+you would know the program may read / write / edit files or access the network.</p>
 <h2 id="why">Why explicit effects</h2>
-<p>In general the philosophy of Strata is to make these potential effects explicit. This allows us
-to split code into functions and always knowing what functions to look out for, for destructive actions or
-dangerous bugs.</p>
+<p>In general the philosophy of Strata is to make these potential effects explicit. This lets you split code into functions and always know which ones to watch for destructive actions or dangerous bugs.</p>
 <nav class="pager"></nav>
 </article>
 <nav class="on-this-page"></nav>
