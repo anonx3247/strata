@@ -251,12 +251,6 @@ pub fn interface(
         what: "a function",
         name: written.name,
       )
-      require_no_leading_underscore(
-        mut state,
-        position: written.position,
-        what: "a function",
-        name: written.name,
-      )
       if written.public {
         report(
           mut state,

@@ -1646,7 +1646,7 @@ law one_meaning(m: Module, d: Definition, at: NodeIndex, name: Name)
 | constants (`let`) | `CAPITAL_SNAKE_CASE`: `[A-Z][A-Z0-9_]*` | `PI`, `MAX_TABS`, `CRC_TABLE` |
 
 - Core's machine types (`s1` … `s128`, `u1` … `u128`, `usize`, `f16`, `f32`, `f64`, `bf16`) are the only types not in `UpperCamel`. Core declares them, and no other module can declare a type with a lowercase name.
-- A leading `_` is allowed only on a function's or method's parameter, and makes it positional (section 2.6). `edit` refuses it on any other name: a field, a local, a definition.
+- A leading `_` is allowed only on a function's or method's parameter, and makes it positional (section 2.6). `edit` refuses it on any other name: a field, a local, a definition, except an `extern c` function's name, which is its C symbol (`extern c fn __error() -> s64`, section 11.1).
 - A trailing `_` escapes a keyword and means nothing else: a field, a parameter or a foreign name that would be `type` is `type_`. A parameter named `type_` is passed by name, `f(type_: t)`; only a leading `_` makes one positional.
 - A test is named like a function, in `snake_case`; its sentence is its `///` doc (section 2.3). The lab's tests, named by sentences, are renamed by script.
 - A foreign function keeps its foreign name as its symbol (section 11.2).
@@ -2882,7 +2882,7 @@ extern c fn edit_distance(a, b: String) -> s32 where it >= 0
 extern c blocking fn sqlite3_step(statement: Statement) -> s32
 ```
 
-- An `extern c` declaration declares a C function by its symbol, with a signature and contracts and no body. Section 5.5's rule holds: it isn't `pub`, and its module, or a binding (section 11.2), wraps it.
+- An `extern c` declaration declares a C function by its symbol, with a signature and contracts and no body. Its name is the symbol, a leading `_` included (`__error`). Section 5.5's rule holds: it isn't `pub`, and its module, or a binding (section 11.2), wraps it.
 - **Values that cross:**
 
 | Strata | C |
