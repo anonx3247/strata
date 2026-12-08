@@ -167,6 +167,7 @@ use backend.mir.{
   FloatLess,
   FloatLessOrEqual,
   FloatRounded,
+  FloatFunction,
   Equal,
   LessSigned,
   LessOrEqualSigned,
@@ -3285,14 +3286,35 @@ fn lower_form(
     },
     Select { arms } => lower_select(mut l, mut f, arms),
     Race { arms } => lower_race(mut l, mut f, arms),
-    Arena { inputs, body } => {
+    Arena { inputs, size: limit_given, body } => {
+      size_slot := match limit_given {
+        Some(wanted) => {
+          sized := lower_expression(mut l, mut f, expression: wanted)
+          count := word(
+            b: mut f.builder,
+            operation: Load { address: sized, offset: 1 },
+          )
+          bytes := foreign_call(
+            mut l,
+            mut f,
+            symbol: "strata_int_word",
+            arguments: [count],
+          )
+          kept(mut f, value: bytes)
+        },
+        None => {
+          none := constant(b: mut f.builder, value: 0)
+          kept(mut f, value: none)
+        },
+      }
       body_start := new_block(mut f.builder)
       end_block(b: mut f.builder, end: Jump(body_start), next: body_start)
+      limit := read_slot(mut f, slot: size_slot)
       made := foreign_call(
         mut l,
         mut f,
         symbol: "strata_arena_begin",
-        arguments: [],
+        arguments: [limit],
       )
       slot := kept(mut f, value: made)
       start := core_routine(
@@ -5447,7 +5469,7 @@ fn lower_primitive(
   }
 }
 
-/// The code of one of core's double primitives (`double_add`, `double_less`, `double_as_f32`, …): an instruction on the doubles words hold. None for another name.
+/// The code of one of core's double primitives (`double_add`, `double_less`, `double_as_f32`, `double_sqrt`, …): an instruction on the doubles words hold. None for another name.
 fn double_primitive(
   mut f: Frame,
   name: String,
@@ -5485,6 +5507,21 @@ fn double_primitive(
       return word(b: mut f.builder, operation: BitWord(bit))
     },
     None => {},
+  }
+  function := if name == "double_sqrt" {
+    "sqrt"
+  } else if name == "double_floor" {
+    "floor"
+  } else if name == "double_ceiling" {
+    "ceil"
+  } else {
+    ""
+  }
+  if function != "" {
+    return word(
+      b: mut f.builder,
+      operation: FloatFunction { value: left, function },
+    )
   }
   format := if name == "double_as_f16" {
     16

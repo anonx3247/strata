@@ -129,6 +129,8 @@ pub type Operation =
   }
   /// The double a word holds rounded to the float format `format` (16, 17 for bf16, 32), as the word of that value held as a double.
   | FloatRounded { pub value: ValueIndex, pub format: Int }
+  /// LLVM's intrinsic `llvm.<function>.f64` (`sqrt`, `floor`, `ceil`) of the double a word holds, as the word of its result.
+  | FloatFunction { pub value: ValueIndex, pub function: String }
   /// A bit as the word 1 or 0.
   | BitWord(ValueIndex)
   /// The word at `address` plus `offset` words.
@@ -362,6 +364,8 @@ fn instruction_fits(
       && usable(function, defined, index: left, wanted: Word)
       && usable(function, defined, index: right, wanted: Word),
     FloatRounded { value, .. } => instruction.gives == Word
+      && usable(function, defined, index: value, wanted: Word),
+    FloatFunction { value, .. } => instruction.gives == Word
       && usable(function, defined, index: value, wanted: Word),
     BitWord(bit) => instruction.gives == Word
       && usable(function, defined, index: bit, wanted: Bit),
@@ -772,6 +776,7 @@ pub fn values_read(_operation: Operation) -> []ValueIndex {
     Compare { left, right, .. } => [left, right],
     Overflows { left, right, .. } => [left, right],
     FloatRounded { value, .. } => [value],
+    FloatFunction { value, .. } => [value],
     BitWord(bit) => [bit],
     Load { address, .. } => [address],
     Store { address, value, .. } => [address, value],

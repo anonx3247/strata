@@ -1,0 +1,2 @@
+within its size: 10
+past its size: an arena allocated past its size

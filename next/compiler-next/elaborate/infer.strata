@@ -2460,10 +2460,11 @@ fn infer_form(
     WrittenAwait { tasks } => awaited(mut state, position, tasks),
     WrittenSelect { arms } => selected(mut state, position, arms, expected),
     WrittenRace { arms } => raced(mut state, position, arms, expected),
-    WrittenArena { inputs, body } => arena_block(
+    WrittenArena { inputs, size, body } => arena_block(
       mut state,
       position,
       inputs,
+      size,
       body,
       expected,
     ),
@@ -8935,14 +8936,22 @@ fn raced(
   }
 }
 
-/// `arena (a, b) { body }` (SPEC.md 10.3): the body's value, which leaves by copy.
+/// `arena (a, b) size s { body }` (SPEC.md 10.3): the body's value, which leaves by copy; the size, a `Bytes`, is read outside the arena.
 fn arena_block(
   mut state: State,
   position: usize,
   inputs: []WrittenExpression,
+  size: WrittenExpression?,
   body: WrittenExpression,
   expected: Type?,
 ) -> Typed {
+  checked_size: Expression? = match size {
+    Some(given) => {
+      bytes_type := named(state.core.bytes)
+      check(mut state, written: given, expected: bytes_type)
+    },
+    None => None,
+  }
   mut read: []Expression = []
   mut binders: []usize = []
   for input in inputs {
@@ -8981,7 +8990,7 @@ fn arena_block(
       mut state,
       position,
       declared,
-      form: tree.Arena { inputs: read, body: value },
+      form: tree.Arena { inputs: read, size: checked_size, body: value },
     ),
     type_: declared,
   }

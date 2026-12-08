@@ -17,12 +17,9 @@ use runtime.{
   double_as_f32,
   double_as_f16,
   double_as_bf16,
-  runtime_float_mantissa,
-  runtime_float_exponent,
-  runtime_float_scaled,
-  runtime_float_math,
-  runtime_float_power,
-  runtime_float_atan2,
+  double_sqrt,
+  double_floor,
+  double_ceiling,
 }
 
 /// The integers, of any size.
@@ -340,6 +337,12 @@ impl Mul for f32 {
   }
 }
 
+impl Pow[Int] for f32 {
+  fn pow(self, other: Int) -> f32 {
+    float_pow(self, other)
+  }
+}
+
 impl Div for f32 {
   fn div(self, other: f32) -> f32 {
     float_div(self, other)
@@ -382,6 +385,12 @@ impl Sub for f64 {
 impl Mul for f64 {
   fn mul(self, other: f64) -> f64 {
     float_mul(self, other)
+  }
+}
+
+impl Pow[Int] for f64 {
+  fn pow(self, other: Int) -> f64 {
+    float_pow(self, other)
   }
 }
 
@@ -2050,8 +2059,7 @@ pub contract Float {
   }
   /// The exact value.
   fn to_real(self) -> Real {
-    mantissa := word_of(self) |> runtime_float_mantissa |> int_of
-    exponent := word_of(self) |> runtime_float_exponent |> int_of
+    (mantissa, exponent) := double_parts(word_of(self))
     if exponent >= 0 {
       ratio(numerator: mantissa * 2 ** exponent, denominator: 1)
     } else {
@@ -2060,11 +2068,12 @@ pub contract Float {
   }
   /// The greatest value: `(2 ** precision - 1) * 2 ** (greatest_exponent - precision + 1)`.
   fn largest() -> Self {
-    int_word(2 ** Self.precision() - 1)
-      |> runtime_float_scaled(
-        int_word(Self.greatest_exponent() - Self.precision() + 1),
-      )
-      |> value_of
+    value_of(
+      scaled_double(
+        2 ** Self.precision() - 1,
+        Self.greatest_exponent() - Self.precision() + 1,
+      ),
+    )
   }
   /// The value nearest a rational, ties to the even one; `OutOfRange` for a rational that rounds past `largest()`.
   fn nearest(_value: Real) -> Self ! OutOfRange {
@@ -2101,69 +2110,19 @@ pub contract Float {
     } else {
       mantissa
     }
-    Ok(value_of(runtime_float_scaled(int_word(signed), int_word(exponent))))
+    Ok(value_of(scaled_double(signed, exponent)))
   }
   /// The square root; a panic for a negative number.
   fn sqrt(self) -> Self {
-    value_of(runtime_float_math(0, word_of(self), Self.format()))
-  }
-  /// `e` to the power of the value.
-  fn exp(self) -> Self {
-    value_of(runtime_float_math(1, word_of(self), Self.format()))
-  }
-  /// The natural logarithm; a panic for 0 and for a negative number.
-  fn ln(self) -> Self {
-    value_of(runtime_float_math(2, word_of(self), Self.format()))
-  }
-  /// The logarithm in base 2; a panic for 0 and for a negative number.
-  fn log2(self) -> Self {
-    value_of(runtime_float_math(9, word_of(self), Self.format()))
-  }
-  /// The logarithm in base 10; a panic for 0 and for a negative number.
-  fn log10(self) -> Self {
-    value_of(runtime_float_math(10, word_of(self), Self.format()))
-  }
-  /// The sine of an angle in radians.
-  fn sin(self) -> Self {
-    value_of(runtime_float_math(3, word_of(self), Self.format()))
-  }
-  /// The cosine of an angle in radians.
-  fn cos(self) -> Self {
-    value_of(runtime_float_math(4, word_of(self), Self.format()))
-  }
-  /// The tangent of an angle in radians.
-  fn tan(self) -> Self {
-    value_of(runtime_float_math(5, word_of(self), Self.format()))
-  }
-  /// The angle in radians whose sine is the value; a panic outside -1 to 1.
-  fn asin(self) -> Self {
-    value_of(runtime_float_math(11, word_of(self), Self.format()))
-  }
-  /// The angle in radians whose cosine is the value; a panic outside -1 to 1.
-  fn acos(self) -> Self {
-    value_of(runtime_float_math(12, word_of(self), Self.format()))
-  }
-  /// The angle in radians whose tangent is the value.
-  fn atan(self) -> Self {
-    value_of(runtime_float_math(6, word_of(self), Self.format()))
-  }
-  /// The angle in radians of the point `(_x, self)`.
-  fn atan2(self, _x: Self) -> Self {
-    word_of(self) |> runtime_float_atan2(word_of(_x), Self.format()) |> value_of
-  }
-  /// The value to the power of another; a panic where that is no finite number.
-  fn power(self, _exponent: Self) -> Self {
-    word_of(self)
-      |> runtime_float_power(word_of(_exponent), Self.format())
-      |> value_of
+    word_of(self) |> double_sqrt |> finite_in(Self.format()) |> value_of
   }
   /// The greatest whole value not above the value.
   fn floor(self) -> Self {
-    value_of(runtime_float_math(7, word_of(self), Self.format()))
+    word_of(self) |> double_floor |> finite_in(Self.format()) |> value_of
   }
   /// The least whole value not below the value.
   fn ceiling(self) -> Self {
-    value_of(runtime_float_math(8, word_of(self), Self.format()))
+    word_of(self) |> double_ceiling |> finite_in(Self.format()) |> value_of
   }
   /// The distance from 0.
   fn abs(self) -> Self {
@@ -2336,6 +2295,27 @@ fn float_div[T: Float](_left, _right: T) -> T {
     |> value_of
 }
 
+/// A float to the power of an integer, by squaring: each product rounded to the type; a negative power is 1 divided by the positive one.
+fn float_pow[T: Float](_base: T, _exponent: Int) -> T {
+  mut result: T = value_of(4607182418800017408)
+  mut factor := _base
+  mut left := _exponent.abs()
+  while left > 0 {
+    if left % 2 == 1 {
+      result = float_mul(result, factor)
+    }
+    left /= 2
+    if left > 0 {
+      factor = float_mul(factor, factor)
+    }
+  }
+  if _exponent < 0 {
+    float_div(value_of(4607182418800017408), result)
+  } else {
+    result
+  }
+}
+
 fn float_neg[T: Float](_value: T) -> T {
   word_of(_value) |> negated_double |> value_of
 }
@@ -2346,6 +2326,48 @@ fn float_less[T: Float](_left, _right: T) -> Bool {
 
 fn float_at_most[T: Float](_left, _right: T) -> Bool {
   double_at_most(word_of(_left), word_of(_right))
+}
+
+/// A finite double's bits as `(mantissa, exponent)`, its value `mantissa * 2 ** exponent`, the mantissa below 2 ** 53 in size.
+fn double_parts(_bits: s64) -> (Int, Int) {
+  magnitude := Int(_bits & 9223372036854775807)
+  biased := magnitude / 2 ** 52
+  fraction := magnitude % 2 ** 52
+  (size, exponent) := if biased == 0 {
+    (fraction, -1074)
+  } else {
+    (fraction + 2 ** 52, biased - 1075)
+  }
+  if _bits < 0 {
+    (-size, exponent)
+  } else {
+    (size, exponent)
+  }
+}
+
+/// The bits of the double `mantissa * 2 ** exponent`, for a mantissa below 2 ** 53 in size and a product a double holds.
+fn scaled_double(_mantissa, _exponent: Int) -> s64 {
+  if _mantissa == 0 {
+    return 0
+  }
+  mut size := _mantissa.abs()
+  mut exponent := _exponent
+  while size < 2 ** 52 {
+    size *= 2
+    exponent -= 1
+  }
+  biased := exponent + 1075
+  magnitude := if biased >= 1 {
+    biased * 2 ** 52 + (size - 2 ** 52)
+  } else {
+    size / 2 ** (1 - biased)
+  }
+  pattern := int_word(magnitude)
+  if _mantissa < 0 {
+    pattern ^ negative_zero_bits()
+  } else {
+    pattern
+  }
 }
 
 /// The bits of the double -0.0, the sign bit alone.
@@ -2460,6 +2482,12 @@ impl Mul for f16 {
   }
 }
 
+impl Pow[Int] for f16 {
+  fn pow(self, other: Int) -> f16 {
+    float_pow(self, other)
+  }
+}
+
 impl Div for f16 {
   fn div(self, other: f16) -> f16 {
     float_div(self, other)
@@ -2562,6 +2590,12 @@ impl Sub for bf16 {
 impl Mul for bf16 {
   fn mul(self, other: bf16) -> bf16 {
     float_mul(self, other)
+  }
+}
+
+impl Pow[Int] for bf16 {
+  fn pow(self, other: Int) -> bf16 {
+    float_pow(self, other)
   }
 }
 

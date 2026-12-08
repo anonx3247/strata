@@ -636,11 +636,11 @@ pub fn runtime_time_virtual() -> s64 {
   strata_time_virtual()
 }
 
-extern c fn strata_arena_begin() -> s64 where it != 0
+extern c fn strata_arena_begin(size: s64 where it >= 0) -> s64 where it != 0
 
-/// Opens an arena in the running task (10.3): what the task makes until its end goes to a heap of its own.
-pub fn runtime_arena_begin() -> s64 {
-  strata_arena_begin()
+/// Opens an arena in the running task (10.3): what the task makes until its end goes to a heap of its own, of `size` bytes at most (0: no size).
+pub fn runtime_arena_begin(size: s64 where it >= 0) -> s64 {
+  strata_arena_begin(size)
 }
 
 extern c fn strata_arena_copy(
@@ -783,46 +783,19 @@ pub fn double_as_bf16(_value: s64) -> s64 {
   ?primitive
 }
 
-extern c fn strata_float_mantissa(_value: s64) -> s64
-
-/// The integer `m` below 2^53 in size with the float `m * 2^exponent`.
-pub fn runtime_float_mantissa(_value: s64) -> s64 {
-  strata_float_mantissa(_value)
+/// The square root of the double a word holds, rounded to a double. The backend gives its code: the LLVM intrinsic.
+pub fn double_sqrt(_value: s64) -> s64 {
+  ?primitive
 }
 
-extern c fn strata_float_exponent(_value: s64) -> s64
-
-/// The power of two a float's mantissa is scaled by.
-pub fn runtime_float_exponent(_value: s64) -> s64 {
-  strata_float_exponent(_value)
+/// The greatest whole double not above the double a word holds. The backend gives its code.
+pub fn double_floor(_value: s64) -> s64 {
+  ?primitive
 }
 
-extern c fn strata_float_scaled(_mantissa, _exponent: s64) -> s64
-
-/// The float `mantissa * 2^exponent`, for a mantissa below 2^53 in size and a product a double holds.
-pub fn runtime_float_scaled(_mantissa, _exponent: s64) -> s64 {
-  strata_float_scaled(_mantissa, _exponent)
-}
-
-extern c fn strata_float_math(_function, _value, _format: s64) -> s64
-
-/// A math function of a float by its number, rounded to a format; a panic when it is not finite.
-pub fn runtime_float_math(_function, _value, _format: s64) -> s64 {
-  strata_float_math(_function, _value, _format)
-}
-
-extern c fn strata_float_power(_base, _exponent, _format: s64) -> s64
-
-/// A float to the power of another, rounded to a format; a panic when it is not finite.
-pub fn runtime_float_power(_base, _exponent, _format: s64) -> s64 {
-  strata_float_power(_base, _exponent, _format)
-}
-
-extern c fn strata_float_atan2(_y, _x, _format: s64) -> s64
-
-/// The angle of the point (x, y), rounded to a format.
-pub fn runtime_float_atan2(_y, _x, _format: s64) -> s64 {
-  strata_float_atan2(_y, _x, _format)
+/// The least whole double not below the double a word holds. The backend gives its code.
+pub fn double_ceiling(_value: s64) -> s64 {
+  ?primitive
 }
 
 extern c fn strata_run_limit(_milliseconds: s64) -> s64

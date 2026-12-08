@@ -1,0 +1,1242 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Internals · Strata</title><link rel="stylesheet" href="/style.css"></head><body>
+<header><b><a href="/">strata</a> <span class="muted">docs</span></b><nav><a href="/docs/">docs</a><a href="/about.html">about</a><a href="https://github.com/anonx3247/strata">repo</a></nav></header>
+<div class="docs">
+<nav class="sidebar"><h3>Guide</h3><a href="/docs/index.html" data-page="index">Overview</a><a href="/docs/language.html" data-page="language">The language</a><a href="/docs/verification.html" data-page="verification">Verification</a><a href="/docs/tools.html" data-page="tools">Tools</a><h3>Annex</h3><a href="/docs/learn-strata.html" data-page="learn-strata">Learn Strata in Y minutes</a><a href="/docs/language-reference.html" data-page="language-reference">Language reference</a><a href="/docs/verification-reference.html" data-page="verification-reference">Verification reference</a><a href="/docs/tools-reference.html" data-page="tools-reference">Tools reference</a><h3>Standard library</h3><a href="/docs/std/index.html" data-page="std/index">Overview</a><a href="/docs/std/agent.html" data-page="std/agent">agent</a><a href="/docs/std/array.html" data-page="std/array">array</a><a href="/docs/std/cli.html" data-page="std/cli">cli</a><a href="/docs/std/code.html" data-page="std/code">code</a><a href="/docs/std/collections.html" data-page="std/collections">collections</a><a href="/docs/std/ffi.html" data-page="std/ffi">ffi</a><a href="/docs/std/fs.html" data-page="std/fs">fs</a><a href="/docs/std/http.html" data-page="std/http">http</a><a href="/docs/std/io.html" data-page="std/io">io</a><a href="/docs/std/json.html" data-page="std/json">json</a><a href="/docs/std/lemmas.html" data-page="std/lemmas">lemmas</a><a href="/docs/std/memory.html" data-page="std/memory">memory</a><a href="/docs/std/net.html" data-page="std/net">net</a><a href="/docs/std/orm.html" data-page="std/orm">orm</a><a href="/docs/std/process.html" data-page="std/process">process</a><a href="/docs/std/python.html" data-page="std/python">python</a><a href="/docs/std/regex.html" data-page="std/regex">regex</a><a href="/docs/std/rust.html" data-page="std/rust">rust</a><a href="/docs/std/sqlite.html" data-page="std/sqlite">sqlite</a><a href="/docs/std/term.html" data-page="std/term">term</a><a href="/docs/std/time.html" data-page="std/time">time</a><a href="/docs/std/toml.html" data-page="std/toml">toml</a><a href="/docs/std/ts.html" data-page="std/ts">ts</a><a href="/docs/std/typing.html" data-page="std/typing">typing</a><a href="/docs/std/unicode.html" data-page="std/unicode">unicode</a><a href="/docs/std/unicode_tables.html" data-page="std/unicode_tables">unicode_tables</a><a href="/docs/std/utf8.html" data-page="std/utf8">utf8</a><a href="/docs/std/web.html" data-page="std/web">web</a><h3>Internals</h3><a href="/docs/internals.html" class="current">Internals</a><a href="/docs/binary-format.html" data-page="binary-format">The binary format</a></nav>
+<article>
+<h1 id="internals">Internals</h1>
+<h2 id="source-layout">Source layout</h2>
+<p>The <code>strata</code> command is the <code>compiler/</code>
+package, written in Strata. A previous <code>strata</code> builds it
+(<code>tools/bootstrap.sh</code>, iterated to a fixed point), with a
+small C runtime and LLVM linked in.</p>
+<table>
+<thead>
+<tr>
+<th>File</th>
+<th>What it is</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>compiler/</code></td>
+<td>the <code>strata</code> command: front end, checker, verifier, code
+generator, codebase commands and driver (modules listed below)</td>
+</tr>
+<tr>
+<td><code>compiler/c/</code></td>
+<td>the C linked into the compiler. <code>jit.c</code> runs compiled
+code in memory with LLVM's JIT. <code>ir.c</code> builds codegen's IR
+text in LLVM through its C API. <code>toolchain.c</code> compiles IR to
+objects in parallel parts kept in the cache, and links with lld through
+<code>lld.cpp</code>, the only C++ file, because lld has no C API. Also
+<code>driver.c</code>, <code>cache.c</code>, and
+<code>libSystem.tbd</code>, the stub of macOS's libSystem that
+executables link against</td>
+</tr>
+<tr>
+<td><code>runtime/runtime.c</code></td>
+<td>the C runtime that compiled code links with: reference counting, big
+integers, printing, tasks and channels, host I/O. With
+<code>-DSTRATA_CORE_RT</code>, <code>core.rt</code> replaces its
+allocator and its string, integer and list functions</td>
+</tr>
+<tr>
+<td><code>runtime/prelude.strata</code></td>
+<td>compiled with every program: the list builtins (plus
+<code>keys</code>, <code>values</code> and <code>map_values</code> over
+a dict's entries), <code>lines</code>, and the string builtins written
+over <code>byte_len</code>, <code>byte_at</code> and
+<code>byte_slice</code></td>
+</tr>
+<tr>
+<td><code>core/</code></td>
+<td>the builtin types and functions (<code>builtin type</code>,
+<code>builtin fn</code> with their <code>requires</code>), the types and
+traits every program names, the code modules (<code>core.iter</code>,
+<code>core.channel</code>, <code>core.text</code>,
+<code>core.task</code>), raw memory (<code>core.mem</code>, for core's
+own modules only), and reading compiled values back
+(<code>core.values</code>' <code>Raw</code>, for core and packages with
+<code>[values] read = true</code>)</td>
+</tr>
+<tr>
+<td><code>core/rt.strata</code>, <code>core/str.strata</code>,
+<code>core/int.strata</code>, <code>core/list.strata</code>,
+<code>core/fmt.strata</code>, <code>core/float.strata</code>,
+<code>core/gen.strata</code>, <code>core/fault.strata</code>,
+<code>core/run.strata</code></td>
+<td><code>core.rt</code>, the part of the runtime written in Strata, and
+its topic modules: strings, integers and big integers, lists, f-string
+format specs, floats, value generators (<code>mock</code> and fuzzing),
+the call stack and faults, and running a test</td>
+</tr>
+<tr>
+<td><code>std/</code></td>
+<td>the standard library, in Strata. Only std can call the native
+<code>host_*</code> operations</td>
+</tr>
+<tr>
+<td><code>std/typing.strata</code></td>
+<td>what a <code>derive</code>'s compile-time code sees of a type</td>
+</tr>
+<tr>
+<td><code>std/json.strata</code>, <code>std/toml.strata</code></td>
+<td>JSON and TOML, and the derived <code>Json</code> and
+<code>Toml</code> traits</td>
+</tr>
+<tr>
+<td><code>std/regex.strata</code>, <code>std/unicode.strata</code>,
+<code>std/unicode_tables.strata</code>,
+<code>tools/unicode_tables.py</code></td>
+<td>regular expressions: the parser and the tree (modelled on
+regex-syntax's <code>Hir</code>), code point sets, Unicode properties
+and case folding. The script generates the tables from
+regex-syntax's</td>
+</tr>
+<tr>
+<td><code>std/cli.strata</code></td>
+<td>command-line options: a record that derives <code>CommandLine</code>
+is parsed by its derived <code>from_args</code></td>
+</tr>
+<tr>
+<td><code>std/sqlite.strata</code>,
+<code>compiler/c/libsqlite3.tbd</code></td>
+<td>SQLite through <code>extern c</code> and the system's libsqlite3
+(<code>[native] libs</code> in std/strata.toml), behind the
+<code>Sqlite</code> capability and the <code>Database</code> trait. The
+code that calls C is left out of std's precompiled library and compiled
+with the programs that use it. <code>build</code> links those against
+the stub, and the JIT loads the library</td>
+</tr>
+<tr>
+<td><code>compiler/wasm.strata</code>, <code>runtime/wasm.c</code>,
+<code>runtime/wasm.h</code></td>
+<td><code>strata build --target wasm32</code> (<code>wasm_built</code>):
+the program's IR and core.rt's, runtime.c (<code>STRATA_WASM</code>
+leaves out its threads, files and processes) and wasm.c (a small C
+library, the host's imports) compiled for wasm64 by clang, linked by
+wasm-ld, lowered to wasm32 by wasm-opt. std.ffi's
+<code>TypeScript</code> writes the loader <code>NAME.ts</code></td>
+</tr>
+<tr>
+<td><code>std/python.strata</code>, the end of
+<code>runtime/runtime.c</code></td>
+<td><code>extern python</code>: <code>desugar</code> turns each
+declaration into a call to std.python (arguments through
+<code>to_json</code>, the reply through <code>from_json</code>).
+std.python sends a JSON line to a Python worker that the runtime starts
+on the first call (<code>python_worker_call</code>, through
+<code>extern c</code>). The worker's driver is a string in
+runtime.c</td>
+</tr>
+<tr>
+<td><code>std/net.strata</code>, the end of
+<code>runtime/runtime.c</code></td>
+<td>sockets: <code>extern c</code> calls to the runtime's
+<code>std_net_*</code> functions. A connection is a slot in a table,
+named by a 64-bit handle (index and generation), so a handle used after
+<code>close</code> fails. Every socket is non-blocking: a call that
+would wait polls first, with the thread's wake pipe when it can be
+cancelled (the same wait as stdin's <code>read_line</code>), so a
+<code>race</code> or a cancelled scope stops it. Bytes cross one at a
+time through a buffer per thread (<code>std_net_byte</code>,
+<code>std_net_push_byte</code>); text crosses as strings. TLS is Secure
+Transport, loaded with <code>dlopen</code> at the first
+<code>start_tls</code>, so programs that don't use it don't link
+Security.framework</td>
+</tr>
+<tr>
+<td><code>std/agent.strata</code></td>
+<td>the agent loop: <code>run</code> asks a <code>Model</code> for
+replies until one calls no tools, answering its calls;
+<code>Claude</code> sends the Messages API's JSON over
+<code>std.http</code>, and its <code>stream</code> reads the server-sent
+events of <code>std.http.open</code>'s body into <code>Chunk</code>s as
+<code>Stream</code>'s <code>next</code> is called.
+<code>derive Tool for f</code> makes a type <code>Tool$f</code> (a
+record of the bound parameters) implementing the <code>Tool</code> trait
+at compile time: the schema from <code>std.typing</code>
+(<code>input_schema</code>), the call from <code>Self.try_call</code>
+with <code>std.json.decode_as</code> per parameter. A list of tools is a
+list of trait values (a table of methods and the value)</td>
+</tr>
+<tr>
+<td><code>std/rust.strata</code>, <code>compiler/cargo.strata</code>,
+the end of <code>runtime/runtime.c</code></td>
+<td><code>extern rust</code>: <code>desugar</code> turns each
+declaration into a call to std.rust, as for <code>extern python</code>.
+<code>cargo</code> writes a crate with a C function per declaration into
+the package's <code>.strata/rust</code> and builds it with cargo
+(<code>rust_built</code>, before <code>run</code>, <code>test</code> and
+<code>build</code>); std.rust calls it through
+<code>rust_library_call</code>: <code>dlsym</code> finds the functions
+in a built executable, which links the static library
+(<code>rust_linked</code>), else the shared one is loaded from the
+setting <code>rust.library</code></td>
+</tr>
+<tr>
+<td><code>std/ts.strata</code>, the end of
+<code>runtime/runtime.c</code></td>
+<td><code>extern ts</code>: as <code>extern python</code>, with a Node
+worker (<code>ts_worker_call</code>, the JavaScript driver a string in
+runtime.c); the workers share <code>Worker</code></td>
+</tr>
+<tr>
+<td><code>std/io.strata</code>, <code>std/fs.strata</code>,
+<code>std/process.strata</code>, <code>std/http.strata</code>,
+<code>std/web.strata</code>, <code>std/code.strata</code>,
+<code>std/time.strata</code></td>
+<td>the console, files, the process, HTTP and routes, HTML as values,
+the codebase as values (<code>Codebase</code>), clocks</td>
+</tr>
+<tr>
+<td><code>tests/cases/</code>, <code>tests/data/</code>,
+<code>tools/check/</code></td>
+<td>the golden-output cases and their runner
+(<code>strata run tools/check</code>); see <a
+href="https://github.com/anonx3247/strata/blob/main/docs/testing.md">testing.md</a></td>
+</tr>
+<tr>
+<td><code>tools/bootstrap.sh</code>, <code>tools/build-lld.sh</code>,
+<code>tools/release.sh</code>, <code>tools/release-check.sh</code>,
+<code>tools/libsystem-tbd.sh</code>,
+<code>tools/cache-portable.sh</code></td>
+<td>building strata with itself, building lld's libraries, making and
+checking a release, generating libSystem's stub, and checking that
+caches are portable</td>
+</tr>
+</tbody>
+</table>
+<h2 id="core"><code>core</code></h2>
+<p><code>core/</code> declares what every program has without a
+<code>use</code>. It is a package below the standard library: std
+depends on it, and it depends on nothing.</p>
+<ul>
+<li><code>core.types</code>: the built-in types, <code>Debug</code>,
+<code>Display</code>, <code>Option</code>, <code>Result</code>, and the
+prelude's refinements.</li>
+<li><code>core.builtins</code>: the builtin functions.</li>
+<li>Code modules that a program gets only when it uses them:
+<ul>
+<li><code>core.iter</code>: iterators, when the program names one of
+their definitions (<code>xs.iter()</code>, <code>impl Iterator</code>,
+…). A list's <code>map</code> is a builtin and doesn't need it.</li>
+<li><code>core.channel</code>: <code>channel()</code>,
+<code>Sender</code>, <code>Receiver</code> and their methods.</li>
+<li><code>core.text</code>: <code>s.bytes()</code>,
+<code>s.code_points()</code>.</li>
+<li><code>core.task</code>: <code>Panic</code>, for
+<code>supervised spawn</code>.</li>
+</ul></li>
+<li><code>core.mem</code>: raw memory on machine integers
+(<code>Ptr</code>, <code>raw_alloc</code>, <code>load_i64</code>,
+<code>store_u8</code>, <code>atomic_add_i64</code>, …), which the
+runtime is written in. Only core's own modules can use it;
+<code>Ptr</code> and its functions are errors anywhere else.</li>
+<li><code>core.values</code>: reads a compiled value back from memory,
+read-only, on top of <code>core.mem</code>. <code>Raw</code> is a
+value's address as compiled code hands it over. <code>r.word(i)</code>
+reads its 64-bit slot <code>i</code> (a block's tag and fields, a list's
+header), <code>r.at(i)</code> reads slot <code>i</code> as a value, and
+<code>r.byte(k)</code> reads a byte. Core's modules can name
+<code>Raw</code>, and so can a package whose strata.toml sets
+<code>read = true</code> under <code>[values]</code>, which the compiler
+does to read back the values of compile-time code. Anywhere else,
+<code>Raw</code> is an error, reported once per definition.
+<code>verify</code> never runs a function that takes one.</li>
+<li><code>core.rt</code>: the runtime written in Strata. It holds the
+allocator and reference counting (<code>strata_alloc</code>,
+<code>strata_dup</code>, <code>strata_release</code>,
+<code>strata_free</code>) and every <code>strata_...</code> entry point.
+It calls the topic modules <code>core.str</code> (strings),
+<code>core.int</code> (integers), <code>core.list</code> (lists),
+<code>core.fmt</code> (format specs), <code>core.float</code> (floats),
+<code>core.gen</code> (generated values), <code>core.fault</code> (the
+call stack and faults) and <code>core.run</code> (running tests and fuzz
+cases), which only it uses. None of these modules may allocate. The
+checker rejects lists, records and closures built at run time,
+<code>Int</code> arithmetic, and calls to anything other than the
+runtime's functions, <code>core.mem</code>'s, and the integer
+conversions.</li>
+</ul>
+<p><code>strata --file core test</code> runs core's tests, except those
+of the runtime modules (core.rt and the rest), which compile only
+together into the runtime.</p>
+<p>Whatever the compiler itself provides is declared with
+<code>builtin</code>, which only <code>core</code> may use. A builtin is
+a type with its parameters (<code>builtin type Dict[K, V]</code>) or a
+function signature. A function has a <code>requires</code> where it
+fails on some arguments, so a builtin's precondition is a contract like
+any other, and a builtin without <code>requires</code> always
+returns:</p>
+<pre class="strata">/// `xs[i]`: element `i`, from 0.
+builtin fn at[A](xs: List[A], i: Int) -&gt; A
+  requires 0 &lt;= i &amp;&amp; i &lt; len(xs)
+
+/// The string of one character, code point `c` (not a surrogate).
+builtin fn chr(c: Int) -&gt; String
+  requires 0 &lt;= c &amp;&amp; c &lt;= 1114111 &amp;&amp; !(55296 &lt;= c &amp;&amp; c &lt;= 57343)</pre>
+<p>A name can have several signatures (<code>len</code> of a list, dict
+or set). A call uses the first whose parameters fit the arguments.</p>
+<ul>
+<li><code>strata --file core view builtins</code> shows them all, and
+<code>strata builtins</code> lists them briefly.</li>
+<li><code>strata --file core/ edit MODULE &lt; text</code> stores a
+module of core as written. An edited builtin replaces the one with the
+same name and parameter types, and other overloads stay. Builtin names
+are global, not module-scoped.</li>
+<li><code>strata --file core check</code> checks the core that strata is
+built with.</li>
+</ul>
+<p>Not yet expressed as contracts: <code>matches</code> with a pattern
+that isn't a valid regular expression, and a channel used after it
+ended.</p>
+<h2 id="compiling">Compiling</h2>
+<p><code>strata build</code> compiles a program to an executable through
+LLVM:</p>
+<ol type="1">
+<li><code>compiler/codegen</code> writes LLVM IR as text.</li>
+<li><code>compiler/c/ir.c</code> builds the IR in LLVM, which is linked
+into <code>strata</code>, through LLVM's C API. LLVM's own IR text
+reader is used only for constructs <code>ir.c</code> doesn't handle,
+because it is several times slower.</li>
+<li>LLVM compiles the IR to objects, at <code>-O0</code> with fast
+instruction selection.</li>
+<li>lld links the objects with the runtime and std's precompiled
+library. It keeps only the functions and data the program reaches
+(<code>-dead_strip</code>), so a hello world is about 55 KB.</li>
+</ol>
+<p><strong>Parts and caching.</strong> The IR is split into parts: runs
+of whole functions, each with copies of the constants it uses and, when
+optimizing, of the small functions it calls, so they can be inlined.
+Parts compile in parallel, one thread per core.</p>
+<ul>
+<li>Each part's object is cached under the hash of its text
+(<code>objects/</code>), so after an edit only the changed parts are
+recompiled.</li>
+<li>The program's IR is cached under the bytes of every file it comes
+from (<code>ir/</code>), along with what <code>verify</code> proved, in
+the form codegen reads (<code>proofs-lines/</code>). Building an
+unchanged program only links.</li>
+<li>A package with its own C (<code>[native]</code>) caches its C
+objects and its linked executable, one per output path, keyed by the
+link's arguments and the size and modification time of each file they
+name. Building it again unchanged only copies the executable.</li>
+<li>C files not yet cached (the runtime's, a package's) are compiled
+immediately, one C compiler process each, while LLVM compiles the
+program.</li>
+<li>Objects are linked in part order, so the same program always
+produces the same bytes.</li>
+</ul>
+<p><code>--emit-llvm</code> prints the IR instead. A program that
+<code>compiler/codegen</code> can't compile is an error that says
+why.</p>
+<p><strong>Optimization levels.</strong> Programs are compiled
+unoptimized (<code>-O0</code>), the fastest to build.
+<code>--release</code> compiles at <code>-O2</code>, and
+<code>run</code> and <code>test</code> accept it too. Compile-time code
+and the probes that confirm counterexamples are always unoptimized,
+since they run once. <code>verify</code>'s fuzzing is always optimized,
+since its cases run many times. std's precompiled library is built once
+at <code>-O2</code>, by the first <code>run</code>, <code>build</code>,
+<code>test</code> or <code>check</code> that needs it.
+<code>verify</code> never builds it: it loads it when it is already
+made, and otherwise its fuzzed and compiled checks compile the std
+functions they call.</p>
+<p><strong>The runtime.</strong> The runtime is linked in as a
+precompiled object. A release ships <code>runtime-lto.o</code>:
+runtime.c and core.rt in one module, optimized together at
+<code>-O3</code> by tools/release.sh, so a user's build never compiles
+it. Without it, runtime.c (C compiler, <code>-O2</code>) and core.rt
+(<code>-O2</code>) are each compiled once and cached.</p>
+<p>The runtime is written in C (<code>runtime/runtime.c</code>), except
+for <code>core.rt</code> and its topic modules, which are written in
+Strata: the memory allocator (<code>strata_alloc</code>,
+<code>strata_dup</code>, <code>strata_release</code>,
+<code>strata_free</code>), <code>strata_unique</code>, the string,
+integer, list, format and float functions, value generators, and
+rendering a fault's call stack (<code>core.str</code>,
+<code>core.int</code>, <code>core.list</code>, <code>core.fmt</code>,
+<code>core.float</code>, <code>core.gen</code>,
+<code>core.fault</code>). <code>strata build-core</code> compiles it to
+LLVM IR under the C runtime's names, and every executable links it.
+strata itself is built in two stages to use it
+(<code>tools/bootstrap.sh</code>; see <code>core/rt.strata</code> in <a
+href="#source-layout">the source layout</a>).</p>
+<p><code>build</code> first verifies what changed since it was last
+verified (<code>--no-verify</code> skips this and keeps every check),
+and the checks it proves are left out of the program
+(<code>--all-checks</code> keeps them; see <a
+href="/docs/verification.html#what-is-proven-isnt-checked-again">verification</a>).
+So are the checks <code>verify</code> proved of std where std's code is
+compiled into the program, a generic's instance: std's library is made
+with those proofs, and the cache keeps them beside it
+(<code>main.std_library_proofs</code>). The proofs lists hold each check
+on one line (<code>text.proof_text</code>), so a contract written over
+several lines matches its proof.</p>
+<p><strong>What compiles.</strong> A compiled program behaves like
+<code>strata run</code>: the same output, and the same run-time contract
+checks and fault messages (refinements of parameters, results, annotated
+bindings, declared variables and new values, <code>requires</code>,
+<code>ensures</code>, <code>assert</code>), exiting with 101. The whole
+language compiles; there is no interpreter. The exception is a few
+methods called on a value of a trait type: one taking <code>Self</code>
+inside another type, such as <code>List[Self]</code>, or using type
+parameters together with <code>Self</code> or <code>mut</code>. Those
+are rejected with an error that says so. In detail:</p>
+<ul>
+<li><code>Int</code> is arbitrary-precision. A value in [-2^62, 2^62) is
+a machine integer, and arithmetic on it is inline. Any other value is a
+big integer in the runtime, encoded in the 64-bit values outside that
+range, so comparing a small and a big integer needs no call. Also
+<code>Float</code>, <code>Bool</code>, <code>String</code>,
+<code>()</code>, and refinements of them.</li>
+<li>A <code>Float</code> operation's result is tested inline
+(<code>fabs</code> against infinity). The runtime
+(<code>strata_finite</code>, declared <code>cold</code>) is called only
+to write the fault, and the code doesn't come back from that call into
+the loop. So a loop of float operations has no call on its cycle, and
+LLVM keeps what it reads (a list's header) in registers.</li>
+<li>Conversions between <code>Int</code> and the 64-bit sized types
+(<code>x.to_int()</code>, <code>n.to_i64()</code>,
+<code>n.wrap_i64()</code>) test for a small integer inline and call the
+runtime only for a big one. <code>xs[i]</code> with <code>i: I64</code>
+(core's <code>at(List[A], I64)</code>) reads the slot directly, with no
+<code>Int</code> made.</li>
+<li>Records, variants (<code>Option</code>, <code>Result</code> and
+user-defined), tuples, <code>distinct</code> types and unions of any
+types, with field access, <code>{ ..e, f: x }</code>, field assignment
+(<code>x.a.b = e</code>), <code>is</code>, <code>==</code>, and printing
+as code (<code>Debug</code>, <code>Display</code>).</li>
+<li>Generic functions and types, each compiled once per set of type
+arguments. Inherent methods (<code>impl Item { ... }</code>). Traits,
+with the implementation chosen from the type where the call is compiled:
+default methods, supertraits, generic traits and implementations, static
+methods like <code>T.empty()</code>, and a variant's own implementation
+chosen by its tag. The trait's <code>requires</code> and
+<code>ensures</code> apply to every implementation.</li>
+<li>Lists: literals, <code>+</code>, list patterns
+(<code>[x, ..rest]</code>), <code>for</code>, <code>xs[i]</code>, slices
+(<code>xs[1..]</code>), and the list builtins (<code>len</code>,
+<code>get</code>, <code>at</code>, <code>slice</code>,
+<code>push</code>, <code>take</code>, <code>drop</code>,
+<code>range</code>, <code>map</code>, <code>filter</code>,
+<code>fold</code>, <code>all</code>, <code>any</code>,
+<code>find</code>, <code>count</code>, <code>contains</code>,
+<code>reverse</code>, <code>sort</code>, <code>sort_by</code>,
+<code>zip</code>, <code>enumerate</code>, <code>sum</code>,
+<code>join</code>), most written in Strata
+(<code>runtime/prelude.strata</code>).</li>
+<li>Dicts and sets: literals (<code>Dict { "a": 1 }</code>,
+<code>Set { 1, 2 }</code>, typed empty ones), <code>dict</code>,
+<code>set</code>, <code>insert</code>, <code>remove</code>,
+<code>get</code>, <code>contains</code>, <code>keys</code>,
+<code>values</code>, <code>items</code>, <code>map_values</code>,
+<code>to_list</code>, <code>union</code>, <code>intersection</code>,
+<code>difference</code>, <code>len</code>, <code>for</code> (a dict
+yields <code>(key, value)</code> pairs), <code>==</code>, printing, and
+the refinements of elements, keys and values.
+<ul>
+<li>Each is a hash table (runtime.c's <code>strata_tbl_…</code>): a
+block laid out as the tuple of its entries, plus an index. Entries are a
+set's elements or a dict's <code>(key, value)</code> pairs, in insertion
+order, with a removal closing the gap. The index uses open addressing,
+and tables of up to 8 entries have none.</li>
+<li>Lookups use functions codegen generates for the key type:
+<code>@"tbl.hash:T"</code> over <code>@"hash:T"</code>, the structural
+hash, and <code>@"tbl.cmp:T"</code> over the order.</li>
+<li><code>for</code>, <code>len</code>, <code>items</code> and printing
+use the entries list, <code>==</code> compares contents, and two tables
+are ordered by their sorted entries.</li>
+<li><code>compiler/eval</code> stores a table's entries the same way. No
+hashing is needed there, since the order depends only on the operations
+performed, so it prints tables exactly as compiled code does.</li>
+</ul></li>
+<li>Strings: <code>+</code>, comparisons, a string's units
+(<code>bytes()</code>, <code>code_points()</code>,
+<code>graphemes()</code>), byte-offset positions (<code>byte_len</code>,
+<code>byte_slice</code>, <code>index_of</code>), and the string builtins
+(<code>split</code>, <code>lines</code>, <code>trim</code>,
+<code>contains</code>, <code>starts_with</code>, <code>ends_with</code>,
+<code>replace</code>, <code>repeat</code>, <code>reverse</code>,
+<code>chars</code>, <code>to_upper</code>, <code>to_lower</code>,
+<code>is_digit</code>, <code>is_alpha</code>, <code>is_space</code>,
+<code>ord</code>, <code>chr</code>, <code>parse_int</code>,
+<code>parse_float</code>). Most are written in Strata in the prelude
+over <code>byte_len</code>, <code>byte_at</code> and
+<code>byte_slice</code>. The searches (<code>contains</code>,
+<code>index_of</code>, <code>split</code>, <code>replace</code>) go
+through the prelude's <code>str_find_from</code>, which codegen compiles
+to the runtime's <code>strata_str_find</code> (memchr to each place of
+the first byte, then memcmp). The rest (<code>trim</code>, case
+mappings, the <code>is_</code> tests, number parsing) are C in the
+runtime, with case mappings and <code>is_alpha</code> from generated
+tables.</li>
+<li>Iterators (<code>for</code> over any <code>Iterator</code>, lazy
+<code>map</code> and <code>filter</code>, <code>iter()</code>), tasks
+(<code>scope</code>, <code>spawn</code>, <code>await</code>, one thread
+per task), channels and <code>select</code>, written
+<code>invariant</code>s (checked at the loop's head), and
+<code>extern c</code> calls.</li>
+<li>Lambdas and closures, named functions as values
+(<code>filter(is_prime)</code>), and functions that return
+functions.</li>
+<li>Functions and recursion, bindings (<code>x := e</code> with
+patterns, <code>let x: T = e</code>), <code>mut</code> variables and
+assignment (<code>=</code>, <code>+=</code>, …), <code>if</code>,
+<code>match</code> with every pattern, <code>while</code>,
+<code>loop</code>, <code>for</code>, <code>break</code>,
+<code>continue</code>, <code>return</code>, <code>assert</code>,
+<code>!</code>, <code>?</code>, <code>except</code>.</li>
+<li>f-strings with format specs (<code>{x:.2}</code>,
+<code>{n:&gt;5}</code>, <code>{n:05}</code>, <code>{s:*^9}</code>), and
+<code>print</code>, <code>to_string</code>, <code>abs</code>,
+<code>min</code>, <code>max</code>, <code>float</code>,
+<code>floor</code>, <code>ceil</code>, <code>round</code>,
+<code>sqrt</code>.</li>
+<li><code>mut</code> parameters and receivers
+(<code>restock(mut line.qty, 5)</code>,
+<code>mut console.print(s)</code>). The function changes the caller's
+variable in place, and the variable's declared type is checked after the
+call.</li>
+<li>Capabilities. <code>main</code> can ask for <code>Console</code>
+(std.io) and capabilities such as <code>Disk</code>,
+<code>Process</code> and <code>Codebase</code> (std.fs, std.process,
+std.code), and gets the terminal, the disk, the process and the codebase
+in the current folder, as with <code>strata run</code>, along with the
+program's arguments. <code>Codebase</code>'s snapshot is built by strata
+and written into the program's memory, so an executable from
+<code>strata build</code> has none and faults saying so.
+<ul>
+<li>A parameter whose type is a trait (<code>console: Console</code>) is
+compiled once per implementation passed to it, as the language defines
+it (<code>console: C</code> for some <code>C: Console</code>). The real
+console and a test's <code>Recorder</code> each get their own copy.</li>
+<li>A trait used as the type of a field, a list element or a
+<code>let</code> (<code>{ console: Console }</code>,
+<code>List[Shape]</code>) holds any implementation. The value carries
+its implementation's method table, and calls go through it.</li>
+</ul></li>
+<li>Options: <code>main</code> can ask for a record that derives
+<code>CommandLine</code> (std.cli). The compiled program parses it with
+the same <code>from_args</code>, so <code>--help</code> and bad-argument
+messages match <code>strata run</code> (exit code 0 after help, 2 after
+an error). The usage line names the executable as it was started;
+<code>strata build</code> names it after the package, as
+<code>strata run</code> does.</li>
+<li><code>main</code> returns <code>()</code>, an exit code, or a
+<code>Result</code> of either.</li>
+</ul>
+<p>A fault prints the call stack as <code>strata run</code> does
+(<code>    stack: main -&gt; inner -&gt; half</code>). Running out of
+stack is a fault
+(<code>fault (Limit): stack overflow (recursion too deep)</code>), not a
+crash. There is no other limit: loops run as long as they run, and
+recursion goes as deep as the stack allows. The <code>stack:</code> line
+collapses a recursion into one entry
+(<code>main -&gt; down (95846 times)</code>).</p>
+<p><strong>Regular expressions.</strong> <code>matches(s, re)</code> is
+<code>std.regex</code>'s, compiled. For a literal pattern a DFA can
+match, codegen builds the DFA while compiling
+(<code>std.regex.matcher</code>, <code>codegen.regex_matches</code>) and
+stores its tables as constant lists, which
+<code>std.regex.run_parts</code> runs: no allocation per call. Any other
+pattern, one that asserts more than <code>^</code> and <code>$</code> or
+is built at run time, is parsed, compiled and matched by the Pike VM on
+each call (<code>std.regex.match_code</code>), written in Strata and
+precompiled with std, including in built programs. An invalid pattern
+faults with <code>std.regex</code>'s message
+(<code>bad regex: unclosed group (at character 11)</code>).</p>
+<p><strong>Memory</strong> is reference-counted, and a value is freed as
+soon as nothing holds it.</p>
+<ul>
+<li>No object is counted by two threads, so every count is a plain load
+and store. What crosses to another thread is the receiving thread's own:
+what a <code>spawn</code> captures (a <code>race</code> arm and a
+<code>supervised spawn</code> too), what is sent on a channel, and a
+task's result when its handle was sent to another thread. Codegen's
+<code>cross:T</code> helpers walk the value at the crossing (a closure's
+captures through the function in its block's fourth word, a trait
+value's through its table's last entry). A block held once by the giver
+moves as it is. Any other block is copied (core.rt's
+<code>strata_cross_block</code>: one allocation outside any arena and a
+copy of its bytes), and what it holds is copied in turn. A constant or a
+block on the stack (count 0) is given as it is, without what it holds:
+so a variable a lambda or a <code>spawn</code> mentions is never on the
+stack (codegen's <code>escapes</code>). So a value passed on its last
+use moves for the cost of one test per block, and a value the sender
+keeps costs a copy of it.</li>
+<li>Channel ends are blocks of their thread pointing at the channel. An
+end that crosses is a new end of the same channel
+(<code>strata_channel_cross</code>), and the channel counts its ends
+under its lock.</li>
+<li>A task's result comes back through <code>await</code> after the
+task's thread is joined, so only the awaiting thread sees it and it
+gains a holder there. When the handle was sent to another thread, more
+than one thread may await it: the result is replaced by its own copy
+when the handle crosses (<code>strata_task_share</code>), and each
+<code>await</code> then copies it under a lock
+(<code>strata_task_shared</code>).</li>
+<li><code>strata_memory_keep_shared</code> (core.rt), which the compiler
+calls while its workers run, freezes what crosses instead of copying it,
+except blocks held once, which still move. A frozen object's count word
+is core.rt's <code>frozen_mark</code> (negative, so the compiled code's
+inline test leaves it to the runtime): no thread counts it again and it
+is never freed. The workers then read the compiler's tables without
+copying them. Check mode freezes nothing.</li>
+<li>A frozen object is never changed in place, grown or written past its
+end: other threads may read it.</li>
+<li>Code from an older compiler runs as follows: code that marked
+crossings shared (<code>strata_share</code>) freezes what it marks, and
+code that marked nothing (<code>strata_spawn</code>) runs each task to
+its end before the spawn returns. Both are a bootstrap's first stage
+only.</li>
+<li>Each thread takes small objects from its own free lists, refilled
+from the shared lists 64 at a time and returned when the thread ends,
+and opens its own arenas. An object freed by another thread than the one
+that made it goes to the freeing thread's list.</li>
+<li>A list extended in place past its end claims the slot plainly, as
+only its thread sees the buffer, unless the buffer is frozen: then the
+push copies.</li>
+<li>A list is a header (its length, its buffer and its offset in it)
+over a buffer (its capacity, how many slots are used, then the slots).
+<code>mut xs.push(x)</code> and <code>xs = push(xs, x)</code> change the
+header in place when nothing else holds the list: its header and buffer
+are held once, the buffer is all its own, and, while an arena is open,
+the arena made both (<code>strata_list_pushable</code>). A full buffer
+then doubles. Otherwise the push makes a new header, as the built-in
+does. The check costs two count reads; the in-place push makes
+nothing.</li>
+<li>A non-empty list literal whose elements are all constants
+(<code>Int</code> literals, strings, field-less constructors) is one
+constant block: a header and a buffer with counts of 0, emitted once per
+program (codegen <code>constant_list</code>). It costs no allocation. A
+change to it copies it first, as for any list held twice. The buffer is
+writable data, since <code>list_extend</code> writes a buffer's used
+count, unchanged, when it adds nothing.</li>
+<li><code>xs = xs[..n]</code> and <code>xs = take(xs, n)</code> drop the
+tail in place when nothing else holds the list
+(<code>take_in_place</code>). The buffer then ends where the list does,
+so a later push or <code>+</code> extends it in place.</li>
+<li><code>for x in xs</code> over a non-<code>mut</code> variable
+borrows the list, since the variable holds it through the loop. Over any
+other list the loop holds it. An iterator made for the loop
+(<code>for b in s.bytes()</code>) moves into the loop's variable, so its
+<code>mut self</code> method finds it held once.</li>
+<li><code>x += s</code> (and <code>x = x + s</code>) on a string held
+once by <code>x</code> writes <code>s</code> after <code>x</code>'s
+bytes when its block has room (<code>str_append</code>). Otherwise it
+makes a new string with room for as many bytes again, so building a
+string of n bytes copies O(log n) times. A small object's room is its
+size class (<code>block_room</code>).</li>
+<li>Inside an arena, a full buffer that is the arena's last object, with
+room left in its 1 MB chunk, grows where it is: the arena's next-object
+address moves past it (<code>arena_grow</code>). Nothing is copied and
+nothing is left behind. This also holds for a buffer another list
+shares, when no list has used the slots past its end, since its elements
+don't move. Any other full buffer is copied into one twice the size, and
+in an arena the old one stays until the arena is freed.</li>
+<li>A small value is a tuple, record or sum whose fields (and tag, for a
+sum) fit in 4 words. A function returning one gives
+<code>{ ptr, words }</code> in registers: null and the words when it
+built the value in result position (on its stack), else the block it
+already held. The caller keeps the words in a block on its stack when
+the value can't outlive the statement or the variable
+(<code>x := f()</code> not escaping, <code>(a, b) := f()</code>,
+<code>match f()</code>, <code>f().x</code>, <code>f()?</code>,
+<code>f() or d</code>, an argument not kept), and boxes them anywhere
+else, with one allocation. The stack block's fields are dropped once,
+when what holds it ends: the variable, or the temporary for the
+statement. <code>p = f(p)</code> writes the words into <code>p</code>'s
+block when nothing else holds it. A loop calling such a function
+allocates nothing.</li>
+<li>An update in place (<code>x.f = v</code>,
+<code>mut xs.push(x)</code>, <code>mut d.insert(k, v)</code>,
+<code>xs[i] = v</code>, <code>mut xs.pop()</code>) tests whether its
+value is held once, and copies it otherwise.
+<code>compiler/unique</code> proves the test true where it can, before
+codegen compiles the functions, and codegen then leaves the test out
+(<code>held_test</code>).
+<ul>
+<li>A variable is held once when its value is new: a constructor with
+fields, a list literal with a value made at run time (or <code>[]</code>
+where a list is wanted), a set or dict literal with elements, or a call
+of a function whose result is new. Assigning a field also leaves its
+variable held once, since the record is changed in place or copied.</li>
+<li>It stays held once while it is only read: a field read, a
+comparison, an element read (<code>len</code>, <code>get</code>,
+<code>contains</code>, <code>xs[i]</code>), or a parameter the callee
+doesn't keep (<code>kept_by</code>). Any other use ends it, such as a
+copy into another variable, a list, a record or a closure, or a
+<code>for</code> over it. So does a borrow followed by a later operand
+that mentions the variable, since the call holds the value
+meanwhile.</li>
+<li><code>mut xs.push(x)</code> and <code>mut xs.pop()</code> on a list
+keep it held once, and so do <code>insert</code> and <code>remove</code>
+on a dict or set. A dict's <code>insert</code> makes it held once even
+when it was shared, since its copy is a table of its own.</li>
+<li>A <code>mut</code> parameter is held once inside its function when
+every call passes one held once, and a callee gives it back held once
+when it holds at each of its returns. A field passed <code>mut</code> is
+put back after the call, which leaves its record held once. These
+per-function facts, and whether a function's result is new, are found
+together as a greatest fixed point: each starts true and turns false
+where a body breaks it, until nothing changes. A loop's state is found
+the same way, walking its body until the state at its head stops
+shrinking.</li>
+<li>A <code>mut</code> parameter is assumed held once only in a
+program's build, where every call is in the program. Even there, methods
+taking <code>mut self</code>, the methods of traits, functions used as
+values and the prelude's functions get nothing on entry. Verify's
+fuzzing, <code>strata run f</code> and compile-time code skip the
+analysis.</li>
+<li>Codegen looks a site up by its function and its statement's text. A
+text that occurs more than once in a function is proven only when every
+occurrence is.</li>
+<li>A proven test costs a load of <code>strata_slow_counts</code> and a
+branch. Where counts go through the runtime (in check mode, and while
+tasks run), the test still runs, and in check mode a value found shared
+stops the program
+(<code>memory: an update in place proven to find its value held once found it shared, in FUNCTION: CODE</code>),
+so the tests of <code>strata build</code> catch a wrong proof. A push
+proven owned still checks the open arena
+(<code>list_arena_pushable</code>).</li>
+<li>On <code>strata check</code> of the compiler package, 234 of the 347
+<code>unique</code> sites that always found their value held once are
+proven, which is 23.6M of 27.0M tests. 309 of the 447 such
+<code>owned</code> sites are proven, which is 18.2M of 26.0M tests. No
+proven site found its value shared. A loop of 3 million calls updating a
+record through a <code>mut</code> parameter, plus 3 million pushes and a
+dict built in a loop, runs 15% fewer instructions (2.82G to 2.38G).
+<code>strata check</code> of the compiler package itself barely changes
+(80.3G to 79.6G instructions).</li>
+</ul></li>
+<li>With <code>STRATA_MEMORY</code> set, a compiled program reports how
+many objects it allocated and freed when it exits
+(<code>memory: 128 allocated, 128 freed, 0 live</code>). With
+<code>STRATA_MEMORY=check</code>, it also keeps freed memory aside,
+stops on any use of a freed object
+(<code>memory: drop of a freed object</code>), and lists the objects
+still alive at exit. The tests of <code>strata build</code> run every
+program this way.</li>
+<li><code>strata build --memory-sites</code> (and
+<code>strata run --memory-sites</code>) builds a program that counts its
+memory operations by site. A site is one place in the generated IR that
+does one of these: allocates a block (<code>alloc</code>), puts a block
+on the stack (<code>stack</code>), adds a holder (<code>dup</code>),
+drops one (<code>release</code>: a call to a type's <code>drop:</code>
+helper, or a release written out), tests whether a value is held once
+before an update in place (<code>unique</code>, <code>owned</code>),
+extends a list (<code>push</code>) or a string (<code>append</code>),
+opens an arena (<code>arena</code>), or calls a runtime function that
+may allocate (<code>runtime</code>, whose second counter is the objects
+made during the call).
+<ul>
+<li>codegen marks each statement in the IR it writes, then numbers the
+sites in one pass over the finished IR (<code>counted_sites</code>).
+Each site gets two counters in an array the runtime allocates
+(<code>strata_site_counts</code>), and each operation adds to them with
+an atomic add, so the counts are exact while tasks run.</li>
+<li>The second counter says how it went: for <code>alloc</code>, the
+blocks made in an arena; for <code>unique</code> and <code>owned</code>,
+the tests that found the value held once (the others copied it). A test
+that <code>compiler/unique</code> proved still runs in this mode,
+counted as <code>unique.p</code> or <code>owned.p</code>, so the proofs
+can be compared with what the program does; for <code>push</code> and
+<code>append</code>, the extensions done in place (the others made a new
+buffer, because the value was shared or full).</li>
+<li>Each site records its function, its statement's location
+(<code>DEF@HASH/PATH</code>, for the program's own code) and the
+statement's code. std is compiled with the program in this mode, so its
+sites are counted too. The functions of core.rt and runtime.c are not:
+the objects they allocate are reported as one number, the objects made
+less the heap blocks the sites made.</li>
+<li>When the program ends it prints, on stderr, the totals by kind and
+the 20 sites counted most. With <code>STRATA_MEMORY_SITES=FILE</code> it
+also writes every site to FILE, most counted first, one line each: the
+two counts, kind, function, location and code, separated by tabs.</li>
+<li>The mode costs nothing when it is off: without the flag, the IR is
+unchanged. With it, <code>strata check</code> of the compiler package
+runs 8% more instructions and about twice the cycles, from the atomic
+adds on counters that the worker threads share.</li>
+</ul></li>
+<li>With <code>--memory-sites</code> and
+<code>STRATA_MEMORY_LIVE</code>, core.rt counts the heap's live objects
+by site (<code>strata_live_start</code>). Before each allocation and
+each call of the runtime, the compiled code sets the thread's site
+(<code>strata_site_set</code>, a word of core.rt's <code>heap</code>).
+<code>strata_alloc</code> records it: in a <code>U32</code> per 16 bytes
+of the small objects' region (reserved address space, paged in as used),
+or in a hash table for a large object, under a lock.
+<code>strata_free</code> reads it back. Each site's live objects and
+bytes change by atomic adds. When the live bytes pass the last peak by
+2% (and 1 MB), the counts are copied as the peak's, about 270 copies for
+a 500 MB peak. When the variable isn't set, an allocation and a free
+each cost a load and a branch.</li>
+<li>With <code>--memory-sites</code>, the program also reports where
+each value would be allocated if each scope had a region of its own
+(<code>compiler/roots</code>; the design is in IDEAS.md, "Memory: scoped
+allocation from roots"). Nothing else changes: the program allocates and
+counts as without the flag.
+<ul>
+<li>A scope is a function's body, a block, a loop's body or a statement.
+<code>roots.verdicts</code> builds a flow graph for each function. A
+node is a variable, a value an expression makes, or a fixed place: a
+statement's temporaries, the function's result, a parameter, or a reason
+to stay counted. An edge from <code>s</code> to <code>d</code> says
+<code>d</code> may hold what <code>s</code> holds. A node's home is the
+outermost scope among the homes of the nodes it reaches, found as a
+fixed point.</li>
+<li>A value stays counted when it is replaced or shrunk in a loop below
+its variable's scope, updated there without a proof that it is held
+once, stored into or added to a <code>mut</code> parameter, sent to
+another task, returned by a closure that captured it, or kept by a
+function that may send it.</li>
+<li>An expression's verdict is keyed by its function, the hash of its
+statement's text, the hash of its own text, and how many times before
+the statement had that text (<code>roots.text_key</code>). Codegen looks
+each expression up the same way as it compiles it
+(<code>root_code</code>) and marks the IR around it
+(<code>; root.push CODE</code>, <code>; root.pop</code>). A variable's
+verdict is keyed by its name and the statement that declared it. Codegen
+marks its drop (<code>; root.drop CODE</code>), and an assignment's or a
+<code>mut</code> loan's releases (<code>; root.stmt CODE</code>).</li>
+<li><code>counted_sites</code> adds each allocation, each call of the
+runtime that may allocate (with <code>strata_memory_allocated</code>
+read before and after it) and each release to its code's totals: the
+first <code>3 × 15</code> counters (<code>roots_table</code>). A
+function's result takes its caller's code at run time. Each call stores
+its code in the thread's word (<code>strata_roots_state</code>), and
+each of the program's functions and helpers reads it on entry. A release
+in the program's functions also adds the releases that helpers
+(<code>drop:</code>, <code>unbox:</code>) made during it, counted in the
+thread's second word.</li>
+<li>The report follows the sites (docs/tools-reference.md). Each site's
+line in <code>STRATA_MEMORY_SITES</code> ends with its root: a code's
+name, or <code>result</code> for a function's result.</li>
+<li>Cost, in this mode only: the analysis is one walk of each function
+and a fixed point over its edges; every expression that may allocate is
+printed once more; each call adds two loads and two stores, each runtime
+call two calls, and each function a call on entry.</li>
+</ul></li>
+</ul>
+<h3 id="the-jit">The JIT</h3>
+<p><strong>Verify.</strong> <code>strata verify</code> runs only
+compiled code. <code>--jit</code> explains why a function's fuzzer
+couldn't be compiled; that function is then skipped.</p>
+<ul>
+<li>Fuzzing compiles one module with a driver per function. The driver
+generates the function's arguments (with the same generators
+<code>mock</code> uses), records them for a counterexample, and calls
+the function.</li>
+<li>An implementation's trait method, and a law, are fuzzed through a
+wrapper function. For a law, the wrapper ensures it holds.</li>
+<li>Loops and calls count steps, so a runaway case ends with a
+<code>Limit</code> fault (<code>too many steps</code>).</li>
+<li>The solver's counterexamples are confirmed by running them compiled:
+a probe binds the values to the parameters' types, then calls the
+function. Literal arguments that break a refinement
+(<code>attr("onclick", …)</code>) are confirmed the same way and
+reported as errors before anything runs.</li>
+<li>Probes, like compile-time code, are compiled without optimization,
+since they run once.</li>
+</ul>
+<p><strong>Test.</strong> <code>strata test</code> compiles tests the
+same way. Each <code>test</code> block is a function, a fault ends the
+test instead of the process, and what a test prints is kept for the
+report (<code>strata test --emit-llvm</code> prints the tests' IR). A
+test that can't be compiled fails with the reason, and the others still
+run. Only the project's own tests run, those in its files (the
+package's, or the script's). Imported code (std, and dependencies once
+fetched) is compiled, verified and tested separately (std with
+<code>strata --file std test</code>), so its tests aren't run again.
+<code>strata test --with-deps</code> runs them too.</p>
+<p><strong>Run.</strong> <code>strata run</code> compiles the same IR in
+memory with LLVM's libraries and runs it in the compiler's own JIT, with
+std's precompiled library and any <code>[native]</code> C of the package
+loaded. A program therefore runs at native speed without a build step
+(<code>fib(32)</code>: 26 ms, compilation included). Code that can't be
+compiled is an error that says why, since there is no interpreter.</p>
+<ul>
+<li><code>strata run f [ARGS]</code> calls one function, compiled. Its
+arguments, written as code (<code>'"abc", 3'</code>), go into a wrapper
+function that calls it and is checked with the program. The result is
+printed as code; the compiled call returns its <code>debug</code>
+text.</li>
+<li><code>--trace</code> makes compiled code print each call and
+return.</li>
+</ul>
+<p><strong>Compile-time code</strong> runs on the JIT too: in a
+<code>derive</code>, and <code>comptime e</code> anywhere else. Its
+value is computed during compilation and embedded in the program as a
+constant, so <code>re := comptime parse("[a-z]+")</code> never calls
+<code>parse</code> at run time. <code>e</code> may use definitions but
+not the surrounding variables. <code>compiler/codegen</code> compiles
+<code>comptime e</code>, and the compiler's own JIT runs it in-process,
+within 5,000,000 steps. Its value is read back from memory according to
+its type (codegen's <code>read_back</code>, <code>core.values</code>)
+and embedded with that type. Code that codegen can't compile, and the
+small pieces of a derive's code, run on <code>compiler/eval</code>.</p>
+<p><strong>Swapping in proven code</strong>
+(<code>compiler/c/jit.c</code>). A <code>strata run</code> with a
+verifier alongside compiles the program so that functions can be
+swapped.</p>
+<ul>
+<li>The verifier runs as a separate process
+(<code>strata verify-alongside</code>): <code>verify --quiet</code>,
+then, if it proved something new while the run continues, a recompile of
+the program without those checks, written to its folder under the
+cache's <code>alongside/</code>.</li>
+<li>In the running program, each of the program's own functions
+(<code>strata:NAME</code>, except <code>main</code>) is renamed
+<code>NAME.checked</code>. <code>NAME</code> becomes a stub that
+atomically loads the slot <code>NAME.slot</code> and tail-calls what it
+holds. The module's private globals are made visible.</li>
+<li>When the verifier finishes, a thread in the run reads the new
+module. A function whose printed code matches the first compilation is
+declared, reusing the main module's copy, and so is every global and
+helper the main module defines. A changed function is compiled as
+<code>NAME.proven.N</code>. Once all are compiled, each slot is pointed
+at its new body with one atomic store.</li>
+<li>A call already running the checked body finishes in it. A task on
+another thread runs one body or the other, never a mix.</li>
+<li>The end of the run waits for a swap in progress (none starts after
+it), then reports how verifying went.</li>
+<li>With <code>fib(37)</code> making 78M calls through the stub, and the
+verifier done before <code>main</code> starts, there was no difference
+above the noise of a loaded machine: at <code>-O0</code>, 910 ms against
+912 ms; with <code>--release</code>, 490 ms against 555 ms (medians of
+6, load 15–25).</li>
+<li>A run without a verifier, and every built executable, have no
+stubs.</li>
+</ul>
+<p><strong>Live edits</strong> (<code>strata run --live</code>,
+<code>compiler/c/jit.c</code>). The program is compiled swappable, as
+with a verifier alongside, and the run starts
+<code>strata live-edits</code>, a process of its own.</p>
+<ul>
+<li>It reads the program's module files every 100 ms
+(<code>verified_key</code>: their bytes). A change, the same bytes twice
+30 ms apart, is an edit. Its definitions' headers
+(<code>live_snapshot</code>: hashes only, nothing decoded) are compared
+with those running (<code>live_changes</code>): only functions and impls
+whose interface hash is unchanged, other than <code>main</code>, may
+change.</li>
+<li>Each edit is checked, verified and compiled by
+<code>strata live-edit</code>, a new process each time, so nothing of an
+earlier edit's is left in it. It writes the module to the run's folder
+(<code>live-N.ll</code>).</li>
+<li>The run and each edit are compiled with <code>--live</code>
+(codegen's <code>Gen.live</code>): no function's code depends on
+another's body, since swapped and running code mix. Parameters are all
+taken as kept (<code>kept_by</code> is not used: no argument on the
+stack), static uniqueness (<code>compiler/unique</code>, whose summaries
+are over callers and callees) is off, and entry checks proven at every
+call stay.</li>
+<li>The watcher tells the run on a pipe (its descriptor 3):
+<code>swap N T</code> or <code>refused N</code>, with a note in a file.
+A thread of the run swaps the module in. A function changed since the
+program started, or swapped before, is compiled as
+<code>NAME.live.N</code> and its slot pointed at it. A function whose
+type changed is refused (the slot's callers were compiled for the old
+one). In the edit's module, a definition the main module has with the
+same code is declared, so it is shared. A changed one becomes the
+module's own internal copy, and so does a constant whose value changed
+(<code>live_own</code>). So does one that refers to a copy not called
+through a slot, until nothing changes: a function making a closure of a
+changed lambda is swapped, though its own code is the same. A function
+the main module calls directly (not a slot, not a lambda) that changed
+refuses the edit. A variable is always the main module's, so its state
+is kept. The run answers in <code>done-N.txt</code>, so the watcher
+knows which code runs.</li>
+</ul>
+<p><code>build</code> and the JIT share one code generator (IR text,
+which <code>compiler/c/ir.c</code> builds in LLVM for the JIT too) and
+one runtime (<code>runtime/runtime.c</code>, linked into
+<code>strata</code> for the JIT and into the program by
+<code>strata build</code>). A release ships the runtime precompiled
+together with core.rt as <code>runtime-lto.o</code>.</p>
+<h2 id="the-compiler-compiler">The compiler
+(<code>compiler/</code>)</h2>
+<p>The <code>strata</code> command is the <code>compiler/</code>
+package. It is an ordinary package whose modules are named by their
+paths (<code>lex</code>, <code>parse</code>, …). It is a program, not a
+library, and not part of std, so programs don't import it.
+<code>tools/bootstrap.sh</code> builds it with an earlier
+<code>strata</code> (a release, or <code>STRATA_SEED</code>), then with
+itself, until the build reaches a fixed point
+(<code>target/strata</code>).</p>
+<p>Its <code>main</code> dispatches the command line, which
+<code>compiler/driver</code> parses. It can also run single front-end
+steps on files (<code>strata --file compiler run -- lex FILE</code>,
+<code>parse</code>, <code>stored</code>, <code>check</code>,
+<code>eval</code>, <code>codegen</code>, <code>jit</code>,
+<code>object</code>, <code>link</code>, …; see
+<code>compiler/main.strata</code>). The tests use these step names.</p>
+<h3 id="modules">Modules</h3>
+<table>
+<thead>
+<tr>
+<th>Module</th>
+<th>Contents</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ast</code></td>
+<td>Strata's syntax tree as Strata types (<code>Decl</code>,
+<code>DeclKind</code>, <code>TypeExpr</code>, <code>Expr</code>,
+<code>Stmt</code>, <code>Pattern</code>, …)</td>
+</tr>
+<tr>
+<td><code>binary</code></td>
+<td>reading and writing <code>.strata</code> files:
+<code>read(bytes)</code> (a module file or a bundle),
+<code>read_header</code>, <code>decode_module</code> (which checks each
+definition's hash), <code>decode_definition</code>,
+<code>encode_definition</code> (a definition's bytes, exactly as strata
+writes them), <code>hash</code>, <code>interface_hash</code>,
+<code>code_hash</code>, and <code>without_notes</code> (in
+<code>ast</code>). Its SHA-256 is private: it names definitions, and std
+gets no public hash function until one has been reviewed as
+cryptography</td>
+</tr>
+<tr>
+<td><code>store</code></td>
+<td>the codebase as the tools keep it. <code>graph(decls)</code> gives
+each definition's dependencies within the package, as qualified names,
+matching a module file's header: a method call (<code>x.m()</code>, or
+<code>T.m(x)</code>, operators as their methods) depends on its trait
+and on every <code>impl</code> with a method <code>m</code>, a variant
+on its type, and a definition on its bounds and its refinements'
+predicates. Core's files list none. <code>refs(d)</code> lists what one
+definition mentions. With
+<code>binary.encode_module(decls, module, deps)</code> (and
+<code>encode_parts</code>), it writes a module file byte for byte as
+strata does. <code>compiler store-check FILE...</code> checks a
+package's files</td>
+</tr>
+<tr>
+<td><code>codebase</code></td>
+<td>the codebase commands (<code>compiler init</code>, <code>log</code>,
+<code>edit</code>, <code>add</code>, <code>status</code>,
+<code>done</code>, <code>abort</code>, <code>rename</code>,
+<code>move</code>, <code>view</code>, <code>interface</code>,
+<code>header</code>, <code>holes</code>, <code>pack</code>,
+<code>diff</code>, <code>merge-file</code>, <code>resolve</code>,
+<code>setup-git</code>, <code>sync</code>, <code>upgrade</code>):
+<code>changes</code> (what changed, with hashes and dependents),
+<code>merge</code> (edits stored into the package),
+<code>write_modules</code>, <code>log_line</code> (strata.log's JSON),
+<code>find_root</code>, <code>init</code>, <code>parse_log</code>,
+<code>log_text</code>. <code>compiler/main</code> runs them.
+<code>edit</code> reads from standard input, from <code>$EDITOR</code>
+(at a terminal, or with <code>--editor</code>), or from a file
+(<code>add</code>), and <code>--file</code> targets a script or a folder
+outside any log. A package is checked as <code>compiler check</code>
+checks it, and an edit that breaks code elsewhere opens a pending
+change</td>
+</tr>
+<tr>
+<td><code>pending</code></td>
+<td>a change in progress: <code>holeify</code> (each broken use becomes
+a hole <code>?pending_N</code>, and <code>match</code> arms are fixed
+after a variant change), <code>keep_holes</code>,
+<code>hole_names</code>, and reading and writing
+<code>.strata/pending.json</code></td>
+</tr>
+<tr>
+<td><code>diff</code></td>
+<td>structural diffs, as <code>strata diff</code> shows them.
+<code>diff</code> pairs two programs' definitions by name and through
+recorded renames, and describes each change in words (a variant added, a
+stronger guarantee, a method added). It shows the code with changes
+marked in place and the rest folded, the doc as a word diff, and what
+verification found before and after. <code>log_range</code> replays the
+log's patches backwards from the package, using each entry's texts.
+<code>git_range</code> lists the commits since a base, each split into
+the log entries it added, then the working tree, reading old revisions
+through a separate git index. <code>range_text</code></td>
+</tr>
+<tr>
+<td><code>views</code></td>
+<td><code>view</code>'s levels (<code>select</code>, <code>view</code>:
+a map, interfaces, source) and <code>separate_members</code>
+(<code>view --members separate</code>)</td>
+</tr>
+<tr>
+<td><code>merge</code></td>
+<td><code>merge-file</code>, definition by definition, following
+renames. <code>merge</code> does a line merge for a definition both
+sides changed, with conflict markers when it can't.
+<code>follow_rename</code> is what <code>sync</code> does with a rename
+either side logged: every reference renamed, in any module</td>
+</tr>
+<tr>
+<td><code>refactor</code></td>
+<td><code>rename</code> and <code>move</code> on the stored form, where
+every reference is qualified. <code>member</code>, <code>owner</code>,
+<code>rename_all</code> (definitions, variants, trait methods, and
+fields when no other record has the name), and <code>move_def</code>
+(imports added where code uses the short name, private definitions kept
+in reach, and a function named like a builtin kept in the root
+module)</td>
+</tr>
+<tr>
+<td><code>text</code></td>
+<td>the printer: code as text, laid out to stay within 80 columns.
+<code>module_text(decls)</code>, <code>decl_text</code>,
+<code>fn_decl_text</code>, <code>type_decl_text</code>,
+<code>expr_text(e, depth)</code>, <code>type_text</code>,
+<code>pattern_text</code>, <code>block_text</code>, <code>escape</code>.
+It prints a tree as given. <code>strata view</code> first converts a
+stored tree to its written form, shortening names as the imports allow,
+which needs name resolution</td>
+</tr>
+<tr>
+<td><code>lex</code></td>
+<td>the lexer. <code>lex(text)</code> returns the tokens
+(<code>Token { tok, line, col, nl_before, space_before }</code>, where
+<code>tok</code> is an <code>IntTok</code>, <code>StrTok</code>,
+<code>FStrTok</code>, <code>Ident</code>, <code>Sym</code>, …, then
+<code>Eof</code>) and the <code>//</code> comments, or an error
+(<code>1:9: unterminated string</code>). <code>token_text</code> and
+<code>comment_text</code> print them as <code>strata lex FILE</code>
+does</td>
+</tr>
+<tr>
+<td><code>parse</code></td>
+<td>the parser. <code>parse_module(text, module)</code> and
+<code>parse_program(text)</code> return the definitions with comments in
+place, or an error (<code>3:5: expected `)` (found `,`)</code>). Also
+<code>parse_expr(text)</code>. The tree is as written; storing it
+(<code>strata edit</code>) qualifies its references, which needs name
+resolution</td>
+</tr>
+<tr>
+<td><code>resolve</code></td>
+<td>name resolution. <code>stored(decls, std)</code> turns a parsed
+program (a script, or a package's modules together) into its stored
+form, with every reference to a definition by its qualified name and
+locals and methods as written, and std's definitions in scope.
+<code>written(decls, std)</code> gives the written form
+<code>view</code> shows: each reference as short as the imports allow, a
+union written out by name, and a type listed by one union shown inside
+it. <code>union_members</code> decides a union's bare members.
+<code>errors(decls, std)</code> returns the resolver's errors: a
+<code>use</code> of something missing or private, a private name, std's
+host builtins outside std, a mock outside tests, an extern called from
+another module</td>
+</tr>
+<tr>
+<td><code>desugar</code></td>
+<td>turns syntax sugar into calls. <code>desugar(decls)</code> rewrites
+<code>a..b</code> as <code>range</code>, <code>xs[i]</code> as
+<code>at</code>, slices as <code>slice</code>, comprehensions as
+<code>map</code>, <code>filter</code> and <code>fold</code>, and
+<code>Dict { .. }</code> and <code>Set { .. }</code> as
+<code>dict</code> and <code>set</code>. Where a local, a function of the
+module or an imported name has one of those names, the call is by
+<code>$core:at</code> (<code>ast.core_ref</code>), which no program can
+write, so it still means the built-in; check, codegen, verify and
+<code>eval</code> read <code>$core:</code> names as the built-ins. It
+fills in record defaults, turns refinements written as type arguments
+into aliases (<code>$where_0</code>), and splits unions that have
+members of both kinds (<code>Shape$own</code>). It reports errors such
+as a range missing an end outside a slice. <code>check</code> and
+<code>eval</code> work on its result</td>
+</tr>
+<tr>
+<td><code>walk</code></td>
+<td>rebuilding a tree one level at a time (<code>expr_children</code>,
+<code>type_children</code>, <code>decl_parts</code>) and collecting what
+it contains (<code>kids</code>, <code>decl_exprs</code>,
+<code>decl_types</code>, <code>any_expr</code>), for the passes that
+rewrite programs</td>
+</tr>
+<tr>
+<td><code>check</code></td>
+<td>the type checker. <code>definition_errors</code> (a name defined
+twice, or clashing with the prelude; two <code>impl Type</code> blocks;
+a trait implemented twice), <code>variant_errors</code>,
+<code>mixed_unions</code> (a union whose members of both kinds are split
+as the checker splits them), <code>expression_errors</code> (unknown
+variables, wrong argument counts) and <code>type_errors</code>
+(inference for <code>Int</code>, <code>Float</code>, <code>Bool</code>,
+<code>String</code>, <code>()</code>, lists and the program's
+functions), each worded as <code>strata check</code> words it.
+<code>spreads_resolved</code> expands each record-spreading call
+(<code>f(...x)</code> into <code>f(x.a, x.b)</code>, by parameter name,
+inferring the receiver's and values' types) right after
+<code>derive</code>, in <code>check</code>, <code>expanded</code> (what
+is compiled), <code>verify</code>'s program and <code>holes</code>, so
+other passes see ordinary calls</td>
+</tr>
+<tr>
+<td><code>eval</code></td>
+<td>runs a program from its stored trees. <code>run(decls, args)</code>
+returns a <code>Run</code> (<code>stdout</code>, <code>stderr</code>,
+<code>code</code>) matching what the compiled program prints and its
+exit code, faults and their messages included. It resolves methods from
+the receiver's run-time type, gives <code>main</code> the console and
+the process, and knows what a function's type parameters stand for while
+it runs (<code>T.zero()</code>, <code>Self.check(x)</code>,
+<code>T.from_json(j)</code>). It learns them from the argument values,
+from the receiver's <code>impl</code>, and from the types
+<code>check.instantiated</code> writes around generic calls
+(<code>{ $result: T := call; $result }</code>, the type the caller
+wants). <code>strata pack --prelude FILE</code> writes the prelude's
+definitions that programs run with. <code>world(decls)</code> and
+<code>value_in(w, module, e)</code> evaluate one expression, which
+<code>derive</code> uses for compile-time code. Not supported: files,
+mocks, <code>extern</code></td>
+</tr>
+<tr>
+<td><code>derive</code></td>
+<td>derived traits and <code>comptime</code>. <code>expand(decls)</code>
+replaces each <code>derive Trait for Type</code> with its
+<code>impl</code>. The type is described as a
+<code>std.typing.Type</code> value and checked against the trait's kind
+and requirements. Each <code>derived fn</code> is specialized:
+<code>comptime e</code> is evaluated by <code>eval</code> and embedded,
+<code>comptime for</code> and match comprehensions are written out,
+<code>match comptime</code> keeps the arm that fits, <code>make</code>
+and <code>try_make</code> build a value field by field, and calls to
+functions with <code>comptime</code> parameters become copies. It also
+folds every other <code>comptime e</code> into its value. Errors include
+reaching <code>compile_error(..)</code> and a kind that doesn't fit.
+<code>setting(..)</code> returns <code>None</code>, since
+<code>strata.toml</code> isn't read there</td>
+</tr>
+<tr>
+<td><code>parallel</code></td>
+<td>spreads the compiler's work over every core. <code>map(xs, f)</code>
+computes <code>xs.map(f)</code>, sharing the elements among
+<code>STRATA_JOBS</code> threads (default: the number of cores;
+<code>STRATA_JOBS=1</code> uses only the main thread). Each thread takes
+the next element when it finishes one, and results are put back in
+order, so the output doesn't depend on scheduling. <code>check</code>
+infers each definition's body this way. <code>codegen</code> compiles
+its queue of instances in rounds: each instance alone, reading only the
+state from the start of the round, with its additions kept in
+<code>new_...</code> tables and merged in queue order, so a global or
+helper made twice is kept once. Generated names start with their owner's
+symbol (<code>lambda.&lt;owner&gt;N</code>), and string constants are
+named by a hash of their bytes. <code>main</code> decodes the module
+files a command reads this way, and <code>verify</code> encodes each
+function this way, with <code>--jobs N</code> threads and as many solver
+processes (default: <code>STRATA_JOBS</code>, else the cores, at most 4:
+past 4 the wall time hardly falls and CPU time rises). While the threads
+run, objects that existed before they started and that they share are
+kept permanently (<code>strata_memory_keep_shared</code>, above); what
+they allocate is counted as usual</td>
+</tr>
+</tbody>
+</table>
+</article>
+<nav class="on-this-page"></nav>
+</div>
+<script src="/highlight.js"></script><script src="/nav.js"></script>
+</body></html>

@@ -71,7 +71,7 @@
 //                                     message with no copy, when it has memory of its own and one holder; else a copy
 //
 // Arenas (10.3) and frozen values (10.4)
-//   word strata_arena_begin(void)     what the running task makes from here goes to a heap of its own
+//   word strata_arena_begin(size)     what the running task makes from here goes to a heap of its own, of `size` bytes at most (0: no size)
 //   word strata_arena_copy(arena, value, copy)   the value copied to the heap around the arena, held by the caller
 //   word strata_arena_end(arena)      frees the arena's heap in one step: its blocks were never counted
 //   word strata_frozen_copy(region, value, copy)   the value copied out of a frozen region, held by the caller
@@ -2519,11 +2519,14 @@ word strata_descriptor_wait(word descriptor, word writing, word until) {
 
 // ---- arenas (10.3) and frozen values (10.4) ----
 
-word strata_arena_begin(void) {
+// `size` bytes, or 0 for an arena with no size: one chunk of that size taken at the start, and an allocation past it panics (10.3).
+word strata_arena_begin(word size) {
   Now *n = now();
   if (n->heap->depth >= 250) fail("arenas inside each other too deep");
   Heap *arena = malloc(sizeof *arena);
-  heap_start(arena, n->heap, 256);
+  size_t words = (size_t)size / 8;
+  heap_start(arena, n->heap, words > 256 ? words + 1 : 256);
+  arena->limit_words = words;
   n->heap = arena;
   return (word)arena;
 }

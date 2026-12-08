@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>std.code · Strata</title><link rel="stylesheet" href="/style.css"></head><body>
+<header><b><a href="/">strata</a> <span class="muted">docs</span></b><nav><a href="/docs/">docs</a><a href="/about.html">about</a><a href="https://github.com/anonx3247/strata">repo</a></nav></header>
+<div class="docs">
+<nav class="sidebar"><h3>Guide</h3><a href="/docs/index.html" data-page="index">Overview</a><a href="/docs/language.html" data-page="language">The language</a><a href="/docs/verification.html" data-page="verification">Verification</a><a href="/docs/tools.html" data-page="tools">Tools</a><h3>Annex</h3><a href="/docs/learn-strata.html" data-page="learn-strata">Learn Strata in Y minutes</a><a href="/docs/language-reference.html" data-page="language-reference">Language reference</a><a href="/docs/verification-reference.html" data-page="verification-reference">Verification reference</a><a href="/docs/tools-reference.html" data-page="tools-reference">Tools reference</a><h3>Standard library</h3><a href="/docs/std/index.html" data-page="std/index">Overview</a><a href="/docs/std/agent.html" data-page="std/agent">agent</a><a href="/docs/std/array.html" data-page="std/array">array</a><a href="/docs/std/cli.html" data-page="std/cli">cli</a><a href="/docs/std/code.html" class="current">code</a><a href="/docs/std/collections.html" data-page="std/collections">collections</a><a href="/docs/std/ffi.html" data-page="std/ffi">ffi</a><a href="/docs/std/fs.html" data-page="std/fs">fs</a><a href="/docs/std/http.html" data-page="std/http">http</a><a href="/docs/std/io.html" data-page="std/io">io</a><a href="/docs/std/json.html" data-page="std/json">json</a><a href="/docs/std/lemmas.html" data-page="std/lemmas">lemmas</a><a href="/docs/std/memory.html" data-page="std/memory">memory</a><a href="/docs/std/net.html" data-page="std/net">net</a><a href="/docs/std/orm.html" data-page="std/orm">orm</a><a href="/docs/std/process.html" data-page="std/process">process</a><a href="/docs/std/python.html" data-page="std/python">python</a><a href="/docs/std/regex.html" data-page="std/regex">regex</a><a href="/docs/std/rust.html" data-page="std/rust">rust</a><a href="/docs/std/sqlite.html" data-page="std/sqlite">sqlite</a><a href="/docs/std/term.html" data-page="std/term">term</a><a href="/docs/std/time.html" data-page="std/time">time</a><a href="/docs/std/toml.html" data-page="std/toml">toml</a><a href="/docs/std/ts.html" data-page="std/ts">ts</a><a href="/docs/std/typing.html" data-page="std/typing">typing</a><a href="/docs/std/unicode.html" data-page="std/unicode">unicode</a><a href="/docs/std/unicode_tables.html" data-page="std/unicode_tables">unicode_tables</a><a href="/docs/std/utf8.html" data-page="std/utf8">utf8</a><a href="/docs/std/web.html" data-page="std/web">web</a><h3>Internals</h3><a href="/docs/internals.html" data-page="internals">Internals</a><a href="/docs/binary-format.html" data-page="binary-format">The binary format</a></nav>
+<article>
+<h1 id="stdcode">std.code</h1>
+<h2 id="types">Types</h2>
+<h3 id="snapshot">Snapshot</h3>
+<pre class="strata">type Snapshot = {
+  version: String,
+  label: String,
+  definitions: List[Definition],
+  errors: List[String],
+  log: List[Entry],
+}</pre>
+<p>A codebase at one moment. <code>version</code> changes whenever its
+files do.</p>
+<h3 id="definition">Definition</h3>
+<pre class="strata">type Definition = {
+  name: String,
+  module: String,
+  label: String,
+  kind: String,
+  public: Bool,
+  doc: String,
+  hash: String,
+  interface: String,
+  source: String,
+  deps: List[String],
+  refs: List[String],
+  impls: List[String],
+  holes: List[String],
+  errors: List[String],
+  verdict: Option[String],
+  last_change: Option[Int],
+}</pre>
+<p>One definition of a codebase.</p>
+<ul>
+<li><code>name</code> is qualified by its module
+(<code>core.run</code>). <code>label</code> is a test's</li>
+</ul>
+<p>description, else the name.</p>
+<ul>
+<li><code>kind</code> is <code>fn</code>, <code>type</code>,
+<code>trait</code>, <code>impl</code>, <code>test</code> or
+<code>use</code>.</li>
+<li><code>interface</code> is the signature and contracts, or a whole
+type or trait.</li>
+</ul>
+<p><code>source</code> is the whole definition. Neither holds the
+doc.</p>
+<ul>
+<li><code>deps</code> are the definitions it uses, <code>refs</code>
+those that use it, <code>impls</code></li>
+</ul>
+<p>the <code>impl</code> blocks of a type or trait.</p>
+<ul>
+<li><code>verdict</code> is the last valid result of
+<code>strata verify</code> (<code>proven</code>,</li>
+</ul>
+<p><code>fuzzed</code>, …).</p>
+<ul>
+<li><code>last_change</code> is the index in <code>log</code> of the
+entry that last changed it.</li>
+</ul>
+<h3 id="entry">Entry</h3>
+<pre class="strata">type Entry = { message: String, time: Option[Int], changes: List[Change] }</pre>
+<p>One <code>strata edit</code> or other change in a package's log.
+<code>time</code> is in seconds since 1970. <code>what</code> of a
+change is <code>added</code>, <code>removed</code>,
+<code>interface</code> or <code>body</code>.</p>
+<h3 id="change">Change</h3>
+<pre class="strata">type Change = { name: String, what: String }</pre>
+<h3 id="codebase">Codebase</h3>
+<pre class="strata">capability Codebase {}</pre>
+<p>The codebase <code>strata</code> is looking at. Only the runtime
+makes one.</p>
+<h2 id="traits">Traits</h2>
+<h3 id="code">Code</h3>
+<pre class="strata">capability trait Code {
+  /// Cheap. Read the snapshot again only when it changed.
+  fn version(self) -&gt; String
+  /// Fails when a file doesn&#39;t decode.
+  fn snapshot(self) -&gt; Result[Snapshot, String]
+}</pre>
+<p>Reads a codebase.</p>
+<h2 id="implementations">Implementations</h2>
+<ul>
+<li><code>impl Code for Codebase</code></li>
+</ul>
+</article>
+<nav class="on-this-page"></nav>
+</div>
+<script src="/highlight.js"></script><script src="/nav.js"></script>
+</body></html>
