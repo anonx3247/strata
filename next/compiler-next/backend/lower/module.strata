@@ -310,6 +310,8 @@ type Frame = {
   resources: Dict[usize, String],
   /// The narrow fields lent to a callee as a slot's address, to be written back after the call (`write_back_lent`).
   lent_back: []LentField = [],
+  /// The type of the value each pattern's slot holds, where it is known: a test of a member whose type is written bare (`x is Some`) reads its tag through it (`sum_tag`).
+  subject_types: Dict[SlotIndex, Expression] = Dict {},
 }
 
 /// A narrow field lent to a callee that changes it: the callee changes `slot`, whose value goes back to the field after the call.
@@ -388,6 +390,10 @@ type Lowering = {
   checks_invariants: Bool,
   /// The type each generated release routine is of, by the routine's name.
   released: Dict[String, Expression],
+  /// The payload types, by `type_key`, whose `Some` is held in a block: some sum of the program holds their `Some` beside another member whose values are blocks.
+  boxed: Set[String],
+  /// The payload types found so far whose `Some` was held as the pointer itself in a sum beside another member whose values are blocks: lowering runs again with them boxed.
+  confused: Set[String],
 }
 
 fn report(mut l: Lowering, message: String) {
@@ -549,10 +555,16 @@ fn buffer_type(l: Lowering, element: []Expression) -> Expression {
   }
 }
 
-/// The kind of a sum's values: plain when every member is an atom.
+/// The kind of a sum's values: plain when every member is an atom; a sum whose `Some` is held as its payload's pointer is released as the payload is.
 fn sum_kind(mut l: Lowering, type_: Expression) -> Kind {
   mut shapes: []MemberShape = []
   member_shapes(l, type_, found: mut shapes)
+  match pointer_member(mut l, shapes) {
+    Some(shape) => {
+      return kind_of(mut l, given: shape.payload or unknown_type())
+    },
+    None => {},
+  }
   for shape in shapes {
     if in_block(shape) {
       return released_kind(mut l, type_)
@@ -563,7 +575,108 @@ fn sum_kind(mut l: Lowering, type_: Expression) -> Kind {
 
 /// Whether a member's values are blocks.
 fn in_block(shape: MemberShape) -> Bool {
-  shape.payload is Some && shape.held is InBlock
+  shape.payload is Some && (shape.held is InBlock || shape.held is AsPointer)
+}
+
+/// The member of a sum held as its payload's pointer, when there is one. Every other member must be an atom, or a block could be either: the payload is then noted in `confused`, and lowering runs again with its `Some` in a block.
+fn pointer_member(mut l: Lowering, shapes: []MemberShape) -> MemberShape? {
+  mut found: MemberShape? = None
+  mut others := 0
+  for shape in shapes {
+    if shape.held is AsPointer {
+      found = Some(shape)
+    } else if !shape.atom {
+      others += 1
+    }
+  }
+  match found {
+    Some(shape) => if others > 0 {
+      mut l.confused.insert(
+        type_key(
+          without_names(index: l.index, type_: shape.payload or unknown_type()),
+        ),
+      )
+      None
+    } else {
+      shape
+    },
+    None => None,
+  }
+}
+
+/// The tag of a value of the sum whose members are `shapes`: in a sum with a member held as its payload's pointer, a word at or above the tag limit is that member, and any other is an atom, its own tag; chosen with a mask, in the open block.
+fn sum_tag(
+  mut l: Lowering,
+  mut f: Frame,
+  value: ValueIndex,
+  shapes: []MemberShape,
+) -> ValueIndex {
+  match pointer_member(mut l, shapes) {
+    Some(shape) => {
+      limit := constant(b: mut f.builder, value: tag_limit())
+      small := emit(
+        b: mut f.builder,
+        gives: Bit,
+        operation: Compare {
+          comparison: LessUnsigned,
+          left: value,
+          right: limit,
+        },
+      )
+      chosen := word(b: mut f.builder, operation: BitWord(small))
+      zero := constant(b: mut f.builder, value: 0)
+      mask := word(
+        b: mut f.builder,
+        operation: WordArithmetic {
+          operator: WrappingSubtract,
+          left: zero,
+          right: chosen,
+        },
+      )
+      kept_atom := word(
+        b: mut f.builder,
+        operation: WordArithmetic {
+          operator: AndBits,
+          left: value,
+          right: mask,
+        },
+      )
+      own := constant(b: mut f.builder, value: shape.tag)
+      kept_own := word(
+        b: mut f.builder,
+        operation: WordArithmetic { operator: AndBits, left: own, right: mask },
+      )
+      flipped := word(
+        b: mut f.builder,
+        operation: WordArithmetic {
+          operator: XorBits,
+          left: kept_own,
+          right: own,
+        },
+      )
+      word(
+        b: mut f.builder,
+        operation: WordArithmetic {
+          operator: OrBits,
+          left: kept_atom,
+          right: flipped,
+        },
+      )
+    },
+    None => tag_of(mut f, value),
+  }
+}
+
+/// The tag of a value of a type: `sum_tag` over its members.
+fn tag_in(
+  mut l: Lowering,
+  mut f: Frame,
+  value: ValueIndex,
+  type_: Expression,
+) -> ValueIndex {
+  mut shapes: []MemberShape = []
+  member_shapes(l, type_, found: mut shapes)
+  sum_tag(mut l, mut f, value, shapes)
 }
 
 fn find_kind(mut l: Lowering, type_: Expression) -> Kind {
@@ -933,6 +1046,8 @@ type Wrapper =
   | InBlock
   /// In the word itself, with the tag: no block is allocated. `signed` says how the 32 bits read back.
   | InWord { signed: Bool }
+  /// As the payload itself, a pointer to its block: `Some` of a type whose values are always blocks. `None`, an atom, is below the tag limit, where no block is.
+  | AsPointer
 
 /// How the values of `member` that wrap a value of the type `payload` are held: for a sum's member, an integer whose values fit 32 bits in the member's own word (a machine integer of at most 32 bits, or one whose refinement bounds it: the range left out is the niche); anything else in a block, and so is a `distinct` type, whose word is a field's place. Building a member, matching it, and its equality, hash and text all ask here.
 fn wrapper_of(l: Lowering, member: Key, payload: Expression) -> Wrapper {
@@ -940,6 +1055,14 @@ fn wrapper_of(l: Lowering, member: Key, payload: Expression) -> Wrapper {
     return InBlock
   }
   plain := without_names(index: l.index, type_: payload)
+  if same_key(
+    left: member,
+    right: core_key(index: l.index, module: "types", name: "Some"),
+  )
+    && always_block(l, type_: plain)
+    && !l.boxed.contains(type_key(plain)) {
+    return AsPointer
+  }
   range := refined_bounds(index: l.index, type_: payload)
   if is_int(index: l.index, type_: plain) {
     return int_wrapper(range)
@@ -956,6 +1079,27 @@ fn wrapper_of(l: Lowering, member: Key, payload: Expression) -> Wrapper {
     None => {},
   }
   InBlock
+}
+
+/// Whether every value of a type is the address of a block: a text, and a named record or tuple of at least one field, `distinct` or not. A record or tuple written in place is a member's own fields, never a payload of its own.
+fn always_block(l: Lowering, type_: Expression) -> Bool {
+  if is_core(l, type_, module: "text", name: "String") {
+    return true
+  }
+  match head_key(type_) {
+    Some(key) => match entry_of(index: l.index, key) {
+      Some(TypeEntry { definition, .. }) => match definition.form {
+        TypeDefinition { value, .. } => match unrefined(value).form {
+          RecordType { fields, .. } => fields.len() > 0,
+          TupleType { elements } => elements.len() >= 2,
+          _ => false,
+        },
+        _ => false,
+      },
+      _ => false,
+    },
+    None => false,
+  }
 }
 
 /// Whether a type is core's `Int`.
@@ -1068,6 +1212,7 @@ fn wrap(
   held: Wrapper,
 ) -> ValueIndex {
   match held {
+    AsPointer => value,
     InBlock => make_block(mut l, mut f, tag, values: [value]),
     InWord { .. } => {
       high := constant(b: mut f.builder, value: 32)
@@ -1104,6 +1249,7 @@ fn wrap(
 /// The value a wrapping member holds, read from the member `whole`.
 fn unwrap(mut f: Frame, whole: ValueIndex, held: Wrapper) -> ValueIndex {
   match held {
+    AsPointer => whole,
     InBlock => word(
       b: mut f.builder,
       operation: Load { address: whole, offset: 1 },
@@ -1630,7 +1776,7 @@ fn lower_hash_instance(
             message: f"a hash of the type {type_key(subject)}, whose values the backend cannot hash",
           )
         }
-        own := tag_of(mut f, value: 0)
+        own := sum_tag(mut l, mut f, value: 0, shapes)
         before := read_slot(mut f, slot: total)
         mixed := foreign_call(
           mut l,
@@ -1645,7 +1791,7 @@ fn lower_hash_instance(
         for shape in shapes {
           match shape.payload {
             Some(payload) => {
-              held := tag_of(mut f, value: 0)
+              held := sum_tag(mut l, mut f, value: 0, shapes)
               wanted := constant(b: mut f.builder, value: shape.tag)
               bit := emit(
                 b: mut f.builder,
@@ -2285,7 +2431,7 @@ fn lower_text_instance(
       }
       after := new_block(mut f.builder)
       for shape in shapes {
-        held := tag_of(mut f, value: 0)
+        held := sum_tag(mut l, mut f, value: 0, shapes)
         wanted := constant(b: mut f.builder, value: shape.tag)
         bit := emit(
           b: mut f.builder,
@@ -3486,6 +3632,7 @@ fn lower_form(
     Is { subject, pattern } => {
       value := lower_expression(mut l, mut f, expression: subject)
       slot := kept(mut f, value)
+      note_subject(l, mut f, slot, type_: subject.type_)
       result := new_slot(mut f.builder)
       zero := constant(b: mut f.builder, value: 0)
       effect(
@@ -6164,6 +6311,7 @@ fn lower_match(
   }
   value := lower_expression(mut l, mut f, expression: subject)
   subject_ := kept(mut f, value)
+  note_subject(l, mut f, slot: subject_, type_: subject.type_)
   match name {
     Some(pattern) => {
       never := new_block(mut f.builder)
@@ -6350,7 +6498,15 @@ fn lower_pattern(
         ),
       }
       subject := read_slot(mut f, slot)
-      held := tag_of(mut f, value: subject)
+      held := if entry_of(
+        index: l.index,
+        key: named,
+      ) is Some(AtomEntry { .. }) {
+        subject
+      } else {
+        member_type := subject_type(l, f, slot, pattern)
+        tag_in(mut l, mut f, value: subject, type_: member_type)
+      }
       wanted := constant(b: mut f.builder, value: tag)
       bit := emit(
         b: mut f.builder,
@@ -6462,7 +6618,8 @@ fn lower_pattern(
       ok := new_block(mut f.builder)
       for tag in tags {
         subject := read_slot(mut f, slot)
-        held := tag_of(mut f, value: subject)
+        tested_type := subject_type(l, f, slot, pattern)
+        held := tag_in(mut l, mut f, value: subject, type_: tested_type)
         wanted := constant(b: mut f.builder, value: tag)
         bit := emit(
           b: mut f.builder,
@@ -6602,6 +6759,31 @@ fn lower_pattern(
   }
 }
 
+/// Notes the type of the value a pattern's slot holds.
+fn note_subject(
+  l: Lowering,
+  mut f: Frame,
+  slot: SlotIndex,
+  type_: Expression?,
+) {
+  match type_ {
+    Some(known) => {
+      mut f.subject_types.insert(key: slot, value: concrete(l, type_: known))
+    },
+    None => {},
+  }
+}
+
+/// The type of the value a pattern tests: its slot's, where known, else the pattern's own.
+fn subject_type(
+  l: Lowering,
+  f: Frame,
+  slot: SlotIndex,
+  pattern: Pattern,
+) -> Expression {
+  f.subject_types.get(slot) or concrete(l, type_: pattern.type_)
+}
+
 /// The one word a wrapper holds, matched against `inner`.
 fn lower_inner_pattern(
   mut l: Lowering,
@@ -6661,6 +6843,7 @@ fn lower_field_patterns(
     }
     held := typed_read(mut l, mut f, value: loaded, type_: field_type)
     slot_ := kept(mut f, value: held)
+    note_subject(l, mut f, slot: slot_, type_: field_type)
     lower_pattern(mut l, mut f, slot: slot_, pattern: field.pattern, fail)
   }
 }
@@ -6687,6 +6870,7 @@ fn lower_element_patterns(
     }
     held := typed_read(mut l, mut f, value: loaded, type_: element_type)
     slot_ := kept(mut f, value: held)
+    note_subject(l, mut f, slot: slot_, type_: element_type)
     lower_pattern(mut l, mut f, slot: slot_, pattern: element, fail)
     offset += 1
   }
@@ -7573,6 +7757,8 @@ fn compare_payload(
 
 /// The members of a sum type, each as its tag and what its values hold after it (nothing for an atom).
 type MemberShape = {
+  /// Whether the member is an atom, whose value is its tag.
+  atom: Bool,
   tag: Int,
   payload: Expression?,
   held: Wrapper,
@@ -7596,6 +7782,7 @@ fn member_shapes(l: Lowering, type_: Expression, mut found: []MemberShape) {
         AtomEntry { tag } => {
           mut found.push(
             MemberShape {
+              atom: true,
               tag,
               payload: None,
               held: InBlock,
@@ -7607,6 +7794,7 @@ fn member_shapes(l: Lowering, type_: Expression, mut found: []MemberShape) {
         MemberEntry { tag, .. } => {
           mut found.push(
             MemberShape {
+              atom: false,
               tag,
               payload: payload_type(index: l.index, type_, key),
               held: wrapper_of(
@@ -7651,6 +7839,7 @@ fn member_shapes(l: Lowering, type_: Expression, mut found: []MemberShape) {
                               }
                               mut found.push(
                                 MemberShape {
+                                  atom: false,
                                   tag: member_tag,
                                   payload: payload_type(
                                     index: l.index,
@@ -7692,6 +7881,7 @@ fn member_shapes(l: Lowering, type_: Expression, mut found: []MemberShape) {
                             AtomEntry { tag: member_tag } => {
                               mut found.push(
                                 MemberShape {
+                                  atom: true,
                                   tag: member_tag,
                                   payload: None,
                                   held: InBlock,
@@ -7718,6 +7908,7 @@ fn member_shapes(l: Lowering, type_: Expression, mut found: []MemberShape) {
             }
             mut found.push(
               MemberShape {
+                atom: false,
                 tag,
                 payload: payload_type(index: l.index, type_, key),
                 held: InBlock,
@@ -7781,8 +7972,8 @@ fn lower_equal_instance(
           message: f"`==` on the type {type_key(subject)}, whose values the backend cannot compare",
         )
       }
-      left := tag_of(mut f, value: 0)
-      right := tag_of(mut f, value: 1)
+      left := sum_tag(mut l, mut f, value: 0, shapes)
+      right := sum_tag(mut l, mut f, value: 1, shapes)
       same := emit(
         b: mut f.builder,
         gives: Bit,
@@ -7793,7 +7984,7 @@ fn lower_equal_instance(
       for shape in shapes {
         match shape.payload {
           Some(payload) => {
-            held := tag_of(mut f, value: 0)
+            held := sum_tag(mut l, mut f, value: 0, shapes)
             wanted := constant(b: mut f.builder, value: shape.tag)
             bit := emit(
               b: mut f.builder,
@@ -8823,6 +9014,7 @@ pub fn lower_program(
   packages: []Package,
   left_out: Set[String],
   checks_invariants: Bool = false,
+  boxed: Set[String] = Set {},
 ) -> Program ! []Problem {
   index := build_index(packages)
   nowhere := ModulePath { package: "", path: [] }
@@ -8904,6 +9096,8 @@ pub fn lower_program(
     located: false,
     checks_invariants,
     released: Dict {},
+    boxed,
+    confused: Set {},
   }
   for name in ["retain", "release", "held_once", "owned_of", "lent"] {
     match core_key(index: l.index, module: "runtime", name) {
@@ -8916,6 +9110,14 @@ pub fn lower_program(
   entry := request_function(mut l, key, home, arguments: [])
   lower_pending(mut l)
   lower_entry(mut l, main: entry, home)
+  if l.confused.difference(boxed).len() > 0 {
+    return lower_program(
+      packages,
+      left_out,
+      checks_invariants,
+      boxed: boxed.union(l.confused),
+    )
+  }
   if l.problems.len() > 0 {
     return l.problems
   }
@@ -8950,6 +9152,7 @@ pub fn lower_tests(
   filter: String,
   integration_: Bool,
   located: Bool = false,
+  boxed: Set[String] = Set {},
 ) -> TestProgram ! []Problem {
   index := build_index(packages)
   nowhere := ModulePath { package: "", path: [] }
@@ -9042,6 +9245,8 @@ pub fn lower_tests(
     located,
     checks_invariants: false,
     released: Dict {},
+    boxed,
+    confused: Set {},
   }
   for name in ["retain", "release", "held_once", "owned_of"] {
     match core_key(index: l.index, module: "runtime", name) {
@@ -9106,6 +9311,15 @@ pub fn lower_tests(
   zero := constant(b: mut f.builder, value: 0)
   finish_frame(mut l, mut f, value: zero)
   return_frame(mut l, mut f)
+  if l.confused.difference(boxed).len() > 0 {
+    return lower_tests(
+      packages,
+      filter,
+      integration_,
+      located,
+      boxed: boxed.union(l.confused),
+    )
+  }
   if l.problems.len() > 0 {
     return l.problems
   }
@@ -9863,8 +10077,8 @@ fn lower_order_instance(
             message: f"an order of the type {type_key(subject)}, whose values the backend cannot order",
           )
         }
-        own := tag_of(mut f, value: 0)
-        other_tag := tag_of(mut f, value: 1)
+        own := sum_tag(mut l, mut f, value: 0, shapes)
+        other_tag := sum_tag(mut l, mut f, value: 1, shapes)
         tags := foreign_call(
           mut l,
           mut f,
@@ -9875,7 +10089,7 @@ fn lower_order_instance(
         for shape in shapes {
           match shape.payload {
             Some(payload) => {
-              held := tag_of(mut f, value: 0)
+              held := sum_tag(mut l, mut f, value: 0, shapes)
               wanted := constant(b: mut f.builder, value: shape.tag)
               bit := emit(
                 b: mut f.builder,

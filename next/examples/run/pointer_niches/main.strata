@@ -1,0 +1,88 @@
+//! `Some` of a type whose values are blocks (SPEC.md 10.2): a text or a named record is held as the pointer itself, `None` as its atom, so no block is made for the `Some` (`square`, `name_of`). A sum that holds such a `Some` beside another block, here `Spot` over `Point`, keeps `Some` of a `Point` in a block of its own everywhere (`point_of`).
+
+use std.io.Console
+
+/// A point.
+type Point = { x: Int, y: Int }
+
+/// The size of a box.
+type Size = { width: Int, height: Int }
+
+/// A square of a side, if the side is positive.
+fn square(_side: Int) -> Size? {
+  if _side > 0 {
+    Size { width: _side, height: _side }
+  } else {
+    None
+  }
+}
+
+/// A place that may be unknown, or a point given at once.
+type Spot = Point? | Point
+
+/// The point of a name, if the name is one.
+fn point_of(_name: String) -> Point? {
+  if _name == "origin" {
+    Point { x: 0, y: 0 }
+  } else if _name == "corner" {
+    Point { x: 3, y: 4 }
+  } else {
+    None
+  }
+}
+
+/// The name of a point, if it has one.
+fn name_of(_point: Point) -> String? {
+  if _point.x == 0 && _point.y == 0 {
+    "origin"
+  } else {
+    None
+  }
+}
+
+/// A spot from a point that may be unknown.
+fn spot_of(_point: Point?) -> Spot {
+  _point
+}
+
+fn spot_text(_spot: Spot) -> String {
+  match _spot {
+    Some(point) => f"known {point.x},{point.y}",
+    None => "unknown",
+    point: Point => f"at {point.x},{point.y}",
+  }
+}
+
+fn main(cap console: Console) {
+  points := [point_of("origin"), point_of("corner"), point_of("nowhere")]
+  for found in points {
+    match found {
+      Some(point) => console.print(f"{point.x},{point.y} {name_of(point)}"),
+      None => console.print("none"),
+    }
+  }
+  console.print(
+    f"{point_of("corner") == point_of("corner")} {point_of("corner") == point_of("origin")} {point_of("x") == None}",
+  )
+  console.print(
+    f"{points.len()} {point_of("x") is None} {point_of("origin") is Some}",
+  )
+  names := [name_of(Point { x: 0, y: 0 }), name_of(Point { x: 1, y: 0 })]
+  console.print(f"{names}")
+  spots: []Spot = [
+    spot_of(point_of("corner")),
+    spot_of(None),
+    Point { x: 5, y: 6 },
+  ]
+  sizes := [square(2), square(0), square(5)]
+  for found in sizes {
+    match found {
+      Some(size) => console.print(f"square {size.width}x{size.height}"),
+      None => console.print("no square"),
+    }
+  }
+  console.print(f"{square(2) == square(2)} {square(0) == None}")
+  for spot in spots {
+    console.print(spot_text(spot))
+  }
+}
