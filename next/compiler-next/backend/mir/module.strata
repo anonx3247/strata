@@ -1,8 +1,9 @@
 //! The mid-level IR: a program as functions of blocks of typed values, between the stored tree and LLVM.
 
-/// What a value is: a 64-bit word (an integer, an atom's tag or an address), a truth bit, or nothing.
+/// What a value is: a 64-bit word (an integer, an atom's tag or an address), a 128-bit integer (a machine integer wider than 64 bits, extended to 128 by its sign or by zeros; two words in memory), a truth bit, or nothing.
 pub type ValueType =
   | Word
+  | Wide
   | Bit
   | Nothing
 
@@ -12,7 +13,7 @@ pub distinct type ValueIndex = usize
 /// The index of a block in its function. BasicBlock 0 is where the function starts.
 pub distinct type BlockIndex = usize
 
-/// The index of one of a function's slots: a word a function's blocks read and write, and whose address can be passed.
+/// The index of one of a function's slots: a value a function's blocks read and write, and whose address can be passed.
 pub distinct type SlotIndex = usize
 
 /// Indexes are ordered as their numbers.
@@ -102,27 +103,31 @@ pub type Kind =
   | Counted { pub release: String }
 
 pub type Operation =
-  /// The word `value`.
-  | WordConstant(Int)
+  /// The integer `value`, of the type the instruction gives: a word or a wide integer.
+  | IntegerConstant(Int)
+  /// A word as a wide integer, extended by its sign or by zeros.
+  | Extend { pub value: ValueIndex, pub signed: Bool }
+  /// The low 64 bits of a wide integer, as a word.
+  | Truncate(ValueIndex)
   /// The address of the program's text at `text`: a block of a header word, the length in bytes, and the bytes.
   | TextAddress(usize)
   /// The address of the program's integer at `integer`: an `Int` too large for a word, a block the program holds for its whole run.
   | IntegerAddress(usize)
   /// The address of the function `function`.
   | FunctionAddress(String)
-  /// WordArithmetic on two words that keeps the low 64 bits.
+  /// Arithmetic on two words, or two wide integers, that keeps the low bits of the operands' width.
   | WordArithmetic {
     pub operator: ArithmeticOperator,
     pub left: ValueIndex,
     pub right: ValueIndex,
   }
-  /// A comparison of two words, a bit.
+  /// A comparison of two words or of two wide integers, a bit.
   | Compare {
     pub comparison: Comparison,
     pub left: ValueIndex,
     pub right: ValueIndex,
   }
-  /// Whether the exact result of an operation on two words, signed or not, is outside the 64-bit integers of that sign: a bit.
+  /// Whether the exact result of an operation on two words (or two wide integers), signed or not, is outside the integers of that width and sign: a bit.
   | Overflows {
     pub operator: OverflowOperator,
     pub signed: Bool,
@@ -135,9 +140,9 @@ pub type Operation =
   | FloatFunction { pub value: ValueIndex, pub function: String }
   /// A bit as the word 1 or 0.
   | BitWord(ValueIndex)
-  /// The word at `address` plus `offset` words.
+  /// The value at `address` plus `offset` words, of the type the instruction gives: a word, or a wide integer in two words.
   | Load { pub address: ValueIndex, pub offset: usize }
-  /// Writes the word `value` at `address` plus `offset` words, where no value was held: a word of a block just allocated, or a place whose value was taken out.
+  /// Writes `value` (a word, or a wide integer in two words) at `address` plus `offset` words, where no value was held: a word of a block just allocated, or a place whose value was taken out.
   | Store { pub address: ValueIndex, pub offset: usize, pub value: ValueIndex }
   /// Writes the word `value` at `address` plus `offset` words, and gives the word that was there, which the routine now holds. With an offset other than 0 the address is a block held once (the result of a `Unique`).
   | Replace {
@@ -147,15 +152,15 @@ pub type Operation =
   }
   /// The address of the word at `offset` of a block held once (the result of a `Unique`): the place of a part, for a callee to change.
   | PartAddress { pub block: ValueIndex, pub offset: usize }
-  /// The word in a slot.
+  /// The value in a slot, of the slot's type.
   | ReadSlot(SlotIndex)
-  /// Writes a word to a slot that holds no value.
+  /// Writes a value of the slot's type to a slot that holds no value.
   | WriteSlot { pub slot: SlotIndex, pub value: ValueIndex }
-  /// Writes a word to a slot, and gives the word that was there, which the routine now holds.
+  /// Writes a value of the slot's type to a slot, and gives the value that was there, which the routine now holds.
   | SwapSlot { pub slot: SlotIndex, pub value: ValueIndex }
   /// The address of a slot.
   | SlotAddress(SlotIndex)
-  /// The word `value` as a value of its own, seen as another type. It holds nothing.
+  /// `value` as a value of its own, of the same machine type, seen as another type. It holds nothing.
   | Same(ValueIndex)
   /// The word `value` as a value that holds the count the word came with: what hand-managed code made or took out of raw memory.
   | Take(ValueIndex)
@@ -165,7 +170,7 @@ pub type Operation =
   | Unique { pub value: ValueIndex, pub copy: String }
   /// A call of a function or an extern of the program by name.
   | CallNamed { pub function: String, pub arguments: []ValueIndex }
-  /// A call of the function at `address`, which takes and gives words.
+  /// A call of the function at `address`, which takes values of the arguments' types and gives a value of the type the instruction gives.
   | CallAddress { pub address: ValueIndex, pub arguments: []ValueIndex }
   /// One more holder of a value. The counting pass emits it.
   | Dup(ValueIndex)
@@ -212,6 +217,8 @@ pub type Routine = {
   pub value_kinds: []Kind,
   /// The kind of each slot. A counted slot holds one count of the block its word is the address of.
   pub slot_kinds: []Kind,
+  /// The type of each slot that holds no word, by its index: a slot absent from it holds a word.
+  pub slot_types: Dict[SlotIndex, ValueType] = Dict {},
   /// The kind of the result: the caller holds a counted result.
   pub result_kind: Kind,
   /// Whether the routine's counts are written by hand (a release routine, a copy routine): the counting pass leaves it as it is, and its balance is not checked.
@@ -300,6 +307,11 @@ pub fn value_kind(routine: Routine, value: ValueIndex) -> Kind {
   routine.value_kinds.get(value.value) or Plain
 }
 
+/// The type of a routine's slot.
+pub fn slot_type(routine: Routine, slot: SlotIndex) -> ValueType {
+  routine.slot_types.get(slot) or Word
+}
+
 /// The kind of a routine's slot.
 pub fn slot_kind(routine: Routine, slot: SlotIndex) -> Kind {
   routine.slot_kinds.get(slot.value) or Plain
@@ -370,12 +382,42 @@ fn all_usable(
   true
 }
 
-fn words(_count: usize) -> []ValueType {
-  mut types: []ValueType = []
-  for _ in 0.._count {
-    mut types.push(Word)
+/// The type of a value defined before an instruction in its block, or of a parameter; `Nothing` for any other.
+fn type_of_value(
+  function: Routine,
+  defined: Dict[ValueIndex, ValueType],
+  index: ValueIndex,
+) -> ValueType {
+  if index.value < function.parameters.len() {
+    return function.parameters.get(index.value) or Nothing
   }
-  types
+  defined.get(index) or Nothing
+}
+
+/// Whether a type is an integer's: a word or a wide integer.
+fn is_integer_type(_type: ValueType) -> Bool {
+  _type == Word || _type == Wide
+}
+
+/// Whether two operands are integers of one type, the type `gives` names.
+fn same_integers(
+  function: Routine,
+  defined: Dict[ValueIndex, ValueType],
+  left, right: ValueIndex,
+  gives: ValueType,
+) -> Bool {
+  is_integer_type(gives)
+    && usable(function, defined, index: left, wanted: gives)
+    && usable(function, defined, index: right, wanted: gives)
+}
+
+/// Whether the types of the operands are values a call can pass.
+fn all_values(
+  function: Routine,
+  defined: Dict[ValueIndex, ValueType],
+  indices: []ValueIndex,
+) -> Bool {
+  indices.all(index -> is_integer_type(type_of_value(function, defined, index)))
 }
 
 /// Whether an instruction's operands are defined before it, in its block or as parameters, with the types its operation takes, and whether it gives the type its operation gives.
@@ -387,49 +429,74 @@ fn instruction_fits(
   instruction: Instruction,
 ) -> Bool {
   match instruction.operation {
-    WordConstant(_) => instruction.gives == Word,
+    IntegerConstant(_) => is_integer_type(instruction.gives),
+    Extend { value, .. } => instruction.gives == Wide
+      && usable(function, defined, index: value, wanted: Word),
+    Truncate(value) => instruction.gives == Word
+      && usable(function, defined, index: value, wanted: Wide),
     TextAddress(text) => instruction.gives == Word
       && text < program.texts.len(),
     IntegerAddress(integer) => instruction.gives == Word
       && integer < program.integers.len(),
     FunctionAddress(function_) => instruction.gives == Word
       && signatures.contains(function_),
-    WordArithmetic { left, right, .. } => instruction.gives == Word
-      && usable(function, defined, index: left, wanted: Word)
-      && usable(function, defined, index: right, wanted: Word),
+    WordArithmetic { left, right, .. } => same_integers(
+      function,
+      defined,
+      left,
+      right,
+      gives: instruction.gives,
+    ),
     Compare { left, right, .. } => instruction.gives == Bit
-      && usable(function, defined, index: left, wanted: Word)
-      && usable(function, defined, index: right, wanted: Word),
+      && same_integers(
+        function,
+        defined,
+        left,
+        right,
+        gives: type_of_value(function, defined, index: left),
+      ),
     Overflows { left, right, .. } => instruction.gives == Bit
-      && usable(function, defined, index: left, wanted: Word)
-      && usable(function, defined, index: right, wanted: Word),
+      && same_integers(
+        function,
+        defined,
+        left,
+        right,
+        gives: type_of_value(function, defined, index: left),
+      ),
     FloatRounded { value, .. } => instruction.gives == Word
       && usable(function, defined, index: value, wanted: Word),
     FloatFunction { value, .. } => instruction.gives == Word
       && usable(function, defined, index: value, wanted: Word),
     BitWord(bit) => instruction.gives == Word
       && usable(function, defined, index: bit, wanted: Bit),
-    Load { address, .. } => instruction.gives == Word
+    Load { address, .. } => is_integer_type(instruction.gives)
       && usable(function, defined, index: address, wanted: Word),
     Store { address, value, .. } => instruction.gives == Nothing
       && usable(function, defined, index: address, wanted: Word)
-      && usable(function, defined, index: value, wanted: Word),
-    Replace { address, value, .. } => instruction.gives == Word
+      && is_integer_type(type_of_value(function, defined, index: value)),
+    Replace { address, value, .. } => is_integer_type(instruction.gives)
       && usable(function, defined, index: address, wanted: Word)
-      && usable(function, defined, index: value, wanted: Word),
+      && usable(function, defined, index: value, wanted: instruction.gives),
     PartAddress { block, .. } => instruction.gives == Word
       && usable(function, defined, index: block, wanted: Word),
-    ReadSlot(slot) => instruction.gives == Word && slot.value < function.slots,
+    ReadSlot(slot) => instruction.gives == slot_type(routine: function, slot)
+      && slot.value < function.slots,
     WriteSlot { slot, value } => instruction.gives == Nothing
       && slot.value < function.slots
-      && usable(function, defined, index: value, wanted: Word),
-    SwapSlot { slot, value } => instruction.gives == Word
+      && usable(
+        function,
+        defined,
+        index: value,
+        wanted: slot_type(routine: function, slot),
+      ),
+    SwapSlot { slot, value } => instruction.gives
+      == slot_type(routine: function, slot)
       && slot.value < function.slots
-      && usable(function, defined, index: value, wanted: Word),
+      && usable(function, defined, index: value, wanted: instruction.gives),
     SlotAddress(slot) => instruction.gives == Word
       && slot.value < function.slots,
-    Same(value) => instruction.gives == Word
-      && usable(function, defined, index: value, wanted: Word),
+    Same(value) => is_integer_type(instruction.gives)
+      && usable(function, defined, index: value, wanted: instruction.gives),
     Take(value) => instruction.gives == Word
       && usable(function, defined, index: value, wanted: Word),
     Move(value) => instruction.gives == Word
@@ -453,14 +520,9 @@ fn instruction_fits(
           )),
       None => false,
     },
-    CallAddress { address, arguments } => instruction.gives == Word
+    CallAddress { address, arguments } => is_integer_type(instruction.gives)
       && usable(function, defined, index: address, wanted: Word)
-      && all_usable(
-        function,
-        defined,
-        indices: arguments,
-        wanted: words(arguments.len()),
-      ),
+      && all_values(function, defined, indices: arguments),
     Dup(value) => instruction.gives == Nothing
       && usable(function, defined, index: value, wanted: Word)
       && is_counted(value_kind(routine: function, value)),
@@ -815,6 +877,8 @@ pub fn values_read(_operation: Operation) -> []ValueIndex {
     WordArithmetic { left, right, .. } => [left, right],
     Compare { left, right, .. } => [left, right],
     Overflows { left, right, .. } => [left, right],
+    Extend { value, .. } => [value],
+    Truncate(value) => [value],
     FloatRounded { value, .. } => [value],
     FloatFunction { value, .. } => [value],
     BitWord(bit) => [bit],
@@ -845,6 +909,8 @@ pub fn reads_value(_operation: Operation, value: ValueIndex) -> Bool {
     WordArithmetic { left, right, .. } => left == value || right == value,
     Compare { left, right, .. } => left == value || right == value,
     Overflows { left, right, .. } => left == value || right == value,
+    Extend { value: read, .. } => read == value,
+    Truncate(read) => read == value,
     FloatRounded { value: read, .. } => read == value,
     FloatFunction { value: read, .. } => read == value,
     BitWord(bit) => bit == value,
@@ -1015,3 +1081,105 @@ pub type OverflowOperator =
   | AddOverflows
   | SubtractOverflows
   | MultiplyOverflows
+
+/// The type a value of a routine has, by `types` (each value that is not a word).
+fn type_in(types: Dict[ValueIndex, ValueType], value: ValueIndex) -> ValueType {
+  types.get(value) or Word
+}
+
+/// A routine whose values lowering took for words given their types: a call's result the type its callee gives, a slot the type of a wide value written to it, a slot's value and a `Same` the type of what they read, the result the type of a wide value returned. Only words become wide.
+fn settled_routine(
+  routine: Routine,
+  signatures: Dict[String, Signature],
+) -> Routine {
+  mut types: Dict[ValueIndex, ValueType] = Dict {}
+  mut position: usize = 0
+  for parameter in routine.parameters {
+    if parameter != Word {
+      mut types.insert(key: ValueIndex(position), value: parameter)
+    }
+    position += 1
+  }
+  mut slot_types := routine.slot_types
+  mut blocks := routine.blocks
+  mut changed := true
+  while changed {
+    changed = false
+    mut settled_blocks: []BasicBlock = []
+    for block in blocks {
+      mut instructions: []Instruction = []
+      for instruction in block.instructions {
+        mut gives := instruction.gives
+        if gives == Word {
+          gives = match instruction.operation {
+            CallNamed { function: callee, .. } => match signatures.get(callee) {
+              Some(signature) => signature.result,
+              None => Word,
+            },
+            ReadSlot(slot) => slot_types.get(slot) or Word,
+            SwapSlot { slot, .. } => slot_types.get(slot) or Word,
+            Same(value) => type_in(types, value),
+            _ => Word,
+          }
+        }
+        match instruction.operation {
+          WriteSlot { slot, value } => if type_in(types, value) == Wide
+            && !slot_types.contains(slot) {
+            mut slot_types.insert(key: slot, value: Wide)
+            changed = true
+          },
+          _ => {},
+        }
+        if gives != instruction.gives {
+          changed = true
+        }
+        if gives != Word {
+          mut types.insert(key: instruction.defines, value: gives)
+        }
+        mut instructions.push(
+          Instruction {
+            defines: instruction.defines,
+            gives,
+            operation: instruction.operation,
+          },
+        )
+      }
+      mut settled_blocks.push(BasicBlock { instructions, end: block.end })
+    }
+    blocks = settled_blocks
+  }
+  mut result := routine.result
+  for block in blocks {
+    match block.end {
+      ReturnValue(value) => if result == Word && type_in(types, value) == Wide {
+        result = Wide
+      },
+      _ => {},
+    }
+  }
+  mut settled := routine
+  settled.blocks = blocks
+  settled.slot_types = slot_types
+  settled.result = result
+  settled
+}
+
+/// A program whose routines are settled (`settled_routine`) until no routine's result changes.
+pub fn settle_types(program: Program) -> Program {
+  mut current := program
+  mut changed := true
+  while changed {
+    signatures := signatures_of(current)
+    mut functions: []Routine = []
+    changed = false
+    for function in current.functions {
+      settled := settled_routine(routine: function, signatures)
+      if settled.result != function.result {
+        changed = true
+      }
+      mut functions.push(settled)
+    }
+    current.functions = functions
+  }
+  current
+}

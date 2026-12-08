@@ -5,15 +5,12 @@ use syntax.sugar.integer_spelling
 /// A machine integer type: its width in bits and whether it is signed (1) or not (0).
 pub type IntegerKind = { pub width: usize, pub signed: usize }
 
-/// The machine integer type core spells `name`: `s8`, `u37`, `usize`. `Int` is none: it has any size, and the runtime holds it its own way. Widths above 64 are not lowered yet.
+/// The machine integer type core spells `name`: `s8`, `u37`, `usize`. `Int` is none: it has any size, and the runtime holds it its own way.
 pub fn integer_kind(_name: String) -> IntegerKind? {
   if _name == "usize" {
     return IntegerKind { width: 64, signed: 0 }
   }
   spelling := integer_spelling(_name)?
-  if spelling.width > 64 {
-    return None
-  }
   width := match usize(spelling.width) {
     Ok(converted) => converted,
     Err(_) => return None,
@@ -39,6 +36,10 @@ pub type IntegerCall =
   | InlineOperation { pub method: String, pub width: usize, pub signed: usize }
   /// The operand itself: a conversion every value fits.
   | SameWord
+  /// A word as a wide integer, extended by its sign or by zeros: a conversion to a type wider than 64 bits that every value fits.
+  | Widened { pub signed: Bool }
+  /// The `Int` of a wide integer, signed or not.
+  | IntOfWide { pub signed: Bool }
   /// A conversion that gives `Ok` of the operand when it fits the type, and `Err(OutOfRange)` otherwise.
   | CheckedConversion {
     pub from_signed: usize,
@@ -62,6 +63,9 @@ pub fn integer_primitive(_name: String) -> IntegerCall? {
   if parts.len() == 5 {
     if (parts.get(2) or "") == "Int" {
       source := integer_kind(parts.get(1) or "")?
+      if source.width > 64 {
+        return IntOfWide { signed: source.signed == 1 }
+      }
       return RuntimeCall {
         symbol: "strata_int_from_word",
         swapped: false,
@@ -80,6 +84,8 @@ pub fn integer_primitive(_name: String) -> IntegerCall? {
         width: to.width,
         signed: to.signed,
       }
+    } else if to.width > 64 && from.width <= 64 {
+      Widened { signed: from.signed == 1 }
     } else {
       SameWord
     }
@@ -92,7 +98,7 @@ pub fn integer_primitive(_name: String) -> IntegerCall? {
     return int_primitive(method)
   }
   kind := integer_kind(parts.get(1) or "")?
-  if method == "pow" {
+  if method == "pow" && kind.width <= 64 {
     sized(symbol: "strata_integer_pow", kind)
   } else if inline_methods().contains(method) {
     InlineOperation { method, width: kind.width, signed: kind.signed }
