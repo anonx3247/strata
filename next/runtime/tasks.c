@@ -2448,6 +2448,7 @@ typedef struct {
   word function;
   word *arguments;
   word count, result;
+  int error;
 } Blocking;
 
 // Calls the function with as many words as it takes.
@@ -2465,6 +2466,7 @@ static void blocking_work(void *given) {
     case 7: call->result = ((word (*)(word, word, word, word, word, word, word))call->function)(a[0], a[1], a[2], a[3], a[4], a[5], a[6]); break;
     default: call->result = ((word (*)(word, word, word, word, word, word, word, word))call->function)(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]); break;
   }
+  call->error = errno;
 }
 
 word strata_blocking_call(word function, word arguments, word count) {
@@ -2473,6 +2475,8 @@ word strata_blocking_call(word function, word arguments, word count) {
   outside_call(blocking_work, &call);
   Task *me = me_now();
   if (me && cancelled(me)) task_stop(me);
+  // the call's errno, as the caller's thread would have seen it had the call run in place
+  errno = call.error;
   return call.result;
 }
 

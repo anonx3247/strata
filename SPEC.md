@@ -2575,7 +2575,7 @@ Every wait in a program is a **park**, and every wake is an **unpark** of one ta
 ### 9.13 Helper threads and blocking calls
 
 - Up to 8 helper threads run calls that wait in the operating system: file reads and writes, `getaddrinfo`, and every `extern c blocking fn` call. The task is parked meanwhile, and the carrier runs its other tasks.
-- For a `blocking` call, the arguments are stored in a block in the caller's frame and the helper calls the function with them. A `String` or `CString` result is copied on the helper, because C may give a buffer its thread reuses.
+- For a `blocking` call, the arguments are stored in a block in the caller's frame and the helper calls the function with them. A `String` or `CString` result is copied on the helper, because C may give a buffer its thread reuses. The helper's `errno` after the call is the caller's when it resumes (`__error()` reads it).
 - A blocking call can't be cancelled midway: a cancelled task stops when the call returns.
 - In an `OwnThread` task, a `blocking` call runs in place, since nothing else waits on that thread.
 - **Stalls.** A call that waits without being marked `blocking` holds its carrier. `strata run --stalls` reports every call that held its carrier past a time slice, with its place and its time. A stall is a time-slice request still pending one look of the ticker later, measured from the request in 10 ms steps. Its place is the carrier's call stack when the stall is first seen, with the task's spawn site. A call that waits while nothing else waits on its carrier isn't a stall. A built program reports stalls under `STRATA_STALLS=1`.
