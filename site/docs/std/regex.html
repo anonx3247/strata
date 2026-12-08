@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>std.regex · Strata</title><link rel="stylesheet" href="/style.css"></head><body>
+<header><b><a href="/">strata</a> <span class="muted">docs</span></b><nav><a href="/docs/">docs</a><a href="/about.html">about</a><a href="https://github.com/anonx3247/strata">repo</a></nav></header>
+<div class="docs">
+<nav class="sidebar"><h3>Guide</h3><a href="/docs/index.html" data-page="index">Overview</a><a href="/docs/language.html" data-page="language">The language</a><a href="/docs/verification.html" data-page="verification">Verification</a><a href="/docs/tools.html" data-page="tools">Tools</a><h3>Annex</h3><a href="/docs/learn-strata.html" data-page="learn-strata">Learn Strata in Y minutes</a><a href="/docs/language-reference.html" data-page="language-reference">Language reference</a><a href="/docs/verification-reference.html" data-page="verification-reference">Verification reference</a><a href="/docs/tools-reference.html" data-page="tools-reference">Tools reference</a><h3>Standard library</h3><a href="/docs/std/index.html" data-page="std/index">Overview</a><a href="/docs/std/agent.html" data-page="std/agent">agent</a><a href="/docs/std/array.html" data-page="std/array">array</a><a href="/docs/std/cli.html" data-page="std/cli">cli</a><a href="/docs/std/code.html" data-page="std/code">code</a><a href="/docs/std/collections.html" data-page="std/collections">collections</a><a href="/docs/std/ffi.html" data-page="std/ffi">ffi</a><a href="/docs/std/fs.html" data-page="std/fs">fs</a><a href="/docs/std/http.html" data-page="std/http">http</a><a href="/docs/std/io.html" data-page="std/io">io</a><a href="/docs/std/json.html" data-page="std/json">json</a><a href="/docs/std/lemmas.html" data-page="std/lemmas">lemmas</a><a href="/docs/std/memory.html" data-page="std/memory">memory</a><a href="/docs/std/net.html" data-page="std/net">net</a><a href="/docs/std/orm.html" data-page="std/orm">orm</a><a href="/docs/std/process.html" data-page="std/process">process</a><a href="/docs/std/python.html" data-page="std/python">python</a><a href="/docs/std/regex.html" class="current">regex</a><a href="/docs/std/rust.html" data-page="std/rust">rust</a><a href="/docs/std/sqlite.html" data-page="std/sqlite">sqlite</a><a href="/docs/std/term.html" data-page="std/term">term</a><a href="/docs/std/time.html" data-page="std/time">time</a><a href="/docs/std/toml.html" data-page="std/toml">toml</a><a href="/docs/std/ts.html" data-page="std/ts">ts</a><a href="/docs/std/typing.html" data-page="std/typing">typing</a><a href="/docs/std/unicode.html" data-page="std/unicode">unicode</a><a href="/docs/std/unicode_tables.html" data-page="std/unicode_tables">unicode_tables</a><a href="/docs/std/utf8.html" data-page="std/utf8">utf8</a><a href="/docs/std/web.html" data-page="std/web">web</a><h3>Internals</h3><a href="/docs/internals.html" data-page="internals">Internals</a><a href="/docs/binary-format.html" data-page="binary-format">The binary format</a></nav>
+<article>
+<h1 id="stdregex">std.regex</h1>
+<p>Regular expressions in regex-syntax's syntax, matched by a Pike VM or
+a DFA. It also gives <code>strata verify</code> its model of
+<code>matches(s, pattern)</code>, sample texts for fuzzing, and the
+relations between two patterns.</p>
+<h2 id="types">Types</h2>
+<h3 id="regex">Regex</h3>
+<pre class="strata">type Regex =
+  | Empty
+  | Literal(String)
+  | Class(List[(Int, Int)])
+  | Look(Assertion)
+  | Repeat { min: Int, max: Option[Int], greedy: Bool, sub: Regex }
+  | Capture { index: Int, name: Option[String], sub: Regex }
+  | Concat(List[Regex])
+  | Alternation(List[Regex])</pre>
+<p>A regular expression: what <code>parse</code> makes of a pattern.</p>
+<ul>
+<li><code>Literal</code> is one or more characters in order.</li>
+<li><code>Class</code> is one character from a set of code points:
+inclusive ranges in</li>
+</ul>
+<p>order. With none it matches nothing.</p>
+<ul>
+<li><code>Look</code> is a position: the start or end of the text or a
+line, or a word</li>
+</ul>
+<p>boundary.</p>
+<h3 id="assertion">Assertion</h3>
+<pre class="strata">type Assertion =
+  | Start
+  | End
+  | StartLF
+  | EndLF
+  | StartCRLF
+  | EndCRLF
+  | WordAscii
+  | WordAsciiNegate
+  | WordUnicode
+  | WordUnicodeNegate
+  | WordStartAscii
+  | WordEndAscii
+  | WordStartUnicode
+  | WordEndUnicode
+  | WordStartHalfAscii
+  | WordEndHalfAscii
+  | WordStartHalfUnicode
+  | WordEndHalfUnicode</pre>
+<p>What a <code>Look</code> asserts about its position:</p>
+<ul>
+<li>the start or end of the text: <code>\\A</code>, <code>\\z</code>,
+and <code>^</code>, <code>$</code> without <code>m</code></li>
+<li>the start or end of a line, where <code>\\n</code> ends lines
+(<code>(?m)^</code>, <code>LF</code>) or</li>
+</ul>
+<p><code>\\r</code>, <code>\\n</code> and <code>\\r\\n</code> do
+(<code>(?mR)^</code>, <code>CRLF</code>)</p>
+<ul>
+<li>a word boundary (<code>\\b</code>) or not (<code>\\B</code>,
+<code>Negate</code>), with ASCII word</li>
+</ul>
+<p>characters (<code>(?-u)</code>) or Unicode's (<code>\\w</code>)</p>
+<ul>
+<li>a word starting (<code>\\b{start}</code>, <code>\\&lt;</code>) or
+ending</li>
+<li><code>Half</code>: only no word character before
+(<code>\\b{start-half}</code>) or after</li>
+</ul>
+<h3 id="matcher">Matcher</h3>
+<pre class="strata">type Matcher =
+  | Deterministic(Automaton)
+  | Pike(List[Inst])
+  | NotARegex(String)</pre>
+<p>How a pattern is matched: by a DFA, by the Pike VM, or not at all
+because it isn't a regex. The Pike VM takes patterns a DFA can't do:
+word boundaries, lines, or too many states.</p>
+<h3 id="automaton">Automaton</h3>
+<pre class="strata">type Automaton = {
+  bounds: List[Int],
+  classes: Int,
+  next: List[Int],
+  accepting: List[Bool],
+  start: Int,
+}</pre>
+<p>A deterministic automaton over code points.</p>
+<ul>
+<li>The characters are split into classes. Class <code>i</code> is from
+<code>bounds[i]</code> to</li>
+</ul>
+<p><code>bounds[i + 1] - 1</code>, the last up to U+10FFFF.</p>
+<ul>
+<li><code>next[s * classes + i]</code> is the state after state
+<code>s</code> reads a character</li>
+</ul>
+<p>of class <code>i</code>.</p>
+<ul>
+<li>State 0 is a dead end: it matches nothing more.</li>
+<li>The text matches if it ends in a state <code>s</code> with
+<code>accepting[s]</code>.</li>
+</ul>
+<h3 id="inst">Inst</h3>
+<pre class="strata">type Inst =
+  | Chars(List[(Int, Int)])
+  | Split(Int, Int)
+  | Jump(Int)
+  | Save(Int)
+  | Assert(Assertion)
+  | Done</pre>
+<p>One step of a compiled regex (<code>compile</code>):</p>
+<ul>
+<li><code>Chars</code>: one character from these ranges, then the next
+step.</li>
+<li><code>Split(a, b)</code>: both <code>a</code> and <code>b</code>,
+<code>a</code> preferred.</li>
+<li><code>Jump(a)</code>: go on at <code>a</code>.</li>
+<li><code>Save(k)</code>: the position is capture slot <code>k</code>,
+<code>2 * index</code> where a group</li>
+</ul>
+<p>starts and <code>2 * index + 1</code> where it ends.</p>
+<ul>
+<li><code>Assert(a)</code>: go on only if <code>a</code> holds
+here.</li>
+<li><code>Done</code>: a match.</li>
+</ul>
+<h3 id="smtmodel">SmtModel</h3>
+<pre class="strata">type SmtModel =
+  | ExactModel(String)
+  | Between(String, String)</pre>
+<p>How the prover models <code>matches(s, pattern)</code>.
+<code>ExactModel(r)</code> is <code>s</code> in <code>r</code>. A class
+of more than <code>max_smt_ranges()</code> ranges (<code>\\w</code>,
+<code>\\p{L}</code>) takes Z3 too long.
+<code>Between(under, over)</code> holds a subset of the class's ranges
+and a superset with fewer gaps. Since regex operators are monotone,
+<code>under &lt;= pattern &lt;= over</code>.</p>
+<h3 id="smtmode">SmtMode</h3>
+<pre class="strata">type SmtMode =
+  | Exactly
+  | Under
+  | Over</pre>
+<p>How <code>to_smt</code> writes a class: as it is, or with at most
+<code>max_smt_ranges()</code> ranges, fewer characters
+(<code>Under</code>) or more (<code>Over</code>).</p>
+<h2 id="functions">Functions</h2>
+<h3 id="show">show</h3>
+<pre class="strata">fn show(r: Regex) -&gt; String</pre>
+<p>A regex as text that shows its tree exactly: <code>lit(61 62)</code>
+with code points in hex, <code>cls(30-39 61-66)</code>,
+<code>look(Start)</code>, <code>rep(0,*,greedy,…)</code>,
+<code>cap(1,name,…)</code> with <code>-</code> for no name,
+<code>cat(…)</code>, <code>alt(…)</code>, <code>empty</code>.</p>
+<h3 id="match_code">match_code</h3>
+<pre class="strata">fn match_code(text: String, pattern: String) -&gt; Int</pre>
+<p><code>full_match</code> for compiled code: 1 or 0, or -1 when
+<code>pattern</code> isn't a regex (<code>pattern_error</code> says
+why).</p>
+<h3 id="full_match">full_match</h3>
+<pre class="strata">fn full_match(text: String, pattern: String) -&gt; Result[Bool, String]</pre>
+<p>Whether <code>pattern</code> matches the whole of <code>text</code>,
+as <code>matches(text, pattern)</code> means, or why
+<code>pattern</code> isn't a regex.</p>
+<h3 id="compile">compile</h3>
+<pre class="strata">fn compile(r: Regex) -&gt; Result[List[Inst], String]</pre>
+<p>The regex as steps of a Thompson NFA ending with <code>Done</code>.
+Fails when it has too many steps.</p>
+<h3 id="max_steps">max_steps</h3>
+<pre class="strata">fn max_steps() -&gt; Int</pre>
+<p>The most steps a compiled regex may have. <code>a{1000}{1000}</code>
+would have a million.</p>
+<h3 id="parse">parse</h3>
+<pre class="strata">fn parse(pattern: String) -&gt; Result[Regex, String]</pre>
+<p>A pattern read as a <code>Regex</code>, or why it isn't one.</p>
+<h3 id="class_of">class_of</h3>
+<pre class="strata">fn class_of(rs: List[(Int, Int)]) -&gt; Regex</pre>
+<p>A class. One that matches a single character is that literal.</p>
+<h3 id="repetition">repetition</h3>
+<pre class="strata">fn repetition(low: Int, high: Option[Int], greedy: Bool, sub: Regex) -&gt; Regex</pre>
+<p><code>sub</code> repeated from <code>min</code> to <code>max</code>
+times.</p>
+<h3 id="alternation">alternation</h3>
+<pre class="strata">fn alternation(rs: List[Regex]) -&gt; Regex</pre>
+<p>Any one of the regexes: nested alternations flattened, single
+characters and classes merged into one class, a common prefix taken
+out.</p>
+<h3 id="concat">concat</h3>
+<pre class="strata">fn concat(rs: List[Regex]) -&gt; Regex</pre>
+<p>The regexes in sequence. Nested sequences are flattened, adjacent
+literals joined, and <code>Empty</code> left out.</p>
+<h3 id="is_full_match">is_full_match</h3>
+<pre class="strata">fn is_full_match(prog: List[Inst], text: String) -&gt; Bool</pre>
+<p>Whether <code>prog</code> (<code>compile</code>) matches the whole of
+<code>text</code>.</p>
+<h3 id="pattern_error">pattern_error</h3>
+<pre class="strata">fn pattern_error(pattern: String) -&gt; String</pre>
+<p>Why <code>pattern</code> isn't a regex (<code>""</code> if it
+is).</p>
+<h3 id="relations">relations</h3>
+<pre class="strata">fn relations(a: String, b: String) -&gt; (Bool, Bool, Bool)</pre>
+<p>How the languages of patterns <code>a</code> and <code>b</code>
+relate, as
+<code>(a's within b's, b's within a's, none in common)</code>. Each is
+<code>false</code> when it doesn't hold or can't be decided: a pattern a
+DFA can't match, or too large a search. Decided on the product of the
+two DFAs. The prover uses it.</p>
+<h3 id="matcher-1">matcher</h3>
+<pre class="strata">fn matcher(pattern: String) -&gt; Matcher</pre>
+<p>How to match <code>pattern</code>. Compiled code builds it while
+compiling, for a literal pattern.</p>
+<h3 id="automaton-1">automaton</h3>
+<pre class="strata">fn automaton(prog: List[Inst]) -&gt; Option[Automaton]</pre>
+<p>The DFA of a compiled regex, by subset construction.
+<code>None</code> if it asserts more than the start or end of the text,
+or has too many states.</p>
+<h3 id="max_dfa_states">max_dfa_states</h3>
+<pre class="strata">fn max_dfa_states() -&gt; Int</pre>
+<p>The most states, and table cells (states × classes), a DFA may
+have.</p>
+<h3 id="max_dfa_cells">max_dfa_cells</h3>
+<pre class="strata">fn max_dfa_cells() -&gt; Int</pre>
+<h3 id="max_product_states">max_product_states</h3>
+<pre class="strata">fn max_product_states() -&gt; Int</pre>
+<p>The most pairs of states <code>relations</code> looks at.</p>
+<h3 id="samples">samples</h3>
+<pre class="strata">fn samples(pattern: String, n: Int, seed: Int) -&gt; Result[List[String], String]</pre>
+<p><code>n</code> texts that <code>pattern</code> matches whole, made
+from its tree. The same <code>seed</code> gives the same texts.
+Assertions other than the text's start and end may not hold in a text
+made, so each text is kept only if it matches. There may be fewer than
+<code>n</code>. <code>Err</code> when the pattern isn't a regex, or no
+text made matched (<code>a\\bb</code>).</p>
+<h3 id="max_extra_repeats">max_extra_repeats</h3>
+<pre class="strata">fn max_extra_repeats() -&gt; Int</pre>
+<p>The most repetitions past its minimum <code>samples</code> makes of
+an unbounded repetition (<code>*</code>, <code>+</code>,
+<code>{n,}</code>).</p>
+<h3 id="run_matcher">run_matcher</h3>
+<pre class="strata">fn run_matcher(m: Matcher, text: String) -&gt; Bool</pre>
+<p>Whether <code>m</code> matches the whole of <code>text</code>. Never
+for <code>NotARegex</code>.</p>
+<h3 id="run_automaton">run_automaton</h3>
+<pre class="strata">fn run_automaton(a: Automaton, text: String) -&gt; Bool</pre>
+<p>Whether the automaton ends in an accepting state on
+<code>text</code>.</p>
+<h3 id="smt_model">smt_model</h3>
+<pre class="strata">fn smt_model(pattern: String) -&gt; Option[SmtModel]</pre>
+<p>The prover's model of <code>pattern</code>. <code>None</code> when
+its meaning can't be written exactly: word boundaries, line anchors,
+anchors not certain to be at the very start or end, literals past
+<code>max_smt_char()</code>, or no regex at all.</p>
+<h3 id="max_smt_char">max_smt_char</h3>
+<pre class="strata">fn max_smt_char() -&gt; Int where it == 131071</pre>
+<p>The last code point the prover models as itself. The SMT characters
+past it, to <code>smt_alphabet_end()</code>, stand for the code points
+past it, one each, as compiler/smt's <code>ord</code> reads them. A
+literal past it can't be written.</p>
+<h3 id="max_smt_ranges">max_smt_ranges</h3>
+<pre class="strata">fn max_smt_ranges() -&gt; Int where it == 24</pre>
+<p>Classes with more ranges than this are approximated.</p>
+<h3 id="smt_exact">smt_exact</h3>
+<pre class="strata">fn smt_exact(pattern: String) -&gt; Option[String]</pre>
+<p><code>pattern</code> translated exactly, however large its classes;
+<code>None</code> also when a class splits the code points past
+<code>max_smt_char()</code>.</p>
+<h3 id="accepting_flags">accepting_flags</h3>
+<pre class="strata">fn accepting_flags(a: Automaton) -&gt; List[Int]</pre>
+<p>1 for each accepting state of <code>a</code>, 0 for the others, as
+<code>run_parts</code> takes them.</p>
+<h3 id="run_parts">run_parts</h3>
+<pre class="strata">fn run_parts(
+  text: String,
+  bounds: List[Int],
+  classes: Int,
+  next: List[Int],
+  accepting: List[Int],
+  start: Int,
+) -&gt; Bool</pre>
+<p><code>run_automaton</code> on an automaton's parts, with
+<code>accepting</code> as <code>accepting_flags</code> gives it.
+Compiled code keeps a literal pattern's parts as constants.</p>
+</article>
+<nav class="on-this-page"></nav>
+</div>
+<script src="/highlight.js"></script><script src="/nav.js"></script>
+</body></html>

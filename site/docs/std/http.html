@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>std.http · Strata</title><link rel="stylesheet" href="/style.css"></head><body>
+<header><b><a href="/">strata</a> <span class="muted">docs</span></b><nav><a href="/docs/">docs</a><a href="/about.html">about</a><a href="https://github.com/anonx3247/strata">repo</a></nav></header>
+<div class="docs">
+<nav class="sidebar"><h3>Guide</h3><a href="/docs/index.html" data-page="index">Overview</a><a href="/docs/language.html" data-page="language">The language</a><a href="/docs/verification.html" data-page="verification">Verification</a><a href="/docs/tools.html" data-page="tools">Tools</a><h3>Annex</h3><a href="/docs/learn-strata.html" data-page="learn-strata">Learn Strata in Y minutes</a><a href="/docs/language-reference.html" data-page="language-reference">Language reference</a><a href="/docs/verification-reference.html" data-page="verification-reference">Verification reference</a><a href="/docs/tools-reference.html" data-page="tools-reference">Tools reference</a><h3>Standard library</h3><a href="/docs/std/index.html" data-page="std/index">Overview</a><a href="/docs/std/agent.html" data-page="std/agent">agent</a><a href="/docs/std/array.html" data-page="std/array">array</a><a href="/docs/std/cli.html" data-page="std/cli">cli</a><a href="/docs/std/code.html" data-page="std/code">code</a><a href="/docs/std/collections.html" data-page="std/collections">collections</a><a href="/docs/std/ffi.html" data-page="std/ffi">ffi</a><a href="/docs/std/fs.html" data-page="std/fs">fs</a><a href="/docs/std/http.html" class="current">http</a><a href="/docs/std/io.html" data-page="std/io">io</a><a href="/docs/std/json.html" data-page="std/json">json</a><a href="/docs/std/lemmas.html" data-page="std/lemmas">lemmas</a><a href="/docs/std/memory.html" data-page="std/memory">memory</a><a href="/docs/std/net.html" data-page="std/net">net</a><a href="/docs/std/orm.html" data-page="std/orm">orm</a><a href="/docs/std/process.html" data-page="std/process">process</a><a href="/docs/std/python.html" data-page="std/python">python</a><a href="/docs/std/regex.html" data-page="std/regex">regex</a><a href="/docs/std/rust.html" data-page="std/rust">rust</a><a href="/docs/std/sqlite.html" data-page="std/sqlite">sqlite</a><a href="/docs/std/term.html" data-page="std/term">term</a><a href="/docs/std/time.html" data-page="std/time">time</a><a href="/docs/std/toml.html" data-page="std/toml">toml</a><a href="/docs/std/ts.html" data-page="std/ts">ts</a><a href="/docs/std/typing.html" data-page="std/typing">typing</a><a href="/docs/std/unicode.html" data-page="std/unicode">unicode</a><a href="/docs/std/unicode_tables.html" data-page="std/unicode_tables">unicode_tables</a><a href="/docs/std/utf8.html" data-page="std/utf8">utf8</a><a href="/docs/std/web.html" data-page="std/web">web</a><h3>Internals</h3><a href="/docs/internals.html" data-page="internals">Internals</a><a href="/docs/binary-format.html" data-page="binary-format">The binary format</a></nav>
+<article>
+<h1 id="stdhttp">std.http</h1>
+<p>HTTP/1.1 requests and responses, a client (<code>send</code>,
+<code>fetch</code>, TLS for <code>https://</code>) and a server
+(<code>serve</code>, a <code>Router</code>), over any
+<code>std.net.Stream</code>. A handler is a function
+<code>(Request) -&gt; Response</code>, which tests call directly; the
+wire functions take a <code>Stream</code>, so tests pass a mock
+connection.</p>
+<h2 id="types">Types</h2>
+<h3 id="pattern">Pattern</h3>
+<pre class="strata">type Pattern = String
+  where matches(it, &quot;/[-a-zA-Z0-9_.~:/]*&quot;)</pre>
+<p>A path whose segments may be names: <code>/users/:id</code>.</p>
+<h3 id="router">Router</h3>
+<pre class="strata">type Router = { routes: List[Route] }</pre>
+<p>Routes, tried in the order they were added. Dispatch is a linear
+scan.</p>
+<h3 id="request">Request</h3>
+<pre class="strata">type Request = {
+  method: Method,
+  /// The path without the query, as sent: percent escapes stay
+  /// (`/files/a%2Fb`), so a `/` inside a part is told apart from one
+  /// between parts. `Router` decodes each part after splitting.
+  path: String,
+  /// The decoded query parameters: `?sort=year` is `{&quot;sort&quot;: &quot;year&quot;}`.
+  query: Dict[String, String],
+  /// Header names are lowercase. Read them with `header` or `header_values`.
+  headers: Headers,
+  /// The body as UTF-8 text.
+  body: String,
+  /// The path parts its route named (`:id` in `/users/:id`), decoded, set by `Router.handle`.
+  params: Dict[String, String],
+}</pre>
+<p>A request as the server read it (<code>read_request</code>), handed
+to a handler.</p>
+<h3 id="method">Method</h3>
+<pre class="strata">type Method = String
+  where matches(it, &quot;GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS&quot;)</pre>
+<p>An HTTP method in capitals: <code>GET</code>, <code>POST</code>,
+….</p>
+<h3 id="response">Response</h3>
+<pre class="strata">type Response = { status: Status, headers: Headers, body: String }</pre>
+<p>A response. The server refuses header values that hold line
+breaks.</p>
+<h3 id="status">Status</h3>
+<pre class="strata">type Status = Int
+  where 100 &lt;= it &amp;&amp; it &lt;= 599</pre>
+<p>An HTTP status code.</p>
+<h3 id="httperror">HttpError</h3>
+<pre class="strata">type HttpError = NetError | BadMessage | BadUrl</pre>
+<p>Why an HTTP exchange failed: the network's error, a message that
+isn't the HTTP/1.1 this module reads, or a URL it can't use.</p>
+<h3 id="badmessage">BadMessage</h3>
+<pre class="strata">type BadMessage = { message: String }</pre>
+<p>What arrived isn't HTTP/1.1 as this module reads it, or passes a
+limit.</p>
+<h3 id="badurl">BadUrl</h3>
+<pre class="strata">type BadUrl = { url: String, message: String }</pre>
+<p>A URL <code>send</code> can't use.</p>
+<h3 id="url">Url</h3>
+<pre class="strata">type Url = { tls: Bool, host: String, port: Port, target: String }</pre>
+<p>A URL split for a request:
+<code>https://api.example.com:8443/v1/x?y=1</code> is TLS to
+<code>api.example.com</code> on 8443, asking for
+<code>/v1/x?y=1</code>.</p>
+<h3 id="streaming">Streaming</h3>
+<pre class="strata">type Streaming = { status: Status, headers: Headers, body: Body }</pre>
+<p>A response whose body is still arriving: its status and headers, and
+the body to read from the open connection. Made by
+<code>open</code>.</p>
+<h3 id="body">Body</h3>
+<pre class="strata">type Body = {
+  conn: TcpStream,
+  chunked: Bool,
+  /// Bytes left: of the `content-length`, or of the current chunk. -1: up
+  /// to the end of the stream.
+  left: Int,
+  /// Bytes read from the connection; those before `start` were given out.
+  pending: List[Int] = [],
+  /// Where the bytes not yet given out start in `pending`.
+  start: Natural = 0,
+  /// `pending` holds no `\n` from `start` up to here.
+  scanned: Natural = 0,
+  ended: Bool = false,
+}</pre>
+<p>A response's body read from its connection as it arrives, by
+<code>content-length</code>, by chunks, or up to the end of the stream.
+Close it when done (<code>Body.close</code>).</p>
+<h3 id="headers">Headers</h3>
+<pre class="strata">type Headers = List[(String, String)]</pre>
+<p>Header fields, in order: a name given twice (two
+<code>set-cookie</code>s) is there twice.</p>
+<h3 id="serverlimits">ServerLimits</h3>
+<pre class="strata">type ServerLimits = {
+  /// Connections open at once. More wait in the listener&#39;s backlog.
+  connections: Positive,
+  /// The longest wait for the next request on a connection, read whole.
+  read: Duration,
+  /// The longest wait to send a response.
+  write: Duration,
+}</pre>
+<p>How long <code>serve</code> waits on a connection, and how many
+connections it keeps open.</p>
+<h2 id="methods">Methods</h2>
+<h3 id="requestparam">Request.param</h3>
+<pre class="strata">fn param(self, name: String) -&gt; Option[String]</pre>
+<p>The path part the route named <code>name</code>:
+<code>req.param("id")</code> for <code>/users/:id</code>.
+<code>None</code> if the route has no such part or the request didn't
+come through a <code>Router</code>.</p>
+<h3 id="routernew">Router.new</h3>
+<pre class="strata">fn new() -&gt; Router</pre>
+<p>A router with no routes.</p>
+<h3 id="routeron">Router.on</h3>
+<pre class="strata">fn on(
+  mut self,
+  method: Method,
+  pattern: Pattern,
+  handler: (Request) -&gt; Response,
+)</pre>
+<p>Sends <code>method</code> requests whose path fits
+<code>pattern</code> to <code>handler</code>.</p>
+<h3 id="routerget">Router.get</h3>
+<pre class="strata">fn get(mut self, pattern: Pattern, handler: (Request) -&gt; Response)</pre>
+<h3 id="routerpost">Router.post</h3>
+<pre class="strata">fn post(mut self, pattern: Pattern, handler: (Request) -&gt; Response)</pre>
+<h3 id="routerput">Router.put</h3>
+<pre class="strata">fn put(mut self, pattern: Pattern, handler: (Request) -&gt; Response)</pre>
+<h3 id="routerpatch">Router.patch</h3>
+<pre class="strata">fn patch(mut self, pattern: Pattern, handler: (Request) -&gt; Response)</pre>
+<h3 id="routerdelete">Router.delete</h3>
+<pre class="strata">fn delete(mut self, pattern: Pattern, handler: (Request) -&gt; Response)</pre>
+<h3 id="routerhandle">Router.handle</h3>
+<pre class="strata">fn handle(self, req: Request) -&gt; Response</pre>
+<p>The response of the first route that fits, with the named path parts
+in <code>req.params</code>.</p>
+<ul>
+<li>A <code>HEAD</code> request uses the <code>GET</code> routes.</li>
+<li>No route for the path gives 404. Routes for it, but not for this
+method, give 405.</li>
+</ul>
+<h3 id="bodyread_line">Body.read_line</h3>
+<pre class="strata">fn read_line(mut self) -&gt; Result[Option[String], HttpError]</pre>
+<p>The next line of the body, without its <code>\n</code> or
+<code>\r\n</code>: <code>None</code> at its end. A line longer than
+<code>line_limit()</code> is an error.</p>
+<h3 id="bodyrest">Body.rest</h3>
+<pre class="strata">fn rest(mut self) -&gt; Result[String, HttpError]</pre>
+<p>The rest of the body, as text.</p>
+<h3 id="bodymore">Body.more</h3>
+<pre class="strata">fn more(mut self) -&gt; Result[Bool, HttpError]</pre>
+<p>Reads more of the body into <code>pending</code>: false at its
+end.</p>
+<h3 id="bodyclose">Body.close</h3>
+<pre class="strata">fn close(mut self)</pre>
+<p>Closes the connection.</p>
+<h2 id="functions">Functions</h2>
+<h3 id="get_request">get_request</h3>
+<pre class="strata">fn get_request(path: String) -&gt; Request</pre>
+<p>A <code>GET</code> request for <code>path</code> with no query,
+headers or body, for tests.</p>
+<h3 id="ok_html">ok_html</h3>
+<pre class="strata">fn ok_html(body: String) -&gt; Response</pre>
+<p>200 with an HTML page, such as <code>std.web.document</code>
+makes.</p>
+<h3 id="respond">respond</h3>
+<pre class="strata">fn respond(status: Status, content_type: String, body: String) -&gt; Response</pre>
+<p>A response with this status, content type and body.</p>
+<h3 id="ok_text">ok_text</h3>
+<pre class="strata">fn ok_text(body: String) -&gt; Response</pre>
+<p>200 with plain text.</p>
+<h3 id="ok_json">ok_json</h3>
+<pre class="strata">fn ok_json[T: Json](value: T) -&gt; Response</pre>
+<p>200 with <code>value</code> as JSON. 500 with the message when it has
+no JSON form, such as an integer beyond what a JSON number holds
+exactly.</p>
+<h3 id="redirect">redirect</h3>
+<pre class="strata">fn redirect(location: String) -&gt; Response</pre>
+<p>303: the browser goes to <code>location</code> with a
+<code>GET</code>. Used after a form is posted, so reloading doesn't post
+it again.</p>
+<h3 id="match_path">match_path</h3>
+<pre class="strata">fn match_path(pattern: String, path: String) -&gt; Option[Dict[String, String]]</pre>
+<p>The names <code>pattern</code> gives to the parts of
+<code>path</code>, if it fits. <code>path</code> is split at
+<code>/</code>, then each part is decoded (<code>percent_decode</code>),
+so <code>/files/a%2Fb</code> fits <code>/files/:name</code> with
+<code>name</code> <code>a/b</code>.</p>
+<h3 id="method_not_allowed">method_not_allowed</h3>
+<pre class="strata">fn method_not_allowed() -&gt; Response</pre>
+<p>405: the path exists, but not for this method.</p>
+<h3 id="not_found">not_found</h3>
+<pre class="strata">fn not_found() -&gt; Response</pre>
+<ol start="404" type="1">
+<li></li>
+</ol>
+<h3 id="fetch">fetch</h3>
+<pre class="strata">fn fetch(net: Net, url: String) -&gt; Result[Response, HttpError]</pre>
+<p><code>GET url</code>.</p>
+<h3 id="send">send</h3>
+<pre class="strata">fn send(
+  net: Net,
+  method: Method,
+  url: String,
+  headers: List[(String, String)],
+  body: String,
+) -&gt; Result[Response, HttpError]</pre>
+<p>Sends a request and reads the response, on a connection of its own
+(TLS for <code>https://</code>), closed after. Sends
+<code>content-length</code>, <code>host</code> and
+<code>connection: close</code> besides <code>headers</code>.</p>
+<h3 id="parse_url">parse_url</h3>
+<pre class="strata">fn parse_url(url: String) -&gt; Result[Url, BadUrl]</pre>
+<p><code>http://</code> or <code>https://</code>, a host, maybe
+<code>:port</code>, then the target (<code>/</code> when there is none).
+A host or target holding a space, a control character or a byte past
+ASCII is an error: it would break the request line or the
+<code>host</code> header.</p>
+<h3 id="exchange">exchange</h3>
+<pre class="strata">fn exchange(
+  mut conn: Stream,
+  method: Method,
+  host: String,
+  target: String,
+  headers: List[(String, String)],
+  body: String,
+) -&gt; Result[Response, HttpError]</pre>
+<p>Writes a request on <code>conn</code> and reads its response: any
+<code>Stream</code>, so a test passes a mock. The request asks the
+server to close after.</p>
+<h3 id="read_response">read_response</h3>
+<pre class="strata">fn read_response(
+  mut conn: Stream,
+  method: Method,
+) -&gt; Result[Response, HttpError]</pre>
+<p>A response as the server sent it to a <code>method</code> request:
+the status line, the headers (lowercase names, each as it came), the
+body by <code>content-length</code>, chunks, or up to the end of the
+stream. A response to <code>HEAD</code>, a 1xx, 204 or 304 has no
+body.</p>
+<h3 id="line_limit">line_limit</h3>
+<pre class="strata">fn line_limit() -&gt; Natural</pre>
+<p>The longest request or status line and header line read: 16 KB.</p>
+<h3 id="body_limit">body_limit</h3>
+<pre class="strata">fn body_limit() -&gt; Natural</pre>
+<p>The largest body read: 64 MB.</p>
+<h3 id="serve">serve</h3>
+<pre class="strata">fn serve(
+  listener: Listener,
+  handler: (Request) -&gt; Response,
+  clock: Clock,
+) -&gt; NetError</pre>
+<p><code>serve_limited</code> with <code>server_limits()</code>.</p>
+<h3 id="serve_connection">serve_connection</h3>
+<pre class="strata">fn serve_connection(
+  mut conn: Stream,
+  handler: (Request) -&gt; Response,
+  clock: Clock,
+  limits: ServerLimits,
+) -&gt; Result[Natural, NetError]</pre>
+<p>Answers the requests on one connection with <code>handler</code>
+until the client closes it or asks to (<code>connection: close</code>),
+then closes it. Returns how many requests were answered.</p>
+<ul>
+<li>A request it can't read gets a 400 and ends the connection.</li>
+<li>A request not read whole within <code>limits.read</code> ends the
+connection, as</li>
+</ul>
+<p>a response not sent within <code>limits.write</code> does.</p>
+<ul>
+<li>Each request is handled in a supervised task, a thread of its own:
+a</li>
+</ul>
+<p>handler that panics gets the request a 500 and ends the
+connection.</p>
+<ul>
+<li>A <code>HEAD</code> request gets the head of the response, with
+the</li>
+</ul>
+<p><code>content-length</code> of its body.</p>
+<h3 id="read_request">read_request</h3>
+<pre class="strata">fn read_request(mut conn: Stream) -&gt; Result[Option[Request], HttpError]</pre>
+<p>The next request on <code>conn</code>: <code>None</code> if the
+client closed first. A path with a <code>.</code> or <code>..</code>
+part, as sent or once decoded, is an error.</p>
+<h3 id="percent_decode">percent_decode</h3>
+<pre class="strata">fn percent_decode(s: String, plus: Bool) -&gt; String</pre>
+<p><code>%20</code> as a space, and <code>+</code> too when
+<code>plus</code> (a query). An escape that isn't two hexadecimal
+digits, or bytes that aren't UTF-8, stay as written.</p>
+<h3 id="parse_query">parse_query</h3>
+<pre class="strata">fn parse_query(query: String) -&gt; Dict[String, String]</pre>
+<p><code>a=1&amp;b=x%20y</code> as <code>{"a": "1", "b": "x y"}</code>.
+A <code>+</code> is a space. A name given twice keeps its last
+value.</p>
+<h3 id="write_response">write_response</h3>
+<pre class="strata">fn write_response(mut conn: Stream, r: Response) -&gt; Result[(), NetError]</pre>
+<p>Writes <code>r</code> with its <code>content-length</code>. A header
+holding a line break is left out.</p>
+<h3 id="open">open</h3>
+<pre class="strata">fn open(
+  net: Net,
+  method: Method,
+  url: String,
+  headers: List[(String, String)],
+  body: String,
+) -&gt; Result[Streaming, HttpError]</pre>
+<p>Sends a request and reads the response's status and headers, leaving
+its body to be read as it arrives: for server-sent events and other long
+responses. TLS for <code>https://</code>. The connection is the
+body's.</p>
+<h3 id="header_values">header_values</h3>
+<pre class="strata">fn header_values(headers: Headers, name: String) -&gt; List[String]</pre>
+<p>The values of the header <code>name</code>, in any case, in
+order.</p>
+<h3 id="header">header</h3>
+<pre class="strata">fn header(headers: Headers, name: String) -&gt; Option[String]</pre>
+<p>The header <code>name</code>, in any case: its values joined by
+<code>, </code> when it is given more than once (RFC 9110 5.3).
+<code>None</code> when it isn't there. A <code>set-cookie</code> can't
+be joined so: read it with <code>header_values</code>.</p>
+<h3 id="visible">visible</h3>
+<pre class="strata">fn visible(s: String) -&gt; Bool</pre>
+<p>Whether <code>s</code> is printable ASCII without spaces, and not
+empty: what a request line's target and the <code>host</code> header may
+hold.</p>
+<h3 id="write_head">write_head</h3>
+<pre class="strata">fn write_head(mut conn: Stream, r: Response) -&gt; Result[(), NetError]</pre>
+<p>Writes the head of <code>r</code> alone, with the
+<code>content-length</code> of its body: the answer to a
+<code>HEAD</code> request.</p>
+<h3 id="server_limits">server_limits</h3>
+<pre class="strata">fn server_limits() -&gt; ServerLimits</pre>
+<p>256 connections, 30 seconds to read a request and 30 to send a
+response.</p>
+<h3 id="serve_limited">serve_limited</h3>
+<pre class="strata">fn serve_limited(
+  listener: Listener,
+  handler: (Request) -&gt; Response,
+  clock: Clock,
+  limits: ServerLimits,
+) -&gt; NetError</pre>
+<p>Accepts connections on <code>listener</code> and answers each in a
+task of its own (<code>serve_connection</code>), until the listener is
+closed or the task is cancelled. Returns why it stopped. At most
+<code>limits.connections</code> are open at once: the next waits in the
+backlog until one closes. An <code>accept</code> the system refuses (no
+file descriptors left, say) is skipped after a pause of 10 ms, and the
+connection waits in the backlog.</p>
+</article>
+<nav class="on-this-page"></nav>
+</div>
+<script src="/highlight.js"></script><script src="/nav.js"></script>
+</body></html>

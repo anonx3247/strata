@@ -1,0 +1,2658 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Language reference · Strata</title><link rel="stylesheet" href="/style.css"></head><body>
+<header><b><a href="/">strata</a> <span class="muted">docs</span></b><nav><a href="/docs/">docs</a><a href="/about.html">about</a><a href="https://github.com/anonx3247/strata">repo</a></nav></header>
+<div class="docs">
+<nav class="sidebar"><h3>Guide</h3><a href="/docs/index.html" data-page="index">Overview</a><a href="/docs/language.html" data-page="language">The language</a><a href="/docs/verification.html" data-page="verification">Verification</a><a href="/docs/tools.html" data-page="tools">Tools</a><h3>Annex</h3><a href="/docs/learn-strata.html" data-page="learn-strata">Learn Strata in Y minutes</a><a href="/docs/language-reference.html" class="current">Language reference</a><a href="/docs/verification-reference.html" data-page="verification-reference">Verification reference</a><a href="/docs/tools-reference.html" data-page="tools-reference">Tools reference</a><h3>Standard library</h3><a href="/docs/std/index.html" data-page="std/index">Overview</a><a href="/docs/std/agent.html" data-page="std/agent">agent</a><a href="/docs/std/array.html" data-page="std/array">array</a><a href="/docs/std/cli.html" data-page="std/cli">cli</a><a href="/docs/std/code.html" data-page="std/code">code</a><a href="/docs/std/collections.html" data-page="std/collections">collections</a><a href="/docs/std/ffi.html" data-page="std/ffi">ffi</a><a href="/docs/std/fs.html" data-page="std/fs">fs</a><a href="/docs/std/http.html" data-page="std/http">http</a><a href="/docs/std/io.html" data-page="std/io">io</a><a href="/docs/std/json.html" data-page="std/json">json</a><a href="/docs/std/lemmas.html" data-page="std/lemmas">lemmas</a><a href="/docs/std/memory.html" data-page="std/memory">memory</a><a href="/docs/std/net.html" data-page="std/net">net</a><a href="/docs/std/orm.html" data-page="std/orm">orm</a><a href="/docs/std/process.html" data-page="std/process">process</a><a href="/docs/std/python.html" data-page="std/python">python</a><a href="/docs/std/regex.html" data-page="std/regex">regex</a><a href="/docs/std/rust.html" data-page="std/rust">rust</a><a href="/docs/std/sqlite.html" data-page="std/sqlite">sqlite</a><a href="/docs/std/term.html" data-page="std/term">term</a><a href="/docs/std/time.html" data-page="std/time">time</a><a href="/docs/std/toml.html" data-page="std/toml">toml</a><a href="/docs/std/ts.html" data-page="std/ts">ts</a><a href="/docs/std/typing.html" data-page="std/typing">typing</a><a href="/docs/std/unicode.html" data-page="std/unicode">unicode</a><a href="/docs/std/unicode_tables.html" data-page="std/unicode_tables">unicode_tables</a><a href="/docs/std/utf8.html" data-page="std/utf8">utf8</a><a href="/docs/std/web.html" data-page="std/web">web</a><h3>Internals</h3><a href="/docs/internals.html" data-page="internals">Internals</a><a href="/docs/binary-format.html" data-page="binary-format">The binary format</a></nav>
+<article>
+<h1 id="language-reference">Language reference</h1>
+<p>This page holds the detailed rules of <a href="/docs/language.html">the
+language</a>. Each section adds to the section with the same name in the
+guide.</p>
+<h2 id="records-and-defaults">Records and defaults</h2>
+<p>A default is checked where its type is defined. It must have the
+field's type, and a literal default must satisfy the field's refinement
+(<code>n: Positive = 0</code> is an error). A default sees no variables,
+not even the other fields, and it is evaluated each time it is used.
+Generated values (mocks, fuzzing) still generate every field.</p>
+<p><strong>Key paths.</strong> A field written after its record type's
+name, <code>Todo.title</code>, is a value of type
+<code>KeyPath[Todo, String]</code>. core defines
+<code>type KeyPath[R, T] = { name: String, get: (R) -&gt; T }</code>:
+the field's name and a function that reads it, so
+<code>(Todo.title.get)(t)</code> is <code>t.title</code>.</p>
+<ul>
+<li>The key path's types come from the field, so code that takes one is
+checked against the record. In <code>std.orm</code>'s queries,
+<code>Todo.done.eq(false)</code> needs a <code>Bool</code> and gives a
+condition on <code>Todo</code>s only.</li>
+<li>A field the record doesn't have is an error
+(<code>type </code>Todo<code>has no field</code>x``).</li>
+<li>The checker expands it (<code>desugar.key_paths</code>) into
+<code>KeyPath { name: "title", get: ($r: Todo) -&gt; $r.title }</code>.
+<code>view</code> still shows <code>Todo.title</code>, and nothing after
+the checker sees the short form.</li>
+<li>Not supported: fields of a generic record (<code>Pair.first</code>),
+paths through several fields (<code>Todo.owner.name</code>), and
+assigning through a key path.</li>
+</ul>
+<p><strong>Spreading a record into a call.</strong> The checker expands
+<code>f(a, ...x, ...y, b)</code> into the call written out by parameter
+name. Positional arguments before the spreads fill the first parameters,
+and those after the spreads fill the last ones. Each parameter in
+between takes the field with its name from the one spread record that
+has it (<code>x.qty</code>). Other fields are ignored. The call is
+stored written out (<code>edit</code> writes it, with the records' and
+callees' declarations), so everything after parsing sees an ordinary
+call. <code>view</code> shows <code>f(...x)</code> again when every
+argument is a field of the same variable (or field of one) named like
+its parameter, and a spread of a value that isn't a variable
+(<code>...make()</code>, bound first) always; other calls with spreads
+are shown written out (<code>f(5, x.qty, x.price)</code>).</p>
+<p>Spreads work in:</p>
+<ul>
+<li>calls to a function by name</li>
+<li>method calls on a value (<code>r.m(...x)</code>,
+<code>mut r.m(...x)</code>). For a trait value or a type parameter, the
+method is resolved through its trait.</li>
+<li>method calls on a type (<code>Shop.new(...x)</code>), where
+<code>self</code> counts among the parameters</li>
+</ul>
+<p>Each of these is an error that names the call:</p>
+<ul>
+<li>a parameter that no record has a field for (parameters have no
+defaults)</li>
+<li>a parameter that two records both have
+(<code>is given by both ...x and ...y</code>). Spread only one of them,
+or pass that parameter positionally.</li>
+<li>a <code>mut</code> parameter left to a spread, since a spread only
+reads. Pass <code>mut v</code> positionally.</li>
+<li>a spread of a value that isn't a record (<code>...5</code>)</li>
+<li>a spread record that provides no parameter</li>
+<li>a positional argument between two spreads</li>
+<li>more positional arguments than parameters</li>
+<li>a spread into a function stored in a variable (its parameters have
+no names) or into a builtin</li>
+<li>a spread anywhere other than such a call, such as a contract or a
+constructor. <code>Pt(...p)</code> is a parse error, and
+<code>Pt { ..p, x: 1 }</code> is the record update syntax.</li>
+</ul>
+<p>The spread value is read once. If it isn't a variable or a field of
+one (<code>...make()</code>), it is bound before the call's other
+arguments are evaluated. The same holds for a receiver that isn't a
+variable or field.</p>
+<h2 id="unions-variants-and-patterns">Unions, variants and patterns</h2>
+<p><strong>A union's type parameters must be wrapped.</strong> They can
+appear inside a member the union declares
+(<code>type Option[T] = Some(T) | None</code>,
+<code>type OrError[T] = Value(T) | Problem</code>) or inside a type
+(<code>type Many[T] = List[T] | Problem</code>). A type parameter can't
+be a member by itself (<code>T | Problem</code>), and two members can't
+differ only in their type arguments (<code>List[A] | List[B]</code>),
+because their values couldn't be told apart. A union of two types is
+written <code>A | B</code> where it is used; there is no
+<code>Either[A, B]</code>. A generic union is therefore identified by
+its members: <code>List[Int] | Problem</code> is <code>Many[Int]</code>,
+and <code>impl[T] Show for Many[T]</code> applies to it.</p>
+<p><strong>A named union names a set of values.</strong> A member fits
+the union without wrapping. The same set written out
+(<code>x: Circle | Square | Dot</code>) is the same type.
+<code>strata view</code> shows a union as it is written, never as
+another union's name.</p>
+<ul>
+<li>A named union can have <code>impl</code>s, methods and
+<code>derive</code>s. A value typed by the union, or by its set, uses
+the union's own; a value of a member uses the member's.</li>
+<li>A union that adds nothing is rejected, like a bare alias. That
+covers a union that normalizes to a single type
+(<code>type U = Int | Positive</code>).</li>
+<li><code>distinct type Answer = Some(Int) | None</code> is a separate
+type, built as <code>Answer(Some(3))</code> and read with
+<code>.value</code>.</li>
+</ul>
+<p><strong>What a type definition must add (R1).</strong> A definition
+that is not <code>distinct</code> must be a type of its own:</p>
+<ul>
+<li>R1a. A union whose members, once flattened (a member that is itself
+a union counts as its members), all come from outside its module is
+another name for them, and an error. Its own members are the atoms,
+records and wrappers declared in the module, and generics applied to one
+of them (<code>List[Item]</code>, <code>Option[Order]</code>).
+<code>type MyType = Int | Bar</code> is allowed when <code>Bar</code> is
+declared in the module.</li>
+<li>R1b. Two unions whose flattened members are the same set are an
+error. One that holds a subset of another's is allowed.</li>
+<li>R1c. A definition whose whole body is another type
+(<code>type K = List[Item]</code>,
+<code>type M = Dict[String, Int]</code>,
+<code>type R = Result[T, E]</code>) hides what it is, and is an
+error.</li>
+<li>R1d. A union doesn't list another module's atom by itself
+(<code>None | Bar</code> is an error, since <code>None</code> is
+core's). It may list that module's whole union or generic sum
+(<code>Int | Option[Int] | Bar</code>,
+<code>std.io.IoError | ParseFailed</code>).</li>
+</ul>
+<p>Each of these is allowed as <code>distinct type</code>, which makes a
+separate type.</p>
+<p><strong>Constructors the types decide.</strong> The stored program
+holds every constructor. <code>strata view</code> leaves out the ones
+the rules below would put back, wherever they were written, and
+<code>edit</code> puts back every one the text leaves out before it
+stores a definition. Both decide from the type each place expects and
+the value's type there.</p>
+<ul>
+<li>R2. At a place whose expected type is a generic sum, a value that
+isn't one of the sum's values is wrapped in the member whose single
+field is a type parameter, when exactly one such member accepts it.
+Otherwise the constructor is written. <code>f(3)</code> for an
+<code>Option[Int]</code> parameter is <code>f(Some(3))</code>. In
+<code>fn div(a: Int, b: Int) -&gt; Result[Int, DivideByZero]</code>, the
+value <code>DivideByZero { a }</code> is
+<code>Err(DivideByZero { a })</code> and <code>a / b</code> is
+<code>Ok(a / b)</code>. A <code>Result[String, String]</code> needs
+<code>Ok</code> or <code>Err</code> written, because both accept a
+<code>String</code>.</li>
+<li>R3. At a place whose expected type is a <code>distinct</code> type
+<code>D</code>, a value of one of <code>D</code>'s members, or of its
+underlying type, becomes a <code>D</code>. A value of another
+<code>distinct</code> type is never converted.</li>
+<li>R2 and R3 apply at most once each at a place, R3 inside R2:
+<code>3</code> where an <code>Option[KeyValue]</code> is expected is
+<code>Some(KeyValue(3))</code>.</li>
+</ul>
+<p>The places are a call's or a constructor's arguments, a record's
+fields, a list's or a tuple's elements, a function's or a lambda's
+result and a <code>return</code>'s value, the value of a
+<code>let</code> or <code>mut</code> with a written type, an assignment
+to a variable or parameter declared with a type (<code>k = 1</code>
+after <code>mut k: Key = ...</code>), and an argument of a generic
+built-in whose type the arguments before it settle
+(<code>contains(keys, 3)</code> with <code>keys: List[Key]</code>). An
+<code>if</code>'s or a <code>match</code>'s branches, and a block's last
+value, are places when the whole is one. Contracts are not places.
+Constructors at places inside a value whose own are left out are left
+out too, wherever <code>edit</code> puts them all back. A binding
+without a written type (<code>x := Some(5)</code>) is not a place:
+leaving its constructor out would change <code>x</code>'s type. A
+<code>match</code> whose arms would read back as <code>!</code>,
+<code>?</code> or <code>except</code> without their constructors keeps
+them.</p>
+<pre class="strata">distinct type KeyValue = Int | String
+type DivideByZero = { a: Int }
+
+fn div(a: Int, b: Int) -&gt; Result[Int, DivideByZero] {
+  if b == 0 {
+    DivideByZero { a }   // stored as Err(DivideByZero { a })
+  } else {
+    a / b                // stored as Ok(a / b)
+  }
+}
+
+let keys: List[KeyValue] = [3, &quot;x&quot;]   // stored as [KeyValue(3), KeyValue(&quot;x&quot;)]</pre>
+<p><strong>Unused variants (R4).</strong> A variant of a private sum
+that is never used is a warning in <code>strata check</code> and in a
+build, and an error in <code>strata build --release</code>.</p>
+<p><code>strata view</code> shows a type inline in the one union that
+lists it, unless the type has its own doc, <code>impl</code> or
+<code>derive</code>, in which case it is shown separately.
+<code>--members separate</code> shows every member separately. Both
+forms read back as the same program.</p>
+<p><strong>Exhaustiveness and reachability.</strong> The checker splits
+the matched type into variants, union members, and the ranges that the
+arms' bounds cut out of an <code>Int</code>, a <code>Float</code>, or
+the length of a <code>String</code> or <code>List</code>. It reports
+values that no arm matches
+(<code> `where 3 &lt;= it &amp;&amp; it &lt;= 5` is not covered</code>)
+and arms that earlier arms already cover
+(<code>unreachable match arm </code>Positive``).</p>
+<p>Conditions that compare <code>it</code> or <code>len(it)</code> with
+constants, combined with <code>&amp;&amp;</code>, <code>||</code>,
+<code>!</code> and <code>==&gt;</code>, are decided exactly. Any other
+condition (<code>matches(it, …)</code>, a call, another variable) is
+left to <code>strata verify</code>. A match that only such arms might
+complete is not a checker error. The prover proves that some arm
+matches, or shows a value that none does
+(<code>no match arm for 1</code>), and the compiled code checks it at
+run time (a <code>no match arm</code> fault).</p>
+<p><strong>The matched value's refinement is taken into
+account.</strong> With <code>fn f(n: Positive)</code>,
+<code>match n { 1 =&gt; …, where it &gt; 1 =&gt; … }</code> is
+exhaustive, and a <code>where it &lt;= 0</code> arm is unreachable
+(<code>no </code>Positive<code> matches it</code>). With
+<code>xs: NonEmpty[Int]</code>,
+<code>match xs { [x, ..] =&gt; … }</code> is exhaustive. This applies to
+variables (including mutable ones, since a declared type holds after
+every assignment), their fields, a function's result type, and the value
+inside a narrowing arm. Narrowing follows the code: an arm that assigns
+the matched <code>mut</code> variable anywhere does not narrow it, so
+the variable keeps its declared type in that arm. This also covers the
+next pass of a loop.</p>
+<p><strong>A match on a call</strong> of one of the program's functions
+or methods is covered against the variants the call can give there: all
+of its result's sum, or those its function's result refinement and
+<code>ensures</code> leave given the arguments' types
+(<code>ensures o is Paid ==&gt; it is Shipped</code>, with
+<code>o</code> narrowed to <code>Paid</code>: only
+<code>Shipped</code>). The checker decides <code>p is V</code>
+conditions on the arguments, with <code>!</code>,
+<code>&amp;&amp;</code> and <code>||</code>; facts with any other
+condition (<code>(it is Some) == d.contains(k)</code>) leave the
+variants they would rule out to <code>strata verify</code>, which proves
+that some arm matches
+(<code>some arm of the </code>match<code> matches</code>), or the
+compiled match faults with <code>no match arm</code>. A match on a
+built-in's call (<code>get(d, k)</code>, <code>xs.first()</code>) or on
+a method of a type whose code the checker doesn't see isn't covered by
+the checker.</p>
+<p>A field that every member of a union has can be read without a match.
+A field that only some variants of a sum have is read where the value is
+narrowed to those (a <code>match</code> arm, <code>if x is V</code>, a
+call narrowed as above); elsewhere it is an error
+(<code> `Pending` has no field `tracking`, so not every `Order` does</code>).
+A trait method can be called on a union when every member implements the
+trait. Alternatives of different types (<code>if</code> branches,
+<code>match</code> arms, list elements) get their union type when no
+expected type says otherwise:
+<code>if big { Square {…} } else { Circle {…} }</code> is a
+<code>Square | Circle</code>.</p>
+<p><strong>Type arguments are checked member-wise.</strong> A
+<code>List[Circle]</code> can be passed where a <code>List[Shape]</code>
+is expected, because values are never shared and the callee works on its
+own copy. A function type fits when it accepts more and returns less. A
+<code>mut</code> parameter is the exception, because it writes back into
+the caller's variable: its argument must have exactly the parameter's
+type, since <code>grow(mut shapes: List[Shape])</code> could put a
+<code>Square</code> into a <code>List[Circle]</code>. For the same
+reason, <code>!</code> can pass an error into a wider error type (a
+<code>TooBig</code> into a <code>Result[_, ShapeError]</code>).</p>
+<h2 id="traits">Traits</h2>
+<p><strong>Mocks.</strong></p>
+<ul>
+<li><code>verify</code> reports a mock's methods as assumed, since the
+tests that use the mock check them. <code>strata view</code> hides mocks
+and their implementations unless asked (<code>view --mocks</code>).</li>
+<li>A mock holds data in a record (<code>mock FixedClock = {}</code> for
+none).</li>
+</ul>
+<p><strong>Capabilities.</strong> std defines these capabilities, which
+<code>main</code> asks for by name:</p>
+<ul>
+<li><code>Disk</code> (<code>std.fs</code>), implementing
+<code>Files</code></li>
+<li><code>Process</code> (<code>std.process</code>), implementing
+<code>Environment</code></li>
+<li><code>Launcher</code> (<code>std.process</code>), implementing
+<code>Commands</code>, for running other programs</li>
+</ul>
+<p><code>Commands</code> has one method,
+<code>run(mut self, program: String, args: List[String], dir: String) -&gt; Result[Finished, String]</code>,
+where <code>Finished = { code: Int, out: String, err: String }</code>.
+It starts <code>program</code> (looked up in <code>PATH</code>) with
+<code>args</code>, never through a shell, in the folder <code>dir</code>
+(<code>""</code> for the current one), with an empty standard input. It
+waits for the program and returns its exit code (128 plus the signal
+number if a signal killed it) and its output. It returns
+<code>Err</code> only when the program can't be started (no such program
+or folder). Its <code>ensures</code> says the code is never negative,
+and that is all <code>verify</code> assumes about a call. Code that
+takes <code>Commands</code> is tested with <code>mock Commands</code>,
+or with a mock type that answers the calls the test expects.</p>
+<p><code>Console</code> is the one capability the environment chooses,
+so <code>main</code> asks for the trait. Under <code>strata run</code>
+it is the terminal. A test can ask for it too
+(<code>test "..." (mut console: Console) { ... }</code>). What the test
+writes is its own output, shown only if it fails. Under
+<code>strata run --trace</code>, the console's calls appear in the trace
+with what was written and read.</p>
+<p><strong>The run mode</strong> is hidden by default, so a program
+behaves the same everywhere. A package that needs it opts in through
+<code>strata.toml</code>:</p>
+<pre class="toml">[run]
+mode = true</pre>
+<p><code>main</code> and tests can then ask for a <code>RunMode</code>
+(<code>std.process</code>): <code>Running</code> under
+<code>strata run</code> or in a built executable, <code>Testing</code>
+in a test, and <code>Tracing</code> under <code>--trace</code>. Without
+the opt-in, asking for it is an error that explains how to allow it.</p>
+<p><strong>Shared method names.</strong> Two traits can declare methods
+with the same name, and each implementation keeps its own body. A call
+is resolved from what is known about the receiver:</p>
+<ul>
+<li>Known only through a trait (<code>d: Describe</code>,
+<code>T: Describe</code>): that trait's implementation.</li>
+<li>A known type: the type's inherent method if it has one
+(<code>impl Item { fn describe(self) … }</code>), otherwise the method
+of the one trait of that type that declares the name. This holds even
+when a function in another module has the same name. Inside your own
+<code>fn handle</code>, <code>app.handle(req)</code> calls
+<code>Router</code>'s method, while <code>handle(app, req)</code> calls
+the function.</li>
+<li>Anything else is a compile error. Examples: a type that implements
+two traits declaring <code>describe</code>, with no inherent
+<code>describe</code>, or a value known only as
+<code>Describe | Log</code> or <code>T: Describe + Log</code>. In these
+last two cases an inherent <code>describe</code> on a type doesn't help,
+because the call doesn't say which trait's meaning it wants.</li>
+</ul>
+<p>This holds whichever modules the traits come from. With
+<code>Console</code> (<code>std.io</code>) and <code>Files</code>
+(<code>std.fs</code>) both imported, <code>mut console.write(s)</code>
+and <code>mut files.write(path, s)</code> each call their own trait's
+<code>write</code>. A method named like a builtin
+(<code>Files.remove</code>) doesn't hide the builtin: on a value whose
+type has no trait declaring the name (a dict, list, string, …),
+<code>d.remove(k)</code> and <code>remove(d, k)</code> are the
+builtin.</p>
+<p><code>strata</code> resolves each call during checking and records
+the result in the program it runs, so the same call always runs the same
+implementation. A name whose meaning depends on the receiver can't be
+passed as a bare function value (<code>map(describe)</code>). Pass a
+lambda instead (<code>x -&gt; x.describe()</code>).</p>
+<p><strong><code>Self</code> versus the trait as a parameter
+type.</strong> <code>fn bigger(self, other: Self)</code> takes a value
+of the receiver's own type, and
+<code>fn bigger(self, other: Shape)</code> takes any implementation. On
+a trait value (a <code>Shape</code> of any implementation), a method
+taking <code>Self</code> can only be given the value itself or a value
+made by its <code>Self</code>-returning methods
+(<code>s.bigger(s.scaled(2))</code>). <code>xs[0].bigger(xs[1])</code>
+is an error, since <code>xs[1]</code> may be a different
+implementation.</p>
+<p><strong>Models: abstract state of a trait.</strong> A trait can
+declare abstract state with <code>model name: Type</code>, one per line
+before its methods. Each implementation defines the model from its own
+state with <code>model name = e</code>, an expression over
+<code>self</code>.</p>
+<ul>
+<li>Contracts refer to a model as a field of a value of the trait:
+<code>self.orders</code>, or <code>db.orders</code> for
+<code>db: Db</code> or <code>db: D</code> with <code>D: Db</code>.
+<code>old</code> works on models too. Code never reads a model directly;
+it uses the trait's methods.</li>
+<li><code>invariant e</code> in a trait, over <code>self</code>, refines
+every implementing type's model as <code>Self where e</code>. Every
+value of the trait satisfies it. Each method knows it holds for
+<code>self</code> and for any <code>Self</code> parameter, a
+<code>mut self</code> method must preserve it, and a method returning
+<code>Self</code> must establish it. A function taking
+<code>db: Db</code> knows it too.</li>
+<li><code>ensures e</code> in a trait, which may use <code>old</code>,
+must hold after every <code>mut self</code> method.</li>
+<li>There is no trait-level <code>requires</code>.</li>
+</ul>
+<pre class="strata">trait Db {
+  model orders: Dict[Int, Order]
+  invariant !self.orders.contains(0)
+
+  fn save(mut self, id: Int, o: Order)
+    ensures self.orders == old self.orders.with(id, o)
+  fn lookup(self, id: Int) -&gt; Option[Order]
+    ensures it == self.orders.get(id)
+}
+
+impl Db for MemDb {
+  model orders = self.all
+
+  fn save(mut self, id: Int, o: Order) {
+    mut self.all.insert(id, o)
+  }
+  ...
+}</pre>
+<p><code>d.with(k, v)</code> and <code>d.without(k)</code> on a dict,
+and <code>s.with(x)</code> and <code>s.without(x)</code> on a set, build
+new values for use in contracts. Three more state common contracts
+directly:</p>
+<ul>
+<li><code>d.excluding(keys)</code>: <code>d</code> without the entries
+of <code>keys</code> (a list or a set). "Nothing but these entries
+changed" is
+<code>self.orders.excluding(ids) == (old self.orders).excluding(ids)</code>.</li>
+<li><code>d.key_set()</code>: the keys of <code>d</code> as a set
+(<code>d.key_set().contains(k) == d.contains(k)</code>).</li>
+<li><code>xs.unique()</code>: no element twice
+(<code>len(set(xs)) == len(xs)</code>).</li>
+</ul>
+<p><code>verify</code> reads them as the solver's own operations:
+<code>excluding</code> is the dict's array with those keys masked, so a
+frame needs no quantifier over the entries; <code>key_set</code> is the
+array of the keys whose entry is present; <code>set(xs)</code> of a list
+holds exactly its elements, and <code>unique</code> says position to
+element is one to one.</p>
+<p><code>verify</code> proves each implementation's methods against the
+trait's contracts, reading the model through the <code>model</code>
+definition. Code that takes the trait is proven through the model alone
+(<a href="/docs/verification.html#trait-models">verification</a>). A contract
+that names a model is checked like any other contract: left out of the
+compiled code where <code>verify</code> proves it, otherwise fuzzed and
+checked at run time, computing the model on each call. Written
+<code>assumed</code>, it is trusted and never checked.</p>
+<p>An <code>impl</code> must define every model of its trait and no
+others. A mock type's <code>impl</code> may omit them.</p>
+<p><code>mock Db</code> for a trait with models simulates the models. It
+stores each one, starting empty (<code>{}</code>, <code>[]</code>,
+<code>0</code>, <code>""</code>, <code>false</code>, <code>None</code>).
+A method whose <code>ensures</code> states the new value of a model
+(<code>self.orders == e</code>) and its result (<code>it == e</code>)
+does exactly that. Any other method returns a generated result that
+satisfies its contract, as with every mock. <code>mock Db</code> is
+therefore an in-memory reference implementation for tests.</p>
+<p><strong>Laws made of statements.</strong> A law is a
+<code>Bool</code> that every implementation must satisfy
+(<code>law associative(a: Self, b: Self, c: Self): …</code>). It can
+also be a block of statements, including <code>mut</code> method calls
+on copies of its parameters, that ends in the <code>Bool</code> that
+must hold:</p>
+<pre class="strata">law enqueue_once(q: Self, id: Int) {
+  mut r := q
+  mut r.enqueue(id)
+  (mut r.enqueue(id)) == 0
+}</pre>
+<p><code>verify</code> proves the law for each implementation, through
+its code or through its methods' contracts, assuming its
+<code>Self</code> parameters meet the trait's invariants. A
+counterexample gives the values and the steps:
+<code>law </code>claim_after_enqueue<code>does not hold for</code>MemQueue<code> with q = MemQueue { waiting: Set[Int] {}, taken: Set[Int] { 21 } }, id = 21: after mut r := q; mut r.enqueue(id); mut r.claim(id)</code>.</p>
+<p>A law describes what one worker sees when it makes those calls in a
+row with nobody else in between. Callers of the trait can't use a proven
+law as a fact. They reason only through the methods' contracts and the
+invariants.</p>
+<p><strong><code>shared</code> traits: many workers, one value.</strong>
+<code>shared trait Queue { … }</code> declares a trait whose value many
+workers use at once. It models a backend whose state is outside the
+program, such as a database or a remote queue, with each worker holding
+a handle to it.</p>
+<ul>
+<li>Each method is one atomic step on the model. Every
+<code>mut self</code> method preserves the trait's invariants from any
+state where they hold, so the invariants hold however the workers' calls
+interleave.</li>
+<li>Callers can't keep facts about the models from one call to the next,
+since another worker may act in between. Before each call on a value of
+a shared trait (<code>q: Queue</code>, <code>Q: Queue</code>),
+<code>verify</code> treats the model as any value the invariants allow.
+The call's <code>requires</code> must therefore follow from its
+arguments and the invariants alone. Its <code>ensures</code> relates the
+state just before and after that call, and what it says about the model
+holds until the next call on the value. The call's result keeps its
+facts: <code>a := mut q.enqueue(id)</code> is 0 or 1 whatever happened
+before.</li>
+<li>An implementation's method must be one step. On every path it
+changes its outside state with at most one call. Outside state means
+fields whose type is a capability, a <code>capability trait</code> or
+another shared trait. A read followed by a write
+(<code>self.db.select(id)</code>, then
+<code>mut self.db.update(id, 1)</code>), or two writes, is an error:
+"another worker's call can run between <code>select</code> and
+<code>update</code>". A method taking <code>mut self</code> counts as a
+write, one taking <code>self</code> as a read, and every capability
+function as a write, since it reaches the outside world. Several reads
+are allowed, and so is a read after the write. A function passed into
+the one call (<code>mut self.db.transaction(id, s -&gt; …)</code>) runs
+inside that step, so a transaction-style method is how an implementation
+reads and writes together.</li>
+</ul>
+<p><strong>Trait methods without <code>self</code></strong> are called
+on a type, never on a value: <code>Money.empty()</code>,
+<code>T.empty()</code> in a generic function, <code>Self.empty()</code>
+in a trait's default methods and laws. They are constructors and similar
+functions (<code>fn empty() -&gt; Self</code>,
+<code>fn parse(s: String) -&gt; Result[Self, ParseError]</code>). Their
+signature must mention <code>Self</code>; one that doesn't couldn't
+select an implementation and should be a plain function.</p>
+<p>In a generic impl's methods, they can be called on the impl's type
+parameters too:
+<code>impl[T: Zero] Zero for List[T] { fn zero() -&gt; Self { [T.zero()] } }</code>,
+or
+<code>fn padded(self, n: Int) -&gt; Self { .. push(out, T.zero()) .. }</code>
+in <code>impl[T: Zero] Pad for List[T]</code>.</p>
+<p>Types are passed whole at run time. The type a method is called on
+(<code>List[Int]</code>), or the static type of the receiver, determines
+<code>T</code>. Only a value held as a trait type
+(<code>d: Describe</code>) doesn't carry its full type.</p>
+<p>A refined alias stays itself as a type argument. In
+<code>read[List[Port]]</code>, <code>T</code> is <code>Port</code>,
+whose methods are <code>Int</code>'s. The same holds for an alias with
+type parameters
+(<code>type Many[T] = List[T] where len(it) &gt;= 2</code>, where
+<code>Many[Int]</code> has <code>List</code>'s methods) and for a
+refinement written as a type argument
+(<code>List[Int where it % 2 == 0]</code>, shown as written in
+messages).</p>
+<p><strong><code>T.check(x)</code></strong> works on any type, including
+a type parameter (checked against its run-time type). It returns
+<code>Ok(())</code> when <code>x</code> satisfies the type's
+refinements, and otherwise an <code>Err</code> describing what fails:
+<code>Port.check(0)</code> is
+<code>Err("0 does not satisfy </code>Port<code> (where 1 &lt;= it &amp;&amp; it &lt;= 65535)")</code>.</p>
+<p>Because the type is always named, it is always clear which
+implementation runs. A generic function that calls such a method
+receives its type arguments at run time: each call passes the concrete
+type the checker inferred, or forwards the caller's own type parameter.
+The type must therefore be known at each call.
+<code>combine_any([])</code> alone is an error (annotate it:
+<code>let xs: List[Money] = []</code>), and such a function can't be
+passed as a value (<code>map(combine_any)</code>); use a lambda. A
+trait-typed parameter (<code>xs: List[Empty]</code>) has no type name to
+call <code>.empty()</code> on, so write the type parameter when you need
+one.</p>
+<p><strong>Writing a <code>derive</code>.</strong>
+<code>derive A, B for</code>, written between a declaration's
+<code>///</code> docs and the declaration itself (<code>pub</code>, then
+<code>fn</code> or <code>type</code>), derives each trait for it:</p>
+<pre class="strata">/// A greeting for `name`.
+derive C, Python for
+pub fn greet(name: String) -&gt; String {
+  f&quot;Hello, {name}!&quot;
+}
+
+derive CommandLine, Json for
+type Options = { count: Int, loud: Bool, name: String = &quot;world&quot; }</pre>
+<ul>
+<li>This is only syntax. Each trait's derive is stored as its own
+definition (<code>derive CommandLine for Options</code>,
+<code>derive Json for Options</code>), exactly as the separate form
+<code>derive Json for Options</code> stores it.
+<code>derive A, B for T</code>, where <code>T</code> is a type, a
+function or <code>module</code>, also gives one definition per
+trait.</li>
+<li><code>strata view</code>, the text <code>strata edit</code> opens,
+and <code>strata docgen</code> show a derive on its declaration when it
+has no hand-written block of methods, no type parameters or trait
+arguments, and no comments of its own, and the declaration is in the
+same module. All of a declaration's such derives go on one line, in
+their order in the module.</li>
+<li>Other derives stay on lines of their own: one with a block
+(<code>derive Json for Point { ... }</code>), one for a type in another
+module, and <code>derive C for module</code>. A derive with a block
+names a single trait.</li>
+<li>An edit replaces and adds derives by name, like any definition. A
+declaration given in an edit brings its derive line. A stored derive
+that would be shown on that line but whose trait the line no longer
+names, or whose line is missing, is removed with a warning
+(<code>warning: removed derive std.toml.Toml for Options (no longer on its derive line)</code>).</li>
+<li>A declaration the edit doesn't give keeps its derives. Derives with
+a block, derives for another module's declaration, and
+<code>for module</code> derives are removed only with
+<code>strata edit --rm 'derive std.json.Json for Options'</code>.</li>
+<li><code>strata view Options</code>, and the editor
+<code>strata edit Options</code> opens, show the declaration with its
+derive line, so editing what they show keeps the derives.</li>
+</ul>
+<h2 id="operators">Operators</h2>
+<p>An operator is a call of a trait's method, from
+<code>core.ops</code>. A type gets an operator by implementing its
+trait, like any trait:</p>
+<table>
+<thead>
+<tr>
+<th>Written</th>
+<th>Is</th>
+<th>Trait's method</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>a + b</code>, <code>a - b</code>, <code>a * b</code>,
+<code>a / b</code>, <code>a % b</code></td>
+<td><code>Add.add(a, b)</code>, <code>Sub.sub</code>,
+<code>Mul.mul</code>, <code>Div.div</code>, <code>Rem.rem</code></td>
+<td><code>fn add(self, other: Self) -&gt; Self</code></td>
+</tr>
+<tr>
+<td><code>-a</code></td>
+<td><code>Neg.neg(a)</code></td>
+<td><code>fn neg(self) -&gt; Self</code></td>
+</tr>
+<tr>
+<td><code>a == b</code>, <code>a != b</code></td>
+<td><code>Eq.eq(a, b)</code>, <code>!Eq.eq(a, b)</code></td>
+<td><code>fn eq(self, other: Self) -&gt; Bool</code></td>
+</tr>
+<tr>
+<td><code>a &lt; b</code>, <code>a &lt;= b</code>,
+<code>a &gt; b</code>, <code>a &gt;= b</code></td>
+<td><code>Ord.lt(a, b)</code>, <code>Ord.le</code>, <code>Ord.gt</code>,
+<code>Ord.ge</code></td>
+<td><code>fn lt(self, other: Self) -&gt; Bool</code>; <code>le</code>,
+<code>gt</code> and <code>ge</code> follow from it unless the
+<code>impl</code> gives them</td>
+</tr>
+</tbody>
+</table>
+<pre class="strata">type Vec2 = { x: Int, y: Int }
+
+impl Add for Vec2 {
+  fn add(self, other: Vec2) -&gt; Vec2 = Vec2 { x: self.x + other.x, y: self.y + other.y }
+}
+
+fn total[T: Add](xs: List[T], zero: T) -&gt; T = xs.fold(zero, (a, b) -&gt; a + b)
+
+print((Vec2 { x: 1, y: 2 } + Vec2 { x: 3, y: 4 }).x)   // 4</pre>
+<ul>
+<li>The numbers have every operator built in, <code>String</code> has
+<code>+</code> and the orders (by code points), <code>List</code> has
+<code>+</code>. Core's <code>impl</code>s for them call intrinsics, one
+per operation and family:
+<code>impl[T: SizedInt] Add for T { fn add(self, other: T) -&gt; T = sized_add(self, other) }</code>
+for <code>I8</code> … <code>U64</code> (<code>SizedInt</code>, a
+built-in trait), <code>float_*</code> (<code>SizedFloat</code>),
+<code>integer_*</code> for <code>Int</code>, <code>string_*</code>,
+<code>bool_eq</code>, <code>list_add</code>. An intrinsic compiles to
+its instruction inline for the concrete type (with <code>Int</code>'s
+overflow check), and <code>verify</code> reads it as integer or real
+arithmetic; so does an operator on a built-in type, and
+<code>x.add(y)</code> from generic code on one
+(<code>total([1, 2], 0)</code>).</li>
+<li>On another type, <code>a + b</code> is the call
+<code>a.add(b)</code> of the type's <code>impl</code>. Without one it is
+an error: <code>`&lt;` on `P`: it needs `impl Ord for P`</code>.
+<code>verify</code> proves such a call through the <code>impl</code>'s
+contracts (its <code>ensures</code>).</li>
+<li>Operands of two types: an <code>impl</code> names the right
+operand's type and the result's:
+<code>impl Mul[Int, Money] for Money { fn mul(self, k: Int) -&gt; Money { … } }</code>
+gives <code>m * 3</code>, <code>impl Mul[Vec2, Vec2] for Int</code>
+gives <code>3 * v</code>. The checker types both operands, then picks
+the <code>impl</code> that joins their types; one per pair of types and
+operator (<code>+ - * / %</code> only).</li>
+<li>Every type has <code>==</code> built in, comparing values part by
+part. <code>impl Eq for T</code> replaces it where <code>==</code>
+compares two <code>T</code>s, or two values of a type parameter bound by
+<code>Eq</code>; inside a list, a dictionary, <code>contains</code> or
+<code>sort</code>, values still compare part by part.</li>
+<li><code>&amp;&amp;</code>, <code>||</code>, <code>==&gt;</code> and
+<code>!</code> are not methods: they evaluate their right side only when
+needed. Nor, yet, are the bit operators
+(<code>&amp; | ^ &lt;&lt; &gt;&gt;</code>).</li>
+<li>The stored tree holds the call (<code>Add.add(a, b)</code>);
+<code>strata view</code> shows <code>a + b</code>, and
+<code>!Eq.eq(a, b)</code> (written <code>a != b</code> or
+<code>!(a == b)</code>) as <code>a != b</code>.</li>
+<li>Cost: on a built-in type, the operator itself. On another, one
+method call. Checking a program with such <code>impl</code>s infers the
+types of the operands of each function using an operator once more.</li>
+</ul>
+<h2 id="modules">Modules</h2>
+<ul>
+<li>Each <code>.strata</code> file in a folder (a binary module file) is
+a module named after its path: <code>shop/orders.strata</code> is
+<code>shop.orders</code>, and <code>main.strata</code> is the root
+module.</li>
+<li><code>view MODULE</code> prints one module as text, and
+<code>view --split DIR</code> writes the codebase as one
+<code>.st</code> file per module. A view that spans several modules
+(<code>view a,b</code>) labels each group with a
+<code>// ── module m</code> comment.</li>
+<li>In the database, definitions are stored under qualified names, so
+<code>orders.Line</code> and <code>billing.Line</code> can coexist.
+<code>edit m</code> targets a module, and <code>view module:m</code>
+shows one.</li>
+<li><strong>Visibility.</strong> A definition marked <code>pub</code>
+can be used by other modules. Any other is private to its module and its
+submodules.
+<ul>
+<li>A <code>pub</code> sum makes its members <code>pub</code>. The
+atoms, records and wrappers it declares can be built and matched
+wherever the sum is visible: <code>shapes.Circle { r: 2 }</code>, or
+<code>Circle</code> after <code>from shapes use Circle</code>.</li>
+<li>A <code>pub</code> definition may name only <code>pub</code> types.
+That holds for a <code>pub</code> function's signature, a
+<code>pub</code> trait's or capability's methods, the methods of an
+<code>impl</code> of a <code>pub</code> type, and a <code>pub</code>
+type's fields and members. <code>check</code> reports any other:
+"<code>Secret</code> is used by pub <code>open</code>; make
+<code>Secret</code> pub".</li>
+</ul></li>
+<li><strong>core's names.</strong> Every module sees core's names as if
+it began with a <code>use</code> of each core module's names
+(<code>from core.task use Task, Panic</code>,
+<code>from core.channel use Sender, Receiver, channel</code>, …):
+<code>Task[Int]</code>, <code>Sender[T]</code>, <code>channel(4)</code>
+need no prefix and no import. Only core is seen so: std's names are
+written by path or imported.</li>
+<li><strong>Shadowing a core name.</strong> A name a module defines, or
+imports explicitly, and that a core module also defines, means the
+module's own there. Its definitions in the root module count in every
+module, since every module sees them. For that name the module sees core
+only as <code>use core</code> would give it: core's definition is
+written by its path, <code>core.task.Task[Int]</code> or
+<code>task.Task[Int]</code>, <code>channel.Sender[T]</code>, and always
+so in that module (a bare <code>Task</code> there is the module's own,
+so writing it for a task's handle is a type error). The core names the
+module doesn't shadow stay bare. <code>view</code> writes them the same
+way, so what it prints reads back as the same code, and errors name a
+shadowed core type with its prefix in that module. Shadowing is allowed
+but warned: an <code>edit</code> that adds such a definition, and
+<code>check</code>, say "warning: in <code>Task</code>:
+<code>Task</code> shadows core's <code>core.task.Task</code>; core's is
+now written by its path".
+<pre class="rust">/// A unit of work in a queue: not a task&#39;s handle.
+type Task[T] = { item: T, tries: Natural }
+
+fn wait(h: task.Task[Int]) -&gt; Int {
+  await h
+}
+
+fn run(t: Task[Int]) -&gt; Int {
+  scope {
+    h := spawn t.item + 1
+    wait(h)
+  }
+}</pre></li>
+<li>core.types' <code>Option</code>, <code>Result</code>, their variants
+and its refinements (<code>Natural</code>, <code>Positive</code>,
+<code>NonEmpty</code>, …) are shadowed the same way: a module with its
+own <code>Option</code> writes core's <code>types.Option[Int]</code>,
+while <code>Some(x)</code>, <code>x?</code> and <code>get(xs, i)</code>
+stay core's. The built-in types (<code>Int</code>, <code>Float</code>,
+<code>Bool</code>, <code>String</code>, <code>List</code>,
+<code>Dict</code>, <code>Set</code>, <code>Tuple</code>, <code>I8</code>
+… <code>U64</code>) can't be defined in the root module, since literals
+make them; another module's own <code>List</code> is its own, and core's
+is <code>types.List</code> there.</li>
+<li>The compiler knows core's types and traits by their full paths,
+whatever a module calls them: the handles
+(<code>core.task.Task[T]</code>, <code>core.channel.Sender[T]</code>,
+<code>core.channel.Receiver[T]</code>), <code>core.task.Panic</code>,
+<code>core.real.Real</code>, the iterators
+(<code>core.iter.Iterator</code>, <code>FiniteIterator</code>,
+<code>ListIter</code>, the adapters), the operator traits
+(<code>core.ops.Add</code>, … <code>Eq</code>, <code>Ord</code>,
+<code>SizedInt</code>), <code>core.types.Debug</code> and
+<code>Display</code>, <code>core.types.Option</code> and
+<code>Result</code> with their variants (<code>core.types.Some</code>,
+…), the refinements (<code>core.types.Natural</code>,
+<code>NonEmpty</code>, …), <code>core.keys.KeyPath</code>,
+<code>core.values.Raw</code> and core.text's units. <code>spawn</code>
+gives a <code>core.task.Task</code>, a decimal literal is a
+<code>core.real.Real</code>, <code>a + b</code> calls
+<code>core.ops.Add</code>'s <code>add</code>, <code>get(xs, i)</code>
+gives a <code>core.types.Option</code>, and a program's own type or
+trait of one of these names is an ordinary one.</li>
+<li><code>examples/tasks/</code> has three modules (<code>model</code>,
+<code>memory</code>, <code>print</code>) that use each other only
+through their contracts.</li>
+</ul>
+<h2 id="mutation">Mutation</h2>
+<p>Only a <code>mut</code> variable, a <code>mut</code> parameter, or a
+field of one can be changed, either by passing it <code>mut</code> or by
+marking it as a receiver. A call's result is a value, not a place, so
+its changes would be lost: <code>mut first(xs).tick()</code> is an
+error. Bind it first (<code>mut x := first(xs)</code>).</p>
+<p>A variable's declared type holds for its whole life. Every assignment
+is checked against it: <code>line.qty = 120</code> fails if
+<code>qty</code> is a <code>Quantity</code>, and <code>x = -1</code>
+fails if <code>x</code> was declared <code>mut x: Positive</code>.
+Literals are checked at compile time and other values at run time. The
+value that a <code>mut</code> argument writes back is checked too.
+Passing a <code>Positive</code> variable to a <code>mut k: Int</code>
+parameter is a compile error, because the function could store any
+<code>Int</code> in it. Closures can't change outer variables.</p>
+<p>A place passed <code>mut</code> is read after the call's other
+arguments have run. In <code>both(mut g, bump(mut g))</code>,
+<code>bump</code> changes <code>g</code> first, and <code>both</code>
+receives <code>g</code> as <code>bump</code> left it. The same goes for
+a receiver (<code>mut g.add(bump(mut g))</code>) and for an argument
+block that assigns <code>g</code>. Passing the same variable
+<code>mut</code> twice in one call (<code>swap(mut g, mut g)</code>) is
+an error, since each would write back its own value and one would undo
+the other.</p>
+<p><strong>Changing lists, dicts and sets.</strong> A list, dict or set
+held by a <code>mut</code> variable, a <code>mut</code> parameter or a
+field of one changes through its <code>mut</code> methods, marked at the
+call like any method that changes its receiver. Expressions build new
+values. Each operation has one form:</p>
+<table>
+<thead>
+<tr>
+<th>Change in place</th>
+<th>Cost (when nothing else holds it)</th>
+<th>Contract (<code>ensures</code>)</th>
+<th>New value instead</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>mut xs.push(x)</code></td>
+<td>O(1) amortized</td>
+<td><code>xs == old xs + [x]</code></td>
+<td><code>xs + [x]</code></td>
+</tr>
+<tr>
+<td><code>mut xs.pop()</code> → <code>Option[A]</code></td>
+<td>O(1)</td>
+<td><code>xs == old xs.take(len(xs) - 1)</code></td>
+<td><code>xs[..len(xs) - 1]</code></td>
+</tr>
+<tr>
+<td><code>mut xs.insert(i, x)</code>
+(<code>0 &lt;= i &lt;= len(xs)</code>)</td>
+<td>O(n)</td>
+<td><code>xs == old xs.take(i) + [x] + old xs.drop(i)</code></td>
+<td><code>xs[..i] + [x] + xs[i..]</code></td>
+</tr>
+<tr>
+<td><code>mut xs.remove(i)</code>
+(<code>0 &lt;= i &lt; len(xs)</code>)</td>
+<td>O(n)</td>
+<td><code>xs == old xs.take(i) + old xs.drop(i + 1)</code></td>
+<td><code>xs[..i] + xs[i + 1..]</code></td>
+</tr>
+<tr>
+<td><code>mut xs.clear()</code></td>
+<td>O(n) (each element dropped)</td>
+<td><code>len(xs) == 0</code></td>
+<td><code>[]</code></td>
+</tr>
+<tr>
+<td><code>mut xs.sort()</code>, <code>mut xs.sort_by(key)</code></td>
+<td>O(n log n)</td>
+<td><code>xs == old xs.sorted()</code></td>
+<td><code>xs.sorted()</code>, <code>xs.sorted_by(key)</code></td>
+</tr>
+<tr>
+<td><code>mut xs.reverse()</code></td>
+<td>O(n)</td>
+<td><code>xs == old xs.reversed()</code></td>
+<td><code>xs.reversed()</code> (strings too)</td>
+</tr>
+<tr>
+<td><code>mut d.insert(k, v)</code>, <code>mut d.remove(k)</code></td>
+<td>O(1) average</td>
+<td><code>d.get(k) == Some(v)</code>, <code>!d.contains(k)</code></td>
+<td>a changed copy:
+<code>{ mut e := d; mut e.insert(k, v); e }</code></td>
+</tr>
+<tr>
+<td><code>mut s.insert(x)</code>, <code>mut s.remove(x)</code></td>
+<td>O(1) average</td>
+<td><code>s.contains(x)</code>, <code>!s.contains(x)</code></td>
+<td><code>s.union(Set { x })</code>,
+<code>s.difference(Set { x })</code></td>
+</tr>
+<tr>
+<td><code>mut d.clear()</code>, <code>mut s.clear()</code></td>
+<td>O(1)</td>
+<td><code>len(d) == 0</code></td>
+<td><code>Dict[K, V] {}</code></td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>If something else holds the value (a copy in another variable, a
+<code>for</code> over it), the first change copies it once (<a
+href="/docs/language.html#values-and-copying">values and copying</a>).</li>
+<li>The methods return <code>()</code>, except <code>pop</code>, which
+returns the removed element. That element is a value like any other, so
+dropping it is an error; write <code>_ := mut xs.pop()</code>.</li>
+<li>Calling a method without the <code>mut</code> marker
+(<code>xs.push(3)</code>) or as a function (<code>push(xs, 3)</code>) is
+an error that shows the correct form. <code>strata fix</code> rewrites
+such code: <code>xs = push(xs, x)</code> becomes
+<code>mut xs.push(x)</code>, and <code>ys := sort(xs)</code> becomes
+<code>ys := xs.sorted()</code>.</li>
+<li>The receiver is a variable or a field of one. An element is assigned
+whole (<code>grid[r] = grid[r] + [x]</code>).</li>
+<li><code>verify</code> models each operation exactly, with dicts and
+sets as the solver's arrays. An index out of range is a proof
+obligation, as for <code>xs[i]</code>.</li>
+</ul>
+<p><strong>Ranges and slices.</strong> A slice is clamped to the length,
+as in Python. Finite iterators, such as a string's units, slice the same
+way: <code>s.graphemes()[..3]</code>. There are no negative indices; the
+end of <code>xs</code> is <code>len(xs)</code>, as in
+<code>xs[..len(xs) - 1]</code>. <code>xs[i]</code> requires
+<code>i</code> to be in range. This is checked at run time and proven by
+<code>verify</code>: <code>xs[0]</code> on a <code>NonEmpty[Int]</code>
+is proven, while <code>xs[len(xs) - 1]</code> on an arbitrary list is
+not. <code>get(xs, i)</code> returns an <code>Option</code> instead.</p>
+<p><strong>Assigning an element.</strong> On a list that can be changed
+(a <code>mut</code> variable, a <code>mut</code> parameter, or a field
+of one), <code>xs[i] = v</code> means
+<code>xs = set_at(xs, i, v)</code>: <code>xs</code> with element
+<code>i</code> replaced by <code>v</code>, the other elements and the
+length unchanged.</p>
+<ul>
+<li><code>i</code> has the same condition as in <code>xs[i]</code>,
+<code>0 &lt;= i &amp;&amp; i &lt; len(xs)</code>. It is a fault at run
+time and an obligation for <code>verify</code>, and the check is left
+out of the build once proven.</li>
+<li>Places nest. <code>s.xs[i] = v</code> is
+<code>s.xs = set_at(s.xs, i, v)</code>. <code>grid[r][c] = v</code> is
+<code>grid = set_at(grid, r, set_at(grid[r], c, v))</code>.
+<code>xs[i].f = v</code> changes the field in a copy of the element and
+stores it back.</li>
+<li><code>+=</code> and the other compound assignments read the element
+at the same index. An index that isn't a variable or literal is
+evaluated once.</li>
+<li>When the element type is refined
+(<code>mut xs: List[Positive]</code>), only <code>v</code> is checked
+against it, not the whole list.</li>
+<li>It is O(1). Compiled code replaces the element in place when nothing
+else holds the list, or, for a field, the record. For
+<code>grid[r][c]</code>, the same applies to the row: only a shared row
+is copied, in O(its length). Otherwise the list is copied first (O(n)),
+as with <code>push</code> and <code>insert</code>.</li>
+<li>A slice (<code>xs[a..b] = …</code>), a unit of a string, and a dict
+key (<code>d[k]</code>, which can't be read either) can't be
+assigned.</li>
+</ul>
+<p>Ranges, slices and comprehensions are stored in the tree as written,
+so they render back as written. Name resolution turns them into the
+builtins (<code>range</code>, <code>slice</code>, <code>map</code>,
+<code>filter</code>, <code>fold</code>), so the checker, compiler and
+prover treat them exactly like those calls.</p>
+<h2 id="functions-that-allocate-nothing-noalloc">Functions that allocate
+nothing: <code>noalloc</code></h2>
+<p>Allocation is implicit: values are reference-counted and freed when
+the last holder releases them. A function can be marked
+<code>noalloc</code> after its contract, next to
+<code>terminates</code>. <code>strata check</code> then rejects it if it
+might allocate, naming what allocates and where
+(<code>`sum` is `noalloc` but allocates: a list made at run time (`[a, b]`)</code>).
+<code>terminates</code> is assumed, but <code>noalloc</code> is
+checked.</p>
+<pre class="strata">fn total(xs: List[I64]) -&gt; I64
+  noalloc {
+  mut acc: I64 = 0.to_i64()
+  for x in xs {
+    acc += x
+  }
+  acc
+}</pre>
+<p>The check covers the body and the contracts, including loop
+invariants, since contracts run when the function runs. An
+<code>assumed</code> contract never runs, so it is skipped. The
+following allocate:</p>
+<ul>
+<li><strong>Building a value at run time:</strong> a list, tuple, record
+or variant with fields (<code>Point { x, y }</code>,
+<code>Some(x)</code>), a dict, set, closure, f-string or comprehension,
+a big integer literal, a task (<code>spawn</code>, <code>scope</code>,
+<code>await</code>, <code>select</code>, <code>race</code>), a
+<code>mock</code>, <code>?</code> and <code>except</code>. A value built
+only from literals is a constant, built once, and doesn't count.</li>
+<li><strong>Arithmetic that builds a value:</strong>
+<code>+ - * / % &lt;&lt;</code> and negation on <code>Int</code>,
+because results past 2^62 become big integers (compute on
+<code>I64</code> or another sized integer instead), and <code>+</code>
+on strings and lists. Arithmetic on sized integers and
+<code>Float</code> is allowed.</li>
+<li><strong>Updates that are only sometimes in place:</strong>
+<code>xs[i] = v</code>, <code>x.f = v</code>, <code>push</code>,
+<code>pop</code>, <code>insert</code>, <code>remove</code> and the other
+<code>mut</code> methods of lists, dicts and sets. They update in place
+when nothing else holds the value, but that is known only at run time (a
+value passed in may be shared), and otherwise they copy. The check
+assumes nothing about a value's uniqueness.</li>
+<li><strong>Calls</strong> to any function or method that isn't
+<code>noalloc</code> itself (a program's functions and methods by name;
+a trait method is <code>noalloc</code> when it is declared so and so is
+every implementation), to function values (parameters, closures), and to
+builtins other than those that never allocate: <code>len</code>,
+<code>byte_len</code>, <code>byte_at</code>, <code>at</code>
+(<code>xs[i]</code>), <code>ord</code>, <code>contains</code>,
+<code>starts_with</code>, <code>ends_with</code>, <code>is_alpha</code>,
+<code>is_digit</code>, <code>is_space</code>, <code>compare</code>,
+<code>min</code>, <code>max</code>, <code>sqrt</code>,
+<code>float</code>, and the conversions to sized integers
+(<code>to_i64</code>, <code>wrap_u8</code>, …). A builtin's name called
+as a method means the builtin on a list, string, dict, set or number,
+and the type's own method on any other type, which must then be
+<code>noalloc</code>.</li>
+<li><strong>A <code>for</code> over anything other than a list or
+<code>range(a, b)</code> (<code>a..b</code>):</strong> a set or dict is
+turned into a list, and an iterator's <code>next</code> builds each
+<code>Option</code>. A <code>for</code> over a list borrows its
+elements, and a <code>for</code> over a range counts. <code>a..=b</code>
+is <code>range(a, b + 1)</code>, and that <code>+</code> on
+<code>Int</code> counts.</li>
+</ul>
+<p>Reading is free: fields, elements, <code>match</code>, comparisons,
+<code>if</code>, <code>while</code>, <code>for</code>,
+<code>return</code>, string literals and constants. <code>xs[i]</code>
+faults when out of range, and a fault ends the program or the task, so
+it isn't counted. Faults and failed contract checks don't count either.
+Values the code generator places on the stack still count (a constructor
+that doesn't leave its block, an argument the callee doesn't keep),
+because where it does so depends on the whole program, and
+<code>noalloc</code> doesn't rely on it.</p>
+<p>An <code>extern c fn</code> can be marked <code>noalloc</code>. Like
+<code>terminates</code> and <code>blocking</code>, that is the C code's
+promise and isn't checked.</p>
+<p><strong>A whole module</strong> can be declared <code>noalloc</code>
+in its package's <code>strata.toml</code>:
+<code>noalloc = ["fast", "mem"]</code> lists modules by their names in
+the package. A module includes the modules below it, <code>main</code>
+is the root module, and <code>*</code> means every module.</p>
+<ul>
+<li>Every function in those modules (plain functions, <code>impl</code>,
+trait and capability methods, <code>extern</code> functions) is
+<code>noalloc</code> without being marked, including functions added
+later.</li>
+<li>A function there that allocates is an error from <code>check</code>,
+<code>edit</code> and <code>verify</code>, naming the function and what
+allocates.</li>
+<li>Calls into those modules, from anywhere, are calls to
+<code>noalloc</code> functions.</li>
+<li>A name in the list that isn't a module of the package is an
+error.</li>
+</ul>
+<p>core's own <code>strata.toml</code> declares its runtime modules
+(core.rt, the allocator, and the modules it uses) and core.mem this
+way.</p>
+<h2 id="lemmas-and-proofs-lemma-assert--by-calc">Lemmas and proofs:
+<code>lemma</code>, <code>assert … by</code>, <code>calc</code></h2>
+<p>A <code>lemma</code> states a fact for <code>verify</code> to prove
+once and for proofs to use. It is written like a function with no
+result: its <code>requires</code> are its hypotheses, its
+<code>ensures</code> is the fact, and its body (optional) holds the
+proof's steps. It is never compiled, and only proofs call it. A
+recursive lemma is a proof by induction, so it must be shown to
+terminate.</p>
+<pre class="strata">lemma double_le(a: Int, b: Int)
+  requires a &lt;= b
+  ensures a + a &lt;= b + b</pre>
+<p>The statements of a proof:</p>
+<ul>
+<li><code>assert e by lemma(args)</code> and
+<code>assert e by { steps }</code>: <code>e</code> is proven from the
+steps alone, and is then known. The steps are lemma calls,
+<code>assert</code>s, nested <code>assert … by</code>, <code>if</code>
+and <code>match</code> case splits, and <code>calc</code>s.</li>
+<li><code>calc { a == b; _ &lt;= c }</code>: a chain of steps, each
+proven alone. Each <code>_</code> is the right side of the step before
+it. The chain gives <code>a &lt;= c</code>.</li>
+</ul>
+<p><code>lemma</code>, <code>by</code> and <code>calc</code> are
+contextual keywords: <code>lemma</code> before a definition's name,
+<code>by</code> after an <code>assert</code>'s condition, and
+<code>calc</code> before <code>{</code> at the start of a statement.
+Proofs compile to nothing, and views hide them by default. See <a
+href="/docs/verification.html#lemmas-and-written-proofs">Verification</a>.</p>
+<h2 id="errors">Errors</h2>
+<ul>
+<li>Each operator works only on its own type. <code>except</code> on an
+<code>Option</code>, or <code>or</code> on a <code>Result</code>, is an
+error. A <code>Result[Option[T], E]</code> therefore reads one way:
+<code>load(k) except None or default</code> handles the error, then the
+missing value.</li>
+</ul>
+<h2 id="tasks">Tasks</h2>
+<p>A task handle stays in its scope. A scope can't return one, a task
+can't hold another task's handle, and a handle can't be stored in a
+variable declared outside the scope.</p>
+<p>A fault in a task (an index out of range, a broken contract) ends the
+program immediately, as anywhere else. Nothing catches it, and the other
+tasks stop too, so a thread waiting for what the failed task would have
+sent doesn't hang. The call stack shows where the task was started and
+where it failed: <code>main -&gt; spawn -&gt; pick</code>. Under
+<code>strata test</code>, the fault fails only that test: the test's
+other tasks stop at their next wait, and the next test runs.</p>
+<p><strong>A deadlock is a panic.</strong> A deadlock is reached when
+every task is waiting (in a <code>recv</code>, <code>send</code>,
+<code>select</code>, <code>await</code>, at the end of a
+<code>scope</code>, or in a virtual clock's sleep) and no wait can end
+on its own. A real clock's sleep or <code>after</code> timer can end on
+its own, so it doesn't count. The program stops and reports what each
+task is waiting on, and where:
+<code>deadlock: every task is waiting, so none can go on: main waits in the end of a </code>scope<code>, at main; a task waits in </code>recv<code>, at main -&gt; spawn -&gt; Receiver.recv; …</code>.
+Under <code>strata test</code>, the test fails with that report. A task
+reading the console or a file isn't waiting in this sense, since it can
+proceed on its own.</p>
+<p>A <code>scope</code> whose last line is a <code>spawn</code>
+(<code>scope { spawn work() }</code>) evaluates to <code>()</code>, not
+the handle. Each task runs on its own thread.</p>
+<p><strong>Channels.</strong></p>
+<ul>
+<li>Closing is explicit, once per holder. A value whose type holds a
+<code>Resource</code> (a <code>Sender</code>, std.net's
+<code>Listener</code>, or a record, tuple, list or sum holding one)
+carries the duty to close it: on every path out of the block that made
+or received it, the block closes it (<code>tx.close()</code>, or a
+<code>Resource</code> record's own <code>close</code>), returns it, or
+moves it into a value it returns. <code>edit</code> refuses a path that
+does none, a <code>close</code> on one branch only, a <code>close</code>
+inside a loop of a value made before it, and any use after a
+<code>close</code>. A task's own blocks needn't close: its copies close
+when it ends. A parameter is borrowed: its caller holds the duty. A
+<code>Reply</code> carries none: its <code>send</code> is its close. A
+task copies each sender it captures, alone or in a record or tuple.</li>
+<li>Any number of tasks can send to and receive from one channel.
+<code>Sender[T]</code> and <code>Receiver[T]</code> are the types of the
+two ends.</li>
+</ul>
+<p><strong><code>race</code>.</strong> A cancelled task stops at its
+next wait (a <code>recv</code>, <code>send</code>, <code>await</code>,
+<code>select</code>, <code>sleep</code>, or a console's
+<code>read_line</code>), however deep in the call stack, and unwinds as
+<code>return</code> would. What it holds is dropped, nothing after the
+wait runs, and the tasks it started stop too. Code that doesn't wait
+runs to its end, so a long computation isn't interrupted halfway. The
+<code>race</code> ends once every loser has stopped, then runs the
+winner's arm. Each left side follows <code>spawn</code>'s rules: no
+<code>return</code>, <code>!</code> or <code>?</code> out of it, and a
+sender it uses is its own copy, which it must close.</p>
+<p><strong>Supervised tasks.</strong></p>
+<ul>
+<li>A handler after <code>await h</code> applies to the result:
+<code>await h except p { … }</code> is
+<code>(await h) except p { … }</code>, and <code>await h!</code> is
+<code>(await h)!</code>.</li>
+<li>When a supervised task panics, every task below it stops at its next
+wait. Its copies of senders are closed, so receivers see the channel
+end. What it held is freed, including after a division by zero or a bad
+builtin argument. Only a stack overflow or running out of memory leaves
+its memory allocated. Its siblings and the task that started it carry
+on. A panic in an ordinary task below it counts as the supervised task's
+panic.</li>
+<li>A <code>race</code> arm can be supervised the same way:
+<code>race { supervised fetch(a) as r =&gt; …, … }</code>.
+<code>r</code> is then a <code>Result[T, Panic]</code>, and a panic is
+that arm's result.</li>
+<li><code>supervised</code> is a keyword only directly before
+<code>spawn</code> and at the start of a <code>race</code> arm. It is an
+ordinary name anywhere else.</li>
+</ul>
+<p><strong>Time.</strong> In a <code>select</code>,
+<code>clock.after(d) =&gt; …</code> is an arm that fires once
+<code>d</code> has passed on that clock since the <code>select</code>
+began. It binds nothing:
+<code>select { jobs.recv() as j =&gt; run(j), clock.after(ms(100)) =&gt; flush() }</code>.
+Any <code>Clock</code> works, so a test can pass a clock whose time it
+controls (one that stands still, or runs faster), and its
+<code>after</code> arms and <code>sleep</code> follow that time.</p>
+<p>A virtual clock's sleeps end in deadline order, each once everything
+else is waiting. Timer tests are therefore exact and take no real
+time.</p>
+<p>std has no stopped clock, so a test that needs one writes its own
+mock of <code>Clock</code>. It takes a few lines:</p>
+<pre class="strata">/// The time on a receipt, in seconds.
+fn stamp(clock: Clock) -&gt; String {
+  f&quot;at {clock.now().value / 1000000000} s&quot;
+}
+
+/// A clock stopped at one time.
+mock StoppedClock = { at: Instant }
+
+// (`sleep` is left out: a mock&#39;s missing methods are generated)
+impl Clock for StoppedClock {
+  fn now(self) -&gt; Instant {
+    self.at
+  }
+}
+
+test &quot;a receipt shows the time&quot; {
+  clock := StoppedClock { at: Instant(seconds(5).value) }
+  assert stamp(clock) == &quot;at 5 s&quot;
+}</pre>
+<h2 id="built-in-types">Built-in types</h2>
+<table>
+<thead>
+<tr>
+<th>Type</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Int</code>, <code>Float</code>, <code>Bool</code>,
+<code>String</code></td>
+<td><code>Int</code> is arbitrary-precision, like Python's: a machine
+integer while it fits and a big integer when it doesn't, literals
+included. <code>Float</code> is never NaN or infinite; an operation
+whose result would be is a fault (<code>1e308 * 10.0</code>). Where that
+can't be ruled out, for example in code that runs other programs'
+arithmetic, <code>checked_add</code>, <code>checked_sub</code>,
+<code>checked_mul</code>, <code>checked_div</code>,
+<code>checked_rem</code> and <code>checked_sqrt</code> return an
+<code>Option[Float]</code>, and <code>checked_floor</code>,
+<code>checked_ceil</code> and <code>checked_round</code> an
+<code>Option[Int]</code>, with <code>None</code> in place of the fault.
+Ints and Floats never mix implicitly (<code>float(n)</code>,
+<code>round(x)</code>)</td>
+</tr>
+<tr>
+<td><code>Real</code></td>
+<td>exact rationals, core.real's record
+<code>{ num: Int, den: Positive }</code> in lowest terms. The checker
+refuses one built from its parts (<code>Real { num: 2, den: 4 }</code>)
+or a part assigned outside core.real, so <code>==</code>, hashing and
+<code>Dict</code> keys are structural. The checker writes each decimal
+literal as <code>Real { num: 1, den: 10 }</code> (from the
+<code>Float</code>'s shortest digits, so a literal of more than 17
+significant digits is read as its nearest <code>Float</code> first) and
+each integer literal where a <code>Real</code> is wanted as
+<code>Real { num: n, den: 1 }</code>. The code generator makes a literal
+a constant block and calls core.real's <code>real_add</code>,
+<code>real_mul</code>, <code>real_cmp</code> … for the operators, a
+result of one put on the stack or into the variable it is assigned to;
+core.real has no call-stack frames. A division checks its divisor
+("division by zero") unless <code>verify</code> proved it nonzero.
+<code>verify</code> encodes a <code>Real</code> as an SMT
+<code>Real</code> (<code>floor</code> is <code>to_int</code>) everywhere
+but in core.real, whose own functions see the record and are proven. A
+decimal literal pattern is <code>where it == 0.5</code>, written back as
+<code>0.5</code>. <code>%</code> is Euclidean, as on <code>Int</code>.
+<code>{x:.2}</code> rounds ties to even, as on <code>Float</code>. The
+fuzzer makes a <code>Real</code> as an <code>Int</code> over a
+<code>Positive</code>, reduced. <code>std.json</code>'s and
+<code>std.toml</code>'s <code>Number</code> hold a <code>Real</code>
+(beside <code>Integer(Int)</code>): read exactly, written with the
+shortest digits that are exact (<code>Real.number_text</code>); writing
+a <code>Real</code> a double can't give back exactly
+(<code>Real.fits_double</code>: <code>1/3</code>, too many digits, past
+the range) is an error, and <code>-0.0</code> reads as <code>0.0</code>.
+<code>std.sqlite</code> stores a <code>Real</code> as its text
+(<code>Row.real</code> reads it back), the ORM's <code>Real</code>
+columns are <code>TEXT</code></td>
+</tr>
+<tr>
+<td><code>I8</code> … <code>I64</code>, <code>U8</code> …
+<code>U64</code></td>
+<td>Fixed-width machine integers, each a separate type compiled to its
+own width (<code>U32</code> is an LLVM <code>i32</code>). Arithmetic
+wraps: each operation
+(<code>+ - * / % &amp; | ^ &lt;&lt; &gt;&gt;</code>, <code>-x</code>)
+computes the <code>Int</code> result, then takes it modulo 2^width
+(two's complement for the signed types). <code>/</code> and
+<code>%</code> are Euclidean, as on <code>Int</code>. A shift by the
+width or more gives 0, or -1 for <code>&gt;&gt;</code> of a negative
+number. They never mix with <code>Int</code> or with each other:
+<code>x + n</code> with <code>x: U32</code> and <code>n: Int</code> is
+an error. Convert with <code>x.to_int()</code>, <code>n.to_u32()</code>
+(<code>n</code> must fit; <code>verify</code> proves it or a run-time
+check enforces it) or <code>n.wrap_u32()</code> (<code>n</code> modulo
+2^32). An integer literal is an <code>Int</code> unless its context
+makes it a sized integer: an annotation (<code>let b: U8 = 200</code>),
+a parameter, a result, a field, a list of them, or the other operand of
+an operator (<code>x + 1</code>, <code>x &gt;&gt; 3</code>). It must fit
+(<code>let b: U8 = 300</code> is an error). <code>verify</code> models
+them as integers in their range with every operation wrapped, so it
+finds where an <code>ensures</code> breaks on overflow
+(<code>x + 1 &gt; x</code> fails for <code>x = 255</code>)</td>
+</tr>
+<tr>
+<td><code>()</code></td>
+<td>the unit type, for "no meaningful value". It plays the role of
+Python's <code>None</code> as a type</td>
+</tr>
+<tr>
+<td><code>Option[T]</code></td>
+<td><code>None</code> or <code>Some(x)</code>: a value that may be
+absent</td>
+</tr>
+<tr>
+<td><code>Result[T, E]</code></td>
+<td><code>Ok(x)</code> or <code>Err(e)</code>: the outcome of an
+operation that may fail</td>
+</tr>
+<tr>
+<td><code>List[T]</code></td>
+<td>an ordered sequence backed by a growable array,
+<code>[1, 2, 3]</code>. Changed with <code>mut xs.push(x)</code>,
+<code>pop</code>, <code>insert</code>, <code>remove</code>,
+<code>clear</code>, <code>sort</code>, <code>sort_by</code>,
+<code>reverse</code>. <code>xs.sorted()</code> and
+<code>xs.reversed()</code> return new lists</td>
+</tr>
+<tr>
+<td><code>(A, B, …)</code></td>
+<td>tuples, <code>(word, 3)</code>, destructured with
+<code>(w, n) := …</code> and accessed with <code>t.0</code></td>
+</tr>
+<tr>
+<td><code>Dict[K, V]</code></td>
+<td>a hash map: <code>Dict { "a": 1, "b": 2 }</code>,
+<code>Dict[String, Int] {}</code>, <code>dict(pairs)</code> from a list
+of pairs. <code>get</code>, <code>keys</code>, <code>values</code>,
+<code>items</code>. Changed with <code>mut d.insert(k, v)</code>,
+<code>mut d.remove(k)</code>, <code>mut d.clear()</code>. A JSON object
+when the keys are strings</td>
+</tr>
+<tr>
+<td><code>Set[T]</code></td>
+<td>a hash set: <code>Set { 1, 2 }</code>, <code>Set[Int] {}</code>,
+<code>set(xs)</code> from a list. <code>union</code>,
+<code>intersection</code>, <code>difference</code>,
+<code>to_list</code>. Changed with <code>mut s.insert(x)</code>,
+<code>mut s.remove(x)</code>, <code>mut s.clear()</code></td>
+</tr>
+</tbody>
+</table>
+<p><code>+</code> adds numbers and concatenates strings and lists
+(<code>"a" + "b"</code>, <code>[1] + [2]</code>).</p>
+<p><strong>Bit operations.</strong> <code>&amp;</code>, <code>|</code>
+and <code>^</code> work bitwise on <code>Int</code>s as infinitely
+sign-extended two's complement, as in Python: <code>-1 &amp; x</code> is
+<code>x</code>, big integers included. <code>a &lt;&lt; n</code> is
+<code>a</code> times 2^n, and <code>a &gt;&gt; n</code> is
+<code>a</code> divided by 2^n, rounded down (<code>-5 &gt;&gt; 1</code>
+is <code>-3</code>). A negative <code>n</code> is a fault, which
+<code>verify</code> looks for. Precedence follows Rust and Python, all
+tighter than comparisons: <code>|</code>, then <code>^</code>, then
+<code>&amp;</code>, then the shifts, then <code>+</code> and
+<code>-</code>. So <code>x &amp; 255 == x</code> is
+<code>(x &amp; 255) == x</code>. The printer parenthesizes a bit
+operation inside a comparison, <code>(x &amp; 255) == x</code>, because
+C, and so most readers, binds <code>==</code> first. In a refinement or
+a <code>where</code> pattern, where <code>|</code> separates union
+members or pattern alternatives, a bitwise or must be parenthesized
+(<code>where (it | 1) == 3 | 0</code>).</p>
+<p><strong>Strings</strong> are UTF-8. A string isn't counted or indexed
+directly; the unit is always named: <code>s.bytes()</code>,
+<code>s.code_points()</code> or <code>s.graphemes()</code>. These are
+iterators (<code>len(s.graphemes())</code>,
+<code>s.graphemes()[i]</code>; see Iterators), and <code>len(s)</code>,
+<code>s[i]</code> and <code>s[a..b]</code> produce errors that say
+so.</p>
+<ul>
+<li>Escapes in a literal (and an f-string's text): <code>\n</code>,
+<code>\t</code>, <code>\r</code>, <code>\0</code>, <code>\"</code>,
+<code>\\</code>, <code>\x41</code> (two hex digits, up to
+<code>\x7F</code>) and <code>\u{e9}</code> (one to six hex digits, a
+Unicode scalar value). Any other backslash is kept as written, so a
+regex's <code>"\d+"</code> needs no doubling.</li>
+<li>Positions in a string are byte offsets.
+<code>index_of(s, sub)</code> returns one, and
+<code>byte_slice(s, a, b)</code> cuts at byte offsets in constant time.
+The offsets are clamped to the string, and an offset inside a character
+moves back to the character's start. <code>byte_len(s)</code> is the
+length in bytes.</li>
+<li>String functions don't fail. <code>split(s, "")</code> splits at
+every character (<code>["", "a", "b", ""]</code>),
+<code>replace(s, "", x)</code> puts <code>x</code> around every
+character, and <code>repeat(s, n)</code> with <code>n &lt; 1</code> is
+<code>""</code>.</li>
+<li>Other string functions: <code>chars</code>, <code>contains</code>,
+<code>starts_with</code>, <code>ends_with</code>, <code>split</code>,
+<code>join</code>, <code>lines</code>, <code>trim</code>,
+<code>replace</code>, <code>repeat</code>, <code>reverse</code>,
+<code>to_upper</code>, <code>to_lower</code>, <code>is_digit</code>,
+<code>is_alpha</code>, <code>is_space</code>, <code>ord</code>,
+<code>chr</code>, <code>parse_int</code>, and <code>matches</code>
+(regex).</li>
+<li>JSON is provided by <code>std.json</code>. A type that derives
+<code>Json</code>, or a built-in type, is written with
+<code>x.to_json()</code> and <code>stringify</code>.</li>
+<li><code>float_bits</code> and <code>float_from_bits</code> convert a
+float to its IEEE 754 bits as an <code>Int</code>, and back.
+<code>float_from_bits</code> returns <code>None</code> for a NaN's
+bits.</li>
+</ul>
+<p><strong>f-strings</strong> interpolate any expression, formatted by
+<code>to_string</code> (<code>Display</code>, below):
+<code>f"{name} has {len(xs)} items"</code>. <code>{{</code> and
+<code>}}</code> are literal braces. A <strong>format spec</strong>
+follows a <code>:</code>, as in Python:
+<code>[[fill]align][+][0][width][.precision]</code>.</p>
+<ul>
+<li><code>{price:.2}</code> gives two decimal places, or keeps at most 2
+characters of a <code>String</code>.</li>
+<li><code>{name:&lt;12}</code>, <code>{n:&gt;5}</code> and
+<code>{title:*^20}</code> pad to a width. Numbers align right by default
+and everything else left.</li>
+<li><code>{n:05}</code> pads with zeros after the sign.</li>
+<li><code>{delta:+}</code> always shows the sign.</li>
+<li>A spec that doesn't suit the type is a check error.</li>
+</ul>
+<p><strong>Showing values: <code>Debug</code> and
+<code>Display</code>.</strong> Every type implements both traits
+implicitly.</p>
+<ul>
+<li><code>Debug</code> (<code>debug(x)</code>, <code>x.debug()</code>)
+writes a value as code: <code>Some("hi")</code>,
+<code>Point { x: 1, y: 2 }</code>, <code>[1, 2]</code>,
+<code>(1, "a")</code>, <code>Dict { "a": 1 }</code>,
+<code>Set { 1, 2 }</code>, <code>UserId(7)</code>, with strings
+quoted.</li>
+<li><code>Display</code> (<code>to_string(x)</code>,
+<code>x.to_string()</code>) is what <code>print</code> and f-strings
+show. A <code>String</code> displays as its text and anything else as
+its <code>debug</code> form. Parts inside a list, record or other value
+are shown with <code>debug</code>, as Python's <code>str</code> of a
+list uses <code>repr</code>, so <code>["a b"]</code> and
+<code>["a", "b"]</code> stay distinct.</li>
+</ul>
+<p>A type can replace either with its own impl, which is then used
+everywhere the type is shown, nested values included:</p>
+<pre class="strata">impl Display for Money { fn to_string(self) -&gt; String { f&quot;${self.cents / 100}.{self.cents % 100:02}&quot; } }
+impl Debug for Secret { fn debug(self) -&gt; String { &quot;Secret { key: *** }&quot; } }
+print(Money { cents: 1234 })       // $12.34
+print([Money { cents: 5 }])        // [Money { cents: 5 }]: parts by their `debug`
+print(Some(Secret { key: &quot;k&quot; }))   // Some(Secret { key: *** })</pre>
+<p><strong>Order.</strong> <code>compare(a, b)</code> is the order
+<code>sort</code> uses, on any two values of the same type. It returns
+-1 when <code>a</code> comes first, 0 when they are equal, and 1 when
+<code>b</code> comes first. Generic code, including
+<code>std.collections</code>, orders by <code>compare</code>, because
+<code>&lt;</code> and the other comparison operators work only on
+numbers, strings and types that implement <code>Ord</code> (see <a
+href="#operators">Operators</a>). The order is:</p>
+<ul>
+<li>numbers by value, strings by bytes</li>
+<li>a <code>distinct</code> value as its underlying value</li>
+<li>variants in declaration order, then field by field</li>
+<li>tuples, records and lists element by element, with a shorter list
+first</li>
+</ul>
+<p><code>xs = take(xs, n)</code> (or <code>o.f = take(o.f, n)</code>)
+changes the list in place when nothing else holds it, like
+<code>xs[i] = v</code>. It drops the elements past <code>n</code>, so a
+list used as a stack or heap shrinks without a copy.</p>
+<p>All values are immutable. A <code>mut</code> variable changes through
+its methods (<code>mut d.insert(k, v)</code>,
+<code>mut s.remove(x)</code>), and a copy held elsewhere keeps the old
+value.</p>
+<p>Dicts and sets are hash tables with no defined order. Iterating one
+(<code>for</code>, <code>keys</code>, <code>values</code>,
+<code>items</code>, <code>to_list</code>) or printing it gives the
+entries in table order, which may change whenever the implementation
+does. Nothing should depend on it; sort the keys when order matters.
+Hashing is deterministic, so a program behaves the same on every run.
+Equality is by content
+(<code>Dict { "a": 1, "b": 2 } == Dict { "b": 2, "a": 1 }</code>). Where
+dicts or sets are themselves ordered (<code>&lt;</code>,
+<code>sort</code>, a set of sets), they compare as their sorted
+entries.</p>
+<p><code>len</code>, <code>contains</code>, <code>get</code>,
+<code>insert</code>, <code>remove</code>, <code>sum</code>,
+<code>min</code>, <code>max</code> and <code>abs</code> work on every
+type where they make sense. <code>strata builtins</code> lists every
+builtin with its signature. <code>strata view NAME</code>
+(<code>view insert</code>, <code>view Dict</code>) shows one with its
+doc, which ends with its cost: "Cost: O(1) amortized in place: in the
+statement <code>d = insert(d, k, v)</code> when nothing else holds
+<code>d</code>; O(n) otherwise (a copy ...)". See
+<code>examples/builtins.strata</code>.</p>
+<p><strong>Iterators.</strong> A <code>for</code> loop over an iterator
+works on its own copy of the iterator, so <code>c</code> is unchanged
+afterwards. It supports <code>break</code>, <code>continue</code> and
+patterns like any <code>for</code>. Generic code asks for the trait:
+<code>fn collect[T, I: Iterator[T]](it: I) -&gt; List[T]</code>.
+<code>verify</code> can't prove such a loop terminates, as it can for a
+list, because the iterator may never return <code>None</code>.</p>
+<p>An iterator that always ends also implements
+<code>FiniteIterator</code>, a subtrait whose <code>len</code> is the
+number of elements <code>next</code> will still return:</p>
+<pre class="strata">trait FiniteIterator[T]: Iterator[T] {
+  fn len(self) -&gt; Natural
+  fn fold[B](self, init: B, f: (B, T) -&gt; B) -&gt; B   // given
+  fn to_list(self) -&gt; List[T]                      // given
+}</pre>
+<p><code>verify</code> proves that a <code>for</code> loop over a
+<code>FiniteIterator</code> terminates, as it does for a list. It relies
+on <code>len</code>, which it does not check. Over an iterator that may
+be unbounded, it reports that the loop may not terminate.
+<code>fold</code> exists only on finite iterators, since on an unbounded
+one it would never return (<code>fold</code> needs a
+<code>FiniteIterator</code>: <code>N</code> is an <code>Iterator</code>
+but not a <code>FiniteIterator</code>).</p>
+<p>Every iterator has <code>map</code>, <code>filter</code> and
+<code>enumerate</code> (<code>enumerate(it)</code> or
+<code>it.enumerate()</code>, pairing each element with its index as
+<code>(i, x)</code>). They are lazy: each returns another iterator that
+does the work as the loop asks for elements, so they work on unbounded
+iterators too. A list's <code>enumerate</code> is the list builtin and
+returns a list. A finite iterator stays finite when mapped, filtered or
+enumerated; a filtered one's <code>len</code> counts the elements kept.
+A function passed to them must terminate, like the code around it.
+<code>verify</code> follows a lambda's calls from the function it is
+written in (<code>it calls spin, which may not terminate</code>), which
+is how it proves that <code>fold</code> over a mapped and filtered
+finite iterator terminates.</p>
+<pre class="strata">type Naturals = { at: Int }   // impl Iterator[Int]: 0, 1, 2, … without end
+
+squares := Naturals { at: 0 }.filter(n -&gt; n % 2 == 0).map(n -&gt; n * n)
+for s in squares {
+  if s &gt; 100 { break }
+  print(s)                     // 0, 4, 16, 36, 64, 100
+}
+Count { at: 0, end: 5 }.map(n -&gt; n + 1).fold(0, (a, b) -&gt; a + b)   // 15</pre>
+<p>On a list, <code>xs.map(f)</code>, <code>filter</code> and
+<code>fold</code> are the list builtins and return lists.</p>
+<p>A comprehension over an iterator is a lazy iterator, so it can be
+unbounded, and it is finite when its source is. Set and dict
+comprehensions collect a finite one.</p>
+<pre class="strata">odd_squares := [n * n for n in Naturals { at: 0 } where n % 2 == 1]   // 1, 9, 25, … on demand
+[x * 2 for x in Count { at: 0, end: 4 }].to_list()                    // [0, 2, 4, 6]
+Set { x % 2 for x in Count { at: 0, end: 4 } }                        // Set { 0, 1 }</pre>
+<p>Lists, sets and dicts are not iterators (their <code>map</code> and
+<code>filter</code> are the list builtins), but <code>iter()</code>
+returns a finite one: the prelude's <code>ListIter</code>, over a list's
+or set's elements or a dict's entries in table order. A range is a list,
+so <code>(0..n).iter()</code> works too.</p>
+<pre class="strata">fn total[I: FiniteIterator[Int]](it: I) -&gt; Int { it.fold(0, (a, b) -&gt; a + b) }
+
+total([3, 1, 2].iter())                  // 6
+total((0..5).iter())                     // 10
+for (k, v) in d.iter() { … }             // a dict&#39;s entries, in no set order</pre>
+<p>A string is not an iterator either. Its units are always named, and
+each is a finite iterator:</p>
+<pre class="strata">s := &quot;héllo 👋🏽&quot;
+s.bytes()          // its UTF-8 bytes, 0 to 255: 104, 195, 169, …
+s.code_points()    // its code points (Unicode scalar values): 104, 233, …, 128075, 127997
+s.graphemes()      // its grapheme clusters (UAX #29), as strings: &quot;h&quot;, &quot;é&quot;, …, &quot;👋🏽&quot;
+s.graphemes().len()                                   // 7
+[chr(c) for c in s.code_points() where c &gt; 127]       // lazily: &quot;é&quot;, &quot;👋&quot;, &quot;🏽&quot;</pre>
+<p>Each walks the string once. <code>bytes()</code> and
+<code>code_points()</code> are defined in the prelude and decode the
+UTF-8 bytes; the only native operations are <code>byte_len</code> and
+<code>byte_at</code>. <code>graphemes()</code> comes from
+<code>std.unicode</code>, which is loaded only for programs that call
+it. It implements Unicode 16.0's extended grapheme clusters, including
+combining marks, emoji sequences, flags, Hangul syllables and Indic
+conjuncts, and passes every case of Unicode's GraphemeBreakTest.txt.</p>
+<p>A finite iterator supports the list syntax for length, indexing and
+slicing: <code>len(it)</code>, <code>it[i]</code> (<code>at</code>,
+which requires <code>i</code> in range), <code>get(it, i)</code>,
+<code>it[a..b]</code>, <code>it[a..]</code>. Slicing is lazy
+(<code>drop</code> then <code>take</code>), and <code>join</code>
+collects a finite iterator of strings. Every iterator has
+<code>take(n)</code>, which is finite even on an unbounded iterator, and
+<code>drop(n)</code>. Each walks the iterator from the start, so
+indexing is O(i).</p>
+<pre class="strata">s := &quot;héllo 👋🏽!&quot;
+len(s.graphemes())                  // 8   (len(s.bytes()) is 16)
+s.graphemes()[6]                    // &quot;👋🏽&quot;
+join(s.graphemes()[1..3], &quot;&quot;)       // &quot;él&quot;
+Naturals { at: 0 }.drop(3).take(4)  // 3, 4, 5, 6</pre>
+<p>Not supported: nested comprehensions whose inner source is an
+iterator, and generators.</p>
+<h2 id="foreign-functions-extern-c">Foreign functions:
+<code>extern c</code></h2>
+<p>A C function is declared with <code>extern c fn</code>: a signature
+with contracts and no body. A pointer that C hands out is declared with
+<code>extern c type</code>. <code>examples/fuzzy</code> uses its own C
+file and libm this way:</p>
+<pre class="strata">extern c fn edit_distance(a: String, b: String) -&gt; I32
+  ensures it &gt;= 0
+
+/// libm&#39;s cube root.
+extern c fn cbrt(x: Float) -&gt; Float
+
+/// The fewest single-character edits that turn `a` into `b`.
+pub fn distance(a: String, b: String) -&gt; Natural {
+  edit_distance(a, b).to_int()
+}</pre>
+<pre class="toml"># strata.toml: the C the declarations are linked to
+[native]
+sources = [&quot;c/text.c&quot;]   # the package&#39;s own C files
+libs = [&quot;m&quot;]             # libraries (-lm)
+include_dirs = []        # folders of headers the C files include (-I)
+lib_dirs = []            # folders the libraries are in (-L, and searched at run time)</pre>
+<p>Paths are relative to the package's folder, or absolute.
+<code>compiler/strata.toml</code>, for example, links LLVM's C library
+from Homebrew's <code>/opt/homebrew/opt/llvm</code>.</p>
+<ul>
+<li><p><strong>Types that cross.</strong> The sized integers
+(<code>I8</code> … <code>I64</code>, <code>U8</code> … <code>U64</code>,
+C's <code>int8_t</code> … <code>uint64_t</code>), <code>Float</code>
+(<code>double</code>), <code>Bool</code>, <code>String</code> (copied in
+each direction as a NUL-terminated string), <code>()</code>
+(<code>void</code>, as a result), <code>extern c type</code> handles,
+and <code>Option</code> of a handle (a pointer that may be NULL, as
+<code>None</code>). <code>Int</code> doesn't cross, since its size isn't
+fixed. A <code>mut</code> parameter is an out-pointer
+(<code>mut db: Option[Sqlite3]</code> is a <code>sqlite3 **</code>),
+copied in and back out after the call, like any <code>mut</code>. A
+<code>String</code> can't be <code>mut</code>.</p></li>
+<li><p><strong>Handles.</strong> A handle
+(<code>extern c type Sqlite3</code>) is a type with no constructor and
+no contents. Only C creates one, and Strata code passes it back. Strata
+doesn't reference-count or free it; C frees it through a function you
+call. Two handles are equal when they are the same pointer. A C function
+that returns NULL where a handle is declared is a fault; declare that
+result <code>Option[Sqlite3]</code>.</p></li>
+<li><p><strong>Checks at the boundary.</strong> Arguments are checked
+against their types (an <code>I8</code> is in range) and the
+<code>requires</code> before the call, and the result against its type
+and the <code>ensures</code> after it. A string containing a NUL
+character can't be passed, since C would read it as the end.</p></li>
+<li><p><strong>The name is the C symbol</strong>, so an extern function
+can't be renamed. Wrap it instead.</p></li>
+<li><p><strong>Only its own module calls it.</strong> Extern definitions
+are never <code>pub</code>, and other modules, submodules included,
+can't call them. The declaring module exposes its own functions to the
+rest of the program, or a capability for anything that touches the
+outside world, so signatures still show what code can touch.</p></li>
+<li><p><strong>Contracts are assumed.</strong> <code>verify</code> never
+proves foreign code. A foreign function's contract
+(<code>ensures it &gt;= 0</code>) is assumed at each call, and the
+calling code is verified like any other; fuzzing runs the compiled code,
+C included. Since nothing proves the contract, compiled programs check
+it at each call.</p></li>
+<li><p><strong>Calls that wait: <code>blocking</code>.</strong> A C
+function that may wait (a read, a sleep, a lock, SQLite's
+<code>sqlite3_step</code>) is marked <code>blocking</code> after its
+contract, as <code>noalloc</code> and <code>terminates</code> are. A
+task's call to it runs on one of up to 8 helper threads while the task
+is parked, so the other tasks on its carrier go on. Such a call costs a
+hand-off to a helper and back, about 5 to 50 µs, and can't be cancelled:
+the task waits for it to return. An unmarked call runs on the carrier
+and holds it for as long as it takes. A marked function takes at most 8
+integer or pointer arguments and 8 <code>Float</code>s, and a
+<code>String</code> it gives is copied on the helper thread. Only an
+<code>extern c</code> function can be <code>blocking</code>.</p>
+<pre class="rust">extern c fn sqlite3_step(stmt: Sqlite3Stmt) -&gt; I32
+  blocking</pre></li>
+<li><p><strong>C calls work everywhere code runs:</strong> in
+<code>strata build</code>, and in <code>strata run</code> and
+<code>strata test</code> through the JIT, which compiles the
+<code>[native]</code> sources into a library with clang and loads it.
+The C standard library (<code>strlen</code>, …) needs no
+<code>[native]</code> section.</p></li>
+<li><p><strong>A native module's capability</strong> is requested like
+any other. <code>main</code> and tests name it
+(<code>fn main(sqlite: Sqlite)</code>), its functions receive it as
+<code>self</code> (<code>sqlite.open(path)</code>), and the program is
+linked with the package's <code>[native]</code> libraries. std's native
+libraries are the system's: std.sqlite calls macOS's libsqlite3.
+<code>strata build</code> links it into the executables that use it,
+against a stub (<code>compiler/c/libsqlite3.tbd</code>) so no SDK is
+needed, and <code>strata run</code> and <code>strata test</code> load it
+for the JIT. std's precompiled library excludes the code that calls C,
+so programs that don't use it don't link it.</p></li>
+</ul>
+<p>Not supported: linking a dependency's <code>[native]</code> C into
+the programs that use it, passing structs by value, callbacks, buffers
+(so std.sqlite has no blobs), and languages other than C, Python, Rust
+and TypeScript.</p>
+<h2 id="foreign-functions-extern-python">Foreign functions:
+<code>extern python</code></h2>
+<p>A Python function is declared with
+<code>extern python "MODULE" fn</code>, followed by a signature with
+contracts and no body. <code>MODULE</code> is the Python module that
+defines it. Values cross as JSON through the derived <code>Json</code>
+trait (std.json), so parameter and result types must have a JSON form:
+<code>Int</code>, <code>Float</code>, <code>Bool</code>,
+<code>String</code>, <code>List</code>, <code>Option</code>,
+<code>Dict[String, V]</code>, records and unions that derive
+<code>Json</code>, and aliases of those. <code>examples/python</code>
+calls <code>text_utils.py</code>, which sits next to its
+strata.toml:</p>
+<pre class="strata">from std.python use PythonError
+
+/// A post summed up (Python builds the `Card` as a dict).
+extern python &quot;text_utils&quot; fn summary(post: Post) -&gt; Result[Card, PythonError]
+
+/// Text tools, in Python.
+pub capability TextTools {
+  fn card(post: Post) -&gt; Result[Card, PythonError] {
+    summary(post)
+  }
+}</pre>
+<pre class="toml"># strata.toml (both optional)
+[python]
+executable = &quot;python3&quot;   # the Python to run (default: python3 on the PATH)
+path = [&quot;py&quot;]            # where its modules are, relative to the package (default: the package&#39;s folder)</pre>
+<ul>
+<li><p><strong>Every call returns a <code>Result</code>.</strong> The
+result type is written <code>Result[T, PythonError]</code> (std.python).
+These failures are values, never faults:</p>
+<ul>
+<li><code>Raised</code>: a Python exception, with its type's name,
+message and traceback. A failed import is reported this way too.</li>
+<li><code>WorkerFailed</code>: the worker couldn't start, or exited
+while answering.</li>
+<li><code>BadReply</code>: the result isn't a <code>T</code> (a set, a
+<code>NaN</code>, an integer beyond 2^53, a missing field, a broken
+refinement).</li>
+<li><code>NotEncodable</code>: an argument has no JSON form (an integer
+beyond 2^53).</li>
+</ul>
+<p><code>Result[(), PythonError]</code> accepts any return
+value.</p></li>
+<li><p><strong>Encoding.</strong> Arguments are encoded with
+<code>to_json</code> and passed positionally; a record becomes a dict
+with its fields and <code>"type"</code>. The return value is decoded
+with <code>T.from_json</code>, checking its refinements. Pydantic models
+or TypedDicts on the Python side therefore match the derived JSON (see
+std.json).</p></li>
+<li><p><strong>One worker per run.</strong> The first call starts
+<code>python3 -c DRIVER</code>, with a driver supplied by the runtime.
+The worker stays up for the rest of the run, imports the modules, and
+answers each call with one JSON line. Calls from several tasks take
+turns. Anything the Python code prints goes to standard error. If the
+worker exits, the call it was answering fails and the next call starts a
+new worker. Module folders are fixed as absolute paths at compile time,
+so a built executable finds them wherever it runs.</p></li>
+<li><p><strong>Only the module's capabilities call it.</strong>
+<code>extern python</code> functions are never <code>pub</code>, and
+only capabilities in the same module may call them; the module's other
+functions and tests can't. Code that reaches Python therefore takes the
+capability, which <code>main</code> and tests ask for.</p></li>
+<li><p><strong><code>verify</code> never runs Python.</strong> An
+<code>extern python</code> function is assumed (<code>≈</code>). Its
+contracts are checked at run time: <code>requires</code> before the call
+and <code>ensures</code> after it.</p></li>
+</ul>
+<p>Not supported: Python objects kept on the Python side (handles),
+keyword arguments, a Python function with a different name from its
+Strata declaration, a pool of workers, embedding libpython, and
+<code>async</code> functions.</p>
+<h2 id="foreign-functions-extern-rust">Foreign functions:
+<code>extern rust</code></h2>
+<p>A Rust function is declared with <code>extern rust "CRATE" fn</code>,
+followed by a signature with contracts and no body. <code>CRATE</code>
+is a folder with a Cargo.toml, relative to the package
+(<code>"text_tools"</code>, <code>"crates/text"</code>), or a crate of
+crates.io by name (<code>"name"</code>, <code>"name@1.2"</code>).
+<code>"text_tools::words"</code> names a module in the crate. The Rust
+function has the Strata name. Values cross as JSON, as for
+<code>extern python</code>: through the derived <code>Json</code> trait
+on the Strata side and serde on the Rust side, so the Rust parameters
+are <code>serde::Deserialize</code> and the result
+<code>serde::Serialize</code>. <code>examples/rust</code> calls the
+crate <code>text_tools/</code>, next to its strata.toml:</p>
+<pre class="strata">from std.rust use RustError
+
+/// A post summed up (Rust builds a `Card` struct).
+extern rust &quot;text_tools&quot; fn summary(post: Post) -&gt; Result[Card, RustError]</pre>
+<pre class="strata">// text_tools/src/lib.rs
+#[derive(serde::Deserialize)]
+pub struct Post { pub title: String, pub body: String, pub tags: Vec&lt;String&gt; }
+
+pub fn summary(post: Post) -&gt; Card { ... }</pre>
+<ul>
+<li><strong>How it is built.</strong> <code>strata run</code>,
+<code>strata test</code> and <code>strata build</code> write a crate
+into <code>.strata/rust</code> in the package: one
+<code>#[no_mangle] extern "C"</code> function per declaration, which
+reads the arguments from a JSON array (<code>serde_json</code>), calls
+the Rust function and writes its reply. They build it with
+<code>cargo build --release</code> into a shared library,
+<code>cargo</code> from the <code>PATH</code> or
+<code>[rust] cargo</code> in strata.toml. The first build compiles serde
+and the crates (seconds); after that cargo finds nothing to do (about 50
+ms). Without cargo, these commands fail with an error saying what to
+install. A declared function the crate lacks is cargo's compile
+error.</li>
+<li><strong>How it is called.</strong> cargo builds the crate twice
+over: a static library and a shared one. <code>strata build</code> links
+the static library into the executable (<code>-force_load</code>, then
+<code>-dead_strip</code>), together with the system libraries Rust's std
+needs (<code>-lSystem -lc</code>), through the C compiler. The
+executable runs from anywhere, with <code>.strata</code> deleted. On
+macOS, Rust's std, serde_json and the shim add about 0.5 MB to it;
+std.rust and std.json add another 0.15 MB. <code>strata run</code> and
+<code>strata test</code> load the shared library instead
+(<code>dlopen</code>) on the first call. Each call is a C call with a
+JSON string each way, and calls from several tasks run at once.</li>
+<li><strong>Every call returns a <code>Result</code>.</strong> The
+result type is written <code>Result[T, RustError]</code> (std.rust):
+<ul>
+<li><code>Failed</code>: the Rust function returned <code>Err(e)</code>,
+with <code>e.to_string()</code>. A Rust function returning
+<code>Result&lt;T, E&gt;</code> (<code>E: Display</code>) answers its
+<code>Err</code> this way; any other return type is the value.</li>
+<li><code>Panicked</code>: the function panicked. The panic is caught,
+and the next call works. Rust prints the panic to standard error.</li>
+<li><code>BadArguments</code>: the arguments aren't what the Rust
+function takes (serde's message).</li>
+<li><code>NotLoaded</code>: the library couldn't be loaded, or lacks the
+function.</li>
+<li><code>BadReply</code>, <code>NotEncodable</code>: as for
+<code>extern python</code>.</li>
+</ul></li>
+<li><strong>The same rules as <code>extern python</code>:</strong> never
+<code>pub</code>, called only from the module's capabilities, assumed by
+<code>verify</code> and never run by it, contracts checked at run
+time.</li>
+</ul>
+<p>Not supported: a dependency's <code>extern rust</code> (only the
+package's own modules are read for the crate), linking with lld (lld's
+stub of libSystem lacks what Rust's std calls, so these executables are
+linked by clang), Rust values kept on the Rust side (handles), and
+generic Rust functions.</p>
+<h2 id="foreign-functions-extern-ts">Foreign functions:
+<code>extern ts</code></h2>
+<p>A TypeScript (or JavaScript) function is declared with
+<code>extern ts "MODULE" fn</code>, followed by a signature with
+contracts and no body. <code>MODULE</code> is <code>text_utils</code>
+for <code>text_utils.ts</code> (or <code>.mts</code>, <code>.js</code>,
+<code>.mjs</code>) in the package's folder or the folders of
+<code>[ts] path</code>, else a package in their
+<code>node_modules</code>. The exported function has the Strata name.
+Values cross as JSON, as for <code>extern python</code>.
+<code>examples/ts</code> calls <code>text_utils.ts</code>:</p>
+<pre class="strata">from std.ts use TsError
+
+/// A post summed up (TypeScript builds the `Card` as an object).
+extern ts &quot;text_utils&quot; fn summary(post: Post) -&gt; Result[Card, TsError]</pre>
+<pre class="toml"># strata.toml (both optional)
+[ts]
+executable = &quot;node&quot;   # the runtime (default: node on the PATH; bun and deno work too)
+path = [&quot;ts&quot;]         # where its modules are, relative to the package (default: the package&#39;s folder)</pre>
+<ul>
+<li><strong>One worker per run</strong>, as for
+<code>extern python</code>: the first call starts
+<code>node -e DRIVER</code> (<code>bun -e</code>,
+<code>deno eval</code>), the driver a string in the runtime, answering
+each call with one JSON line. Node 22.18 and later run <code>.ts</code>
+files by stripping their types; an older Node needs <code>.js</code>. A
+function returning a promise is awaited. Calls from several tasks take
+turns. What the code prints (<code>console.log</code>) goes to standard
+error. If the worker exits, the call it was answering fails and the next
+call starts a new worker.</li>
+<li><strong>Every call returns a <code>Result</code>.</strong> The
+result type is written <code>Result[T, TsError]</code> (std.ts):
+<code>Thrown</code> (an error thrown, with its name, message and stack;
+a missing module or function too), <code>WorkerFailed</code>,
+<code>BadReply</code> (a <code>bigint</code>, <code>NaN</code>, an
+integer beyond 2^53, a wrong shape, a broken refinement),
+<code>NotEncodable</code>. <code>undefined</code> is
+<code>null</code>.</li>
+<li><strong>The same rules as <code>extern python</code>:</strong> never
+<code>pub</code>, called only from the module's capabilities, assumed by
+<code>verify</code> and never run by it, contracts checked at run
+time.</li>
+</ul>
+<p>Not supported: JavaScript objects kept on the worker's side
+(handles), a pool of workers, and embedding a JavaScript engine.</p>
+<h2 id="exporting-functions-derive-c-for-f">Exporting functions:
+<code>derive C for f</code></h2>
+<p>To let C call Strata, a trait can be derivable over functions
+(<code>derivable(Function) trait C</code>).
+<code>derive C for add</code>, with a function's name after
+<code>for</code> where a type's would go, makes <code>add</code>
+callable from C. <code>C</code> is defined in <code>std.ffi</code>:</p>
+<pre class="strata">from std.ffi use C
+
+/// The sum of two numbers.
+pub fn add(a: I32, b: I32) -&gt; I32 {
+  a + b
+}
+
+derive C for add</pre>
+<p><code>strata build --lib</code> builds the program as a shared
+library (<code>libNAME.dylib</code>, or the name given with
+<code>-o</code>). The library exports each derived function under its
+own name. A header (<code>NAME.h</code>) is written next to it,
+declaring each function after its doc:</p>
+<pre class="c">/// The sum of two numbers.
+int32_t add(int32_t a, int32_t b);</pre>
+<pre class="output">strata build calc.strata --lib                      # libcalc.dylib, calc.h
+clang -o use use.c -L. -lcalc -Wl,-rpath,@executable_path</pre>
+<ul>
+<li><p><strong>Types that cross</strong> are those of
+<code>extern c</code>, in the other direction: the sized integers,
+<code>Float</code> (<code>double</code>), <code>Bool</code>
+(<code>bool</code>), <code>String</code> (<code>const char *</code> in,
+copied; <code>char *</code> out, a copy the caller frees with
+<code>free</code>), <code>()</code> (<code>void</code>), handles
+(<code>extern c type</code>, <code>void *</code>) and
+<code>Option</code> of a handle (NULL for <code>None</code>). A function
+with any other type, or with type parameters, is rejected at the
+<code>derive</code>, which names the parameter.</p></li>
+<li><p><strong>The library starts its runtime when loaded.</strong> The
+host keeps its signal handlers and arguments. A library has no
+<code>main</code>; <code>--lib</code> leaves it out. A fault in Strata
+code ends the process, as in a program.</p></li>
+<li><p><strong>A library exports only its derived functions</strong>,
+plus <code>strata_string_free</code> (below). The program's other
+functions, std's and the runtime's are hidden, so two Strata libraries
+can be loaded in one process.</p></li>
+<li><p><strong><code>derive C for module</code></strong> derives
+<code>C</code> for every <code>pub fn</code> in the module. A function
+that can't cross is reported as an error, not skipped.</p></li>
+<li><p><strong>A derive over a function produces top-level
+definitions</strong>, since a function has no type to attach an
+<code>impl</code> to. Each <code>derived fn</code> of the trait is
+identified by its shape alone:</p>
+<ul>
+<li><p><code>derived fn export() -&gt; Self = Self</code> exports the
+function itself under its own name.</p></li>
+<li><p>A <code>derived fn</code> with parameters
+(<code>derived fn json(args: String) -&gt; String { .. }</code>) is a
+wrapper around the function, exported as <code>NAME_METHOD</code>
+(<code>add_json</code>). Its body calls the function with
+<code>Self.call(p -&gt; e)</code> or
+<code>Self.try_call(p -&gt; e)</code>, where <code>e</code> gives each
+argument and <code>p</code> is its parameter, a
+<code>Field</code>.</p></li>
+<li><p><code>derived fn h() -&gt; String { comptime ... }</code>
+produces, at compile time, the function's part of the file
+<code>NAME.h</code>. Here <code>Self</code> is the function, as a
+<code>std.typing.Type</code> of kind <code>Function</code> with its
+<code>name</code>, <code>doc</code> and <code>parameters</code>. A file
+is its parts in order, with each paragraph (up to a blank line) included
+once.</p></li>
+<li><p>A <code>derived fn</code> taking <code>self</code>
+(<code>derived fn name(self) -&gt; String { .. }</code>) is a method of
+a type the derive makes for the function (<code>Tool$add</code>, a
+record of the parameters it binds), which implements the trait. Where
+the function is used as a value, not called, it is that type's value, so
+<code>add</code> is a value of the trait: <code>std.agent</code>'s
+<code>derive Tool for add</code> puts <code>add</code> in a
+<code>List[Tool]</code>. Calls of <code>add</code> are
+unchanged.</p></li>
+</ul>
+<p><code>C</code> is therefore written in Strata, like <code>Json</code>
+(see "Derives on functions" in IDEAS.md).</p></li>
+<li><p><strong>Arguments.</strong> A derive takes arguments after its
+trait, each a word and names:
+<code>derive Tool(bind: net) for search</code>, several separated by
+<code>;</code>. They are <code>Self.clauses</code> while deriving, as a
+type derive's block clauses are. <code>bind</code> is read by the derive
+machinery itself. The parameters it names are left to the use: they are
+the fields of the type made for the function, given as
+<code>search.with(net)</code> in their order in <code>bind</code>, and
+<code>Self.call</code> passes them from <code>self</code>. A function
+with bound parameters used as a value without <code>.with</code> is an
+error: "<code>search</code> needs <code>net</code>: write
+<code>search.with(net)</code>".</p></li>
+<li><p><strong>Written above the function</strong>:
+<code>derive Tool for</code> on the line before <code>fn add(…)</code>
+derives it for that function, as <code>derive Json for</code> does for a
+type.</p></li>
+</ul>
+<h3 id="derive-python-for-f"><code>derive Python for f</code></h3>
+<p><code>derive Python for add</code> (<code>std.ffi</code>) exports
+<code>char *add_json(const char *args)</code>.</p>
+<ul>
+<li>The arguments arrive as a JSON object keyed by name. Each is decoded
+with its type's <code>Json</code>, refinements checked, and an omitted
+<code>Option</code> is <code>None</code>.</li>
+<li>The answer is <code>{"ok": RESULT}</code> or
+<code>{"error": {"kind", "message", "value"}}</code>, never a crash.
+<code>kind</code> is <code>json</code>, <code>arguments</code>,
+<code>result</code>, or <code>err</code> for the function's own
+<code>Err</code>, whose value is in <code>value</code>.</li>
+<li>The caller frees the answer with
+<code>strata_string_free</code>.</li>
+</ul>
+<p><code>strata build --lib</code> writes <code>NAME.py</code> next to
+the library. It is a typed Python module that loads the library with
+<code>ctypes</code>, with one function per derived function, a dataclass
+per record, a class per union with a subclass per variant, and errors
+raised as <code>StrataError</code>:</p>
+<pre class="python">import geo                        # geo.py and libgeo.dylib, side by side
+geo.middle(geo.Point(0.0, 0.0), geo.Point(2.0, 4.0))   # Point(x=1.0, y=2.0)
+geo.divide(1, 0)                  # raises StrataError(&quot;err&quot;, &quot;ByZero&quot;, {&quot;type&quot;: &quot;ByZero&quot;})</pre>
+<p>Not supported: <code>derive Rust</code> (the same
+<code>NAME_json</code> export with another file), static libraries,
+<code>mut</code> parameters, and callbacks.</p>
+<h3
+id="derive-typescript-for-f"><code>derive TypeScript for f</code></h3>
+<p><code>derive TypeScript for clamp</code> (<code>std.ffi</code>)
+exports <code>clamp_json</code>, the same JSON export as
+<code>derive Python</code>. <code>strata build --target wasm32</code>
+builds a WebAssembly module, <code>NAME.wasm</code>, that exports it,
+and writes <code>NAME.ts</code> next to the module. <code>NAME.ts</code>
+loads the module with the standard WebAssembly API, so it runs in Node,
+Bun, Deno and browsers, with no native code. It has one typed function
+per derived function, an interface per record, a union type per union
+(variants tagged by <code>"type"</code>, as their JSON is), and errors
+thrown as <code>StrataError</code>. <code>examples/wasm</code> holds a
+module and a test:</p>
+<pre class="ts">import { clamp, summary, StrataError } from &quot;./stats.ts&quot;;   // stats.ts and stats.wasm, side by side
+clamp(15, 0, 10);        // 10
+summary([3, 9, 6]);      // { type: &quot;Summary&quot;, count: 3, mean: 6, best: 9 }
+summary([]);             // throws StrataError: kind &quot;err&quot;, value &quot;no scores&quot;
+clamp(1, 10, 0);         // throws StrataError: kind &quot;fault&quot; (`requires lo &lt;= hi` broken)</pre>
+<ul>
+<li><strong>How the module is built.</strong>
+<ul>
+<li>The program, the std code it uses and core.rt are compiled by LLVM
+for wasm64. That is the same IR as a native build, with 8-byte
+pointers.</li>
+<li>runtime.c is compiled without its threads, files and processes
+(<code>STRATA_WASM</code>). <code>runtime/wasm.c</code> provides the few
+C library functions the runtime needs: memory over
+<code>memory.grow</code>, formatting, and the host's imports.</li>
+<li><code>wasm-ld</code> links these, keeping what the exports
+reach.</li>
+<li><code>wasm-opt</code> lowers the module to a 32-bit memory
+(<code>--memory64-lowering</code>, as Emscripten's
+<code>MEMORY64=2</code> does). Pointers stay 8 bytes in memory, so the
+module runs where memory64 doesn't: Node 22, Bun and Safari.</li>
+<li>The build needs Homebrew's <code>llvm</code>, <code>lld</code> and
+<code>binaryen</code> (<code>STRATA_WASM_CLANG</code>,
+<code>STRATA_WASM_LD</code> and <code>STRATA_WASM_OPT</code> name
+others), and takes about 3 s.</li>
+</ul></li>
+<li><strong>What it costs.</strong> A module exporting one small
+function is about 97 KB (34 KB gzipped). A call takes about 15 µs from
+TypeScript, most of it in the JSON export: the same
+<code>add_json</code> called natively from C takes 12 µs.</li>
+<li><strong>The host.</strong> The module imports only five functions,
+which <code>NAME.ts</code> provides: output (to <code>console</code>),
+float text and parsing, and the end of a faulting call. Any other import
+is a fault when called.</li>
+<li><strong>Faults.</strong> A broken <code>requires</code> or another
+fault throws <code>StrataError</code> with <code>kind</code>
+<code>"fault"</code>. The loader then starts the module again on the
+next call (fresh memory). A refinement broken by an argument is an
+<code>"arguments"</code> answer, as for <code>derive Python</code>.</li>
+</ul>
+<p>Not supported in a module: tasks, files, processes, the clock,
+<code>extern c</code>, and <code>main</code> (a module only has
+exports). A module also doesn't share std's precompiled library, so each
+module carries the std code it uses.</p>
+<h2 id="markup">Markup</h2>
+<p>Markup is an expression, read by the parser into calls to
+<code>std.web</code> and shown by <code>view</code> as markup again. The
+stored tree has only the calls.</p>
+<table>
+<thead>
+<tr>
+<th>Written</th>
+<th>Read as</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>&lt;tag attrs&gt;children&lt;/tag&gt;</code></td>
+<td><code>std.web.element("tag", [attrs], std.web.children([children]))</code></td>
+</tr>
+<tr>
+<td><code>&lt;tag attrs /&gt;</code>,
+<code>&lt;tag attrs&gt;&lt;/tag&gt;</code></td>
+<td><code>std.web.element("tag", [attrs], [])</code></td>
+</tr>
+<tr>
+<td><code>&lt;&gt;children&lt;/&gt;</code></td>
+<td><code>std.web.children([children])</code>, a
+<code>List[Html[M]]</code></td>
+</tr>
+<tr>
+<td><code>name="text"</code></td>
+<td><code>std.web.attr("name", "text")</code></td>
+</tr>
+<tr>
+<td><code>name={e}</code></td>
+<td><code>std.web.attribute("name", e)</code>: <code>e</code> is a
+<code>String</code>, an <code>Int</code>, or a <code>Bool</code> (a
+flag, left out when <code>false</code>)</td>
+</tr>
+<tr>
+<td><code>name</code></td>
+<td><code>std.web.flag("name")</code></td>
+</tr>
+<tr>
+<td><code>on_click={e}</code></td>
+<td><code>std.web.on_click(e)</code>: any attribute starting with
+<code>on_</code> is a call of the <code>std.web</code> function of that
+name, with <code>e</code></td>
+</tr>
+<tr>
+<td>text</td>
+<td>a string literal</td>
+</tr>
+<tr>
+<td><code>{e}</code></td>
+<td><code>e</code>: a <code>String</code>, an <code>Int</code>, an
+<code>Html[M]</code> or a <code>List[Html[M]]</code>
+(<code>std.web.Child</code>)</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>Markup starts at a <code>&lt;</code> where an operand goes (at the
+start of a line, or after a token that can't end an operand, such as
+<code>(</code>, <code>,</code>, <code>:=</code>, <code>-&gt;</code> or
+<code>return</code>), followed at once by a letter or <code>&gt;</code>.
+<code>a &lt; b</code> and <code>a &lt;b</code> compare.</li>
+<li>A tag is lowercase letters, digits and dashes, other than
+<code>script</code>. An attribute's name is letters, digits,
+<code>-</code>, <code>_</code>, <code>:</code> and <code>.</code>; names
+starting with <code>on</code> other than the <code>on_</code> events,
+and <code>srcdoc</code>, are refused. An attribute holding a URL
+(<code>href</code>, <code>src</code>, <code>action</code>, …) whose
+scheme isn't <code>http</code>, <code>https</code>, <code>mailto</code>
+or <code>tel</code> (<code>javascript:</code>, <code>data:</code>) is
+written <code>#</code> (<code>std.web.safe_url</code>); a relative URL
+is kept. Void elements (<code>area</code>, <code>base</code>,
+<code>br</code>, <code>col</code>, <code>embed</code>, <code>hr</code>,
+<code>img</code>, <code>input</code>, <code>link</code>,
+<code>meta</code>, <code>source</code>, <code>track</code>,
+<code>wbr</code>) are written <code>&lt;br /&gt;</code>.</li>
+<li>Text runs to the next <code>&lt;</code> or <code>{</code>, and can't
+hold <code>}</code> (write <code>{"}"}</code>, <code>{"&lt;"}</code>).
+It is read as in JSX: where a line breaks, the spaces next to the break
+are dropped, lines left blank are dropped, and the rest are joined by
+one space. Text on one line is kept as written, so
+<code>Hello, {name}!</code> keeps its spaces.</li>
+<li><code>view</code> writes an element on one line when it fits, else
+each child (or run of children that fits) on a line of its own and, when
+the start tag is too long, each attribute too. Text whose spaces a line
+break would drop is written in braces (<code>{" more"}</code>). Calls
+that markup can't write the same way (a non-literal tag, an attribute
+made by another function) are shown as calls.</li>
+</ul>
+<h2 id="programs">Programs</h2>
+<p><strong>Command-line options</strong> are a record that derives
+<code>CommandLine</code> (<code>std.cli</code>).
+<code>derive CommandLine for Options</code> generates the record's
+<code>from_args</code> and <code>help</code> at compile time.</p>
+<ul>
+<li>Each field is parsed according to its type:
+<ul>
+<li>a <code>Bool</code> is a flag (<code>--loud</code>)</li>
+<li>an <code>Option[T]</code> is an option with a value
+(<code>--times 3</code> or <code>--times=3</code>)</li>
+<li>a <code>List[T]</code> takes the remaining positional arguments</li>
+<li>any other field is a required positional argument, in field order,
+or an option (<code>--times 3</code>) if it has a default</li>
+</ul></li>
+<li>An omitted field takes its default.</li>
+<li><code>T</code> is an <code>Int</code>, <code>Float</code> or
+<code>String</code>, a refinement of one, or a choice: a sum type whose
+variants carry no data (<code>type Count = | Lines | Words</code>
+accepts <code>lines</code> or <code>words</code>).</li>
+<li>Names use dashes (<code>dry_run</code> is <code>--dry-run</code>),
+and <code>--</code> ends the options.</li>
+<li>Every refinement is checked
+(<code>--times: 0 does not satisfy …</code>), and a usage error exits
+with code 2.</li>
+<li><code>--help</code> is generated from the record's and fields'
+<code>///</code> doc comments.</li>
+<li>A field whose doc starts with <code>-n</code> can also be given as
+<code>-n</code>.</li>
+<li>An <code>Option</code> field whose doc starts with
+<code>[name]</code> is an optional positional argument.</li>
+<li>A <code>List</code> field whose doc starts with its flag
+(<code>/// --rm …</code>) or a short name is a repeatable option
+(<code>--rm a --rm b</code>).</li>
+<li><code>strata check</code> rejects a <code>CommandLine</code> record
+that no command line could fill.</li>
+</ul>
+<p><strong>Subcommands</strong> are a union that derives
+<code>CommandLine</code>. Each member is a subcommand (<code>Edit</code>
+is <code>edit</code>), its fields are the subcommand's options, and its
+<code>///</code> doc is its help. An options record with a field of that
+union type parses its other fields as global options before the
+subcommand.</p>
+<p><strong><code>main</code>'s parameters.</strong> <code>main</code>
+can also take <code>Console</code> (<code>std.io</code>, chosen by the
+environment: the terminal) and capabilities, in any order. std provides
+<code>Disk</code> (<code>std.fs</code>), <code>Process</code> and
+<code>Launcher</code> (<code>std.process</code>), <code>Codebase</code>
+(<code>std.code</code>: the codebase itself as the tools see it, a
+<code>Code</code>), <code>Sqlite</code> (<code>std.sqlite</code>) and
+<code>Net</code> (<code>std.net</code>: TCP connections and listeners);
+a program can define its own. <code>main</code> passes them on where
+<code>Files</code> or <code>Environment</code> is expected:
+<code>fn main(mut console: Console, disk: Disk) { wc(mut console, disk) }</code>,
+with <code>wc</code> taking any <code>Files</code> so tests can pass
+<code>mem_files(...)</code>.</p>
+<p><strong>Exit codes.</strong> <code>main</code> returns
+<code>()</code> (exit code 0), an <code>ExitCode</code>
+(<code>Int where 0 &lt;= it &amp;&amp; it &lt;= 255</code>), or a
+<code>Result</code> of either. An <code>Err</code> is written to
+standard error and the exit code is 1. A run-time fault exits with 101.
+<code>strata run &lt;fn&gt; [ARGS]</code> calls a single function
+instead, with its arguments written as code.</p>
+<h2 id="the-standard-library">The standard library</h2>
+<p>The standard library is the <code>std/</code> package. It is written
+in Strata and built into <code>strata</code>, so any program can
+<code>use std.…</code> without declaring a dependency.
+<code>strata docgen</code> generates a reference page for each module
+from its doc comments (<a href="/docs/std/index.html">the index</a>), listing
+its types, methods, traits and functions with their signatures,
+contracts and docs. <code>strata doc MODULE</code> shows the same page
+in the terminal.</p>
+<table>
+<thead>
+<tr>
+<th>Module</th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="/docs/std/array.html">std.array</a></td>
+<td>N-dimensional arrays of <code>Float</code>, <code>I64</code> and
+<code>I32</code> over a flat list: views, broadcasting, reductions along
+an axis, <code>dot</code> and <code>matmul</code>, with shapes in
+contracts.</td>
+</tr>
+<tr>
+<td><a href="/docs/std/cli.html">std.cli</a></td>
+<td>Command-line options parsed into a record, and subcommands into a
+union.</td>
+</tr>
+<tr>
+<td><a href="/docs/std/code.html">std.code</a></td>
+<td>A codebase as Strata's tools see it: definitions as text with their
+dependencies and dependents, checker findings, cached verification
+results, and the package log.</td>
+</tr>
+<tr>
+<td><a href="/docs/std/collections.html">std.collections</a></td>
+<td>Sorted dictionaries and sets (AVL trees), and a priority queue
+(binary heap).</td>
+</tr>
+<tr>
+<td><a href="/docs/std/ffi.html">std.ffi</a></td>
+<td>Calling Strata from other languages: <code>derive C for f</code>,
+<code>derive Python for f</code>.</td>
+</tr>
+<tr>
+<td><a href="/docs/std/fs.html">std.fs</a></td>
+<td>Files and folders.</td>
+</tr>
+<tr>
+<td><a href="/docs/std/agent.html">std.agent</a></td>
+<td>An LLM agent loop: a conversation of <code>Message</code>s, tools
+(the <code>Tool</code> trait, derived for functions:
+<code>derive Tool for add</code>), and <code>run</code> /
+<code>run_streamed</code>, which run the tools a <code>Model</code>
+calls (<code>Claude</code>, through Anthropic's Messages API, streamed
+or not, or a mock).</td>
+</tr>
+<tr>
+<td><a href="/docs/std/http.html">std.http</a></td>
+<td>HTTP/1.1: requests, responses and routes, a client
+(<code>send</code>, <code>fetch</code>, <code>open</code> for a body
+read as it arrives, TLS for <code>https://</code>) and a server
+(<code>serve</code>), over any <code>Stream</code>.</td>
+</tr>
+<tr>
+<td><a href="/docs/std/io.html">std.io</a></td>
+<td>Console text input and output.</td>
+</tr>
+<tr>
+<td><a href="/docs/std/json.html">std.json</a></td>
+<td>JSON text, and reading and writing records and sum types as
+JSON.</td>
+</tr>
+<tr>
+<td><a href="/docs/std/memory.html">std.memory</a></td>
+<td>Arenas, for programs that must be fast.</td>
+</tr>
+<tr>
+<td><a href="/docs/std/net.html">std.net</a></td>
+<td>TCP connections and listeners (<code>Net</code>), read and written
+through the <code>Stream</code> trait; TLS for clients.</td>
+</tr>
+<tr>
+<td><a href="/docs/std/process.html">std.process</a></td>
+<td>The running program's arguments, environment variables and exit
+code, and running other programs.</td>
+</tr>
+<tr>
+<td><a href="/docs/std/orm.html">std.orm</a></td>
+<td>The mapping between records and SQLite tables:
+<code>derive Table</code> (the table, record to row and back, keys,
+typed conditions). It runs nothing: <code>Database</code> (std.sqlite)
+runs every operation.</td>
+</tr>
+<tr>
+<td><a href="/docs/std/regex.html">std.regex</a></td>
+<td>Regular expressions.</td>
+</tr>
+<tr>
+<td><a href="/docs/std/sqlite.html">std.sqlite</a></td>
+<td>SQLite databases through the system's libsqlite3: connections,
+prepared statements and transactions.</td>
+</tr>
+<tr>
+<td><a href="/docs/std/term.html">std.term</a></td>
+<td>Terminal text styles: bold, dim, colors.</td>
+</tr>
+<tr>
+<td><a href="/docs/std/time.html">std.time</a></td>
+<td>The clock: the current time, sleeping, and timers in
+<code>select</code>.</td>
+</tr>
+<tr>
+<td><a href="/docs/std/toml.html">std.toml</a></td>
+<td>TOML 1.1 text, and reading and writing records and sum types as
+TOML.</td>
+</tr>
+<tr>
+<td><a href="/docs/std/typing.html">std.typing</a></td>
+<td>Types as values, for derivable traits.</td>
+</tr>
+<tr>
+<td><a href="/docs/std/unicode.html">std.unicode</a></td>
+<td>Code point sets, Unicode properties and simple case folding (Unicode
+16.0.0).</td>
+</tr>
+<tr>
+<td><a href="/docs/std/unicode_tables.html">std.unicode_tables</a></td>
+<td>Unicode 16.0.0 character data, for <code>std.unicode</code>.</td>
+</tr>
+<tr>
+<td><a href="/docs/std/utf8.html">std.utf8</a></td>
+<td>Encoding text as UTF-8 bytes and decoding it.</td>
+</tr>
+<tr>
+<td><a href="/docs/std/web.html">std.web</a></td>
+<td>HTML pages built as values, written as <a
+href="#markup">markup</a>.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>JSON</strong> (<code>std.json</code>) is read into records
+and sum types that derive <code>Json</code>, in the form a web front end
+sends:</p>
+<ul>
+<li>A record is an object. Writing adds <code>"type"</code>, the type's
+name; when reading, <code>"type"</code> is optional.</li>
+<li>An omitted field takes its default.</li>
+<li>An <code>Option</code> is the value, or <code>null</code>, or
+omitted.</li>
+<li>A sum's variant is an object whose <code>"type"</code> names it
+(<code>{"type": "Circle", "r": 2}</code>). A single positional field is
+written as <code>"value"</code>.</li>
+<li>A sum whose variants carry no data is a string
+(<code>"Quiet"</code>).</li>
+<li>A tuple is an array, and a <code>distinct</code> type is its
+underlying value.</li>
+<li>A union is its member's value. Reading takes the first member the
+JSON fits. Unions whose members' JSON forms overlap are rejected:
+<code>Int | Float</code>, two list types, <code>String</code> next to a
+choice, or two members with the same <code>"type"</code>.</li>
+</ul>
+<p>Every refinement is checked, and errors give the path:
+<code>home.zip: "1234" does not satisfy …</code>. Keys that the record
+doesn't have are ignored, unless <code>strata.toml</code> sets
+<code>unknown_keys = "error"</code> under <code>[json]</code>.
+<code>from_json_with(j, Reject)</code> or
+<code>from_json_with(j, Ignore)</code> decides for a single call.</p>
+<p>Integers must be within ±(2^53 − 1), the integers a JavaScript number
+holds exactly (<code>std.json.SafeInt</code>). Reading or writing a
+larger one is an error, which is why <code>to_json</code> returns a
+<code>Result</code>. A package that wants this proven instead sets
+<code>integers = "proven"</code> under <code>[json]</code>. Every
+integer field must then be shown to be a <code>SafeInt</code>, by its
+type or a refinement within it, and <code>strata verify</code> fails on
+any field that might not be.</p>
+<p>A <code>Real</code> is written as a number only when a reader of IEEE
+doubles (JavaScript's <code>JSON.parse</code>) gets exactly it back,
+<code>Real.fits_double()</code>: the nearest double's shortest digits
+are the <code>Real</code> (<code>0.1</code>, <code>2.5</code>), or the
+double is it exactly (<code>2^60</code>). Anything else is an error from
+<code>to_json</code> naming the field: <code>1/3</code> (no terminating
+decimal), <code>1.00000000000000001</code> (more digits than a double
+holds at that size), anything past 1.8 × 10^308. Nothing is rounded
+silently. Reading into a <code>Real</code> is exact, from the digits as
+written. <code>reals = "proven"</code> under <code>[json]</code> refuses
+a <code>Real</code> field at compile time instead: only a
+<code>Float</code> is allowed, converted with <code>to_float()</code>
+where the value is built. std.toml does the same for TOML's floats
+(<code>[toml]</code>'s <code>reals</code>).</p>
+<p>A type with no JSON form (a function, <code>Option[Option[T]]</code>,
+a field named <code>type</code>, a variant with several positional
+fields) is an error at the <code>derive</code>, and so is a field whose
+type doesn't derive <code>Json</code>. A generic type derives
+<code>Json</code> for every type argument that has it
+(<code>derive Json for Pair</code> covers <code>Pair[T]</code> for each
+<code>T: Json</code>). Through the generic impls, <code>Some(x)</code>
+where <code>x</code> is written as <code>null</code>
+(<code>Some(None)</code>) is an error from <code>to_json</code>, and
+<code>from_json</code> checks the elements' refinements
+(<code>read[List[Port]]("[70000]")</code> is an <code>Err</code> naming
+<code>Port</code>).</p>
+<pre class="strata">from std.json use Json, parse, stringify
+
+derive Json for
+type Signup = { email: String where contains(it, &quot;@&quot;), age: Int where it &gt;= 13, nickname: Option[String] }
+
+signup := Signup.from_json(parse(body)!)!
+text := stringify(signup.to_json()!)  // {&quot;type&quot;:&quot;Signup&quot;,&quot;email&quot;:…,&quot;age&quot;:…,&quot;nickname&quot;:null}</pre>
+<p><strong>TOML</strong> (<code>std.toml</code>) has a parser written in
+Strata, which the tools also use to read <code>strata.toml</code>. It
+enforces every rule of TOML 1.1:</p>
+<ul>
+<li>keys and tables defined twice</li>
+<li>tables closed once written: inline tables, and tables created by
+dotted keys can't get a <code>[header]</code>, nor can header tables be
+extended by dotted keys</li>
+<li>integers within 64 bits</li>
+<li>dates that exist (<code>2023-02-29</code> is an error)</li>
+<li>optional seconds (<code>07:32</code>)</li>
+<li>inline tables over several lines with a trailing comma</li>
+<li><code>\e</code> and <code>\xHH</code> escapes</li>
+</ul>
+<p>A Strata <code>Float</code> is finite, so <code>inf</code> and
+<code>nan</code> are errors. The case <code>toml-documents</code> checks
+the parser's readings of 104 documents
+(<code>tests/data/toml-documents.out</code>), and that what
+<code>stringify</code> writes reads back as the same value.</p>
+<pre class="strata">from std.toml use parse, lookup, Integer
+
+doc := parse(&quot;[server]\nport = 8080\n&quot;)!
+port := match lookup(doc, [&quot;server&quot;, &quot;port&quot;]) {
+  Some(Integer(n)) =&gt; n,
+  _ =&gt; 80,
+}</pre>
+<p><code>derive Toml</code> reads records and sum types from TOML as
+<code>derive Json</code> does from JSON, in the form of a configuration
+file:</p>
+<ul>
+<li>A record is a table of its fields, with no <code>type</code>
+key.</li>
+<li>An omitted field takes its default, and an <code>Option</code> field
+is omitted for <code>None</code>. TOML has no null, so an
+<code>Option</code> anywhere other than a field is an error at the
+<code>derive</code>.</li>
+<li>A sum's variant is a table whose <code>type</code> names it, with a
+single positional field written as <code>value</code>. A sum whose
+variants carry no data is a string.</li>
+<li>A tuple is an array, a <code>Dict[String, V]</code> is a table, and
+<code>Date</code>, <code>Time</code> and <code>DateTime</code> are
+TOML's dates and times.</li>
+<li>Every refinement is checked, and errors give the path
+(<code>servers[0].port: 70000 does not satisfy …</code>).</li>
+<li>Integers are 64-bit.</li>
+<li>Unknown keys are ignored unless <code>strata.toml</code> sets
+<code>unknown_keys = "error"</code> under <code>[toml]</code>, or the
+call uses <code>from_toml_with(v, Reject)</code>.</li>
+</ul>
+<p>The methods are named for TOML (<code>to_toml</code>,
+<code>from_toml</code>, <code>read_toml</code>,
+<code>write_toml</code>), so a type can derive both <code>Toml</code>
+and <code>Json</code>.</p>
+<pre class="strata">from std.toml use Toml
+
+type Server = { host: String, port: Int where 0 &lt; it &amp;&amp; it &lt; 65536 = 8080 }
+type Config = { name: String, servers: List[Server] = [] }
+derive Toml for Server
+derive Toml for Config
+
+config := Config.read_toml(&quot;name = \&quot;app\&quot;\n[[servers]]\nhost = \&quot;a.example\&quot;\n&quot;)!
+text := config.write_toml()!</pre>
+<p><strong>Databases</strong> (<code>std.sqlite</code>). Every database
+operation belongs to the <code>Database</code> capability, whose model
+<code>rows</code> is the set of each row's table and key
+(<code>(String, KeyValue)</code>).
+<code>impl Database for Connection</code> is the real SQLite connection;
+any other type can implement it (a test's database that holds no
+rows).</p>
+<ul>
+<li><strong>Row operations</strong> work on a <code>Schema</code>
+(<code>table</code>, <code>columns</code>, <code>key</code>,
+<code>condition</code>) with values in column order, without std.orm or
+SQL text: <code>create_table</code> and <code>update_row</code>
+(<code>rows</code> unchanged), <code>insert_row</code> (returns the key,
+which was no row's before, and adds it to <code>rows</code>),
+<code>delete_row</code> (<code>Ok(true)</code>: the key was a row and is
+no longer; <code>Ok(false)</code>: it wasn't), <code>load_row</code>
+(<code>Ok(Some)</code>: the key is a row), <code>select_rows</code>,
+<code>count_rows</code>, and <code>delete_rows</code> (after which
+<code>rows</code> is unknown, as after SQL text). Every failure is an
+<code>Err</code> and changes nothing. Only <code>Connection</code>'s row
+operations are <code>assumed</code> (they call SQLite); a program's
+contracts on <code>rows</code> are proven from these contracts (read the
+model as <code>db.rows()</code> in a caller).</li>
+<li><strong>Record operations</strong> are the trait's default methods,
+over std.orm's mapping, proven from the row operations:
+<code>db.create(Todo.table())</code>, <code>db.insert(t)</code> (the
+<code>Key[Todo]</code> the database gave), <code>db.update(t)</code>,
+<code>db.delete(k)</code>, <code>db.load(k)</code>
+(<code>Option[Todo]</code>), <code>db.select(q)</code>,
+<code>db.first(q)</code>, <code>db.count(q)</code> and
+<code>db.delete_where(q)</code>.</li>
+<li><code>execute</code>, <code>query</code> and <code>run</code> take
+SQL text, with values always passed as parameters; <code>begin</code>,
+<code>commit</code> and <code>rollback</code> run transactions.</li>
+<li><strong>Values.</strong> An <code>SqlValue</code> is what SQLite
+stores: <code>Int | Float | String | Bool</code>. A value that may be
+NULL is an <code>Option[SqlValue]</code>, <code>None</code> for NULL: a
+row's values (<code>Row.values</code>), parameters
+(<code>[Some("apple"), sql(note), None]</code>, where
+<code>sql(x)</code> is <code>x.to_sql()</code>: <code>Some</code> of its
+value, <code>None</code> for an <code>Option</code>'s <code>None</code>)
+and the values of <code>insert_row</code> and <code>update_row</code>. A
+key is never NULL: <code>delete_row</code> and <code>load_row</code>
+take its values as a <code>List[SqlValue]</code>, and the model holds it
+as a <code>KeyValue</code> (<code>Int | String</code>).</li>
+<li>SQLite refuses a row naming a key of no row, a key in use and a row
+breaking a <code>CHECK</code> as <code>Err(Constraint)</code>; nothing
+requires them beforehand.</li>
+</ul>
+<p><strong>Tables</strong> (<code>std.orm</code>). A record that derives
+<code>Table</code> maps to an SQLite table, named after the type in
+snake case (<code>TodoItem</code> becomes <code>todo_item</code>).
+std.orm runs nothing and builds no SQL: <code>Todo.table()</code>
+describes the table (a <code>TableOf[Todo]</code> holding a
+<code>std.sqlite.Schema</code>), <code>t.values()</code> gives a
+record's row, <code>Todo.from_row(r)</code> its record,
+<code>t.key()</code> its <code>Key[Todo]</code>, and typed conditions
+build queries.</p>
+<ul>
+<li><strong>Columns.</strong> Each field is a column. <code>Int</code>
+and <code>Bool</code> are <code>INTEGER</code>, <code>Float</code> is
+<code>REAL</code>, and <code>String</code> is <code>TEXT</code>. An
+<code>Option</code> is the same column without <code>NOT NULL</code>,
+with <code>None</code> as NULL. A <code>distinct</code> type is stored
+as its underlying type. A record, union, list or dict whose type derives
+<code>Json</code> is a JSONB column: written with <code>jsonb(?)</code>,
+read with <code>json(..)</code>, decoded and checked against its
+refinements (a row it refuses is <code>BadRow</code>). A record field
+whose type neither is a <code>Key[T]</code> nor derives
+<code>Json</code>, any other field type, and
+<code>Option[Option[T]]</code>, is an error at the
+<code>derive</code>.</li>
+<li><strong>Keys.</strong> The key is written in the derive's block:
+<code>derive Table for Item { key code }</code>, or
+<code>key (shelf, slot)</code> for a key of several columns (a table
+<code>PRIMARY KEY</code>; such a key can't yet be loaded or deleted
+through a <code>Key</code>). Without a <code>key</code>, the key is the
+field <code>id</code>; a table with neither is an error, and so is a key
+field that is an <code>Option</code> (a key is never NULL). The default
+<code>id</code> key, when it is an integer, is SQLite's row id:
+<code>db.insert</code> ignores the <code>id</code> given
+(<code>TodoId(0)</code> by default) and returns the key the database
+gave. Any other key is inserted as given.</li>
+<li><strong>References.</strong> A field of type <code>Key[T]</code>
+(<code>project: Key[Project]</code>, where <code>Project</code> derives
+<code>Table</code> with a key of one integer or text column) is a
+foreign key: its column is <code>T</code>'s key column with
+<code>REFERENCES "project" ("id")</code>, which SQLite enforces.
+<code>Option[Key[T]]</code> may be NULL. <code>db.load(k)</code> reads
+the row a key names, only when asked.</li>
+<li><strong>Checks.</strong> A refinement becomes a <code>CHECK</code>
+where SQL can express it: comparisons, <code>+</code>, <code>-</code>,
+<code>*</code>, <code>byte_len(it)</code>, numbers, strings,
+<code>true</code>, <code>false</code>, <code>!</code>,
+<code>&amp;&amp;</code> and <code>||</code>. For a refinement joined by
+<code>&amp;&amp;</code>, the parts SQL can express become checks
+(<code>it != "" &amp;&amp; !contains(it, "/")</code> checks
+<code>&lt;&gt; ''</code>). A record's own refinement
+(<code>where it.start &lt;= it.end</code>) becomes a table
+<code>CHECK</code>. A <code>Real</code> column holds exact text
+(<code>0.1</code>, <code>1/3</code>), which SQL would compare as text,
+so no <code>CHECK</code> compares it: reading checks it. A literal
+default becomes the column's <code>DEFAULT</code>.</li>
+<li><strong>Reading back.</strong> Every row read is checked against the
+record's refinements again. A row that SQL accepted but that breaks one
+is an error value, <code>BadRow { table, message }</code>, never a
+fault.</li>
+</ul>
+<pre class="strata">from std.sqlite use Database
+from std.orm use Table, Compare
+
+type Todo = {
+  id: TodoId = TodoId(0),
+  title: String where it != &quot;&quot; &amp;&amp; byte_len(it) &lt;= 80,
+  priority: Int where 1 &lt;= it &amp;&amp; it &lt;= 5,
+  done: Bool = false,
+}
+derive Table for Todo
+
+mut db.create(Todo.table())!                                  // CREATE TABLE IF NOT EXISTS
+k := (mut db.insert(Todo { title: &quot;write docs&quot;, priority: 2 }))!
+found := db.load(k)!                                          // Option[Todo]
+_ := (mut db.delete(k))!                                      // whether it was there
+open := db.select(
+  Todo.filter(Todo.done.eq(false).and(Todo.priority.le(3)))
+    .order_by(Todo.priority)
+    .limit(10),
+)!</pre>
+<p><strong>Queries</strong> are values: a <code>Query[Todo]</code>,
+whose condition is a <code>Cond[Todo]</code>.</p>
+<ul>
+<li>Start with <code>Todo.query()</code> (every row) or
+<code>Todo.filter(c)</code>, refine with <code>filter</code>,
+<code>order_by</code>, <code>order_by_desc</code> and
+<code>limit</code>, and run with <code>db.select</code>,
+<code>db.first</code>, <code>db.count</code> or
+<code>db.delete_where</code>.</li>
+<li>A condition compares a column, named by its key path, with a value
+of the field's type: <code>eq</code> and <code>ne</code> (SQL's
+<code>IS</code> and <code>IS NOT</code>, so
+<code>Todo.due.eq(None)</code> matches NULL), and <code>lt</code>,
+<code>le</code>, <code>gt</code> and <code>ge</code> (an ordering
+against <code>None</code> matches no row). Conditions combine with
+<code>and</code>, <code>either</code> (<code>or</code> is a keyword) and
+<code>not</code>.</li>
+<li>The checker sees the types through, so a value of another type, a
+column of another table, or a field the record doesn't have is an
+error.</li>
+<li>A <code>distinct</code> key compared in a query needs
+<code>impl Sql for TodoId</code> (returning
+<code>self.value.to_sql()</code>).</li>
+</ul>
+<p>See <code>examples/todos_db.strata</code>. Not supported: joins (a
+project's to-dos as a query), referencing a key of several columns,
+migrations (a changed record against an existing table), transactions as
+a scope, <code>LIKE</code> and <code>IN</code>, blobs, and reading a
+record's fields by column name.</p>
+<p><strong>Regular expressions</strong> (<code>std.regex</code>) are
+implemented in Strata. <code>parse</code> reads the syntax of Rust's
+<code>regex</code> crate, with Unicode by default:</p>
+<ul>
+<li><code>\d</code>, <code>\w</code>, <code>\s</code> and <code>.</code>
+are Unicode-aware</li>
+<li>Unicode properties: <code>\p{Greek}</code>, <code>\p{gc=Lu}</code>,
+<code>\p{age=6.0}</code></li>
+<li>class operations <code>&amp;&amp;</code>, <code>--</code> and
+<code>~~</code>, and <code>[[:alpha:]]</code></li>
+<li>named groups, the flags <code>imsUuRx</code>, and the assertions
+<code>\b</code>, <code>\b{start}</code>, <code>\A</code>,
+<code>\z</code></li>
+<li>no look-around or back-references</li>
+</ul>
+<p>It produces the same tree as the regex-syntax crate: classes as
+ranges of code points with <code>(?i)</code> folded in, flags removed,
+and the same simplifications (<code>ab|ac</code> is
+<code>a(?:b|c)</code>, <code>a|b</code> is <code>[ab]</code>). The case
+<code>regex-curated</code> checks the trees of curated patterns
+(<code>tests/data/regex-curated.out</code>). The Unicode data
+(<code>std.unicode_tables</code>) is generated by
+<code>tools/unicode_tables.py</code> from regex-syntax's tables (Unicode
+16.0.0).</p>
+<pre class="strata">from std.regex use parse, show
+
+re := parse(&quot;(?i)ab|ac&quot;)!
+show(re)    // cat(cls(41-41 61-61),cls(42-43 62-63))</pre>
+<p><strong>Capabilities in std.</strong> Each capability is a trait, so
+code that prints takes a <code>Console</code>, and its signature says
+so. The real implementations are capabilities the runtime creates, for
+<code>main</code> and for tests that name one; nothing else can create
+them. Other tests pass in-memory implementations (see
+<code>examples/wc</code>) or <code>mock Console</code>. Only
+<code>std</code> can call the native <code>host_*</code> operations
+underneath, and <code>verify</code> and fuzzing never run code that
+reaches them.</p>
+</article>
+<nav class="on-this-page"></nav>
+</div>
+<script src="/highlight.js"></script><script src="/nav.js"></script>
+</body></html>

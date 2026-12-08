@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>std.unicode · Strata</title><link rel="stylesheet" href="/style.css"></head><body>
+<header><b><a href="/">strata</a> <span class="muted">docs</span></b><nav><a href="/docs/">docs</a><a href="/about.html">about</a><a href="https://github.com/anonx3247/strata">repo</a></nav></header>
+<div class="docs">
+<nav class="sidebar"><h3>Guide</h3><a href="/docs/index.html" data-page="index">Overview</a><a href="/docs/language.html" data-page="language">The language</a><a href="/docs/verification.html" data-page="verification">Verification</a><a href="/docs/tools.html" data-page="tools">Tools</a><h3>Annex</h3><a href="/docs/learn-strata.html" data-page="learn-strata">Learn Strata in Y minutes</a><a href="/docs/language-reference.html" data-page="language-reference">Language reference</a><a href="/docs/verification-reference.html" data-page="verification-reference">Verification reference</a><a href="/docs/tools-reference.html" data-page="tools-reference">Tools reference</a><h3>Standard library</h3><a href="/docs/std/index.html" data-page="std/index">Overview</a><a href="/docs/std/agent.html" data-page="std/agent">agent</a><a href="/docs/std/array.html" data-page="std/array">array</a><a href="/docs/std/cli.html" data-page="std/cli">cli</a><a href="/docs/std/code.html" data-page="std/code">code</a><a href="/docs/std/collections.html" data-page="std/collections">collections</a><a href="/docs/std/ffi.html" data-page="std/ffi">ffi</a><a href="/docs/std/fs.html" data-page="std/fs">fs</a><a href="/docs/std/http.html" data-page="std/http">http</a><a href="/docs/std/io.html" data-page="std/io">io</a><a href="/docs/std/json.html" data-page="std/json">json</a><a href="/docs/std/lemmas.html" data-page="std/lemmas">lemmas</a><a href="/docs/std/memory.html" data-page="std/memory">memory</a><a href="/docs/std/net.html" data-page="std/net">net</a><a href="/docs/std/orm.html" data-page="std/orm">orm</a><a href="/docs/std/process.html" data-page="std/process">process</a><a href="/docs/std/python.html" data-page="std/python">python</a><a href="/docs/std/regex.html" data-page="std/regex">regex</a><a href="/docs/std/rust.html" data-page="std/rust">rust</a><a href="/docs/std/sqlite.html" data-page="std/sqlite">sqlite</a><a href="/docs/std/term.html" data-page="std/term">term</a><a href="/docs/std/time.html" data-page="std/time">time</a><a href="/docs/std/toml.html" data-page="std/toml">toml</a><a href="/docs/std/ts.html" data-page="std/ts">ts</a><a href="/docs/std/typing.html" data-page="std/typing">typing</a><a href="/docs/std/unicode.html" class="current">unicode</a><a href="/docs/std/unicode_tables.html" data-page="std/unicode_tables">unicode_tables</a><a href="/docs/std/utf8.html" data-page="std/utf8">utf8</a><a href="/docs/std/web.html" data-page="std/web">web</a><h3>Internals</h3><a href="/docs/internals.html" data-page="internals">Internals</a><a href="/docs/binary-format.html" data-page="binary-format">The binary format</a></nav>
+<article>
+<h1 id="stdunicode">std.unicode</h1>
+<p>Sets of code points, Unicode properties, simple case folding and
+grapheme clusters (Unicode 16.0.0). A set of code points is a
+<code>List[(Int, Int)]</code> of inclusive ranges, sorted, neither
+overlapping nor touching.</p>
+<h2 id="types">Types</h2>
+<h3 id="graphemes">Graphemes</h3>
+<pre class="strata">type Graphemes = { points: CodePoints, pending: Option[Int] }</pre>
+<p>An iterator over a string's extended grapheme clusters (UAX #29),
+each as a string, from <code>s.graphemes()</code>. <code>pending</code>
+is the code point that ended the last cluster and starts the next.</p>
+<h2 id="traits">Traits</h2>
+<h3 id="graphemetext">GraphemeText</h3>
+<pre class="strata">trait GraphemeText {
+  fn graphemes(self) -&gt; Graphemes
+}</pre>
+<p>A string's graphemes as an iterator: <code>s.graphemes()</code>.</p>
+<h2 id="functions">Functions</h2>
+<h3 id="symmetric_difference">symmetric_difference</h3>
+<pre class="strata">fn symmetric_difference(
+  a: List[(Int, Int)],
+  b: List[(Int, Int)],
+) -&gt; List[(Int, Int)]</pre>
+<p>Every code point in exactly one of <code>a</code> and
+<code>b</code>.</p>
+<h3 id="difference">difference</h3>
+<pre class="strata">fn difference(a: List[(Int, Int)], b: List[(Int, Int)]) -&gt; List[(Int, Int)]</pre>
+<p>Every code point in <code>a</code> but not in <code>b</code>.</p>
+<h3 id="previous_code">previous_code</h3>
+<pre class="strata">fn previous_code(c: Int) -&gt; Int</pre>
+<p>The code point before <code>c</code>, skipping the surrogates.</p>
+<h3 id="next_code">next_code</h3>
+<pre class="strata">fn next_code(c: Int) -&gt; Int</pre>
+<p>The code point after <code>c</code>, skipping the surrogates U+D800
+to U+DFFF. So no set operation starts or ends a range on a
+surrogate.</p>
+<h3 id="union">union</h3>
+<pre class="strata">fn union(a: List[(Int, Int)], b: List[(Int, Int)]) -&gt; List[(Int, Int)]</pre>
+<p>Every code point in <code>a</code> or <code>b</code>.</p>
+<h3 id="canonical">canonical</h3>
+<pre class="strata">fn canonical(rs: List[(Int, Int)]) -&gt; List[(Int, Int)]</pre>
+<p>Sorts any ranges and merges those that overlap or touch.</p>
+<h3 id="intersect">intersect</h3>
+<pre class="strata">fn intersect(a: List[(Int, Int)], b: List[(Int, Int)]) -&gt; List[(Int, Int)]</pre>
+<p>Every code point in both <code>a</code> and <code>b</code>.</p>
+<h3 id="case_folding">case_folding</h3>
+<pre class="strata">fn case_folding() -&gt; List[(Int, List[Int])]</pre>
+<p>Simple case folding: each code point that has others in its case
+class, with those others, in order.</p>
+<h3 id="has_case_folding">has_case_folding</h3>
+<pre class="strata">fn has_case_folding(c: Int) -&gt; Bool</pre>
+<p>Whether the code point <code>c</code> has other characters in its
+case class.</p>
+<h3 id="case_fold">case_fold</h3>
+<pre class="strata">fn case_fold(a: List[(Int, Int)]) -&gt; List[(Int, Int)]</pre>
+<p><code>a</code> closed under simple case folding: every code point in
+<code>a</code>, and every other code point of the same case class.</p>
+<h3 id="ascii_case_fold">ascii_case_fold</h3>
+<pre class="strata">fn ascii_case_fold(a: List[(Int, Int)]) -&gt; List[(Int, Int)]</pre>
+<p><code>a</code> closed under ASCII case folding,
+<code>a</code>-<code>z</code> with <code>A</code>-<code>Z</code>.</p>
+<h3 id="perl_word">perl_word</h3>
+<pre class="strata">fn perl_word() -&gt; List[(Int, Int)]</pre>
+<p><code>\w</code>: word characters. Alphabetic, marks, Nd, Pc and
+Join_Control.</p>
+<h3 id="decode">decode</h3>
+<pre class="strata">fn decode(table: String) -&gt; List[(Int, Int)]</pre>
+<p>Reads a table of std.unicode_tables. Each range is two numbers: the
+gap since the previous range's end + 1, then its length - 1.</p>
+<h3 id="is_white_space">is_white_space</h3>
+<pre class="strata">fn is_white_space(c: Int) -&gt; Bool</pre>
+<p>Whether <code>c</code> is White_Space, as Rust's
+<code>char::is_whitespace</code>.</p>
+<h3 id="contains_code">contains_code</h3>
+<pre class="strata">fn contains_code(a: List[(Int, Int)], c: Int) -&gt; Bool</pre>
+<p>Whether the code point <code>c</code> is in <code>a</code>.</p>
+<h3 id="perl_space">perl_space</h3>
+<pre class="strata">fn perl_space() -&gt; List[(Int, Int)]</pre>
+<p><code>\s</code>: White_Space.</p>
+<h3 id="is_alphanumeric">is_alphanumeric</h3>
+<pre class="strata">fn is_alphanumeric(c: Int) -&gt; Bool</pre>
+<p>Whether <code>c</code> is Alphabetic or a number, as Rust's
+<code>char::is_alphanumeric</code>.</p>
+<h3 id="is_alphabetic">is_alphabetic</h3>
+<pre class="strata">fn is_alphabetic(c: Int) -&gt; Bool</pre>
+<p>Whether <code>c</code> is Alphabetic, as Rust's
+<code>char::is_alphabetic</code>.</p>
+<h3 id="perl_digit">perl_digit</h3>
+<pre class="strata">fn perl_digit() -&gt; List[(Int, Int)]</pre>
+<p><code>\d</code>: decimal digits, the general category Nd.</p>
+<h3 id="max_code">max_code</h3>
+<pre class="strata">fn max_code() -&gt; Int where it == 1114111</pre>
+<p>The largest code point.</p>
+<h3 id="negate">negate</h3>
+<pre class="strata">fn negate(a: List[(Int, Int)]) -&gt; List[(Int, Int)]</pre>
+<p>Every code point not in <code>a</code>.</p>
+<h3 id="property">property</h3>
+<pre class="strata">fn property(name: String) -&gt; Result[List[(Int, Int)], String]</pre>
+<p>The code points of <code>\p{name}</code>, matched loosely
+(<code>normalize</code>). <code>name</code> is a binary property
+(<code>Alphabetic</code>), a general category (<code>L</code>,
+<code>Letter</code>, <code>Lu</code>), a script (<code>Greek</code>),
+<code>Any</code>, <code>ASCII</code> or <code>Assigned</code>.</p>
+<h3 id="normalize">normalize</h3>
+<pre class="strata">fn normalize(name: String) -&gt; String</pre>
+<p>A property or value name for UAX #44 loose matching: lower case,
+without a leading <code>is</code>, spaces, <code>_</code> or
+<code>-</code>.</p>
+<h3 id="property_value">property_value</h3>
+<pre class="strata">fn property_value(
+  name: String,
+  value: String,
+) -&gt; Result[List[(Int, Int)], String]</pre>
+<p>The code points of <code>\p{name=value}</code>. <code>name</code> is
+a general category, a script, script extensions, an age, or a grapheme
+cluster, word or sentence break property. An age includes every code
+point assigned by that version.</p>
+<h3 id="grapheme_breaks">grapheme_breaks</h3>
+<pre class="strata">fn grapheme_breaks() -&gt; List[(Int, Int, Int)]</pre>
+<p>Every range of code points whose Grapheme_Cluster_Break isn't
+<code>Other</code>, in order, as <code>(first, last, kind)</code>.</p>
+<h3 id="flat">flat</h3>
+<pre class="strata">fn flat(a: List[(Int, Int)]) -&gt; List[Int]</pre>
+<p>The ranges of <code>a</code> one after the other:
+<code>[lo, hi, lo, hi, …]</code>, as <code>contains_bound</code> reads
+them.</p>
+<h3 id="contains_bound">contains_bound</h3>
+<pre class="strata">fn contains_bound(bounds: List[Int], c: Int) -&gt; Bool</pre>
+<p>Whether the code point <code>c</code> is in the ranges
+<code>bounds</code> holds, written as <code>flat</code> writes them.</p>
+<h2 id="implementations">Implementations</h2>
+<ul>
+<li><code>impl Iterator[String] for Graphemes</code></li>
+<li><code>impl FiniteIterator[String] for Graphemes</code></li>
+<li><code>impl GraphemeText for String</code></li>
+</ul>
+</article>
+<nav class="on-this-page"></nav>
+</div>
+<script src="/highlight.js"></script><script src="/nav.js"></script>
+</body></html>

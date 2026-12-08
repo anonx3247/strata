@@ -12,7 +12,7 @@ The rebuild is a new implementation of everything SPEC.md specifies (sections 0 
 - **Foreign code** (section 11): `extern c` and the importers for C headers, Rust crates, Python modules and TypeScript packages, with notes modules.
 - **core and std** (sections 12 and 13), ported from the lab's and regrouped as the spec says.
 - **The `strata` command** (section 14): every command, at a terminal and elsewhere.
-- Around it: the tests (`tools/check` and its cases), the editor grammars, the skill, `docs/`, `docs-site/` and the site's examples, rewritten for the new language; releases from the rebuild once it replaces the lab.
+- Around it: the tests (`tools/check` and its cases), the editor grammars, the skill, `docs/` and the site's examples, rewritten for the new language; releases from the rebuild once it replaces the lab.
 
 Not in scope: what SPEC.md marks *open* (it binds nothing until decided), and IDEAS.md's entries (GPUs, a PyTorch front end, a WebAssembly build of web apps, and the rest) until they go into the spec.
 

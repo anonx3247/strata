@@ -1,100 +1,183 @@
 <!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Strata: a language for working with agents</title>
-<meta name="description" content="An experimental programming language where types have contracts that are proven, code is stored as its syntax tree, and every edit is checked before it is stored.">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600&family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap">
-<meta property="og:title" content="Strata: contracts proven as you write, for code written with agents">
-<meta property="og:description" content="An experimental language: types have contracts that an SMT solver proves or a fuzzer tests, code is stored as its syntax tree, and every edit is checked before it is stored.">
-<meta property="og:type" content="website">
-<meta property="og:url" content="https://strata-lang.dev/">
-<meta name="twitter:card" content="summary">
-<link rel="stylesheet" href="style.css">
-<link rel="stylesheet" href="landing.css">
-</head>
-<body class="landing">
-<div class="bands"><svg id="bands" preserveAspectRatio="none" viewBox="0 0 1600 1000"></svg></div>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Strata: a language for working with agents</title><link rel="stylesheet" href="/style.css"></head><body>
+<header><b><a href="/">strata</a></b><nav><a href="/docs/">docs</a><a href="/about.html">about</a><a href="https://github.com/anonx3247/strata">repo</a></nav></header>
+<div class="wrap">
+<section class="hero single"><div>
+<p class="muted">An experimental programming language</p>
+<h1>Strata</h1>
+<p>A language for working with agents. <span class="muted">Contracts are proven, and code is stored as its syntax tree.</span></p>
+<pre>curl -fsSL https://strata-lang.dev/install.sh | sh</pre>
+<p class="note"><b>pre-alpha</b> This is the prototype, for macOS on Apple silicon only (no Linux build yet): expect breaking changes, rough edges and bugs. A rebuild is under way. <a href="/about.html">How it was built →</a></p>
+<p class="links"><a href="/docs/learn-strata.html">Learn Strata in Y minutes →</a><a href="https://github.com/anonx3247/strata">Read the code →</a></p>
+</div>
+</section>
+<section class="features"><div><h2>A broken promise</h2><p class="muted">The solver finds the input that breaks the type, before anything runs.</p>
+<pre class="strata">type Digit = Int
+  where 0 &lt;= it &amp;&amp; it &lt;= 9
 
-<header class="top">
-  <a class="mark" href="index.html"><span class="glyph"><i></i><i></i><i></i></span>Strata</a>
-  <nav>
-    <a href="tour.html">Tour</a>
-    <a href="/docs/">Docs</a>
-    <a href="spec.html">Spec</a>
-    <a href="about.html">About</a>
-    <a class="gh" href="https://github.com/anonx3247/strata">GitHub →</a>
-  </nav>
-</header>
+fn next_digit(d: Digit) -&gt; Digit {
+  d + 1
+}</pre>
+<pre class="output">$ strata verify
+✗ next_digit               Refinement violation (found by the solver)
+    input:   9
+    result of `next_digit`: 10 does not satisfy `Digit` (where 0 &lt;= it &amp;&amp; it &lt;= 9) (stack: next_digit)</pre></div>
+<div><h2>Proven</h2><p class="muted">The promise in each signature holds for every input.</p>
+<pre class="strata">fn is_prime(n: Int) -&gt; Bool
+  ensures it ==&gt; n &gt;= 2 {
+  n &gt;= 2 &amp;&amp; all(2..n, d -&gt; n % d != 0)
+}
 
-<main>
-  <section class="hero">
-    <div class="pitch">
-      <div class="kicker rise" style="--d:0s">An experimental programming language</div>
-      <h1 id="title">Strata</h1>
-      <p class="tag rise" style="--d:.5s">A language for working with agents. <span class="dim">Contracts are proven, and code is stored as its syntax tree.</span></p>
+fn primes(limit: Natural) -&gt; List[Int where it &gt;= 2] {
+  (0..=limit).filter(is_prime)
+}</pre>
+<pre class="output">$ strata verify
+✓ is_prime                 proven (2 checks)
+✓ primes                   proven (1 check)</pre></div>
+<div><h2>A crash</h2><p class="muted">A division by zero, found without a single test.</p>
+<pre class="strata">fn average(xs: List[Int]) -&gt; Int {
+  sum(xs) / len(xs)
+}</pre>
+<pre class="output">$ strata verify
+✗ average                  Runtime violation (found by the solver)
+    input:   []
+    division by zero (stack: average)</pre></div>
+<div><h2>May not end</h2><p class="muted">The contract is proven, but nobody knows whether this loop always ends. verify says so instead of guessing.</p>
+<pre class="strata">fn collatz_steps(n: Positive) -&gt; Natural {
+  mut x: Positive = n
+  mut steps: Natural = 0
+  while x != 1 {
+    if x % 2 == 0 {
+      x /= 2
+    } else {
+      x = 3 * x + 1
+    }
+    steps += 1
+  }
+  steps
+}</pre>
+<pre class="output">$ strata verify
+✓ collatz_steps            proven (7 checks)
+    may not terminate: the loop `while x != 1`: no bound was shown to go down (tried `x - 1`, `1 - x`, singly and in pairs compared in order); write an `invariant` or a `decreases` for it, or run `strata fix collatz_steps` to search for an invariant</pre></div></section>
+<section class="story">
+<h2>Contracts</h2>
+<p class="muted">One ledger, written twice. A transfer must never make or lose money.</p>
+<p>In Rust, that rule is a comment, and three tests check it on the accounts someone picked. They pass. In Strata, the rule is a law on the trait, next to a refinement type (<code>Cents</code>, never negative) and a contract on <code>transfer</code>. <code>verify</code> checks the implementation against all of them, and finds the transfer the tests never tried: from account 100 to itself, which adds 9 cents to it.</p>
+<div class="features flush">
+<div><h3>Rust: rules in comments <span class="muted">3 tests pass</span></h3>
+<pre class="rust">use std::collections::HashMap;
 
-      <div class="install rise" style="--d:.8s">
-        <div class="install-bar"><span class="dots"><i></i><i></i><i></i></span><span>install</span></div>
-        <div class="install-line">
-          <code id="install-cmd"></code>
-          <button id="copy" title="Copy to the clipboard">Copy</button>
-        </div>
-        <div class="install-note"><span class="stage">pre-alpha</span><span>This is the prototype, for macOS on Apple silicon only (no Linux build yet): expect breaking changes, rough edges and bugs. A rebuild is under way. <a href="about.html">How it was built →</a></span></div>
-      </div>
+/// Not enough money in the account.
+#[derive(Debug, PartialEq)]
+pub struct Insufficient {
+    pub short_by: u64,
+}
 
-      <div class="ctas rise" style="--d:1s">
-        <a class="tour-btn" href="tour.html">
-          <span class="big">Take the tour</span>
-          <span class="small">The ideas on real programs</span>
-          <span class="arrow">→</span>
-        </a>
-        <div class="minor">
-          <a href="/docs/learn-strata/">Learn Strata in Y minutes</a>
-          <a href="https://github.com/anonx3247/strata">Read the code on GitHub</a>
-        </div>
-      </div>
-    </div>
+/// Accounts holding money, in cents.
+///
+/// Rules every implementation must follow (nothing checks them):
+/// - a transfer never makes or loses money
+/// - a transfer that fails changes nothing
+pub trait Ledger {
+    /// What an account holds (0 for one never used).
+    fn balance(&amp;self, id: u64) -&gt; u64;
 
-    <div class="showcase rise" style="--d:.6s">
-      <div class="vtabs" id="tabs"></div>
-      <div class="pane code"><div class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="title" id="file">math.strata</span></div><div class="body" id="code"></div></div>
-      <div class="pane out"><div class="bar"><span class="title">$ strata verify</span><span class="count illus">illustrative</span><span class="count" id="badge"></span></div><div class="body wrap" id="out"></div></div>
-    </div>
-  </section>
+    /// Moves money from one account to another, if there is enough.
+    fn transfer(&amp;mut self, from: u64, to: u64, amount: u64) -&gt; Result&lt;(), Insufficient&gt;;
+}
 
-  <section class="block story">
-    <h2>What Strata changes for agents</h2>
+/// Accounts in memory.
+#[derive(Default)]
+pub struct MemLedger {
+    pub accounts: HashMap&lt;u64, u64&gt;,
+}
 
-    <div class="part">
-      <h3>Contracts</h3>
-      <p class="sub">One ledger, written twice. A transfer must never make or lose money.</p>
-      <p class="flow">In Rust, that rule is a comment, and three tests check it on the accounts someone picked. They pass. In Strata, the rule is a law on the trait, next to a refinement type (<code>Cents</code>, never negative) and a contract on <code>transfer</code>. <code>verify</code> checks the implementation against all of them, and finds the transfer the tests never tried: from account 100 to itself, which adds 9 cents to it.</p>
-      <div class="visual" id="ch-ledger"></div>
-      <a class="go" href="tour.html#behaviour">Contracts in the tour →</a>
-    </div>
+impl Ledger for MemLedger { … }
 
-    <div class="part">
-      <h3>Editing the syntax tree</h3>
-      <p class="sub">One order system, in Rust and in Strata, through the same edits.</p>
-      <div class="session" id="ch-session">
-        <div class="vtabs"></div>
-        <p class="flow caption"></p>
-        <div class="vs">
-          <div class="side old"><h4>Rust: text files <span class="big-n"></span></h4><div class="rust col"></div></div>
-          <div class="side new"><h4>Strata: the tree <span class="big-n"></span></h4><div class="strata col"></div><div class="graph"></div></div>
-        </div>
-      </div>
-      <a class="go" href="tour.html#ast">The syntax tree in the tour →</a>
-    </div>
-  </section>
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-  <section class="block faq">
-    <h2>FAQ</h2>
-    <div class="qs">
+    fn ledger() -&gt; MemLedger {
+        MemLedger { accounts: HashMap::from([(1, 100), (2, 50)]) }
+    }
+
+    #[test]
+    fn transfer_moves_the_money() {
+        let mut l = ledger();
+        assert_eq!(l.transfer(1, 2, 30), Ok(()));
+        assert_eq!((l.balance(1), l.balance(2)), (70, 80));
+    }
+
+    #[test]
+    fn transfer_keeps_the_total() {
+        let mut l = ledger();
+        l.transfer(1, 2, 40).unwrap();
+        assert_eq!(l.balance(1) + l.balance(2), 150);
+    }
+
+    #[test]
+    fn failed_transfer_changes_nothing() {
+        let mut l = ledger();
+        assert_eq!(l.transfer(2, 1, 80), Err(Insufficient { short_by: 30 }));
+        assert_eq!((l.balance(1), l.balance(2)), (100, 50));
+    }
+}</pre>
+<pre class="output">$ cargo test --lib
+running 3 tests
+test tests::transfer_moves_the_money ... ok
+test tests::failed_transfer_changes_nothing ... ok
+test tests::transfer_keeps_the_total ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s</pre></div>
+<div><h3>Strata: rules in code <span class="muted">1 bug found</span></h3>
+<pre class="strata">/// Money in cents, never negative.
+type Cents = Int
+  where it &gt;= 0
+
+/// An account number.
+type Account = Int
+  where it &gt;= 0
+
+/// Accounts holding money.
+trait Ledger {
+  ghost balances: Dict[Account, Cents]
+
+  /// What an account holds (0 for one never used).
+  fn balance(self, id: Account) -&gt; Cents
+    ensures it == self.balances.get(id) or 0
+  /// Moves money from one account to another, if there is enough.
+  fn transfer(
+    mut self,
+    from: Account,
+    to: Account,
+    amount: Cents,
+  ) -&gt; Result[(), Insufficient]
+    ensures amount &lt;= old self.balance(from) ==&gt; it is Ok
+    ensures it is Err ==&gt; self.balances == old self.balances
+  /// A transfer moves money: it never makes or loses any.
+  law transfer_keeps_the_total(l: Self, from: Account, to: Account, amount: Cents) holds {
+    mut r := l
+    before := r.balance(from) + r.balance(to)
+    _ := mut r.transfer(from, to, amount)
+    r.balance(from) + r.balance(to) == before
+  }
+}
+
+impl Ledger for MemLedger { … }</pre>
+<pre class="output">$ strata verify
+✓ MemLedger.balance        proven (2 checks)
+✓ MemLedger.transfer       proven (13 checks)
+✓ MemLedger.balances       proven (1 check)
+✗ law transfer_keeps_the_total for MemLedger Law violation (found by the fuzzer)
+    input:   MemLedger { accounts: Dict { 31: 53, 100: 37, 0: 24, 77: 10 } }, 100, 100, 9
+    law `transfer_keeps_the_total` does not hold for `MemLedger` with l = MemLedger { accounts: Dict { 31: 53, 100: 37, 0: 24, 77: 10 } }, from = 100, to = 100, amount = 9: after mut r := l; before := r.balance(from) + r.balance(to); _ := mut r.transfer(from, to, amount); r.balance(from) + r.balance(to) == before</pre><p class="muted">illustrative</p></div>
+</div>
+</section>
+<section class="story faq">
+<h2>FAQ</h2>
+<div class="qs">
       <details>
         <summary>How is this different from Dafny, F* or Liquid Haskell?</summary>
         <p>The contracts are the same idea: refinement types, <code>requires</code> and <code>ensures</code>, checked by an SMT solver. Strata adds three things around them. Where the solver can't decide, a fuzzer runs the function against the contract, and the verdict says which of the two it came from. Code is stored as a syntax tree, so unfinished code with holes still checks, and every edit is checked before it is stored. And it is built to be used by agents, through a command line.</p>
@@ -109,7 +192,7 @@
       </details>
       <details>
         <summary>What exactly does "proven" mean?</summary>
-        <p>The solver (Z3, or cvc5) showed that a check holds for every input, under Strata's encoding of the program. What you trust is the solver, that encoding, the compiler and the C runtime. Code the solver can't reason about, such as a disk behind a capability or an <code>extern c</code> function, is assumed, and reported as assumed. Termination is proven, or reported as unproven. <a href="/docs/verification/">How verification works →</a></p>
+        <p>The solver (Z3, or cvc5) showed that a check holds for every input, under Strata's encoding of the program. What you trust is the solver, that encoding, the compiler and the C runtime. Code the solver can't reason about, such as a disk behind a capability or an <code>extern c</code> function, is assumed, and reported as assumed. Termination is proven, or reported as unproven. <a href="/docs/verification.html">How verification works →</a></p>
       </details>
       <details>
         <summary>Is this the Strata from strata-org?</summary>
@@ -117,7 +200,7 @@
       </details>
       <details>
         <summary>How does an agent learn to use it?</summary>
-        <p><code>strata skill install</code> writes a short skill into the folders where coding agents look for them. It says that <code>.strata</code> files are binary, that code is read and changed through <code>strata</code>, and lists the commands. <a href="/docs/learn-strata/">Learn Strata in Y minutes</a> is the language on one page, as one valid file, written to be given to an agent.</p>
+        <p><code>strata skill install</code> writes a short skill into the folders where coding agents look for them. It says that <code>.strata</code> files are binary, that code is read and changed through <code>strata</code>, and lists the commands. <a href="/docs/learn-strata.html">Learn Strata in Y minutes</a> is the language on one page, as one valid file, written to be given to an agent.</p>
       </details>
       <details>
         <summary>Which platforms does it run on?</summary>
@@ -128,32 +211,8 @@
         <p>Not yet. This is a pre-alpha prototype: expect breaking changes, rough edges and bugs. A rebuild is under way. <a href="about.html">How it was built →</a></p>
       </details>
     </div>
-  </section>
-
-  <section class="block start">
-    <div class="kicker">Try it</div>
-    <div class="links">
-      <a href="tour.html"><b>The tour →</b><span>The ideas on real programs.</span></a>
-      <a href="/docs/learn-strata/"><b>Learn Strata in Y minutes →</b><span>The language on one page, as one valid file. Give it to an agent before it writes Strata.</span></a>
-      <a href="/docs/verification/"><b>Verification →</b><span>What <code>strata verify</code> proves, and how it says so.</span></a>
-      <a href="about.html"><b>How it was built →</b><span>Built with agents in a week, and how the agents did with it.</span></a>
-    </div>
-  </section>
-
-  <footer>
-    <span>Strata is an experiment, built in the open.</span>
-    <span><a href="tour.html">Tour</a> · <a href="/docs/">Docs</a> · <a href="spec.html">Spec</a> · <a href="about.html">About</a> · <a href="https://github.com/anonx3247/strata">GitHub</a></span>
-  </footer>
-</main>
-
-<script>window.STRATA = {};</script>
-<script src="data/math.js"></script>
-<script src="data/verify.js"></script>
-<script src="data/session.js"></script>
-<script src="data/rename.js"></script>
-<script src="data/orders.js"></script>
-<script src="data/landing.js"></script>
-<script src="common.js"></script>
-<script src="landing.js"></script>
-</body>
-</html>
+</section>
+</div>
+<footer>Strata is an experiment, built in the open. · <a href="/docs/">docs</a> · <a href="/about.html">about</a> · <a href="https://github.com/anonx3247/strata">repo</a></footer>
+<script src="/highlight.js"></script>
+</body></html>
