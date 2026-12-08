@@ -100,11 +100,7 @@ pub fn load_current(
     files: with_planned(files: again, planned),
     dependencies,
   )!
-  Current {
-    loaded,
-    conflicts,
-    read_again: planned.modules.len(),
-  }
+  Current { loaded, conflicts, read_again: planned.modules.len() }
 }
 
 /// The files with each module that has no cache held as the plan elaborated

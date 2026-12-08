@@ -934,7 +934,8 @@ integration test text_changed_by_hand_is_read_again_and_out_of_form_is_reprinted
     dependencies: [core],
     write: false,
     cap disk,
-  ) == Ok([])
+  )
+    == Ok([])
 }
 
 /// the lock is held by one process, and the lock of a process that is gone is taken

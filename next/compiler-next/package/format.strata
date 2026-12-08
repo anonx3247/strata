@@ -56,7 +56,7 @@ pub fn format_package(
     }
   }
   if conflicts.len() > 0 {
-    return Err(conflicts)
+    return conflicts
   }
   planned := plan(files, changes, also: [], dependencies, seed: "")!
   mut reprinted: []Reprinted = []
@@ -145,13 +145,7 @@ fn reprinted_checks(
     mut texts.push(SourceModule { ...source, text })
   }
   printed_files := PackageFiles { ...files, stored, texts }
-  match plan(
-    files: printed_files,
-    changes,
-    also: [],
-    dependencies,
-    seed: "",
-  ) {
+  match plan(files: printed_files, changes, also: [], dependencies, seed: "") {
     Ok(_) => (),
     Err(problems) => return [
       Unplaced {
