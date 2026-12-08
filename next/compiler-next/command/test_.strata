@@ -44,7 +44,7 @@ fn run_tests_llvm(
   mut passed := 0
   mut failures := 0
   mut skipped := 0
-  mut position := 0
+  mut position: usize = 0
   for case in tests {
     if options.skip.any(part -> case.name.contains(part)) {
       skipped += 1
@@ -152,17 +152,17 @@ fn number_in(_text: String) -> Int {
 }
 
 /// The seed of the test at a position.
-fn seed_at(_seeds: Seeds, position: Int) -> Int {
+fn seed_at(_seeds: Seeds, position: usize) -> Int {
   match _seeds {
     Given { seed } => seed,
-    Drawn { first } => first + position,
+    Drawn { first } => first + position.to_int(),
   }
 }
 
 /// Runs the test at a position of a test program; with a seed, its tasks run on one carrier in the order the seed gives (the runtime reads `STRATA_SEED`).
 fn run_test(
   program: String,
-  position: Int,
+  position: usize,
   seed: Int?,
   cap process: Process,
 ) -> Finished ! IoError {

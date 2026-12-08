@@ -11,7 +11,7 @@ use verification.proof_cache.{CachedVerdict, CachedProven, CachedProvenIfItEnds}
 pub type Run = { pub number: Int }
 
 /// A moment of a run.
-pub type Moment = { pub at: Int }
+pub type Moment = { pub at: usize }
 
 /// A value of the model, by its number among them.
 pub type Value = { pub number: Int }

@@ -1,7 +1,7 @@
 //! The integers' primitives: what each of core's `?primitive` integer operations lowers to: inline code for a machine integer type, a call of the C runtime for `Int` and for `pow`.
 
 /// A machine integer type: its width in bits and whether it is signed (1) or not (0).
-pub type IntegerKind = { pub width: Int, pub signed: Int }
+pub type IntegerKind = { pub width: usize, pub signed: usize }
 
 /// The machine integer type core names `name`. `Int` is none: it has any size, and the runtime holds it its own way.
 pub fn integer_kind(_name: String) -> IntegerKind? {
@@ -28,15 +28,15 @@ pub fn integer_kind(_name: String) -> IntegerKind? {
 
 pub type IntegerCall =
   /// A call of the runtime's `symbol` with the operands, swapped or not, then `constants`.
-  | RuntimeCall { pub symbol: String, pub swapped: Bool, pub constants: []Int }
+  | RuntimeCall { pub symbol: String, pub swapped: Bool, pub constants: []usize }
   /// The method `method` of a machine integer type, as inline code.
-  | InlineOperation { pub method: String, pub width: Int, pub signed: Int }
+  | InlineOperation { pub method: String, pub width: usize, pub signed: usize }
   /// The operand itself: a conversion every value fits.
   | SameWord
   /// A conversion that gives `Ok` of the operand when it fits the type, and `Err(OutOfRange)` otherwise.
-  | CheckedConversion { pub from_signed: Int, pub width: Int, pub signed: Int }
+  | CheckedConversion { pub from_signed: usize, pub width: usize, pub signed: usize }
   /// A conversion from `Int` that gives `Ok` of the operand's word when it fits the type, and `Err(OutOfRange)` otherwise.
-  | CheckedFromInt { pub width: Int, pub signed: Int }
+  | CheckedFromInt { pub width: usize, pub signed: usize }
 
 fn sized(symbol: String, kind: IntegerKind) -> IntegerCall? {
   RuntimeCall { symbol, swapped: false, constants: [kind.width, kind.signed] }

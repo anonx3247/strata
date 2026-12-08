@@ -102,7 +102,7 @@ pub fn definition_lines(
   definition: Definition,
 ) -> []String {
   mut lines: []String = []
-  mut index := 0
+  mut index: usize = 0
   for node in nodes(definition) {
     what := match node {
       DefinitionNode(inner) => definition_text(

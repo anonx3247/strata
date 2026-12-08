@@ -463,7 +463,7 @@ fn parse_contracts(
 fn parse_condition(
   mut p: Parser,
   mut signature: Signature,
-  position: Int,
+  position: usize,
   assumed_, is_requires, in_contract: Bool,
 ) -> () ! ParseError {
   whole := assumed_ || !splits(p)!
@@ -594,7 +594,7 @@ fn parse_part(
 /// The parameters with the one at `index` replaced.
 fn with_parameter(
   parameters: []WrittenParameter,
-  index: Int,
+  index: usize,
   changed: WrittenParameter,
 ) -> []WrittenParameter {
   mut result: []WrittenParameter = []

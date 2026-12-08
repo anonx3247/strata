@@ -2,6 +2,7 @@
 
 use syntax.tree.{
   Module,
+  node_index,
   Key,
   Id,
   ModulePath,
@@ -282,7 +283,7 @@ fn made(
   deeper := place.depth + 1
   match type_.form {
     SumType { members } => {
-      pick := below(mut state, bound: members.len().max(1))
+      pick := below(mut state, bound: members.len().max(1).to_int())
       chosen := members.get(pick) or { return "a sum with no member" }
       made(
         context,
@@ -599,7 +600,7 @@ pub fn driver(
 
 /// A number of the bounds that is none of those left out: the number itself, or the nearest above it in the bounds, or below. The number itself when the bounds hold no other.
 fn kept_apart(number: Int, bounds: Bounds) -> Int {
-  for step in 0..bounds.apart.len() + 1 {
+  for step in 0..bounds.apart.len().to_int() + 1 {
     above := number + step
     if !bounds.apart.contains(above)
       && clipped(number: above, bounds) == above {
@@ -1158,7 +1159,7 @@ fn kept_text(
           parameter: Key { module: module.path, id: parameter_id },
           value: Expression {
             type_: parameter.type_,
-            form: Local { binder: binder_index(indices.get(parameter_id) or 0) },
+            form: Local { binder: node_index((indices.get(parameter_id) or 0).to_int()) },
           },
         },
       ),
@@ -1254,11 +1255,3 @@ fn promised(_contracts: []Clause) -> []Clause {
   kept
 }
 
-/// A node index within the range of node indices.
-fn binder_index(_index: Int) -> Int where it >= 0 && it < 4294967296 {
-  if _index < 0 || _index >= 4294967296 {
-    0
-  } else {
-    _index
-  }
-}

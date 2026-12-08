@@ -978,7 +978,7 @@ fn parse_jump(mut _p: Parser) -> WrittenExpression ! ParseError {
     expression(position, form: WrittenReturn { value: None })
   } else {
     pass_keyword(p: mut _p, text_: "break")!
-    mut loops := 1
+    mut loops: usize = 1
     while accept_keyword(p: mut _p, text: "break") {
       loops += 1
     }
@@ -1269,7 +1269,7 @@ fn parse_arguments(mut _p: Parser) -> []WrittenArgument ! ParseError {
 /// read as types first when a record's `{` follows the `]`.
 fn parse_bracket(
   mut p: Parser,
-  position: Int,
+  position: usize,
   base: WrittenExpression,
 ) -> WrittenExpression ! ParseError {
   advance(mut p)
@@ -1314,7 +1314,7 @@ fn names_a_type(_written: WrittenExpression) -> Bool {
 /// `.name` or `.0` after a value.
 fn parse_member(
   mut p: Parser,
-  position: Int,
+  position: usize,
   base: WrittenExpression,
 ) -> WrittenExpression ! ParseError {
   advance(mut p)
@@ -1334,10 +1334,13 @@ fn parse_member(
 }
 
 /// The index after `.`: a tuple's element.
-fn element_index(_p: Parser) -> Int? {
+fn element_index(_p: Parser) -> usize? {
   match peek(_p).kind {
     IntegerToken(value) => match value {
-      Small(index) => index,
+      Small(index) => match usize(index) {
+        Ok(at) => at,
+        Err(_) => None,
+      },
       Large(_) => None,
     },
     _ => None,
@@ -1346,7 +1349,7 @@ fn element_index(_p: Parser) -> Int? {
 
 /// The value under a mark written before its chain.
 fn marked(
-  position: Int,
+  position: usize,
   mark: ArgumentMark,
   value: WrittenExpression,
 ) -> WrittenExpression {
@@ -1361,7 +1364,7 @@ fn marked(
 /// block, a bare jump, or one tight operand.
 fn parse_handler(
   mut p: Parser,
-  position: Int,
+  position: usize,
   subject: WrittenExpression,
 ) -> WrittenExpression ! ParseError {
   catches := at_keyword(p, text: "except")
@@ -1524,7 +1527,7 @@ fn binary_at(p: Parser, level: Int) -> Operator? {
 
 /// Whether the tokens from index `first` to before the current one are one
 /// parenthesized form.
-fn parenthesized(p: Parser, first: Int) -> Bool {
+fn parenthesized(p: Parser, first: usize) -> Bool {
   punctuation_at(p, at: first, text: "(")
     && matching_close(p, open: first) == p.at - 1
 }
@@ -2506,7 +2509,7 @@ fn parse_statement_form(mut _p: Parser) -> WrittenStatementForm ! ParseError {
     return WrittenDebug { value }
   }
   mutable := at_keyword(p: _p, text: "mut")
-  offset := if mutable {
+  offset: usize = if mutable {
     1
   } else {
     0
@@ -2654,7 +2657,7 @@ fn parse_proof_line(
 
 /// Whether the `,` the parser is at goes on a step's list of laws, and doesn't end a match arm whose body the step is: after it comes no `}` and no arm (no `=>` before the next `,`, newline or `}` outside brackets).
 fn law_follows_comma(_p: Parser) -> Bool {
-  mut offset := 1
+  mut offset: usize = 1
   mut depth := 0
   mut answer := false
   mut going := true

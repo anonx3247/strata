@@ -148,7 +148,7 @@ fn extended(goal: Goal, name: String, statement: Term) -> Goal {
 }
 
 /// The leading `Pi`s of `term`, at most `limit` of them, and what is under them.
-fn peeled(term: Term, limit: Int) -> ([]Term, Term) {
+fn peeled(term: Term, limit: usize) -> ([]Term, Term) {
   mut domains: []Term = []
   mut body := term
   mut going := true
@@ -601,7 +601,7 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
         environment,
         term: goal.statement,
         fuel: 1000,
-        wanted: wanted_heads([(subject_head, subject_arguments.len())]),
+        wanted: wanted_heads([(subject_head, subject_arguments.len().to_int())]),
       ) except error {
         return refused_goal(library, step: "match", goal, error)
       }
@@ -1120,13 +1120,13 @@ fn split_alike(
   subject: String,
   steps: []Step,
 ) -> Term ! ProofError {
-  mut position := -1
+  mut found: usize? = None
   for index in 0..goal.names.len() {
     if goal.names[index] == subject {
-      position = index
+      found = Some(index)
     }
   }
-  if position < 0 {
+  position := found or {
     return failed(
       library,
       step: "match",
@@ -1206,7 +1206,7 @@ fn introduced(
 }
 
 /// `names` cut or filled with `_` to `count` names.
-fn padded(names: []String, count: Int) -> []String {
+fn padded(names: []String, count: usize) -> []String {
   mut result := names.take(count)
   while result.len() < count {
     mut result.push("_")
@@ -1223,13 +1223,13 @@ fn split(
 ) -> Term ! ProofError {
   environment := library.environment
   size := goal.context.len()
-  mut position := -1
+  mut found: usize? = None
   for index in 0..size {
     if goal.names[index] == subject {
-      position = index
+      found = Some(index)
     }
   }
-  if position < 0 {
+  position := found or {
     return failed(
       library,
       step: "match",

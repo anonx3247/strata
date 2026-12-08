@@ -3,6 +3,7 @@
 use std.fs.Files
 use syntax.tree.{
   Module,
+  node_index,
   ModulePath,
   Import,
   WholeModule,
@@ -24,7 +25,6 @@ use syntax.tree.{
   RecordLiteral,
   Tuple,
   NodeKey,
-  NodeIndex,
 }
 use syntax.walk.{Node, ExpressionNode, DefinitionNode, map_children, size}
 use syntax.number.{nodes, parameter_indices}
@@ -37,7 +37,7 @@ use print.print_module
 use print.settings.default_settings
 
 /// A function taken out of a module, and the number of its calls written as its literal.
-pub type TakenOut = { pub file: String, pub name: String, pub calls: Int }
+pub type TakenOut = { pub file: String, pub name: String, pub calls: usize }
 
 impl Display for TakenOut {
   /// `file: `name` is taken out, and N calls of it are written as its literal`.
@@ -50,7 +50,7 @@ impl Display for TakenOut {
 type Builder = {
   key: Key,
   literal: Expression,
-  binders: Dict[Int, Int],
+  binders: Dict[usize, Int],
   order: []Int,
   generic: Bool,
 }
@@ -62,12 +62,12 @@ type Step = { start: Int, end: Int, moves: []Move, delta: Int }
 type Move = { from: Int, count: Int, to: Int }
 
 /// A module with the calls of a function written as its literal, and the number of calls.
-type Rewritten = { module: Module, calls: Int }
+type Rewritten = { module: Module, calls: usize }
 
 /// A definition with the calls written as the literal, the number of calls, and the steps of each round, in order.
 type RewrittenDefinition = {
   definition: Definition,
-  calls: Int,
+  calls: usize,
   rounds: [][]Step,
 }
 
@@ -112,7 +112,7 @@ pub fn fix(
   for key in functions {
     program := dependencies + [Package { name: package_name, modules }]
     made := builder_in(modules, key) or continue
-    mut calls := 0
+    mut calls: usize = 0
     mut next: []PackageModule = []
     for member in modules {
       result := without_builder(member, made, program)
@@ -179,7 +179,7 @@ fn builder_of(key: Key, definition: Definition) -> Builder? {
     Function { type_parameters, parameters, body, .. } => {
       literal := body_value(body: body?)
       indices := parameter_indices(nodes(definition))
-      mut binders: Dict[Int, Int] = Dict {}
+      mut binders: Dict[usize, Int] = Dict {}
       for parameter in parameters {
         id := parameter.id?
         mut binders.insert(key: indices.get(id)?, value: id)
@@ -244,7 +244,7 @@ fn without_builder(
 ) -> Rewritten {
   mut module := member.module
   mut definitions: []Definition = []
-  mut calls := 0
+  mut calls: usize = 0
   for definition in member.module.definitions {
     if member.path == made.key.module && definition.id == made.key.id {
       continue
@@ -293,7 +293,7 @@ fn without_builder(
 /// A definition with each call of the builder written as its literal: the innermost first, one call and those equal to it a round.
 fn rewritten(definition: Definition, made: Builder) -> RewrittenDefinition {
   mut current := definition
-  mut calls := 0
+  mut calls: usize = 0
   mut rounds: [][]Step = []
   mut left := node_count_bound(definition)
   while left > 0 {
@@ -304,7 +304,7 @@ fn rewritten(definition: Definition, made: Builder) -> RewrittenDefinition {
     mut ends: []Int = []
     for index in 0..ordered.len() {
       if is_same(node: ordered[index], call) {
-        mut ends.push(index)
+        mut ends.push(index.to_int())
       }
     }
     steps := steps_of(call, replacement, made, ends)
@@ -320,7 +320,7 @@ fn rewritten(definition: Definition, made: Builder) -> RewrittenDefinition {
 }
 
 /// The most rounds a definition can need: one per node.
-fn node_count_bound(_definition: Definition) -> Int {
+fn node_count_bound(_definition: Definition) -> usize {
   size(DefinitionNode(_definition))
 }
 
@@ -432,7 +432,7 @@ fn steps_of(
   for argument in arguments {
     mut counts.insert(
       key: argument.parameter.id,
-      value: size(ExpressionNode(argument.value)),
+      value: size(ExpressionNode(argument.value)).to_int(),
     )
   }
   mut moves: []Move = []
@@ -449,13 +449,14 @@ fn steps_of(
     mut moves.push(Move { from, count, to })
     from += count
   }
-  total := size(ExpressionNode(call))
-  delta := size(ExpressionNode(replacement)) - total
+  total := size(ExpressionNode(call)).to_int()
+  delta := size(ExpressionNode(replacement)).to_int() - total
   [Step { start: end - total + 1, end, moves, delta } for end in ends]
 }
 
 /// The index an old index of the definition has after a round, None for a node of a call that is no argument's.
-fn moved(index: Int, steps: []Step) -> Int? {
+fn moved(_index: usize, steps: []Step) -> Int? {
+  index := _index.to_int()
   mut shift := 0
   for step in steps {
     if index < step.start {
@@ -475,16 +476,6 @@ fn moved(index: Int, steps: []Step) -> Int? {
   index + shift
 }
 
-/// A node index within the range of node indices.
-fn node_index(_index: Int) -> NodeIndex {
-  if _index < 0 {
-    0
-  } else if _index >= 4294967296 {
-    4294967295
-  } else {
-    _index
-  }
-}
 
 /// A node with each binder index below it moved as a round's steps say.
 fn renumbered(node: Node, steps: []Step) -> Node {
@@ -495,7 +486,7 @@ fn renumbered(node: Node, steps: []Step) -> Node {
         Expression {
           type_: expression.type_,
           form: Local {
-            binder: node_index(moved(index: binder, steps) or binder),
+            binder: node_index(moved(binder, steps) or binder.to_int()),
           },
         },
       ),
@@ -506,7 +497,7 @@ fn renumbered(node: Node, steps: []Step) -> Node {
             form: Call {
               target: Bound {
                 type_parameter: node_index(
-                  moved(index: type_parameter, steps) or type_parameter,
+                  moved(type_parameter, steps) or type_parameter.to_int(),
                 ),
                 method,
               },
@@ -534,7 +525,7 @@ fn moved_keys[T](
     if key.definition != definition {
       mut kept.insert(key, value)
     } else {
-      match moved(index: key.node, steps) {
+      match moved(key.node, steps) {
         Some(index) => mut kept.insert(
           key: NodeKey { definition, node: node_index(index) },
           value,

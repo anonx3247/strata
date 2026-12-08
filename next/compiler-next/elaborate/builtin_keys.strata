@@ -101,7 +101,7 @@ pub type CoreKeys = {
 }
 
 /// A machine integer type: `bits` wide, signed or not.
-pub type IntegerType = { pub key: Key, pub signed: Bool, pub width: Int }
+pub type IntegerType = { pub key: Key, pub signed: Bool, pub width: usize }
 
 /// A contract of core and the method an operator is a call of.
 pub type OperatorMethod = { pub contract_: Key, pub method: Key }

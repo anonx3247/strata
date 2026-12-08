@@ -519,7 +519,7 @@ fn plan_with(
         ],
       )
     }
-    padded := " ".repeat(before.byte_len()) + "\n" + change.text
+    padded := " ".repeat(before.byte_len().to_int()) + "\n" + change.text
     given := written_module(padded) except found {
       place := line_column(
         text: change.text,

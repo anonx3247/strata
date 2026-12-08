@@ -41,7 +41,7 @@ use elaborate.state.{SettledTarget, deferred_module}
 pub type SettleContext = {
   pub core: CoreKeys,
   pub slots: []Type,
-  pub binders: []Int,
+  pub binders: []usize,
   pub self_generic: Bool,
   pub targets: []SettledTarget?,
 }

@@ -215,7 +215,7 @@ pub fn same_work(before, after: Routine) -> Bool {
   if before.blocks.len() != after.blocks.len() {
     return false
   }
-  mut index := 0
+  mut index: usize = 0
   for block in before.blocks {
     match after.blocks.get(index) {
       Some(other) => {
@@ -383,7 +383,7 @@ fn gives_on_every_path(
         CallNamed { function, arguments } => {
           match keeping.get(function) {
             Some(kept) => {
-              mut position := 0
+              mut position: usize = 0
               for argument in arguments {
                 if kept.contains(ValueIndex(position))
                   && it_is.contains(argument) {
@@ -426,7 +426,7 @@ fn gives_on_every_path(
   mut changed := true
   while changed {
     changed = false
-    mut index := 0
+    mut index: usize = 0
     for block in direct.blocks {
       mut now := gives.get(index) or false
       if !now {
@@ -467,7 +467,7 @@ fn unknown_arguments(
       }
       match instruction.operation {
         CallNamed { function, arguments } => {
-          mut position := 0
+          mut position: usize = 0
           for argument in arguments {
             if !facts.values.contains(argument) && !plain.contains(argument) {
               mut positions: Set[ValueIndex] = unknown.get(function) or {
@@ -497,7 +497,7 @@ pub fn kept_parameters(_program: Program) -> Dict[String, Set[ValueIndex]] {
     mut facts_of.push(facts)
   }
   mut unknown: Dict[String, Set[ValueIndex]] = Dict {}
-  mut index_ := 0
+  mut index_: usize = 0
   for function in _program.functions {
     match facts_of.get(index_) {
       Some(facts) => unknown_arguments(facts, routine: function, mut unknown),
@@ -509,7 +509,7 @@ pub fn kept_parameters(_program: Program) -> Dict[String, Set[ValueIndex]] {
   mut changed := true
   while changed {
     changed = false
-    mut index := 0
+    mut index: usize = 0
     for function in _program.functions {
       if !function.by_hand && !borrowing.contains(function.name) {
         match facts_of.get(index) {
@@ -586,7 +586,7 @@ fn complete_kinds(
       }
     }
   }
-  mut index := 0
+  mut index: usize = 0
   for kind in routine.value_kinds {
     if kind is Counted && !never.contains(ValueIndex(index)) {
       mut values.insert(key: ValueIndex(index), value: kind)
@@ -1039,7 +1039,7 @@ fn held_at_starts(
   mut changed := true
   while changed {
     changed = false
-    mut index := 0
+    mut index: usize = 0
     for block in routine.blocks {
       held := held_through(
         facts,
@@ -1070,15 +1070,15 @@ fn held_at_starts(
 }
 
 /// Where a value was read: the word at `offset` of `block`.
-type Part = { block: ValueIndex, offset: Int }
+type Part = { block: ValueIndex, offset: usize }
 
 /// A value read out of a block the rewritten block holds, given to a slot with its holder owed: the holder is given where the rewritten block ends, by taking the word out of the block when one place holds it.
-type Waiting = { value: ValueIndex, block: ValueIndex, offset: Int }
+type Waiting = { value: ValueIndex, block: ValueIndex, offset: usize }
 
 /// A block being rewritten: its instructions so far, the next value's index, the kinds of the values the pass made, the values the block holds and has not given away, those it gave away, and the drops it owes at its end. `parts` says where each value read out of a held block was read; `waiting` lists the holders owed, `carried` and `slot_carried` the values and slots that go on one of them, by its index, and `settled` those already given.
 type Rewrite = {
   instructions: []Instruction,
-  values: Int,
+  values: usize,
   made: Dict[ValueIndex, Kind],
   holding: []ValueIndex,
   held: Set[ValueIndex],
@@ -1086,9 +1086,9 @@ type Rewrite = {
   drops: []Operation,
   parts: Dict[ValueIndex, Part],
   waiting: []Waiting,
-  carried: Dict[ValueIndex, Int],
-  slot_carried: Dict[SlotIndex, Int],
-  settled: Set[Int],
+  carried: Dict[ValueIndex, usize],
+  slot_carried: Dict[SlotIndex, usize],
+  settled: Set[usize],
 }
 
 fn add(mut r: Rewrite, gives: ValueType, operation: Operation) -> ValueIndex {
@@ -1119,8 +1119,8 @@ fn give(facts: Facts, mut r: Rewrite, value: ValueIndex) {
 }
 
 /// Gives an owed holder now, as a `Dup`.
-fn settle(mut r: Rewrite, index: Int) {
-  if index < 0 || r.settled.contains(index) {
+fn settle(mut r: Rewrite, index: usize) {
+  if r.settled.contains(index) {
     return
   }
   mut r.settled.insert(index)
@@ -1134,9 +1134,11 @@ fn settle(mut r: Rewrite, index: Int) {
 
 /// Before a value goes to a place a callee can reach, or a block is given away or written to: the holder the value goes on, and the holders owed for words read out of it, are given now.
 fn settle_all(mut r: Rewrite, value: ValueIndex) {
-  on := r.carried.get(value) or -1
-  settle(mut r, index: on)
-  mut index := 0
+  match r.carried.get(value) {
+    Some(on) => settle(mut r, index: on),
+    None => {},
+  }
+  mut index: usize = 0
   for owed in r.waiting {
     if owed.block == value {
       settle(mut r, index)
@@ -1204,7 +1206,7 @@ fn counted_block(
   first: Bool,
   start: Dict[SlotIndex, Bool],
   after: Set[SlotIndex],
-  mut values: Int,
+  mut values: usize,
   mut made: Dict[ValueIndex, Kind],
 ) -> BasicBlock {
   mut last: Dict[SlotIndex, Int] = Dict {}
@@ -1288,10 +1290,12 @@ fn counted_block(
           )
           mut held.insert(key: slot, value: false)
           hold(facts, mut r, value: own)
-          on := r.slot_carried.get(slot) or -1
-          if on >= 0 {
-            mut r.carried.insert(key: own, value: on)
-            mut r.slot_carried.insert(key: slot, value: -1)
+          match r.slot_carried.get(slot) {
+            Some(on) => {
+              mut r.carried.insert(key: own, value: on)
+              mut r.slot_carried.remove(slot)
+            },
+            None => {},
           }
         } else {
           mut r.instructions.push(instruction)
@@ -1307,11 +1311,11 @@ fn counted_block(
       },
       WriteSlot { slot, value } => {
         if facts.slots.contains(slot) && !facts.lent.contains(slot) {
-          on := r.carried.get(value) or -1
-          mut carries := -1
+          on := r.carried.get(value)
+          mut carries: usize? = None
           if !followed(facts, slot) {
             give_out(facts, mut r, value)
-          } else if on >= 0
+          } else if on != None
             && r.held.contains(value)
             && !r.given.contains(value) {
             mut r.given.insert(value)
@@ -1319,7 +1323,7 @@ fn counted_block(
           } else if can_wait(r, value) {
             match r.parts.get(value) {
               Some(part) => {
-                carries = r.waiting.len()
+                carries = Some(r.waiting.len())
                 mut r.waiting.push(
                   Waiting { value, block: part.block, offset: part.offset },
                 )
@@ -1329,7 +1333,10 @@ fn counted_block(
           } else {
             give_out(facts, mut r, value)
           }
-          mut r.slot_carried.insert(key: slot, value: carries)
+          match carries {
+            Some(carried) => mut r.slot_carried.insert(key: slot, value: carried),
+            None => mut r.slot_carried.remove(slot),
+          }
           if facts.pinned.contains(slot) || holds_now(held, slot) {
             former := add(
               mut r,
@@ -1351,8 +1358,10 @@ fn counted_block(
       },
       SwapSlot { slot, value } => {
         if facts.slots.contains(slot) {
-          slot_on := r.slot_carried.get(slot) or -1
-          settle(mut r, index: slot_on)
+          match r.slot_carried.get(slot) {
+            Some(slot_on) => settle(mut r, index: slot_on),
+            None => {},
+          }
           give_out(facts, mut r, value)
           mut r.instructions.push(instruction)
           hold(facts, mut r, value: own)
@@ -1387,8 +1396,8 @@ fn counted_block(
         if facts.values.contains(own)
           && r.held.contains(value)
           && !r.given.contains(value) {
-          on := r.carried.get(value) or -1
-          mut index := 0
+          on := r.carried.get(value)
+          mut index: usize = 0
           for owed in r.waiting {
             if owed.block == value {
               settle(mut r, index)
@@ -1400,8 +1409,9 @@ fn counted_block(
             Instruction { defines: own, gives: Word, operation: Move(value) },
           )
           hold(facts, mut r, value: own)
-          if on >= 0 {
-            mut r.carried.insert(key: own, value: on)
+          match on {
+            Some(carried) => mut r.carried.insert(key: own, value: carried),
+            None => {},
           }
         } else {
           mut r.instructions.push(instruction)
@@ -1410,7 +1420,7 @@ fn counted_block(
       CallNamed { function, arguments } => {
         match keeping.get(function) {
           Some(kept) => {
-            mut at := 0
+            mut at: usize = 0
             for argument in arguments {
               if kept.contains(ValueIndex(at)) {
                 give_callee(
@@ -1491,7 +1501,7 @@ fn counted_block(
           mut r.drops.push(Drop { value, release: release_of(kind) })
         }
       }
-      mut index := 0
+      mut index: usize = 0
       for owed in r.waiting {
         if !r.settled.contains(index) {
           operation: Operation = if r.held.contains(owed.block)
@@ -1537,7 +1547,7 @@ pub fn counted(
   mut values := routine.values
   mut made: Dict[ValueIndex, Kind] = Dict {}
   mut blocks: []BasicBlock = []
-  mut index := 0
+  mut index: usize = 0
   for block in direct.blocks {
     mut blocks.push(
       counted_block(
@@ -1588,9 +1598,9 @@ pub fn counted(
 /// A routine of `blocks` with `parameters` word parameters, `values` values and `slots` slots, whose values `counted_values` are of a counted kind and whose result is counted when `gives`.
 fn sample_routine(
   name: String,
-  parameters, values, slots: Int,
+  parameters, values, slots: usize,
   blocks: []BasicBlock,
-  counted_values: []Int,
+  counted_values: []usize,
   gives: Bool,
 ) -> Routine {
   kind := Counted { release: "release" }
@@ -1624,7 +1634,7 @@ fn sample_routine(
   }
 }
 
-fn sample_instruction(defines: Int, operation: Operation) -> Instruction {
+fn sample_instruction(defines: ValueIndex, operation: Operation) -> Instruction {
   gives := match operation {
     WriteSlot { .. } => Nothing,
     Store { .. } => Nothing,

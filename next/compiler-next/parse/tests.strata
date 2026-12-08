@@ -159,7 +159,7 @@ pub fn without_positions(_text: String) -> String {
     if kept.len() == 0 {
       mut kept.push(piece)
     } else {
-      mut index := 0
+      mut index: usize = 0
       while index < piece.byte_len()
         && Int(piece.byte_at(index)) >= 48
         && Int(piece.byte_at(index)) <= 57 {

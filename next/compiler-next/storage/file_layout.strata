@@ -14,6 +14,7 @@ use syntax.tree.{
   Impl,
   Conflict,
   Expression,
+  NodeIndex,
 }
 use syntax.walk.{Node, DefinitionNode, ExpressionNode}
 use storage.nodes.{
@@ -96,8 +97,8 @@ pub type EncodeError = { pub message: String }
 /// whole at every call.
 pub type IdTable = {
   pub ids: []Int,
-  pub owners: []Int,
-  pub positions: Dict[Int, Int],
+  pub owners: []usize,
+  pub positions: Dict[Int, usize],
   pub seen_types: Dict[Expression, Bool],
 }
 
@@ -110,7 +111,7 @@ pub type References = { pub modules: []ModulePath, pub keys: []Key }
 /// this module names an id nothing declares.
 type KeyCollector = {
   own: ModulePath,
-  type_: Dict[Int, Int],
+  type_: Dict[Int, usize],
   found: Dict[Key, Bool],
   keys: []Key,
   seen_types: Dict[Expression, Bool],
@@ -124,7 +125,7 @@ pub type TypeLists = {
   pub interfaces: []Expression,
   pub bodies: []Expression,
   pub locals: []LocalTypes,
-  pub shared: Dict[Expression, Int],
+  pub shared: Dict[Expression, usize],
 }
 
 /// The types one definition alone stores: those that refer to its nodes.
@@ -133,9 +134,9 @@ pub type LocalTypes = { pub interface: []Expression, pub bodies: []Expression }
 /// What collecting types keeps while it walks the nodes in written order.
 type TypeCollector = {
   shared: []Expression,
-  shared_index: Dict[Expression, Int],
+  shared_index: Dict[Expression, usize],
   local: []Expression,
-  local_index: Dict[Expression, Int],
+  local_index: Dict[Expression, usize],
 }
 
 /// A definition's texts (section 4.5), each list sorted by node index.
@@ -146,14 +147,14 @@ pub type DefinitionTexts = {
 }
 
 /// The name of a node that binds without an id.
-pub type NodeName = { pub node: Int, pub name: String }
+pub type NodeName = { pub node: NodeIndex, pub name: String }
 
 /// The doc or comment lines of a node.
-pub type NodeLines = { pub node: Int, pub lines: []String }
+pub type NodeLines = { pub node: NodeIndex, pub lines: []String }
 
 /// Whether keys are sorted by `key_order`, each once.
 pub fn keys_increase(_keys: []Key) -> Bool {
-  mut index := 1
+  mut index: usize = 1
   while index < _keys.len()
     invariant index >= 1 {
     if key_order(left: _keys[index - 1], right: _keys[index]) >= 0 {
@@ -185,7 +186,7 @@ pub fn path_order(left, right: ModulePath) -> Int {
   if by_package != 0 {
     return by_package
   }
-  mut index := 0
+  mut index: usize = 0
   while index < left.path.len() && index < right.path.len()
     invariant index >= 0 {
     by_part := text_order(left: left.path[index], right: right.path[index])
@@ -205,7 +206,7 @@ pub fn path_order(left, right: ModulePath) -> Int {
 
 /// -1, 0 or 1 as `left` sorts before, with or after `right`, comparing bytes.
 pub fn text_order(left, right: String) -> Int {
-  mut index := 0
+  mut index: usize = 0
   while index < left.byte_len() && index < right.byte_len()
     invariant index >= 0 {
     if Int(left.byte_at(index)) < Int(right.byte_at(index)) {
@@ -248,7 +249,7 @@ pub fn id_table(_definitions: []Definition) -> IdTable {
 }
 
 /// Adds an id at its first declaration.
-fn add_id(mut table: IdTable, id, owner: Int) {
+fn add_id(mut table: IdTable, id: Int, owner: usize) {
   if !table.positions.contains(id) {
     value := table.ids.len()
     mut table.positions.insert(key: id, value)
@@ -258,7 +259,7 @@ fn add_id(mut table: IdTable, id, owner: Int) {
 }
 
 /// Adds the ids declared at and below a node, and in their types.
-fn add_ids(mut table: IdTable, node: Node, owner: Int) {
+fn add_ids(mut table: IdTable, node: Node, owner: usize) {
   for child in interface_children(node) {
     add_ids(mut table, node: child, owner)
   }
@@ -302,7 +303,7 @@ pub fn references(
   own: ModulePath,
   module: Module,
   checks: []Check,
-  declared: Dict[Int, Int],
+  declared: Dict[Int, usize],
 ) -> References ! EncodeError {
   mut collector := KeyCollector {
     own,
@@ -390,7 +391,7 @@ fn sorted_paths(_paths: []ModulePath) -> []ModulePath {
   for path in _paths {
     mut at := sorted.len()
     mut found := false
-    mut index := 0
+    mut index: usize = 0
     while index < sorted.len()
       invariant index >= 0 {
       order := path_order(left: path, right: sorted[index])
@@ -421,8 +422,8 @@ pub fn sorted_keys(_keys: []Key) -> []Key
   left := sorted_keys(_keys[0..middle])
   right := sorted_keys(_keys[middle.._keys.len()])
   mut merged: []Key = []
-  mut from_left := 0
-  mut from_right := 0
+  mut from_left: usize = 0
+  mut from_right: usize = 0
   while from_left < left.len() || from_right < right.len()
     invariant from_left >= 0 && from_right >= 0
     decreases left.len() - from_left + right.len() - from_right {
@@ -458,7 +459,7 @@ pub fn type_lists(_definitions: []Definition) -> TypeLists {
   }
   interfaces := collector.shared
   mut locals: []LocalTypes = []
-  mut index := 0
+  mut index: usize = 0
   for definition in _definitions {
     interface := if index < of_interfaces.len() {
       of_interfaces[index]
@@ -516,9 +517,9 @@ fn need_type(mut collector: TypeCollector, stored: Expression) {
 }
 
 /// Each type's position in a list.
-pub fn positions_of(_types: []Expression) -> Dict[Expression, Int] {
-  mut positions: Dict[Expression, Int] = Dict {}
-  mut index := 0
+pub fn positions_of(_types: []Expression) -> Dict[Expression, usize] {
+  mut positions: Dict[Expression, usize] = Dict {}
+  mut index: usize = 0
   for stored in _types {
     mut positions.insert(key: stored, value: index)
     index += 1
@@ -529,8 +530,8 @@ pub fn positions_of(_types: []Expression) -> Dict[Expression, Int] {
 /// Each definition's texts, from the module's tables. An error when a table
 /// names a node no definition has, or two definitions have one id.
 pub fn module_texts(_module: Module) -> []DefinitionTexts ! EncodeError {
-  mut places: Dict[Int, Int] = Dict {}
-  mut counts: []Int = []
+  mut places: Dict[Int, usize] = Dict {}
+  mut counts: []usize = []
   mut texts: []DefinitionTexts = []
   for definition in _module.definitions {
     if places.contains(definition.id) {
@@ -544,9 +545,8 @@ pub fn module_texts(_module: Module) -> []DefinitionTexts ! EncodeError {
     message: "a name, doc or comment is of a node no definition has",
   }
   for (key, name) in _module.local_names.items() {
-    place := places.get(key.definition) or -1
-    if place < 0
-      || place >= texts.len()
+    place := places.get(key.definition) or texts.len()
+    if place >= texts.len()
       || place >= counts.len()
       || key.node >= counts[place] {
       return unknown
@@ -561,9 +561,8 @@ pub fn module_texts(_module: Module) -> []DefinitionTexts ! EncodeError {
     ()
   }
   for (key, lines) in _module.docs.items() {
-    place := places.get(key.definition) or -1
-    if place < 0
-      || place >= texts.len()
+    place := places.get(key.definition) or texts.len()
+    if place >= texts.len()
       || place >= counts.len()
       || key.node >= counts[place] {
       return unknown
@@ -578,9 +577,8 @@ pub fn module_texts(_module: Module) -> []DefinitionTexts ! EncodeError {
     ()
   }
   for (key, lines) in _module.comments.items() {
-    place := places.get(key.definition) or -1
-    if place < 0
-      || place >= texts.len()
+    place := places.get(key.definition) or texts.len()
+    if place >= texts.len()
       || place >= counts.len()
       || key.node >= counts[place] {
       return unknown

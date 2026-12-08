@@ -37,7 +37,7 @@ pub type Entry =
   /// `home` is its definition; `trusted` marks core's runtime declarations, whose contracts are never checked (SPEC.md 11.1).
   | ForeignEntry {
     pub symbol: String,
-    pub parameters: Int,
+    pub parameters: usize,
     pub waits: Bool,
     pub home: Home,
     pub trusted: Bool,

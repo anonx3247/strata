@@ -329,7 +329,7 @@ pub fn settled_package(
 /// The report of a message at a byte offset of a module's text.
 pub fn located(
   module: SourceModule,
-  position: Int,
+  position: usize,
   message: String,
   kind: ProblemKind = Other,
 ) -> Report {
@@ -383,7 +383,7 @@ pub fn trust_entries(
 ) {
   for file in files.stored {
     if unchanged.contains(file.stored.path) {
-      mut index := 0
+      mut index: usize = 0
       for definition in file.stored.module.definitions {
         match file.hashes.get(index) {
           Some(held) => {

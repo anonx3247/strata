@@ -101,8 +101,8 @@ pub type Terms = {
 
 /// Why a term could not be made.
 pub type TermError =
-  | WrongArgumentCount { pub operator: String, pub given: Int }
-  | WrongSort { pub operator: String, pub position: Int, pub found: Sort }
+  | WrongArgumentCount { pub operator: String, pub given: usize }
+  | WrongSort { pub operator: String, pub position: usize, pub found: Sort }
   | NoSuchTerm { pub id: Int }
   | NotDeclared { pub name: String }
   | DeclaredTwice { pub name: String }
@@ -118,7 +118,7 @@ pub fn empty_terms() -> Terms where it.nodes.len() == 0 {
 
 /// Whether `id` is a term of the store.
 pub fn has_term(terms: Terms, id: Int) -> Bool {
-  0 <= id < terms.nodes.len()
+  0 <= id < terms.nodes.len().to_int()
 }
 
 /// Whether a text can stand between the bars of a quoted SMT-LIB symbol.
@@ -415,13 +415,13 @@ pub fn declare_function(
 
 /// The term of a form and sort: the one already stored when there is one, else a new one at the end.
 fn intern(mut terms: Terms, form: TermForm, sort: Sort) -> TermId
-  ensures it < terms.nodes.len()
+  ensures it < terms.nodes.len().to_int()
   ensures terms.nodes[it].form == form {
   key := form_key(form)
   match terms.ids.get(key) {
     Some(found) => found,
     None => {
-      id := terms.nodes.len()
+      id := terms.nodes.len().to_int()
       hash := form_hash(terms, form)
       mut terms.nodes.push(Term { form, sort, hash })
       mut terms.ids.insert(key, value: id)
@@ -452,13 +452,13 @@ pub fn unknown(
 
 /// The integer `value`.
 pub fn integer(mut terms: Terms, value: Int) -> TermId
-  ensures it < terms.nodes.len() {
+  ensures it < terms.nodes.len().to_int() {
   intern(mut terms, form: IntegerLiteral { value }, sort: IntegerSort)
 }
 
 /// `true` or `false`.
 pub fn boolean(mut terms: Terms, value: Bool) -> TermId
-  ensures it < terms.nodes.len() {
+  ensures it < terms.nodes.len().to_int() {
   intern(mut terms, form: BooleanLiteral { value }, sort: BooleanSort)
 }
 
@@ -474,7 +474,7 @@ pub fn power_of_two(_exponent: Int where it >= 0) -> Int where it > 0 {
 /// The bit vector of `width` bits whose unsigned value is `value`.
 pub fn bit_vector(mut terms: Terms, value, width: Int) -> TermId ! TermError {
   if width <= 0 || value < 0 || value >= power_of_two(width) {
-    return WrongArgumentCount { operator: "bits", given: width }
+    return WrongArgumentCount { operator: "bits", given: 0 }
   }
   intern(
     mut terms,
@@ -503,10 +503,10 @@ fn each_is(
   least, most: Int,
 ) -> () ! TermError {
   count := sorts.len()
-  if count < least || most >= 0 && count > most {
+  if count.to_int() < least || most >= 0 && count.to_int() > most {
     return WrongArgumentCount { operator: operator_key(operator), given: count }
   }
-  mut position := 0
+  mut position: usize = 0
   for sort in sorts {
     if sort != expected {
       return WrongSort {
@@ -526,7 +526,7 @@ fn first_sort(
   sorts: []Sort,
   least: Int,
 ) -> Sort ! TermError {
-  if sorts.len() < least {
+  if sorts.len().to_int() < least {
     return WrongArgumentCount {
       operator: operator_key(operator),
       given: sorts.len(),
@@ -790,7 +790,7 @@ pub fn arguments_of(terms: Terms, id: TermId) -> []TermId
 
 /// Whether each term applies only terms before it, sits under its form's key, and no two terms have one form.
 pub fn well_formed(_terms: Terms) -> Bool {
-  for id in 0.._terms.nodes.len() {
+  for id in 0.._terms.nodes.len().to_int() {
     for argument in arguments_of(terms: _terms, id) {
       if argument < 0 || argument >= id {
         return false
@@ -810,7 +810,7 @@ pub fn well_formed(_terms: Terms) -> Bool {
 pub fn reached(terms: Terms, roots: []TermId) -> []Bool
   ensures it.len() == terms.nodes.len() {
   mut marks: []Bool = []
-  for id in 0..terms.nodes.len() {
+  for id in 0..terms.nodes.len().to_int() {
     mut marks.push(false)
   }
   for root in roots {
@@ -819,7 +819,7 @@ pub fn reached(terms: Terms, roots: []TermId) -> []Bool
       ()
     }
   }
-  mut id := terms.nodes.len() - 1
+  mut id := terms.nodes.len().to_int() - 1
   while id >= 0
     invariant id >= -1
     decreases id + 1 {
@@ -841,7 +841,7 @@ fn uses(terms: Terms, roots: []TermId, marks: []Bool) -> []Int
   requires marks.len() == terms.nodes.len()
   ensures it.len() == terms.nodes.len() {
   mut counts: []Int = []
-  for id in 0..terms.nodes.len() {
+  for id in 0..terms.nodes.len().to_int() {
     mut counts.push(0)
   }
   for root in roots {
@@ -850,7 +850,7 @@ fn uses(terms: Terms, roots: []TermId, marks: []Bool) -> []Int
       ()
     }
   }
-  for id in 0..terms.nodes.len() {
+  for id in 0..terms.nodes.len().to_int() {
     if marks[id] {
       for argument in arguments_of(terms, id) {
         if 0 <= argument < id {
@@ -945,7 +945,7 @@ fn datatypes_text(
   terms: Terms,
   mut datatypes, uninterpreted: []String,
 ) -> String {
-  mut at := 0
+  mut at: usize = 0
   while at < datatypes.len()
     decreases terms.datatypes.len() - at {
     match datatype_named(terms, name: datatypes[at]) {
@@ -991,7 +991,7 @@ pub fn script(terms: Terms, assertions: []Assertion) -> String {
   mut datatypes: []String = []
   mut uninterpreted: []String = []
   mut functions: []String = []
-  for id in 0..terms.nodes.len() {
+  for id in 0..terms.nodes.len().to_int() {
     if marks[id] {
       sort_names(sort: terms.nodes[id].sort, mut datatypes, mut uninterpreted)
       match terms.nodes[id].form {
@@ -1031,7 +1031,7 @@ pub fn script(terms: Terms, assertions: []Assertion) -> String {
   text = text + datatype_lines + function_lines
   mut names: []String = []
   mut shared := 0
-  for id in 0..terms.nodes.len() {
+  for id in 0..terms.nodes.len().to_int() {
     mut name := ""
     if marks[id] {
       match terms.nodes[id].form {
@@ -1047,7 +1047,7 @@ pub fn script(terms: Terms, assertions: []Assertion) -> String {
     }
     mut names.push(name)
   }
-  for id in 0..terms.nodes.len() {
+  for id in 0..terms.nodes.len().to_int() {
     if names[id] != "" {
       text += f"(define-fun {names[id]} () {sort_text(terms.nodes[id].sort)} {term_text(terms, id, names, top: true)})\n"
     }

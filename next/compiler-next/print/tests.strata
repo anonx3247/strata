@@ -216,7 +216,7 @@ fn less(left, right: Expression) -> Expression {
   operator_call(method: 71, values: [left, right])
 }
 
-fn local(_binder: Int where it >= 0 && it < 1000) -> Expression {
+fn local(_binder: usize where it < 1000) -> Expression {
   node(Local { binder: _binder })
 }
 
@@ -405,7 +405,7 @@ fn core_type_definition(_id: Id) -> Definition {
 /// ids that follow the method's.
 fn core_method(
   id: Id,
-  parameters: Int,
+  parameters: usize,
   self_mode: ParameterMode,
 ) -> Definition {
   mut listed := [
@@ -449,7 +449,7 @@ fn core_contract(id: Id, methods: []Definition) -> Definition {
   }
 }
 
-fn core_function(id: Id, parameters: Int) -> Definition {
+fn core_function(id: Id, parameters: usize) -> Definition {
   mut listed: []Parameter = []
   mut next := id + 1
   while listed.len() < parameters {

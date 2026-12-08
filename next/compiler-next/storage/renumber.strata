@@ -106,7 +106,7 @@ pub fn drawn(
 /// text's bytes as the digits of a number in base 257, modulo that prime.
 fn mixed(text: String, attempt: Int) -> Int {
   mut value := attempt % 2147483647
-  mut index := 0
+  mut index: usize = 0
   while index < text.byte_len() {
     value = (value * 257 + Int(text.byte_at(index)) + 1) % 2147483647
     index += 1

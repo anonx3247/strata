@@ -670,7 +670,7 @@ fn proofs_text() -> String {
 /// The check a stored module holds for its definition of that name.
 fn check_named(files: PackageFiles, path: ModulePath, name: String) -> Check? {
   stored := stored_at(files, path) or { return None }
-  mut index := 0
+  mut index: usize = 0
   for definition in stored.module.definitions {
     if stored.module.names.get(definition.id) == Some(name) {
       return stored.checks.get(index)
@@ -776,7 +776,7 @@ integration test an_unfold_depends_on_the_body_and_a_plain_call_on_the_interface
 pub fn after_stopped_write(
   folder: String,
   texts: []FileText,
-  stop: Int,
+  stop: usize,
   cap disk: Files,
 ) -> ([]String)? {
   mut steps := Steps { done: 0, stop: stop }
@@ -805,7 +805,7 @@ pub fn texts_of(_files: []FileText) -> []String {
 law a_stopped_write_is_all_or_nothing(
   folder: String,
   before, written: []FileText,
-  stop: Int,
+  stop: usize,
   cap disk: Files,
 )
   requires after_stopped_write(folder, texts: before, stop: 1000000, cap disk)
@@ -850,8 +850,8 @@ integration test a_write_killed_between_its_steps_leaves_the_files_as_before_or_
   ) is Ok(_)
   // each file beside its place, the journal, each rename, the journal's removal
   assert steps.done == 2 * written.len() + 2
-  mut left_before := 0
-  mut left_after := 0
+  mut left_before: usize = 0
+  mut left_after: usize = 0
   for stop in 0..steps.done + 1 {
     assert write_texts(folder, texts: before, removed: [], cap disk) is Ok(_)
     found := after_stopped_write(folder, texts: written, stop, cap disk)

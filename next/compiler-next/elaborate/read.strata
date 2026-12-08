@@ -96,9 +96,9 @@ use syntax.number.{nodes, type_parameter_indices}
 type ReadContext = {
   module: ModulePath,
   names: Dict[Id, String],
-  binders: []Int,
+  binders: []usize,
   self_type: Type?,
-  all_binders: []Int, // every type parameter of the definition, with its node index
+  all_binders: []usize, // every type parameter of the definition, with its node index
   all_parameters: []TypeParameter,
 }
 
@@ -641,7 +641,7 @@ fn stored_type(context: ReadContext, expression: Expression) -> Type ! String {
       _ => "a type application of something other than a named type",
     },
     Local { binder } => {
-      mut index := 0
+      mut index: usize = 0
       for candidate in context.binders {
         if candidate == binder {
           return TypeGeneric { index }
@@ -720,7 +720,7 @@ fn bounds_of(_context: ReadContext) -> [][]Bound ! String {
   mut all: [][]Bound = []
   for binder in _context.binders {
     mut bounds: []Bound = []
-    mut place := 0
+    mut place: usize = 0
     for candidate in _context.all_binders {
       if candidate == binder {
         match _context.all_parameters.get(place) {
@@ -788,7 +788,7 @@ fn stored_fields(
   read
 }
 
-fn type_parameter_count(_definition: Definition) -> Int {
+fn type_parameter_count(_definition: Definition) -> usize {
   match _definition.form {
     Function { type_parameters, .. } => type_parameters.len(),
     Law { type_parameters, .. } => type_parameters.len(),
@@ -801,8 +801,8 @@ fn type_parameter_count(_definition: Definition) -> Int {
 fn read_methods(
   mut world: World,
   context: ReadContext,
-  all_binders: []Int,
-  outer, start: Int,
+  all_binders: []usize,
+  outer, start: usize,
   methods: []Definition,
   home: FunctionHome,
 ) -> []MethodName ! String {

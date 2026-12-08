@@ -11,21 +11,21 @@ pub type WrittenModule = {
 /// `use a.b` (names: None; the last part may be a module or a name of `a`),
 /// `use a.b as c`, or `use a.b.{x, y as z}`.
 pub type WrittenImport = {
-  pub position: Int,
+  pub position: usize,
   pub path: []String,
   pub alias: String?,
   pub names: ([]WrittenImportedName)?,
 }
 
 pub type WrittenImportedName = {
-  pub position: Int,
+  pub position: usize,
   pub name: String,
   pub alias: String?,
 }
 
 /// A definition as written. An impl's `name` is empty.
 pub type WrittenDefinition = {
-  pub position: Int,
+  pub position: usize,
   pub name: String,
   pub public: Bool,
   pub doc: []String,
@@ -37,7 +37,7 @@ pub type WrittenDefinition = {
 /// An expression as written, at its byte offset. `annotation` is the type
 /// written for it, `(e: T)`.
 pub type WrittenExpression = {
-  pub position: Int,
+  pub position: usize,
   pub annotation: WrittenExpression?,
   pub form: WrittenExpressionForm,
 }
@@ -81,7 +81,7 @@ pub type WrittenExpressionForm =
   }
   | WrittenTuple { pub elements: []WrittenExpression }
   | WrittenList { pub elements: []WrittenExpression }
-  | WrittenTupleElement { pub tuple: WrittenExpression, pub index: Int }
+  | WrittenTupleElement { pub tuple: WrittenExpression, pub index: usize }
   | WrittenBlock {
     pub statements: []WrittenStatement,
     pub result: WrittenExpression?,
@@ -97,7 +97,7 @@ pub type WrittenExpressionForm =
     pub arms: []WrittenArm,
   }
   | WrittenReturn { pub value: WrittenExpression? }
-  | WrittenBreak { pub loops: Int }
+  | WrittenBreak { pub loops: usize }
   | WrittenContinue
   | WrittenAnd { pub left: WrittenExpression, pub right: WrittenExpression }
   | WrittenOr { pub left: WrittenExpression, pub right: WrittenExpression }
@@ -157,7 +157,7 @@ pub type WrittenExpressionForm =
 /// One argument: `value`, `name: value`, with a mark (`mut`, `cap`, `move`),
 /// or `...value`.
 pub type WrittenArgument = {
-  pub position: Int,
+  pub position: usize,
   pub name: String?,
   pub mark: ArgumentMark,
   pub spread: Bool,
@@ -216,7 +216,7 @@ pub type CoreItem =
 /// A parameter; `declared` is None for `self` and for a lambda's parameter
 /// with no type.
 pub type WrittenParameter = {
-  pub position: Int,
+  pub position: usize,
   pub name: String,
   pub doc: []String,
   pub comments: []String,
@@ -228,15 +228,15 @@ pub type WrittenParameter = {
 pub type WrittenFieldValue =
   // `name: value`, or the pun `name`
   | WrittenFieldGiven {
-    pub position: Int,
+    pub position: usize,
     pub name: String,
     pub value: WrittenExpression?,
   }
   // `...value`
-  | WrittenFieldSpread { pub position: Int, pub value: WrittenExpression }
+  | WrittenFieldSpread { pub position: usize, pub value: WrittenExpression }
 
 pub type WrittenStatement = {
-  pub position: Int,
+  pub position: usize,
   pub comments: []String,
   pub form: WrittenStatementForm,
 }
@@ -283,7 +283,7 @@ pub type WrittenStatementForm =
   | WrittenDecide { pub procedure: Procedure }
 
 pub type WrittenPattern = {
-  pub position: Int,
+  pub position: usize,
   pub annotation: WrittenExpression?,
   pub form: WrittenPatternForm,
 }
@@ -314,7 +314,7 @@ pub type WrittenPatternForm =
   | WrittenAlternatives { pub patterns: []WrittenPattern }
 
 pub type WrittenFieldPattern = {
-  pub position: Int,
+  pub position: usize,
   pub name: String,
   pub pattern: WrittenPattern?,
 }
@@ -327,7 +327,7 @@ pub type WrittenCalcStep = {
 
 /// A match arm; with no pattern it is a `where` arm.
 pub type WrittenArm = {
-  pub position: Int,
+  pub position: usize,
   pub comments: []String,
   pub pattern: WrittenPattern?,
   pub condition: WrittenExpression?,
@@ -335,14 +335,14 @@ pub type WrittenArm = {
 }
 
 pub type WrittenSelectArm = {
-  pub position: Int,
+  pub position: usize,
   pub operation: WrittenExpression,
   pub binding: WrittenPattern?,
   pub body: WrittenExpression,
 }
 
 pub type WrittenRaceArm = {
-  pub position: Int,
+  pub position: usize,
   pub supervised_: Bool,
   pub task: WrittenExpression,
   pub binding: WrittenPattern?,
@@ -350,7 +350,7 @@ pub type WrittenRaceArm = {
 }
 
 pub type WrittenField = {
-  pub position: Int,
+  pub position: usize,
   pub name: String,
   pub doc: []String,
   pub comments: []String,
@@ -415,14 +415,14 @@ pub type WrittenDefinitionForm =
   }
 
 pub type WrittenTypeParameter = {
-  pub position: Int,
+  pub position: usize,
   pub name: String,
   pub bounds: []WrittenExpression,
   pub default: WrittenExpression?,
 }
 
 pub type WrittenClause = {
-  pub position: Int,
+  pub position: usize,
   pub assumed_: Bool,
   pub form: WrittenClauseForm,
 }
@@ -433,23 +433,23 @@ pub type WrittenClauseForm =
   | WrittenDecreases { pub measures: []WrittenExpression }
 
 pub type WrittenModelDeclaration = {
-  pub position: Int,
+  pub position: usize,
   pub name: String,
   pub doc: []String,
   pub type_: WrittenExpression,
 }
 
 pub type WrittenModelValue = {
-  pub position: Int,
+  pub position: usize,
   pub name: String,
   pub value: WrittenExpression,
 }
 
 pub type WrittenLawProof = {
-  pub position: Int,
+  pub position: usize,
   pub name: String,
   pub proof: WrittenExpression,
 }
 
 /// The first error in a token list, at its byte offset.
-pub type ParseError = { pub position: Int, pub message: String }
+pub type ParseError = { pub position: usize, pub message: String }

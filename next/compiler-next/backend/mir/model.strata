@@ -37,9 +37,9 @@ pub type Outcome =
 
 /// A routine being run: the word of each value defined so far, the address of the block of its slots, and the block and instruction it is at.
 pub type Activation = {
-  pub values: Dict[Int, Int],
+  pub values: Dict[Int, usize],
   pub slots: Int,
-  pub block: Int,
+  pub block: usize,
   pub instruction: Int,
 }
 

@@ -65,35 +65,35 @@ pub fn stores(
 }
 
 /// Whether the node at `child` is a child of the node at `parent`.
-pub fn is_child(definition: Definition, parent, child: Int) -> Bool {
-  parents(definition).get(child) == Some(parent)
+pub fn is_child(definition: Definition, parent, child: usize) -> Bool {
+  parents(definition).get(child) == Some(Some(parent))
 }
 
 /// Whether the node at `index` is a body: a function's or a test's body, a
 /// law's proof, an impl's proof of a law.
-pub fn is_body(definition: Definition, index: Int) -> Bool {
+pub fn is_body(definition: Definition, index: usize) -> Bool {
   index > own_index(definition)
     && match parents(definition).get(index) {
-      Some(parent) => parent <= own_index(definition),
-      None => false,
+      Some(Some(parent)) => parent <= own_index(definition),
+      _ => false,
     }
 }
 
 /// Whether the node at `index` is a body or below one.
-pub fn inside_a_body(definition: Definition, index: Int) -> Bool {
+pub fn inside_a_body(definition: Definition, index: usize) -> Bool {
   index > own_index(definition)
 }
 
 /// SPEC.md 3.1 `children_first`: a node's children are numbered before it,
 /// bodies apart.
-law children_first(definition: Definition, parent, child: Int)
+law children_first(definition: Definition, parent, child: usize)
   requires is_child(definition, parent, child)
     && !is_body(definition, index: child)
   holds child < parent
 
 /// SPEC.md 3.1 `bodies_last`: every node outside the bodies is numbered
 /// before each body.
-law bodies_last(definition: Definition, body, other: Int)
+law bodies_last(definition: Definition, body, other: usize)
   requires is_body(definition, index: body)
     && 0 <= other < nodes(definition).len()
     && !inside_a_body(definition, index: other)
@@ -295,8 +295,8 @@ law stored_has_no_markers(
     )
 
 /// Whether each number of a list is above the one before it.
-pub fn strictly_increasing(_numbers: []Int) -> Bool {
-  mut place := 1
+pub fn strictly_increasing[T: Ord](_numbers: []T) -> Bool {
+  mut place: usize = 1
   while place < _numbers.len() {
     if _numbers[place - 1] >= _numbers[place] {
       return false
@@ -388,13 +388,13 @@ pub fn shared_field(sum_type: Expression, field: Id) -> Bool {
 }
 
 /// The position of a shared field in the first member that has it.
-pub fn shared_position(sum_type: Expression, field: Id) -> Int {
+pub fn shared_position(sum_type: Expression, field: Id) -> usize {
   for member in members_of(sum_type) {
     if member_fields(member).contains(field) {
       return place_of(ids: member_fields(member), id: field)
     }
   }
-  -1
+  0
 }
 
 /// SPEC.md 3.8 `shared_fields_one_id`: a shared field has one id in every
@@ -609,7 +609,7 @@ pub fn reaches(edges: []FolderEdge, from, to: []String) -> Bool {
       mut reached.push(edge.to)
     }
   }
-  mut next := 0
+  mut next: usize = 0
   while next < reached.len() {
     for edge in edges {
       if edge.from == reached[next] && !reached.contains(edge.to) {
@@ -646,7 +646,7 @@ pub fn has_body(_definition: Definition) -> Bool {
 
 /// Whether a definition reads the binder at a node: as itself, as a
 /// record's field, or as an argument given to a callee.
-pub fn uses(definition: Definition, binder: Int) -> Bool {
+pub fn uses(definition: Definition, binder: usize) -> Bool {
   nodes(definition).any(node -> match node {
     ExpressionNode(expression) => match expression.form {
       tree.Local { binder: read } => read == binder,
@@ -664,7 +664,7 @@ law capabilities_used(
   stored: Package,
   member: PackageModule,
   definition: Definition,
-  parameter: Int,
+  parameter: usize,
 )
   requires stores(written, dependencies, stored, member, definition)
     && has_body(definition)
@@ -676,7 +676,7 @@ law capabilities_used(
   holds uses(definition, binder: parameter)
 
 /// Whether the node at `at` is inside the region the binder at `binder` covers (SPEC.md 5.4).
-pub fn in_scope(definition: Definition, binder, at: Int) -> Bool {
+pub fn in_scope(definition: Definition, binder, at: usize) -> Bool {
   ?in_scope
 }
 
@@ -687,7 +687,7 @@ law binder_in_scope(
   stored: Package,
   member: PackageModule,
   definition: Definition,
-  usage: Int,
+  usage: usize,
 )
   requires stores(written, dependencies, stored, member, definition)
   holds match nodes(definition).get(usage) {
@@ -702,7 +702,7 @@ law binder_in_scope(
 pub fn in_scope_named(
   member: PackageModule,
   definition: Definition,
-  at: Int,
+  at: usize,
   name: String,
 ) -> []Key {
   ?in_scope_named
@@ -715,7 +715,7 @@ law one_meaning(
   stored: Package,
   member: PackageModule,
   definition: Definition,
-  at: Int,
+  at: usize,
   name: String,
 )
   requires stores(written, dependencies, stored, member, definition)
@@ -777,7 +777,7 @@ pub fn resolve(
   packages: []Package,
   member: PackageModule,
   definition: Definition,
-  at: Int,
+  at: usize,
   name: String,
 ) -> Key? {
   ?resolve
@@ -788,7 +788,7 @@ pub fn printed_name(
   packages: []Package,
   member: PackageModule,
   definition: Definition,
-  at: Int,
+  at: usize,
   key: Key,
 ) -> String {
   ?printed_name
@@ -801,7 +801,7 @@ law printed_names_resolve(
   stored: Package,
   member: PackageModule,
   definition: Definition,
-  at: Int,
+  at: usize,
   key: Key,
 )
   requires stores(written, dependencies, stored, member, definition)
@@ -918,7 +918,7 @@ law sum_members_disjoint(
   member: PackageModule,
   definition: Definition,
   sum_type, first, second: Expression,
-  first_place, second_place: Int,
+  first_place, second_place: usize,
 )
   requires stores(written, dependencies, stored, member, definition)
     && nodes(definition).contains(ExpressionNode(sum_type))
@@ -1141,7 +1141,7 @@ fn definition_problems(
   mut problems: []String = []
   ordered := nodes(definition)
   own := own_index(definition)
-  mut index := 0
+  mut index: usize = 0
   for node in ordered {
     match node {
       DefinitionNode(inner) => match inner.form {
@@ -1155,10 +1155,10 @@ fn definition_problems(
         _ => (),
       },
       _ => {
-        mut place := 0
+        mut place: usize = 0
         ends := child_indices(node, index)
         for child in children(node) {
-          expected := ends.get(place) or -1
+          expected := ends.get(place) or index
           if expected >= index || ordered.get(expected) != Some(child) {
             mut problems.push(
               f"children_first: node {index}'s child {place} is not at index {expected}",
@@ -1221,15 +1221,15 @@ fn definition_problems(
               }
               match known.parameters.get(called) {
                 Some(ids) => {
-                  mut last := -1
+                  mut last: usize? = None
                   for argument in arguments {
                     place := place_of(ids, id: argument.parameter.id)
-                    if place <= last {
+                    if last != None && place <= (last or 0) {
                       mut problems.push(
                         f"arguments_in_order: node {index}'s arguments are not in parameter order",
                       )
                     }
-                    last = place
+                    last = Some(place)
                   }
                 },
                 None => mut problems.push(
@@ -1242,15 +1242,15 @@ fn definition_problems(
           tree.Construct { named, value } => match value.form {
             tree.RecordLiteral { fields, .. } => match known.fields.get(named) {
               Some(ids) => {
-                mut last := -1
+                mut last: usize? = None
                 for field in fields {
                   place := place_of(ids, id: field.field.id)
-                  if place <= last {
+                  if last != None && place <= (last or 0) {
                     mut problems.push(
                       f"fields_in_order: node {index}'s fields are not in declared order",
                     )
                   }
-                  last = place
+                  last = Some(place)
                 }
               },
               None => mut problems.push(
@@ -1361,11 +1361,11 @@ fn definition_problems(
 
 /// The index of each child of the node at `index`, when the node's subtree is
 /// numbered in postorder with the node last.
-fn child_indices(node: Node, index: Int) -> []Int {
-  mut ends: []Int = []
-  mut last := index - 1
+fn child_indices(node: Node, index: usize) -> []usize {
+  mut ends: []usize = []
+  mut last := index
   for child in children(node).reversed() {
-    mut ends.insert(index: 0, item: last)
+    mut ends.insert(index: 0, item: last - 1)
     last -= size(child)
   }
   ends
@@ -1426,13 +1426,13 @@ fn is_binder(_node: Node) -> Bool {
   }
 }
 
-fn place_of(ids: []Id, id: Id) -> Int {
-  mut place := 0
+fn place_of(ids: []Id, id: Id) -> usize {
+  mut place: usize = 0
   for candidate in ids {
     if candidate == id {
       return place
     }
     place += 1
   }
-  -1
+  ids.len()
 }

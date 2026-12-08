@@ -47,7 +47,7 @@ pub type FoundHole = {
   pub module: String,
   pub definition: String,
   pub name: String,
-  pub choices: Int,
+  pub choices: usize,
   pub goal: String,
   pub in_scope: []InScope,
   pub interface: String,
@@ -56,15 +56,15 @@ pub type FoundHole = {
 /// A binder met on the way to a place: its node, its type, and its name
 /// when it is a parameter's (a parameter is named by its id, a local by its
 /// node).
-type Binder = { node: Int, type_: Expression?, named: Int? }
+type Binder = { node: usize, type_: Expression?, named: Int? }
 
 /// A hole met in a body: its node, and the binders in scope there.
-type Met = { node: Int, in_scope: []Binder }
+type Met = { node: usize, in_scope: []Binder }
 
 /// The binders a node gives the nodes after it in the same parent: a
 /// parameter, the names a pattern binds, the names a `Bind` binds. `first`
 /// is the node's first index.
-fn binders_of(node: Node, first: Int, mut found: []Binder) {
+fn binders_of(node: Node, first: usize, mut found: []Binder) {
   match node {
     ParameterNode(parameter) => mut found.push(
       Binder {
@@ -110,7 +110,7 @@ fn binders_of(node: Node, first: Int, mut found: []Binder) {
 /// child sees the binders of the children before it: a block's later
 /// statements see a `Bind`'s names, an arm's value its pattern's, a
 /// lambda's body its parameters, a `for`'s body its pattern's.
-fn walk_scope(node: Node, first: Int, in_scope: []Binder, mut met: []Met) {
+fn walk_scope(node: Node, first: usize, in_scope: []Binder, mut met: []Met) {
   match node {
     ExpressionNode(expression) => match expression.form {
       Hole { .. } => mut met.push(
@@ -195,12 +195,12 @@ fn holes_of(
   // the holes of function and test bodies, with what is in scope at each
   mut met: []Met = []
   layouts := function_layouts(definition)
-  mut position := 0
+  mut position: usize = 0
   for interface in interfaces(definition) {
     match layouts.get(position) {
       Some(layout) => {
         mut in_scope: []Binder = []
-        mut at := 0
+        mut at: usize = 0
         for parameter in interface.parameters {
           mut in_scope.push(
             Binder {
@@ -231,7 +231,7 @@ fn holes_of(
     settings,
     definition: interface_of(definition),
   )
-  mut index := 0
+  mut index: usize = 0
   for node in ordered {
     match node {
       ExpressionNode(expression) => match expression.form {

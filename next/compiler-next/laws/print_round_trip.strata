@@ -166,7 +166,7 @@ fn first_difference(first, second: Module) -> String {
   if first.definitions.len() != second.definitions.len() {
     return f"{first.definitions.len()} definitions became {second.definitions.len()}"
   }
-  mut index := 0
+  mut index: usize = 0
   for definition in first.definitions {
     match second.definitions.get(index) {
       Some(other) => if definition != other {
@@ -206,7 +206,7 @@ fn clipped(_text: String) -> String {
 fn first_node_difference(first, second: Definition) -> String {
   ours := nodes_in_order(first)
   theirs := nodes_in_order(second)
-  mut index := 0
+  mut index: usize = 0
   for node in ours {
     match theirs.get(index) {
       Some(other) => if node != other && !is_definition(node) {
@@ -230,7 +230,7 @@ fn is_definition(_node: Node) -> Bool {
 fn first_line_difference(first, second: String) -> String {
   ours := first.split("\n")
   theirs := second.split("\n")
-  mut index := 0
+  mut index: usize = 0
   for line in ours {
     other := theirs.get(index) or "(no line)"
     if line != other {

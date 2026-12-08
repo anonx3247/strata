@@ -813,7 +813,7 @@ integration test subtyping_is_reflexive_and_transitive_on_types_over_core_spec_m
   assert keys.missing == []
   solver := empty_solver()
   samples := sample_types(keys)
-  mut pairs := 0
+  mut pairs: usize = 0
   for low in samples {
     assert fits_without_change(
       solver,

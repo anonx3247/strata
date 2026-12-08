@@ -8,41 +8,46 @@ use syntax.program.{Report, Located}
 
 /// A conflict in a text: the line of its first marker, and the text of
 /// each side.
-pub type ConflictPlace = { pub line: Int, pub ours: String, pub theirs: String }
+pub type ConflictPlace = { pub line: usize, pub ours: String, pub theirs: String }
 
 /// The conflicts of a text, in order; none for a text the lexer refuses.
 pub fn conflicts_in(_text: String) -> []ConflictPlace {
   tokens := lex(_text) except { return [] }
   mut places: []ConflictPlace = []
-  mut start := -1
-  mut ours_end := -1
-  mut theirs_start := -1
+  mut start: usize? = None
+  mut ours_end: usize? = None
+  mut theirs_start: usize? = None
   for token in tokens {
     match token.kind {
       ConflictToken(marker) => {
         if marker == "<<<<<<<" {
-          start = token.position
-          ours_end = -1
-          theirs_start = -1
-        } else if marker == "|||||||" && start >= 0 && ours_end < 0 {
-          ours_end = token.position
-        } else if marker == "=======" && start >= 0 {
-          if ours_end < 0 {
-            ours_end = token.position
+          start = Some(token.position)
+          ours_end = None
+          theirs_start = None
+        } else if marker == "|||||||" && start != None && ours_end == None {
+          ours_end = Some(token.position)
+        } else if marker == "=======" && start != None {
+          if ours_end == None {
+            ours_end = Some(token.position)
           }
-          theirs_start = after_line(text: _text, position: token.position)
-        } else if marker == ">>>>>>>" && start >= 0 && theirs_start >= 0 {
-          mut places.push(
-            ConflictPlace {
-              line: line_column(text: _text, position: start).line,
-              ours: _text.slice(
-                from: after_line(text: _text, position: start),
-                to: ours_end,
-              ),
-              theirs: _text.slice(from: theirs_start, to: token.position),
+          theirs_start = Some(after_line(text: _text, position: token.position))
+        } else if marker == ">>>>>>>" {
+          match (start, theirs_start) {
+            (Some(opened), Some(theirs_from)) => {
+              mut places.push(
+                ConflictPlace {
+                  line: line_column(text: _text, position: opened).line,
+                  ours: _text.slice(
+                    from: after_line(text: _text, position: opened),
+                    to: ours_end or opened,
+                  ),
+                  theirs: _text.slice(from: theirs_from, to: token.position),
+                },
+              )
+              start = None
             },
-          )
-          start = -1
+            _ => (),
+          }
         }
       },
       _ => (),
@@ -52,7 +57,7 @@ pub fn conflicts_in(_text: String) -> []ConflictPlace {
 }
 
 /// Where the line after the one holding `position` starts.
-fn after_line(text: String, position: Int) -> Int {
+fn after_line(text: String, position: usize) -> usize {
   mut end := position
   while end < text.byte_len() && Int(text.byte_at(end)) != 10 {
     end += 1

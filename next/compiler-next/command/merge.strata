@@ -176,7 +176,7 @@ fn text_of(units: []Unit, key: String) -> String? {
 /// gives one key twice.
 pub fn cut(_text: String) -> Cut? {
   written := written_module(_text) except { return None }
-  mut starts: []Int = []
+  mut starts: []usize = []
   mut keys: []String = []
   for definition in written.definitions {
     key := definition_key(definition, text: _text)
@@ -187,7 +187,7 @@ pub fn cut(_text: String) -> Cut? {
     mut starts.push(block_start(text: _text, position: definition.position))
   }
   mut units: []Unit = []
-  mut index := 0
+  mut index: usize = 0
   for key in keys {
     start := starts.get(index) or 0
     end := starts.get(index + 1) or _text.byte_len()
@@ -206,7 +206,7 @@ pub fn cut(_text: String) -> Cut? {
 
 /// Where the block of lines around `position` starts: after the last empty
 /// line before it, so a definition's docs and comments are in its block.
-fn block_start(text: String, position: Int) -> Int {
+fn block_start(text: String, position: usize) -> usize {
   mut at := position.min(text.byte_len())
   while at > 1 {
     if Int(text.byte_at(at - 1)) == 10 && Int(text.byte_at(at - 2)) == 10 {

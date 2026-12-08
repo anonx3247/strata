@@ -39,8 +39,8 @@ use syntax.lex.is_keyword
 /// parameter took their name.
 pub type Converted = {
   pub package: Package,
-  pub parameters: Int,
-  pub fields: Int,
+  pub parameters: usize,
+  pub fields: usize,
   pub clashes: []String,
 }
 
@@ -61,8 +61,8 @@ pub type Converted = {
 /// `name_` when `name` is a keyword. `is_distinct` becomes `distinct_`.
 pub fn converted(package: Package, dependencies: []Package) -> Converted {
   mut modules: []PackageModule = []
-  mut parameters := 0
-  mut fields := 0
+  mut parameters: usize = 0
+  mut fields: usize = 0
   mut clashes: []String = []
   for module in package.modules {
     mut names := module.module.names
@@ -136,7 +136,7 @@ fn convert_definition(
   mut names: Dict[Id, String],
   mut locals: Dict[NodeKey, String],
   mut clashes: []String,
-) -> Int {
+) -> usize {
   name := names.get(definition.id) or ""
   keeps_all := package == "core" && positional_in_core().contains(name)
   match definition.form {
@@ -181,7 +181,7 @@ fn convert_definition(
       mut clashes,
     ),
     Contract { laws, methods, .. } => {
-      mut renamed := 0
+      mut renamed: usize = 0
       for inner in laws + methods {
         renamed += convert_definition(
           package,
@@ -197,7 +197,7 @@ fn convert_definition(
       renamed
     },
     Impl { methods, .. } => {
-      mut renamed := 0
+      mut renamed: usize = 0
       for inner in methods {
         renamed += convert_definition(
           package,
@@ -247,7 +247,7 @@ fn convert_parameters(
   mut names: Dict[Id, String],
   mut locals: Dict[NodeKey, String],
   mut clashes: []String,
-) -> Int {
+) -> usize {
   mut listed: []Parameter = []
   for parameter in parameters {
     match parameter.id {
@@ -272,7 +272,7 @@ fn convert_parameters(
       None => (),
     }
   }
-  mut renamed := 0
+  mut renamed: usize = 0
   mut index := 0
   for parameter in listed {
     match parameter.id {
@@ -421,7 +421,7 @@ fn rename_locals(mut locals: Dict[NodeKey, String], top: Id, from, to: String) {
 }
 
 /// Renames the fields a type definition declares; the number renamed.
-fn convert_fields(definition: Definition, mut names: Dict[Id, String]) -> Int {
+fn convert_fields(definition: Definition, mut names: Dict[Id, String]) -> usize {
   match definition.form {
     TypeDefinition { value, .. } => convert_fields_of(
       declared: value,
@@ -433,10 +433,10 @@ fn convert_fields(definition: Definition, mut names: Dict[Id, String]) -> Int {
 
 /// Renames the fields of a declared record: the type's value, the record
 /// under its refinement, the record of each member its sum declares.
-fn convert_fields_of(declared: Expression, mut names: Dict[Id, String]) -> Int {
+fn convert_fields_of(declared: Expression, mut names: Dict[Id, String]) -> usize {
   match declared.form {
     RecordType { fields, .. } => {
-      mut renamed := 0
+      mut renamed: usize = 0
       for field in fields {
         name := names.get(field.id) or ""
         if has_leading_underscore(name) {
@@ -455,7 +455,7 @@ fn convert_fields_of(declared: Expression, mut names: Dict[Id, String]) -> Int {
     Refinement { base, .. } => convert_fields_of(declared: base, mut names),
     Named { inner, .. } => convert_fields_of(declared: inner, mut names),
     SumType { members } => {
-      mut renamed := 0
+      mut renamed: usize = 0
       for member in members {
         renamed += convert_fields_of(declared: member, mut names)
       }
@@ -471,7 +471,7 @@ fn has_leading_underscore(_name: String) -> Bool {
 
 /// A name without the `_`s it starts with.
 fn without_leading_underscores(_name: String) -> String {
-  mut start := 0
+  mut start: usize = 0
   while start < _name.byte_len() && Int(_name.byte_at(start)) == 95 {
     start += 1
   }

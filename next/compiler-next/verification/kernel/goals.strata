@@ -1006,16 +1006,6 @@ fn kernel_refusals(library: Library, mut failures: []String) {
     ) is Err,
     mut failures,
   )
-  expected(
-    name: "a negative level is refused",
-    holds_: infer(
-      environment,
-      context: [],
-      term: Sort(-1),
-      fuel: default_fuel,
-    ) is Err,
-    mut failures,
-  )
 }
 
 fn every_axiom() -> []IntegerAxiom {

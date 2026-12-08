@@ -183,7 +183,7 @@ pub fn read_module_file(
   start := preamble_length() - 32
   mut bytes: []u8 = []
   mut digest: []u8 = []
-  mut index := 0
+  mut index: usize = 0
   for byte in given {
     if index >= start && index < start + 32 {
       mut digest.push(byte)
@@ -246,7 +246,7 @@ pub fn write_cache_with(
   }
   start := preamble_length() - 32
   mut content: []u8 = []
-  mut index := 0
+  mut index: usize = 0
   for byte in encoded {
     if index >= start && index < start + 32 {
       mut content.push(digest.get(index - start) or 0)
@@ -405,7 +405,7 @@ pub fn write_texts(
 
 /// The steps of a write counted, and the count after which it stops as a
 /// killed process does: `None` for a write that runs to its end.
-pub type Steps = { pub done: Int, pub stop: Int? }
+pub type Steps = { pub done: usize, pub stop: usize? }
 
 /// Whether the write goes on to its next step, which it counts.
 fn goes_on(mut steps: Steps) -> Bool {

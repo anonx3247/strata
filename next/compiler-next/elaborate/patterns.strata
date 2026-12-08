@@ -41,7 +41,7 @@ pub type Constructor =
   // one value of a type with too many to list, by its text
   | LiteralConstructor { pub text: String }
   // the lists of exactly `length` elements, or with `more` of at least that many
-  | ListConstructor { pub length: Int, pub more: Bool }
+  | ListConstructor { pub length: usize, pub more: Bool }
 
 pub type ShapeField = { pub name: String, pub shape: Shape }
 
@@ -265,7 +265,7 @@ fn parts_under(
   world_: World,
   subject: Type,
   constructor: Constructor,
-  arity: Int,
+  arity: usize,
   shape: Shape,
 ) -> ([]Shape)? {
   match shape {
@@ -311,9 +311,9 @@ fn parts_under(
   }
 }
 
-fn wildcards(_count: Int) -> []Shape {
+fn wildcards(_count: usize) -> []Shape {
   mut shapes: []Shape = []
-  mut index := 0
+  mut index: usize = 0
   while index < _count {
     mut shapes.push(ShapeAny)
     index += 1
@@ -415,7 +415,7 @@ fn part_types(
         _ => subject,
       }
       mut declared: []Type = []
-      mut index := 0
+      mut index: usize = 0
       while index < length {
         mut declared.push(element)
         index += 1
@@ -472,7 +472,7 @@ fn specialized(
   world_: World,
   subject: Type,
   constructor: Constructor,
-  arity: Int,
+  arity: usize,
   rows: [][]Shape,
 ) -> [][]Shape {
   mut kept: [][]Shape = []
@@ -551,7 +551,7 @@ fn signature(
         return Some([MemberConstructor { key }])
       }
       if key == core.list {
-        mut longest := 0
+        mut longest: usize = 0
         mut any_list := false
         for constructor in heads {
           match constructor {
@@ -568,7 +568,7 @@ fn signature(
           return None
         }
         mut constructors: []Constructor = []
-        mut length := 0
+        mut length: usize = 0
         while length <= longest {
           mut constructors.push(ListConstructor { length, more: false })
           length += 1

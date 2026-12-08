@@ -174,7 +174,7 @@ fn keeps_keys(before, after: Module) -> Bool {
 }
 
 /// The line a refusal names in the text given (`<input>`); 0 for any other.
-fn refused_line(_report: Report) -> Int {
+fn refused_line(_report: Report) -> usize {
   match _report {
     Located { file, line, column, message, .. } => if file == "<input>" {
       line
@@ -189,9 +189,9 @@ fn refused_line(_report: Report) -> Int {
 fn joined(_prepared: []Prepared) -> (String, []Int) {
   mut text := ""
   mut starts: []Int = []
-  mut line := 1
+  mut line: usize = 1
   for each in _prepared {
-    mut starts.push(line)
+    mut starts.push(line.to_int())
     text = text + each.driver.text + "\n"
     line += each.driver.text.split("\n").len()
   }
@@ -199,11 +199,11 @@ fn joined(_prepared: []Prepared) -> (String, []Int) {
 }
 
 /// Which of the tests a refusal's line falls in: the last that starts at or before it, or -1.
-fn refused_at(starts: []Int, line: Int) -> Int {
+fn refused_at(starts: []Int, line: usize) -> Int {
   mut found := -1
   mut at := 0
   for start in starts {
-    if line >= start && line > 0 {
+    if line.to_int() >= start && line > 0 {
       found = at
     }
     at += 1
@@ -285,26 +285,26 @@ fn with_tests(
   member
 }
 
-/// The position of the test with this name in its module, or -1.
-fn position_of(tests: []LoweredTest, name: String) -> Int {
-  mut at := 0
+/// The position of the test with this name in its module, or None.
+fn position_of(tests: []LoweredTest, name: String) -> usize? {
+  mut at: usize = 0
   for test_ in tests {
     if test_.name == name || test_.name.ends_with("." + name) {
       return at
     }
     at += 1
   }
-  -1
+  None
 }
 
 /// Runs the test at a position for at most `limit` milliseconds.
 fn ran(
   output: String,
-  position: Int,
+  found: usize?,
   limit: Int where it > 0,
   cap process: Process,
 ) -> Ran {
-  if position < 0 {
+  position := found or {
     return Ended { code: 1, said: "the test was not built" }
   }
   match process.run_within(
@@ -431,7 +431,7 @@ pub fn fuzz(
     prefix := "fuzzed_" + each.driver.name
     together := ran(
       output,
-      position: position_of(tests, name: prefix + "_run"),
+      found: position_of(tests, name: prefix + "_run"),
       limit,
       cap process,
     )
@@ -455,7 +455,7 @@ pub fn fuzz(
       if !settled {
         match ran(
           output,
-          position: position_of(tests, name: f"{prefix}_at_{number}"),
+          found: position_of(tests, name: f"{prefix}_at_{number}"),
           limit,
           cap process,
         ) {

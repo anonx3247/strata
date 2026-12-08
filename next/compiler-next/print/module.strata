@@ -276,8 +276,8 @@ fn top_level_form(site: Site, definition: Definition) -> Document {
 fn definition_form(
   site: Site,
   definition: Definition,
-  start, ordinal: Int,
-  starts: []Int,
+  start, ordinal: usize,
+  starts: []usize,
   container: Container,
 ) -> Document {
   index := start + span(DefinitionNode(definition)) - 1
@@ -760,11 +760,11 @@ fn definition_form(
 fn type_parameters_form(
   site: Site,
   type_parameters: []TypeParameter,
-  start, skipped: Int,
+  start, skipped: usize,
 ) -> Document {
   mut items: []Document = []
   mut next := start
-  mut position := 0
+  mut position: usize = 0
   for type_parameter in type_parameters {
     index := next + size(TypeParameterNode(type_parameter)) - 1
     if position >= skipped {
@@ -852,7 +852,7 @@ fn parameters_form(site: Site, parameters: []PlacedParameter) -> Document {
   mut lined := false
   mut names: []String = []
   mut trailing: []Document = []
-  mut index := 0
+  mut index: usize = 0
   for item in parameters {
     mut names.push(parameter_name(site, item))
     grouped_with_next := match parameters.get(index + 1) {
@@ -924,7 +924,7 @@ fn parameters_form(site: Site, parameters: []PlacedParameter) -> Document {
   }
   if lined {
     mut lines: []Document = []
-    mut position := 0
+    mut position: usize = 0
     for item in items {
       lines += [Forced, item, trailing.get(position) or Words(",")]
       position += 1
@@ -968,7 +968,7 @@ fn result_form(site: Site, result: Placed, names: []String) -> Document {
       }
       if names.len() == elements.len() && !site.settings.core {
         mut items: []Document = []
-        mut index := 0
+        mut index: usize = 0
         for element in placed_in_order(items: elements, start: result.start) {
           mut items.push(
             Sequence(
@@ -1009,7 +1009,7 @@ fn on_one_line(_document: Document) -> Document {
 }
 
 /// A function's contracts, each on a line of its own after the signature.
-fn contracts_form(site: Site, contracts: []Clause, start: Int) -> Document {
+fn contracts_form(site: Site, contracts: []Clause, start: usize) -> Document {
   mut lines: []Document = []
   mut next := start
   for clause in contracts {
@@ -1021,7 +1021,7 @@ fn contracts_form(site: Site, contracts: []Clause, start: Int) -> Document {
 
 /// One contract: `requires e`, `ensures e`, `decreases a, b`, after
 /// `assumed` when it is.
-fn clause_form(site: Site, clause: Clause, start: Int) -> Document {
+fn clause_form(site: Site, clause: Clause, start: usize) -> Document {
   head := before_block(Place { ...anywhere(), chained: false })
   prefix := if clause.assumed_ {
     "assumed "
@@ -1069,7 +1069,7 @@ fn clause_form(site: Site, clause: Clause, start: Int) -> Document {
 }
 
 /// The index of the first node of a definition's body number `ordinal`.
-fn body_start(starts: []Int, ordinal: Int) -> Int {
+fn body_start(starts: []usize, ordinal: usize) -> usize {
   starts.get(ordinal) or 0
 }
 
@@ -1140,7 +1140,7 @@ fn unwritten_imports(site: Site, text: String) -> []Key {
 
 /// A line's code: nothing for a comment line, and no string's text.
 fn code_of(_line: String) -> String {
-  mut start := 0
+  mut start: usize = 0
   while start < _line.byte_len() && Int(_line.byte_at(start)) == 32 {
     start += 1
   }
@@ -1150,8 +1150,8 @@ fn code_of(_line: String) -> String {
     return ""
   }
   mut code := ""
-  mut index := 0
-  mut from := 0
+  mut index: usize = 0
+  mut from: usize = 0
   mut in_string := false
   while index < _line.byte_len() {
     byte := Int(_line.byte_at(index))
@@ -1177,7 +1177,7 @@ fn code_of(_line: String) -> String {
 /// against it.
 fn has_word(text, word: String) -> Bool {
   parts := text.split(word)
-  mut index := 0
+  mut index: usize = 0
   for part in parts {
     if index + 1 < parts.len() {
       following := parts.get(index + 1) or ""

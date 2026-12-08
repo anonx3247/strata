@@ -399,7 +399,7 @@ pub fn verify_packages(
   for entry in loaded.definitions {
     mut kept_definitions.insert(key: entry.definition, value: entry)
   }
-  mut reused := 0
+  mut reused: usize = 0
   mut walk := start_walk(packages, hashing: keeps)
   if keeps {
     trust_stored_hashes(mut walk, files)
@@ -528,10 +528,10 @@ pub fn verify_packages(
         cap process,
       )
       mut decided: []Line = []
-      mut asked_at := 0
+      mut asked_at: usize = 0
       for line in reached {
         doubt := match line.outcome.verdict {
-          Refuted { .. } => match walk.soft.get(asked_at) {
+          Refuted { .. } => match walk.soft.get(asked_at.to_int()) {
             Some(reason) => Some(reason),
             None => match stated.get(asked_at) {
               Some(asked) => match doubt_of(
@@ -624,7 +624,7 @@ pub fn verify_packages(
       }
       if keeps {
         mut entries: []CachedVerdict = []
-        mut place := 0
+        mut place: usize = 0
         for line in decided {
           match stated.get(place) {
             Some(asked) => {

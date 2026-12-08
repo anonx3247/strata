@@ -73,7 +73,7 @@ pub type Evidence =
 pub type Fact = { pub origin: Key, pub stamp: Hash, pub term: Hash }
 
 /// A buffer being read and the offset reached.
-type Cursor = { bytes: []u8, at: Int }
+type Cursor = { bytes: []u8, at: usize }
 
 /// The bytes of a proof cache.
 pub fn encode_proof_cache(_cache: ProofCache) -> []u8 {
@@ -202,7 +202,7 @@ fn parse_proof_cache(_bytes: []u8) -> ProofCache ! DecodeError {
   prover := take_text(mut cursor)!
   count := take(mut cursor)!
   mut verdicts: []CachedVerdict = []
-  mut index := 0
+  mut index : usize = 0
   while index < count {
     code_hash := take_hash(mut cursor)!
     stamp := take_hash(mut cursor)!
@@ -226,13 +226,13 @@ fn parse_proof_cache(_bytes: []u8) -> ProofCache ! DecodeError {
         message: "a verdict is past its type's members",
       }
     }
-    rung := take(mut cursor)!
-    if rung < 0 || rung > 3 {
+    rung := take(mut cursor)!.to_int()
+    if rung > 3 {
       return DecodeError { position: cursor.at, message: "a rung is past 3" }
     }
     fact_count := take(mut cursor)!
     mut facts: []String = []
-    mut place := 0
+    mut place : usize = 0
     while place < fact_count {
       mut facts.push(take_text(mut cursor)!)
       place += 1
@@ -254,9 +254,8 @@ fn parse_proof_cache(_bytes: []u8) -> ProofCache ! DecodeError {
 /// Checks the start of a file of a kind and gives a cursor after it.
 fn open_file(bytes: []u8, kind: u8) -> Cursor ! DecodeError {
   start: []u8 = [83, 84, 82, 65, 84, 65, 2, kind]
-  mut index := 0
-  while index < 8
-    invariant index >= 0 {
+  mut index: usize = 0
+  while index < 8 {
     if index >= bytes.len() || bytes[index] != start[index] {
       return DecodeError {
         position: index,
@@ -276,10 +275,10 @@ fn take_text(mut _cursor: Cursor) -> String ! DecodeError {
 }
 
 /// Reads a `uint`.
-fn take(mut _cursor: Cursor) -> Int ! DecodeError {
+fn take(mut _cursor: Cursor) -> usize ! DecodeError {
   read := read_unsigned(bytes: _cursor.bytes, at: _cursor.at)!
   _cursor.at = read.next
-  Int(read.value)
+  usize(read.value)
 }
 
 /// Reads a hash.
@@ -297,14 +296,14 @@ fn take_hash(mut _cursor: Cursor) -> Hash ! DecodeError {
 /// Reads `count` bytes.
 fn take_raw(
   mut cursor: Cursor,
-  count: Int where it >= 0,
+  count: usize,
 ) -> []u8 ! DecodeError {
   mut content: []u8 = []
-  mut index := 0
+  mut index: usize = 0
   while index < count
-    invariant index >= 0 && index <= count && content.len() == index {
+    invariant index <= count && content.len() == index {
     place := cursor.at + index
-    if place < 0 || place >= cursor.bytes.len() {
+    if place >= cursor.bytes.len() {
       return DecodeError {
         position: cursor.at,
         message: "bytes run past the end of the file",
@@ -320,7 +319,7 @@ fn take_raw(
 /// Reads a node index.
 fn take_node(mut _cursor: Cursor) -> NodeIndex ! DecodeError {
   node := take(mut _cursor)!
-  if node < 0 || node >= 4294967296 {
+  if node >= 4294967296 {
     return DecodeError {
       position: _cursor.at,
       message: "a node index does not fit 32 bits",
@@ -361,7 +360,7 @@ fn parse_certificate(_bytes: []u8) -> Certificate ! DecodeError {
   compiler_hash := take_hash(mut cursor)!
   definition_count := take(mut cursor)!
   mut definitions: []Hash = []
-  mut index := 0
+  mut index : usize = 0
   while index < definition_count {
     mut definitions.push(take_hash(mut cursor)!)
     index += 1
@@ -377,12 +376,12 @@ fn parse_certificate(_bytes: []u8) -> Certificate ! DecodeError {
     if tag == 1 {
       fact_count := take(mut cursor)!
       mut facts: []Fact = []
-      mut place := 0
+      mut place : usize = 0
       while place < fact_count {
         package := take_text(mut cursor)!
         part_count := take(mut cursor)!
         mut path: []String = []
-        mut part := 0
+        mut part: usize = 0
         while part < part_count {
           mut path.push(take_text(mut cursor)!)
           part += 1
@@ -403,7 +402,7 @@ fn parse_certificate(_bytes: []u8) -> Certificate ! DecodeError {
       evidence = Solver { facts }
     } else if tag == 2 {
       length := take(mut cursor)!
-      if length < 0 || length > _bytes.len() - cursor.at {
+      if cursor.at > _bytes.len() || length > _bytes.len() - cursor.at {
         return DecodeError {
           position: cursor.at,
           message: "a length runs past the end of the file",
@@ -438,10 +437,10 @@ fn parse_certificate(_bytes: []u8) -> Certificate ! DecodeError {
 /// Sixteen bytes that follow from a number.
 fn sample_hash(_seed: Int where it >= 0) -> Hash {
   mut hash: []u8 = []
-  mut index := 0
+  mut index: usize = 0
   while index < 16
-    invariant index >= 0 && index <= 16 && hash.len() == index {
-    mut hash.push(byte_of(_seed * 31 + index * 7))
+    invariant index <= 16 && hash.len() == index {
+    mut hash.push(byte_of(_seed * 31 + index.to_int() * 7))
     index += 1
   }
   hash

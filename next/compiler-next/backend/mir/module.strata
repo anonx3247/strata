@@ -7,13 +7,13 @@ pub type ValueType =
   | Nothing
 
 /// The index of a value in its function: the parameters first, then the values its instructions define, each once.
-pub distinct type ValueIndex = Natural
+pub distinct type ValueIndex = usize
 
 /// The index of a block in its function. BasicBlock 0 is where the function starts.
-pub distinct type BlockIndex = Natural
+pub distinct type BlockIndex = usize
 
 /// The index of one of a function's slots: a word a function's blocks read and write, and whose address can be passed.
-pub distinct type SlotIndex = Natural
+pub distinct type SlotIndex = usize
 
 /// Indexes are ordered as their numbers.
 impl Ord for ValueIndex {
@@ -93,7 +93,7 @@ pub type Operation =
   /// The word `value`.
   | WordConstant(Int)
   /// The address of the program's text at `text`: a block of a header word, the length in bytes, and the bytes.
-  | TextAddress(Int)
+  | TextAddress(usize)
   /// The address of the function `function`.
   | FunctionAddress(String)
   /// WordArithmetic on two words that keeps the low 64 bits.
@@ -118,13 +118,13 @@ pub type Operation =
   /// A bit as the word 1 or 0.
   | BitWord(ValueIndex)
   /// The word at `address` plus `offset` words.
-  | Load { pub address: ValueIndex, pub offset: Int }
+  | Load { pub address: ValueIndex, pub offset: usize }
   /// Writes the word `value` at `address` plus `offset` words, where no value was held: a word of a block just allocated, or a place whose value was taken out.
-  | Store { pub address: ValueIndex, pub offset: Int, pub value: ValueIndex }
+  | Store { pub address: ValueIndex, pub offset: usize, pub value: ValueIndex }
   /// Writes the word `value` at `address` plus `offset` words, and gives the word that was there, which the routine now holds. With an offset other than 0 the address is a block held once (the result of a `Unique`).
-  | Replace { pub address: ValueIndex, pub offset: Int, pub value: ValueIndex }
+  | Replace { pub address: ValueIndex, pub offset: usize, pub value: ValueIndex }
   /// The address of the word at `offset` of a block held once (the result of a `Unique`): the place of a part, for a callee to change.
-  | PartAddress { pub block: ValueIndex, pub offset: Int }
+  | PartAddress { pub block: ValueIndex, pub offset: usize }
   /// The word in a slot.
   | ReadSlot(SlotIndex)
   /// Writes a word to a slot that holds no value.
@@ -148,7 +148,7 @@ pub type Operation =
   /// One more holder of a value. The counting pass emits it.
   | Dup(ValueIndex)
   /// One more holder of `value`, the word read at `offset` of `block`, unless one place holds the block: then the block's own holder of the word is taken, and 0 is written there. The counting pass emits it where a block ends, before the `Drop` of the block.
-  | TakeOut { pub value: ValueIndex, pub block: ValueIndex, pub offset: Int }
+  | TakeOut { pub value: ValueIndex, pub block: ValueIndex, pub offset: usize }
   /// One holder fewer, by the routine `release` of the value's type. The counting pass emits it.
   | Drop { pub value: ValueIndex, pub release: String }
   /// One more holder, written by hand-managed code: a value stored in raw memory. Outside the balance `counts_balance` checks.
@@ -183,8 +183,8 @@ pub type Routine = {
   pub parameters: []ValueType,
   pub result: ValueType,
   /// How many values the function has: its parameters and what its instructions define.
-  pub values: Int,
-  pub slots: Int,
+  pub values: usize,
+  pub slots: usize,
   pub blocks: []BasicBlock,
   /// The kind of each value, by its index. A value past the list's end is `Plain`.
   pub value_kinds: []Kind,
@@ -293,7 +293,7 @@ fn all_usable(
   if indices.len() != wanted.len() {
     return false
   }
-  mut position := 0
+  mut position: usize = 0
   for index in indices {
     match wanted.get(position) {
       Some(expected) => {
@@ -310,7 +310,7 @@ fn all_usable(
   true
 }
 
-fn words(_count: Int) -> []ValueType {
+fn words(_count: usize) -> []ValueType {
   mut types: []ValueType = []
   for _ in 0.._count {
     mut types.push(Word)
@@ -329,7 +329,6 @@ fn instruction_fits(
   match instruction.operation {
     WordConstant(_) => instruction.gives == Word,
     TextAddress(text) => instruction.gives == Word
-      && 0 <= text
       && text < program.texts.len(),
     FunctionAddress(function_) => instruction.gives == Word
       && signatures.contains(function_),
@@ -570,7 +569,7 @@ fn held_at_starts(_routine: Routine) -> []Dict[SlotIndex, Bool] {
   mut changed := true
   while changed {
     changed = false
-    mut index := 0
+    mut index: usize = 0
     for block in _routine.blocks {
       mut held: Dict[SlotIndex, Bool] = starts.get(index) or { Dict {} }
       for instruction in block.instructions {
@@ -678,7 +677,7 @@ fn block_balances(
         }
         match keeping.get(function) {
           Some(kept) => {
-            mut position := 0
+            mut position: usize = 0
             for argument in arguments {
               if kept.contains(ValueIndex(position)) {
                 credit(routine, mut credits, value: argument, change: -1)
@@ -793,7 +792,7 @@ pub fn counts_balance(
     return true
   }
   starts := held_at_starts(routine)
-  mut index := 0
+  mut index: usize = 0
   for block in routine.blocks {
     if !block_balances(
       owning,

@@ -30,13 +30,13 @@ use syntax.walk.{
 
 /// A function among its definition's nodes: the node of each type parameter (an impl's first, then its own) and of each parameter, the first node of each parameter's type, of its default (None with none), of the result type and of each contract, and the first node of its body.
 pub type FunctionLayout = {
-  pub type_parameters: []Int,
-  pub parameters: []Int,
-  pub parameter_types: []Int,
-  pub result: Int,
-  pub defaults: []Int?,
-  pub contracts: []Int,
-  pub body: Int,
+  pub type_parameters: []usize,
+  pub parameters: []usize,
+  pub parameter_types: []usize,
+  pub result: usize,
+  pub defaults: []usize?,
+  pub contracts: []usize,
+  pub body: usize,
 }
 
 /// The parts of a function's interface.
@@ -51,9 +51,9 @@ pub type Interface = {
 /// The node of each type parameter that starts at `start`, and the index after them.
 fn type_parameter_nodes(
   type_parameters: []TypeParameter,
-  start: Int,
-  mut nodes: []Int,
-) -> Int {
+  start: usize,
+  mut nodes: []usize,
+) -> usize {
   mut next := start
   for type_parameter in type_parameters {
     next += size(TypeParameterNode(type_parameter))
@@ -62,22 +62,22 @@ fn type_parameter_nodes(
   next
 }
 
-/// A function's interface laid out from `start`, its body left at -1; the index after the function's own node.
+/// A function's interface laid out from `start`, its body left at 0; the index after the function's own node.
 fn lay_interface(
   interface: Interface,
-  outer: []Int,
-  start: Int,
+  outer: []usize,
+  start: usize,
   mut layouts: []FunctionLayout,
-) -> Int {
+) -> usize {
   mut type_parameters := outer
   mut next := type_parameter_nodes(
     type_parameters: interface.type_parameters,
     start,
     nodes: mut type_parameters,
   )
-  mut parameters: []Int = []
-  mut parameter_types: []Int = []
-  mut defaults: []Int? = []
+  mut parameters: []usize = []
+  mut parameter_types: []usize = []
+  mut defaults: []usize? = []
   for parameter in interface.parameters {
     mut parameter_types.push(next)
     if parameter.default is Some {
@@ -90,7 +90,7 @@ fn lay_interface(
   }
   result := next
   next += size(ExpressionNode(interface.result))
-  mut contracts: []Int = []
+  mut contracts: []usize = []
   for clause in interface.contracts {
     mut contracts.push(next)
     next += size(ClauseNode(clause))
@@ -103,13 +103,13 @@ fn lay_interface(
       result,
       defaults,
       contracts,
-      body: -1,
+      body: 0,
     },
   )
   next + 1
 }
 
-fn body_size(_body: Expression?) -> Int {
+fn body_size(_body: Expression?) -> usize {
   match _body {
     Some(expression) => size(ExpressionNode(expression)),
     None => 0,
@@ -167,10 +167,10 @@ pub fn interfaces(_top: Definition) -> []Interface {
 
 /// A test laid out as a function: its parameters, the test's own node, then its body. It has no result node.
 fn test_layout(_parameters: []Parameter) -> FunctionLayout {
-  mut next := 0
-  mut parameters: []Int = []
-  mut parameter_types: []Int = []
-  mut defaults: []Int? = []
+  mut next: usize = 0
+  mut parameters: []usize = []
+  mut parameter_types: []usize = []
+  mut defaults: []usize? = []
   for parameter in _parameters {
     mut parameter_types.push(next)
     mut defaults.push(None)
@@ -181,7 +181,7 @@ fn test_layout(_parameters: []Parameter) -> FunctionLayout {
     type_parameters: [],
     parameters,
     parameter_types,
-    result: -1,
+    result: 0,
     defaults,
     contracts: [],
     body: next + 1,
@@ -213,9 +213,9 @@ pub fn function_layouts(_top: Definition) -> []FunctionLayout {
     _ => {},
   }
   mut drafts: []FunctionLayout = []
-  mut next := 0
-  mut proofs := 0
-  mut outer: []Int = []
+  mut next: usize = 0
+  mut proofs: usize = 0
+  mut outer: []usize = []
   match _top.form {
     Impl { type_parameters, contract_, target, models, laws, .. } => {
       next = type_parameter_nodes(type_parameters, start: 0, nodes: mut outer)
@@ -277,7 +277,7 @@ pub fn function_layouts(_top: Definition) -> []FunctionLayout {
   }
   next += proofs
   mut layouts: []FunctionLayout = []
-  mut position := 0
+  mut position: usize = 0
   for draft in drafts {
     mut placed := draft
     placed.body = next
@@ -294,8 +294,8 @@ pub fn function_layouts(_top: Definition) -> []FunctionLayout {
 }
 
 /// The node of each type parameter of a type definition.
-pub fn type_definition_parameters(_top: Definition) -> []Int {
-  mut nodes: []Int = []
+pub fn type_definition_parameters(_top: Definition) -> []usize {
+  mut nodes: []usize = []
   match _top.form {
     TypeDefinition { type_parameters, .. } => {
       _ := type_parameter_nodes(type_parameters, start: 0, mut nodes)
@@ -306,7 +306,7 @@ pub fn type_definition_parameters(_top: Definition) -> []Int {
 }
 
 /// The first node of a constant's value.
-pub fn constant_value_start(_top: Definition) -> Int {
+pub fn constant_value_start(_top: Definition) -> usize {
   match _top.form {
     Constant { type_, .. } => size(ExpressionNode(type_)),
     _ => 0,
@@ -314,8 +314,8 @@ pub fn constant_value_start(_top: Definition) -> Int {
 }
 
 /// The node of each type parameter of an impl.
-pub fn impl_type_parameters(_top: Definition) -> []Int {
-  mut nodes: []Int = []
+pub fn impl_type_parameters(_top: Definition) -> []usize {
+  mut nodes: []usize = []
   match _top.form {
     Impl { type_parameters, .. } => {
       _ := type_parameter_nodes(type_parameters, start: 0, mut nodes)
@@ -328,13 +328,13 @@ pub fn impl_type_parameters(_top: Definition) -> []Int {
 /// A field's type as written in a definition: the type, its first node, and the field's default, whose nodes follow the type's.
 pub type PlacedType = {
   pub declared: Expression,
-  pub start: Int,
+  pub start: usize,
   pub default: Expression?,
 }
 
 /// The first node of a type definition's value.
-pub fn type_value_start(_top: Definition) -> Int {
-  mut nodes: []Int = []
+pub fn type_value_start(_top: Definition) -> usize {
+  mut nodes: []usize = []
   match _top.form {
     TypeDefinition { type_parameters, .. } => type_parameter_nodes(
       type_parameters,
@@ -347,7 +347,7 @@ pub fn type_value_start(_top: Definition) -> Int {
 
 fn place_fields(
   type_: Expression,
-  start: Int,
+  start: usize,
   mut found: Dict[Int, PlacedType],
 ) {
   match type_.form {

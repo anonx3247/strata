@@ -41,7 +41,7 @@ pub fn module_hashes_from(
   definitions, known: []Definition,
   known_hashes: []EntryHashes,
 ) -> []EntryHashes {
-  mut places: Dict[Int, Int] = Dict {}
+  mut places: Dict[Int, usize] = Dict {}
   for index in 0..known.len() {
     match known.get(index) {
       Some(definition) => {
@@ -98,7 +98,7 @@ pub fn hashed_interface(own: ModulePath, definition: Definition) -> []u8 {
 pub fn hash_of(_buffer: []u8) -> Hash {
   digest := sha256(_buffer)
   mut hash: []u8 = []
-  mut index := 0
+  mut index: usize = 0
   while index < 16
     invariant index >= 0 && index <= 16 && hash.len() == index {
     mut hash.push(digest.get(index) or 0)
@@ -146,7 +146,7 @@ pub fn hashed_bodies(own: ModulePath, definition: Definition) -> []u8 {
 pub fn text_hash(
   own: ModulePath,
   module: Module,
-  index: Int,
+  index: usize,
 ) -> Hash ! EncodeError {
   texts := module_texts(module)!
   if index < 0 || index >= module.definitions.len() || index >= texts.len() {
@@ -154,11 +154,11 @@ pub fn text_hash(
   }
   definition := module.definitions[index]
   table := id_table(module.definitions)
-  owner := table.positions.get(definition.id) or -1
+  owner := table.positions.get(definition.id) or table.ids.len()
   mut buffer: []u8 = []
   write_hash(out: mut buffer, hash: code_hash(own, definition))
   mut named: []String? = []
-  mut place := 0
+  mut place: usize = 0
   while place < table.ids.len() && place < table.owners.len()
     invariant place >= 0 {
     id := table.ids[place]

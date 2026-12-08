@@ -95,7 +95,7 @@ fn dependency_of(_entry: String) -> Dependency? {
 
 /// `line` without the spaces and tabs around it.
 fn without_spaces(_line: String) -> String {
-  mut start := 0
+  mut start: usize = 0
   mut end := _line.byte_len()
   while start < end
     && (Int(_line.byte_at(start)) == 32 || Int(_line.byte_at(start)) == 9) {

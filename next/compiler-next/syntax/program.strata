@@ -24,7 +24,7 @@ pub type PackageModule = { pub path: ModulePath, pub module: Module }
 /// Something wrong at a byte offset of a module's text.
 pub type Problem = {
   pub module: ModulePath,
-  pub position: Int,
+  pub position: usize,
   pub message: String,
   pub kind: ProblemKind = Other,
 }
@@ -54,8 +54,8 @@ pub fn module_place(_parts: []String) -> ModulePlace {
 pub type Report =
   | Located {
     pub file: String,
-    pub line: Int,
-    pub column: Int,
+    pub line: usize,
+    pub column: usize,
     pub message: String,
     pub kind: ProblemKind = Other,
   }
