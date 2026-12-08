@@ -110,10 +110,10 @@ fn escaped_bytes(_text: String) -> String {
   concat(parts)
 }
 
-/// The constant of the text at `index`: a header of depth 0 (a static block, never copied), the count of a block that is never freed (-1), then the block: a word, the length in bytes, and the bytes.
+/// The constant of the text at `index`: the count of a block that is never freed (-1), then the block: a header word, the length in bytes, and the bytes.
 fn text_constant(index: Int, text_: String) -> String {
   length := text_.byte_len()
-  f"@text.{index} = private unnamed_addr constant \{ i64, i64, i64, i64, [{length} x i8] \} \{ i64 0, i64 -1, i64 0, i64 {length}, [{length} x i8] c\"{escaped_bytes(text_)}\" \}, align 8"
+  f"@text.{index} = private unnamed_addr constant \{ i64, i64, i64, [{length} x i8] \} \{ i64 -1, i64 0, i64 {length}, [{length} x i8] c\"{escaped_bytes(text_)}\" \}, align 8"
 }
 
 fn operator_text(_operator: ArithmeticOperator) -> String {
@@ -216,7 +216,7 @@ fn instruction_lines(
     },
     TextAddress(text) => {
       mut lines.push(
-        f"  {name} = ptrtoint ptr getelementptr (i8, ptr @text.{text}, i64 16) to i64",
+        f"  {name} = ptrtoint ptr getelementptr (i8, ptr @text.{text}, i64 8) to i64",
       )
     },
     FunctionAddress(function) => {
