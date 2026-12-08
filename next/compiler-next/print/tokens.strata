@@ -72,7 +72,7 @@ pub fn forces_some_space(_tokens: []Token, source: String) -> Bool {
         for part in parts {
           match part {
             FormatText(_) => (),
-            Interpolation(inner) => if forces_some_space(inner, source: source) {
+            Interpolation(inner) => if forces_some_space(inner, source) {
               return true
             },
           }
@@ -159,7 +159,10 @@ fn would_join(
       return true
     }
     if kind is Punctuation(_) {
-      read := match punctuation_of(bytes: text_bytes(previous_text + text), position: 0) {
+      read := match punctuation_of(
+        bytes: text_bytes(previous_text + text),
+        position: 0,
+      ) {
         Some(mark) => punctuation_text(mark),
         None => "",
       }
@@ -208,7 +211,8 @@ fn render_tokens(source: String, tokens: []Token, leading: Bool) -> String {
       _ => render_plain(source, token),
     }
     if index == 0 {
-      if leading && (token.space_before || token.kind == Punctuation(MarkOpenBrace)) {
+      if leading
+        && (token.space_before || token.kind == Punctuation(MarkOpenBrace)) {
         text += " "
       }
     } else if is_comment(previous) {
@@ -514,10 +518,10 @@ pub fn renders_back(_bytes: []u8) -> Bool {
     Err(_) => true,
     Ok(tokens) => {
       source := text_of_bytes(_bytes) except { return false }
-      rendered := render(tokens, source: source)
+      rendered := render(tokens, source)
       match lex(rendered) {
         Ok(again) => spelled(again, source: rendered)
-          == spelled(tokens, source: source),
+          == spelled(tokens, source),
         Err(_) => false,
       }
     },
@@ -613,14 +617,12 @@ test the_laws_of_section_1_11_hold_over_short_texts {
 
 /// render writes an f-string's interpolations without the space inside their braces
 test render_writes_an_f_strings_interpolations {
-  assert render_of("f\"a{ {x} }{\"}\"}\\{\"")
-    == "f\"a{ {x}}{\"}\"}\\{\""
+  assert render_of("f\"a{ {x} }{\"}\"}\\{\"") == "f\"a{ {x}}{\"}\"}\\{\""
 }
 
 /// render writes each token in its canonical form
 test render_writes_each_token_in_its_canonical_form {
-  assert render_of("x  :=  0x1F+1_000 // hi")
-    == "x := 31+1000 // hi"
+  assert render_of("x  :=  0x1F+1_000 // hi") == "x := 31+1000 // hi"
   assert render_of("f(a, // c\n b)\n///x") == "f(a, // c\nb)\n/// x"
   assert render_of("\"a\\u{41}\\u{7F}\\u{FEFF}\\{\"")
     == "\"aA\\u{7f}\\u{feff}{\""
@@ -640,7 +642,12 @@ test render_writes_each_token_in_its_canonical_form {
 test render_parts_an_integer_from_a_fraction_it_never_had {
   tokens := lex("0x1.5") except []
   assert kinds_of("0x1.5")
-    == [IntegerToken(Small(1)), Punctuation(MarkDot), IntegerToken(Small(5)), End]
+    == [
+      IntegerToken(Small(1)),
+      Punctuation(MarkDot),
+      IntegerToken(Small(5)),
+      End,
+    ]
   assert forces_some_space(tokens, source: "0x1.5")
   assert render(tokens, source: "0x1.5") == "1 .5"
 }

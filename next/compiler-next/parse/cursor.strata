@@ -228,7 +228,10 @@ pub fn touching(_p: Parser) -> Bool {
 }
 
 /// Moves past the punctuation `mark`, which must be the current token.
-pub fn expect_punctuation(mut p: Parser, mark: PunctuationMark) -> usize ! ParseError {
+pub fn expect_punctuation(
+  mut p: Parser,
+  mark: PunctuationMark,
+) -> usize ! ParseError {
   if at_punctuation(p, mark) {
     position := here(p)
     advance(mut p)
@@ -244,7 +247,11 @@ pub fn at_punctuation(p: Parser, mark: PunctuationMark) -> Bool {
 }
 
 /// Whether the token `offset` places ahead is the punctuation `mark`.
-pub fn punctuation_ahead(p: Parser, offset: usize, mark: PunctuationMark) -> Bool {
+pub fn punctuation_ahead(
+  p: Parser,
+  offset: usize,
+  mark: PunctuationMark,
+) -> Bool {
   peek_at(p, offset).kind == Punctuation(mark)
 }
 
@@ -599,7 +606,10 @@ pub fn punctuation_at(p: Parser, at: usize, mark: PunctuationMark) -> Bool {
 }
 
 /// Moves past the punctuation `mark`, which must be the current token.
-pub fn pass_punctuation(mut p: Parser, mark: PunctuationMark) -> () ! ParseError {
+pub fn pass_punctuation(
+  mut p: Parser,
+  mark: PunctuationMark,
+) -> () ! ParseError {
   if at_punctuation(p, mark) {
     advance(mut p)
     ()

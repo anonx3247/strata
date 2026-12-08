@@ -157,7 +157,10 @@ type Signature = {
 type Part = { condition: WrittenExpression, mentions: []String }
 
 /// The module a text writes, from its tokens, or its first error.
-pub fn parse_module(_tokens: []Token, source: String) -> WrittenModule ! ParseError {
+pub fn parse_module(
+  _tokens: []Token,
+  source: String,
+) -> WrittenModule ! ParseError {
   mut p := start(_tokens, source)
   mut doc: []String = []
   loop {
@@ -364,7 +367,8 @@ fn parse_definition_form(mut _p: Parser) -> Named ! ParseError {
     Named { name: given, form: WrittenTest { integration_, parameters, body } }
   } else if at_keyword(p: _p, word: KeywordExtern) {
     parse_extern(mut _p)
-  } else if at_keyword(p: _p, word: KeywordLaw) || at_keyword(p: _p, word: KeywordLemma) {
+  } else if at_keyword(p: _p, word: KeywordLaw)
+    || at_keyword(p: _p, word: KeywordLemma) {
     parse_law(mut _p)
   } else if at_keyword(p: _p, word: KeywordLet) {
     parse_constant(mut _p)
@@ -887,7 +891,8 @@ fn parse_impl(mut _p: Parser) -> Named ! ParseError {
       above := comments_above(mut _p)
       doc := documentation(mut _p)
       position := here(_p)
-      if at_keyword(p: _p, word: KeywordFn) || at_keyword(p: _p, word: KeywordPub) {
+      if at_keyword(p: _p, word: KeywordFn)
+        || at_keyword(p: _p, word: KeywordPub) {
         mut methods.push(
           parse_method(p: mut _p, above, doc, in_contract: false)!,
         )
@@ -1023,7 +1028,10 @@ fn parse_constant(mut _p: Parser) -> Named ! ParseError {
 }
 
 /// The expression a text writes, from its tokens, or its first error.
-pub fn parse_expression(_tokens: []Token, source: String) -> WrittenExpression ! ParseError {
+pub fn parse_expression(
+  _tokens: []Token,
+  source: String,
+) -> WrittenExpression ! ParseError {
   mut p := start(_tokens, source)
   skip_newlines(mut p)
   value := parse_expression_here(mut p)!

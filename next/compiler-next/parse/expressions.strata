@@ -512,7 +512,8 @@ fn parse_prefix(mut _p: Parser) -> WrittenExpression ! ParseError {
   } else if accept_punctuation(p: mut _p, mark: MarkNot) {
     operand := parse_prefix(mut _p)!
     expression(position, form: WrittenNot { value: operand })
-  } else if at_keyword(p: _p, word: KeywordMut) || at_keyword(p: _p, word: KeywordMove) {
+  } else if at_keyword(p: _p, word: KeywordMut)
+    || at_keyword(p: _p, word: KeywordMove) {
     mark := mark_at(_p)
     advance(mut _p)
     if at_punctuation(p: _p, mark: MarkMinus)
@@ -595,7 +596,8 @@ pub fn parse_postfix(
         subject: marked(position, mark: pending, value),
       )
       pending = Unmarked
-    } else if at_keyword(p, word: KeywordExcept) || at_keyword(p, word: KeywordOr) {
+    } else if at_keyword(p, word: KeywordExcept)
+      || at_keyword(p, word: KeywordOr) {
       value = parse_handler(
         mut p,
         position,
@@ -883,7 +885,10 @@ fn parse_keyword_form(
     mention(mut p, given: "it")
     expression(position, form: WrittenIt)
   } else if word == KeywordTrue || word == KeywordFalse {
-    value := literal_of(peek(p), source: p.source) or name(position, text: keyword_text(word))
+    value := literal_of(peek(p), source: p.source) or name(
+      position,
+      text: keyword_text(word),
+    )
     advance(mut p)
     value
   } else if word == KeywordIf {
@@ -913,7 +918,8 @@ fn parse_keyword_form(
     tasks := parse_postfix(mut p, mark: Unmarked)!
     expression(position, form: WrittenAwait { tasks })
   } else if word == KeywordSpawn
-    || word == KeywordSupervised && keyword_ahead(p, offset: 1, word: KeywordSpawn) {
+    || word == KeywordSupervised
+      && keyword_ahead(p, offset: 1, word: KeywordSpawn) {
     parse_spawn(mut p)
   } else if word == KeywordScope {
     advance(mut p)
@@ -931,7 +937,8 @@ fn parse_keyword_form(
     expression(position, form: WrittenArena { inputs, size, body })
   } else if word == KeywordFrozen {
     advance(mut p)
-    if !at_punctuation(p, mark: MarkOpenParenthesis) && !at_punctuation(p, mark: MarkOpenBrace) {
+    if !at_punctuation(p, mark: MarkOpenParenthesis)
+      && !at_punctuation(p, mark: MarkOpenBrace) {
       return ParseError {
         position: here(p),
         message: "`frozen` names what it freezes: `frozen (a, b) { … }` (SPEC.md 10.4)",
@@ -1566,7 +1573,8 @@ fn binder_ahead(_p: Parser) -> Bool {
 /// members, a record of a named type, or a negative number.
 fn parse_tight(mut _p: Parser) -> WrittenExpression ! ParseError {
   position := here(_p)
-  if at_punctuation(p: _p, mark: MarkMinus) && is_number(peek_at(p: _p, offset: 1)) {
+  if at_punctuation(p: _p, mark: MarkMinus)
+    && is_number(peek_at(p: _p, offset: 1)) {
     advance(mut _p)
     number := parse_primary(p: mut _p, with_lambda: false)!
     return negated(position, value: number)
@@ -1841,7 +1849,8 @@ pub fn parse_named_type(mut _p: Parser) -> WrittenExpression ! ParseError {
   position := here(_p)
   first := expect_identifier(p: mut _p, what: "a type's name")!
   mut value := name_or_integer(position, text: first)
-  while at_punctuation(p: _p, mark: MarkDot) && identifier_ahead(p: _p, offset: 1) {
+  while at_punctuation(p: _p, mark: MarkDot)
+    && identifier_ahead(p: _p, offset: 1) {
     advance(mut _p)
     member := expect_identifier(p: mut _p, what: "a name")!
     value = expression(
@@ -2264,7 +2273,8 @@ fn parse_alternative(mut _p: Parser) -> WrittenPattern ! ParseError {
     } else {
       parse_named_pattern(mut _p)
     },
-    Keyword(word) => if word == KeywordMut && identifier_ahead(p: _p, offset: 1) {
+    Keyword(word) => if word == KeywordMut
+      && identifier_ahead(p: _p, offset: 1) {
       advance(mut _p)
       given := expect_identifier(p: mut _p, what: "a name")!
       pattern(position, form: WrittenBinding { name: given, mutable: true })
@@ -2341,7 +2351,8 @@ fn parse_named_pattern(mut _p: Parser) -> WrittenPattern ! ParseError {
   first := expect_identifier(p: mut _p, what: "a name")!
   mut named := name(position, text: first)
   mut plain := true
-  while at_punctuation(p: _p, mark: MarkDot) && identifier_ahead(p: _p, offset: 1) {
+  while at_punctuation(p: _p, mark: MarkDot)
+    && identifier_ahead(p: _p, offset: 1) {
     advance(mut _p)
     member := expect_identifier(p: mut _p, what: "a name")!
     named = expression(
@@ -2803,7 +2814,9 @@ fn law_follows_comma(_p: Parser) -> Bool {
     } else {
       match ahead.kind {
         Punctuation(mark) => {
-          if mark == MarkOpenParenthesis || mark == MarkOpenBracket || mark == MarkOpenBrace {
+          if mark == MarkOpenParenthesis
+            || mark == MarkOpenBracket
+            || mark == MarkOpenBrace {
             depth += 1
           } else if mark == MarkCloseParenthesis || mark == MarkCloseBracket {
             depth -= 1

@@ -372,9 +372,7 @@ fn scan(bytes: []u8, start: usize, opening: usize?) -> Scan ! LexError
   if opening is Some(open) {
     return LexError { position: open, message: "an unclosed interpolation" }
   }
-  mut tokens.push(
-    Token { kind: End, position, length: 0, space_before: space },
-  )
+  mut tokens.push(Token { kind: End, position, length: 0, space_before: space })
   mut spans.push(Span { start: position, end: position })
   Scan { tokens, spans, end: position }
 }
@@ -655,10 +653,7 @@ fn conflict_marker(bytes: []u8, position: usize) -> Read? {
     && !byte_is(bytes, position: end, value: 13) {
     end += 1
   }
-  Read {
-    kind: ConflictToken,
-    end,
-  }
+  Read { kind: ConflictToken, end }
 }
 
 /// Reads a string literal from its opening quote.
@@ -1013,7 +1008,11 @@ fn read_comment(bytes: []u8, start: usize) -> Read ! LexError {
 /// The text of a comment token after its marker (`//`, `///` or `//!`) and
 /// the one space after it, with the blanks at its end left out.
 pub fn comment_text(source: String, token: Token) -> String {
-  marker: usize = if token.kind is CommentToken { 2 } else { 3 }
+  marker: usize = if token.kind is CommentToken {
+    2
+  } else {
+    3
+  }
   mut start := token.position + marker
   end_of_token := token.position + token.length
   if start < end_of_token && source.byte_at(start) == 32 {
@@ -1280,7 +1279,7 @@ pub fn spelled(_tokens: []Token, source: String) -> []SpelledToken {
           match part {
             FormatText(text) => mut texts.push(FormatText(text)),
             Interpolation(inner) => {
-              mut interpolations.push(spelled(inner, source: source))
+              mut interpolations.push(spelled(inner, source))
               mut texts.push(Interpolation([]))
             },
           }
@@ -1335,7 +1334,9 @@ pub law spans_slice_back_to_their_text(_text: String, index: usize)
             token: tokens[index],
             expected: punctuation_text(mark),
           ),
-          Identifier => !is_keyword(token_text(source: _text, token: tokens[index])),
+          Identifier => !is_keyword(
+            token_text(source: _text, token: tokens[index]),
+          ),
           _ => true,
         },
     Err(_) => true,
@@ -1497,7 +1498,10 @@ pub fn no_identifier_is_keyword(_tokens: []Token, source: String) -> Bool {
         for part in parts {
           match part {
             FormatText(_) => (),
-            Interpolation(inner) => if !no_identifier_is_keyword(inner, source: source) {
+            Interpolation(inner) => if !no_identifier_is_keyword(
+              inner,
+              source,
+            ) {
               return false
             },
           }
@@ -1515,7 +1519,7 @@ pub fn no_identifier_is_keyword(_tokens: []Token, source: String) -> Bool {
 pub fn texts_of(_text: String) -> []String {
   mut texts: []String = []
   for token in lex(_text) except [] {
-    text: String = match token.kind {
+    text := match token.kind {
       Keyword(word) => keyword_text(word),
       Punctuation(mark) => punctuation_text(mark),
       HoleToken => "?" + span_meaning(source: _text, token),
@@ -1550,20 +1554,14 @@ test punctuation_is_read_by_longest_match {
     ]
   assert kinds_of("a|>f")
     == [Identifier, Punctuation(MarkPipe), Identifier, End]
-  assert texts_of("a<=>b==>c...d") == ["a", "<=>", "b", "==>", "c", "...", "d", ""]
+  assert texts_of("a<=>b==>c...d")
+    == ["a", "<=>", "b", "==>", "c", "...", "d", ""]
 }
 
 /// words are identifiers, keywords, the wildcard or holes
 test words_are_identifiers_keywords_the_wildcard_or_holes {
   assert kinds_of("total Point _x s12 _")
-    == [
-      Identifier,
-      Identifier,
-      Identifier,
-      Identifier,
-      WildcardToken,
-      End,
-    ]
+    == [Identifier, Identifier, Identifier, Identifier, WildcardToken, End]
   assert kinds_of("fn Self self debug dbg")
     == [
       Keyword(KeywordFn),
@@ -1574,15 +1572,15 @@ test words_are_identifiers_keywords_the_wildcard_or_holes {
       End,
     ]
   assert kinds_of("?body ?conflict_1 x?")
+    == [HoleToken, HoleToken, Identifier, Punctuation(MarkQuestion), End]
+  assert kinds_of("x ?or y")
     == [
-      HoleToken,
-      HoleToken,
       Identifier,
       Punctuation(MarkQuestion),
+      Keyword(KeywordOr),
+      Identifier,
       End,
     ]
-  assert kinds_of("x ?or y")
-    == [Identifier, Punctuation(MarkQuestion), Keyword(KeywordOr), Identifier, End]
   assert kinds_of("for\"x\"") == [Keyword(KeywordFor), StringToken("x"), End]
   assert texts_of("total Point _x s12 _")
     == ["total", "Point", "_x", "s12", "", ""]
@@ -1801,13 +1799,7 @@ test newlines_are_dropped_by_the_rules_of_section_1_10 {
   assert newlines_kept("[ { a\n b } ]") == 1
   assert newlines_kept("fn f()\n  requires x\n  ensures y\n{\n}") == 1
   assert kinds_of("a + // why\n  b")
-    == [
-      Identifier,
-      Punctuation(MarkPlus),
-      CommentToken,
-      Identifier,
-      End,
-    ]
+    == [Identifier, Punctuation(MarkPlus), CommentToken, Identifier, End]
 }
 
 /// line_column counts lines and code points from 1
