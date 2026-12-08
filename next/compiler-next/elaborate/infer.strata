@@ -929,10 +929,17 @@ fn impls_taking(
           Some(info) => {
             mut solver := state.solver
             instantiation := fresh_in(mut solver, count: info.generics)
+            receiver := match implementation.target {
+              TypeGeneric { .. } => world.unrefined(
+                world: state.world,
+                declared: head(solver, world: state.world, declared: target),
+              ),
+              _ => target,
+            }
             mut taken := targets(
               mut solver,
               state,
-              receiver: target,
+              receiver,
               target: substitute(
                 declared: implementation.target,
                 arguments: instantiation,

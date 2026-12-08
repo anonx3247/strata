@@ -4950,7 +4950,7 @@ fn lower_call(
           values := lower_arguments(mut l, mut f, arguments)
           call_foreign(mut l, mut f, symbol, waits, values)
         },
-        PrimitiveEntry { name } => {
+        PrimitiveEntry { name: written } => {
           mut subject := unknown_type()
           match arguments.get(0) {
             Some(first) => {
@@ -4958,6 +4958,7 @@ fn lower_call(
             },
             None => {},
           }
+          name := primitive_for_subject(l, written, subject)
           values := lower_arguments(mut l, mut f, arguments)
           if l.located && (name.ends_with(".div") || name.ends_with(".rem")) {
             noted := divisor_site(function: l.function, node: l.next)
@@ -5124,6 +5125,26 @@ fn lower_call(
         skip_type(mut l, mut f, expression)
       },
     },
+  }
+}
+
+/// The name of a primitive of an impl over a sum bound (`impl[T: MachineInteger] Add for T`), written with no type (`Add..add`), with the type of its call's subject in its place: `Add.s8.add`. Any other name is as written.
+fn primitive_for_subject(
+  l: Lowering,
+  written: String,
+  subject: Expression,
+) -> String {
+  parts := written.split(".")
+  if parts.len() != 3 || (parts.get(1) or "x") != "" {
+    return written
+  }
+  match head_key(subject) {
+    Some(key) => (parts.get(0) or "")
+      + "."
+      + name_of(index: l.index, key)
+      + "."
+      + (parts.get(2) or ""),
+    None => written,
   }
 }
 

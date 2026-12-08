@@ -2032,28 +2032,21 @@ fn instances_meet(
   true
 }
 
-/// Whether two impls' targets can be one type, their type parameters free.
+/// Whether two impls' targets can be one type: a type parameter bound by a sum takes each member, any other is free.
 fn targets_unify(world: World, core: CoreKeys, left, right: ImplInfo) -> Bool {
   mut solver := types.empty_solver()
-  mut left_arguments: []Type = []
-  mut count := 0
-  while count < left.generics {
-    mut left_arguments.push(types.fresh(mut solver, integer: false))
-    count += 1
-  }
-  mut right_arguments: []Type = []
-  count = 0
-  while count < right.generics {
-    mut right_arguments.push(types.fresh(mut solver, integer: false))
-    count += 1
-  }
-  types.unify(
-    mut solver,
-    world,
-    core,
-    left: substitute(declared: left.target, arguments: left_arguments),
-    right: substitute(declared: right.target, arguments: right_arguments),
-  )
+  left_instances := member_instances(mut solver, implementation: left)
+  right_instances := member_instances(mut solver, implementation: right)
+  left_instances.any(left_arguments -> right_instances.any(right_arguments -> {
+    mut trial := solver
+    types.unify(
+      solver: mut trial,
+      world,
+      core,
+      left: substitute(declared: left.target, arguments: left_arguments),
+      right: substitute(declared: right.target, arguments: right_arguments),
+    )
+  }))
 }
 
 fn works_hold(works: []Work, path: ModulePath) -> Bool {
