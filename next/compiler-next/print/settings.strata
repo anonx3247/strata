@@ -88,7 +88,25 @@ pub type Site = {
   // binders written as a place: the nameless copy of an element passed to a
   // `mut` parameter
   pub written_as: Dict[usize, String],
+  pub tables: []ModuleTable, // each module read, at its module number
+  pub paths: []ModulePath, // each table's path, at its module number
+  pub nearby: []usize, // the module numbers of the module printed, the modules it imports and core's modules: where its keys point
 }
+
+/// A module read, with its definitions found by id.
+pub type ModuleTable = {
+  pub path: ModulePath,
+  pub module: Module,
+  pub callees: Dict[Id, CalleePlace], // where each definition and method is
+  pub sum_declared: Dict[
+    Id,
+    Bool,
+  ], // for a named type or an atom: whether the type declaring it has no type parameter
+}
+
+/// Where a definition is in its module: a top-level definition's position,
+/// and for a method its position among that definition's methods.
+pub type CalleePlace = { pub definition: usize, pub method: usize? }
 
 /// How a reader wants code written (SPEC.md section 2.10).
 pub type Settings = {
@@ -165,6 +183,7 @@ pub fn module_scope(
     _ := read_module(mut world, path: candidate.path, module: candidate.module)
   }
   index_methods(mut world)
+  tables := [module_table(candidate) for candidate in modules]
   Site {
     module,
     program,
@@ -178,14 +197,155 @@ pub fn module_scope(
     kept: [],
     it_is_self: false,
     written_as: Dict {},
+    tables,
+    paths: [table.path for table in tables],
+    nearby: nearby_modules(tables, module),
   }
+}
+
+/// The module numbers of a module, the modules it imports and core's
+/// modules, in that order.
+fn nearby_modules(tables: []ModuleTable, module: PackageModule) -> []usize {
+  mut wanted := [module.path]
+  for import_ in module.module.imports {
+    match import_ {
+      WholeModule { module: imported, .. } => mut wanted.push(imported),
+      Names { module: imported, .. } => mut wanted.push(imported),
+    }
+  }
+  mut numbers: []usize = []
+  for path in wanted {
+    match module_number(tables, path) {
+      Some(number) => mut numbers.push(number),
+      None => (),
+    }
+  }
+  mut number: usize = 0
+  for table in tables {
+    if table.path.package == "core" && !numbers.contains(number) {
+      mut numbers.push(number)
+    }
+    number += 1
+  }
+  numbers
+}
+
+/// The number of the module at a path.
+fn module_number(tables: []ModuleTable, path: ModulePath) -> usize? {
+  mut number: usize = 0
+  for table in tables {
+    if same_path(table.path, other: path) {
+      return number
+    }
+    number += 1
+  }
+  None
+}
+
+/// Whether two module paths are the same, comparing their lengths first.
+fn same_path(_path, other: ModulePath) -> Bool {
+  _path.path.len() == other.path.len()
+    && _path.package == other.package
+    && _path.path == other.path
+}
+
+/// A module's table: each id it declares at the place it is declared, the
+/// first place when declared twice.
+fn module_table(_module: PackageModule) -> ModuleTable {
+  mut callees: Dict[Id, CalleePlace] = Dict {}
+  mut sum_declared: Dict[Id, Bool] = Dict {}
+  mut position: usize = 0
+  for definition in _module.module.definitions {
+    add_place(
+      mut callees,
+      id: definition.id,
+      place: CalleePlace { definition: position, method: None },
+    )
+    match definition.form {
+      Contract { methods, .. } => add_method_places(
+        mut callees,
+        methods,
+        position,
+      ),
+      Impl { methods, .. } => add_method_places(mut callees, methods, position),
+      TypeDefinition { type_parameters, value, .. } => {
+        without := type_parameters.len() == 0
+        if !sum_declared.contains(definition.id) {
+          mut sum_declared.insert(key: definition.id, value: without)
+        }
+        mut declared: []Id = []
+        add_declared(value, found: mut declared)
+        for id in declared {
+          if !sum_declared.contains(id) {
+            mut sum_declared.insert(key: id, value: without)
+          }
+        }
+      },
+      _ => (),
+    }
+    position += 1
+  }
+  ModuleTable {
+    path: _module.path,
+    module: _module.module,
+    callees,
+    sum_declared,
+  }
+}
+
+/// Adds the places of a definition's methods.
+fn add_method_places(
+  mut callees: Dict[Id, CalleePlace],
+  methods: []Definition,
+  position: usize,
+) {
+  mut index: usize = 0
+  for method in methods {
+    add_place(
+      mut callees,
+      id: method.id,
+      place: CalleePlace { definition: position, method: index },
+    )
+    index += 1
+  }
+}
+
+/// Adds a place for an id that has none yet.
+fn add_place(mut callees: Dict[Id, CalleePlace], id: Id, place: CalleePlace) {
+  if !callees.contains(id) {
+    mut callees.insert(key: id, value: place)
+  }
+}
+
+/// Adds the ids of the named types and atoms a type's value declares.
+fn add_declared(value: Expression, mut found: []Id) {
+  match value.form {
+    Named { id, .. } => mut found.push(id),
+    Atom { id } => mut found.push(id),
+    SumType { members } => {
+      for member in members {
+        add_declared(value: member, mut found)
+      }
+    },
+    _ => (),
+  }
+}
+
+/// The table of the module at a path, in the packages read.
+pub fn find_table(site: Site, path: ModulePath) -> ModuleTable? {
+  for number in site.nearby {
+    if same_path(site.paths.get(number)?, other: path) {
+      return site.tables.get(number)
+    }
+  }
+  site.tables.get(module_number(tables: site.tables, path)?)
 }
 
 /// The site of another module of the packages a site was made for: what
 /// was read of them is kept, so a whole package prints without reading its
 /// modules once for each.
 pub fn module_site(site: Site, module: PackageModule) -> Site {
-  Site { ...site, module }
+  Site { ...site, module, nearby: nearby_modules(tables: site.tables, module) }
 }
 
 /// The site of one top-level definition of the module.
@@ -374,19 +534,13 @@ pub fn name_of_key(site: Site, key: Key) -> String {
 
 /// The module at a path, in the packages read.
 pub fn find_module(site: Site, path: ModulePath) -> Module? {
-  if path == site.module.path {
+  if same_path(path, other: site.module.path) {
     return site.module.module
   }
-  for package in site.program {
-    if package.name == path.package {
-      for candidate in package.modules {
-        if candidate.path == path {
-          return candidate.module
-        }
-      }
-    }
+  match find_table(site, path) {
+    Some(table) => table.module,
+    None => None,
   }
-  None
 }
 
 /// The name a binder is written by; one a sugar made gets a name from its
@@ -501,66 +655,56 @@ pub fn owner_and_name(site: Site, key: Key) -> Signature? {
 /// The callee a key names, in any module read: a function, an extern, or a
 /// method of a contract or an impl.
 pub fn signature_of(site: Site, key: Key) -> Signature? {
-  module := find_module(site, path: key.module)?
-  for definition in module.definitions {
-    if definition.id == key.id {
-      return signature_from(
+  table := find_table(site, path: key.module)?
+  place := table.callees.get(key.id)?
+  definition := table.module.definitions.get(place.definition)?
+  match place.method {
+    None => signature_from(
+      site,
+      table,
+      key,
+      definition,
+      owner: None,
+      method: false,
+      target: None,
+    ),
+    Some(index) => match definition.form {
+      Contract { methods, .. } => signature_from(
         site,
+        table,
         key,
-        definition,
-        owner: None,
-        method: false,
+        definition: methods.get(index)?,
+        owner: name_in_table(site, table, id: definition.id),
+        method: true,
         target: None,
-      )
-    }
-    match definition.form {
-      Contract { methods, .. } => {
-        for method in methods {
-          if method.id == key.id {
-            return signature_from(
-              site,
-              key,
-              definition: method,
-              owner: name_of_key(
-                site,
-                key: Key { module: key.module, id: definition.id },
-              ),
-              method: true,
-              target: None,
-            )
-          }
-        }
-      },
+      ),
       Impl { methods, contract_: implemented, target, .. } => {
-        for method in methods {
-          if method.id == key.id {
-            owner := match implemented {
-              Some(implemented_contract) => global_name(
-                site,
-                written: implemented_contract,
-              ),
-              None => None,
-            }
-            return signature_from(
-              site,
-              key,
-              definition: method,
-              owner,
-              method: true,
-              target: written_global(site, written: target),
-            )
-          }
+        owner := match implemented {
+          Some(implemented_contract) => global_name(
+            site,
+            written: implemented_contract,
+          ),
+          None => None,
         }
+        signature_from(
+          site,
+          table,
+          key,
+          definition: methods.get(index)?,
+          owner,
+          method: true,
+          target: written_global(site, written: target),
+        )
       },
-      _ => (),
-    }
+      _ => None,
+    },
   }
-  None
 }
 
 /// The signature of a function or an extern.
 fn signature_from(
   site: Site,
+  table: ModuleTable,
   key: Key,
   definition: Definition,
   owner: String?,
@@ -569,9 +713,9 @@ fn signature_from(
 ) -> Signature? {
   match definition.form {
     Function { type_parameters, parameters, result, .. } => Signature {
-      name: name_of_key(site, key),
+      name: name_in_table(site, table, id: key.id),
       owner,
-      parameters: signature_parameters(site, module: key.module, parameters),
+      parameters: signature_parameters(site, table, parameters),
       generic: type_parameters.len() > 0,
       settled_by_context: type_parameters.len() > 0
         && result_names_its_own_binder(parameters, result),
@@ -579,9 +723,9 @@ fn signature_from(
       target,
     },
     Extern { parameters, .. } => Signature {
-      name: name_of_key(site, key),
+      name: name_in_table(site, table, id: key.id),
       owner,
-      parameters: signature_parameters(site, module: key.module, parameters),
+      parameters: signature_parameters(site, table, parameters),
       generic: false,
       settled_by_context: false,
       method,
@@ -624,30 +768,35 @@ fn referred_binders(node: Node, mut found: []NodeIndex) {
   }
 }
 
-/// The parameters of a callee declared in `module`.
+/// The parameters of a callee declared in a table's module.
 pub fn signature_parameters(
   site: Site,
-  module: ModulePath,
+  table: ModuleTable,
   parameters: []Parameter,
 ) -> []SignatureParameter {
   mut listed: []SignatureParameter = []
   for parameter in parameters {
     match parameter.id {
-      Some(id) => {
-        key := Key { module, id }
-        mut listed.push(
-          SignatureParameter {
-            key,
-            name: name_of_key(site, key),
-            mode: parameter.mode,
-            has_default: parameter.default != None,
-          },
-        )
-      },
+      Some(id) => mut listed.push(
+        SignatureParameter {
+          key: Key { module: table.path, id },
+          name: name_in_table(site, table, id),
+          mode: parameter.mode,
+          has_default: parameter.default != None,
+        },
+      ),
       None => (),
     }
   }
   listed
+}
+
+/// The name of an id of a table's module, as `name_of_key` gives it.
+fn name_in_table(site: Site, table: ModuleTable, id: Id) -> String {
+  if same_path(table.path, other: site.module.path) {
+    return name_of_id(site, id)
+  }
+  table.module.names.get(id) or name_of_id(site, id)
 }
 
 /// The name of the definition an expression names, through a type
@@ -780,35 +929,8 @@ pub fn path_text(site: Site, path: ModulePath) -> String {
 /// Whether a named type or an atom with this id is declared in a sum with no
 /// type parameter, in the module printed or any module read.
 pub fn declared_without_parameters(site: Site, key: Key) -> Bool {
-  module := find_module(site, path: key.module) or { return false }
-  for definition in module.definitions {
-    match definition.form {
-      TypeDefinition { type_parameters, value, .. } => if definition.id
-        == key.id
-        || declares(value, id: key.id) {
-        return type_parameters.len() == 0
-      },
-      _ => (),
-    }
-  }
-  false
-}
-
-/// Whether a type's value declares a named type or an atom with this id.
-fn declares(value: Expression, id: Id) -> Bool {
-  match value.form {
-    Named { id: declared, .. } => declared == id,
-    Atom { id: declared } => declared == id,
-    SumType { members } => {
-      for member in members {
-        if declares(value: member, id) {
-          return true
-        }
-      }
-      false
-    },
-    _ => false,
-  }
+  table := find_table(site, path: key.module) or { return false }
+  table.sum_declared.get(key.id) or false
 }
 
 /// Whether a key has a name, in its module or in the module printed.
