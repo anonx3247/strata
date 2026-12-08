@@ -745,651 +745,247 @@ impl usize {
   }
 }
 
-impl Conversion[u8, s8 ! OutOfRange] for s8 {
-  fn convert(_value: u8) -> s8 ! OutOfRange {
+/// A `Signed` value in a type at least as wide: every value fits.
+impl[m: u8, n: u8] Conversion[Signed[m], Signed[n]] for Signed[n] where m <= n {
+  fn convert(_value: Signed[m]) -> Signed[n] {
     ?primitive
   }
 }
 
-impl Conversion[s16, s8 ! OutOfRange] for s8 {
-  fn convert(_value: s16) -> s8 ! OutOfRange {
+/// A `Signed` value in a narrower type: `OutOfRange` when it does not fit.
+impl[m: u8, n: u8] Conversion[Signed[m], Signed[n] ! OutOfRange] for Signed[
+  n,
+] where m > n {
+  fn convert(_value: Signed[m]) -> Signed[n] ! OutOfRange {
     ?primitive
   }
 }
 
-impl Conversion[u16, s8 ! OutOfRange] for s8 {
-  fn convert(_value: u16) -> s8 ! OutOfRange {
+/// A `Unsigned` value in a type at least as wide: every value fits.
+impl[m: u8, n: u8] Conversion[Unsigned[m], Unsigned[n]] for Unsigned[n] where m
+  <= n {
+  fn convert(_value: Unsigned[m]) -> Unsigned[n] {
     ?primitive
   }
 }
 
-impl Conversion[s32, s8 ! OutOfRange] for s8 {
-  fn convert(_value: s32) -> s8 ! OutOfRange {
+/// A `Unsigned` value in a narrower type: `OutOfRange` when it does not fit.
+impl[m: u8, n: u8] Conversion[
+  Unsigned[m],
+  Unsigned[n] ! OutOfRange,
+] for Unsigned[n] where m > n {
+  fn convert(_value: Unsigned[m]) -> Unsigned[n] ! OutOfRange {
     ?primitive
   }
 }
 
-impl Conversion[u32, s8 ! OutOfRange] for s8 {
-  fn convert(_value: u32) -> s8 ! OutOfRange {
+/// An unsigned value in a wider signed type: every value fits.
+impl[m: u8, n: u8] Conversion[Unsigned[m], Signed[n]] for Signed[n] where m
+  < n {
+  fn convert(_value: Unsigned[m]) -> Signed[n] {
     ?primitive
   }
 }
 
-impl Conversion[s64, s8 ! OutOfRange] for s8 {
-  fn convert(_value: s64) -> s8 ! OutOfRange {
+/// An unsigned value in a signed type no wider: `OutOfRange` when it does not fit.
+impl[m: u8, n: u8] Conversion[Unsigned[m], Signed[n] ! OutOfRange] for Signed[
+  n,
+] where m >= n {
+  fn convert(_value: Unsigned[m]) -> Signed[n] ! OutOfRange {
     ?primitive
   }
 }
 
-impl Conversion[u64, s8 ! OutOfRange] for s8 {
-  fn convert(_value: u64) -> s8 ! OutOfRange {
+/// A signed value in an unsigned type: `OutOfRange` for a negative value or one that does not fit.
+impl[m: u8, n: u8] Conversion[Signed[m], Unsigned[n] ! OutOfRange] for Unsigned[
+  n,
+] {
+  fn convert(_value: Signed[m]) -> Unsigned[n] ! OutOfRange {
     ?primitive
   }
 }
 
-impl Conversion[usize, s8 ! OutOfRange] for s8 {
-  fn convert(_value: usize) -> s8 ! OutOfRange {
+/// A `usize` in a signed type: `OutOfRange` when it does not fit.
+impl[n: u8] Conversion[usize, Signed[n] ! OutOfRange] for Signed[n] {
+  fn convert(_value: usize) -> Signed[n] ! OutOfRange {
     ?primitive
   }
 }
 
-impl Conversion[Int, s8 ! OutOfRange] for s8 {
-  fn convert(_value: Int) -> s8 ! OutOfRange {
+/// A signed value as a `usize`: `OutOfRange` for a negative value or one that does not fit.
+impl[n: u8] Conversion[Signed[n], usize ! OutOfRange] for usize {
+  fn convert(_value: Signed[n]) -> usize ! OutOfRange {
     ?primitive
   }
 }
 
-impl Conversion[s8, Int] for Int {
-  fn convert(_value: s8) -> Int {
+/// A `usize` in an unsigned type of at least 64 bits: every value fits.
+impl[n: u8] Conversion[usize, Unsigned[n]] for Unsigned[n] where n >= 64 {
+  fn convert(_value: usize) -> Unsigned[n] {
     ?primitive
   }
 }
 
-impl Conversion[s8, f64] for f64 {
-  fn convert(_value: s8) -> f64 {
+/// A `usize` in an unsigned type of fewer than 64 bits: `OutOfRange` when it does not fit.
+impl[n: u8] Conversion[usize, Unsigned[n] ! OutOfRange] for Unsigned[n] where n
+  < 64 {
+  fn convert(_value: usize) -> Unsigned[n] ! OutOfRange {
+    ?primitive
+  }
+}
+
+/// An unsigned value of at most 64 bits as a `usize`: every value fits.
+impl[n: u8] Conversion[Unsigned[n], usize] for usize where n <= 64 {
+  fn convert(_value: Unsigned[n]) -> usize {
+    ?primitive
+  }
+}
+
+/// An unsigned value of more than 64 bits as a `usize`: `OutOfRange` when it does not fit.
+impl[n: u8] Conversion[Unsigned[n], usize ! OutOfRange] for usize where n > 64 {
+  fn convert(_value: Unsigned[n]) -> usize ! OutOfRange {
+    ?primitive
+  }
+}
+
+/// An `Int` as a `Signed` value: `OutOfRange` when it does not fit.
+impl[n: u8] Conversion[Int, Signed[n] ! OutOfRange] for Signed[n] {
+  fn convert(_value: Int) -> Signed[n] ! OutOfRange {
+    ?primitive
+  }
+}
+
+/// A `Signed` value as an `Int`.
+impl[n: u8] Conversion[Signed[n], Int] for Int {
+  fn convert(_value: Signed[n]) -> Int {
+    ?primitive
+  }
+}
+
+/// A `Signed` value as the nearest `f32`.
+impl[n: u8] Conversion[Signed[n], f32] for f32 {
+  fn convert(_value: Signed[n]) -> f32 {
     float_of_integer(_value)
   }
 }
 
-impl Conversion[s8, Real] for Real {
-  fn convert(_value: s8) -> Real {
-    whole(_value)
-  }
-}
-
-impl Conversion[s8, u8 ! OutOfRange] for u8 {
-  fn convert(_value: s8) -> u8 ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[s16, u8 ! OutOfRange] for u8 {
-  fn convert(_value: s16) -> u8 ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[u16, u8 ! OutOfRange] for u8 {
-  fn convert(_value: u16) -> u8 ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[s32, u8 ! OutOfRange] for u8 {
-  fn convert(_value: s32) -> u8 ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[u32, u8 ! OutOfRange] for u8 {
-  fn convert(_value: u32) -> u8 ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[s64, u8 ! OutOfRange] for u8 {
-  fn convert(_value: s64) -> u8 ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[u64, u8 ! OutOfRange] for u8 {
-  fn convert(_value: u64) -> u8 ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[usize, u8 ! OutOfRange] for u8 {
-  fn convert(_value: usize) -> u8 ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[Int, u8 ! OutOfRange] for u8 {
-  fn convert(_value: Int) -> u8 ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[u8, Int] for Int {
-  fn convert(_value: u8) -> Int {
-    ?primitive
-  }
-}
-
-impl Conversion[u8, f64] for f64 {
-  fn convert(_value: u8) -> f64 {
+/// A `Signed` value as the nearest `f64`.
+impl[n: u8] Conversion[Signed[n], f64] for f64 {
+  fn convert(_value: Signed[n]) -> f64 {
     float_of_integer(_value)
   }
 }
 
-impl Conversion[u8, Real] for Real {
-  fn convert(_value: u8) -> Real {
+/// A `Signed` value as a `Real`.
+impl[n: u8] Conversion[Signed[n], Real] for Real {
+  fn convert(_value: Signed[n]) -> Real {
     whole(_value)
   }
 }
 
-impl Conversion[s8, s16] for s16 {
-  fn convert(_value: s8) -> s16 {
+/// An `Int` as a `Unsigned` value: `OutOfRange` when it does not fit.
+impl[n: u8] Conversion[Int, Unsigned[n] ! OutOfRange] for Unsigned[n] {
+  fn convert(_value: Int) -> Unsigned[n] ! OutOfRange {
     ?primitive
   }
 }
 
-impl Conversion[u8, s16] for s16 {
-  fn convert(_value: u8) -> s16 {
+/// A `Unsigned` value as an `Int`.
+impl[n: u8] Conversion[Unsigned[n], Int] for Int {
+  fn convert(_value: Unsigned[n]) -> Int {
     ?primitive
   }
 }
 
-impl Conversion[u16, s16 ! OutOfRange] for s16 {
-  fn convert(_value: u16) -> s16 ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[s32, s16 ! OutOfRange] for s16 {
-  fn convert(_value: s32) -> s16 ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[u32, s16 ! OutOfRange] for s16 {
-  fn convert(_value: u32) -> s16 ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[s64, s16 ! OutOfRange] for s16 {
-  fn convert(_value: s64) -> s16 ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[u64, s16 ! OutOfRange] for s16 {
-  fn convert(_value: u64) -> s16 ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[usize, s16 ! OutOfRange] for s16 {
-  fn convert(_value: usize) -> s16 ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[Int, s16 ! OutOfRange] for s16 {
-  fn convert(_value: Int) -> s16 ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[s16, Int] for Int {
-  fn convert(_value: s16) -> Int {
-    ?primitive
-  }
-}
-
-impl Conversion[s16, f64] for f64 {
-  fn convert(_value: s16) -> f64 {
+/// A `Unsigned` value as the nearest `f32`.
+impl[n: u8] Conversion[Unsigned[n], f32] for f32 {
+  fn convert(_value: Unsigned[n]) -> f32 {
     float_of_integer(_value)
   }
 }
 
-impl Conversion[s16, Real] for Real {
-  fn convert(_value: s16) -> Real {
-    whole(_value)
-  }
-}
-
-impl Conversion[s8, u16 ! OutOfRange] for u16 {
-  fn convert(_value: s8) -> u16 ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[u8, u16] for u16 {
-  fn convert(_value: u8) -> u16 {
-    ?primitive
-  }
-}
-
-impl Conversion[s16, u16 ! OutOfRange] for u16 {
-  fn convert(_value: s16) -> u16 ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[s32, u16 ! OutOfRange] for u16 {
-  fn convert(_value: s32) -> u16 ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[u32, u16 ! OutOfRange] for u16 {
-  fn convert(_value: u32) -> u16 ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[s64, u16 ! OutOfRange] for u16 {
-  fn convert(_value: s64) -> u16 ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[u64, u16 ! OutOfRange] for u16 {
-  fn convert(_value: u64) -> u16 ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[usize, u16 ! OutOfRange] for u16 {
-  fn convert(_value: usize) -> u16 ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[Int, u16 ! OutOfRange] for u16 {
-  fn convert(_value: Int) -> u16 ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[u16, Int] for Int {
-  fn convert(_value: u16) -> Int {
-    ?primitive
-  }
-}
-
-impl Conversion[u16, f64] for f64 {
-  fn convert(_value: u16) -> f64 {
+/// A `Unsigned` value as the nearest `f64`.
+impl[n: u8] Conversion[Unsigned[n], f64] for f64 {
+  fn convert(_value: Unsigned[n]) -> f64 {
     float_of_integer(_value)
   }
 }
 
-impl Conversion[u16, Real] for Real {
-  fn convert(_value: u16) -> Real {
+/// A `Unsigned` value as a `Real`.
+impl[n: u8] Conversion[Unsigned[n], Real] for Real {
+  fn convert(_value: Unsigned[n]) -> Real {
     whole(_value)
   }
 }
 
-impl Conversion[s8, s32] for s32 {
-  fn convert(_value: s8) -> s32 {
-    ?primitive
-  }
-}
-
-impl Conversion[u8, s32] for s32 {
-  fn convert(_value: u8) -> s32 {
-    ?primitive
-  }
-}
-
-impl Conversion[s16, s32] for s32 {
-  fn convert(_value: s16) -> s32 {
-    ?primitive
-  }
-}
-
-impl Conversion[u16, s32] for s32 {
-  fn convert(_value: u16) -> s32 {
-    ?primitive
-  }
-}
-
-impl Conversion[u32, s32 ! OutOfRange] for s32 {
-  fn convert(_value: u32) -> s32 ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[s64, s32 ! OutOfRange] for s32 {
-  fn convert(_value: s64) -> s32 ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[u64, s32 ! OutOfRange] for s32 {
-  fn convert(_value: u64) -> s32 ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[usize, s32 ! OutOfRange] for s32 {
-  fn convert(_value: usize) -> s32 ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[Int, s32 ! OutOfRange] for s32 {
-  fn convert(_value: Int) -> s32 ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[s32, Int] for Int {
-  fn convert(_value: s32) -> Int {
-    ?primitive
-  }
-}
-
-impl Conversion[s32, f64] for f64 {
-  fn convert(_value: s32) -> f64 {
-    float_of_integer(_value)
-  }
-}
-
-impl Conversion[s32, Real] for Real {
-  fn convert(_value: s32) -> Real {
-    whole(_value)
-  }
-}
-
-impl Conversion[s8, u32 ! OutOfRange] for u32 {
-  fn convert(_value: s8) -> u32 ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[u8, u32] for u32 {
-  fn convert(_value: u8) -> u32 {
-    ?primitive
-  }
-}
-
-impl Conversion[s16, u32 ! OutOfRange] for u32 {
-  fn convert(_value: s16) -> u32 ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[u16, u32] for u32 {
-  fn convert(_value: u16) -> u32 {
-    ?primitive
-  }
-}
-
-impl Conversion[s32, u32 ! OutOfRange] for u32 {
-  fn convert(_value: s32) -> u32 ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[s64, u32 ! OutOfRange] for u32 {
-  fn convert(_value: s64) -> u32 ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[u64, u32 ! OutOfRange] for u32 {
-  fn convert(_value: u64) -> u32 ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[usize, u32 ! OutOfRange] for u32 {
-  fn convert(_value: usize) -> u32 ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[Int, u32 ! OutOfRange] for u32 {
-  fn convert(_value: Int) -> u32 ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[u32, Int] for Int {
-  fn convert(_value: u32) -> Int {
-    ?primitive
-  }
-}
-
-impl Conversion[u32, f64] for f64 {
-  fn convert(_value: u32) -> f64 {
-    float_of_integer(_value)
-  }
-}
-
-impl Conversion[u32, Real] for Real {
-  fn convert(_value: u32) -> Real {
-    whole(_value)
-  }
-}
-
-impl Conversion[s8, s64] for s64 {
-  fn convert(_value: s8) -> s64 {
-    ?primitive
-  }
-}
-
-impl Conversion[u8, s64] for s64 {
-  fn convert(_value: u8) -> s64 {
-    ?primitive
-  }
-}
-
-impl Conversion[s16, s64] for s64 {
-  fn convert(_value: s16) -> s64 {
-    ?primitive
-  }
-}
-
-impl Conversion[u16, s64] for s64 {
-  fn convert(_value: u16) -> s64 {
-    ?primitive
-  }
-}
-
-impl Conversion[s32, s64] for s64 {
-  fn convert(_value: s32) -> s64 {
-    ?primitive
-  }
-}
-
-impl Conversion[u32, s64] for s64 {
-  fn convert(_value: u32) -> s64 {
-    ?primitive
-  }
-}
-
-impl Conversion[u64, s64 ! OutOfRange] for s64 {
-  fn convert(_value: u64) -> s64 ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[usize, s64 ! OutOfRange] for s64 {
-  fn convert(_value: usize) -> s64 ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[Int, s64 ! OutOfRange] for s64 {
-  fn convert(_value: Int) -> s64 ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[s64, Int] for Int {
-  fn convert(_value: s64) -> Int {
-    ?primitive
-  }
-}
-
-impl Conversion[s64, f64] for f64 {
-  fn convert(_value: s64) -> f64 {
-    float_of_integer(_value)
-  }
-}
-
-impl Conversion[s64, Real] for Real {
-  fn convert(_value: s64) -> Real {
-    whole(_value)
-  }
-}
-
-impl Conversion[s8, u64 ! OutOfRange] for u64 {
-  fn convert(_value: s8) -> u64 ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[s8, usize ! OutOfRange] for usize {
-  fn convert(_value: s8) -> usize ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[u8, u64] for u64 {
-  fn convert(_value: u8) -> u64 {
-    ?primitive
-  }
-}
-
-impl Conversion[u8, usize] for usize {
-  fn convert(_value: u8) -> usize {
-    ?primitive
-  }
-}
-
-impl Conversion[s16, u64 ! OutOfRange] for u64 {
-  fn convert(_value: s16) -> u64 ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[s16, usize ! OutOfRange] for usize {
-  fn convert(_value: s16) -> usize ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[u16, u64] for u64 {
-  fn convert(_value: u16) -> u64 {
-    ?primitive
-  }
-}
-
-impl Conversion[u16, usize] for usize {
-  fn convert(_value: u16) -> usize {
-    ?primitive
-  }
-}
-
-impl Conversion[s32, u64 ! OutOfRange] for u64 {
-  fn convert(_value: s32) -> u64 ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[s32, usize ! OutOfRange] for usize {
-  fn convert(_value: s32) -> usize ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[u32, u64] for u64 {
-  fn convert(_value: u32) -> u64 {
-    ?primitive
-  }
-}
-
-impl Conversion[u32, usize] for usize {
-  fn convert(_value: u32) -> usize {
-    ?primitive
-  }
-}
-
-impl Conversion[s64, u64 ! OutOfRange] for u64 {
-  fn convert(_value: s64) -> u64 ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[s64, usize ! OutOfRange] for usize {
-  fn convert(_value: s64) -> usize ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[Int, u64 ! OutOfRange] for u64 {
-  fn convert(_value: Int) -> u64 ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[Int, usize ! OutOfRange] for usize {
-  fn convert(_value: Int) -> usize ! OutOfRange {
-    ?primitive
-  }
-}
-
-impl Conversion[u64, usize] for usize {
-  fn convert(_value: u64) -> usize {
-    ?primitive
-  }
-}
-
-impl Conversion[usize, u64] for u64 {
-  fn convert(_value: usize) -> u64 {
-    ?primitive
-  }
-}
-
-impl Conversion[u64, Int] for Int {
-  fn convert(_value: u64) -> Int {
-    ?primitive
-  }
-}
-
+/// A `usize` as an `Int`.
 impl Conversion[usize, Int] for Int {
   fn convert(_value: usize) -> Int {
     ?primitive
   }
 }
 
-impl Conversion[u64, f64] for f64 {
-  fn convert(_value: u64) -> f64 {
+/// An `Int` as a `usize`: `OutOfRange` when it does not fit.
+impl Conversion[Int, usize ! OutOfRange] for usize {
+  fn convert(_value: Int) -> usize ! OutOfRange {
+    ?primitive
+  }
+}
+
+/// A `usize` as the nearest `f32`.
+impl Conversion[usize, f32] for f32 {
+  fn convert(_value: usize) -> f32 {
     float_of_integer(_value)
   }
 }
 
+/// A `usize` as the nearest `f64`.
 impl Conversion[usize, f64] for f64 {
   fn convert(_value: usize) -> f64 {
     float_of_integer(_value)
   }
 }
 
-impl Conversion[u64, Real] for Real {
-  fn convert(_value: u64) -> Real {
+/// A `usize` as a `Real`.
+impl Conversion[usize, Real] for Real {
+  fn convert(_value: usize) -> Real {
     whole(_value)
   }
 }
 
-impl Conversion[usize, Real] for Real {
-  fn convert(_value: usize) -> Real {
-    whole(_value)
+impl[n: u8] Integer for Signed[n] {
+  fn to_int(self) -> Int {
+    Int(self)
+  }
+}
+
+impl[n: u8] MachineInteger for Signed[n] {
+  fn width() -> Positive {
+    Int(n)
+  }
+  fn is_signed() -> Bool {
+    true
+  }
+  fn of_word(_word: s64) -> Signed[n] {
+    value_of(_word)
+  }
+}
+
+impl[n: u8] Integer for Unsigned[n] {
+  fn to_int(self) -> Int {
+    Int(self)
+  }
+}
+
+impl[n: u8] MachineInteger for Unsigned[n] {
+  fn width() -> Positive {
+    Int(n)
+  }
+  fn is_signed() -> Bool {
+    false
+  }
+  fn of_word(_word: s64) -> Unsigned[n] {
+    value_of(_word)
   }
 }
 
@@ -1467,54 +1063,6 @@ pub contract Integer {
 impl Integer for Int {
   fn to_int(self) -> Int {
     self
-  }
-}
-
-impl Integer for s8 {
-  fn to_int(self) -> Int {
-    int_of(word_of(self))
-  }
-}
-
-impl Integer for u8 {
-  fn to_int(self) -> Int {
-    int_of(word_of(self))
-  }
-}
-
-impl Integer for s16 {
-  fn to_int(self) -> Int {
-    int_of(word_of(self))
-  }
-}
-
-impl Integer for u16 {
-  fn to_int(self) -> Int {
-    int_of(word_of(self))
-  }
-}
-
-impl Integer for s32 {
-  fn to_int(self) -> Int {
-    int_of(word_of(self))
-  }
-}
-
-impl Integer for u32 {
-  fn to_int(self) -> Int {
-    int_of(word_of(self))
-  }
-}
-
-impl Integer for s64 {
-  fn to_int(self) -> Int {
-    int_of(word_of(self))
-  }
-}
-
-impl Integer for u64 {
-  fn to_int(self) -> Int {
-    Int(self)
   }
 }
 
@@ -1698,102 +1246,6 @@ law shift_left_multiplies(a: Int, places: Natural)
 /// A shift right divides by a power of two, rounding down.
 law shift_right_divides(a: Int, places: Natural)
   holds a >> places == a / 2 ** places
-
-impl MachineInteger for s8 {
-  fn width() -> Positive {
-    8
-  }
-  fn is_signed() -> Bool {
-    true
-  }
-  fn of_word(_word: s64) -> s8 {
-    value_of(_word)
-  }
-}
-
-impl MachineInteger for u8 {
-  fn width() -> Positive {
-    8
-  }
-  fn is_signed() -> Bool {
-    false
-  }
-  fn of_word(_word: s64) -> u8 {
-    value_of(_word)
-  }
-}
-
-impl MachineInteger for s16 {
-  fn width() -> Positive {
-    16
-  }
-  fn is_signed() -> Bool {
-    true
-  }
-  fn of_word(_word: s64) -> s16 {
-    value_of(_word)
-  }
-}
-
-impl MachineInteger for u16 {
-  fn width() -> Positive {
-    16
-  }
-  fn is_signed() -> Bool {
-    false
-  }
-  fn of_word(_word: s64) -> u16 {
-    value_of(_word)
-  }
-}
-
-impl MachineInteger for s32 {
-  fn width() -> Positive {
-    32
-  }
-  fn is_signed() -> Bool {
-    true
-  }
-  fn of_word(_word: s64) -> s32 {
-    value_of(_word)
-  }
-}
-
-impl MachineInteger for u32 {
-  fn width() -> Positive {
-    32
-  }
-  fn is_signed() -> Bool {
-    false
-  }
-  fn of_word(_word: s64) -> u32 {
-    value_of(_word)
-  }
-}
-
-impl MachineInteger for s64 {
-  fn width() -> Positive {
-    64
-  }
-  fn is_signed() -> Bool {
-    true
-  }
-  fn of_word(_word: s64) -> s64 {
-    _word
-  }
-}
-
-impl MachineInteger for u64 {
-  fn width() -> Positive {
-    64
-  }
-  fn is_signed() -> Bool {
-    false
-  }
-  fn of_word(_word: s64) -> u64 {
-    value_of(_word)
-  }
-}
 
 impl MachineInteger for usize {
   fn width() -> Positive {
@@ -2749,60 +2201,6 @@ impl Conversion[f64, f16 ! OutOfRange] for f16 {
 impl Conversion[f64, bf16 ! OutOfRange] for bf16 {
   fn convert(_value: f64) -> bf16 ! OutOfRange {
     rounded_float(_value)
-  }
-}
-
-impl Conversion[s8, f32] for f32 {
-  fn convert(_value: s8) -> f32 {
-    float_of_integer(_value)
-  }
-}
-
-impl Conversion[u8, f32] for f32 {
-  fn convert(_value: u8) -> f32 {
-    float_of_integer(_value)
-  }
-}
-
-impl Conversion[s16, f32] for f32 {
-  fn convert(_value: s16) -> f32 {
-    float_of_integer(_value)
-  }
-}
-
-impl Conversion[u16, f32] for f32 {
-  fn convert(_value: u16) -> f32 {
-    float_of_integer(_value)
-  }
-}
-
-impl Conversion[s32, f32] for f32 {
-  fn convert(_value: s32) -> f32 {
-    float_of_integer(_value)
-  }
-}
-
-impl Conversion[u32, f32] for f32 {
-  fn convert(_value: u32) -> f32 {
-    float_of_integer(_value)
-  }
-}
-
-impl Conversion[s64, f32] for f32 {
-  fn convert(_value: s64) -> f32 {
-    float_of_integer(_value)
-  }
-}
-
-impl Conversion[u64, f32] for f32 {
-  fn convert(_value: u64) -> f32 {
-    float_of_integer(_value)
-  }
-}
-
-impl Conversion[usize, f32] for f32 {
-  fn convert(_value: usize) -> f32 {
-    float_of_integer(_value)
   }
 }
 

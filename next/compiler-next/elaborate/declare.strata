@@ -5,6 +5,7 @@ use syntax.tree
 use syntax.walk
 use syntax.tree.{
   Key,
+  Local,
   ModulePath,
   Id,
   Definition,
@@ -608,7 +609,7 @@ fn type_parameters(
     }
     index := count_node(mut state)
     mut state.generics.push(
-      GenericBinder { name: parameter.name, binder: index, bounds },
+      GenericBinder { name: parameter.name, binder: index, bounds, value_type: None },
     )
     name_node(mut state, index, name: parameter.name)
     mut stored.push(
@@ -621,6 +622,30 @@ fn type_parameters(
     )
   }
   stored
+}
+
+/// An expression with each `Local` of the binder `from` made one of `to`.
+fn rebound(expression: Expression, from, to: usize) -> Expression {
+  changed := match walk.map_children(
+    node: walk.ExpressionNode(expression),
+    change: child -> match child {
+      walk.ExpressionNode(inner) => walk.ExpressionNode(
+        rebound(expression: inner, from, to),
+      ),
+      other => other,
+    },
+  ) {
+    walk.ExpressionNode(mapped) => mapped,
+    _ => expression,
+  }
+  match changed.form {
+    Local { binder } => if binder == from {
+      Expression { ...changed, form: Local { binder: to } }
+    } else {
+      changed
+    },
+    _ => changed,
+  }
 }
 
 /// A value parameter, `n: u8 where it <= 128` (SPEC.md 6.7): its type stored where a type parameter stores `Type`, and no bound.
@@ -648,11 +673,9 @@ fn value_parameter(
       what: "a default for a value parameter",
     )
   }
-  declared := match parameter.bounds.get(0) {
-    Some(written_type) => type_node(
-      mut state,
-      written: written_type,
-    ).expression,
+  start := state.next_node
+  typed := match parameter.bounds.get(0) {
+    Some(written_type) => type_node(mut state, written: written_type),
     None => {
       report(
         mut state,
@@ -661,17 +684,52 @@ fn value_parameter(
       )
       kind := kind_type(state)
       form := Global { key: state.core.type_of_types }
-      make(mut state, position: parameter.position, declared: kind, form)
+      Typed {
+        expression: make(
+          mut state,
+          position: parameter.position,
+          declared: kind,
+          form,
+        ),
+        type_: kind,
+      }
     },
   }
-  index := count_node(mut state)
+  truth := TypeNamed { key: state.core.bool, arguments: [] }
+  written_conditions := parameter.bounds.drop(1)
+  placeholder: usize = 4294967295
   mut state.generics.push(
-    GenericBinder { name: parameter.name, binder: index, bounds: [] },
+    GenericBinder {
+      name: parameter.name,
+      binder: placeholder,
+      bounds: [],
+      value_type: typed.type_,
+    },
   )
+  mut elaborated: []Expression = []
+  for written_condition in written_conditions {
+    mut elaborated.push(
+      check(mut state, written: written_condition, expected: truth),
+    )
+  }
+  mut stored_size := walk.size(walk.ExpressionNode(typed.expression))
+  for condition in elaborated {
+    stored_size += walk.size(walk.ExpressionNode(condition))
+  }
+  state.next_node = start + stored_size
+  index := count_node(mut state)
+  last := state.generics.len() - 1
+  state.generics[last] = GenericBinder {
+      name: parameter.name,
+    binder: index,
+    bounds: [],
+    value_type: typed.type_,
+  }
+  conditions := [rebound(expression: condition, from: placeholder, to: index) for condition in elaborated]
   name_node(mut state, index, name: parameter.name)
   TypeParameter {
-    type_: declared,
-    bounds: [],
+    type_: typed.expression,
+    bounds: conditions,
     variance: Invariant,
     default: None,
   }
@@ -1539,7 +1597,12 @@ fn contract_definition(
       )
       self_index := count_node(mut state)
       mut state.generics.push(
-        GenericBinder { name: "Self", binder: self_index, bounds: [] },
+        GenericBinder {
+          name: "Self",
+          binder: self_index,
+          bounds: [],
+          value_type: None,
+        },
       )
       mut stored_type_parameters := [
         TypeParameter {

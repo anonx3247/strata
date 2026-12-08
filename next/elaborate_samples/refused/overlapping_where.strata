@@ -1,0 +1,18 @@
+// expect: two impls of `Sized` apply to one type
+contract Sized {
+  fn size(self) -> Int
+}
+
+type Padded[width: u8] = { text: String }
+
+impl[n: u8] Sized for Padded[n] where n <= 8 {
+  fn size(self) -> Int {
+    1
+  }
+}
+
+impl[n: u8] Sized for Padded[n] where n >= 8 {
+  fn size(self) -> Int {
+    2
+  }
+}
