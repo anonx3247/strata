@@ -8,14 +8,15 @@ use runtime.{
   int_word,
   int_low_word,
   int_bit_length,
-  runtime_float_add,
-  runtime_float_sub,
-  runtime_float_mul,
-  runtime_float_div,
-  runtime_float_neg,
-  runtime_float_less,
-  runtime_float_less_or_equal,
-  runtime_float_round,
+  double_add,
+  double_sub,
+  double_mul,
+  double_div,
+  double_less,
+  double_at_most,
+  double_as_f32,
+  double_as_f16,
+  double_as_bf16,
   runtime_float_mantissa,
   runtime_float_exponent,
   runtime_float_scaled,
@@ -2862,15 +2863,15 @@ pub contract Float {
   }
   /// The distance from 0.
   fn abs(self) -> Self {
-    if runtime_float_less(word_of(self), 0) == 1 {
-      word_of(self) |> runtime_float_neg |> value_of
+    if double_less(word_of(self), 0) {
+      word_of(self) |> negated_double |> value_of
     } else {
       self
     }
   }
   /// The smaller of two.
   fn min(self, _other: Self) -> Self {
-    if runtime_float_less(word_of(_other), word_of(self)) == 1 {
+    if double_less(word_of(_other), word_of(self)) {
       _other
     } else {
       self
@@ -2878,7 +2879,7 @@ pub contract Float {
   }
   /// The larger of two.
   fn max(self, _other: Self) -> Self {
-    if runtime_float_less(word_of(self), word_of(_other)) == 1 {
+    if double_less(word_of(self), word_of(_other)) {
       _other
     } else {
       self
@@ -2979,8 +2980,8 @@ pub fn nearest_float[T: Float](_value: Real) -> T ! OutOfRange {
 
 /// A float rounded to another float type; `OutOfRange` past its largest value.
 fn rounded_float[A: Float, B: Float](_value: A) -> B ! OutOfRange {
-  rounded := runtime_float_round(word_of(_value), B.format())
-  if rounded == -1 {
+  rounded := double_in(word_of(_value), B.format())
+  if rounded & double_exponent_bits() == double_exponent_bits() {
     Err(OutOfRange)
   } else {
     Ok(value_of(rounded))
@@ -3004,31 +3005,87 @@ fn fitting[T: MachineInteger](_value: Int) -> T ! OutOfRange {
 }
 
 fn float_add[T: Float](_left, _right: T) -> T {
-  word_of(_left) |> runtime_float_add(word_of(_right), T.format()) |> value_of
+  word_of(_left)
+    |> double_add(word_of(_right))
+    |> finite_in(T.format())
+    |> value_of
 }
 
 fn float_sub[T: Float](_left, _right: T) -> T {
-  word_of(_left) |> runtime_float_sub(word_of(_right), T.format()) |> value_of
+  word_of(_left)
+    |> double_sub(word_of(_right))
+    |> finite_in(T.format())
+    |> value_of
 }
 
 fn float_mul[T: Float](_left, _right: T) -> T {
-  word_of(_left) |> runtime_float_mul(word_of(_right), T.format()) |> value_of
+  word_of(_left)
+    |> double_mul(word_of(_right))
+    |> finite_in(T.format())
+    |> value_of
 }
 
 fn float_div[T: Float](_left, _right: T) -> T {
-  word_of(_left) |> runtime_float_div(word_of(_right), T.format()) |> value_of
+  word_of(_left)
+    |> double_div(word_of(_right))
+    |> finite_in(T.format())
+    |> value_of
 }
 
 fn float_neg[T: Float](_value: T) -> T {
-  word_of(_value) |> runtime_float_neg |> value_of
+  word_of(_value) |> negated_double |> value_of
 }
 
 fn float_less[T: Float](_left, _right: T) -> Bool {
-  runtime_float_less(word_of(_left), word_of(_right)) == 1
+  double_less(word_of(_left), word_of(_right))
 }
 
 fn float_at_most[T: Float](_left, _right: T) -> Bool {
-  runtime_float_less_or_equal(word_of(_left), word_of(_right)) == 1
+  double_at_most(word_of(_left), word_of(_right))
+}
+
+/// The bits of the double -0.0, the sign bit alone.
+fn negative_zero_bits() -> s64 {
+  -9223372036854775807 - 1
+}
+
+/// The exponent bits of a double: all set for an infinity or a NaN.
+fn double_exponent_bits() -> s64 {
+  9218868437227405312
+}
+
+/// A double's bits negated: its sign bit flipped, and 0.0 kept as 0.0.
+fn negated_double(_bits: s64) -> s64 {
+  if _bits == 0 {
+    0
+  } else {
+    _bits ^ negative_zero_bits()
+  }
+}
+
+/// A double rounded to a float format (16, 17 for bf16, 32, 64), -0.0 as 0.0; a panic when it is not finite.
+fn finite_in(_bits, _format: s64) -> s64 {
+  rounded := double_in(_bits, _format)
+  if rounded & double_exponent_bits() == double_exponent_bits() {
+    panic("a float operation's result is not finite")
+  } else if rounded == negative_zero_bits() {
+    0
+  } else {
+    rounded
+  }
+}
+
+/// A double rounded to the nearest value of a float format (16, 17 for bf16, 32, 64), held as a double.
+fn double_in(_bits, _format: s64) -> s64 {
+  if _format == 32 {
+    double_as_f32(_bits)
+  } else if _format == 16 {
+    double_as_f16(_bits)
+  } else if _format == 17 {
+    double_as_bf16(_bits)
+  } else {
+    _bits
+  }
 }
 
 /// A sum that does not panic is the value nearest the exact sum.

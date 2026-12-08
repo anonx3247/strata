@@ -75,6 +75,14 @@ pub type ArithmeticOperator =
   | ShiftRightUnsigned
   | DivideSigned
   | DivideUnsigned
+  /// The sum of the doubles two words hold, as the word of the double.
+  | FloatAdd
+  /// The difference of two doubles.
+  | FloatSubtract
+  /// The product of two doubles.
+  | FloatMultiply
+  /// The quotient of two doubles.
+  | FloatDivide
 
 pub type Comparison =
   | Equal
@@ -83,6 +91,10 @@ pub type Comparison =
   | LessOrEqualSigned
   | LessUnsigned
   | LessOrEqualUnsigned
+  /// Whether the double one word holds is below the other's.
+  | FloatLess
+  /// Whether the double one word holds is at most the other's.
+  | FloatLessOrEqual
 
 /// Whether a word is counted (SPEC.md 10.1). A `Plain` word is never the address of a counted block as far as its routine goes: an integer, a bit pattern, an atom's tag, an address the code manages by hand, a text of the program. A `Counted` word may be the address of a block; `release` names the routine that takes one holder from a value of its type, and frees the block and lets go of what it holds when none is left.
 pub type Kind =
@@ -115,6 +127,8 @@ pub type Operation =
     pub left: ValueIndex,
     pub right: ValueIndex,
   }
+  /// The double a word holds rounded to the float format `format` (16, 17 for bf16, 32), as the word of that value held as a double.
+  | FloatRounded { pub value: ValueIndex, pub format: Int }
   /// A bit as the word 1 or 0.
   | BitWord(ValueIndex)
   /// The word at `address` plus `offset` words.
@@ -345,6 +359,8 @@ fn instruction_fits(
     Overflows { left, right, .. } => instruction.gives == Bit
       && usable(function, defined, index: left, wanted: Word)
       && usable(function, defined, index: right, wanted: Word),
+    FloatRounded { value, .. } => instruction.gives == Word
+      && usable(function, defined, index: value, wanted: Word),
     BitWord(bit) => instruction.gives == Word
       && usable(function, defined, index: bit, wanted: Bit),
     Load { address, .. } => instruction.gives == Word
@@ -753,6 +769,7 @@ pub fn values_read(_operation: Operation) -> []ValueIndex {
     WordArithmetic { left, right, .. } => [left, right],
     Compare { left, right, .. } => [left, right],
     Overflows { left, right, .. } => [left, right],
+    FloatRounded { value, .. } => [value],
     BitWord(bit) => [bit],
     Load { address, .. } => [address],
     Store { address, value, .. } => [address, value],

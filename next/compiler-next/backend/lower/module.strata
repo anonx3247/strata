@@ -160,6 +160,13 @@ use backend.mir.{
   ShiftRightUnsigned,
   DivideSigned,
   DivideUnsigned,
+  FloatAdd,
+  FloatSubtract,
+  FloatMultiply,
+  FloatDivide,
+  FloatLess,
+  FloatLessOrEqual,
+  FloatRounded,
   Equal,
   LessSigned,
   LessOrEqualSigned,
@@ -236,6 +243,7 @@ use backend.lower.types.{
   substituted_in,
   without_names,
   type_key,
+  type_key_naming,
   type_arguments,
   record_fields,
   field_offset,
@@ -1200,12 +1208,13 @@ fn request_generated(
   stem: String,
   subject: Expression,
   kind: InstanceKind,
+  key_name: (Key) -> String = key_text,
 ) -> String {
   module := l.module
   request(
     mut l,
     instance: Instance {
-      name: stem + "<" + type_key(subject) + ">",
+      name: stem + "<" + type_key_naming(subject, key_name) + ">",
       home: Home {
         module,
         top: Definition {
@@ -3841,12 +3850,16 @@ fn copy_routine(mut l: Lowering, release: String) -> String {
     return "strata_resource_copy"
   }
   match l.released.get(release) {
-    Some(subject) => request_generated(
-      mut l,
-      stem: "strata$copy",
-      subject,
-      kind: CopyInstance { subject },
-    ),
+    Some(subject) => {
+      index := l.index
+      request_generated(
+        mut l,
+        stem: "strata$copy",
+        subject,
+        kind: CopyInstance { subject },
+        key_name: key -> f"{module_text(key.module)}.{name_of(index, key)}#{key.id}",
+      )
+    },
     None => {
       report(
         mut l,
@@ -5181,6 +5194,12 @@ fn lower_primitive(
   if name == "word_of" || name == "value_of" {
     return word(b: mut f.builder, operation: Same(first))
   }
+  match double_primitive(mut f, name, values) {
+    Some(value) => {
+      return value
+    },
+    None => {},
+  }
   match integer_primitive(name) {
     Some(call) => match call {
       SameWord => word(b: mut f.builder, operation: Same(first)),
@@ -5312,6 +5331,57 @@ fn lower_primitive(
       constant(b: mut f.builder, value: 0)
     },
   }
+}
+
+/// The code of one of core's double primitives (`double_add`, `double_less`, `double_as_f32`, …): an instruction on the doubles words hold. None for another name.
+fn double_primitive(
+  mut f: Frame,
+  name: String,
+  values: []ValueIndex,
+) -> ValueIndex? {
+  left := values.get(0) or ValueIndex(0)
+  right := values.get(1) or ValueIndex(0)
+  operator: ArithmeticOperator? = if name == "double_add" {
+    FloatAdd
+  } else if name == "double_sub" {
+    FloatSubtract
+  } else if name == "double_mul" {
+    FloatMultiply
+  } else if name == "double_div" {
+    FloatDivide
+  } else {
+    None
+  }
+  match operator {
+    Some(chosen) => {
+      return operate(mut f, operator: chosen, left, right)
+    },
+    None => {},
+  }
+  comparison: Comparison? = if name == "double_less" {
+    FloatLess
+  } else if name == "double_at_most" {
+    FloatLessOrEqual
+  } else {
+    None
+  }
+  match comparison {
+    Some(chosen) => {
+      bit := compare(mut f, comparison: chosen, left, right)
+      return word(b: mut f.builder, operation: BitWord(bit))
+    },
+    None => {},
+  }
+  format := if name == "double_as_f16" {
+    16
+  } else if name == "double_as_bf16" {
+    17
+  } else if name == "double_as_f32" {
+    32
+  } else {
+    return None
+  }
+  word(b: mut f.builder, operation: FloatRounded { value: left, format })
 }
 
 /// Whether a C function of the runtime gives an `Int` the caller holds.

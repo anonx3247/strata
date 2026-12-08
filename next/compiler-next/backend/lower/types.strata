@@ -140,39 +140,49 @@ pub fn substituted_in(
   }
 }
 
-fn joined_keys(_types: []Expression) -> String {
+fn joined_keys(types: []Expression, key_name: (Key) -> String) -> String {
   mut parts: []String = []
-  for item in _types {
-    mut parts.push(type_key(item))
+  for item in types {
+    mut parts.push(type_key_naming(item, key_name))
   }
   join(parts, separator: ",")
 }
 
 /// A type as text, the same for the same type: part of the name of a function compiled for it.
 pub fn type_key(_type: Expression) -> String {
+  type_key_naming(_type, key_name: key_text)
+}
+
+/// A type as text, each named type written by `key_name`.
+pub fn type_key_naming(_type: Expression, key_name: (Key) -> String) -> String {
   match _type.form {
-    Global { key } => key_text(key),
-    TypeApplication { generic, arguments } => type_key(generic)
+    Global { key } => key_name(key),
+    TypeApplication { generic, arguments } => type_key_naming(generic, key_name)
       + "<"
-      + joined_keys(arguments)
+      + joined_keys(types: arguments, key_name)
       + ">",
-    TupleType { elements } => "(" + joined_keys(elements) + ")",
-    SumType { members } => "sum(" + joined_keys(members) + ")",
+    TupleType { elements } => "("
+      + joined_keys(types: elements, key_name)
+      + ")",
+    SumType { members } => "sum(" + joined_keys(types: members, key_name) + ")",
     FunctionType { parameters, result } => {
       mut taken: []Expression = []
       for parameter in parameters {
         mut taken.push(parameter.type_)
       }
-      "fn(" + joined_keys(taken) + ")" + type_key(result)
+      "fn("
+        + joined_keys(types: taken, key_name)
+        + ")"
+        + type_key_naming(result, key_name)
     },
     RecordType { fields, .. } => {
       mut parts: []String = []
       for field in fields {
-        mut parts.push(f"{field.id}=" + type_key(field.type_))
+        mut parts.push(f"{field.id}=" + type_key_naming(field.type_, key_name))
       }
       "record(" + join(parts, separator: ",") + ")"
     },
-    Refinement { base, .. } => type_key(base),
+    Refinement { base, .. } => type_key_naming(base, key_name),
     Local { binder } => f"parameter{binder}",
     _ => "unknown",
   }

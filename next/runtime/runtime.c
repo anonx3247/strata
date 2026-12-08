@@ -1918,21 +1918,6 @@ static word finite(double value, word format) {
   return word_of_float(rounded);
 }
 
-word strata_float_add(word left, word right, word format) { return finite(float_of(left) + float_of(right), format); }
-word strata_float_sub(word left, word right, word format) { return finite(float_of(left) - float_of(right), format); }
-word strata_float_mul(word left, word right, word format) { return finite(float_of(left) * float_of(right), format); }
-word strata_float_div(word left, word right, word format) { return finite(float_of(left) / float_of(right), format); }
-word strata_float_neg(word value) { return word_of_float(-float_of(value)); }
-word strata_float_less(word left, word right) { return float_of(left) < float_of(right); }
-word strata_float_less_or_equal(word left, word right) { return float_of(left) <= float_of(right); }
-
-// A float rounded to another format: its bits, or -1 for one past the
-// format's range (no finite double has those bits).
-word strata_float_round(word value, word format) {
-  double rounded = rounded_to(float_of(value), format);
-  return isfinite(rounded) ? word_of_float(rounded) : -1;
-}
-
 // A float is mantissa * 2^exponent, the mantissa an integer below 2^53.
 word strata_float_mantissa(word value) {
   int exponent;

@@ -38,6 +38,13 @@ use backend.mir.{
   WordArithmetic,
   Compare,
   Overflows,
+  FloatRounded,
+  FloatAdd,
+  FloatSubtract,
+  FloatMultiply,
+  FloatDivide,
+  FloatLess,
+  FloatLessOrEqual,
   OverflowOperator,
   AddOverflows,
   SubtractOverflows,
@@ -122,6 +129,37 @@ fn operator_text(_operator: ArithmeticOperator) -> String {
     ShiftRightUnsigned => "lshr",
     DivideSigned => "sdiv",
     DivideUnsigned => "udiv",
+    FloatAdd => "fadd",
+    FloatSubtract => "fsub",
+    FloatMultiply => "fmul",
+    FloatDivide => "fdiv",
+  }
+}
+
+/// Whether an operator works on the doubles its words hold.
+fn on_doubles(_operator: ArithmeticOperator) -> Bool {
+  match _operator {
+    FloatAdd | FloatSubtract | FloatMultiply | FloatDivide => true,
+    _ => false,
+  }
+}
+
+/// Whether a comparison is of the doubles its words hold.
+fn compares_doubles(_comparison: Comparison) -> Bool {
+  match _comparison {
+    FloatLess | FloatLessOrEqual => true,
+    _ => false,
+  }
+}
+
+/// The LLVM type of a float format the runtime numbers 16, 17 (bf16) or 32.
+fn float_format_text(_format: Int) -> String {
+  if _format == 16 {
+    "half"
+  } else if _format == 17 {
+    "bfloat"
+  } else {
+    "float"
   }
 }
 
@@ -148,6 +186,8 @@ fn comparison_text(_comparison: Comparison) -> String {
     LessOrEqualSigned => "sle",
     LessUnsigned => "ult",
     LessOrEqualUnsigned => "ule",
+    FloatLess => "olt",
+    FloatLessOrEqual => "ole",
   }
 }
 
@@ -182,12 +222,25 @@ fn instruction_lines(
     FunctionAddress(function) => {
       mut lines.push(f"  {name} = ptrtoint ptr {global_name(function)} to i64")
     },
-    WordArithmetic { operator, left, right } => {
+    WordArithmetic { operator, left, right } => if on_doubles(operator) {
+      mut lines.push(f"  {name}.l = bitcast i64 {value_name(left)} to double")
+      mut lines.push(f"  {name}.r = bitcast i64 {value_name(right)} to double")
+      mut lines.push(
+        f"  {name}.d = {operator_text(operator)} double {name}.l, {name}.r",
+      )
+      mut lines.push(f"  {name} = bitcast double {name}.d to i64")
+    } else {
       mut lines.push(
         f"  {name} = {operator_text(operator)} i64 {value_name(left)}, {value_name(right)}",
       )
     },
-    Compare { comparison, left, right } => {
+    Compare { comparison, left, right } => if compares_doubles(comparison) {
+      mut lines.push(f"  {name}.l = bitcast i64 {value_name(left)} to double")
+      mut lines.push(f"  {name}.r = bitcast i64 {value_name(right)} to double")
+      mut lines.push(
+        f"  {name} = fcmp {comparison_text(comparison)} double {name}.l, {name}.r",
+      )
+    } else {
       mut lines.push(
         f"  {name} = icmp {comparison_text(comparison)} i64 {value_name(left)}, {value_name(right)}",
       )
@@ -197,6 +250,13 @@ fn instruction_lines(
         f"  {name}.o = call \{ i64, i1 \} {overflow_intrinsic(operator, signed)}(i64 {value_name(left)}, i64 {value_name(right)})",
       )
       mut lines.push(f"  {name} = extractvalue \{ i64, i1 \} {name}.o, 1")
+    },
+    FloatRounded { value, format } => {
+      narrow := float_format_text(format)
+      mut lines.push(f"  {name}.d = bitcast i64 {value_name(value)} to double")
+      mut lines.push(f"  {name}.n = fptrunc double {name}.d to {narrow}")
+      mut lines.push(f"  {name}.w = fpext {narrow} {name}.n to double")
+      mut lines.push(f"  {name} = bitcast double {name}.w to i64")
     },
     BitWord(bit) => {
       mut lines.push(f"  {name} = zext i1 {value_name(bit)} to i64")
