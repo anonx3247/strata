@@ -69,9 +69,17 @@ pub fn carrier_count() -> Natural {
   int_of(runtime_task_carriers())
 }
 
-/// A stack's size in bytes, from mebibytes.
-pub fn stack_size_from_mebibytes(_mebibytes: Natural) -> Natural {
-  _mebibytes * 1048576
+/// A size of memory, in bytes: a task's stack, an arena's region (SPEC.md 9.10, 10.3). `Bytes { count: n }`, or `kibibytes(n)`, `mebibytes(n)`.
+pub type Bytes = { pub count: Natural }
+
+/// A size of `_count` kibibytes, 1024 bytes each.
+pub fn kibibytes(_count: Natural) -> Bytes {
+  Bytes { count: _count * 1024 }
+}
+
+/// A size of `_count` mebibytes, 1048576 bytes each.
+pub fn mebibytes(_count: Natural) -> Bytes {
+  Bytes { count: _count * 1048576 }
 }
 
 /// A placement as the runtime takes it: -1 anywhere, -2 here, -3 a thread of its own, else a carrier's number.

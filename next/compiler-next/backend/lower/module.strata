@@ -4139,7 +4139,11 @@ fn lower_spawn(
   mut stack_: SlotIndex? = None
   match stack {
     Some(bytes_wanted) => {
-      given := lower_expression(mut l, mut f, expression: bytes_wanted)
+      sized := lower_expression(mut l, mut f, expression: bytes_wanted)
+      given := word(
+        b: mut f.builder,
+        operation: Load { address: sized, offset: 1 },
+      )
       bytes := foreign_call(
         mut l,
         mut f,

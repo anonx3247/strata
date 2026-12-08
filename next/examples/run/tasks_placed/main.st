@@ -43,7 +43,7 @@ fn main(cap console: Console) {
   console.print(f"a task on each carrier: {placed}")
   pair: (Int, Int) = scope {
     here: Task[Int] = spawn(on: Here) sum([1, 2, 3])
-    own: Task[Int] = spawn(stack: stack_size_from_mebibytes(64), on: OwnThread) depth(
+    own: Task[Int] = spawn(stack: mebibytes(64), on: OwnThread) depth(
       levels: 200000,
     )
     await (here, own)

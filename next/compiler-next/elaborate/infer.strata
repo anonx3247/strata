@@ -8522,7 +8522,7 @@ fn spawned(
   if state.lambda_depth > 0 && state.scopes == state.lambda_scopes {
     state.lambda_spawns = true
   }
-  size_type := named(state.core.int)
+  size_type := named(state.core.bytes)
   place_type := named(state.core.placement)
   stack_ := match stack {
     Some(size) => Some(check(mut state, written: size, expected: size_type)),
