@@ -1,6 +1,7 @@
 //! Fuzzing's cases (SPEC.md 8.2): values generated from a function's elaborated parameter types and refinements, each a literal tree, and the tests that run the function on them, written by the printer.
 
 use syntax.sugar.integer_spelling
+use syntax.bounds.{Bounds, both, bounds_of}
 use syntax.tree.{
   Module,
   node_index,
@@ -37,10 +38,6 @@ use syntax.tree.{
   Tuple,
   ListLiteral,
   And,
-  Not,
-  Or,
-  Implies,
-  Iff,
   SumType,
   Atom,
   Named,
@@ -49,7 +46,7 @@ use syntax.tree.{
   Refinement,
   TypeApplication,
 }
-use syntax.walk.{Node, ExpressionNode, map_children, children}
+use syntax.walk.{Node, ExpressionNode, map_children}
 use syntax.number.{nodes, parameter_indices}
 use syntax.program.{Package, PackageModule}
 use package.loading.names_world
@@ -64,9 +61,6 @@ pub type State = Int where 0 <= it < 2147483648
 
 /// A generated value: its literal, and each refinement it must meet with the value in place of `it`.
 pub type Made = { pub value: Expression, pub guards: []Expression }
-
-/// The closed range an integer is generated in, and the numbers in it that are left out; an end left open is `None`.
-pub type Bounds = { pub low: Int?, pub high: Int?, pub apart: []Int }
 
 /// A function's fuzzing: the definitions and tests added to its module, and each case's call as a report shows it.
 pub type Driver = { pub name: String, pub text: String, pub cases: []String }
@@ -148,25 +142,6 @@ fn word(mut state: State) -> String {
   text
 }
 
-/// The bounds both give.
-fn both(first, second: Bounds) -> Bounds {
-  low := match first.low {
-    Some(one) => match second.low {
-      Some(other) => Some(one.max(other)),
-      None => Some(one),
-    },
-    None => second.low,
-  }
-  high := match first.high {
-    Some(one) => match second.high {
-      Some(other) => Some(one.min(other)),
-      None => Some(one),
-    },
-    None => second.high,
-  }
-  Bounds { low, high, apart: first.apart + second.apart }
-}
-
 /// A predicate with a value in place of each `it`.
 fn with_it(node: Node, value: Expression) -> Node {
   match node {
@@ -176,58 +151,6 @@ fn with_it(node: Node, value: Expression) -> Node {
     _ => (),
   }
   map_children(node, change: child -> with_it(node: child, value))
-}
-
-fn is_comparison(_operator: String) -> Bool {
-  _operator == "lt"
-    || _operator == "le"
-    || _operator == "gt"
-    || _operator == "ge"
-    || _operator == "eq"
-}
-
-/// The comparison with its sides exchanged.
-fn turned(_operator: String) -> String {
-  if _operator == "lt" {
-    "gt"
-  } else if _operator == "le" {
-    "ge"
-  } else if _operator == "gt" {
-    "lt"
-  } else if _operator == "ge" {
-    "le"
-  } else {
-    _operator
-  }
-}
-
-/// The bounds with `it OPERATOR number` added.
-fn tighter(bounds: Bounds, operator: String, number: Int) -> Bounds {
-  stated := if operator == "lt" {
-    Bounds { low: None, high: number - 1, apart: [] }
-  } else if operator == "le" {
-    Bounds { low: None, high: number, apart: [] }
-  } else if operator == "gt" {
-    Bounds { low: number + 1, high: None, apart: [] }
-  } else if operator == "ge" {
-    Bounds { low: number, high: None, apart: [] }
-  } else if operator == "eq" {
-    Bounds { low: number, high: number, apart: [] }
-  } else if operator == "ne" {
-    Bounds { low: None, high: None, apart: [number] }
-  } else {
-    Bounds { low: None, high: None, apart: [] }
-  }
-  both(first: bounds, second: stated)
-}
-
-/// The bounds a predicate's conjuncts state by comparing `it` with a number. A predicate with `||`, `==>`, `<=>` or a negation other than `!=` states none.
-fn bounds_of(context: Context, predicate: Expression) -> Bounds {
-  open := Bounds { low: None, high: None, apart: [] }
-  if has_alternatives(context, written: predicate) {
-    return open
-  }
-  conjunct_bounds(context, predicate)
 }
 
 /// The values of types, each at a depth, and their guards together.
@@ -331,7 +254,10 @@ fn made(
           ...place,
           bounds: both(
             first: place.bounds,
-            second: bounds_of(context, predicate),
+            second: bounds_of(
+              name: key -> context.names.get(key) or "",
+              predicate,
+            ),
           ),
           depth: deeper,
         },
@@ -797,111 +723,6 @@ fn global_key(_written: Expression) -> Key? {
     Global { key } => key,
     _ => None,
   }
-}
-
-/// The name of a call's method, as its operator is written or else its own.
-fn method_name(context: Context, written: Expression) -> String {
-  match written.form {
-    Call { target, .. } => match target {
-      Static { definition, written_as } => context.names.get(
-        written_as or definition,
-      ) or "",
-      _ => "",
-    },
-    _ => "",
-  }
-}
-
-/// The two values a call is given, in order.
-fn operands(_call: Expression) -> []Expression {
-  match _call.form {
-    Call { arguments, .. } => [argument.value for argument in arguments],
-    _ => [],
-  }
-}
-
-/// The integer an expression is when it is a literal or a negated literal.
-fn number_of(context: Context, written: Expression) -> Int? {
-  match written.form {
-    Integer { value } => match value {
-      Small(number) => number,
-      _ => None,
-    },
-    Call { .. } => if method_name(context, written) == "neg" {
-      match operands(written).get(0) {
-        Some(inner) => match number_of(context, written: inner) {
-          Some(number) => 0 - number,
-          None => None,
-        },
-        None => None,
-      }
-    } else {
-      None
-    },
-    _ => None,
-  }
-}
-
-/// Whether an expression holds an `||`, an implication, an equivalence or a negation of anything but `==`.
-fn has_alternatives(context: Context, written: Expression) -> Bool {
-  match written.form {
-    Or { .. } => return true,
-    Implies { .. } => return true,
-    Iff { .. } => return true,
-    Not { value } => if method_name(context, written: value) != "eq" {
-      return true
-    },
-    _ => (),
-  }
-  for child in children(ExpressionNode(written)) {
-    match child {
-      ExpressionNode(inner) => if has_alternatives(context, written: inner) {
-        return true
-      },
-      _ => (),
-    }
-  }
-  false
-}
-
-fn conjunct_bounds(context: Context, predicate: Expression) -> Bounds {
-  open := Bounds { low: None, high: None, apart: [] }
-  match predicate.form {
-    And { left, right } => both(
-      first: conjunct_bounds(context, predicate: left),
-      second: conjunct_bounds(context, predicate: right),
-    ),
-    Not { value } => match compared(context, comparison: value) {
-      Some((operator, number)) => if operator == "eq" {
-        tighter(bounds: open, operator: "ne", number)
-      } else {
-        open
-      },
-      None => open,
-    },
-    _ => match compared(context, comparison: predicate) {
-      Some((operator, number)) => tighter(bounds: open, operator, number),
-      None => open,
-    },
-  }
-}
-
-/// A comparison of `it` with a number, as `it OPERATOR number`.
-fn compared(context: Context, comparison: Expression) -> (String, Int)? {
-  operator := method_name(context, written: comparison)
-  if !is_comparison(operator) {
-    return None
-  }
-  sides := operands(comparison)
-  left := sides.get(0)?
-  right := sides.get(1)?
-  if left.form is It {
-    return (operator, number_of(context, written: right)?)
-  }
-  if right.form is It {
-    return (turned(operator), number_of(context, written: left)?)
-  }
-  None
 }
 
 /// Open bounds at a depth, for a part of a value.

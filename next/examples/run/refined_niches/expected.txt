@@ -1,0 +1,9 @@
+[Some(7), None, Some(0), Some(9)]
+level 3
+heat -100000
+heat 100000
+seen 4294967295
+seen 0
+silent
+true false true
+total 6
