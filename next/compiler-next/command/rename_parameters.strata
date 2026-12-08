@@ -13,7 +13,7 @@ use print.settings.{default_settings, module_scope}
 /// `next rename-parameters FOLDER [-o OUT]`: the package is read against
 /// core and std as they are; they are converted too, in memory, so calls of
 /// their functions are printed by the names they will have. Each module's
-/// text goes to its file, or with `-o` to `OUT/MODULE.st`.
+/// text goes to its file, or with `-o` to `OUT/MODULE.strata`.
 pub fn command(
   options: Options,
   cap console: Console,
@@ -52,7 +52,7 @@ pub fn command(
           Some(folder) => folder
             + "/"
             + join(parts: module.path.path, separator: "__")
-            + ".st",
+            + ".strata",
           None => file.file,
         }
         if text != file.text || options.output is Some(_) {

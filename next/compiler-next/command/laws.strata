@@ -354,9 +354,7 @@ fn empty_package(name: String, cap disk: Files) -> String {
   _ := disk.make_folder(".next/laws")
   _ := disk.make_folder(folder)
   for name_ in disk.list(folder) except [] {
-    if name_.ends_with(".strata")
-      || name_.ends_with(".st")
-      || name_.ends_with(".new") {
+    if name_.ends_with(".strata") || name_.ends_with(".new") {
       _ := disk.remove(folder + "/" + name_)
     }
   }

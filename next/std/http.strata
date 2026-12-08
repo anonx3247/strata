@@ -283,7 +283,7 @@ pub fn get(
   )
 }
 
-/// Serves one connection: reads its request under the limits, runs the router's handler in a supervised task, and writes the response, 500 when the handler panicked.
+/// Serves one connection: reads its request under the limits, runs the router's handler in a supervised task, in an arena with the request and the router as its inputs (SPEC.md 10.3), and writes the response, 500 when the handler panicked.
 fn serve_connection(
   connection: Connection,
   router: Router,
@@ -315,9 +315,12 @@ fn serve_connection(
           body: message.body,
         }
         scope {
-          handled: Task[Response ! Panic] = supervised spawn router.handle(
+          handled: Task[Response ! Panic] = supervised spawn arena (
+            router,
             request,
-          )
+          ) {
+            router.handle(request)
+          }
           match await handled {
             Ok(response) => response,
             Err(failure) => text_response(
@@ -341,7 +344,7 @@ fn serve_connection(
   net.close(connection)
 }
 
-/// Serves the connections a listener gets, each in a supervised task of its own, until it has taken `limits.connections` of them: how many it served.
+/// Serves the connections a listener gets, each in a supervised task of its own that reads the router frozen (SPEC.md 10.4), until it has taken `limits.connections` of them: how many it served.
 pub fn serve(
   listener: Listener,
   router: Router,
@@ -350,20 +353,22 @@ pub fn serve(
   cap clock: Clock,
 ) -> Int {
   mut served := 0
-  scope {
-    while limits.connections == None || Some(served) != limits.connections {
-      connection := match net.accept(listener, until: None) {
-        Ok(connection) => connection,
-        Err(_) => return served,
+  frozen (router) {
+    scope {
+      while limits.connections == None || Some(served) != limits.connections {
+        connection := match net.accept(listener, until: None) {
+          Ok(connection) => connection,
+          Err(_) => return served,
+        }
+        connection_task: Task[() ! Panic] = supervised spawn serve_connection(
+          connection,
+          router,
+          limits,
+          cap net,
+          cap clock,
+        )
+        served += 1
       }
-      connection_task: Task[() ! Panic] = supervised spawn serve_connection(
-        connection,
-        router,
-        limits,
-        cap net,
-        cap clock,
-      )
-      served += 1
     }
   }
   served

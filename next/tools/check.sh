@@ -108,7 +108,7 @@ constructors() {
   rm -rf "$out" && mkdir -p "$out" && cp -R "$root/next/examples/fix/constructors" "$out/c" || return 1
   {
     run 3000 300 "$next" fix "$out/c" --core "$core" --std "$std" 2>&1 | sed "s|$out/||"
-    cat "$out/c/main.st" "$out/c/shapes.st"
+    cat "$out/c/main.strata" "$out/c/shapes.strata"
     run 3000 300 "$next" run "$out/c" --core "$core" --std "$std" --runtime "$runtime" 2>&1
   } > "$out/fixed.txt"
   diff -u "$root/next/examples/fix/constructors/expected.txt" "$out/fixed.txt"
