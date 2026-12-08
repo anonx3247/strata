@@ -1777,6 +1777,21 @@ fn law_interface(
   }
 }
 
+/// Whether the type parameter at `index` is bound by a sum whose members are all defined in `module`: an impl of a type's own methods over it is written there.
+fn members_defined_in(state: State, index: Int, module: ModulePath) -> Bool {
+  match state.generics.get(index) {
+    Some(generic) => generic.bounds.any(bound -> match bound {
+      MemberBound { members } => members.len() > 0
+        && members.all(member -> match member {
+          TypeNamed { key, .. } => key.module == module,
+          _ => false,
+        }),
+      _ => false,
+    }),
+    None => false,
+  }
+}
+
 fn impl_definition(
   mut state: State,
   written: WrittenDefinition,
@@ -1808,11 +1823,20 @@ fn impl_definition(
           ),
           None => false,
         }
+      here := state.module_scope.path
       target_module: ModulePath? = match typed_target.type_ {
         TypeNamed { key, .. } => key.module,
+        TypeGeneric { index } => if members_defined_in(
+          state,
+          index,
+          module: here,
+        ) {
+          here
+        } else {
+          None
+        },
         _ => None,
       }
-      here: ModulePath = state.module_scope.path
       match used {
         Some(used_contract) => {
           contract_key := used_contract.key
