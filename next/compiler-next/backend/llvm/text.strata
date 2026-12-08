@@ -15,7 +15,6 @@ use backend.mir.{
   CBrainFloat,
   CBoolean,
   CPointer,
-  CPassing,
   ByValue,
   ThroughSlot,
   NoValue,
@@ -591,10 +590,10 @@ fn extern_line(_extern: ForeignFunction) -> String {
 /// The LLVM type of a C scalar.
 fn c_type_text(_scalar: CScalar) -> String {
   match _scalar {
-    CInteger { bits, .. } => f"i{bits}",
-    CFloat { bits } => if bits == 16 {
+    CInteger { width, .. } => f"i{width}",
+    CFloat { width } => if width == 16 {
       "half"
-    } else if bits == 32 {
+    } else if width == 32 {
       "float"
     } else {
       "double"
@@ -608,7 +607,7 @@ fn c_type_text(_scalar: CScalar) -> String {
 /// The attribute C's calling convention asks of a scalar narrower than 32 bits: how it is widened.
 fn c_extension_text(_scalar: CScalar) -> String {
   match _scalar {
-    CInteger { bits, signed } => if bits >= 32 {
+    CInteger { width, signed } => if width >= 32 {
       ""
     } else if signed {
       " signext"
@@ -623,12 +622,12 @@ fn c_extension_text(_scalar: CScalar) -> String {
 /// The lines that convert the word `word` to the C scalar `name`.
 fn to_c_lines(name, word: String, scalar: CScalar, mut lines: []String) {
   match scalar {
-    CInteger { bits, .. } => if bits == 64 {
+    CInteger { width, .. } => if width == 64 {
       mut lines.push(f"  {name} = add i64 {word}, 0")
     } else {
-      mut lines.push(f"  {name} = trunc i64 {word} to i{bits}")
+      mut lines.push(f"  {name} = trunc i64 {word} to i{width}")
     },
-    CFloat { bits } => if bits == 64 {
+    CFloat { width } => if width == 64 {
       mut lines.push(f"  {name} = bitcast i64 {word} to double")
     } else {
       mut lines.push(f"  {name}.d = bitcast i64 {word} to double")
@@ -648,14 +647,14 @@ fn to_c_lines(name, word: String, scalar: CScalar, mut lines: []String) {
 /// The lines that convert the C scalar `value` to the word `name`.
 fn from_c_lines(name, value: String, scalar: CScalar, mut lines: []String) {
   match scalar {
-    CInteger { bits, signed } => if bits == 64 {
+    CInteger { width, signed } => if width == 64 {
       mut lines.push(f"  {name} = add i64 {value}, 0")
     } else if signed {
-      mut lines.push(f"  {name} = sext i{bits} {value} to i64")
+      mut lines.push(f"  {name} = sext i{width} {value} to i64")
     } else {
-      mut lines.push(f"  {name} = zext i{bits} {value} to i64")
+      mut lines.push(f"  {name} = zext i{width} {value} to i64")
     },
-    CFloat { bits } => if bits == 64 {
+    CFloat { width } => if width == 64 {
       mut lines.push(f"  {name} = bitcast double {value} to i64")
     } else {
       mut lines.push(
@@ -669,6 +668,18 @@ fn from_c_lines(name, value: String, scalar: CScalar, mut lines: []String) {
     },
     CBoolean => mut lines.push(f"  {name} = zext i1 {value} to i64"),
     CPointer => mut lines.push(f"  {name} = ptrtoint ptr {value} to i64"),
+  }
+}
+
+/// A C scalar as a result type: its widening attribute, then its type.
+fn c_result_text(_scalar: CScalar) -> String {
+  extension := c_extension_text(_scalar)
+  if extension == "" {
+    c_type_text(_scalar)
+  } else {
+    extension.slice(from: 1, to: extension.byte_len())
+      + " "
+      + c_type_text(_scalar)
   }
 }
 
@@ -686,7 +697,7 @@ fn crossing_lines(name: String, crossing: Crossing, mut lines: []String) {
     match passing {
       ByValue(scalar) => {
         mut declared.push(c_type_text(scalar) + c_extension_text(scalar))
-        to_c_lines(name: f"%p{index}", word, scalar, mut before)
+        to_c_lines(name: f"%p{index}", word, scalar, lines: mut before)
         mut passed.push(
           f"{c_type_text(scalar)}{c_extension_text(scalar)} %p{index}",
         )
@@ -696,7 +707,12 @@ fn crossing_lines(name: String, crossing: Crossing, mut lines: []String) {
         mut before.push(f"  %s{index} = inttoptr i64 {word} to ptr")
         mut before.push(f"  %t{index} = alloca {c_type_text(scalar)}")
         mut before.push(f"  %w{index} = load i64, ptr %s{index}")
-        to_c_lines(name: f"%i{index}", word: f"%w{index}", scalar, mut before)
+        to_c_lines(
+          name: f"%i{index}",
+          word: f"%w{index}",
+          scalar,
+          lines: mut before,
+        )
         mut before.push(
           f"  store {c_type_text(scalar)} %i{index}, ptr %t{index}",
         )
@@ -708,7 +724,7 @@ fn crossing_lines(name: String, crossing: Crossing, mut lines: []String) {
           name: f"%b{index}",
           value: f"%o{index}",
           scalar,
-          mut after,
+          lines: mut after,
         )
         mut after.push(f"  store i64 %b{index}, ptr %s{index}")
       },
@@ -717,12 +733,12 @@ fn crossing_lines(name: String, crossing: Crossing, mut lines: []String) {
     index += 1
   }
   result_type := match crossing.result {
-    ByValue(scalar) => c_extension_text(scalar).trim() + " " + c_type_text(scalar),
+    ByValue(scalar) => c_result_text(scalar),
     _ => "void",
   }
   symbol := global_name(crossing.symbol)
   mut lines.push(
-    f"declare {result_type.trim()} {symbol}({join(parts: declared, separator: ", ")})",
+    f"declare {result_type} {symbol}({join(parts: declared, separator: ", ")})",
   )
   mut lines.push(
     f"define internal i64 {global_name(name)}({join(parts: words, separator: ", ")}) alwaysinline \{",
@@ -733,9 +749,7 @@ fn crossing_lines(name: String, crossing: Crossing, mut lines: []String) {
   arguments := join(parts: passed, separator: ", ")
   match crossing.result {
     ByValue(scalar) => {
-      mut lines.push(
-        f"  %r = call {result_type.trim()} {symbol}({arguments})",
-      )
+      mut lines.push(f"  %r = call {result_type} {symbol}({arguments})")
       for line in after {
         mut lines.push(line)
       }

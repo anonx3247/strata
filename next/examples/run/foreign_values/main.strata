@@ -13,19 +13,19 @@ extern c pure fn strlen(_text: CString) -> u64
 
 extern c pure fn strerror(_code: s32) -> CString
 
-extern c fn getenv(_name: CString) -> Option[CString]
+extern c fn getenv(_name: CString) -> CString?
 
 extern c pure fn cbrt(_value: f64) -> f64
 
 extern c pure fn cbrtf(_value: f32) -> f32
 
-extern c pure fn log(_value: f64) -> Result[f64, ForeignError]
+extern c pure fn log(_value: f64) -> f64 ! ForeignError
 
 extern c pure fn frexp(value: f64, mut exponent: s32) -> f64
 
-extern c fn write(descriptor: s32, text: String) -> s64
+extern c pure fn strnlen(_text: String) -> u64
 
-extern c fn fopen(path, mode: CString) -> Option[File]
+extern c fn fopen(path, mode: CString) -> File?
 
 extern c fn fclose(_file: File) -> s32
 
@@ -47,7 +47,7 @@ fn main(cap console: Console) {
   mut exponent: s32 = 0
   fraction := frexp(value: 8.0, mut exponent)
   console.print(f"frexp {fraction} {exponent}")
-  _ := write(descriptor: 1, text: "written by C\n")
+  console.print(f"strnlen {strnlen("hello world")}")
   match fopen(path: "/nonexistent/file", mode: "r") {
     Some(file) => {
       _ := fclose(file)

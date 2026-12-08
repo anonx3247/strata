@@ -232,10 +232,10 @@ pub type ForeignFunction = {
 
 /// A C scalar type, as a foreign function's parameter or result has it.
 pub type CScalar =
-  /// `int8_t` … `uint64_t`: `bits` of 8, 16, 32 or 64; read back sign-extended when `signed`.
-  | CInteger { bits: u8, signed: Bool }
-  /// `_Float16`, `float` or `double`: `bits` of 16, 32 or 64.
-  | CFloat { bits: u8 }
+  /// `int8_t` … `uint64_t`: `width` of 8, 16, 32 or 64; read back sign-extended when `signed`.
+  | CInteger { pub width: u8, pub signed: Bool }
+  /// `_Float16`, `float` or `double`: `width` of 16, 32 or 64.
+  | CFloat { pub width: u8 }
   /// `__bf16`.
   | CBrainFloat
   /// `bool`.
