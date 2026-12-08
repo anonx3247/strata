@@ -3123,7 +3123,7 @@ pub fn int_shift_right(_value: Int, count: Int) -> Int {
   }
 }
 
-/// The word of an integer that fits 64 bits; a panic otherwise.
+/// The word of an integer whose magnitude fits 64 bits, its low 64 bits in two's complement; a panic for a larger one.
 pub fn int_word(_value: Int) -> s64 {
   given := word_of(_value)
   if given & 1 == 1 {
@@ -3131,9 +3131,7 @@ pub fn int_word(_value: Int) -> s64 {
   }
   form := int_limbs(_value)
   magnitude := form.limbs.get(0) or 0
-  if form.limbs.len() > 1
-    || !form.negative && magnitude >> 63 == 1
-    || form.negative && magnitude > 9223372036854775808 {
+  if form.limbs.len() > 1 {
     panic("an integer does not fit 64 bits")
   }
   word := word_of_bits(magnitude)
