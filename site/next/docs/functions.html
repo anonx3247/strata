@@ -6,18 +6,16 @@
 <nav class="sidebar"></nav>
 <article>
 <h1>Functions</h1>
-<p>Functions in Strata type all of their arguments.
-They can take type arguments, allowing for generic function definitions.
-We can use shorthands to type multiple arguments at once. Unlike most languages,
-callers specify the names of each parameter when passing them around.
-They can be punned when the variable has the same name,
-or when a spread of a record occurs.
-And for any number of arguments that we wish to not be directly named,
-we can prefix them with underscore.</p>
+<p>Functions in Strata type all of their arguments, and can take type arguments, which makes them generic.</p>
+<ul>
+<li>Several parameters can share one type: <code>fn norm(x, y: f64)</code>.</li>
+<li>Unlike most languages, callers name each argument: <code>greet(name: "Bob")</code>.</li>
+<li>The name can be left out when the variable passed has the same name as the parameter (<code>greet(name)</code>), or when a record is spread (<code>norm(...p)</code>).</li>
+<li>A parameter whose name starts with an underscore is passed by position, without its name: <code>size(t)</code>.</li>
+</ul>
 <h2 id="pure">Pure functions</h2>
-<p>Here <code>size</code> is generic and gets transformed into a function for each type
-it's called with at compile time, its <code>_tree</code> argument begins with an underscore so it isn't
-needed at the call site:</p>
+<p>A function with no <code>mut</code> and no <code>cap</code> parameter is pure: its result depends only on its arguments.</p>
+<p>Here <code>size</code> is generic: at compile time, it becomes one function for each type it's called with. Its <code>_tree</code> parameter starts with an underscore, so the call doesn't name it:</p>
 <pre class="strata">fn size[T](_tree: Tree[T]) -&gt; Int {
   match _tree {
     Leaf =&gt; 0,
@@ -28,20 +26,21 @@ needed at the call site:</p>
 t := Node { left: Leaf, value: 3, right: Leaf }
 
 size(t)</pre>
-<p>In this example however the arguments are named:</p>
+<p>Here, though, the argument is named:</p>
 <pre class="strata">fn greet(name: String) -&gt; String {
   f"Hello, {name}!"
 }
 
 greet(name: "Bob")</pre>
 <h2 id="mutation">Changing values</h2>
-<p>Strata stays explicit with mutability, as we showed before, mutable variables are marked as such when initialised,
-but whenever a function modifies an input, it also marks the input as <code>mut</code>, this is also required at the call site</p>
+<p>Strata is explicit about mutation. As shown before, mutable variables are marked when declared. Likewise, a function that changes an argument marks that parameter <code>mut</code>, and the call marks it too:</p>
 <pre class="strata">fn sort(mut xs: []Int) {
   for i in 0..xs.len() {
-    for j in i..xs.len() {
+    for j in (i + 1)..xs.len() {
       if xs[i] &gt; xs[j] {
-        xs[i], xs[j] = xs[j], xs[i]
+        smaller := xs[j]
+        xs[j] = xs[i]
+        xs[i] = smaller
       }
     }
   }
@@ -50,16 +49,17 @@ but whenever a function modifies an input, it also marks the input as <code>mut<
 mut xs := [5, 43, 2, 1]
 
 sort(mut xs) // mut at call site</pre>
-<p>This means you can always know that a variable will be changed by a function at a glance.</p>
+<p>So you can tell at a glance when a call changes a variable.</p>
 <h2 id="capabilities">Capabilities</h2>
-<p>Similarly, as shown in the <a href="/next/docs/hello.html#capabilities">hello world</a> example, capabilities are also
-marked at the input and call site.</p>
+<p>Similarly, as in the <a href="/next/docs/hello.html#capabilities">hello world</a> example, capabilities are marked both on the parameter and at the call.</p>
 <pre class="strata">fn saved(path, text: String, cap files: Files) -&gt; Bool {
   match files.write(path, text) {
     Ok(_) =&gt; true,
     Err(_) =&gt; false,
   }
-}</pre>
+}
+
+saved(path: "notes.txt", text: "hi", cap files)</pre>
 <nav class="pager"></nav>
 </article>
 <nav class="on-this-page"></nav>
