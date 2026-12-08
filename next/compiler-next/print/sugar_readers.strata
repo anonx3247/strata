@@ -72,7 +72,8 @@ use print.settings.{
   generics_in,
   expression_size,
 }
-use elaborate.world.{Type, FunctionInfo}
+use elaborate.world.{Type, TypeFunction, FunctionInfo}
+use print.expressions.synthesizes
 
 /// The form an expression is written in.
 pub type Reading =
@@ -133,6 +134,7 @@ pub type NamedArgument = {
   pub expected: Type?, // the parameter's type, when the callee is known and the type is closed
   pub open: Bool, // the parameter's type names a type parameter of the callee that no other argument's does
   pub settled_by_result: Bool, // the callee's result names each of those type parameters, so the type the call's place expects settles them
+  pub open_in_parameters: Bool = false, // one of those type parameters is named by a parameter's type of the function type the parameter's type is: a lambda given there settles it only by its own parameters' types
 }
 
 /// What a handler does when its subject holds no value.
@@ -471,7 +473,9 @@ pub fn named_arguments(
     name := name_of_key(site, key: argument.parameter)
     mut elsewhere: []usize = []
     for other in arguments {
-      if other.parameter != argument.parameter {
+      if other.parameter != argument.parameter
+        && (name_of_key(site, key: other.parameter) == "self"
+          || synthesizes(site, written: other.value)) {
         for index in open_generics(site, target, parameter: other.parameter) {
           mut elsewhere.push(index)
         }
@@ -483,6 +487,11 @@ pub fn named_arguments(
         mut open.push(index)
       }
     }
+    in_parameters := lambda_generics(
+      site,
+      target,
+      parameter: argument.parameter,
+    )
     mut named.push(
       NamedArgument {
         name,
@@ -491,6 +500,7 @@ pub fn named_arguments(
         expected: parameter_type(site, target, parameter: argument.parameter),
         open: open.len() > 0,
         settled_by_result: open.all(index -> in_result.contains(index)),
+        open_in_parameters: open.any(index -> in_parameters.contains(index)),
       },
     )
     next += expression_size(argument.value)
@@ -551,6 +561,29 @@ fn open_generics(site: Site, target: Target, parameter: Key) -> []usize {
       for candidate in info.parameters {
         if candidate.key == parameter {
           generics_in(declared: candidate.type_, mut found)
+        }
+      }
+    },
+    None => (),
+  }
+  found
+}
+
+/// The type parameters of the callee that the parameter types of a parameter's function type name.
+fn lambda_generics(site: Site, target: Target, parameter: Key) -> []usize {
+  mut found: []usize = []
+  match callee_of(site, target) {
+    Some(info) => {
+      for candidate in info.parameters {
+        if candidate.key == parameter {
+          match candidate.type_ {
+            TypeFunction { parameters, .. } => {
+              for inner in parameters {
+                generics_in(declared: inner.type_, mut found)
+              }
+            },
+            _ => (),
+          }
         }
       }
     },

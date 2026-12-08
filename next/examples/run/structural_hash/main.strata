@@ -13,7 +13,9 @@ fn main(cap console: Console) {
   same := Pair { count: 1, name: "x" }
   other := Pair { count: 2, name: "x" }
   console.print(f"{pair.hash() == same.hash()} {pair.hash() == other.hash()}")
-  console.print(f"{"text".hash() == "text".hash()} {(4: u8).hash() == (4: u8).hash()} {4.hash() == 4.hash()}")
+  console.print(
+    f"{"text".hash() == "text".hash()} {(4: u8).hash() == (4: u8).hash()} {(4).hash() == (4).hash()}",
+  )
   console.print(f"{(1, "a").hash() == (1, "a").hash()}")
   shape: Shape = Circle { radius: 3 }
   round: Shape = Circle { radius: 3 }

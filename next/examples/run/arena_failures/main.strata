@@ -8,7 +8,7 @@ fn main(cap console: Console, cap files: Files) {
   mut longest := 0
   mut round := 0
   while round < 3000 {
-    length := arena (files, round) {
+    length: Int = arena (files, round) {
       match files.read(f"/nonexistent/{round}") {
         Ok(_) => -1,
         Err(problem) => problem.message.byte_len().to_int(),
@@ -22,5 +22,7 @@ fn main(cap console: Console, cap files: Files) {
     }
     round += 1
   }
-  console.print(f"{failures} reads failed; the longest reason has {longest} bytes")
+  console.print(
+    f"{failures} reads failed; the longest reason has {longest} bytes",
+  )
 }

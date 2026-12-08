@@ -2,7 +2,7 @@
 
 use std.io.Console
 
-fn produce(words: List[String], out: Sender[String]) {
+fn produce(words: []String, out: Sender[String]) {
   for word in words {
     out.send(word) except return
   }

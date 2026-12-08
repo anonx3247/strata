@@ -3,12 +3,12 @@
 use std.io.Console
 
 fn main(cap console: Console) {
-  names: List[String] = [f"name {1}", f"name {2}", f"name {3}"]
+  names := [f"name {1}", f"name {2}", f"name {3}"]
   mut total := 0
   mut round := 0
   while round < 1000 {
     total += arena (names) {
-      mut kept: List[String] = []
+      mut kept: []String = []
       for name in names {
         mut kept.push(name)
       }

@@ -1,7 +1,15 @@
 //! A server and a client in one program over `Net` (SPEC.md 13.1): the server's task waits in `accept` and `read` through the carrier's poller, so the client on the same carrier goes on.
 
 use std.io.Console
-use std.net.{Net, NetError, Listener, AddressInUse, TimedOut, NameNotFound, ConnectionRefused}
+use std.net.{
+  Net,
+  NetError,
+  Listener,
+  AddressInUse,
+  TimedOut,
+  NameNotFound,
+  ConnectionRefused,
+}
 use std.time.{Clock, ms}
 
 /// A few of Net's errors in words.
@@ -29,7 +37,9 @@ fn serve(listener: Listener, cap net: Net) -> String {
 
 fn main(cap console: Console, cap net: Net, cap clock: Clock) {
   match net.lookup("localhost") {
-    Ok(addresses) => console.print(f"localhost has an address: {addresses.len() > 0}"),
+    Ok(addresses) => console.print(
+      f"localhost has an address: {addresses.len() > 0}",
+    ),
     Err(problem) => console.print(said(problem)),
   }
   listener := match net.listen(host: "127.0.0.1", port: 0) {
@@ -48,7 +58,7 @@ fn main(cap console: Console, cap net: Net, cap clock: Clock) {
     Err(problem) => console.print(f"accept: {said(problem)}"),
   }
   scope {
-    server := spawn(on: Here) serve(listener, cap net)
+    server: Task[String] = spawn(on: Here) serve(listener, cap net)
     match net.connect(host: "127.0.0.1", port: listener.port) {
       Ok(connection) => {
         _ := net.write(connection, text: "hello", until: None)

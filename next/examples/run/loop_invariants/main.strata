@@ -2,11 +2,11 @@
 
 use std.io.Console
 
-fn total(xs: List[Int]) -> Int {
+fn total(xs: []Int) -> Int {
   mut sum := 0
   for x in xs
     invariant sum >= 0 {
-    sum = sum + x
+    sum += x
   }
   sum
 }
