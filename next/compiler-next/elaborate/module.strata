@@ -318,7 +318,7 @@ pub fn elaborate_package(
 
 /// The rules of a package's files and folders (SPEC.md 5.1): no file beside a
 /// folder of the same name, and no definition of a folder's own module
-/// (`module.st`) named as a module of that folder.
+/// (`module.strata`) named as a module of that folder.
 fn layout_problems(written: WrittenPackage, known: []ModulePath) -> []Problem {
   mut problems: []Problem = []
   for module in written.modules {
@@ -330,7 +330,7 @@ fn layout_problems(written: WrittenPackage, known: []ModulePath) -> []Problem {
             Problem {
               module: module.path,
               position: 0,
-              message: f"`{module_text(module.path)}` is a file beside a folder of the same name: a folder's own module is its `module.st`",
+              message: f"`{module_text(module.path)}` is a file beside a folder of the same name: a folder's own module is its `module.strata`",
             },
           )
           break
@@ -695,7 +695,7 @@ fn open_module(
         Problem {
           module: path,
           position: 0,
-          message: "no module is named `module`: `module.st` is its folder's own module",
+          message: "no module is named `module`: `module.strata` is its folder's own module",
         },
       )
     } else if !is_snake_case(part) {
