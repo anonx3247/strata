@@ -165,16 +165,35 @@ fn db_insert(val: DbType, row: Int, col: Int) {
 Where both types meet, the wrappers are required, and the wrong type is still refused.</aside>
 
 <h2 id="refinements">Refinements</h2>
-<p class="todo">[YOU: a type with a condition; where it is checked]</p>
+<p>Refinements allow you to specify constraints on your types, this
+means any value of said type is guaranteed to follow these constraints, and gives stronger guarantees
+when used in code. These checks are done at compile time when possible and left as
+runtime checks where they depend on runtime values.</p>
 <pre class="strata">type Positive = Int where it &gt; 0
 type Place = Int where it &gt;= 0</pre>
-<h2 id="generics">Generics</h2>
-<p class="todo">[YOU: type parameters on types and functions; bounds]</p>
-<pre class="strata">type Pair[A, B] = { first: A, second: B }
+<p>Here we can define a positive integer, but these constraints can be much more complex, e.g.</p>
+<pre class="strata">fn is_prime(n: Int) -&gt; Bool {
+  if n &lt; 2 {
+    false
+  } else {
+    for i in 2..n {
+      if n % i == 0 {
+        return false
+      }
+    }
+    true
+  }
+}
 
-fn largest[T: Ord](items: List[T]) -> Option[T] {
-  ...
-}</pre>
+type Prime = Int where is_prime(it)</pre>
+
+<h2 id="type-arguments">Type Arguments</h2>
+<p>Strata allows creating generic types, which take arguments,
+these can either be type arguments, which allows defining an abstract data structure:</p>
+<pre class="strata">type Pair[A, B] = { first: A, second: B }</pre>
+<p>or they can be small machine types or atoms, for example:</p>
+<pre class="strata">type FixedLenList[T, n: u32] = []T where len(it) == n</pre>
+<p>We'll get into more examples of generics when used for functions next.</p>
 <nav class="pager"></nav>
 </article>
 <nav class="on-this-page"></nav>
