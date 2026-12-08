@@ -19,7 +19,7 @@ fn main(cap console: Console) {
         },
       },
     )
-    final := spawn server.run()
+    final: Task[Int] = spawn server.run()
     for amount in 1..5 {
       counter.send(Add(amount)) except break
     }

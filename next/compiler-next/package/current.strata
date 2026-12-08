@@ -45,6 +45,7 @@ pub type Current = {
   pub reprinted: []Reprinted,
   pub conflicts: []Report,
   pub read_again: Int,
+  pub unprintable: []Report = [], // why the printer's text was not written: it does not check (a printer bug); the text is left as it was
 }
 
 /// A cache file to write: the module file it is of, the tree, and the text
@@ -100,10 +101,22 @@ pub fn load_current(
     return Current { loaded, reprinted: [], conflicts: [], read_again: 0 }
   }
   planned := plan(files, changes, also: stale, dependencies, seed: "")!
-  written := write_caches(files, planned, reprint, cap disk) except problem {
-    return Err([Unplaced { message: problem }])
+  mut unprintable: []Report = []
+  if reprint {
+    match reprinted_checks(files, planned, changes, stale, dependencies) {
+      Ok(_) => (),
+      Err(problems) => {
+        unprintable = problems
+      },
+    }
   }
-  if reprint && written.conflicts.len() > 0 {
+  written := write_caches(
+    files,
+    planned,
+    reprint: reprint && unprintable.len() == 0,
+    cap disk,
+  ) except problem { return Err([Unplaced { message: problem }]) }
+  if reprint && unprintable.len() == 0 && written.conflicts.len() > 0 {
     return written.conflicts
   }
   again := read_files(folder, name, cap disk) except problem {
@@ -121,6 +134,7 @@ pub fn load_current(
     reprinted: written.reprinted,
     conflicts: written.conflicts,
     read_again: planned.modules.len(),
+    unprintable,
   }
 }
 
@@ -154,6 +168,52 @@ fn with_planned(files: PackageFiles, planned: Planned) -> PackageFiles {
     }
   }
   PackageFiles { name: files.name, folder: files.folder, stored, texts }
+}
+
+/// Refuses a reprint whose text does not check: the package read again with the printer's text of each module must give no problem (SPEC.md 2.11: the canonical text reads back as the same tree).
+fn reprinted_checks(
+  files: PackageFiles,
+  planned: Planned,
+  changes: []Change,
+  stale: []ModulePath,
+  dependencies: []Package,
+) -> () ! []Report {
+  mut stored: []ModuleFile = []
+  for known in files.stored {
+    mut text := known.text
+    for printed in planned.texts {
+      if printed.module == known.stored.path {
+        text = printed.text
+      }
+    }
+    mut stored.push(ModuleFile { ...known, text })
+  }
+  mut texts: []SourceModule = []
+  for source in files.texts {
+    mut text := source.text
+    for printed in planned.texts {
+      if printed.module == source.path {
+        text = printed.text
+      }
+    }
+    mut texts.push(SourceModule { ...source, text })
+  }
+  printed_files := PackageFiles { ...files, stored, texts }
+  match plan(
+    files: printed_files,
+    changes,
+    also: stale,
+    dependencies,
+    seed: "",
+  ) {
+    Ok(_) => (),
+    Err(problems) => return [
+      Unplaced {
+        message: "the printer's text of this package does not check, so it is not written (a printer bug): the problems below are in that text",
+      },
+    ]
+      + problems,
+  }
 }
 
 /// Writes the list of the uses of bodies the cached modules' checks hold.

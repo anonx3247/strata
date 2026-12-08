@@ -22,7 +22,7 @@ fn from_sides(build: (height: s64, width: s64) -> Shape) -> Shape {
 
 fn main(cap console: Console) {
   numbers: []s64 = [1, 2, 3]
-  found := numbers.map(Some)
+  found: []s64? = numbers.map(Some)
   console.print(f"{found.len()} {found[0] or 0} {found[2] or 0}")
   for shape in numbers.map(Square) {
     console.print(describe(shape))
@@ -34,6 +34,6 @@ fn main(cap console: Console) {
     console.print(describe(shape))
   }
   console.print(describe(from_sides(build: Box)))
-  results: []Result[String, s64] = ["x", "y"].map(Ok)
+  results: [](String ! s64) = ["x", "y"].map(Ok)
   console.print(f"{results.len()}")
 }

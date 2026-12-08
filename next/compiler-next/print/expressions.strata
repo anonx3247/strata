@@ -222,6 +222,7 @@ pub type Place = {
   // an argument whose parameter's type names a type parameter of the callee
   // that nothing else settles: the place expects no type
   pub unsettled: Bool,
+  pub typed_parameters: Bool = false, // a lambda here writes its parameters' types: they settle a type parameter of the callee that nothing else does
   // the type the place expects, when it is known and closed: a constructor
   // inference puts back there is left out
   pub expected: Type?,
@@ -1268,7 +1269,7 @@ fn lambda_form(
   mut bare := parameters.len() == 1
   for item in listed_parameters {
     name := binder_name(site, index: parameter_index(item))
-    if place.argument && !site.settings.types {
+    if place.argument && !site.settings.types && !place.typed_parameters {
       mut written.push(Words(mode_mark(item.parameter.mode) + name))
     } else {
       bare = false
@@ -2162,6 +2163,12 @@ fn element_type(site: Site, expected: Type?) -> Type? {
 /// The base of a call, an index, a field or a postfix sign: in parentheses
 /// unless it may be followed by one directly.
 fn postfix_base(site: Site, part: Placed, place: Place) -> Document {
+  if !site.settings.types && is_unsettled_literal(site, written: part.written) {
+    match part.written.type_ {
+      Some(written_type) => return annotated(site, part, place, written_type),
+      None => (),
+    }
+  }
   reading := read(site, part, chained: false)
   base_place := of_operand(place)
   if takes_postfix(reading, written: part.written)
@@ -2171,6 +2178,15 @@ fn postfix_base(site: Site, part: Placed, place: Place) -> Document {
     typed_form(site, part, place) or parenthesized(
       written_form(site, part, place: inside(place), reading),
     )
+  }
+}
+
+/// A number literal whose stored type is not the one it has with no expected type (`(2.0: f64)`).
+fn is_unsettled_literal(site: Site, written: Expression) -> Bool {
+  match written.form {
+    Integer { .. } => !synthesizes(site, written),
+    Decimal { .. } => !synthesizes(site, written),
+    _ => false,
   }
 }
 
@@ -4289,10 +4305,28 @@ fn argument_form(
     untyped: argument.mode == Capability,
     unsettled: argument.open
       && (!argument.settled_by_result || place.unsettled),
+    typed_parameters: argument.open_in_parameters
+      && (!argument.settled_by_result
+        || place.unsettled
+        || place.expected == None),
     expected: argument.expected,
   }
+  unsettled_literal := argument.open
+    && (!argument.settled_by_result
+      || place.unsettled
+      || place.expected == None)
+    && is_unsettled_literal(site, written: argument.value.written)
   value := if starts_marked(site, part: argument.value) {
     parenthesized(expression(site, part: argument.value, place: inside(place)))
+  } else if unsettled_literal
+    && !site.settings.types
+    && argument.value.written.type_ is Some(_) {
+    annotated(
+      site,
+      part: argument.value,
+      place: value_place,
+      written_type: argument.value.written.type_ or argument.value.written,
+    )
   } else {
     operand(site, part: argument.value, place: value_place, limit: 18)
   }
