@@ -30,7 +30,7 @@ use syntax.written.{
   CoreRangeTo,
   CoreRangeFrom,
 }
-use elaborate.world.{World, no_key}
+use elaborate.world.{World, Type, TypeNamed, TypeValue, no_key}
 
 pub type CoreKeys = {
   pub type_of_types: Key,
@@ -49,7 +49,9 @@ pub type CoreKeys = {
   pub dict: Key,
   pub set: Key,
   pub range_type: Key,
-  pub integers: []IntegerType,
+  pub signed_integer: Key, // `Signed[n]`: the signed machine integers of width `n`
+  pub unsigned_integer: Key, // `Unsigned[n]`
+  pub usize: Key, // `usize`: distinct from `Unsigned[64]`
   pub int: Key, // `Int`: an integer of any size
   pub real: Key, // `Real`: an exact rational
   pub floats: []Key,
@@ -101,8 +103,8 @@ pub type CoreKeys = {
   pub missing: []String,
 }
 
-/// A machine integer type: `bits` wide, signed or not.
-pub type IntegerType = { pub key: Key, pub signed: Bool, pub width: Int }
+/// A machine integer type: `width` bits wide, signed or not.
+pub type IntegerType = { pub signed: Bool, pub width: Int }
 
 /// A contract of core and the method an operator is a call of.
 pub type OperatorMethod = { pub contract_: Key, pub method: Key }
@@ -111,40 +113,19 @@ pub type OperatorMethod = { pub contract_: Key, pub method: Key }
 /// lists what core lacks.
 pub fn find_builtin_keys(_world: World) -> CoreKeys {
   mut missing: []String = []
-  mut integers: []IntegerType = []
-  for width in [8, 16, 32, 64] {
-    mut integers.push(
-      IntegerType {
-        key: lookup(
-          world: _world,
-          module: "numbers",
-          name: f"s{width}",
-          mut missing,
-        ),
-        signed: true,
-        width,
-      },
-    )
-    mut integers.push(
-      IntegerType {
-        key: lookup(
-          world: _world,
-          module: "numbers",
-          name: f"u{width}",
-          mut missing,
-        ),
-        signed: false,
-        width,
-      },
-    )
-  }
-  mut integers.push(
-    IntegerType {
-      key: lookup(world: _world, module: "numbers", name: "usize", mut missing),
-      signed: false,
-      width: 64,
-    },
+  signed_integer := lookup(
+    world: _world,
+    module: "numbers",
+    name: "Signed",
+    mut missing,
   )
+  unsigned_integer := lookup(
+    world: _world,
+    module: "numbers",
+    name: "Unsigned",
+    mut missing,
+  )
+  usize := lookup(world: _world, module: "numbers", name: "usize", mut missing)
   int := lookup(world: _world, module: "numbers", name: "Int", mut missing)
   real := lookup(world: _world, module: "numbers", name: "Real", mut missing)
   floats := [
@@ -475,7 +456,9 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
     dict,
     set,
     range_type,
-    integers,
+    signed_integer,
+    unsigned_integer,
+    usize,
     int,
     real,
     floats,
@@ -623,21 +606,51 @@ pub fn range_literal(operator: Operator) -> RangeLiteral? {
 /// One of core's range types and the names of its fields.
 pub type RangeLiteral = { pub item: CoreItem, pub fields: []String }
 
-/// Whether a key is one of core's number types: a machine integer, `Int`, a
+/// Whether a type is one of core's number types: a machine integer, `Int`, a
 /// float or `Real`.
-pub fn is_number(core: CoreKeys, key: Key) -> Bool {
-  integer_type(core, key) is Some(_)
-    || key == core.int
-    || key == core.real
-    || core.floats.contains(key)
+pub fn is_number(core: CoreKeys, declared: Type) -> Bool {
+  if integer_type(core, declared) is Some(_) {
+    return true
+  }
+  match declared {
+    TypeNamed { key, .. } => key == core.int
+      || key == core.real
+      || core.floats.contains(key),
+    _ => false,
+  }
 }
 
-/// The machine integer type with this key, if it is one.
-pub fn integer_type(core: CoreKeys, key: Key) -> IntegerType? {
-  for candidate in core.integers {
-    if candidate.key == key {
-      return candidate
-    }
+/// The machine integer type a type is: `Signed[n]` and `Unsigned[n]` with a
+/// known width, and `usize`.
+pub fn integer_type(core: CoreKeys, declared: Type) -> IntegerType? {
+  match declared {
+    TypeNamed { key, arguments } => {
+      if key == core.usize {
+        return IntegerType { signed: false, width: 64 }
+      }
+      if key != core.signed_integer && key != core.unsigned_integer {
+        return None
+      }
+      match arguments.get(0) {
+        Some(TypeValue { value }) => IntegerType {
+          signed: key == core.signed_integer,
+          width: value,
+        },
+        _ => None,
+      }
+    },
+    _ => None,
   }
-  None
+}
+
+/// The machine integer type of a width, signed or not: `Signed[width]` or `Unsigned[width]`.
+pub fn integer_of_width(core: CoreKeys, signed: Bool, width: Int) -> Type {
+  TypeNamed {
+    key: if signed {
+      core.signed_integer
+    } else {
+      core.unsigned_integer
+    },
+    arguments: [TypeValue { value: width }],
+  }
 }

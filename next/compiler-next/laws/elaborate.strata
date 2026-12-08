@@ -406,12 +406,10 @@ pub fn core_world(_core: Package) -> World {
 /// atoms, options and results with their members, a list, a tuple, a sum
 /// written in place.
 fn sample_types(_keys: CoreKeys) -> []Type {
-  machine_integer := plain(
-    (_keys.integers.get(6) or builtin_keys.IntegerType {
-      key: _keys.bool,
-      signed: true,
-      width: 64,
-    }).key,
+  machine_integer := builtin_keys.integer_of_width(
+    core: _keys,
+    signed: true,
+    width: 64,
   )
   text := plain(_keys.string)
   [
@@ -745,42 +743,54 @@ integration test structural_equality_a_contracts_default_method_and_a_conversion
       "1 TypeParameter invariant",
       "2 SelfType : Type",
       "3 Parameter self",
-      "4 Global s64 : Type",
-      "5 Function price",
-      "6 SelfType : Type",
-      "7 Parameter self",
-      "8 Global s64 : Type",
-      "9 Function doubled",
-      "10 Contract Priced",
-      "11 Local #7 : Self",
-      "12 Call Bound #1 price (self) : s64",
-      "13 Local #7 : Self",
-      "14 Call Bound #1 price (self) : s64",
-      "15 Call Static add written_as add (self, other) : s64",
-      "16 Block of 0 : s64",
+      "4 Global Signed : Type",
+      "5 Integer 64 : Int",
+      "6 TypeApplication of 1 : Type",
+      "7 Function price",
+      "8 SelfType : Type",
+      "9 Parameter self",
+      "10 Global Signed : Type",
+      "11 Integer 64 : Int",
+      "12 TypeApplication of 1 : Type",
+      "13 Function doubled",
+      "14 Contract Priced",
+      "15 Local #9 : Self",
+      "16 Call Bound #1 price (self) : Signed[64]",
+      "17 Local #9 : Self",
+      "18 Call Bound #1 price (self) : Signed[64]",
+      "19 Call Static add written_as add (self, other) : Signed[64]",
+      "20 Block of 0 : Signed[64]",
     ]
   assert lines_for(text, name: "small", cap disk)
     == [
-      "0 Global s64 : Type",
-      "1 Parameter value",
-      "2 Global Result : Type",
-      "3 Global u8 : Type",
-      "4 Global OutOfRange : Type",
-      "5 TypeApplication of 2 : Type",
-      "6 Function small",
-      "7 Local #1 : s64",
-      "8 Call Static convert written_as convert (_value) : Result[u8, OutOfRange]",
-      "9 Block of 0 : Result[u8, OutOfRange]",
+      "0 Global Signed : Type",
+      "1 Integer 64 : Int",
+      "2 TypeApplication of 1 : Type",
+      "3 Parameter value",
+      "4 Global Result : Type",
+      "5 Global Unsigned : Type",
+      "6 Integer 8 : Int",
+      "7 TypeApplication of 1 : Type",
+      "8 Global OutOfRange : Type",
+      "9 TypeApplication of 2 : Type",
+      "10 Function small",
+      "11 Local #3 : Signed[64]",
+      "12 Call Static convert written_as convert (_value) : Result[Unsigned[8], OutOfRange]",
+      "13 Block of 0 : Result[Unsigned[8], OutOfRange]",
     ]
   assert lines_for(text, name: "wide", cap disk)
     == [
-      "0 Global u8 : Type",
-      "1 Parameter value",
-      "2 Global s64 : Type",
-      "3 Function wide",
-      "4 Local #1 : u8",
-      "5 Call Static convert written_as convert (_value) : s64",
-      "6 Block of 0 : s64",
+      "0 Global Unsigned : Type",
+      "1 Integer 8 : Int",
+      "2 TypeApplication of 1 : Type",
+      "3 Parameter value",
+      "4 Global Signed : Type",
+      "5 Integer 64 : Int",
+      "6 TypeApplication of 1 : Type",
+      "7 Function wide",
+      "8 Local #3 : Unsigned[8]",
+      "9 Call Static convert written_as convert (_value) : Signed[64]",
+      "10 Block of 0 : Signed[64]",
     ]
 }
 

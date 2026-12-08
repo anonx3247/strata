@@ -17,6 +17,7 @@ use syntax.tree.{
   Global,
 }
 use syntax.program.Problem
+use syntax.sugar.integer_spelling
 use elaborate.world.{World, Type, Entry, structural_id, with_derived_name}
 use elaborate.builtin_keys.CoreKeys
 use elaborate.types.{Solver, empty_solver, fresh}
@@ -638,28 +639,7 @@ pub fn is_built_in_type_name(_name: String) -> Bool {
   ].contains(_name) {
     return true
   }
-  length := _name.byte_len()
-  if length < 2 || length > 4 {
-    return false
-  }
-  first := Int(_name.byte_at(0))
-  if first != 115 && first != 117 {
-    return false
-  }
-  if Int(_name.byte_at(1)) == 48 {
-    return false
-  }
-  mut width := 0
-  mut index := 1
-  while index < length {
-    digit := Int(_name.byte_at(index)) - 48
-    if digit < 0 || digit > 9 {
-      return false
-    }
-    width = width * 10 + digit
-    index += 1
-  }
-  width >= 1 && width <= 128
+  integer_spelling(_name) is Some(_)
 }
 
 /// SPEC.md 5.6: `[A-Z][A-Za-z0-9]*`.

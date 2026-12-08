@@ -535,7 +535,10 @@ fn named_type_read(mut t: Translator, key: Key) -> NamedTerm ! ProofError {
 
 fn named_type_made(mut t: Translator, key: Key) -> NamedTerm ! ProofError {
   name := qualified(t, key)
-  if name == "core:numbers.Int" || machine_range(name) is Some(_) {
+  if name == "core:numbers.Int"
+    || name == "core:numbers.Signed"
+    || name == "core:numbers.Unsigned"
+    || machine_range(name) is Some(_) {
     return Name("Integer")
   }
   if name == "core:types.Type" {
