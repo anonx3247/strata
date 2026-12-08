@@ -166,9 +166,8 @@ Where both types meet, the wrappers are required, and the wrong type is still re
 
 <h2 id="refinements">Refinements</h2>
 <p>A refinement adds a constraint to a type: every value of the type is guaranteed to meet it, which gives the code using it stronger guarantees. The constraint is proven at compile time where possible, and checked at run time where it depends on values only known then.</p>
-<pre class="strata">type Positive = Int where it &gt; 0
-type Place = Int where it &gt;= 0</pre>
-<p>Here you define a positive integer, and <code>Place</code>, an index that can't be negative, but constraints can be much more complex, e.g.:</p>
+<pre class="strata">type Positive = Int where it &gt; 0</pre>
+<p>Here you define a positive integer, but constraints can be much more complex, e.g.:</p>
 <pre class="strata">fn is_prime(n: Int) -&gt; Bool {
   if n &lt; 2 {
     false
