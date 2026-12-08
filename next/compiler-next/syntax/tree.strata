@@ -140,7 +140,11 @@ pub type ExpressionForm =
   | Select { pub arms: []SelectArm }
   | Race { pub arms: []RaceArm }
   | Arena { pub inputs: []Expression, pub body: Expression }
-  | Frozen { pub value: Expression, pub binding: Pattern, pub body: Expression }
+  | Frozen {
+    pub inputs: []Expression,
+    pub bindings: []Pattern,
+    pub body: Expression,
+  }
   // `move e`: an `Owned` value given away (SPEC.md 10.7, to try)
   | Move { pub value: Expression }
   | It

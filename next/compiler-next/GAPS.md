@@ -43,7 +43,7 @@ Tasks (SPEC.md 9, 10.3 to 10.5) run through `next/runtime/tasks.c` and the lower
   6. std's request handlers moved onto it; `in_arena` removed;
   7. the laws `arena_sealed` and `arena_counts_nothing` proven or fuzzed; examples.
   The write barrier measured on 2026-12-04 (0.9% more instructions and 15% more code for the compiler; 15% fewer instructions for a program filling lists in arenas) is not needed: a sealed arena stores nothing outside.
-- **Frozen** (10.4): the form to build is `frozen (a, b, …) { body }` (#941), the checker refusing a frozen name that leaves the block; the runtime copy-out at the block's end stays only as a safety net until then.
+- **Frozen** (10.4): `frozen (a, b, …) { body }` freezes each name into a region of its own, not one region for all, so a block reached from two names is copied twice.
 - **`Owned`** (10.7, to try): `send(move x)` of an `Owned` whose value is one block with memory of its own (64 words or more, holding no other value) moves the block with no copy; anything else is copied. The counting pass does not know `move`.
 - **Helper threads** run `extern c blocking fn` calls, a file's read and write, a program run by `Process.run` and `read_line`. std's `net` waits on sockets through `strata_descriptor_wait` (kqueue) and calls `getaddrinfo` and `connect` as `extern c blocking fn`s. It is IPv4 only; a failed `connect` or `accept` gives no reason, since `errno` is not readable from Strata (`__error` is a name Strata refuses).
 - **Resources** other than a channel's ends are not closed when a task is stopped (std has none that stay open yet).

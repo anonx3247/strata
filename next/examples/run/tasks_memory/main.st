@@ -51,10 +51,10 @@ fn main(cap console: Console) {
   }
   console.print(f"an arena's value: {last[0]} and {last[1]}")
   words := ["frozen", "values", "are", "read", "by", "any", "task"]
-  counts: List[Int] = frozen words as shared {
+  counts: List[Int] = frozen (words) {
     scope {
       tasks: List[Task[Int]] = [(spawn longest(
-        words: shared,
+        words: words,
         at_least: size,
       )) for size in [3, 4, 5, 6]]
       await tasks

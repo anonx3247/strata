@@ -70,6 +70,9 @@ law weak_never_keeps(run: Run, link: WeakLink, at: Time)
 law freezing_keeps_values[T: Eq](value: T, run: Run, original: Block, at: Time)
   holds words_reached(run, block: frozen_copy(run, original, at), at)
     == words_reached(run, block: original, at)
-    && frozen value as kept {
-      kept == value
+    && {
+      kept := value
+      frozen (kept) {
+        kept == value
+      }
     }

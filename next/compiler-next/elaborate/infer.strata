@@ -2423,11 +2423,10 @@ fn infer_form(
       body,
       expected,
     ),
-    WrittenFrozen { value, name, body } => frozen_block(
+    WrittenFrozen { inputs, body } => frozen_block(
       mut state,
       position,
-      value,
-      name,
+      inputs,
       body,
       expected,
     ),
@@ -8920,29 +8919,62 @@ fn frozen_stays(mut state: State, written: WrittenExpression, how: String) {
 fn frozen_block(
   mut state: State,
   position: Int,
-  value: WrittenExpression,
-  name: String,
+  inputs: []WrittenExpression,
   body: WrittenExpression,
   expected: Type?,
 ) -> Typed {
-  value_ := infer(mut state, written: value, expected: None)
-  if holds_end_or_handle(state, declared: value_.type_) {
-    report(
-      mut state,
-      position: value.position,
-      message: "a value that holds a channel's end or a task's handle can't be frozen",
-    )
+  mut values: []Expression = []
+  mut names: []String = []
+  mut frozen_types: []Type = []
+  for input in inputs {
+    given := infer(mut state, written: input, expected: None)
+    if holds_end_or_handle(state, declared: given.type_) {
+      report(
+        mut state,
+        position: input.position,
+        message: "a value that holds a channel's end or a task's handle can't be frozen",
+      )
+    }
+    match input.form {
+      WrittenName { name } => mut names.push(name),
+      _ => mut names.push(""),
+    }
+    mut values.push(given.expression)
+    mut frozen_types.push(given.type_)
   }
   mark := state.locals.len()
-  bound := binding_pattern(
-    mut state,
-    position,
-    name,
-    mutable: false,
-    expected: value_.type_,
-  )
-  binder := state.next_node - 1
-  mut state.frozen_names.push(FrozenName { binder, scopes: state.scopes })
+  frozen_before := state.frozen_names.len()
+  mut bindings: []Pattern = []
+  mut index := 0
+  for name in names {
+    frozen_type := match frozen_types.get(index) {
+      Some(found) => found,
+      None => variable(mut state),
+    }
+    made := make_pattern(
+      mut state,
+      position,
+      declared: frozen_type,
+      form: Binding { mutable: false },
+    )
+    bind_local(
+      mut state,
+      position,
+      name,
+      binder: made.index,
+      declared: frozen_type,
+      mutable: false,
+      capability: false,
+      freezing: true,
+    )
+    if is_written_name(name) {
+      name_node(mut state, index: made.index, name)
+    }
+    binder := made.index
+    mut state.frozen_names.push(FrozenName { binder, scopes: state.scopes })
+    mut bindings.push(made.pattern)
+    index += 1
+  }
   typed := infer(mut state, written: body, expected)
   body_ := match expected {
     Some(wanted) => coerce(
@@ -8954,25 +8986,23 @@ fn frozen_block(
     None => typed.expression,
   }
   declared := expected or typed.type_
-  if carries(written: body, name) {
-    report(
-      mut state,
-      position: body.position,
-      message: f"`{name}` is frozen: it can't leave its `frozen` block, and here it would be the block's value",
-    )
+  for name in names {
+    if carries(written: body, name) {
+      report(
+        mut state,
+        position: body.position,
+        message: f"`{name}` is frozen: it can't leave its `frozen` block, and here it would be the block's value",
+      )
+    }
   }
   leave_scope(mut state, count: mark)
-  state.frozen_names = state.frozen_names.take(state.frozen_names.len() - 1)
+  state.frozen_names = state.frozen_names.take(frozen_before)
   Typed {
     expression: make(
       mut state,
       position,
       declared,
-      form: tree.Frozen {
-        value: value_.expression,
-        binding: bound.pattern,
-        body: body_,
-      },
+      form: tree.Frozen { inputs: values, bindings, body: body_ },
     ),
     type_: declared,
   }
