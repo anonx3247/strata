@@ -120,6 +120,17 @@ fn area(s: Shape) -> f64 {
   | Node { left: Tree[T], value: T, right: Tree[T] }</pre>
 <aside><b>Note</b> Here <code>Tree</code> has a type parameter <code>T</code>. Generics are covered later, but this means it can be a tree containing values of any type <code>T</code>.</aside>
 
+<h3 id="shared-fields">Shared fields</h3>
+<p class="todo">[YOU: a with clause gives every member the same fields]</p>
+<pre class="strata">type Event =
+  | Click { x, y: s32 }
+  | Key { code: u32 }
+  | Resize { width, height: u32 } with { at: Time }
+
+fn when(event: Event) -&gt; Time {
+  event.at
+}</pre>
+
 <h3 id="sum-rules">Rules for sums</h3>
 <p>There are some rules for building sums, though: a sum may use types from other modules only if it adds a member of its own, and it can't list another module's atoms directly.</p>
 <pre class="strata">// in another module than shapes
