@@ -13,8 +13,6 @@
 <li>The name can be left out when the variable passed has the same name as the parameter (<code>greet(name)</code>), or when a record is spread (<code>norm(...p)</code>).</li>
 <li>A parameter whose name starts with an underscore is passed by position, without its name: <code>size(t)</code>.</li>
 </ul>
-<h2 id="pure">Pure functions</h2>
-<p>A function with no <code>mut</code> and no <code>cap</code> parameter is pure: its result depends only on its arguments.</p>
 <p>Here <code>size</code> is generic: at compile time, it becomes one function for each type it's called with. Its <code>_tree</code> parameter starts with an underscore, so the call doesn't name it:</p>
 <pre class="strata">fn size[T](_tree: Tree[T]) -&gt; Int {
   match _tree {
@@ -32,6 +30,8 @@ size(t)</pre>
 }
 
 greet(name: "Bob")</pre>
+<h2 id="pure">Pure functions</h2>
+<p>A function with no <code>mut</code> and no <code>cap</code> parameter is pure: its result depends only on its arguments.</p>
 <h2 id="mutation">Changing values</h2>
 <p>Strata is explicit about mutation. As shown before, mutable variables are marked when declared. Likewise, a function that changes an argument marks that parameter <code>mut</code>, and the call marks it too:</p>
 <pre class="strata">fn sort(mut xs: []Int) {
