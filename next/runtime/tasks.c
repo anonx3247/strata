@@ -2374,10 +2374,11 @@ static void *helper(void *given) {
   return NULL;
 }
 
-// Runs `work(argument)`, which may wait in the operating system, on a helper thread while the running task is parked (law blocking_frees_carrier). A task with a thread to itself runs it in place: nothing else waits there.
+// Runs `work(argument)`, which may wait in the operating system, on a helper thread while the running task is parked (law blocking_frees_carrier). A task with a thread to itself, or the program before it has started a carrier, runs it in place: nothing else waits there.
 static void outside_call(void (*work)(void *), void *argument) {
   Task *me = me_now();
-  if (!me || me->own_thread) {
+  // before the first carrier starts the program is one thread and one task: no carrier runs to be freed
+  if (!me || me->own_thread || !several_threads) {
     work(argument);
     return;
   }
