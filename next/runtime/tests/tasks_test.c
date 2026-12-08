@@ -452,6 +452,29 @@ static word writes_later(word c) {
   return 1;
 }
 
+static char blocking_order[16];
+static int blocking_order_at;
+
+static word blocks_for(word c) {
+  word arguments[1] = {PLAIN(c, 0)};
+  word result = strata_blocking_call((word)nap, (word)arguments, 1);
+  blocking_order[__atomic_fetch_add(&blocking_order_at, 1, __ATOMIC_RELAXED)] = (char)('0' + PLAIN(c, 0) % 10);
+  return result;
+}
+
+// Blocking calls free their carrier even with one task on it, and under a seed they end in an order the seed alone decides.
+static void test_blocking_order(void) {
+  word alone = strata_blocking_call((word)nap, (word)(word[]){2}, 1);
+  word scope = strata_scope_begin();
+  word slow = spawn_with(scope, closure(blocks_for, 0, 1, (word)9), HERE, 0);
+  word quick = spawn_with(scope, closure(blocks_for, 0, 1, (word)1), HERE, 0);
+  word counted = spawn_with(scope, closure(sum_to, 0, 1, (word)100), HERE, 0);
+  word total = strata_task_await(slow) + strata_task_await(quick) + strata_task_await(counted);
+  strata_scope_end(scope);
+  printf("alone %lld, together %lld\n", (long long)alone, (long long)total);
+  if (getenv("ORDER")) fprintf(stderr, "order %s\n", blocking_order);
+}
+
 static void test_waiting_outside(void) {
   word scope = strata_scope_begin();
   // all on the main carrier: the blocking call parks its task, the other goes on
@@ -655,6 +678,7 @@ static const Test tests[] = {
     {"carriers", test_carriers},
     {"own_thread", test_own_thread},
     {"waiting_outside", test_waiting_outside},
+    {"blocking_order", test_blocking_order},
     {"many", test_many},
     {"spawn_cost", test_spawn_cost},
     {"stress", test_stress},
