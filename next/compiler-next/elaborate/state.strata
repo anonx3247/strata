@@ -82,7 +82,7 @@ pub type State = {
 }
 
 /// An arena open around the code (SPEC.md 10.3): the binders its inputs name, and the `scope` blocks open where it starts.
-pub type OpenArena = { pub inputs: []Int, pub scopes: Int }
+pub type OpenArena = { pub inputs: []usize, pub scopes: Int }
 
 /// A name a `frozen` block binds: it can't leave the block.
 pub type FrozenName = { pub binder: usize, pub scopes: Int }
@@ -145,7 +145,7 @@ pub type LocalBinding = {
   pub narrowing: Bool,
   pub task: Int, // how many task bodies and how many `scope` blocks enclosed the binder
   pub scopes: Int,
-  pub arenas_around: Int, // how many arenas enclosed the binder
+  pub arenas_around: usize, // how many arenas enclosed the binder
 }
 
 /// An integer literal whose type was not known where it stood: checked once

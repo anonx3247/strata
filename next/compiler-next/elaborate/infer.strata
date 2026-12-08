@@ -8818,7 +8818,7 @@ fn arena_block(
   expected: Type?,
 ) -> Typed {
   mut read: []Expression = []
-  mut binders: []Int = []
+  mut binders: []usize = []
   for input in inputs {
     given := infer(mut state, written: input, expected: None)
     if holds_end_or_handle(state, declared: given.type_) {
@@ -8870,7 +8870,7 @@ fn holds_end_or_handle(state: State, declared: Type) -> Bool {
 }
 
 /// A variable read in an arena (SPEC.md 10.3): one bound outside it is among the inputs of each arena between its binder and the read.
-fn arena_reads(mut state: State, position: Int, binding: LocalBinding) {
+fn arena_reads(mut state: State, position: usize, binding: LocalBinding) {
   mut level := binding.arenas_around
   while level < state.arenas.len() {
     named := match state.arenas.get(level) {
@@ -8890,7 +8890,7 @@ fn arena_reads(mut state: State, position: Int, binding: LocalBinding) {
 }
 
 /// A variable changed in an arena (SPEC.md 10.3): only one bound inside it.
-fn arena_writes(mut state: State, position: Int, binding: LocalBinding) {
+fn arena_writes(mut state: State, position: usize, binding: LocalBinding) {
   if binding.arenas_around < state.arenas.len() {
     report(
       mut state,

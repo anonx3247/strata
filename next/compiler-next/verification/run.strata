@@ -189,8 +189,8 @@ pub fn with_the_end(lines: []Line, callees_end: Bool) -> []Line {
 }
 
 /// A verdict of the kernel is kept as it was found, whatever is known of the end.
-law kernel_verdicts_need_no_end(lines: []Line, callees_end: Bool, at: Int)
-  requires 0 <= at < lines.len()
+law kernel_verdicts_need_no_end(lines: []Line, callees_end: Bool, at: usize)
+  requires at < lines.len()
   holds !(lines[at].outcome.verdict is Proven { rung: Kernel, .. })
     || with_the_end(lines, callees_end)[at].outcome.verdict
       == lines[at].outcome.verdict

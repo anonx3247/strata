@@ -1102,7 +1102,7 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
       ],
     ),
     Frozen { inputs, bindings, body } => {
-      mut bound := 0
+      mut bound: usize = 0
       for binding in bindings {
         bound += pattern_size(binding)
       }
