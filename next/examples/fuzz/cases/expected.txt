@@ -14,6 +14,7 @@ main.outside node 5, ensures says something: says something (full query)
 main.outside node 16, ensures: unknown: not encoded (no counterexample: it rests on the result of getpid, known by its contract alone) (full query)
 main.through_a_local node 16, refinement written in place: unknown: not encoded (no counterexample: it rests on a `mut` argument after a call) (static pass)
 main.through_a_local node 16, index in range: unknown: not encoded (no counterexample: it rests on a `mut` argument after a call; a parameter with refined or sized parts, known only where the code reads them) (static pass)
+main.through_a_local node 18, termination: unknown: not encoded (a call of a function value: what it calls is not known) (not asked)
 main.outside: not fuzzed: it is not pure, and a run could reach the outside world
 main.through_a_local: not fuzzed: it is not pure, and a run could reach the outside world
 main.shade: fuzzed: 50 cases from seed 7, no failure
@@ -29,4 +30,4 @@ main.halved node 6, refinement written in place: refuted [fuzz] by the run halve
 main.slow: not fuzzed: a case ran longer than 1000 ms (case 1 of 50, seed 7): slow(Green, n: 3)
 labs: fuzzed: 50 cases from seed 7, no failure
 llabs: failed on a generated value (case 17 of 50, seed 7): llabs(0)
-2 proven, 0 proven if they end, 4 refuted, 1 fuzzed, 6 unknown, 0 failed proofs
+2 proven, 0 proven if they end, 4 refuted, 1 fuzzed, 7 unknown, 0 failed proofs

@@ -162,28 +162,38 @@ pub fn ends_by_its_lines(_lines: []Line) -> Bool {
   _lines.all(line -> line.kind != Terminates || is_proven(line.outcome.verdict))
 }
 
-/// A definition's lines once its end is known: it ends when each of its termination lines is proven and every function it calls ends. An `ensures` or a law proven in one not known to end is proven if it ends, and one kept so is proven once it is known to end.
+/// A definition's lines once its end is known: it ends when each of its termination lines is proven and every function it calls ends. An `ensures` or a law proven in one not known to end is proven if it ends, and one kept so is proven once it is known to end. A law the kernel proved stays proven: the kernel reads functions only as definitions through recursors, which end (SPEC.md 8.5).
 pub fn with_the_end(lines: []Line, callees_end: Bool) -> []Line {
   ends := callees_end && ends_by_its_lines(lines)
   [Line {
     ...line,
     outcome: Outcome {
-      verdict: final_verdict(
-        kind: line.kind,
-        verdict: match line.outcome.verdict {
-          ProvenIfItEnds { rung, core } => Proven {
-            rung,
-            core,
-            facts_contradict: false,
+      verdict: match line.outcome.verdict {
+        Proven { rung: Kernel, .. } => line.outcome.verdict,
+        _ => final_verdict(
+          kind: line.kind,
+          verdict: match line.outcome.verdict {
+            ProvenIfItEnds { rung, core } => Proven {
+              rung,
+              core,
+              facts_contradict: false,
+            },
+            other => other,
           },
-          other => other,
-        },
-        ends,
-      ),
+          ends,
+        ),
+      },
       how: line.outcome.how,
     },
   } for line in lines]
 }
+
+/// A verdict of the kernel is kept as it was found, whatever is known of the end.
+law kernel_verdicts_need_no_end(lines: []Line, callees_end: Bool, at: Int)
+  requires 0 <= at < lines.len()
+  holds !(lines[at].outcome.verdict is Proven { rung: Kernel, .. })
+    || with_the_end(lines, callees_end)[at].outcome.verdict
+      == lines[at].outcome.verdict
 
 /// Nothing that needs the end is proven in a definition that calls a function not known to end.
 law callees_must_end(lines: []Line, at: Int)
