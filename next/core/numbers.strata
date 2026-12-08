@@ -65,14 +65,8 @@ pub contract Hash: Eq {
 }
 
 /// The machine numbers: each machine integer and each float (SPEC.md 12). As a bound, one of them (`T: MachineScalar`, SPEC.md 6.7).
-pub type MachineScalar = s8
-  | u8
-  | s16
-  | u16
-  | s32
-  | u32
-  | s64
-  | u64
+pub type MachineScalar = Signed[_]
+  | Unsigned[_]
   | usize
   | f16
   | bf16

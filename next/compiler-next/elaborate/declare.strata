@@ -81,6 +81,7 @@ use elaborate.world.{
   TypeTuple,
   TypeGeneric,
   TypeValue,
+  TypeAnyValue,
   Entry,
   MemberEntry,
   ContractEntry,
@@ -1043,6 +1044,7 @@ fn remember_names(mut state: State, position: usize, declared: Type) {
       declared: base,
     ),
     TypeValue { .. } => (),
+    TypeAnyValue => (),
     TypeGeneric { .. } => (),
     TypeVariable { .. } => (),
   }

@@ -166,6 +166,8 @@ pub type ExpressionForm =
   | Refinement { pub base: Expression, pub predicate: Expression }
   | TypeApplication { pub generic: Expression, pub arguments: []Expression }
   | Hole { pub choices: []Expression }
+  // `_` as a value argument: every value the value parameter's type allows (SPEC.md 6.7)
+  | AnyValue
 
 /// A natural number: below 2^64 in `Small`, else its bytes, least significant
 /// first.

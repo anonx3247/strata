@@ -1055,6 +1055,8 @@ type Expression =
   | FunctionType { parameters: List[Parameter], result: Expression }
   | Refinement { base: Expression, predicate: Expression }
   | TypeApplication { generic: Expression, arguments: List[Expression] }
+  // `_` as a value argument: every value the value parameter's type allows (section 6.7)
+  | AnyValue
   // unfinished code
   | Hole { choices: List[Expression] }
   // a marker, never stored (section 3.7)
@@ -1428,6 +1430,7 @@ NodeLines = node:uint  lines:list(uint)
 | 16–51 | `Expression`: `Integer`, `Decimal`, `Text`, `Local`, `Global`, `SelfType`, `Call`, `Lambda`, `Construct`, `RecordLiteral`, `Tuple`, `ListLiteral`, `FieldAccess`, `TupleElement`, `Block`, `If`, `Match`, `Return`, `Break`, `Continue`, `And`, `Or`, `Implies`, `Not`, `Is`, `Old`, `Comptime`, `RecordType`, `TupleType`, `Named`, `Atom`, `SumType`, `FunctionType`, `Refinement`, `TypeApplication`, `Hole` |
 | 52–56 | `Expression`, tasks: `Scope`, `Spawn`, `Await`, `Select`, `Race` |
 | 57–63 | `Expression`: `Mock`, `Iff`, `Arena`, `Frozen`, `It`, `SelfValue`, `Move` |
+| 79 | `Expression`: `AnyValue`, `_` as a value argument (section 6.7) |
 | 64–70 | `Statement`: `Bind`, `Assign`, `While`, `For`, `Assert`, `Evaluate`, `Debug` |
 | 80–88 | `Pattern`: `Wildcard`, `Binding`, `LiteralPattern`, `NamedPattern`, `RecordPattern`, `TuplePattern`, `TypeTest`, `Alternatives`, `ListPattern` |
 | 96–104 | `Parameter`, `TypeParameter`, `Field`, `Arm`, `Clause`'s `Requires`, `Ensures`, `Decreases`, `SelectArm`, `RaceArm` |

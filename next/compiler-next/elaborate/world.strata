@@ -38,6 +38,8 @@ pub type TypeInfo = {
   pub generics: usize,
   pub variances: []tree.Variance,
   pub bounds: [][]Bound,
+  /// Each parameter's type: core's `Type` for a type parameter, the value's type for a value parameter.
+  pub parameter_types: []Type,
   pub distinct_: Bool,
   pub shape: TypeShape,
 }
@@ -68,6 +70,8 @@ pub type Type =
   | TypeGeneric { pub index: usize }
   // a value parameter's argument known while compiling: the `8` of `Signed[8]` (SPEC.md 6.7)
   | TypeValue { pub value: Int }
+  // `_` as a value argument: any value the value parameter's type allows, matched by each of them (SPEC.md 6.7)
+  | TypeAnyValue
   // a type still to be found by unification
   | TypeVariable { pub index: usize }
 
@@ -458,6 +462,7 @@ pub fn substitute(declared: Type, arguments: []Type) -> Type {
     },
     TypeGeneric { index } => arguments.get(index) or declared,
     TypeValue { .. } => declared,
+    TypeAnyValue => declared,
     TypeVariable { .. } => declared,
   }
 }

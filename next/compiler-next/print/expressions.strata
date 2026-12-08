@@ -44,6 +44,7 @@ use syntax.tree.{
   It,
   Move,
   SelfValue,
+  AnyValue,
   Mock,
   Old,
   Comptime,
@@ -1179,6 +1180,7 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
       ],
     ),
     SelfValue => Words("self"),
+    AnyValue => Words("_"),
     Mock { mocked } => Sequence(
       [
         Words("mock "),

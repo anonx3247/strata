@@ -553,9 +553,15 @@ fn parse_primary(
         p.piped_used = true
         value
       },
-      None => ParseError {
-        position,
-        message: "`_` stands for a value only in a pipe step, outside any lambda",
+      None => if punctuation_ahead(p, offset: 1, text: "]")
+        || punctuation_ahead(p, offset: 1, text: ",") {
+        advance(mut p)
+        expression(position, form: WrittenName { name: "_" })
+      } else {
+        ParseError {
+          position,
+          message: "`_` stands for a value only in a pipe step, outside any lambda, or for a value argument (`Signed[_]`)",
+        }
       },
     },
     DocCommentToken(_) => ParseError {

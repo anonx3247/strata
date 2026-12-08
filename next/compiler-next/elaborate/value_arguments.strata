@@ -1,0 +1,198 @@
+//! Value arguments (SPEC.md 6.7): whether an integer is a value a value parameter's type allows, and the arithmetic of a `where` over value parameters.
+
+use syntax.tree.{
+  Expression,
+  Integer,
+  Small,
+  It,
+  Local,
+  Global,
+  And,
+  Or,
+  Not,
+  Implies,
+  Iff,
+  Call,
+  Target,
+  Static,
+  Dynamic,
+  Bound,
+  Refinement,
+  NodeIndex,
+}
+use elaborate.world.{World, Type, TypeNamed, TypeRefined}
+use elaborate.builtin_keys.{CoreKeys, integer_type}
+
+/// The value of each value parameter while a `where` is computed: the binder of its declaration and its integer.
+pub type ValueBinding = { pub binder: NodeIndex, pub value: Int }
+
+/// Whether `value` is a value of a value parameter's type `declared`: within its machine integer type's range, and meeting its refinement where that is computed (`computed`). A refinement that can't be computed allows the value; a type that is no machine integer allows none.
+pub fn allows(
+  world: World,
+  core: CoreKeys,
+  declared: Type,
+  value: Int,
+) -> Bool {
+  match declared {
+    TypeRefined { base, source } => {
+      if !allows(world, core, declared: base, value) {
+        return false
+      }
+      match source.form {
+        Refinement { predicate, .. } => computed(
+          world,
+          core,
+          expression: predicate,
+          it_value: value,
+          bindings: [],
+        )
+          != Some(0),
+        _ => true,
+      }
+    },
+    _ => match integer_type(core, declared) {
+      Some(integer) => if integer.signed {
+        -2 ** (integer.width - 1) <= value < 2 ** (integer.width - 1)
+      } else {
+        0 <= value < 2 ** integer.width
+      },
+      None => false,
+    },
+  }
+}
+
+/// Whether a declared type is a value parameter's: any type but core's `Type`.
+pub fn is_value_type(core: CoreKeys, declared: Type) -> Bool {
+  match declared {
+    TypeNamed { key, .. } => key != core.type_of_types,
+    _ => true,
+  }
+}
+
+/// The integer an expression computes to, a truth value as 1 or 0, given `it` and the value parameters' values: integer literals, `it`, value parameters, `true` and `false`, the operators `+ - * / % ** == != < <= > >=` and `&& || ! ==> <=>`. None for any other expression.
+pub fn computed(
+  world: World,
+  core: CoreKeys,
+  expression: Expression,
+  it_value: Int,
+  bindings: []ValueBinding,
+) -> Int? {
+  match expression.form {
+    Integer { value: Small(number) } => number,
+    It => it_value,
+    Local { binder } => {
+      for binding in bindings {
+        if binding.binder == binder {
+          return binding.value
+        }
+      }
+      None
+    },
+    Global { key } => if key == core.true_atom {
+      1
+    } else if key == core.false_atom {
+      0
+    } else {
+      None
+    },
+    And { left, right } => truth(
+      computed(world, core, expression: left, it_value, bindings)? != 0
+        && computed(world, core, expression: right, it_value, bindings)? != 0,
+    ),
+    Or { left, right } => truth(
+      computed(world, core, expression: left, it_value, bindings)? != 0
+        || computed(world, core, expression: right, it_value, bindings)? != 0,
+    ),
+    Implies { left, right } => truth(
+      computed(world, core, expression: left, it_value, bindings)? == 0
+        || computed(world, core, expression: right, it_value, bindings)? != 0,
+    ),
+    Iff { left, right } => truth(
+      (computed(world, core, expression: left, it_value, bindings)? != 0)
+        == (computed(world, core, expression: right, it_value, bindings)? != 0),
+    ),
+    Not { value } => truth(
+      computed(world, core, expression: value, it_value, bindings)? == 0,
+    ),
+    Call { target, arguments } => {
+      name := method_name(world, target)?
+      first := match arguments.get(0) {
+        Some(argument) => computed(
+          world,
+          core,
+          expression: argument.value,
+          it_value,
+          bindings,
+        )?,
+        None => return None,
+      }
+      if arguments.len() == 1 {
+        return if name == "neg" {
+          -first
+        } else {
+          None
+        }
+      }
+      second := match arguments.get(1) {
+        Some(argument) => computed(
+          world,
+          core,
+          expression: argument.value,
+          it_value,
+          bindings,
+        )?,
+        None => return None,
+      }
+      operation(name, first, second)
+    },
+    _ => None,
+  }
+}
+
+/// A binary operator's method, by name, on two integers.
+fn operation(name: String, first, second: Int) -> Int? {
+  if name == "add" {
+    first + second
+  } else if name == "sub" {
+    first - second
+  } else if name == "mul" {
+    first * second
+  } else if name == "div" && second != 0 {
+    first / second
+  } else if name == "rem" && second != 0 {
+    first % second
+  } else if name == "pow" && second >= 0 && second <= 256 {
+    first ** second
+  } else if name == "eq" {
+    truth(first == second)
+  } else if name == "ne" {
+    truth(first != second)
+  } else if name == "lt" {
+    truth(first < second)
+  } else if name == "le" {
+    truth(first <= second)
+  } else if name == "gt" {
+    truth(first > second)
+  } else if name == "ge" {
+    truth(first >= second)
+  } else {
+    None
+  }
+}
+
+fn method_name(world: World, target: Target) -> String? {
+  match target {
+    Static { definition, .. } => world.names.get(definition),
+    Dynamic { method } => world.names.get(method),
+    Bound { method, .. } => world.names.get(method),
+    _ => None,
+  }
+}
+
+fn truth(_condition: Bool) -> Int {
+  if _condition {
+    1
+  } else {
+    0
+  }
+}

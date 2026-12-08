@@ -1,0 +1,6 @@
+// expect: `20` is not a value of the parameter's type
+type Padded[width: u8 where it <= 16] = { text: String }
+
+fn shown(padded: Padded[20]) -> String {
+  padded.text
+}
