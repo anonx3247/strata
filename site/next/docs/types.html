@@ -8,23 +8,21 @@
 <h1>Types</h1>
 
 <h2 id="variables">Variables</h2>
-<p>Strata is a strongly typed language and all values are typed,
-to declare a new variable with a type, you can write it as</p>
+<p>Strata is a strongly typed language and all values are typed. To declare a new variable with a type, you write:</p>
 <pre class="strata">name: T = value</pre>
-<p>For example let's make an integer <code>x</code>:</p>
+<p>For example, let's make an integer <code>x</code>:</p>
 <pre class="strata">x: Int = 3</pre>
-<p>When <code>x</code> is declared this way it is <em>immutable</em>, this means its value cannot be changed
-later on. To make it mutable, we prefix the assignment with <code>mut</code>:</p>
+<p>When <code>x</code> is declared this way it is <em>immutable</em>, which means its value cannot be changed
+later on. To make it mutable, you prefix the declaration with <code>mut</code>:</p>
 <pre class="strata">mut x: Int = 3
 x = 5</pre>
-<p>We can also often infer the type automatically, and in such cases write:</p>
+<p>The type can often be inferred, in which case you write:</p>
 <pre class="strata">x := 3
 // or for mutable:
 mut x := 3</pre>
 
 <h3 id="globals">Globals and constants</h3>
-<p>Some values can be global and shared program wide, these are defined ONLY within
-the <code>main</code> function:</p>
+<p>Some values can be global and shared program-wide; these are declared at the top level and initialised in <code>main</code>:</p>
 <pre class="strata">global mut game_state: GameState
 
 fn main() {
@@ -33,49 +31,44 @@ fn main() {
 <p>or at the top level for immutable constants</p>
 <pre class="strata">let SCREEN_WIDTH: Int = 1920
 let SCREEN_HEIGHT: Int = 1080</pre>
-<aside><b>Note</b> The custom here: constants as <code>CAPITAL_SNAKE_CASE</code>, identifiers as <code>snake_case</code>, and types as
+<aside><b>Note</b> The convention here: constants as <code>CAPITAL_SNAKE_CASE</code>, identifiers as <code>snake_case</code>, and types as
 <code>PascalCase</code> / <code>CapitalCamelCase</code>.</aside>
 
 <h3 id="copies">Copies</h3>
-<p>Variables cannot change types, cannot be shadowed, and clone lazily, this means</p>
+<p>Variables cannot change types, cannot be shadowed, and are copied lazily, which means:</p>
 <pre class="strata">x := 4
 mut y := x // no new allocation here but x's reference count rises to 2
 y = 5 // y only allocated here</pre>
-<p>This is not much to worry about for most people unless you care about memory impact
-which you'll be able to read more about <a href="/next/docs/memory.html">here</a>.</p>
+<p>If you'd like to know more about memory management, you can read more <a href="/next/docs/memory.html">here</a>.</p>
 
 <h2 id="base-types">Base types</h2>
-<p>Strata has quite many base types, it has arbitrarily sized integers and rationals (<code>Real</code>s) for most cases:</p>
+<p>Strata has quite a few base types: arbitrarily sized integers and rationals (<code>Real</code>s) for most cases. <code>String</code> is another base type, along with <code>Bool</code>.</p>
 <pre class="strata">x := 3
 y := 1/3
 
 console.print(f"{y**2}") // "1/9"</pre>
-<p>Note the f-string above, this works just like Python, <code>String</code> is another base type
-along with <code>Bool</code>. We then have machine types for more performant code:</p>
+<p>Note the f-string above; it works just like Python's. You then have machine types for more performant code:</p>
 <ul>
 <li><code>s32</code>, <code>s64</code> signed integers</li>
 <li><code>u32</code> unsigned</li>
 <li><code>u3</code>, <code>s7</code> of any bit length</li>
 </ul>
-<p>These bit lengths are useful for bit-packing records in Strata which are our next subject:</p>
+<p>These bit lengths are useful for bit-packing records, which are our next subject.</p>
 
 <h2 id="records">Records</h2>
-<p>Records, also called structs in other languages, group
-a few values together giving them names, for example:</p>
+<p>Records, also called structs in other languages, group a few values together and give them names, for example:</p>
 <pre class="strata">type Point = { x: f64 = 0.0, pub y: f64 = 0.0 }</pre>
-<aside><b>Note</b> Strata doesn't have classes, and instead will attach <code>methods</code> on such types
-through <code>contracts</code> (similar to Rust traits or Go interfaces), this allows separating
-data and functions.</aside>
+<aside><b>Note</b> Strata has no classes; instead methods are sugar for passing records to functions.</aside>
 <p>Records like the one above are <em>named</em> records, and cannot be used interchangeably:</p>
 <pre class="strata">mut x := Point { x: 32.7, y: 9.2 }
 x = Pair { x: 22, y: 33.1 } // ERROR type mismatch</pre>
-<p>They can however be passed into functions which accept anonymous records:</p>
+<p>They can, however, be passed to functions which accept anonymous records:</p>
 <pre class="strata">fn point_like_print(cap console: Console, pt: { x, y: f64 }) {
   console.print(f"x: {pt.x}, y: {pt.y}")
 }
 
 point_like_print(x)</pre>
-<p>We can also spread its arguments into function calls:</p>
+<p>You can also spread a record's fields into a function call:</p>
 <pre class="strata">p := Point { x: 1.0, y: 1.0 }
 
 fn norm(x, y: f64) -> f64 {
@@ -85,12 +78,10 @@ fn norm(x, y: f64) -> f64 {
 norm(...p) // spreads out to norm(x: p.x, y: p.y)</pre>
 <p>Outside the module, given a <code>Point</code> value, the call</p>
 <pre class="strata">p.x</pre>
-<p>would fail however, as the value is private. <code>p.y</code> would work as it remains public.</p>
+<p>would fail, as <code>x</code> is private. <code>p.y</code> would work, as it is public.</p>
 
 <h2 id="sums">Sums</h2>
-<p>A sum type allows for saying a value can be any of a finite number of types,
-this is quite useful to group types into general categories, as well as for pattern matching, which
-allows us to make sure you were exhaustive and accounted for all variants of a sum.</p>
+<p>A sum type says a value can be any one of a finite number of types. This is useful to group types into general categories, and for pattern matching, which lets the compiler check you have handled every member of a sum.</p>
 <pre class="strata">type Shape =
   | Circle { r: f64 }
   | Square(f64)
@@ -103,23 +94,18 @@ fn area(s: Shape) -> f64 {
     Empty => 0.0
   }
 }</pre>
-<aside><b>Note</b> Unlike Rust enums each 'variant' here is a dedicated type that exists, i.e. I can
-define a circle and a square, for example, or make other sums that contain these types:
+<aside><b>Note</b> Unlike Rust enums, each member here is a type of its own, so you can define a circle or a square on its own, or make other sums that contain these types:
 <pre class="strata">type Round = Circle | Ellipse { a, b: f64 }</pre>
 </aside>
-<p>Some of these types carry no value but themselves, like <code>Empty</code>, these are called atoms.
-Sum types also allow for expressing very powerful data structures, such as a recursive tree
-very succinctly:</p>
+<p>Some members, like <code>Empty</code>, carry no value but themselves; these are called atoms.</p>
+<p>Sums also express recursive data structures, such as a tree, very succinctly:</p>
 <pre class="strata">type Tree[T] =
   | Leaf
   | Node { left: Tree[T], value: T, right: Tree[T] }</pre>
-<aside><b>Note</b> Here <code>Tree</code> has a type parameter <code>T</code>, we'll get into it later when talking about generics
-but this basically means it can be a tree containing values of any type <code>T</code>.</aside>
+<aside><b>Note</b> Here <code>Tree</code> has a type parameter <code>T</code>. Generics are covered later, but this means it can be a tree containing values of any type <code>T</code>.</aside>
 
 <h3 id="sum-rules">Rules for sums</h3>
-<p>Some rules exist around creating types however, for example I can only build sums from existing
-types if they are part of my module, or if I at least add something and I cannot use the atoms
-of another module directly.</p>
+<p>There are some rules for building sums, though: a sum may use types from other modules only if it adds a member of its own, and it can't list another module's atoms directly.</p>
 <pre class="strata">// in another module than shapes
 use shapes.{Shape, Circle, Square, Empty}
 
@@ -129,20 +115,17 @@ type Blank = Empty | Missing                       // error: Empty is an atom of
 type MaybeShape = Shape | Missing                  // ok: the whole sum Shape</pre>
 
 <h3 id="wrappers">Wrappers</h3>
-<p>We can also "wrap" types as the <code>Square</code> example above illustrates. This can also
-be useful for simply naming values e.g.</p>
+<p>You can also "wrap" types, as the <code>Square</code> example above shows. This is also useful for naming the values a member holds, e.g.</p>
 <pre class="strata">type Option[T] = Some(T) | None</pre>
-<p>This is a builtin type known as an option, it represents either a value, or no value.</p>
-<p>Notice the <code>Some()</code> wrapper around <code>T</code>, without it the type would expand to any existing type
-and so wrapping is obligatory for type parameters.</p>
-<p>We'll get into Options more in detail later as well.</p>
+<p>This is the built-in <code>Option</code> type; it represents either a value or no value.</p>
+<p>Notice the <code>Some()</code> wrapper around <code>T</code>: without it, <code>T</code> could be any type at all, so type parameters must always be wrapped.</p>
+<p>Options are covered in more detail later.</p>
 
 <h2 id="distinct">Distinct types</h2>
-<p>Distinct types are when you want more than a simple alias: you want the
-type checker to ban certain values from mixing. This can be very useful, for example:</p>
+<p>A distinct type aliases another type and gives it a name, to prevent clashes between aliases that refer to different concepts. For example:</p>
 <pre class="strata">distinct type Meters = f64
 distinct type Feet = f64</pre>
-<p>If we were to store these simply as <code>f64</code> then I would be able to mix up units and send</p>
+<p>If you stored these as plain <code>f64</code>s, you could mix up units and pass meters where feet are expected:</p>
 <pre class="strata">distinct type Inches = f64
 
 x := Feet(35)
@@ -155,10 +138,9 @@ y := Meters(32)
 
 inches(ft: y) // error</pre>
 <h3 id="distinct-sums">Distinct sums</h3>
-<p>The wrapping also allows defining sums that we would usually ban, for example if I were
-to write:</p>
+<p>The wrapping also allows defining sums that would otherwise be banned. For example, if you wrote:</p>
 <pre class="strata">type DbType = Int | Real | String</pre>
-<p>then everywhere in code with <code>Int | Real | String</code> we would have <code>DbType</code>!</p>
+<p>then every <code>Int | Real | String</code> in the code would become a <code>DbType</code>!</p>
 <pre class="strata">fn print(a: DbType) {
   ...
 }
@@ -166,8 +148,7 @@ to write:</p>
 fn db_insert(val: DbType, row: Int, col: Int) {
   ...
 }</pre>
-<p>This is why we ban using types from other modules directly and only in a sum, to do
-this we must make it distinct:</p>
+<p>This is why a sum made only of other modules' types is banned; to have one, you must make it distinct:</p>
 <pre class="strata">distinct type DbType = Int | Real | String
 
 fn print(a: Int | Real | String) {
@@ -177,12 +158,11 @@ fn print(a: Int | Real | String) {
 fn db_insert(val: DbType, row: Int, col: Int) {
   ...
 }</pre>
-<aside><b>Note</b> In most places you can omit the wrappers however at call sites, or return
-sites as the compiler will infer what values you mean, this means we can actually write:
+<aside><b>Note</b> In most places, such as call sites and return values, you can omit the wrappers, as the compiler will infer what you mean, so you can actually write:
 <pre class="strata">fn inches(ft: Feet) -> Inches {
   ft * 12
 }</pre>
-unambiguously, but a location mixing both requires the wrappers and will still block the wrong types.</aside>
+Where both types meet, the wrappers are required, and the wrong type is still refused.</aside>
 
 <h2 id="refinements">Refinements</h2>
 <p class="todo">[YOU: a type with a condition; where it is checked]</p>
