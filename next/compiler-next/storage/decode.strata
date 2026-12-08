@@ -1485,7 +1485,9 @@ fn take_typed(mut _reader: Reader) -> Expression? ! DecodeError {
   index := value - 1
   match _reader.shared.get(index) {
     Some(stored) => Ok(Some(stored)),
-    None => match _reader.local.get(index.to_int() - _reader.shared_total.to_int()) {
+    None => match _reader.local.get(
+      index.to_int() - _reader.shared_total.to_int(),
+    ) {
       Some(stored) => Ok(Some(stored)),
       None => refused(
         reader: _reader,

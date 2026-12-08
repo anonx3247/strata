@@ -8512,7 +8512,7 @@ fn spawned(
       message: "`spawn` is written inside a `scope` block of the same function, so that the task ends before the call does",
     )
   }
-  match state.arenas.get(state.arenas.len() - 1) {
+  match state.arenas.get(state.arenas.len().to_int() - 1) {
     Some(innermost) => if state.scopes == innermost.scopes {
       report(
         mut state,
