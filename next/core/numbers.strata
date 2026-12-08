@@ -2533,11 +2533,15 @@ fn word_of_limbs(negative: Bool, limbs: []u64) -> s64 {
   }
   words := word_of(count)
   block := runtime_allocate(3 + words)
-  _ := runtime_store(address: block, offset: 1, value: if negative {
-    1
-  } else {
-    0
-  })
+  _ := runtime_store(
+    address: block,
+    offset: 1,
+    value: if negative {
+      1
+    } else {
+      0
+    },
+  )
   top := limbs.get(count - 1) or 0
   halves := if top >> 32 == 0 {
     words * 2 - 1
@@ -2643,7 +2647,7 @@ fn limb_product(left, right: u64) -> (u64, u64) {
   crossed_back := left_high * right_low
   highs := left_high * right_high
   middle := (lows >> 32) + (crossed & mask) + (crossed_back & mask)
-  low := (middle << 32) | (lows & mask)
+  low := middle << 32 | lows & mask
   high := highs + (crossed >> 32) + (crossed_back >> 32) + (middle >> 32)
   (low, high)
 }
@@ -2666,7 +2670,7 @@ fn multiply_magnitudes(left, right: []u64) -> []u64 {
       place := row + column
       first := low.wrapping_add(product.get(place) or 0)
       second := first.wrapping_add(carry)
-      mut carried: u64 = high
+      mut carried := high
       if first < low {
         carried += 1
       }
@@ -2686,19 +2690,19 @@ fn multiply_magnitudes(left, right: []u64) -> []u64 {
 /// The quotient and remainder of a magnitude by a divisor from 1 to 2^32 - 1, half a limb at a time.
 fn divide_by_half_limb(left: []u64, divisor: u64) -> ([]u64, u64) {
   mask := low_half_mask()
-  mut quotient: []u64 = left
+  mut quotient := left
   mut rest: u64 = 0
   mut at := left.len()
   while at > 0 {
     at -= 1
     limb := left.get(at) or 0
-    upper := (rest << 32) | (limb >> 32)
+    upper := rest << 32 | limb >> 32
     upper_quotient := upper / divisor
     rest = upper % divisor
-    lower := (rest << 32) | (limb & mask)
+    lower := rest << 32 | limb & mask
     lower_quotient := lower / divisor
     rest = lower % divisor
-    mut quotient.put(index: at, item: (upper_quotient << 32) | lower_quotient)
+    mut quotient.put(index: at, item: upper_quotient << 32 | lower_quotient)
   }
   (quotient.take(significant(quotient)), rest)
 }
@@ -2707,14 +2711,14 @@ fn divide_by_half_limb(left: []u64, divisor: u64) -> ([]u64, u64) {
 fn divide_magnitudes(left, right: []u64) -> ([]u64, []u64) {
   if right.len() == 1 && (right.get(0) or 0) <= low_half_mask() {
     (quotient, rest) := divide_by_half_limb(left, divisor: right.get(0) or 1)
-    remainder: []u64 = if rest == 0 {
+    remainder := if rest == 0 {
       []
     } else {
       [rest]
     }
     return (quotient, remainder)
   }
-  if compare_magnitudes(left: left, right: right) < 0 {
+  if compare_magnitudes(left, right) < 0 {
     return ([], left)
   }
   mut quotient: []u64 = []
@@ -2730,7 +2734,7 @@ fn divide_magnitudes(left, right: []u64) -> ([]u64, []u64) {
     while bit > 0 {
       bit -= 1
       remainder = shifted_left(remainder, places: 1)
-      if (word >> bit) & 1 == 1 {
+      if word >> bit & 1 == 1 {
         if remainder.len() == 0 {
           mut remainder.push(1)
         } else {
@@ -2740,7 +2744,7 @@ fn divide_magnitudes(left, right: []u64) -> ([]u64, []u64) {
       }
       if compare_magnitudes(left: remainder, right) >= 0 {
         remainder = subtract_magnitudes(left: remainder, right)
-        set := (quotient.get(limb) or 0) | (1 << bit)
+        set := (quotient.get(limb) or 0) | 1 << bit
         mut quotient.put(index: limb, item: set)
       }
     }
@@ -2763,11 +2767,11 @@ fn shifted_left(_limbs: []u64, places: u64) -> []u64 {
   }
   mut carry: u64 = 0
   for limb in _limbs {
-    mut moved.push((limb << part) | carry)
+    mut moved.push(limb << part | carry)
     carry = if part == 0 {
       0
     } else {
-      limb >> (64 - part)
+      limb >> 64 - part
     }
   }
   if carry != 0 {
@@ -2788,16 +2792,16 @@ fn shifted_right(_limbs: []u64, places: u64) -> ([]u64, Bool) {
     if index < whole {
       dropped = dropped || limb != 0
     } else {
-      if part != 0 && limb & ((1 << part) - 1) != 0 && index == whole {
+      if part != 0 && limb & (1 << part) - 1 != 0 && index == whole {
         dropped = true
       }
       next := _limbs.get(at + 1) or 0
       above := if part == 0 {
         0
       } else {
-        next << (64 - part)
+        next << 64 - part
       }
-      mut moved.push((limb >> part) | above)
+      mut moved.push(limb >> part | above)
     }
     at += 1
   }
@@ -2823,13 +2827,16 @@ fn small_int(_value: s64) -> Int {
 pub fn int_add(left, right: Int) -> Int {
   a := int_limbs(left)
   b := int_limbs(right)
-  signed_sum(a: a, b: b)
+  signed_sum(a, b)
 }
 
 /// The sum of two signed magnitudes.
 fn signed_sum(a, b: SignedLimbs) -> Int {
   if a.negative == b.negative {
-    return signed_int(negative: a.negative, limbs: add_magnitudes(left: a.limbs, right: b.limbs))
+    return signed_int(
+      negative: a.negative,
+      limbs: add_magnitudes(left: a.limbs, right: b.limbs),
+    )
   }
   order := compare_magnitudes(left: a.limbs, right: b.limbs)
   if order >= 0 {
@@ -2874,8 +2881,14 @@ fn euclidean_parts(left, right: Int) -> (Int, Int) {
   (whole, rest) := divide_magnitudes(left: a.limbs, right: b.limbs)
   if a.negative && rest.len() > 0 {
     (
-      signed_int(negative: !b.negative, limbs: add_magnitudes(left: whole, right: [1])),
-      signed_int(negative: false, limbs: subtract_magnitudes(left: b.limbs, right: rest)),
+      signed_int(
+        negative: !b.negative,
+        limbs: add_magnitudes(left: whole, right: [1]),
+      ),
+      signed_int(
+        negative: false,
+        limbs: subtract_magnitudes(left: b.limbs, right: rest),
+      ),
     )
   } else {
     (
@@ -2951,11 +2964,11 @@ pub fn int_power(base, exponent: Int) -> Int {
   mut factor := base
   while left > 0 {
     if left & 1 == 1 {
-      result = result * factor
+      result *= factor
     }
     left = left >> 1
     if left > 0 {
-      factor = factor * factor
+      factor *= factor
     }
   }
   result
@@ -3048,11 +3061,12 @@ fn complement(_form: SignedLimbs, room: usize) -> []u64 {
 fn bit_operation(left, right: Int, operation: s64) -> Int {
   a := int_limbs(left)
   b := int_limbs(right)
-  room := (if a.limbs.len() > b.limbs.len() {
+  room := if a.limbs.len() > b.limbs.len() {
     a.limbs.len()
   } else {
     b.limbs.len()
-  }) + 1
+  }
+    + 1
   first := complement(a, room)
   second := complement(b, room)
   mut combined: []u64 = []
@@ -3096,7 +3110,7 @@ pub fn int_xor(left, right: Int) -> Int {
 }
 
 /// `value * 2^count`; a count below 0 gives 0.
-pub fn int_shift_left(_value: Int, count: Int) -> Int {
+pub fn int_shift_left(_value, count: Int) -> Int {
   places := int_word(count)
   if places < 0 {
     return 0
@@ -3109,7 +3123,7 @@ pub fn int_shift_left(_value: Int, count: Int) -> Int {
 }
 
 /// `value / 2^count` rounded down, as a shift of a negative number in two's complement is; a count of 0 or below gives the value.
-pub fn int_shift_right(_value: Int, count: Int) -> Int {
+pub fn int_shift_right(_value, count: Int) -> Int {
   places := int_word(count)
   if places <= 0 {
     return _value
@@ -3150,11 +3164,13 @@ pub fn int_of(_word: s64) -> Int {
   width_ := limb_bits(_word)
   signed_int(
     negative: _word < 0,
-    limbs: [if _word < 0 {
-      all_ones().wrapping_sub(width_).wrapping_add(1)
-    } else {
-      width_
-    }],
+    limbs: [
+      if _word < 0 {
+        all_ones().wrapping_sub(width_).wrapping_add(1)
+      } else {
+        width_
+      },
+    ],
   )
 }
 
@@ -3178,7 +3194,7 @@ pub fn int_fits(_value: Int, width_, signed: s64) -> Bool {
   } else {
     int_shift_left(1, count: int_of(width_)) - 1
   }
-  low <= _value && _value <= high
+  low <= _value <= high
 }
 
 /// The low 64 bits of an integer of any size, in two's complement.
@@ -3262,14 +3278,14 @@ pub fn integer_power(base, exponent, width_, signed: s64) -> s64 {
   mut factor := base_
   while left > 0 {
     if left % 2 == 1 {
-      result = result * factor
+      result *= factor
       if !int_fits(result, width_, signed) {
         panic("an integer operation overflows its type")
       }
     }
-    left = left / 2
+    left /= 2
     if left > 0 {
-      factor = factor * factor
+      factor *= factor
       if !int_fits(factor, width_: 65, signed: 1) {
         panic("an integer operation overflows its type")
       }

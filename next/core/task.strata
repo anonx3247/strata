@@ -1,15 +1,7 @@
 //! Tasks (SPEC.md 9.1, 9.2, 9.9, 12.8), over the runtime's tasks, and the laws of tasks (9.16) over `run_model`: stated, and tested on the C runtime by next/runtime/tests, plain, under the sanitizers and under the seeded scheduler.
 
-use runtime.{
-  word_of,
-  value_of,
-  runtime_task_carriers,
-  runtime_task_await,
-}
-use numbers.{
-  int_word,
-  int_of,
-}
+use runtime.{word_of, value_of, runtime_task_carriers, runtime_task_await}
+use numbers.{int_word, int_of}
 use run_model.{
   Run,
   Time,

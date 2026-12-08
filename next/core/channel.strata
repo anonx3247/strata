@@ -13,9 +13,7 @@ use runtime.{
   runtime_resource_let_go,
   release,
 }
-use numbers.{
-  int_word,
-}
+use numbers.int_word
 use run_model.{
   Run,
   Time,

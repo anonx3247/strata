@@ -19,11 +19,7 @@ use runtime.{
   runtime_text_find,
   runtime_utf8_fault,
 }
-use numbers.{
-  int_word,
-  int_of,
-  int_decimal_groups,
-}
+use numbers.{int_word, int_of, int_decimal_groups}
 
 pub type String = ?primitive
 
@@ -633,7 +629,7 @@ fn integer_text(_word: s64, signed: Bool) -> String {
   mut left := magnitude
   while left != 0 {
     mut groups.push(left % billion)
-    left = left / billion
+    left /= billion
   }
   decimal_text(negative, groups)
 }
@@ -644,7 +640,7 @@ fn group_digits(_group: u64) -> s64 {
   mut left := _group / 10
   while left != 0 {
     count += 1
-    left = left / 10
+    left /= 10
   }
   count
 }
@@ -662,7 +658,7 @@ fn decimal_text(negative: Bool, groups: []u64) -> String {
   } else {
     0
   }
-  rest: s64 = if count == 0 {
+  rest := if count == 0 {
     0
   } else {
     word_of(count - 1) * 9
@@ -685,11 +681,10 @@ fn decimal_text(negative: Bool, groups: []u64) -> String {
         offset: at,
         value: word_of(group % 10) + 48,
       )
-      group = group / 10
+      group /= 10
       written += 1
     }
     index += 1
   }
   owned_of(made)
 }
-

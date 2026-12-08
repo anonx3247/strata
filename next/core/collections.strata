@@ -20,9 +20,7 @@ use runtime.{
   hash_of,
   same_value,
 }
-use numbers.{
-  int_word,
-}
+use numbers.int_word
 
 /// The block a list keeps its items in: the count of items written, its room, then the items. A table of a dict is one of plain words: its room, the count of slots filled, then the slots. A buffer is made and read through the runtime, never as a record; the word 0 is no buffer.
 pub type Buffer[T] = { first: T }

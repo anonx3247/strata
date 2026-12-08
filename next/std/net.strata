@@ -15,10 +15,7 @@ use core.runtime.{
   runtime_text_length,
   runtime_descriptor_wait,
 }
-use core.numbers.{
-  int_of,
-  int_word,
-}
+use core.numbers.{int_of, int_word}
 use core.channel.Deadline
 
 /// An IPv4 address: its four bytes, the first the highest.

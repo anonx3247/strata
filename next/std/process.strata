@@ -16,10 +16,7 @@ use core.runtime.{
   runtime_last_error,
   runtime_program_identity,
 }
-use core.numbers.{
-  int_of,
-  int_word,
-}
+use core.numbers.{int_of, int_word}
 use io.IoError
 
 /// What a program that ran left: its exit code, its output and its error output.
