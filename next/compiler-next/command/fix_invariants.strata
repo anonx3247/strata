@@ -490,7 +490,7 @@ fn loops_of(
       Function { body, .. } => match body {
         Some(code) => loops_under(
           node: ExpressionNode(code),
-          start: usize(body_start(placed)) except 0,
+          start: body_start(placed) or 0,
           mut found,
         ),
         None => (),
@@ -840,7 +840,7 @@ fn search(
       Function { body, .. } => match body {
         Some(code) => invariant_nodes(
           node: ExpressionNode(code),
-          start: usize(body_start(placed)) except 0,
+          start: body_start(placed) or 0,
           found: mut nodes_found,
         ),
         None => (),
