@@ -9267,7 +9267,7 @@ fn used_linear(mut state: State, position: usize, binding: LocalBinding) {
 }
 
 /// Marks the task at hand's copy of a captured variable as closed at a place.
-fn close_copy(mut state: State, binder, position: Int) {
+fn close_copy(mut state: State, binder, position: usize) {
   mut changed: []Linear = []
   for entry in state.linear {
     if entry.binder == binder
@@ -9303,7 +9303,7 @@ fn hold_task_copies(mut state: State) {
 
 /// Starts following the parameters with a duty a body was given: borrowed, used after its `close` is refused.
 pub fn hold_parameters(mut state: State) {
-  mut place := 0
+  mut place: usize = 0
   for binding in state.locals {
     if has_duty(state, declared: binding.type_) {
       mut state.linear.push(
