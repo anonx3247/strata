@@ -738,60 +738,49 @@ pub fn int_bit_length(_value: Int) -> s64 {
   strata_int_bit_length(word_of(_value))
 }
 
-extern c fn strata_float_add(_left, _right, _format: s64) -> s64
-
-/// The sum of two floats, rounded to a format; a panic when it is not finite.
-pub fn runtime_float_add(_left, _right, _format: s64) -> s64 {
-  strata_float_add(_left, _right, _format)
+/// The sum of the doubles two words hold, as the word of the exact sum rounded to a double. The backend gives its code: one instruction.
+pub fn double_add(_left, _right: s64) -> s64 {
+  ?primitive
 }
 
-extern c fn strata_float_sub(_left, _right, _format: s64) -> s64
-
-/// The difference of two floats, rounded to a format; a panic when it is not finite.
-pub fn runtime_float_sub(_left, _right, _format: s64) -> s64 {
-  strata_float_sub(_left, _right, _format)
+/// The difference of the doubles two words hold, rounded to a double. The backend gives its code.
+pub fn double_sub(_left, _right: s64) -> s64 {
+  ?primitive
 }
 
-extern c fn strata_float_mul(_left, _right, _format: s64) -> s64
-
-/// The product of two floats, rounded to a format; a panic when it is not finite.
-pub fn runtime_float_mul(_left, _right, _format: s64) -> s64 {
-  strata_float_mul(_left, _right, _format)
+/// The product of the doubles two words hold, rounded to a double. The backend gives its code.
+pub fn double_mul(_left, _right: s64) -> s64 {
+  ?primitive
 }
 
-extern c fn strata_float_div(_left, _right, _format: s64) -> s64
-
-/// The quotient of two floats, rounded to a format; a panic when it is not finite.
-pub fn runtime_float_div(_left, _right, _format: s64) -> s64 {
-  strata_float_div(_left, _right, _format)
+/// The quotient of the doubles two words hold, rounded to a double. The backend gives its code.
+pub fn double_div(_left, _right: s64) -> s64 {
+  ?primitive
 }
 
-extern c fn strata_float_neg(_value: s64) -> s64
-
-/// A float negated.
-pub fn runtime_float_neg(_value: s64) -> s64 {
-  strata_float_neg(_value)
+/// Whether the double one word holds is below the other's. The backend gives its code.
+pub fn double_less(_left, _right: s64) -> Bool {
+  ?primitive
 }
 
-extern c fn strata_float_less(_left, _right: s64) -> s64
-
-/// Whether a float is below another: 1 or 0.
-pub fn runtime_float_less(_left, _right: s64) -> s64 {
-  strata_float_less(_left, _right)
+/// Whether the double one word holds is at most the other's. The backend gives its code.
+pub fn double_at_most(_left, _right: s64) -> Bool {
+  ?primitive
 }
 
-extern c fn strata_float_less_or_equal(_left, _right: s64) -> s64
-
-/// Whether a float is at most another: 1 or 0.
-pub fn runtime_float_less_or_equal(_left, _right: s64) -> s64 {
-  strata_float_less_or_equal(_left, _right)
+/// The double a word holds rounded to the nearest f32, ties to even, held as a double. The backend gives its code.
+pub fn double_as_f32(_value: s64) -> s64 {
+  ?primitive
 }
 
-extern c fn strata_float_round(_value, _format: s64) -> s64
+/// The double a word holds rounded to the nearest f16, held as a double. The backend gives its code.
+pub fn double_as_f16(_value: s64) -> s64 {
+  ?primitive
+}
 
-/// A float rounded to a format, or -1 for one past the format's range.
-pub fn runtime_float_round(_value, _format: s64) -> s64 {
-  strata_float_round(_value, _format)
+/// The double a word holds rounded to the nearest bf16, held as a double. The backend gives its code.
+pub fn double_as_bf16(_value: s64) -> s64 {
+  ?primitive
 }
 
 extern c fn strata_float_mantissa(_value: s64) -> s64

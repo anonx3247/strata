@@ -160,6 +160,13 @@ use backend.mir.{
   ShiftRightUnsigned,
   DivideSigned,
   DivideUnsigned,
+  FloatAdd,
+  FloatSubtract,
+  FloatMultiply,
+  FloatDivide,
+  FloatLess,
+  FloatLessOrEqual,
+  FloatRounded,
   Equal,
   LessSigned,
   LessOrEqualSigned,
@@ -5163,6 +5170,12 @@ fn lower_primitive(
   if name == "word_of" || name == "value_of" {
     return word(b: mut f.builder, operation: Same(first))
   }
+  match double_primitive(mut f, name, values) {
+    Some(value) => {
+      return value
+    },
+    None => {},
+  }
   match integer_primitive(name) {
     Some(call) => match call {
       SameWord => word(b: mut f.builder, operation: Same(first)),
@@ -5294,6 +5307,57 @@ fn lower_primitive(
       constant(b: mut f.builder, value: 0)
     },
   }
+}
+
+/// The code of one of core's double primitives (`double_add`, `double_less`, `double_as_f32`, …): an instruction on the doubles words hold. None for another name.
+fn double_primitive(
+  mut f: Frame,
+  name: String,
+  values: []ValueIndex,
+) -> ValueIndex? {
+  left := values.get(0) or ValueIndex(0)
+  right := values.get(1) or ValueIndex(0)
+  operator: ArithmeticOperator? = if name == "double_add" {
+    FloatAdd
+  } else if name == "double_sub" {
+    FloatSubtract
+  } else if name == "double_mul" {
+    FloatMultiply
+  } else if name == "double_div" {
+    FloatDivide
+  } else {
+    None
+  }
+  match operator {
+    Some(chosen) => {
+      return operate(mut f, operator: chosen, left, right)
+    },
+    None => {},
+  }
+  comparison: Comparison? = if name == "double_less" {
+    FloatLess
+  } else if name == "double_at_most" {
+    FloatLessOrEqual
+  } else {
+    None
+  }
+  match comparison {
+    Some(chosen) => {
+      bit := compare(mut f, comparison: chosen, left, right)
+      return word(b: mut f.builder, operation: BitWord(bit))
+    },
+    None => {},
+  }
+  format := if name == "double_as_f16" {
+    16
+  } else if name == "double_as_bf16" {
+    17
+  } else if name == "double_as_f32" {
+    32
+  } else {
+    return None
+  }
+  word(b: mut f.builder, operation: FloatRounded { value: left, format })
 }
 
 /// Whether a C function of the runtime gives an `Int` the caller holds.
