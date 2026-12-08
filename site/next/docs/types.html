@@ -56,21 +56,18 @@ console.print(f"{y**2}") // "1/9"</pre>
 <p>These bit lengths are useful for bit-packing records, which we'll see next.</p>
 
 <h2 id="collections">Collections</h2>
-<p>Strata has 3 list-like types, in almost all cases what you
-want is a simple <code>List[T]</code> noted <code>[]T</code>. This is a variable length array which
-auto-reallocates with a given capacity. For performance however you may prefer
-an array, whose length does not change, with it either only known at runtime: <code>[..]T</code>,
-or known at compile time, e.g. <code>[n]T</code>.</p>
+<p>Strata has three list-like types. In almost all cases you want a list, <code>[]T</code>. It's a variable-length array that grows its capacity as needed.</p>
+<p>For performance, though, you may prefer an array, whose length doesn't change: either known only at run time, <code>[..]T</code>, or at compile time, <code>[n]T</code>.</p>
 <p>As a rule of thumb:</p>
 <ul>
-<li>if the size changes over time, use <code>[]T</code>,</li>
-<li>if it doesn't change over time, use <code>[..]T</code>,</li>
-<li>if you know the size at compile time, use <code>[n]T</code>.</li>
+<li>if the length changes, use <code>[]T</code>,</li>
+<li>if it doesn't, use <code>[..]T</code>,</li>
+<li>if you know it at compile time, use <code>[n]T</code>.</li>
 </ul>
-<p>You can also define dictionaries (hash-maps), and sets (also a hashmap underneath).</p>
-<pre class="strata">names: []String = ["ada", "grace"]          // List[String]
-origin: [3]f64 = [0.0, 0.0, 0.0]            // Array[f64, 3], stored inline
-samples: [..]u8 = files.read_bytes(path)!   // Array[u8], length known at run time
+<p>There are also dictionaries (hash maps), <code>Dict[K, V]</code>, and sets, <code>Set[T]</code>, which are hash maps underneath.</p>
+<pre class="strata">names: []String = ["ada", "grace"]
+origin: [3]f64 = [0.0, 0.0, 0.0]
+samples: [..]u8 = files.read_bytes(path)!
 ages: Dict[String, Int] = {"ada": 36, "grace": 85}
 ids: Set[Int] = {3423, 23423435, 88798}</pre>
 
