@@ -1629,7 +1629,9 @@ pub fn trait_method_calls(mut walk: Walk, key: String) -> Calls? {
         unknown: None,
       }
       match home.top.form {
-        tree.Contract { methods, .. } => match methods.get(wrap_usize(home.method)) {
+        tree.Contract { methods, .. } => match methods.get(
+          wrap_usize(home.method),
+        ) {
           Some(method) => match method.form {
             Function { body, .. } => match body {
               Some(written) => scan_calls(
@@ -2176,7 +2178,7 @@ fn eval_call(
   )
   mut place := 0
   for parameter in signature.parameters {
-    value: Int? = match parameter.id {
+    value := match parameter.id {
       Some(id) => {
         mut given: Int? = None
         mut at := 0

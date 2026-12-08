@@ -793,9 +793,7 @@ fn open_module(
           },
         }
         if whole_path && written.names is None {
-          name := written.alias or {
-            module.path.last() or module.package
-          }
+          name := written.alias or { module.path.last() or module.package }
           if aliases.contains(name) {
             mut problems.push(
               Problem {

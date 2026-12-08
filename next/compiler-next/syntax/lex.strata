@@ -509,7 +509,7 @@ fn read_token(
   after_dot: Bool,
 ) -> Read ! LexError {
   byte := bytes.get(position) or 0
-  next: u8? = bytes.get(position + 1)
+  next := bytes.get(position + 1)
   match conflict_marker(bytes, position) {
     Some(marker) => return marker,
     None => (),
@@ -571,7 +571,7 @@ fn conflict_marker(bytes: []u8, position: usize) -> Read? {
       return None
     }
   }
-  after: u8? = bytes.get(position + 7)
+  after := bytes.get(position + 7)
   ends := after == None || after == Some(10) || after == Some(13)
   if !(after == Some(32) || byte == 61 && ends) {
     return None
@@ -804,7 +804,7 @@ fn read_number(
   integer_only: Bool,
 ) -> Read ! LexError {
   malformed := LexError { position: start, message: "a malformed number" }
-  second: u8? = bytes.get(start + 1)
+  second := bytes.get(start + 1)
   if byte_is(bytes, position: start, value: 48)
     && (second == Some(120) || second == Some(98)) {
     base := if second == Some(120) {
@@ -843,7 +843,7 @@ fn read_number(
     }
     if byte_is(bytes, position, value: 101)
       || byte_is(bytes, position, value: 69) {
-      sign: u8? = bytes.get(position + 1)
+      sign := bytes.get(position + 1)
       mut index := if sign == Some(43) || sign == Some(45) {
         position + 2
       } else {

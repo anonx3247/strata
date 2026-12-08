@@ -29,7 +29,7 @@ pub fn package_name(_toml: String) -> String? {
         if value.byte_len() >= 2
           && value.starts_with("\"")
           && value.ends_with("\"") {
-          return Some(value.slice(from: 1, to: value.byte_len() - 1))
+          return value.slice(from: 1, to: value.byte_len() - 1)
         }
       }
     }

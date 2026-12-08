@@ -272,7 +272,7 @@ fn plain(_place: String) -> String {
   if !_place.starts_with("impl ") {
     return _place
   }
-  rest: String = _place.slice(from: 5, to: _place.byte_len())
+  rest := _place.slice(from: 5, to: _place.byte_len())
   parts := rest.split(" for ")
   parts.last() or rest
 }

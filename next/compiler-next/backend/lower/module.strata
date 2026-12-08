@@ -3604,7 +3604,10 @@ fn lower_form(
           Some(input) => input.type_,
           None => None,
         }
-        given := givens.get(wrap_usize(index)) or constant(b: mut f.builder, value: 0)
+        given := givens.get(wrap_usize(index)) or constant(
+          b: mut f.builder,
+          value: 0,
+        )
         kind := kind_read(mut l, type_: input_type)
         routine := copy_address(mut l, mut f, kind)
         made := foreign_call(
@@ -7160,7 +7163,9 @@ fn enter(mut l: Lowering, instance: Instance) {
   l.function = key_text(Key {
     module: instance.home.module,
     id: match instance.home.top.form {
-      Impl { methods, .. } => match methods.get(wrap_usize(instance.home.method)) {
+      Impl { methods, .. } => match methods.get(
+        wrap_usize(instance.home.method),
+      ) {
         Some(method) => method.id,
         None => instance.home.top.id,
       },
@@ -9435,7 +9440,7 @@ fn leave_copying(
   mut position: usize = 0
   for binder in changed {
     kind_ := f.kinds.get(binder) or Plain
-    saved_slot: SlotIndex? = saved.get(position)
+    saved_slot := saved.get(position)
     position += 1
     if kind_ is Counted && saved_slot is Some(_) {
       before_slot := saved_slot or SlotIndex(0)

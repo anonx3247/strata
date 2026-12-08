@@ -5980,7 +5980,7 @@ fn lambda(
   mut nodes: []Parameter = []
   mut declared: []FunctionParameter = []
   for parameter in parameters {
-    known: FunctionParameter? = wanted.get(nodes.len())
+    known := wanted.get(nodes.len())
     typed := match parameter.type_ {
       Some(written_type) => {
         given := type_node(mut state, written: written_type)
@@ -7240,7 +7240,7 @@ fn pattern_node(
       },
     },
     WrittenListPattern { elements, rest } => {
-      element: Type? = match top(state, declared: expected) {
+      element := match top(state, declared: expected) {
         TypeNamed { key, arguments } => if key == state.core.list {
           arguments.get(0)
         } else {
@@ -9845,8 +9845,8 @@ fn has_zero(state: State, declared: Type, depth: Int) -> Bool {
         return true
       }
       if key == keys.result {
-        success: Type = arguments.get(0) or whole
-        failure: Type = arguments.get(1) or whole
+        success := arguments.get(0) or whole
+        failure := arguments.get(1) or whole
         return has_zero(state, declared: success, depth: depth + 1)
           || has_empty_member(state, declared: failure)
       }

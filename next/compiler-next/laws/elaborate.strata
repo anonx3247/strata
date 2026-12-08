@@ -285,7 +285,7 @@ pub fn refusal_failures(_folder: String, cap disk: Files) -> []String {
   mut failures: []String = []
   for source in sources_in(_folder, cap disk) {
     first_line := source.text.split("\n").get(0) or ""
-    expected: String = if first_line.starts_with("// expect: ") {
+    expected := if first_line.starts_with("// expect: ") {
       first_line.slice(from: 11, to: first_line.byte_len())
     } else {
       ""
@@ -1224,7 +1224,7 @@ integration test stds_first_modules_elaborate_and_the_samples_that_use_them(
   mut failures: []String = []
   for source in sources_in("../elaborate_samples/with_std", cap disk) {
     first_line := source.text.split("\n").get(0) or ""
-    expected: String = if first_line.starts_with("// expect: ") {
+    expected := if first_line.starts_with("// expect: ") {
       first_line.slice(from: 11, to: first_line.byte_len())
     } else {
       ""
