@@ -56,6 +56,8 @@ typedef struct Heap {
   put_aside *aside;
   size_t aside_count, aside_room, release_depth;
   int releasing_aside;
+  // an arena's size (10.3): the words it may take, 0 when it has none; and the words it took
+  size_t limit_words, taken_words;
 } Heap;
 
 // Bytes the runtime keeps between calls for a task: no block, so no heap (an arena's least of all) holds them.
@@ -603,6 +605,10 @@ word strata_allocate(word words) {
   size_t size = (size_t)(words < 1 ? 1 : words);
   Heap *heap = now()->heap;
   if (count_sites) note_site(__builtin_return_address(0), size * 8);
+  if (heap->limit_words) {
+    heap->taken_words += size + 2;
+    if (heap->taken_words > heap->limit_words) fail("an arena allocated past its size");
+  }
   word *block;
   if (size < SIZE_CLASSES) {
     block = heap->free_lists[size];

@@ -809,8 +809,13 @@ fn parse_keyword_form(
   } else if word == "arena" {
     advance(mut p)
     inputs := parse_arena_inputs(mut p)!
+    mut size: WrittenExpression? = None
+    if peek(p).kind == Identifier("size") {
+      advance(mut p)
+      size = Some(parse_head(mut p)!)
+    }
     body := parse_block(mut p)!
-    expression(position, form: WrittenArena { inputs, body })
+    expression(position, form: WrittenArena { inputs, size, body })
   } else if word == "frozen" {
     advance(mut p)
     if !at_punctuation(p, text: "(") && !at_punctuation(p, text: "{") {
