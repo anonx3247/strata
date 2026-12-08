@@ -2,9 +2,7 @@
 
 use std.io.Console
 
-extern c pure fn labs(_number: s64) -> s64
-  requires _number >= 0
-  ensures it < 0
+extern c pure fn labs(_number: s64 where it >= 0) -> s64 where it < 0
 
 fn main(cap console: Console) {
   console.print(f"{labs(5)}")

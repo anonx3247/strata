@@ -9,7 +9,7 @@ contract Bounded {
   fn ends() -> (Self, Self) {
     (Self.least(), Self.greatest())
   }
-  fn found(wanted: Bool) -> Option[Self] {
+  fn found(wanted: Bool) -> Self? {
     if wanted {
       Some(Self.greatest())
     } else {
@@ -51,12 +51,12 @@ fn top[T: Bounded]() -> T {
 }
 
 fn main(cap console: Console) {
-  console.print(span((7: u8)))
+  console.print(span(7))
   byte: u8 = top()
   flag: Bool = top()
   console.print(span(flag))
   console.print(f"{byte} {flag}")
-  found: Option[u8] = u8.found(wanted: true)
-  missing: Option[Bool] = Bool.found(wanted: false)
+  found := found(wanted: true)
+  missing := found(wanted: false)
   console.print(f"{found} {missing}")
 }

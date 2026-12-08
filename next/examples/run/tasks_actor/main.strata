@@ -11,7 +11,7 @@ fn main(cap console: Console) {
   scope {
     (counter, server) := actor(
       initial: 0,
-      update: (count: Int, request: Request) -> match request {
+      update: (count, request) -> match request {
         Add(amount) => count + amount,
         Get(reply) => {
           reply.send(count)
@@ -19,7 +19,7 @@ fn main(cap console: Console) {
         },
       },
     )
-    final := spawn server.run()
+    final: Task[Int] = spawn server.run()
     for amount in 1..5 {
       counter.send(Add(amount)) except break
     }

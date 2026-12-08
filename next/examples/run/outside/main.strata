@@ -4,7 +4,7 @@ use std.io.{Console, IoError}
 use std.fs.Files
 use std.process.Process
 
-fn checked(done: Result[(), IoError], what: String) -> Result[(), String] {
+fn checked(done: () ! IoError, what: String) -> () ! String {
   match done {
     Ok(_) => (),
     Err(problem) => f"{what}: {problem.message}",
@@ -15,7 +15,7 @@ fn main(
   cap console: Console,
   cap disk: Files,
   cap process: Process,
-) -> Result[(), String] {
+) -> () ! String {
   console.print_error("starting")
   console.print(f"{process.variable("NEXT_NO_SUCH_VARIABLE") is None}")
   console.print(f"{process.variable("HOME") is Some(_)}")
@@ -24,7 +24,10 @@ fn main(
     f"{disk.is_folder(".next/outside")} {disk.exists(".next/outside/bytes")}",
   )
   checked(
-    done: disk.write_bytes(path: ".next/outside/bytes", contents: [0, 200, 255]),
+    done: disk.write_bytes(
+      path: ".next/outside/bytes",
+      contents: [0, 200, 255],
+    ),
     what: "write_bytes",
   )!
   console.print(f"{disk.exists(".next/outside/bytes")}")
