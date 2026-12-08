@@ -55,6 +55,13 @@ console.print(f"{y**2}") // "1/9"</pre>
 </ul>
 <p>These bit lengths are useful for bit-packing records, which are our next subject.</p>
 
+<h2 id="collections">Collections</h2>
+<p class="todo">[YOU: lists, fixed-length arrays, arrays with a run-time length, dictionaries]</p>
+<pre class="strata">names: []String = ["ada", "grace"]          // List[String]
+origin: [3]f64 = [0.0, 0.0, 0.0]            // Array[f64, 3], stored inline
+samples: [..]u8 = files.read_bytes(path)!   // Array[u8], length known at run time
+ages: Dict[String, Int] = {"ada": 36, "grace": 85}</pre>
+
 <h2 id="records">Records</h2>
 <p>Records, also called structs in other languages, group a few values together and give them names, for example:</p>
 <pre class="strata">type Point = { x: f64 = 0.0, pub y: f64 = 0.0 }</pre>
