@@ -6,6 +6,7 @@ use syntax.program.{Package, Report, Unplaced, without_place}
 use backend.mir.{Program, well_formed, first_misfit}
 use backend.lower.{lower_program, lower_tests, LoweredTest}
 use backend.mir.count.counted_program
+use backend.mir.shared.shared_routines
 use backend.llvm.text.llvm_text
 use backend.llvm.link.link
 
@@ -21,7 +22,7 @@ pub fn build_llvm(
   cap process: Process,
 ) -> () ! []Report {
   lowered := match lower_program(packages, left_out, checks_invariants) {
-    Ok(found) => counted_program(found),
+    Ok(found) => counted_program(shared_routines(found)),
     Err(problems) => {
       mut messages: []Report = []
       for problem in problems {
@@ -63,7 +64,7 @@ pub fn build_tests_llvm(
     },
   }
   match write_and_link(
-    lowered: counted_program(lowered.program),
+    lowered: counted_program(shared_routines(lowered.program)),
     runtime_path,
     output,
     checks_mir,

@@ -1,0 +1,242 @@
+//! Sharing routines (identical code folding): instances of generics for types of one layout lower to the same code, and one routine serves them all. Two routines are one when their code is the same once each name in it is that of its class, and each routine's own name is left out; classes merge until none changes, so release routines of recursive types merge too.
+
+use backend.mir.{
+  Program,
+  Routine,
+  BasicBlock,
+  Instruction,
+  Operation,
+  Kind,
+  Plain,
+  Counted,
+  FunctionAddress,
+  Unique,
+  CallNamed,
+  Drop,
+  Release,
+}
+use backend.mir.text.routine_lines
+use backend.mir.model.{World, Ignored, run, agree}
+
+/// The name each routine of `program` is shared under, for the routines shared under another's: the first routine of its class, the entry before any.
+pub fn shared_names(program: Program) -> Dict[String, String] {
+  mut names: Dict[String, String] = Dict {}
+  mut changed := true
+  while changed {
+    changed = false
+    mut seen: Dict[String, String] = Dict {}
+    for function in ordered(program) {
+      if !names.contains(function.name) {
+        key := code_key(renamed(routine: function, names, own: ""))
+        match seen.get(key) {
+          Some(first) => {
+            mut names.insert(key: function.name, value: first)
+            changed = true
+          },
+          None => {
+            mut seen.insert(key, value: function.name)
+          },
+        }
+      }
+    }
+  }
+  names
+}
+
+/// The program with each routine shared under another's left out, and every name in the rest that of its class.
+pub fn shared_routines(_program: Program) -> Program {
+  names := shared_names(program: _program)
+  if names.len() == 0 {
+    return _program
+  }
+  mut functions: []Routine = []
+  for function in _program.functions {
+    if !names.contains(function.name) {
+      mut functions.push(renamed(routine: function, names, own: function.name))
+    }
+  }
+  Program {
+    functions,
+    externs: _program.externs,
+    texts: _program.texts,
+    entry: _program.entry,
+  }
+}
+
+/// The routines of a program, the entry first.
+fn ordered(program: Program) -> []Routine {
+  mut found: []Routine = []
+  for function in program.functions {
+    if function.name == program.entry {
+      mut found.push(function)
+    }
+  }
+  for function in program.functions {
+    if function.name != program.entry {
+      mut found.push(function)
+    }
+  }
+  found
+}
+
+/// The class of the routine `name`: the name it is shared under, followed to its end.
+pub fn class_of(names: Dict[String, String], name: String) -> String {
+  mut current := name
+  mut steps: usize = 0
+  while steps <= names.len() {
+    match names.get(current) {
+      Some(next) => {
+        current = next
+      },
+      None => {
+        return current
+      },
+    }
+    steps += 1
+  }
+  current
+}
+
+/// A routine's code as one text, its own name included.
+fn code_key(_routine: Routine) -> String {
+  mut lines: []String = []
+  routine_lines(_routine, mut lines)
+  join(parts: lines, separator: "\n")
+}
+
+/// A name in `routine` (named `current`) as its class has it; its own name as `own`.
+fn name_in(names: Dict[String, String], current, own, name: String) -> String {
+  found := class_of(names, name)
+  if found == class_of(names, name: current) {
+    own
+  } else {
+    found
+  }
+}
+
+fn kind_in(
+  names: Dict[String, String],
+  current, own: String,
+  kind: Kind,
+) -> Kind {
+  match kind {
+    Plain => Plain,
+    Counted { release } => Counted {
+      release: name_in(names, current, own, name: release),
+    },
+  }
+}
+
+fn operation_in(
+  names: Dict[String, String],
+  current, own: String,
+  operation: Operation,
+) -> Operation {
+  match operation {
+    FunctionAddress(function) => FunctionAddress(
+      name_in(names, current, own, name: function),
+    ),
+    Unique { value, copy } => Unique {
+      value,
+      copy: name_in(names, current, own, name: copy),
+    },
+    CallNamed { function, arguments } => CallNamed {
+      function: name_in(names, current, own, name: function),
+      arguments,
+    },
+    Drop { value, release } => Drop {
+      value,
+      release: name_in(names, current, own, name: release),
+    },
+    Release { value, release } => Release {
+      value,
+      release: name_in(names, current, own, name: release),
+    },
+    _ => operation,
+  }
+}
+
+/// `routine` named `own`, each routine it names named as its class, and itself as `own`.
+pub fn renamed(
+  routine: Routine,
+  names: Dict[String, String],
+  own: String,
+) -> Routine {
+  current := routine.name
+  mut blocks: []BasicBlock = []
+  for block in routine.blocks {
+    mut instructions: []Instruction = []
+    for instruction in block.instructions {
+      mut instructions.push(
+        Instruction {
+          defines: instruction.defines,
+          gives: instruction.gives,
+          operation: operation_in(
+            names,
+            current,
+            own,
+            operation: instruction.operation,
+          ),
+        },
+      )
+    }
+    mut blocks.push(BasicBlock { instructions, end: block.end })
+  }
+  mut value_kinds: []Kind = []
+  for kind in routine.value_kinds {
+    mut value_kinds.push(kind_in(names, current, own, kind))
+  }
+  mut slot_kinds: []Kind = []
+  for kind in routine.slot_kinds {
+    mut slot_kinds.push(kind_in(names, current, own, kind))
+  }
+  Routine {
+    name: own,
+    parameters: routine.parameters,
+    result: routine.result,
+    values: routine.values,
+    slots: routine.slots,
+    blocks,
+    value_kinds,
+    slot_kinds,
+    result_kind: kind_in(names, current, own, kind: routine.result_kind),
+    by_hand: routine.by_hand,
+    lends: routine.lends,
+    kept: routine.kept,
+    uncounted: routine.uncounted,
+  }
+}
+
+/// A shared routine's code is the code each routine of its class had: each routine of the program, renamed to its class, is a routine of the shared program.
+law shared_routine_is_each_code(program: Program, routine: Routine)
+  requires program.functions.contains(routine)
+  holds shared_routines(program).functions.contains(
+    renamed(
+      routine,
+      names: shared_names(program),
+      own: class_of(names: shared_names(program), name: routine.name),
+    ),
+  )
+  by ?proof_of_shared_routine_is_each_code
+
+/// Sharing changes no result: the shared program and the program agree.
+law sharing_keeps_results(
+  program: Program,
+  world: World,
+  steps: Int where it >= 0,
+)
+  holds agree(
+    first: run(
+      program: shared_routines(program),
+      world,
+      counts: Ignored,
+      steps,
+    ),
+    second: run(program, world, counts: Ignored, steps),
+  )
+  by ?proof_of_sharing_keeps_results
+
+/// The entry is never shared under another routine.
+law entry_kept(program: Program)
+  holds !shared_names(program).contains(program.entry)
+  by ?proof_of_entry_kept
