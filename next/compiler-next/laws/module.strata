@@ -466,7 +466,7 @@ pub fn follows_convention(
 ) -> Bool {
   for definition in member.module.definitions {
     if definition.id == declared.definition {
-      is_type := match nodes(definition).get(declared.node) {
+      is_type := match nodes(definition).get(wrap_usize(declared.node)) {
         Some(DefinitionNode(inner)) => inner.id == declared.id
           && (inner.form is TypeDefinition { .. }
             || inner.form is Contract { .. }),
@@ -1302,7 +1302,7 @@ fn definition_problems(
   }
   for key in module.local_names.keys() {
     if key.definition == definition.id {
-      named_node: Node? = ordered.get(key.node)
+      named_node := ordered.get(key.node)
       valid := match named_node {
         Some(StatementNode(_)) => true,
         Some(PatternNode(_)) => true,

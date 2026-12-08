@@ -484,7 +484,7 @@ pub fn is_written_name(_name: String) -> Bool {
 pub fn find_local(state: State, name: String) -> LocalBinding? {
   mut index := state.locals.len().to_int() - 1
   while index >= 0 {
-    match state.locals.get(index) {
+    match state.locals.get(wrap_usize(index)) {
       Some(binding) => if binding.name == name {
         return binding
       },
@@ -557,7 +557,7 @@ fn is_upper(_byte: Int) -> Bool {
 pub fn narrow(mut state: State, fact: Fact) {
   mut index := state.locals.len().to_int() - 1
   while index >= 0 {
-    match state.locals.get(index) {
+    match state.locals.get(wrap_usize(index)) {
       Some(binding) => if binding.binder == fact.binder {
         mut state.locals.push(
           LocalBinding { ...binding, type_: fact.narrowed, narrowing: true },

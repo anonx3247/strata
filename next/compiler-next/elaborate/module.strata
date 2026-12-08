@@ -490,7 +490,7 @@ fn folder_path(edges: []FolderEdge, start, goal: []String) -> ([][]String)? {
   while next_way < ways.len() {
     way := ways.get(next_way) or []
     next_way += 1
-    last := way.get(way.len().to_int() - 1) or start
+    last := way.last() or start
     if last == goal {
       return way
     }
@@ -786,7 +786,7 @@ fn open_module(
             }
           },
           None => if !whole_path {
-            match written.path.get(written.path.len().to_int() - 1) {
+            match written.path.last() {
               Some(last) => mut wanted.push(
                 (last, written.alias, written.position),
               ),
@@ -795,9 +795,7 @@ fn open_module(
           },
         }
         if whole_path && written.names is None {
-          name := written.alias or {
-            module.path.get(module.path.len().to_int() - 1) or module.package
-          }
+          name := written.alias or { module.path.last() or module.package }
           if aliases.contains(name) {
             mut problems.push(
               Problem {
@@ -1110,7 +1108,7 @@ fn prelude_of(
           mut names.insert(key: name, value: entry)
         }
       }
-      match module.path.get(module.path.len().to_int() - 1) {
+      match module.path.last() {
         Some(last) => mut aliases.insert(
           key: last,
           value: ModuleAlias { module, source: None },
@@ -1914,7 +1912,7 @@ fn method_name_clashes(
         _ => every_contract_impl,
       }
       for second in candidates {
-        match world.impls.get(second) {
+        match world.impls.get(wrap_usize(second)) {
           Some(right) => {
             later := if first < second {
               right
@@ -2023,7 +2021,7 @@ fn instances_meet(
   }
   mut place := 0
   for argument in left.arguments {
-    other := right.arguments.get(place) or argument
+    other := right.arguments.get(wrap_usize(place)) or argument
     if !types.unify(
       solver: mut trial,
       world,

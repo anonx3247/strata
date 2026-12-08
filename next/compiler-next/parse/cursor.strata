@@ -197,7 +197,7 @@ fn end_position(_p: Parser) -> usize {
   if _p.tokens.len() == 0 {
     0
   } else {
-    (_p.tokens.get(_p.tokens.len().to_int() - 1) or Token {
+    (_p.tokens.last() or Token {
       kind: End,
       position: 0,
       length: 0,

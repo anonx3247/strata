@@ -341,11 +341,11 @@ impl String {
     value_of(length_of(self))
   }
   /// The byte at an offset inside the text.
-  pub fn byte_at[I: Integer](self, _offset: I) -> u8 {
-    offset := int_word(_offset.to_int())
-    if offset < 0 || offset >= length_of(self) {
+  pub fn byte_at(self, _offset: usize) -> u8 {
+    if _offset >= self.byte_len() {
       _ := runtime_fail(2)
     }
+    offset := word_of(_offset)
     value_of(runtime_load_byte(address: bytes_of(self), offset))
   }
   pub fn bytes(self) -> []u8 {
@@ -361,12 +361,12 @@ impl String {
     found
   }
   /// The bytes from `from` up to `to`.
-  pub fn slice[I: Integer](self, from, to: I) -> String {
-    from_ := int_word(from.to_int())
-    to_ := int_word(to.to_int())
-    if from_ < 0 || to_ < from_ || to_ > length_of(self) {
+  pub fn slice(self, from, to: usize) -> String {
+    if to < from || to > self.byte_len() {
       _ := runtime_fail(3)
     }
+    from_ := word_of(from)
+    to_ := word_of(to)
     part(text: self, from: from_, to: to_)
   }
   pub fn contains(self, _part: String) -> Bool {

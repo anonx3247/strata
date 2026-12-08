@@ -83,13 +83,17 @@ pub fn stamped_origin(_origin: Origin) -> String {
 pub fn hex(_value: Int) -> String {
   digits := "0123456789abcdef"
   if _value < 16 {
-    return digits.slice(from: _value, to: _value + 1)
+    return digits.slice(from: wrap_usize(_value), to: wrap_usize(_value + 1))
   }
   mut text := ""
   mut rest := _value
   while rest > 0
     decreases rest {
-    text = digits.slice(from: rest % 16, to: rest % 16 + 1) + text
+    text = digits.slice(
+      from: wrap_usize(rest % 16),
+      to: wrap_usize(rest % 16 + 1),
+    )
+      + text
     rest /= 16
   }
   text

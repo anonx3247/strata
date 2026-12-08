@@ -1638,7 +1638,9 @@ pub fn trait_method_calls(mut walk: Walk, key: String) -> Calls? {
         unknown: None,
       }
       match home.top.form {
-        tree.Contract { methods, .. } => match methods.get(home.method) {
+        tree.Contract { methods, .. } => match methods.get(
+          wrap_usize(home.method),
+        ) {
           Some(method) => match method.form {
             Function { body, .. } => match body {
               Some(written) => scan_calls(
@@ -2191,7 +2193,7 @@ fn eval_call(
   )
   mut place := 0
   for parameter in signature.parameters {
-    value: Int? = match parameter.id {
+    value := match parameter.id {
       Some(id) => {
         mut given: Int? = None
         mut at := 0
@@ -2203,7 +2205,7 @@ fn eval_call(
         }
         given
       },
-      None => values.get(place),
+      None => values.get(wrap_usize(place)),
     }
     match value {
       Some(term) => if place < layout.parameters.len().to_int() {
@@ -2573,7 +2575,7 @@ fn guarded(mut walk: Walk, frame: Frame, term: Int) -> Int {
 
 /// The local the argument at `place` starts at.
 fn root_of_argument(arguments: []Argument, place: Int) -> Int? {
-  match arguments.get(place) {
+  match arguments.get(wrap_usize(place)) {
     Some(argument) => root_local(argument.value),
     None => None,
   }
@@ -4501,7 +4503,7 @@ pub fn trust_stored_hashes(mut walk: Walk, files: []PackageFiles) {
     for file in package.stored {
       mut index := 0
       for definition in file.stored.module.definitions {
-        match file.hashes.get(index) {
+        match file.hashes.get(wrap_usize(index)) {
           Some(held) => {
             key := key_text(Key { module: file.stored.path, id: definition.id })
             mut walk.interface_hashes.insert(

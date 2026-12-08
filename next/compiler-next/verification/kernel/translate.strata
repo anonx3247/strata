@@ -1871,7 +1871,7 @@ fn value_inside(
           function: "prepend",
           arguments: [
             Name("Integer"),
-            Number(Int(text.byte_at(position))),
+            Number(Int(text.byte_at(wrap_usize(position)))),
             bytes,
           ],
         )
@@ -4991,7 +4991,7 @@ fn instance(
   methods := every_method.len().to_int() - inherited_methods
   for position in 0..whole.len() {
     binder := whole[position]
-    short: String = binder.0.slice(from: 5, to: binder.0.byte_len())
+    short := binder.0.slice(from: 5, to: binder.0.byte_len())
     match binder.1 {
       where position.to_int() >= methods => {
         name := f"{qualified(t, key)}.{short}@{target_text}"

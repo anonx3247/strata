@@ -909,7 +909,7 @@ fn last_part(_path: ModulePath) -> String {
   if _path.path.len() == 0 {
     _path.package
   } else {
-    _path.path.get(_path.path.len().to_int() - 1) or _path.package
+    _path.path.last() or _path.package
   }
 }
 

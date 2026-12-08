@@ -263,9 +263,9 @@ impl[T] []T {
     Some(last)
   }
   /// Sets the item at an index inside the list: where it is when nothing else holds the list or its buffer, else in a copy.
-  pub fn put[I: Integer](mut self, index: I where 0 <= it.to_int(), item: T)
-    requires index.to_int() < self.len().to_int() {
-    index_ := int_word(index.to_int())
+  pub fn put(mut self, index: usize, item: T)
+    requires index < self.len() {
+    index_ := word_of(index)
     if held_once(self) && held_once(self.buffer) {
       before: T = value_of(
         runtime_load(
@@ -281,13 +281,13 @@ impl[T] []T {
       )
       release(before)
     } else {
-      self = self.with_item(index: index.to_int(), item)
+      self = self.with_item(index, item)
     }
   }
   /// Puts an item at an index, moving the items from there on up by one.
-  pub fn insert[I: Integer](mut self, index: I, item: T) {
-    index_ := int_word(index.to_int())
-    if index_ < 0 || index_ > self.length {
+  pub fn insert(mut self, index: usize, item: T) {
+    index_ := word_of(index)
+    if index > self.len() {
       _ := runtime_fail(1)
     }
     mut made: []T = empty_list()
@@ -310,9 +310,9 @@ impl[T] []T {
     self = made
   }
   /// Takes the item at an index out, moving the items after it down by one.
-  pub fn remove[I: Integer](mut self, _index: I) {
-    index_ := int_word(_index.to_int())
-    if index_ < 0 || index_ >= self.length {
+  pub fn remove(mut self, _index: usize) {
+    index_ := word_of(_index)
+    if _index >= self.len() {
       _ := runtime_fail(1)
     }
     mut made: []T = empty_list()
@@ -334,11 +334,11 @@ impl[T] []T {
     self = made
   }
   /// The item at an index, if the list has one there.
-  pub fn get[I: Integer](self, _index: I) -> T? {
-    index_ := int_word(_index.to_int())
-    if index_ < 0 || index_ >= self.length {
+  pub fn get(self, _index: usize) -> T? {
+    if _index >= self.len() {
       return None
     }
+    index_ := word_of(_index)
     Some(
       value_of(
         runtime_load(
@@ -349,13 +349,9 @@ impl[T] []T {
     )
   }
   /// The list with one item set, in a buffer of its own.
-  pub fn with_item[I: Integer](
-    self,
-    index: I where 0 <= it.to_int(),
-    item: T,
-  ) -> []T
-    requires index.to_int() < self.len().to_int() {
-    index_ := int_word(index.to_int())
+  pub fn with_item(self, index: usize, item: T) -> []T
+    requires index < self.len() {
+    index_ := word_of(index)
     made := copied(list: self, count: self.length, room: self.length)
     before: T = value_of(
       runtime_load(address: word_of(made.buffer), offset: index_ + header_words),
@@ -819,7 +815,7 @@ impl[I: Integer, T] Index[I, T] for []T {
   }
   fn set(mut self, key: I where 0 <= it.to_int(), value: T)
     requires key.to_int() < self.len().to_int() {
-    mut self.put(index: key.to_int(), item: value)
+    mut self.put(index: index_within(key.to_int()), item: value)
   }
 }
 

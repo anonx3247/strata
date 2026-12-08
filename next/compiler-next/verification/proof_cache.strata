@@ -305,8 +305,8 @@ fn read_hash(mut _reader: Reader) -> String ! CacheError {
       return NotCanonical { at: place }
     }
     text = text
-      + digits.slice(from: byte / 16, to: byte / 16 + 1)
-      + digits.slice(from: byte % 16, to: byte % 16 + 1)
+      + digits.slice(from: wrap_usize(byte / 16), to: wrap_usize(byte / 16 + 1))
+      + digits.slice(from: wrap_usize(byte % 16), to: wrap_usize(byte % 16 + 1))
   }
   _reader.at = start + 16
   text

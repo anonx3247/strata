@@ -659,7 +659,7 @@ fn meets(
           _ => (),
         }
         for place in state.world.impls_of.get(implemented) or [] {
-          match state.world.impls.get(place) {
+          match state.world.impls.get(wrap_usize(place)) {
             Some(implementation) => {
               mut trial := solver
               instantiation := fresh_in(
@@ -982,7 +982,7 @@ fn impls_taking(
     None => return found,
   }
   for place in state.world.impls_of.get(method.contract_) or [] {
-    match state.world.impls.get(place) {
+    match state.world.impls.get(wrap_usize(place)) {
       Some(implementation) => match method_named(
         methods: implementation.methods,
         name,
@@ -1034,7 +1034,7 @@ fn impls_taking(
                     arguments: backwards,
                   )
                 } else {
-                  match info.parameters.get(operand_place) {
+                  match info.parameters.get(wrap_usize(operand_place)) {
                     Some(parameter) => substitute(
                       declared: parameter.type_,
                       arguments: backwards,
@@ -1048,7 +1048,7 @@ fn impls_taking(
                       mut solver,
                       world: state.world,
                       core: state.core,
-                      actual: operands.get(operand_place) or target,
+                      actual: operands.get(wrap_usize(operand_place)) or target,
                       expected: declared_wanted,
                     )
                   },
@@ -3725,7 +3725,7 @@ fn call_function(
         arguments: instantiation,
       )
       source := plan.sources.get(index) or -1
-      match arguments.get(source) {
+      match arguments.get(wrap_usize(source)) {
         Some(argument) => {
           if source < last_written {
             report(
@@ -4203,7 +4203,7 @@ fn plan_arguments(
         },
       }
       if chosen >= 0 && chosen < sources.len().to_int() {
-        if (sources.get(chosen) or -1) >= 0 {
+        if (sources.get(wrap_usize(chosen)) or -1) >= 0 {
           mut problems.push(
             PlanProblem {
               position: argument.position,
@@ -5113,7 +5113,7 @@ fn methods_of(
   }
   if only is None {
     for own in state.world.own_methods.get(name) or [] {
-      match state.world.impls.get(own.implementation) {
+      match state.world.impls.get(wrap_usize(own.implementation)) {
         Some(implementation) => match state.world.functions.get(own.method) {
           Some(info) => {
             mut solver := state.solver
@@ -5153,7 +5153,7 @@ fn methods_of(
   for contract_method in state.world.contract_methods.get(name) or [] {
     if only is None || only == Some(contract_method.contract_) {
       for place in state.world.impls_of.get(contract_method.contract_) or [] {
-        match state.world.impls.get(place) {
+        match state.world.impls.get(wrap_usize(place)) {
           Some(implementation) => {
             mut solver := state.solver
             match method_named(methods: implementation.methods, name) {
@@ -6044,7 +6044,7 @@ fn lambda(
   mut nodes: []Parameter = []
   mut declared: []FunctionParameter = []
   for parameter in parameters {
-    known: FunctionParameter? = wanted.get(nodes.len())
+    known := wanted.get(nodes.len())
     typed := match parameter.type_ {
       Some(written_type) => {
         given := type_node(mut state, written: written_type)
@@ -6340,7 +6340,7 @@ fn element_type(mut state: State, position: usize, iterable: Type) -> Type {
   places := (state.world.impls_of.get(state.core.iterable) or [])
     + (state.world.impls_of.get(state.core.iterator) or [])
   for place in places {
-    match state.world.impls.get(place) {
+    match state.world.impls.get(wrap_usize(place)) {
       Some(implementation) => {
         mut trial := state.solver
         instantiation := fresh_in(
@@ -7304,7 +7304,7 @@ fn pattern_node(
       },
     },
     WrittenListPattern { elements, rest } => {
-      element: Type? = match top(state, declared: expected) {
+      element := match top(state, declared: expected) {
         TypeNamed { key, arguments } => if key == state.core.list {
           arguments.get(0)
         } else {
@@ -8784,7 +8784,7 @@ fn spawned(
       message: "`spawn` is written inside a `scope` block of the same function, so that the task ends before the call does",
     )
   }
-  match state.arenas.get(state.arenas.len().to_int() - 1) {
+  match state.arenas.last() {
     Some(innermost) => if state.scopes == innermost.scopes {
       report(
         mut state,
@@ -9281,7 +9281,7 @@ fn frozen_block(
   mut bindings: []Pattern = []
   mut index := 0
   for name in names {
-    frozen_type := match frozen_types.get(index) {
+    frozen_type := match frozen_types.get(wrap_usize(index)) {
       Some(found) => found,
       None => variable(mut state),
     }
@@ -9909,8 +9909,8 @@ fn has_zero(state: State, declared: Type, depth: Int) -> Bool {
         return true
       }
       if key == keys.result {
-        success: Type = arguments.get(0) or whole
-        failure: Type = arguments.get(1) or whole
+        success := arguments.get(0) or whole
+        failure := arguments.get(1) or whole
         return has_zero(state, declared: success, depth: depth + 1)
           || has_empty_member(state, declared: failure)
       }
@@ -10328,7 +10328,7 @@ fn widen(mut state: State, branch: Expression, declared: Type) {
     Some(placeholder) => match placeholder.form {
       tree.Atom { id } => {
         place := id - 1
-        own := state.slots.get(place) or return
+        own := state.slots.get(wrap_usize(place)) or return
         if is_never(state, declared: own) {
           return
         }

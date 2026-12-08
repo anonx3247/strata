@@ -385,11 +385,11 @@ fn function_interface(
             mut index := state.next_node - 2
             mut place := elements.len().to_int() - 1
             while place >= 0 {
-              match result_names.get(place) {
+              match result_names.get(wrap_usize(place)) {
                 Some(name) => name_node(mut state, index, name),
                 None => (),
               }
-              match elements.get(place) {
+              match elements.get(wrap_usize(place)) {
                 Some(element) => {
                   index -= walk.size(walk.ExpressionNode(element))
                 },

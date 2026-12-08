@@ -45,7 +45,7 @@ law values_have_their_types(
   declared: Expression,
 )
   requires evaluates(run, definition, node)
-    && match nodes(definition).get(node) {
+    && match nodes(definition).get(wrap_usize(node)) {
       Some(found) => stored_type(found) == Some(declared),
       None => false,
     }
