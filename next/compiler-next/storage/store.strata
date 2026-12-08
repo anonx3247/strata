@@ -164,7 +164,7 @@ pub fn read_module_file(
   start := preamble_length() - 32
   mut bytes: []u8 = []
   mut digest: []u8 = []
-  mut index := 0
+  mut index: usize = 0
   for byte in given {
     if index >= start && index < start + 32 {
       mut digest.push(byte)
@@ -227,7 +227,7 @@ pub fn write_cache_with(
   }
   start := preamble_length() - 32
   mut content: []u8 = []
-  mut index := 0
+  mut index: usize = 0
   for byte in encoded {
     if index >= start && index < start + 32 {
       mut content.push(digest.get(index - start) or 0)
@@ -386,7 +386,7 @@ pub fn write_texts(
 
 /// The steps of a write counted, and the count after which it stops as a
 /// killed process does: `None` for a write that runs to its end.
-pub type Steps = { pub done: Int, pub stop: Int? }
+pub type Steps = { pub done: usize, pub stop: usize? }
 
 /// Whether the write goes on to its next step, which it counts.
 fn goes_on(mut steps: Steps) -> Bool {
@@ -475,7 +475,7 @@ fn make_folders_of(file: String, cap disk: Files) -> () ! String {
   if end <= 1 {
     return ()
   }
-  folder := file.slice(from: 0, to: end - 1)
+  folder: String = file.slice(from: 0, to: end - 1)
   if disk.is_folder(folder) {
     return ()
   }
@@ -567,7 +567,7 @@ fn finish_journal(
   }
   for line in text.split("\n") {
     if line.starts_with("write ") {
-      file := line.slice(from: 6, to: line.byte_len())
+      file: String = line.slice(from: 6, to: line.byte_len())
       if disk.exists(file + ".new") {
         if !goes_on(mut steps) {
           return ()
@@ -580,7 +580,7 @@ fn finish_journal(
         }
       }
     } else if line.starts_with("remove ") {
-      file := line.slice(from: 7, to: line.byte_len())
+      file: String = line.slice(from: 7, to: line.byte_len())
       if disk.exists(file) {
         if !goes_on(mut steps) {
           return ()

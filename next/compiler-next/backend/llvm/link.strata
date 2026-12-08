@@ -91,7 +91,7 @@ fn beside(program, name: String) -> String {
   if parts.len() < 2 {
     return name
   }
-  folder := parts.take(parts.len() - 1)
+  folder: []String = parts.take(parts.len().to_int() - 1)
   join(parts: folder, separator: "/") + "/" + name
 }
 

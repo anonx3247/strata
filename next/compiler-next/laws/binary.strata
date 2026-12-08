@@ -144,7 +144,7 @@ pub law rename_changes_one_text_hash(
   module: Module,
   id: Id,
   name: String,
-  index: Int,
+  index: usize,
 )
   requires 0 <= index < module.definitions.len()
   holds entry_hashes(
@@ -204,9 +204,9 @@ pub law decode_total(bytes: []u8, path: ModulePath)
   by ?proof_of_decode_total
 
 /// The buffer with the byte at `position` replaced.
-fn with_byte(bytes: []u8, position: Int, byte: u8) -> []u8 {
+fn with_byte(bytes: []u8, position: usize, byte: u8) -> []u8 {
   mut changed: []u8 = []
-  mut index := 0
+  mut index: usize = 0
   for old_ in bytes {
     if index == position {
       mut changed.push(byte)
@@ -258,7 +258,7 @@ fn file_hashes(_stored: StoredModule) -> []EntryHashes {
 /// Marks the tag of each node at and below `node`, and of their types.
 fn mark_tags(mut seen: []Bool, node: Node) {
   tag := node_tag(node)
-  if tag >= 0 && tag < seen.len() {
+  if tag < seen.len() {
     seen[tag] = true
     ()
   }
@@ -382,7 +382,7 @@ test an_empty_module_is_84_bytes {
 /// decode(encode(m)) == Ok(m) over generated modules
 test decode_encode_m_ok_m_over_generated_modules {
   mut seed := 1
-  mut bytes_seen := 0
+  mut bytes_seen: usize = 0
   while seed <= 300 {
     stored := random_stored(seed)
     match encode_module(stored) {
@@ -469,7 +469,7 @@ test a_changed_byte_is_refused_or_read_as_the_file_the_encoder_writes_none_fault
       changed := with_byte(
         bytes,
         position,
-        byte: byte_of(pick(mut source, bound: 256)),
+        byte: byte_of(pick(mut source, bound: 256).to_int()),
       )
       match decode_file(bytes: changed, path: sample_path()) {
         Ok(read) => {
@@ -503,7 +503,7 @@ test a_file_cut_short_or_with_bytes_after_it_is_refused {
   while seed <= 6 {
     bytes := encode_module(random_stored(seed)) except []
     assert bytes.len() >= 52
-    mut length := 0
+    mut length: usize = 0
     while length < bytes.len() {
       assert decode_file(bytes: bytes[0..length], path: sample_path()) is Err(_)
       length += 1 + length / 40
@@ -537,9 +537,9 @@ test bytes_of_no_file_are_refused {
   while round < 200 {
     mut noise: []u8 = [83, 84, 82, 65, 84, 65, 2, 0]
     count := pick(mut source, bound: 120)
-    mut index := 0
+    mut index: usize = 0
     while index < count {
-      mut noise.push(byte_of(pick(mut source, bound: 256)))
+      mut noise.push(byte_of(pick(mut source, bound: 256).to_int()))
       index += 1
     }
     assert decode_file(bytes: noise, path: sample_path()) is Err(_)
@@ -560,7 +560,7 @@ test the_header_is_read_alone_whatever_the_interfaces_and_bodies_hold {
         assert header.doc == stored.module.doc
         assert header.refs.len() == stored.references.len()
         mut place := 0
-        mut sizes := 0
+        mut sizes: usize = 0
         for entry in header.entries {
           definition := definitions[place]
           assert entry.public == definition.public
@@ -585,7 +585,7 @@ test the_header_is_read_alone_whatever_the_interfaces_and_bodies_hold {
           changed := with_byte(
             bytes,
             position,
-            byte: byte_of(pick(mut source, bound: 256)),
+            byte: byte_of(pick(mut source, bound: 256).to_int()),
           )
           assert read_header(changed) == Ok(header)
           round += 1
@@ -630,7 +630,7 @@ test a_rename_changes_the_text_hash_of_the_definition_that_declares_the_id_and_n
       mut names := module.names
       mut names.insert(key: renamed_id, value: "a_new_name")
       after := Module { ...module, names }
-      mut index := 0
+      mut index: usize = 0
       while index < module.definitions.len() {
         before_hash := text_hash(own: sample_path(), module, index)
         after_hash := text_hash(own: sample_path(), module: after, index)
@@ -924,7 +924,7 @@ test a_constants_file_byte_by_byte {
   // texts: one definition: no local name, one doc (node 2, one line, constant 5), no comment
   expected += [1, 0, 1, 2, 1, 5, 0]
   assert bytes.len() == expected.len()
-  mut index := 0
+  mut index: usize = 0
   while index < bytes.len() && index < expected.len() {
     if bytes[index] != expected[index] {
       panic(f"byte {index}: {bytes[index]}, expected {expected[index]}")

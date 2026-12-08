@@ -3,13 +3,13 @@
 use syntax.tree.LiteralNumber
 
 /// The first error in a text, at its byte offset.
-pub type LexError = { pub position: Int, pub message: String }
+pub type LexError = { pub position: usize, pub message: String }
 
 /// A token: what it is, the byte offset where it starts, and whether space, a
 /// newline or a comment comes directly before it.
 pub type Token = {
   pub kind: TokenKind,
-  pub position: Int,
+  pub position: usize,
   pub space_before: Bool,
 }
 

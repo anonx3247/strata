@@ -285,7 +285,7 @@ pub fn refusal_failures(_folder: String, cap disk: Files) -> []String {
   mut failures: []String = []
   for source in sources_in(_folder, cap disk) {
     first_line := source.text.split("\n").get(0) or ""
-    expected := if first_line.starts_with("// expect: ") {
+    expected: String = if first_line.starts_with("// expect: ") {
       first_line.slice(from: 11, to: first_line.byte_len())
     } else {
       ""
@@ -617,7 +617,7 @@ integration test a_modules_own_definition_takes_a_name_of_cores_and_core_gives_w
 integration test how_a_method_call_an_operator_an_index_a_constructor_and_a_closure_are_stored(
   cap disk: Files,
 ) {
-  text := "fn first(numbers: List[Int]) -> Option[Int] {\n  mut copy := numbers\n  mut copy.push(-1)\n  copy[0] = 5\n  squares := copy.map(number -> number * number + len(copy))\n  squares[0]\n}\n"
+  text := "fn first(numbers: List[Int]) -> Option[Int] {\n  mut copy := numbers\n  mut copy.push(-1)\n  copy[0] = 5\n  squares := copy.map(number -> number * number + len(copy).to_int())\n  squares[0]\n}\n"
   assert lines_for(text, name: "first", cap disk)
     == [
       "0 Global List : Type",
@@ -649,16 +649,17 @@ integration test how_a_method_call_an_operator_an_index_a_constructor_and_a_clos
       "26 Local #24 : Int",
       "27 Call Static mul written_as mul (self, other) : Int",
       "28 Local #8 : List[Int]",
-      "29 Call Static len written_as len (self) : Natural",
-      "30 Call Static add written_as add (self, other) : Int",
-      "31 Lambda of 1 : (Int) -> Int",
-      "32 Call Static map (self, _change) : List[Int]",
-      "33 Bind",
-      "34 Local #21 : List[Int]",
-      "35 Integer 0 : Int",
-      "36 Call Static at written_as at (self, key) : Int",
-      "37 Construct Some : Some[Int]",
-      "38 Block of 4 : Option[Int]",
+      "29 Call Static len written_as len (self) : usize",
+      "30 Call Static to_int written_as to_int (self) : Int",
+      "31 Call Static add written_as add (self, other) : Int",
+      "32 Lambda of 1 : (Int) -> Int",
+      "33 Call Static map (self, _change) : List[Int]",
+      "34 Bind",
+      "35 Local #21 : List[Int]",
+      "36 Integer 0 : Int",
+      "37 Call Static at written_as at (self, key) : Int",
+      "38 Construct Some : Some[Int]",
+      "39 Block of 4 : Option[Int]",
     ]
 }
 
@@ -826,7 +827,7 @@ integration test subtyping_is_reflexive_and_transitive_on_types_over_core_spec_m
   assert keys.missing == []
   solver := empty_solver()
   samples := sample_types(keys)
-  mut pairs := 0
+  mut pairs: usize = 0
   for low in samples {
     assert fits_without_change(
       solver,
@@ -1223,7 +1224,7 @@ integration test stds_first_modules_elaborate_and_the_samples_that_use_them(
   mut failures: []String = []
   for source in sources_in("../elaborate_samples/with_std", cap disk) {
     first_line := source.text.split("\n").get(0) or ""
-    expected := if first_line.starts_with("// expect: ") {
+    expected: String = if first_line.starts_with("// expect: ") {
       first_line.slice(from: 11, to: first_line.byte_len())
     } else {
       ""

@@ -232,14 +232,14 @@ pub type Place = {
 type InfixParts = { symbol: String, level: Int, left: Placed, right: Placed }
 
 /// A lambda's or a function type's parameters, each placed.
-pub type PlacedParameter = { pub parameter: Parameter, pub start: Int }
+pub type PlacedParameter = { pub parameter: Parameter, pub start: usize }
 
 /// A record type's field with its docs above it and its comments at the end
 /// of its line.
 pub type FieldLine = { pub written: Document, pub lined: Bool }
 
 /// Fields and the index of the first node of the first of them.
-type LaterFields = { fields: []Field, start: Int }
+type LaterFields = { fields: []Field, start: usize }
 
 /// A place read back from the statements it is assigned through, as its
 /// text, and the value assigned.
@@ -386,7 +386,7 @@ fn written_form(
     ),
     Compared { operands, symbols } => {
       mut parts: []Document = []
-      mut index := 0
+      mut index: usize = 0
       for item in operands {
         if index > 0 {
           parts += [Words(" " + (symbols.get(index - 1) or "==") + " ")]
@@ -1127,7 +1127,7 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
       ],
     ),
     Frozen { inputs, bindings, body } => {
-      mut bound := 0
+      mut bound: usize = 0
       for binding in bindings {
         bound += pattern_size(binding)
       }
@@ -1318,7 +1318,7 @@ fn lambda_form(
 
 pub fn placed_parameters(
   parameters: []Parameter,
-  start: Int,
+  start: usize,
 ) -> []PlacedParameter {
   mut parts: []PlacedParameter = []
   mut next := start
@@ -1330,7 +1330,7 @@ pub fn placed_parameters(
 }
 
 /// The index of a placed parameter's own node.
-pub fn parameter_index(_part: PlacedParameter) -> Int {
+pub fn parameter_index(_part: PlacedParameter) -> usize {
   _part.start + size(ParameterNode(_part.parameter)) - 1
 }
 
@@ -1485,7 +1485,7 @@ pub fn type_form(
       if declares_members(members) {
         shared := shared_fields(members)
         mut lines: []Document = []
-        mut position := 0
+        mut position: usize = 0
         for member in parts {
           position += 1
           lines += [
@@ -1682,7 +1682,7 @@ pub fn fields_form(
   site: Site,
   fields: []Field,
   open: Bool,
-  start: Int,
+  start: usize,
   place: Place,
   declared: Bool,
 ) -> Document {
@@ -1725,7 +1725,7 @@ pub fn fields_form(
 pub fn field_line(
   site: Site,
   field: Field,
-  start: Int,
+  start: usize,
   place: Place,
   declared: Bool,
 ) -> FieldLine {
@@ -1818,7 +1818,7 @@ fn member_form(
   site: Site,
   part: Placed,
   place: Place,
-  shared: Int,
+  shared: usize,
   last: Bool,
 ) -> Document {
   index := node_index(part)
@@ -1893,10 +1893,10 @@ fn member_form(
 }
 
 /// The fields after the first `count`, and the index of the first of them.
-fn fields_after(fields: []Field, count, start: Int) -> LaterFields {
+fn fields_after(fields: []Field, count, start: usize) -> LaterFields {
   mut rest: []Field = []
   mut next := start
-  mut index := 0
+  mut index: usize = 0
   for field in fields {
     if index < count {
       next += size(FieldNode(field))
@@ -1924,7 +1924,7 @@ pub fn declares_members(_members: []Expression) -> Bool {
 /// The number of fields every member of a sum starts with, under the same
 /// ids: its shared fields (SPEC.md section 3.4). 0 unless every member is a
 /// named record and there are two members or more.
-pub fn shared_fields(_members: []Expression) -> Int {
+pub fn shared_fields(_members: []Expression) -> usize {
   if _members.len() < 2 {
     return 0
   }
@@ -1948,7 +1948,7 @@ pub fn shared_fields(_members: []Expression) -> Int {
 /// The items two lists both start with.
 fn common_start(first, second: []Int) -> []Int {
   mut common: []Int = []
-  mut index := 0
+  mut index: usize = 0
   mut going := true
   for item in first {
     if going && second.get(index) == Some(item) {
@@ -1962,7 +1962,7 @@ fn common_start(first, second: []Int) -> []Int {
 }
 
 /// The first `count` fields.
-fn fields_before(fields: []Field, count: Int) -> []Field {
+fn fields_before(fields: []Field, count: usize) -> []Field {
   mut first: []Field = []
   for field in fields {
     if first.len() < count {
@@ -2526,7 +2526,7 @@ pub fn block_form(
 pub fn statement_form(
   site: Site,
   statement: Statement,
-  start: Int,
+  start: usize,
   place: Place,
 ) -> Document {
   comments := comment_lines(
@@ -2548,7 +2548,7 @@ pub fn comment_lines(_comments: []String) -> []Document {
 fn bare_statement(
   site: Site,
   statement: Statement,
-  start: Int,
+  start: usize,
   place: Place,
 ) -> Document {
   around := Place { ...inside(place), proof: place.proof }
@@ -3138,11 +3138,11 @@ fn result_follows_arguments(site: Site, target: Target) -> Bool {
   match target {
     Static { definition, .. } => {
       info := site.world.functions.get(definition) or { return false }
-      mut given: []Int = []
+      mut given: []usize = []
       for parameter in info.parameters {
         generics_in(declared: parameter.type_, found: mut given)
       }
-      mut needed: []Int = []
+      mut needed: []usize = []
       generics_in(declared: info.result, found: mut needed)
       for index in needed {
         if !given.contains(index) {
@@ -3190,7 +3190,7 @@ fn is_tuple_of_its_elements(value: Expression, elements: []Expression) -> Bool {
         if types.len() != elements.len() {
           return false
         }
-        mut index := 0
+        mut index: usize = 0
         for element in elements {
           match (types.get(index), element.type_) {
             (Some(wanted), Some(found)) => if wanted.form != found.form {
@@ -3361,7 +3361,7 @@ fn held_type(_written: Expression) -> Expression? {
 /// stored type with no expected type: each arm leaves, or gives a value of
 /// the `Result`'s first type by its form alone.
 fn some_arms_settle(site: Site, part: Placed, given: Expression) -> Bool {
-  payload := match given.form {
+  payload: Expression? = match given.form {
     TypeApplication { arguments, .. } => arguments.get(0),
     _ => None,
   }
@@ -3398,7 +3398,7 @@ fn some_arms_settle(site: Site, part: Placed, given: Expression) -> Bool {
 pub fn pattern_form(
   site: Site,
   pattern: Pattern,
-  start: Int,
+  start: usize,
   head: Bool,
 ) -> Document {
   match pattern.form {
@@ -3528,7 +3528,7 @@ fn record_pattern_form(
   site: Site,
   fields: []FieldPattern,
   rest: Bool,
-  start: Int,
+  start: usize,
 ) -> Document {
   mut items: []Document = []
   mut next := start
@@ -3566,7 +3566,7 @@ fn record_pattern_form(
 fn patterns_listed(
   site: Site,
   elements: []Pattern,
-  start: Int,
+  start: usize,
   opening, closing: String,
 ) -> Document {
   mut items: []Document = []
@@ -3589,7 +3589,7 @@ pub fn before_block(_place: Place) -> Place {
 fn loop_clauses(
   site: Site,
   invariants, decreasing: []Expression,
-  start: Int,
+  start: usize,
   place: Place,
 ) -> Document {
   mut parts: []Document = []
@@ -3676,7 +3676,7 @@ fn nested_place_form(
       if !is_unit(result) || statements.len() == 0 {
         return None
       }
-      mut starts: []Int = []
+      mut starts: []usize = []
       mut next := part.start
       for statement in statements {
         mut starts.push(next)
@@ -3726,8 +3726,8 @@ fn nested_place_form(
 fn read_place(
   site: Site,
   statements: []Statement,
-  starts: []Int,
-  index: Int,
+  starts: []usize,
+  index: usize,
   around: Place,
 ) -> PlaceRead? {
   statement := statements.get(index)?
@@ -4206,7 +4206,7 @@ fn node_infix(
   symbol: String,
   level: Int,
   left, right: Expression,
-  start: Int,
+  start: usize,
 ) -> InfixParts? {
   InfixParts {
     symbol,
@@ -4232,8 +4232,8 @@ fn hole_form(
     part: side,
     place: inside(place),
   ) for side in placed_in_order(items: choices, start: part.start)]
-  ours := sides.get(0) or Words("")
-  theirs := sides.get(1) or Words("")
+  ours: Document = sides.get(0) or Words("")
+  theirs: Document = sides.get(1) or Words("")
   if site.settings.conflict_blocks {
     mut entries: []Document = [
       Sequence([Words("ours: "), ours]),
@@ -4409,7 +4409,7 @@ fn formatted_form(
 fn format_text(_value: String) -> String {
   points := code_points(render_string(_value))
   mut text := ""
-  mut index := 1
+  mut index: usize = 1
   end := points.len() - 1
   mut in_code_point := false
   while index < end {

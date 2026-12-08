@@ -4,7 +4,7 @@ use std.time.{Clock}
 
 fn buffer(bytes: Int) -> String {
   mut text := "0123456789abcdef"
-  while text.byte_len() < bytes {
+  while text.byte_len().to_int() < bytes {
     text = text + text
   }
   text
@@ -12,18 +12,18 @@ fn buffer(bytes: Int) -> String {
 
 fn copied(inbox: Receiver[String], outbox: Sender[Int]) {
   for text in inbox {
-    outbox.send(text.byte_len()) except return
+    outbox.send(text.byte_len().to_int()) except return
   }
 }
 
 fn owned_taken(inbox: Receiver[Owned[String]], outbox: Sender[Int]) {
   for text in inbox {
-    outbox.send(text.held().byte_len()) except return
+    outbox.send(text.held().byte_len().to_int()) except return
   }
 }
 
 fn measured(text: String) -> Int {
-  text.byte_len()
+  text.byte_len().to_int()
 }
 
 fn main(cap console: Console, cap clock: Clock) {

@@ -11,7 +11,7 @@ fn main(cap console: Console, cap files: Files) {
     length: Int = arena (files, round) {
       match files.read(f"/nonexistent/{round}") {
         Ok(_) => -1,
-        Err(problem) => problem.message.byte_len(),
+        Err(problem) => problem.message.byte_len().to_int(),
       }
     }
     if length >= 0 {

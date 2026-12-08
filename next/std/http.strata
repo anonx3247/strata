@@ -165,7 +165,7 @@ fn read_message(
 ) -> Message ! HttpError {
   mut received := ""
   while !received.contains("\r\n\r\n") {
-    if received.byte_len() > head_bytes {
+    if received.byte_len().to_int() > head_bytes {
       return HeadTooLarge
     }
     more := match net.read(connection, most: 4096, until: Some(until)) {
@@ -179,7 +179,7 @@ fn read_message(
   }
   pieces := received.split("\r\n\r\n")
   head := pieces[0]
-  if head.byte_len() > head_bytes {
+  if head.byte_len().to_int() > head_bytes {
     return HeadTooLarge
   }
   lines := head.split("\r\n")
@@ -195,10 +195,10 @@ fn read_message(
     return BodyTooLarge
   }
   mut body := received.slice(from: head.byte_len() + 4, to: received.byte_len())
-  while body.byte_len() < length {
+  while body.byte_len().to_int() < length {
     more := match net.read(
       connection,
-      most: length - body.byte_len(),
+      most: length - body.byte_len().to_int(),
       until: Some(until),
     ) {
       Ok(text_) => text_,

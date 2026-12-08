@@ -308,7 +308,7 @@ fn add_optional(mut nodes: []Node, expression: Expression?) {
 }
 
 /// The number of nodes of a definition: its interface's, then its bodies'.
-pub fn definition_node_count(_definition: Definition) -> Int where it >= 1 {
+pub fn definition_node_count(_definition: Definition) -> usize where it >= 1 {
   mut count := node_count(DefinitionNode(_definition))
   for body in bodies(_definition) {
     count += node_count(ExpressionNode(body))
@@ -317,8 +317,8 @@ pub fn definition_node_count(_definition: Definition) -> Int where it >= 1 {
 }
 
 /// The number of nodes at and below a node, bodies and types left out.
-pub fn node_count(_node: Node) -> Int where it >= 1 {
-  mut count := 1
+pub fn node_count(_node: Node) -> usize where it >= 1 {
+  mut count: usize = 1
   for child in interface_children(_node) {
     count += node_count(child)
   }

@@ -142,7 +142,7 @@ fn files_around(
   mut stored := [held]
   mut seen := [held.stored.path]
   mut paths := wanted
-  mut index := 0
+  mut index: usize = 0
   while index < paths.len() {
     path := paths.get(index) or held.stored.path
     index += 1

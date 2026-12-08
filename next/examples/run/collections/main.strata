@@ -55,7 +55,7 @@ fn main(cap console: Console) {
   ]))
   mut i := 0
   mut sum := 0
-  while i < values.len() {
+  while i < values.len().to_int() {
     i += 1
     if values[i - 1] == 4 {
       continue

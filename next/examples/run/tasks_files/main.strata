@@ -11,7 +11,7 @@ fn copied(number: Int, cap files: Files) -> Int {
     Err(_) => return -1,
   }
   match files.read(path) {
-    Ok(found) => found.byte_len(),
+    Ok(found) => found.byte_len().to_int(),
     Err(_) => -1,
   }
 }

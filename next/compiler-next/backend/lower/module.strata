@@ -261,21 +261,21 @@ type Variable =
   | AddressVariable { slot: SlotIndex }
 
 /// The blocks a `continue` and a `break` of a loop go to.
-type Loop = { continue_to: BlockIndex, break_to: BlockIndex, regions: Int }
+type Loop = { continue_to: BlockIndex, break_to: BlockIndex, regions: usize }
 
 /// A block of a routine that the code leaves by its end, a `return`, a `break` or a `continue`: a scope waits for its tasks, an arena copies out what leaves it and the outer variables its body gave another value (`changed` are the outer variables it names that can be given one, `saved` the slots that hold what each held when the arena began; `first` is the first slot its body made: each slot from it on is emptied before the arena's memory goes), a frozen region copies out the same and is freed. `slot` holds the runtime's handle; a scope's `bound` is how many variables its routine had bound by patterns when it began.
 type Region =
-  | ScopeRegion { slot: SlotIndex, bound: Int }
+  | ScopeRegion { slot: SlotIndex, bound: usize }
   | ArenaRegion {
     slot: SlotIndex,
     inputs: SlotIndex,
-    changed: []Int,
+    changed: []usize,
     saved: []SlotIndex,
     first: SlotIndex,
   }
   | FrozenRegion {
     slot: SlotIndex,
-    changed: []Int,
+    changed: []usize,
     saved: []SlotIndex,
     first: SlotIndex,
   }
@@ -283,15 +283,15 @@ type Region =
 /// A routine being lowered: its builder, its variables by the node that binds each and the kind of each one's value, the loops around the code, the slot `it` reads (None with none) and the kind of its value, and where a `return` leaves its value and goes.
 type Frame = {
   builder: Builder,
-  variables: Dict[Int, Variable],
-  kinds: Dict[Int, Kind],
+  variables: Dict[usize, Variable],
+  kinds: Dict[usize, Kind],
   /// The nodes of the patterns that bound a variable, in the order they were lowered.
-  bound: []Int,
+  bound: []usize,
   loops: []Loop,
   /// The scopes, arenas and frozen regions open around the code, the outermost first.
   regions: []Region,
   /// The variables that can be given another value, by the nodes that bind them.
-  changeable: []Int,
+  changeable: []usize,
   it_slot: SlotIndex?,
   it_kind: Kind,
   /// In a lambda's body, the slot that holds the handle of the scope the lambda is written in, or None: a `spawn` in the body goes to that scope (SPEC.md 9.1).
@@ -299,7 +299,7 @@ type Frame = {
   result_slot: SlotIndex,
   exit_block: BlockIndex,
   /// The slot of each `old e` of the function's `ensures`, by the first node of `e`: its value when the function was entered.
-  olds: Dict[Int, SlotIndex],
+  olds: Dict[usize, SlotIndex],
 }
 
 type InstanceKind =
@@ -355,8 +355,8 @@ type Lowering = {
   module: ModulePath,
   source: Module,
   definition: Int,
-  next: Int,
-  bindings: Dict[Int, Expression],
+  next: usize,
+  bindings: Dict[usize, Expression],
   /// What `Self` is in the definition being walked.
   self_type: Expression,
   instance: String,
@@ -387,7 +387,7 @@ fn report(mut l: Lowering, message: String) {
   )
 }
 
-fn take(mut _l: Lowering) -> Int {
+fn take(mut _l: Lowering) -> usize {
   index := _l.next
   _l.next = index + 1
   index
@@ -420,7 +420,7 @@ fn concrete(l: Lowering, type_: Expression?) -> Expression {
   }
 }
 
-fn new_frame(name: String, parameters: Int) -> Frame {
+fn new_frame(name: String, parameters: usize) -> Frame {
   mut builder := new_builder(name, parameters)
   result_slot := new_slot(mut builder)
   exit_block := new_block(mut builder)
@@ -478,7 +478,7 @@ fn foreign_call(
 }
 
 /// Says the program uses a C function of the runtime that takes `parameters` words.
-fn declare_foreign(mut l: Lowering, symbol: String, parameters: Int) {
+fn declare_foreign(mut l: Lowering, symbol: String, parameters: usize) {
   if !l.foreign.contains(symbol) {
     mut parameters_: []ValueType = []
     for _ in 0..parameters {
@@ -704,7 +704,7 @@ fn panic(mut l: Lowering, mut f: Frame, message: String) {
 }
 
 /// A new block of `words` words, zeroed.
-fn allocate(mut l: Lowering, mut f: Frame, words: Int) -> ValueIndex {
+fn allocate(mut l: Lowering, mut f: Frame, words: usize) -> ValueIndex {
   count := constant(b: mut f.builder, value: words)
   foreign_call(mut l, mut f, symbol: "strata_allocate", arguments: [count])
 }
@@ -722,7 +722,7 @@ fn make_block(
     b: mut f.builder,
     operation: Store { address: block, offset: 0, value: tag_ },
   )
-  mut offset := 1
+  mut offset: usize = 1
   for value in values {
     effect(b: mut f.builder, operation: Store { address: block, offset, value })
     offset += 1
@@ -1002,6 +1002,31 @@ fn int_constant(mut f: Frame, value: Int) -> ValueIndex {
   constant(b: mut f.builder, value: value * 2 + 1)
 }
 
+/// The number of items of a list, as the word of a small `Int`: `length` is core's `List.len`, which gives a `usize`.
+fn list_count(mut f: Frame, length: String, list: ValueIndex) -> ValueIndex {
+  count := word(
+    b: mut f.builder,
+    operation: CallNamed { function: length, arguments: [list] },
+  )
+  doubled := word(
+    b: mut f.builder,
+    operation: WordArithmetic {
+      operator: WrappingAdd,
+      left: count,
+      right: count,
+    },
+  )
+  one := constant(b: mut f.builder, value: 1)
+  word(
+    b: mut f.builder,
+    operation: WordArithmetic {
+      operator: WrappingAdd,
+      left: doubled,
+      right: one,
+    },
+  )
+}
+
 /// A value kept in a new slot, for use after the open block has changed.
 fn kept(mut f: Frame, value: ValueIndex) -> SlotIndex {
   slot := new_slot(mut f.builder)
@@ -1101,7 +1126,7 @@ fn call_foreign(
     return foreign_call(mut l, mut f, symbol, arguments: values)
   }
   block := allocate(mut l, mut f, words: values.len())
-  mut offset := 0
+  mut offset: usize = 0
   for value in values {
     effect(b: mut f.builder, operation: Store { address: block, offset, value })
     offset += 1
@@ -1152,8 +1177,8 @@ fn layout_at(_home: Home) -> FunctionLayout? {
 
 /// The type arguments in the order of the callee's type parameters: what `found` holds for each, or the unknown type.
 fn arguments_in_order(
-  nodes: []Int,
-  found: Dict[Int, Expression],
+  nodes: []usize,
+  found: Dict[usize, Expression],
 ) -> []Expression {
   mut ordered: []Expression = []
   for node in nodes {
@@ -1269,7 +1294,7 @@ fn hash_part(
   mut f: Frame,
   total: SlotIndex,
   type_: Expression,
-  offset: Int,
+  offset: usize,
 ) {
   loaded := word(b: mut f.builder, operation: Load { address: 0, offset })
   hash_word(mut l, mut f, total, type_, loaded)
@@ -1304,14 +1329,14 @@ fn hash_payload(
 ) {
   match payload.form {
     RecordType { fields, .. } => {
-      mut offset := 1
+      mut offset: usize = 1
       for field in fields {
         hash_part(mut l, mut f, total, type_: field.type_, offset)
         offset += 1
       }
     },
     TupleType { elements } => {
-      mut offset := 1
+      mut offset: usize = 1
       for element in elements {
         hash_part(mut l, mut f, total, type_: element, offset)
         offset += 1
@@ -1357,10 +1382,7 @@ fn lower_hash_instance(
       name: "List.item",
       arguments: element,
     )
-    count := word(
-      b: mut f.builder,
-      operation: CallNamed { function: length, arguments: [0] },
-    )
+    count := list_count(mut f, length, list: 0)
     limit := kept(mut f, value: count)
     zero := int_constant(mut f, value: 0)
     counter := kept(mut f, value: zero)
@@ -1419,7 +1441,7 @@ fn lower_hash_instance(
         }
       },
       RecordType { .. } => {
-        mut offset := 1
+        mut offset: usize = 1
         for field in record_fields(
           index: l.index,
           source: l.source,
@@ -1834,7 +1856,7 @@ fn add_part_text(
   mut f: Frame,
   total: SlotIndex,
   type_: Expression,
-  offset: Int,
+  offset: usize,
   debug: Bool,
 ) {
   loaded := word(b: mut f.builder, operation: Load { address: 0, offset })
@@ -1888,7 +1910,7 @@ fn add_payload_text(
   match payload.form {
     RecordType { .. } => {
       add_literal(mut l, mut f, total, text: " { ")
-      mut offset := 1
+      mut offset: usize = 1
       for field in fields {
         if offset > 1 {
           add_literal(mut l, mut f, total, text: ", ")
@@ -1901,7 +1923,7 @@ fn add_payload_text(
     },
     TupleType { elements } => {
       add_literal(mut l, mut f, total, text: "(")
-      mut offset := 1
+      mut offset: usize = 1
       for element in elements {
         if offset > 1 {
           add_literal(mut l, mut f, total, text: ", ")
@@ -2198,7 +2220,7 @@ fn call_method(
 fn has_impl(l: Lowering, implemented: Key, subject: Expression) -> Bool {
   for candidate in l.index.impls.get(key_text(implemented)) or [] {
     nodes := impl_type_parameters(candidate.home.top)
-    mut found: Dict[Int, Expression] = Dict {}
+    mut found: Dict[usize, Expression] = Dict {}
     bind_type_parameters(
       nodes,
       declared: candidate.target,
@@ -2223,7 +2245,7 @@ fn method_target(
   subject := without_names(index: l.index, type_: given)
   for candidate in l.index.impls.get(key_text(implemented)) or [] {
     nodes := impl_type_parameters(candidate.home.top)
-    mut found: Dict[Int, Expression] = Dict {}
+    mut found: Dict[usize, Expression] = Dict {}
     bind_type_parameters(
       nodes,
       declared: candidate.target,
@@ -2395,12 +2417,12 @@ fn refinement_home(l: Lowering, declared: Expression) -> Home? {
   }
 }
 
-/// Whether the value in `slot` is in the refinements of a type, as a truth word; nothing for a type that refines nothing. The type is written at node `start` of the definition being walked, or is no node of it (-1).
+/// Whether the value in `slot` is in the refinements of a type, as a truth word; nothing for a type that refines nothing. The type is written at node `start` of the definition being walked, or is no node of it (None).
 fn refinement_holds(
   mut l: Lowering,
   mut f: Frame,
   declared: Expression,
-  start: Int,
+  start: usize?,
   slot: SlotIndex,
 ) -> ValueIndex? {
   match declared.form {
@@ -2413,10 +2435,9 @@ fn refinement_holds(
       result := kept(mut f, value: kept_so_far)
       next := l.next
       it_before := f.it_slot
-      if start < 0 {
-        l.next = 1000000000
-      } else {
-        l.next = start + size(ExpressionNode(base))
+      l.next = match start {
+        Some(at) => at + size(ExpressionNode(base)),
+        None => 1000000000,
       }
       kind_before := f.it_kind
       f.it_slot = Some(slot)
@@ -2461,7 +2482,7 @@ fn check_refinement(
   mut l: Lowering,
   mut f: Frame,
   declared: Expression,
-  start: Int,
+  start: usize?,
   slot: SlotIndex,
   what: String,
   site: SlotIndex? = None,
@@ -2529,7 +2550,7 @@ fn check_in_definition(
 /// The routine of a named refinement: whether its one parameter is in it.
 fn lower_refinement_instance(mut l: Lowering, instance: Instance) {
   enter(mut l, instance)
-  mut position := 0
+  mut position: usize = 0
   for node in type_definition_parameters(instance.home.top) {
     mut l.bindings.insert(
       key: node,
@@ -2634,7 +2655,7 @@ fn lower_operands(
 ) -> []ValueIndex {
   late := read_late(l, expressions)
   mut slots: []SlotIndex? = []
-  mut position := 0
+  mut position: usize = 0
   for expression in expressions {
     if late.get(position) or false {
       skip(mut l, node: ExpressionNode(expression))
@@ -2664,7 +2685,7 @@ fn lower_operands(
 }
 
 /// The word of a record's block that holds a field.
-fn field_place(mut l: Lowering, record: Expression, field: Key) -> Int {
+fn field_place(mut l: Lowering, record: Expression, field: Key) -> usize {
   subject := concrete(l, type_: record.type_)
   match field_offset(index: l.index, source: l.source, type_: subject, field) {
     Some(offset) => offset,
@@ -2701,7 +2722,7 @@ fn is_wrapper(l: Lowering, type_: Expression) -> Bool {
 /// The word that holds a place's value: a slot, or the word at `offset` of what `address` is the address of.
 type PlaceWord =
   | InSlot { slot: SlotIndex }
-  | AtAddress { address: ValueIndex, offset: Int }
+  | AtAddress { address: ValueIndex, offset: usize }
   | NoPlace
 
 /// Where a place's value is held, so that it can be changed where it is. A field's or an element's place is a word of the block its record's place holds, which is first made held once (`unique_block`). Everything is in the open block: the values it gives are used before the block changes.
@@ -3021,7 +3042,7 @@ fn lower_form(
           b: mut f.builder,
           operation: Store { address: block, offset: 1, value: count },
         )
-        mut offset := 2
+        mut offset: usize = 2
         for value in values {
           effect(
             b: mut f.builder,
@@ -3133,7 +3154,7 @@ fn lower_form(
       constant(b: mut f.builder, value: 0)
     },
     Continue => {
-      match f.loops.get(f.loops.len() - 1) {
+      match f.loops.get(f.loops.len().to_int() - 1) {
         Some(around) => {
           nothing := constant(b: mut f.builder, value: 0)
           _ := leave_regions(
@@ -3324,7 +3345,7 @@ fn lower_form(
           Plain => {},
         }
       }
-      changed: []Int = []
+      changed: []usize = []
       saved: []SlotIndex = []
       first := f.builder.slots
       mut f.regions.push(
@@ -3569,7 +3590,7 @@ fn member_value(
       mut inner := new_frame(name, parameters: parameters.len() + 1)
       set_kind(b: mut inner.builder, value: 0, kind: closure_kind(mut l))
       inner.builder.result_kind = kind_read(mut l, type_: result)
-      mut position := 0
+      mut position: usize = 0
       for parameter in parameters {
         kind := kind_read(mut l, type_: parameter.type_)
         set_kind(b: mut inner.builder, value: position + 1, kind)
@@ -3587,10 +3608,10 @@ fn member_value(
         Some(found) => match found.form {
           RecordType { fields, .. } => {
             mut values: []FieldValue = []
-            mut index := 0
+            mut index: usize = 0
             for field in fields {
               mut at := index
-              mut place := 0
+              mut place: usize = 0
               for parameter in parameters {
                 if parameter.id == Some(field.id) {
                   at = place
@@ -3658,9 +3679,9 @@ fn function_value(
   key: Key,
   home: Home,
 ) -> ValueIndex {
-  mut found: Dict[Int, Expression] = Dict {}
-  mut nodes: []Int = []
-  mut count := 0
+  mut found: Dict[usize, Expression] = Dict {}
+  mut nodes: []usize = []
+  mut count: usize = 0
   match interface_at(home) {
     Some(interface) => {
       count = interface.parameters.len()
@@ -3669,7 +3690,7 @@ fn function_value(
           nodes = layout.type_parameters
           match concrete(l, type_: expression.type_).form {
             FunctionType { parameters, result } => {
-              mut position := 0
+              mut position: usize = 0
               for parameter in interface.parameters {
                 match parameters.get(position) {
                   Some(given) => bind_type_parameters(
@@ -3716,7 +3737,7 @@ fn function_value(
     end_block(mut b, end: ReturnValue(result), next: dead)
     match interface_at(home) {
       Some(interface) => {
-        mut bindings: Dict[Int, Expression] = Dict {}
+        mut bindings: Dict[usize, Expression] = Dict {}
         for node in nodes {
           mut bindings.insert(
             key: node,
@@ -3741,7 +3762,7 @@ fn function_value(
 }
 
 /// The variables an expression reads, by the nodes that bind them.
-fn collect_locals(node: Node, mut found: []Int) {
+fn collect_locals(node: Node, mut found: []usize) {
   match node {
     ExpressionNode(expression) => match expression.form {
       Local { binder } => {
@@ -3768,19 +3789,19 @@ fn lower_lambda(
   lower_closure(mut l, mut f, parameters, body, wrapped: None)
 }
 
-/// `lower_lambda`, for a task's body too: with `wrapped`, the type `Result[T, Panic]` of a supervised task's value, the routine gives `Ok` of the body's value (SPEC.md 9.2). The block is the routine's address, the release routine and the copy routine of what it captured, then the captured values. `outside` is for a task's body: how many of the routine's pattern-bound variables were bound before the task's scope began (-1: not a task's body); a capture bound before it, a parameter included, is one the scope may share with the task (SPEC.md 10.5).
+/// `lower_lambda`, for a task's body too: with `wrapped`, the type `Result[T, Panic]` of a supervised task's value, the routine gives `Ok` of the body's value (SPEC.md 9.2). The block is the routine's address, the release routine and the copy routine of what it captured, then the captured values. `outside` is for a task's body: how many of the routine's pattern-bound variables were bound before the task's scope began (None: not a task's body); a capture bound before it, a parameter included, is one the scope may share with the task (SPEC.md 10.5).
 fn lower_closure(
   mut l: Lowering,
   mut f: Frame,
   parameters: []Parameter,
   body: Expression,
   wrapped: Expression?,
-  outside: Int = -1,
+  outside: usize? = None,
   own_task: Bool = false,
 ) -> ValueIndex {
-  mut used: []Int = []
+  mut used: []usize = []
   collect_locals(node: ExpressionNode(body), found: mut used)
-  mut captured: []Int = []
+  mut captured: []usize = []
   for binder in used {
     if f.variables.contains(binder) {
       mut captured.push(binder)
@@ -3797,11 +3818,14 @@ fn lower_closure(
   poll(mut l, f: mut inner)
   mut kinds: []Kind = []
   mut shared: []Bool = []
-  mut offset := 4
+  mut offset: usize = 4
   for binder in captured {
     kind := f.kinds.get(binder) or Plain
     mut kinds.push(kind)
-    mut shared.push(outside >= 0 && bound_before(f, binder, mark: outside))
+    mut shared.push(match outside {
+      Some(mark) => bound_before(f, binder, mark),
+      None => false,
+    })
     value := word(b: mut inner.builder, operation: Load { address: 0, offset })
     set_kind(b: mut inner.builder, value, kind)
     slot := kept(f: mut inner, value)
@@ -3832,7 +3856,7 @@ fn lower_closure(
     )
     inner.written_in_scope = Some(kept(f: mut inner, value))
   }
-  mut position := 1
+  mut position: usize = 1
   for parameter in parameters {
     kind := kind_read(mut l, type_: parameter.type_)
     skip(mut l, node: ExpressionNode(parameter.type_))
@@ -4002,8 +4026,8 @@ fn closure_copy(
   name := lambda + "$copy"
   mut b := new_builder(name, parameters: 1)
   b.by_hand = true
-  mut offset := 4
-  mut position := 0
+  mut offset: usize = 4
+  mut position: usize = 0
   for kind in kinds {
     from_outside := shared.get(position) or false
     position += 1
@@ -4077,7 +4101,7 @@ fn core_type(
 fn leave_regions(
   mut l: Lowering,
   mut f: Frame,
-  keep: Int,
+  keep: usize,
   value: ValueIndex,
   kind: Kind,
 ) -> ValueIndex {
@@ -4349,7 +4373,7 @@ fn await_value(
     TupleType { elements } => {
       whole := kept(mut f, value)
       mut slots: []SlotIndex = []
-      mut offset := 1
+      mut offset: usize = 1
       for element in elements {
         tuple := read_slot(mut f, slot: whole)
         part := word(
@@ -4417,8 +4441,8 @@ fn lower_select(
   arms: []SelectArm,
 ) -> ValueIndex {
   _ := foreign_call(mut l, mut f, symbol: "strata_select_begin", arguments: [])
-  mut bodies: []Int = []
-  mut number := 0
+  mut bodies: []usize = []
+  mut number: usize = 0
   for arm in arms {
     given := lower_expression(mut l, mut f, expression: arm.operation)
     if is_core(
@@ -4514,7 +4538,7 @@ fn lower_select(
 fn lower_race(mut l: Lowering, mut f: Frame, arms: []RaceArm) -> ValueIndex {
   made := foreign_call(mut l, mut f, symbol: "strata_race_begin", arguments: [])
   race_slot := kept(mut f, value: made)
-  mut bodies: []Int = []
+  mut bodies: []usize = []
   mut handles: []SlotIndex? = []
   mut results: []Expression = []
   for arm in arms {
@@ -4595,7 +4619,7 @@ fn lower_race(mut l: Lowering, mut f: Frame, arms: []RaceArm) -> ValueIndex {
   which := kept(mut f, value: won)
   result := new_slot(mut f.builder)
   after := new_block(mut f.builder)
-  mut number := 0
+  mut number: usize = 0
   for arm in arms {
     now := read_slot(mut f, slot: which)
     wanted := constant(b: mut f.builder, value: number)
@@ -4684,7 +4708,7 @@ fn closure_release(
   name := lambda + "$release"
   mut b := new_builder(name, parameters: 1)
   b.by_hand = true
-  mut offset := 4
+  mut offset: usize = 4
   for kind in kinds {
     match kind {
       Counted { release } => {
@@ -4757,7 +4781,7 @@ fn lower_record(
   }
   operands := lower_operands(mut l, mut f, expressions)
   mut values: []ValueIndex = []
-  mut offset := 1
+  mut offset: usize = 1
   for id in declared {
     mut found: ValueIndex? = None
     mut position := first
@@ -4825,7 +4849,7 @@ fn lower_construct(
           ) or unknown_type()
           match payload.form {
             RecordType { fields, .. } => {
-              mut offset := 1
+              mut offset: usize = 1
               for field in fields {
                 match placed.get(field.id) {
                   Some(found) => {
@@ -4871,7 +4895,7 @@ fn lower_construct(
       mut l,
       mut f,
       declared,
-      start: -1,
+      start: None,
       slot,
       what: "a value built",
     ),
@@ -4960,7 +4984,7 @@ fn build_construct(
       _ => {
         whole := lower_expression(mut l, mut f, expression: value)
         mut values: []ValueIndex = []
-        mut position := 0
+        mut position: usize = 0
         for element in elements {
           loaded := word(
             b: mut f.builder,
@@ -4989,7 +5013,7 @@ fn call_type_arguments(
   arguments: []Argument,
   result: Expression?,
 ) -> []Expression {
-  mut found: Dict[Int, Expression] = Dict {}
+  mut found: Dict[usize, Expression] = Dict {}
   for parameter in interface.parameters {
     for argument in arguments {
       match parameter.id {
@@ -5039,9 +5063,9 @@ fn lower_default(
   mut l: Lowering,
   mut f: Frame,
   home: Home,
-  start: Int,
+  start: usize,
   default: Expression,
-  given: Dict[Int, Variable],
+  given: Dict[usize, Variable],
 ) -> ValueIndex {
   module := l.module
   source := l.source
@@ -5631,10 +5655,10 @@ fn lower_function_call(
   )
   routine := request_function(mut l, key, home, arguments: type_arguments_given)
   mut slots: []SlotIndex? = []
-  mut places: Dict[Int, Expression] = Dict {}
-  mut lent: Dict[Int, Expression] = Dict {}
+  mut places: Dict[usize, Expression] = Dict {}
+  mut lent: Dict[usize, Expression] = Dict {}
   mut pending: []WriteBack = []
-  mut bound: Dict[Int, Variable] = Dict {}
+  mut bound: Dict[usize, Variable] = Dict {}
   mut in_order: []Expression = []
   mut defaulted := false
   for parameter in interface.parameters {
@@ -5659,7 +5683,7 @@ fn lower_function_call(
   } else {
     read_late(l, expressions: in_order)
   }
-  mut position := 0
+  mut position: usize = 0
   for parameter in interface.parameters {
     mut given: Expression? = None
     for argument in arguments {
@@ -6131,18 +6155,18 @@ fn lower_pattern(
     },
     Alternatives { patterns } => {
       ok := new_block(mut f.builder)
-      mut first: []Int = []
+      mut first: []usize = []
       mut place := 0
       for alternative in patterns {
         other := new_block(mut f.builder)
         mark := f.bound.len()
         lower_pattern(mut l, mut f, slot, pattern: alternative, fail: other)
-        own := f.bound.drop(mark)
+        own: []usize = f.bound.drop(mark)
         if place == 0 {
           first = own
         } else {
           // the arm's body reads the first alternative's variables: each later alternative gives them its own, in the order it binds them
-          mut position := 0
+          mut position: usize = 0
           for binder in own {
             match first.get(position) {
               Some(target) => match f.variables.get(binder) {
@@ -6181,11 +6205,8 @@ fn lower_pattern(
         arguments: element,
       )
       subject := read_slot(mut f, slot)
-      count := word(
-        b: mut f.builder,
-        operation: CallNamed { function: length, arguments: [subject] },
-      )
-      wanted := int_constant(mut f, value: elements.len())
+      count := list_count(mut f, length, list: subject)
+      wanted := int_constant(mut f, value: elements.len().to_int())
       fits := if rest is Some {
         emit(
           b: mut f.builder,
@@ -6226,11 +6247,8 @@ fn lower_pattern(
             arguments: element,
           )
           whole := read_slot(mut f, slot)
-          from := int_constant(mut f, value: elements.len())
-          to := word(
-            b: mut f.builder,
-            operation: CallNamed { function: length, arguments: [whole] },
-          )
+          from := int_constant(mut f, value: elements.len().to_int())
+          to := list_count(mut f, length, list: whole)
           held := word(
             b: mut f.builder,
             operation: CallNamed {
@@ -6275,8 +6293,8 @@ fn lower_field_patterns(
   fail: BlockIndex,
 ) {
   for field in fields {
-    mut offset := 0
-    mut position := 1
+    mut offset: usize = 0
+    mut position: usize = 1
     for id in declared {
       if id == field.field.id {
         offset = position
@@ -6313,7 +6331,7 @@ fn lower_element_patterns(
   elements: []Pattern,
   fail: BlockIndex,
 ) {
-  mut offset := 1
+  mut offset: usize = 1
   for element in elements {
     subject := read_slot(mut f, slot)
     loaded := word(
@@ -6337,7 +6355,7 @@ fn bind_pattern(
   mut f: Frame,
   slot: SlotIndex,
   pattern: Pattern,
-  start: Int,
+  start: usize,
 ) {
   after := l.next
   l.next = start
@@ -6365,7 +6383,7 @@ fn lower_statement(mut l: Lowering, mut f: Frame, statement: Statement) {
               mut l,
               mut f,
               declared,
-              start: -1,
+              start: None,
               slot,
               what: "a binding",
             )
@@ -6423,7 +6441,7 @@ fn lower_statement(mut l: Lowering, mut f: Frame, statement: Statement) {
     },
     Assert { condition, proof } => {
       tested := lower_expression(mut l, mut f, expression: condition)
-      node := l.next
+      node: usize = l.next
         + match proof {
           Some(steps) => size(ExpressionNode(steps)),
           None => 0,
@@ -6626,10 +6644,7 @@ fn lower_for(
       b: mut f.builder,
       operation: WriteSlot { slot: counter, value: zero },
     )
-    count := word(
-      b: mut f.builder,
-      operation: CallNamed { function: length, arguments: [items] },
-    )
+    count := list_count(mut f, length, list: items)
     effect(b: mut f.builder, operation: WriteSlot { slot: limit, value: count })
   } else if same_key(
     left: head_of,
@@ -6755,10 +6770,10 @@ fn enter(mut l: Lowering, instance: Instance) {
 }
 
 /// An `old e` of an `ensures`: the first node of `e`, and `e`.
-type OldValue = { start: Int, value: Expression }
+type OldValue = { start: usize, value: Expression }
 
 /// The `old` expressions under a node whose first node is `start`.
-fn find_olds(node: Node, start: Int, mut found: []OldValue) {
+fn find_olds(node: Node, start: usize, mut found: []OldValue) {
   match node {
     ExpressionNode(expression) => match expression.form {
       Old { value } => {
@@ -6791,7 +6806,7 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
       return report(mut l, message: "a function whose layout was not found")
     },
   }
-  mut position := 0
+  mut position: usize = 0
   for node in layout.type_parameters {
     mut l.bindings.insert(
       key: node,
@@ -6867,7 +6882,7 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
         mut l,
         mut f,
         declared: parameter.type_,
-        start: layout.parameter_types.get(position) or 0,
+        start: layout.parameter_types.get(position) or Some(0),
         slot: given,
         what: f"an argument of `{instance.name}`{entry}",
         site,
@@ -7018,7 +7033,7 @@ fn compare_words(
   mut l: Lowering,
   mut f: Frame,
   type_: Expression,
-  offset: Int,
+  offset: usize,
 ) {
   first := word(b: mut f.builder, operation: Load { address: 0, offset })
   left := typed(mut l, mut f, value: first, type_)
@@ -7037,14 +7052,14 @@ fn compare_payload(
 ) {
   match payload.form {
     RecordType { fields, .. } => {
-      mut offset := 1
+      mut offset: usize = 1
       for field in fields {
         compare_words(mut l, mut f, type_: field.type_, offset)
         offset += 1
       }
     },
     TupleType { elements } => {
-      mut offset := 1
+      mut offset: usize = 1
       for element in elements {
         compare_words(mut l, mut f, type_: element, offset)
         offset += 1
@@ -7245,7 +7260,7 @@ fn lower_equal_instance(
       }
     },
     RecordType { .. } => {
-      mut offset := 1
+      mut offset: usize = 1
       for field in record_fields(
         index: l.index,
         source: l.source,
@@ -7312,7 +7327,7 @@ fn lower_equal_instance(
 }
 
 /// A counted word of a block: where it is and its kind.
-type Part = { offset: Int, kind: Kind }
+type Part = { offset: usize, kind: Kind }
 
 /// The counted words of the blocks that hold `tag`; -1 for a type whose blocks are all alike.
 type TaggedParts = { tag: Int, parts: []Part }
@@ -7321,7 +7336,7 @@ fn add_part(
   mut l: Lowering,
   mut parts: []Part,
   type_: Expression,
-  offset: Int,
+  offset: usize,
 ) {
   kind := kind_of(mut l, given: type_)
   if kind is Counted {
@@ -7334,14 +7349,14 @@ fn payload_parts(mut l: Lowering, payload: Expression) -> []Part {
   mut parts: []Part = []
   match payload.form {
     RecordType { fields, .. } => {
-      mut offset := 1
+      mut offset: usize = 1
       for field in fields {
         add_part(mut l, mut parts, type_: field.type_, offset)
         offset += 1
       }
     },
     TupleType { elements } => {
-      mut offset := 1
+      mut offset: usize = 1
       for element in elements {
         add_part(mut l, mut parts, type_: element, offset)
         offset += 1
@@ -7360,7 +7375,7 @@ fn parts_of(mut l: Lowering, subject: Expression) -> ([]TaggedParts)? {
     ),
     RecordType { .. } => {
       mut parts: []Part = []
-      mut offset := 1
+      mut offset: usize = 1
       for field in record_fields(
         index: l.index,
         source: l.source,
@@ -8216,7 +8231,7 @@ fn main_key(index: Index, packages: []Package) -> Key? {
 
 /// Lowers every instance asked for, and those they ask for in turn.
 fn lower_pending(mut _l: Lowering) {
-  mut position := 0
+  mut position: usize = 0
   while position < _l.pending.len() {
     match _l.pending.get(position) {
       Some(instance) => match instance.kind {
@@ -8449,7 +8464,7 @@ pub fn lower_tests(
                 mut wanted.push(parameter.type_)
               }
               mut wanted_capabilities.push(wanted)
-              mut own_node := 0
+              mut own_node: usize = 0
               for parameter in parameters {
                 own_node += size(ParameterNode(parameter))
               }
@@ -8522,7 +8537,7 @@ pub fn lower_tests(
     }
   }
   mut routines: []String = []
-  mut place := 0
+  mut place: usize = 0
   for home in homes {
     match keys.get(place) {
       Some(key) => mut routines.push(
@@ -8542,7 +8557,7 @@ pub fn lower_tests(
     arguments: [],
   )
   chosen := kept(mut f, value: given)
-  mut position := 0
+  mut position: usize = 0
   for routine in routines {
     current := read_slot(mut f, slot: chosen)
     wanted := constant(b: mut f.builder, value: position)
@@ -8664,7 +8679,7 @@ fn lower_method_arguments(
 ) -> []ValueIndex {
   mut places: []Bool = []
   mut any := false
-  mut position := 0
+  mut position: usize = 0
   for argument in arguments {
     by_address := match interface_at(home) {
       Some(interface) => match interface.parameters.get(position) {
@@ -8777,7 +8792,7 @@ fn self_within(declared, actual: Expression) -> Expression? {
     Refinement { base, .. } => self_within(declared: base, actual),
     TypeApplication { arguments: wanted, .. } => match actual.form {
       TypeApplication { arguments: given, .. } => {
-        mut position := 0
+        mut position: usize = 0
         for part in wanted {
           match given.get(position) {
             Some(found) => match self_within(declared: part, actual: found) {
@@ -8827,8 +8842,8 @@ fn method_subject(
 }
 
 /// Whether a variable of a routine was bound before the first `mark` of its pattern-bound variables. A parameter, and a variable a lambda captured, is bound by no pattern of the routine: it was there before any of them.
-fn bound_before(f: Frame, binder, mark: Int) -> Bool {
-  mut position := 0
+fn bound_before(f: Frame, binder, mark: usize) -> Bool {
+  mut position: usize = 0
   for node in f.bound {
     if node == binder {
       return position < mark
@@ -8838,13 +8853,13 @@ fn bound_before(f: Frame, binder, mark: Int) -> Bool {
   true
 }
 
-/// How many pattern-bound variables a routine had when its innermost open scope began, or -1 with no scope open in it: a `spawn` in a lambda's body, whose scope is another routine's, shares nothing.
-fn scope_mark(f: Frame) -> Int {
-  mut found := -1
+/// How many pattern-bound variables a routine had when its innermost open scope began, or None with no scope open in it: a `spawn` in a lambda's body, whose scope is another routine's, shares nothing.
+fn scope_mark(f: Frame) -> usize? {
+  mut found: usize? = None
   for region in f.regions {
     match region {
       ScopeRegion { bound, .. } => {
-        found = bound
+        found = Some(bound)
       },
       _ => {},
     }
@@ -8888,7 +8903,7 @@ fn entry_tag(routine: String) -> String {
 }
 
 /// What a call notes for the checks on its callee's entry, in a build for fuzzing: the calling function's key, the call's node and the routine entered.
-fn call_site(function: String, node: Int, routine: String) -> String {
+fn call_site(function: String, node: usize, routine: String) -> String {
   f"{function} call {node} {routine}"
 }
 
@@ -8958,7 +8973,7 @@ fn leave_copying(
   mut l: Lowering,
   mut f: Frame,
   slot: SlotIndex,
-  changed: []Int,
+  changed: []usize,
   saved: []SlotIndex,
   first: SlotIndex,
   value: ValueIndex,
@@ -8977,10 +8992,10 @@ fn leave_copying(
   taken := word(b: mut f.builder, operation: Take(copied))
   set_kind(b: mut f.builder, value: taken, kind)
   out := kept(mut f, value: taken)
-  mut position := 0
+  mut position: usize = 0
   for binder in changed {
     kind_ := f.kinds.get(binder) or Plain
-    saved_slot := saved.get(position)
+    saved_slot: SlotIndex? = saved.get(position)
     position += 1
     if kind_ is Counted && saved_slot is Some(_) {
       before_slot := saved_slot or SlotIndex(0)
@@ -9076,10 +9091,10 @@ fn leave_copying(
 }
 
 /// The variables a region's body names that were bound before it and can be given another value.
-fn changeable_in(f: Frame, body: Expression) -> []Int {
-  mut used: []Int = []
+fn changeable_in(f: Frame, body: Expression) -> []usize {
+  mut used: []usize = []
   collect_locals(node: ExpressionNode(body), found: mut used)
-  mut changed: []Int = []
+  mut changed: []usize = []
   for binder in used {
     if f.variables.contains(binder) && f.changeable.contains(binder) {
       mut changed.push(binder)
@@ -9089,7 +9104,7 @@ fn changeable_in(f: Frame, body: Expression) -> []Int {
 }
 
 /// A slot for each of the variables with what it holds now, held once more: no change of one is in place while the region is open, and one that holds the same word at the region's end was not changed.
-fn held_once_more(mut f: Frame, changed: []Int) -> []SlotIndex {
+fn held_once_more(mut f: Frame, changed: []usize) -> []SlotIndex {
   // the arena holds each once more while it runs (SPEC.md 10.3): no change of one is in place, so a variable that still holds the same word at the arena's end was not changed, and is not copied out
   mut saved: []SlotIndex = []
   for binder in changed {
@@ -9173,7 +9188,12 @@ fn unless_same_order(mut f: Frame, order: ValueIndex) {
 }
 
 /// Orders the words at `offset` of the blocks the routine's two parameters hold, as values of `type`.
-fn order_words(mut l: Lowering, mut f: Frame, type_: Expression, offset: Int) {
+fn order_words(
+  mut l: Lowering,
+  mut f: Frame,
+  type_: Expression,
+  offset: usize,
+) {
   first := word(b: mut f.builder, operation: Load { address: 0, offset })
   left := typed(mut l, mut f, value: first, type_)
   second := word(b: mut f.builder, operation: Load { address: 1, offset })
@@ -9186,14 +9206,14 @@ fn order_words(mut l: Lowering, mut f: Frame, type_: Expression, offset: Int) {
 fn order_payload(mut l: Lowering, mut f: Frame, payload: Expression) {
   match payload.form {
     RecordType { fields, .. } => {
-      mut offset := 1
+      mut offset: usize = 1
       for field in fields {
         order_words(mut l, mut f, type_: field.type_, offset)
         offset += 1
       }
     },
     TupleType { elements } => {
-      mut offset := 1
+      mut offset: usize = 1
       for element in elements {
         order_words(mut l, mut f, type_: element, offset)
         offset += 1
@@ -9225,14 +9245,8 @@ fn lower_order_instance(
       name: "List.item",
       arguments: element,
     )
-    count := word(
-      b: mut f.builder,
-      operation: CallNamed { function: length, arguments: [0] },
-    )
-    other_count := word(
-      b: mut f.builder,
-      operation: CallNamed { function: length, arguments: [1] },
-    )
+    count := list_count(mut f, length, list: 0)
+    other_count := list_count(mut f, length, list: 1)
     limit := kept(mut f, value: count)
     lengths := foreign_call(
       mut l,
@@ -9296,7 +9310,7 @@ fn lower_order_instance(
         }
       },
       RecordType { .. } => {
-        mut offset := 1
+        mut offset: usize = 1
         for field in record_fields(
           index: l.index,
           source: l.source,
@@ -9367,7 +9381,7 @@ fn hashed_by_runtime(l: Lowering, type_: Expression) -> Bool {
 }
 
 /// What a division notes for its divisor's check, in a build for fuzzing: the dividing function's key and the division's node.
-fn divisor_site(function: String, node: Int) -> String {
+fn divisor_site(function: String, node: usize) -> String {
   f"{function} divisor {node}"
 }
 
@@ -9376,7 +9390,7 @@ fn lower_integer(
   mut l: Lowering,
   mut f: Frame,
   method: String,
-  width: Int,
+  width: usize,
   signed: Bool,
   values: []ValueIndex,
 ) -> ValueIndex {
@@ -9537,7 +9551,7 @@ fn divide(
   mut l: Lowering,
   mut f: Frame,
   method: String,
-  width: Int,
+  width: usize,
   signed: Bool,
   dividend, divided_by: ValueIndex,
   ranged: Bool,
@@ -9678,7 +9692,7 @@ fn divide(
 fn shift(
   mut f: Frame,
   method: String,
-  width: Int,
+  width: usize,
   signed: Bool,
   value, count: ValueIndex,
 ) -> ValueIndex {
@@ -9722,7 +9736,7 @@ fn shift(
 fn narrowed(
   mut f: Frame,
   value: ValueIndex,
-  width: Int,
+  width: usize,
   signed: Bool,
 ) -> ValueIndex {
   if width >= 64 {
@@ -9742,7 +9756,7 @@ fn narrowed(
 fn outside_width(
   mut f: Frame,
   value: ValueIndex,
-  width: Int,
+  width: usize,
   signed: Bool,
 ) -> ValueIndex {
   limit := constant(b: mut f.builder, value: 2 ** width)
@@ -9760,7 +9774,7 @@ fn fits(
   mut f: Frame,
   value: ValueIndex,
   from_signed: Bool,
-  width: Int,
+  width: usize,
   signed: Bool,
 ) -> ValueIndex {
   zero := constant(b: mut f.builder, value: 0)
@@ -9863,7 +9877,7 @@ fn check_invariants(
   mut l: Lowering,
   mut f: Frame,
   invariants: []Expression,
-  start: Int,
+  start: usize,
 ) {
   if !l.checks_invariants {
     return

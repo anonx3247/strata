@@ -66,7 +66,7 @@ pub fn differences(held, read: Module) -> []String {
 /// Where two trees shown as text first differ: some of each from there.
 fn first_difference(held, read: String) -> String {
   shared := held.byte_len().min(read.byte_len())
-  mut at := 0
+  mut at: usize = 0
   while at < shared
     && held.slice(from: at, to: at + 1) == read.slice(from: at, to: at + 1) {
     at += 1
@@ -89,7 +89,7 @@ pub fn check_package(
   files: PackageFiles,
   dependencies: []Package,
   full: Bool,
-) -> Int ! []Report {
+) -> usize ! []Report {
   loaded := load_files(files, dependencies)!
   mut problems := dangling_references(
     files,
@@ -243,7 +243,7 @@ pub fn dangling_references(
   files: PackageFiles,
   program: []Package,
 ) -> []Report {
-  mut declared: Dict[ModulePath, Dict[Int, Int]] = Dict {}
+  mut declared: Dict[ModulePath, Dict[Int, usize]] = Dict {}
   for package in program {
     for member in package.modules {
       mut declared.insert(

@@ -5,7 +5,7 @@ use std.io.Console
 fn total(xs: List[Int]) -> Int {
   mut sum := 0
   mut i := 0
-  while i < xs.len() {
+  while i < xs.len().to_int() {
     sum = sum + xs[i]
     i += 1
   }

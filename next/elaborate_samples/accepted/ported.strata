@@ -31,7 +31,7 @@ pub fn is_snake_case(_name: String) -> Bool {
     return false
   }
   mut index := 0
-  while index < _name.byte_len() {
+  while index < _name.byte_len().to_int() {
     byte := _name.byte_at(index)
     if !(is_lower(byte)
       || byte == 95
@@ -46,7 +46,7 @@ pub fn is_snake_case(_name: String) -> Bool {
 pub fn to_snake_case(_name: String) -> String {
   mut text := ""
   mut index := 0
-  while index < _name.byte_len() {
+  while index < _name.byte_len().to_int() {
     byte := _name.byte_at(index)
     if byte >= 65 && byte <= 90 {
       if index > 0 {
@@ -118,7 +118,7 @@ pub fn bind(mut state: State, index: Int, kind: Kind) -> Bool {
   if occurs(state, index, kind) {
     return false
   }
-  if index >= 0 && index < state.bindings.len() {
+  if index >= 0 && index < state.bindings.len().to_int() {
     state.bindings[index] = Some(kind)
     true
   } else {

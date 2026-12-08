@@ -66,7 +66,7 @@ pub type Settings = {
 pub type How =
   | FromCache
   | ByStaticPass
-  | ByCore { pub sent: Int, pub of: Int }
+  | ByCore { pub sent: usize, pub of: usize }
   | ByFullQuery { pub fell_back: String? }
   | NotAsked
 

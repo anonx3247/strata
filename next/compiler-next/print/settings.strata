@@ -70,7 +70,7 @@ pub type Site = {
   pub settings: Settings,
   pub definition: Id, // the top-level definition whose nodes are printed
   pub parameters: Dict[
-    Int,
+    usize,
     String,
   ], // the name of each parameter that has an id, by its node's index
   pub results: []String, // the names of the results, while a contract of their function is printed
@@ -85,7 +85,7 @@ pub type Site = {
   pub it_is_self: Bool,
   // binders written as a place: the nameless copy of an element passed to a
   // `mut` parameter
-  pub written_as: Dict[Int, String],
+  pub written_as: Dict[usize, String],
 }
 
 /// How a reader wants code written (SPEC.md section 2.10).
@@ -188,8 +188,8 @@ pub fn module_site(site: Site, module: PackageModule) -> Site {
 
 /// The site of one top-level definition of the module.
 pub fn definition_scope(site: Site, definition: Definition) -> Site {
-  mut parameters: Dict[Int, String] = Dict {}
-  mut index := 0
+  mut parameters: Dict[usize, String] = Dict {}
+  mut index: usize = 0
   for node in nodes_in_order(definition) {
     match node {
       ParameterNode(parameter) => match parameter.id {
@@ -275,7 +275,7 @@ pub fn interface_children(_definition: Definition) -> []Node {
 /// A list without its last item.
 fn without_last(_nodes: []Node) -> []Node {
   mut kept: []Node = []
-  mut index := 0
+  mut index: usize = 0
   for node in _nodes {
     if index + 1 < _nodes.len() {
       mut kept.push(node)
@@ -389,13 +389,13 @@ pub fn find_module(site: Site, path: ModulePath) -> Module? {
 
 /// The name a binder is written by; one a sugar made gets a name from its
 /// index.
-pub fn binder_name(site: Site, index: Int) -> String {
+pub fn binder_name(site: Site, index: usize) -> String {
   site.written_as.get(index) or { local_name(site, index) or f"binder_{index}" }
 }
 
 /// The name of the binder at a node index: a parameter's, or a local's. None
 /// for a binder a sugar's core form made.
-pub fn local_name(site: Site, index: Int) -> String? {
+pub fn local_name(site: Site, index: usize) -> String? {
   match site.parameters.get(index) {
     Some(name) => name,
     None => match site.module.module.local_names.get(node_key(site, index)) {
@@ -410,15 +410,13 @@ pub fn local_name(site: Site, index: Int) -> String? {
 }
 
 /// The key of a node of the definition printed.
-pub fn node_key(site: Site, index: Int) -> NodeKey {
+pub fn node_key(site: Site, index: usize) -> NodeKey {
   NodeKey { definition: site.definition, node: clamped_index(index) }
 }
 
 /// An index within the range of node indices.
-fn clamped_index(_index: Int) -> Int where it >= 0 && it < 4294967296 {
-  if _index < 0 {
-    0
-  } else if _index >= 4294967296 {
+fn clamped_index(_index: usize) -> usize where it < 4294967296 {
+  if _index >= 4294967296 {
     4294967295
   } else {
     _index
@@ -435,18 +433,18 @@ fn is_written_name(_name: String) -> Bool {
 }
 
 /// The `///` lines of a node.
-pub fn docs_of(site: Site, index: Int) -> []String {
+pub fn docs_of(site: Site, index: usize) -> []String {
   site.module.module.docs.get(node_key(site, index)) or []
 }
 
 /// The `//` lines of a node.
-pub fn comments_of(site: Site, index: Int) -> []String {
+pub fn comments_of(site: Site, index: usize) -> []String {
   site.module.module.comments.get(node_key(site, index)) or []
 }
 
 /// The index of the first node of each body of a definition, in order.
-pub fn body_starts(_definition: Definition) -> []Int {
-  mut starts: []Int = []
+pub fn body_starts(_definition: Definition) -> []usize {
+  mut starts: []usize = []
   mut next := span(DefinitionNode(_definition))
   for body in bodies_of(_definition) {
     mut starts.push(next)
@@ -457,10 +455,10 @@ pub fn body_starts(_definition: Definition) -> []Int {
 
 /// The number of nodes below and at `node` in its definition's interface: a
 /// definition's bodies are left out.
-pub fn span(_node: Node) -> Int {
+pub fn span(_node: Node) -> usize {
   match _node {
     DefinitionNode(definition) => {
-      mut total := 1
+      mut total: usize = 1
       for child in interface_children(definition) {
         total += span(child)
       }
@@ -471,13 +469,13 @@ pub fn span(_node: Node) -> Int {
 }
 
 /// The nodes of an expression.
-pub fn expression_size(_written: Expression) -> Int {
+pub fn expression_size(_written: Expression) -> usize {
   size(ExpressionNode(_written))
 }
 
 /// The nodes of expressions written one after another.
-pub fn expressions_size(written: []Expression) -> Int {
-  mut total := 0
+pub fn expressions_size(written: []Expression) -> usize {
+  mut total: usize = 0
   for item in written {
     total += expression_size(item)
   }
@@ -760,7 +758,7 @@ fn last_part(_path: ModulePath) -> String {
   if _path.path.len() == 0 {
     _path.package
   } else {
-    _path.path.get(_path.path.len() - 1) or _path.package
+    _path.path.get(_path.path.len().to_int() - 1) or _path.package
   }
 }
 
@@ -993,14 +991,14 @@ pub fn with_self(_site: Site) -> Site {
 }
 
 /// The site where a binder is written as a place's text.
-pub fn writing_as(site: Site, binder: Int, text: String) -> Site {
+pub fn writing_as(site: Site, binder: usize, text: String) -> Site {
   mut written_as := site.written_as
   mut written_as.insert(key: binder, value: text)
   Site { ...site, written_as }
 }
 
 /// Adds the indices of the type parameters a type names.
-pub fn generics_in(declared: Type, mut found: []Int) {
+pub fn generics_in(declared: Type, mut found: []usize) {
   match declared {
     TypeNamed { arguments, .. } => {
       for argument in arguments {

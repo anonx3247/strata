@@ -150,14 +150,14 @@ use elaborate.settle.{SettleContext, settle_node, settle_type}
 pub type Declared = {
   pub definition: Definition,
   pub jobs: []BodyJob,
-  pub nodes: Int,
+  pub nodes: usize,
 }
 
 /// A function body still to elaborate, with what was in scope at the end of
 /// its signature. `method` is the function's place among its contract's or
-/// impl's methods, or -1 for a function of the module.
+/// impl's methods, or None for a function of the module.
 pub type BodyJob = {
-  pub method: Int,
+  pub method: usize?,
   pub body: WrittenExpression,
   pub generics: []GenericBinder,
   pub self_generic: Bool,
@@ -166,8 +166,8 @@ pub type BodyJob = {
   pub locals: []LocalBinding,
   pub result: Type,
   pub is_proof: Bool, // a law's proof: its steps are stored, and it gives no value
-  pub law_: Int, // the place, among an impl's proofs of laws, of the proof this is, or -1
-  pub position: Int,
+  pub law_: usize?, // the place, among an impl's proofs of laws, of the proof this is, or None
+  pub position: usize,
   pub fixed_signature: Bool, // a contract's or an impl's method, whose signature is fixed: a capability it never uses is no problem
 }
 
@@ -194,7 +194,7 @@ pub fn interface(
         written,
         id,
         public: written.public,
-        method: -1,
+        method: None,
         needs_body: true,
       )
       jobs := match signature.job {
@@ -338,7 +338,7 @@ fn function_interface(
   written: WrittenDefinition,
   id: Id,
   public: Bool,
-  method: Int,
+  method: usize?,
   needs_body: Bool,
 ) -> Signature {
   generics_mark := state.generics.len()
@@ -364,7 +364,7 @@ fn function_interface(
       )
       stored_parameters := parameters(mut state, written: written_parameters)
       if written.name == "main"
-        && method < 0
+        && method == None
         && state.module_scope.path.path == ["main"] {
         for parameter in written_parameters {
           if parameter.mode != Capability {
@@ -381,7 +381,7 @@ fn function_interface(
         match typed_result.expression.form {
           TupleType { elements } => {
             mut index := state.next_node - 2
-            mut place := elements.len() - 1
+            mut place := elements.len().to_int() - 1
             while place >= 0 {
               match result_names.get(place) {
                 Some(name) => name_node(mut state, index, name),
@@ -465,9 +465,9 @@ fn function_interface(
             locals,
             result: settle_type(context, declared: typed_result.type_),
             is_proof: false,
-            law_: -1,
+            law_: None,
             position: written.position,
-            fixed_signature: method >= 0,
+            fixed_signature: method != None,
           }
         },
         None => None,
@@ -976,7 +976,7 @@ fn boolean(_state: State) -> Type {
 /// What settles the nodes made so far, with the type parameters now in scope.
 fn settle_context(mut _state: State) -> SettleContext {
   slots := finish_types(mut _state)
-  mut index := 0
+  mut index: usize = 0
   for slot in slots {
     position := if index < _state.slot_positions.len() {
       _state.slot_positions[index]
@@ -986,7 +986,7 @@ fn settle_context(mut _state: State) -> SettleContext {
     remember_names(state: mut _state, position, declared: slot)
     index += 1
   }
-  mut binders: []Int = []
+  mut binders: []usize = []
   for generic in _state.generics {
     mut binders.push(generic.binder)
   }
@@ -1002,7 +1002,7 @@ fn settle_context(mut _state: State) -> SettleContext {
 /// Puts in the module's `names` the name of each structural field and
 /// function-type parameter of a type, under the id made from it (SPEC.md 3.4:
 /// the type stores each name).
-fn remember_names(mut state: State, position: Int, declared: Type) {
+fn remember_names(mut state: State, position: usize, declared: Type) {
   match declared {
     TypeNamed { arguments, .. } => {
       for argument in arguments {
@@ -1192,7 +1192,7 @@ fn type_definition(
 /// fields first, under the ids they have in every member, then its own.
 fn nominal_record(
   mut state: State,
-  position: Int,
+  position: usize,
   shared: []WrittenField,
   shared_ids: []Id,
   fields: []WrittenField,
@@ -1207,7 +1207,7 @@ fn nominal_record(
   }
   mut stored: []Field = []
   mut names: []String = []
-  mut place := 0
+  mut place: usize = 0
   for field in shared {
     mut names.push(field.name)
     mut stored.push(
@@ -1289,7 +1289,7 @@ fn field_node(mut state: State, field: WrittenField, id: Id) -> Field {
 /// declares, or a type declared elsewhere (SPEC.md 6.1, R1).
 fn sum_value(
   mut state: State,
-  position: Int,
+  position: usize,
   definition: Id,
   members: []WrittenExpression,
   shared: []WrittenField,
@@ -1452,7 +1452,7 @@ fn sum_value(
 /// the module's own types.
 fn member_checks(
   mut state: State,
-  position: Int,
+  position: usize,
   declared: Type,
   shared: Bool,
 ) -> Int {
@@ -1784,7 +1784,7 @@ fn law_interface(
             )
           }
           BodyJob {
-            method: -1,
+            method: None,
             body: steps,
             generics: state.generics,
             self_generic: false,
@@ -1793,7 +1793,7 @@ fn law_interface(
             locals,
             result: unit(),
             is_proof: true,
-            law_: -1,
+            law_: None,
             position: written.position,
             fixed_signature: true,
           }
@@ -2097,11 +2097,11 @@ fn is_built_in(state: State, contract_key: Key) -> Bool {
 /// matches, parameter names included.
 fn check_impl(
   mut state: State,
-  position: Int,
+  position: usize,
   contract_key: Key,
   arguments: []Type,
   target: Type,
-  impl_generics: Int,
+  impl_generics: usize,
   methods: []Definition,
 ) {
   info := state.world.contracts.get(contract_key) or return
@@ -2159,7 +2159,7 @@ fn check_impl(
           Some(mine) => match wanted {
             Some(theirs) => {
               mut instantiation := full
-              mut extra := 0
+              mut extra: usize = 0
               while instantiation.len() < theirs.generics {
                 mut instantiation.push(
                   TypeGeneric { index: impl_generics + extra },
@@ -2173,7 +2173,7 @@ fn check_impl(
                   message: f"`{name}` takes {theirs.parameters.len()} parameters in `{info.name}`",
                 )
               }
-              mut place := 0
+              mut place: usize = 0
               for parameter in theirs.parameters {
                 match mine.parameters.get(place) {
                   Some(given_parameter) => {
@@ -2374,7 +2374,7 @@ pub fn bodies(mut state: State, declared: Declared) -> Definition {
     state.used_capabilities = []
     state.used_fields = []
     state.in_clause = job.is_proof
-    body := if job.law_ >= 0 {
+    body := if job.law_ != None {
       infer(mut state, written: job.body, expected: job.result).expression
     } else if job.is_proof {
       infer(mut state, written: job.body, expected: unit()).expression
@@ -2440,7 +2440,7 @@ fn law_proof_job(
   proven: WrittenLawProof,
   used: ContractUse?,
   target: Type,
-  place: Int,
+  place: usize,
 ) -> LawProofJob? {
   used_contract := used or {
     report(
@@ -2498,7 +2498,7 @@ fn law_proof_job(
   LawProofJob {
     law_,
     job: BodyJob {
-      method: -1,
+      method: None,
       body: WrittenExpression {
         position: proven.position,
         annotation: None,
@@ -2518,11 +2518,15 @@ fn law_proof_job(
   }
 }
 
-/// The impl's proofs of laws with the one at `law_` given its elaborated proof; unchanged when `law_` is -1.
-fn with_law_proof(laws: []LawProof, law_: Int, body: Expression) -> []LawProof {
+/// The impl's proofs of laws with the one at `law_` given its elaborated proof; unchanged when `law_` is None.
+fn with_law_proof(
+  laws: []LawProof,
+  law_: usize?,
+  body: Expression,
+) -> []LawProof {
   mut filled: []LawProof = []
   for stated in laws {
-    if filled.len() == law_ {
+    if Some(filled.len()) == law_ {
       mut filled.push(LawProof { law_: stated.law_, proof: body })
     } else {
       mut filled.push(stated)
@@ -2533,7 +2537,7 @@ fn with_law_proof(laws: []LawProof, law_: Int, body: Expression) -> []LawProof {
 
 fn with_body(
   definition: Definition,
-  method, law_: Int,
+  method, law_: usize?,
   body: Expression,
 ) -> Definition {
   form := match definition.form {
@@ -2566,7 +2570,7 @@ fn with_body(
       models,
       laws: with_law_proof(laws, law_, body),
       derived,
-      methods: if law_ >= 0 {
+      methods: if law_ != None {
         methods
       } else {
         with_method_body(methods, method, body)
@@ -2579,15 +2583,15 @@ fn with_body(
 
 fn with_method_body(
   methods: []Definition,
-  method: Int,
+  method: usize?,
   body: Expression,
 ) -> []Definition {
   mut changed: []Definition = []
-  mut place := 0
+  mut place: usize = 0
   for candidate in methods {
-    if place == method {
+    if Some(place) == method {
       mut changed.push(
-        with_body(definition: candidate, method: -1, law_: -1, body),
+        with_body(definition: candidate, method: None, law_: None, body),
       )
     } else {
       mut changed.push(candidate)

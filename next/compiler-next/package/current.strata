@@ -44,7 +44,7 @@ pub type Current = {
   pub loaded: Loaded,
   pub reprinted: []Reprinted,
   pub conflicts: []Report,
-  pub read_again: Int,
+  pub read_again: usize,
   pub unprintable: []Report = [], // why the printer's text was not written: it does not check (a printer bug); the text is left as it was
 }
 

@@ -2,18 +2,18 @@
 
 /// A term. Variables are de Bruijn indices: `Variable(0)` is the nearest binder.
 pub type Term =
-  | Sort(Natural)
-  | Variable(Natural)
+  | Sort(usize)
+  | Variable(usize)
   | Pi { pub domain: Term, pub body: Term }
   | Lambda { pub domain: Term, pub body: Term }
   | Apply { pub function: Term, pub argument: Term }
-  | Constant(Natural)
-  | Inductive(Natural)
-  | Constructor { pub inductive: Natural, pub index: Natural }
-  | Recursor { pub inductive: Natural, pub level: Natural }
-  | Equal(Natural)
-  | Reflexive(Natural)
-  | EqualRecursor { pub level: Natural, pub motive_level: Natural }
+  | Constant(usize)
+  | Inductive(usize)
+  | Constructor { pub inductive: usize, pub index: usize }
+  | Recursor { pub inductive: usize, pub level: usize }
+  | Equal(usize)
+  | Reflexive(usize)
+  | EqualRecursor { pub level: usize, pub motive_level: usize }
   | Integer
   | IntegerLiteral(Int)
   | IntegerAdd
@@ -22,12 +22,12 @@ pub type Term =
   /// `IntegerChoose(T, a, b, x, y)` is `x` when `a <= b` and `y` otherwise, for `T` of `Sort(0)`: the order of the integers decided as a value.
   | IntegerChoose
   | LiteralLessEqual { pub left: Int, pub right: Int }
-  | LiteralNotLessEqual { pub left: Int, pub right: Int, pub level: Natural }
+  | LiteralNotLessEqual { pub left: Int, pub right: Int, pub level: usize }
   | Axiom(IntegerAxiom)
   /// Recursion and induction over the integers from 0 up, for motives of `Sort(level)`: a value for 0, and a value for `n + 1` from `n >= 0` and the value for `n`. On a literal it computes.
-  | IntegerRecursor(Natural)
+  | IntegerRecursor(usize)
   /// The equation of `IntegerRecursor` at `n + 1`, for any `n >= 0`: the step's value from the recursor at `n`.
-  | IntegerRecursorStep(Natural)
+  | IntegerRecursorStep(usize)
 
 /// The facts about the built-in integers that are taken without proof. `axiom_statement` gives each one's statement.
 pub type IntegerAxiom =
@@ -52,21 +52,25 @@ pub type IntegerAxiom =
 
 /// Why the kernel refused a term.
 pub type KernelError =
-  | UnboundVariable { pub index: Int }
-  | UnknownConstant { pub id: Int }
-  | UnknownInductive { pub id: Int }
-  | UnknownConstructor { pub inductive: Int, pub index: Int }
+  | UnboundVariable { pub index: usize }
+  | UnknownConstant { pub id: usize }
+  | UnknownInductive { pub id: usize }
+  | UnknownConstructor { pub inductive: usize, pub index: usize }
   | NegativeLevel
   | NotASort { pub found: Term }
   | NotAFunction { pub found: Term }
   | Mismatch { pub term: Term, pub expected: Term, pub found: Term }
   | FalseLiteralFact { pub left: Int, pub right: Int }
   | NotStrictlyPositive {
-    pub member: Int,
-    pub constructor: Int,
-    pub field: Int,
+    pub member: usize,
+    pub constructor: usize,
+    pub field: usize,
   }
-  | FieldTooLarge { pub member: Int, pub constructor: Int, pub field: Int }
+  | FieldTooLarge {
+    pub member: usize,
+    pub constructor: usize,
+    pub field: usize,
+  }
   | NotAType { pub statement: Term }
   | OutOfFuel
 
@@ -79,7 +83,7 @@ pub type InductiveDeclaration = { pub constructors: []ConstructorDeclaration }
 /// Inductive types declared together. They share their parameters (each in the context of those before it) and their level; member `t` is `Inductive(first + t)`, `first` being `inductive_count` before the group is added.
 pub type InductiveGroup = {
   pub parameters: []Term,
-  pub level: Natural,
+  pub level: usize,
   pub types: []InductiveDeclaration,
 }
 
@@ -88,16 +92,16 @@ type ConstantEntry = {
   statement: Term,
   value: Term?,
   oracle: String?,
-  basis: []Natural,
+  basis: []usize,
 }
 
-type ConstructorEntry = { statement: Term, fields: []Term, recursive: []Int }
+type ConstructorEntry = { statement: Term, fields: []Term, recursive: []usize? }
 
 type InductiveEntry = {
   statement: Term,
   parameters: []Term,
-  first: Int,
-  group_size: Int,
+  first: usize,
+  group_size: usize,
   constructors: []ConstructorEntry,
 }
 
@@ -119,21 +123,21 @@ pub fn empty_environment() -> Environment {
 }
 
 /// How many constants `environment` holds: their ids are `0` up to it.
-pub fn constant_count(_environment: Environment) -> Natural {
+pub fn constant_count(_environment: Environment) -> usize {
   _environment.constants.len()
 }
 
 /// How many inductive types `environment` holds.
-pub fn inductive_count(_environment: Environment) -> Natural {
+pub fn inductive_count(_environment: Environment) -> usize {
   _environment.inductives.len()
 }
 
 /// The type of the constant `id`.
 pub fn constant_statement(
   environment: Environment,
-  id: Int,
+  id: usize,
 ) -> Term ! KernelError {
-  if id < 0 || id >= environment.constants.len() {
+  if id >= environment.constants.len() {
     return UnknownConstant { id }
   }
   environment.constants[id].statement
@@ -142,9 +146,9 @@ pub fn constant_statement(
 /// The value of the constant `id`, when it was defined and not declared.
 pub fn constant_value(
   environment: Environment,
-  id: Int,
+  id: usize,
 ) -> Term? ! KernelError {
-  if id < 0 || id >= environment.constants.len() {
+  if id >= environment.constants.len() {
     return UnknownConstant { id }
   }
   environment.constants[id].value
@@ -153,17 +157,17 @@ pub fn constant_value(
 /// The oracle that claimed the constant `id`, when it was admitted.
 pub fn constant_oracle(
   environment: Environment,
-  id: Int,
+  id: usize,
 ) -> String? ! KernelError {
-  if id < 0 || id >= environment.constants.len() {
+  if id >= environment.constants.len() {
     return UnknownConstant { id }
   }
   environment.constants[id].oracle
 }
 
 /// How many constants of `environment` were admitted on an oracle's word.
-pub fn oracle_count(_environment: Environment) -> Natural {
-  mut count := 0
+pub fn oracle_count(_environment: Environment) -> usize {
+  mut count: usize = 0
   for entry in _environment.constants {
     if entry.oracle is Some {
       count += 1
@@ -175,8 +179,8 @@ pub fn oracle_count(_environment: Environment) -> Natural {
 /// How many parameters the inductive type `id` takes.
 pub fn parameter_count(
   environment: Environment,
-  id: Int,
-) -> Natural ! KernelError {
+  id: usize,
+) -> usize ! KernelError {
   entry := inductive_entry(environment, id)!
   entry.parameters.len()
 }
@@ -184,17 +188,17 @@ pub fn parameter_count(
 /// The group the inductive type `id` was added in: its first member's id and how many members it has.
 pub fn group_of(
   environment: Environment,
-  id: Int,
-) -> (Natural, Natural) ! KernelError {
+  id: usize,
+) -> (usize, usize) ! KernelError {
   entry := inductive_entry(environment, id)!
-  Ok((entry.first, entry.group_size))
+  (entry.first, entry.group_size)
 }
 
 /// How many constructors the inductive type `id` has.
 pub fn constructor_count(
   environment: Environment,
-  id: Int,
-) -> Natural ! KernelError {
+  id: usize,
+) -> usize ! KernelError {
   entry := inductive_entry(environment, id)!
   entry.constructors.len()
 }
@@ -202,8 +206,8 @@ pub fn constructor_count(
 /// How many fields the constructor `index` of the inductive type `id` takes.
 pub fn field_count(
   environment: Environment,
-  id, index: Int,
-) -> Natural ! KernelError {
+  id, index: usize,
+) -> usize ! KernelError {
   entry := constructor_entry(environment, id, index)!
   entry.fields.len()
 }
@@ -225,9 +229,9 @@ pub fn proof_of(_theorem: Theorem) -> Term {
 
 fn inductive_entry(
   environment: Environment,
-  id: Int,
+  id: usize,
 ) -> InductiveEntry ! KernelError {
-  if id < 0 || id >= environment.inductives.len() {
+  if id >= environment.inductives.len() {
     return UnknownInductive { id }
   }
   environment.inductives[id]
@@ -235,7 +239,7 @@ fn inductive_entry(
 
 fn constructor_entry(
   environment: Environment,
-  id, index: Int,
+  id, index: usize,
 ) -> ConstructorEntry ! KernelError {
   entry := inductive_entry(environment, id)!
   if index < 0 || index >= entry.constructors.len() {
@@ -292,7 +296,7 @@ pub fn lambdas(domains: []Term, body: Term) -> Term {
 }
 
 /// `head` applied to the `count` variables `offset + count - 1` down to `offset`.
-fn applied_to_variables(head: Term, count, offset: Int) -> Term {
+fn applied_to_variables(head: Term, count, offset: usize) -> Term {
   mut result := head
   for position in 0..count {
     result = Apply {
@@ -304,7 +308,7 @@ fn applied_to_variables(head: Term, count, offset: Int) -> Term {
 }
 
 /// `term` with every variable at or above `cutoff` raised by `amount`.
-pub fn lift(term: Term, amount: Int, cutoff: Natural) -> Term
+pub fn lift(term: Term, amount, cutoff: usize) -> Term
   ensures amount == 0 ==> it == term {
   match term {
     Variable(index) => if index >= cutoff {
@@ -329,7 +333,7 @@ pub fn lift(term: Term, amount: Int, cutoff: Natural) -> Term
 }
 
 /// `body` with the variable `depth` replaced by `value` and every variable above it lowered by one. `value` is in the context outside that binder.
-pub fn instantiate(body, value: Term, depth: Natural) -> Term {
+pub fn instantiate(body, value: Term, depth: usize) -> Term {
   match body {
     Variable(index) => if index == depth {
       lift(term: value, amount: depth, cutoff: 0)
@@ -355,7 +359,7 @@ pub fn instantiate(body, value: Term, depth: Natural) -> Term {
 }
 
 /// `left == right` at `carrier`, a type of `Sort(level)`.
-pub fn equal(level: Natural, carrier, left, right: Term) -> Term {
+pub fn equal(level: usize, carrier, left, right: Term) -> Term {
   apply(function: Equal(level), arguments: [carrier, left, right])
 }
 
@@ -604,7 +608,7 @@ fn chosen() -> Term {
 /// The type of the recursor of the inductive type `inductive` whose motives give types of `Sort(motive_level)`: its parameters, one motive per type of its group, one case per constructor of the group (the constructor's fields, then one induction hypothesis per recursive field), the value taken apart, and the motive at that value.
 fn recursor_statement(
   environment: Environment,
-  inductive, motive_level: Int,
+  inductive, motive_level: usize,
 ) -> Term ! KernelError {
   entry := inductive_entry(environment, id: inductive)!
   parameters := entry.parameters.len()
@@ -623,7 +627,7 @@ fn recursor_statement(
       },
     )
   }
-  mut cases := 0
+  mut cases: usize = 0
   for member in 0..size {
     member_entry := inductive_entry(environment, id: first + member)!
     for index in 0..member_entry.constructors.len() {
@@ -639,10 +643,9 @@ fn recursor_statement(
           ),
         )
       }
-      mut hypotheses := 0
+      mut hypotheses: usize = 0
       for field in 0..fields {
-        target := constructor.recursive[field]
-        if target >= 0 {
+        if constructor.recursive[field] is Some(target) {
           mut case_binders.push(
             Apply {
               function: Variable(
@@ -696,8 +699,8 @@ fn recursor_statement(
 /// How many cases come before the case of constructor `index` of the group's member `member` in a recursor's arguments.
 fn case_position(
   environment: Environment,
-  first, member, index: Int,
-) -> Int ! KernelError {
+  first, member, index: usize,
+) -> usize ! KernelError {
   mut position := index
   for earlier in 0..member {
     entry := inductive_entry(environment, id: first + earlier)!
@@ -707,7 +710,10 @@ fn case_position(
 }
 
 /// How many cases the recursors of the group starting at `first` take.
-fn case_count(environment: Environment, first, size: Int) -> Int ! KernelError {
+fn case_count(
+  environment: Environment,
+  first, size: usize,
+) -> usize ! KernelError {
   case_position(environment, first, member: size, index: 0)
 }
 
@@ -756,10 +762,10 @@ fn head_step(
       (major_head, major_arguments) := spine(major)
       match major_head {
         Constructor { inductive: built, index } => {
-          member := built - entry.first
-          if member < 0 || member >= entry.group_size {
+          if built < entry.first || built - entry.first >= entry.group_size {
             return Ok(None)
           }
+          member := built - entry.first
           constructor := constructor_entry(environment, id: built, index)!
           fields := constructor.fields.len()
           if major_arguments.len() != parameters + fields {
@@ -778,10 +784,9 @@ fn head_step(
               argument: major_arguments[parameters + field],
             }
           }
-          shared := arguments.take(before)
+          shared: []Term = arguments.take(before)
           for field in 0..fields {
-            target := constructor.recursive[field]
-            if target >= 0 {
+            if constructor.recursive[field] is Some(target) {
               recursor := Recursor { inductive: entry.first + target, level }
               result = Apply {
                 function: result,
@@ -1021,7 +1026,7 @@ fn as_sort(
   environment: Environment,
   term: Term,
   fuel: Int,
-) -> Int ! KernelError {
+) -> usize ! KernelError {
   reduced := weak_head(environment, term, fuel)!
   match reduced {
     Sort(level) => level,
@@ -1035,12 +1040,12 @@ pub fn sort_of(
   context: []Term,
   term: Term,
   fuel: Int,
-) -> Natural ! KernelError {
+) -> usize ! KernelError {
   found := infer(environment, context, term, fuel)!
   as_sort(environment, term: found, fuel)
 }
 
-fn level_checked(level: Int, statement: Term) -> Term ! KernelError {
+fn level_checked(level: usize, statement: Term) -> Term ! KernelError {
   if level < 0 {
     return NegativeLevel
   }
@@ -1332,7 +1337,7 @@ pub fn prove(
 pub fn define(
   environment: Environment,
   statement, value: Term,
-) -> (Environment, Natural) ! KernelError {
+) -> (Environment, usize) ! KernelError {
   _ := sort_of(environment, context: [], term: statement, fuel: default_fuel)!
   check(
     environment,
@@ -1342,7 +1347,7 @@ pub fn define(
     fuel: default_fuel,
   )!
   id := environment.constants.len()
-  Ok((
+  (
     Environment {
       ...environment,
       constants: environment.constants
@@ -1356,7 +1361,7 @@ pub fn define(
         ],
     },
     id,
-  ))
+  )
 }
 
 /// Whether `term` is a sort under any number of `Pi`s, without reducing it.
@@ -1372,20 +1377,20 @@ fn ends_in_sort(_term: Term) -> Bool {
 pub fn declare(
   environment: Environment,
   statement: Term,
-) -> (Environment, Natural) ! KernelError {
+) -> (Environment, usize) ! KernelError {
   _ := sort_of(environment, context: [], term: statement, fuel: default_fuel)!
   if !ends_in_sort(statement) {
     return NotAType { statement }
   }
   id := environment.constants.len()
-  Ok((
+  (
     Environment {
       ...environment,
       constants: environment.constants
         + [ConstantEntry { statement, value: None, oracle: None, basis: [] }],
     },
     id,
-  ))
+  )
 }
 
 /// Adds a constant of the type `statement` on the word of the oracle `oracle`: a statement an outside prover claims, with no proof. Every theorem whose proof uses it, directly or through a definition, names the oracle in its basis.
@@ -1393,10 +1398,10 @@ pub fn admit(
   environment: Environment,
   oracle: String,
   statement: Term,
-) -> (Environment, Natural) ! KernelError {
+) -> (Environment, usize) ! KernelError {
   _ := sort_of(environment, context: [], term: statement, fuel: default_fuel)!
   id := environment.constants.len()
-  Ok((
+  (
     Environment {
       ...environment,
       constants: environment.constants
@@ -1405,12 +1410,12 @@ pub fn admit(
         ],
     },
     id,
-  ))
+  )
 }
 
 /// The oracle constants `term` rests on: those it names, and those the constants it names rest on.
-fn term_basis(environment: Environment, term: Term) -> []Natural {
-  mut found: []Natural = []
+fn term_basis(environment: Environment, term: Term) -> []usize {
+  mut found: []usize = []
   mut waiting := [term]
   while waiting.len() > 0 {
     match mut waiting.pop() {
@@ -1442,7 +1447,7 @@ fn term_basis(environment: Environment, term: Term) -> []Natural {
 }
 
 /// Whether `term` names an inductive type numbered `first` or above, a constructor of one or a recursor of one.
-fn mentions_from(term: Term, first: Int) -> Bool {
+fn mentions_from(term: Term, first: usize) -> Bool {
   match term {
     Inductive(id) => id >= first,
     Constructor { inductive, .. } => inductive >= first,
@@ -1457,22 +1462,25 @@ fn mentions_from(term: Term, first: Int) -> Bool {
   }
 }
 
-/// The group member a field's type is, applied to the group's own parameters, or -1. `depth` is how many fields come before it.
-fn recursive_target(field: Term, first, size, parameters, depth: Int) -> Int {
+/// The group member a field's type is, applied to the group's own parameters, or None. `depth` is how many fields come before it.
+fn recursive_target(
+  field: Term,
+  first, size, parameters, depth: usize,
+) -> usize? {
   (head, arguments) := spine(field)
   match head {
     Inductive(id) => {
       if id < first || id >= first + size || arguments.len() != parameters {
-        return -1
+        return None
       }
       for position in 0..parameters {
         if arguments[position] != Variable(depth + parameters - 1 - position) {
-          return -1
+          return None
         }
       }
       id - first
     },
-    _ => -1,
+    _ => None,
   }
 }
 
@@ -1480,7 +1488,7 @@ fn recursive_target(field: Term, first, size, parameters, depth: Int) -> Int {
 pub fn add_inductives(
   environment: Environment,
   group: InductiveGroup,
-) -> (Environment, Natural) ! KernelError {
+) -> (Environment, usize) ! KernelError {
   if group.level < 0 {
     return NegativeLevel
   }
@@ -1516,7 +1524,7 @@ pub fn add_inductives(
     for index in 0..declaration.constructors.len() {
       fields := declaration.constructors[index].fields
       mut field_context := group.parameters
-      mut recursive: []Int = []
+      mut recursive: []usize? = []
       for field in 0..fields.len() {
         target := recursive_target(
           field: fields[field],
@@ -1525,7 +1533,7 @@ pub fn add_inductives(
           parameters,
           depth: field,
         )
-        if target < 0 {
+        if target == None {
           if mentions_from(term: fields[field], first) {
             return NotStrictlyPositive { member, constructor: index, field }
           }
@@ -1567,13 +1575,13 @@ pub fn add_inductives(
       },
     )
   }
-  Ok((
+  (
     Environment {
       ...environment,
       inductives: environment.inductives + entries,
     },
     first,
-  ))
+  )
 }
 
 /// A theorem's statement is a type in the environment that proved it, and its proof has that type.
@@ -1647,7 +1655,7 @@ law conversion_is_symmetric(
 law define_keeps_constants(
   environment, larger: Environment,
   statement, value: Term,
-  added, id: Natural,
+  added, id: usize,
 )
   requires id < constant_count(environment)
     && define(environment, statement, value) == Ok((larger, added))
@@ -1660,7 +1668,7 @@ law define_keeps_constants(
 law define_adds_its_constant(
   environment, larger: Environment,
   statement, value: Term,
-  added: Natural,
+  added: usize,
 )
   requires define(environment, statement, value) == Ok((larger, added))
   holds added == constant_count(environment)
@@ -1671,7 +1679,7 @@ law define_adds_its_constant(
 law declare_keeps_constants(
   environment, larger: Environment,
   statement: Term,
-  added, id: Natural,
+  added, id: usize,
 )
   requires id < constant_count(environment)
     && declare(environment, statement) == Ok((larger, added))
@@ -1684,7 +1692,7 @@ law declare_keeps_constants(
 law add_inductives_keeps_constants(
   environment, larger: Environment,
   group: InductiveGroup,
-  first, id: Natural,
+  first, id: usize,
 )
   requires id < constant_count(environment)
     && add_inductives(environment, group) == Ok((larger, first))
@@ -1697,7 +1705,7 @@ law add_inductives_keeps_constants(
 law define_keeps_types(
   environment, larger: Environment,
   statement, value: Term,
-  added: Natural,
+  added: usize,
   context: []Term,
   term, found: Term,
   fuel: Int,
@@ -1736,7 +1744,7 @@ law admit_keeps_constants(
   environment, larger: Environment,
   oracle: String,
   statement: Term,
-  added, id: Natural,
+  added, id: usize,
 )
   requires id < constant_count(environment)
     && admit(environment, oracle, statement) == Ok((larger, added))
@@ -1748,7 +1756,7 @@ law admit_keeps_constants(
     && constant_oracle(environment: larger, id: added) == Ok(Some(oracle))
 
 /// Instantiating a term lifted over the binder at `depth` gives the term back.
-law instantiate_undoes_lift_at(term, value: Term, depth: Natural)
+law instantiate_undoes_lift_at(term, value: Term, depth: usize)
   holds instantiate(body: lift(term, amount: 1, cutoff: depth), value, depth)
     == term
   by {
@@ -1781,7 +1789,7 @@ law instantiate_undoes_lift_at(term, value: Term, depth: Natural)
   }
 
 /// The first three binders of `IntegerRecursor` at `level`: the motive, its value at 0, and the step from `n >= 0` and the value at `n` to the value at `n + 1`.
-fn recursor_binders(level: Natural) -> []Term {
+fn recursor_binders(level: usize) -> []Term {
   [
     arrow(domain: Integer, codomain: Sort(level)),
     Apply { function: Variable(0), argument: IntegerLiteral(0) },

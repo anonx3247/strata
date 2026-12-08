@@ -80,7 +80,7 @@ pub fn stamped_origin(_origin: Origin) -> String {
 }
 
 /// The digits of a number in base 16.
-pub fn hex(_value: Int where it >= 0) -> String {
+pub fn hex(_value: Int) -> String {
   digits := "0123456789abcdef"
   if _value < 16 {
     return digits.slice(from: _value, to: _value + 1)

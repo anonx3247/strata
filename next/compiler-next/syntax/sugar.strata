@@ -75,15 +75,15 @@ pub type FormatPiece =
   | ValuePiece(WrittenExpression)
 
 /// A name in a parameter group, at its byte offset.
-pub type GroupedName = { pub position: Int, pub name: String }
+pub type GroupedName = { pub position: usize, pub name: String }
 
 /// Where one part of a contract goes: it stays a contract, or it becomes
 /// the refinement of the one value it is about.
 pub type ContractHome =
   | StaysContract
-  | RefinesParameter(Int)
+  | RefinesParameter(usize)
   | RefinesResult
-  | RefinesResultElement(Int)
+  | RefinesResultElement(usize)
   | SaysNothing
 
 /// The parts of `x or { b }`: the subject and the fallback.
@@ -114,7 +114,7 @@ pub type Compound = {
 /// `x except { P => b, … }`: `match x { Ok(v) => v, Err(e) => match e { P =>
 /// b, … } }`.
 pub fn handle_error_arms(
-  position: Int,
+  position: usize,
   subject: WrittenExpression,
   arms: []WrittenArm,
 ) -> WrittenExpression
@@ -153,7 +153,7 @@ pub fn subject_of(_written: WrittenExpression) -> WrittenExpression? {
 
 /// An expression with no written type.
 pub fn expression(
-  position: Int,
+  position: usize,
   form: WrittenExpressionForm,
 ) -> WrittenExpression where it.annotation == None
   ensures it.position == position && it.form == form {
@@ -161,7 +161,7 @@ pub fn expression(
 }
 
 /// A use of a name.
-pub fn name(position: Int, text: String) -> WrittenExpression
+pub fn name(position: usize, text: String) -> WrittenExpression
   ensures it.form == (WrittenName { name: text }) {
   expression(position, form: WrittenName { name: text })
 }
@@ -186,7 +186,7 @@ pub fn integer_spelling(_name: String) -> IntegerSpelling? {
     return None
   }
   mut width := 0
-  mut index := 1
+  mut index: usize = 1
   while index < length {
     digit := Int(_name.byte_at(index)) - 48
     if digit < 0 || digit > 9 {
@@ -212,7 +212,7 @@ pub fn integer_spelled(spelling: IntegerSpelling) -> String {
 }
 
 /// A name as written: `s37` and `u8` are their core forms `Signed[37]` and `Unsigned[8]` (SPEC.md 7.3); any other name is itself.
-pub fn name_or_integer(position: Int, text: String) -> WrittenExpression {
+pub fn name_or_integer(position: usize, text: String) -> WrittenExpression {
   match integer_spelling(text) {
     Some(spelling) => expression(
       position,
@@ -246,7 +246,7 @@ pub fn error_binder() -> String {
 
 /// A match of two arms with no name for its subject.
 fn two_arm_match(
-  position: Int,
+  position: usize,
   subject: WrittenExpression,
   first, second: WrittenArm,
 ) -> WrittenExpression
@@ -259,7 +259,7 @@ fn two_arm_match(
 }
 
 /// The arm that gives the value a constructor of core holds: `Ok(v) => v`.
-fn unwrapping_arm(position: Int, item: CoreItem) -> WrittenArm {
+fn unwrapping_arm(position: usize, item: CoreItem) -> WrittenArm {
   arm(
     position,
     matched: core_pattern(
@@ -273,7 +273,7 @@ fn unwrapping_arm(position: Int, item: CoreItem) -> WrittenArm {
 
 /// A match arm with no condition and no comments.
 pub fn arm(
-  position: Int,
+  position: usize,
   matched: WrittenPattern,
   body: WrittenExpression,
 ) -> WrittenArm where it.condition == None
@@ -283,7 +283,7 @@ pub fn arm(
 
 /// The pattern `constructor(inner)` for a constructor of core.
 fn core_pattern(
-  position: Int,
+  position: usize,
   item: CoreItem,
   inner: WrittenPattern,
 ) -> WrittenPattern {
@@ -298,7 +298,7 @@ fn core_pattern(
 
 /// A pattern with no written type.
 pub fn pattern(
-  position: Int,
+  position: usize,
   form: WrittenPatternForm,
 ) -> WrittenPattern where it.annotation == None
   ensures it.position == position && it.form == form {
@@ -306,13 +306,13 @@ pub fn pattern(
 }
 
 /// A use of a definition of core.
-pub fn core(position: Int, item: CoreItem) -> WrittenExpression
+pub fn core(position: usize, item: CoreItem) -> WrittenExpression
   ensures it.form == (WrittenCore { item }) {
   expression(position, form: WrittenCore { item })
 }
 
 /// A new immutable binding of a name.
-pub fn binding(position: Int, text: String) -> WrittenPattern
+pub fn binding(position: usize, text: String) -> WrittenPattern
   ensures it.form == (WrittenBinding { name: text, mutable: false }) {
   pattern(position, form: WrittenBinding { name: text, mutable: false })
 }
@@ -324,7 +324,7 @@ pub fn value_binder() -> String {
 }
 
 /// `-a`.
-pub fn negated(position: Int, value: WrittenExpression) -> WrittenExpression
+pub fn negated(position: usize, value: WrittenExpression) -> WrittenExpression
   ensures it.form
     == (WrittenOperator { operator: OperatorNegate, operands: [value] }) {
   operator(position, applied: OperatorNegate, operands: [value])
@@ -332,7 +332,7 @@ pub fn negated(position: Int, value: WrittenExpression) -> WrittenExpression
 
 /// An operator applied to its operands.
 pub fn operator(
-  position: Int,
+  position: usize,
   applied: Operator,
   operands: []WrittenExpression,
 ) -> WrittenExpression
@@ -343,14 +343,14 @@ pub fn operator(
 /// `a < b <= c`: `a < b && b <= c`, each middle operand bound first when
 /// it is not a name or a literal. One operator gives the plain comparison.
 pub fn comparison_chain(
-  position: Int,
+  position: usize,
   operands: []WrittenExpression,
   operators: []Operator,
 ) -> WrittenExpression
   requires operands.len() == operators.len() + 1 {
   mut bound: []WrittenStatement = []
   mut settled: []WrittenExpression = []
-  mut place := 0
+  mut place: usize = 0
   for operand in operands {
     if place == 0 || place == operators.len() || is_name_or_literal(operand) {
       mut settled.push(operand)
@@ -374,7 +374,7 @@ pub fn comparison_chain(
     place += 1
   }
   mut joined: WrittenExpression? = None
-  mut index := 0
+  mut index: usize = 0
   for applied in operators {
     left := settled.get(index) or name(position, text: "")
     right := settled.get(index + 1) or name(position, text: "")
@@ -420,7 +420,7 @@ pub fn is_name_or_literal(_operand: WrittenExpression) -> Bool {
 
 /// A statement with no comments.
 pub fn statement(
-  position: Int,
+  position: usize,
   form: WrittenStatementForm,
 ) -> WrittenStatement where it.comments == []
   ensures it.position == position && it.form == form {
@@ -429,19 +429,19 @@ pub fn statement(
 
 /// The name of the binder of a chain's middle operand, by its place in the
 /// chain.
-pub fn middle_binder(_place: Int) -> String {
+pub fn middle_binder(_place: usize) -> String {
   f"0middle{_place}"
 }
 
 /// The type `()`.
-pub fn unit_type(_position: Int) -> WrittenExpression where it.form
+pub fn unit_type(_position: usize) -> WrittenExpression where it.form
   == (WrittenTupleType { elements: [] }) {
   expression(position: _position, form: WrittenTupleType { elements: [] })
 }
 
 /// `Dict { k: v, … }`: `dict([(k, v), …])`.
 pub fn dict_literal(
-  position: Int,
+  position: usize,
   entries: []Entry,
 ) -> WrittenExpression where it.form is (WrittenApply { .. }) {
   apply(
@@ -460,7 +460,7 @@ pub fn dict_literal(
 
 /// `function(values)`, each value a bare argument.
 pub fn apply(
-  position: Int,
+  position: usize,
   function: WrittenExpression,
   values: []WrittenExpression,
 ) -> WrittenExpression where it.form is (WrittenApply { .. }) {
@@ -498,7 +498,7 @@ fn entry_tuple(_entry: Entry) -> WrittenExpression {
 
 /// `Dict { k: v for x in xs }`: `dict(xs.map(x -> (k, v)))`.
 pub fn dict_comprehension(
-  position: Int,
+  position: usize,
   entry: Entry,
   clauses: []ForClause,
   condition: WrittenExpression?,
@@ -520,7 +520,7 @@ pub fn dict_comprehension(
 /// `[e for x in xs where c]`: `xs.filter(x -> c).map(x -> e)`; each clause
 /// before the last is a `flat_map` over the rest.
 pub fn list_comprehension(
-  position: Int,
+  position: usize,
   element: WrittenExpression,
   clauses: []ForClause,
   condition: WrittenExpression?,
@@ -530,10 +530,10 @@ pub fn list_comprehension(
 
 /// The clauses from `index` on, around the element.
 fn comprehension_from(
-  position: Int,
+  position: usize,
   element: WrittenExpression,
   clauses: []ForClause,
-  index: Int,
+  index: usize,
   condition: WrittenExpression?,
 ) -> WrittenExpression
   decreases clauses.len() - index {
@@ -579,7 +579,7 @@ fn comprehension_from(
 
 /// `base.method(values)`.
 pub fn method_apply(
-  position: Int,
+  position: usize,
   base: WrittenExpression,
   method: String,
   values: []WrittenExpression,
@@ -631,7 +631,7 @@ pub fn lambda_over(
 }
 
 /// A lambda's parameter with no type.
-fn lambda_parameter(position: Int, text: String) -> WrittenParameter {
+fn lambda_parameter(position: usize, text: String) -> WrittenParameter {
   WrittenParameter {
     position,
     name: text,
@@ -651,7 +651,7 @@ pub fn item_binder() -> String {
 
 /// `Set { a, b }`: `set([a, b])`.
 pub fn set_literal(
-  position: Int,
+  position: usize,
   elements: []WrittenExpression,
 ) -> WrittenExpression where it.form is (WrittenApply { .. }) {
   apply(
@@ -663,7 +663,7 @@ pub fn set_literal(
 
 /// `f"{a} b"`: `concat([Display.text(a), " b"])`.
 pub fn format_text(
-  position: Int,
+  position: usize,
   pieces: []FormatPiece,
 ) -> WrittenExpression where it.form is (WrittenApply { .. }) {
   apply(
@@ -682,7 +682,7 @@ pub fn format_text(
 
 /// The expression one part of an f-string gives: its text, or `Display.text`
 /// of its value.
-fn piece_text(position: Int, piece: FormatPiece) -> WrittenExpression {
+fn piece_text(position: usize, piece: FormatPiece) -> WrittenExpression {
   match piece {
     TextPiece(text) => expression(position, form: WrittenText { value: text }),
     ValuePiece(value) => apply(
@@ -779,10 +779,10 @@ pub fn requires_home(
 
 /// How many of the names are among the mentions, and the index of the last
 /// that is.
-fn mentioned_among(mentions, names: []String) -> (Int, Int) {
-  mut count := 0
-  mut last := 0
-  mut index := 0
+fn mentioned_among(mentions, names: []String) -> (usize, usize) {
+  mut count: usize = 0
+  mut last: usize = 0
+  mut index: usize = 0
   for candidate in names {
     if mentions.contains(candidate) {
       count += 1
@@ -858,7 +858,7 @@ pub fn refined(
 /// A tuple type with one more condition on its element at `index`.
 pub fn refine_element(
   result: WrittenExpression,
-  index: Int,
+  index: usize,
   predicate: WrittenExpression,
 ) -> WrittenExpression {
   match result.form {
@@ -936,7 +936,7 @@ pub fn read_handle_error(_written: WrittenExpression) -> HandledError?
 /// `x except { b }` with no binder, or `x except e { b }`:
 /// `match x { Ok(v) => v, Err(e) => b }`.
 pub fn handle_error(
-  position: Int,
+  position: usize,
   subject: WrittenExpression,
   binder: String?,
   fallback: WrittenExpression,
@@ -1147,25 +1147,28 @@ law statement_sugar_pairs(form: StatementSugar, written: WrittenStatementForm)
   }
 
 /// SPEC.md 2.11 `sugar_pairs` for `x!`: reading what `propagate_error` built gives its parts back.
-law propagate_error_reads_back(position: Int, subject: WrittenExpression)
+law propagate_error_reads_back(position: usize, subject: WrittenExpression)
   holds read_propagate_error(propagate_error(position, subject))
     == Some(subject)
   by simplify
 
 /// SPEC.md 2.11 `sugar_pairs` for `x?`: reading what `propagate_none` built gives its parts back.
-law propagate_none_reads_back(position: Int, subject: WrittenExpression)
+law propagate_none_reads_back(position: usize, subject: WrittenExpression)
   holds read_propagate_none(propagate_none(position, subject)) == Some(subject)
   by simplify
 
 /// SPEC.md 2.11 `sugar_pairs` for `x or { b }`: reading what `handle_none` built gives its parts back.
-law handle_none_reads_back(position: Int, subject, fallback: WrittenExpression)
+law handle_none_reads_back(
+  position: usize,
+  subject, fallback: WrittenExpression,
+)
   holds read_handle_none(handle_none(position, subject, fallback))
     == Some(HandledNone { subject, fallback })
   by simplify
 
 /// SPEC.md 2.11 `sugar_pairs` for `x except { b }` and `x except e { b }`: reading what `handle_error` built gives its parts back.
 law handle_error_reads_back(
-  position: Int,
+  position: usize,
   subject: WrittenExpression,
   binder: String?,
   fallback: WrittenExpression,
@@ -1192,29 +1195,29 @@ law compound_assignment_reads_back(
   by simplify
 
 /// SPEC.md 2.11 `sugar_pairs` for `a != b`: reading what `not_equal` built gives its parts back.
-law not_equal_reads_back(position: Int, left, right: WrittenExpression)
+law not_equal_reads_back(position: usize, left, right: WrittenExpression)
   holds read_not_equal(not_equal(position, left, right))
     == Some(Sides { left, right })
   by simplify
 
 /// SPEC.md 2.11 `sugar_pairs` for `T?`: reading what `option_type` built gives its parts back.
-law option_type_reads_back(position: Int, inner: WrittenExpression)
+law option_type_reads_back(position: usize, inner: WrittenExpression)
   holds read_option_type(option_type(position, inner)) == Some(inner)
   by simplify
 
 /// SPEC.md 2.11 `sugar_pairs` for `[]T`: reading what `list_type` built gives its parts back.
-law list_type_reads_back(position: Int, inner: WrittenExpression)
+law list_type_reads_back(position: usize, inner: WrittenExpression)
   holds read_list_type(list_type(position, inner)) == Some(inner)
   by simplify
 
 /// SPEC.md 2.11 `sugar_pairs` for `A ! E`: reading what `result_type` built gives its parts back.
-law result_type_reads_back(position: Int, value, error: WrittenExpression)
+law result_type_reads_back(position: usize, value, error: WrittenExpression)
   holds read_result_type(result_type(position, value, error))
     == Some(Sides { left: value, right: error })
   by simplify
 
 /// SPEC.md 2.11 `sugar_pairs` for `loop { … }`: reading what `endless_loop` built gives its parts back.
-law endless_loop_reads_back(position: Int, body: WrittenExpression)
+law endless_loop_reads_back(position: usize, body: WrittenExpression)
   holds read_endless_loop(endless_loop(position, body)) == Some(body)
   by simplify
 
@@ -1239,7 +1242,7 @@ pub fn read_propagate_error(_written: WrittenExpression) -> WrittenExpression?
 
 /// `x!`: `match x { Ok(v) => v, Err(e) => return Err(e) }`.
 pub fn propagate_error(
-  position: Int,
+  position: usize,
   subject: WrittenExpression,
 ) -> WrittenExpression
   ensures subject_of(it) == Some(subject) {
@@ -1290,7 +1293,7 @@ pub fn read_propagate_none(_written: WrittenExpression) -> WrittenExpression?
 
 /// `x?`: `match x { Some(v) => v, None => return None }`.
 pub fn propagate_none(
-  position: Int,
+  position: usize,
   subject: WrittenExpression,
 ) -> WrittenExpression
   ensures subject_of(it) == Some(subject) {
@@ -1307,7 +1310,7 @@ pub fn propagate_none(
 }
 
 /// The arm for core's `None`.
-fn none_arm(position: Int, body: WrittenExpression) -> WrittenArm {
+fn none_arm(position: usize, body: WrittenExpression) -> WrittenArm {
   arm(
     position,
     matched: pattern(
@@ -1350,7 +1353,7 @@ pub fn read_handle_none(_written: WrittenExpression) -> HandledNone?
 
 /// `x or { b }`: `match x { Some(v) => v, None => b }`.
 pub fn handle_none(
-  position: Int,
+  position: usize,
   subject, fallback: WrittenExpression,
 ) -> WrittenExpression
   ensures subject_of(it) == Some(subject) {
@@ -1396,7 +1399,7 @@ pub fn read_not_equal(_written: WrittenExpression) -> Sides?
 
 /// `a != b`: `Not` of `a == b`.
 pub fn not_equal(
-  position: Int,
+  position: usize,
   left, right: WrittenExpression,
 ) -> WrittenExpression
   ensures it.form
@@ -1432,7 +1435,10 @@ pub fn read_option_type(_written: WrittenExpression) -> WrittenExpression?
 }
 
 /// `T?`: `Option[T]`.
-pub fn option_type(position: Int, inner: WrittenExpression) -> WrittenExpression
+pub fn option_type(
+  position: usize,
+  inner: WrittenExpression,
+) -> WrittenExpression
   ensures it.form
     == (WrittenBracket {
       base: core(position, item: CoreOption),
@@ -1468,7 +1474,7 @@ pub fn read_list_type(_written: WrittenExpression) -> WrittenExpression?
 }
 
 /// `[]T`: `List[T]`.
-pub fn list_type(position: Int, inner: WrittenExpression) -> WrittenExpression
+pub fn list_type(position: usize, inner: WrittenExpression) -> WrittenExpression
   ensures it.form
     == (WrittenBracket {
       base: core(position, item: CoreList),
@@ -1511,7 +1517,7 @@ pub fn read_result_type(_written: WrittenExpression) -> Sides?
 
 /// `A ! E`: `Result[A, E]`.
 pub fn result_type(
-  position: Int,
+  position: usize,
   value, error: WrittenExpression,
 ) -> WrittenExpression
   ensures it.form
@@ -1555,7 +1561,7 @@ pub fn read_endless_loop(_written: WrittenStatementForm) -> WrittenExpression?
 
 /// `loop { … }`: a `while` whose condition is `true`.
 pub fn endless_loop(
-  position: Int,
+  position: usize,
   body: WrittenExpression,
 ) -> WrittenStatementForm
   ensures it

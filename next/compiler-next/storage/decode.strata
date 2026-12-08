@@ -186,26 +186,26 @@ use storage.encode.{encode_buffer, preamble_length}
 /// the id table as keys, the types read so far and the stack of nodes.
 type Reader = {
   bytes: []u8,
-  at: Int,
+  at: usize,
   constants: []PoolConstant,
   keys: []Key,
-  type_: Int,
+  type_: usize,
   shared: []Expression,
-  shared_total: Int,
+  shared_total: usize,
   local: []Expression,
   stack: []Node,
 }
 
 /// A header and where the pool ends, with the pool itself.
-type Contents = { header: Header, constants: []PoolConstant, texts_at: Int }
+type Contents = { header: Header, constants: []PoolConstant, texts_at: usize }
 
 /// The table of contents of a module file (section 4.3), as the file holds
 /// it: names read from the pool, every other index as written.
 pub type Header = {
-  pub interfaces_start: Int,
-  pub bodies_start: Int,
-  pub constants_start: Int,
-  pub texts_start: Int,
+  pub interfaces_start: usize,
+  pub bodies_start: usize,
+  pub constants_start: usize,
+  pub texts_start: usize,
   pub doc: []String,
   pub imports: []HeaderImport,
   pub modules: []ModulePath,
@@ -218,46 +218,46 @@ pub type Header = {
 /// module's has no `names`, and its `alias` is the module's.
 pub type HeaderImport = {
   pub whole: Bool,
-  pub module: Int,
+  pub module: usize,
   pub alias: String?,
   pub names: []HeaderName,
 }
 
 /// An imported name: a definition, `key` an index into the id table, or a module below the import's.
 pub type HeaderName =
-  | HeaderDefinition { pub key: Int, pub alias: String? }
+  | HeaderDefinition { pub key: usize, pub alias: String? }
   | HeaderModule { pub name: String, pub alias: String? }
 
 /// An id of the module, its name, and the index of the definition that
 /// declares it.
-pub type Declared = { pub id: Id, pub name: String?, pub owner: Int }
+pub type Declared = { pub id: Id, pub name: String?, pub owner: usize }
 
 /// A key of another module: `module` is an index into `modules`.
-pub type Ref = { pub module: Int, pub id: Id, pub name: String }
+pub type Ref = { pub module: usize, pub id: Id, pub name: String }
 
 /// A dependency of an entry: `key` is an index into the id table.
-pub type EntryDependency = { pub key: Int, pub on_body: Bool }
+pub type EntryDependency = { pub key: usize, pub on_body: Bool }
 
 /// A definition's entry: `definition` and each dependency are indices into
 /// the id table.
 pub type Entry = {
-  pub definition: Int,
+  pub definition: usize,
   pub public: Bool,
-  pub variant: Int,
+  pub variant: usize,
   pub interface_hash: Hash,
   pub code_hash: Hash,
   pub dependencies: []EntryDependency,
   pub stamp: Hash,
-  pub interface_size: Int,
-  pub body_size: Int,
-  pub text_size: Int,
+  pub interface_size: usize,
+  pub body_size: usize,
+  pub text_size: usize,
 }
 
 /// A file's module and the hashes its entries hold.
 type Parsed = { stored: StoredModule, hashes: []EntryHashes }
 
 /// A definition's bodies and how many were taken.
-type BodySource = { bodies: []Expression, next: Int }
+type BodySource = { bodies: []Expression, next: usize }
 
 /// A file's table of contents alone (section 4.3): the header, with names
 /// read from the pool, and no definition decoded. Refuses what the header's
@@ -298,7 +298,7 @@ fn read_contents(_bytes: []u8) -> Contents ! DecodeError {
 /// offsets, each within the file and none before the one before it.
 fn read_preamble(_bytes: []u8) -> Header ! DecodeError {
   magic: []u8 = [83, 84, 82, 65, 84, 65]
-  mut index := 0
+  mut index: usize = 0
   while index < 6
     invariant index >= 0 {
     if index >= _bytes.len() || _bytes[index] != magic[index] {
@@ -355,8 +355,8 @@ fn read_preamble(_bytes: []u8) -> Header ! DecodeError {
 /// offset, then each constant where its offset says.
 fn read_pool(mut _reader: Reader) -> Bool ! DecodeError {
   count := take(mut _reader)!
-  mut offsets: []Int = []
-  mut index := 0
+  mut offsets: []usize = []
+  mut index: usize = 0
   while index < count {
     read := read_offset(bytes: _reader.bytes, at: _reader.at, width: 4)!
     _reader.at = read.next
@@ -397,7 +397,7 @@ fn read_pool(mut _reader: Reader) -> Bool ! DecodeError {
 }
 
 /// Reads a `uint`.
-fn take(mut _reader: Reader) -> Int ! DecodeError {
+fn take(mut _reader: Reader) -> usize ! DecodeError {
   read := read_count(bytes: _reader.bytes, at: _reader.at)!
   _reader.at = read.next
   read.value
@@ -417,7 +417,7 @@ fn read_header_fields(
   doc := take_texts(mut reader)!
   import_count := take(mut reader)!
   mut imports: []HeaderImport = []
-  mut index := 0
+  mut index: usize = 0
   while index < import_count {
     tag := take(mut reader)!
     module := take(mut reader)!
@@ -427,7 +427,7 @@ fn read_header_fields(
     } else if tag == 1 {
       name_count := take(mut reader)!
       mut names: []HeaderName = []
-      mut place := 0
+      mut place: usize = 0
       while place < name_count {
         kind := take(mut reader)!
         if kind == 0 {
@@ -497,7 +497,7 @@ fn read_header_fields(
     code_hash := take_hash(mut reader)!
     dependency_count := take(mut reader)!
     mut dependencies: []EntryDependency = []
-    mut place := 0
+    mut place: usize = 0
     while place < dependency_count {
       key := take(mut reader)!
       on_body := take_bool(mut reader)!
@@ -531,7 +531,7 @@ fn read_header_fields(
 fn take_texts(mut _reader: Reader) -> []String ! DecodeError {
   count := take(mut _reader)!
   mut texts: []String = []
-  mut index := 0
+  mut index: usize = 0
   while index < count {
     mut texts.push(take_text(mut _reader)!)
     index += 1
@@ -582,11 +582,11 @@ fn take_id(mut _reader: Reader) -> Id ! DecodeError {
 /// Reads a `hash`: 16 bytes.
 fn take_hash(mut _reader: Reader) -> Hash ! DecodeError {
   mut hash: []u8 = []
-  mut index := 0
+  mut index: usize = 0
   while index < 16
-    invariant index >= 0 && index <= 16 && hash.len() == index {
+    invariant index <= 16 && hash.len() == index {
     place := _reader.at + index
-    if place < 0 || place >= _reader.bytes.len() {
+    if place >= _reader.bytes.len() {
       return refused(
         reader: _reader,
         message: "a hash runs past the end of the file",
@@ -729,7 +729,7 @@ fn parse_file(bytes: []u8, path: ModulePath) -> Parsed ! DecodeError {
   }
   interfaces_shared := take(mut reader)!
   reader.shared_total = interfaces_shared + bodies_shared.value
-  mut index := 0
+  mut index: usize = 0
   while index < interfaces_shared {
     value_2 := read_expression_nodes(mut reader)!
     mut reader.shared.push(value_2)
@@ -784,7 +784,7 @@ fn parse_file(bytes: []u8, path: ModulePath) -> Parsed ! DecodeError {
     return refused(reader, message: "the bodies are not one part per entry")
   }
   mut definitions: []Definition = []
-  mut place := 0
+  mut place: usize = 0
   for entry in header.entries {
     began := reader.at
     reader.local = if place < own_types.len() {
@@ -901,7 +901,7 @@ fn parse_file(bytes: []u8, path: ModulePath) -> Parsed ! DecodeError {
 /// The module path at an index of `modules`.
 fn module_at(
   modules: []ModulePath,
-  index, position: Int,
+  index, position: usize,
 ) -> ModulePath ! DecodeError {
   match modules.get(index) {
     Some(path) => path,
@@ -913,7 +913,7 @@ fn module_at(
 }
 
 /// The key at an index of the id table.
-fn key_at(keys: []Key, index, position: Int) -> Key ! DecodeError {
+fn key_at(keys: []Key, index, position: usize) -> Key ! DecodeError {
   match keys.get(index) {
     Some(key) => key,
     None => DecodeError {
@@ -939,7 +939,7 @@ fn read_expression_nodes(mut _reader: Reader) -> Expression ! DecodeError {
 fn read_nodes(mut _reader: Reader) -> Node ! DecodeError {
   count := take(mut _reader)!
   _reader.stack = []
-  mut index := 0
+  mut index: usize = 0
   while index < count {
     _ := read_node(mut _reader)!
     index += 1
@@ -994,7 +994,7 @@ fn read_node(mut _reader: Reader) -> Bool ! DecodeError {
 }
 
 /// Reads a definition's fields; each body's place holds `body_to_come`.
-fn read_definition(mut reader: Reader, tag: Int) -> Definition ! DecodeError {
+fn read_definition(mut reader: Reader, tag: usize) -> Definition ! DecodeError {
   if tag == 0 {
     flags := take_flags(mut reader, bits_: 2)!
     id := take_declared(mut reader)!
@@ -1068,7 +1068,7 @@ fn read_definition(mut reader: Reader, tag: Int) -> Definition ! DecodeError {
     supercontract_count := take(mut reader)!
     model_count := take(mut reader)!
     mut model_ids: []Id = []
-    mut index := 0
+    mut index: usize = 0
     while index < model_count {
       mut model_ids.push(take_declared(mut reader)!)
       index += 1
@@ -1114,7 +1114,7 @@ fn read_definition(mut reader: Reader, tag: Int) -> Definition ! DecodeError {
     model_keys := take_keys(mut reader)!
     law_count := take(mut reader)!
     mut laws: []LawProof = []
-    mut index := 0
+    mut index: usize = 0
     while index < law_count {
       proven := take_key(mut reader)!
       present := take_bool(mut reader)!
@@ -1222,7 +1222,7 @@ fn read_definition(mut reader: Reader, tag: Int) -> Definition ! DecodeError {
 }
 
 /// Reads a node's flags of `bits` bits: none past the last may be set.
-fn take_flags(mut reader: Reader, bits_: Int) -> Int ! DecodeError {
+fn take_flags(mut reader: Reader, bits_: usize) -> usize ! DecodeError {
   flags := take(mut reader)!
   if flags >= power_of_two(bits_) {
     return refused(reader, message: "a flag past a node's last is set")
@@ -1231,9 +1231,9 @@ fn take_flags(mut reader: Reader, bits_: Int) -> Int ! DecodeError {
 }
 
 /// 2 to the power `bits`.
-fn power_of_two(_bits: Int) -> Int where it >= 1 {
-  mut value: Int where it >= 1 = 1
-  mut index := 0
+fn power_of_two(_bits: usize) -> usize where it >= 1 {
+  mut value: usize where it >= 1 = 1
+  mut index: usize = 0
   while index < _bits {
     value *= 2
     index += 1
@@ -1260,7 +1260,7 @@ fn take_declared(mut _reader: Reader) -> Id ! DecodeError {
 }
 
 /// Takes the last `count` nodes off the stack as contracts, in order.
-fn pop_contracts(mut reader: Reader, count: Int) -> []Clause ! DecodeError {
+fn pop_contracts(mut reader: Reader, count: usize) -> []Clause ! DecodeError {
   nodes := pop_nodes(mut reader, count)!
   mut taken: []Clause = []
   for node in nodes {
@@ -1277,7 +1277,7 @@ fn pop_contracts(mut reader: Reader, count: Int) -> []Clause ! DecodeError {
 
 /// Takes the last `count` nodes off the stack, in order. The count is
 /// checked against the stack.
-fn pop_nodes(mut reader: Reader, count: Int) -> []Node ! DecodeError {
+fn pop_nodes(mut reader: Reader, count: usize) -> []Node ! DecodeError {
   if count < 0 || count > reader.stack.len() {
     return refused(
       reader,
@@ -1286,7 +1286,7 @@ fn pop_nodes(mut reader: Reader, count: Int) -> []Node ! DecodeError {
   }
   first := reader.stack.len() - count
   taken := reader.stack[first..reader.stack.len()]
-  mut index := 0
+  mut index: usize = 0
   while index < count {
     _ := mut reader.stack.pop()
     index += 1
@@ -1307,7 +1307,7 @@ fn pop_expression(mut _reader: Reader) -> Expression ! DecodeError {
 /// Takes the last `count` nodes off the stack as expressions, in order.
 fn pop_expressions(
   mut reader: Reader,
-  count: Int,
+  count: usize,
 ) -> []Expression ! DecodeError {
   nodes := pop_nodes(mut reader, count)!
   mut taken: []Expression = []
@@ -1324,7 +1324,10 @@ fn pop_expressions(
 }
 
 /// Takes the last `count` nodes off the stack as parameters, in order.
-fn pop_parameters(mut reader: Reader, count: Int) -> []Parameter ! DecodeError {
+fn pop_parameters(
+  mut reader: Reader,
+  count: usize,
+) -> []Parameter ! DecodeError {
   nodes := pop_nodes(mut reader, count)!
   mut taken: []Parameter = []
   for node in nodes {
@@ -1342,7 +1345,7 @@ fn pop_parameters(mut reader: Reader, count: Int) -> []Parameter ! DecodeError {
 /// Takes the last `count` nodes off the stack as type parameters, in order.
 fn pop_type_parameters(
   mut reader: Reader,
-  count: Int,
+  count: usize,
 ) -> []TypeParameter ! DecodeError {
   nodes := pop_nodes(mut reader, count)!
   mut taken: []TypeParameter = []
@@ -1359,7 +1362,7 @@ fn pop_type_parameters(
 }
 
 /// Whether bit `index` of `flags` is set.
-fn flag(flags, index: Int) -> Bool {
+fn flag(flags, index: usize) -> Bool {
   flags / power_of_two(index) % 2 == 1
 }
 
@@ -1399,7 +1402,7 @@ fn take_language(mut _reader: Reader) -> ForeignLanguage ! DecodeError {
 /// Takes the last `count` nodes off the stack as definitions, in order.
 fn pop_definitions(
   mut reader: Reader,
-  count: Int,
+  count: usize,
 ) -> []Definition ! DecodeError {
   nodes := pop_nodes(mut reader, count)!
   mut taken: []Definition = []
@@ -1419,7 +1422,7 @@ fn pop_definitions(
 fn take_keys(mut _reader: Reader) -> []Key ! DecodeError {
   count := take(mut _reader)!
   mut keys: []Key = []
-  mut index := 0
+  mut index: usize = 0
   while index < count {
     mut keys.push(take_key(mut _reader)!)
     index += 1
@@ -1482,7 +1485,9 @@ fn take_typed(mut _reader: Reader) -> Expression? ! DecodeError {
   index := value - 1
   match _reader.shared.get(index) {
     Some(stored) => Ok(Some(stored)),
-    None => match _reader.local.get(index - _reader.shared_total) {
+    None => match _reader.local.get(
+      index.to_int() - _reader.shared_total.to_int(),
+    ) {
       Some(stored) => Ok(Some(stored)),
       None => refused(
         reader: _reader,
@@ -1495,7 +1500,7 @@ fn take_typed(mut _reader: Reader) -> Expression? ! DecodeError {
 /// Reads an expression's fields after its tag, flags and type.
 fn read_expression(
   mut reader: Reader,
-  tag, flags: Int,
+  tag, flags: usize,
 ) -> ExpressionForm ! DecodeError {
   if tag == 16 {
     value := take_number(mut reader)!
@@ -1549,7 +1554,7 @@ fn read_expression(
       target = Value { function }
     }
     mut arguments: []Argument = []
-    mut index := 0
+    mut index: usize = 0
     while index < parameters.len() && index < values.len()
       invariant index >= 0 {
       mut arguments.push(
@@ -1575,7 +1580,7 @@ fn read_expression(
     values := pop_expressions(mut reader, count: keys.len())!
     base := pop_optional(mut reader, present: flag(flags, index: 0))!
     mut fields: []FieldValue = []
-    mut index := 0
+    mut index: usize = 0
     while index < keys.len() && index < values.len()
       invariant index >= 0 {
       mut fields.push(FieldValue { field: keys[index], value: values[index] })
@@ -1770,7 +1775,7 @@ fn take_number(mut _reader: Reader) -> LiteralNumber ! DecodeError {
   tag := take(mut _reader)!
   if tag == 0 {
     value := take(mut _reader)!
-    return Small(value)
+    return Small(Int(value))
   }
   if tag != 1 {
     return refused(
@@ -1805,7 +1810,10 @@ fn take_node_index(mut _reader: Reader) -> NodeIndex ! DecodeError {
 }
 
 /// Takes the last `count` nodes off the stack as statements, in order.
-fn pop_statements(mut reader: Reader, count: Int) -> []Statement ! DecodeError {
+fn pop_statements(
+  mut reader: Reader,
+  count: usize,
+) -> []Statement ! DecodeError {
   nodes := pop_nodes(mut reader, count)!
   mut taken: []Statement = []
   for node in nodes {
@@ -1821,7 +1829,7 @@ fn pop_statements(mut reader: Reader, count: Int) -> []Statement ! DecodeError {
 }
 
 /// Takes the last `count` nodes off the stack as arms, in order.
-fn pop_arms(mut reader: Reader, count: Int) -> []Arm ! DecodeError {
+fn pop_arms(mut reader: Reader, count: usize) -> []Arm ! DecodeError {
   nodes := pop_nodes(mut reader, count)!
   mut taken: []Arm = []
   for node in nodes {
@@ -1860,7 +1868,7 @@ fn pop_pattern(mut _reader: Reader) -> Pattern ! DecodeError {
 }
 
 /// Takes the last `count` nodes off the stack as patterns, in order.
-fn pop_patterns(mut reader: Reader, count: Int) -> []Pattern ! DecodeError {
+fn pop_patterns(mut reader: Reader, count: usize) -> []Pattern ! DecodeError {
   nodes := pop_nodes(mut reader, count)!
   mut taken: []Pattern = []
   for node in nodes {
@@ -1876,7 +1884,7 @@ fn pop_patterns(mut reader: Reader, count: Int) -> []Pattern ! DecodeError {
 }
 
 /// Takes the last `count` nodes off the stack as fields, in order.
-fn pop_fields(mut reader: Reader, count: Int) -> []Field ! DecodeError {
+fn pop_fields(mut reader: Reader, count: usize) -> []Field ! DecodeError {
   nodes := pop_nodes(mut reader, count)!
   mut taken: []Field = []
   for node in nodes {
@@ -1894,7 +1902,7 @@ fn pop_fields(mut reader: Reader, count: Int) -> []Field ! DecodeError {
 /// Takes the last `count` nodes off the stack as select arms, in order.
 fn pop_select_arms(
   mut reader: Reader,
-  count: Int,
+  count: usize,
 ) -> []SelectArm ! DecodeError {
   nodes := pop_nodes(mut reader, count)!
   mut taken: []SelectArm = []
@@ -1911,7 +1919,7 @@ fn pop_select_arms(
 }
 
 /// Takes the last `count` nodes off the stack as race arms, in order.
-fn pop_race_arms(mut reader: Reader, count: Int) -> []RaceArm ! DecodeError {
+fn pop_race_arms(mut reader: Reader, count: usize) -> []RaceArm ! DecodeError {
   nodes := pop_nodes(mut reader, count)!
   mut taken: []RaceArm = []
   for node in nodes {
@@ -1927,7 +1935,7 @@ fn pop_race_arms(mut reader: Reader, count: Int) -> []RaceArm ! DecodeError {
 }
 
 /// Reads a statement's fields after its tag.
-fn read_statement(mut reader: Reader, tag: Int) -> Statement ! DecodeError {
+fn read_statement(mut reader: Reader, tag: usize) -> Statement ! DecodeError {
   if tag == 64 {
     value := pop_expression(mut reader)!
     pattern := pop_pattern(mut reader)!
@@ -2011,7 +2019,7 @@ fn read_statement(mut reader: Reader, tag: Int) -> Statement ! DecodeError {
     count := take(mut reader)!
     mut relations: []Key = []
     mut proven: []Bool = []
-    mut index := 0
+    mut index: usize = 0
     while index < count {
       mut relations.push(take_key(mut reader)!)
       mut proven.push(take_bool(mut reader)!)
@@ -2064,7 +2072,7 @@ fn take_procedure(mut _reader: Reader) -> Procedure ! DecodeError {
 /// Reads a pattern's fields after its tag, flags and type.
 fn read_pattern(
   mut reader: Reader,
-  tag, flags: Int,
+  tag, flags: usize,
 ) -> PatternForm ! DecodeError {
   if tag == 80 {
     return Wildcard
@@ -2085,7 +2093,7 @@ fn read_pattern(
     keys := take_keys(mut reader)!
     patterns := pop_patterns(mut reader, count: keys.len())!
     mut fields: []FieldPattern = []
-    mut index := 0
+    mut index: usize = 0
     while index < keys.len() && index < patterns.len()
       invariant index >= 0 {
       mut fields.push(
@@ -2120,7 +2128,7 @@ fn read_pattern(
 }
 
 /// Reads the fields of a parameter, type parameter, field, arm or contract.
-fn read_part(mut reader: Reader, tag: Int) -> Node ! DecodeError {
+fn read_part(mut reader: Reader, tag: usize) -> Node ! DecodeError {
   if tag == 96 {
     flags := take_flags(mut reader, bits_: 1)!
     mut id: Id? = None
@@ -2341,8 +2349,8 @@ fn next_body(mut _source: BodySource) -> Expression {
 }
 
 /// The first offset where two buffers differ, or the shorter one's length.
-fn first_difference(left, right: []u8) -> Int {
-  mut index := 0
+fn first_difference(left, right: []u8) -> usize {
+  mut index: usize = 0
   while index < left.len() && index < right.len()
     invariant index >= 0 {
     if left[index] != right[index] {

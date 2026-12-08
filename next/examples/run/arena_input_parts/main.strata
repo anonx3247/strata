@@ -12,7 +12,7 @@ fn main(cap console: Console) {
       for name in names {
         mut kept.push(name)
       }
-      kept.len()
+      kept.len().to_int()
     }
     round += 1
   }

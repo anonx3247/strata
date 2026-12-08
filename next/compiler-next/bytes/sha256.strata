@@ -18,7 +18,7 @@ pub fn sha256(_message: []u8) -> []u8 {
     528734635,
     1541459225,
   ]
-  mut offset := 0
+  mut offset: usize = 0
   while offset < total {
     state = compressed(state, constants, message: _message, total, offset)
     offset += 64
@@ -109,10 +109,10 @@ fn round_constants() -> ([]u32) where it.len() == 64 {
 fn compressed(
   state, constants: []u32,
   message: []u8,
-  total, offset: Int,
+  total, offset: usize,
 ) -> []u32 {
   mut schedule: []u32 = []
-  mut index := 0
+  mut index: usize = 0
   while index < 16 {
     at := offset + 4 * index
     mut schedule.push(
@@ -146,7 +146,7 @@ fn compressed(
   mut f := state.get(5) or 0
   mut g := state.get(6) or 0
   mut h := state.get(7) or 0
-  mut round := 0
+  mut round: usize = 0
   while round < 64 {
     mixed := turned(word: e, count: 6)
       ^ turned(word: e, count: 11)
@@ -181,7 +181,7 @@ fn compressed(
 }
 
 /// The byte at `index` of the padded message, as a word.
-fn padded(message: []u8, total, index: Int) -> u32 {
+fn padded(message: []u8, total, index: usize) -> u32 {
   length := message.len()
   if index < length {
     match message.get(index) {
@@ -191,11 +191,8 @@ fn padded(message: []u8, total, index: Int) -> u32 {
   } else if index == length {
     128
   } else if index >= total - 8 {
-    mut value := match u64(length * 8) {
-      Ok(bits_) => bits_,
-      Err(_) => 0,
-    }
-    mut step := 7
+    mut value := u64(length * 8)
+    mut step: usize = 7
     while step > index - (total - 8) {
       value /= 256
       step -= 1

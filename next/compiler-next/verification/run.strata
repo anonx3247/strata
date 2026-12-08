@@ -55,12 +55,12 @@ pub type Line = {
 
 /// How many obligations got each verdict.
 pub type Counts = {
-  pub proven: Int where it >= 0,
-  pub proven_if_it_ends: Int where it >= 0,
-  pub refuted: Int where it >= 0,
-  pub fuzzed: Int where it >= 0,
-  pub unknown: Int where it >= 0,
-  pub failed_proofs: Int where it >= 0,
+  pub proven: usize,
+  pub proven_if_it_ends: usize,
+  pub refuted: usize,
+  pub fuzzed: usize,
+  pub unknown: usize,
+  pub failed_proofs: usize,
 }
 
 /// The options among a command's arguments: `--rung static|z3|kernel`, `--require proven`, `--assumed`, `--z3 PATH`.
@@ -189,14 +189,14 @@ pub fn with_the_end(lines: []Line, callees_end: Bool) -> []Line {
 }
 
 /// A verdict of the kernel is kept as it was found, whatever is known of the end.
-law kernel_verdicts_need_no_end(lines: []Line, callees_end: Bool, at: Int)
-  requires 0 <= at < lines.len()
+law kernel_verdicts_need_no_end(lines: []Line, callees_end: Bool, at: usize)
+  requires at < lines.len()
   holds !(lines[at].outcome.verdict is Proven { rung: Kernel, .. })
     || with_the_end(lines, callees_end)[at].outcome.verdict
       == lines[at].outcome.verdict
 
 /// Nothing that needs the end is proven in a definition that calls a function not known to end.
-law callees_must_end(lines: []Line, at: Int)
+law callees_must_end(lines: []Line, at: usize)
   requires 0 <= at < lines.len()
   holds !needs_the_end(lines[at].kind)
     || !(with_the_end(lines, callees_end: false)[
@@ -259,7 +259,7 @@ law a_failed_run_leaves_the_proven(
   lines: []Line,
   failed: FailedCheck,
   case: String,
-  at: Int,
+  at: usize,
 )
   requires 0 <= at < lines.len() && is_proven(lines[at].outcome.verdict)
   holds {

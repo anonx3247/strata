@@ -154,17 +154,19 @@ use storage.file_layout.{
 }
 
 /// A source of numbers that follow from a seed, and the ids drawn so far.
-pub type Generator = { pub state: Int, pub last_id: Int, pub ids: []Int }
+pub type Generator = { pub state: usize, pub last_id: usize, pub ids: []Int }
 
 /// A generator for a seed whose ids come after `last_id`.
-pub fn generator_after(seed: Int, last_id: Int where it >= 0) -> Generator {
+pub fn generator_after(seed: Int, last_id: usize) -> Generator {
   Generator { ...generator(seed), last_id }
 }
 
 /// A generator for a seed.
 pub fn generator(_seed: Int) -> Generator {
   Generator {
-    state: (_seed * 2654435761 + 88172645463325252) % 18446744073709551616,
+    state: (usize(_seed % 18446744073709551616) except 0).wrapping_mul(
+      2654435761,
+    ).wrapping_add(88172645463325252),
     last_id: 0,
     ids: [],
   }
@@ -175,7 +177,7 @@ pub fn random_stored(_seed: Int) -> StoredModule {
   mut source := generator(_seed)
   mut definitions: []Definition = []
   count := pick(mut source, bound: 6)
-  mut index := 0
+  mut index: usize = 0
   while index < count {
     mut definitions.push(
       random_definition(mut source, depth: 2, conflicts: true),
@@ -186,12 +188,10 @@ pub fn random_stored(_seed: Int) -> StoredModule {
 }
 
 /// The next number below `bound`.
-pub fn pick(
-  mut source: Generator,
-  bound: Int where it >= 1,
-) -> Int where it >= 0 {
-  source.state = (source.state * 6364136223846793005 + 1442695040888963407)
-    % 18446744073709551616
+pub fn pick(mut source: Generator, bound: usize where it >= 1) -> usize {
+  source.state = source.state.wrapping_mul(6364136223846793005).wrapping_add(
+    1442695040888963407,
+  )
   source.state / 8589934592 % bound
 }
 
@@ -298,7 +298,7 @@ pub fn random_definition(
     }
     mut laws: []LawProof = []
     count := pick(mut source, bound: 3)
-    mut index := 0
+    mut index: usize = 0
     while index < count {
       mut laws.push(
         LawProof {
@@ -380,7 +380,7 @@ fn fresh_id(mut _source: Generator) -> Id {
   next := _source.last_id + step
   _source.last_id = next
   id := if next > 0 && next < 4294967296 {
-    next
+    next.to_int()
   } else {
     1
   }
@@ -395,7 +395,7 @@ fn random_type_parameters(
 ) -> []TypeParameter {
   mut parameters: []TypeParameter = []
   count := pick(mut source, bound: 3)
-  mut index := 0
+  mut index: usize = 0
   while index < count {
     which := pick(mut source, bound: 3)
     variance := if which == 0 {
@@ -439,7 +439,7 @@ fn random_form(mut source: Generator, depth: Int) -> ExpressionForm {
     exponent := if digits == Small(0) {
       0
     } else {
-      pick(mut source, bound: 4294967296) - 2147483648
+      pick(mut source, bound: 4294967296).to_int() - 2147483648
     }
     Decimal { digits, exponent }
   } else if which == 2 {
@@ -478,7 +478,7 @@ fn random_form(mut source: Generator, depth: Int) -> ExpressionForm {
     }
     mut arguments: []Argument = []
     count := pick(mut source, bound: 3)
-    mut index := 0
+    mut index: usize = 0
     while index < count {
       mut arguments.push(
         Argument {
@@ -503,7 +503,7 @@ fn random_form(mut source: Generator, depth: Int) -> ExpressionForm {
     base := random_optional(mut source, depth: below)
     mut fields: []FieldValue = []
     count := pick(mut source, bound: 3)
-    mut index := 0
+    mut index: usize = 0
     while index < count {
       mut fields.push(
         FieldValue {
@@ -533,7 +533,7 @@ fn random_form(mut source: Generator, depth: Int) -> ExpressionForm {
   } else if which == 18 {
     mut statements: []Statement = []
     count := pick(mut source, bound: 4)
-    mut index := 0
+    mut index: usize = 0
     while index < count {
       mut statements.push(random_statement(mut source, depth: below))
       index += 1
@@ -550,7 +550,7 @@ fn random_form(mut source: Generator, depth: Int) -> ExpressionForm {
     name := random_optional_pattern(mut source, depth: below)
     mut arms: []Arm = []
     count := pick(mut source, bound: 3)
-    mut index := 0
+    mut index: usize = 0
     while index < count {
       mut arms.push(
         Arm {
@@ -605,7 +605,7 @@ fn random_form(mut source: Generator, depth: Int) -> ExpressionForm {
   } else if which == 31 {
     mut arms: []SelectArm = []
     count := pick(mut source, bound: 3)
-    mut index := 0
+    mut index: usize = 0
     while index < count {
       mut arms.push(
         SelectArm {
@@ -620,7 +620,7 @@ fn random_form(mut source: Generator, depth: Int) -> ExpressionForm {
   } else if which == 32 {
     mut arms: []RaceArm = []
     count := pick(mut source, bound: 3)
-    mut index := 0
+    mut index: usize = 0
     while index < count {
       mut arms.push(
         RaceArm {
@@ -659,7 +659,7 @@ fn random_form(mut source: Generator, depth: Int) -> ExpressionForm {
   } else if which == 38 {
     mut fields: []Field = []
     count := pick(mut source, bound: 3)
-    mut index := 0
+    mut index: usize = 0
     while index < count {
       mut fields.push(
         Field {
@@ -709,12 +709,12 @@ fn random_number(mut source: Generator, for_decimal: Bool) -> LiteralNumber {
   if which == 5 {
     mut content: []u8 = []
     count := 9 + pick(mut source, bound: 4)
-    mut index := 0
+    mut index: usize = 0
     while index < count {
-      mut content.push(byte_of(pick(mut source, bound: 256)))
+      mut content.push(byte_of(pick(mut source, bound: 256).to_int()))
       index += 1
     }
-    mut content.push(byte_of(1 + pick(mut source, bound: 255)))
+    mut content.push(byte_of((1 + pick(mut source, bound: 255)).to_int()))
     if for_decimal {
       content[0] = content[0] / 2 * 2 + 1
       ()
@@ -723,14 +723,14 @@ fn random_number(mut source: Generator, for_decimal: Bool) -> LiteralNumber {
   }
   mut value := 0
   if which == 1 {
-    value = pick(mut source, bound: 200)
+    value = pick(mut source, bound: 200).to_int()
   } else if which == 2 {
-    value = pick(mut source, bound: 4294967296) * 4294967296
-      + pick(mut source, bound: 4294967296)
+    value = pick(mut source, bound: 4294967296).to_int() * 4294967296
+      + pick(mut source, bound: 4294967296).to_int()
   } else if which == 3 {
-    value = 18446744073709551615 - pick(mut source, bound: 3)
+    value = 18446744073709551615 - pick(mut source, bound: 3).to_int()
   } else if which == 4 {
-    value = 1 + pick(mut source, bound: 1000000)
+    value = 1 + pick(mut source, bound: 1000000).to_int()
   }
   if for_decimal && value % 10 == 0 {
     value += 1
@@ -773,12 +773,12 @@ fn random_key(mut _source: Generator) -> Key {
   }
   Key {
     module: other_path(pick(source: mut _source, bound: 4)),
-    id: 1 + pick(source: mut _source, bound: 40),
+    id: 1 + pick(source: mut _source, bound: 40).to_int(),
   }
 }
 
 /// True once in `one_in` times.
-fn chance(mut source: Generator, one_in: Int where it >= 1) -> Bool {
+fn chance(mut source: Generator, one_in: usize where it >= 1) -> Bool {
   pick(mut source, bound: one_in) == 0
 }
 
@@ -788,7 +788,7 @@ pub fn sample_path() -> ModulePath {
 }
 
 /// The path of another module, one of four.
-fn other_path(_which: Int) -> ModulePath {
+fn other_path(_which: usize) -> ModulePath {
   if _which == 0 {
     ModulePath { package: "core", path: [] }
   } else if _which == 1 {
@@ -808,7 +808,7 @@ fn random_parameters(
 ) -> []Parameter {
   mut parameters: []Parameter = []
   count := pick(mut source, bound: 3)
-  mut index := 0
+  mut index: usize = 0
   while index < count {
     mut id: Id? = None
     if named {
@@ -850,11 +850,11 @@ fn random_optional(mut source: Generator, depth: Int) -> Expression? {
 fn random_expressions(
   mut source: Generator,
   depth: Int,
-  most: Int where it >= 0,
+  most: usize,
 ) -> []Expression {
   mut expressions: []Expression = []
   count := pick(mut source, bound: most + 1)
-  mut index := 0
+  mut index: usize = 0
   while index < count {
     mut expressions.push(random_expression(mut source, depth))
     index += 1
@@ -910,7 +910,7 @@ fn random_statement(mut source: Generator, depth: Int) -> Statement {
   } else if which == 9 {
     mut functions: []Key = []
     count := pick(mut source, bound: 3)
-    mut index := 0
+    mut index: usize = 0
     while index < count {
       mut functions.push(random_key(mut source))
       index += 1
@@ -929,7 +929,7 @@ fn random_statement(mut source: Generator, depth: Int) -> Statement {
     first := random_expression(mut source, depth)
     mut steps: []CalcStep = []
     count := pick(mut source, bound: 4)
-    mut index := 0
+    mut index: usize = 0
     while index < count {
       mut steps.push(
         CalcStep {
@@ -980,7 +980,7 @@ fn random_pattern(mut source: Generator, depth: Int) -> Pattern {
   } else if which == 4 {
     mut fields: []FieldPattern = []
     count := pick(mut source, bound: 3)
-    mut index := 0
+    mut index: usize = 0
     while index < count {
       mut fields.push(
         FieldPattern {
@@ -1013,7 +1013,7 @@ fn random_pattern(mut source: Generator, depth: Int) -> Pattern {
 fn random_patterns(mut source: Generator, depth: Int) -> []Pattern {
   mut patterns: []Pattern = []
   count := pick(mut source, bound: 4)
-  mut index := 0
+  mut index: usize = 0
   while index < count {
     mut patterns.push(random_pattern(mut source, depth))
     index += 1
@@ -1069,9 +1069,9 @@ pub fn type_of_types() -> Expression {
 }
 
 /// A type that names a definition of core.
-fn plain_type(_which: Int) -> Expression {
-  id := if _which >= 0 && _which < 1000 {
-    _which + 2
+fn plain_type(_which: usize) -> Expression {
+  id := if _which < 1000 {
+    _which.to_int() + 2
   } else {
     2
   }
@@ -1085,7 +1085,7 @@ fn plain_type(_which: Int) -> Expression {
 fn random_contracts(mut source: Generator, depth: Int) -> []Clause {
   mut contracts: []Clause = []
   count := pick(mut source, bound: 3)
-  mut index := 0
+  mut index: usize = 0
   while index < count {
     which := pick(mut source, bound: 3)
     form := if which == 0 {
@@ -1125,7 +1125,7 @@ fn random_methods(
 ) -> []Definition {
   mut methods: []Definition = []
   count := pick(mut source, bound: 3)
-  mut index := 0
+  mut index: usize = 0
   while index < count {
     mut methods.push(random_function(mut source, depth, must_have_body))
     index += 1
@@ -1271,10 +1271,10 @@ pub fn stored_with(
 /// A hash that follows from the generator.
 fn random_hash(mut _source: Generator) -> Hash {
   mut hash: []u8 = []
-  mut index := 0
+  mut index: usize = 0
   while index < 16
-    invariant index >= 0 && index <= 16 && hash.len() == index {
-    mut hash.push(byte_of(pick(source: mut _source, bound: 256)))
+    invariant index <= 16 && hash.len() == index {
+    mut hash.push(byte_of(pick(source: mut _source, bound: 256).to_int()))
     index += 1
   }
   hash

@@ -140,8 +140,8 @@ fn edit_once(
 /// A text as a JSON string.
 pub fn json_text(_text: String) -> String {
   mut out := "\""
-  mut index := 0
-  mut start := 0
+  mut index: usize = 0
+  mut start: usize = 0
   while index < _text.byte_len() {
     byte := Int(_text.byte_at(index))
     escape := if byte == 34 {
@@ -277,7 +277,7 @@ pub fn seed_of(given: String?, cap process: Process) -> String {
 
 /// A text without the spaces and newlines around it.
 fn trimmed(_text: String) -> String {
-  mut start := 0
+  mut start: usize = 0
   mut end := _text.byte_len()
   while start < end && is_blank(Int(_text.byte_at(start))) {
     start += 1

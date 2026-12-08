@@ -29,7 +29,7 @@ fn evens(numbers: List[Int]) -> List[Int] {
 fn lengths(words: List[String]) -> Dict[String, Int] {
   mut found: Dict[String, Int] = Dict {}
   for word in words {
-    mut found.insert(key: word, value: word.byte_len())
+    mut found.insert(key: word, value: word.byte_len().to_int())
   }
   found
 }

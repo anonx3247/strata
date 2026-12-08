@@ -90,7 +90,7 @@ fn scanned(_count: Int) -> Scan {
 
 fn width(_scan: Scan) -> Int {
   match _scan {
-    { starts, ends } => ends.len() + starts.len(),
+    { starts, ends } => ends.len().to_int() + starts.len().to_int(),
   }
 }
 

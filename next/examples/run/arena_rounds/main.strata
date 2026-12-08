@@ -15,7 +15,7 @@ fn lengths(rounds: Int) -> Int {
       }
       mut sum := 0
       for row in rows {
-        sum += row[0].byte_len()
+        sum += row[0].byte_len().to_int()
       }
       sum
     }

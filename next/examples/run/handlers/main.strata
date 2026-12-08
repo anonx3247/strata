@@ -51,5 +51,5 @@ fn main(cap console: Console) {
 }
 
 fn byte_len_of(_text: String) -> Int {
-  _text.byte_len()
+  _text.byte_len().to_int()
 }

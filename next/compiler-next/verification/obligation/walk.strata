@@ -317,17 +317,17 @@ fn place_functions(
     Impl { type_parameters, contract_: implemented, target, models, methods, .. } => {
       mut next := 0
       for type_parameter in type_parameters {
-        next += size(TypeParameterNode(type_parameter))
+        next += size(TypeParameterNode(type_parameter)).to_int()
       }
       match implemented {
         Some(named) => {
-          next += size(ExpressionNode(named))
+          next += size(ExpressionNode(named)).to_int()
         },
         None => (),
       }
-      next += size(ExpressionNode(target))
+      next += size(ExpressionNode(target)).to_int()
       for given in models {
-        next += size(ExpressionNode(given.value))
+        next += size(ExpressionNode(given.value)).to_int()
       }
       mut bodies := 0
       for method in methods {
@@ -492,19 +492,19 @@ fn interface_size(_definition: Definition) -> Int {
     Some(signature) => {
       mut count := 1
       for type_parameter in signature.type_parameters {
-        count += size(TypeParameterNode(type_parameter))
+        count += size(TypeParameterNode(type_parameter)).to_int()
       }
       for parameter in signature.parameters {
-        count += size(ParameterNode(parameter))
+        count += size(ParameterNode(parameter)).to_int()
       }
       match signature.result {
         Some(result) => {
-          count += size(ExpressionNode(result))
+          count += size(ExpressionNode(result)).to_int()
         },
         None => (),
       }
       for clause in signature.contracts {
-        count += size(ClauseNode(clause))
+        count += size(ClauseNode(clause)).to_int()
       }
       count
     },
@@ -518,17 +518,17 @@ fn top_interface_size(_top: Definition) -> Int {
     Impl { type_parameters, contract_: implemented, target, models, methods, .. } => {
       mut count := 1
       for type_parameter in type_parameters {
-        count += size(TypeParameterNode(type_parameter))
+        count += size(TypeParameterNode(type_parameter)).to_int()
       }
       match implemented {
         Some(named) => {
-          count += size(ExpressionNode(named))
+          count += size(ExpressionNode(named)).to_int()
         },
         None => (),
       }
-      count += size(ExpressionNode(target))
+      count += size(ExpressionNode(target)).to_int()
       for given in models {
-        count += size(ExpressionNode(given.value))
+        count += size(ExpressionNode(given.value)).to_int()
       }
       for method in methods {
         count += interface_size(method)
@@ -553,27 +553,27 @@ fn layout_of(_placed: Placed) -> Layout {
   }
   mut next := _placed.start
   for type_parameter in signature.type_parameters {
-    next += size(TypeParameterNode(type_parameter))
+    next += size(TypeParameterNode(type_parameter)).to_int()
   }
   mut parameter_types: []Int = []
   mut parameters: []Int = []
   for parameter in signature.parameters {
     mut parameter_types.push(next)
-    next += size(ParameterNode(parameter))
+    next += size(ParameterNode(parameter)).to_int()
     mut parameters.push(next - 1)
   }
   mut result := -1
   match signature.result {
     Some(declared) => {
       result = next
-      next += size(ExpressionNode(declared))
+      next += size(ExpressionNode(declared)).to_int()
     },
     None => (),
   }
   mut contracts: []Int = []
   for clause in signature.contracts {
     mut contracts.push(next)
-    next += size(ClauseNode(clause))
+    next += size(ClauseNode(clause)).to_int()
   }
   mut body := -1
   match _placed.function.form {
@@ -591,7 +591,7 @@ fn layout_of(_placed: Placed) -> Layout {
             match signature_of(method) {
               Some(other) => match other.body {
                 Some(expression) => {
-                  after += size(ExpressionNode(expression))
+                  after += size(ExpressionNode(expression)).to_int()
                 },
                 None => (),
               },
@@ -613,7 +613,7 @@ fn node_at(expression: Expression, start: Int) -> Int {
   if start < 0 {
     -1
   } else {
-    start + size(ExpressionNode(expression)) - 1
+    start + size(ExpressionNode(expression)).to_int() - 1
   }
 }
 
@@ -1095,7 +1095,7 @@ fn type_claims(
           mut walk,
           mut frame,
           expression: predicate,
-          start: start + size(ExpressionNode(base)),
+          start: start + size(ExpressionNode(base)).to_int(),
         )
         frame.subject = kept
         mut claims.push(
@@ -1127,7 +1127,7 @@ fn type_claims(
               Refinement { .. } => {
                 mut start_ := 0
                 for type_parameter in type_parameters {
-                  start_ += size(TypeParameterNode(type_parameter))
+                  start_ += size(TypeParameterNode(type_parameter)).to_int()
                 }
                 name := key_text(key)
                 stamp := interface_stamp(mut walk, key: name)
@@ -1249,7 +1249,7 @@ fn matches(
   node := if start < 0 {
     -1
   } else {
-    start + size(PatternNode(pattern)) - 1
+    start + size(PatternNode(pattern)).to_int() - 1
   }
   match pattern.form {
     Wildcard => walk.yes,
@@ -1391,7 +1391,7 @@ fn parts_match(
         )
         condition = both(mut walk, left: condition, right: matched)
         if next >= 0 {
-          next += size(PatternNode(part.pattern))
+          next += size(PatternNode(part.pattern)).to_int()
         }
       }
     },
@@ -1422,7 +1422,7 @@ fn parts_match(
         )
         condition = both(mut walk, left: condition, right: matched)
         if next >= 0 {
-          next += size(PatternNode(element))
+          next += size(PatternNode(element)).to_int()
         }
         place += 1
       }
@@ -1466,7 +1466,7 @@ fn joined(
 /// The local a place starts at: `xs` for `xs[i].f`.
 fn root_local(_place: Expression) -> Int? {
   match _place.form {
-    Local { binder } => binder,
+    Local { binder } => binder.to_int(),
     FieldAccess { record, .. } => root_local(record),
     TupleElement { tuple, .. } => root_local(tuple),
     Call { arguments, .. } => match arguments.first() {
@@ -1689,7 +1689,7 @@ fn is_known_function(_value: Expression, own: []Int) -> Bool {
   match _value.form {
     tree.Lambda { .. } => true,
     Global { .. } => true,
-    Local { binder } => own.contains(binder),
+    Local { binder } => own.contains(binder.to_int()),
     _ => false,
   }
 }
@@ -1897,7 +1897,7 @@ fn eval_call(
     Value { function } => {
       _ := eval(mut walk, mut frame, expression: function, start: next)
       if next >= 0 {
-        next += size(ExpressionNode(function))
+        next += size(ExpressionNode(function)).to_int()
       }
     },
     _ => (),
@@ -1908,7 +1908,7 @@ fn eval_call(
       eval(mut walk, mut frame, expression: argument.value, start: next),
     )
     if next >= 0 {
-      next += size(ExpressionNode(argument.value))
+      next += size(ExpressionNode(argument.value)).to_int()
     }
   }
   definition := match target {
@@ -2176,12 +2176,12 @@ fn eval_call(
   )
   mut place := 0
   for parameter in signature.parameters {
-    value := match parameter.id {
+    value: Int? = match parameter.id {
       Some(id) => {
         mut given: Int? = None
         mut at := 0
         for argument in arguments {
-          if argument.parameter.id == id && at < values.len() {
+          if argument.parameter.id == id && at < values.len().to_int() {
             given = Some(values[at])
           }
           at += 1
@@ -2191,7 +2191,7 @@ fn eval_call(
       None => values.get(place),
     }
     match value {
-      Some(term) => if place < layout.parameters.len() {
+      Some(term) => if place < layout.parameters.len().to_int() {
         mut callee.env.insert(key: layout.parameters[place], value: term)
       },
       None => (),
@@ -2201,7 +2201,7 @@ fn eval_call(
   callee.before = callee.env
   place = 0
   for parameter in signature.parameters {
-    if place < layout.parameters.len() {
+    if place < layout.parameters.len().to_int() {
       stated_whole := states_refinements(
         walk,
         type_: parameter.type_,
@@ -2247,7 +2247,7 @@ fn eval_call(
   place = 0
   for clause in signature.contracts {
     match clause.form {
-      Requires { condition } => if place < layout.contracts.len() {
+      Requires { condition } => if place < layout.contracts.len().to_int() {
         goal := eval(
           mut walk,
           frame: mut callee,
@@ -2393,7 +2393,7 @@ fn eval_call(
         start: layout.body,
       )
       mut value := last
-      mut index := inside.returned.len() - 1
+      mut index := inside.returned.len().to_int() - 1
       while index >= 0 {
         (condition, returned) := inside.returned[index]
         value = chosen(
@@ -2418,7 +2418,7 @@ fn eval_call(
   havoc_arguments(mut walk, mut frame, target, arguments, node, by_contract)
   place = 0
   for parameter in signature.parameters {
-    if parameter.mode == Mutable && place < layout.parameters.len() {
+    if parameter.mode == Mutable && place < layout.parameters.len().to_int() {
       match parameter.id {
         Some(id) => {
           mut at := 0
@@ -2426,7 +2426,7 @@ fn eval_call(
             if argument.parameter.id == id {
               match root_local(argument.value) {
                 Some(binder) => match frame.env.get(binder) {
-                  Some(after) => if at < values.len()
+                  Some(after) => if at < values.len().to_int()
                     && sort_at(walk, term: after)
                       == sort_at(walk, term: values[at]) {
                     mut callee.env.insert(
@@ -2473,7 +2473,7 @@ fn eval_call(
   place = 0
   for clause in signature.contracts {
     match clause.form {
-      Ensures { condition } => if place < layout.contracts.len() {
+      Ensures { condition } => if place < layout.contracts.len().to_int() {
         promised := eval(
           mut walk,
           frame: mut callee,
@@ -2617,7 +2617,7 @@ fn state_decrease(
   for clause in signature.contracts {
     match clause.form {
       Decreases { measures } => match measures.first() {
-        Some(measure) => if place < layout.contracts.len()
+        Some(measure) => if place < layout.contracts.len().to_int()
           && measures.len() == 1 {
           after := eval(
             mut walk,
@@ -2706,7 +2706,7 @@ fn state_decrease(
           ) except walk.no
           measured := both(mut walk, left: down, right: bounded)
           mut walk.soft.insert(
-            key: walk.stated.len(),
+            key: walk.stated.len().to_int(),
             value: "the measure tried (the first integer parameter) does not go down: write a `decreases`",
           )
           oblige(
@@ -2766,7 +2766,7 @@ fn eval(
       Small(number) => integer(terms: mut walk.logic.terms, value: number),
       tree.Large(bytes) => {
         mut number := 0
-        mut place := bytes.len() - 1
+        mut place := bytes.len().to_int() - 1
         while place >= 0
           decreases place + 1 {
           number = number * 256 + Int(bytes[place])
@@ -2825,17 +2825,17 @@ fn eval(
       frame.guard = walk.no
       walk.yes
     },
-    Local { binder } => match frame.env.get(binder) {
+    Local { binder } => match frame.env.get(binder.to_int()) {
       Some(term) => term,
       None => {
         made_now := unread(
           mut walk,
           frame,
           expression,
-          node: binder,
+          node: binder.to_int(),
           role: "local",
         )
-        mut frame.env.insert(key: binder, value: made_now)
+        mut frame.env.insert(key: binder.to_int(), value: made_now)
         made_now
       },
     },
@@ -2935,7 +2935,7 @@ fn eval(
               eval(mut walk, mut frame, expression: field.value, start: next),
             )
             if next >= 0 {
-              next += size(ExpressionNode(field.value))
+              next += size(ExpressionNode(field.value)).to_int()
             }
           }
           found
@@ -2950,7 +2950,7 @@ fn eval(
               eval(mut walk, mut frame, expression: element, start: next),
             )
             if next >= 0 {
-              next += size(ExpressionNode(element))
+              next += size(ExpressionNode(element)).to_int()
             }
           }
           found
@@ -2977,7 +2977,7 @@ fn eval(
           eval(mut walk, mut frame, expression: element, start: next),
         )
         if next >= 0 {
-          next += size(ExpressionNode(element))
+          next += size(ExpressionNode(element)).to_int()
         }
       }
       match expression.type_ {
@@ -3092,7 +3092,7 @@ fn eval(
           ) except walk.no,
         )
         if next >= 0 {
-          next += size(ExpressionNode(element))
+          next += size(ExpressionNode(element)).to_int()
         }
       }
       if units.len() == 1 {
@@ -3127,7 +3127,7 @@ fn eval(
       for statement in statements {
         run(mut walk, mut frame, statement, start: next)
         if next >= 0 {
-          next += size(StatementNode(statement))
+          next += size(StatementNode(statement)).to_int()
         }
       }
       eval(mut walk, mut frame, expression: result, start: next)
@@ -3137,12 +3137,12 @@ fn eval(
       then_start := if start < 0 {
         -1
       } else {
-        start + size(ExpressionNode(condition))
+        start + size(ExpressionNode(condition)).to_int()
       }
       else_start := if start < 0 {
         -1
       } else {
-        then_start + size(ExpressionNode(then))
+        then_start + size(ExpressionNode(then)).to_int()
       }
       outer := frame.guard
       env := frame.env
@@ -3196,13 +3196,13 @@ fn eval(
       mut next := if start < 0 {
         -1
       } else {
-        start + size(ExpressionNode(subject))
+        start + size(ExpressionNode(subject)).to_int()
       }
       match name {
         Some(pattern) => {
           _ := matches(mut walk, mut frame, pattern, start: next, value)
           if next >= 0 {
-            next += size(PatternNode(pattern))
+            next += size(PatternNode(pattern)).to_int()
           }
         },
         None => (),
@@ -3227,7 +3227,7 @@ fn eval(
         mut body_start := if next < 0 {
           -1
         } else {
-          next + size(PatternNode(arm.pattern))
+          next + size(PatternNode(arm.pattern)).to_int()
         }
         match arm.condition {
           Some(condition) => {
@@ -3240,7 +3240,7 @@ fn eval(
             )
             matched = both(mut walk, left: matched, right: held)
             if body_start >= 0 {
-              body_start += size(ExpressionNode(condition))
+              body_start += size(ExpressionNode(condition)).to_int()
             }
           },
           None => (),
@@ -3255,13 +3255,13 @@ fn eval(
         denied := negation(mut walk, term: matched)
         open = both(mut walk, left: open, right: denied)
         if next >= 0 {
-          next += size(ArmNode(arm))
+          next += size(ArmNode(arm)).to_int()
         }
       }
       mut result := -1
       mut merged := env
       mut guard := walk.no
-      mut index := arms.len() - 1
+      mut index := arms.len().to_int() - 1
       while index >= 0 {
         if result < 0 {
           result = results[index]
@@ -3329,7 +3329,7 @@ fn eval(
         start: if start < 0 {
           -1
         } else {
-          start + size(ExpressionNode(left))
+          start + size(ExpressionNode(left)).to_int()
         },
       )
       frame.guard = outer
@@ -3347,7 +3347,7 @@ fn eval(
         start: if start < 0 {
           -1
         } else {
-          start + size(ExpressionNode(left))
+          start + size(ExpressionNode(left)).to_int()
         },
       )
       frame.guard = outer
@@ -3364,7 +3364,7 @@ fn eval(
         start: if start < 0 {
           -1
         } else {
-          start + size(ExpressionNode(left))
+          start + size(ExpressionNode(left)).to_int()
         },
       )
       frame.guard = outer
@@ -3380,7 +3380,7 @@ fn eval(
         start: if start < 0 {
           -1
         } else {
-          start + size(ExpressionNode(left))
+          start + size(ExpressionNode(left)).to_int()
         },
       )
       made(
@@ -3409,7 +3409,7 @@ fn eval(
         start: if start < 0 {
           -1
         } else {
-          start + size(ExpressionNode(subject))
+          start + size(ExpressionNode(subject)).to_int()
         },
         value,
       )
@@ -3493,7 +3493,7 @@ fn run(mut walk: Walk, mut frame: Frame, statement: Statement, start: Int) {
   node := if start < 0 {
     -1
   } else {
-    start + size(StatementNode(statement)) - 1
+    start + size(StatementNode(statement)).to_int() - 1
   }
   match statement {
     Bind { pattern, value } => {
@@ -3504,7 +3504,7 @@ fn run(mut walk: Walk, mut frame: Frame, statement: Statement, start: Int) {
         start: if start < 0 {
           -1
         } else {
-          start + size(PatternNode(pattern))
+          start + size(PatternNode(pattern)).to_int()
         },
       )
       given := frame
@@ -3541,11 +3541,14 @@ fn run(mut walk: Walk, mut frame: Frame, statement: Statement, start: Int) {
         start: if start < 0 {
           -1
         } else {
-          start + size(ExpressionNode(place))
+          start + size(ExpressionNode(place)).to_int()
         },
       )
       match place.form {
-        Local { binder } => mut frame.env.insert(key: binder, value: term),
+        Local { binder } => mut frame.env.insert(
+          key: binder.to_int(),
+          value: term,
+        ),
         _ => match root_local(place) {
           Some(binder) => match frame.env.get(binder) {
             Some(current) => {
@@ -3605,13 +3608,15 @@ fn run(mut walk: Walk, mut frame: Frame, statement: Statement, start: Int) {
         start: if start < 0 {
           -1
         } else {
-          start + size(PatternNode(pattern))
+          start + size(PatternNode(pattern)).to_int()
         },
       )
       after_head := if start < 0 {
         -1
       } else {
-        start + size(PatternNode(pattern)) + size(ExpressionNode(iterable))
+        start
+          + size(PatternNode(pattern)).to_int()
+          + size(ExpressionNode(iterable)).to_int()
       }
       element := match iterable.type_ {
         Some(declared) => if head_key(unrefined(declared))
@@ -3657,7 +3662,7 @@ fn run_loop(
     Some(condition_) => if head < 0 {
       -1
     } else {
-      head + size(ExpressionNode(condition_))
+      head + size(ExpressionNode(condition_)).to_int()
     },
     None => head,
   }
@@ -3682,14 +3687,14 @@ fn run_loop(
       )
     }
     if invariant_start >= 0 {
-      invariant_start += size(ExpressionNode(stated_invariant))
+      invariant_start += size(ExpressionNode(stated_invariant)).to_int()
     }
   }
   mut measure_start := invariant_start
   mut body_start := measure_start
   for measure in measures {
     if body_start >= 0 {
-      body_start += size(ExpressionNode(measure))
+      body_start += size(ExpressionNode(measure)).to_int()
     }
   }
   mut changed: []Int = []
@@ -3756,7 +3761,7 @@ fn run_loop(
       take_fact(mut walk, mut frame, origin, stamp: code, term: held)
     }
     if at >= 0 {
-      at += size(ExpressionNode(stated_invariant))
+      at += size(ExpressionNode(stated_invariant)).to_int()
     }
   }
   outer := frame.guard
@@ -3794,7 +3799,7 @@ fn run_loop(
       )
     }
     if at >= 0 {
-      at += size(ExpressionNode(stated_invariant))
+      at += size(ExpressionNode(stated_invariant)).to_int()
     }
   }
   match condition {
@@ -3868,7 +3873,7 @@ fn run_loop(
             ) except walk.no
             measured := both(mut walk, left: down, right: bounded)
             mut walk.soft.insert(
-              key: walk.stated.len(),
+              key: walk.stated.len().to_int(),
               value: "the measure tried (from the loop's condition) does not go down: write a `decreases`",
             )
             oblige(
@@ -3938,7 +3943,7 @@ fn run_loop(
       take_fact(mut walk, mut frame, origin, stamp: code, term: held)
     }
     if at >= 0 {
-      at += size(ExpressionNode(stated_invariant))
+      at += size(ExpressionNode(stated_invariant)).to_int()
     }
   }
   match condition {
@@ -4188,7 +4193,7 @@ fn state_ensures(mut walk: Walk, mut frame: Frame, value, node: Int) {
   mut place := 0
   for clause in signature.contracts {
     match clause.form {
-      Ensures { condition } => if place < layout.contracts.len()
+      Ensures { condition } => if place < layout.contracts.len().to_int()
         && !clause.assumed_ {
         mut reader := Frame { ...frame, emit: false }
         goal := eval(
@@ -4264,7 +4269,7 @@ pub fn walk_function(mut walk: Walk, placed: Placed) {
   }
   mut place := 0
   for parameter in signature.parameters {
-    if place < layout.parameters.len() {
+    if place < layout.parameters.len().to_int() {
       sort := sort_of(
         logic: mut walk.logic,
         type_: own_type(placed, type_: parameter.type_),
@@ -4295,7 +4300,7 @@ pub fn walk_function(mut walk: Walk, placed: Placed) {
   place = 0
   mut constrained := false
   for parameter in signature.parameters {
-    if place < layout.parameters.len() {
+    if place < layout.parameters.len().to_int() {
       match frame.env.get(layout.parameters[place]) {
         Some(value) => {
           count := frame.facts.len()
@@ -4330,7 +4335,7 @@ pub fn walk_function(mut walk: Walk, placed: Placed) {
   place = 0
   for clause in signature.contracts {
     match clause.form {
-      Requires { condition } => if place < layout.contracts.len() {
+      Requires { condition } => if place < layout.contracts.len().to_int() {
         mut reader := Frame { ...frame, emit: false }
         required := eval(
           mut walk,
@@ -4489,7 +4494,10 @@ pub fn doubt_of(walk: Walk, obligation: Obligation) -> String? {
   mut roles: []String = []
   for entry in walk.gaps.items() {
     (term, role) := entry
-    if term >= 0 && term < marks.len() && marks[term] && !roles.contains(role) {
+    if term >= 0
+      && term < marks.len().to_int()
+      && marks[term]
+      && !roles.contains(role) {
       mut roles.push(role)
     }
   }
@@ -4603,11 +4611,12 @@ fn state_ensures_say_something(mut walk: Walk, typed: Frame) {
   mut place := 0
   for clause in signature.contracts {
     match clause.form {
-      Ensures { condition } => if place < layout.contracts.len() {
+      Ensures { condition } => if place < layout.contracts.len().to_int() {
         mut alone := Frame { ...typed, emit: false }
         mut at := 0
         for parameter in signature.parameters {
-          if parameter.mode == Mutable && at < layout.parameters.len() {
+          if parameter.mode == Mutable
+            && at < layout.parameters.len().to_int() {
             declared := own_type(placed: own, type_: parameter.type_)
             sort := sort_of(logic: mut walk.logic, type_: declared)
             after := fresh(

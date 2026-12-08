@@ -100,9 +100,9 @@ use syntax.number.{nodes, type_parameter_indices}
 type ReadContext = {
   module: ModulePath,
   names: Dict[Id, String],
-  binders: []Int,
+  binders: []usize,
   self_type: Type?,
-  all_binders: []Int, // every type parameter of the definition, with its node index
+  all_binders: []usize, // every type parameter of the definition, with its node index
   all_parameters: []TypeParameter,
 }
 
@@ -335,7 +335,7 @@ fn read_definition(
           bounds: bounds_of(
             ReadContext {
               ...base,
-              binders: all_binders.slice(from: 0, to: generics),
+              binders: all_binders.slice(from: 0, to: generics.to_int()),
             },
           )!,
           distinct_: is_distinct,
@@ -347,7 +347,7 @@ fn read_definition(
       generics := type_parameters.len()
       context := ReadContext {
         ...base,
-        binders: all_binders.slice(from: 0, to: generics),
+        binders: all_binders.slice(from: 0, to: generics.to_int()),
         self_type: TypeGeneric { index: 0 },
       }
       mut defaults: []Type? = []
@@ -397,8 +397,11 @@ fn read_definition(
         match function_info(
           context: ReadContext {
             ...context,
-            binders: all_binders.slice(from: 0, to: generics)
-              + all_binders.slice(from: start, to: start + own),
+            binders: all_binders.slice(from: 0, to: generics.to_int())
+              + all_binders.slice(
+                from: start.to_int(),
+                to: (start + own).to_int(),
+              ),
           },
           definition: stated,
           home: FreeFunction,
@@ -439,7 +442,7 @@ fn read_definition(
       generics := type_parameters.len()
       outer := ReadContext {
         ...base,
-        binders: all_binders.slice(from: 0, to: generics),
+        binders: all_binders.slice(from: 0, to: generics.to_int()),
       }
       target_type := stored_type(context: outer, expression: target)!
       context := ReadContext { ...outer, self_type: target_type }
@@ -645,7 +648,7 @@ fn stored_type(context: ReadContext, expression: Expression) -> Type ! String {
       _ => "a type application of something other than a named type",
     },
     Local { binder } => {
-      mut index := 0
+      mut index: usize = 0
       for candidate in context.binders {
         if candidate == binder {
           return TypeGeneric { index }
@@ -728,7 +731,7 @@ fn bounds_of(_context: ReadContext) -> [][]Bound ! String {
   mut all: [][]Bound = []
   for binder in _context.binders {
     mut bounds: []Bound = []
-    mut place := 0
+    mut place: usize = 0
     for candidate in _context.all_binders {
       if candidate == binder {
         match _context.all_parameters.get(place) {
@@ -796,7 +799,7 @@ fn stored_fields(
   read
 }
 
-fn type_parameter_count(_definition: Definition) -> Int {
+fn type_parameter_count(_definition: Definition) -> usize {
   match _definition.form {
     Function { type_parameters, .. } => type_parameters.len(),
     Law { type_parameters, .. } => type_parameters.len(),
@@ -809,8 +812,8 @@ fn type_parameter_count(_definition: Definition) -> Int {
 fn read_methods(
   mut world: World,
   context: ReadContext,
-  all_binders: []Int,
-  outer, start: Int,
+  all_binders: []usize,
+  outer, start: usize,
   methods: []Definition,
   home: FunctionHome,
 ) -> []MethodName ! String {
@@ -818,8 +821,8 @@ fn read_methods(
   mut read: []MethodName = []
   for method in methods {
     own := type_parameter_count(method)
-    binders := all_binders.slice(from: 0, to: outer)
-      + all_binders.slice(from: cursor, to: cursor + own)
+    binders := all_binders.slice(from: 0, to: outer.to_int())
+      + all_binders.slice(from: cursor.to_int(), to: (cursor + own).to_int())
     cursor += own
     match function_info(
       context: ReadContext { ...context, binders },

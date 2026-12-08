@@ -25,7 +25,7 @@ use runtime.{
 pub type String = ?primitive
 
 /// Where bytes stop being UTF-8.
-pub type InvalidUtf8 = { pub at: Int }
+pub type InvalidUtf8 = { pub at: usize }
 
 /// What a user reads.
 pub contract Display {
@@ -47,11 +47,11 @@ impl Display for String {
 impl Debug for String {
   fn debug(self) -> String {
     mut out := "\""
-    mut start := 0
-    mut at := 0
+    mut start: usize = 0
+    mut at: usize = 0
     count := self.byte_len()
     while at < count {
-      byte := Int(self.byte_at(at))
+      byte := usize(self.byte_at(at))
       escape := if byte == 34 {
         "\\\""
       } else if byte == 92 {
@@ -80,7 +80,7 @@ impl Debug for String {
 }
 
 /// A number below 256 in lowercase hexadecimal, without a leading zero.
-fn hexadecimal(_value: Int) -> String {
+fn hexadecimal(_value: usize) -> String {
   digits := "0123456789abcdef"
   low := digits.slice(from: _value % 16, to: _value % 16 + 1)
   if _value < 16 {
@@ -245,7 +245,7 @@ pub fn join(parts: []String, separator: String) -> String {
 
 /// The text these bytes are.
 pub fn text_of_bytes(_bytes: []u8) -> String ! InvalidUtf8 {
-  count := int_word(_bytes.len())
+  count := word_of(_bytes.len())
   made := runtime_text_new(count)
   mut at: s64 = 0
   for byte in _bytes {
@@ -259,7 +259,7 @@ pub fn text_of_bytes(_bytes: []u8) -> String ! InvalidUtf8 {
   text: String = owned_of(made)
   bad := runtime_utf8_fault(made)
   if bad >= 0 {
-    InvalidUtf8 { at: int_of(bad) }
+    InvalidUtf8 { at: value_of(bad) }
   } else {
     text
   }
@@ -267,12 +267,12 @@ pub fn text_of_bytes(_bytes: []u8) -> String ! InvalidUtf8 {
 
 impl String {
   /// The length in bytes.
-  pub fn byte_len(self) -> Natural {
-    int_of(length_of(self))
+  pub fn byte_len(self) -> usize {
+    value_of(length_of(self))
   }
   /// The byte at an offset inside the text.
-  pub fn byte_at(self, _offset: Int) -> u8 {
-    offset := int_word(_offset)
+  pub fn byte_at[I: Integer](self, _offset: I) -> u8 {
+    offset := int_word(_offset.to_int())
     if offset < 0 || offset >= length_of(self) {
       _ := runtime_fail(2)
     }
@@ -291,9 +291,9 @@ impl String {
     found
   }
   /// The bytes from `from` up to `to`.
-  pub fn slice(self, from, to: Int) -> String {
-    from_ := int_word(from)
-    to_ := int_word(to)
+  pub fn slice[I: Integer](self, from, to: I) -> String {
+    from_ := int_word(from.to_int())
+    to_ := int_word(to.to_int())
     if from_ < 0 || to_ < from_ || to_ > length_of(self) {
       _ := runtime_fail(3)
     }

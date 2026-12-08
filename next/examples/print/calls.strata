@@ -63,7 +63,7 @@ fn handled(names: Dict[String, Int]) -> Int {
   second := lookup(names, key: "b") except failure {
     match failure {
       NotFound => 1,
-      Denied { reason } => reason.byte_len(),
+      Denied { reason } => reason.byte_len().to_int(),
       Late(delay) => delay,
     }
   }
@@ -98,7 +98,7 @@ fn tested(failure: Failure) -> Int {
 fn tuples(pair: (Int, String)) -> Int {
   (count, text) := pair
   swapped := (text, count)
-  swapped.1 + pair.0 + swapped.0.byte_len()
+  swapped.1 + pair.0 + swapped.0.byte_len().to_int()
 }
 
 fn structural(point: { x: Int, y: Int }) -> ({ x: Int, y: Int }) {

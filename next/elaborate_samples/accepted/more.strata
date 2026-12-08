@@ -22,7 +22,7 @@ fn run(cap console: Console) {
 }
 
 fn connect(host: String, port: Int, retries: Int = 1) -> Int {
-  port + retries + host.byte_len()
+  port + retries + host.byte_len().to_int()
 }
 
 fn connect_with(settings: Settings) -> Int {
@@ -83,13 +83,13 @@ fn tally(words: List[String]) -> Dict[String, Int] {
 fn pairs(counts: Dict[String, Int]) -> Int {
   mut sum := 0
   for (word, count) in counts {
-    sum += count + word.byte_len()
+    sum += count + word.byte_len().to_int()
   }
   sum
 }
 
 fn nested(grid: List[List[Int]]) -> Int {
-  grid[0][1] + grid[0][0..1].len()
+  grid[0][1] + grid[0][0..1].len().to_int()
 }
 
 fn either(left, right: Option[Int]) -> Option[Int] {

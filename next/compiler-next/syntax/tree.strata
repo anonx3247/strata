@@ -112,7 +112,7 @@ pub type ExpressionForm =
   | Tuple { pub elements: []Expression }
   | ListLiteral { pub elements: []Expression }
   | FieldAccess { pub record: Expression, pub field: Key }
-  | TupleElement { pub tuple: Expression, pub index: Int }
+  | TupleElement { pub tuple: Expression, pub index: usize }
   | Block { pub statements: []Statement, pub result: Expression }
   | If {
     pub condition: Expression,
@@ -121,7 +121,7 @@ pub type ExpressionForm =
   }
   | Match { pub subject: Expression, pub name: Pattern?, pub arms: []Arm }
   | Return { pub value: Expression }
-  | Break { pub loops: Int }
+  | Break { pub loops: usize }
   | Continue
   | And { pub left: Expression, pub right: Expression }
   | Or { pub left: Expression, pub right: Expression }
@@ -174,7 +174,17 @@ pub type LiteralNumber =
   | Large([]u8)
 
 /// A node's postorder index within its definition.
-pub type NodeIndex = Int where it >= 0 && it < 4294967296
+pub type NodeIndex = usize where it < 4294967296
+
+/// The node index an `Int` names, held in range: 0 below it, the last index above it.
+pub fn node_index(_index: Int) -> NodeIndex {
+  at := usize(_index) except 0
+  if at >= 4294967296 {
+    4294967295
+  } else {
+    at
+  }
+}
 
 pub type Target =
   | Static { pub definition: Key, pub written_as: Key? }

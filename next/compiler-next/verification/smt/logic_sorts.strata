@@ -263,8 +263,8 @@ fn named_sort(
     Some(TypeEntry { definition, .. }) => match definition.form {
       TypeDefinition { value, .. } => {
         mut logic.touched.insert(key: key_text(key), value: key)
-        mut bindings: Dict[Int, Expression] = Dict {}
-        mut place := 0
+        mut bindings: Dict[usize, Expression] = Dict {}
+        mut place: usize = 0
         for parameter in type_definition_parameters(definition) {
           match arguments.get(place) {
             Some(argument) => mut bindings.insert(

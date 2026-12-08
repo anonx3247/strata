@@ -35,11 +35,11 @@ pub type Rewrite = {
   right: Term,
   equation: Term,
   abstracted: Term,
-  level: Natural,
+  level: usize,
 }
 
 /// A law usable for rewriting: its proof, how many variables it is for, the type of each (under the ones before it), and its left side with those variables as the innermost. A variable its left side doesn't hold is a hypothesis, found among the goal's.
-type Pattern = { proof: Term, variables: Natural, domains: []Term, left: Term }
+type Pattern = { proof: Term, variables: usize, domains: []Term, left: Term }
 
 /// `term` reduced everywhere, every definition unfolded.
 pub fn normalize_fully(
@@ -92,7 +92,7 @@ pub fn wanted_heads(_heads: [](Term, Int)) -> Wanted {
 }
 
 /// A definition that may be folded back: the constant, how many arguments its value takes, and its value's body reduced at the head, with those arguments as the innermost variables.
-type Folding = { constant: Int, variables: Natural, pattern: Term }
+type Folding = { constant: usize, variables: usize, pattern: Term }
 
 /// `term` in normal form, a definition unfolded only where that computes: a call whose value stops at a recursor on a value that is no constructor stays the call, and the recursor a recursive function leaves behind is written as the function again. Equal to `term` by definition.
 pub fn normalize(
@@ -251,7 +251,7 @@ fn holds_wanted(
 ) -> Bool {
   (head, arguments) := spine(term)
   for one in wanted.heads {
-    if one.0 == head && (one.1 < 0 || one.1 == arguments.len()) {
+    if one.0 == head && (one.1 < 0 || one.1 == arguments.len().to_int()) {
       return true
     }
   }
@@ -353,7 +353,7 @@ fn is_waiting(_term: Term) -> Bool {
 /// Notes the constant `id` as one that may be folded back, when its value is a function whose body waits for a value.
 fn noted(
   environment: Environment,
-  id: Int,
+  id: usize,
   value: Term,
   mut foldings: []Folding,
 ) -> () ! KernelError {
@@ -361,7 +361,7 @@ fn noted(
     return ()
   }
   mut body := value
-  mut variables := 0
+  mut variables: usize = 0
   mut going := true
   while going {
     match body {
@@ -527,7 +527,7 @@ fn settled(
 }
 
 /// `term`, written under `depth` binders more than it needs, in the context outside them; `None` when it uses one of them. `inner` counts the binders inside `term` itself.
-pub fn lowered(term: Term, depth, inner: Natural) -> Term? {
+pub fn lowered(term: Term, depth, inner: usize) -> Term? {
   match term {
     Variable(index) => if index < inner {
       term
@@ -558,7 +558,7 @@ pub fn lowered(term: Term, depth, inner: Natural) -> Term? {
 /// The values of a pattern's variables that make it `subject`, added to `bindings`; `None` when there are none. The pattern's `variables` variables come just above its own `inner` binders.
 fn matched(
   pattern, subject: Term,
-  variables, inner: Natural,
+  variables, inner: usize,
   domains: []Term,
   bindings: []Term?,
 ) -> ([]Term?)? {
@@ -678,7 +678,7 @@ fn matched(
 /// A pattern's variable applied to a binder of the subject's (`f(x)` with `x` bound inside the pattern) matches any `subject`: the variable is the function of that binder `subject` is. Gives the bindings with that function, when the subject uses no other binder inside.
 fn applied_to_binder(
   function, argument, subject: Term,
-  variables, inner: Natural,
+  variables, inner: usize,
   domains: []Term,
   bindings: []Term?,
 ) -> ([]Term?)? {
@@ -721,7 +721,7 @@ fn applied_to_binder(
 }
 
 /// `term` with the variable `index` (counted at its top) replaced by `value`, under its binders.
-fn replaced_variable(term: Term, index: Natural, value: Term) -> Term {
+fn replaced_variable(term: Term, index: usize, value: Term) -> Term {
   match term {
     Variable(found) => if found == index {
       value
@@ -881,7 +881,7 @@ fn found_at(
   head: Term,
   count: Int,
   term: Term,
-  depth: Natural,
+  depth: usize,
 ) -> ([]Term?)? {
   here := if !may_match(head, count, term) {
     None
@@ -923,23 +923,19 @@ fn found_at(
 }
 
 /// The first place in `term` where `pattern` applies, largest terms first: the arguments it applies at.
-fn found(pattern: Pattern, term: Term, depth: Natural) -> ([]Term?)? {
+fn found(pattern: Pattern, term: Term, depth: usize) -> ([]Term?)? {
   (head, count) := head_and_count(pattern.left)
   found_at(pattern, head, count, term, depth)
 }
 
 /// `term` under one more binder, with every occurrence of `target` replaced by that binder's variable.
-pub fn abstracted(term, target: Term, depth: Natural) -> Term {
+pub fn abstracted(term, target: Term, depth: usize) -> Term {
   mut lifted: []Term = []
   abstracted_at(term, target, mut lifted, depth)
 }
 
 /// `abstracted`, with `lifted` holding the target as it reads under each number of binders asked for so far.
-fn abstracted_at(
-  term, target: Term,
-  mut lifted: []Term,
-  depth: Natural,
-) -> Term {
+fn abstracted_at(term, target: Term, mut lifted: []Term, depth: usize) -> Term {
   while lifted.len() <= depth {
     place := lifted.len()
     mut lifted.push(lift(term: target, amount: place, cutoff: 0))
@@ -1019,7 +1015,7 @@ fn pattern_of(
     term: statement,
     fuel: 1000,
   )!
-  mut variables := 0
+  mut variables: usize = 0
   mut domains: []Term = []
   mut going := true
   while going {
@@ -1183,7 +1179,7 @@ pub fn rewrite_with(
   library: Library,
   goal: Goal,
   statement, equation: Term,
-  level: Natural,
+  level: usize,
 ) -> (Term, Rewrite)? ! ProofError {
   environment := library.environment
   found_statement := infer(

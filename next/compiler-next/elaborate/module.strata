@@ -363,7 +363,7 @@ type FolderEdge = {
   from: []String,
   to: []String,
   module: ModulePath,
-  position: Int,
+  position: usize,
 }
 
 /// The folder of a module or prefix of the package: a module's file's folder,
@@ -388,7 +388,7 @@ fn folder_cycles(
   mut edges: []FolderEdge = []
   for work in works {
     from := folder_of(written, path: work.path)
-    mut targets: [](ModulePath, Int) = []
+    mut targets: [](ModulePath, usize) = []
     for written_ in work.written.imports {
       match import_module(known, package: written.name, written: written_) {
         Some(target) => {
@@ -483,11 +483,11 @@ fn folder_name(_folder: []String) -> String {
 fn folder_path(edges: []FolderEdge, start, goal: []String) -> ([][]String)? {
   mut ways := [[start]]
   mut seen := [start]
-  mut next_way := 0
+  mut next_way: usize = 0
   while next_way < ways.len() {
     way := ways.get(next_way) or []
     next_way += 1
-    last := way.get(way.len() - 1) or start
+    last := way.get(way.len().to_int() - 1) or start
     if last == goal {
       return way
     }
@@ -576,7 +576,7 @@ fn import_module(
       module_for(
         known,
         package,
-        parts: written.path.take(written.path.len() - 1),
+        parts: written.path.take(written.path.len().to_int() - 1),
       )
     },
   }
@@ -754,7 +754,7 @@ fn open_module(
   mut imported: Dict[String, ImportedEntry] = Dict {}
   mut aliases: Dict[String, ModuleAlias] = Dict {}
   mut imports: []Import = []
-  mut place := 0
+  mut place: usize = 0
   for written in source.module.imports {
     match import_module(known, package, written) {
       None => mut problems.push(
@@ -775,7 +775,7 @@ fn open_module(
           )
         }
         whole_path := module_for(known, package, parts: written.path) is Some(_)
-        mut wanted: [](String, String?, Int) = []
+        mut wanted: [](String, String?, usize) = []
         match written.names {
           Some(listed) => {
             for item in listed {
@@ -783,7 +783,7 @@ fn open_module(
             }
           },
           None => if !whole_path {
-            match written.path.get(written.path.len() - 1) {
+            match written.path.get(written.path.len().to_int() - 1) {
               Some(last) => mut wanted.push(
                 (last, written.alias, written.position),
               ),
@@ -793,7 +793,7 @@ fn open_module(
         }
         if whole_path && written.names is None {
           name := written.alias or {
-            module.path.get(module.path.len() - 1) or module.package
+            module.path.get(module.path.len().to_int() - 1) or module.package
           }
           if aliases.contains(name) {
             mut problems.push(
@@ -899,7 +899,7 @@ fn open_module(
     place += 1
   }
   mut member_owner: Dict[Id, Id] = Dict {}
-  mut ordinal := 0
+  mut ordinal: usize = 0
   for definition in expanded.definitions {
     match definition.form {
       WrittenTypeDefinition { value, .. } => match value.form {
@@ -1034,7 +1034,7 @@ fn declare_module(
   (prelude, core_modules) := prelude_of(world: seen, path: work.path)
   mut aliases := core_modules
   for (name, alias) in work.state.module_scope.aliases.items() {
-    if alias.source >= 0 {
+    if alias.source != None {
       mut aliases.insert(key: name, value: alias)
     }
   }
@@ -1055,7 +1055,7 @@ fn declare_module(
   state.problems = []
   mut declared: []Declared? = []
   mut definitions: []Definition = []
-  mut ordinal := 0
+  mut ordinal: usize = 0
   for definition in work.written.definitions {
     found := interface(
       mut state,
@@ -1107,10 +1107,10 @@ fn prelude_of(
           mut names.insert(key: name, value: entry)
         }
       }
-      match module.path.get(module.path.len() - 1) {
+      match module.path.get(module.path.len().to_int() - 1) {
         Some(last) => mut aliases.insert(
           key: last,
-          value: ModuleAlias { module, source: -1 },
+          value: ModuleAlias { module, source: None },
         ),
         None => (),
       }
@@ -1145,10 +1145,9 @@ fn read_works(base: World, works: []Work, mut problems: []Problem) -> World {
       match found {
         Some(declared) => {
           for job in declared.jobs {
-            id := if job.method < 0 {
-              declared.definition.id
-            } else {
-              method_id(definition: declared.definition, place: job.method)
+            id := match job.method {
+              Some(place) => method_id(definition: declared.definition, place),
+              None => declared.definition.id,
             }
             key := Key { module: work.path, id }
             match world.functions.get(key) {
@@ -1169,7 +1168,7 @@ fn read_works(base: World, works: []Work, mut problems: []Problem) -> World {
 }
 
 /// The id of the method at a place among a contract's or an impl's.
-fn method_id(definition: Definition, place: Int) -> Id {
+fn method_id(definition: Definition, place: usize) -> Id {
   methods := match definition.form {
     Contract { methods: found, .. } => found,
     Impl { methods: found, .. } => found,
@@ -1359,7 +1358,7 @@ fn mark_uses(
         Some(member) => member.sum,
         None => key,
       }
-      mut place := 0
+      mut place: usize = 0
       for argument in arguments {
         inner := match uses.get(sum_key) {
           Some(known) => known.get(place) or 0,
@@ -1454,7 +1453,7 @@ fn varied(
     ) {
       Some(info) => {
         mut changed: []tree.TypeParameter = []
-        mut place := 0
+        mut place: usize = 0
         for parameter in type_parameters {
           mut changed.push(
             tree.TypeParameter {
@@ -1487,7 +1486,7 @@ fn finish_module(work: Work, seen: World, core: CoreKeys) -> Work {
   state.world = seen
   state.core = core
   mut definitions: []Definition = []
-  mut ordinal := 0
+  mut ordinal: usize = 0
   for written in work.written.definitions {
     id := work.definition_ids.get(ordinal) or 1
     finished := match work.type_.get(ordinal) {
@@ -1511,7 +1510,7 @@ fn finish_module(work: Work, seen: World, core: CoreKeys) -> Work {
     }
     ordinal += 1
   }
-  mut place := 0
+  mut place: usize = 0
   for written in work.written.imports {
     if !state.module_scope.law_.contains(place) {
       mut state.problems.push(
@@ -1526,7 +1525,7 @@ fn finish_module(work: Work, seen: World, core: CoreKeys) -> Work {
         given := item.alias or item.name
         brought := state.module_scope.imported.contains(given)
           || match state.module_scope.aliases.get(given) {
-            Some(alias) => alias.source == place,
+            Some(alias) => alias.source == Some(place),
             None => false,
           }
         if brought && !state.module_scope.used_names.contains(given) {
@@ -1967,7 +1966,7 @@ fn member_instances(
   implementation: ImplInfo,
 ) -> [][]Type {
   mut instances: [][]Type = [[]]
-  mut index := 0
+  mut index: usize = 0
   while index < implementation.generics {
     mut choices: []Type = []
     for bound in implementation.bounds.get(index) or [] {
@@ -2039,7 +2038,7 @@ fn instances_meet(
 fn targets_unify(world: World, core: CoreKeys, left, right: ImplInfo) -> Bool {
   mut solver := types.empty_solver()
   mut left_arguments: []Type = []
-  mut count := 0
+  mut count: usize = 0
   while count < left.generics {
     mut left_arguments.push(types.fresh(mut solver, integer: false))
     count += 1
@@ -2071,10 +2070,10 @@ fn implemented_name(world: World, implementation: ImplInfo) -> String {
 }
 
 /// The byte offset of the definition with this id in its module's text.
-fn position_of(works: []Work, path: ModulePath, id: Id) -> Int {
+fn position_of(works: []Work, path: ModulePath, id: Id) -> usize {
   for work in works {
     if work.path == path {
-      mut ordinal := 0
+      mut ordinal: usize = 0
       for definition in work.written.definitions {
         if work.definition_ids.get(ordinal) == Some(id) {
           return definition.position

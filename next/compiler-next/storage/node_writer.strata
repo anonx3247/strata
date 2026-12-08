@@ -14,7 +14,7 @@ use syntax.tree.{
   Law,
   Expression,
   ExpressionForm,
-  Integer,
+  Integer as IntegerLiteral,
   Decimal,
   Text,
   Local,
@@ -154,14 +154,14 @@ pub type Writer = {
   pub out: []u8,
   pub hashed: Bool,
   pub own: ModulePath,
-  pub ids: Dict[Int, Int],
-  pub references: Dict[Key, Int],
-  pub types: Dict[Expression, Int],
-  pub shared_types: Int,
-  pub local_types: Dict[Expression, Int],
+  pub ids: Dict[Int, usize],
+  pub references: Dict[Key, usize],
+  pub types: Dict[Expression, usize],
+  pub shared_types: usize,
+  pub local_types: Dict[Expression, usize],
   pub constants: []PoolConstant,
-  pub texts: Dict[String, Int],
-  pub numbers: Dict[[]u8, Int],
+  pub texts: Dict[String, usize],
+  pub numbers: Dict[[]u8, usize],
   pub problem: String?,
 }
 
@@ -196,15 +196,13 @@ pub fn write_nodes(mut writer: Writer, root: Node) {
 }
 
 /// Writes a `uint`; a value no `uint` holds is a problem.
-pub fn put(mut writer: Writer, value: Int) {
-  if value < 0 || value >= 18446744073709551616 {
-    fail(mut writer, message: "a number does not fit 64 bits")
-    mut writer.out.push(0)
-  } else {
-    match u64(value) {
-      Ok(word) => write_unsigned(out: mut writer.out, value: word),
-      Err(_) => mut writer.out.push(0),
-    }
+pub fn put[N: Integer](mut writer: Writer, value: N) {
+  match u64(value.to_int()) {
+    Ok(word) => write_unsigned(out: mut writer.out, value: word),
+    Err(_) => {
+      fail(mut writer, message: "a number does not fit 64 bits")
+      mut writer.out.push(0)
+    },
   }
 }
 
@@ -361,7 +359,7 @@ fn write_definition(mut writer: Writer, definition: Definition) {
 }
 
 /// A definition's tag: its variant in the `Definition` sum (section 4.6).
-pub fn definition_tag(_definition: Definition) -> Int {
+pub fn definition_tag(_definition: Definition) -> usize {
   match _definition.form {
     Function { .. } => 0,
     Extern { .. } => 1,
@@ -481,7 +479,7 @@ fn write_expression(mut writer: Writer, expression: Expression) {
   typed := expression.type_
   tag := expression_tag(expression.form)
   match expression.form {
-    Integer { value } => {
+    IntegerLiteral { value } => {
       put_head(mut writer, tag, typed)
       put_number(mut writer, number: value)
     },
@@ -666,9 +664,9 @@ fn write_expression(mut writer: Writer, expression: Expression) {
 }
 
 /// An expression's tag (section 4.6).
-pub fn expression_tag(_form: ExpressionForm) -> Int {
+pub fn expression_tag(_form: ExpressionForm) -> usize {
   match _form {
-    Integer { .. } => 16,
+    IntegerLiteral { .. } => 16,
     Decimal { .. } => 17,
     Text { .. } => 18,
     Local { .. } => 19,
@@ -720,7 +718,7 @@ pub fn expression_tag(_form: ExpressionForm) -> Int {
 }
 
 /// Writes the tag and the type of an expression or pattern with no flags.
-fn put_head(mut writer: Writer, tag: Int, typed: Expression?) {
+fn put_head(mut writer: Writer, tag: usize, typed: Expression?) {
   put(mut writer, value: tag)
   put_typed(mut writer, typed)
 }
@@ -822,7 +820,7 @@ pub fn put_text(mut writer: Writer, text: String) {
 }
 
 /// The index of a text in the pool, added at its first use.
-pub fn text_index(mut writer: Writer, text: String) -> Int {
+pub fn text_index(mut writer: Writer, text: String) -> usize {
   writer.texts.get(text) or {
     index := writer.constants.len()
     mut writer.texts.insert(key: text, value: index)
@@ -834,7 +832,7 @@ pub fn text_index(mut writer: Writer, text: String) -> Int {
 /// Writes the tag, the flags and the type of an expression or pattern.
 fn put_flagged_head(
   mut writer: Writer,
-  tag: Int,
+  tag: usize,
   flags: []Bool,
   typed: Expression?,
 ) {
@@ -889,7 +887,7 @@ fn write_pattern(mut writer: Writer, pattern: Pattern) {
 }
 
 /// A pattern's tag (section 4.6).
-pub fn pattern_tag(_form: PatternForm) -> Int {
+pub fn pattern_tag(_form: PatternForm) -> usize {
   match _form {
     Wildcard => 80,
     Binding { .. } => 81,
@@ -961,7 +959,7 @@ fn write_statement(mut writer: Writer, statement: Statement) {
 }
 
 /// A statement's tag (sections 4.6 and 8.9).
-pub fn statement_tag(_statement: Statement) -> Int {
+pub fn statement_tag(_statement: Statement) -> usize {
   match _statement {
     Bind { .. } => 64,
     Assign { .. } => 65,
@@ -993,7 +991,7 @@ pub fn procedure_position(_procedure: Procedure) -> Int {
 }
 
 /// A node's tag (section 4.6).
-pub fn node_tag(_node: Node) -> Int {
+pub fn node_tag(_node: Node) -> usize {
   match _node {
     DefinitionNode(definition) => definition_tag(definition),
     ExpressionNode(expression) => expression_tag(expression.form),

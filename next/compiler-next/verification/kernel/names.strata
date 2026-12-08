@@ -393,7 +393,7 @@ pub fn refused(
   ProofError { step, goal, reason: explain(library, error) }
 }
 
-fn name_at(names: []String, index: Int, kind: String) -> String {
+fn name_at(names: []String, index: usize, kind: String) -> String {
   if index >= 0 && index < names.len() {
     names[index]
   } else {
@@ -609,7 +609,7 @@ pub fn with_inductive(
   library: Library,
   name: String,
   parameters: [](String, NamedTerm),
-  level: Natural,
+  level: usize,
   constructors: [](String, [](String, NamedTerm)),
 ) -> Library ! ProofError {
   id := library.inductive_names.len()

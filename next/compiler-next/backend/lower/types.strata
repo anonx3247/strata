@@ -50,7 +50,7 @@ pub fn unknown_type() -> Expression {
 }
 
 fn substituted_all(
-  bindings: Dict[Int, Expression],
+  bindings: Dict[usize, Expression],
   self_type: Expression,
   types: []Expression,
 ) -> []Expression {
@@ -63,7 +63,7 @@ fn substituted_all(
 
 /// `type` with each type parameter replaced by what `bindings` gives its node, and each refinement by its base.
 pub fn substituted(
-  bindings: Dict[Int, Expression],
+  bindings: Dict[usize, Expression],
   type_: Expression,
 ) -> Expression {
   substituted_in(
@@ -75,7 +75,7 @@ pub fn substituted(
 
 /// `substituted`, with `Self` replaced by `self_type` wherever the type writes it.
 pub fn substituted_in(
-  bindings: Dict[Int, Expression],
+  bindings: Dict[usize, Expression],
   self_type, type_: Expression,
 ) -> Expression {
   match type_.form {
@@ -201,9 +201,12 @@ pub fn type_arguments(_type: Expression) -> []Expression {
 }
 
 /// What `bindings` of a definition's type parameters a type's arguments give.
-fn bindings_of(nodes: []Int, arguments: []Expression) -> Dict[Int, Expression] {
-  mut bindings: Dict[Int, Expression] = Dict {}
-  mut position := 0
+fn bindings_of(
+  nodes: []usize,
+  arguments: []Expression,
+) -> Dict[usize, Expression] {
+  mut bindings: Dict[usize, Expression] = Dict {}
+  mut position: usize = 0
   for node in nodes {
     match arguments.get(position) {
       Some(argument) => {
@@ -225,7 +228,7 @@ pub type RecordField = {
 
 fn fields_of(
   names: Dict[Id, String],
-  bindings: Dict[Int, Expression],
+  bindings: Dict[usize, Expression],
   fields: []Field,
 ) -> []RecordField {
   mut found: []RecordField = []
@@ -337,9 +340,9 @@ pub fn field_offset(
   source: Module,
   type_: Expression,
   field: Key,
-) -> Int? {
+) -> usize? {
   fields := record_fields(index, source, type_)?
-  mut position := 1
+  mut position: usize = 1
   for field_ in fields {
     if field_.id == field.id {
       return position
@@ -450,9 +453,9 @@ pub fn tags_of(index: Index, type_: Expression) -> []Int {
 
 /// Adds to `found` what the type parameters `nodes` of a callee must be for its `declared` type to take a value of the type `actual`.
 pub fn bind_type_parameters(
-  nodes: []Int,
+  nodes: []usize,
   declared, actual: Expression,
-  mut found: Dict[Int, Expression],
+  mut found: Dict[usize, Expression],
 ) {
   match declared.form {
     Local { binder } => {
@@ -471,7 +474,7 @@ pub fn bind_type_parameters(
     TypeApplication { generic, arguments } => match actual.form {
       TypeApplication { generic: given, arguments: given_arguments } => {
         if type_key(generic) == type_key(given) {
-          mut position := 0
+          mut position: usize = 0
           for argument in arguments {
             match given_arguments.get(position) {
               Some(other) => bind_type_parameters(
@@ -496,7 +499,7 @@ pub fn bind_type_parameters(
     },
     TupleType { elements } => match actual.form {
       TupleType { elements: given } => {
-        mut position := 0
+        mut position: usize = 0
         for element in elements {
           match given.get(position) {
             Some(other) => bind_type_parameters(
@@ -514,7 +517,7 @@ pub fn bind_type_parameters(
     },
     FunctionType { parameters, result } => match actual.form {
       FunctionType { parameters: given, result: given_result } => {
-        mut position := 0
+        mut position: usize = 0
         for parameter in parameters {
           match given.get(position) {
             Some(other) => bind_type_parameters(

@@ -13,7 +13,7 @@ fn sealed(rows: List[Int], limit: Int) -> Int {
       }
     }
     inner := arena (kept) {
-      kept.len() * 10
+      kept.len().to_int() * 10
     }
     scope {
       made: Task[Int] = spawn doubled(value: inner)

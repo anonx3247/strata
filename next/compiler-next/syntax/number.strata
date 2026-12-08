@@ -20,7 +20,7 @@ use syntax.walk.{
 }
 
 /// The number of nodes of a definition.
-pub fn node_count(_definition: Definition) -> Int {
+pub fn node_count(_definition: Definition) -> usize {
   nodes(_definition).len()
 }
 
@@ -146,38 +146,38 @@ fn interface_children(
 }
 
 /// The index of the definition's own node: the last of its interface.
-pub fn own_index(_definition: Definition) -> Int {
+pub fn own_index(_definition: Definition) -> usize {
   mut ordered: []Node = []
   mut bodies: []Expression = []
   collect(node: DefinitionNode(_definition), mut ordered, mut bodies)
   ordered.len() - 1
 }
 
-/// The index of each node's parent, at the node's own index: -1 for the
+/// The index of each node's parent, at the node's own index: None for the
 /// definition's own node, and for a body's root the index of the definition
 /// whose body it is.
-pub fn parents(_definition: Definition) -> []Int {
-  mut found: []Int = []
+pub fn parents(_definition: Definition) -> []usize? {
+  mut found: []usize? = []
   mut bodies: []Expression = []
-  mut owners: []Int = []
+  mut owners: []usize = []
   _ := place_under(
     node: DefinitionNode(_definition),
     mut found,
     mut bodies,
     mut owners,
   )
-  mut place := 0
+  mut place: usize = 0
   for body in bodies {
     mut none: []Expression = []
-    mut no_owners: []Int = []
+    mut no_owners: []usize = []
     root := place_under(
       node: ExpressionNode(body),
       mut found,
       bodies: mut none,
       owners: mut no_owners,
     )
-    if root >= 0 && root < found.len() {
-      mut found.put(index: root, item: owners.get(place) or -1)
+    if root < found.len() {
+      mut found.put(index: root, item: owners.get(place))
     }
     place += 1
   }
@@ -189,10 +189,10 @@ pub fn parents(_definition: Definition) -> []Int {
 /// gets, for each body left out, the index of its definition.
 fn place_under(
   node: Node,
-  mut found: []Int,
+  mut found: []usize?,
   mut bodies: []Expression,
-  mut owners: []Int,
-) -> Int {
+  mut owners: []usize,
+) -> usize {
   had := bodies.len()
   mut inner: []Node = []
   match node {
@@ -205,21 +205,21 @@ fn place_under(
   }
   own_bodies := bodies.len() - had
   for _ in 0..own_bodies {
-    mut owners.push(-1)
+    mut owners.push(0)
   }
-  mut below: []Int = []
+  mut below: []usize = []
   for child in inner {
     mut below.push(place_under(node: child, mut found, mut bodies, mut owners))
   }
   index := found.len()
-  mut found.push(-1)
+  mut found.push(None)
   for child in below {
-    if child >= 0 && child < found.len() {
-      mut found.put(index: child, item: index)
+    if child < found.len() {
+      mut found.put(index: child, item: Some(index))
     }
   }
   for body in 0..own_bodies {
-    if had + body >= 0 && had + body < owners.len() {
+    if had + body < owners.len() {
       mut owners.put(index: had + body, item: index)
     }
   }
@@ -227,9 +227,9 @@ fn place_under(
 }
 
 /// The indices of a definition's type parameters, in the order of the nodes.
-pub fn type_parameter_indices(_ordered: []Node) -> []Int {
-  mut indices: []Int = []
-  mut index := 0
+pub fn type_parameter_indices(_ordered: []Node) -> []usize {
+  mut indices: []usize = []
+  mut index: usize = 0
   for node in _ordered {
     match node {
       TypeParameterNode(_) => mut indices.push(index),
@@ -241,9 +241,9 @@ pub fn type_parameter_indices(_ordered: []Node) -> []Int {
 }
 
 /// The index of each parameter that has an id, by that id.
-pub fn parameter_indices(_ordered: []Node) -> Dict[Id, Int] {
-  mut indices: Dict[Id, Int] = Dict {}
-  mut index := 0
+pub fn parameter_indices(_ordered: []Node) -> Dict[Id, usize] {
+  mut indices: Dict[Id, usize] = Dict {}
+  mut index: usize = 0
   for node in _ordered {
     match node {
       ParameterNode(parameter) => match parameter.id {

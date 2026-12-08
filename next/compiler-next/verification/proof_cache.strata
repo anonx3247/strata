@@ -47,10 +47,10 @@ pub type ProofCache = {
 /// Why bytes are not a proof cache.
 pub type CacheError =
   | NotAProofCache
-  | CutShort { pub at: Int }
-  | NotCanonical { pub at: Int }
-  | NotText { pub at: Int }
-  | BytesLeftOver { pub at: Int }
+  | CutShort { pub at: usize }
+  | NotCanonical { pub at: usize }
+  | NotText { pub at: usize }
+  | BytesLeftOver { pub at: usize }
 
 /// What a cache gives for an obligation: its verdict as it stands, a proven verdict whose core is worth asking again with the origins that changed, or nothing.
 pub type Lookup =
@@ -59,7 +59,7 @@ pub type Lookup =
   | Fresh { pub reason: String }
 
 /// Bytes being read, and the offset reached.
-type Reader = { bytes: []Int, at: Int }
+type Reader = { bytes: []Int, at: usize }
 
 /// The version of this prover: a cache made by another is not read.
 pub fn prover_version() -> String {
@@ -120,7 +120,7 @@ fn write_unsigned(mut out: []Int, value: Int where it >= 0) {
 
 /// Adds a `text`: its length in bytes, then its bytes.
 fn write_text(mut out: []Int, text: String) {
-  write_unsigned(mut out, value: text.byte_len())
+  write_unsigned(mut out, value: text.byte_len().to_int())
   for byte in text.bytes() {
     mut out.push(Int(byte))
   }
@@ -154,7 +154,7 @@ fn write_hash(mut out: []Int, hash: String where is_hash(it)) {
 pub fn encode(_cache: ProofCache) -> []Int {
   mut out := file_start()
   write_text(mut out, text: _cache.prover)
-  write_unsigned(mut out, value: _cache.verdicts.len())
+  write_unsigned(mut out, value: _cache.verdicts.len().to_int())
   for cached in _cache.verdicts {
     write_text(mut out, text: cached.definition)
     write_hash(mut out, hash: cached.code_hash)
@@ -165,22 +165,22 @@ pub fn encode(_cache: ProofCache) -> []Int {
     write_text(mut out, text: cached.named)
     write_unsigned(mut out, value: kind_number(cached.kind))
     write_unsigned(mut out, value: cached.rung)
-    write_unsigned(mut out, value: cached.core.len())
+    write_unsigned(mut out, value: cached.core.len().to_int())
     for name in cached.core {
       write_text(mut out, text: name)
     }
-    write_unsigned(mut out, value: cached.origins.len())
+    write_unsigned(mut out, value: cached.origins.len().to_int())
     for origin in cached.origins {
       write_text(mut out, text: origin.origin)
       write_hash(mut out, hash: origin.stamp)
     }
   }
-  write_unsigned(mut out, value: _cache.definitions.len())
+  write_unsigned(mut out, value: _cache.definitions.len().to_int())
   for cached in _cache.definitions {
     write_text(mut out, text: cached.definition)
     write_hash(mut out, hash: cached.code_hash)
     write_hash(mut out, hash: cached.stamp)
-    write_unsigned(mut out, value: cached.depends.len())
+    write_unsigned(mut out, value: cached.depends.len().to_int())
     for origin in cached.depends {
       write_text(mut out, text: origin.origin)
       write_hash(mut out, hash: origin.stamp)
@@ -220,7 +220,7 @@ fn read_unsigned(mut _reader: Reader) -> Int ! CacheError {
 }
 
 /// The number of bytes of the UTF-8 sequence a byte starts, or 0 when it starts none.
-fn sequence_length(_first: Int) -> Int where 0 <= it <= 4 {
+fn sequence_length(_first: Int) -> usize where it <= 4 {
   if _first < 128 {
     1
   } else if 194 <= _first <= 223 {
@@ -235,7 +235,7 @@ fn sequence_length(_first: Int) -> Int where 0 <= it <= 4 {
 }
 
 /// The least code point a UTF-8 sequence of a length may write.
-fn least_of_length(_length: Int) -> Int {
+fn least_of_length(_length: usize) -> Int {
   if _length == 2 {
     128
   } else if _length == 3 {
@@ -251,7 +251,7 @@ fn least_of_length(_length: Int) -> Int {
 fn read_text(mut _reader: Reader) -> String ! CacheError {
   length := read_unsigned(mut _reader)!
   start := _reader.at
-  end := start + length
+  end := start + usize(length) except { return CutShort { at: start } }
   if end > _reader.bytes.len() {
     return CutShort { at: start }
   }

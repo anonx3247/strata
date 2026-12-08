@@ -89,7 +89,7 @@ fn uses() -> Int {
   if same(left: "a", right: "b") && same(left: item, right: item) {
     all += invoice.total
   }
-  all + described(item).byte_len() + shown(value: 4).byte_len()
+  all + described(item).byte_len().to_int() + shown(value: 4).byte_len().to_int()
 }
 
 /// Something with the same price costs as much.

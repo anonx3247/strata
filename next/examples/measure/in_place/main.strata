@@ -47,7 +47,7 @@ fn main(cap console: Console, cap process: Process) {
     mut total := 0
     words := ["count", "operations", "left", "in", "hot", "paths"]
     for step in 0..steps {
-      total += words[step % 6].byte_len()
+      total += words[step % 6].byte_len().to_int()
     }
     console.print(f"text: {total}")
   }

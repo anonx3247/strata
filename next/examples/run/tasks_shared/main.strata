@@ -7,7 +7,7 @@ type Settings = { name: String, words: []String }
 fn sum(_numbers: []Int, from: Int) -> Int {
   mut total := 0
   mut index := from
-  while index < _numbers.len() {
+  while index < len(_numbers).to_int() {
     total += _numbers[index]
     index += 4
   }

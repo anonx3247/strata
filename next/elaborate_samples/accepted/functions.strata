@@ -65,7 +65,7 @@ fn largest_number(numbers: List[Int]) -> Int {
   largest(items: numbers, fallback: 0, bigger: (left, right) -> left > right)
 }
 
-fn pairs(names: List[String]) -> List[(Int, String)] {
+fn pairs(names: List[String]) -> List[(usize, String)] {
   names.enumerate().filter(pair -> pair.0 > 0)
 }
 

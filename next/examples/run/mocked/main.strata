@@ -6,7 +6,7 @@ use std.time.{Clock, seconds}
 
 fn greet(name: String, cap console: Console) -> Int {
   console.print("hello, " + name)
-  name.byte_len()
+  name.byte_len().to_int()
 }
 
 fn saved(path: String, cap files: Files) -> Bool {

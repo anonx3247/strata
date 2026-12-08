@@ -41,7 +41,7 @@ pub fn only_builds(world: World, top, function: Definition) -> Expression? {
         return None
       }
       indices := parameter_indices(nodes(top))
-      mut binders: []Int = []
+      mut binders: []usize = []
       for parameter in parameters {
         if parameter.mode != Plain || parameter.default is Some(_) {
           return None
@@ -55,7 +55,7 @@ pub fn only_builds(world: World, top, function: Definition) -> Expression? {
       if function.public && !callers_can_write(world, literal) {
         return None
       }
-      mut passed: []Int = []
+      mut passed: []usize = []
       for part in parts(world, literal)? {
         match part.form {
           Local { binder } => {

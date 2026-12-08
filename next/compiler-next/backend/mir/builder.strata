@@ -25,10 +25,10 @@ use backend.mir.{
 /// A function being built. `instructions` are those of the open block, `current`. `kinds` holds the kind of each counted value; the others are plain.
 pub type Builder = {
   pub name: String,
-  pub parameters: Int,
-  pub values: Int,
-  pub slots: Int,
-  pub blocks: Int,
+  pub parameters: usize,
+  pub values: usize,
+  pub slots: usize,
+  pub blocks: usize,
   pub current: BlockIndex,
   pub instructions: []Instruction,
   pub done: Dict[BlockIndex, BasicBlock],
@@ -37,12 +37,12 @@ pub type Builder = {
   pub by_hand: Bool,
   pub lends: Bool = false,
   pub uncounted: Set[
-    Int,
+    usize,
   ] = Set {}, // the blocks of an arena's body, which count nothing
 }
 
 /// A builder of a function of `parameters` word parameters, its block 0 open.
-pub fn new_builder(name: String, parameters: Int) -> Builder {
+pub fn new_builder(name: String, parameters: usize) -> Builder {
   Builder {
     name,
     parameters,
@@ -88,8 +88,8 @@ pub fn effect(mut b: Builder, operation: Operation) {
 }
 
 /// The word `value`.
-pub fn constant(mut b: Builder, value: Int) -> ValueIndex {
-  emit(mut b, gives: Word, operation: WordConstant(value))
+pub fn constant[N: Integer](mut b: Builder, value: N) -> ValueIndex {
+  emit(mut b, gives: Word, operation: WordConstant(value.to_int()))
 }
 
 /// The bit that says a word is not 0.

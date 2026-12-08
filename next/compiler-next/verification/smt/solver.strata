@@ -92,7 +92,7 @@ fn ends_word(_byte: u8) -> Bool {
 }
 
 /// The offset after the word that starts at `start`: a quoted symbol up to its closing bar, a string up to its closing quote, any other word up to a space or a parenthesis.
-fn word_end(text: String, start: Int where 0 <= it) -> Int
+fn word_end(text: String, start: usize) -> usize
   requires start < text.byte_len()
   ensures start < it <= text.byte_len() {
   length := text.byte_len()
@@ -124,7 +124,7 @@ pub fn read_listed(_text: String) -> ([]Listed)? {
   length := _text.byte_len()
   mut open: [][]Listed = []
   mut current: []Listed = []
-  mut at := 0
+  mut at: usize = 0
   while at < length
     decreases length - at {
     byte := _text.byte_at(at)

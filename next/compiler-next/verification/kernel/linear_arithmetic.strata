@@ -29,7 +29,7 @@ use verification.kernel.names.{Library, ProofError, Goal, failed, refused_goal}
 use verification.kernel.rewrite.{normalize, equality_sides}
 
 /// A whole multiple of an atom: a term the procedure doesn't look inside, numbered in the order met.
-type LinearTerm = { atom: Natural, coefficient: Int }
+type LinearTerm = { atom: usize, coefficient: Int }
 
 /// A sum of multiples of atoms, by rising atom and with no zero coefficient, and a constant.
 type Linear = { terms: []LinearTerm, constant: Int }
@@ -345,15 +345,15 @@ fn scaled(
 
 /// The form of an atom: once itself.
 fn atom_form(tools: Tools, term: Term, mut atoms: []Term) -> (Linear, Term) {
-  mut position := -1
+  mut found: usize? = None
   for index in 0..atoms.len() {
     if atoms[index] == term {
-      position = index
+      found = Some(index)
     }
   }
-  if position < 0 {
-    position = atoms.len()
+  position := found or {
     mut atoms.push(term)
+    atoms.len() - 1
   }
   (
     Linear {
@@ -507,7 +507,7 @@ fn ring_equal(tools: Tools, left, right: Term, mut atoms: []Term) -> Term? {
   )
 }
 
-fn coefficient_of(form: Linear, atom: Int) -> Int {
+fn coefficient_of(form: Linear, atom: usize) -> Int {
   for term in form.terms {
     if term.atom == atom {
       return term.coefficient
@@ -586,7 +586,7 @@ fn refutation(
   None
 }
 
-fn unit_combination(size, position: Int) -> []Int {
+fn unit_combination(size, position: usize) -> []Int {
   mut combination: []Int = []
   for index in 0..size {
     if index == position {

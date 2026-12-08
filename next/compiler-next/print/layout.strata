@@ -60,7 +60,7 @@ fn render_part(
     Words(text) => write_words(progress, text),
     Sequence(parts) => {
       mut current := progress
-      mut index := 0
+      mut index: usize = 0
       for part in parts {
         lead := lead_of_rest(parts, index: index + 1, flat)
         after := if lead.ended {
@@ -173,7 +173,7 @@ pub fn text_width(_text: String) -> Int {
 }
 
 /// The lead of the parts from `index` on.
-fn lead_of_rest(parts: []Document, index: Int, flat: Bool) -> Lead {
+fn lead_of_rest(parts: []Document, index: usize, flat: Bool) -> Lead {
   mut total := 0
   mut position := index
   while position < parts.len() {
@@ -300,7 +300,7 @@ pub fn listed(opening: String, items: []Document, closing: String) -> Document {
 /// group is broken.
 fn separated(_items: []Document) -> []Document {
   mut parts: []Document = []
-  mut index := 0
+  mut index: usize = 0
   for item in _items {
     mut parts.push(item)
     if index + 1 < _items.len() {

@@ -35,9 +35,9 @@ pub type State = {
   pub docs: Dict[NodeKey, []String],
   pub comments: Dict[NodeKey, []String],
   pub definition: Id,
-  pub next_node: Int,
+  pub next_node: usize,
   pub slots: []Type,
-  pub slot_positions: []Int,
+  pub slot_positions: []usize,
   pub solver: Solver,
   pub generics: []GenericBinder,
   pub self_generic: Bool,
@@ -45,7 +45,7 @@ pub type State = {
   pub in_contract: Key?,
   pub locals: []LocalBinding,
   pub lambda_depth: Int,
-  pub loops: Int,
+  pub loops: usize,
   pub result: Type?,
   pub it_type: Type?,
   pub result_names: []String,
@@ -54,11 +54,11 @@ pub type State = {
   pub exit_facts: []Fact,
   pub capability_type: Bool, // true while a `cap` parameter's type is read: a contract may be named there
   pub targets: []SettledTarget?,
-  pub slots_checked: Int,
+  pub slots_checked: usize,
   pub member_owner: Dict[Id, Id],
-  pub uncovered: []Int, // the byte offsets of the matches found not to cover their subject
+  pub uncovered: []usize, // the byte offsets of the matches found not to cover their subject
   pub obligations: []Obligation, // the bounds a call's type arguments must meet, checked once they are found
-  pub used_capabilities: []Int, // the binders of the capabilities used so far
+  pub used_capabilities: []usize, // the binders of the capabilities used so far
   pub in_test: Bool,
   pub capability_code: Bool = false, // true in an impl of a capability contract for a concrete type, the one place `assumed` is written
   pub in_clause: Bool, // true in a contract or a law, where ghost state is read
@@ -66,7 +66,7 @@ pub type State = {
   pub used_fields: []String,
   pub scopes: Int, // the `scope` blocks, task bodies and arenas open around the code at hand
   pub task_depth: Int,
-  pub loops_around_task: Int, // the loops open around the innermost task's body, where it was spawned
+  pub loops_around_task: usize, // the loops open around the innermost task's body, where it was spawned
   pub arenas: []OpenArena, // the arenas open around the code at hand, the outermost first
   pub frozen_names: []FrozenName, // the names `frozen … as name` binds, each with the scopes open where it was bound
   pub linear: []Linear, // the values that are closed or moved once: what each path does with them is followed
@@ -75,7 +75,7 @@ pub type State = {
   pub argument_lambda: Bool,
   pub named_lambda: Bool = false, // the lambda at hand is bound to a name, whether the last lambda spawned into a scope around it, the binders of such lambdas, and whether the name at hand is a call's argument
   pub lambda_spawned: Bool = false,
-  pub spawning_names: []Int = [],
+  pub spawning_names: []usize = [],
   pub argument_name: Bool = false,
   pub task_serial: Int, // the task bodies numbered as they are met, the one at hand (0: no task), and the capabilities lent to tasks
   pub current_task: Int,
@@ -83,22 +83,22 @@ pub type State = {
 }
 
 /// An arena open around the code (SPEC.md 10.3): the binders its inputs name, and the `scope` blocks open where it starts.
-pub type OpenArena = { pub inputs: []Int, pub scopes: Int }
+pub type OpenArena = { pub inputs: []usize, pub scopes: Int }
 
 /// A name a `frozen` block binds: it can't leave the block.
-pub type FrozenName = { pub binder: Int, pub scopes: Int }
+pub type FrozenName = { pub binder: usize, pub scopes: Int }
 
 /// A capability lent to a task: its binder, the task, and the scopes open where the task took it.
-pub type Lent = { pub binder: Int, pub task: Int, pub scopes: Int }
+pub type Lent = { pub binder: usize, pub task: Int, pub scopes: Int }
 
 /// A variable whose value is given up once (SPEC.md 9.3, 10.7): one with the duty to close it, or an `Owned` one. `gone` is the byte offset where it was closed, moved or given to a task.
 pub type Linear = {
-  pub binder: Int,
+  pub binder: usize,
   pub name: String,
   pub duty: Bool,
-  pub gone: Int?,
-  pub loops: Int,
-  pub local: Int,
+  pub gone: usize?,
+  pub loops: usize,
+  pub local: usize,
   pub given: Bool = false, // its last use was a task's capture, outside any loop of this block: the task has it
   pub answered: Bool = false, // a `Reply`, given up by its `send`
   pub copy_in: Int = 0, // 0: the variable itself; a task's number: that task's copy of a captured variable; -1: a parameter, borrowed. A copy is given up by its `close` alone (SPEC.md 9.3).
@@ -111,25 +111,25 @@ pub type ModuleScope = {
   pub imported: Dict[String, ImportedEntry],
   pub aliases: Dict[String, ModuleAlias],
   pub prelude: Dict[String, Entry],
-  pub law_: []Int,
+  pub law_: []usize,
   pub used_names: []String = [], // the names brought in by imports that were used
   pub reached: [](
     ModulePath,
-    Int,
+    usize,
   ) = [], // the modules a name before a `.` reached, each with where it was written
 }
 
 /// A name an import brings in, and the import it came from.
-pub type ImportedEntry = { pub entry: Entry, pub source: Int }
+pub type ImportedEntry = { pub entry: Entry, pub source: usize }
 
-/// A module an import names, and the import it came from; `source` is -1 for
+/// A module an import names, and the import it came from; `source` is None for
 /// a module of core, which needs no import.
-pub type ModuleAlias = { pub module: ModulePath, pub source: Int }
+pub type ModuleAlias = { pub module: ModulePath, pub source: usize? }
 
 /// A type parameter in scope, at its index among the definition's.
 pub type GenericBinder = {
   pub name: String,
-  pub binder: Int,
+  pub binder: usize,
   pub bounds: []world.Bound,
 }
 
@@ -138,7 +138,7 @@ pub type GenericBinder = {
 /// earlier binder with a narrower type.
 pub type LocalBinding = {
   pub name: String,
-  pub binder: Int,
+  pub binder: usize,
   pub type_: Type,
   pub original: Type,
   pub mutable: Bool,
@@ -147,13 +147,13 @@ pub type LocalBinding = {
   pub narrowing: Bool,
   pub task: Int, // how many task bodies and how many `scope` blocks enclosed the binder
   pub scopes: Int,
-  pub arenas_around: Int, // how many arenas enclosed the binder
+  pub arenas_around: usize, // how many arenas enclosed the binder
 }
 
 /// An integer literal whose type was not known where it stood: checked once
 /// it is.
 pub type PendingLiteral = {
-  pub position: Int,
+  pub position: usize,
   pub type_: Type,
   pub value: tree.LiteralNumber,
   pub negative: Bool,
@@ -162,28 +162,28 @@ pub type PendingLiteral = {
 /// An operator whose operands were all integer literals of a type not known
 /// yet: its impl is found once it is.
 pub type DeferredOperator = {
-  pub position: Int,
+  pub position: usize,
   pub method: builtin_keys.OperatorMethod,
   pub operand: Type,
-  pub operands: Int,
+  pub operands: usize,
 }
 
 /// What a test tells of a variable: its narrower type.
-pub type Fact = { pub binder: Int, pub narrowed: Type }
+pub type Fact = { pub binder: usize, pub narrowed: Type }
 
 /// What an operator left for later turned out to call.
 pub type SettledTarget = { pub definition: Key, pub parameters: []Key }
 
 /// A type argument of a call and a bound of its type parameter.
 pub type Obligation = {
-  pub position: Int,
+  pub position: usize,
   pub type_: Type,
   pub bound: world.Bound,
   pub callee: String,
 }
 
 /// A pattern node and its index.
-pub type MadePattern = { pub pattern: Pattern, pub index: Int }
+pub type MadePattern = { pub pattern: Pattern, pub index: usize }
 
 pub fn new_state(
   world_: World,
@@ -295,12 +295,12 @@ pub fn begin_definition(mut state: State, id: Id) {
 }
 
 /// Reports something the language has and this compiler does not build yet.
-pub fn not_built(mut state: State, position: Int, what: String) {
+pub fn not_built(mut state: State, position: usize, what: String) {
   report(mut state, position, message: f"{what}: not built yet")
 }
 
 /// Reports a problem at a byte offset of the module's text.
-pub fn report(mut state: State, position: Int, message: String) {
+pub fn report(mut state: State, position: usize, message: String) {
   value := Problem { module: state.module_scope.path, position, message }
   mut state.problems.push(value)
 }
@@ -309,7 +309,7 @@ pub fn report(mut state: State, position: Int, message: String) {
 /// module's names under its derived id, and gives that id (SPEC.md 3.4).
 pub fn remember_structural(
   mut state: State,
-  position: Int,
+  position: usize,
   name: String,
 ) -> Id {
   id := structural_id(name)
@@ -319,7 +319,12 @@ pub fn remember_structural(
 
 /// Puts a name in the module's names under the id derived from it. A second
 /// name of the same id is a problem naming both (SPEC.md 3.4).
-pub fn remember_derived(mut state: State, position: Int, id: Id, name: String) {
+pub fn remember_derived(
+  mut state: State,
+  position: usize,
+  id: Id,
+  name: String,
+) {
   match with_derived_name(state.names, id, name) {
     Ok(table) => {
       state.names = table
@@ -350,7 +355,7 @@ pub fn draw_id(mut state: State, name: String) -> Id {
 /// Makes a pattern node of a type.
 pub fn make_pattern(
   mut state: State,
-  position: Int,
+  position: usize,
   declared: Type,
   form: PatternForm,
 ) -> MadePattern {
@@ -362,7 +367,7 @@ pub fn make_pattern(
 }
 
 /// The index of a node that holds no type, as it is made.
-pub fn count_node(mut _state: State) -> Int {
+pub fn count_node(mut _state: State) -> usize {
   index := _state.next_node
   _state.next_node = index + 1
   index
@@ -371,12 +376,12 @@ pub fn count_node(mut _state: State) -> Int {
 /// The place of a node's type until the definition is settled: an atom whose
 /// id is the slot's number plus one. No stored type is an atom alone, so
 /// `settle` tells it from a type.
-fn slot(mut state: State, position: Int, declared: Type) -> Expression? {
+fn slot(mut state: State, position: usize, declared: Type) -> Expression? {
   number := state.slots.len() + 1
   mut state.slots.push(declared)
   mut state.slot_positions.push(position)
   id := if number > 0 && number < 4294967296 {
-    number
+    number.to_int()
   } else {
     1
   }
@@ -384,7 +389,7 @@ fn slot(mut state: State, position: Int, declared: Type) -> Expression? {
 }
 
 /// Records the name of the node at `index`: a binder with no id, or a hole.
-pub fn name_node(mut state: State, index: Int, name: String) {
+pub fn name_node(mut state: State, index: usize, name: String) {
   if !state.scratch && index >= 0 && index < 4294967296 {
     value := NodeKey { definition: state.definition, node: index }
     mut state.local_names.insert(key: value, value: name)
@@ -392,7 +397,7 @@ pub fn name_node(mut state: State, index: Int, name: String) {
 }
 
 /// Records the `///` lines of the node at `index`.
-pub fn document(mut state: State, index: Int, doc: []String) {
+pub fn document(mut state: State, index: usize, doc: []String) {
   if !state.scratch && doc.len() > 0 && index >= 0 && index < 4294967296 {
     value := NodeKey { definition: state.definition, node: index }
     mut state.docs.insert(key: value, value: doc)
@@ -400,7 +405,7 @@ pub fn document(mut state: State, index: Int, doc: []String) {
 }
 
 /// Records the `//` lines of the node at `index`.
-pub fn comment(mut state: State, index: Int, lines: []String) {
+pub fn comment(mut state: State, index: usize, lines: []String) {
   if !state.scratch && lines.len() > 0 && index >= 0 && index < 4294967296 {
     value := NodeKey { definition: state.definition, node: index }
     mut state.comments.insert(key: value, value: lines)
@@ -417,9 +422,9 @@ pub fn variable(mut _state: State) -> Type {
 /// a `frozen` block's name (`freezing`) is the frozen value of the local it names (SPEC.md 10.4).
 pub fn bind_local(
   mut state: State,
-  position: Int,
+  position: usize,
   name: String,
-  binder: Int,
+  binder: usize,
   declared: Type,
   mutable, capability: Bool,
   freezing: Bool = false,
@@ -475,7 +480,7 @@ pub fn is_written_name(_name: String) -> Bool {
 
 /// The local variable a name refers to: the innermost binding of that name.
 pub fn find_local(state: State, name: String) -> LocalBinding? {
-  mut index := state.locals.len() - 1
+  mut index := state.locals.len().to_int() - 1
   while index >= 0 {
     match state.locals.get(index) {
       Some(binding) => if binding.name == name {
@@ -490,7 +495,7 @@ pub fn find_local(state: State, name: String) -> LocalBinding? {
 
 fn is_import_alias(state: State, name: String) -> Bool {
   match state.module_scope.aliases.get(name) {
-    Some(alias) => alias.source >= 0,
+    Some(alias) => alias.source != None,
     None => false,
   }
 }
@@ -500,7 +505,7 @@ pub fn is_snake_case(_name: String) -> Bool {
   if _name.byte_len() == 0 {
     return false
   }
-  mut index := 0
+  mut index: usize = 0
   while index < _name.byte_len() {
     byte := Int(_name.byte_at(index))
     if !(is_lower(byte) || byte == 95 || index > 0 && is_digit_byte(byte)) {
@@ -522,7 +527,7 @@ fn is_digit_byte(_byte: Int) -> Bool {
 /// The `snake_case` name closest to a name.
 pub fn to_snake_case(_name: String) -> String {
   mut text := ""
-  mut index := 0
+  mut index: usize = 0
   while index < _name.byte_len() {
     byte := Int(_name.byte_at(index))
     if is_upper(byte) {
@@ -548,7 +553,7 @@ fn is_upper(_byte: Int) -> Bool {
 
 /// Gives a variable a narrower type from here to where the scope is cut back.
 pub fn narrow(mut state: State, fact: Fact) {
-  mut index := state.locals.len() - 1
+  mut index := state.locals.len().to_int() - 1
   while index >= 0 {
     match state.locals.get(index) {
       Some(binding) => if binding.binder == fact.binder {
@@ -565,7 +570,7 @@ pub fn narrow(mut state: State, fact: Fact) {
 
 /// Ends every narrowing of a variable: an assignment to it was met (SPEC.md
 /// 6.5).
-pub fn end_narrowing(mut state: State, binder: Int) {
+pub fn end_narrowing(mut state: State, binder: usize) {
   mut changed: []LocalBinding = []
   for binding in state.locals {
     if binding.binder == binder {
@@ -578,7 +583,7 @@ pub fn end_narrowing(mut state: State, binder: Int) {
 }
 
 /// Cuts the scope back to its first `count` locals.
-pub fn leave_scope(mut state: State, count: Int) {
+pub fn leave_scope(mut state: State, count: usize) {
   state.locals = state.locals.take(count)
 }
 
@@ -586,7 +591,7 @@ pub fn leave_scope(mut state: State, count: Int) {
 /// `UpperCamel`. Core alone may declare a lowercase type: its machine types.
 pub fn require_upper_camel(
   mut state: State,
-  position: Int,
+  position: usize,
   what, name: String,
 ) {
   require_not_built_in(mut state, position, what, name)
@@ -604,7 +609,7 @@ pub fn require_upper_camel(
 /// built-in type or of one of core's collections (SPEC.md 1.3).
 pub fn require_not_built_in(
   mut state: State,
-  position: Int,
+  position: usize,
   what, name: String,
 ) {
   if state.module_scope.path.package != "core" && is_built_in_type_name(name) {
@@ -647,7 +652,7 @@ pub fn is_upper_camel(_name: String) -> Bool {
   if _name.byte_len() == 0 {
     return false
   }
-  mut index := 0
+  mut index: usize = 0
   while index < _name.byte_len() {
     byte := Int(_name.byte_at(index))
     if index == 0 && !is_upper(byte) {
@@ -665,7 +670,7 @@ pub fn is_upper_camel(_name: String) -> Bool {
 pub fn to_upper_camel(_name: String) -> String {
   mut text := ""
   mut raise := true
-  mut index := 0
+  mut index: usize = 0
   while index < _name.byte_len() {
     byte := Int(_name.byte_at(index))
     if byte == 95 {
@@ -690,7 +695,11 @@ pub fn to_upper_camel(_name: String) -> String {
 
 /// Reports a function, method, parameter, field or test whose name isn't in
 /// `snake_case`.
-pub fn require_snake_case(mut state: State, position: Int, what, name: String) {
+pub fn require_snake_case(
+  mut state: State,
+  position: usize,
+  what, name: String,
+) {
   require_not_built_in(mut state, position, what, name)
   if !is_snake_case(name) {
     report(
@@ -726,8 +735,8 @@ pub fn find_global(mut state: State, name: String) -> Entry? {
 pub fn find_module(mut state: State, name: String) -> ModulePath? {
   match state.module_scope.aliases.get(name) {
     Some(alias) => {
-      if alias.source >= 0 {
-        mut state.module_scope.law_.push(alias.source)
+      if alias.source is Some(source) {
+        mut state.module_scope.law_.push(source)
         if !state.module_scope.used_names.contains(name) {
           mut state.module_scope.used_names.push(name)
         }
@@ -742,7 +751,7 @@ pub fn find_module(mut state: State, name: String) -> ModulePath? {
 /// one.
 pub fn find_in_module(
   mut state: State,
-  position: Int,
+  position: usize,
   module: ModulePath,
   name: String,
 ) -> Entry? {
@@ -791,14 +800,14 @@ pub fn generic_names(_state: State) -> []String {
 /// is right, and `settle` puts the type's key in.
 pub fn deferred_type(
   mut state: State,
-  position: Int,
+  position: usize,
   kind, declared: Type,
 ) -> Expression {
   mut state.slots.push(declared)
   mut state.slot_positions.push(position)
   number := state.slots.len()
   id := if number > 0 && number < 4294967296 {
-    number
+    number.to_int()
   } else {
     1
   }
@@ -813,7 +822,7 @@ pub fn deferred_type(
 /// Makes an expression node of a type.
 pub fn make(
   mut state: State,
-  position: Int,
+  position: usize,
   declared: Type,
   form: ExpressionForm,
 ) -> Expression {
@@ -830,7 +839,7 @@ pub fn deferred_module() -> ModulePath {
 /// Reports a field or a local variable named with a leading `_`. A trailing `_` escapes a keyword and means nothing else.
 pub fn require_no_leading_underscore(
   mut state: State,
-  position: Int,
+  position: usize,
   what, name: String,
 ) {
   if name.byte_len() > 1 && Int(name.byte_at(0)) == 95 {

@@ -266,7 +266,7 @@ pub fn impure_by_itself(packages: []Package, key: Key) -> Bool {
 pub fn reached_from(packages: []Package, key: Key) -> []Key {
   known := known_reaches(packages, trusting: false)
   mut reached := [key]
-  mut next := 0
+  mut next: usize = 0
   while next < reached.len() {
     for reach in known.0 {
       if reach.key == reached[next] {

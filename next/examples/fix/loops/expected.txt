@@ -1,3 +1,3 @@
-fixed: in `main.total`: added `invariant i >= 0` to `while i < xs.len()` (1 more checks proven)
+fixed: in `main.total`: added `invariant i >= 0` to `while i < xs.len().to_int()` (1 more checks proven)
 fixed: in `main.count_down`: added `invariant left >= 0` to `while left > 0` (1 more checks proven)
 2 invariants written

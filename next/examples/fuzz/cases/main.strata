@@ -20,7 +20,7 @@ extern c pure fn llabs(_number: s64) -> s64
 fn shade(_colour: Colour, names: List[String], extra: Option[Natural]) -> Int
   ensures it >= 0 {
   match _colour {
-    Red => names.len(),
+    Red => names.len().to_int(),
     Green => extra or 0,
     Mixed(amount, _) => amount * amount,
   }
@@ -38,10 +38,10 @@ fn rare(
   extra: Option[Natural],
   n: Int,
 ) -> Int
-  requires n == names.len() + 123456789
+  requires n == names.len().to_int() + 123456789
   ensures it >= 0 {
   match _colour {
-    Red => names.len(),
+    Red => names.len().to_int(),
     Green => extra or 0,
     Mixed(amount, _) => amount * amount + n,
   }

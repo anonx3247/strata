@@ -21,7 +21,7 @@ fn sum(_numbers: []Int) -> Int {
 fn longest(words: []String, at_least: Int) -> Int {
   mut count := 0
   for word in words {
-    if word.byte_len() >= at_least {
+    if word.byte_len().to_int() >= at_least {
       count += 1
     }
   }
@@ -38,7 +38,7 @@ fn main(cap console: Console) {
       }
       if request % 10 == 0 {
         made: Int = arena (request) {
-          squares(count: request).len()
+          squares(count: request).len().to_int()
         }
         mut kept.push(f"request {request}: {made} squares")
       }

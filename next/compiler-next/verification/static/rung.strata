@@ -58,8 +58,8 @@ pub fn variable(_name: String) -> Linear {
 /// The sum of two forms.
 pub fn plus(left, right: Linear) -> Linear {
   mut parts: []Part = []
-  mut i := 0
-  mut j := 0
+  mut i: usize = 0
+  mut j: usize = 0
   while i < left.parts.len() || j < right.parts.len()
     decreases left.parts.len() - i + right.parts.len() - j {
     if j >= right.parts.len() {
@@ -252,15 +252,18 @@ fn reads_all(_formula: Formula) -> Bool {
   }
 }
 
-/// The place of a variable among the names, or -1.
-fn place_of(names: []String, name: String) -> Int where -1 <= it
-  ensures it < names.len() {
+/// The place of a variable among the names, or None.
+fn place_of(names: []String, name: String) -> usize?
+  ensures match it {
+    Some(place) => place < names.len(),
+    None => true,
+  } {
   for place in 0..names.len() {
     if names[place] == name {
       return place
     }
   }
-  -1
+  None
 }
 
 /// What is known before any fact: each variable differs from itself by zero, and each length is at least zero.
@@ -288,11 +291,7 @@ fn nothing_known(_names: []String) -> Known {
 }
 
 /// `known`, with the difference of the variables at `high` and `low` at most `limit`.
-fn with_difference(
-  known: Known,
-  high, low: Int where 0 <= it,
-  limit: Int,
-) -> Known
+fn with_difference(known: Known, high, low: usize, limit: Int) -> Known
   requires high < known.names.len() && low < known.names.len() {
   at := high * known.names.len() + low
   if known.has[at] && known.bound[at] <= limit {
@@ -316,8 +315,7 @@ fn with_form(known: Known, form: Linear) -> Known {
   }
   if form.parts.len() == 1 {
     part := form.parts[0]
-    place := place_of(names: known_.names, name: part.variable)
-    if place < 0 {
+    place := place_of(names: known_.names, name: part.variable) or {
       return known_
     }
     if part.coefficient > 0 {
@@ -341,9 +339,10 @@ fn with_form(known: Known, form: Linear) -> Known {
     if first.coefficient + second.coefficient != 0 {
       return known_
     }
-    first_place := place_of(names: known_.names, name: first.variable)
-    second_place := place_of(names: known_.names, name: second.variable)
-    if first_place < 0 || second_place < 0 {
+    first_place := place_of(names: known_.names, name: first.variable) or {
+      return known_
+    }
+    second_place := place_of(names: known_.names, name: second.variable) or {
       return known_
     }
     if first.coefficient > 0 {
@@ -447,7 +446,7 @@ fn closed(_known: Known) -> Known {
 }
 
 /// The most a variable may be.
-fn upper_bound(known: Known, place: Int where 0 <= it) -> Int?
+fn upper_bound(known: Known, place: usize) -> Int?
   requires place < known.names.len() {
   at := place * known.names.len()
   if known.has[at] {
@@ -458,7 +457,7 @@ fn upper_bound(known: Known, place: Int where 0 <= it) -> Int?
 }
 
 /// The least a variable may be.
-fn lower_bound(known: Known, place: Int where 0 <= it) -> Int?
+fn lower_bound(known: Known, place: usize) -> Int?
   requires place < known.names.len() {
   if known.has[place] {
     0 - known.bound[place]
@@ -473,8 +472,8 @@ fn sharpened(_known: Known) -> Known {
   for form in _known.nonzero {
     if form.parts.len() == 1 {
       part := form.parts[0]
-      place := place_of(names: known.names, name: part.variable)
-      if place >= 0 && form.constant % part.coefficient == 0 {
+      found := place_of(names: known.names, name: part.variable)
+      if found is Some(place) && form.constant % part.coefficient == 0 {
         excluded := (0 - form.constant) / part.coefficient
         if upper_bound(known, place) == Some(excluded) {
           known = with_difference(
@@ -502,10 +501,7 @@ fn sharpened(_known: Known) -> Known {
 fn upper_of(known: Known, form: Linear) -> Int? {
   mut total := form.constant
   for part in form.parts {
-    place := place_of(names: known.names, name: part.variable)
-    if place < 0 {
-      return None
-    }
+    place := place_of(names: known.names, name: part.variable)?
     if part.coefficient > 0 {
       total += part.coefficient * upper_bound(known, place)?
     } else {
@@ -531,9 +527,10 @@ fn bounded_at_most_zero(known: Known, form: Linear) -> Bool {
   if first.coefficient + second.coefficient != 0 {
     return false
   }
-  first_place := place_of(names: known.names, name: first.variable)
-  second_place := place_of(names: known.names, name: second.variable)
-  if first_place < 0 || second_place < 0 {
+  first_place := place_of(names: known.names, name: first.variable) or {
+    return false
+  }
+  second_place := place_of(names: known.names, name: second.variable) or {
     return false
   }
   count := known.names.len()
@@ -581,7 +578,7 @@ fn proves_at_most_zero(known: Known, form: Linear) -> Bool {
       return true
     }
   }
-  if known.forms.len() > pairing_limit() {
+  if known.forms.len().to_int() > pairing_limit() {
     return false
   }
   for first in known.forms {

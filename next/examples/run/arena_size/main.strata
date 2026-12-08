@@ -10,7 +10,7 @@ fn squares(count: Int) -> Int {
       made += [at * at]
       at += 1
     }
-    made.len()
+    made.len().to_int()
   }
 }
 

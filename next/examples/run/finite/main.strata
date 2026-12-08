@@ -3,7 +3,7 @@
 use std.io.Console
 
 fn counted[C: Finite](collection: C) -> Natural {
-  collection.len()
+  collection.len().to_int()
 }
 
 fn main(cap console: Console) {

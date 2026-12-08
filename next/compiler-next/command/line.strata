@@ -59,7 +59,7 @@ pub fn exit_code(_code: Int) -> Int {
 /// last newline.
 pub fn print_lines(output: String, cap console: Console) {
   lines := output.split("\n")
-  mut index := 0
+  mut index: usize = 0
   while index < lines.len() {
     if index + 1 < lines.len() || lines[index] != "" {
       console.print(lines[index])
@@ -71,7 +71,7 @@ pub fn print_lines(output: String, cap console: Console) {
 /// `print_lines` on standard error.
 pub fn print_error_lines(output: String, cap console: Console) {
   lines := output.split("\n")
-  mut index := 0
+  mut index: usize = 0
   while index < lines.len() {
     if index + 1 < lines.len() || lines[index] != "" {
       console.print_error(lines[index])
@@ -590,7 +590,7 @@ pub fn normal_path(_path: String) -> String {
     if part == "." || part == "" && kept.len() > 0 {
       continue
     }
-    last := kept.get(kept.len() - 1) or ""
+    last := kept.get(kept.len().to_int() - 1) or ""
     if part == ".." && kept.len() > 0 && last != ".." && last != "" {
       _ := mut kept.pop()
     } else {
@@ -693,9 +693,9 @@ pub fn beside(path, name: String) -> String {
 }
 
 /// The byte offset after the last `/` of a path, 0 when it has none.
-pub fn name_start(_path: String) -> Int {
-  mut start := 0
-  mut i := 0
+pub fn name_start(_path: String) -> usize {
+  mut start: usize = 0
+  mut i: usize = 0
   while i < _path.byte_len() {
     if Int(_path.byte_at(i)) == 47 {
       start = i + 1

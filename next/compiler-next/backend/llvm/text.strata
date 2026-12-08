@@ -96,7 +96,7 @@ fn value_name(_index: ValueIndex) -> String {
   f"%v{_index.value}"
 }
 
-fn hex_digit(_value: Int) -> String {
+fn hex_digit(_value: usize) -> String {
   "0123456789ABCDEF".slice(from: _value, to: _value + 1)
 }
 
@@ -105,7 +105,7 @@ fn escaped_bytes(_text: String) -> String {
   mut parts: []String = []
   escape := String.from_code_point(92) or ""
   for byte in _text.bytes() {
-    value := Int(byte)
+    value := usize(byte)
     mut parts.push(escape + hex_digit(value / 16) + hex_digit(value % 16))
   }
   concat(parts)
@@ -195,7 +195,7 @@ fn comparison_text(_comparison: Comparison) -> String {
 /// The arguments of a call as LLVM writes them, each with the type the callee takes.
 fn arguments_text(arguments: []ValueIndex, types: []ValueType) -> String {
   mut parts: []String = []
-  mut position := 0
+  mut position: usize = 0
   for argument in arguments {
     taken := types.get(position) or Word
     mut parts.push(type_text(taken) + " " + value_name(argument))
@@ -380,7 +380,7 @@ fn function_lines(
   mut lines: []String,
 ) {
   mut parameters: []String = []
-  mut own := 0
+  mut own: usize = 0
   for parameter in function.parameters {
     mut parameters.push(type_text(parameter) + " " + value_name(own))
     own += 1
@@ -560,7 +560,7 @@ pub fn llvm_text(_program: Program) -> String {
 fn text_identity(_text: String) -> Int {
   mut low := 0
   mut high := 0
-  mut at := 0
+  mut at: usize = 0
   while at < _text.byte_len() {
     byte := Int(_text.byte_at(at))
     low = (low * 257 + byte) % 1000000007

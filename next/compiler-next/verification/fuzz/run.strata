@@ -65,8 +65,8 @@ fn tag_of(_line: String) -> (String, String)? {
     return None
   }
   last := parts.last() or ""
-  before := join(parts: parts.take(parts.len() - 1), separator: " [")
-  (before, last.slice(from: 0, to: last.byte_len() - 1))
+  before := join(parts: parts.take(parts.len().to_int() - 1), separator: " [")
+  Some((before, last.slice(from: 0, to: last.byte_len() - 1)))
 }
 
 /// The call a noted site names, when it is the site of a call that entered `routine`: the calling function's key and the call's node (`lower.call_site`).
@@ -74,7 +74,10 @@ fn site_of(_site, routine: String) -> (String, Int)? {
   if !_site.ends_with(" " + routine) {
     return None
   }
-  call := _site.slice(from: 0, to: _site.byte_len() - routine.byte_len() - 1)
+  call: String = _site.slice(
+    from: 0,
+    to: _site.byte_len() - routine.byte_len() - 1,
+  )
   parts := call.split(" call ")
   if parts.len() != 2 {
     return None
@@ -105,7 +108,7 @@ pub fn failed_check(_said: String) -> FailedCheck {
   for line in _said.split("\n") {
     (message, tag) := tag_of(line) or continue
     if tag.starts_with("entry ") {
-      routine := tag.slice(from: 6, to: tag.byte_len())
+      routine: String = tag.slice(from: 6, to: tag.byte_len())
       (definition, node) := site_of(site, routine) or continue
       if message.contains("a `requires` of ") {
         return RequiresFailed { definition, node }
@@ -174,7 +177,7 @@ fn keeps_keys(before, after: Module) -> Bool {
 }
 
 /// The line a refusal names in the text given (`<input>`); 0 for any other.
-fn refused_line(_report: Report) -> Int {
+fn refused_line(_report: Report) -> usize {
   match _report {
     Located { file, line, column, message, .. } => if file == "<input>" {
       line
@@ -189,9 +192,9 @@ fn refused_line(_report: Report) -> Int {
 fn joined(_prepared: []Prepared) -> (String, []Int) {
   mut text := ""
   mut starts: []Int = []
-  mut line := 1
+  mut line: usize = 1
   for each in _prepared {
-    mut starts.push(line)
+    mut starts.push(line.to_int())
     text = text + each.driver.text + "\n"
     line += each.driver.text.split("\n").len()
   }
@@ -199,11 +202,11 @@ fn joined(_prepared: []Prepared) -> (String, []Int) {
 }
 
 /// Which of the tests a refusal's line falls in: the last that starts at or before it, or -1.
-fn refused_at(starts: []Int, line: Int) -> Int {
+fn refused_at(starts: []Int, line: usize) -> Int {
   mut found := -1
   mut at := 0
   for start in starts {
-    if line >= start && line > 0 {
+    if line.to_int() >= start && line > 0 {
       found = at
     }
     at += 1
@@ -285,26 +288,26 @@ fn with_tests(
   member
 }
 
-/// The position of the test with this name in its module, or -1.
-fn position_of(tests: []LoweredTest, name: String) -> Int {
-  mut at := 0
+/// The position of the test with this name in its module, or None.
+fn position_of(tests: []LoweredTest, name: String) -> usize? {
+  mut at: usize = 0
   for test_ in tests {
     if test_.name == name || test_.name.ends_with("." + name) {
       return at
     }
     at += 1
   }
-  -1
+  None
 }
 
 /// Runs the test at a position for at most `limit` milliseconds.
 fn ran(
   output: String,
-  position: Int,
+  found: usize?,
   limit: Int where it > 0,
   cap process: Process,
 ) -> Ran {
-  if position < 0 {
+  position := found or {
     return Ended { code: 1, said: "the test was not built" }
   }
   match process.run_within(
@@ -339,7 +342,7 @@ pub fn fuzz(
 ) -> []Found {
   mut found: []Found = []
   own := packages.last() or { return found }
-  dependencies := packages.take(packages.len() - 1)
+  dependencies: []Package = packages.take(packages.len().to_int() - 1)
   settings := Settings {
     ...default_settings(),
     short_option: false,
@@ -431,7 +434,7 @@ pub fn fuzz(
     prefix := "fuzzed_" + each.driver.name
     together := ran(
       output,
-      position: position_of(tests, name: prefix + "_run"),
+      found: position_of(tests, name: prefix + "_run"),
       limit,
       cap process,
     )
@@ -455,7 +458,7 @@ pub fn fuzz(
       if !settled {
         match ran(
           output,
-          position: position_of(tests, name: f"{prefix}_at_{number}"),
+          found: position_of(tests, name: f"{prefix}_at_{number}"),
           limit,
           cap process,
         ) {

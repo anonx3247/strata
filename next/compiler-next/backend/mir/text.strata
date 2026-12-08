@@ -137,7 +137,7 @@ fn end_text(_end: Terminator) -> String {
 /// The first line of a routine: its name, its parameters with their types and kinds, and what it gives.
 fn heading(_routine: Routine) -> String {
   mut parameters: []String = []
-  mut index := 0
+  mut index: usize = 0
   for parameter in _routine.parameters {
     mut parameters.push(match value_kind(routine: _routine, value: index) {
       Plain => f"v{index}: {type_text(parameter)}",

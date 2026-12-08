@@ -5,6 +5,8 @@ use std.io.Console
 use std.fs.Files
 use std.process.Process
 use syntax.tree.{
+  node_index,
+  Id,
   Key,
   Definition,
   Module,
@@ -71,7 +73,7 @@ use verification.obligation.walk.{
 use backend.lower.index.name_of
 
 /// A `while` loop of a definition: the index its nodes start at in the definition, the statement, and the candidates to try. A `loop` has none.
-type Loop = { start: Int, statement: Statement, candidates: []Expression }
+type Loop = { start: usize, statement: Statement, candidates: []Expression }
 
 /// What a search found for one definition: the clauses to write, by loop.
 type Search = {
@@ -362,7 +364,7 @@ fn assigned_in(node: Node, mut found: []Expression) {
 }
 
 /// What the binder at an index is bound to by its `mut name := value`, when the value is a few nodes at most.
-fn bound_value(ordered: []Node, binder: Int) -> Expression? {
+fn bound_value(ordered: []Node, binder: usize) -> Expression? {
   for index in 0..ordered.len() {
     match ordered[index] {
       StatementNode(statement) => match statement {
@@ -460,7 +462,7 @@ fn loop_candidates(
 }
 
 /// The `while` statements under a node whose first node is `start`, in the order `invariant_nodes` gives, each with where it starts.
-fn loops_under(node: Node, start: Int, mut found: []Loop) {
+fn loops_under(node: Node, start: usize, mut found: []Loop) {
   match node {
     StatementNode(statement) => match statement {
       While { .. } => mut found.push(Loop { start, statement, candidates: [] }),
@@ -488,7 +490,7 @@ fn loops_of(
       Function { body, .. } => match body {
         Some(code) => loops_under(
           node: ExpressionNode(code),
-          start: body_start(placed),
+          start: usize(body_start(placed)) except 0,
           mut found,
         ),
         None => (),
@@ -502,17 +504,8 @@ fn loops_of(
   } for each in found]
 }
 
-/// A node index within the range of node indices.
-fn node_index(_index: Int) -> Int where it >= 0 && it < 4294967296 {
-  if _index < 0 || _index >= 4294967296 {
-    0
-  } else {
-    _index
-  }
-}
-
 /// A node with each binder index at or past `from` moved by `shift`.
-fn shifted(node: Node, from, shift: Int) -> Node {
+fn shifted(node: Node, from, shift: usize) -> Node {
   moved := map_children(
     node,
     change: child -> shifted(node: child, from, shift),
@@ -523,7 +516,7 @@ fn shifted(node: Node, from, shift: Int) -> Node {
         ExpressionNode(
           Expression {
             type_: expression.type_,
-            form: Local { binder: node_index(binder + shift) },
+            form: Local { binder: node_index((binder + shift).to_int()) },
           },
         )
       } else {
@@ -536,7 +529,7 @@ fn shifted(node: Node, from, shift: Int) -> Node {
               type_: expression.type_,
               form: Call {
                 target: Bound {
-                  type_parameter: node_index(type_parameter + shift),
+                  type_parameter: node_index((type_parameter + shift).to_int()),
                   method,
                 },
                 arguments,
@@ -557,7 +550,8 @@ fn shifted(node: Node, from, shift: Int) -> Node {
 /// A table by node with the nodes of one definition at or past `from` moved by `shift`.
 fn shifted_keys[T](
   table: Dict[NodeKey, T],
-  definition, from, shift: Int,
+  definition: Id,
+  from, shift: usize,
 ) -> Dict[NodeKey, T] {
   mut kept: Dict[NodeKey, T] = Dict {}
   for key in table.keys() {
@@ -566,7 +560,7 @@ fn shifted_keys[T](
       mut kept.insert(
         key: NodeKey {
           definition: key.definition,
-          node: node_index(key.node + shift),
+          node: node_index((key.node + shift).to_int()),
         },
         value,
       )
@@ -600,7 +594,7 @@ fn with_clauses(
 ) -> (Module, Definition)? {
   mut current := module
   mut definition := top
-  mut number := loops.len() - 1
+  mut number := loops.len().to_int() - 1
   while number >= 0 {
     found := loops[number]
     clauses := chosen.get(number) or []
@@ -675,8 +669,8 @@ fn with_clauses(
 }
 
 /// The number of nodes of expressions together.
-fn sizes(_expressions: []Expression) -> Int {
-  mut total := 0
+fn sizes(_expressions: []Expression) -> usize {
+  mut total: usize = 0
   for each in _expressions {
     total += size(ExpressionNode(each))
   }
@@ -697,7 +691,7 @@ fn shown(site: Site, value: Expression) -> String {
 }
 
 /// The nodes of each loop's `invariant` clauses under a node whose first node is `start`, the loops in the order written.
-fn invariant_nodes(node: Node, start: Int, mut found: [][]Int) {
+fn invariant_nodes(node: Node, start: usize, mut found: [][]Int) {
   match node {
     StatementNode(statement) => match statement {
       While { condition, invariants, .. } => {
@@ -705,7 +699,7 @@ fn invariant_nodes(node: Node, start: Int, mut found: [][]Int) {
         mut clause_nodes: []Int = []
         for clause in invariants {
           at += size(ExpressionNode(clause))
-          mut clause_nodes.push(at - 1)
+          mut clause_nodes.push((at - 1).to_int())
         }
         mut found.push(clause_nodes)
       },
@@ -846,7 +840,7 @@ fn search(
       Function { body, .. } => match body {
         Some(code) => invariant_nodes(
           node: ExpressionNode(code),
-          start: body_start(placed),
+          start: usize(body_start(placed)) except 0,
           found: mut nodes_found,
         ),
         None => (),
@@ -858,7 +852,7 @@ fn search(
     return Search { ...nothing, note: "its loops were not found again" }
   }
   mut candidates: []Int = []
-  mut number := 0
+  mut number: usize = 0
   for found in loops {
     clauses := chosen.get(number) or []
     held := nodes_found.get(number) or []
@@ -941,9 +935,9 @@ fn search(
       While { invariants, .. } => invariants.len(),
       _ => 0,
     }
-    held := (nodes_found.get(number) or []).drop(written)
+    held: []Int = (nodes_found.get(number) or []).drop(written)
     mut left: []Expression = []
-    mut place := 0
+    mut place: usize = 0
     for clause in clauses {
       node := held.get(place) or -1
       if node >= 0 && !skipped.contains(node) {
@@ -1117,7 +1111,7 @@ pub fn command(
           exit = 1
         },
         None => {
-          mut number := 0
+          mut number: usize = 0
           for clauses in found.kept {
             condition := match loops.get(number) {
               Some(loop_) => loop_condition(site, statement: loop_.statement),

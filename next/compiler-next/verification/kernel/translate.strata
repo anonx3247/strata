@@ -2,6 +2,7 @@
 
 use syntax.tree.{
   SelfValue,
+  node_index,
   Move,
   Module,
   ModulePath,
@@ -447,7 +448,7 @@ fn field_name(t: Translator, field: Key) -> String {
 
 fn local_name(frame: Frame, index: Int) -> String {
   frame.module.local_names.get(
-    NodeKey { definition: frame.definition, node: index },
+    NodeKey { definition: frame.definition, node: node_index(index) },
   ) or f"local{index}"
 }
 
@@ -723,7 +724,7 @@ fn added_type_inside(
   mut frame := frame_of(module, path: key.module, definition)
   mut parameters: [](String, NamedTerm) = []
   for type_parameter in type_parameters {
-    index := frame.next + size(TypeParameterNode(type_parameter)) - 1
+    index := frame.next + size(TypeParameterNode(type_parameter)).to_int() - 1
     parameter := local_name(frame, index)
     mut frame.binders.insert(key: index, value: parameter)
     mut parameters.push((parameter, Name("Type")))
@@ -1222,7 +1223,7 @@ fn type_term(
       }
       Applied { function: head, arguments: resolved }
     },
-    Local { binder } => Name(bound_name(frame, binder)),
+    Local { binder } => Name(bound_name(frame, binder: binder.to_int())),
     SelfType => Name(frame.self_name),
     Refinement { base, .. } => type_term(mut t, frame, type_: base),
     FunctionType { parameters, result } => {
@@ -1236,7 +1237,7 @@ fn type_term(
     TupleType { elements } => if elements.len() == 0 {
       Name("True")
     } else {
-      info := tuple_info(mut t, count: elements.len())!
+      info := tuple_info(mut t, count: elements.len().to_int())!
       mut resolved: []NamedTerm = []
       for element in elements {
         one := type_term(mut t, frame, type_: element)!
@@ -1436,7 +1437,7 @@ fn type_info(
   match stripped(given).form {
     TupleType { elements } => {
       if elements.len() > 0 {
-        return tuple_info(mut t, count: elements.len())
+        return tuple_info(mut t, count: elements.len().to_int())
       }
     },
     _ => {},
@@ -1462,7 +1463,7 @@ fn constructor_of(
   info: TypeInfo,
   position: Int,
 ) -> ConstructorInfo ! ProofError {
-  if position < 0 || position >= info.constructors.len() {
+  if position < 0 || position >= info.constructors.len().to_int() {
     return unsupported(
       f"a member of `{info.name}` used before the type is made, or of another type,",
     )
@@ -1482,8 +1483,8 @@ fn bind_types(declared, actual: Expression, mut found: Dict[Int, Expression]) {
   actual_ := stripped(actual)
   match declared.form {
     Local { binder } => {
-      if !found.contains(binder) {
-        mut found.insert(key: binder, value: actual_)
+      if !found.contains(binder.to_int()) {
+        mut found.insert(key: binder.to_int(), value: actual_)
       }
     },
     Refinement { base, .. } => bind_types(
@@ -1595,7 +1596,7 @@ fn value(
   mut f: Frame,
   e: Expression,
 ) -> NamedTerm ! ProofError {
-  end := f.next + size(ExpressionNode(e))
+  end := f.next + size(ExpressionNode(e)).to_int()
   result := value_inside(mut t, mut f, e)
   f.next = end
   result
@@ -1736,9 +1737,9 @@ fn list_call(
     mut none := -1
     for position in 0..into.constructors.len() {
       if into.constructors[position].fields.len() == 1 {
-        some = position
+        some = position.to_int()
       } else {
-        none = position
+        none = position.to_int()
       }
     }
     found := constructor_of(info: into, position: some)!
@@ -1865,7 +1866,7 @@ fn value_inside(
       ) or { return unsupported("a text with no `String` in core") }
       _ := named_type(mut t, key: string_key)!
       mut bytes := call(function: "empty", arguments: [Name("Integer")])
-      mut position := text.byte_len() - 1
+      mut position := text.byte_len().to_int() - 1
       while position >= 0 {
         bytes = call(
           function: "prepend",
@@ -1879,7 +1880,7 @@ fn value_inside(
       }
       call(function: "String.of", arguments: [bytes])
     },
-    Local { binder } => local_value(f, binder),
+    Local { binder } => local_value(f, binder: binder.to_int()),
     It => Name(f.it_name),
     SelfValue => unsupported(
       "`self` in a contract's own rule or a ghost value",
@@ -1937,13 +1938,13 @@ fn value_inside(
         }
         if key_text(definition) == f.own && f.subject >= 0 {
           operands := values(mut t, mut f, arguments)!
-          if f.subject < arguments.len() {
+          if f.subject < arguments.len().to_int() {
             match arguments[f.subject].value.form {
-              Local { binder } => match f.again.get(binder) {
+              Local { binder } => match f.again.get(binder.to_int()) {
                 Some(hypothesis) => {
                   mut others: []NamedTerm = []
                   for position in 0..operands.len() {
-                    if position != f.subject {
+                    if position.to_int() != f.subject {
                       mut others.push(operands[position])
                     }
                   }
@@ -1967,7 +1968,8 @@ fn value_inside(
           Some(FunctionEntry { home }) => {
             layouts := function_layouts(home.top)
             shapes := interfaces(home.top)
-            if home.method < layouts.len() && home.method < shapes.len() {
+            if home.method < layouts.len().to_int()
+              && home.method < shapes.len().to_int() {
               shape := shapes[home.method]
               generics := match home.top.form {
                 Impl { type_parameters: outer, .. } => outer
@@ -1975,7 +1977,9 @@ fn value_inside(
                 _ => shape.type_parameters,
               }
               actuals := call_types(
-                type_parameters: layouts[home.method].type_parameters,
+                type_parameters: [node.to_int() for node in layouts[
+                  home.method,
+                ].type_parameters],
                 parameters: shape.parameters,
                 arguments,
                 result: shape.result,
@@ -2011,7 +2015,7 @@ fn value_inside(
         operands := values(mut t, mut f, arguments)!
         Applied {
           function: Name(
-            f"{bound_name(frame: f, binder: type_parameter)}.{name_of(index: t.index, key: method)}",
+            f"{bound_name(frame: f, binder: type_parameter.to_int())}.{name_of(index: t.index, key: method)}",
           ),
           arguments: operands,
         }
@@ -2026,7 +2030,7 @@ fn value_inside(
     Lambda { parameters, body } => {
       mut binders: [](String, NamedTerm) = []
       for parameter in parameters {
-        index := f.next + size(ParameterNode(parameter)) - 1
+        index := f.next + size(ParameterNode(parameter)).to_int() - 1
         name := parameter_name(frame: f, parameter, index)
         mut f.binders.insert(key: index, value: name)
         domain := type_term(mut t, frame: f, type_: parameter.type_)!
@@ -2062,7 +2066,11 @@ fn value_inside(
                 wanted := field_name(t, field: field.field)
                 for position in 0..constructor.fields.len() {
                   if constructor.fields[position] == wanted {
-                    parts[position] = inward(constructor, position, term: one)
+                    parts[position] = inward(
+                      constructor,
+                      position: position.to_int(),
+                      term: one,
+                    )
                     ()
                   }
                 }
@@ -2105,7 +2113,11 @@ fn value_inside(
       mut given_fields: []NamedTerm = []
       for position in 0..fields.len() {
         mut given_fields.push(
-          inward(constructor: made, position, term: fields[position]),
+          inward(
+            constructor: made,
+            position: position.to_int(),
+            term: fields[position],
+          ),
         )
       }
       call(function: made.name, arguments: items + given_fields)
@@ -2135,7 +2147,7 @@ fn value_inside(
         mut chosen := Name("field0")
         for position in 0..constructor.fields.len() {
           if constructor.fields[position] == wanted {
-            raw := raw_of(constructor, position)
+            raw := raw_of(constructor, position: position.to_int())
             chosen = if raw == "" {
               Name(f"field{position}")
             } else {
@@ -2281,7 +2293,7 @@ fn value_inside(
     Tuple { elements } => if elements.len() == 0 {
       Name("trivial")
     } else {
-      info := tuple_info(mut t, count: elements.len())!
+      info := tuple_info(mut t, count: elements.len().to_int())!
       items := type_arguments(mut t, frame: f, type_: e.type_)!
       mut parts: []NamedTerm = []
       for element in elements {
@@ -2324,7 +2336,7 @@ type Entry = {
 /// `inner` after the bindings of `entries`, the first outermost. `whole` is `inner`'s type, read when a value is taken apart.
 fn wrapped(entries: []Entry, inner, whole: NamedTerm) -> NamedTerm {
   mut inner_ := inner
-  mut place := entries.len() - 1
+  mut place := entries.len().to_int() - 1
   while place >= 0 {
     entry := entries[place]
     inner_ = match entry.parts {
@@ -2367,10 +2379,15 @@ fn note_changed(
 ) -> () ! ProofError {
   match place.form {
     Local { binder } => {
-      if binder < before && !found.any(known -> known.binder == binder) {
+      if binder.to_int() < before
+        && !found.any(known -> known.binder == binder.to_int()) {
         domain := type_term(mut t, frame: f, type_: place.type_ or place)!
         mut found.push(
-          Changed { binder, name: bound_name(frame: f, binder), domain },
+          Changed {
+            binder: binder.to_int(),
+            name: bound_name(frame: f, binder: binder.to_int()),
+            domain,
+          },
         )
       }
       ()
@@ -2433,7 +2450,7 @@ fn together(
   if changed.len() == 0 {
     return Ok((Name("trivial"), Name("True")))
   }
-  info := tuple_info(mut t, count: changed.len())!
+  info := tuple_info(mut t, count: changed.len().to_int())!
   domains := [one.domain for one in changed]
   Ok((
     call(
@@ -2459,7 +2476,7 @@ fn rebound(
       [Entry { name: changed[0].name, domain: state.1, term, parts: None }],
     )
   }
-  info := tuple_info(mut t, count: changed.len())!
+  info := tuple_info(mut t, count: changed.len().to_int())!
   Ok(
     [
       Entry {
@@ -2483,7 +2500,7 @@ fn after_block(
   body: Expression,
   changed: []Changed,
 ) -> NamedTerm ! ProofError {
-  end := f.next + size(ExpressionNode(body))
+  end := f.next + size(ExpressionNode(body)).to_int()
   state := together(mut t, changed)!
   result := match body.form {
     Block { statements, result: last } => {
@@ -2508,7 +2525,7 @@ fn effect_of(
   e: Expression,
 ) -> []Entry ! ProofError {
   start := f.next
-  end := start + size(ExpressionNode(e))
+  end := start + size(ExpressionNode(e)).to_int()
   result := effect_inside(mut t, mut f, e, start)
   f.next = end
   result
@@ -2680,13 +2697,13 @@ fn entries_of(
 ) -> []Entry ! ProofError {
   mut entries: []Entry = []
   mut position := 0
-  while position < statements.len() {
+  while position < statements.len().to_int() {
     mut taken := false
     start := f.next
-    if position + 1 < statements.len() {
+    if position + 1 < statements.len().to_int() {
       after := start
-        + size(StatementNode(statements[position]))
-        + size(StatementNode(statements[position + 1]))
+        + size(StatementNode(statements[position])).to_int()
+        + size(StatementNode(statements[position + 1])).to_int()
       made_type := match statements[position] {
         Bind { pattern, value: given } => pattern.type_ or {
           given.type_ or given
@@ -2716,7 +2733,7 @@ fn entries_of(
       }
     }
     if !taken {
-      end := start + size(StatementNode(statements[position]))
+      end := start + size(StatementNode(statements[position])).to_int()
       match statements[position] {
         Bind { pattern, value: given } => match pattern.form {
           Binding { .. } => {
@@ -2767,7 +2784,7 @@ fn entries_of(
             one := value(mut t, mut f, e: given)!
             mut entries.push(
               Entry {
-                name: bound_name(frame: f, binder),
+                name: bound_name(frame: f, binder: binder.to_int()),
                 domain,
                 term: one,
                 parts: None,
@@ -2867,7 +2884,7 @@ fn mapping_loop(
           }
           match arguments[0].value.form {
             Local { binder } => {
-              if binder != start {
+              if binder.to_int() != start {
                 return None
               }
             },
@@ -2953,7 +2970,7 @@ fn bound_field(
     Binding { .. } => {
       name := local_name(frame: f, index: f.next)
       mut f.binders.insert(key: f.next, value: name)
-      if position >= 0 && position < shape.names.len() {
+      if position >= 0 && position < shape.names.len().to_int() {
         shape.names[position] = name
         shape.nodes[position] = f.next
         ()
@@ -2976,7 +2993,7 @@ fn shape_of(
   info: TypeInfo,
   pattern: Pattern,
 ) -> Shape ! ProofError {
-  end := f.next + size(PatternNode(pattern))
+  end := f.next + size(PatternNode(pattern)).to_int()
   mut shape := Shape { position: -1, names: [], nodes: [] }
   match pattern.form {
     Wildcard => {},
@@ -3010,7 +3027,7 @@ fn shape_of(
             mut position := -1
             for index in 0..constructor.fields.len() {
               if constructor.fields[index] == wanted {
-                position = index
+                position = index.to_int()
               }
             }
             bound_field(mut f, pattern: field.pattern, position, mut shape)!
@@ -3021,7 +3038,7 @@ fn shape_of(
             bound_field(
               mut f,
               pattern: elements[index],
-              position: index,
+              position: index.to_int(),
               mut shape,
             )!
           }
@@ -3043,7 +3060,7 @@ fn shape_of(
         mut position := -1
         for index in 0..constructor.fields.len() {
           if constructor.fields[index] == wanted {
-            position = index
+            position = index.to_int()
           }
         }
         bound_field(mut f, pattern: field.pattern, position, mut shape)!
@@ -3059,7 +3076,7 @@ fn shape_of(
         bound_field(
           mut f,
           pattern: elements[index],
-          position: index,
+          position: index.to_int(),
           mut shape,
         )!
       }
@@ -3129,7 +3146,7 @@ fn field_place(constructor: ConstructorInfo, wanted: String) -> Int {
   mut position := -1
   for index in 0..constructor.fields.len() {
     if constructor.fields[index] == wanted {
-      position = index
+      position = index.to_int()
     }
   }
   position
@@ -3141,7 +3158,7 @@ fn read_pattern(
   mut f: Frame,
   pattern: Pattern,
 ) -> Tested ! ProofError {
-  end := f.next + size(PatternNode(pattern))
+  end := f.next + size(PatternNode(pattern)).to_int()
   result := read_pattern_inside(mut t, mut f, pattern)
   f.next = end
   result
@@ -3268,7 +3285,7 @@ fn decided(
   from: Int,
   result: NamedTerm,
 ) -> NamedTerm ! ProofError {
-  if from >= arms.len() {
+  if from >= arms.len().to_int() {
     return unsupported("a match with no arm for a value")
   }
   tested(t, known, work: [(root, arms[from].0)], root, arms, from, result)
@@ -3288,7 +3305,7 @@ fn tested(
     return arms[from].1
   }
   subject := work[0].0
-  rest := work.drop(1)
+  rest: [](String, Tested) = work.drop(1)
   match work[0].1 {
     Anything => tested(t, known, work: rest, root, arms, from, result),
     Taken { name, domain } => {
@@ -3339,7 +3356,8 @@ fn tested(
         }
         mut names: []String = []
         for place in 0..fields.len() {
-          mut names.push(if raw_of(constructor, position: place) == "" {
+          mut names.push(if raw_of(constructor, position: place.to_int())
+            == "" {
             fields[place]
           } else {
             f"{fields[place]}.raw"
@@ -3350,8 +3368,9 @@ fn tested(
             mut names.push("_")
           }
         }
-        known_ := known + [Known { name: subject, position: index, fields }]
-        inner := if index == position {
+        known_ := known
+          + [Known { name: subject, position: index.to_int(), fields }]
+        inner := if index.to_int() == position {
           mut more: [](String, Tested) = []
           for place in 0..parts.len() {
             if place < fields.len() {
@@ -3364,7 +3383,7 @@ fn tested(
         }
         mut body := inner
         for place in 0..fields.len() {
-          raw := raw_of(constructor, position: place)
+          raw := raw_of(constructor, position: place.to_int())
           if raw != "" {
             body = Applied {
               function: FunctionOf {
@@ -3407,7 +3426,7 @@ fn arm_names(
       mut names.push(hypothesis)
       if position < shape.nodes.len()
         && shape.nodes[position] >= 0
-        && raw_of(constructor, position) == "" {
+        && raw_of(constructor, position: position.to_int()) == "" {
         mut f.again.insert(key: shape.nodes[position], value: hypothesis)
       }
     }
@@ -3448,7 +3467,8 @@ fn arms_of(
   for position in 0..info.constructors.len() {
     mut chosen: NamedArm? = None
     for candidate in found {
-      if chosen is None && (candidate.0 == position || candidate.0 == -1) {
+      if chosen is None
+        && (candidate.0 == position.to_int() || candidate.0 == -1) {
         chosen = Some(candidate.1)
       }
     }
@@ -3500,8 +3520,8 @@ fn recursive_value(
       Local { binder } => {
         mut position := -1
         for index in 0..parameter_nodes.len() {
-          if parameter_nodes[index] == binder {
-            position = index
+          if parameter_nodes[index] == binder.to_int() {
+            position = index.to_int()
           }
         }
         if position < 0 {
@@ -3512,7 +3532,7 @@ fn recursive_value(
         mut others: [](String, NamedTerm) = []
         mut other_names: []NamedTerm = []
         for index in 0..parameters.len() {
-          if index != position {
+          if index.to_int() != position {
             mut others.push(parameters[index])
             mut other_names.push(Name(parameters[index].0))
           }
@@ -3592,7 +3612,7 @@ fn proposition(
   mut f: Frame,
   e: Expression,
 ) -> NamedTerm ! ProofError {
-  end := f.next + size(ExpressionNode(e))
+  end := f.next + size(ExpressionNode(e)).to_int()
   result := proposition_inside(mut t, mut f, e)
   f.next = end
   result
@@ -3784,7 +3804,7 @@ fn parameter_binders(
 ) -> [](String, NamedTerm) ! ProofError {
   mut binders: [](String, NamedTerm) = []
   for parameter in parameters {
-    index := f.next + size(ParameterNode(parameter)) - 1
+    index := f.next + size(ParameterNode(parameter)).to_int() - 1
     name := parameter_name(frame: f, parameter, index)
     mut f.binders.insert(key: index, value: name)
     domain := type_term(mut t, frame: f, type_: parameter.type_)!
@@ -3825,20 +3845,22 @@ fn dictionary(
       )
       frame.self_name = name
       for type_parameter in type_parameters {
-        index := frame.next + size(TypeParameterNode(type_parameter)) - 1
+        index := frame.next
+          + size(TypeParameterNode(type_parameter)).to_int() -
+          1
         mut frame.binders.insert(key: index, value: name)
         frame.next = index + 1
       }
       for above in supercontracts {
         inherited := dictionary(mut t, name, bound: above, with_laws)!
         binders += inherited
-        frame.next += size(ExpressionNode(above))
+        frame.next += size(ExpressionNode(above)).to_int()
       }
       for declared in models {
-        frame.next += size(ExpressionNode(declared.type_))
+        frame.next += size(ExpressionNode(declared.type_)).to_int()
       }
       for clause in contracts {
-        frame.next += size(ClauseNode(clause))
+        frame.next += size(ClauseNode(clause)).to_int()
       }
       for method in methods {
         match method.form {
@@ -3862,7 +3884,7 @@ fn dictionary(
         match stated.form {
           Law { type_parameters: own, parameters, requires_: required, holds_: held, .. } => {
             for type_parameter in own {
-              frame.next += size(TypeParameterNode(type_parameter))
+              frame.next += size(TypeParameterNode(type_parameter)).to_int()
             }
             mut inner := parameter_binders(mut t, f: mut frame, parameters)!
             match required {
@@ -3896,7 +3918,7 @@ fn fact_term(
   mut f: Frame,
   e: Expression,
 ) -> NamedTerm ! ProofError {
-  end := f.next + size(ExpressionNode(e))
+  end := f.next + size(ExpressionNode(e)).to_int()
   result := fact_inside(mut t, mut f, e)
   f.next = end
   result
@@ -3908,7 +3930,7 @@ fn fact_inside(
   e: Expression,
 ) -> NamedTerm ! ProofError {
   match e.form {
-    Local { binder } => Name(bound_name(frame: f, binder)),
+    Local { binder } => Name(bound_name(frame: f, binder: binder.to_int())),
     Global { key } => {
       _ := law_proven(mut t, key)!
       Name(qualified(t, key))
@@ -3919,7 +3941,7 @@ fn fact_inside(
         if key_text(definition) == f.own {
           for position in 0..arguments.len() {
             match arguments[position].value.form {
-              Local { binder } => match f.again.get(binder) {
+              Local { binder } => match f.again.get(binder.to_int()) {
                 Some(hypothesis) => {
                   return Applied {
                     function: Name(hypothesis),
@@ -3947,7 +3969,7 @@ fn fact_inside(
               mut nodes: []Int = []
               mut next := 0
               for type_parameter in type_parameters {
-                next += size(TypeParameterNode(type_parameter))
+                next += size(TypeParameterNode(type_parameter)).to_int()
                 mut nodes.push(next - 1)
               }
               actuals := call_types(
@@ -3986,7 +4008,7 @@ fn proof_steps(
   mut f: Frame,
   e: Expression,
 ) -> []Step ! ProofError {
-  end := f.next + size(ExpressionNode(e))
+  end := f.next + size(ExpressionNode(e)).to_int()
   result := proof_inside(mut t, mut f, e)
   f.next = end
   result
@@ -4016,7 +4038,7 @@ fn proof_inside(
     Match { subject, arms, .. } => {
       info := type_info(mut t, frame: f, type_: subject.type_)!
       matched_value: NamedTerm? = match subject.form {
-        Local { binder } => if f.outward.contains(binder) {
+        Local { binder } => if f.outward.contains(binder.to_int()) {
           Some(value(mut t, mut f, e: subject)!)
         } else {
           f.next += 1
@@ -4042,7 +4064,8 @@ fn proof_inside(
         for position in 0..info.constructors.len() {
           mut chosen := false
           for candidate in found {
-            if !chosen && (candidate.0 == position || candidate.0 == -1) {
+            if !chosen
+              && (candidate.0 == position.to_int() || candidate.0 == -1) {
               mut ordered.push(
                 ProofArm { names: candidate.1, proof: candidate.2 },
               )
@@ -4059,7 +4082,7 @@ fn proof_inside(
             Local { binder } => Ok(
               [
                 kernel_steps.Match {
-                  subject: bound_name(frame: f, binder),
+                  subject: bound_name(frame: f, binder: binder.to_int()),
                   arms: ordered,
                 },
               ],
@@ -4132,7 +4155,7 @@ fn statement_steps(
   mut f: Frame,
   statement: Statement,
 ) -> []Step ! ProofError {
-  end := f.next + size(StatementNode(statement))
+  end := f.next + size(StatementNode(statement)).to_int()
   result := statement_inside(mut t, mut f, statement, own: end - 1)
   f.next = end
   result
@@ -4162,7 +4185,7 @@ fn statement_inside(
     Fact { law_: used } => {
       one := fact_term(mut t, mut f, e: used)!
       name := f.module.local_names.get(
-        NodeKey { definition: f.definition, node: own },
+        NodeKey { definition: f.definition, node: node_index(own) },
       ) or f"fact{own}"
       mut f.binders.insert(key: own, value: name)
       Ok([kernel_steps.Fact { name, proof: one }])
@@ -4189,14 +4212,14 @@ fn statement_inside(
       ),
     },
     Lemma { condition, proof } => {
-      stated := f.next + size(ExpressionNode(condition)) - 1
+      stated := f.next + size(ExpressionNode(condition)).to_int() - 1
       one := proposition(mut t, mut f, e: condition)!
       steps := proof_steps(mut t, mut f, e: proof)!
       name := f.module.local_names.get(
-        NodeKey { definition: f.definition, node: own },
+        NodeKey { definition: f.definition, node: node_index(own) },
       ) or {
         f.module.local_names.get(
-          NodeKey { definition: f.definition, node: stated },
+          NodeKey { definition: f.definition, node: node_index(stated) },
         ) or f"lemma{own}"
       }
       mut f.binders.insert(key: own, value: name)
@@ -4264,7 +4287,7 @@ pub fn prove_with(mut t: Translator, key: Key) -> Verdict {
 
 /// The statement whose own node is `wanted`, below `node` (whose first node is `start`), with the index of that statement's first node.
 fn statement_at(node: Node, start, wanted: Int) -> (Statement, Int)? {
-  own := start + size(node) - 1
+  own := start + size(node).to_int() - 1
   if wanted < start || wanted > own {
     return None
   }
@@ -4276,7 +4299,7 @@ fn statement_at(node: Node, start, wanted: Int) -> (Statement, Int)? {
   }
   mut next := start
   for child in children(node) {
-    span := size(child)
+    span := size(child).to_int()
     if wanted < next + span {
       return statement_at(node: child, start: next, wanted)
     }
@@ -4289,7 +4312,7 @@ fn statement_at(node: Node, start, wanted: Int) -> (Statement, Int)? {
 fn names_local(node: Node, from, to: Int) -> Bool {
   match node {
     ExpressionNode(expression) => match expression.form {
-      Local { binder } => if binder >= from && binder < to {
+      Local { binder } => if binder.to_int() >= from && binder.to_int() < to {
         return true
       },
       _ => {},
@@ -4354,7 +4377,7 @@ fn assert_made(mut t: Translator, key: Key, node: Int) -> Theorem ! ProofError {
       }
       found := statement_at(
         node: ExpressionNode(given),
-        start: layout.body,
+        start: layout.body.to_int(),
         wanted: node,
       ) or {
         return unsupported("an `assert … by` that is not found in its function")
@@ -4366,12 +4389,12 @@ fn assert_made(mut t: Translator, key: Key, node: Int) -> Theorem ! ProofError {
           }
           if names_local(
             node: ExpressionNode(condition),
-            from: layout.body,
+            from: layout.body.to_int(),
             to: found.1,
           )
             || names_local(
               node: ExpressionNode(written),
-              from: layout.body,
+              from: layout.body.to_int(),
               to: found.1,
             ) {
             return unsupported(
@@ -4386,8 +4409,8 @@ fn assert_made(mut t: Translator, key: Key, node: Int) -> Theorem ! ProofError {
           mut binders: [](String, NamedTerm) = []
           for position in 0..type_parameters.len() {
             index := layout.type_parameters[position]
-            parameter := local_name(frame, index)
-            mut frame.binders.insert(key: index, value: parameter)
+            parameter := local_name(frame, index: index.to_int())
+            mut frame.binders.insert(key: index.to_int(), value: parameter)
             mut binders.push((parameter, Name("Type")))
             for bound in type_parameters[position].bounds {
               given_ := dictionary(
@@ -4404,9 +4427,9 @@ fn assert_made(mut t: Translator, key: Key, node: Int) -> Theorem ! ProofError {
             parameter := parameter_name(
               frame,
               parameter: parameters[position],
-              index,
+              index: index.to_int(),
             )
-            mut frame.binders.insert(key: index, value: parameter)
+            mut frame.binders.insert(key: index.to_int(), value: parameter)
             domain := type_term(
               mut t,
               frame,
@@ -4428,7 +4451,7 @@ fn assert_made(mut t: Translator, key: Key, node: Int) -> Theorem ! ProofError {
           for position in 0..contracts.len() {
             match contracts[position].form {
               Requires { condition: required } => {
-                frame.next = layout.contracts[position]
+                frame.next = layout.contracts[position].to_int()
                 one := proposition(mut t, f: mut frame, e: required)!
                 parts := conjuncts_of([one])
                 for place in 0..parts.len() {
@@ -4541,7 +4564,7 @@ law proven_only_with_a_theorem(translator: Translator, key: Key)
 
 /// The container a constructor's field is held as inside its own type's group: its library name, or "" for a field held as itself.
 fn raw_of(constructor: ConstructorInfo, position: Int) -> String {
-  if position >= 0 && position < constructor.raw.len() {
+  if position >= 0 && position < constructor.raw.len().to_int() {
     constructor.raw[position]
   } else {
     ""
@@ -4745,7 +4768,7 @@ fn outward_shape(
 ) -> Shape {
   mut names := shape.names
   for position in 0..names.len() {
-    raw := raw_of(constructor, position)
+    raw := raw_of(constructor, position: position.to_int())
     if raw != "" && position < shape.nodes.len() && shape.nodes[position] >= 0 {
       held := f"{names[position]}.raw"
       names[position] = held
@@ -4903,13 +4926,18 @@ fn instance(
       mut replaced,
       mut theorems,
     )!
-    inherited += dictionary(mut t, name: "Self", bound: above, with_laws)!.len()
+    inherited += dictionary(
+      mut t,
+      name: "Self",
+      bound: above,
+      with_laws,
+    )!.len().to_int()
     inherited_methods += dictionary(
       mut t,
       name: "Self",
       bound: above,
       with_laws: false,
-    )!.len()
+    )!.len().to_int()
     arguments += more
   }
   target := type_term(
@@ -4930,14 +4958,19 @@ fn instance(
     mut t,
     key: Key { module: entry.home.module, id: entry.home.top.id },
   )
-  whole := dictionary(mut t, name: "Self", bound, with_laws)!.drop(inherited)
+  whole: [](String, NamedTerm) = dictionary(
+    mut t,
+    name: "Self",
+    bound,
+    with_laws,
+  )!.drop(inherited)
   every_method := dictionary(mut t, name: "Self", bound, with_laws: false)!
-  methods := every_method.len() - inherited_methods
+  methods := every_method.len().to_int() - inherited_methods
   for position in 0..whole.len() {
     binder := whole[position]
-    short := binder.0.slice(from: 5, to: binder.0.byte_len())
+    short: String = binder.0.slice(from: 5, to: binder.0.byte_len())
     match binder.1 {
-      where position >= methods => {
+      where position.to_int() >= methods => {
         name := f"{qualified(t, key)}.{short}@{target_text}"
         before := begin_reading(mut t)
         if !t.laws.contains(name) {
@@ -5062,10 +5095,10 @@ fn written_instance_proof(
         mut next := start
         for position in 0..parameters.len() {
           index := next + size(ParameterNode(parameters[position])) - 1
-          mut frame.binders.insert(key: index, value: names[position])
+          mut frame.binders.insert(key: index.to_int(), value: names[position])
           next = index + 1
         }
-        frame.next = next
+        frame.next = next.to_int()
         return proof_steps(mut t, f: mut frame, e: body)
       },
       _ => {
@@ -5099,7 +5132,7 @@ fn generic_arguments(
         Local { binder } => {
           entries := dictionary(
             mut t,
-            name: bound_name(frame: f, binder),
+            name: bound_name(frame: f, binder: binder.to_int()),
             bound,
             with_laws,
           )!
@@ -5245,7 +5278,8 @@ fn function_made(mut t: Translator, key: Key) -> String ! ProofError {
   note_read(mut t, key: Key { module: home.module, id: home.top.id })
   layouts := function_layouts(home.top)
   shapes := interfaces(home.top)
-  if home.method >= layouts.len() || home.method >= shapes.len() {
+  if home.method >= layouts.len().to_int()
+    || home.method >= shapes.len().to_int() {
     return unsupported(f"the method `{name}`")
   }
   layout := layouts[home.method]
@@ -5277,8 +5311,8 @@ fn function_made(mut t: Translator, key: Key) -> String ! ProofError {
       mut binders: [](String, NamedTerm) = []
       for position in 0..generics.len() {
         index := layout.type_parameters[position]
-        parameter := local_name(frame, index)
-        mut frame.binders.insert(key: index, value: parameter)
+        parameter := local_name(frame, index: index.to_int())
+        mut frame.binders.insert(key: index.to_int(), value: parameter)
         mut binders.push((parameter, Name("Type")))
         for bound in generics[position].bounds {
           methods := dictionary(
@@ -5319,21 +5353,21 @@ fn function_made(mut t: Translator, key: Key) -> String ! ProofError {
         parameter := parameter_name(
           frame,
           parameter: parameters[position],
-          index,
+          index: index.to_int(),
         )
-        mut frame.binders.insert(key: index, value: parameter)
+        mut frame.binders.insert(key: index.to_int(), value: parameter)
         domain := type_term(mut t, frame, type_: parameters[position].type_)!
         mut plain.push((parameter, domain))
       }
       result_type := type_term(mut t, frame, type_: result)!
       mut t.busy.push(text)
-      frame.next = layout.body
+      frame.next = layout.body.to_int()
       attempt := if calls(node: ExpressionNode(given), key: text) {
         recursive_value(
           mut t,
           f: mut frame,
           own: text,
-          parameter_nodes: layout.parameters,
+          parameter_nodes: [node.to_int() for node in layout.parameters],
           parameters: plain,
           result: result_type,
           body: given,
@@ -5392,7 +5426,9 @@ fn law_made(mut t: Translator, key: Key) -> Theorem ! ProofError {
       )
       mut binders: [](String, NamedTerm) = []
       for type_parameter in type_parameters {
-        index := frame.next + size(TypeParameterNode(type_parameter)) - 1
+        index := frame.next
+          + size(TypeParameterNode(type_parameter)).to_int() -
+          1
         parameter := local_name(frame, index)
         mut frame.binders.insert(key: index, value: parameter)
         mut binders.push((parameter, Name("Type")))

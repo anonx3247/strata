@@ -68,7 +68,7 @@ fn handlers(
   total
 }
 
-fn collections(words: List[String]) -> Dict[String, Int] {
+fn collections(words: List[String]) -> Dict[String, usize] {
   sizes := Dict { word: word.byte_len() for word in words }
   fixed := Dict { "a": 1, "b": 2 }
   set := Set { 1, 2, 3 }
@@ -91,7 +91,7 @@ fn patterns(reading: Reading, pair: Pair, values: List[Int]) -> Int {
     Missing { .. } => match values {
       [] => 0,
       [only] => only,
-      [first, ..rest] => first + rest.len(),
+      [first, ..rest] => first + rest.len().to_int(),
     },
     broken: Broken => broken.code,
   }

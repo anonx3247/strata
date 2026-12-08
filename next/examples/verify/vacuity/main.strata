@@ -11,7 +11,7 @@ pub fn larger(a, b: Int) -> Int
 /// A count of bytes.
 pub fn counted(text: String) -> Natural
   ensures it >= 0 || text.byte_len() >= 0 {
-  text.byte_len()
+  text.byte_len().to_int()
 }
 
 /// A number, however large.

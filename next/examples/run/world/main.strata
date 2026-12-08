@@ -13,7 +13,7 @@ fn saved(path, text: String, cap disk: Files) -> Bool {
 
 fn length_of_file(_path: String, cap disk: Files) -> Int {
   match disk.read(_path) {
-    Ok(text) => text.byte_len(),
+    Ok(text) => text.byte_len().to_int(),
     Err(_) => -1,
   }
 }

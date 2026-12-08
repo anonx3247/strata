@@ -38,7 +38,7 @@ fn main(cap console: Console) {
       numbers := parts[place % 8]
       mut handles.push(spawn(on: Carrier(place)) sum(numbers))
     }
-    (await handles).len() == carrier_count()
+    (await handles).len().to_int() == carrier_count()
   }
   console.print(f"a task on each carrier: {placed}")
   pair: (Int, Int) = scope {

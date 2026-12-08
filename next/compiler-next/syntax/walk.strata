@@ -1028,8 +1028,8 @@ law children_smaller(node, child: Node)
   holds size(child) < size(node)
 
 /// The number of nodes in `node`: itself and everything below it.
-pub fn size(_node: Node) -> Int where it >= 1 {
-  mut total := 1
+pub fn size(_node: Node) -> usize where it >= 1 {
+  mut total: usize = 1
   for child in children(_node) {
     total += size(child)
   }

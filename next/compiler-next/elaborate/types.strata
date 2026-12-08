@@ -232,7 +232,7 @@ pub fn fits(
 /// inside it, when an integer literal's variable would become a type that is
 /// neither a machine integer nor `Int`, or a decimal literal's one that is
 /// neither a float nor `Real`.
-fn bind(mut solver: Solver, core: CoreKeys, index: Int, bound: Type) -> Bool {
+fn bind(mut solver: Solver, core: CoreKeys, index: usize, bound: Type) -> Bool {
   is_integer := solver.integer.get(index) or false
   is_decimal := solver.decimal.get(index) or false
   match bound {
@@ -291,7 +291,7 @@ fn bind(mut solver: Solver, core: CoreKeys, index: Int, bound: Type) -> Bool {
 }
 
 /// The occurs check: whether the variable `index` is inside `type`.
-pub fn occurs(solver: Solver, index: Int, declared: Type) -> Bool {
+pub fn occurs(solver: Solver, index: usize, declared: Type) -> Bool {
   match resolve(solver, declared) {
     TypeNamed { arguments, .. } => arguments.any(
       argument -> occurs(solver, index, declared: argument),
@@ -346,7 +346,7 @@ fn fits_arguments(
     return false
   }
   variances := variances_of(world, key)
-  mut index := 0
+  mut index: usize = 0
   for item in given {
     other := wanted.get(index) or item
     held := match variances.get(index) or tree.Invariant {
@@ -465,7 +465,7 @@ pub fn unify(
         if open != other_open || fields.len() != other_fields.len() {
           return false
         }
-        mut index := 0
+        mut index: usize = 0
         for field in fields {
           other := other_fields.get(index) or field
           if field.name != other.name
@@ -489,7 +489,7 @@ pub fn unify(
         if parameters.len() != other_parameters.len() {
           return false
         }
-        mut index := 0
+        mut index: usize = 0
         for parameter in parameters {
           other := other_parameters.get(index) or parameter
           if parameter.mode != other.mode
@@ -530,7 +530,7 @@ fn unify_all(
   if left.len() != right.len() {
     return false
   }
-  mut index := 0
+  mut index: usize = 0
   for item in left {
     other := right.get(index) or item
     if !unify(mut solver, world, core, left: item, right: other) {
@@ -611,7 +611,7 @@ fn fits_plain(
         if elements.len() != wanted_elements.len() {
           return false
         }
-        mut index := 0
+        mut index: usize = 0
         for element in elements {
           other := wanted_elements.get(index) or element
           if !fits(mut solver, world, core, actual: element, expected: other) {
@@ -636,7 +636,7 @@ fn fits_plain(
         if parameters.len() != wanted_parameters.len() {
           return false
         }
-        mut index := 0
+        mut index: usize = 0
         for parameter in parameters {
           other := wanted_parameters.get(index) or parameter
           if parameter.mode != other.mode {
@@ -693,7 +693,7 @@ pub fn implements(
   match given {
     TypeNamed { key, .. } => {
       mut above := [key]
-      mut place := 0
+      mut place: usize = 0
       while place < above.len() {
         match world.contracts.get(above.get(place) or key) {
           Some(info) => {
@@ -718,7 +718,7 @@ pub fn implements(
       Some(implementation) => {
         mut trial := solver
         mut instantiation: []Type = []
-        mut count := 0
+        mut count: usize = 0
         while count < implementation.generics {
           mut instantiation.push(fresh(solver: mut trial, integer: false))
           count += 1
@@ -797,7 +797,7 @@ fn same_arguments(
   core: CoreKeys,
   given, instantiation, wanted: []Type,
 ) -> Bool {
-  mut place := 0
+  mut place: usize = 0
   for argument in given {
     match wanted.get(place) {
       Some(other) => if !unify(
@@ -1044,7 +1044,7 @@ law occurs_check(
   solver: Solver,
   world: World,
   core: CoreKeys,
-  index: Int,
+  index: usize,
   declared: Type,
 )
   requires resolve(solver, declared: TypeVariable { index })
@@ -1082,7 +1082,7 @@ fn as_type(core: CoreKeys, form: ExpressionForm) -> Expression {
 /// left in the type gives a hole: `has_variable` tells first.
 pub fn type_expression(
   core: CoreKeys,
-  binders: []Int,
+  binders: []usize,
   self_generic: Bool,
   declared: Type,
 ) -> Expression {
@@ -1185,7 +1185,7 @@ pub fn type_expression(
 
 fn type_expressions(
   core: CoreKeys,
-  binders: []Int,
+  binders: []usize,
   self_generic: Bool,
   items: []Type,
 ) -> []Expression {

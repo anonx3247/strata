@@ -3,7 +3,6 @@
 use core.runtime.{
   word_of,
   owned_of,
-  int_word,
   runtime_read_file,
   runtime_write_file,
   runtime_last_error,
@@ -118,7 +117,7 @@ impl Files for Disk {
     held.bytes()
   }
   fn write_bytes(self, path: String, contents: []u8) -> () ! IoError {
-    made := runtime_text_new(int_word(contents.len()))
+    made := runtime_text_new(word_of(contents.len()))
     mut at: s64 = 0
     for byte in contents {
       _ := runtime_store_byte(
