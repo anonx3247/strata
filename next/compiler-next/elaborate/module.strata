@@ -295,10 +295,11 @@ pub fn elaborate_package(
   for found in folder_cycles(written, known, works: finished) {
     mut problems.push(found)
   }
-  if problems.len() == 0 {
-    for found in unread_second {
-      mut problems.push(found)
-    }
+  for found in unread {
+    mut problems.push(found)
+  }
+  for found in unread_second {
+    mut problems.push(found)
   }
   if problems.len() > 0 {
     return problems
