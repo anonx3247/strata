@@ -6,34 +6,78 @@
 <nav class="sidebar"></nav>
 <article>
 <h1>Types</h1>
-<p class="todo">[YOU: values and types, briefly]</p>
-<h2>Base types</h2>
-<p class="todo">[YOU: Int, Natural, Real, Bool, String, sized integers, floats]</p>
 
-<h2>Records</h2>
+<h2 id="variables">Variables</h2>
+<p>Strata is a strongly typed language and all values are typed,
+to declare a new variable with a type, you can write it as</p>
+<pre class="strata">name: T = value</pre>
+<p>For example let's make an integer <code>x</code>:</p>
+<pre class="strata">x: Int = 3</pre>
+<p>When <code>x</code> is declared this way it is <em>immutable</em>, this means its value cannot be changed
+later on. To make it mutable, we prefix the assignment with <code>mut</code>:</p>
+<pre class="strata">mut x: Int = 3
+x = 5</pre>
+<p>We can also often infer the type automatically, and in such cases write:</p>
+<pre class="strata">x := 3
+// or for mutable:
+mut x := 3</pre>
+
+<h3 id="globals">Globals and constants</h3>
+<p>Some values can be global and shared program wide, these are defined ONLY within
+the <code>main</code> function:</p>
+<pre class="strata">global mut game_state: GameState
+
+fn main() {
+  game_state = game_state_init()
+}</pre>
+<p>or at the top level for immutable constants</p>
+<pre class="strata">let SCREEN_WIDTH: Int = 1920
+let SCREEN_HEIGHT: Int = 1080</pre>
+<p>Note the custom here: constants as <code>CAPITAL_SNAKE_CASE</code>, identifiers as <code>snake_case</code>, and types as
+<code>PascalCase</code> / <code>CapitalCamelCase</code>.</p>
+
+<h3 id="copies">Copies</h3>
+<p>Variables cannot change types, cannot be shadowed, and clone lazily, this means</p>
+<pre class="strata">x := 4
+mut y := x // no new allocation here but x's reference count rises to 2
+y = 5 // y only allocated here</pre>
+<p>This is not much to worry about for most people unless you care about memory impact
+which you'll be able to read more about <a href="/next/docs/memory.html">here</a>.</p>
+
+<h2 id="base-types">Base types</h2>
+<p>Strata has quite many base types, it has arbitrarily sized integers and rationals (<code>Real</code>s) for most cases:</p>
+<pre class="strata">x := 3
+y := 1/3
+
+console.print(f"{y**2}") // "1/9"</pre>
+<p>Note the f-string above, this works just like Python, <code>String</code> is another base type
+along with <code>Bool</code>. We then have machine types for more performant code:</p>
+<ul>
+<li><code>s32</code>, <code>s64</code> signed integers</li>
+<li><code>u32</code> unsigned</li>
+<li><code>u3</code>, <code>s7</code> of any bit length</li>
+</ul>
+<p>These bit lengths are useful for bit-packing records in Strata which are our next subject:</p>
+
+<h2 id="records">Records</h2>
 <p class="todo">[YOU: records, field defaults, pub fields]</p>
 <pre class="strata">type Point = { x: f64 = 0.0, pub y: f64 = 0.0 }</pre>
-<p class="muted">draft example, from <code>next/examples/syntax.strata</code></p>
-<h2>Sums</h2>
+<h2 id="sums">Sums</h2>
 <p class="todo">[YOU: sums and their members; match]</p>
 <pre class="strata">type Shape =
   | Circle { r: f64 }
   | Square(f64)
   | Empty</pre>
-<p class="muted">draft example, from <code>next/examples/syntax.strata</code></p>
 <pre class="strata">type Tree[T] =
   | Leaf
   | Node { left: Tree[T], value: T, right: Tree[T] }</pre>
-<p class="muted">draft example, from <code>next/examples/laws/main.strata</code></p>
-<h2>Refinements</h2>
+<h2 id="refinements">Refinements</h2>
 <p class="todo">[YOU: a type with a condition; where it is checked]</p>
 <pre class="strata">type Positive = Int where it &gt; 0
 type Place = Int where it &gt;= 0</pre>
-<p class="muted">draft example, from <code>next/examples/run/forms, run/gaps</code></p>
-<h2>Distinct types</h2>
+<h2 id="distinct">Distinct types</h2>
 <p class="todo">[YOU: distinct type]</p>
 <pre class="strata">distinct type Meters = f64</pre>
-<p class="muted">draft example, from <code>next/examples/syntax.strata</code></p>
 <nav class="pager"></nav>
 </article>
 <nav class="on-this-page"></nav>
