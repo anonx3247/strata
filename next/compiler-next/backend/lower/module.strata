@@ -3270,7 +3270,10 @@ fn lower_form(
     },
     Select { arms } => lower_select(mut l, mut f, arms),
     Race { arms } => lower_race(mut l, mut f, arms),
-    Arena { body, .. } => {
+    Arena { inputs, body } => {
+      for input in inputs {
+        skip(mut l, node: ExpressionNode(input))
+      }
       made := foreign_call(
         mut l,
         mut f,
@@ -3293,42 +3296,58 @@ fn lower_form(
         kind,
       )
     },
-    Frozen { value, binding, body } => {
-      given := lower_expression(mut l, mut f, expression: value)
-      kind := kind_read(mut l, type_: value.type_)
-      routine := copy_address(mut l, mut f, kind)
-      made := foreign_call(
-        mut l,
-        mut f,
-        symbol: "strata_freeze",
-        arguments: [given, routine],
-      )
-      slot := kept(mut f, value: made)
-      first := f.builder.slots
-      shared := foreign_call(
-        mut l,
-        mut f,
-        symbol: "strata_frozen_value",
-        arguments: [made],
-      )
-      set_kind(b: mut f.builder, value: shared, kind)
-      bound := kept(mut f, value: shared)
-      start := l.next
-      skip(mut l, node: PatternNode(binding))
-      bind_pattern(mut l, mut f, slot: bound, pattern: binding, start)
+    Frozen { inputs, bindings, body } => {
+      mut givens: []ValueIndex = []
+      for input in inputs {
+        mut givens.push(lower_expression(mut l, mut f, expression: input))
+      }
       changed := changeable_in(f, body)
       saved := held_once_more(mut f, changed)
-      mut f.regions.push(FrozenRegion { slot, changed, saved, first: first })
-      result := lower_expression(mut l, mut f, expression: body)
-      _ := mut f.regions.pop()
+      mut regions: []Region = []
+      mut index := 0
+      for binding in bindings {
+        input_type := match inputs.get(index) {
+          Some(input) => input.type_,
+          None => None,
+        }
+        given := givens.get(index) or constant(b: mut f.builder, value: 0)
+        kind := kind_read(mut l, type_: input_type)
+        routine := copy_address(mut l, mut f, kind)
+        made := foreign_call(
+          mut l,
+          mut f,
+          symbol: "strata_freeze",
+          arguments: [given, routine],
+        )
+        slot := kept(mut f, value: made)
+        first := f.builder.slots
+        shared := foreign_call(
+          mut l,
+          mut f,
+          symbol: "strata_frozen_value",
+          arguments: [made],
+        )
+        set_kind(b: mut f.builder, value: shared, kind)
+        bound := kept(mut f, value: shared)
+        start := l.next
+        skip(mut l, node: PatternNode(binding))
+        bind_pattern(mut l, mut f, slot: bound, pattern: binding, start)
+        region := if index == 0 {
+          FrozenRegion { slot, changed, saved, first: first }
+        } else {
+          FrozenRegion { slot, changed: [], saved: [], first: first }
+        }
+        mut f.regions.push(region)
+        mut regions.push(region)
+        index += 1
+      }
+      mut result := lower_expression(mut l, mut f, expression: body)
       whole := kind_read(mut l, type_: expression.type_)
-      leave_region(
-        mut l,
-        mut f,
-        region: FrozenRegion { slot, changed, saved, first: first },
-        value: result,
-        kind: whole,
-      )
+      for region in regions.reversed() {
+        _ := mut f.regions.pop()
+        result = leave_region(mut l, mut f, region, value: result, kind: whole)
+      }
+      result
     },
     SelfValue => {
       report(

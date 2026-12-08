@@ -1101,31 +1101,47 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
         ),
       ],
     ),
-    Frozen { value, body, .. } => Sequence(
-      [
-        Words("frozen "),
-        operand(
-          site,
-          part: placed(written: value, start: part.start),
-          place: before_block(of_operand(place)),
-          limit: 17,
-        ),
-        Words(
-          " as "
-            + binder_name(site, index: part.start + expression_size(value))
-            + " ",
-        ),
-        block_form(
-          site,
-          part: placed(
-            written: body,
-            start: part.start + expression_size(value) + 1,
+    Frozen { inputs, bindings, body } => {
+      mut bound := 0
+      for binding in bindings {
+        bound += pattern_size(binding)
+      }
+      Sequence(
+        [
+          Words("frozen "),
+          if inputs.len() == 0 {
+            Words("")
+          } else {
+            Sequence(
+              [
+                listed(
+                  opening: "(",
+                  items: [expression(
+                    site,
+                    part: input,
+                    place: inside(place),
+                  ) for input in placed_in_order(
+                    items: inputs,
+                    start: part.start,
+                  )],
+                  closing: ")",
+                ),
+                Words(" "),
+              ],
+            )
+          },
+          block_form(
+            site,
+            part: placed(
+              written: body,
+              start: part.start + expressions_size(written: inputs) + bound,
+            ),
+            place: inside(place),
+            lined: true,
           ),
-          place: inside(place),
-          lined: true,
-        ),
-      ],
-    ),
+        ],
+      )
+    },
     Move { value } => Sequence(
       [
         Words("move "),

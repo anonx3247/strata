@@ -43,6 +43,7 @@ use parse.cursor.{
   statement_operator,
 }
 use syntax.written.{
+  is_value_parameter_name,
   ParseError,
   WrittenExpression,
   WrittenName,
@@ -810,11 +811,15 @@ fn parse_keyword_form(
     expression(position, form: WrittenArena { inputs, body })
   } else if word == "frozen" {
     advance(mut p)
-    value := parse_head(mut p)!
-    pass_keyword(mut p, text_: "as")!
-    given := expect_identifier(mut p, what: "a name for the frozen value")!
+    if !at_punctuation(p, text: "(") && !at_punctuation(p, text: "{") {
+      return ParseError {
+        position: here(p),
+        message: "`frozen` names what it freezes: `frozen (a, b) { … }` (SPEC.md 10.4)",
+      }
+    }
+    inputs := parse_arena_inputs(mut p)!
     body := parse_block(mut p)!
-    expression(position, form: WrittenFrozen { value, name: given, body })
+    expression(position, form: WrittenFrozen { inputs, body })
   } else if word == "select" {
     parse_select(mut p)
   } else if word == "race" {
@@ -826,7 +831,7 @@ fn parse_keyword_form(
   }
 }
 
-/// An arena's inputs (SPEC.md 10.3): `(a, b, …)`, each a name the body reads; none when the list is left out.
+/// The names an arena reads or a `frozen` block freezes (SPEC.md 10.3): `(a, b, …)`, each a name the body reads; none when the list is left out.
 fn parse_arena_inputs(mut p: Parser) -> []WrittenExpression ! ParseError {
   if !at_punctuation(p, text: "(") {
     return Ok([])
@@ -1570,7 +1575,10 @@ pub fn parse_type_parameters(
     position := here(_p)
     given := expect_identifier(p: mut _p, what: "a type parameter's name")!
     mut bounds: []WrittenExpression = []
-    if accept_punctuation(p: mut _p, text: ":") {
+    if is_value_parameter_name(given) {
+      pass_punctuation(p: mut _p, text_: ":")!
+      mut bounds.push(parse_type(mut _p)!)
+    } else if accept_punctuation(p: mut _p, text: ":") {
       mut bounds.push(parse_bound(mut _p)!)
       while accept_punctuation(p: mut _p, text: "+") {
         mut bounds.push(parse_bound(mut _p)!)

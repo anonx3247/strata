@@ -20,6 +20,8 @@ use syntax.tree.{
   Mutable,
   Capability,
   AtComptime,
+  Integer,
+  Small,
 }
 use elaborate.world.{
   World,
@@ -31,6 +33,7 @@ use elaborate.world.{
   TypeFunction,
   TypeRefined,
   TypeGeneric,
+  TypeValue,
   TypeVariable,
   RecordField,
   FunctionParameter,
@@ -305,6 +308,7 @@ pub fn occurs(solver: Solver, index: usize, declared: Type) -> Bool {
       || occurs(solver, index, declared: result),
     TypeRefined { base, .. } => occurs(solver, index, declared: base),
     TypeGeneric { .. } => false,
+    TypeValue { .. } => false,
     TypeVariable { index: other } => other == index,
   }
 }
@@ -505,6 +509,10 @@ pub fn unify(
       TypeGeneric { index: other } => index == other,
       _ => false,
     },
+    TypeValue { value } => match second {
+      TypeValue { value: other } => value == other,
+      _ => false,
+    },
     TypeRefined { .. } => false,
     TypeVariable { .. } => false,
   }
@@ -658,6 +666,10 @@ fn fits_plain(
     },
     TypeGeneric { index } => match wanted {
       TypeGeneric { index: other } => index == other,
+      _ => false,
+    },
+    TypeValue { value } => match wanted {
+      TypeValue { value: other } => value == other,
       _ => false,
     },
     TypeSum { .. } => false,
@@ -873,6 +885,7 @@ pub fn has_variable(_declared: Type) -> Bool {
       || has_variable(result),
     TypeRefined { base, .. } => has_variable(base),
     TypeGeneric { .. } => false,
+    TypeValue { .. } => false,
     TypeVariable { .. } => true,
   }
 }
@@ -1010,6 +1023,7 @@ pub fn settled(solver: Solver, declared: Type) -> Type {
       source,
     },
     TypeGeneric { index } => TypeGeneric { index },
+    TypeValue { value } => TypeValue { value },
     TypeVariable { index } => TypeVariable { index },
   }
 }
@@ -1146,6 +1160,10 @@ pub fn type_expression(
       )
     },
     TypeRefined { source, .. } => source,
+    TypeValue { value } => Expression {
+      type_: as_type(core, form: Global { key: core.int }),
+      form: Integer { value: Small(value) },
+    },
     TypeGeneric { index } => if self_generic && index == 0 {
       as_type(core, form: SelfType)
     } else {
@@ -1226,6 +1244,7 @@ pub fn type_text(world: World, generics: []String, declared: Type) -> String {
     },
     TypeRefined { base, .. } => f"{type_text(world, generics, declared: base)} where …",
     TypeGeneric { index } => generics.get(index) or "Self",
+    TypeValue { value } => f"{value}",
     TypeVariable { .. } => "_",
   }
 }

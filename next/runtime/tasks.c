@@ -394,6 +394,15 @@ typedef struct SharedRoot {
 
 #define KEPT_STACKS 256
 
+typedef struct Call {
+  void (*work)(void *);
+  void *argument;
+  Task *task;
+  int done;
+  struct Call *after;
+  struct Call *after_on_carrier;
+} Call;
+
 struct Carrier {
   pthread_mutex_t lock;
   pthread_t thread;
@@ -414,6 +423,8 @@ struct Carrier {
   int64_t switches, seen_switches, stall_steps, next_streak;
   char *stacks[KEPT_STACKS];
   int stack_count;
+  // under a seed: its tasks' helper calls in the order they were made; the first is let back in when the carrier would sleep
+  struct Call *calls_first, *calls_last;
 #ifdef STRATA_TSAN
   void *fiber;
 #endif
@@ -739,6 +750,16 @@ static void carrier_idle(Carrier *c) {
   }
   pthread_mutex_lock(&c->lock);
   if (c->ready_first || c->run_next) {
+    pthread_mutex_unlock(&c->lock);
+    return;
+  }
+  // under a seed a helper call ends where nothing else can run, and in the order the calls were made, so the seed alone decides the order
+  struct Call *first = c->calls_first;
+  if (first && __atomic_load_n(&first->done, __ATOMIC_ACQUIRE) && first->task->state == PARKED) {
+    c->calls_first = first->after_on_carrier;
+    if (!c->calls_first) c->calls_last = NULL;
+    first->task->state = READY;
+    ready_push(c, first->task);
     pthread_mutex_unlock(&c->lock);
     return;
   }
@@ -2309,13 +2330,6 @@ static void task_panic(const char *message, size_t length) {
 
 // ---- helper threads and blocking calls (9.13) ----
 
-typedef struct Call {
-  void (*work)(void *);
-  void *argument;
-  Task *task;
-  int done;
-  struct Call *after;
-} Call;
 
 static struct {
   pthread_mutex_t lock;
@@ -2344,7 +2358,9 @@ static void *helper(void *given) {
     int wake = 0;
     pthread_mutex_lock(&c->lock);
     __atomic_store_n(&call->done, 1, __ATOMIC_RELEASE);
-    if (task->state == PARKED) {
+    if (seeded) {
+      wake = c->sleeping;
+    } else if (task->state == PARKED) {
       task->state = READY;
       ready_push(c, task);
       wake = c->sleeping;
@@ -2358,14 +2374,23 @@ static void *helper(void *given) {
   return NULL;
 }
 
-// Runs `work(argument)`, which may wait in the operating system, on a helper thread while the running task is parked. A task with a thread to itself, or alone on its carrier, runs it in place: nothing else waits there.
+// Runs `work(argument)`, which may wait in the operating system, on a helper thread while the running task is parked (law blocking_frees_carrier). A task with a thread to itself, or the program before it has started a carrier, runs it in place: nothing else waits there.
 static void outside_call(void (*work)(void *), void *argument) {
   Task *me = me_now();
-  if (!me || me->own_thread || seeded || __atomic_load_n(&me->carrier->living, __ATOMIC_RELAXED) <= 1) {
+  // before the first carrier starts the program is one thread and one task: no carrier runs to be freed
+  if (!me || me->own_thread || !several_threads) {
     work(argument);
     return;
   }
   Call call = {.work = work, .argument = argument, .task = me};
+  if (seeded) {
+    Carrier *c = me->carrier;
+    pthread_mutex_lock(&c->lock);
+    if (c->calls_last) c->calls_last->after_on_carrier = &call;
+    else c->calls_first = &call;
+    c->calls_last = &call;
+    pthread_mutex_unlock(&c->lock);
+  }
   pthread_mutex_lock(&helpers.lock);
   if (helpers.last) helpers.last->after = &call;
   else helpers.first = &call;
@@ -2380,6 +2405,21 @@ static void outside_call(void (*work)(void *), void *argument) {
   pthread_mutex_unlock(&helpers.lock);
   // a call cannot be cancelled midway: a cancelled task stops when it returns
   while (!__atomic_load_n(&call.done, __ATOMIC_ACQUIRE)) park(me, NULL, 0, 0, -1, OUTSIDE, "a blocking call", NULL);
+  if (seeded) {
+    // a task woken by something else after the call ended leaves before its carrier let it in
+    Carrier *c = me->carrier;
+    pthread_mutex_lock(&c->lock);
+    struct Call **link = &c->calls_first, *before = NULL;
+    while (*link && *link != &call) {
+      before = *link;
+      link = &(*link)->after_on_carrier;
+    }
+    if (*link) {
+      *link = call.after_on_carrier;
+      if (c->calls_last == &call) c->calls_last = before;
+    }
+    pthread_mutex_unlock(&c->lock);
+  }
 }
 
 typedef struct {

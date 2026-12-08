@@ -209,6 +209,7 @@ use elaborate.world.{
   TypeFunction,
   TypeRefined,
   TypeGeneric,
+  TypeValue,
   TypeVariable,
   RecordField,
   FunctionParameter,
@@ -269,6 +270,7 @@ use elaborate.patterns.{
 }
 use elaborate.state.{
   FrozenName,
+  OpenArena,
   Linear,
   Lent,
   require_no_leading_underscore,
@@ -510,6 +512,7 @@ fn default_literals(mut state: State, declared: Type) {
       default_literals(mut state, declared: result)
     },
     TypeRefined { base, .. } => default_literals(mut state, declared: base),
+    TypeValue { .. } => (),
     TypeGeneric { .. } => (),
     TypeVariable { index } => if state.solver.integer.get(index) or false {
       right := named(state.core.int)
@@ -1101,6 +1104,7 @@ pub fn close_unknowns(mut state: State, declared: Type) {
       close_unknowns(mut state, declared: result)
     },
     TypeRefined { base, .. } => close_unknowns(mut state, declared: base),
+    TypeValue { .. } => (),
     TypeGeneric { .. } => (),
     TypeVariable { index } => {
       right := never(state)
@@ -1689,10 +1693,29 @@ pub fn type_node(mut state: State, written: WrittenExpression) -> Typed {
         type_: TypeRefined { base: typed.type_, source },
       }
     },
+    WrittenInteger { value } => match value {
+      Small(number) => {
+        literal_type := TypeNamed { key: state.core.int, arguments: [] }
+        Typed {
+          expression: make(
+            mut state,
+            position,
+            declared: literal_type,
+            form: Integer { value },
+          ),
+          type_: TypeValue { value: number },
+        }
+      },
+      Large(_) => refuse(
+        mut state,
+        position,
+        message: "a value argument is too large for any value parameter's type",
+      ),
+    },
     _ => refuse(
       mut state,
       position,
-      message: "a type is expected here (type functions and value arguments are not built yet)",
+      message: "a type is expected here (type functions and value arguments other than integers are not built yet)",
     ),
   }
 }
@@ -1863,6 +1886,7 @@ fn mentions_self(_declared: Type) -> Bool {
     )
       || mentions_self(result),
     TypeRefined { base, .. } => mentions_self(base),
+    TypeValue { .. } => false,
     TypeGeneric { index } => index == 0,
     TypeVariable { .. } => false,
   }
@@ -2283,11 +2307,11 @@ fn infer_form(
         )
         never(state)
       }
-      if state.arenas >= 2 {
-        not_built(
+      if state.arenas.len() > 0 {
+        report(
           mut state,
           position,
-          what: "a `return` that crosses two arenas at once",
+          message: "`return` can't leave an arena: the arena's value is its body's (SPEC.md 10.3)",
         )
       }
       match value {
@@ -2326,7 +2350,13 @@ fn infer_form(
       }
     },
     WrittenBreak { loops } => {
-      if loops > state.loops {
+      if loops > state.loops && state.arenas.len() > 0 {
+        report(
+          mut state,
+          position,
+          message: "`break` can't leave an arena: the arena's value is its body's (SPEC.md 10.3)",
+        )
+      } else if loops > state.loops {
         report(
           mut state,
           position,
@@ -2345,7 +2375,13 @@ fn infer_form(
       }
     },
     WrittenContinue => {
-      if state.loops < 1 {
+      if state.loops < 1 && state.arenas.len() > 0 {
+        report(
+          mut state,
+          position,
+          message: "`continue` can't leave an arena: the arena's value is its body's (SPEC.md 10.3)",
+        )
+      } else if state.loops < 1 {
         report(mut state, position, message: "`continue` is written in a loop")
       }
       declared_value_3 := never(state)
@@ -2414,11 +2450,10 @@ fn infer_form(
       body,
       expected,
     ),
-    WrittenFrozen { value, name, body } => frozen_block(
+    WrittenFrozen { inputs, body } => frozen_block(
       mut state,
       position,
-      value,
-      name,
+      inputs,
       body,
       expected,
     ),
@@ -2499,6 +2534,7 @@ fn local_value(
   if binding.task < state.task_depth {
     captured_by_task(mut state, position, binding)
   }
+  arena_reads(mut state, position, binding)
   if binding.capability {
     capability_used(mut state, position, binding)
   }
@@ -4014,6 +4050,7 @@ fn check_mark(
               message: f"a lambda can't change `{binding.name}`, which it captures",
             )
           }
+          arena_writes(mut state, position, binding)
           binding.binder
         },
         None => {
@@ -6005,6 +6042,15 @@ fn synthesized(
       state.next_node += walk.size(walk.ExpressionNode(source))
       source
     },
+    TypeValue { value } => {
+      literal_type := TypeNamed { key: state.core.int, arguments: [] }
+      make(
+        mut state,
+        position,
+        declared: literal_type,
+        form: Integer { value: Small(value) },
+      )
+    },
     TypeGeneric { index } => {
       if state.self_generic && index == 0 {
         return make(mut state, position, declared: kind, form: SelfType)
@@ -7461,6 +7507,7 @@ fn assignment(
         )
       }
       stored_outside(mut state, position, binding)
+      arena_writes(mut state, position, binding)
       frozen_stored_outside(mut state, target: binding, value)
     },
     None => report(
@@ -8337,6 +8384,7 @@ fn holds_key(state: State, declared: Type, key: Key, mut seen: []Key) -> Bool {
     },
     TypeFunction { .. } => false,
     TypeRefined { base, .. } => holds_key(state, declared: base, key, mut seen),
+    TypeValue { .. } => false,
     TypeGeneric { .. } => false,
     TypeVariable { .. } => false,
   }
@@ -8391,13 +8439,11 @@ fn scope_block(
 fn task_body(mut state: State, task: WrittenExpression) -> Typed {
   saved_result := state.result
   saved_loops := state.loops
-  saved_arenas := state.arenas
   returned := variable(mut state)
   saved_around := state.loops_around_task
   state.result = Some(returned)
   state.loops_around_task = state.loops
   state.loops = 0
-  state.arenas = 0
   state.task_depth += 1
   saved_task := state.current_task
   state.task_serial += 1
@@ -8421,7 +8467,6 @@ fn task_body(mut state: State, task: WrittenExpression) -> Typed {
   state.loops_around_task = saved_around
   state.result = saved_result
   state.loops = saved_loops
-  state.arenas = saved_arenas
   typed
 }
 
@@ -8466,6 +8511,16 @@ fn spawned(
       position,
       message: "`spawn` is written inside a `scope` block of the same function, so that the task ends before the call does",
     )
+  }
+  match state.arenas.get(state.arenas.len() - 1) {
+    Some(innermost) => if state.scopes == innermost.scopes {
+      report(
+        mut state,
+        position,
+        message: "a task spawned in an arena ends inside it: spawn it in a `scope` written inside the arena (SPEC.md 10.3)",
+      )
+    },
+    None => (),
   }
   if state.lambda_depth > 0 && state.scopes == state.lambda_scopes {
     state.lambda_spawns = true
@@ -8763,10 +8818,28 @@ fn arena_block(
   expected: Type?,
 ) -> Typed {
   mut read: []Expression = []
+  mut binders: []Int = []
   for input in inputs {
-    mut read.push(infer(mut state, written: input, expected: None).expression)
+    given := infer(mut state, written: input, expected: None)
+    if holds_end_or_handle(state, declared: given.type_) {
+      report(
+        mut state,
+        position: input.position,
+        message: "an arena sends nothing out: an input can't hold a channel's end or a task's handle (SPEC.md 10.3)",
+      )
+    }
+    match given.expression.form {
+      Local { binder } => mut binders.push(binder),
+      _ => (),
+    }
+    mut read.push(given.expression)
   }
+  saved_loops := state.loops
+  state.loops = 0
+  mut state.arenas.push(OpenArena { inputs: binders, scopes: state.scopes })
   typed := infer(mut state, written: body, expected)
+  state.arenas = state.arenas.take(state.arenas.len() - 1)
+  state.loops = saved_loops
   value := match expected {
     Some(wanted) => coerce(
       mut state,
@@ -8785,6 +8858,45 @@ fn arena_block(
       form: tree.Arena { inputs: read, body: value },
     ),
     type_: declared,
+  }
+}
+
+/// Whether a type holds a channel's end, a task's handle or a `Reply`: what can't be frozen, nor read by an arena.
+fn holds_end_or_handle(state: State, declared: Type) -> Bool {
+  type_holds(state, declared, key: state.core.sender)
+    || type_holds(state, declared, key: state.core.receiver)
+    || type_holds(state, declared, key: state.core.task)
+    || type_holds(state, declared, key: state.core.reply)
+}
+
+/// A variable read in an arena (SPEC.md 10.3): one bound outside it is among the inputs of each arena between its binder and the read.
+fn arena_reads(mut state: State, position: Int, binding: LocalBinding) {
+  mut level := binding.arenas_around
+  while level < state.arenas.len() {
+    named := match state.arenas.get(level) {
+      Some(enclosing) => enclosing.inputs.contains(binding.binder),
+      None => true,
+    }
+    if !named {
+      report(
+        mut state,
+        position,
+        message: f"an arena reads only what it names: write `{binding.name}` among its inputs, `arena (…, {binding.name})` (SPEC.md 10.3)",
+      )
+      return
+    }
+    level += 1
+  }
+}
+
+/// A variable changed in an arena (SPEC.md 10.3): only one bound inside it.
+fn arena_writes(mut state: State, position: Int, binding: LocalBinding) {
+  if binding.arenas_around < state.arenas.len() {
+    report(
+      mut state,
+      position,
+      message: f"an arena changes nothing outside it: `{binding.name}` is bound outside the arena; give the new value as the arena's (SPEC.md 10.3)",
+    )
   }
 }
 
@@ -8852,32 +8964,62 @@ fn frozen_stays(mut state: State, written: WrittenExpression, how: String) {
 fn frozen_block(
   mut state: State,
   position: usize,
-  value: WrittenExpression,
-  name: String,
+  inputs: []WrittenExpression,
   body: WrittenExpression,
   expected: Type?,
 ) -> Typed {
-  value_ := infer(mut state, written: value, expected: None)
-  if type_holds(state, declared: value_.type_, key: state.core.sender)
-    || type_holds(state, declared: value_.type_, key: state.core.receiver)
-    || type_holds(state, declared: value_.type_, key: state.core.task)
-    || type_holds(state, declared: value_.type_, key: state.core.reply) {
-    report(
-      mut state,
-      position: value.position,
-      message: "a value that holds a channel's end or a task's handle can't be frozen",
-    )
+  mut values: []Expression = []
+  mut names: []String = []
+  mut frozen_types: []Type = []
+  for input in inputs {
+    given := infer(mut state, written: input, expected: None)
+    if holds_end_or_handle(state, declared: given.type_) {
+      report(
+        mut state,
+        position: input.position,
+        message: "a value that holds a channel's end or a task's handle can't be frozen",
+      )
+    }
+    match input.form {
+      WrittenName { name } => mut names.push(name),
+      _ => mut names.push(""),
+    }
+    mut values.push(given.expression)
+    mut frozen_types.push(given.type_)
   }
   mark := state.locals.len()
-  bound := binding_pattern(
-    mut state,
-    position,
-    name,
-    mutable: false,
-    expected: value_.type_,
-  )
-  binder := state.next_node - 1
-  mut state.frozen_names.push(FrozenName { binder, scopes: state.scopes })
+  frozen_before := state.frozen_names.len()
+  mut bindings: []Pattern = []
+  mut index := 0
+  for name in names {
+    frozen_type := match frozen_types.get(index) {
+      Some(found) => found,
+      None => variable(mut state),
+    }
+    made := make_pattern(
+      mut state,
+      position,
+      declared: frozen_type,
+      form: Binding { mutable: false },
+    )
+    bind_local(
+      mut state,
+      position,
+      name,
+      binder: made.index,
+      declared: frozen_type,
+      mutable: false,
+      capability: false,
+      freezing: true,
+    )
+    if is_written_name(name) {
+      name_node(mut state, index: made.index, name)
+    }
+    binder := made.index
+    mut state.frozen_names.push(FrozenName { binder, scopes: state.scopes })
+    mut bindings.push(made.pattern)
+    index += 1
+  }
   typed := infer(mut state, written: body, expected)
   body_ := match expected {
     Some(wanted) => coerce(
@@ -8889,27 +9031,23 @@ fn frozen_block(
     None => typed.expression,
   }
   declared := expected or typed.type_
-  if carries(written: body, name) {
-    report(
-      mut state,
-      position: body.position,
-      message: f"`{name}` is frozen: it can't leave its `frozen` block, and here it would be the block's value",
-    )
+  for name in names {
+    if carries(written: body, name) {
+      report(
+        mut state,
+        position: body.position,
+        message: f"`{name}` is frozen: it can't leave its `frozen` block, and here it would be the block's value",
+      )
+    }
   }
   leave_scope(mut state, count: mark)
-  state.frozen_names = state.frozen_names.take(
-    state.frozen_names.len().to_int() - 1,
-  )
+  state.frozen_names = state.frozen_names.take(frozen_before)
   Typed {
     expression: make(
       mut state,
       position,
       declared,
-      form: tree.Frozen {
-        value: value_.expression,
-        binding: bound.pattern,
-        body: body_,
-      },
+      form: tree.Frozen { inputs: values, bindings, body: body_ },
     ),
     type_: declared,
   }

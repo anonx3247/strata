@@ -1,4 +1,4 @@
-//! Arenas and frozen values (SPEC.md 10.3, 10.4): an arena's result and the outer variable its body changes leave it by copy; a frozen value is read by several tasks without a copy.
+//! Arenas and frozen values (SPEC.md 10.3, 10.4): an arena reads the inputs it names and its result leaves it by copy; a frozen value is read by several tasks without a copy.
 
 use std.io.Console
 
@@ -32,14 +32,15 @@ fn main(cap console: Console) {
   mut kept: List[String] = []
   mut served := 0
   for request in 0..50 {
-    arena {
-      if request % 7 == 0 {
-        continue
+    if request % 7 != 0 {
+      served += arena (request) {
+        sum(squares(count: request))
       }
-      work := squares(count: request)
-      served += sum(work)
       if request % 10 == 0 {
-        mut kept.push(f"request {request}: {work.len()} squares")
+        made := arena (request) {
+          squares(count: request).len()
+        }
+        mut kept.push(f"request {request}: {made} squares")
       }
     }
   }
@@ -50,10 +51,10 @@ fn main(cap console: Console) {
   }
   console.print(f"an arena's value: {last[0]} and {last[1]}")
   words := ["frozen", "values", "are", "read", "by", "any", "task"]
-  counts: List[Int] = frozen words as shared {
+  counts: List[Int] = frozen (words) {
     scope {
       tasks: List[Task[Int]] = [(spawn longest(
-        words: shared,
+        words: words,
         at_least: size,
       )) for size in [3, 4, 5, 6]]
       await tasks

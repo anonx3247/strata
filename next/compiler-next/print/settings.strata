@@ -54,6 +54,7 @@ use elaborate.world.{
   TypeFunction,
   TypeRefined,
   TypeGeneric,
+  TypeValue,
   TypeVariable,
 }
 use elaborate.read.{read_names, read_module}
@@ -882,6 +883,7 @@ pub fn is_closed(_declared: Type) -> Bool {
       }
       is_closed(result)
     },
+    TypeValue { .. } => true,
     TypeGeneric { .. } => false,
     TypeVariable { .. } => false,
   }

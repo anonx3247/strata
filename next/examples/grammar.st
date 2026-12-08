@@ -249,8 +249,8 @@ fn tasks(urls: List[String], pool: Pool) -> List[Page] {
 fn memory(big: Table) -> s64 {
   arena (big) {
     scratch := build(big)
-    frozen scratch as view {
-      total(view)
+    frozen (scratch) {
+      total(scratch)
     }
   }
 }

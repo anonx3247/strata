@@ -607,7 +607,7 @@ integration test an_import_that_brings_in_a_name_the_module_defines_is_refused(
 integration test a_modules_own_definition_takes_a_name_of_cores_and_core_gives_way(
   cap disk: Files,
 ) {
-  text := "type Option =\n  | Some(s64)\n  | Missing\n\nfn concat(left: s64, right: s64) -> s64 {\n  left + right\n}\n\nfn f(value: Option) -> s64 {\n  match value {\n    Some(number) => concat(left: number, right: 1),\n    Missing => 0,\n  }\n}\n"
+  text := "type Deadline =\n  | Some(s64)\n  | Missing\n\nfn concat(left: s64, right: s64) -> s64 {\n  left + right\n}\n\nfn f(value: Deadline) -> s64 {\n  match value {\n    Some(number) => concat(left: number, right: 1),\n    Missing => 0,\n  }\n}\n"
   lines := package_lines([Source { path: ["main"], text }], cap disk)
   none_failed(lines)
 }

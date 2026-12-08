@@ -43,6 +43,7 @@ use syntax.tree.{
   Refinement,
 }
 use syntax.written.{
+  is_value_parameter_name,
   WrittenBlock,
   WrittenDefinition,
   WrittenFunction,
@@ -79,6 +80,7 @@ use elaborate.world.{
   TypeNamed,
   TypeTuple,
   TypeGeneric,
+  TypeValue,
   Entry,
   MemberEntry,
   ContractEntry,
@@ -246,12 +248,6 @@ pub fn interface(
     },
     WrittenExtern { language, blocking_, pure_: is_pure, parameters: written_parameters, result, contracts: written_contracts } => {
       require_snake_case(
-        mut state,
-        position: written.position,
-        what: "a function",
-        name: written.name,
-      )
-      require_no_leading_underscore(
         mut state,
         position: written.position,
         what: "a function",
@@ -520,6 +516,10 @@ fn type_parameters(
 ) -> []TypeParameter {
   mut stored: []TypeParameter = []
   for parameter in written {
+    if is_value_parameter_name(parameter.name) {
+      mut stored.push(value_parameter(mut state, parameter))
+      continue
+    }
     require_upper_camel(
       mut state,
       position: parameter.position,
@@ -618,6 +618,60 @@ fn type_parameters(
     )
   }
   stored
+}
+
+/// A value parameter, `n: u8 where it <= 128` (SPEC.md 6.7): its type stored where a type parameter stores `Type`, and no bound.
+fn value_parameter(
+  mut state: State,
+  parameter: WrittenTypeParameter,
+) -> TypeParameter {
+  require_snake_case(
+    mut state,
+    position: parameter.position,
+    what: "a value parameter",
+    name: parameter.name,
+  )
+  if state.generics.any(generic -> generic.name == parameter.name) {
+    report(
+      mut state,
+      position: parameter.position,
+      message: f"`{parameter.name}` is already a type parameter here",
+    )
+  }
+  if parameter.default is Some(_) {
+    not_built(
+      mut state,
+      position: parameter.position,
+      what: "a default for a value parameter",
+    )
+  }
+  declared := match parameter.bounds.get(0) {
+    Some(written_type) => type_node(
+      mut state,
+      written: written_type,
+    ).expression,
+    None => {
+      report(
+        mut state,
+        position: parameter.position,
+        message: f"a value parameter is declared with its type: `{parameter.name}: u8`",
+      )
+      kind := kind_type(state)
+      form := Global { key: state.core.type_of_types }
+      make(mut state, position: parameter.position, declared: kind, form)
+    },
+  }
+  index := count_node(mut state)
+  mut state.generics.push(
+    GenericBinder { name: parameter.name, binder: index, bounds: [] },
+  )
+  name_node(mut state, index, name: parameter.name)
+  TypeParameter {
+    type_: declared,
+    bounds: [],
+    variance: Invariant,
+    default: None,
+  }
 }
 
 fn kind_type(_state: State) -> Type {
@@ -986,6 +1040,7 @@ fn remember_names(mut state: State, position: usize, declared: Type) {
       position,
       declared: base,
     ),
+    TypeValue { .. } => (),
     TypeGeneric { .. } => (),
     TypeVariable { .. } => (),
   }

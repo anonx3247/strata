@@ -120,8 +120,7 @@ pub type WrittenExpressionForm =
     pub body: WrittenExpression,
   }
   | WrittenFrozen {
-    pub value: WrittenExpression,
-    pub name: String,
+    pub inputs: []WrittenExpression,
     pub body: WrittenExpression,
   }
   | WrittenMock { pub mocked: WrittenExpression }
@@ -413,6 +412,12 @@ pub type WrittenDefinitionForm =
     pub holds_: WrittenExpression,
     pub proof: WrittenExpression?,
   }
+
+/// Whether a type parameter's name makes it a value parameter (SPEC.md 6.7): `snake_case`, so its first character is no capital.
+pub fn is_value_parameter_name(_name: String) -> Bool {
+  _name.byte_len() > 0
+    && !(Int(_name.byte_at(0)) >= 65 && Int(_name.byte_at(0)) <= 90)
+}
 
 pub type WrittenTypeParameter = {
   pub position: usize,

@@ -61,11 +61,11 @@ fn main(cap console: Console, cap clock: Clock) {
     }
     text := buffer(bytes: size)
     start := clock.now()
-    seen := frozen text as shared {
+    seen := frozen (text) {
       mut total := 0
       for _ in 0..rounds {
         total += scope {
-          reader := spawn measured(text: shared)
+          reader := spawn measured(text: text)
           await reader
         }
       }

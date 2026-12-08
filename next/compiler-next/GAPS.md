@@ -36,16 +36,16 @@ Tasks (SPEC.md 9, 10.3 to 10.5) run through `next/runtime/tasks.c` and the lower
 - **Arenas** (10.3): built today is the earlier form, not the sealed arena of SPEC 10.3 (user, 2026-12-04, #937). An arena is a heap inside its task's, with the same counting as anywhere: it holds each outer `mut` variable its body names once more while it runs, copies its result and changed outer variables out at its end, and a `return` copies its value out of each arena it leaves. #929 tallies a block in the heap it is in; #947 keeps a failed call's reason out of every heap.
   The sealed arena to build (L3, after L2), one PR each:
   1. (built) grammar and tree: `arena (a, b, …) { body }`, `Arena { inputs, body }`, printer and round trip; `arena { … }` when there are no inputs;
-  2. the checker: the body sees only its inputs (read-only), constants and functions; it refuses an outer assignment, a `Shared` change, a send, a `spawn` that outlives the body, and `return`/`break`/`continue` leaving it, naming each;
+  2. (built) the checker: the body sees only its inputs (read-only), constants and functions; it refuses an outer assignment, a `Shared` change, a send, a `spawn` that outlives the body, and `return`/`break`/`continue` leaving it, naming each;
   3. lowering: no `Dup` or `Drop` of a block made in the arena (`arena_counts_nothing`); inputs read uncounted; one free of the region at the end;
   4. updates in place by a bit per block, set when made and cleared when a second place takes it (later: held-once proven statically, as outside arenas);
   5. the deep copy of the result into the task's heap, a block reached twice copied once;
   6. std's request handlers moved onto it; `in_arena` removed;
   7. the laws `arena_sealed` and `arena_counts_nothing` proven or fuzzed; examples.
   The write barrier measured on 2026-12-04 (0.9% more instructions and 15% more code for the compiler; 15% fewer instructions for a program filling lists in arenas) is not needed: a sealed arena stores nothing outside.
-- **Frozen** (10.4): the form to build is `frozen (a, b, …) { body }` (#941), the checker refusing a frozen name that leaves the block; the runtime copy-out at the block's end stays only as a safety net until then.
+- **Frozen** (10.4): `frozen (a, b, …) { body }` freezes each name into a region of its own, not one region for all, so a block reached from two names is copied twice.
 - **`Owned`** (10.7, to try): `send(move x)` of an `Owned` whose value is one block with memory of its own (64 words or more, holding no other value) moves the block with no copy; anything else is copied. The counting pass does not know `move`.
-- **Helper threads** run `extern c blocking fn` calls, a file's read and write, a program run by `Process.run` and `read_line`. `strata_descriptor_wait` (kqueue) has no caller in std yet, and there is no `getaddrinfo`.
+- **Helper threads** run `extern c blocking fn` calls, a file's read and write, a program run by `Process.run` and `read_line`. std's `net` waits on sockets through `strata_descriptor_wait` (kqueue) and calls `getaddrinfo` and `connect` as `extern c blocking fn`s. It is IPv4 only; a failed `connect` or `accept` gives no reason, since `errno` is not readable from Strata (`__error` is a name Strata refuses).
 - **Resources** other than a channel's ends are not closed when a task is stopped (std has none that stay open yet).
 - **Under a seed** an `OwnThread` task runs on the one carrier. `next test` sets no seed: `STRATA_SEED` does.
 - **A stall's place** (`--stalls`) is the routine running when the stall ended, not the calls when it was first seen, and has no spawn site.
@@ -73,6 +73,8 @@ Open:
 8. **`derive`** of `Eq`, `Hash`, `Debug` and `Display` is refused: they are built in for every type (SPEC.md 6.6). A derive of another trait (`derive Ord`, `derive Add for distinct type`) is reported as not built; derives with exceptions are not built.
 9. **A law's proof in an impl** (`law name by …`) is reported as not built.
 10. (built) The underscore rule (5.6): a leading `_` is refused on a field, a variable, a function, a constant, a law, a test, a module and a package.
+11. **An impl over a type parameter bound by a named sum, in core** (`impl[T: FixedWidth] Add for T`, with `type FixedWidth = s8 | … | usize` in numbers.strata) is not read into core's world: `read_definition` fails with "a type that names a local which is no type parameter" for each such impl. The same bound written inline (`T: s8 | u8 | …`) reads, and so does a named sum bound in a user package. Elaborate reports every read failure of both passes.
+12. **Value parameters** (6.7): an integer value parameter (`type Padded[width: u8 where it <= 16]`) is declared, applied (`Padded[4]`), compared (`Padded[4]` is not `Padded[8]`) and passed through a generic function. Not yet: a value argument is not checked against the parameter's type and refinement (`Padded[20]` is accepted), defaults, optional value parameters, atom and tuple value parameters, arithmetic in types (`[n + m]T`), `_` for a value argument, and `where` on value parameters.
 
 ## Capabilities and mocks (6.9, 6.10)
 

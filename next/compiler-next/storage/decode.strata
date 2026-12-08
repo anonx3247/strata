@@ -1748,10 +1748,11 @@ fn read_expression(
     return Arena { inputs, body }
   }
   if tag == 60 {
+    count := take(mut reader)!
     body := pop_expression(mut reader)!
-    binding := pop_pattern(mut reader)!
-    value := pop_expression(mut reader)!
-    return Frozen { value, binding, body }
+    bindings := pop_patterns(mut reader, count)!
+    inputs := pop_expressions(mut reader, count)!
+    return Frozen { inputs, bindings, body }
   }
   if tag == 61 {
     return It
