@@ -6,9 +6,53 @@
 <nav class="sidebar"></nav>
 <article>
 <h1>Introduction</h1>
-<p class="todo">[YOU: what Strata is, in two or three sentences, and who these pages are for]</p>
-<h2>How to read these pages</h2>
-<p class="todo">[YOU: the order of the pages and what each builds on]</p>
+<p>Strata is a strong, statically typed, compiled, opimionated programming langauge with a few goals in mind, roughly
+inpsired by the following beliefs about programming:</p>
+<ol>
+<li>The more we can express constraints and invariants and rules as compiler-enforced assurances the better.
+<ol type="a">
+<li>relatedly, comments are usually pretty bad, get more bugs and are better replaced with better named values
+and types, in fact, distinct types, refinements on types, and generics go much further in ensuring code correctness
+than documentation, or tests ever will.</li>
+<li>TDD is fundamentally flawed, tests give the illusion of correctness and often miss bugs, and our LLM filled world increases this.</li>
+<li>Proofs are better than tests, and static analysis or automatic proofs are even better</li>
+</ol></li>
+<li>Abstraction  needs to be limited, and understanding favored, through requirements of being explicit, and as little
+hidden behaviour as possible, pure functions should be visibly pure, side-effects should be immediately visible
+and concurrency should be structured and clear to understand.</li>
+<li>Abstraction, simplicity and Programmer happiness should not come at the cost
+of performance when wanted, and a programmer with manual memory management and with explicit knowledge of
+the code and data structures will always do better than an optimising compiler.
+<ol type="a">
+<li>relatedly, compilers should not be clever, they should translate what is written, and the programmer should
+do the work of optimising.</li>
+<li>The compiler should prefer suggesting optimisations than doing them itself.</li>
+</ol></li>
+<li>Agentic Programming / vibecoding, or whatever we want to call it is here to stay and a force multiplier only so far as we trust what it does.
+This means code must stay legible, and we must rely on proofs of high level laws, rather than thousands of AI-generated unit-tests.
+<ol type="a">
+<li>Agents can write good code but often have limited context, keeping this context fully typed, ensured through proofs
+and with compiler guarantees limits context rot and the issues that come with stale comments, docs, and AGENTS.md</li>
+<li>The tooling, language and system should be very fast, allowing not only nice QoL for programmers, but also fast iteration and checking speed
+for Agents which recursively climb error messages and typecheckers until code completion.</li>
+<li>Error messages from the compiler and tools should be clear, explicit, and helpful, and should point you to
+better alternatives.</li>
+</ol></li>
+<li>Build-it-yourself is almost always what you want, except for standards you will need like
+an http server, a math library. Therefore the standard library should stay small, concise and legible, and most programs
+should be built on it and maybe one or two libraries. Dependency hell of frameworks of frameworks is antithetical
+to good code.</li>
+</ol>
+<p>Overall the philosophy of Strata programs is to write clear, procedural code,
+be very explicit about what your assumptions and guaratees are everywhere and use
+the types and laws and contracts to ensure correctness of your code. A 50-layer inheritance schema
+in a multi-framework untyped javascript project with 10k unit tests, which doesn't care or think about
+performance is basically everything Strata tries to fight against.</p>
+<h2 id="reading">How to read these pages</h2>
+<p>With the manifesto-like text above out of the way, here's how to approach
+the coming pages: these are here to give you a very high level overview of the language
+and its core concepts, more experience will come from studying examples and how they're built,
+and I'll be working on this heavily as the language matures.</p>
 
 <nav class="pager"></nav>
 </article>
