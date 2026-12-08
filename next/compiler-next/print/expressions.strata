@@ -1066,7 +1066,7 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
       }
       Sequence([Words("race "), braced_lines(lines)])
     },
-    Arena { inputs, body } => Sequence(
+    Arena { inputs, size: limit_given, body } => Sequence(
       [
         Words("arena "),
         if inputs.len() == 0 {
@@ -1090,11 +1090,33 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
             ],
           )
         },
+        match limit_given {
+          Some(given) => Sequence(
+            [
+              Words("size "),
+              expression(
+                site,
+                part: placed(
+                  written: given,
+                  start: part.start + expressions_size(written: inputs),
+                ),
+                place: inside(place),
+              ),
+              Words(" "),
+            ],
+          ),
+          None => Words(""),
+        },
         block_form(
           site,
           part: placed(
             written: body,
-            start: part.start + expressions_size(written: inputs),
+            start: part.start
+              + expressions_size(written: inputs)
+              + match limit_given {
+                Some(given) => expression_size(given),
+                None => 0,
+              },
           ),
           place: inside(place),
           lined: true,

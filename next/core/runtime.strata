@@ -636,11 +636,11 @@ pub fn runtime_time_virtual() -> s64 {
   strata_time_virtual()
 }
 
-extern c fn strata_arena_begin() -> s64 where it != 0
+extern c fn strata_arena_begin(size: s64 where it >= 0) -> s64 where it != 0
 
-/// Opens an arena in the running task (10.3): what the task makes until its end goes to a heap of its own.
-pub fn runtime_arena_begin() -> s64 {
-  strata_arena_begin()
+/// Opens an arena in the running task (10.3): what the task makes until its end goes to a heap of its own, of `size` bytes at most (0: no size).
+pub fn runtime_arena_begin(size: s64 where it >= 0) -> s64 {
+  strata_arena_begin(size)
 }
 
 extern c fn strata_arena_copy(

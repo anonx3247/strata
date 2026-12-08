@@ -1,0 +1,26 @@
+//! Arenas with a size (SPEC.md 10.3): one that stays within its size gives its value; one that allocates past it panics, and the supervised task that ran it gives the panic.
+
+use std.io.Console
+
+fn squares(count: Int) -> Int {
+  arena (count) size kibibytes(64) {
+    mut made: []Int = []
+    mut at := 0
+    while at < count {
+      made += [at * at]
+      at += 1
+    }
+    made.len()
+  }
+}
+
+fn main(cap console: Console) {
+  console.print(f"within its size: {squares(count: 10)}")
+  scope {
+    past: Task[Int ! Panic] = supervised spawn squares(count: 100000)
+    match await past {
+      Ok(made) => console.print(f"past its size: {made}"),
+      Err(failure) => console.print(f"past its size: {failure.message}"),
+    }
+  }
+}

@@ -3261,14 +3261,35 @@ fn lower_form(
     },
     Select { arms } => lower_select(mut l, mut f, arms),
     Race { arms } => lower_race(mut l, mut f, arms),
-    Arena { inputs, body } => {
+    Arena { inputs, size: limit_given, body } => {
+      size_slot := match limit_given {
+        Some(wanted) => {
+          sized := lower_expression(mut l, mut f, expression: wanted)
+          count := word(
+            b: mut f.builder,
+            operation: Load { address: sized, offset: 1 },
+          )
+          bytes := foreign_call(
+            mut l,
+            mut f,
+            symbol: "strata_int_word",
+            arguments: [count],
+          )
+          kept(mut f, value: bytes)
+        },
+        None => {
+          none := constant(b: mut f.builder, value: 0)
+          kept(mut f, value: none)
+        },
+      }
       body_start := new_block(mut f.builder)
       end_block(b: mut f.builder, end: Jump(body_start), next: body_start)
+      limit := read_slot(mut f, slot: size_slot)
       made := foreign_call(
         mut l,
         mut f,
         symbol: "strata_arena_begin",
-        arguments: [],
+        arguments: [limit],
       )
       slot := kept(mut f, value: made)
       start := core_routine(

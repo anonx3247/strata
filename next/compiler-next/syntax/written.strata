@@ -117,6 +117,7 @@ pub type WrittenExpressionForm =
   | WrittenRace { pub arms: []WrittenRaceArm }
   | WrittenArena {
     pub inputs: []WrittenExpression,
+    pub size: WrittenExpression?,
     pub body: WrittenExpression,
   }
   | WrittenFrozen {

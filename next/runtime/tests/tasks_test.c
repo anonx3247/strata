@@ -628,7 +628,7 @@ static word copy_list(word value) {
 
 static void test_memory_regions(void) {
   word outside = text_of("kept", 4);
-  word arena = strata_arena_begin();
+  word arena = strata_arena_begin(0);
   word inside = 0;
   for (int at = 0; at < 1000; at++) {
     if (inside) strata_drop(inside);
