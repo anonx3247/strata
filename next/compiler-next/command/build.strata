@@ -73,6 +73,8 @@ fn build_through_llvm(
     left_out,
     task_stack: task_stack(settings),
     checks_invariants: options.flags.contains("--check-invariants"),
+    checks_mir: options.flags.contains("--check-mir")
+      || (process.variable("NEXT_CHECK_MIR") or "") != "",
     cap disk,
     cap process,
   ) {
