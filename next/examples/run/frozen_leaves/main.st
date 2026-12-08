@@ -14,14 +14,14 @@ fn choose(rows: [][]Int, at: Int) -> Chosen {
 
 fn main(cap console: Console) {
   rows := [[1, 2, 3], [4, 5, 6]]
-  kept: []Int = frozen rows as shared {
-    pick(rows: shared)
+  kept: []Int = frozen (rows) {
+    pick(rows: rows)
   }
-  chosen: Chosen = frozen rows as shared {
-    choose(rows: shared, at: 1)
+  chosen: Chosen = frozen (rows) {
+    choose(rows: rows, at: 1)
   }
-  total: Int = frozen rows as shared {
-    shared[0][0] + shared[1][2]
+  total: Int = frozen (rows) {
+    rows[0][0] + rows[1][2]
   }
   mut fill: [][]Int = []
   mut round := 0

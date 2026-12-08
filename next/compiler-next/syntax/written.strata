@@ -120,8 +120,7 @@ pub type WrittenExpressionForm =
     pub body: WrittenExpression,
   }
   | WrittenFrozen {
-    pub value: WrittenExpression,
-    pub name: String,
+    pub inputs: []WrittenExpression,
     pub body: WrittenExpression,
   }
   | WrittenMock { pub mocked: WrittenExpression }

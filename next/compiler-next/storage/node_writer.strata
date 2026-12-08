@@ -655,7 +655,10 @@ fn write_expression(mut writer: Writer, expression: Expression) {
       put_head(mut writer, tag, typed)
       put(mut writer, value: inputs.len())
     },
-    Frozen { .. } => put_head(mut writer, tag, typed),
+    Frozen { inputs, .. } => {
+      put_head(mut writer, tag, typed)
+      put(mut writer, value: inputs.len())
+    },
     It => put_head(mut writer, tag, typed),
     Move { .. } => put_head(mut writer, tag, typed),
     SelfValue => put_head(mut writer, tag, typed),

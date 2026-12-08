@@ -411,7 +411,8 @@ pub fn variable(mut _state: State) -> Type {
 }
 
 /// Brings a local variable into scope. Refused when the name is already a
-/// local or an import (SPEC.md 5.3, no shadowing), or isn't in `snake_case`.
+/// local or an import (SPEC.md 5.3, no shadowing), or isn't in `snake_case`;
+/// a `frozen` block's name (`freezing`) is the frozen value of the local it names (SPEC.md 10.4).
 pub fn bind_local(
   mut state: State,
   position: Int,
@@ -419,9 +420,10 @@ pub fn bind_local(
   binder: Int,
   declared: Type,
   mutable, capability: Bool,
+  freezing: Bool = false,
 ) {
   if is_written_name(name) {
-    if find_local(state, name) is Some(_) {
+    if !freezing && find_local(state, name) is Some(_) {
       report(
         mut state,
         position,

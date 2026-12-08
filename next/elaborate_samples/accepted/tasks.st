@@ -123,10 +123,10 @@ fn in_arena(requests: List[List[Int]]) -> Int {
 }
 
 fn shared_routes(routes: List[String], connections: List[Int]) -> Int {
-  frozen routes as shared {
+  frozen (routes) {
     scope {
       tasks: List[Task[Int]] = [(spawn connection
-        + shared.len()) for connection in connections]
+        + routes.len()) for connection in connections]
       sum(await tasks)
     }
   }

@@ -639,9 +639,14 @@ fn random_form(mut source: Generator, depth: Int) -> ExpressionForm {
       body: random_expression(mut source, depth: below),
     }
   } else if which == 34 {
+    inputs := random_expressions(mut source, depth: below, most: 3)
+    mut bindings: []Pattern = []
+    for _ in inputs {
+      mut bindings.push(random_pattern(mut source, depth: below))
+    }
     Frozen {
-      value: random_expression(mut source, depth: below),
-      binding: random_pattern(mut source, depth: below),
+      inputs,
+      bindings,
       body: random_expression(mut source, depth: below),
     }
   } else if which == 35 {

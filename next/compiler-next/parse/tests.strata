@@ -599,3 +599,13 @@ test an_arena_names_its_inputs {
   assert same(left: "arena { 1 }", right: "arena () { 1 }")
   assert refused("arena (a.b) { 1 }") != ""
 }
+
+/// `frozen` names what it freezes (SPEC.md 10.4); the form with `as` is refused
+test frozen_names_what_it_freezes {
+  assert refused("frozen (routes, settings) { serve(routes, settings) }") == ""
+  assert refused("frozen { 1 }") == ""
+  assert same(left: "frozen { 1 }", right: "frozen () { 1 }")
+  assert refused("frozen routes as shared { 1 }").contains(
+    "names what it freezes",
+  )
+}
