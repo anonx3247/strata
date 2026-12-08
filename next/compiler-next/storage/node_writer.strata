@@ -196,7 +196,7 @@ pub fn write_nodes(mut writer: Writer, root: Node) {
 }
 
 /// Writes a `uint`; a value no `uint` holds is a problem.
-pub fn put[N: numbers.Integer](mut writer: Writer, value: N) {
+pub fn put[N: Integer](mut writer: Writer, value: N) {
   match u64(value.to_int()) {
     Ok(word) => write_unsigned(out: mut writer.out, value: word),
     Err(_) => {
