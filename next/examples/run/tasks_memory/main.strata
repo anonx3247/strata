@@ -2,15 +2,15 @@
 
 use std.io.Console
 
-fn squares(count: Int) -> []Int {
-  mut made: []Int = []
+fn squares(count: Int) -> List[Int] {
+  mut made: List[Int] = []
   for number in 0..count {
     mut made.push(number * number)
   }
   made
 }
 
-fn sum(_numbers: []Int) -> Int {
+fn sum(_numbers: List[Int]) -> Int {
   mut total := 0
   for number in _numbers {
     total += number
@@ -18,7 +18,7 @@ fn sum(_numbers: []Int) -> Int {
   total
 }
 
-fn longest(words: []String, at_least: Int) -> Int {
+fn longest(words: List[String], at_least: Int) -> Int {
   mut count := 0
   for word in words {
     if word.byte_len().to_int() >= at_least {
@@ -29,7 +29,7 @@ fn longest(words: []String, at_least: Int) -> Int {
 }
 
 fn main(cap console: Console) {
-  mut kept: []String = []
+  mut kept: List[String] = []
   mut served := 0
   for request in 0..50 {
     if request % 7 != 0 {
@@ -37,7 +37,7 @@ fn main(cap console: Console) {
         sum(squares(count: request))
       }
       if request % 10 == 0 {
-        made: Int = arena (request) {
+        made := arena (request) {
           squares(count: request).len()
         }
         mut kept.push(f"request {request}: {made} squares")
@@ -45,20 +45,18 @@ fn main(cap console: Console) {
     }
   }
   console.print(f"served {served}, kept {kept.len()}: {kept[0]}")
-  last: []Int = arena {
+  last: List[Int] = arena {
     made := squares(count: 10)
     [made[9], made[8]]
   }
   console.print(f"an arena's value: {last[0]} and {last[1]}")
   words := ["frozen", "values", "are", "read", "by", "any", "task"]
-  counts: []Int = frozen (words) {
+  counts: List[Int] = frozen (words) {
     scope {
-      tasks: []Task[Int] = [(spawn longest(words, at_least: size)) for size in [
-        3,
-        4,
-        5,
-        6,
-      ]]
+      tasks: List[Task[Int]] = [(spawn longest(
+        words: words,
+        at_least: size,
+      )) for size in [3, 4, 5, 6]]
       await tasks
     }
   }

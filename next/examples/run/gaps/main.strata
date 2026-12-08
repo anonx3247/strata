@@ -24,7 +24,7 @@ fn stored() -> Store {
   Store { ids }
 }
 
-fn first_word(_words: ([]String)?) -> String {
+fn first_word(_words: Option[List[String]]) -> String {
   if _words is Some(pieces) && pieces.len() > 0 {
     pieces[0]
   } else {
@@ -32,11 +32,11 @@ fn first_word(_words: ([]String)?) -> String {
   }
 }
 
-fn both_hold(left, right: Int?) -> Bool {
+fn both_hold(left, right: Option[Int]) -> Bool {
   left is Some(a) && right is Some(b) && a < b
 }
 
-fn first_pair(rows: [][]Int, wanted: Int) -> Int {
+fn first_pair(rows: List[List[Int]], wanted: Int) -> Int {
   mut found := -1
   mut seen := 0
   for row in rows {
@@ -51,7 +51,7 @@ fn first_pair(rows: [][]Int, wanted: Int) -> Int {
   found
 }
 
-fn countdown(_values: []Int) -> Int {
+fn countdown(_values: List[Int]) -> Int {
   mut rest := _values
   mut total := 0
   while rest.first() is Some(head) && head > 0 {
@@ -71,12 +71,12 @@ fn norm(_point: { x: Int, y: Int }) -> Int {
   }
 }
 
-type Scan = { pub starts: []Int, pub ends: []Int } where it.starts.len()
+type Scan = { pub starts: List[Int], pub ends: List[Int] } where it.starts.len()
   == it.ends.len()
 
 fn scanned(_count: Int) -> Scan {
-  mut starts: []Int = []
-  mut ends: []Int = []
+  mut starts: List[Int] = []
+  mut ends: List[Int] = []
   mut position := 0
   while position < _count
     invariant starts.len() == ends.len()

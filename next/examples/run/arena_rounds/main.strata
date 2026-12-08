@@ -7,7 +7,7 @@ fn lengths(rounds: Int) -> Int {
   mut round := 0
   while round < rounds {
     total += arena (round) {
-      mut rows: [][]String = []
+      mut rows: List[List[String]] = []
       mut at := 0
       while at < 50 {
         mut rows.push([f"row {at}", f"of {round}"])
@@ -27,8 +27,8 @@ fn lengths(rounds: Int) -> Int {
 fn first_long(rounds: Int) -> String {
   mut round := 0
   while round < rounds {
-    found: String = arena (round) {
-      mut names: []String = []
+    found := arena (round) {
+      mut names: List[String] = []
       mut at := 0
       while at < 50 {
         mut names.push(f"name {at * round}")
@@ -53,9 +53,9 @@ fn first_long(rounds: Int) -> String {
 fn rounds_until(limit: Int) -> Int {
   mut seen := 0
   mut round := 0
-  loop {
+  while true {
     seen += arena (round) {
-      mut names: []String = []
+      mut names: List[String] = []
       mut at := 0
       while at < 50 {
         mut names.push(f"name {at + round}")

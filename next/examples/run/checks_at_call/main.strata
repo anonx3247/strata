@@ -2,15 +2,16 @@
 
 use std.io.Console
 
-fn half(_n: Int where it % 2 == 0) -> Int {
+fn half(_n: Int) -> Int
+  requires _n % 2 == 0 {
   _n / 2
 }
 
-fn picked(xs: []Int, at: Int) -> Int {
+fn picked(xs: List[Int], at: Int) -> Int {
   xs[at]
 }
 
-fn first(xs: []Int) -> Int {
+fn first(xs: List[Int]) -> Int {
   if xs.len() > 0 {
     xs[0]
   } else {
