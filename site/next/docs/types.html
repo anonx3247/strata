@@ -60,8 +60,33 @@ along with <code>Bool</code>. We then have machine types for more performant cod
 <p>These bit lengths are useful for bit-packing records in Strata which are our next subject:</p>
 
 <h2 id="records">Records</h2>
-<p class="todo">[YOU: records, field defaults, pub fields]</p>
+<p>Records, also called structs in other languages, group
+a few values together giving them names, for example:</p>
 <pre class="strata">type Point = { x: f64 = 0.0, pub y: f64 = 0.0 }</pre>
+<aside><b>Note</b> Strata doesn't have classes, and instead will attach <code>methods</code> on such types
+through <code>contracts</code> (similar to Rust traits or Go interfaces), this allows separating
+data and functions.</aside>
+<p>Records like the one above are <em>named</em> records, and cannot be used interchangeably:</p>
+<pre class="strata">mut x := Point { x: 32.7, y: 9.2 }
+x = Pair { x: 22, y: 33.1 } // ERROR type mismatch</pre>
+<p>They can however be passed into functions which accept anonymous records:</p>
+<pre class="strata">fn point_like_print(cap console: Console, pt: { x, y: f64 }) {
+  console.print(f"x: {pt.x}, y: {pt.y}")
+}
+
+point_like_print(x)</pre>
+<p>We can also spread its arguments into function calls:</p>
+<pre class="strata">p := Point { x: 1.0, y: 1.0 }
+
+fn norm(x, y: f64) -> f64 {
+  sqrt(x**2 + y**2)
+}
+
+norm(...p) // spreads out to norm(x: p.x, y: p.y)</pre>
+<p>But both of the above functions would fail however as <code>Point</code>'s <code>x</code> variable is private.</p>
+<p>This means it can only be read within a method on a contract, but it cannot be read
+directly like <code>p.x</code>.</p>
+
 <h2 id="sums">Sums</h2>
 <p class="todo">[YOU: sums and their members; match]</p>
 <pre class="strata">type Shape =
