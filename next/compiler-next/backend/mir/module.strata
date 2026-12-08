@@ -222,12 +222,46 @@ pub type Routine = {
   pub uncounted: Set[usize] = Set {},
 }
 
-/// A C function the program calls. What it gives is a plain word: code that knows the word holds a count says so with a `Take`.
+/// A C function the program calls. What it gives is a plain word: code that knows the word holds a count says so with a `Take`. With a `crossing`, `name` is a routine taking and giving words that converts them to and from the C types of the function `crossing.symbol` (SPEC.md 11.1); without one, `name` is the C function, which takes and gives words.
 pub type ForeignFunction = {
   pub name: String,
   pub parameters: []ValueType,
   pub result: ValueType,
+  pub crossing: Crossing?,
 }
+
+/// A C scalar type, as a foreign function's parameter or result has it.
+pub type CScalar =
+  /// `int8_t` … `uint64_t`: `bits` of 8, 16, 32 or 64; read back sign-extended when `signed`.
+  | CInteger { bits: u8, signed: Bool }
+  /// `_Float16`, `float` or `double`: `bits` of 16, 32 or 64.
+  | CFloat { bits: u8 }
+  /// `__bf16`.
+  | CBrainFloat
+  /// `bool`.
+  | CBoolean
+  /// Any pointer.
+  | CPointer
+
+/// How one word crosses to a C function, or comes back from it.
+pub type CPassing =
+  /// The word converted to the scalar.
+  | ByValue(CScalar)
+  /// The word is the address of a word slot: C gets a pointer to a scalar copied from the slot, copied back after the call (a `mut` parameter).
+  | ThroughSlot(CScalar)
+  /// Nothing: a `void` result, which gives the word 0.
+  | NoValue
+
+/// The C signature a foreign routine converts words to: one passing for each word it takes.
+pub type Crossing = {
+  pub symbol: String,
+  pub parameters: []CPassing,
+  pub result: CPassing,
+}
+
+/// A crossing passes nothing through a slot as its result.
+law result_is_no_slot(crossing: Crossing)
+  holds !(crossing.result is ThroughSlot(_))
 
 /// A whole program. `entry` names the function `main` runs: it takes nothing and gives a word, the exit code.
 pub type Program = {

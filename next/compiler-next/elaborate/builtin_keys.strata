@@ -45,6 +45,10 @@ pub type CoreKeys = {
   pub ok: Key,
   pub err: Key,
   pub string: Key,
+  /// `CString`, a text C reads NUL-terminated (SPEC.md 12.11).
+  pub c_string: Key,
+  /// `ForeignError`, the error of an extern returning a `Result` (SPEC.md 12.11).
+  pub foreign_error: Key,
   pub list: Key,
   pub dict: Key,
   pub set: Key,
@@ -253,6 +257,18 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
   ok := lookup(world: _world, module: "types", name: "Ok", mut missing)
   err := lookup(world: _world, module: "types", name: "Err", mut missing)
   string := lookup(world: _world, module: "text", name: "String", mut missing)
+  c_string := lookup(
+    world: _world,
+    module: "foreign",
+    name: "CString",
+    mut missing,
+  )
+  foreign_error := lookup(
+    world: _world,
+    module: "foreign",
+    name: "ForeignError",
+    mut missing,
+  )
   list := lookup(
     world: _world,
     module: "collections",
@@ -452,6 +468,8 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
     ok,
     err,
     string,
+    c_string,
+    foreign_error,
     list,
     dict,
     set,

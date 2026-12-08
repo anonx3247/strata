@@ -1,0 +1,11 @@
+abs 5, atoi -42, strlen 5
+strerror No such file or directory
+unset None
+cbrt 3.0, cbrtf 2.0
+log 1 is 0.0
+error NotFinite
+frexp 0.5 4
+written by C
+no file
+closed 0
+slept 0

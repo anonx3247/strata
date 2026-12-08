@@ -2902,7 +2902,7 @@ extern c blocking fn sqlite3_step(statement: Statement) -> s32
 | `Option[H]` of a handle | a pointer that may be `NULL` |
 | `String`, `[..]u8` (a parameter) | two parameters: `const uint8_t *`, `size_t` |
 | `CString` (a parameter) | `const char *`, NUL-terminated |
-| `CString` (a result) | `const char *`, copied at once |
+| `CString` (a result) | `const char *`, copied at once; `NULL` or bytes that aren't UTF-8 give `Err` (`NullString`, `NotUtf8`) when the extern returns a `Result`, and are a panic otherwise; a string that may be absent is an `Option[CString]`, `None` for `NULL` |
 | `mut x: T` | a pointer to `T`, copied in and back out |
 | `Array[T]` or `Array[T, n]` (a parameter) | a pointer to its first element; its length is another parameter, tied to it by a `requires` (`requires n == len(a)`) proven at each call. Bindings generated from a header add that `requires` when the header names the length parameter. Only here is an array a bare pointer: inside Strata an array always knows its length, and every index is checked or proven against it |
 | `Result[T, ForeignError]` (a result) | `T`, with C++'s exceptions caught by a wrapper the compiler generates and given as `Err` |
@@ -3217,7 +3217,7 @@ contract Hash: Eq {
 - `Ptr`, a pointer C made; a handle type is `distinct type H = Ptr` (section 11.1).
 - `CString` is `String where !it.contains("\0")`.
 - **Number sums** (user, 2026-12-07), bounds read as one member each (section 6.7): `MachineInteger` is `Signed[_] | Unsigned[_] | usize`, `MachineScalar` is `MachineInteger | f16 | f32 | f64 | bf16`; `Scalar` is `MachineScalar | Int | Real`; `Machine` is `MachineScalar | Bool`, C's scalar types; array elements are meant to be `Plain` (section 6.7).
-- `ForeignError = { code: s32, message: String }`, the error of an extern that returns `Result[T, ForeignError]`.
+- `ForeignError = NotFinite | NullString | NotUtf8 { at: usize } | Thrown { code: s32, message: String }`, the error of an extern that returns `Result[T, ForeignError]` (user, 2026-12-08).
 
 ### 12.12 The runtime module
 

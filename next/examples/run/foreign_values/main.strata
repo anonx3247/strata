@@ -1,0 +1,65 @@
+//! Values crossing to C and back (SPEC.md 11.1): numbers of each width, floats, strings as (pointer, length), `CString`, handles, `Option` of a handle, `mut` parameters and `Result[T, ForeignError]`.
+
+use std.io.Console
+
+/// A C `FILE *`.
+distinct type File = Ptr
+
+extern c pure fn abs(_value: s32) -> s32
+
+extern c fn atoi(_text: CString) -> s32
+
+extern c pure fn strlen(_text: CString) -> u64
+
+extern c pure fn strerror(_code: s32) -> CString
+
+extern c fn getenv(_name: CString) -> Option[CString]
+
+extern c pure fn cbrt(_value: f64) -> f64
+
+extern c pure fn cbrtf(_value: f32) -> f32
+
+extern c pure fn log(_value: f64) -> Result[f64, ForeignError]
+
+extern c pure fn frexp(value: f64, mut exponent: s32) -> f64
+
+extern c fn write(descriptor: s32, text: String) -> s64
+
+extern c fn fopen(path, mode: CString) -> Option[File]
+
+extern c fn fclose(_file: File) -> s32
+
+extern c blocking fn usleep(_microseconds: u32) -> s32
+
+fn main(cap console: Console) {
+  console.print(f"abs {abs(-5)}, atoi {atoi("-42")}, strlen {strlen("hello")}")
+  console.print(f"strerror {strerror(2)}")
+  console.print(f"unset {getenv("STRATA_SURELY_UNSET_VARIABLE")}")
+  console.print(f"cbrt {cbrt(27.0)}, cbrtf {cbrtf(8.0)}")
+  match log(1.0) {
+    Ok(value) => console.print(f"log 1 is {value}"),
+    Err(problem) => console.print(f"error {problem}"),
+  }
+  match log(0.0) {
+    Ok(value) => console.print(f"log 0 is {value}"),
+    Err(problem) => console.print(f"error {problem}"),
+  }
+  mut exponent: s32 = 0
+  fraction := frexp(value: 8.0, mut exponent)
+  console.print(f"frexp {fraction} {exponent}")
+  _ := write(descriptor: 1, text: "written by C\n")
+  match fopen(path: "/nonexistent/file", mode: "r") {
+    Some(file) => {
+      _ := fclose(file)
+      console.print("opened")
+    },
+    None => console.print("no file"),
+  }
+  match fopen(path: "/dev/null", mode: "r") {
+    Some(file) => {
+      console.print(f"closed {fclose(file)}")
+    },
+    None => console.print("no /dev/null"),
+  }
+  console.print(f"slept {usleep(1000)}")
+}

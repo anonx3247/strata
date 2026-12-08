@@ -2260,9 +2260,12 @@ fn check_impl(
 
 /// Whether a value of a type crosses to C (SPEC.md 11.1): machine integers,
 /// floats, `Bool`, a `distinct` type (a handle), an `Option` of one, a
-/// `String` as a parameter, `()` and a `Result` as a result, and a record
-/// whose fields all cross.
+/// `CString`, a `String` as a parameter, `()` and a `Result[T, ForeignError]`
+/// as a result, and a record whose fields all cross.
 fn crosses(state: State, declared: Type, is_result: Bool) -> Bool {
+  if names_key(state, declared, key: state.core.c_string) {
+    return true
+  }
   match types.head(solver: state.solver, world: state.world, declared) {
     TypeNamed { key, arguments } => {
       if integer_type(
@@ -2288,6 +2291,11 @@ fn crosses(state: State, declared: Type, is_result: Bool) -> Bool {
             declared: arguments.get(0) or declared,
             is_result: true,
           )
+          && names_key(
+            state,
+            declared: arguments.get(1) or declared,
+            key: state.core.foreign_error,
+          )
       }
       match state.world.types.get(key) {
         Some(info) => match info.shape {
@@ -2305,6 +2313,14 @@ fn crosses(state: State, declared: Type, is_result: Bool) -> Bool {
       && fields.all(
         field -> crosses(state, declared: field.type_, is_result: false),
       ),
+    _ => false,
+  }
+}
+
+/// Whether a type is the named type `key`, before any alias of it is read through.
+fn names_key(state: State, declared: Type, key: Key) -> Bool {
+  match types.resolve(solver: state.solver, declared) {
+    TypeNamed { key: named, .. } => named == key,
     _ => false,
   }
 }
