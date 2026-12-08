@@ -113,11 +113,10 @@ fn fastest(primary, mirror: List[Int], timeout: Deadline) -> Int {
 fn in_arena(requests: List[List[Int]]) -> Int {
   mut served := 0
   for request in requests {
-    arena {
-      if request.len() == 0 {
-        continue
+    if request.len() > 0 {
+      served += arena (request) {
+        sum(request)
       }
-      served += sum(request)
     }
   }
   served

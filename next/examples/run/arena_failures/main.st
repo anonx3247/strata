@@ -8,15 +8,16 @@ fn main(cap console: Console, cap files: Files) {
   mut longest := 0
   mut round := 0
   while round < 3000 {
-    arena {
+    length := arena (files, round) {
       match files.read(f"/nonexistent/{round}") {
-        Ok(text) => {},
-        Err(problem) => {
-          failures += 1
-          if problem.message.byte_len() > longest {
-            longest = problem.message.byte_len()
-          }
-        },
+        Ok(_) => -1,
+        Err(problem) => problem.message.byte_len(),
+      }
+    }
+    if length >= 0 {
+      failures += 1
+      if length > longest {
+        longest = length
       }
     }
     round += 1

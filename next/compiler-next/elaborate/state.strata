@@ -66,7 +66,7 @@ pub type State = {
   pub scopes: Int, // the `scope` blocks, task bodies and arenas open around the code at hand
   pub task_depth: Int,
   pub loops_around_task: Int, // the loops open around the innermost task's body, where it was spawned
-  pub arenas: Int,
+  pub arenas: []OpenArena, // the arenas open around the code at hand, the outermost first
   pub frozen_names: []FrozenName, // the names `frozen … as name` binds, each with the scopes open where it was bound
   pub linear: []Linear, // the values that are closed or moved once: what each path does with them is followed
   pub lambda_scopes: Int, // the scopes open where the innermost lambda starts, whether a task was spawned in its body into a scope around it, and whether the lambda at hand is an argument of a call
@@ -80,6 +80,9 @@ pub type State = {
   pub current_task: Int,
   pub lent: []Lent,
 }
+
+/// An arena open around the code (SPEC.md 10.3): the binders its inputs name, and the `scope` blocks open where it starts.
+pub type OpenArena = { pub inputs: []Int, pub scopes: Int }
 
 /// A name a `frozen` block binds: it can't leave the block.
 pub type FrozenName = { pub binder: Int, pub scopes: Int }
@@ -142,6 +145,7 @@ pub type LocalBinding = {
   pub narrowing: Bool,
   pub task: Int, // how many task bodies and how many `scope` blocks enclosed the binder
   pub scopes: Int,
+  pub arenas_around: Int, // how many arenas enclosed the binder
 }
 
 /// An integer literal whose type was not known where it stood: checked once
@@ -228,7 +232,7 @@ pub fn new_state(
     scopes: 0,
     task_depth: 0,
     loops_around_task: 0,
-    arenas: 0,
+    arenas: [],
     frozen_names: [],
     linear: [],
     lambda_scopes: 0,
@@ -273,7 +277,7 @@ pub fn begin_definition(mut state: State, id: Id) {
   state.scopes = 0
   state.task_depth = 0
   state.loops_around_task = 0
-  state.arenas = 0
+  state.arenas = []
   state.frozen_names = []
   state.linear = []
   state.lambda_scopes = 0
@@ -450,6 +454,7 @@ pub fn bind_local(
     narrowing: false,
     task: state.task_depth,
     scopes: state.scopes,
+    arenas_around: state.arenas.len(),
   }
   mut state.locals.push(value)
 }

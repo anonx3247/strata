@@ -36,7 +36,7 @@ Tasks (SPEC.md 9, 10.3 to 10.5) run through `next/runtime/tasks.c` and the lower
 - **Arenas** (10.3): built today is the earlier form, not the sealed arena of SPEC 10.3 (user, 2026-12-04, #937). An arena is a heap inside its task's, with the same counting as anywhere: it holds each outer `mut` variable its body names once more while it runs, copies its result and changed outer variables out at its end, and a `return` copies its value out of each arena it leaves. #929 tallies a block in the heap it is in; #947 keeps a failed call's reason out of every heap.
   The sealed arena to build (L3, after L2), one PR each:
   1. (built) grammar and tree: `arena (a, b, …) { body }`, `Arena { inputs, body }`, printer and round trip; `arena { … }` when there are no inputs;
-  2. the checker: the body sees only its inputs (read-only), constants and functions; it refuses an outer assignment, a `Shared` change, a send, a `spawn` that outlives the body, and `return`/`break`/`continue` leaving it, naming each;
+  2. (built) the checker: the body sees only its inputs (read-only), constants and functions; it refuses an outer assignment, a `Shared` change, a send, a `spawn` that outlives the body, and `return`/`break`/`continue` leaving it, naming each;
   3. lowering: no `Dup` or `Drop` of a block made in the arena (`arena_counts_nothing`); inputs read uncounted; one free of the region at the end;
   4. updates in place by a bit per block, set when made and cleared when a second place takes it (later: held-once proven statically, as outside arenas);
   5. the deep copy of the result into the task's heap, a block reached twice copied once;
