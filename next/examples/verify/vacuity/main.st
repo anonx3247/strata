@@ -9,9 +9,9 @@ pub fn larger(a, b: Int) -> Int
 }
 
 /// A count of bytes.
-pub fn counted(text: String) -> usize
+pub fn counted(text: String) -> Natural
   ensures it >= 0 || text.byte_len() >= 0 {
-  text.byte_len()
+  text.byte_len().to_int()
 }
 
 /// A number, however large.
@@ -27,6 +27,6 @@ pub fn grown(mut xs: []Int)
 }
 
 fn main() {
-  mut xs := [larger(a: 1, b: 2), counted(text: "ab").to_int(), clamped(n: 3)]
+  mut xs := [larger(a: 1, b: 2), counted(text: "ab"), clamped(n: 3)]
   grown(mut xs)
 }
