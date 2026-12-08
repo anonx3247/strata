@@ -54,13 +54,6 @@ pub fn order_of[T](left, right: T) -> s64 {
   ?primitive
 }
 
-extern c fn strata_int_order(left, right: s64) -> s64 where -1 <= it <= 1
-
-/// The order of two integers: -1, 0 or 1.
-pub fn runtime_int_order(left, right: s64) -> s64 {
-  strata_int_order(left, right)
-}
-
 extern c fn strata_word_order(left, right: s64) -> s64 where -1 <= it <= 1
 
 /// The order of two plain words: -1, 0 or 1.
@@ -189,19 +182,6 @@ pub fn runtime_write(
   length: s64 where it >= 0,
 ) -> s64 {
   strata_write(descriptor, address, length)
-}
-
-extern c fn strata_integer_pow(base, exponent, bits_, signed: s64) -> s64
-
-pub fn runtime_integer_pow(base, exponent, bits_, signed: s64) -> s64 {
-  strata_integer_pow(base, exponent, bits_, signed)
-}
-
-extern c fn strata_integer_text(value, signed: s64) -> s64
-
-/// An integer's decimal text.
-pub fn runtime_integer_text(value, signed: s64) -> s64 {
-  strata_integer_text(value, signed)
 }
 
 extern c pure fn strata_text_address(_text: s64) -> s64
@@ -384,27 +364,6 @@ extern c fn strata_make_folder(_path: s64) -> s64
 /// Makes a folder and the missing ones above it: 1, or 0.
 pub fn runtime_make_folder(_path: s64) -> s64 {
   strata_make_folder(_path)
-}
-
-extern c fn strata_int_word(_value: s64) -> s64
-
-/// The word of an `Int` that fits 64 bits; a panic for one that doesn't.
-pub fn int_word(_value: Int) -> s64 {
-  strata_int_word(word_of(_value))
-}
-
-extern c fn strata_int_from_word(value, signed: s64) -> s64
-
-/// The `Int` of a signed word.
-pub fn int_of(_word: s64) -> Int {
-  owned_of(strata_int_from_word(value: _word, signed: 1))
-}
-
-extern c fn strata_int_text(_value: s64) -> s64
-
-/// An `Int`'s decimal text.
-pub fn runtime_int_text(_value: s64) -> s64 {
-  strata_int_text(_value)
 }
 
 extern c fn strata_utf8_fault(_text: s64) -> s64 where it >= -1
@@ -726,23 +685,9 @@ pub fn copy_routine_of[T](_value: T) -> s64 {
 /// The bound on every address, length, capacity and count the runtime gives: 2^48 on arm64, the part of a 64-bit address space a program's memory lies in. Contracts name it and never repeat the number. It becomes a choice by architecture, made while compiling, when compile-time evaluation exists.
 pub let memory_bound: s64 = 281474976710656
 
-extern c fn strata_int_low_word(_value: s64) -> s64
-
-/// The low 64 bits of an `Int` of any size, in two's complement.
-pub fn int_low_word(_value: Int) -> s64 {
-  strata_int_low_word(word_of(_value))
-}
-
 /// A value its place lends: a function whose result is `lent(…)` gives the caller a word an argument holds, with no holder of its own. The backend gives its code.
 pub fn lent[T](_value: T) -> T {
   _value
-}
-
-extern c fn strata_int_bit_length(_value: s64) -> s64
-
-/// The number of bits of an integer's magnitude: 0 for 0.
-pub fn int_bit_length(_value: Int) -> s64 {
-  strata_int_bit_length(word_of(_value))
 }
 
 /// The sum of the doubles two words hold, as the word of the exact sum rounded to a double. The backend gives its code: one instruction.

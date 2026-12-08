@@ -1,13 +1,14 @@
 //! The numbers: `Int`, `Real`, the machine integers and the floats, their arithmetic, the conversions between them, and the refinements of `Int` (SPEC.md 12.2, 12.4).
-//! Each integer operation is a `?primitive` the backend lowers to a call of the C runtime, which panics when a result is outside its type. The floats and `Real` have no code yet. Until `Int` has any size, a backend holds it in 64 bits and panics past them.
+//! Each integer operation is a `?primitive` the backend lowers: inline code for a machine integer, and for an `Int` inline code on small words with a call of this module's limb arithmetic (`int_add` and the rest) for the others.
 
 use runtime.{
   word_of,
   value_of,
-  int_of,
-  int_word,
-  int_low_word,
-  int_bit_length,
+  owned_of,
+  runtime_allocate,
+  runtime_load,
+  runtime_store,
+  runtime_hash_mix,
   double_add,
   double_sub,
   double_mul,
@@ -2421,4 +2422,860 @@ impl Eq for f64 {
   fn eq(self, other: f64) -> Bool {
     word_of(self) == word_of(other)
   }
+}
+
+/// An `Int` as a sign and a magnitude: limbs of 64 bits, least significant first. The word of an `Int` is either small, its low bit set and the integer from -2^62 to 2^62 - 1 in its other 63 bits, or the address of a block: a header word, 1 when negative, the count of 32-bit halves the limbs take up to the last half that is not 0, then the limbs, the last one not 0. An integer a small word holds is always held so, so that equal integers of that size are equal words.
+pub type SignedLimbs = { pub negative: Bool, pub limbs: []u64 }
+
+/// SPEC.md 12.4: Euclidean division, `a == b * (a / b) + a % b` with `0 <= a % b < |b|`.
+law euclidean_division(a: Int, b: NonZero)
+  holds a == b * (a / b) + a % b && 0 <= a % b && a % b < b.abs()
+
+/// An integer's limbs give it back.
+law limbs_round_trip(a: Int)
+  holds int_of_limbs(int_limbs(a)) == a
+
+/// An integer's decimal text reads back as the integer.
+law text_round_trip(a: Int)
+  holds f"{a}".parse_int() == Some(a)
+
+/// A limb with its low 32 bits set.
+fn low_half_mask() -> u64 {
+  4294967295
+}
+
+/// 2^62: the magnitude past which a positive integer is not small.
+fn small_bound() -> u64 {
+  4611686018427387904
+}
+
+/// The limb with every bit set.
+fn all_ones() -> u64 {
+  18446744073709551615
+}
+
+/// `-word`, keeping the low 64 bits: the least word is its own negation.
+fn negated_word(_word: s64) -> s64 {
+  zero: s64 = 0
+  zero.wrapping_sub(_word)
+}
+
+/// A list index as a `u64`.
+fn limb_index(_at: usize) -> u64 {
+  value_of(word_of(_at))
+}
+
+/// A machine word as the `u64` of the same bits.
+fn limb_bits(_word: s64) -> u64 {
+  value_of(_word)
+}
+
+/// A `u64` as the machine word of the same bits.
+fn word_of_bits(_bits: u64) -> s64 {
+  word_of(_bits)
+}
+
+/// The sign and limbs of an integer.
+pub fn int_limbs(_value: Int) -> SignedLimbs {
+  given := word_of(_value)
+  mut limbs: []u64 = []
+  if given & 1 == 1 {
+    small := given >> 1
+    if small != 0 {
+      mut limbs.push(limb_bits(if small < 0 {
+        -small
+      } else {
+        small
+      }))
+    }
+    return SignedLimbs { negative: small < 0, limbs }
+  }
+  count := (runtime_load(address: given, offset: 2) + 1) / 2
+  mut at: s64 = 0
+  while at < count {
+    mut limbs.push(limb_bits(runtime_load(address: given, offset: 3 + at)))
+    at += 1
+  }
+  SignedLimbs { negative: runtime_load(address: given, offset: 1) == 1, limbs }
+}
+
+/// The integer of a sign and limbs, which may end in zeros.
+pub fn int_of_limbs(_form: SignedLimbs) -> Int {
+  owned_of(word_of_limbs(negative: _form.negative, limbs: _form.limbs))
+}
+
+/// The number of limbs up to the last that is not 0.
+fn significant(_limbs: []u64) -> usize {
+  mut count := _limbs.len()
+  while count > 0 && (_limbs.get(count - 1) or 0) == 0 {
+    count -= 1
+  }
+  count
+}
+
+/// The word of the integer of a sign and limbs, which may end in zeros: a small word when it fits one, else a new block.
+fn word_of_limbs(negative: Bool, limbs: []u64) -> s64 {
+  count := significant(limbs)
+  if count == 0 {
+    return 1
+  }
+  if count == 1 {
+    magnitude := limbs.get(0) or 0
+    if magnitude < small_bound() || negative && magnitude == small_bound() {
+      size := word_of_bits(magnitude)
+      small := if negative {
+        0 - size
+      } else {
+        size
+      }
+      return small * 2 + 1
+    }
+  }
+  words := word_of(count)
+  block := runtime_allocate(3 + words)
+  _ := runtime_store(address: block, offset: 1, value: if negative {
+    1
+  } else {
+    0
+  })
+  top := limbs.get(count - 1) or 0
+  halves := if top >> 32 == 0 {
+    words * 2 - 1
+  } else {
+    words * 2
+  }
+  _ := runtime_store(address: block, offset: 2, value: halves)
+  mut at: usize = 0
+  while at < count {
+    _ := runtime_store(
+      address: block,
+      offset: 3 + word_of(at),
+      value: word_of_bits(limbs.get(at) or 0),
+    )
+    at += 1
+  }
+  block
+}
+
+/// -1, 0 or 1: the order of two magnitudes without trailing zeros.
+fn compare_magnitudes(left, right: []u64) -> s64 {
+  if left.len() != right.len() {
+    return if left.len() < right.len() {
+      -1
+    } else {
+      1
+    }
+  }
+  mut at := left.len()
+  while at > 0 {
+    at -= 1
+    a := left.get(at) or 0
+    b := right.get(at) or 0
+    if a != b {
+      return if a < b {
+        -1
+      } else {
+        1
+      }
+    }
+  }
+  0
+}
+
+/// The sum of two magnitudes.
+fn add_magnitudes(left, right: []u64) -> []u64 {
+  mut sum: []u64 = []
+  mut carry: u64 = 0
+  longest := if left.len() > right.len() {
+    left.len()
+  } else {
+    right.len()
+  }
+  mut at: usize = 0
+  while at < longest {
+    a := left.get(at) or 0
+    partial := a.wrapping_add(right.get(at) or 0)
+    total := partial.wrapping_add(carry)
+    carry = if partial < a || total < partial {
+      1
+    } else {
+      0
+    }
+    mut sum.push(total)
+    at += 1
+  }
+  if carry == 1 {
+    mut sum.push(1)
+  }
+  sum
+}
+
+/// The difference of two magnitudes, the left one not the smaller.
+fn subtract_magnitudes(left, right: []u64) -> []u64 {
+  mut difference: []u64 = []
+  mut borrow: u64 = 0
+  mut at: usize = 0
+  while at < left.len() {
+    a := left.get(at) or 0
+    b := right.get(at) or 0
+    partial := a.wrapping_sub(b)
+    total := partial.wrapping_sub(borrow)
+    borrow = if a < b || partial < borrow {
+      1
+    } else {
+      0
+    }
+    mut difference.push(total)
+    at += 1
+  }
+  difference.take(significant(difference))
+}
+
+/// The low and high limbs of the product of two limbs, from their 32-bit halves.
+fn limb_product(left, right: u64) -> (u64, u64) {
+  mask := low_half_mask()
+  left_low := left & mask
+  left_high := left >> 32
+  right_low := right & mask
+  right_high := right >> 32
+  lows := left_low * right_low
+  crossed := left_low * right_high
+  crossed_back := left_high * right_low
+  highs := left_high * right_high
+  middle := (lows >> 32) + (crossed & mask) + (crossed_back & mask)
+  low := (middle << 32) | (lows & mask)
+  high := highs + (crossed >> 32) + (crossed_back >> 32) + (middle >> 32)
+  (low, high)
+}
+
+/// The product of two magnitudes, limb by limb.
+fn multiply_magnitudes(left, right: []u64) -> []u64 {
+  mut product: []u64 = []
+  mut at: usize = 0
+  while at < left.len() + right.len() {
+    mut product.push(0)
+    at += 1
+  }
+  mut row: usize = 0
+  while row < left.len() {
+    a := left.get(row) or 0
+    mut carry: u64 = 0
+    mut column: usize = 0
+    while column < right.len() {
+      (low, high) := limb_product(left: a, right: right.get(column) or 0)
+      place := row + column
+      first := low.wrapping_add(product.get(place) or 0)
+      second := first.wrapping_add(carry)
+      mut carried: u64 = high
+      if first < low {
+        carried += 1
+      }
+      if second < first {
+        carried += 1
+      }
+      mut product.put(index: place, item: second)
+      carry = carried
+      column += 1
+    }
+    mut product.put(index: row + right.len(), item: carry)
+    row += 1
+  }
+  product.take(significant(product))
+}
+
+/// The quotient and remainder of a magnitude by a divisor from 1 to 2^32 - 1, half a limb at a time.
+fn divide_by_half_limb(left: []u64, divisor: u64) -> ([]u64, u64) {
+  mask := low_half_mask()
+  mut quotient: []u64 = left
+  mut rest: u64 = 0
+  mut at := left.len()
+  while at > 0 {
+    at -= 1
+    limb := left.get(at) or 0
+    upper := (rest << 32) | (limb >> 32)
+    upper_quotient := upper / divisor
+    rest = upper % divisor
+    lower := (rest << 32) | (limb & mask)
+    lower_quotient := lower / divisor
+    rest = lower % divisor
+    mut quotient.put(index: at, item: (upper_quotient << 32) | lower_quotient)
+  }
+  (quotient.take(significant(quotient)), rest)
+}
+
+/// The quotient and remainder of two magnitudes, the divisor not 0: one bit of the quotient at a time.
+fn divide_magnitudes(left, right: []u64) -> ([]u64, []u64) {
+  if right.len() == 1 && (right.get(0) or 0) <= low_half_mask() {
+    (quotient, rest) := divide_by_half_limb(left, divisor: right.get(0) or 1)
+    remainder: []u64 = if rest == 0 {
+      []
+    } else {
+      [rest]
+    }
+    return (quotient, remainder)
+  }
+  if compare_magnitudes(left: left, right: right) < 0 {
+    return ([], left)
+  }
+  mut quotient: []u64 = []
+  for _ in left {
+    mut quotient.push(0)
+  }
+  mut remainder: []u64 = []
+  mut limb := left.len()
+  while limb > 0 {
+    limb -= 1
+    word := left.get(limb) or 0
+    mut bit: u64 = 64
+    while bit > 0 {
+      bit -= 1
+      remainder = shifted_left(remainder, places: 1)
+      if (word >> bit) & 1 == 1 {
+        if remainder.len() == 0 {
+          mut remainder.push(1)
+        } else {
+          lowest := (remainder.get(0) or 0) | 1
+          mut remainder.put(index: 0, item: lowest)
+        }
+      }
+      if compare_magnitudes(left: remainder, right) >= 0 {
+        remainder = subtract_magnitudes(left: remainder, right)
+        set := (quotient.get(limb) or 0) | (1 << bit)
+        mut quotient.put(index: limb, item: set)
+      }
+    }
+  }
+  (quotient.take(significant(quotient)), remainder)
+}
+
+/// A magnitude times 2^places.
+fn shifted_left(_limbs: []u64, places: u64) -> []u64 {
+  if _limbs.len() == 0 {
+    return []
+  }
+  whole := places / 64
+  part := places % 64
+  mut moved: []u64 = []
+  mut at: u64 = 0
+  while at < whole {
+    mut moved.push(0)
+    at += 1
+  }
+  mut carry: u64 = 0
+  for limb in _limbs {
+    mut moved.push((limb << part) | carry)
+    carry = if part == 0 {
+      0
+    } else {
+      limb >> (64 - part)
+    }
+  }
+  if carry != 0 {
+    mut moved.push(carry)
+  }
+  moved
+}
+
+/// A magnitude divided by 2^places, rounded toward 0, and whether a bit that was set was dropped.
+fn shifted_right(_limbs: []u64, places: u64) -> ([]u64, Bool) {
+  whole := places / 64
+  part := places % 64
+  mut moved: []u64 = []
+  mut dropped := false
+  mut at: usize = 0
+  for limb in _limbs {
+    index := limb_index(at)
+    if index < whole {
+      dropped = dropped || limb != 0
+    } else {
+      if part != 0 && limb & ((1 << part) - 1) != 0 && index == whole {
+        dropped = true
+      }
+      next := _limbs.get(at + 1) or 0
+      above := if part == 0 {
+        0
+      } else {
+        next << (64 - part)
+      }
+      mut moved.push((limb >> part) | above)
+    }
+    at += 1
+  }
+  (moved.take(significant(moved)), dropped)
+}
+
+/// The integer of a sign and a magnitude: 0 is never negative.
+fn signed_int(negative: Bool, limbs: []u64) -> Int {
+  owned_of(word_of_limbs(negative, limbs))
+}
+
+/// Whether both words are small.
+fn both_small(left, right: s64) -> Bool {
+  left & right & 1 == 1
+}
+
+/// The integer of a word that is in the range of a small one.
+fn small_int(_value: s64) -> Int {
+  value_of(_value * 2 + 1)
+}
+
+/// `left + right`.
+pub fn int_add(left, right: Int) -> Int {
+  a := int_limbs(left)
+  b := int_limbs(right)
+  signed_sum(a: a, b: b)
+}
+
+/// The sum of two signed magnitudes.
+fn signed_sum(a, b: SignedLimbs) -> Int {
+  if a.negative == b.negative {
+    return signed_int(negative: a.negative, limbs: add_magnitudes(left: a.limbs, right: b.limbs))
+  }
+  order := compare_magnitudes(left: a.limbs, right: b.limbs)
+  if order >= 0 {
+    signed_int(
+      negative: a.negative,
+      limbs: subtract_magnitudes(left: a.limbs, right: b.limbs),
+    )
+  } else {
+    signed_int(
+      negative: b.negative,
+      limbs: subtract_magnitudes(left: b.limbs, right: a.limbs),
+    )
+  }
+}
+
+/// `left - right`.
+pub fn int_subtract(left, right: Int) -> Int {
+  b := int_limbs(right)
+  signed_sum(
+    a: int_limbs(left),
+    b: SignedLimbs { negative: !b.negative, limbs: b.limbs },
+  )
+}
+
+/// `left * right`.
+pub fn int_multiply(left, right: Int) -> Int {
+  a := int_limbs(left)
+  b := int_limbs(right)
+  signed_int(
+    negative: a.negative != b.negative,
+    limbs: multiply_magnitudes(left: a.limbs, right: b.limbs),
+  )
+}
+
+/// The Euclidean quotient and remainder: `left == right * quotient + remainder` with `0 <= remainder < |right|`. A divisor of 0 panics.
+fn euclidean_parts(left, right: Int) -> (Int, Int) {
+  if word_of(right) == 1 {
+    panic("a division by zero")
+  }
+  a := int_limbs(left)
+  b := int_limbs(right)
+  (whole, rest) := divide_magnitudes(left: a.limbs, right: b.limbs)
+  if a.negative && rest.len() > 0 {
+    (
+      signed_int(negative: !b.negative, limbs: add_magnitudes(left: whole, right: [1])),
+      signed_int(negative: false, limbs: subtract_magnitudes(left: b.limbs, right: rest)),
+    )
+  } else {
+    (
+      signed_int(negative: a.negative != b.negative, limbs: whole),
+      signed_int(negative: false, limbs: rest),
+    )
+  }
+}
+
+/// `left / right`, Euclidean.
+pub fn int_divide(left, right: Int) -> Int {
+  given := word_of(left)
+  divisor := word_of(right)
+  if both_small(left: given, right: divisor) && divisor != 1 {
+    a := given >> 1
+    b := divisor >> 1
+    if a != -4611686018427387904 || b != -1 {
+      mut quotient := a / b
+      if a % b < 0 {
+        quotient = if b > 0 {
+          quotient - 1
+        } else {
+          quotient + 1
+        }
+      }
+      return small_int(quotient)
+    }
+  }
+  (quotient, _) := euclidean_parts(left, right)
+  quotient
+}
+
+/// `left % right`, Euclidean: never negative.
+pub fn int_remainder(left, right: Int) -> Int {
+  given := word_of(left)
+  divisor := word_of(right)
+  if both_small(left: given, right: divisor) && divisor != 1 {
+    a := given >> 1
+    b := divisor >> 1
+    mut rest := a % b
+    if rest < 0 {
+      rest = if b > 0 {
+        rest + b
+      } else {
+        rest - b
+      }
+    }
+    return small_int(rest)
+  }
+  (_, rest) := euclidean_parts(left, right)
+  rest
+}
+
+/// `-value`.
+pub fn int_negate(_value: Int) -> Int {
+  given := int_limbs(_value)
+  signed_int(negative: !given.negative, limbs: given.limbs)
+}
+
+/// `|value|`.
+pub fn int_absolute(_value: Int) -> Int {
+  signed_int(negative: false, limbs: int_limbs(_value).limbs)
+}
+
+/// `base ** exponent` by squaring; an exponent that is negative or past 2^62 panics.
+pub fn int_power(base, exponent: Int) -> Int {
+  count := word_of(exponent)
+  if count & 1 == 0 || count < 0 {
+    panic("an exponent that is negative or too large")
+  }
+  mut left := count >> 1
+  mut result := 1
+  mut factor := base
+  while left > 0 {
+    if left & 1 == 1 {
+      result = result * factor
+    }
+    left = left >> 1
+    if left > 0 {
+      factor = factor * factor
+    }
+  }
+  result
+}
+
+/// -1, 0 or 1: the order of two integers.
+pub fn int_order(left, right: Int) -> s64 {
+  given := word_of(left)
+  other := word_of(right)
+  if both_small(left: given, right: other) {
+    return if given < other {
+      -1
+    } else if given > other {
+      1
+    } else {
+      0
+    }
+  }
+  a := int_limbs(left)
+  b := int_limbs(right)
+  if a.negative != b.negative {
+    return if a.negative {
+      -1
+    } else {
+      1
+    }
+  }
+  order := compare_magnitudes(left: a.limbs, right: b.limbs)
+  if a.negative {
+    0 - order
+  } else {
+    order
+  }
+}
+
+/// `left == right`.
+pub fn int_equal(left, right: Int) -> Bool {
+  int_order(left, right) == 0
+}
+
+/// `left < right`.
+pub fn int_less(left, right: Int) -> Bool {
+  int_order(left, right) < 0
+}
+
+/// `left <= right`.
+pub fn int_less_or_equal(left, right: Int) -> Bool {
+  int_order(left, right) <= 0
+}
+
+/// The smaller of two integers.
+pub fn int_min(left, right: Int) -> Int {
+  if int_order(left, right) <= 0 {
+    left
+  } else {
+    right
+  }
+}
+
+/// The larger of two integers.
+pub fn int_max(left, right: Int) -> Int {
+  if int_order(left, right) >= 0 {
+    left
+  } else {
+    right
+  }
+}
+
+/// An integer in two's complement over `room` limbs, ones without end above a negative one: `room` is more than its count of limbs.
+fn complement(_form: SignedLimbs, room: usize) -> []u64 {
+  mut limbs: []u64 = []
+  if !_form.negative {
+    mut at: usize = 0
+    while at < room {
+      mut limbs.push(_form.limbs.get(at) or 0)
+      at += 1
+    }
+    return limbs
+  }
+  less := subtract_magnitudes(left: _form.limbs, right: [1])
+  mut at: usize = 0
+  while at < room {
+    mut limbs.push((less.get(at) or 0) ^ all_ones())
+    at += 1
+  }
+  limbs
+}
+
+/// A bit operation of two integers in two's complement: `operation` is 0 for and, 1 for or, 2 for exclusive or.
+fn bit_operation(left, right: Int, operation: s64) -> Int {
+  a := int_limbs(left)
+  b := int_limbs(right)
+  room := (if a.limbs.len() > b.limbs.len() {
+    a.limbs.len()
+  } else {
+    b.limbs.len()
+  }) + 1
+  first := complement(a, room)
+  second := complement(b, room)
+  mut combined: []u64 = []
+  mut at: usize = 0
+  while at < room {
+    x := first.get(at) or 0
+    y := second.get(at) or 0
+    mut combined.push(if operation == 0 {
+      x & y
+    } else if operation == 1 {
+      x | y
+    } else {
+      x ^ y
+    })
+    at += 1
+  }
+  negative := (combined.get(room - 1) or 0) >> 63 == 1
+  if !negative {
+    return signed_int(negative: false, limbs: combined)
+  }
+  mut inverted: []u64 = []
+  for limb in combined {
+    mut inverted.push(limb ^ all_ones())
+  }
+  signed_int(negative: true, limbs: add_magnitudes(left: inverted, right: [1]))
+}
+
+/// `left & right` in two's complement.
+pub fn int_and(left, right: Int) -> Int {
+  bit_operation(left, right, operation: 0)
+}
+
+/// `left | right` in two's complement.
+pub fn int_or(left, right: Int) -> Int {
+  bit_operation(left, right, operation: 1)
+}
+
+/// `left ^ right` in two's complement.
+pub fn int_xor(left, right: Int) -> Int {
+  bit_operation(left, right, operation: 2)
+}
+
+/// `value * 2^count`; a count below 0 gives 0.
+pub fn int_shift_left(_value: Int, count: Int) -> Int {
+  places := int_word(count)
+  if places < 0 {
+    return 0
+  }
+  given := int_limbs(_value)
+  signed_int(
+    negative: given.negative,
+    limbs: shifted_left(given.limbs, places: limb_bits(places)),
+  )
+}
+
+/// `value / 2^count` rounded down, as a shift of a negative number in two's complement is; a count of 0 or below gives the value.
+pub fn int_shift_right(_value: Int, count: Int) -> Int {
+  places := int_word(count)
+  if places <= 0 {
+    return _value
+  }
+  given := int_limbs(_value)
+  (moved, dropped) := shifted_right(given.limbs, places: limb_bits(places))
+  if given.negative && dropped {
+    signed_int(negative: true, limbs: add_magnitudes(left: moved, right: [1]))
+  } else {
+    signed_int(negative: given.negative, limbs: moved)
+  }
+}
+
+/// The word of an integer that fits 64 bits; a panic otherwise.
+pub fn int_word(_value: Int) -> s64 {
+  given := word_of(_value)
+  if given & 1 == 1 {
+    return given >> 1
+  }
+  form := int_limbs(_value)
+  magnitude := form.limbs.get(0) or 0
+  if form.limbs.len() > 1
+    || !form.negative && magnitude >> 63 == 1
+    || form.negative && magnitude > 9223372036854775808 {
+    panic("an integer does not fit 64 bits")
+  }
+  word := word_of_bits(magnitude)
+  if form.negative {
+    negated_word(word)
+  } else {
+    word
+  }
+}
+
+/// The integer of a signed word.
+pub fn int_of(_word: s64) -> Int {
+  if _word >= -4611686018427387904 && _word < 4611686018427387904 {
+    return small_int(_word)
+  }
+  width_ := limb_bits(_word)
+  signed_int(
+    negative: _word < 0,
+    limbs: [if _word < 0 {
+      all_ones().wrapping_sub(width_).wrapping_add(1)
+    } else {
+      width_
+    }],
+  )
+}
+
+/// The integer of an unsigned word.
+pub fn int_of_unsigned(_word: s64) -> Int {
+  if _word >= 0 {
+    return int_of(_word)
+  }
+  signed_int(negative: false, limbs: [limb_bits(_word)])
+}
+
+/// Whether an integer fits the machine integers of `width_` bits, signed (1) or not (0).
+pub fn int_fits(_value: Int, width_, signed: s64) -> Bool {
+  low := if signed == 1 {
+    int_negate(int_shift_left(1, count: int_of(width_ - 1)))
+  } else {
+    0
+  }
+  high := if signed == 1 {
+    int_shift_left(1, count: int_of(width_ - 1)) - 1
+  } else {
+    int_shift_left(1, count: int_of(width_)) - 1
+  }
+  low <= _value && _value <= high
+}
+
+/// The low 64 bits of an integer of any size, in two's complement.
+pub fn int_low_word(_value: Int) -> s64 {
+  given := word_of(_value)
+  if given & 1 == 1 {
+    return given >> 1
+  }
+  form := int_limbs(_value)
+  magnitude := word_of_bits(form.limbs.get(0) or 0)
+  if form.negative {
+    negated_word(magnitude)
+  } else {
+    magnitude
+  }
+}
+
+/// The number of bits of an integer's magnitude: 0 for 0.
+pub fn int_bit_length(_value: Int) -> s64 {
+  form := int_limbs(_value)
+  count := form.limbs.len()
+  if count == 0 {
+    return 0
+  }
+  mut top := form.limbs.get(count - 1) or 0
+  mut width_: s64 = 0
+  while top != 0 {
+    width_ += 1
+    top = top >> 1
+  }
+  word_of(count - 1) * 64 + width_
+}
+
+/// A hash of an integer, the same for equal ones.
+pub fn int_hash(_value: Int) -> s64 {
+  given := word_of(_value)
+  if given & 1 == 1 {
+    return runtime_hash_mix(hash: 17, word: given >> 1)
+  }
+  form := int_limbs(_value)
+  mut hash: s64 = if form.negative {
+    19
+  } else {
+    23
+  }
+  for limb in form.limbs {
+    hash = runtime_hash_mix(hash, word: word_of_bits(limb))
+  }
+  hash
+}
+
+/// The groups of nine decimal digits of an integer's magnitude, least significant first, and its sign.
+pub fn int_decimal_groups(_value: Int) -> SignedLimbs {
+  form := int_limbs(_value)
+  mut left := form.limbs
+  mut groups: []u64 = []
+  while left.len() > 0 {
+    (quotient, rest) := divide_by_half_limb(left, divisor: 1000000000)
+    mut groups.push(rest)
+    left = quotient
+  }
+  SignedLimbs { negative: form.negative, limbs: groups }
+}
+
+/// `base ** exponent` for the machine integers of `width_` bits, signed (1) or not (0), given as words; a result outside the type, or a negative exponent, panics.
+pub fn integer_power(base, exponent, width_, signed: s64) -> s64 {
+  base_ := if signed == 1 {
+    int_of(base)
+  } else {
+    int_of_unsigned(base)
+  }
+  mut left := if signed == 1 {
+    int_of(exponent)
+  } else {
+    int_of_unsigned(exponent)
+  }
+  if left < 0 {
+    panic("a negative exponent")
+  }
+  mut result := 1
+  mut factor := base_
+  while left > 0 {
+    if left % 2 == 1 {
+      result = result * factor
+      if !int_fits(result, width_, signed) {
+        panic("an integer operation overflows its type")
+      }
+    }
+    left = left / 2
+    if left > 0 {
+      factor = factor * factor
+      if !int_fits(factor, width_: 65, signed: 1) {
+        panic("an integer operation overflows its type")
+      }
+    }
+  }
+  int_low_word(result)
 }

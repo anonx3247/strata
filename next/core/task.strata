@@ -3,10 +3,12 @@
 use runtime.{
   word_of,
   value_of,
-  int_word,
-  int_of,
   runtime_task_carriers,
   runtime_task_await,
+}
+use numbers.{
+  int_word,
+  int_of,
 }
 use run_model.{
   Run,

@@ -1,4 +1,4 @@
-//! The integers' primitives: what each of core's `?primitive` integer operations lowers to: inline code for a machine integer type, a call of the C runtime for `Int` and for `pow`.
+//! The integers' primitives: what each of core's `?primitive` integer operations lowers to: inline code for a machine integer type, and for `Int` inline code on small words beside a call of core's limb arithmetic.
 
 use syntax.sugar.integer_spelling
 
@@ -26,12 +26,10 @@ pub fn integer_kind(_name: String) -> IntegerKind? {
 }
 
 pub type IntegerCall =
-  /// A call of the runtime's `symbol` with the operands, swapped or not, then `constants`.
-  | RuntimeCall {
-    pub symbol: String,
-    pub swapped: Bool,
-    pub constants: []usize,
-  }
+  /// A call of the function `name` of `core.numbers` with the operands, then `constants`.
+  | NumbersCall { pub name: String, pub constants: []usize }
+  /// The method `method` of `Int`: inline code when both operands are small words, else a call of `core.numbers`' `routine`, with the operands swapped or not.
+  | IntOperation { pub method: String, pub routine: String, pub swapped: Bool }
   /// The method `method` of a machine integer type, as inline code.
   | InlineOperation { pub method: String, pub width: usize, pub signed: usize }
   /// The operand itself: a conversion every value fits.
@@ -49,12 +47,12 @@ pub type IntegerCall =
   /// A conversion from `Int` that gives `Ok` of the operand's word when it fits the type, and `Err(OutOfRange)` otherwise.
   | CheckedFromInt { pub width: usize, pub signed: usize }
 
-fn sized(symbol: String, kind: IntegerKind) -> IntegerCall? {
-  RuntimeCall { symbol, swapped: false, constants: [kind.width, kind.signed] }
+fn plain(method, routine: String) -> IntegerCall? {
+  IntOperation { method, routine, swapped: false }
 }
 
-fn plain(_symbol: String) -> IntegerCall? {
-  RuntimeCall { symbol: _symbol, swapped: false, constants: [] }
+fn swapped(method, routine: String) -> IntegerCall? {
+  IntOperation { method, routine, swapped: true }
 }
 
 /// What the primitive named `name` lowers to, when it is one of the integers': `Add.s64.add`, `.u8.wrapping_add`, `Conversion.u8.s8.Result.convert`.
@@ -66,10 +64,13 @@ pub fn integer_primitive(_name: String) -> IntegerCall? {
       if source.width > 64 {
         return IntOfWide { signed: source.signed == 1 }
       }
-      return RuntimeCall {
-        symbol: "strata_int_from_word",
-        swapped: false,
-        constants: [source.signed],
+      return NumbersCall {
+        name: if source.signed == 1 {
+          "int_of"
+        } else {
+          "int_of_unsigned"
+        },
+        constants: [],
       }
     }
     if (parts.get(1) or "") == "Int" {
@@ -99,7 +100,7 @@ pub fn integer_primitive(_name: String) -> IntegerCall? {
   }
   kind := integer_kind(parts.get(1) or "")?
   if method == "pow" && kind.width <= 64 {
-    sized(symbol: "strata_integer_pow", kind)
+    NumbersCall { name: "integer_power", constants: [kind.width, kind.signed] }
   } else if inline_methods().contains(method) {
     InlineOperation { method, width: kind.width, signed: kind.signed }
   } else {
@@ -107,52 +108,48 @@ pub fn integer_primitive(_name: String) -> IntegerCall? {
   }
 }
 
-fn swapped(_symbol: String) -> IntegerCall? {
-  RuntimeCall { symbol: _symbol, swapped: true, constants: [] }
-}
-
 /// What a method of `Int` lowers to.
 fn int_primitive(_method: String) -> IntegerCall? {
   if _method == "add" {
-    plain("strata_int_add")
+    plain(method: _method, routine: "int_add")
   } else if _method == "sub" {
-    plain("strata_int_sub")
+    plain(method: _method, routine: "int_subtract")
   } else if _method == "mul" {
-    plain("strata_int_mul")
+    plain(method: _method, routine: "int_multiply")
   } else if _method == "div" {
-    plain("strata_int_div")
+    plain(method: _method, routine: "int_divide")
   } else if _method == "rem" {
-    plain("strata_int_rem")
+    plain(method: _method, routine: "int_remainder")
   } else if _method == "pow" {
-    plain("strata_int_pow")
+    plain(method: _method, routine: "int_power")
   } else if _method == "neg" {
-    plain("strata_int_neg")
+    plain(method: _method, routine: "int_negate")
   } else if _method == "abs" {
-    plain("strata_int_abs")
+    plain(method: _method, routine: "int_absolute")
   } else if _method == "shl" {
-    plain("strata_int_shl")
+    plain(method: _method, routine: "int_shift_left")
   } else if _method == "shr" {
-    plain("strata_int_shr")
+    plain(method: _method, routine: "int_shift_right")
   } else if _method == "bit_and" {
-    plain("strata_int_and")
+    plain(method: _method, routine: "int_and")
   } else if _method == "bit_or" {
-    plain("strata_int_or")
+    plain(method: _method, routine: "int_or")
   } else if _method == "bit_xor" {
-    plain("strata_int_xor")
+    plain(method: _method, routine: "int_xor")
   } else if _method == "eq" {
-    plain("strata_int_equal")
+    plain(method: _method, routine: "int_equal")
   } else if _method == "lt" {
-    plain("strata_int_less")
+    plain(method: _method, routine: "int_less")
   } else if _method == "le" {
-    plain("strata_int_less_or_equal")
+    plain(method: _method, routine: "int_less_or_equal")
   } else if _method == "gt" {
-    swapped("strata_int_less")
+    swapped(method: _method, routine: "int_less")
   } else if _method == "ge" {
-    swapped("strata_int_less_or_equal")
+    swapped(method: _method, routine: "int_less_or_equal")
   } else if _method == "min" {
-    plain("strata_int_min")
+    plain(method: _method, routine: "int_min")
   } else if _method == "max" {
-    plain("strata_int_max")
+    plain(method: _method, routine: "int_max")
   } else {
     None
   }

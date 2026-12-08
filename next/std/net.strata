@@ -3,8 +3,6 @@
 use core.runtime.{
   word_of,
   owned_of,
-  int_of,
-  int_word,
   runtime_allocate,
   runtime_free,
   runtime_load,
@@ -16,6 +14,10 @@ use core.runtime.{
   runtime_text_address,
   runtime_text_length,
   runtime_descriptor_wait,
+}
+use core.numbers.{
+  int_of,
+  int_word,
 }
 use core.channel.Deadline
 
