@@ -211,6 +211,8 @@ use backend.lower.index.{
   core_key,
   entry_of,
   name_of,
+  integer_name,
+  primitive_for_subject,
 }
 use backend.lower.layout.{
   FunctionLayout,
@@ -796,15 +798,16 @@ fn wrapper_of(l: Lowering, member: Key, payload: Expression) -> Wrapper {
     return InBlock
   }
   plain := without_names(index: l.index, type_: payload)
-  for name in ["s8", "u8", "s16", "u16", "s32", "u32", "s64", "u64"] {
-    if is_core(l, type_: plain, module: "numbers", name) {
+  match integer_name(index: l.index, type_: plain) {
+    Some(name) => if name != "usize" {
       match integer_kind(name) {
         Some(kind) => {
           return integer_wrapper(kind)
         },
         None => {},
       }
-    }
+    },
+    None => {},
   }
   InBlock
 }
@@ -1226,11 +1229,7 @@ fn hash_value(
       arguments: [value],
     )
   }
-  integer := match head_key(type_) {
-    Some(key) => key.module.package == "core"
-      && integer_kind(name_of(index: l.index, key)) is Some,
-    None => false,
-  }
+  integer := integer_name(index: l.index, type_) is Some(_)
   if integer {
     seed := constant(b: mut f.builder, value: 17)
     return foreign_call(
@@ -1685,10 +1684,8 @@ fn zero_value(mut l: Lowering, mut f: Frame, type_: Expression) -> ValueIndex? {
       arguments: [zero, one],
     )
   }
-  for name in ["s8", "u8", "s16", "u16", "s32", "u32", "s64", "u64", "usize"] {
-    if is_core(l, type_, module: "numbers", name) {
-      return constant(b: mut f.builder, value: 0)
-    }
+  if integer_name(index: l.index, type_) is Some(_) {
+    return constant(b: mut f.builder, value: 0)
   }
   fields := record_fields(index: l.index, source: l.source, type_)?
   mut values: []ValueIndex = []
@@ -2249,7 +2246,13 @@ fn method_target(
               }
             },
             PrimitiveEntry { name: name_ } => {
-              return PrimitiveTarget { name: name_ }
+              return PrimitiveTarget {
+                name: primitive_for_subject(
+                  index: l.index,
+                  written: name_,
+                  subject,
+                ),
+              }
             },
             _ => {},
           },
@@ -5009,7 +5012,7 @@ fn lower_call(
           values := lower_arguments(mut l, mut f, arguments)
           call_foreign(mut l, mut f, symbol, waits, values)
         },
-        PrimitiveEntry { name } => {
+        PrimitiveEntry { name: written } => {
           mut subject := unknown_type()
           match arguments.get(0) {
             Some(first) => {
@@ -5017,6 +5020,11 @@ fn lower_call(
             },
             None => {},
           }
+          name := primitive_for_subject(
+            index: l.index,
+            written,
+            subject: without_names(index: l.index, type_: subject),
+          )
           values := lower_arguments(mut l, mut f, arguments)
           if l.located && (name.ends_with(".div") || name.ends_with(".rem")) {
             noted := divisor_site(function: l.function, node: l.next)
@@ -8792,11 +8800,7 @@ fn order_value(
       arguments: [left, right],
     )
   }
-  integer := match head_key(type_) {
-    Some(key) => key.module.package == "core"
-      && integer_kind(name_of(index: l.index, key)) is Some,
-    None => false,
-  }
+  integer := integer_name(index: l.index, type_) is Some(_)
   if integer {
     return foreign_call(
       mut l,
@@ -9039,11 +9043,7 @@ fn lower_order_instance(
 fn hashed_by_runtime(l: Lowering, type_: Expression) -> Bool {
   is_core(l, type_, module: "text", name: "String")
     || is_core(l, type_, module: "numbers", name: "Int")
-    || match head_key(type_) {
-      Some(key) => key.module.package == "core"
-        && integer_kind(name_of(index: l.index, key)) is Some,
-      None => false,
-    }
+    || integer_name(index: l.index, type_) is Some(_)
 }
 
 /// What a division notes for its divisor's check, in a build for fuzzing: the dividing function's key and the division's node.

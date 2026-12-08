@@ -3,6 +3,7 @@
 use syntax.tree
 use print.sugar_readers
 use syntax.tree.{
+  Small,
   Target,
   Static,
   Key,
@@ -116,6 +117,7 @@ use print.layout.{
   Line,
 }
 use print.tokens.{render_number, render_decimal, render_string}
+use syntax.sugar.{IntegerSpelling, integer_spelled}
 use print.settings.{
   mentions_kept,
   mentions_unnamed,
@@ -1368,6 +1370,32 @@ pub fn type_level(site: Site, written: Expression) -> Int where 0 <= it <= 5 {
   }
 }
 
+/// `sN` or `uN` for core's `Signed[N]` or `Unsigned[N]` with a width written as a number (SPEC.md 7.3).
+fn integer_spelled_type(
+  site: Site,
+  generic: Expression,
+  arguments: []Expression,
+) -> String? {
+  signed := is_core_global(site, written: generic, name: "Signed")
+  if !signed && !is_core_global(site, written: generic, name: "Unsigned") {
+    return None
+  }
+  if arguments.len() != 1 {
+    return None
+  }
+  match arguments.get(0) {
+    Some(argument) => match argument.form {
+      Integer { value: Small(width) } => if width >= 1 && width <= 128 {
+        integer_spelled(spelling: IntegerSpelling { signed, width })
+      } else {
+        None
+      },
+      _ => None,
+    },
+    None => None,
+  }
+}
+
 /// The short notation a type application is written in under the reader's
 /// settings: 1 `T?`, 2 `[]T`, 3 `A ! E`, 0 none.
 fn short_notation(
@@ -1562,6 +1590,10 @@ pub fn type_form(
       ],
     ),
     TypeApplication { generic, arguments } => {
+      match integer_spelled_type(site, generic, arguments) {
+        Some(text) => return Words(text),
+        None => (),
+      }
       listed_arguments := placed_in_order(
         items: arguments,
         start: part.start + expression_size(generic),
@@ -4517,7 +4549,9 @@ fn accepted_at(site: Site, value: Expression, inner: Type) -> Bool {
   }
   if is_number_literal(site, written: value) {
     return match over {
-      TypeNamed { key, .. } => is_number(core: site.core, key),
+      TypeNamed { key, .. } => is_number(core: site.core, declared: over)
+        || key == site.core.signed_integer
+        || key == site.core.unsigned_integer,
       _ => false,
     }
   }

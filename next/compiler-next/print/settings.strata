@@ -1,6 +1,9 @@
 //! What the printer knows where it prints: the reader's settings, the module and the packages it reads, the names of ids and binders, the index of each node, and a callee's parameters.
 
+use syntax.sugar.{IntegerSpelling, integer_spelled}
 use syntax.tree.{
+  Integer,
+  Small,
   Module,
   ModulePath,
   Key,
@@ -662,7 +665,23 @@ fn global_name(site: Site, written: Expression) -> String? {
 fn written_global(site: Site, written: Expression) -> String? {
   match written.form {
     Global { key } => written_name(site, key),
-    TypeApplication { generic, .. } => written_global(site, written: generic),
+    TypeApplication { generic, arguments } => {
+      signed := is_core_global(site, written: generic, name: "Signed")
+      if signed || is_core_global(site, written: generic, name: "Unsigned") {
+        match arguments.get(0) {
+          Some(argument) => match argument.form {
+            Integer { value: Small(width) } => if width >= 1 && width <= 128 {
+              return integer_spelled(
+                spelling: IntegerSpelling { signed, width },
+              )
+            },
+            _ => (),
+          },
+          None => (),
+        }
+      }
+      written_global(site, written: generic)
+    },
     _ => None,
   }
 }
@@ -837,6 +856,7 @@ pub fn closed_type(_written: Expression) -> Type? {
       inner := closed_type(base)?
       TypeRefined { base: inner, source: _written }
     },
+    Integer { value: Small(number) } => TypeValue { value: number },
     _ => None,
   }
 }

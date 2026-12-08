@@ -260,6 +260,7 @@ pub fn type_text(names: Dict[Key, String], declared: Expression) -> String {
     tree.Global { key } => key_text(names, key),
     tree.TypeApplication { generic, arguments } => f"{type_text(names, declared: generic)}[{types_text(names, items: arguments)}]",
     tree.Local { binder } => f"#{binder}",
+    tree.Integer { value } => number_text(value),
     tree.SelfType => "Self",
     tree.TupleType { elements } => f"({types_text(names, items: elements)})",
     tree.SumType { members } => {

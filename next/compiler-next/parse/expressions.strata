@@ -47,6 +47,7 @@ use syntax.written.{
   ParseError,
   WrittenExpression,
   WrittenName,
+  WrittenCore,
   WrittenSelfType,
   WrittenIt,
   WrittenMember,
@@ -161,6 +162,7 @@ use syntax.written.{
 use syntax.sugar.{
   expression,
   name,
+  name_or_integer,
   core,
   negated,
   operator,
@@ -573,7 +575,7 @@ fn parse_primary(
         expression(position, form: WrittenIt)
       } else {
         mention(mut p, given)
-        name(position, text: given)
+        name_or_integer(position, text: given)
       }
     },
     Keyword(word) => parse_keyword_form(mut p, word),
@@ -1310,6 +1312,7 @@ fn parse_bracket(
 fn names_a_type(_written: WrittenExpression) -> Bool {
   match _written.form {
     WrittenName { .. } => true,
+    WrittenCore { .. } => true,
     WrittenMember { base, .. } => names_a_type(base),
     WrittenBracket { base, .. } => names_a_type(base),
     _ => false,
@@ -1715,7 +1718,7 @@ fn parse_type_atom(mut _p: Parser) -> WrittenExpression ! ParseError {
 pub fn parse_named_type(mut _p: Parser) -> WrittenExpression ! ParseError {
   position := here(_p)
   first := expect_identifier(p: mut _p, what: "a type's name")!
-  mut value := name(position, text: first)
+  mut value := name_or_integer(position, text: first)
   while at_punctuation(p: _p, text: ".") && identifier_ahead(p: _p, offset: 1) {
     advance(mut _p)
     member := expect_identifier(p: mut _p, what: "a name")!
