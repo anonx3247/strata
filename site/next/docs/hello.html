@@ -18,6 +18,7 @@ fn main(cap console: Console) {
 <p>To run it, run</p>
 <pre>$ strata run
 hello, world</pre>
+<h2 id="modules">Modules</h2>
 <p>The entrypoint of all programs is the <code>main</code> function in the <code>main</code> module. Any Strata file is a module
 and modules can be organised together into a bigger module folder with a root-level <code>module.strata</code> e.g.</p>
 <pre>strata.toml
@@ -26,12 +27,16 @@ geometry/
   module.strata          the module geometry
   shapes.strata          the module geometry.shapes
   areas.strata           the module geometry.areas</pre>
+<h2 id="capabilities">Capabilities</h2>
 <p>Here the <code>main</code> function takes a <code>cap console: Console</code> argument, <code>Console</code> is a capability.
 Strata has many capabilities, in general anything that touches the outside of the program (here the terminal input / output for example) are called capabilities,
-and they must be marked <code>cap</code> and passed as arguments to functions like <code>main</code>. This makes it immediately visible to anyone
-that the function has side effects, and what it is touching outside. The <code>Console</code> capability
+and they must be marked <code>cap</code> and passed as arguments to functions like <code>main</code>.</p>
+<p>This makes it immediately visible to anyone
+that the function has side effects, and what it is touching outside.</p>
+<p>The <code>Console</code> capability
 shows me it could take inputs from <code>stdin</code> and <code>stdout</code>, and <code>stderr</code>. If <code>main</code> had a <code>Files</code> or a <code>Net</code> capability
 I would know the program may read / write / edit files or access the network.</p>
+<h2 id="why">Why explicit effects</h2>
 <p>In general the philosophy of Strata is to make these potential effects explicit. This allows us
 to split code into functions and always knowing what functions to look out for, for destructive actions or
 dangerous bugs.</p>
