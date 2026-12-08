@@ -48,3 +48,5 @@ Values:
 - 10.3: a `return` from two arenas deep is built; the spec says it isn't.
 - `integration test` (#872) is built and the spec doesn't mention it.
 - 8.1: a sentence on laws proven from a function that never returns.
+
+A later code audit, of bugs and soundness rather than spec coverage: [code-2026-12-08/](code-2026-12-08/README.md).
