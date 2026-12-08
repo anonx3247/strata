@@ -72,6 +72,7 @@ Open:
 7. **`Ord`** has no default for `gt` and `ge` (12.3 writes them from `lt` and `le`), and `Low < High` on two atoms of one sum finds no impl: the operands keep their members' types.
 8. **`derive`** of `Eq`, `Hash`, `Debug` and `Display` is refused: they are built in for every type (SPEC.md 6.6). A derive of another trait (`derive Ord`, `derive Add for distinct type`) is reported as not built; derives with exceptions are not built.
 9. **A law's proof in an impl** (`law name by …`) is reported as not built.
+11. **An impl over a type parameter bound by a named sum, in core** (`impl[T: FixedWidth] Add for T`, with `type FixedWidth = s8 | … | usize` in numbers.strata) is not read into core's world: `read_definition` fails with "a type that names a local which is no type parameter" for each such impl, so core's other modules find no impl of the operators. The same bound written inline (`T: s8 | u8 | …`) reads, and so does a named sum bound in a user package. Elaborate now reports every read failure (they were dropped when another problem was found, and the first pass's never).
 10. (built) The underscore rule (5.6): a leading `_` is refused on a field, a variable, a function, a constant, a law, a test, a module and a package.
 
 ## Capabilities and mocks (6.9, 6.10)
