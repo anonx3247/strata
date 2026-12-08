@@ -573,6 +573,13 @@ pub fn runtime_sender_close(_sender: s64 where it != 0) -> s64 {
   strata_sender_close(_sender)
 }
 
+extern c fn strata_resource_let_go(_value: s64) -> s64 where it == 0 || it == 1
+
+/// The running task no longer closes a value when it ends (SPEC.md 9.3): 1 when it held it, and the caller gives back the count it held; 0 when it did not.
+pub fn runtime_resource_let_go(_value: s64) -> s64 {
+  strata_resource_let_go(_value)
+}
+
 extern c fn strata_select_begin() -> s64 where it == 0
 
 /// Starts a `select` in the running task: until `runtime_select_wait`, a send or a receive of the task adds an arm, numbered from 0, and is not carried out.

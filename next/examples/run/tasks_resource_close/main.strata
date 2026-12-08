@@ -1,0 +1,70 @@
+//! A task's resources close when it ends (SPEC.md 9.3): at its end, by a panic or by a cancellation, and once when the task closed one itself.
+
+use std.io.Console
+
+/// A resource whose close says so on a channel.
+type Notice = { name: String, tx: Sender[String] }
+
+impl Resource for Notice {
+  fn close(self) {
+    self.tx.send(f"{self.name} closed") except {}
+    self.tx.close()
+  }
+}
+
+fn checked(numbers: []Int, index: Int) -> Int {
+  numbers[index]
+}
+
+fn spin(_from: Int) -> Int {
+  mut count := _from
+  loop {
+    count += 1
+  }
+  count
+}
+
+fn main(cap console: Console) {
+  numbers := [1, 2, 3]
+  (tx, rx) := channel(capacity: 8)
+  scope {
+    ending: Task[Int] = spawn {
+      notice := Notice { name: "at its end", tx }
+      sum := numbers[0] + numbers[1]
+      sum
+    }
+    console.print(f"a task that ends: {await ending}")
+    console.print(rx.recv() or "nothing")
+    failing: Task[Int ! Panic] = supervised spawn {
+      notice := Notice { name: "by a panic", tx }
+      checked(numbers, index: 5)
+    }
+    match await failing {
+      Ok(value) => console.print(f"no panic: {value}"),
+      Err(failure) => console.print(f"the task panicked: {failure.message}"),
+    }
+    console.print(rx.recv() or "nothing")
+    closing: Task[Int] = spawn {
+      notice := Notice { name: "by its holder", tx }
+      notice.close()
+      0
+    }
+    console.print(f"a task that closes it itself: {await closing}")
+    console.print(rx.recv() or "nothing")
+    won: Int = race {
+      {
+        notice := Notice { name: "by a cancellation", tx }
+        spin(0)
+      } as count => count,
+      quick(value: 7) as value => value,
+    }
+    console.print(f"the race: {won}")
+    console.print(rx.recv() or "nothing")
+  }
+  tx.close()
+  console.print(rx.recv() or "nothing else")
+}
+
+fn quick(value: Int) -> Int {
+  value
+}
