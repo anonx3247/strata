@@ -19,7 +19,6 @@ use runtime.{
   runtime_copy_words,
   hash_of,
   int_word,
-  int_of,
   same_value,
 }
 
@@ -201,16 +200,16 @@ fn table_with_room[T](keys: []T, table: Buffer[s64]) -> Buffer[s64] {
 
 impl[T] Finite for []T {
   /// The number of items.
-  fn len(self) -> Natural {
-    int_of(self.length)
+  fn len(self) -> usize {
+    value_of(self.length)
   }
 }
 
 impl[T] []T {
   /// The item at an index inside the list.
-  pub fn item(self, _index: Int where 0 <= it) -> T
-    requires _index < self.len() {
-    index_ := int_word(_index)
+  pub fn item[I: Integer](self, _index: I where 0 <= it.to_int()) -> T
+    requires _index.to_int() < self.len().to_int() {
+    index_ := int_word(_index.to_int())
     runtime_load(address: word_of(self.buffer), offset: index_ + header_words)
       |> value_of
       |> lent
@@ -264,9 +263,9 @@ impl[T] []T {
     Some(last)
   }
   /// Sets the item at an index inside the list: where it is when nothing else holds the list or its buffer, else in a copy.
-  pub fn put(mut self, index: Int where 0 <= it, item: T)
-    requires index < self.len() {
-    index_ := int_word(index)
+  pub fn put[I: Integer](mut self, index: I where 0 <= it.to_int(), item: T)
+    requires index.to_int() < self.len().to_int() {
+    index_ := int_word(index.to_int())
     if held_once(self) && held_once(self.buffer) {
       before: T = value_of(
         runtime_load(
@@ -286,8 +285,8 @@ impl[T] []T {
     }
   }
   /// Puts an item at an index, moving the items from there on up by one.
-  pub fn insert(mut self, index: Int, item: T) {
-    index_ := int_word(index)
+  pub fn insert[I: Integer](mut self, index: I, item: T) {
+    index_ := int_word(index.to_int())
     if index_ < 0 || index_ > self.length {
       _ := runtime_fail(1)
     }
@@ -311,8 +310,8 @@ impl[T] []T {
     self = made
   }
   /// Takes the item at an index out, moving the items after it down by one.
-  pub fn remove(mut self, _index: Int) {
-    index_ := int_word(_index)
+  pub fn remove[I: Integer](mut self, _index: I) {
+    index_ := int_word(_index.to_int())
     if index_ < 0 || index_ >= self.length {
       _ := runtime_fail(1)
     }
@@ -335,8 +334,8 @@ impl[T] []T {
     self = made
   }
   /// The item at an index, if the list has one there.
-  pub fn get(self, _index: Int) -> T? {
-    index_ := int_word(_index)
+  pub fn get[I: Integer](self, _index: I) -> T? {
+    index_ := int_word(_index.to_int())
     if index_ < 0 || index_ >= self.length {
       return None
     }
@@ -350,9 +349,13 @@ impl[T] []T {
     )
   }
   /// The list with one item set, in a buffer of its own.
-  pub fn with_item(self, index: Int where 0 <= it, item: T) -> []T
-    requires index < self.len() {
-    index_ := int_word(index)
+  pub fn with_item[I: Integer](
+    self,
+    index: I where 0 <= it.to_int(),
+    item: T,
+  ) -> []T
+    requires index.to_int() < self.len().to_int() {
+    index_ := int_word(index.to_int())
     made := copied(list: self, count: self.length, room: self.length)
     before: T = value_of(
       runtime_load(address: word_of(made.buffer), offset: index_ + header_words),
@@ -478,17 +481,17 @@ impl[T] []T {
     made
   }
   /// The first `count` items, or all of them when there are fewer.
-  pub fn take(self, _count: Int) -> []T {
-    self.slice(from: 0, to: _count)
+  pub fn take[I: Integer](self, _count: I) -> []T {
+    self.slice(from: 0, to: _count.to_int())
   }
   /// The items after the first `count`.
-  pub fn drop(self, _count: Int) -> []T {
-    self.slice(from: _count, to: self.len())
+  pub fn drop[I: Integer](self, _count: I) -> []T {
+    self.slice(from: _count.to_int(), to: self.len().to_int())
   }
   /// The items from `from` up to `to`, both kept inside the list.
-  pub fn slice(self, from, to: Int) -> []T {
-    mut from_ := int_word(from)
-    mut to_ := int_word(to)
+  pub fn slice[I: Integer](self, from, to: I) -> []T {
+    mut from_ := int_word(from.to_int())
+    mut to_ := int_word(to.to_int())
     if from_ < 0 {
       from_ = 0
     }
@@ -519,9 +522,9 @@ impl[T] []T {
     false
   }
   /// Each item with its index.
-  pub fn enumerate(self) -> [](Int, T) {
-    mut made: [](Int, T) = empty_list()
-    mut at := 0
+  pub fn enumerate(self) -> [](usize, T) {
+    mut made: [](usize, T) = empty_list()
+    mut at: usize = 0
     for item_ in self {
       mut made.push((at, item_))
       at += 1
@@ -531,7 +534,7 @@ impl[T] []T {
   /// Each item with the item of `other` at its index, as far as both lists go.
   pub fn zip[U](self, _other: []U) -> [](T, U) {
     mut made: [](T, U) = empty_list()
-    mut at := 0
+    mut at: usize = 0
     for item_ in self {
       match _other.get(at) {
         Some(second) => {
@@ -545,14 +548,14 @@ impl[T] []T {
   }
 }
 
-impl[T] Index[Range[Int], []T] for []T {
-  fn at(self, key: Range[Int]) -> []T {
+impl[I: Integer, T] Index[Range[I], []T] for []T {
+  fn at(self, key: Range[I]) -> []T {
     self.slice(from: key.start, to: key.end)
   }
-  fn set(mut self, key: Range[Int], value: []T) {
-    self = self.slice(from: 0, to: key.start)
+  fn set(mut self, key: Range[I], value: []T) {
+    self = self.slice(from: 0, to: key.start.to_int())
       + value
-      + self.slice(from: key.end, to: self.len())
+      + self.slice(from: key.end.to_int(), to: self.len().to_int())
   }
 }
 
@@ -572,33 +575,43 @@ impl[T] Add for []T {
 
 impl[K, V] Finite for Dict[K, V] {
   /// The number of entries.
-  fn len(self) -> Natural {
+  fn len(self) -> usize {
     self.held_keys.len()
   }
 }
 
 impl[K, V] Dict[K, V] {
-  /// Where a key is among the keys, or -1.
-  fn place(self, _key: K) -> Int {
-    int_of(place_of(keys: self.held_keys, slots: self.table, key: _key))
+  /// Where a key is among the keys, if it is one.
+  fn place(self, _key: K) -> usize? {
+    found := place_of(keys: self.held_keys, slots: self.table, key: _key)
+    if found < 0 {
+      None
+    } else {
+      Some(value_of(found))
+    }
   }
   pub fn get(self, _key: K) -> V? {
-    self.held_values.get(self.place(_key))
+    match self.place(_key) {
+      Some(at) => self.held_values.get(at),
+      None => None,
+    }
   }
   pub fn contains(self, _key: K) -> Bool {
-    self.place(_key) >= 0
+    self.place(_key) != None
   }
   /// Sets a key's value, adding the key when the dict lacks it.
   pub fn insert(mut self, key: K, value: V) {
-    at := self.place(key)
-    if at >= 0 {
-      mut self.held_values.put(index: at, item: value)
-    } else {
+    match self.place(key) {
+      Some(at) => {
+        mut self.held_values.put(index: at, item: value)
+      },
+      None => {
       table := table_with_room(keys: self.held_keys, table: self.table)
       fill_slot(slots: table, hash: hash_of(key), index: self.held_keys.length)
       mut self.held_keys.push(key)
       mut self.held_values.push(value)
       self.table = table
+      },
     }
   }
   /// A copy with one entry set.
@@ -608,8 +621,8 @@ impl[K, V] Dict[K, V] {
     made
   }
   pub fn remove(mut self, _key: K) {
-    at := self.place(_key)
-    if at >= 0 {
+    match self.place(_key) {
+      Some(at) => {
       mut keys := self.held_keys
       mut values := self.held_values
       mut keys.remove(at)
@@ -619,6 +632,8 @@ impl[K, V] Dict[K, V] {
         held_values: values,
         table: table_with_room(keys, table: value_of(0)),
       }
+      },
+      None => {},
     }
   }
   pub fn keys(self) -> []K {
@@ -647,7 +662,7 @@ impl[K, V] Index[K, V] for Dict[K, V] {
 
 impl[T] Finite for Set[T] {
   /// The number of values.
-  fn len(self) -> Natural {
+  fn len(self) -> usize {
     self.items.len()
   }
 }
@@ -695,7 +710,7 @@ impl[T] Eq for []T {
     if self.length != other.length {
       return false
     }
-    mut at := 0
+    mut at: usize = 0
     for item in self {
       if !same_value(left: item, right: other.item(at)) {
         return false
@@ -711,15 +726,20 @@ impl[K, V] Eq for Dict[K, V] {
     if self.len() != other.len() {
       return false
     }
-    mut at := 0
+    mut at: usize = 0
     for key in self.held_keys {
-      place := other.place(key)
-      if place < 0
-        || !same_value(
-          left: self.held_values.item(at),
-          right: other.held_values.item(place),
-        ) {
-        return false
+      match other.place(key) {
+        Some(place) => {
+          if !same_value(
+            left: self.held_values.item(at),
+            right: other.held_values.item(place),
+          ) {
+            return false
+          }
+        },
+        None => {
+          return false
+        },
       }
       at += 1
     }
@@ -733,24 +753,24 @@ impl[T] Eq for Set[T] {
   }
 }
 
-impl Finite for Range[Int] {
+impl[I: Integer] Finite for Range[I] {
   /// The number of integers in the range.
-  fn len(self) -> Natural {
-    if self.end < self.start {
+  fn len(self) -> usize {
+    if self.end.to_int() < self.start.to_int() {
       0
     } else {
-      self.end - self.start
+      value_of(int_word(self.end.to_int() - self.start.to_int()))
     }
   }
 }
 
-impl Range[Int] {
+impl[I: Integer + Ord] Range[I] {
   /// Whether the range holds a number.
-  pub fn contains(self, _number: Int) -> Bool {
-    self.start <= _number < self.end
+  pub fn contains(self, _number: I) -> Bool {
+    self.start <= _number && _number < self.end
   }
   /// Whether a test holds of every number of the range.
-  pub fn all(self, _test: (Int) -> Bool) -> Bool {
+  pub fn all(self, _test: (I) -> Bool) -> Bool {
     for number in self {
       if !_test(number) {
         return false
@@ -759,7 +779,7 @@ impl Range[Int] {
     true
   }
   /// Whether a test holds of some number of the range.
-  pub fn any(self, _test: (Int) -> Bool) -> Bool {
+  pub fn any(self, _test: (I) -> Bool) -> Bool {
     for number in self {
       if _test(number) {
         return true
@@ -774,12 +794,12 @@ let header_words: s64 = 2
 
 impl[I: Integer, T] Index[I, T] for []T {
   fn at(self, key: I where 0 <= it.to_int()) -> T
-    requires key.to_int() < self.len() {
-    lent(self.item(key.to_int()))
+    requires key.to_int() < self.len().to_int() {
+    lent(self.item(key))
   }
   fn set(mut self, key: I where 0 <= it.to_int(), value: T)
-    requires key.to_int() < self.len() {
-    mut self.put(index: key.to_int(), item: value)
+    requires key.to_int() < self.len().to_int() {
+    mut self.put(index: key, item: value)
   }
 }
 
@@ -814,7 +834,7 @@ law insert_then_get[K: Hash, V](d: Dict[K, V], k, other: K, v: V)
 /// SPEC.md 12.13 `range_len`: a range has as many elements as its bounds say.
 law range_len(a, b: Int)
   requires a <= b
-  holds (a..b).len() == b - a
+  holds (a..b).len().to_int() == b - a
 
 /// SPEC.md 12.6, 7.2: a dict's items come in an order that depends on its contents alone: two equal dicts give the same keys, values and items.
 law equal_dicts_same_order[K: Hash, V](a, b: Dict[K, V])

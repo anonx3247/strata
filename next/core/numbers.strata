@@ -2635,7 +2635,7 @@ impl Display for Real {
       return f"{sign}{shifted}.0"
     }
     mut fraction := f"{shifted % unit}"
-    while fraction.byte_len() < places {
+    while fraction.byte_len().to_int() < places {
       fraction = "0" + fraction
     }
     f"{sign}{shifted / unit}.{fraction}"

@@ -9,7 +9,7 @@ pub contract Iterator[T] {
 /// A collection that holds a known number of values (SPEC.md 12.7).
 pub contract Finite {
   /// The number of values.
-  fn len(self) -> Natural
+  fn len(self) -> usize
 }
 
 /// An iterator that ends: a `for` over one is known to end (SPEC.md 12.7).
