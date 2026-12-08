@@ -11,6 +11,8 @@ use runtime.{
   runtime_channel_receive,
   runtime_channel_received,
   runtime_sender_close,
+  runtime_resource_let_go,
+  release,
 }
 use run_model.{
   Run,
@@ -63,6 +65,9 @@ pub fn reply_channel[T]() -> (Reply[T], Receiver[T]) {
 impl[T] Sender[T] {
   /// Waits until the value is taken or there is room. `Err(NoReceiver)` once every copy of the receiver is gone.
   pub fn send(self, _value: T) -> () ! NoReceiver {
+    if runtime_resource_let_go(word_of(_value)) == 1 {
+      release(_value)
+    }
     if runtime_channel_send(
       sender: word_of(self),
       value: word_of(_value),
@@ -102,6 +107,9 @@ impl[T] Iterator[T] for Receiver[T] {
 impl[T] Reply[T] {
   /// Gives the one answer. It takes the `Reply`: a second answer is a use after a move. An answer to an asker that has gone is dropped.
   pub fn send(self, _value: T) {
+    if runtime_resource_let_go(word_of(_value)) == 1 {
+      release(_value)
+    }
     _ := runtime_channel_send(
       sender: word_of(self),
       value: word_of(_value),

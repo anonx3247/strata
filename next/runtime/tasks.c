@@ -42,6 +42,8 @@
 //   word strata_sender_close(sender)           closes this holder's copy
 //   word strata_resource_drop(end)             the release routine of an end
 //   word strata_resource_copy(end)             the copy routine of an end
+//   word strata_resource_hold(value, close)    the running task closes `value` by `close(value)` when it ends, unless let go of first: 1, or 0 when it holds it already
+//   word strata_resource_let_go(value)         the running task no longer closes `value` when it ends: 1, or 0 when it did not hold it
 //
 // Select (9.4): between `begin` and `wait` a send or a receive of the running
 // task is not carried out: it adds an arm, numbered from 0
@@ -263,14 +265,15 @@ typedef struct Message {
   size_t moved;  // the words among them that came with no copy
 } Message;
 
-enum { SENDER = 1, RECEIVER = 2, REPLY = 3 };
+enum { SENDER = 1, RECEIVER = 2, REPLY = 3, RESOURCE = 4 };
 
-// A channel's end as a block of its task's heap: 5 words.
+// A channel's end as a block of its task's heap: 6 words. A RESOURCE entry is a value its task closes when it ends: `channel` is the value, `close` its close routine.
 typedef struct {
   word kind;
   Channel *channel;
   word open;
   Links links;
+  word close;
 } End;
 
 // A task waiting in a channel's queue, for one arm of its wait.
@@ -1663,6 +1666,40 @@ word strata_sender_close(word sender) {
   return 0;
 }
 
+// The running task's entry for a value it holds, or NULL.
+static End *resource_entry(word value) {
+  Links *list = &me_now()->ends;
+  for (Links *links = list->after; links != list; links = links->after) {
+    End *end = (End *)((char *)links - offsetof(End, links));
+    if (end->kind == RESOURCE && (word)end->channel == value) return end;
+  }
+  return NULL;
+}
+
+word strata_resource_hold(word value, word close) {
+  if (resource_entry(value)) return 0;
+  End *end = (End *)strata_allocate(sizeof(End) / 8);
+  end->kind = RESOURCE;
+  end->channel = (Channel *)value;
+  end->open = 1;
+  end->close = close;
+  Links *list = &me_now()->ends;
+  end->links.after = list;
+  end->links.before = list->before;
+  list->before->after = &end->links;
+  list->before = &end->links;
+  return 1;
+}
+
+word strata_resource_let_go(word value) {
+  End *end = resource_entry(value);
+  if (!end) return 0;
+  end->links.before->after = end->links.after;
+  end->links.after->before = end->links.before;
+  strata_free((word)end);
+  return 1;
+}
+
 // The release routine of an end: its last holder closes it.
 word strata_resource_drop(word value) {
   if (!strata_release(value)) return 0;
@@ -2052,6 +2089,18 @@ static void task_end(Task *me, int outcome) __attribute__((noreturn));
 static void task_end(Task *me, int outcome) {
   Now *n = now();
   Outside *outside = me->outside;
+  // the values held are closed first, the latest first: a close may still send, read or write; its routine lets go of its entry and the count it held
+  for (;;) {
+    End *latest = NULL;
+    for (Links *links = me->ends.before; links != &me->ends; links = links->before) {
+      End *end = (End *)((char *)links - offsetof(End, links));
+      if (end->kind == RESOURCE) { latest = end; break; }
+    }
+    if (!latest) break;
+    word value = (word)latest->channel;
+    ((word (*)(word))latest->close)(value);
+    strata_resource_let_go(value);
+  }
   free(outside->last_error.bytes);
   free(outside->run_output.bytes);
   free(outside->run_errors.bytes);

@@ -300,6 +300,8 @@ type Frame = {
   exit_block: BlockIndex,
   /// The slot of each `old e` of the function's `ensures`, by the first node of `e`: its value when the function was entered.
   olds: Dict[usize, SlotIndex],
+  /// The variables whose value the running task closes when it ends (SPEC.md 9.3), each with the routine that closes it.
+  resources: Dict[usize, String],
 }
 
 type InstanceKind =
@@ -438,6 +440,7 @@ fn new_frame(name: String, parameters: usize) -> Frame {
     result_slot,
     exit_block,
     olds: Dict {},
+    resources: Dict {},
   }
 }
 
@@ -3831,6 +3834,15 @@ fn lower_closure(
     slot := kept(f: mut inner, value)
     mut inner.variables.insert(key: binder, value: SlotVariable { slot })
     mut inner.kinds.insert(key: binder, value: kind)
+    match f.resources.get(binder) {
+      Some(routine) => {
+        mut inner.resources.insert(key: binder, value: routine)
+        if own_task {
+          hold_resource(mut l, f: mut inner, value, routine, kind)
+        }
+      },
+      None => {},
+    }
     offset += 1
   }
   if f.it_slot is Some(_) {
@@ -3871,7 +3883,16 @@ fn lower_closure(
     mut inner.kinds.insert(key: node, value: kind)
     position += 1
   }
-  result := lower_expression(mut l, f: mut inner, expression: body)
+  mut result := lower_expression(mut l, f: mut inner, expression: body)
+  if own_task {
+    result_kind := inner.builder.kinds.get(result) or Plain
+    if result_kind is Counted {
+      result_slot := kept(f: mut inner, value: result)
+      let_go_resource(mut l, f: mut inner, value: result, kind: result_kind)
+      result = read_slot(f: mut inner, slot: result_slot)
+      set_kind(b: mut inner.builder, value: result, kind: result_kind)
+    }
+  }
   finish_frame(mut l, f: mut inner, value: result)
   match wrapped {
     Some(whole) => {
@@ -4325,8 +4346,23 @@ fn lower_spawn(
     stack: stack_,
     placement,
   )
-  // the closure is let go of here, in a block of its own: a sender it captured was the spawner's last use of it, and closes now
   started := kept(mut f, value: handle)
+  mut used: []usize = []
+  collect_locals(node: ExpressionNode(task), found: mut used)
+  for binder in used {
+    match f.resources.get(binder) {
+      Some(_) => match f.variables.get(binder) {
+        Some(variable) => {
+          value := read_variable(mut f, variable)
+          kind := f.kinds.get(binder) or Plain
+          let_go_resource(mut l, mut f, value, kind)
+        },
+        None => {},
+      },
+      None => {},
+    }
+  }
+  // the closure is let go of here, in a block of its own: a sender it captured was the spawner's last use of it, and closes now
   next := new_block(mut f.builder)
   end_block(b: mut f.builder, end: Jump(next), next)
   read_slot(mut f, slot: started)
@@ -5955,6 +5991,13 @@ fn lower_pattern(
       mut f.variables.insert(key: node, value: SlotVariable { slot: slot_ })
       mut f.kinds.insert(key: node, value: kind)
       mut f.bound.push(node)
+      match close_routine(mut l, type_: pattern.type_, kind) {
+        Some(routine) => {
+          mut f.resources.insert(key: node, value: routine)
+          hold_resource(mut l, mut f, value: read, routine, kind)
+        },
+        None => {},
+      }
     },
     LiteralPattern { value } => {
       mut tag := -1
@@ -6347,6 +6390,132 @@ fn lower_element_patterns(
     lower_pattern(mut l, mut f, slot: slot_, pattern: element, fail)
     offset += 1
   }
+}
+
+/// The routine that closes a value of a type implementing `Resource`, or None: for a type that doesn't, or a channel's end, which the runtime closes itself.
+fn close_routine(mut l: Lowering, type_: Expression?, kind: Kind) -> String? {
+  given := type_ or { return None }
+  match kind {
+    Counted { release } => if release == "strata_resource_drop" {
+      return None
+    },
+    Plain => {},
+  }
+  resource := core_key(
+    index: l.index,
+    module: "resource",
+    name: "Resource",
+  ) or { return None }
+  subject := concrete(l, type_: given)
+  if !has_impl(l, implemented: resource, subject) {
+    return None
+  }
+  match method_target(
+    mut l,
+    implemented: resource,
+    name: "close",
+    given: subject,
+  ) {
+    RoutineTarget { name } => name,
+    PrimitiveTarget { .. } => None,
+  }
+}
+
+/// Has the running task close a value by its routine when it ends (SPEC.md 9.3): the task holds one count of it until then.
+fn hold_resource(
+  mut l: Lowering,
+  mut f: Frame,
+  value: ValueIndex,
+  routine: String,
+  kind: Kind,
+) {
+  match kind {
+    Counted { .. } => effect(b: mut f.builder, operation: Retain(value)),
+    Plain => {},
+  }
+  close := word(b: mut f.builder, operation: FunctionAddress(routine))
+  added := foreign_call(
+    mut l,
+    mut f,
+    symbol: "strata_resource_hold",
+    arguments: [value, close],
+  )
+  release_when(mut f, flag: added, set: false, value, kind)
+}
+
+/// The running task no longer closes a value when it ends: the count it held is given back.
+fn let_go_resource(
+  mut l: Lowering,
+  mut f: Frame,
+  value: ValueIndex,
+  kind: Kind,
+) {
+  removed := foreign_call(
+    mut l,
+    mut f,
+    symbol: "strata_resource_let_go",
+    arguments: [value],
+  )
+  release_when(mut f, flag: removed, set: true, value, kind)
+}
+
+/// Releases a counted value when `flag` is not 0 (`set`) or is 0.
+fn release_when(
+  mut f: Frame,
+  flag: ValueIndex,
+  set: Bool,
+  value: ValueIndex,
+  kind: Kind,
+) {
+  match kind {
+    Counted { release } => {
+      slot := kept(mut f, value)
+      bit := truth(b: mut f.builder, word: flag)
+      kept_ := new_block(mut f.builder)
+      released := new_block(mut f.builder)
+      after := new_block(mut f.builder)
+      end_block(
+        b: mut f.builder,
+        end: if set {
+          Branch { condition: bit, then: released, otherwise: kept_ }
+        } else {
+          Branch { condition: bit, then: kept_, otherwise: released }
+        },
+        next: released,
+      )
+      held := read_slot(mut f, slot)
+      effect(b: mut f.builder, operation: Release { value: held, release })
+      end_block(b: mut f.builder, end: Jump(after), next: kept_)
+      end_block(b: mut f.builder, end: Jump(after), next: after)
+    },
+    Plain => {},
+  }
+}
+
+/// Whether a function is an impl's `close` of `Resource`.
+fn closes_resource(l: Lowering, home: Home) -> Bool {
+  resource := core_key(
+    index: l.index,
+    module: "resource",
+    name: "Resource",
+  ) or { return false }
+  for candidate in l.index.impls.get(key_text(resource)) or [] {
+    match candidate.methods.get("close") {
+      Some(method) => match entry_of(index: l.index, key: method) {
+        Some(entry) => match entry {
+          FunctionEntry { home: found } => if found.module == home.module
+            && found.top.id == home.top.id
+            && found.method == home.method {
+            return true
+          },
+          _ => {},
+        },
+        None => {},
+      },
+      None => {},
+    }
+  }
+  false
 }
 
 /// Binds an irrefutable pattern of a statement to the value in `slot`. The pattern's nodes start at `start`.
@@ -6992,6 +7161,15 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
       slot: result_slot,
       what: result_text,
     )
+  }
+  if closes_resource(l, home: instance.home) {
+    match interface.parameters.get(0) {
+      Some(first) => {
+        kind := kind_read(mut l, type_: first.type_)
+        let_go_resource(mut l, mut f, value: 0, kind)
+      },
+      None => {},
+    }
   }
   return_frame(mut l, mut f)
 }

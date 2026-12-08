@@ -1,0 +1,9 @@
+a task that ends: 3
+at its end closed
+the task panicked: a `requires` of `at` is false
+by a panic closed
+a task that closes it itself: 0
+by its holder closed
+the race: 7
+by a cancellation closed
+nothing else
