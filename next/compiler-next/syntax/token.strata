@@ -1,35 +1,40 @@
-//! The tokens of SPEC.md section 1, as the lexer gives them to the parser.
+//! The tokens of SPEC.md section 1, as the lexer gives them to the parser: each one a span of the module's text, which it refers to instead of holding a copy.
 
 use syntax.tree.LiteralNumber
 
 /// The first error in a text, at its byte offset.
 pub type LexError = { pub position: usize, pub message: String }
 
-/// A token: what it is, the byte offset where it starts, and whether space, a
-/// newline or a comment comes directly before it.
+/// A token: what it is, its span of the text (the byte offset where it
+/// starts and its length in bytes), and whether space, a newline or a
+/// comment comes directly before it.
 pub type Token = {
   pub kind: TokenKind,
   pub position: usize,
+  pub length: usize,
   pub space_before: Bool,
 }
 
+/// What a token is. A name, a hole, a conflict marker, a raw string and a
+/// comment are their span of the text; a string keeps its value, which its
+/// escapes make differ from its text.
 pub type TokenKind =
-  | Identifier(String)
-  | Keyword(String)
+  | Identifier
+  | Keyword(KeywordName)
   | WildcardToken
-  | HoleToken(String)
-  // a line of git's that marks a conflict, by its seven characters:
-  // `<<<<<<<`, `|||||||`, `=======` or `>>>>>>>` (SPEC.md 4.9)
-  | ConflictToken(String)
+  | HoleToken
+  // a line of git's that marks a conflict: its span starts with the seven
+  // characters `<<<<<<<`, `|||||||`, `=======` or `>>>>>>>` (SPEC.md 4.9)
+  | ConflictToken
   | IntegerToken(LiteralNumber)
   | DecimalToken { pub digits: LiteralNumber, pub exponent: Int }
   | StringToken(String)
-  | RawStringToken(String)
+  | RawStringToken
   | FormatStringToken([]FormatPart)
-  | ModuleDocToken(String)
-  | DocCommentToken(String)
-  | CommentToken(String)
-  | Punctuation(String)
+  | ModuleDocToken
+  | DocCommentToken
+  | CommentToken
+  | Punctuation(PunctuationMark)
   | Newline
   | End
 
@@ -38,3 +43,698 @@ pub type TokenKind =
 pub type FormatPart =
   | FormatText(String)
   | Interpolation([]Token)
+
+/// The keywords of section 1.3.
+pub type KeywordName =
+  | KeywordFn
+  | KeywordType
+  | KeywordDistinct
+  | KeywordContract
+  | KeywordTrait
+  | KeywordImpl
+  | KeywordTest
+  | KeywordIntegration
+  | KeywordLaw
+  | KeywordLemma
+  | KeywordExtern
+  | KeywordPub
+  | KeywordUse
+  | KeywordAs
+  | KeywordMock
+  | KeywordDerive
+  | KeywordWith
+  | KeywordBlocking
+  | KeywordPure
+  | KeywordGhost
+  | KeywordLet
+  | KeywordMut
+  | KeywordCap
+  | KeywordComptime
+  | KeywordMove
+  | KeywordIf
+  | KeywordElse
+  | KeywordMatch
+  | KeywordWhile
+  | KeywordFor
+  | KeywordIn
+  | KeywordLoop
+  | KeywordReturn
+  | KeywordBreak
+  | KeywordContinue
+  | KeywordAssert
+  | KeywordDbg
+  | KeywordExcept
+  | KeywordOr
+  | KeywordTrue
+  | KeywordFalse
+  | KeywordIs
+  | KeywordSelf
+  | KeywordSelfType
+  | KeywordIt
+  | KeywordOld
+  | KeywordSpawn
+  | KeywordScope
+  | KeywordAwait
+  | KeywordSelect
+  | KeywordRace
+  | KeywordSupervised
+  | KeywordArena
+  | KeywordFrozen
+  | KeywordRequires
+  | KeywordEnsures
+  | KeywordHolds
+  | KeywordInvariant
+  | KeywordDecreases
+  | KeywordWhere
+  | KeywordAssumed
+  | KeywordBy
+  | KeywordAssume
+  | KeywordCalc
+  | KeywordSimplify
+  | KeywordOnce
+  | KeywordUnfold
+  | KeywordWitness
+  | KeywordArithmetic
+  | KeywordNonlinear
+  | KeywordBits
+  | KeywordCompute
+  | KeywordAuto
+
+/// The punctuation of section 1.6.
+pub type PunctuationMark =
+  | MarkEquivalent
+  | MarkImplies
+  | MarkEllipsis
+  | MarkRangeInclusive
+  | MarkRange
+  | MarkPipe
+  | MarkPower
+  | MarkShiftLeft
+  | MarkShiftRight
+  | MarkDeclare
+  | MarkArrow
+  | MarkFatArrow
+  | MarkEqual
+  | MarkNotEqual
+  | MarkLessOrEqual
+  | MarkGreaterOrEqual
+  | MarkAnd
+  | MarkOr
+  | MarkAddAssign
+  | MarkSubtractAssign
+  | MarkMultiplyAssign
+  | MarkDivideAssign
+  | MarkRemainderAssign
+  | MarkOpenParenthesis
+  | MarkCloseParenthesis
+  | MarkOpenBracket
+  | MarkCloseBracket
+  | MarkOpenBrace
+  | MarkCloseBrace
+  | MarkComma
+  | MarkColon
+  | MarkDot
+  | MarkAssign
+  | MarkLess
+  | MarkGreater
+  | MarkPlus
+  | MarkMinus
+  | MarkStar
+  | MarkSlash
+  | MarkPercent
+  | MarkNot
+  | MarkQuestion
+  | MarkBar
+  | MarkAmpersand
+  | MarkCaret
+
+/// The text of a keyword.
+pub fn keyword_text(_word: KeywordName) -> String {
+  match _word {
+    KeywordFn => "fn",
+    KeywordType => "type",
+    KeywordDistinct => "distinct",
+    KeywordContract => "contract",
+    KeywordTrait => "trait",
+    KeywordImpl => "impl",
+    KeywordTest => "test",
+    KeywordIntegration => "integration",
+    KeywordLaw => "law",
+    KeywordLemma => "lemma",
+    KeywordExtern => "extern",
+    KeywordPub => "pub",
+    KeywordUse => "use",
+    KeywordAs => "as",
+    KeywordMock => "mock",
+    KeywordDerive => "derive",
+    KeywordWith => "with",
+    KeywordBlocking => "blocking",
+    KeywordPure => "pure",
+    KeywordGhost => "ghost",
+    KeywordLet => "let",
+    KeywordMut => "mut",
+    KeywordCap => "cap",
+    KeywordComptime => "comptime",
+    KeywordMove => "move",
+    KeywordIf => "if",
+    KeywordElse => "else",
+    KeywordMatch => "match",
+    KeywordWhile => "while",
+    KeywordFor => "for",
+    KeywordIn => "in",
+    KeywordLoop => "loop",
+    KeywordReturn => "return",
+    KeywordBreak => "break",
+    KeywordContinue => "continue",
+    KeywordAssert => "assert",
+    KeywordDbg => "dbg",
+    KeywordExcept => "except",
+    KeywordOr => "or",
+    KeywordTrue => "true",
+    KeywordFalse => "false",
+    KeywordIs => "is",
+    KeywordSelf => "self",
+    KeywordSelfType => "Self",
+    KeywordIt => "it",
+    KeywordOld => "old",
+    KeywordSpawn => "spawn",
+    KeywordScope => "scope",
+    KeywordAwait => "await",
+    KeywordSelect => "select",
+    KeywordRace => "race",
+    KeywordSupervised => "supervised",
+    KeywordArena => "arena",
+    KeywordFrozen => "frozen",
+    KeywordRequires => "requires",
+    KeywordEnsures => "ensures",
+    KeywordHolds => "holds",
+    KeywordInvariant => "invariant",
+    KeywordDecreases => "decreases",
+    KeywordWhere => "where",
+    KeywordAssumed => "assumed",
+    KeywordBy => "by",
+    KeywordAssume => "assume",
+    KeywordCalc => "calc",
+    KeywordSimplify => "simplify",
+    KeywordOnce => "once",
+    KeywordUnfold => "unfold",
+    KeywordWitness => "witness",
+    KeywordArithmetic => "arithmetic",
+    KeywordNonlinear => "nonlinear",
+    KeywordBits => "bits",
+    KeywordCompute => "compute",
+    KeywordAuto => "auto",
+  }
+}
+
+/// The text of a punctuation mark.
+pub fn punctuation_text(_mark: PunctuationMark) -> String {
+  match _mark {
+    MarkEquivalent => "<=>",
+    MarkImplies => "==>",
+    MarkEllipsis => "...",
+    MarkRangeInclusive => "..=",
+    MarkRange => "..",
+    MarkPipe => "|>",
+    MarkPower => "**",
+    MarkShiftLeft => "<<",
+    MarkShiftRight => ">>",
+    MarkDeclare => ":=",
+    MarkArrow => "->",
+    MarkFatArrow => "=>",
+    MarkEqual => "==",
+    MarkNotEqual => "!=",
+    MarkLessOrEqual => "<=",
+    MarkGreaterOrEqual => ">=",
+    MarkAnd => "&&",
+    MarkOr => "||",
+    MarkAddAssign => "+=",
+    MarkSubtractAssign => "-=",
+    MarkMultiplyAssign => "*=",
+    MarkDivideAssign => "/=",
+    MarkRemainderAssign => "%=",
+    MarkOpenParenthesis => "(",
+    MarkCloseParenthesis => ")",
+    MarkOpenBracket => "[",
+    MarkCloseBracket => "]",
+    MarkOpenBrace => "{",
+    MarkCloseBrace => "}",
+    MarkComma => ",",
+    MarkColon => ":",
+    MarkDot => ".",
+    MarkAssign => "=",
+    MarkLess => "<",
+    MarkGreater => ">",
+    MarkPlus => "+",
+    MarkMinus => "-",
+    MarkStar => "*",
+    MarkSlash => "/",
+    MarkPercent => "%",
+    MarkNot => "!",
+    MarkQuestion => "?",
+    MarkBar => "|",
+    MarkAmpersand => "&",
+    MarkCaret => "^",
+  }
+}
+
+/// Whether the bytes of `text` from `start` up to `end` are those of
+/// `expected`.
+pub fn span_is(text: String, start, end: usize, expected: String) -> Bool {
+  if end < start || end > text.byte_len() || end - start != expected.byte_len() {
+    return false
+  }
+  mut index: usize = 0
+  while index < expected.byte_len() {
+    if text.byte_at(start + index) != expected.byte_at(index) {
+      return false
+    }
+    index += 1
+  }
+  true
+}
+
+/// The text a token spans.
+pub fn token_text(source: String, token: Token) -> String {
+  end := token.position + token.length
+  if end > source.byte_len() {
+    ""
+  } else {
+    source.slice(from: token.position, to: end)
+  }
+}
+
+/// Whether the text a token spans is `expected`.
+pub fn token_is(source: String, token: Token, expected: String) -> Bool {
+  span_is(text: source, start: token.position, end: token.position + token.length, expected)
+}
+
+/// Whether the bytes from `start` up to `end` are those of `expected`.
+pub fn bytes_are(bytes: []u8, start, end: usize, expected: String) -> Bool {
+  if end < start || end > bytes.len() || end - start != expected.byte_len() {
+    return false
+  }
+  mut index: usize = 0
+  while index < expected.byte_len() {
+    if bytes[start + index] != expected.byte_at(index) {
+      return false
+    }
+    index += 1
+  }
+  true
+}
+
+/// The keyword the bytes from `start` up to `end` spell, if they spell one.
+pub fn keyword_of(bytes: []u8, start, end: usize) -> KeywordName? {
+  size := end - start
+  if size == 2 {
+    if bytes_are(bytes, start, end, expected: "fn") {
+      return KeywordFn
+    }
+    if bytes_are(bytes, start, end, expected: "as") {
+      return KeywordAs
+    }
+    if bytes_are(bytes, start, end, expected: "if") {
+      return KeywordIf
+    }
+    if bytes_are(bytes, start, end, expected: "in") {
+      return KeywordIn
+    }
+    if bytes_are(bytes, start, end, expected: "or") {
+      return KeywordOr
+    }
+    if bytes_are(bytes, start, end, expected: "is") {
+      return KeywordIs
+    }
+    if bytes_are(bytes, start, end, expected: "it") {
+      return KeywordIt
+    }
+    if bytes_are(bytes, start, end, expected: "by") {
+      return KeywordBy
+    }
+    return None
+  }
+  if size == 3 {
+    if bytes_are(bytes, start, end, expected: "law") {
+      return KeywordLaw
+    }
+    if bytes_are(bytes, start, end, expected: "pub") {
+      return KeywordPub
+    }
+    if bytes_are(bytes, start, end, expected: "use") {
+      return KeywordUse
+    }
+    if bytes_are(bytes, start, end, expected: "let") {
+      return KeywordLet
+    }
+    if bytes_are(bytes, start, end, expected: "mut") {
+      return KeywordMut
+    }
+    if bytes_are(bytes, start, end, expected: "cap") {
+      return KeywordCap
+    }
+    if bytes_are(bytes, start, end, expected: "for") {
+      return KeywordFor
+    }
+    if bytes_are(bytes, start, end, expected: "dbg") {
+      return KeywordDbg
+    }
+    if bytes_are(bytes, start, end, expected: "old") {
+      return KeywordOld
+    }
+    return None
+  }
+  if size == 4 {
+    if bytes_are(bytes, start, end, expected: "type") {
+      return KeywordType
+    }
+    if bytes_are(bytes, start, end, expected: "impl") {
+      return KeywordImpl
+    }
+    if bytes_are(bytes, start, end, expected: "test") {
+      return KeywordTest
+    }
+    if bytes_are(bytes, start, end, expected: "mock") {
+      return KeywordMock
+    }
+    if bytes_are(bytes, start, end, expected: "with") {
+      return KeywordWith
+    }
+    if bytes_are(bytes, start, end, expected: "pure") {
+      return KeywordPure
+    }
+    if bytes_are(bytes, start, end, expected: "move") {
+      return KeywordMove
+    }
+    if bytes_are(bytes, start, end, expected: "else") {
+      return KeywordElse
+    }
+    if bytes_are(bytes, start, end, expected: "loop") {
+      return KeywordLoop
+    }
+    if bytes_are(bytes, start, end, expected: "true") {
+      return KeywordTrue
+    }
+    if bytes_are(bytes, start, end, expected: "self") {
+      return KeywordSelf
+    }
+    if bytes_are(bytes, start, end, expected: "Self") {
+      return KeywordSelfType
+    }
+    if bytes_are(bytes, start, end, expected: "race") {
+      return KeywordRace
+    }
+    if bytes_are(bytes, start, end, expected: "calc") {
+      return KeywordCalc
+    }
+    if bytes_are(bytes, start, end, expected: "once") {
+      return KeywordOnce
+    }
+    if bytes_are(bytes, start, end, expected: "bits") {
+      return KeywordBits
+    }
+    if bytes_are(bytes, start, end, expected: "auto") {
+      return KeywordAuto
+    }
+    return None
+  }
+  if size == 5 {
+    if bytes_are(bytes, start, end, expected: "trait") {
+      return KeywordTrait
+    }
+    if bytes_are(bytes, start, end, expected: "lemma") {
+      return KeywordLemma
+    }
+    if bytes_are(bytes, start, end, expected: "ghost") {
+      return KeywordGhost
+    }
+    if bytes_are(bytes, start, end, expected: "match") {
+      return KeywordMatch
+    }
+    if bytes_are(bytes, start, end, expected: "while") {
+      return KeywordWhile
+    }
+    if bytes_are(bytes, start, end, expected: "break") {
+      return KeywordBreak
+    }
+    if bytes_are(bytes, start, end, expected: "false") {
+      return KeywordFalse
+    }
+    if bytes_are(bytes, start, end, expected: "spawn") {
+      return KeywordSpawn
+    }
+    if bytes_are(bytes, start, end, expected: "scope") {
+      return KeywordScope
+    }
+    if bytes_are(bytes, start, end, expected: "await") {
+      return KeywordAwait
+    }
+    if bytes_are(bytes, start, end, expected: "arena") {
+      return KeywordArena
+    }
+    if bytes_are(bytes, start, end, expected: "holds") {
+      return KeywordHolds
+    }
+    if bytes_are(bytes, start, end, expected: "where") {
+      return KeywordWhere
+    }
+    return None
+  }
+  if size == 6 {
+    if bytes_are(bytes, start, end, expected: "extern") {
+      return KeywordExtern
+    }
+    if bytes_are(bytes, start, end, expected: "derive") {
+      return KeywordDerive
+    }
+    if bytes_are(bytes, start, end, expected: "return") {
+      return KeywordReturn
+    }
+    if bytes_are(bytes, start, end, expected: "assert") {
+      return KeywordAssert
+    }
+    if bytes_are(bytes, start, end, expected: "except") {
+      return KeywordExcept
+    }
+    if bytes_are(bytes, start, end, expected: "select") {
+      return KeywordSelect
+    }
+    if bytes_are(bytes, start, end, expected: "frozen") {
+      return KeywordFrozen
+    }
+    if bytes_are(bytes, start, end, expected: "assume") {
+      return KeywordAssume
+    }
+    if bytes_are(bytes, start, end, expected: "unfold") {
+      return KeywordUnfold
+    }
+    return None
+  }
+  if size == 7 {
+    if bytes_are(bytes, start, end, expected: "ensures") {
+      return KeywordEnsures
+    }
+    if bytes_are(bytes, start, end, expected: "assumed") {
+      return KeywordAssumed
+    }
+    if bytes_are(bytes, start, end, expected: "witness") {
+      return KeywordWitness
+    }
+    if bytes_are(bytes, start, end, expected: "compute") {
+      return KeywordCompute
+    }
+    return None
+  }
+  if size == 8 {
+    if bytes_are(bytes, start, end, expected: "distinct") {
+      return KeywordDistinct
+    }
+    if bytes_are(bytes, start, end, expected: "contract") {
+      return KeywordContract
+    }
+    if bytes_are(bytes, start, end, expected: "blocking") {
+      return KeywordBlocking
+    }
+    if bytes_are(bytes, start, end, expected: "comptime") {
+      return KeywordComptime
+    }
+    if bytes_are(bytes, start, end, expected: "continue") {
+      return KeywordContinue
+    }
+    if bytes_are(bytes, start, end, expected: "requires") {
+      return KeywordRequires
+    }
+    if bytes_are(bytes, start, end, expected: "simplify") {
+      return KeywordSimplify
+    }
+    return None
+  }
+  if size == 9 {
+    if bytes_are(bytes, start, end, expected: "invariant") {
+      return KeywordInvariant
+    }
+    if bytes_are(bytes, start, end, expected: "decreases") {
+      return KeywordDecreases
+    }
+    if bytes_are(bytes, start, end, expected: "nonlinear") {
+      return KeywordNonlinear
+    }
+    return None
+  }
+  if size == 10 {
+    if bytes_are(bytes, start, end, expected: "supervised") {
+      return KeywordSupervised
+    }
+    if bytes_are(bytes, start, end, expected: "arithmetic") {
+      return KeywordArithmetic
+    }
+    return None
+  }
+  if size == 11 {
+    if bytes_are(bytes, start, end, expected: "integration") {
+      return KeywordIntegration
+    }
+    return None
+  }
+  None
+}
+
+/// The longest punctuation mark that starts at a position, if one does.
+pub fn punctuation_of(bytes: []u8, position: usize) -> PunctuationMark? {
+  if bytes_are(bytes, start: position, end: position + 3, expected: "<=>") {
+    return MarkEquivalent
+  }
+  if bytes_are(bytes, start: position, end: position + 3, expected: "==>") {
+    return MarkImplies
+  }
+  if bytes_are(bytes, start: position, end: position + 3, expected: "...") {
+    return MarkEllipsis
+  }
+  if bytes_are(bytes, start: position, end: position + 3, expected: "..=") {
+    return MarkRangeInclusive
+  }
+  if bytes_are(bytes, start: position, end: position + 2, expected: "..") {
+    return MarkRange
+  }
+  if bytes_are(bytes, start: position, end: position + 2, expected: "|>") {
+    return MarkPipe
+  }
+  if bytes_are(bytes, start: position, end: position + 2, expected: "**") {
+    return MarkPower
+  }
+  if bytes_are(bytes, start: position, end: position + 2, expected: "<<") {
+    return MarkShiftLeft
+  }
+  if bytes_are(bytes, start: position, end: position + 2, expected: ">>") {
+    return MarkShiftRight
+  }
+  if bytes_are(bytes, start: position, end: position + 2, expected: ":=") {
+    return MarkDeclare
+  }
+  if bytes_are(bytes, start: position, end: position + 2, expected: "->") {
+    return MarkArrow
+  }
+  if bytes_are(bytes, start: position, end: position + 2, expected: "=>") {
+    return MarkFatArrow
+  }
+  if bytes_are(bytes, start: position, end: position + 2, expected: "==") {
+    return MarkEqual
+  }
+  if bytes_are(bytes, start: position, end: position + 2, expected: "!=") {
+    return MarkNotEqual
+  }
+  if bytes_are(bytes, start: position, end: position + 2, expected: "<=") {
+    return MarkLessOrEqual
+  }
+  if bytes_are(bytes, start: position, end: position + 2, expected: ">=") {
+    return MarkGreaterOrEqual
+  }
+  if bytes_are(bytes, start: position, end: position + 2, expected: "&&") {
+    return MarkAnd
+  }
+  if bytes_are(bytes, start: position, end: position + 2, expected: "||") {
+    return MarkOr
+  }
+  if bytes_are(bytes, start: position, end: position + 2, expected: "+=") {
+    return MarkAddAssign
+  }
+  if bytes_are(bytes, start: position, end: position + 2, expected: "-=") {
+    return MarkSubtractAssign
+  }
+  if bytes_are(bytes, start: position, end: position + 2, expected: "*=") {
+    return MarkMultiplyAssign
+  }
+  if bytes_are(bytes, start: position, end: position + 2, expected: "/=") {
+    return MarkDivideAssign
+  }
+  if bytes_are(bytes, start: position, end: position + 2, expected: "%=") {
+    return MarkRemainderAssign
+  }
+  if bytes_are(bytes, start: position, end: position + 1, expected: "(") {
+    return MarkOpenParenthesis
+  }
+  if bytes_are(bytes, start: position, end: position + 1, expected: ")") {
+    return MarkCloseParenthesis
+  }
+  if bytes_are(bytes, start: position, end: position + 1, expected: "[") {
+    return MarkOpenBracket
+  }
+  if bytes_are(bytes, start: position, end: position + 1, expected: "]") {
+    return MarkCloseBracket
+  }
+  if bytes_are(bytes, start: position, end: position + 1, expected: "{") {
+    return MarkOpenBrace
+  }
+  if bytes_are(bytes, start: position, end: position + 1, expected: "}") {
+    return MarkCloseBrace
+  }
+  if bytes_are(bytes, start: position, end: position + 1, expected: ",") {
+    return MarkComma
+  }
+  if bytes_are(bytes, start: position, end: position + 1, expected: ":") {
+    return MarkColon
+  }
+  if bytes_are(bytes, start: position, end: position + 1, expected: ".") {
+    return MarkDot
+  }
+  if bytes_are(bytes, start: position, end: position + 1, expected: "=") {
+    return MarkAssign
+  }
+  if bytes_are(bytes, start: position, end: position + 1, expected: "<") {
+    return MarkLess
+  }
+  if bytes_are(bytes, start: position, end: position + 1, expected: ">") {
+    return MarkGreater
+  }
+  if bytes_are(bytes, start: position, end: position + 1, expected: "+") {
+    return MarkPlus
+  }
+  if bytes_are(bytes, start: position, end: position + 1, expected: "-") {
+    return MarkMinus
+  }
+  if bytes_are(bytes, start: position, end: position + 1, expected: "*") {
+    return MarkStar
+  }
+  if bytes_are(bytes, start: position, end: position + 1, expected: "/") {
+    return MarkSlash
+  }
+  if bytes_are(bytes, start: position, end: position + 1, expected: "%") {
+    return MarkPercent
+  }
+  if bytes_are(bytes, start: position, end: position + 1, expected: "!") {
+    return MarkNot
+  }
+  if bytes_are(bytes, start: position, end: position + 1, expected: "?") {
+    return MarkQuestion
+  }
+  if bytes_are(bytes, start: position, end: position + 1, expected: "|") {
+    return MarkBar
+  }
+  if bytes_are(bytes, start: position, end: position + 1, expected: "&") {
+    return MarkAmpersand
+  }
+  if bytes_are(bytes, start: position, end: position + 1, expected: "^") {
+    return MarkCaret
+  }
+  None
+}

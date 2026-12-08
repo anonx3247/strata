@@ -52,7 +52,7 @@ pub fn printed_and_parsed(
         ],
       )
     }
-    written := parse_module(tokens) except error {
+    written := parse_module(tokens, source: text) except error {
       return Err(
         [
           Problem {

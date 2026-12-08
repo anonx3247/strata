@@ -478,7 +478,7 @@ fn refusal(_text: String) -> String {
   tokens := lex(_text) except failure {
     return f"lex: {failure.message} at {failure.position}"
   }
-  match parse_module(tokens) {
+  match parse_module(tokens, source: _text) {
     Ok(_) => "",
     Err(failure) => f"parse: {failure.message} at {failure.position}",
   }

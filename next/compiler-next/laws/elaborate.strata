@@ -125,7 +125,7 @@ pub fn written_package(
       Err(e) => mut problems.push(
         Problem { module: path, position: e.position, message: e.message },
       ),
-      Ok(tokens) => match parse_module(tokens) {
+      Ok(tokens) => match parse_module(tokens, source: source.text) {
         Err(e) => mut problems.push(
           Problem { module: path, position: e.position, message: e.message },
         ),

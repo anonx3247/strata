@@ -3,7 +3,7 @@
 //! `test` to refuse.
 
 use syntax.token.ConflictToken
-use syntax.lex.{lex, line_column}
+use syntax.lex.{lex, line_column, conflict_marker_text}
 use syntax.program.{Report, Located}
 
 /// A conflict in a text: the line of its first marker, and the text of
@@ -23,7 +23,8 @@ pub fn conflicts_in(_text: String) -> []ConflictPlace {
   mut theirs_start: usize? = None
   for token in tokens {
     match token.kind {
-      ConflictToken(marker) => {
+      ConflictToken => {
+        marker := conflict_marker_text(source: _text, token)
         if marker == "<<<<<<<" {
           start = Some(token.position)
           ours_end = None

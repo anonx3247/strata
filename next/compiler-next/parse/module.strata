@@ -58,7 +58,56 @@ use syntax.sugar.{
   RefinesResultElement,
   SaysNothing,
 }
-use syntax.token.{Token, ModuleDocToken, FormatStringToken}
+use syntax.token.{
+  Token,
+  ModuleDocToken,
+  FormatStringToken,
+  KeywordAs,
+  KeywordAssumed,
+  KeywordBlocking,
+  KeywordBy,
+  KeywordComptime,
+  KeywordContract,
+  KeywordDecreases,
+  KeywordDerive,
+  KeywordDistinct,
+  KeywordEnsures,
+  KeywordExtern,
+  KeywordFn,
+  KeywordFor,
+  KeywordGhost,
+  KeywordHolds,
+  KeywordImpl,
+  KeywordIntegration,
+  KeywordLaw,
+  KeywordLemma,
+  KeywordLet,
+  KeywordPub,
+  KeywordPure,
+  KeywordRequires,
+  KeywordTest,
+  KeywordTrait,
+  KeywordType,
+  KeywordUse,
+  MarkAnd,
+  MarkArrow,
+  MarkAssign,
+  MarkCloseBrace,
+  MarkCloseBracket,
+  MarkCloseParenthesis,
+  MarkColon,
+  MarkComma,
+  MarkDot,
+  MarkEquivalent,
+  MarkImplies,
+  MarkMinus,
+  MarkOpenBrace,
+  MarkOpenBracket,
+  MarkOpenParenthesis,
+  MarkOr,
+  MarkPlus,
+}
+use syntax.lex.comment_text
 use syntax.tree.{ForeignLanguage, C, Rust, Python, TypeScript}
 use syntax.written.is_value_parameter_name
 use syntax.written.{
@@ -107,15 +156,15 @@ type Signature = {
 /// One part of a contract's condition, and the names it mentions.
 type Part = { condition: WrittenExpression, mentions: []String }
 
-/// The module a token list writes, or its first error.
-pub fn parse_module(_tokens: []Token) -> WrittenModule ! ParseError {
-  mut p := start(_tokens)
+/// The module a text writes, from its tokens, or its first error.
+pub fn parse_module(_tokens: []Token, source: String) -> WrittenModule ! ParseError {
+  mut p := start(_tokens, source)
   mut doc: []String = []
   loop {
     skip_newlines(mut p)
     match peek(p).kind {
-      ModuleDocToken(text) => {
-        mut doc.push(text)
+      ModuleDocToken => {
+        mut doc.push(comment_text(source, token: peek(p)))
         advance(mut p)
       },
       _ => {
@@ -126,7 +175,7 @@ pub fn parse_module(_tokens: []Token) -> WrittenModule ! ParseError {
   mut imports: []WrittenImport = []
   loop {
     skip_newlines(mut p)
-    if !at_keyword(p, text: "use") {
+    if !at_keyword(p, word: KeywordUse) {
       break
     }
     mut imports.push(parse_import(mut p)!)
@@ -199,35 +248,35 @@ fn parse_conflict_definitions(
 /// `use a.b`, `use a.b as c`, `use a.b.{x, y as z}`.
 fn parse_import(mut _p: Parser) -> WrittenImport ! ParseError {
   position := here(_p)
-  pass_keyword(p: mut _p, text_: "use")!
+  pass_keyword(p: mut _p, word: KeywordUse)!
   mut path := [expect_identifier(p: mut _p, what: "a module's name")!]
   mut names: ([]WrittenImportedName)? = None
-  while accept_punctuation(p: mut _p, text: ".") {
-    if at_punctuation(p: _p, text: "{") {
+  while accept_punctuation(p: mut _p, mark: MarkDot) {
+    if at_punctuation(p: _p, mark: MarkOpenBrace) {
       advance(mut _p)
       mut imported: []WrittenImportedName = []
-      while !at_punctuation(p: _p, text: "}") {
+      while !at_punctuation(p: _p, mark: MarkCloseBrace) {
         at := here(_p)
         given := expect_identifier(p: mut _p, what: "a name to import")!
         mut alias: String? = None
-        if accept_keyword(p: mut _p, text: "as") {
+        if accept_keyword(p: mut _p, word: KeywordAs) {
           alias = Some(expect_identifier(p: mut _p, what: "a name")!)
         }
         mut imported.push(
           WrittenImportedName { position: at, name: given, alias },
         )
-        if !accept_punctuation(p: mut _p, text: ",") {
+        if !accept_punctuation(p: mut _p, mark: MarkComma) {
           break
         }
       }
-      pass_punctuation(p: mut _p, text_: "}")!
+      pass_punctuation(p: mut _p, mark: MarkCloseBrace)!
       names = Some(imported)
       break
     }
     mut path.push(expect_identifier(p: mut _p, what: "a module's name")!)
   }
   mut alias: String? = None
-  if names is None && accept_keyword(p: mut _p, text: "as") {
+  if names is None && accept_keyword(p: mut _p, word: KeywordAs) {
     alias = Some(expect_identifier(p: mut _p, what: "a name")!)
   }
   WrittenImport { position, path, alias, names }
@@ -247,17 +296,17 @@ fn parse_definition(mut _p: Parser) -> WrittenDefinition ! ParseError {
   above := comments_above(mut _p)
   doc := documentation(mut _p)
   position := here(_p)
-  mut public := accept_keyword(p: mut _p, text: "pub")
+  mut public := accept_keyword(p: mut _p, word: KeywordPub)
   mut derives: []WrittenExpression = []
-  if accept_keyword(p: mut _p, text: "derive") {
+  if accept_keyword(p: mut _p, word: KeywordDerive) {
     mut derives.push(parse_named_type(mut _p)!)
-    while accept_punctuation(p: mut _p, text: ",") {
+    while accept_punctuation(p: mut _p, mark: MarkComma) {
       mut derives.push(parse_named_type(mut _p)!)
     }
-    pass_keyword(p: mut _p, text_: "for")!
+    pass_keyword(p: mut _p, word: KeywordFor)!
     skip_newlines(mut _p)
     if !public {
-      public = accept_keyword(p: mut _p, text: "pub")
+      public = accept_keyword(p: mut _p, word: KeywordPub)
     }
   }
   named := parse_definition_form(mut _p)!
@@ -275,15 +324,15 @@ fn parse_definition(mut _p: Parser) -> WrittenDefinition ! ParseError {
 
 /// The definition the keyword at the current token starts.
 fn parse_definition_form(mut _p: Parser) -> Named ! ParseError {
-  if at_keyword(p: _p, text: "fn") {
+  if at_keyword(p: _p, word: KeywordFn) {
     parse_function(p: mut _p, in_contract: false, with_body: true)
-  } else if at_keyword(p: _p, text: "type")
-    || at_keyword(p: _p, text: "distinct") {
-    is_distinct := accept_keyword(p: mut _p, text: "distinct")
-    pass_keyword(p: mut _p, text_: "type")!
+  } else if at_keyword(p: _p, word: KeywordType)
+    || at_keyword(p: _p, word: KeywordDistinct) {
+    is_distinct := accept_keyword(p: mut _p, word: KeywordDistinct)
+    pass_keyword(p: mut _p, word: KeywordType)!
     given := expect_identifier(p: mut _p, what: "a type's name")!
     type_parameters := parse_type_parameters(mut _p)!
-    pass_punctuation(p: mut _p, text_: "=")!
+    pass_punctuation(p: mut _p, mark: MarkAssign)!
     value := parse_type_value(mut _p)!
     Named {
       name: given,
@@ -293,31 +342,31 @@ fn parse_definition_form(mut _p: Parser) -> Named ! ParseError {
         value,
       },
     }
-  } else if at_keyword(p: _p, text: "contract") {
+  } else if at_keyword(p: _p, word: KeywordContract) {
     parse_contract(mut _p)
-  } else if at_keyword(p: _p, text: "trait") {
+  } else if at_keyword(p: _p, word: KeywordTrait) {
     ParseError {
       position: here(_p),
       message: "`trait` is now written `contract` (SPEC.md 6)",
     }
-  } else if at_keyword(p: _p, text: "impl") {
+  } else if at_keyword(p: _p, word: KeywordImpl) {
     parse_impl(mut _p)
-  } else if at_keyword(p: _p, text: "test")
-    || at_keyword(p: _p, text: "integration") {
-    integration_ := accept_keyword(p: mut _p, text: "integration")
-    pass_keyword(p: mut _p, text_: "test")!
+  } else if at_keyword(p: _p, word: KeywordTest)
+    || at_keyword(p: _p, word: KeywordIntegration) {
+    integration_ := accept_keyword(p: mut _p, word: KeywordIntegration)
+    pass_keyword(p: mut _p, word: KeywordTest)!
     given := expect_identifier(p: mut _p, what: "a test's name")!
     mut parameters: []WrittenParameter = []
-    if at_punctuation(p: _p, text: "(") {
+    if at_punctuation(p: _p, mark: MarkOpenParenthesis) {
       parameters = parse_parameters(mut _p)!
     }
     body := parse_block(mut _p)!
     Named { name: given, form: WrittenTest { integration_, parameters, body } }
-  } else if at_keyword(p: _p, text: "extern") {
+  } else if at_keyword(p: _p, word: KeywordExtern) {
     parse_extern(mut _p)
-  } else if at_keyword(p: _p, text: "law") || at_keyword(p: _p, text: "lemma") {
+  } else if at_keyword(p: _p, word: KeywordLaw) || at_keyword(p: _p, word: KeywordLemma) {
     parse_law(mut _p)
-  } else if at_keyword(p: _p, text: "let") {
+  } else if at_keyword(p: _p, word: KeywordLet) {
     parse_constant(mut _p)
   } else {
     unexpected(
@@ -333,7 +382,7 @@ fn parse_function(
   mut p: Parser,
   in_contract, with_body: Bool,
 ) -> Named ! ParseError {
-  pass_keyword(mut p, text_: "fn")!
+  pass_keyword(mut p, word: KeywordFn)!
   given := expect_identifier(mut p, what: "a function's name")!
   type_parameters := parse_type_parameters(mut p)!
   parameters := parse_parameters(mut p)!
@@ -341,7 +390,7 @@ fn parse_function(
   mut signature := Signature { parameters, result, result_names, contracts: [] }
   parse_contracts(mut p, mut signature, in_contract)!
   mut body: WrittenExpression? = None
-  if at_punctuation(p, text: "{") || with_body {
+  if at_punctuation(p, mark: MarkOpenBrace) || with_body {
     body = Some(parse_block(mut p)!)
   }
   Named {
@@ -362,17 +411,17 @@ fn parse_function(
 /// the result is `()`.
 fn parse_result(mut _p: Parser) -> (WrittenExpression, []String) ! ParseError {
   position := here(_p)
-  if !accept_punctuation(p: mut _p, text: "->") {
+  if !accept_punctuation(p: mut _p, mark: MarkArrow) {
     return Ok((unit_type(position), []))
   }
   was := enter_head(mut _p)
-  named := at_punctuation(p: _p, text: "(")
+  named := at_punctuation(p: _p, mark: MarkOpenParenthesis)
     && identifier_ahead(p: _p, offset: 1)
-    && punctuation_ahead(p: _p, offset: 2, text: ":")
+    && punctuation_ahead(p: _p, offset: 2, mark: MarkColon)
     && !punctuation_at(
       p: _p,
       at: matching_close(p: _p, open: _p.at) + 1,
-      text: "->",
+      mark: MarkArrow,
     )
   if !named {
     result := parse_type(mut _p)!
@@ -384,15 +433,15 @@ fn parse_result(mut _p: Parser) -> (WrittenExpression, []String) ! ParseError {
   _p.head = false
   mut names: []String = []
   mut elements: []WrittenExpression = []
-  while !at_punctuation(p: _p, text: ")") {
+  while !at_punctuation(p: _p, mark: MarkCloseParenthesis) {
     mut names.push(expect_identifier(p: mut _p, what: "a result's name")!)
-    pass_punctuation(p: mut _p, text_: ":")!
+    pass_punctuation(p: mut _p, mark: MarkColon)!
     mut elements.push(parse_type(mut _p)!)
-    if !accept_punctuation(p: mut _p, text: ",") {
+    if !accept_punctuation(p: mut _p, mark: MarkComma) {
       break
     }
   }
-  pass_punctuation(p: mut _p, text_: ")")!
+  pass_punctuation(p: mut _p, mark: MarkCloseParenthesis)!
   _p.head = was
   if names.len() < 2 {
     return ParseError {
@@ -411,18 +460,18 @@ fn parse_contracts(
   in_contract: Bool,
 ) -> () ! ParseError {
   loop {
-    if at_newline(p) && keyword_ahead(p, offset: 1, text: "assumed") {
+    if at_newline(p) && keyword_ahead(p, offset: 1, word: KeywordAssumed) {
       advance(mut p)
     }
     position := here(p)
-    starts := at_keyword(p, text: "requires")
-      || at_keyword(p, text: "ensures")
-      || at_keyword(p, text: "decreases")
-    if !starts && !at_keyword(p, text: "assumed") {
+    starts := at_keyword(p, word: KeywordRequires)
+      || at_keyword(p, word: KeywordEnsures)
+      || at_keyword(p, word: KeywordDecreases)
+    if !starts && !at_keyword(p, word: KeywordAssumed) {
       break
     }
-    assumed_ := accept_keyword(mut p, text: "assumed")
-    if accept_keyword(mut p, text: "requires") {
+    assumed_ := accept_keyword(mut p, word: KeywordAssumed)
+    if accept_keyword(mut p, word: KeywordRequires) {
       parse_condition(
         mut p,
         mut signature,
@@ -431,7 +480,7 @@ fn parse_contracts(
         is_requires: true,
         in_contract,
       )!
-    } else if accept_keyword(mut p, text: "ensures") {
+    } else if accept_keyword(mut p, word: KeywordEnsures) {
       parse_condition(
         mut p,
         mut signature,
@@ -440,9 +489,9 @@ fn parse_contracts(
         is_requires: false,
         in_contract,
       )!
-    } else if accept_keyword(mut p, text: "decreases") {
+    } else if accept_keyword(mut p, word: KeywordDecreases) {
       mut measures := [parse_head(mut p)!]
-      while accept_punctuation(mut p, text: ",") {
+      while accept_punctuation(mut p, mark: MarkComma) {
         mut measures.push(parse_head(mut p)!)
       }
       mut signature.contracts.push(
@@ -537,7 +586,7 @@ fn parse_condition(
         None => (),
       },
     }
-    if whole || !accept_punctuation(mut p, text: "&&") {
+    if whole || !accept_punctuation(mut p, mark: MarkAnd) {
       break
     }
   }
@@ -561,12 +610,12 @@ fn splits(_p: Parser) -> Bool ! ParseError {
   mut ahead := _p
   ahead.head = true
   _ := parse_comparison(mut ahead)!
-  while accept_punctuation(p: mut ahead, text: "&&") {
+  while accept_punctuation(p: mut ahead, mark: MarkAnd) {
     _ := parse_comparison(mut ahead)!
   }
-  !(at_punctuation(p: ahead, text: "||")
-    || at_punctuation(p: ahead, text: "==>")
-    || at_punctuation(p: ahead, text: "<=>"))
+  !(at_punctuation(p: ahead, mark: MarkOr)
+    || at_punctuation(p: ahead, mark: MarkImplies)
+    || at_punctuation(p: ahead, mark: MarkEquivalent))
 }
 
 /// A part of a condition, in a head: the whole expression, or one operand
@@ -616,13 +665,13 @@ fn parse_contract(mut _p: Parser) -> Named ! ParseError {
   given := expect_identifier(p: mut _p, what: "a contract's name")!
   type_parameters := parse_type_parameters(mut _p)!
   mut supercontracts: []WrittenExpression = []
-  if accept_punctuation(p: mut _p, text: ":") {
+  if accept_punctuation(p: mut _p, mark: MarkColon) {
     mut supercontracts.push(parse_named_type(mut _p)!)
-    while accept_punctuation(p: mut _p, text: "+") {
+    while accept_punctuation(p: mut _p, mark: MarkPlus) {
       mut supercontracts.push(parse_named_type(mut _p)!)
     }
   }
-  pass_punctuation(p: mut _p, text_: "{")!
+  pass_punctuation(p: mut _p, mark: MarkOpenBrace)!
   was := enter(mut _p)
   mut models: []WrittenModelDeclaration = []
   mut contracts: []WrittenClause = []
@@ -630,18 +679,18 @@ fn parse_contract(mut _p: Parser) -> Named ! ParseError {
   mut methods: []WrittenDefinition = []
   loop {
     skip_newlines(mut _p)
-    if at_punctuation(p: _p, text: "}") {
+    if at_punctuation(p: _p, mark: MarkCloseBrace) {
       break
     }
     above := comments_above(mut _p)
     doc := documentation(mut _p)
     position := here(_p)
-    if accept_keyword(p: mut _p, text: "ghost") {
+    if accept_keyword(p: mut _p, word: KeywordGhost) {
       ghost_name := expect_identifier(
         p: mut _p,
         what: "a name for the ghost state",
       )!
-      pass_punctuation(p: mut _p, text_: ":")!
+      pass_punctuation(p: mut _p, mark: MarkColon)!
       declared := parse_type(mut _p)!
       mut models.push(
         WrittenModelDeclaration {
@@ -652,7 +701,7 @@ fn parse_contract(mut _p: Parser) -> Named ! ParseError {
         },
       )
       leave_comments(p: mut _p, comments: above)
-    } else if at_keyword(p: _p, text: "law") {
+    } else if at_keyword(p: _p, word: KeywordLaw) {
       named := parse_law(mut _p)!
       comments := above + comments_within(mut _p)
       mut laws.push(
@@ -666,14 +715,14 @@ fn parse_contract(mut _p: Parser) -> Named ! ParseError {
           form: named.form,
         },
       )
-    } else if at_keyword(p: _p, text: "fn") {
+    } else if at_keyword(p: _p, word: KeywordFn) {
       mut methods.push(parse_method(p: mut _p, above, doc, in_contract: true)!)
     } else if doc.len() > 0 {
       return unexpected(
         p: _p,
         expected: "a method, ghost state or a law after the doc comment",
       )
-    } else if accept_keyword(p: mut _p, text: "ensures") {
+    } else if accept_keyword(p: mut _p, word: KeywordEnsures) {
       if methods.len() > 0 {
         return ParseError {
           position,
@@ -695,9 +744,9 @@ fn parse_contract(mut _p: Parser) -> Named ! ParseError {
         expected: "a method, `ghost`, `ensures` or `law`",
       )
     }
-    if !at_punctuation(p: _p, text: "}")
+    if !at_punctuation(p: _p, mark: MarkCloseBrace)
       && !at_newline(_p)
-      && !at_keyword(p: _p, text: "ensures") {
+      && !at_keyword(p: _p, word: KeywordEnsures) {
       return unexpected(p: _p, expected: "the end of the line")
     }
   }
@@ -718,24 +767,24 @@ fn parse_contract(mut _p: Parser) -> Named ! ParseError {
 
 /// `law name[T](parameters) requires … holds … by …`; a top-level `lemma` is a law.
 fn parse_law(mut _p: Parser) -> Named ! ParseError {
-  if !accept_keyword(p: mut _p, text: "lemma") {
-    pass_keyword(p: mut _p, text_: "law")!
+  if !accept_keyword(p: mut _p, word: KeywordLemma) {
+    pass_keyword(p: mut _p, word: KeywordLaw)!
   }
   given := expect_identifier(p: mut _p, what: "a law's name")!
   type_parameters := parse_type_parameters(mut _p)!
   parameters := parse_parameters(mut _p)!
   mut required: WrittenExpression? = None
-  if accept_keyword(p: mut _p, text: "requires") {
+  if accept_keyword(p: mut _p, word: KeywordRequires) {
     required = Some(parse_expression_here(mut _p)!)
   }
-  pass_keyword(p: mut _p, text_: "holds")!
-  held := if at_punctuation(p: _p, text: "{") {
+  pass_keyword(p: mut _p, word: KeywordHolds)!
+  held := if at_punctuation(p: _p, mark: MarkOpenBrace) {
     parse_block(mut _p)!
   } else {
     parse_expression_here(mut _p)!
   }
   mut proof: WrittenExpression? = None
-  if accept_keyword(p: mut _p, text: "by") {
+  if accept_keyword(p: mut _p, word: KeywordBy) {
     proof = Some(parse_proof(p: mut _p, in_calc: false)!)
   }
   Named {
@@ -757,7 +806,7 @@ fn parse_method(
   in_contract: Bool,
 ) -> WrittenDefinition ! ParseError {
   position := here(p)
-  public := accept_keyword(mut p, text: "pub")
+  public := accept_keyword(mut p, word: KeywordPub)
   named := parse_function(mut p, in_contract, with_body: !in_contract)!
   comments := above + comments_within(mut p)
   WrittenDefinition {
@@ -774,17 +823,17 @@ fn parse_method(
 /// `impl[T] Contract for Target { methods, ghost values, law proofs }`, or `impl
 /// Target { methods }`. With nothing to give, no block.
 fn parse_impl(mut _p: Parser) -> Named ! ParseError {
-  pass_keyword(p: mut _p, text_: "impl")!
+  pass_keyword(p: mut _p, word: KeywordImpl)!
   mut type_parameters: []WrittenTypeParameter = []
-  if at_punctuation(p: _p, text: "[")
-    && !punctuation_ahead(p: _p, offset: 1, text: "]") {
+  if at_punctuation(p: _p, mark: MarkOpenBracket)
+    && !punctuation_ahead(p: _p, offset: 1, mark: MarkCloseBracket) {
     type_parameters = parse_type_parameters(mut _p)!
   }
   was := enter_head(mut _p)
   first := parse_type(mut _p)!
   mut implemented: WrittenExpression? = None
   mut target := first
-  if accept_keyword(p: mut _p, text: "for") {
+  if accept_keyword(p: mut _p, word: KeywordFor) {
     implemented = Some(first)
     target = parse_type(mut _p)!
   }
@@ -829,40 +878,40 @@ fn parse_impl(mut _p: Parser) -> Named ! ParseError {
   mut models: []WrittenModelValue = []
   mut laws: []WrittenLawProof = []
   mut methods: []WrittenDefinition = []
-  if accept_punctuation(p: mut _p, text: "{") {
+  if accept_punctuation(p: mut _p, mark: MarkOpenBrace) {
     loop {
       skip_newlines(mut _p)
-      if at_punctuation(p: _p, text: "}") {
+      if at_punctuation(p: _p, mark: MarkCloseBrace) {
         break
       }
       above := comments_above(mut _p)
       doc := documentation(mut _p)
       position := here(_p)
-      if at_keyword(p: _p, text: "fn") || at_keyword(p: _p, text: "pub") {
+      if at_keyword(p: _p, word: KeywordFn) || at_keyword(p: _p, word: KeywordPub) {
         mut methods.push(
           parse_method(p: mut _p, above, doc, in_contract: false)!,
         )
       } else if doc.len() > 0 {
         return unexpected(p: _p, expected: "a method after the doc comment")
-      } else if accept_keyword(p: mut _p, text: "ghost") {
+      } else if accept_keyword(p: mut _p, word: KeywordGhost) {
         ghost_name := expect_identifier(
           p: mut _p,
           what: "the name of the ghost state",
         )!
-        pass_punctuation(p: mut _p, text_: "=")!
+        pass_punctuation(p: mut _p, mark: MarkAssign)!
         value := parse_expression_here(mut _p)!
         mut models.push(WrittenModelValue { position, name: ghost_name, value })
         leave_comments(p: mut _p, comments: above)
-      } else if accept_keyword(p: mut _p, text: "law") {
+      } else if accept_keyword(p: mut _p, word: KeywordLaw) {
         proven := expect_identifier(p: mut _p, what: "the name of the law")!
-        pass_keyword(p: mut _p, text_: "by")!
+        pass_keyword(p: mut _p, word: KeywordBy)!
         proof := parse_proof(p: mut _p, in_calc: false)!
         mut laws.push(WrittenLawProof { position, name: proven, proof })
         leave_comments(p: mut _p, comments: above)
       } else {
         return unexpected(p: _p, expected: "a method, `ghost` or `law`")
       }
-      if !at_punctuation(p: _p, text: "}") && !at_newline(_p) {
+      if !at_punctuation(p: _p, mark: MarkCloseBrace) && !at_newline(_p) {
         return unexpected(p: _p, expected: "the end of the line")
       }
     }
@@ -884,7 +933,7 @@ fn parse_impl(mut _p: Parser) -> Named ! ParseError {
 
 /// `extern c blocking pure fn name(parameters) -> result contracts`.
 fn parse_extern(mut _p: Parser) -> Named ! ParseError {
-  pass_keyword(p: mut _p, text_: "extern")!
+  pass_keyword(p: mut _p, word: KeywordExtern)!
   language := language_at(_p) or {
     return unexpected(
       p: _p,
@@ -892,9 +941,9 @@ fn parse_extern(mut _p: Parser) -> Named ! ParseError {
     )
   }
   advance(mut _p)
-  blocking_ := accept_keyword(p: mut _p, text: "blocking")
-  is_pure := accept_keyword(p: mut _p, text: "pure")
-  pass_keyword(p: mut _p, text_: "fn")!
+  blocking_ := accept_keyword(p: mut _p, word: KeywordBlocking)
+  is_pure := accept_keyword(p: mut _p, word: KeywordPure)
+  pass_keyword(p: mut _p, word: KeywordFn)!
   given := expect_identifier(p: mut _p, what: "a function's name")!
   parameters := parse_parameters(mut _p)!
   (result, result_names) := parse_result(mut _p)!
@@ -930,13 +979,13 @@ fn language_at(_p: Parser) -> ForeignLanguage? {
 
 /// `let name: T = literal`, or `= comptime e`.
 fn parse_constant(mut _p: Parser) -> Named ! ParseError {
-  pass_keyword(p: mut _p, text_: "let")!
+  pass_keyword(p: mut _p, word: KeywordLet)!
   given := expect_identifier(p: mut _p, what: "a constant's name")!
-  pass_punctuation(p: mut _p, text_: ":")!
+  pass_punctuation(p: mut _p, mark: MarkColon)!
   declared := parse_type(mut _p)!
-  pass_punctuation(p: mut _p, text_: "=")!
+  pass_punctuation(p: mut _p, mark: MarkAssign)!
   position := here(_p)
-  if accept_keyword(p: mut _p, text: "comptime") {
+  if accept_keyword(p: mut _p, word: KeywordComptime) {
     computed := parse_expression_here(mut _p)!
     return Named {
       name: given,
@@ -946,12 +995,12 @@ fn parse_constant(mut _p: Parser) -> Named ! ParseError {
       },
     }
   }
-  negative := accept_punctuation(p: mut _p, text: "-")
+  negative := accept_punctuation(p: mut _p, mark: MarkMinus)
   token := peek(_p)
   if negative && !is_number(token) {
     return unexpected(p: _p, expected: "a number")
   }
-  written := match literal_of(token) {
+  written := match literal_of(token, source: _p.source) {
     Some(literal) => {
       advance(mut _p)
       literal
@@ -973,9 +1022,9 @@ fn parse_constant(mut _p: Parser) -> Named ! ParseError {
   Named { name: given, form: WrittenConstant { type_: declared, value } }
 }
 
-/// The expression a token list writes, or its first error.
-pub fn parse_expression(_tokens: []Token) -> WrittenExpression ! ParseError {
-  mut p := start(_tokens)
+/// The expression a text writes, from its tokens, or its first error.
+pub fn parse_expression(_tokens: []Token, source: String) -> WrittenExpression ! ParseError {
+  mut p := start(_tokens, source)
   skip_newlines(mut p)
   value := parse_expression_here(mut p)!
   skip_newlines(mut p)
