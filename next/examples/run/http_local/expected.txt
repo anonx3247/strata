@@ -1,0 +1,6 @@
+GET /: 200 hello from the server
+GET /missing: 404 no route for GET /missing
+GET /broken: 500 the handler panicked: a `requires` of `at` is false
+POST /echo: 200 you sent short
+POST /echo: 413 the body is too large
+the server served 5 connections
