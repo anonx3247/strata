@@ -6,9 +6,9 @@
 <nav class="sidebar"></nav>
 <article>
 <h1>Results and options</h1>
-<p class="todo">[YOU: no exceptions, no null: failures are values]</p>
-<h2>Errors</h2>
-<p class="todo">[YOU: T ! E, returning an error, ! to pass it on]</p>
+<p>Thanks to its sum types, Strata can express the lack of a value through option types and errors through result types. Passing errors as values is useful as it is clear a function can fail in the signature, and it forces you to deal with the error value when it comes.</p>
+<h2 id="errors">Errors</h2>
+<p>To do this we can use the syntax of the exclamation point for errors and question marks for optionals. Putting an exclamation mark in a type expression explains that the value is either of the value on the left or an error type of the value on the right. Error types flatten out over multiple calls, which allows us to use the exclamation mark for early return in a function. In the same way we can use the question mark for early return in an optional type if the value is none.</p>
 <pre class="strata">type Failure =
   | Empty
   | Negative { value: Int }
@@ -27,8 +27,7 @@ fn doubled(_value: Int) -&gt; Int ! Failure {
   value := checked(_value)!
   value * 2
 }</pre>
-<p class="muted">draft example, from <code>next/examples/run/handlers/main.strata</code></p>
-<h2>Options</h2>
+<h2 id="options">Options</h2>
 <p class="todo">[YOU: T?, ? to pass None on]</p>
 <pre class="strata">fn first_positive(_values: []Int) -&gt; Int? {
   _values.find(v -&gt; v &gt; 0)
@@ -38,9 +37,8 @@ fn next_after(_values: []Int) -&gt; Int? {
   first := first_positive(_values)?
   first + 1
 }</pre>
-<p class="muted">draft example, from <code>next/examples/run/handlers/main.strata</code></p>
-<h2>Handling them</h2>
-<p class="todo">[YOU: or and except]</p>
+<h2 id="handling">Handling them</h2>
+<p>To handle these values, we can either match on the results, pass them on as mentioned earlier, or use an <code>except</code> or <code>or</code> expression. <code>or</code> expressions deal with optionals and <code>except</code> expressions deal with errors.</p>
 
 <nav class="pager"></nav>
 </article>
