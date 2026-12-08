@@ -3301,7 +3301,7 @@ fn lower_form(
           arguments: [arena_handle, read, routine],
         )
       }
-      changed: []Int = []
+      changed: []usize = []
       saved: []SlotIndex = []
       first := f.builder.slots
       mut f.regions.push(ArenaRegion { slot, changed, saved, first: first })

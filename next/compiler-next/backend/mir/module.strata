@@ -217,7 +217,7 @@ pub type Routine = {
   /// The parameters the routine keeps: a caller gives it a holder of each, and the routine gives that holder to a place or drops it. The others are borrowed. The counting pass infers them.
   pub kept: Set[ValueIndex] = Set {},
   /// The blocks of an arena's body (SPEC.md 10.3), which count nothing: the counting pass leaves no count operation in them, and their balance is not checked.
-  pub uncounted: Set[Int] = Set {},
+  pub uncounted: Set[usize] = Set {},
 }
 
 /// A C function the program calls. What it gives is a plain word: code that knows the word holds a count says so with a `Take`.

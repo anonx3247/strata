@@ -37,7 +37,7 @@ pub type Builder = {
   pub by_hand: Bool,
   pub lends: Bool = false,
   pub uncounted: Set[
-    Int,
+    usize,
   ] = Set {}, // the blocks of an arena's body, which count nothing
 }
 
