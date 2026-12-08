@@ -9,7 +9,7 @@ pub fn larger(a, b: Int) -> Int
 }
 
 /// A count of bytes.
-pub fn counted(text: String) -> Natural
+pub fn counted(text: String) -> usize
   ensures it >= 0 || text.byte_len() >= 0 {
   text.byte_len()
 }

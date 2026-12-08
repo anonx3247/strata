@@ -26,7 +26,7 @@ type Crate = { items: []Int }
 contract Tidy: Eq {
   law tidied_is_same(value: Self)
     holds value.tidied() == value
-  fn count(self) -> Int
+  fn count(self) -> usize
   fn tidied(self) -> Self
 }
 
@@ -36,8 +36,8 @@ impl Tidy for Crate {
       _ => simplify by put_back_is_same,
     }
   }
-  fn count(self) -> Int {
-    self.items.len().to_int()
+  fn count(self) -> usize {
+    self.items.len()
   }
   fn tidied(self) -> Crate {
     Crate { items: put_back(items: self.items) }
