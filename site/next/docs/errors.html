@@ -6,9 +6,11 @@
 <nav class="sidebar"></nav>
 <article>
 <h1>Results and options</h1>
-<p>Thanks to its sum types, Strata can express the lack of a value through option types and errors through result types. Passing errors as values is useful as it is clear a function can fail in the signature, and it forces you to deal with the error value when it comes.</p>
+<p>Thanks to its sum types, Strata expresses a missing value with an option, <code>T?</code>, and an error with a result, <code>T ! E</code>. Since errors are values, the signature shows whether a function can fail, and the caller has to deal with the error when it comes.</p>
 <h2 id="errors">Errors</h2>
-<p>To do this we can use the syntax of the exclamation point for errors and question marks for optionals. Putting an exclamation mark in a type expression explains that the value is either of the value on the left or an error type of the value on the right. Error types flatten out over multiple calls, which allows us to use the exclamation mark for early return in a function. In the same way we can use the question mark for early return in an optional type if the value is none.</p>
+<p>Strata writes these with <code>!</code> for errors and <code>?</code> for options. In a type, <code>T ! E</code> is either a value of type <code>T</code> or an error of type <code>E</code>:</p>
+<pre class="strata">fn checked(_value: Int) -&gt; Int ! Failure</pre>
+<p>After a call, <code>!</code> returns the error early, so it passes up through each caller whose error type includes it:</p>
 <pre class="strata">type Failure =
   | Empty
   | Negative { value: Int }
@@ -24,22 +26,48 @@ fn checked(_value: Int) -&gt; Int ! Failure {
 }
 
 fn doubled(_value: Int) -&gt; Int ! Failure {
-  value := checked(_value)!
+  value := checked(_value)! // returns the Failure early
   value * 2
 }</pre>
 <h2 id="options">Options</h2>
-<p class="todo">[YOU: T?, ? to pass None on]</p>
+<p>In the same way, <code>?</code> after a value returns <code>None</code> early if there is no value:</p>
 <pre class="strata">fn first_positive(_values: []Int) -&gt; Int? {
   _values.find(v -&gt; v &gt; 0)
 }
 
 fn next_after(_values: []Int) -&gt; Int? {
-  first := first_positive(_values)?
+  first := first_positive(_values)? // returns None if there is none
   first + 1
 }</pre>
 <h2 id="handling">Handling them</h2>
-<p>To handle these values, we can either match on the results, pass them on as mentioned earlier, or use an <code>except</code> or <code>or</code> expression. <code>or</code> expressions deal with optionals and <code>except</code> expressions deal with errors.</p>
+<p>To handle these values, you can <code>match</code> on them, pass them on with <code>!</code> or <code>?</code>, or give a fallback with <code>except</code> (for errors) or <code>or</code> (for options).</p>
+<pre class="strata">// match
+message := match doubled(n) {
+  Ok(v) =&gt; f"twice is {v}",
+  Err(Empty) =&gt; "nothing to double",
+  Err(Negative { value }) =&gt; f"{value} is negative",
+}
 
+// except: a fallback for any error
+value := checked(n) except 0
+
+// except, per error
+value := checked(n) except {
+  Empty =&gt; 0,
+  Negative { value } =&gt; -value,
+}
+
+// except, binding the error
+value := checked(n) except e {
+  log(e)
+  0
+}
+
+// or: a fallback for None
+port := setting("port") or 8080
+
+// jumps as fallbacks
+line := next() or break</pre>
 <nav class="pager"></nav>
 </article>
 <nav class="on-this-page"></nav>
