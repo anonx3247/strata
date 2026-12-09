@@ -22,6 +22,10 @@ pub type World = {
   pub function_holders: Dict[Key, Bool],
   /// For each named type looked into: the named types its values hold, its type arguments left out (`held_keys_within`).
   pub held_keys: Dict[Key, Set[Key]],
+  /// For each contract once the world holds every one: whether it is core's `Capability` or under it (`contract_under_capability`).
+  pub capability_contracts: Dict[Key, Bool],
+  /// For each named type and contract once the world holds every one: whether it is a capability's, its type arguments left out (`named_capability`).
+  pub capability_types: Dict[Key, Bool],
 }
 
 /// What a name of a module refers to.
@@ -219,6 +223,8 @@ pub fn empty_world() -> World {
     impls_of: Dict {},
     function_holders: Dict {},
     held_keys: Dict {},
+    capability_contracts: Dict {},
+    capability_types: Dict {},
   }
 }
 
@@ -387,6 +393,93 @@ pub fn record_held_types(mut _world: World, keys: []Key) {
     )
     mut _world.held_keys.insert(key, value: found)
   }
+}
+
+/// Whether a contract is `capability` (core's `Capability`) or under it.
+pub fn contract_under_capability(world: World, capability, key: Key) -> Bool {
+  match world.capability_contracts.get(key) {
+    Some(answer) => return answer,
+    None => (),
+  }
+  mut above := [key]
+  mut place: usize = 0
+  while place < above.len() {
+    current := above.get(place) or key
+    if current == capability {
+      return true
+    }
+    match world.contracts.get(current) {
+      Some(info) => {
+        for parent in info.supercontracts {
+          if !above.contains(parent.contract_) {
+            mut above.push(parent.contract_)
+          }
+        }
+      },
+      None => (),
+    }
+    place += 1
+  }
+  false
+}
+
+/// Whether the named type or contract `key` is a capability's, its type arguments left out: a contract under `capability`, or a type that implements one.
+pub fn named_capability(world: World, capability, key: Key) -> Bool {
+  match world.capability_types.get(key) {
+    Some(answer) => return answer,
+    None => (),
+  }
+  if contract_under_capability(world, capability, key) {
+    return true
+  }
+  for implementation in world.impls {
+    match implementation.contract_ {
+      Some(implemented) => if contract_under_capability(
+        world,
+        capability,
+        key: implemented,
+      ) {
+        match implementation.target {
+          TypeNamed { key: target_key, .. } => if target_key == key {
+            return true
+          },
+          _ => (),
+        }
+      },
+      None => (),
+    }
+  }
+  false
+}
+
+/// Records, for every contract and named type of the world, whether it is a capability's (`contract_under_capability`, `named_capability`), each looked into once.
+pub fn record_capability_types(mut _world: World, capability: Key) {
+  mut contracts: Dict[Key, Bool] = Dict {}
+  for key in _world.contracts.keys() {
+    mut contracts.insert(
+      key,
+      value: contract_under_capability(world: _world, capability, key),
+    )
+  }
+  _world.capability_contracts = contracts
+  mut types: Dict[Key, Bool] = Dict {}
+  for key in _world.types.keys() {
+    mut types.insert(key, value: false)
+  }
+  for (key, under) in contracts.items() {
+    mut types.insert(key, value: under)
+  }
+  for implementation in _world.impls {
+    match (implementation.contract_, implementation.target) {
+      (Some(implemented), TypeNamed { key, .. }) => if contracts.get(
+        implemented,
+      ) or false {
+        mut types.insert(key, value: true)
+      },
+      _ => (),
+    }
+  }
+  _world.capability_types = types
 }
 
 /// Rebuilds the tables that find methods and impls by name and by contract.

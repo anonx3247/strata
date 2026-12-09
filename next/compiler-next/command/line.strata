@@ -383,6 +383,7 @@ pub fn load_dependencies(
   options: Options,
   cap disk: Files,
   cap process: Process,
+  settle: Bool = true,
 ) -> Dependencies ! []Report {
   core_folder := options.core or {
     process.variable("NEXT_CORE") or "next/core"
@@ -392,6 +393,7 @@ pub fn load_dependencies(
     name: "core",
     dependencies: [],
     cap disk,
+    settle,
   )!
   mut sources := [core.source]
   mut packages := [core.package]
@@ -408,6 +410,7 @@ pub fn load_dependencies(
       name: "std",
       dependencies: packages,
       cap disk,
+      settle,
     )!
     mut sources.push(std_package.source)
     mut packages.push(std_package.package)
@@ -428,6 +431,7 @@ pub fn load_dependencies(
     mut files,
     cap disk,
     cap process,
+    settle,
   )!
   Dependencies { sources, packages, direct: given + direct, files }
 }
@@ -445,6 +449,7 @@ fn load_listed(
   mut files: []PackageFiles,
   cap disk: Files,
   cap process: Process,
+  settle: Bool = true,
 ) -> []Package ! []Report {
   file := folder + "/strata.toml"
   toml := match disk.read(file) {
@@ -580,12 +585,14 @@ fn load_listed(
           mut files,
           cap disk,
           cap process,
+          settle,
         )!
         made := load_package(
           folder: folder_,
           name: None,
           dependencies: given + theirs,
           cap disk,
+          settle,
         )!
         if made.package.name != dependency.name {
           return Err(
@@ -658,6 +665,7 @@ pub fn load_around(
   options: Options,
   cap disk: Files,
   cap process: Process,
+  settle: Bool = true,
 ) -> Around ! []Report {
   core_folder := options.core or {
     process.variable("NEXT_CORE") or "next/core"
@@ -665,19 +673,20 @@ pub fn load_around(
   if same_folder(left: options.folder, right: core_folder) {
     return Around { name: "core", packages: [] }
   }
-  core := load_package(
-    folder: core_folder,
-    name: "core",
-    dependencies: [],
-    cap disk,
-  )!
   std_folder := options.std or {
     process.variable("NEXT_STD") or beside(path: core_folder, name: "std")
   }
   if same_folder(left: options.folder, right: std_folder) {
+    core := load_package(
+      folder: core_folder,
+      name: "core",
+      dependencies: [],
+      cap disk,
+      settle,
+    )!
     return Around { name: "std", packages: [core.package] }
   }
-  dependencies := load_dependencies(options, cap disk, cap process)!
+  dependencies := load_dependencies(options, cap disk, cap process, settle)!
   Around { name: None, packages: dependencies.direct }
 }
 

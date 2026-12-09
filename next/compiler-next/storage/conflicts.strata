@@ -14,8 +14,12 @@ pub type ConflictPlace = {
   pub theirs: String,
 }
 
-/// The conflicts of a text, in order; none for a text the lexer refuses.
+/// The conflicts of a text, in order; none for a text the lexer refuses or
+/// one without a `<<<<<<<`, which every conflict opens with.
 pub fn conflicts_in(_text: String) -> []ConflictPlace {
+  if !_text.contains("<<<<<<<") {
+    return []
+  }
   tokens := lex(_text) except { return [] }
   mut places: []ConflictPlace = []
   mut start: usize? = None

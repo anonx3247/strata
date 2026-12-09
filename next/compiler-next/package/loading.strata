@@ -32,9 +32,13 @@ pub type Loaded = {
 }
 
 /// A package from its files read.
+/// With `settle`, every id is settled by its name (`settled_package`), as a
+/// command that keeps or compares ids across runs needs; without, the ids
+/// are elaboration's.
 pub fn load_files(
   files: PackageFiles,
   dependencies: []Package,
+  settle: Bool = true,
 ) -> Loaded ! []Report {
   source := SourcePackage { name: files.name, modules: files.texts }
   written := written_package(source)!
@@ -48,6 +52,9 @@ pub fn load_files(
       mut messages.push(problem_text(source, problem: found))
     }
     return messages
+  }
+  if !settle {
+    return Loaded { files, package: elaborated, source }
   }
   settled := settled_package(
     fresh: elaborated,

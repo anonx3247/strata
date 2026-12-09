@@ -73,6 +73,7 @@ use elaborate.world.{
   LawEntry,
   index_methods,
   record_held_types,
+  record_capability_types,
   module_text,
   module_or_prefix,
   Type,
@@ -259,6 +260,7 @@ pub fn elaborate_package(
   if is_core {
     core = find_builtin_keys(first_world)
   }
+  record_capability_types(mut first_world, capability: core.capability)
   mut second: []Work = []
   for work in first {
     mut second.push(
@@ -266,7 +268,11 @@ pub fn elaborate_package(
     )
   }
   mut unread_second: []Problem = []
-  second_world := read_works(base, works: second, problems: mut unread_second)
+  mut second_world := read_works(
+    base,
+    works: second,
+    problems: mut unread_second,
+  )
   if is_core {
     core = find_builtin_keys(second_world)
     for missing in core.missing {
@@ -279,6 +285,7 @@ pub fn elaborate_package(
       )
     }
   }
+  record_capability_types(mut second_world, capability: core.capability)
   mut varied_world := second_world
   with_variance := with_variances(world: mut varied_world, core, works: second)
   mut finished: []Work = []
