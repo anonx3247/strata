@@ -1,0 +1,16 @@
+//! A `pure` extern of a c_bindings module (SPEC.md 11.1, 11.2): a plain function of the binding, called with no capability, and usable in a contract.
+
+use std.io.Console
+use numbers.{Numbers, abs}
+
+/// The distance between two numbers, through C's `abs`.
+fn distance(a, b: s32 where it >= -1000 && it <= 1000) -> s32
+  ensures it == abs(value: a - b) {
+  abs(value: a - b)
+}
+
+fn main(cap console: Console, cap numbers: Numbers) {
+  console.print(f"abs {abs(value: -3)}")
+  console.print(f"distance {distance(a: 2, b: 9)}")
+  console.print(f"labs {numbers.labs(value: -4)}")
+}

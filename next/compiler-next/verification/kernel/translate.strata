@@ -353,7 +353,7 @@ fn has_own_equality(t: Translator, key: Key) -> Bool {
   contract_ := core_key(index: t.index, module: "ops", name: "Eq") or {
     return false
   }
-  for entry in t.index.impls.get(key_text(contract_)) or [] {
+  for entry in t.index.impls.get(contract_) or [] {
     if head_key(entry.target) == Some(key)
       && !module_text(entry.home.module).starts_with("core:") {
       return true
@@ -4915,7 +4915,7 @@ fn substituted(
 /// The impl of the contract `contract_` for a type, when it is an impl with no type parameters of its own.
 fn impl_of(t: Translator, contract_: Key, type_: Expression) -> ImplEntry? {
   wanted := key_text(head_key(stripped(type_))?)
-  for entry in t.index.impls.get(key_text(contract_)) or [] {
+  for entry in t.index.impls.get(contract_) or [] {
     generic := match entry.home.top.form {
       Impl { type_parameters, .. } => type_parameters.len() > 0,
       _ => true,
@@ -5220,7 +5220,7 @@ fn instance_facts(mut t: Translator, used: Expression) -> []Step {
   for type_parameter in type_parameters {
     for bound in type_parameter.bounds {
       contract_ := head_key(bound) or { return steps }
-      for entry in t.index.impls.get(key_text(contract_)) or [] {
+      for entry in t.index.impls.get(contract_) or [] {
         mut replaced: Dict[String, NamedTerm] = Dict {}
         mut theorems: []String = []
         mut attempt := t

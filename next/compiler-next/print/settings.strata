@@ -112,7 +112,7 @@ pub type CalleePlace = { pub definition: usize, pub method: usize? }
 /// How a reader wants code written (SPEC.md section 2.10).
 pub type Settings = {
   pub short_option: Bool, // `T?` for `Option[T]`
-  pub short_list: Bool, // `[]T` for `List[T]`
+  pub short_list: Bool, // `[]T` for `List[T]`, `[..]T` for `Array[T]`
   pub short_result: Bool, // `A ! E` for `Result[A, E]`
   pub types: Bool, // every expression's type written, as `(e: T)`
   pub core: Bool, // every sugar written as its core form

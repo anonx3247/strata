@@ -28,6 +28,22 @@ use backend.lower.lower_program
 use backend.mir.passes.{pass_names, program_after}
 use backend.mir.text.program_text
 use command.verify.verify_packages
+use verification.proven_checks.standing_verdicts
+use verification.proof_cache.kind_number
+use verification.certificate.{
+  Certificate,
+  CertifiedProof,
+  Unproven,
+  compiler_version,
+  encode_certificate,
+  evidence_of,
+  obligation_of,
+}
+use storage.hashes.definition_hashes
+use bytes.sha256.sha256
+use core.build.definitions_hash
+use storage.store.PackageFiles
+use syntax.program.Package
 
 /// `build` and `run`: the executable `output`, beside its LLVM IR `output.ll`. With `--release` (SPEC.md 14.5), `verify` runs first, every rung, its verdicts kept for the proven checks left out, and the program is linked whole.
 fn build_through_llvm(
@@ -62,6 +78,7 @@ fn build_through_llvm(
       arguments: [],
       seed: 0,
       runtime,
+      quiet: options.flags.contains("--json"),
       cap console,
       cap disk,
       cap process,
@@ -99,6 +116,17 @@ fn build_through_llvm(
     Err(messages) => return not_built(options, messages, cap console),
   }
   if options.command == "build" {
+    if options.flags.contains("--certify") {
+      match certify(
+        packages: loaded.packages,
+        files: loaded.files,
+        output,
+        cap disk,
+      ) {
+        Ok(_) => (),
+        Err(problem) => return failed(messages: [problem], cap console),
+      }
+    }
     return built(options, output, cap console)
   }
   ran := if options.reports.len() == 0 {
@@ -124,6 +152,53 @@ fn build_through_llvm(
       messages: [program_path(output) + ": " + problem.message],
       cap console,
     ),
+  }
+}
+
+/// Writes `output.certificate` (SPEC.md 8.8): the executable's SHA-256, the compiler's version and its `definitions_hash`, the code hash of each definition of `packages`, each standing proof of their proof caches by its rung, and each check left to run.
+fn certify(
+  packages: []Package,
+  files: []PackageFiles,
+  output: String,
+  cap disk: Files,
+) -> () ! String {
+  executable := match disk.read_bytes(output) {
+    Ok(bytes) => bytes,
+    Err(problem) => return output + ": " + problem.message,
+  }
+  mut proofs: []CertifiedProof = []
+  mut unproven: []Unproven = []
+  for entry in standing_verdicts(packages, files, cap disk) {
+    match evidence_of(entry) {
+      Some(evidence) => {
+        mut proofs.push(
+          CertifiedProof { obligation: obligation_of(entry), evidence },
+        )
+      },
+      None => {
+        mut unproven.push(
+          Unproven {
+            obligation: obligation_of(entry),
+            kind: kind_number(entry.kind),
+          },
+        )
+      },
+    }
+  }
+  certificate := Certificate {
+    executable: sha256(executable),
+    compiler_version: compiler_version(),
+    compiler_hash: definitions_hash(),
+    definitions: definition_hashes(packages),
+    proofs,
+    unproven,
+  }
+  match disk.write_bytes(
+    path: output + ".certificate",
+    contents: encode_certificate(certificate),
+  ) {
+    Ok(_) => (),
+    Err(problem) => output + ".certificate: " + problem.message,
   }
 }
 
@@ -216,6 +291,13 @@ pub fn command(
       Ok(_) => 0,
       Err(problem) => failed(messages: [problem.message], cap console),
     }
+  }
+  if options.flags.contains("--certify")
+    && (options.command != "build" || !options.flags.contains("--release")) {
+    return mistaken(
+      messages: ["next: `--certify` is for `build --release` (SPEC.md 8.8)"],
+      cap console,
+    )
   }
   if options.command == "build" {
     match loaded.packages.last() {

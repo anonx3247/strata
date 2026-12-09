@@ -2,6 +2,7 @@
 
 use syntax.tree.{
   Id,
+  numbered_path,
   Module,
   ModulePath,
   Key,
@@ -94,14 +95,14 @@ pub type ImplEntry = {
 }
 
 pub type Index = {
-  pub entries: Dict[String, Entry],
+  pub entries: Dict[Key, Entry],
   pub modules: Dict[String, Module],
   /// The impls of each contract, by the contract's key.
-  pub impls: Dict[String, []ImplEntry],
+  pub impls: Dict[Key, []ImplEntry],
   /// The key of each named definition, member and method: `core:types.True`, `core:collections.List.push`; a method of a contract's impl under its target's name where the type has no own method of that name (`core:collections.List.len`).
   pub named: Dict[String, Key],
   /// The name each key was declared with.
-  pub names: Dict[String, String],
+  pub names: Dict[Key, String],
   /// The packages whose capabilities the runtime gives `main`: std, and each foreign library's binding (SPEC.md 6.9, 11.2).
   pub giving: Set[String] = Set {},
   /// The type each type function applied in the program makes, by the applied type's key (`type_key`, SPEC.md 6.7).
@@ -114,6 +115,27 @@ pub fn module_text(_path: ModulePath) -> String {
 
 pub fn key_text(_key: Key) -> String {
   f"{module_text(_key.module)}#{_key.id}"
+}
+
+/// The key `key_text` wrote: `core:collections#12`.
+pub fn key_of_text(_text: String) -> Key? {
+  parts := _text.split("#")
+  module_parts := (parts.get(0) or "").split(":")
+  if parts.len() != 2 || module_parts.len() != 2 {
+    return None
+  }
+  id := (parts.get(1) or "").parse_int()?
+  if id <= 0 || id >= 4294967296 {
+    return None
+  }
+  package := module_parts.get(0) or ""
+  path_text := module_parts.get(1) or ""
+  path := if path_text == "" {
+    []
+  } else {
+    path_text.split(".")
+  }
+  Key { module: numbered_path(package, path), id }
 }
 
 /// Tags below this are atoms held as the tag itself; a value at or above it is the address of a block whose first word is its tag.
@@ -177,7 +199,7 @@ fn add_function(
   } else {
     PrimitiveEntry { name }
   }
-  mut index.entries.insert(key: key_text(key), value: entry)
+  mut index.entries.insert(key, value: entry)
 }
 
 /// A type definition as the backend lowers it: core's `usize`, a `distinct` type over `Unsigned[64]` (SPEC.md 7.3), is a primitive word as the machine integers are, never a wrapper.
@@ -215,7 +237,7 @@ fn add_type(
 ) {
   core := path.package == "core"
   mut index.entries.insert(
-    key: key_text(key),
+    key,
     value: TypeEntry {
       module: path,
       definition: as_lowered(core, source, definition),
@@ -233,12 +255,9 @@ fn add_type(
               key: module_text(path) + "." + member_name,
               value: member_key,
             )
-            mut index.names.insert(
-              key: key_text(member_key),
-              value: member_name,
-            )
+            mut index.names.insert(key: member_key, value: member_name)
             mut index.entries.insert(
-              key: key_text(member_key),
+              key: member_key,
               value: MemberEntry {
                 module: path,
                 owner: definition,
@@ -254,12 +273,9 @@ fn add_type(
               key: module_text(path) + "." + member_name,
               value: member_key,
             )
-            mut index.names.insert(
-              key: key_text(member_key),
-              value: member_name,
-            )
+            mut index.names.insert(key: member_key, value: member_name)
             mut index.entries.insert(
-              key: key_text(member_key),
+              key: member_key,
               value: AtomEntry {
                 tag: member_tag(mut tags, core, name: member_name),
               },
@@ -289,7 +305,7 @@ fn add_impl(
   match contract_ {
     Some(implemented) => {
       contract_name := match head_key(implemented) {
-        Some(found) => index.names.get(key_text(found)) or "",
+        Some(found) => index.names.get(found) or "",
         None => "",
       }
       prefix = contract_name + "." + target_name + "."
@@ -323,7 +339,7 @@ fn add_impl(
         method_name := source.names.get(method.id) or ""
         method_key := Key { module: path, id: method.id }
         mut by_name.insert(key: method_name, value: method_key)
-        mut index.names.insert(key: key_text(method_key), value: method_name)
+        mut index.names.insert(key: method_key, value: method_name)
         method_path := module_text(path) + "." + target_name + "." + method_name
         if contract_ is None || index.named.get(method_path) is None {
           mut index.named.insert(key: method_path, value: method_key)
@@ -345,7 +361,7 @@ fn add_impl(
   match contract_ {
     Some(implemented) => match head_key(implemented) {
       Some(contract_key) => {
-        mut known := index.impls.get(key_text(contract_key)) or []
+        mut known := index.impls.get(contract_key) or []
         mut known.push(
           ImplEntry {
             home: Home { module: path, top: definition, method: 0 },
@@ -354,7 +370,7 @@ fn add_impl(
             methods: by_name,
           },
         )
-        mut index.impls.insert(key: key_text(contract_key), value: known)
+        mut index.impls.insert(key: contract_key, value: known)
       },
       None => {},
     },
@@ -373,7 +389,7 @@ fn add_definition(
   name := source.names.get(definition.id) or ""
   key := Key { module: path, id: definition.id }
   qualified := module_text(path) + "." + name
-  mut index.names.insert(key: key_text(key), value: name)
+  mut index.names.insert(key, value: name)
   match definition.form {
     Function { parameters, body, .. } => {
       mut index.named.insert(key: qualified, value: key)
@@ -401,7 +417,7 @@ fn add_definition(
     Extern { parameters, blocking_: is_blocking, symbol, .. } => {
       mut index.named.insert(key: qualified, value: key)
       mut index.entries.insert(
-        key: key_text(key),
+        key,
         value: ForeignEntry {
           symbol: symbol or name,
           parameters: parameters.len(),
@@ -421,11 +437,11 @@ fn add_definition(
       for method in methods {
         method_name := source.names.get(method.id) or ""
         method_key := Key { module: path, id: method.id }
-        mut index.names.insert(key: key_text(method_key), value: method_name)
+        mut index.names.insert(key: method_key, value: method_name)
         match method.form {
           Function { body, .. } => {
             mut index.entries.insert(
-              key: key_text(method_key),
+              key: method_key,
               value: ContractMethodEntry {
                 implemented: key,
                 name: method_name,
@@ -451,7 +467,7 @@ fn add_definition(
     Constant { .. } => {
       mut index.named.insert(key: qualified, value: key)
       mut index.entries.insert(
-        key: key_text(key),
+        key,
         value: ConstantEntry {
           home: Home { module: path, top: definition, method: 0 },
         },
@@ -522,7 +538,7 @@ pub fn core_key(index: Index, module, name: String) -> Key? {
 }
 
 pub fn entry_of(index: Index, key: Key) -> Entry? {
-  index.entries.get(key_text(key))
+  index.entries.get(key)
 }
 
 /// The name `sN`, `uN` or `usize` of the machine integer type of core a type is: `Signed[N]` or `Unsigned[N]` with its width written, or `usize`, refined or not.
@@ -565,7 +581,7 @@ pub fn type_name(index: Index, type_: Expression) -> String {
   match integer_name(index, type_) {
     Some(spelled) => spelled,
     None => match head_key(type_) {
-      Some(found) => index.names.get(key_text(found)) or "",
+      Some(found) => index.names.get(found) or "",
       None => "",
     },
   }
@@ -642,5 +658,5 @@ pub fn conversion_for(
 }
 
 pub fn name_of(index: Index, key: Key) -> String {
-  index.names.get(key_text(key)) or key_text(key)
+  index.names.get(key) or key_text(key)
 }

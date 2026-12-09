@@ -1,0 +1,6 @@
+//! What the compiler tells a program of its own build (SPEC.md 8.8).
+
+/// The hash over the code hashes of every definition compiled into this program, as the 32 hex digits of its 16 bytes. The backend gives its code.
+pub fn definitions_hash() -> String {
+  ?primitive
+}
