@@ -222,7 +222,11 @@ pub fn empty_world() -> World {
 }
 
 /// Whether a type's values hold a function: a function type, or a type with one in a field, an element, a member or a type argument. A type parameter holds none. `seen` holds the named types being looked into: a type that holds itself is looked into once.
-pub fn holds_function_within(world: World, declared: Type, seen: []Key) -> Bool {
+pub fn holds_function_within(
+  world: World,
+  declared: Type,
+  seen: []Key,
+) -> Bool {
   match unrefined(world, declared) {
     TypeFunction { .. } => true,
     TypeTuple { elements } => elements.any(
@@ -280,12 +284,7 @@ pub fn named_parts(world: World, key: Key) -> []Type {
 }
 
 /// Adds to `found` the keys of the named types a type holds: itself, a type argument, a field, an element or a member's contents, as `infer.type_holds` looks for them. `seen` holds the named types already looked into.
-pub fn held_keys_within(
-  world: World,
-  declared: Type,
-  mut found: []Key,
-  mut seen: []Key,
-) {
+pub fn held_keys_within(world: World, declared: Type, mut found, seen: []Key) {
   whole := unrefined(world, declared)
   match whole {
     TypeNamed { key, arguments } => {
