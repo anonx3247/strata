@@ -14,10 +14,11 @@ fn inline_limit() -> Int {
   25
 }
 
-/// Compiles the LLVM IR at `llvm_path` with the runtime's C source at `runtime_path` into the executable `output`, with frame pointers kept: the runtime reads a parked task's calls from them. The IR goes through `always_on_passes` with LLVM's `opt` (`$NEXT_OPT`, else Homebrew's), as bitcode to the `llc` beside that `opt`, which compiles it to an object with no pass of its own (`-O0`): the IR `opt` writes is of its LLVM, which the system's `clang` may not read; `clang` compiles the runtime (`runtime_object`) and links. `task_stack` is the size in bytes of a task's stack that the program's strata.toml gives, or 0: the runtime is compiled with it as its own (SPEC.md 9.10).
+/// Compiles the LLVM IR at `llvm_path` with the runtime's C source at `runtime_path` into the executable `output`, with frame pointers kept: the runtime reads a parked task's calls from them. The IR goes through `always_on_passes` with LLVM's `opt` (`$NEXT_OPT`, else Homebrew's), as bitcode to the `llc` beside that `opt`, which compiles it to an object with no pass of its own (`-O0`): the IR `opt` writes is of its LLVM, which the system's `clang` may not read; `clang` compiles the runtime (`runtime_object`) and links. `task_stack` is the size in bytes of a task's stack that the program's strata.toml gives, or 0: the runtime is compiled with it as its own (SPEC.md 9.10). `libraries` are linked too, each as `-l` (SPEC.md 11.2).
 pub fn link(
   llvm_path, runtime_path, output: String,
   task_stack: Int = 0,
+  libraries: []String = [],
   cap disk: Files,
   cap process: Process,
 ) -> () ! String {
@@ -70,7 +71,8 @@ pub fn link(
   }
   match process.run(
     program: "clang",
-    arguments: ["-o", output, program_object, runtime_object, "-lpthread"],
+    arguments: ["-o", output, program_object, runtime_object, "-lpthread"]
+      + ["-l" + library for library in libraries],
     input: "",
   ) {
     Ok(finished) => if finished.code == 0 {

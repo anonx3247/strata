@@ -10,8 +10,11 @@ use storage.files.{
   SourcePackage,
   package_name,
   package_dependencies,
+  package_foreign_libraries,
   is_binding,
+  Dependency,
 }
+use foreign.binding.cached_binding
 use syntax.program.{Package, Problem, Report, Unplaced}
 use package.current.{load_package, load_current}
 use print.settings.{Settings, default_settings}
@@ -427,6 +430,7 @@ pub fn load_dependencies(
     mut packages,
     mut files,
     cap disk,
+    cap process,
   )!
   Dependencies { sources, packages, direct: given + direct, files }
 }
@@ -443,6 +447,7 @@ fn load_listed(
   mut packages: []Package,
   mut files: []PackageFiles,
   cap disk: Files,
+  cap process: Process,
 ) -> []Package ! []Report {
   file := folder + "/strata.toml"
   toml := match disk.read(file) {
@@ -451,8 +456,29 @@ fn load_listed(
       [Unplaced { message: file + ": " + problem.message }],
     ),
   }
-  listed := package_dependencies(toml) except problem {
+  mut listed := package_dependencies(toml) except problem {
     return Err([Unplaced { message: file + ": " + problem }])
+  }
+  libraries := package_foreign_libraries(toml) except problem {
+    return Err([Unplaced { message: file + ": " + problem }])
+  }
+  for library in libraries {
+    _ := cached_binding(folder, library, cap disk, cap process) except problem {
+      return Err(
+        [
+          Unplaced {
+            message: file
+              + ": the foreign library `"
+              + library.name
+              + "`: "
+              + problem,
+          },
+        ],
+      )
+    }
+    mut listed.push(
+      Dependency { name: library.name, path: ".strata/foreign/" + library.name },
+    )
   }
   own := package_name(toml) or ""
   chain_ := chain + [folder]
@@ -556,6 +582,7 @@ fn load_listed(
           mut packages,
           mut files,
           cap disk,
+          cap process,
         )!
         made := load_package(
           folder: folder_,
