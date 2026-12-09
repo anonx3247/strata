@@ -118,6 +118,24 @@ pub fn package_foreign_libraries(_toml: String) -> []ForeignLibrary ! String {
   found
 }
 
+/// The libraries a strata.toml's `[foreign]` names to link (SPEC.md 11.2).
+pub fn linked_libraries(_settings: String) -> []String {
+  mut names: []String = []
+  libraries := match package_foreign_libraries(_settings) {
+    Ok(found) => found,
+    Err(_) => [],
+  }
+  for library in libraries {
+    match library.link {
+      Some(name) => {
+        mut names.push(name)
+      },
+      None => {},
+    }
+  }
+  names
+}
+
 /// One line of `[foreign]`: `name = { c = "…", link = "…" }`.
 fn foreign_library_of(_entry: String) -> ForeignLibrary? {
   before := _entry.split("=").get(0) or ""

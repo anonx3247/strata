@@ -7,6 +7,7 @@ use package.planning.{Change, plan_trees}
 use backend.llvm.link.program_path
 use storage.store.PackageFiles
 use backend.build_tests_llvm
+use storage.files.{task_stack, linked_libraries}
 use backend.lower.LoweredTest
 use std.process.stopped_at_its_limit
 use verification.obligation.{
@@ -410,6 +411,7 @@ pub fn fuzz(
     return found
   }
   output := files.folder + "/.next/fuzz"
+  package_settings := disk.read(files.folder + "/strata.toml") except ""
   built := match disk.make_folder(files.folder + "/.next") {
     Ok(_) => build_tests_llvm(
       packages: dependencies + [Package { name: own.name, modules }],
@@ -418,6 +420,8 @@ pub fn fuzz(
       runtime_path: runtime,
       output,
       located: true,
+      task_stack: task_stack(package_settings),
+      libraries: linked_libraries(package_settings),
       cap disk,
       cap process,
     ),

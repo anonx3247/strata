@@ -8,6 +8,7 @@ use backend.build_tests_llvm
 use command.line.{Options, LoadedProgram, load, failed, report_problems}
 use backend.llvm.link.program_path
 use command.edit.json_text
+use storage.files.{task_stack, linked_libraries}
 
 /// `next test FOLDER [FILTER]` through the LLVM backend: one program of the
 /// package's tests, run once for each test whose name holds FILTER; each
@@ -28,6 +29,10 @@ fn run_tests_llvm(
   runtime := options.runtime or {
     process.variable("NEXT_RUNTIME") or "next/runtime/runtime.c"
   }
+  settings := match disk.read(options.folder + "/strata.toml") {
+    Ok(found) => found,
+    Err(_) => "",
+  }
   tests := build_tests_llvm(
     packages: loaded.packages,
     filter: options.filter,
@@ -36,6 +41,8 @@ fn run_tests_llvm(
     output,
     checks_mir: options.flags.contains("--check-mir")
       || (process.variable("NEXT_CHECK_MIR") or "") != "",
+    task_stack: task_stack(settings),
+    libraries: linked_libraries(settings),
     cap disk,
     cap process,
   ) except messages { return report_problems(problems: messages, cap console) }

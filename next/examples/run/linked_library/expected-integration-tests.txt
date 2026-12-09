@@ -1,0 +1,3 @@
+ok      main.bound_of_a_hundred_bytes: The test program links zlib too, and an integration test calls it.
+1 passed, 0 failed
+exit 0

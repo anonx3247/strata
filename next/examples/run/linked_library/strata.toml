@@ -1,0 +1,5 @@
+[package]
+name = "linked_library"
+
+[foreign]
+zlib = { c = "zlib.h", link = "z" }
