@@ -18,7 +18,9 @@ use backend.mir.{
   Word,
   Bit,
   Nothing,
-  WordConstant,
+  IntegerConstant,
+  Extend,
+  Truncate,
   TextAddress,
   IntegerAddress,
   FunctionAddress,
@@ -202,7 +204,7 @@ fn work_of(
     Drop { .. } => None,
     TakeOut { .. } => None,
     Move(value) => Same(value),
-    WordConstant(_) => if zeros.contains(instruction.defines) {
+    IntegerConstant(_) => if zeros.contains(instruction.defines) {
       None
     } else {
       instruction.operation
@@ -232,7 +234,7 @@ pub fn same_work(before, after: Routine) -> Bool {
         mut zeros: Set[ValueIndex] = Set {}
         for instruction in other.instructions {
           if instruction.defines.value >= before.values
-            && instruction.operation is WordConstant(_) {
+            && instruction.operation is IntegerConstant(_) {
             mut zeros.insert(instruction.defines)
           }
         }
@@ -733,7 +735,7 @@ fn kind_at[I](kinds: Dict[I, Kind], index: I) -> Kind {
 /// Whether an operation's value is never the address of a counted block: a constant, a text of the program, arithmetic, an address the routine made.
 fn never_counted(_operation: Operation) -> Bool {
   match _operation {
-    WordConstant(_) | TextAddress(_) | IntegerAddress(_) | FunctionAddress(_) | WordArithmetic { .. } | Compare { .. } | Overflows { .. } | FloatRounded { .. } | FloatFunction { .. } | BitWord(_) | SlotAddress(_) | PartAddress { .. } => true,
+    IntegerConstant(_) | Extend { .. } | Truncate(_) | TextAddress(_) | IntegerAddress(_) | FunctionAddress(_) | WordArithmetic { .. } | Compare { .. } | Overflows { .. } | FloatRounded { .. } | FloatFunction { .. } | BitWord(_) | SlotAddress(_) | PartAddress { .. } => true,
     _ => false,
   }
 }
@@ -1043,6 +1045,7 @@ fn without_copies(facts: Facts, routine: Routine) -> Routine {
     blocks,
     value_kinds: routine.value_kinds,
     slot_kinds: routine.slot_kinds,
+    slot_types: routine.slot_types,
     result_kind: routine.result_kind,
     by_hand: routine.by_hand,
     lends: routine.lends,
@@ -1358,7 +1361,7 @@ fn release_of(_kind: Kind) -> String {
 
 /// Takes a slot's word out, leaving it holding nothing, and owes a drop of the word.
 fn let_go(facts: Facts, mut r: Rewrite, slot: SlotIndex) {
-  zero := add(mut r, gives: Word, operation: WordConstant(0))
+  zero := add(mut r, gives: Word, operation: IntegerConstant(0))
   former := add(mut r, gives: Word, operation: SwapSlot { slot, value: zero })
   kind := kind_at(kinds: facts.slots, index: slot)
   mut r.made.insert(key: former, value: kind)
@@ -1448,7 +1451,7 @@ fn counted_block(
           && !after.contains(slot)
           && (last.get(slot) or -1) == position
           && (reads.get(slot) or 0) == 1 {
-          zero := add(mut r, gives: Word, operation: WordConstant(0))
+          zero := add(mut r, gives: Word, operation: IntegerConstant(0))
           mut r.instructions.push(
             Instruction {
               defines: own,
@@ -1776,6 +1779,7 @@ fn counted_from(
     blocks,
     value_kinds,
     slot_kinds,
+    slot_types: routine.slot_types,
     result_kind: routine.result_kind,
     by_hand: false,
     lends: routine.lends,
@@ -1864,7 +1868,7 @@ fn sample_program() -> Program {
     blocks: [
       BasicBlock {
         instructions: [
-          sample_instruction(defines: 0, operation: WordConstant(0)),
+          sample_instruction(defines: 0, operation: IntegerConstant(0)),
         ],
         end: ReturnValue(ValueIndex(0)),
       },
@@ -1929,7 +1933,7 @@ fn sample_program() -> Program {
   mut branch_blocks.push(
     BasicBlock {
       instructions: [
-        sample_instruction(defines: 1, operation: WordConstant(0)),
+        sample_instruction(defines: 1, operation: IntegerConstant(0)),
         Instruction {
           defines: 2,
           gives: Bit,
@@ -2031,7 +2035,7 @@ test the_balance_refuses_a_leak_and_a_drop_of_a_parameter {
             defines: 0,
             operation: CallNamed { function: "make", arguments: [] },
           ),
-          sample_instruction(defines: 1, operation: WordConstant(0)),
+          sample_instruction(defines: 1, operation: IntegerConstant(0)),
         ],
         end: ReturnValue(ValueIndex(1)),
       },
@@ -2048,7 +2052,7 @@ test the_balance_refuses_a_leak_and_a_drop_of_a_parameter {
     blocks: [
       BasicBlock {
         instructions: [
-          sample_instruction(defines: 1, operation: WordConstant(0)),
+          sample_instruction(defines: 1, operation: IntegerConstant(0)),
           Instruction {
             defines: 2,
             gives: Nothing,

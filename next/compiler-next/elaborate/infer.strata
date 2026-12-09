@@ -578,19 +578,31 @@ pub fn literal_fits(
   value: LiteralNumber,
   negative: Bool,
 ) -> Bool {
-  match value {
-    Small(number) => if integer.signed {
-      if negative {
-        number <= two_to(integer.width - 1)
-      } else {
-        number < two_to(integer.width - 1)
-      }
-    } else if negative {
-      number == 0
+  number := literal_value(value)
+  if integer.signed {
+    if negative {
+      number <= two_to(integer.width - 1)
     } else {
-      number < two_to(integer.width)
+      number < two_to(integer.width - 1)
+    }
+  } else if negative {
+    number == 0
+  } else {
+    number < two_to(integer.width)
+  }
+}
+
+/// The natural number a literal's digits write; a large one's bytes are least significant first.
+fn literal_value(value: LiteralNumber) -> Int {
+  match value {
+    Small(number) => number,
+    Large(bytes) => {
+      mut total := 0
+      for byte in bytes.reversed() {
+        total = total * 256 + Int(byte)
+      }
+      total
     },
-    Large(_) => false,
   }
 }
 

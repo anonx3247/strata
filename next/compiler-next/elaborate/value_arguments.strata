@@ -1,25 +1,8 @@
 //! Value arguments (SPEC.md 6.7): whether an integer is a value a value parameter's type allows, and the arithmetic of a `where` over value parameters.
 
-use syntax.tree.{
-  Expression,
-  Integer,
-  Small,
-  It,
-  Local,
-  Global,
-  And,
-  Or,
-  Not,
-  Implies,
-  Iff,
-  Call,
-  Target,
-  Static,
-  Dynamic,
-  Bound,
-  Refinement,
-}
+use syntax.tree.{Expression, Target, Static, Dynamic, Bound, Refinement}
 use elaborate.world.{World, Type, TypeNamed, TypeRefined}
+use syntax.computed.computed_by
 use elaborate.builtin_keys.{CoreKeys, integer_type}
 
 /// The value of each value parameter while a `where` is computed: the binder of its declaration and its integer.
@@ -76,107 +59,28 @@ pub fn computed(
   it_value: Int,
   bindings: []ValueBinding,
 ) -> Int? {
-  match expression.form {
-    Integer { value: Small(number) } => number,
-    It => it_value,
-    Local { binder } => {
-      for binding in bindings {
-        if binding.binder == binder {
-          return binding.value
-        }
-      }
-      None
-    },
-    Global { key } => if key == core.true_atom {
-      1
+  computed_by(
+    expression,
+    it_value,
+    value_of: binder -> bound_value(bindings, binder),
+    atom_value: key -> if key == core.true_atom {
+      Some(1)
     } else if key == core.false_atom {
-      0
+      Some(0)
     } else {
       None
     },
-    And { left, right } => truth(
-      computed(world, core, expression: left, it_value, bindings)? != 0
-        && computed(world, core, expression: right, it_value, bindings)? != 0,
-    ),
-    Or { left, right } => truth(
-      computed(world, core, expression: left, it_value, bindings)? != 0
-        || computed(world, core, expression: right, it_value, bindings)? != 0,
-    ),
-    Implies { left, right } => truth(
-      computed(world, core, expression: left, it_value, bindings)? == 0
-        || computed(world, core, expression: right, it_value, bindings)? != 0,
-    ),
-    Iff { left, right } => truth(
-      (computed(world, core, expression: left, it_value, bindings)? != 0)
-        == (computed(world, core, expression: right, it_value, bindings)? != 0),
-    ),
-    Not { value } => truth(
-      computed(world, core, expression: value, it_value, bindings)? == 0,
-    ),
-    Call { target, arguments } => {
-      name := method_name(world, target)?
-      first := match arguments.get(0) {
-        Some(argument) => computed(
-          world,
-          core,
-          expression: argument.value,
-          it_value,
-          bindings,
-        )?,
-        None => return None,
-      }
-      if arguments.len() == 1 {
-        return if name == "neg" {
-          -first
-        } else {
-          None
-        }
-      }
-      second := match arguments.get(1) {
-        Some(argument) => computed(
-          world,
-          core,
-          expression: argument.value,
-          it_value,
-          bindings,
-        )?,
-        None => return None,
-      }
-      operation(name, first, second)
-    },
-    _ => None,
-  }
+    method_of: target -> method_name(world, target),
+  )
 }
 
-/// A binary operator's method, by name, on two integers.
-fn operation(name: String, first, second: Int) -> Int? {
-  if name == "add" {
-    first + second
-  } else if name == "sub" {
-    first - second
-  } else if name == "mul" {
-    first * second
-  } else if name == "div" && second != 0 {
-    first / second
-  } else if name == "rem" && second != 0 {
-    first % second
-  } else if name == "pow" && second >= 0 && second <= 256 {
-    first ** second
-  } else if name == "eq" {
-    truth(first == second)
-  } else if name == "ne" {
-    truth(first != second)
-  } else if name == "lt" {
-    truth(first < second)
-  } else if name == "le" {
-    truth(first <= second)
-  } else if name == "gt" {
-    truth(first > second)
-  } else if name == "ge" {
-    truth(first >= second)
-  } else {
-    None
+fn bound_value(bindings: []ValueBinding, binder: usize) -> Int? {
+  for binding in bindings {
+    if binding.binder == binder {
+      return binding.value
+    }
   }
+  None
 }
 
 fn method_name(world: World, target: Target) -> String? {
@@ -185,13 +89,5 @@ fn method_name(world: World, target: Target) -> String? {
     Dynamic { method } => world.names.get(method),
     Bound { method, .. } => world.names.get(method),
     _ => None,
-  }
-}
-
-fn truth(_condition: Bool) -> Int {
-  if _condition {
-    1
-  } else {
-    0
   }
 }

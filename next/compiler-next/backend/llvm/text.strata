@@ -1,4 +1,4 @@
-//! LLVM IR as text from the mid-level IR: one LLVM function per function, every value an `i64`, an `i1` or nothing.
+//! LLVM IR as text from the mid-level IR: one LLVM function per function, every value an `i64`, an `i128`, an `i1` or nothing.
 
 use backend.mir.{
   ValueIndex,
@@ -25,6 +25,10 @@ use backend.mir.{
   ArithmeticOperator,
   Comparison,
   Word,
+  Wide,
+  Extend,
+  Truncate,
+  slot_type,
   Bit,
   Nothing,
   WrappingAdd,
@@ -42,7 +46,7 @@ use backend.mir.{
   LessOrEqualSigned,
   LessUnsigned,
   LessOrEqualUnsigned,
-  WordConstant,
+  IntegerConstant,
   TextAddress,
   IntegerAddress,
   FunctionAddress,
@@ -93,6 +97,7 @@ use backend.mir.{
 fn type_text(_type: ValueType) -> String {
   match _type {
     Word => "i64",
+    Wide => "i128",
     Bit => "i1",
     Nothing => "void",
   }
@@ -192,8 +197,12 @@ fn float_format_text(_format: Int) -> String {
   }
 }
 
-/// The LLVM intrinsic that gives an operation's 64-bit result and whether it overflowed.
-fn overflow_intrinsic(operator: OverflowOperator, signed: Bool) -> String {
+/// The LLVM intrinsic that gives an operation's result of the type `operands` and whether it overflowed.
+fn overflow_intrinsic(
+  operator: OverflowOperator,
+  signed: Bool,
+  operands: ValueType,
+) -> String {
   sign := if signed {
     "s"
   } else {
@@ -204,7 +213,7 @@ fn overflow_intrinsic(operator: OverflowOperator, signed: Bool) -> String {
     SubtractOverflows => "sub",
     MultiplyOverflows => "mul",
   }
-  f"@llvm.{sign}{name}.with.overflow.i64"
+  f"@llvm.{sign}{name}.with.overflow.{type_text(operands)}"
 }
 
 fn comparison_text(_comparison: Comparison) -> String {
@@ -220,28 +229,98 @@ fn comparison_text(_comparison: Comparison) -> String {
   }
 }
 
-/// The arguments of a call as LLVM writes them, each with the type the callee takes.
-fn arguments_text(arguments: []ValueIndex, types: []ValueType) -> String {
+/// The arguments of a call as LLVM writes them, each with the type the callee takes (`types`), or its own when `types` gives none.
+fn arguments_text(
+  arguments: []ValueIndex,
+  types: []ValueType,
+  own: Dict[ValueIndex, ValueType],
+) -> String {
   mut parts: []String = []
   mut position: usize = 0
   for argument in arguments {
-    taken := types.get(position) or Word
+    taken := types.get(position) or { own.get(argument) or Word }
     mut parts.push(type_text(taken) + " " + value_name(argument))
     position += 1
   }
   join(parts, separator: ", ")
 }
 
-/// The LLVM lines of one instruction.
+/// `value` modulo 2 to the `holder_bits`, between -2^(holder_bits-1) and 2^(holder_bits-1) - 1: the same bits, as LLVM reads a constant.
+fn in_signed_range(value, holder_bits: Int) -> Int {
+  whole := 2 ** holder_bits
+  low := value % whole
+  if low >= whole / 2 {
+    low - whole
+  } else {
+    low
+  }
+}
+
+/// The type of each value of a function that is not a word: its parameters' and what its instructions give.
+fn value_types(function: Routine) -> Dict[ValueIndex, ValueType] {
+  mut types: Dict[ValueIndex, ValueType] = Dict {}
+  mut position: usize = 0
+  for parameter in function.parameters {
+    if parameter != Word {
+      mut types.insert(key: ValueIndex(position), value: parameter)
+    }
+    position += 1
+  }
+  for block in function.blocks {
+    for instruction in block.instructions {
+      if instruction.gives != Word {
+        mut types.insert(key: instruction.defines, value: instruction.gives)
+      }
+    }
+  }
+  types
+}
+
+/// The LLVM type of a value, by `types` (`value_types`).
+fn value_type_text(
+  types: Dict[ValueIndex, ValueType],
+  value: ValueIndex,
+) -> String {
+  type_text(types.get(value) or Word)
+}
+
+/// The LLVM lines of one instruction; `types` gives the type of each value that is not a word.
 fn instruction_lines(
   signatures: Dict[String, Signature],
+  types: Dict[ValueIndex, ValueType],
   instruction: Instruction,
   mut out: TextBuilder,
 ) {
   name := value_name(instruction.defines)
+  given := type_text(instruction.gives)
   match instruction.operation {
-    WordConstant(value) => {
-      put_line(mut out, line: f"  {name} = add i64 0, {value}")
+    IntegerConstant(value) => {
+      holder_bits := if instruction.gives == Wide {
+        128
+      } else {
+        64
+      }
+      put_line(
+        mut out,
+        line: f"  {name} = add {given} 0, {in_signed_range(value, holder_bits)}",
+      )
+    },
+    Extend { value, signed } => {
+      extension := if signed {
+        "sext"
+      } else {
+        "zext"
+      }
+      put_line(
+        mut out,
+        line: f"  {name} = {extension} i64 {value_name(value)} to i128",
+      )
+    },
+    Truncate(value) => {
+      put_line(
+        mut out,
+        line: f"  {name} = trunc i128 {value_name(value)} to i64",
+      )
     },
     TextAddress(text) => {
       put_line(
@@ -278,7 +357,7 @@ fn instruction_lines(
     } else {
       put_line(
         mut out,
-        line: f"  {name} = {operator_text(operator)} i64 {value_name(left)}, {value_name(right)}",
+        line: f"  {name} = {operator_text(operator)} {given} {value_name(left)}, {value_name(right)}",
       )
     },
     Compare { comparison, left, right } => if compares_doubles(comparison) {
@@ -297,17 +376,19 @@ fn instruction_lines(
     } else {
       put_line(
         mut out,
-        line: f"  {name} = icmp {comparison_text(comparison)} i64 {value_name(left)}, {value_name(right)}",
+        line: f"  {name} = icmp {comparison_text(comparison)} {value_type_text(types, value: left)} {value_name(left)}, {value_name(right)}",
       )
     },
     Overflows { operator, signed, left, right } => {
+      operands := types.get(left) or Word
+      operand := type_text(operands)
       put_line(
         mut out,
-        line: f"  {name}.o = call \{ i64, i1 \} {overflow_intrinsic(operator, signed)}(i64 {value_name(left)}, i64 {value_name(right)})",
+        line: f"  {name}.o = call \{ {operand}, i1 \} {overflow_intrinsic(operator, signed, operands)}({operand} {value_name(left)}, {operand} {value_name(right)})",
       )
       put_line(
         mut out,
-        line: f"  {name} = extractvalue \{ i64, i1 \} {name}.o, 1",
+        line: f"  {name} = extractvalue \{ {operand}, i1 \} {name}.o, 1",
       )
     },
     FloatRounded { value, format } => {
@@ -346,7 +427,7 @@ fn instruction_lines(
         mut out,
         line: f"  {name}.p = getelementptr i64, ptr {name}.a, i64 {offset}",
       )
-      put_line(mut out, line: f"  {name} = load i64, ptr {name}.p")
+      put_line(mut out, line: f"  {name} = load {given}, ptr {name}.p, align 8")
     },
     Store { address, offset, value } => {
       put_line(
@@ -357,7 +438,10 @@ fn instruction_lines(
         mut out,
         line: f"  {name}.p = getelementptr i64, ptr {name}.a, i64 {offset}",
       )
-      put_line(mut out, line: f"  store i64 {value_name(value)}, ptr {name}.p")
+      put_line(
+        mut out,
+        line: f"  store {value_type_text(types, value)} {value_name(value)}, ptr {name}.p, align 8",
+      )
     },
     Replace { address, offset, value } => {
       put_line(
@@ -368,8 +452,11 @@ fn instruction_lines(
         mut out,
         line: f"  {name}.p = getelementptr i64, ptr {name}.a, i64 {offset}",
       )
-      put_line(mut out, line: f"  {name} = load i64, ptr {name}.p")
-      put_line(mut out, line: f"  store i64 {value_name(value)}, ptr {name}.p")
+      put_line(mut out, line: f"  {name} = load {given}, ptr {name}.p, align 8")
+      put_line(
+        mut out,
+        line: f"  store {given} {value_name(value)}, ptr {name}.p, align 8",
+      )
     },
     PartAddress { block, offset } => {
       put_line(
@@ -378,17 +465,17 @@ fn instruction_lines(
       )
     },
     ReadSlot(slot) => {
-      put_line(mut out, line: f"  {name} = load i64, ptr %s{slot.value}")
+      put_line(mut out, line: f"  {name} = load {given}, ptr %s{slot.value}")
     },
     SwapSlot { slot, value } => {
-      put_line(mut out, line: f"  {name} = load i64, ptr %s{slot.value}")
+      put_line(mut out, line: f"  {name} = load {given}, ptr %s{slot.value}")
       put_line(
         mut out,
-        line: f"  store i64 {value_name(value)}, ptr %s{slot.value}",
+        line: f"  store {given} {value_name(value)}, ptr %s{slot.value}",
       )
     },
     Same(value) => {
-      put_line(mut out, line: f"  {name} = add i64 {value_name(value)}, 0")
+      put_line(mut out, line: f"  {name} = add {given} {value_name(value)}, 0")
     },
     Take(value) => {
       put_line(mut out, line: f"  {name} = add i64 {value_name(value)}, 0")
@@ -405,7 +492,7 @@ fn instruction_lines(
     WriteSlot { slot, value } => {
       put_line(
         mut out,
-        line: f"  store i64 {value_name(value)}, ptr %s{slot.value}",
+        line: f"  store {value_type_text(types, value)} {value_name(value)}, ptr %s{slot.value}",
       )
     },
     SlotAddress(slot) => {
@@ -416,7 +503,7 @@ fn instruction_lines(
         Some(signature) => signature.parameters,
         None => [],
       }
-      call := f"call {type_text(instruction.gives)} {global_name(function)}({arguments_text(arguments, types: taken)})"
+      call := f"call {given} {global_name(function)}({arguments_text(arguments, types: taken, own: types)})"
       if instruction.gives == Nothing {
         put_line(mut out, line: "  " + call)
       } else {
@@ -430,7 +517,7 @@ fn instruction_lines(
       )
       put_line(
         mut out,
-        line: f"  {name} = call i64 {name}.f({arguments_text(arguments, types: [])})",
+        line: f"  {name} = call {given} {name}.f({arguments_text(arguments, types: [], own: types)})",
       )
     },
     Dup(value) => {
@@ -494,17 +581,24 @@ fn function_lines(
   )
   put_line(mut out, line: "entry:")
   for slot in 0..function.slots {
-    put_line(mut out, line: f"  %s{slot} = alloca i64, align 8")
+    held := type_text(slot_type(routine: function, slot: slot))
+    alignment := if held == "i128" {
+      16
+    } else {
+      8
+    }
+    put_line(mut out, line: f"  %s{slot} = alloca {held}, align {alignment}")
     if is_counted(slot_kind(routine: function, slot: slot)) {
       put_line(mut out, line: f"  store i64 0, ptr %s{slot}")
     }
   }
   put_line(mut out, line: "  br label %b0")
+  types := value_types(function)
   mut index := 0
   for block in function.blocks {
     put_line(mut out, line: f"b{index}:")
     for instruction in block.instructions {
-      instruction_lines(signatures, instruction, mut out)
+      instruction_lines(signatures, types, instruction, mut out)
     }
     put_line(mut out, line: end_line(end: block.end, result: function.result))
     index += 1
@@ -808,10 +902,12 @@ pub fn llvm_text(_program: Program) -> String {
   put_line(mut out, line: "declare void @strata_start(i32, ptr)")
   for sign in ["s", "u"] {
     for name in ["add", "sub", "mul"] {
-      put_line(
-        mut out,
-        line: f"declare \{ i64, i1 \} @llvm.{sign}{name}.with.overflow.i64(i64, i64)",
-      )
+      for width in ["i64", "i128"] {
+        put_line(
+          mut out,
+          line: f"declare \{ {width}, i1 \} @llvm.{sign}{name}.with.overflow.{width}({width}, {width})",
+        )
+      }
     }
   }
   for function in ["sqrt", "floor", "ceil"] {

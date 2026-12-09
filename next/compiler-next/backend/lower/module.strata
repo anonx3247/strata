@@ -99,6 +99,7 @@ use syntax.tree.{
   Mock,
 }
 use syntax.program.{Package, Problem}
+use syntax.computed.computed_by
 use syntax.walk.{
   Node,
   size,
@@ -131,8 +132,12 @@ use backend.mir.{
   Plain,
   Counted,
   Word,
+  Wide,
   Bit,
   well_formed,
+  settle_types,
+  Extend,
+  Truncate,
   TextAddress,
   IntegerAddress,
   FunctionAddress,
@@ -203,6 +208,10 @@ use backend.mir.builder.{
   end_block,
   finish,
   set_kind,
+  value_type,
+  set_parameter_type,
+  retype,
+  typed_constant,
 }
 use backend.mir.count.counted_program
 use syntax.bounds.Bounds
@@ -245,6 +254,8 @@ use backend.lower.numbers.{
   RuntimeCall,
   InlineOperation,
   SameWord,
+  Widened,
+  IntOfWide,
   CheckedConversion,
   CheckedFromInt,
   integer_primitive,
@@ -594,7 +605,10 @@ fn sum_kind(mut l: Lowering, type_: Expression) -> Kind {
 
 /// Whether a member's values are blocks.
 fn in_block(shape: MemberShape) -> Bool {
-  shape.payload is Some && (shape.held is InBlock || shape.held is AsPointer)
+  shape.payload is Some
+    && (shape.held is InBlock
+      || shape.held is InWideBlock
+      || shape.held is AsPointer)
 }
 
 /// The member of a sum held as its payload's pointer, when there is one. Every other member must be an atom, or a block could be either: the payload is then noted in `confused`, and lowering runs again with its `Some` in a block.
@@ -865,14 +879,27 @@ fn allocate(mut l: Lowering, mut f: Frame, words: usize) -> ValueIndex {
   foreign_call(mut l, mut f, symbol: "strata_allocate", arguments: [count])
 }
 
-/// A new block holding `tag`, then `values`: a value the routine holds.
+/// How many words a value takes in a block: two for a wide integer, one for any other.
+fn words_of(f: Frame, value: ValueIndex) -> usize {
+  if value_type(b: f.builder, value) == Wide {
+    2
+  } else {
+    1
+  }
+}
+
+/// A new block holding `tag`, then `values`, each in as many words as it takes: a value the routine holds.
 fn make_block(
   mut l: Lowering,
   mut f: Frame,
   tag: Int,
   values: []ValueIndex,
 ) -> ValueIndex {
-  block := allocate(mut l, mut f, words: values.len() + 1)
+  mut words: usize = 1
+  for value in values {
+    words += words_of(f, value)
+  }
+  block := allocate(mut l, mut f, words)
   tag_ := constant(b: mut f.builder, value: tag)
   effect(
     b: mut f.builder,
@@ -881,7 +908,7 @@ fn make_block(
   mut offset: usize = 1
   for value in values {
     effect(b: mut f.builder, operation: Store { address: block, offset, value })
-    offset += 1
+    offset += words_of(f, value)
   }
   word(b: mut f.builder, operation: Take(block))
 }
@@ -891,11 +918,24 @@ fn whole_slot(_index: usize) -> FieldSlot {
   FieldSlot { word: _index, bit: 0, width: 64, signed: false }
 }
 
-/// A machine integer type narrower than a word, which a record holds at its own size (SPEC.md 10.2).
-fn narrow_kind(l: Lowering, type_: Expression) -> IntegerKind? {
+/// The machine type a value of `type_` (as the instance being lowered writes it) is held in: a wide integer for a machine integer wider than 64 bits, a word for any other.
+fn machine_type(l: Lowering, type_: Expression?) -> ValueType {
+  name := integer_name(index: l.index, type_: concrete(l, type_)) or ""
+  match integer_kind(name) {
+    Some(kind) => if kind.width > 64 {
+      Wide
+    } else {
+      Word
+    },
+    None => Word,
+  }
+}
+
+/// A machine integer type a record holds at its own size (SPEC.md 10.2): narrower than a word, packed with others, or wider, in two words.
+fn own_size_kind(l: Lowering, type_: Expression) -> IntegerKind? {
   name := integer_name(index: l.index, type_: concrete(l, type_: type_))?
   kind := integer_kind(name)?
-  if kind.width >= 64 {
+  if kind.width == 64 {
     return None
   }
   kind
@@ -905,7 +945,7 @@ fn narrow_kind(l: Lowering, type_: Expression) -> IntegerKind? {
 fn record_slots(l: Lowering, types: []Expression) -> []FieldSlot {
   mut kinds: []IntegerKind? = []
   for type_ in types {
-    mut kinds.push(narrow_kind(l, type_))
+    mut kinds.push(own_size_kind(l, type_))
   }
   pack_slots(kinds)
 }
@@ -939,8 +979,13 @@ fn as_word(_value: Int) -> Int {
 
 /// The value a field holds in its slot of the block at `address`.
 fn load_slot(mut f: Frame, address: ValueIndex, slot: FieldSlot) -> ValueIndex {
-  loaded := word(
+  loaded := emit(
     b: mut f.builder,
+    gives: if slot.width > 64 {
+      Wide
+    } else {
+      Word
+    },
     operation: Load { address, offset: slot.word },
   )
   if slot.width >= 64 {
@@ -1004,8 +1049,9 @@ fn make_record_block(
   mut ordered: []ValueIndex = []
   mut at: usize = 1
   while at <= slot_words(slots) {
-    mut ordered.push(words.get(at) or constant(b: mut f.builder, value: 0))
-    at += 1
+    value := words.get(at) or constant(b: mut f.builder, value: 0)
+    mut ordered.push(value)
+    at += words_of(f, value)
   }
   make_block(mut l, mut f, tag, values: ordered)
 }
@@ -1073,6 +1119,8 @@ fn tag_routine() -> Routine {
 type Wrapper =
   /// In a block: the tag, then the value.
   | InBlock
+  /// In a block: the tag, then a wide integer in two words.
+  | InWideBlock
   /// In the word itself, with the tag: no block is allocated. `signed` says how the 32 bits read back.
   | InWord { signed: Bool }
   /// As the payload itself, a pointer to its block: `Some` of a type whose values are always blocks. `None`, an atom, is below the tag limit, where no block is.
@@ -1162,9 +1210,11 @@ law int_word_fits(n: Int)
   requires -1073741824 <= n <= 1073741823
   holds -2147483648 <= 2 * n + 1 && 2 * n + 1 <= 2147483647
 
-/// How a sum's member that wraps a machine integer is held: in the member's word when the integer has at most 32 bits, or when its refinement keeps it in 32 bits, signed or not.
+/// How a sum's member that wraps a machine integer is held: in the member's word when the integer has at most 32 bits, or when its refinement keeps it in 32 bits, signed or not; a wide integer in two words of a block.
 fn integer_wrapper(_kind: IntegerKind, range: Bounds) -> Wrapper {
-  if _kind.width <= 32 {
+  if _kind.width > 64 {
+    InWideBlock
+  } else if _kind.width <= 32 {
     InWord { signed: _kind.signed == 1 }
   } else if within(range, low: -2147483648, high: 2147483647) {
     InWord { signed: true }
@@ -1243,6 +1293,7 @@ fn wrap(
   match held {
     AsPointer => value,
     InBlock => make_block(mut l, mut f, tag, values: [value]),
+    InWideBlock => make_block(mut l, mut f, tag, values: [value]),
     InWord { .. } => {
       high := constant(b: mut f.builder, value: 32)
       raised := word(
@@ -1281,6 +1332,11 @@ fn unwrap(mut f: Frame, whole: ValueIndex, held: Wrapper) -> ValueIndex {
     AsPointer => whole,
     InBlock => word(
       b: mut f.builder,
+      operation: Load { address: whole, offset: 1 },
+    ),
+    InWideBlock => emit(
+      b: mut f.builder,
+      gives: Wide,
       operation: Load { address: whole, offset: 1 },
     ),
     InWord { signed } => {
@@ -2940,7 +2996,8 @@ fn method_target(
       mut found,
     )
     if type_key(substituted(bindings: found, type_: candidate.target))
-      == type_key(subject) {
+      == type_key(subject)
+      && conditions_allow(l, top: candidate.home.top, values: found) {
       match candidate.methods.get(name) {
         Some(method) => match entry_of(index: l.index, key: method) {
           Some(entry) => match entry {
@@ -3298,10 +3355,40 @@ fn read_late(l: Lowering, expressions: []Expression) -> []Bool {
 
 /// The integer a value parameter's binder stands for in the instantiation being lowered.
 fn bound_integer(l: Lowering, binder: usize) -> Int? {
-  bound := l.bindings.get(binder)?
+  bound_value(values: l.bindings, binder)
+}
+
+/// The integer a value parameter's binder is bound to, when it is a literal.
+fn bound_value(values: Dict[usize, Expression], binder: usize) -> Int? {
+  bound := values.get(binder)?
   match bound.form {
     Integer { value: Small(number) } => number,
     _ => None,
+  }
+}
+
+/// Whether no `where` of an impl's value parameters computes to false for the values `values` binds (by the nodes of its type parameters): the condition that selects among impls of one target.
+fn conditions_allow(
+  l: Lowering,
+  top: Definition,
+  values: Dict[usize, Expression],
+) -> Bool {
+  match top.form {
+    Impl { type_parameters, .. } => type_parameters.all(parameter -> parameter.bounds.all(bound -> computed_by(
+      expression: bound,
+      it_value: 0,
+      value_of: binder -> bound_value(values, binder),
+      atom_value: atom -> None,
+      method_of: target -> match target {
+        Static { definition, .. } => Some(
+          name_of(index: l.index, key: definition),
+        ),
+        Bound { method, .. } => Some(name_of(index: l.index, key: method)),
+        _ => None,
+      },
+    )
+      != Some(0))),
+    _ => true,
   }
 }
 
@@ -3628,7 +3715,13 @@ fn lower_expression(
   }
   _ := take(mut l)
   match expression.type_ {
-    Some(_) => typed_read(mut l, mut f, value, type_: expression.type_),
+    Some(_) => {
+      held := machine_type(l, type_: expression.type_)
+      if held == Wide {
+        retype(b: mut f.builder, value, type_: held)
+      }
+      typed_read(mut l, mut f, value, type_: expression.type_)
+    },
     None => value,
   }
 }
@@ -3688,6 +3781,18 @@ fn lower_form(
             value: integer_of_bytes(bytes),
           ),
         }
+      } else if machine_type(l, type_: expression.type_) == Wide {
+        number := match value {
+          Small(small) => small,
+          Large(bytes) => {
+            mut total := 0
+            for byte in bytes.reversed() {
+              total = total * 256 + Int(byte)
+            }
+            total
+          },
+        }
+        typed_constant(b: mut f.builder, value: number, type_: Wide)
       } else {
         match value {
           Small(number) => constant(b: mut f.builder, value: number),
@@ -6146,6 +6251,12 @@ fn lower_primitive(
   match integer_primitive(name) {
     Some(call) => match call {
       SameWord => word(b: mut f.builder, operation: Same(first)),
+      Widened { signed } => emit(
+        b: mut f.builder,
+        gives: Wide,
+        operation: Extend { value: first, signed },
+      ),
+      IntOfWide { signed } => int_of_wide(mut l, mut f, value: first, signed),
       InlineOperation { method, width, signed } => lower_integer(
         mut l,
         mut f,
@@ -6175,6 +6286,15 @@ fn lower_primitive(
         }
       },
       CheckedFromInt { width: wide, signed } => {
+        if wide > 64 {
+          return wide_of_int(
+            mut l,
+            mut f,
+            value: first,
+            width: wide,
+            signed: signed == 1,
+          )
+        }
         given := kept(mut f, value: first)
         width := constant(b: mut f.builder, value: wide)
         to := constant(b: mut f.builder, value: signed)
@@ -6246,7 +6366,13 @@ fn lower_primitive(
           end: Branch { condition: bit, then: inside, otherwise: outside },
           next: inside,
         )
-        value := read_slot(mut f, slot: given)
+        read_back := read_slot(mut f, slot: given)
+        value := held_in_width(
+          mut f,
+          value: read_back,
+          signed: from_signed == 1,
+          width: wide,
+        )
         ok_tag := core_tag(mut l, module: "types", name: "Ok")
         ok := wrap(
           mut l,
@@ -6280,6 +6406,172 @@ fn lower_primitive(
       constant(b: mut f.builder, value: 0)
     },
   }
+}
+
+/// A machine integer, signed or not, held as one of `width` bits is: a word extended to a wide integer, a wide integer truncated to a word, or itself.
+fn held_in_width(
+  mut f: Frame,
+  value: ValueIndex,
+  signed: Bool,
+  width: usize,
+) -> ValueIndex {
+  held := value_type(b: f.builder, value)
+  if width > 64 && held == Word {
+    emit(b: mut f.builder, gives: Wide, operation: Extend { value, signed })
+  } else if width <= 64 && held == Wide {
+    word(b: mut f.builder, operation: Truncate(value))
+  } else {
+    value
+  }
+}
+
+/// An `Int` the routine holds, from the runtime's word.
+fn taken_int(mut l: Lowering, mut f: Frame, given: ValueIndex) -> ValueIndex {
+  made := word(b: mut f.builder, operation: Take(given))
+  set_kind(b: mut f.builder, value: made, kind: leaf_kind(mut l))
+  made
+}
+
+/// The `Int` of a wide integer, signed or not: its high word, signed or not, times 2^64, plus its low word read unsigned.
+fn int_of_wide(
+  mut l: Lowering,
+  mut f: Frame,
+  value: ValueIndex,
+  signed: Bool,
+) -> ValueIndex {
+  sixty_four := typed_constant(b: mut f.builder, value: 64, type_: Wide)
+  shifted := operate(
+    mut f,
+    operator: if signed {
+      ShiftRightSigned
+    } else {
+      ShiftRightUnsigned
+    },
+    left: value,
+    right: sixty_four,
+  )
+  high_word := word(b: mut f.builder, operation: Truncate(shifted))
+  low_word := word(b: mut f.builder, operation: Truncate(value))
+  sign := constant(
+    b: mut f.builder,
+    value: if signed {
+      1
+    } else {
+      0
+    },
+  )
+  zero := constant(b: mut f.builder, value: 0)
+  high_given := foreign_call(
+    mut l,
+    mut f,
+    symbol: "strata_int_from_word",
+    arguments: [high_word, sign],
+  )
+  high := taken_int(mut l, mut f, given: high_given)
+  low_given := foreign_call(
+    mut l,
+    mut f,
+    symbol: "strata_int_from_word",
+    arguments: [low_word, zero],
+  )
+  low := taken_int(mut l, mut f, given: low_given)
+  places := int_constant(mut f, value: 64)
+  raised_given := foreign_call(
+    mut l,
+    mut f,
+    symbol: "strata_int_shl",
+    arguments: [high, places],
+  )
+  raised := taken_int(mut l, mut f, given: raised_given)
+  sum_given := foreign_call(
+    mut l,
+    mut f,
+    symbol: "strata_int_add",
+    arguments: [raised, low],
+  )
+  taken_int(mut l, mut f, given: sum_given)
+}
+
+/// `Ok` of the machine integer of `width` bits (above 64), signed or not, an `Int` is, or `Err(OutOfRange)` when it is outside the type: the low 128 bits of the `Int`, narrowed to the width, fit when their `Int` is the one given.
+fn wide_of_int(
+  mut l: Lowering,
+  mut f: Frame,
+  value: ValueIndex,
+  width: usize,
+  signed: Bool,
+) -> ValueIndex {
+  given := kept(mut f, value)
+  low_word := foreign_call(
+    mut l,
+    mut f,
+    symbol: "strata_int_low_word",
+    arguments: [value],
+  )
+  places := int_constant(mut f, value: 64)
+  above_given := foreign_call(
+    mut l,
+    mut f,
+    symbol: "strata_int_shr",
+    arguments: [value, places],
+  )
+  above := taken_int(mut l, mut f, given: above_given)
+  high_word := foreign_call(
+    mut l,
+    mut f,
+    symbol: "strata_int_low_word",
+    arguments: [above],
+  )
+  high := emit(
+    b: mut f.builder,
+    gives: Wide,
+    operation: Extend { value: high_word, signed: false },
+  )
+  low := emit(
+    b: mut f.builder,
+    gives: Wide,
+    operation: Extend { value: low_word, signed: false },
+  )
+  sixty_four := typed_constant(b: mut f.builder, value: 64, type_: Wide)
+  raised := operate(mut f, operator: ShiftLeft, left: high, right: sixty_four)
+  whole := operate(mut f, operator: OrBits, left: raised, right: low)
+  candidate := narrowed(mut f, value: whole, width, signed)
+  held := kept(mut f, value: candidate)
+  back := int_of_wide(mut l, mut f, value: candidate, signed)
+  original := read_slot(mut f, slot: given)
+  same := foreign_call(
+    mut l,
+    mut f,
+    symbol: "strata_int_equal",
+    arguments: [back, original],
+  )
+  bit := truth(b: mut f.builder, word: same)
+  result := new_slot(mut f.builder)
+  inside := new_block(mut f.builder)
+  outside := new_block(mut f.builder)
+  after := new_block(mut f.builder)
+  end_block(
+    b: mut f.builder,
+    end: Branch { condition: bit, then: inside, otherwise: outside },
+    next: inside,
+  )
+  ok_tag := core_tag(mut l, module: "types", name: "Ok")
+  candidate_again := read_slot(mut f, slot: held)
+  ok := wrap(
+    mut l,
+    mut f,
+    tag: ok_tag,
+    value: candidate_again,
+    held: InWideBlock,
+  )
+  effect(b: mut f.builder, operation: WriteSlot { slot: result, value: ok })
+  end_block(b: mut f.builder, end: Jump(after), next: outside)
+  reason := core_tag(mut l, module: "numbers", name: "OutOfRange")
+  atom := constant(b: mut f.builder, value: reason)
+  err_tag := core_tag(mut l, module: "types", name: "Err")
+  err := make_block(mut l, mut f, tag: err_tag, values: [atom])
+  effect(b: mut f.builder, operation: WriteSlot { slot: result, value: err })
+  end_block(b: mut f.builder, end: Jump(after), next: after)
+  read_slot(mut f, slot: result)
 }
 
 /// The code of one of core's double primitives (`double_add`, `double_less`, `double_as_f32`, `double_sqrt`, …): an instruction on the doubles words hold. None for another name.
@@ -7838,6 +8130,17 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
     parameters: interface.parameters.len(),
   )
   f.builder.result_kind = kind_read(mut l, type_: interface.result)
+  position = 0
+  for parameter in interface.parameters {
+    if !(parameter.mode is Mutable) {
+      set_parameter_type(
+        b: mut f.builder,
+        position,
+        type_: machine_type(l, type_: parameter.type_),
+      )
+    }
+    position += 1
+  }
   poll(mut l, mut f)
   position = 0
   for parameter in interface.parameters {
@@ -9506,13 +9809,15 @@ pub fn lower_program(
   if l.problems.len() > 0 {
     return l.problems
   }
-  Program {
-    functions: l.routines,
-    externs: l.foreign.values(),
-    texts: l.texts,
-    integers: l.integers,
-    entry: "strata$entry",
-  }
+  settle_types(
+    program: Program {
+      functions: l.routines,
+      externs: l.foreign.values(),
+      texts: l.texts,
+      integers: l.integers,
+      entry: "strata$entry",
+    },
+  )
 }
 
 /// What lowering gives is well formed once counted: the types of the stored tree's values, all words, are the types the mid-level IR's instructions take, and every routine's counts balance.
@@ -9711,13 +10016,15 @@ pub fn lower_tests(
     return l.problems
   }
   TestProgram {
-    program: Program {
-      functions: l.routines,
-      externs: l.foreign.values(),
-      texts: l.texts,
-      integers: l.integers,
-      entry: "strata$entry",
-    },
+    program: settle_types(
+      program: Program {
+        functions: l.routines,
+        externs: l.foreign.values(),
+        texts: l.texts,
+        integers: l.integers,
+        entry: "strata$entry",
+      },
+    ),
     tests,
   }
 }
@@ -10533,7 +10840,8 @@ fn lower_integer(
   left := values.get(0) or ValueIndex(0)
   right := values.get(1) or ValueIndex(0)
   ranged := !l.left_out.contains(f"{l.function} range {l.next}")
-  zero := constant(b: mut f.builder, value: 0)
+  holder_bits := bits_of(f, value: left)
+  zero := constant_like(mut f, value: 0, like: left)
   if method == "add" || method == "sub" || method == "mul" || method == "neg" {
     first := if method == "neg" {
       zero
@@ -10554,7 +10862,7 @@ fn lower_integer(
     }
     result := operate(mut f, operator, left: first, right: second)
     if ranged {
-      outside := if width < 64 {
+      outside := if width < holder_bits {
         outside_width(mut f, value: result, width, signed)
       } else {
         checked: OverflowOperator = if method == "add" {
@@ -10595,7 +10903,7 @@ fn lower_integer(
     if !signed {
       return left
     }
-    shift := constant(b: mut f.builder, value: 63)
+    shift := constant_like(mut f, value: Int(holder_bits - 1), like: left)
     sign := operate(mut f, operator: ShiftRightSigned, left, right: shift)
     flipped := operate(mut f, operator: XorBits, left, right: sign)
     result := operate(
@@ -10605,7 +10913,7 @@ fn lower_integer(
       right: sign,
     )
     if ranged {
-      outside := if width < 64 {
+      outside := if width < holder_bits {
         outside_width(mut f, value: result, width, signed)
       } else {
         compare(mut f, comparison: LessSigned, left: result, right: zero)
@@ -10652,7 +10960,7 @@ fn lower_integer(
   }
   if method == "min" || method == "max" {
     below := compare(mut f, comparison: less, left, right)
-    chosen := word(b: mut f.builder, operation: BitWord(below))
+    chosen := bit_value(mut f, bit: below, like: left)
     mask := operate(
       mut f,
       operator: WrappingSubtract,
@@ -10694,7 +11002,7 @@ fn divide(
 ) -> ValueIndex {
   mut operands := [dividend, divided_by]
   if !l.left_out.contains(f"{l.function} divisor {l.next}") {
-    nothing := constant(b: mut f.builder, value: 0)
+    nothing := constant_like(mut f, value: 0, like: dividend)
     is_zero := compare(
       mut f,
       comparison: Equal,
@@ -10715,11 +11023,16 @@ fn divide(
       carried: operands,
     )
   }
-  minus_one := constant(b: mut f.builder, value: -1)
-  if signed && method == "div" && width == 64 && ranged {
+  holder_bits := bits_of(f, value: dividend)
+  minus_one := constant_like(mut f, value: -1, like: dividend)
+  if signed && method == "div" && width == holder_bits && ranged {
     first_operand := operands.get(0) or dividend
     second_operand := operands.get(1) or divided_by
-    least := constant(b: mut f.builder, value: -9223372036854775807 - 1)
+    least := constant_like(
+      mut f,
+      value: -2 ** Int(holder_bits - 1),
+      like: dividend,
+    )
     at_least := compare(
       mut f,
       comparison: Equal,
@@ -10747,7 +11060,7 @@ fn divide(
   }
   left := operands.get(0) or dividend
   right := operands.get(1) or divided_by
-  zero := constant(b: mut f.builder, value: 0)
+  zero := constant_like(mut f, value: 0, like: dividend)
   if !signed {
     quotient := operate(mut f, operator: DivideUnsigned, left, right)
     if method == "div" {
@@ -10756,8 +11069,8 @@ fn divide(
     product := operate(mut f, operator: WrappingMultiply, left: quotient, right)
     return operate(mut f, operator: WrappingSubtract, left, right: product)
   }
-  one := constant(b: mut f.builder, value: 1)
-  negative_one := constant(b: mut f.builder, value: -1)
+  one := constant_like(mut f, value: 1, like: dividend)
+  negative_one := constant_like(mut f, value: -1, like: dividend)
   divisor := if method == "rem" {
     by_minus_one := compare(
       mut f,
@@ -10765,7 +11078,7 @@ fn divide(
       left: right,
       right: negative_one,
     )
-    flag := word(b: mut f.builder, operation: BitWord(by_minus_one))
+    flag := bit_value(mut f, bit: by_minus_one, like: dividend)
     twice := operate(mut f, operator: WrappingAdd, left: flag, right: flag)
     operate(mut f, operator: WrappingAdd, left: right, right: twice)
   } else {
@@ -10780,9 +11093,9 @@ fn divide(
   )
   remainder := operate(mut f, operator: WrappingSubtract, left, right: product)
   below := compare(mut f, comparison: LessSigned, left: remainder, right: zero)
-  negative := word(b: mut f.builder, operation: BitWord(below))
+  negative := bit_value(mut f, bit: below, like: dividend)
   above := compare(mut f, comparison: LessSigned, left: zero, right: divisor)
-  positive := word(b: mut f.builder, operation: BitWord(above))
+  positive := bit_value(mut f, bit: above, like: dividend)
   doubled := operate(
     mut f,
     operator: WrappingAdd,
@@ -10817,7 +11130,7 @@ fn divide(
     left: quotient,
     right: step,
   )
-  if ranged && width < 64 {
+  if ranged && width < holder_bits {
     outside := outside_width(mut f, value: result, width, signed)
     return overflow_stop(mut l, mut f, outside, carried: result)
   }
@@ -10832,18 +11145,19 @@ fn shift(
   signed: Bool,
   value, count: ValueIndex,
 ) -> ValueIndex {
-  zero := constant(b: mut f.builder, value: 0)
-  low := constant(b: mut f.builder, value: 63)
+  holder_bits := bits_of(f, value)
+  zero := constant_like(mut f, value: 0, like: value)
+  low := constant_like(mut f, value: Int(holder_bits - 1), like: value)
   if method == "shr" && signed {
-    words := constant(b: mut f.builder, value: 64)
+    words := constant_like(mut f, value: Int(holder_bits), like: value)
     within := compare(
       mut f,
       comparison: LessUnsigned,
       left: count,
       right: words,
     )
-    flag := word(b: mut f.builder, operation: BitWord(within))
-    one := constant(b: mut f.builder, value: 1)
+    flag := bit_value(mut f, bit: within, like: value)
+    one := constant_like(mut f, value: 1, like: value)
     beyond := operate(mut f, operator: WrappingSubtract, left: flag, right: one)
     widened := operate(mut f, operator: OrBits, left: count, right: beyond)
     clamped := operate(mut f, operator: AndBits, left: widened, right: low)
@@ -10854,9 +11168,9 @@ fn shift(
       right: clamped,
     )
   }
-  limit := constant(b: mut f.builder, value: width)
+  limit := constant_like(mut f, value: Int(width), like: value)
   within := compare(mut f, comparison: LessUnsigned, left: count, right: limit)
-  flag := word(b: mut f.builder, operation: BitWord(within))
+  flag := bit_value(mut f, bit: within, like: value)
   mask := operate(mut f, operator: WrappingSubtract, left: zero, right: flag)
   amount := operate(mut f, operator: AndBits, left: count, right: low)
   shifted := if method == "shl" {
@@ -10868,36 +11182,37 @@ fn shift(
   operate(mut f, operator: AndBits, left: shifted, right: mask)
 }
 
-/// The low `width` bits of a word as a value of the type: sign-extended when it is signed.
+/// The low `width` bits of a word or a wide integer as a value of the type: sign-extended when it is signed.
 fn narrowed(
   mut f: Frame,
   value: ValueIndex,
   width: usize,
   signed: Bool,
 ) -> ValueIndex {
-  if width >= 64 {
+  holder_bits := bits_of(f, value)
+  if width >= holder_bits {
     return value
   }
   if signed {
-    places := constant(b: mut f.builder, value: 64 - width)
+    places := constant_like(mut f, value: Int(holder_bits - width), like: value)
     raised := operate(mut f, operator: ShiftLeft, left: value, right: places)
     operate(mut f, operator: ShiftRightSigned, left: raised, right: places)
   } else {
-    mask := constant(b: mut f.builder, value: 2 ** width - 1)
+    mask := constant_like(mut f, value: 2 ** Int(width) - 1, like: value)
     operate(mut f, operator: AndBits, left: value, right: mask)
   }
 }
 
-/// The bit that says an exact integer held in a word, of width less than 64, is outside the type of `width` bits.
+/// The bit that says an exact integer held in a word or a wide integer, of width less than the holder's, is outside the type of `width` bits.
 fn outside_width(
   mut f: Frame,
   value: ValueIndex,
   width: usize,
   signed: Bool,
 ) -> ValueIndex {
-  limit := constant(b: mut f.builder, value: 2 ** width)
+  limit := constant_like(mut f, value: 2 ** Int(width), like: value)
   moved := if signed {
-    half := constant(b: mut f.builder, value: 2 ** (width - 1))
+    half := constant_like(mut f, value: 2 ** Int(width - 1), like: value)
     operate(mut f, operator: WrappingAdd, left: value, right: half)
   } else {
     value
@@ -10913,8 +11228,8 @@ fn fits(
   width: usize,
   signed: Bool,
 ) -> ValueIndex {
-  zero := constant(b: mut f.builder, value: 0)
-  if width >= 64 {
+  zero := constant_like(mut f, value: 0, like: value)
+  if width >= bits_of(f, value) {
     return if signed == from_signed {
       compare(mut f, comparison: Equal, left: zero, right: zero)
     } else {
@@ -10922,20 +11237,55 @@ fn fits(
     }
   }
   if signed && !from_signed {
-    limit := constant(b: mut f.builder, value: 2 ** (width - 1))
+    limit := constant_like(mut f, value: 2 ** Int(width - 1), like: value)
     return compare(mut f, comparison: LessUnsigned, left: value, right: limit)
   }
   outside := outside_width(mut f, value, width, signed)
-  outside_word := word(b: mut f.builder, operation: BitWord(outside))
+  outside_word := bit_value(mut f, bit: outside, like: value)
   compare(mut f, comparison: Equal, left: outside_word, right: zero)
 }
 
+/// Arithmetic on two values of one type, a word's or a wide integer's: a value of that type.
 fn operate(
   mut f: Frame,
   operator: ArithmeticOperator,
   left, right: ValueIndex,
 ) -> ValueIndex {
-  word(b: mut f.builder, operation: WordArithmetic { operator, left, right })
+  gives := value_type(b: f.builder, value: left)
+  emit(
+    b: mut f.builder,
+    gives,
+    operation: WordArithmetic { operator, left, right },
+  )
+}
+
+/// How many bits the holder of a value has: 128 for a wide integer, 64 for a word.
+fn bits_of(f: Frame, value: ValueIndex) -> usize {
+  if value_type(b: f.builder, value) == Wide {
+    128
+  } else {
+    64
+  }
+}
+
+/// The integer `value` held as `like` is: in a word or a wide integer.
+fn constant_like(mut f: Frame, value: Int, like: ValueIndex) -> ValueIndex {
+  type_ := value_type(b: f.builder, value: like)
+  typed_constant(b: mut f.builder, value, type_)
+}
+
+/// A bit as 1 or 0, held as `like` is.
+fn bit_value(mut f: Frame, bit, like: ValueIndex) -> ValueIndex {
+  made := word(b: mut f.builder, operation: BitWord(bit))
+  if value_type(b: f.builder, value: like) == Wide {
+    emit(
+      b: mut f.builder,
+      gives: Wide,
+      operation: Extend { value: made, signed: false },
+    )
+  } else {
+    made
+  }
 }
 
 fn compare(
