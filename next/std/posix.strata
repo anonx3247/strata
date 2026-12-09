@@ -747,293 +747,293 @@ extern c fn fsync_volume_np(argument_0, argument_1: s32) -> s32
 
 extern c fn sync_volume_np(argument_0: CString, argument_1: s32) -> s32
 
-pub let af_appletalk: Int = 16
+pub let AF_APPLETALK: Int = 16
 
-pub let af_ccitt: Int = 10
+pub let AF_CCITT: Int = 10
 
-pub let af_chaos: Int = 5
+pub let AF_CHAOS: Int = 5
 
-pub let af_cnt: Int = 21
+pub let AF_CNT: Int = 21
 
-pub let af_coip: Int = 20
+pub let AF_COIP: Int = 20
 
-pub let af_datakit: Int = 9
+pub let AF_DATAKIT: Int = 9
 
-pub let af_decnet: Int = 12
+pub let AF_DECNET: Int = 12
 
-pub let af_dli: Int = 13
+pub let AF_DLI: Int = 13
 
-pub let af_ecma: Int = 8
+pub let AF_ECMA: Int = 8
 
-pub let af_hylink: Int = 15
+pub let AF_HYLINK: Int = 15
 
-pub let af_ieee80211: Int = 37
+pub let AF_IEEE80211: Int = 37
 
-pub let af_implink: Int = 3
+pub let AF_IMPLINK: Int = 3
 
-pub let af_inet: Int = 2
+pub let AF_INET: Int = 2
 
-pub let af_inet6: Int = 30
+pub let AF_INET6: Int = 30
 
-pub let af_ipx: Int = 23
+pub let AF_IPX: Int = 23
 
-pub let af_isdn: Int = 28
+pub let AF_ISDN: Int = 28
 
-pub let af_iso: Int = 7
+pub let AF_ISO: Int = 7
 
-pub let af_lat: Int = 14
+pub let AF_LAT: Int = 14
 
-pub let af_link: Int = 18
+pub let AF_LINK: Int = 18
 
-pub let af_max: Int = 41
+pub let AF_MAX: Int = 41
 
-pub let af_natm: Int = 31
+pub let AF_NATM: Int = 31
 
-pub let af_ndrv: Int = 27
+pub let AF_NDRV: Int = 27
 
-pub let af_netbios: Int = 33
+pub let AF_NETBIOS: Int = 33
 
-pub let af_ns: Int = 6
+pub let AF_NS: Int = 6
 
-pub let af_ppp: Int = 34
+pub let AF_PPP: Int = 34
 
-pub let af_pup: Int = 4
+pub let AF_PUP: Int = 4
 
-pub let af_reserved_36: Int = 36
+pub let AF_RESERVED_36: Int = 36
 
-pub let af_route: Int = 17
+pub let AF_ROUTE: Int = 17
 
-pub let af_sip: Int = 24
+pub let AF_SIP: Int = 24
 
-pub let af_sna: Int = 11
+pub let AF_SNA: Int = 11
 
-pub let af_system: Int = 32
+pub let AF_SYSTEM: Int = 32
 
-pub let af_unix: Int = 1
+pub let AF_UNIX: Int = 1
 
-pub let af_unspec: Int = 0
+pub let AF_UNSPEC: Int = 0
 
-pub let af_utun: Int = 38
+pub let AF_UTUN: Int = 38
 
-pub let af_vsock: Int = 40
+pub let AF_VSOCK: Int = 40
 
-pub let connect_data_authenticated: Int = 4
+pub let CONNECT_DATA_AUTHENTICATED: Int = 4
 
-pub let connect_data_idempotent: Int = 2
+pub let CONNECT_DATA_IDEMPOTENT: Int = 2
 
-pub let connect_resume_on_read_write: Int = 1
+pub let CONNECT_RESUME_ON_READ_WRITE: Int = 1
 
-pub let f_ulock: Int = 0
+pub let F_ULOCK: Int = 0
 
-pub let msg_ctrunc: Int = 32
+pub let MSG_CTRUNC: Int = 32
 
-pub let msg_dontroute: Int = 4
+pub let MSG_DONTROUTE: Int = 4
 
-pub let msg_dontwait: Int = 128
+pub let MSG_DONTWAIT: Int = 128
 
-pub let msg_eof: Int = 256
+pub let MSG_EOF: Int = 256
 
-pub let msg_eor: Int = 8
+pub let MSG_EOR: Int = 8
 
-pub let msg_flush: Int = 1024
+pub let MSG_FLUSH: Int = 1024
 
-pub let msg_havemore: Int = 8192
+pub let MSG_HAVEMORE: Int = 8192
 
-pub let msg_hold: Int = 2048
+pub let MSG_HOLD: Int = 2048
 
-pub let msg_needsa: Int = 65536
+pub let MSG_NEEDSA: Int = 65536
 
-pub let msg_nosignal: Int = 524288
+pub let MSG_NOSIGNAL: Int = 524288
 
-pub let msg_oob: Int = 1
+pub let MSG_OOB: Int = 1
 
-pub let msg_peek: Int = 2
+pub let MSG_PEEK: Int = 2
 
-pub let msg_rcvmore: Int = 16384
+pub let MSG_RCVMORE: Int = 16384
 
-pub let msg_send: Int = 4096
+pub let MSG_SEND: Int = 4096
 
-pub let msg_trunc: Int = 16
+pub let MSG_TRUNC: Int = 16
 
-pub let msg_waitall: Int = 64
+pub let MSG_WAITALL: Int = 64
 
-pub let msg_waitstream: Int = 512
+pub let MSG_WAITSTREAM: Int = 512
 
-pub let netsvc_mrkng_lvl_l2: Int = 1
+pub let NETSVC_MRKNG_LVL_L2: Int = 1
 
-pub let netsvc_mrkng_lvl_l3l2_all: Int = 2
+pub let NETSVC_MRKNG_LVL_L3L2_ALL: Int = 2
 
-pub let netsvc_mrkng_lvl_l3l2_bk: Int = 3
+pub let NETSVC_MRKNG_LVL_L3L2_BK: Int = 3
 
-pub let netsvc_mrkng_unknown: Int = 0
+pub let NETSVC_MRKNG_UNKNOWN: Int = 0
 
-pub let net_rt_dump: Int = 1
+pub let NET_RT_DUMP: Int = 1
 
-pub let net_rt_dump2: Int = 7
+pub let NET_RT_DUMP2: Int = 7
 
-pub let net_rt_flags: Int = 2
+pub let NET_RT_FLAGS: Int = 2
 
-pub let net_rt_flags_priv: Int = 10
+pub let NET_RT_FLAGS_PRIV: Int = 10
 
-pub let net_rt_iflist: Int = 3
+pub let NET_RT_IFLIST: Int = 3
 
-pub let net_rt_iflist2: Int = 6
+pub let NET_RT_IFLIST2: Int = 6
 
-pub let net_rt_maxid: Int = 11
+pub let NET_RT_MAXID: Int = 11
 
-pub let net_rt_stat: Int = 4
+pub let NET_RT_STAT: Int = 4
 
-pub let net_rt_trash: Int = 5
+pub let NET_RT_TRASH: Int = 5
 
-pub let net_service_type_av: Int = 6
+pub let NET_SERVICE_TYPE_AV: Int = 6
 
-pub let net_service_type_be: Int = 0
+pub let NET_SERVICE_TYPE_BE: Int = 0
 
-pub let net_service_type_bk: Int = 1
+pub let NET_SERVICE_TYPE_BK: Int = 1
 
-pub let net_service_type_oam: Int = 7
+pub let NET_SERVICE_TYPE_OAM: Int = 7
 
-pub let net_service_type_rd: Int = 8
+pub let NET_SERVICE_TYPE_RD: Int = 8
 
-pub let net_service_type_rv: Int = 5
+pub let NET_SERVICE_TYPE_RV: Int = 5
 
-pub let net_service_type_sig: Int = 2
+pub let NET_SERVICE_TYPE_SIG: Int = 2
 
-pub let net_service_type_vi: Int = 3
+pub let NET_SERVICE_TYPE_VI: Int = 3
 
-pub let net_service_type_vo: Int = 4
+pub let NET_SERVICE_TYPE_VO: Int = 4
 
-pub let ni_withscopeid: Int = 32
+pub let NI_WITHSCOPEID: Int = 32
 
-pub let sae_associd_any: Int = 0
+pub let SAE_ASSOCID_ANY: Int = 0
 
-pub let sae_connid_any: Int = 0
+pub let SAE_CONNID_ANY: Int = 0
 
-pub let scm_creds: Int = 3
+pub let SCM_CREDS: Int = 3
 
-pub let scm_rights: Int = 1
+pub let SCM_RIGHTS: Int = 1
 
-pub let scm_timestamp: Int = 2
+pub let SCM_TIMESTAMP: Int = 2
 
-pub let scm_timestamp_monotonic: Int = 4
+pub let SCM_TIMESTAMP_MONOTONIC: Int = 4
 
-pub let shut_rd: Int = 0
+pub let SHUT_RD: Int = 0
 
-pub let shut_rdwr: Int = 2
+pub let SHUT_RDWR: Int = 2
 
-pub let shut_wr: Int = 1
+pub let SHUT_WR: Int = 1
 
-pub let sock_dgram: Int = 2
+pub let SOCK_DGRAM: Int = 2
 
-pub let sock_maxaddrlen: Int = 255
+pub let SOCK_MAXADDRLEN: Int = 255
 
-pub let sock_raw: Int = 3
+pub let SOCK_RAW: Int = 3
 
-pub let sock_rdm: Int = 4
+pub let SOCK_RDM: Int = 4
 
-pub let sock_seqpacket: Int = 5
+pub let SOCK_SEQPACKET: Int = 5
 
-pub let sock_stream: Int = 1
+pub let SOCK_STREAM: Int = 1
 
-pub let sol_socket: Int = 65535
+pub let SOL_SOCKET: Int = 65535
 
-pub let somaxconn: Int = 128
+pub let SOMAXCONN: Int = 128
 
-pub let sonpx_setoptshut: Int = 1
+pub let SONPX_SETOPTSHUT: Int = 1
 
-pub let so_acceptconn: Int = 2
+pub let SO_ACCEPTCONN: Int = 2
 
-pub let so_bindtodevice: Int = 4404
+pub let SO_BINDTODEVICE: Int = 4404
 
-pub let so_broadcast: Int = 32
+pub let SO_BROADCAST: Int = 32
 
-pub let so_debug: Int = 1
+pub let SO_DEBUG: Int = 1
 
-pub let so_dontroute: Int = 16
+pub let SO_DONTROUTE: Int = 16
 
-pub let so_donttrunc: Int = 8192
+pub let SO_DONTTRUNC: Int = 8192
 
-pub let so_error: Int = 4103
+pub let SO_ERROR: Int = 4103
 
-pub let so_keepalive: Int = 8
+pub let SO_KEEPALIVE: Int = 8
 
-pub let so_label: Int = 4112
+pub let SO_LABEL: Int = 4112
 
-pub let so_linger: Int = 128
+pub let SO_LINGER: Int = 128
 
-pub let so_linger_sec: Int = 4224
+pub let SO_LINGER_SEC: Int = 4224
 
-pub let so_netsvc_marking_level: Int = 4377
+pub let SO_NETSVC_MARKING_LEVEL: Int = 4377
 
-pub let so_net_service_type: Int = 4374
+pub let SO_NET_SERVICE_TYPE: Int = 4374
 
-pub let so_nke: Int = 4129
+pub let SO_NKE: Int = 4129
 
-pub let so_noaddrerr: Int = 4131
+pub let SO_NOADDRERR: Int = 4131
 
-pub let so_nosigpipe: Int = 4130
+pub let SO_NOSIGPIPE: Int = 4130
 
-pub let so_notifyconflict: Int = 4134
+pub let SO_NOTIFYCONFLICT: Int = 4134
 
-pub let so_np_extensions: Int = 4227
+pub let SO_NP_EXTENSIONS: Int = 4227
 
-pub let so_nread: Int = 4128
+pub let SO_NREAD: Int = 4128
 
-pub let so_numrcvpkt: Int = 4370
+pub let SO_NUMRCVPKT: Int = 4370
 
-pub let so_nwrite: Int = 4132
+pub let SO_NWRITE: Int = 4132
 
-pub let so_oobinline: Int = 256
+pub let SO_OOBINLINE: Int = 256
 
-pub let so_peerlabel: Int = 4113
+pub let SO_PEERLABEL: Int = 4113
 
-pub let so_randomport: Int = 4226
+pub let SO_RANDOMPORT: Int = 4226
 
-pub let so_rcvbuf: Int = 4098
+pub let SO_RCVBUF: Int = 4098
 
-pub let so_rcvlowat: Int = 4100
+pub let SO_RCVLOWAT: Int = 4100
 
-pub let so_rcvtimeo: Int = 4102
+pub let SO_RCVTIMEO: Int = 4102
 
-pub let so_resolver_signature: Int = 4401
+pub let SO_RESOLVER_SIGNATURE: Int = 4401
 
-pub let so_reuseaddr: Int = 4
+pub let SO_REUSEADDR: Int = 4
 
-pub let so_reuseport: Int = 512
+pub let SO_REUSEPORT: Int = 512
 
-pub let so_reuseshareuid: Int = 4133
+pub let SO_REUSESHAREUID: Int = 4133
 
-pub let so_sndbuf: Int = 4097
+pub let SO_SNDBUF: Int = 4097
 
-pub let so_sndlowat: Int = 4099
+pub let SO_SNDLOWAT: Int = 4099
 
-pub let so_sndtimeo: Int = 4101
+pub let SO_SNDTIMEO: Int = 4101
 
-pub let so_timestamp: Int = 1024
+pub let SO_TIMESTAMP: Int = 1024
 
-pub let so_timestamp_monotonic: Int = 2048
+pub let SO_TIMESTAMP_MONOTONIC: Int = 2048
 
-pub let so_type: Int = 4104
+pub let SO_TYPE: Int = 4104
 
-pub let so_upcallclosewait: Int = 4135
+pub let SO_UPCALLCLOSEWAIT: Int = 4135
 
-pub let so_useloopback: Int = 64
+pub let SO_USELOOPBACK: Int = 64
 
-pub let so_wantmore: Int = 16384
+pub let SO_WANTMORE: Int = 16384
 
-pub let so_wantoobflag: Int = 32768
+pub let SO_WANTOOBFLAG: Int = 32768
 
-pub let sync_volume_wait: Int = 2
+pub let SYNC_VOLUME_WAIT: Int = 2
 
-pub let pseudo_af_hdrcmplt: Int = 35
+pub let PSEUDO_AF_HDRCMPLT: Int = 35
 
-pub let pseudo_af_key: Int = 29
+pub let PSEUDO_AF_KEY: Int = 29
 
-pub let pseudo_af_pip: Int = 25
+pub let PSEUDO_AF_PIP: Int = 25
 
-pub let pseudo_af_rtip: Int = 22
+pub let PSEUDO_AF_RTIP: Int = 22
 
-pub let pseudo_af_xtp: Int = 19
+pub let PSEUDO_AF_XTP: Int = 19
 
 /// Frees the list `getaddrinfo` gave: C allocated it, so its pointer goes back unchanged.
 extern c fn freeaddrinfo(_list: Ptr)
