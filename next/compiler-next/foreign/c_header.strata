@@ -1,6 +1,7 @@
 //! The C header importer (SPEC.md 11.2): a header, preprocessed by `clang -E -C`, read into its declarations, and those written as a binding module of `extern c` declarations and handle types.
 
 use syntax.lex.is_keyword
+use print.tokens.render_string
 
 /// A token of preprocessed C.
 pub type CToken =
@@ -358,6 +359,7 @@ pub fn binding_text(declarations: []CDeclaration, library: String) -> String {
   mut left_out: []String = []
   mut seen: Set[String] = Set {}
   mut written: Set[String] = Set {}
+  mut symbols: Set[String] = Set {}
   mut methods: []String = []
   mut bodies: []String = []
   for handle in handles {
@@ -372,7 +374,7 @@ pub fn binding_text(declarations: []CDeclaration, library: String) -> String {
   for declaration in declarations {
     match declaration {
       CFunction { name, .. } => {
-        mut seen.insert(value_name(name))
+        mut seen.insert(value_name(snake_case(name)))
       },
       _ => {},
     }
@@ -392,10 +394,21 @@ pub fn binding_text(declarations: []CDeclaration, library: String) -> String {
       CUnread { name } => {
         mut left_out.push(name)
       },
-      CFunction { name, parameters, result, variadic, doc } => if !written.contains(
-        name,
+      CFunction { name, parameters, result, variadic, doc } => if written.contains(
+        value_name(snake_case(name)),
       ) {
-        mut written.insert(name)
+        if !symbols.contains(name) {
+          mut left_out.push(name)
+        }
+      } else {
+        function_name := value_name(snake_case(name))
+        mut written.insert(function_name)
+        mut symbols.insert(name)
+        symbol_part := if function_name == name {
+          ""
+        } else {
+          " " + render_string(name)
+        }
         match crossing_signature(
           name,
           parameters,
@@ -414,7 +427,7 @@ pub fn binding_text(declarations: []CDeclaration, library: String) -> String {
             listed := join(parts: signature.parameters, separator: ", ")
             lines += documented
             mut lines.push(
-              f"extern c fn {name}({listed}) -> {signature.result}",
+              f"extern c{symbol_part} fn {function_name}({listed}) -> {signature.result}",
             )
             mut lines.push("")
             given := if signature.parameters.len() == 0 {
@@ -422,11 +435,11 @@ pub fn binding_text(declarations: []CDeclaration, library: String) -> String {
             } else {
               "self, " + listed
             }
-            heading := f"fn {name}({given}) -> {signature.result}"
+            heading := f"fn {function_name}({given}) -> {signature.result}"
             methods += ["  " + line for line in documented]
             mut methods.push("  " + heading)
             mut bodies.push(
-              f"  {heading} \{\n    {name}({join(parts: signature.names, separator: ", ")})\n  \}",
+              f"  {heading} \{\n    {function_name}({join(parts: signature.names, separator: ", ")})\n  \}",
             )
           },
           None => {
@@ -928,7 +941,7 @@ type CrossingSignature = {
   result: String,
 }
 
-/// The signature a C function crosses with, None when it is variadic, its name is the compiler's (`_` first) or not in snake_case (a Strata function's name is its symbol), or a parameter or its result doesn't cross. A function of one parameter takes it positionally.
+/// The signature a C function crosses with, None when it is variadic, its name is the compiler's (`_` first), or a parameter or its result doesn't cross. A function of one parameter takes it positionally.
 fn crossing_signature(
   name: String,
   parameters: []CParameter,
@@ -937,7 +950,7 @@ fn crossing_signature(
   typedefs: Dict[String, CTypeName],
   handles: Set[String],
 ) -> CrossingSignature? {
-  if variadic || name.starts_with("_") || snake_case(name) != name {
+  if variadic || name.starts_with("_") {
     return None
   }
   mut written: []String = []

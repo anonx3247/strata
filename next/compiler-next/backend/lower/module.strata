@@ -7948,8 +7948,8 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
       finish_frame(mut l, mut f, value: result)
     },
     None => match instance.home.top.form {
-      Extern { blocking_, parameters, result: declared, .. } => {
-        symbol := name_of(
+      Extern { blocking_, parameters, result: declared, symbol: given, .. } => {
+        symbol := given or name_of(
           index: l.index,
           key: Key { module: instance.home.module, id: instance.home.top.id },
         )

@@ -535,6 +535,11 @@ test definitions {
     && language is C
     && blocking_
     && !pure_
+  assert first_form(
+    "extern c \"zlibVersion\" fn zlib_version() -> s32",
+  ) is Some(version)
+    && version is WrittenExtern { symbol, .. }
+    && symbol == Some("zlibVersion")
   assert module_shape("pub let n: s64 = -1").contains("OperatorNegate")
   assert problem_of("let n: s64 = 1 + 2") != ""
   assert problem_of("fn f() -> (a: s64) {\n}") != ""
