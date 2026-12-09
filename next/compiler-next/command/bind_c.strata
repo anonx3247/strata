@@ -20,7 +20,7 @@ pub fn command(
     new: "",
   )
   local := disk.exists(first)
-  notes := match options.values.get("--notes") {
+  c_bindings := match options.values.get("--c-bindings") {
     Some(path) => disk.read(path) except problem {
       return mistaken(
         messages: [f"next: {path} can't be read: {problem.message}"],
@@ -45,7 +45,7 @@ pub fn command(
       "."
     },
     library,
-    notes,
+    c_bindings,
     cap disk,
     cap process,
   ) except problem {

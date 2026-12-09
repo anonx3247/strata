@@ -1,4 +1,4 @@
-//! Reads text C gives by a pointer and a length (SPEC.md 11.1): `fgetln`'s line, which the notes read as a `String`, copied and checked as UTF-8.
+//! Reads text C gives by a pointer and a length (SPEC.md 11.1): `fgetln`'s line, which its c_bindings module reads as a `String`, copied and checked as UTF-8.
 
 use std.io.Console
 use lines.Lines

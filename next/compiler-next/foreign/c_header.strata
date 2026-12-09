@@ -364,12 +364,12 @@ pub fn first_paragraph(_comment: String) -> String {
 pub fn binding_text(
   declarations: []CDeclaration,
   library: String,
-  notes: String = "",
+  c_bindings: String = "",
 ) -> String {
-  noted := noted_externs(notes)
-  mut noted_names: Set[String] = Set {}
-  for extern_ in noted {
-    mut noted_names.insert(extern_.name)
+  replacements := c_bindings_externs(c_bindings)
+  mut c_bindings_names: Set[String] = Set {}
+  for extern_ in replacements {
+    mut c_bindings_names.insert(extern_.name)
   }
   mut typedefs: Dict[String, CTypeName] = Dict {}
   mut handles: Set[String] = Set {}
@@ -474,7 +474,7 @@ pub fn binding_text(
       CUnread { name } => {
         mut left_out.push(name)
       },
-      CFunction { name, parameters, result, variadic, doc } => if noted_names.contains(
+      CFunction { name, parameters, result, variadic, doc } => if c_bindings_names.contains(
         value_name(snake_case(name)),
       ) {
         mut written.insert(value_name(snake_case(name)))
@@ -533,17 +533,17 @@ pub fn binding_text(
       _ => {},
     }
   }
-  if notes != "" {
-    mut lines.push(notes_written(notes))
+  if c_bindings != "" {
+    mut lines.push(c_bindings_written(c_bindings))
     mut lines.push("")
   }
-  for extern_ in noted {
+  for extern_ in replacements {
     given := if extern_.parameters.len() == 0 {
       "self"
     } else {
       "self, " + join(parts: extern_.parameters, separator: ", ")
     }
-    heading := f"fn {extern_.name}({given}) -> {noted_result(extern_)}"
+    heading := f"fn {extern_.name}({given}) -> {c_bindings_result(extern_)}"
     mut methods.push("  " + heading)
     mut bodies.push(
       f"  {heading} \{\n    {extern_.name}({join(parts: extern_.names, separator: ", ")})\n  \}",
@@ -699,12 +699,12 @@ fn record_fields(
   written
 }
 
-/// The lines of a notes module's text, an `extern c` written over several lines joined into one: its lines after the first are added while its parentheses are open, a trailing `,` before `)` dropped.
-pub fn notes_statements(_notes: String) -> []String {
+/// The lines of a c_bindings module's text, an `extern c` written over several lines joined into one: its lines after the first are added while its parentheses are open, a trailing `,` before `)` dropped.
+pub fn c_bindings_statements(_c_bindings: String) -> []String {
   mut statements: []String = []
   mut current := ""
   mut depth := 0
-  for line in _notes.split("\n") {
+  for line in _c_bindings.split("\n") {
     if depth > 0 {
       current = current + " " + line.trimmed()
     } else {
@@ -738,18 +738,18 @@ pub fn notes_statements(_notes: String) -> []String {
   statements
 }
 
-/// An `extern` a binding's notes write (SPEC.md 11.2): its name, its parameters as written (`mut list: Ptr`), the names a call passes (`mut list`), and its result.
-pub type NotedExtern = {
+/// An `extern` a binding's c_bindings module writes (SPEC.md 11.2): its name, its parameters as written (`mut list: Ptr`), the names a call passes (`mut list`), and its result.
+pub type CBindingsExtern = {
   pub name: String,
   pub parameters: []String,
   pub names: []String,
   pub result: String,
 }
 
-/// The externs of a notes module's text, one written over several lines included (`notes_statements`): they replace the generated declarations of the same names, and are methods of the capability.
-pub fn noted_externs(_notes: String) -> []NotedExtern {
-  mut found: []NotedExtern = []
-  for line in notes_statements(_notes) {
+/// The externs of a c_bindings module's text, one written over several lines included (`c_bindings_statements`): they replace the generated declarations of the same names, and are methods of the capability.
+pub fn c_bindings_externs(_c_bindings: String) -> []CBindingsExtern {
+  mut found: []CBindingsExtern = []
+  for line in c_bindings_statements(_c_bindings) {
     if !line.starts_with("extern c") {
       continue
     }
@@ -801,30 +801,30 @@ pub fn noted_externs(_notes: String) -> []NotedExtern {
     for parameter in parameters {
       mut names.push(parameter.split(":").get(0) or parameter)
     }
-    mut found.push(NotedExtern { name, parameters, names, result })
+    mut found.push(CBindingsExtern { name, parameters, names, result })
   }
   found
 }
 
-/// Whether a noted parameter is a `mut` `String` (SPEC.md 11.1): two C parameters, `const char **` and `size_t *`, through which C gives text by its pointer and length.
+/// Whether a c_bindings parameter is a `mut` `String` (SPEC.md 11.1): two C parameters, `const char **` and `size_t *`, through which C gives text by its pointer and length.
 fn is_text_pair(_parameter: String) -> Bool {
   _parameter.starts_with("mut ")
     && (_parameter.split(":").get(1) or "").trimmed() == "String"
 }
 
-/// A noted result without its error part: `s32 ! ForeignError` is `s32`.
+/// A c_bindings result without its error part: `s32 ! ForeignError` is `s32`.
 fn result_without_error(_result: String) -> String {
   (_result.split(" ! ").get(0) or _result).trimmed()
 }
 
-/// Whether a noted extern reads text C gives by a pointer and a length (SPEC.md 11.1): a `String` result, or a `mut` `String` parameter.
-pub fn reads_text(extern_: NotedExtern) -> Bool {
+/// Whether a c_bindings extern reads text C gives by a pointer and a length (SPEC.md 11.1): a `String` result, or a `mut` `String` parameter.
+pub fn reads_text(extern_: CBindingsExtern) -> Bool {
   result_without_error(extern_.result) == "String"
     || extern_.parameters.any(parameter -> is_text_pair(parameter))
 }
 
-/// The result of a noted extern's function: for one that reads text, its result with `! ForeignError`, the error of text that isn't UTF-8 (`NotUtf8`) or a `NULL` pointer (`NullString`).
-pub fn noted_result(extern_: NotedExtern) -> String {
+/// The result of a c_bindings extern's function: for one that reads text, its result with `! ForeignError`, the error of text that isn't UTF-8 (`NotUtf8`) or a `NULL` pointer (`NullString`).
+pub fn c_bindings_result(extern_: CBindingsExtern) -> String {
   if reads_text(extern_) {
     result_without_error(extern_.result) + " ! ForeignError"
   } else {
@@ -843,8 +843,8 @@ fn bare_name(_parameter: String) -> String {
   without_leading_underscores(unmarked)
 }
 
-/// The text replacing a notes extern that reads text (SPEC.md 11.1): the extern as C declares it, named with `_foreign` after the name, a pointer and a `usize` for each pair, and a function of the notes' name and parameters copying the text from them, with `noted_result` as its result. `line` is the extern's line.
-pub fn text_reading_wrapper(line: String, extern_: NotedExtern) -> String {
+/// The text replacing a c_bindings extern that reads text (SPEC.md 11.1): the extern as C declares it, named with `_foreign` after the name, a pointer and a `usize` for each pair, and a function of the c_bindings module's name and parameters copying the text from them, with `c_bindings_result` as its result. `line` is the extern's line.
+pub fn text_reading_wrapper(line: String, extern_: CBindingsExtern) -> String {
   name := extern_.name
   before := line.split(" fn ").get(0) or "extern c"
   prefix := if before.contains("\"") {
@@ -916,19 +916,19 @@ pub fn text_reading_wrapper(line: String, extern_: NotedExtern) -> String {
     "value"
   }
   body := locals + [f"  value := {call}"] + copies + [f"  {returned}"]
-  wrapper := f"fn {name}({join(parts: extern_.parameters, separator: ", ")}) -> {noted_result(extern_)} \{\n{join(parts: body, separator: "\n")}\n\}"
+  wrapper := f"fn {name}({join(parts: extern_.parameters, separator: ", ")}) -> {c_bindings_result(extern_)} \{\n{join(parts: body, separator: "\n")}\n\}"
   raw := f"/// `{name}` as C declares it: the pointer and length of each text it gives.\n{prefix} fn {raw_name}({join(parts: raw_parameters, separator: ", ")}) -> {raw_result}"
   wrapper + "\n\n" + raw
 }
 
-/// The notes' text as the binding writes it: without the notes module's own doc (`//!`), each extern that reads text replaced by `text_reading_wrapper`.
-pub fn notes_written(_notes: String) -> String {
+/// The c_bindings module's text as the binding writes it: without its own doc (`//!`), each extern that reads text replaced by `text_reading_wrapper`.
+pub fn c_bindings_written(_c_bindings: String) -> String {
   mut lines: []String = []
-  for line in notes_statements(_notes.trimmed()) {
+  for line in c_bindings_statements(_c_bindings.trimmed()) {
     if line.starts_with("//!") {
       continue
     }
-    found := noted_externs(line)
+    found := c_bindings_externs(line)
     match found.get(0) {
       Some(extern_) => if reads_text(extern_) {
         mut lines.push(text_reading_wrapper(line, extern_))

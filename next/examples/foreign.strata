@@ -24,10 +24,10 @@ law resource_duty_met(d: Definition, block: NodeIndex, path: Path)
   requires holds_resource(d, block) && exits(path, block)
   holds closes(path) || returns_it(path) || gives_to_task(path)
 
-// checked: a note's extern agrees with the library's declaration it replaces
-law notes_agree(note: Definition, library: Library)
-  requires replaces(note, library)
-  holds foreign_signature(note) == declared_signature(library, symbol(note))
+// checked: an extern of a c_bindings module agrees with the library's declaration it replaces
+law c_bindings_agree(written: Definition, library: Library)
+  requires replaces(written, library)
+  holds foreign_signature(written) == declared_signature(library, symbol(written))
 
 // checked: verify runs no extern that isn't pure
 law fuzz_only_pure(f: Definition where is_extern(it), run: VerifyRun)

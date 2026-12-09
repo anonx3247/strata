@@ -239,14 +239,14 @@ bind_c() {
 }
 
 # std_binding: std/posix.strata is `next bind-c` of sys/socket.h, netdb.h and
-# unistd.h with the notes next/tools/bindings/posix-notes.strata, reprinted by
+# unistd.h with the C bindings next/tools/bindings/posix-c-bindings.strata, reprinted by
 # `next fmt`: std is built from it without clang.
 std_binding() {
   local out="$root/next/target/std_binding"
   rm -rf "$out"; mkdir -p "$out" || return 1
   printf '[package]\nname = "binding"\n' > "$out/strata.toml"
   "$next" bind-c "sys/socket.h,netdb.h,unistd.h" --library posix \
-    --notes "$root/next/tools/bindings/posix-notes.strata" -o "$out/posix.strata" || return 1
+    --c-bindings "$root/next/tools/bindings/posix-c-bindings.strata" -o "$out/posix.strata" || return 1
   "$next" fmt "$out" --core "$core" --std "$std" > /dev/null 2>&1
   diff "$root/next/std/posix.strata" "$out/posix.strata"
 }

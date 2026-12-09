@@ -1369,7 +1369,7 @@ http = { git = "https://example.org/http.git", tag = "v1.2.0" }
 - A package's root folder may have a `module.strata` too: it is the module named by the package's name alone, what `use money` reaches.
 - `[foreign]` names foreign libraries, which are dependencies too: a C library, a Rust crate, a Python module or a TypeScript package (section 11.2).
 - `core` and `std` are packages every package has without declaring them.
-- **`strata.toml`'s sections:** `[package]` (`name`), `[dependencies]` (section 5.1), `[foreign]` (section 11.2; each library's notes in `notes/NAME.strata`), `[native]` (C sources and `link` libraries, section 11.1), `[run]` (`task_stack`, section 9.10). No other section is read.
+- **`strata.toml`'s sections:** `[package]` (`name`), `[dependencies]` (section 5.1), `[foreign]` (section 11.2; each library's C bindings in `c_bindings/NAME.strata`), `[native]` (C sources and `link` libraries, section 11.1), `[run]` (`task_stack`, section 9.10). No other section is read.
 - A program starts at `fn main` in the module `main` (`main.strata`) of its package.
 
 ### 5.2 Imports
@@ -2015,7 +2015,7 @@ relation   = "==" | "<" | "<=" | ">" | ">=" ;
 | `unfold f` | replaces calls of `f` by its body |
 | `witness e` | gives the value for an `exists` |
 | `assume p` | takes `p` as a hypothesis; the goal becomes `p ==> goal` |
-| `assume` | closes the goal by trusting it: allowed only in capability code and notes modules (section 11.2), and listed by `verify --assumed` |
+| `assume` | closes the goal by trusting it: allowed only in capability code and c_bindings modules (section 11.2), and listed by `verify --assumed` |
 | `lemma h: p by …` | proves `p` and names it `h` for the rest of the proof |
 | `calc { a == b by … < c }` | a chain of equalities and inequalities, each step with its own proof |
 | `arithmetic` | linear integer arithmetic, after simplifying the facts |
@@ -2710,8 +2710,8 @@ extern c blocking fn sqlite3_step(statement: Statement) -> s32
 | a handle type, `distinct type Statement = Ptr` | a pointer C made |
 | `Option[H]` of a handle | a pointer that may be `NULL` |
 | `String`, `[..]u8` (a parameter) | two parameters: `const uint8_t *`, `size_t` |
-| `mut x: String` (a parameter, in a binding's notes) | two parameters, `const uint8_t **` and `size_t *`, through which C gives text by its pointer and length: copied after the call; bytes that aren't UTF-8 give `Err(NotUtf8)` and `NULL` gives `Err(NullString)`, the function's result being `T ! ForeignError` |
-| `String` (a result, in a binding's notes) | `const uint8_t *`, its length written by C through a last parameter `size_t *` the declaration leaves out: copied, with the same errors |
+| `mut x: String` (a parameter, in a binding's c_bindings module) | two parameters, `const uint8_t **` and `size_t *`, through which C gives text by its pointer and length: copied after the call; bytes that aren't UTF-8 give `Err(NotUtf8)` and `NULL` gives `Err(NullString)`, the function's result being `T ! ForeignError` |
+| `String` (a result, in a binding's c_bindings module) | `const uint8_t *`, its length written by C through a last parameter `size_t *` the declaration leaves out: copied, with the same errors |
 | `CString` (a parameter) | `const char *`, NUL-terminated |
 | `CString` (a result) | `const char *`, copied at once; `NULL` or bytes that aren't UTF-8 give `Err` (`NullString`, `NotUtf8`) when the extern returns a `Result`, and are a panic otherwise; a string that may be absent is an `Option[CString]`, `None` for `NULL` |
 | `mut x: T` | a pointer to `T`, copied in and back out |
@@ -2721,7 +2721,7 @@ extern c blocking fn sqlite3_step(statement: Statement) -> s32
 - `Int` doesn't cross: its size isn't fixed. A record whose fields all cross crosses as a C `struct`, laid out as C lays it out, by value or, as a `mut` parameter, by pointer; this is how section 11.2 reads a C `struct`. Lists, other records and sums don't cross, except in core's own runtime declarations, which pass values as compiled code holds them. A float a foreign call returns that isn't finite gives `Err` when the extern returns a `Result`, and is a panic of the calling task otherwise (section 7.3).
 - A `String` or `[..]u8` argument is the value's own bytes, borrowed for the call: no copy. C must not keep the pointer. Its length has the C type the header gives it: a `size_t`, or an `int` (as `sqlite3_bind_text` takes), for which the call adds `requires byte_len(text) < 2 ** 31`.
 - A `CString` argument is the string copied with a NUL added. `CString` is core's `String where !it.contains("\0")`: the refinement holds at each call, proven by `verify` or else checked at run time. A wrapper that tests for a NUL and returns an error, as std's do, makes it provable.
-- **Text by pointer and length.** A C function giving text as a pointer and a length gives a `String`: the C side keeps its buffer, and Strata copies the bytes and checks they are UTF-8. Its declaration in a binding's notes (section 11.2) says which pointer and length form the pair, by writing `String` where C has them: a `mut` parameter `mut name: String` for C's adjacent `const char **name, size_t *name_length`, or a `String` result for C's `const char *` result with its length written through the last parameter, a `size_t *`, which the notes leave out (`extern c fn fgetln(_stream: Stream) -> String` for C's `char *fgetln(FILE *, size_t *)`). The binding writes the extern as C declares it, its pointers and lengths as `Ptr` and `mut usize`, with `_foreign` after its name, and a function of the notes' signature that calls it and copies the text with core's `text_at`; that function's result is the notes' with `! ForeignError`. A header alone never makes a pair: it doesn't say whether the bytes are text.
+- **Text by pointer and length.** A C function giving text as a pointer and a length gives a `String`: the C side keeps its buffer, and Strata copies the bytes and checks they are UTF-8. Its declaration in a binding's c_bindings module (section 11.2) says which pointer and length form the pair, by writing `String` where C has them: a `mut` parameter `mut name: String` for C's adjacent `const char **name, size_t *name_length`, or a `String` result for C's `const char *` result with its length written through the last parameter, a `size_t *`, which the c_bindings module leaves out (`extern c fn fgetln(_stream: Stream) -> String` for C's `char *fgetln(FILE *, size_t *)`). The binding writes the extern as C declares it, its pointers and lengths as `Ptr` and `mut usize`, with `_foreign` after its name, and a function of the c_bindings module's signature that calls it and copies the text with core's `text_at`; that function's result is the c_bindings module's with `! ForeignError`. A header alone never makes a pair: it doesn't say whether the bytes are text.
 - **Foreign memory as `Owned`** (to try, section 10.7): a C or GPU buffer or a mapped file may be an `Owned[T]`, freed at its owner's last use with no count.
 - **Handles and `Resource`.** A handle is opaque: Strata passes it back and never frees it. A handle type may have methods and operators of its own, given in its module. A handle that must be freed implements core's `Resource` contract (module `core.resource`, in the prelude), whose one method is `close(self)`: it takes the value, so nothing can use it after. It is called on a value the block owns (a local, or one returned to it), never on a borrowed parameter: a helper that closes what it is given takes it by `move` (section 10.7), and until that is built, returns it for its caller to close. std.net's streams close the same way. Section 9.3's duty to close then applies to it: a block holding one must close it, return it or give it to a task on every path, and `edit` checks this. `Sender` is a `Resource` too.
 - **Marks.** `blocking` sends the calls to a helper thread (section 9.13). `pure` promises the function has no effect outside its result: no I/O, no global state, the same result for the same arguments. A function calling only `pure` externs can be pure (section 6.9). Neither mark is checked: each is the C author's promise, as `noalloc` is. `pure` is a flag of the extern.
@@ -2748,7 +2748,7 @@ fn spread(cap np: Numpy, xs: List[f64]) -> Result[f64, PythonError] {
 ```
 
 - `[foreign]` in `strata.toml` names foreign libraries as dependencies. `use` imports one by its name, as any dependency (section 5.2).
-- **Bindings.** The compiler reads the library's own declarations and writes a **binding**: a package of Strata declarations, with the library's own docs (header comments, rustdoc, docstrings, TSDoc) as their `///` docs. It is cached, stamped by the library's version and the notes (below). Nothing in it is written by hand.
+- **Bindings.** The compiler reads the library's own declarations and writes a **binding**: a package of Strata declarations, with the library's own docs (header comments, rustdoc, docstrings, TSDoc) as their `///` docs. It is cached, stamped by the library's version and its c_bindings module (below). Nothing in it is written by hand.
 - **A binding is read like any package.** `strata view sqlite -k fn` lists every function sqlite3 offers, with its signature and doc; `strata view sqlite -k type` its types; `strata view numpy.linalg` one module. What `view` shows is exactly what a program can call.
 - Names follow section 5.6 in the binding (`sqlite3_stmt` is the type `Sqlite3Stmt`), and each keeps its foreign name as the symbol. A foreign name that is a Strata keyword takes a trailing `_` (`np.where_`, a parameter `in_`), never a leading one, which would make a parameter positional; the symbol called is unchanged. A simple `#define` is a function of no arguments. A binding's doc is the first paragraph of the library's.
 - The capability is named after the library; when that name is one of the library's own types (the crate `regex` and its `Regex`), it is followed by `Library`: `RegexLibrary`.
@@ -2766,7 +2766,7 @@ fn spread(cap np: Numpy, xs: List[f64]) -> Result[f64, PythonError] {
   - A call that raises an exception, or a result that isn't of its declared type, gives `Err` of the library's error type.
   - Typed Python results need type hints or `.pyi` stubs: NumPy's functions carry no hints at run time, so without its stubs every result is a `PyObject`. An attribute that appears only after a call (`coef_` after `fit`) is read from the class's documented attributes.
 - `isolated = true` in a Python dependency's entry runs it in a worker process instead, with values as JSON: a crash in a Python extension then ends the worker, not the program.
-- **Notes.** A library's declarations don't say which calls block, which are pure, which function frees a handle, or what a function promises. The binding's defaults are the safe ones: not `pure` (never fuzzed), not `blocking` (in place, reported by `--stalls`), handles never freed. A package states what the library doesn't in its module `notes.NAME` (`notes/sqlite.strata`), a module of the package compiled into the library's binding, and only there, in Strata:
+- **C bindings.** A library's declarations don't say which calls block, which are pure, which function frees a handle, or what a function promises. The binding's defaults are the safe ones: not `pure` (never fuzzed), not `blocking` (in place, reported by `--stalls`), handles never freed. A package states what the library doesn't in its module `c_bindings.NAME` (`c_bindings/sqlite.strata`), a module of the package compiled into the library's binding, and only there, in Strata:
 
 ```strata
 //! What sqlite3's header doesn't say.
@@ -2792,8 +2792,8 @@ law versions_agree()
 ```
 
   - An `extern` written there replaces the generated declaration of the same name. `edit` checks that it agrees with the library: the same number of parameters, and each, and the result, of the same C form (a number of the same width, or a pointer: a `String`, a `CString` where the header has `char *`, a handle or an `Option` of one).
-  - For C, a note may also add an `extern` for a function the binding left out (one whose parameter doesn't cross, such as `sqlite3_prepare_v2`'s `const char **`), since `extern c` may be written anywhere.
-  - A function a note names as a handle's `close` leaves the capability: only the `Resource` calls it, so no handle is freed twice.
+  - For C, a c_bindings module may also add an `extern` for a function the binding left out (one whose parameter doesn't cross, such as `sqlite3_prepare_v2`'s `const char **`), since `extern c` may be written anywhere.
+  - A function a c_bindings module names as a handle's `close` leaves the capability: only the `Resource` calls it, so no handle is freed twice.
   - An `impl` there may implement a contract for the binding's types, as if written in the binding.
   - A `law` there states what the library promises, `by assume`. `verify --assumed` lists it. One about `pure` functions only is fuzzed like their `ensures`.
 - **C libraries from their headers** (user, 2026-12-06). A C library in `[foreign]` is read from its headers into a bindings module of `extern c` declarations, so no program writes them by hand. Only the functions a program calls are linked: libraries are linked statically by default with unused functions left out (dead stripping, LTO where the library has bitcode), and system libraries such as libc dynamically. Rust, Python and TypeScript bindings are not part of the language for now (IDEAS.md); a Rust crate is reached through its C ABI.
@@ -2825,11 +2825,11 @@ fn fitted_slopes(cap sk: Sklearn, x: List[List[f64]], y: List[f64]) -> Result[Li
 - **Operators and protocols** map onto core's contracts:
   - Python's `__add__` … `__pow__`, `__eq__`, `__lt__`, `__getitem__`, `__setitem__`, `__iter__`, `__len__` and `__str__` become `Add` … `Pow`, `Eq`, `Ord`, `Index`, iteration, `len` and `Display`. `a + b` adds two NumPy arrays. An operator gives its contract's type, never a `Result`, so an exception raised in one (two arrays of different shapes) is a panic, as integer overflow is; the named method (`a.add(b)`) gives a `Result` instead.
   - Rust's `std::ops` contracts, `PartialEq`, `PartialOrd`, `Display` and `Iterator` map the same way.
-- **Lifetime.** A Python or Rust handle is counted like any Strata block (section 10.1). When the last reference goes, the binding releases the Python reference, or runs the Rust `Drop`. No `close` is written. A C handle is never freed by Strata: it is a `Resource` when a note names its `close` (section 11.1), since a header doesn't say who frees what.
+- **Lifetime.** A Python or Rust handle is counted like any Strata block (section 10.1). When the last reference goes, the binding releases the Python reference, or runs the Rust `Drop`. No `close` is written. A C handle is never freed by Strata: it is a `Resource` when a c_bindings module names its `close` (section 11.1), since a header doesn't say who frees what.
 - **Across tasks.**
   - Every Python object lives in the interpreter, on its `OwnThread` actor. A call on a handle, from any task, is a request to that actor, and the calling task parks until the answer comes. Any task may hold a Python handle. A handle given to another task is a new handle on the same object (the actor takes one more Python reference), counted and released by that task alone, so no count is shared between threads.
   - A Rust handle may be given to another task only if its type is `Send`, which rustdoc states. Otherwise it stays in the task that made it.
-  - A C handle may be given to another task unless a note says otherwise.
+  - A C handle may be given to another task unless a c_bindings module says otherwise.
   - TypeScript objects live in the worker, and calls are requests to it, as for Python.
 - **Without types.** A Python or TypeScript object with no declared type is a handle of type `PyObject` or `TsObject`. It is reached by name: `obj.call("fit", args)`, `obj.get("coef_")`. Each gives a `Result` holding a converted value or another handle.
 - **No identity in Strata's sense.** A handle has no `==` or hash of its own, only the foreign `__eq__` or `PartialEq` mapped to `Eq` where the library has one. `same(a, b)` says whether two handles hold the same object.
@@ -2841,7 +2841,7 @@ fn fitted_slopes(cap sk: Sklearn, x: List[List[f64]], y: List[f64]) -> Result[Li
 - Python results typed from `.pyi` stubs.
 - `Send` on a crate where it decides something, and borrowing structs read as records of their getters.
 - Tuples and lists of tensors across C, which TorchScript models need.
-- Notes modules: an extern replaced, an `impl` for a binding's type, a law `by assume`.
+- c_bindings modules: an extern replaced, an `impl` for a binding's type, a law `by assume`.
 - Foreign objects as capabilities: methods, Rust and C fields read with field syntax, Python attributes as methods, operators and protocols mapped onto core's contracts, counted handles released on the last reference (Python's reference, Rust's `Drop`), Python calls as requests to the interpreter's actor, `Send` deciding which Rust handles cross tasks, `PyObject` and `TsObject` for untyped objects. Measured on NumPy arrays and a scikit-learn model, and on `regex::Regex`.
 
 ### 11.4 Laws
@@ -2854,10 +2854,10 @@ law resource_duty_met(d: Definition, block: NodeIndex, path: Path)
   requires holds_resource(d, block) && exits(path, block)
   holds closes(path) || returns_it(path) || gives_to_task(path)
 
-// checked: a note's extern agrees with the library's declaration it replaces
-law notes_agree(note: Definition, library: Library)
-  requires replaces(note, library)
-  holds foreign_signature(note) == declared_signature(library, symbol(note))
+// checked: an extern of a c_bindings module agrees with the library's declaration it replaces
+law c_bindings_agree(written: Definition, library: Library)
+  requires replaces(written, library)
+  holds foreign_signature(written) == declared_signature(library, symbol(written))
 
 // checked: verify runs no extern that isn't pure
 law fuzz_only_pure(f: Definition where is_extern(it), run: VerifyRun)
