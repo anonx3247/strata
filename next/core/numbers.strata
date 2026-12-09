@@ -2825,6 +2825,11 @@ fn small_int(_value: s64) -> Int {
 
 /// `left + right`.
 pub fn int_add(left, right: Int) -> Int {
+  given := word_of(left)
+  other := word_of(right)
+  if both_small(left: given, right: other) {
+    return int_of((given >> 1) + (other >> 1))
+  }
   a := int_limbs(left)
   b := int_limbs(right)
   signed_sum(a, b)
@@ -2854,6 +2859,11 @@ fn signed_sum(a, b: SignedLimbs) -> Int {
 
 /// `left - right`.
 pub fn int_subtract(left, right: Int) -> Int {
+  given := word_of(left)
+  other := word_of(right)
+  if both_small(left: given, right: other) {
+    return int_of((given >> 1) - (other >> 1))
+  }
   b := int_limbs(right)
   signed_sum(
     a: int_limbs(left),
@@ -2863,6 +2873,15 @@ pub fn int_subtract(left, right: Int) -> Int {
 
 /// `left * right`.
 pub fn int_multiply(left, right: Int) -> Int {
+  given := word_of(left)
+  other := word_of(right)
+  if both_small(left: given, right: other) {
+    a := given >> 1
+    b := other >> 1
+    if -2147483648 < a < 2147483648 && -2147483648 < b && b < 2147483648 {
+      return int_of(a * b)
+    }
+  }
   a := int_limbs(left)
   b := int_limbs(right)
   signed_int(
@@ -2944,12 +2963,25 @@ pub fn int_remainder(left, right: Int) -> Int {
 
 /// `-value`.
 pub fn int_negate(_value: Int) -> Int {
+  word := word_of(_value)
+  if word & 1 == 1 {
+    return int_of(0 - (word >> 1))
+  }
   given := int_limbs(_value)
   signed_int(negative: !given.negative, limbs: given.limbs)
 }
 
 /// `|value|`.
 pub fn int_absolute(_value: Int) -> Int {
+  word := word_of(_value)
+  if word & 1 == 1 {
+    small := word >> 1
+    return int_of(if small < 0 {
+      0 - small
+    } else {
+      small
+    })
+  }
   signed_int(negative: false, limbs: int_limbs(_value).limbs)
 }
 
@@ -2985,6 +3017,20 @@ pub fn int_order(left, right: Int) -> s64 {
       1
     } else {
       0
+    }
+  }
+  if given & 1 == 1 {
+    return if runtime_load(address: other, offset: 1) == 1 {
+      1
+    } else {
+      -1
+    }
+  }
+  if other & 1 == 1 {
+    return if runtime_load(address: given, offset: 1) == 1 {
+      -1
+    } else {
+      1
     }
   }
   a := int_limbs(left)
@@ -3059,6 +3105,19 @@ fn complement(_form: SignedLimbs, room: usize) -> []u64 {
 
 /// A bit operation of two integers in two's complement: `operation` is 0 for and, 1 for or, 2 for exclusive or.
 fn bit_operation(left, right: Int, operation: s64) -> Int {
+  given := word_of(left)
+  other := word_of(right)
+  if both_small(left: given, right: other) {
+    x := given >> 1
+    y := other >> 1
+    return small_int(if operation == 0 {
+      x & y
+    } else if operation == 1 {
+      x | y
+    } else {
+      x ^ y
+    })
+  }
   a := int_limbs(left)
   b := int_limbs(right)
   room := if a.limbs.len() > b.limbs.len() {
@@ -3115,6 +3174,14 @@ pub fn int_shift_left(_value, count: Int) -> Int {
   if places < 0 {
     return 0
   }
+  word := word_of(_value)
+  if word & 1 == 1 && places < 62 {
+    small := word >> 1
+    shifted := small << places
+    if shifted >> places == small {
+      return int_of(shifted)
+    }
+  }
   given := int_limbs(_value)
   signed_int(
     negative: given.negative,
@@ -3127,6 +3194,16 @@ pub fn int_shift_right(_value, count: Int) -> Int {
   places := int_word(count)
   if places <= 0 {
     return _value
+  }
+  word := word_of(_value)
+  if word & 1 == 1 {
+    return small_int(word
+      >> 1
+      >> if places > 63 {
+        63
+      } else {
+        places
+      })
   }
   given := int_limbs(_value)
   (moved, dropped) := shifted_right(given.limbs, places: limb_bits(places))
@@ -3184,6 +3261,24 @@ pub fn int_of_unsigned(_word: s64) -> Int {
 
 /// Whether an integer fits the machine integers of `width_` bits, signed (1) or not (0).
 pub fn int_fits(_value: Int, width_, signed: s64) -> Bool {
+  word := word_of(_value)
+  if word & 1 == 1 && width_ <= 64 {
+    small := word >> 1
+    if signed == 1 {
+      if width_ >= 63 {
+        return true
+      }
+      bound := 1 << width_ - 1
+      return 0 - bound <= small < bound
+    }
+    if small < 0 {
+      return false
+    }
+    if width_ >= 62 {
+      return true
+    }
+    return small < 1 << width_
+  }
   low := if signed == 1 {
     int_negate(int_shift_left(1, count: int_of(width_ - 1)))
   } else {
@@ -3214,6 +3309,19 @@ pub fn int_low_word(_value: Int) -> s64 {
 
 /// The number of bits of an integer's magnitude: 0 for 0.
 pub fn int_bit_length(_value: Int) -> s64 {
+  word := word_of(_value)
+  if word & 1 == 1 {
+    mut top := word >> 1
+    if top < 0 {
+      top = 0 - top
+    }
+    mut width_: s64 = 0
+    while top != 0 {
+      width_ += 1
+      top = top >> 1
+    }
+    return width_
+  }
   form := int_limbs(_value)
   count := form.limbs.len()
   if count == 0 {
