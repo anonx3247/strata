@@ -109,6 +109,7 @@ use elaborate.world.{
 use elaborate.types.empty_solver
 use elaborate.builtin_keys.integer_type
 use elaborate.state.{
+  deferred_module,
   require_no_leading_underscore,
   State,
   LocalBinding,
@@ -1092,6 +1093,7 @@ fn settle_context(mut _state: State) -> SettleContext {
     binders,
     self_generic: _state.self_generic,
     targets: _state.targets,
+    deferred: deferred_module(),
   }
 }
 
