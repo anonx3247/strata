@@ -17,7 +17,12 @@ use backend.mir.{
   CPointer,
   ByValue,
   ThroughSlot,
-  NoValue,
+  StructByValue,
+  StructThroughPointer,
+  StructResult,
+  CStruct,
+  CLeaf,
+  CNested,
   Signature,
   signatures_of,
   slot_kind,
@@ -707,6 +712,187 @@ fn c_result_text(_scalar: CScalar) -> String {
   }
 }
 
+/// A leaf of a C struct and its offset in bytes from the struct's start.
+type PlacedLeaf = { offset: usize, scalar: CScalar }
+
+/// Where a C struct's leaves sit, its size and its alignment in bytes, as C lays it out on macOS arm64.
+type CLayout = { leaves: []PlacedLeaf, size: usize, alignment: usize }
+
+/// A struct's layout keeps every leaf inside it.
+law leaves_fit(_struct: CStruct)
+  holds c_layout(_struct).leaves.all(
+    leaf -> leaf.offset + scalar_size(leaf.scalar) <= c_layout(_struct).size,
+  )
+
+/// The size of a C scalar in bytes, which is also its alignment.
+fn scalar_size(_scalar: CScalar) -> usize where it >= 1 {
+  match _scalar {
+    CInteger { width, .. } => if width >= 64 {
+      8
+    } else if width >= 32 {
+      4
+    } else if width >= 16 {
+      2
+    } else {
+      1
+    },
+    CFloat { width } => if width >= 64 {
+      8
+    } else if width >= 32 {
+      4
+    } else {
+      2
+    },
+    CBrainFloat => 2,
+    CBoolean => 1,
+    CPointer => 8,
+  }
+}
+
+/// `_offset` rounded up to a multiple of `alignment`.
+fn rounded_up(_offset: usize, alignment: usize where it >= 1) -> usize {
+  (_offset + alignment - 1) / alignment * alignment
+}
+
+/// The layout of a C struct: each field at the next offset its alignment allows, the size rounded up to the largest alignment.
+fn c_layout(_struct: CStruct) -> CLayout {
+  mut leaves: []PlacedLeaf = []
+  mut offset: usize = 0
+  mut alignment: usize = 1
+  for field in _struct.fields {
+    match field {
+      CLeaf(scalar) => {
+        size := scalar_size(scalar)
+        offset = rounded_up(offset, alignment: size)
+        mut leaves.push(PlacedLeaf { offset, scalar })
+        offset += size
+        if size > alignment {
+          alignment = size
+        }
+      },
+      CNested(inner) => {
+        nested := c_layout(inner)
+        offset = rounded_up(offset, alignment: nested.alignment)
+        for leaf in nested.leaves {
+          mut leaves.push(
+            PlacedLeaf { offset: offset + leaf.offset, scalar: leaf.scalar },
+          )
+        }
+        offset += nested.size
+        if nested.alignment > alignment {
+          alignment = nested.alignment
+        }
+      },
+    }
+  }
+  CLayout { leaves, size: rounded_up(offset, alignment), alignment }
+}
+
+/// The float scalar of a homogeneous floating-point aggregate (AAPCS64): one to four leaves, all the same float type.
+fn homogeneous_float(layout: CLayout) -> CScalar? {
+  first := match layout.leaves.get(0) {
+    Some(leaf) => leaf.scalar,
+    None => return None,
+  }
+  if !(first is CFloat { .. } || first is CBrainFloat)
+    || layout.leaves.len() > 4 {
+    return None
+  }
+  if layout.leaves.all(leaf -> leaf.scalar == first) {
+    first
+  } else {
+    None
+  }
+}
+
+/// How the calling convention passes a struct by value: as the LLVM type of the registers it goes in, or None for a pointer to a copy (a struct of more than 16 bytes).
+fn struct_registers(layout: CLayout) -> String? {
+  match homogeneous_float(layout) {
+    Some(scalar) => {
+      return f"[{layout.leaves.len()} x {c_type_text(scalar)}]"
+    },
+    None => {},
+  }
+  if layout.size <= 8 {
+    "i64"
+  } else if layout.size <= 16 {
+    "[2 x i64]"
+  } else {
+    None
+  }
+}
+
+/// How the calling convention gives back a struct: the LLVM result type, or None for a struct written through an `sret` pointer.
+fn struct_result_registers(layout: CLayout) -> String? {
+  match homogeneous_float(layout) {
+    Some(scalar) => {
+      types := join(
+        parts: [c_type_text(scalar) for _ in layout.leaves],
+        separator: ", ",
+      )
+      return f"\{ {types} \}"
+    },
+    None => {},
+  }
+  struct_registers(layout)
+}
+
+/// The lines that make the C struct `memory` (an `alloca`) from the block of leaves at the word `word`.
+fn struct_in_lines(name, word: String, layout: CLayout, mut lines: []String) {
+  mut lines.push(f"  {name}.b = inttoptr i64 {word} to ptr")
+  mut lines.push(
+    f"  {name}.m = alloca [{rounded_up(layout.size, alignment: 16)} x i8], align 16",
+  )
+  mut index := 0
+  for leaf in layout.leaves {
+    mut lines.push(
+      f"  {name}.wa{index} = getelementptr i64, ptr {name}.b, i64 {index}",
+    )
+    mut lines.push(f"  {name}.w{index} = load i64, ptr {name}.wa{index}")
+    to_c_lines(
+      name: f"{name}.c{index}",
+      word: f"{name}.w{index}",
+      scalar: leaf.scalar,
+      mut lines,
+    )
+    mut lines.push(
+      f"  {name}.f{index} = getelementptr i8, ptr {name}.m, i64 {leaf.offset}",
+    )
+    mut lines.push(
+      f"  store {c_type_text(leaf.scalar)} {name}.c{index}, ptr {name}.f{index}",
+    )
+    index += 1
+  }
+}
+
+/// The lines that copy the leaves of the C struct at `memory` into the block of leaves at the pointer `block`.
+fn struct_out_lines(
+  name, memory, block: String,
+  layout: CLayout,
+  mut lines: []String,
+) {
+  mut index := 0
+  for leaf in layout.leaves {
+    mut lines.push(
+      f"  {name}.g{index} = getelementptr i8, ptr {memory}, i64 {leaf.offset}",
+    )
+    mut lines.push(
+      f"  {name}.v{index} = load {c_type_text(leaf.scalar)}, ptr {name}.g{index}",
+    )
+    from_c_lines(
+      name: f"{name}.x{index}",
+      value: f"{name}.v{index}",
+      scalar: leaf.scalar,
+      mut lines,
+    )
+    mut lines.push(
+      f"  {name}.o{index} = getelementptr i64, ptr {block}, i64 {index}",
+    )
+    mut lines.push(f"  store i64 {name}.x{index}, ptr {name}.o{index}")
+    index += 1
+  }
+}
+
 /// The C function a crossing calls, declared with its C types, and the routine `name` that takes and gives words and calls it (SPEC.md 11.1).
 fn crossing_lines(name: String, crossing: Crossing, mut lines: []String) {
   mut declared: []String = []
@@ -752,15 +938,87 @@ fn crossing_lines(name: String, crossing: Crossing, mut lines: []String) {
         )
         mut after.push(f"  store i64 %b{index}, ptr %s{index}")
       },
-      NoValue => {},
+      StructByValue(given) => {
+        layout := c_layout(given)
+        struct_in_lines(name: f"%q{index}", word, layout, lines: mut before)
+        match struct_registers(layout) {
+          Some(registers) => {
+            mut declared.push(registers)
+            mut before.push(f"  %p{index} = load {registers}, ptr %q{index}.m")
+            mut passed.push(f"{registers} %p{index}")
+          },
+          None => {
+            mut declared.push("ptr")
+            mut passed.push(f"ptr %q{index}.m")
+          },
+        }
+      },
+      StructThroughPointer(given) => {
+        layout := c_layout(given)
+        struct_in_lines(name: f"%q{index}", word, layout, lines: mut before)
+        mut declared.push("ptr")
+        mut passed.push(f"ptr %q{index}.m")
+        struct_out_lines(
+          name: f"%u{index}",
+          memory: f"%q{index}.m",
+          block: f"%q{index}.b",
+          layout,
+          lines: mut after,
+        )
+      },
+      _ => {},
     }
     index += 1
+  }
+  symbol := global_name(crossing.symbol)
+  match crossing.result {
+    StructResult(given) => {
+      layout := c_layout(given)
+      mut words.push(f"i64 %a{index}")
+      size := rounded_up(layout.size, alignment: 16)
+      result_lines := [
+        f"  %rb = inttoptr i64 %a{index} to ptr",
+        f"  %rm = alloca [{size} x i8], align 16",
+      ]
+      registers := struct_result_registers(layout)
+      listed := join(parts: declared, separator: ", ")
+      arguments := join(parts: passed, separator: ", ")
+      sret := f"ptr sret([{layout.size} x i8]) align {layout.alignment}"
+      register_type := registers or ""
+      mut call_line: []String = []
+      if registers is None {
+        mut lines.push(
+          f"declare void {symbol}({join(parts: [sret] + declared, separator: ", ")})",
+        )
+        mut call_line.push(
+          f"  call void {symbol}({join(parts: [sret + " %rm"] + passed, separator: ", ")})",
+        )
+      } else {
+        mut lines.push(f"declare {register_type} {symbol}({listed})")
+        mut call_line.push(f"  %r = call {register_type} {symbol}({arguments})")
+        mut call_line.push(f"  store {register_type} %r, ptr %rm")
+      }
+      mut lines.push(
+        f"define internal i64 {global_name(name)}({join(parts: words, separator: ", ")}) alwaysinline \{",
+      )
+      lines += result_lines + before + call_line + after
+      struct_out_lines(
+        name: "%y",
+        memory: "%rm",
+        block: "%rb",
+        layout,
+        mut lines,
+      )
+      mut lines.push("  ret i64 0")
+      mut lines.push("}")
+      return
+    },
+    _ => {},
   }
   result_type := match crossing.result {
     ByValue(scalar) => c_result_text(scalar),
     _ => "void",
   }
-  symbol := global_name(crossing.symbol)
   mut lines.push(
     f"declare {result_type} {symbol}({join(parts: declared, separator: ", ")})",
   )

@@ -253,6 +253,34 @@ pub type CPassing =
   | ThroughSlot(CScalar)
   /// Nothing: a `void` result, which gives the word 0.
   | NoValue
+  /// The word is the address of a block of the struct's leaves, a word each in order: C gets the struct by value, as its calling convention passes one.
+  | StructByValue(CStruct)
+  /// The word is the address of a block of the struct's leaves: C gets a pointer to the struct, whose leaves are copied back to the block after the call (a `mut` parameter).
+  | StructThroughPointer(CStruct)
+  /// As a result: the routine takes one word more after its parameters, the address of a block it fills with the leaves of the struct C returns, and gives 0.
+  | StructResult(CStruct)
+
+/// A C struct, laid out as C lays it out: its fields in order.
+pub type CStruct = { pub fields: []CField }
+
+/// A field of a C struct: a scalar, or a struct held inside it.
+pub type CField =
+  | CLeaf(CScalar)
+  | CNested(CStruct)
+
+/// The scalars of a struct's fields, nested structs read through, in order: what its block of leaves holds.
+pub fn struct_leaves(_struct: CStruct) -> []CScalar {
+  mut leaves: []CScalar = []
+  for field in _struct.fields {
+    match field {
+      CLeaf(scalar) => mut leaves.push(scalar),
+      CNested(inner) => {
+        leaves += struct_leaves(inner)
+      },
+    }
+  }
+  leaves
+}
 
 /// The C signature a foreign routine converts words to: one passing for each word it takes.
 pub type Crossing = {
@@ -264,6 +292,8 @@ pub type Crossing = {
 /// A crossing passes nothing through a slot as its result.
 law result_is_no_slot(crossing: Crossing)
   holds !(crossing.result is ThroughSlot(_))
+    && !(crossing.result is StructByValue(_))
+    && !(crossing.result is StructThroughPointer(_))
 
 /// A whole program. `entry` names the function `main` runs: it takes nothing and gives a word, the exit code.
 pub type Program = {

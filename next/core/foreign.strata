@@ -16,6 +16,11 @@ use runtime.{
 /// A pointer C made. A handle type is `distinct type H = Ptr`.
 pub distinct type Ptr = usize
 
+/// The pointer `NULL`: what a `Ptr` field of a record given to C holds when it points nowhere.
+pub fn null_pointer() -> Ptr {
+  value_of(0)
+}
+
 /// A text with no NUL byte: what C reads as a NUL-terminated string.
 pub type CString = String where !it.contains("\0")
 
