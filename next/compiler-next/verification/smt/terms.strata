@@ -4,7 +4,7 @@
 pub type Sort =
   | IntegerSort
   | BooleanSort
-  | BitVectorSort { pub width: Int where it > 0 }
+  | BitVectorSort { pub width: u32 where it > 0 }
   | SequenceSort { pub element: Sort }
   | DatatypeSort { pub name: String }
   | UninterpretedSort { pub name: String }
@@ -62,12 +62,12 @@ pub type TermForm =
   | Unknown { pub standing: Standing }
   | IntegerLiteral { pub value: Int }
   | BooleanLiteral { pub value: Bool }
-  | BitVectorLiteral { pub value: Int, pub width: Int }
+  | BitVectorLiteral { pub value: Int, pub width: u32 }
   | EmptySequence { pub element: Sort }
   | Apply { pub operator: Operator, pub arguments: []TermId }
 
 /// A term of a store: its form, its sort, and a hash of its whole structure, which the order terms were made in never enters.
-pub type Term = { pub form: TermForm, pub sort: Sort, pub hash: Int }
+pub type Term = { pub form: TermForm, pub sort: Sort, pub hash: u64 }
 
 /// A field of a datatype's constructor.
 pub type FieldDeclaration = { pub name: String, pub sort: Sort }
@@ -276,30 +276,22 @@ pub fn form_key(_form: TermForm) -> String {
   }
 }
 
-/// The modulus of hashes: 2^61 - 1.
-fn hash_modulus() -> Int {
-  2305843009213693951
-}
-
-/// Two hashes as one, in order.
-pub fn combine(left, right: Int) -> Int where 0 <= it < hash_modulus() {
-  (left % hash_modulus() * 1099511628211
-    + right % hash_modulus()
-    + 14695981039346656037)
-    % hash_modulus()
+/// Two hashes as one, in order: FNV-1a's step over 64-bit words.
+pub fn combine(left, right: u64) -> u64 {
+  (left ^ right).wrapping_mul(1099511628211)
 }
 
 /// The hash of a text's bytes.
-pub fn hash_text(_text: String) -> Int where 0 <= it < hash_modulus() {
-  mut hash := 7
+pub fn hash_text(_text: String) -> u64 {
+  mut hash: u64 = 14695981039346656037
   for byte in _text.bytes() {
-    hash = combine(left: hash, right: Int(byte) + 1)
+    hash = combine(left: hash, right: u64(byte))
   }
   hash
 }
 
 /// The structural hash of a form: of its head and the hashes of the terms it applies to.
-fn form_hash(terms: Terms, form: TermForm) -> Int {
+fn form_hash(terms: Terms, form: TermForm) -> u64 {
   mut hash := hash_text(form_head(form))
   match form {
     Apply { arguments, .. } => {
@@ -472,8 +464,8 @@ pub fn power_of_two(_exponent: Int where it >= 0) -> Int where it > 0 {
 }
 
 /// The bit vector of `width` bits whose unsigned value is `value`.
-pub fn bit_vector(mut terms: Terms, value, width: Int) -> TermId ! TermError {
-  if width <= 0 || value < 0 || value >= power_of_two(width) {
+pub fn bit_vector(mut terms: Terms, value: Int, width: u32) -> TermId ! TermError {
+  if width == 0 || value < 0 || value >= power_of_two(width.to_int()) {
     return WrongArgumentCount { operator: "bits", given: 0 }
   }
   intern(
@@ -864,7 +856,7 @@ fn uses(terms: Terms, roots: []TermId, marks: []Bool) -> []Int
 }
 
 /// A bit vector's value as binary digits, `width` of them.
-fn binary_digits(value, width: Int) -> String {
+fn binary_digits(value: Int, width: u32) -> String {
   mut digits := ""
   mut rest := value
   for position in 0..width {

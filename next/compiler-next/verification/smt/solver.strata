@@ -12,7 +12,7 @@ use verification.smt.terms.{
 }
 
 /// The resource units one query may spend: 2 000 000 unless a caller says otherwise (SPEC.md 8.2).
-pub fn default_budget() -> Int where it > 0 {
+pub fn default_budget() -> u64 where it > 0 {
   2000000
 }
 
@@ -31,9 +31,9 @@ pub type ModelValue = { pub name: String, pub value: String }
 
 /// What the solver answered a query.
 pub type SolverAnswer =
-  | Unsatisfiable { pub core: []String, pub units: Int }
-  | Satisfiable { pub model: []ModelValue, pub units: Int }
-  | Undecided { pub reason: String, pub units: Int }
+  | Unsatisfiable { pub core: []String, pub units: u64 }
+  | Satisfiable { pub model: []ModelValue, pub units: u64 }
+  | Undecided { pub reason: String, pub units: u64 }
   | Failed { pub message: String }
 
 /// A piece of the solver's output: a word, or a parenthesized group.
@@ -292,7 +292,12 @@ pub fn read_answer(_output: String) -> SolverAnswer {
   first := pieces.first() or {
     return Failed { message: "the solver gave no answer" }
   }
-  units := (info(pieces, keyword: ":rlimit") or "").parse_int() or 0
+  spent := (info(pieces, keyword: ":rlimit") or "").parse_int() or 0
+  units := if spent < 0 {
+    0
+  } else {
+    wrap_u64(spent)
+  }
   match first {
     Word { text } => {
       if text == "unsat" {
@@ -346,7 +351,7 @@ pub fn ask(
   solver: String,
   terms: Terms,
   assertions: []Assertion,
-  budget: Int where it > 0,
+  budget: u64 where it > 0,
   cap process: Process,
 ) -> SolverAnswer {
   text := query_text(terms, assertions)

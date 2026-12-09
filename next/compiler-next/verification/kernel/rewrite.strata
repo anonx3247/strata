@@ -45,7 +45,7 @@ type Pattern = { proof: Term, variables: usize, domains: []Term, left: Term }
 pub fn normalize_fully(
   environment: Environment,
   term: Term,
-  fuel: Int,
+  fuel: u64,
 ) -> Term ! KernelError {
   if fuel <= 0 {
     return OutOfFuel
@@ -98,7 +98,7 @@ type Folding = { constant: usize, variables: usize, pattern: Term }
 pub fn normalize(
   environment: Environment,
   term: Term,
-  fuel: Int,
+  fuel: u64,
 ) -> Term ! KernelError {
   normalized(environment, term, fuel)
 }
@@ -107,7 +107,7 @@ pub fn normalize(
 pub fn normalize_for(
   environment: Environment,
   term: Term,
-  fuel: Int,
+  fuel: u64,
   wanted: Wanted,
 ) -> Term ! KernelError {
   mut current := normalize(environment, term, fuel)!
@@ -185,7 +185,7 @@ pub fn opened_once(
 fn normalized(
   environment: Environment,
   term: Term,
-  fuel: Int,
+  fuel: u64,
 ) -> Term ! KernelError {
   mut foldings: []Folding = []
   note_all(environment, term, mut foldings)!
@@ -429,7 +429,7 @@ fn folded_back(_term: Term, foldings: []Folding) -> Term? {
 fn with_settled_arguments(
   environment: Environment,
   term: Term,
-  fuel: Int,
+  fuel: u64,
   mut foldings: []Folding,
 ) -> Term ! KernelError {
   (head, arguments) := spine(term)
@@ -449,7 +449,7 @@ fn with_settled_arguments(
 fn settled(
   environment: Environment,
   term: Term,
-  fuel: Int,
+  fuel: u64,
   mut foldings: []Folding,
 ) -> Term ! KernelError {
   if fuel <= 0 {
@@ -1270,7 +1270,7 @@ pub fn rewritten(rewrites: []Rewrite, proof, symmetric: Term) -> Term {
 law normal_form_is_convertible(
   environment: Environment,
   term, normal: Term,
-  fuel: Int,
+  fuel: u64,
 )
   requires normalize(environment, term, fuel) == Ok(normal)
   holds convertible(environment, left: term, right: normal, fuel: default_fuel)

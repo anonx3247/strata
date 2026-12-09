@@ -103,7 +103,7 @@ pub fn hex_digit(_value: usize where it < 16) -> String {
 /// The name a fact is asserted under: its origin and its term's structural hash. The order terms were made in never enters it.
 pub fn fact_name(terms: Terms, fact: Fact) -> String
   requires has_term(terms, id: fact.term) {
-  f"{origin_text(fact.origin)}~{hex(terms.nodes[fact.term].hash)}"
+  f"{origin_text(fact.origin)}~{hex(terms.nodes[fact.term].hash.to_int())}"
 }
 
 /// The name the negated goal is asserted under.
