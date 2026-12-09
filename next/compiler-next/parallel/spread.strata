@@ -1,0 +1,68 @@
+//! Work spread over the carriers (SPEC.md 9): a list's items in runs of neighbours, one task a run, the results joined in the items' order.
+
+/// `work` given `context`, and each of `items` with its position, in the items' order: the items cut into one run of neighbours a carrier, each run a task. `context` and `items` are shared with the tasks, not copied (SPEC.md 10.5); each run's results are copied back at its `await`.
+pub fn spread[C, T, R](
+  context: C,
+  items: []T,
+  work: (C, usize, T) -> R,
+) -> []R {
+  count := items.len()
+  carriers := match usize(carrier_count()) {
+    Ok(carried) => carried,
+    Err(_) => 1,
+  }
+  parts := if count < carriers {
+    count
+  } else {
+    carriers
+  }
+  if parts < 2 {
+    return run_of(context, items, from: 0, to: count, work)
+  }
+  scope {
+    mut handles: []Task[[]R] = []
+    for part in 0..parts {
+      from := count * part / parts
+      to := count * (part + 1) / parts
+      mut handles.push(spawn run_of(context, items, from, to, work))
+    }
+    mut results: []R = []
+    for done in await handles {
+      for result in done {
+        mut results.push(result)
+      }
+    }
+    results
+  }
+}
+
+/// `work` given `context` and each item, with its position, from position `from` up to `to`.
+fn run_of[C, T, R](
+  context: C,
+  items: []T,
+  from, to: usize,
+  work: (C, usize, T) -> R,
+) -> []R {
+  mut results: []R = []
+  for at in from..to {
+    match items.get(at) {
+      Some(item) => mut results.push(work(context, at, item)),
+      None => {},
+    }
+  }
+  results
+}
+
+/// Spreading changes nothing but where the work runs: its results are the items' results, in their order.
+law spread_is_in_order[C, T, R](
+  context: C,
+  items: []T,
+  work: (C, usize, T) -> R,
+  at: usize,
+)
+  requires at < items.len()
+  holds spread(context, items, work).get(at)
+    == match items.get(at) {
+      Some(item) => Some(work(context, at, item)),
+      None => None,
+    }

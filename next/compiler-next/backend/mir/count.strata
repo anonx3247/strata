@@ -2,6 +2,7 @@
 //! A counted slot holds one count of its word. A value a routine came to hold (a call's result, a word taken out of a place) is given to the first place that takes it, or dropped where its block ends; seen as another type (a `Same`) before any place took it, it is held as that value from there on (a `Move`). A word read out of a block the basic block holds, and given to a slot only this routine reaches, gets its holder where the basic block ends: the block's own holder of the word, taken out, when one place holds the block (a `TakeOut`). Any other value is borrowed: a parameter, a word read from a slot or from a block; a place that takes it is first given a holder of its own. Arguments are borrowed by the callee, but for the parameters it keeps (`kept_parameters`): the callee holds those from its first block on, and a caller hands over its own holder where the call is the value's one use in its block. A slot is let go of at the end of the last block that can still reach a read of it. Every `Drop` of a block comes after its other instructions, so nothing of a block reads a value a `Drop` of the block freed.
 //! Counting frees everything because no block reaches itself: a word of a block is written when the block is made, or later, in place, when the block is held once; the value written was made before that write and was not reached from the block's place, which the language's `mut` rule keeps apart from every other argument.
 
+use parallel.spread.spread
 use backend.mir.{
   BlockIndex,
   ValueIndex,
@@ -296,42 +297,42 @@ pub fn result_kinds(_program: Program) -> Dict[String, Kind] {
   kinds
 }
 
-/// A program with every routine counted.
+/// A program with every routine counted: the routines counted spread over the carriers (`spread`), once the parameters each keeps are known.
 pub fn counted_program(_program: Program) -> Program {
-  results := result_kinds(_program)
-  found := keeping_of(_program)
-  keeping := found.keeping
-  mut functions: []Routine = []
-  mut index: usize = 0
-  for function in _program.functions {
-    if function.by_hand || keeping.contains(function.name) {
-      mut functions.push(counted(results, keeping, routine: function))
-    } else {
-      match found.facts_of.get(index) {
-        Some(facts) => match found.direct_of.get(index) {
-          Some(direct) => {
-            mut functions.push(
-              counted_from(facts, direct, keeping, routine: function),
-            )
-          },
-          None => mut functions.push(
-            counted(results, keeping, routine: function),
-          ),
-        },
-        None => mut functions.push(
-          counted(results, keeping, routine: function),
-        ),
-      }
-    }
-    index += 1
+  counting := Counting {
+    results: result_kinds(_program),
+    keeping: keeping_of(_program),
   }
   Program {
-    functions,
+    functions: spread(
+      context: counting,
+      items: _program.functions,
+      work: counted_at,
+    ),
     externs: _program.externs,
     texts: _program.texts,
     integers: _program.integers,
     entry: _program.entry,
   }
+}
+
+/// What counting a routine takes from the whole program: its routines' result kinds, and the parameters each keeps.
+type Counting = {
+  results: Dict[String, Kind],
+  keeping: Dict[String, Set[ValueIndex]],
+}
+
+/// The program's routine `function`, at `position`, counted.
+fn counted_at(
+  counting: Counting,
+  position: usize,
+  function: Routine,
+) -> Routine {
+  counted(
+    results: counting.results,
+    keeping: counting.keeping,
+    routine: function,
+  )
 }
 
 /// Counting a program counts each of its routines as `counted` does on its own.
@@ -596,71 +597,55 @@ fn unknown_arguments(
   }
 }
 
-/// The kept parameters of a program's routines, with each routine's facts and its routine without copies, both found with every parameter borrowed.
-type Keeping = {
-  keeping: Dict[String, Set[ValueIndex]],
-  facts_of: []Facts,
-  direct_of: []Routine,
-}
-
 /// The parameters each routine of a program keeps (SPEC.md 10.1): a counted parameter the routine gives to a place on every path to a return, so that a caller's holder is handed over where the routine would take one of its own. A routine that hands a parameter to a keeping callee keeps it too: the least such sets, found with a worklist that revisits a routine's callers when the routine keeps more.
 pub fn kept_parameters(_program: Program) -> Dict[String, Set[ValueIndex]] {
-  keeping_of(_program).keeping
+  keeping_of(_program)
 }
 
-fn keeping_of(_program: Program) -> Keeping {
-  results := result_kinds(_program)
-  borrowing := always_borrowing(_program)
-  mut facts_of: []Facts = []
-  mut direct_of: []Routine = []
-  for function in _program.functions {
-    facts := complete_kinds(results, kept: Set {}, routine: function)
-    mut direct_of.push(without_copies(facts, routine: function))
-    mut facts_of.push(facts)
+/// `kept_parameters`: the routines prepared spread over the carriers (`prepared`), then the worklist.
+fn keeping_of(_program: Program) -> Dict[String, Set[ValueIndex]] {
+  preparing := Preparing {
+    results: result_kinds(_program),
+    borrowing: always_borrowing(_program),
   }
+  prepared_all: []Prepared = spread(
+    context: preparing,
+    items: _program.functions,
+    work: prepared,
+  )
   mut unknown: Dict[String, Set[ValueIndex]] = Dict {}
-  mut index_: usize = 0
-  for function in _program.functions {
-    match facts_of.get(index_) {
-      Some(facts) => unknown_arguments(facts, routine: function, mut unknown),
-      None => {},
+  for each in prepared_all {
+    for name in each.unknown.keys() {
+      here: Set[ValueIndex] = each.unknown.get(name) or { Set {} }
+      before: Set[ValueIndex] = unknown.get(name) or { Set {} }
+      mut unknown.insert(key: name, value: before.union(here))
     }
-    index_ += 1
   }
+  mut direct_of: []Routine = []
   mut hand_offs_of: []HandOffs = []
   mut candidates_of: [][]ValueIndex = []
   mut callers: Dict[String, Set[usize]] = Dict {}
   mut index: usize = 0
-  for function in _program.functions {
+  for each in prepared_all {
+    mut direct_of.push(each.direct)
     mut candidates: []ValueIndex = []
-    mut found := HandOffs { refused: Set {}, given: [], calls: [] }
-    if !function.by_hand && !borrowing.contains(function.name) {
-      match facts_of.get(index) {
-        Some(facts) => match direct_of.get(index) {
-          Some(direct) => {
-            found = hand_offs(facts, direct)
-            unknown_here: Set[ValueIndex] = unknown.get(function.name) or {
-              Set {}
-            }
-            for parameter in 0..function.parameters.len() {
-              if facts.values.contains(ValueIndex(parameter))
-                && !unknown_here.contains(ValueIndex(parameter))
-                && !found.refused.contains(ValueIndex(parameter)) {
-                mut candidates.push(ValueIndex(parameter))
-              }
-            }
-            for call in found.calls {
-              mut those: Set[usize] = callers.get(call.function) or { Set {} }
-              mut those.insert(index)
-              mut callers.insert(key: call.function, value: those)
-            }
-          },
-          None => {},
-        },
-        None => {},
-      }
+    match _program.functions.get(index) {
+      Some(function) => {
+        unknown_here: Set[ValueIndex] = unknown.get(function.name) or { Set {} }
+        for parameter in each.held {
+          if !unknown_here.contains(parameter) {
+            mut candidates.push(parameter)
+          }
+        }
+      },
+      None => {},
     }
-    mut hand_offs_of.push(found)
+    for call in each.hand_offs.calls {
+      mut those: Set[usize] = callers.get(call.function) or { Set {} }
+      mut those.insert(index)
+      mut callers.insert(key: call.function, value: those)
+    }
+    mut hand_offs_of.push(each.hand_offs)
     mut candidates_of.push(candidates)
     index += 1
   }
@@ -715,7 +700,47 @@ fn keeping_of(_program: Program) -> Keeping {
       None => {},
     }
   }
-  Keeping { keeping, facts_of, direct_of }
+  keeping
+}
+
+/// What finding the kept parameters takes from the whole program: its routines' result kinds, and the routines that keep no parameter (`always_borrowing`).
+type Preparing = { results: Dict[String, Kind], borrowing: Set[String] }
+
+/// What finding the kept parameters needs of one routine: the routine without copies, its hand-offs, the parameters of callees it passes a value of no known kind (`unknown_arguments`), and its counted parameters that it does not refuse to keep.
+type Prepared = {
+  direct: Routine,
+  hand_offs: HandOffs,
+  unknown: Dict[String, Set[ValueIndex]],
+  held: []ValueIndex,
+}
+
+/// `Prepared` for `routine`, at `position` in the program.
+fn prepared(
+  preparing: Preparing,
+  position: usize,
+  routine: Routine,
+) -> Prepared {
+  facts := complete_kinds(results: preparing.results, kept: Set {}, routine)
+  direct := without_copies(facts, routine)
+  mut unknown: Dict[String, Set[ValueIndex]] = Dict {}
+  unknown_arguments(facts, routine, mut unknown)
+  if routine.by_hand || preparing.borrowing.contains(routine.name) {
+    return Prepared {
+      direct,
+      hand_offs: HandOffs { refused: Set {}, given: [], calls: [] },
+      unknown,
+      held: [],
+    }
+  }
+  found := hand_offs(facts, direct)
+  mut held: []ValueIndex = []
+  for parameter in 0..routine.parameters.len() {
+    if facts.values.contains(ValueIndex(parameter))
+      && !found.refused.contains(ValueIndex(parameter)) {
+      mut held.push(ValueIndex(parameter))
+    }
+  }
+  Prepared { direct, hand_offs: found, unknown, held }
 }
 
 /// What the pass knows of a routine before it rewrites it: each counted value's and slot's kind, the values that are never a block's address, the slots only lent a parameter, the slots whose address is taken, and the parameters the routine keeps.
