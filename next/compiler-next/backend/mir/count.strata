@@ -748,10 +748,68 @@ fn prepared(
 type Facts = {
   kept: Set[ValueIndex],
   results: Dict[String, Kind],
-  values: Dict[ValueIndex, Kind],
-  slots: Dict[SlotIndex, Kind],
+  values: KindTable[ValueIndex],
+  slots: KindTable[SlotIndex],
   lent: Set[SlotIndex],
   pinned: Set[SlotIndex],
+}
+
+/// The kind of each value or slot of a routine, by its index: `Plain` where it has no counted kind; `counted` says which are counted, read with no kind taken out.
+type KindTable[I] = { kinds: []Kind, counted: []Bool }
+
+/// A value or slot index as the place of its kind in a `KindTable`.
+contract Numbered {
+  fn number(self) -> usize
+}
+
+impl Numbered for ValueIndex {
+  fn number(self) -> usize {
+    self.value
+  }
+}
+
+impl Numbered for SlotIndex {
+  fn number(self) -> usize {
+    self.value
+  }
+}
+
+/// A table of `count` indexes, each of no counted kind.
+fn kind_table[I](count: usize) -> KindTable[I] {
+  mut kinds: []Kind = []
+  mut counted: []Bool = []
+  for _ in 0..count {
+    mut kinds.push(Plain)
+    mut counted.push(false)
+  }
+  KindTable { kinds, counted }
+}
+
+impl[I: Numbered] KindTable[I] {
+  /// The kind at an index: `Plain` past the table's end.
+  fn kind(self, _index: I) -> Kind {
+    at := _index.number()
+    if at < self.kinds.len() {
+      self.kinds.item(at)
+    } else {
+      Plain
+    }
+  }
+  /// Whether an index has a counted kind.
+  fn contains(self, _index: I) -> Bool {
+    at := _index.number()
+    at < self.counted.len() && self.counted.item(at)
+  }
+  /// Gives an index a kind, the table grown with `Plain` to reach it.
+  fn insert(mut self, key: I, value: Kind) {
+    at := key.number()
+    while self.kinds.len() <= at {
+      mut self.kinds.push(Plain)
+      mut self.counted.push(false)
+    }
+    mut self.counted.put(index: at, item: is_counted(value))
+    mut self.kinds.put(index: at, item: value)
+  }
 }
 
 fn kind_at[I](kinds: Dict[I, Kind], index: I) -> Kind {
@@ -772,7 +830,7 @@ fn complete_kinds(
   kept: Set[ValueIndex],
   routine: Routine,
 ) -> Facts {
-  mut values: Dict[ValueIndex, Kind] = Dict {}
+  mut values: KindTable[ValueIndex] = kind_table(count: routine.values)
   mut never: Set[ValueIndex] = Set {}
   for block in routine.blocks {
     for instruction in block.instructions {
@@ -805,7 +863,7 @@ fn complete_kinds(
       }
     }
   }
-  mut slots: Dict[SlotIndex, Kind] = Dict {}
+  mut slots: KindTable[SlotIndex] = kind_table(count: routine.slots)
   mut changed := true
   while changed {
     changed = false
@@ -815,78 +873,78 @@ fn complete_kinds(
         match instruction.operation {
           ReadSlot(slot) => {
             if values.contains(own) && !slots.contains(slot) {
-              kind := kind_at(kinds: values, index: own)
+              kind := values.kind(own)
               mut slots.insert(key: slot, value: kind)
               changed = true
             }
             if slots.contains(slot) && !values.contains(own) {
-              kind := kind_at(kinds: slots, index: slot)
+              kind := slots.kind(slot)
               mut values.insert(key: own, value: kind)
               changed = true
             }
           },
           WriteSlot { slot, value } => {
             if values.contains(value) && !slots.contains(slot) {
-              kind := kind_at(kinds: values, index: value)
+              kind := values.kind(value)
               mut slots.insert(key: slot, value: kind)
               changed = true
             }
             if slots.contains(slot)
               && !values.contains(value)
               && !never.contains(value) {
-              kind := kind_at(kinds: slots, index: slot)
+              kind := slots.kind(slot)
               mut values.insert(key: value, value: kind)
               changed = true
             }
           },
           SwapSlot { slot, value } => {
             if values.contains(value) && !slots.contains(slot) {
-              kind := kind_at(kinds: values, index: value)
+              kind := values.kind(value)
               mut slots.insert(key: slot, value: kind)
               changed = true
             }
             if values.contains(own) && !slots.contains(slot) {
-              kind := kind_at(kinds: values, index: own)
+              kind := values.kind(own)
               mut slots.insert(key: slot, value: kind)
               changed = true
             }
             if slots.contains(slot)
               && !values.contains(value)
               && !never.contains(value) {
-              kind := kind_at(kinds: slots, index: slot)
+              kind := slots.kind(slot)
               mut values.insert(key: value, value: kind)
               changed = true
             }
             if slots.contains(slot) && !values.contains(own) {
-              kind := kind_at(kinds: slots, index: slot)
+              kind := slots.kind(slot)
               mut values.insert(key: own, value: kind)
               changed = true
             }
           },
           Replace { value, .. } => {
             if values.contains(value) && !values.contains(own) {
-              kind := kind_at(kinds: values, index: value)
+              kind := values.kind(value)
               mut values.insert(key: own, value: kind)
               changed = true
             }
             if values.contains(own)
               && !values.contains(value)
               && !never.contains(value) {
-              kind := kind_at(kinds: values, index: own)
+              kind := values.kind(own)
               mut values.insert(key: value, value: kind)
               changed = true
             }
           },
           Unique { value, .. } => {
             if values.contains(value) && !values.contains(own) {
-              kind := kind_at(kinds: values, index: value)
+              kind := values.kind(value)
               mut values.insert(key: own, value: kind)
               changed = true
             }
             if values.contains(own)
               && !values.contains(value)
               && !never.contains(value) {
-              kind := kind_at(kinds: values, index: own)
+              kind := values.kind(own)
               mut values.insert(key: value, value: kind)
               changed = true
             }
@@ -1112,7 +1170,7 @@ fn may_give_a_place(
 ) -> Bool {
   for argument in arguments {
     if !plain_words.contains(argument)
-      && !is_counted(kind_at(kinds: facts.values, index: argument)) {
+      && !is_counted(facts.values.kind(argument)) {
       return true
     }
   }
@@ -1437,7 +1495,7 @@ fn release_of(_kind: Kind) -> String {
 fn let_go(facts: Facts, mut r: Rewrite, slot: SlotIndex) {
   zero := add(mut r, gives: Word, operation: IntegerConstant(0))
   former := add(mut r, gives: Word, operation: SwapSlot { slot, value: zero })
-  kind := kind_at(kinds: facts.slots, index: slot)
+  kind := facts.slots.kind(slot)
   mut r.made.insert(key: former, value: kind)
   mut r.drops.push(Drop { value: former, release: release_of(kind) })
 }
@@ -1592,7 +1650,7 @@ fn counted_block(
               gives: Word,
               operation: SwapSlot { slot, value },
             )
-            kind := kind_at(kinds: facts.slots, index: slot)
+            kind := facts.slots.kind(slot)
             mut r.made.insert(key: former, value: kind)
             mut r.drops.push(Drop { value: former, release: release_of(kind) })
           } else {
@@ -1706,7 +1764,7 @@ fn counted_block(
               gives: Nothing,
               operation: Release {
                 value,
-                release: release_of(kind_at(kinds: facts.values, index: value)),
+                release: release_of(facts.values.kind(value)),
               },
             },
           )
@@ -1745,7 +1803,7 @@ fn counted_block(
         if !r.given.contains(value) {
           kind := match r.made.get(value) {
             Some(found) => found,
-            None => kind_at(kinds: facts.values, index: value),
+            None => facts.values.kind(value),
           }
           mut r.drops.push(Drop { value, release: release_of(kind) })
         }
@@ -1834,7 +1892,7 @@ fn counted_from(
   for value in 0..values {
     mut value_kinds.push(match made.get(ValueIndex(value)) {
       Some(kind) => kind,
-      None => kind_at(kinds: facts.values, index: ValueIndex(value)),
+      None => facts.values.kind(ValueIndex(value)),
     })
   }
   mut slot_kinds: []Kind = []
@@ -1842,7 +1900,7 @@ fn counted_from(
     if facts.lent.contains(SlotIndex(slot)) {
       mut slot_kinds.push(Plain)
     } else {
-      mut slot_kinds.push(kind_at(kinds: facts.slots, index: SlotIndex(slot)))
+      mut slot_kinds.push(facts.slots.kind(SlotIndex(slot)))
     }
   }
   Routine {
