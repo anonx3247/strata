@@ -153,6 +153,12 @@ Every law SPEC.md names is stated in the code under its name (`grep -rw 'law NAM
 - **A refined integer held in the smallest width its range needs.** `Int where 0 <= it < 10` as a `u8`, or as 4 bits in a `Packed` record or an array. `a + b` on refined values gives an `Int`. Where a refined result is expected, the operation is refused unless the bound is proven: nothing is refined back for free. Narrow arithmetic applies only where the result's range is known from proven bounds (an interval for each expression); anywhere else it is ordinary `Int` arithmetic. The type's out-of-range values give an option over it a niche for free.
 - A `distinct` type that wraps a narrow integer is still a block: its word is reached as a field's place (`field_place`) in the reads, writes and `mut` paths.
 
+# L6: compile time, what is left
+
+- **Constants** (SPEC.md 6.7, 7.7) are evaluated while compiling by `backend.lower.evaluate`, a walk of the stored tree over integers (`Int` and the machine integers, their primitives checked against their types), `Bool`, text (`+`, `==`, the order), atoms, members, records, tuples and lists (`len`, `is_empty`, `get`, `push`), blocks, `if`, `match`, `while`, `for` over lists and ranges, assignments to variables and their fields, and calls of functions with bodies and of contracts' methods by the receiver's impl. Lowering builds the literal it gives in place of the expression. What it has no rule for yet (floats, `Real`, `Dict`, `Set`, f-strings, lambdas, `mut` arguments other than `push`, parameters left to their defaults, generic code whose values carry type parameters) is computed when the program runs, as before; a constant that needs a capability or a foreign function, panics, or runs past 50,000,000 steps or 2,000 calls deep is refused, by `build` (not yet by `check`, and not where it is written).
+- A constant's value is still a routine called at each use, now building the literal.
+- Not built: parameters of type `Type`, `Field`, `Key` or `Impl` known while compiling, `for` over `T.fields` unrolled, a branch on a value known while compiling keeping one branch, type functions, derives as generic impls, `key_of` and the hashes.
+
 # L7: backend passes, to build
 
 Measured on the compiler building `examples/run/hello` (main at e47e9659): 13.0M blocks, 366 MB allocated.

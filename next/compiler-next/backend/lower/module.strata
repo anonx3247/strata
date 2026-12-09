@@ -204,6 +204,7 @@ use backend.mir.builder.{
   set_kind,
 }
 use backend.mir.count.counted_program
+use backend.lower.evaluate.{evaluate_constant, is_refused, unevaluated_text}
 use syntax.bounds.Bounds
 use backend.lower.index.{
   Index,
@@ -8029,7 +8030,19 @@ fn lower_constant_instance(mut l: Lowering, instance: Instance) {
     Constant { value, .. } => {
       f.builder.result_kind = kind_read(mut l, type_: value.type_)
       l.next = constant_value_start(instance.home.top)
-      result := lower_expression(mut l, mut f, expression: value)
+      built := match evaluate_constant(index: l.index, home: instance.home) {
+        Ok(written) => {
+          l.next = 0
+          written
+        },
+        Err(reason) => {
+          if is_refused(reason) {
+            report(mut l, message: "a constant " + unevaluated_text(reason))
+          }
+          value
+        },
+      }
+      result := lower_expression(mut l, mut f, expression: built)
       finish_frame(mut l, mut f, value: result)
     },
     _ => report(mut l, message: "a constant whose definition was not found"),

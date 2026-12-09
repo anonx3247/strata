@@ -34,7 +34,6 @@ use parse.cursor.{
   enter_head,
 }
 use parse.expressions.{parse_expression_here, parse_head, parse_comparison}
-use parse.expressions.{literal_of, is_number}
 use parse.expressions.{parse_block, parse_proof}
 use parse.expressions.{
   parse_type,
@@ -45,7 +44,6 @@ use parse.expressions.{
 }
 use syntax.sugar.{
   expression,
-  negated,
   unit_type,
   refined,
   refine_parameter,
@@ -98,7 +96,6 @@ use syntax.token.{
   MarkDot,
   MarkEquivalent,
   MarkImplies,
-  MarkMinus,
   MarkOpenBrace,
   MarkOpenBracket,
   MarkOpenParenthesis,
@@ -986,28 +983,7 @@ fn parse_constant(mut _p: Parser) -> Named ! ParseError {
   pass_punctuation(p: mut _p, mark: MarkColon)!
   declared := parse_type(mut _p)!
   pass_punctuation(p: mut _p, mark: MarkAssign)!
-  position := here(_p)
-  negative := accept_punctuation(p: mut _p, mark: MarkMinus)
-  token := peek(_p)
-  if negative && !is_number(token) {
-    return unexpected(p: _p, expected: "a number")
-  }
-  written := match literal_of(token, source: _p.source) {
-    Some(literal) => {
-      advance(mut _p)
-      literal
-    },
-    None => if negative {
-      return unexpected(p: _p, expected: "a number")
-    } else {
-      parse_expression_here(mut _p)!
-    },
-  }
-  value := if negative {
-    negated(position, value: written)
-  } else {
-    written
-  }
+  value := parse_expression_here(mut _p)!
   Named { name: given, form: WrittenConstant { type_: declared, value } }
 }
 
