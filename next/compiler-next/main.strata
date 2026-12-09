@@ -20,6 +20,7 @@ use command.{
   doc,
   fix,
   fmt,
+  bind_c,
 }
 
 fn main(cap console: Console, cap disk: Files, cap process: Process) -> Int {
@@ -30,6 +31,7 @@ fn main(cap console: Console, cap disk: Files, cap process: Process) -> Int {
     "check" => check.command(options, cap console, cap disk, cap process),
     "view" => view.command(options, cap console, cap disk, cap process),
     "doc" => doc.command(options, cap console, cap disk, cap process),
+    "bind-c" => bind_c.command(options, cap console, cap disk, cap process),
     "holes" => holes.command(options, cap console, cap disk, cap process),
     "edit" => edit.command(options, cap console, cap disk, cap process),
     "fix" => fix.command(options, cap console, cap disk, cap process),
