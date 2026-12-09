@@ -1,0 +1,7 @@
+//! What numbers.h doesn't say: the contracts of its functions.
+
+extern c fn abs(value: s32) -> s32 where it >= 0
+
+extern c fn labs(value: s64) -> s64
+  requires value > -9223372036854775807
+  ensures it >= 0

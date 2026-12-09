@@ -1,0 +1,9 @@
+//! Contracts a c_bindings module writes after an extern's result, on its line or the lines after (SPEC.md 11.1): the capability's methods carry them.
+
+use std.io.Console
+use numbers.Numbers
+
+fn main(cap console: Console, cap numbers: Numbers) {
+  console.print(f"abs {numbers.abs(value: -3)}")
+  console.print(f"labs {numbers.labs(value: -4)}")
+}
