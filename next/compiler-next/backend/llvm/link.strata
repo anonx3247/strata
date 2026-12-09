@@ -89,7 +89,7 @@ fn linking_folder(_output: String) -> String {
   _output + ".linking"
 }
 
-/// The LLVM module at `llvm_path` through `always_on_passes` with `opt`, as `llvm_path.bc`, then compiled by the `llc` beside `opt` to the object `llvm_path.o`, with no pass of its own (`-O0`); a problem, or "".
+/// The LLVM module at `llvm_path` through `always_on_passes` with `opt`, as `llvm_path.bc`, then compiled by the `llc` beside `opt` to the object `llvm_path.o`, with no pass of its own (`-O0`) and LLVM's fast instruction selector; a problem, or "".
 fn object_of(opt, llvm_path: String, cap process: Process) -> String {
   passed := llvm_path + ".bc"
   match process.run(
@@ -112,6 +112,8 @@ fn object_of(opt, llvm_path: String, cap process: Process) -> String {
     program: beside(program: opt, name: "llc"),
     arguments: [
       "-O0",
+      "-global-isel=0",
+      "-fast-isel",
       "--frame-pointer=all",
       "--relocation-model=pic",
       "-filetype=obj",
