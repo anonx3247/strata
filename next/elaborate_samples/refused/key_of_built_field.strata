@@ -1,0 +1,9 @@
+// expect: has no key until its type is made
+let BUILT: Bool = built_key_read()
+
+/// Reads the key of a field the program built.
+fn built_key_read() -> Bool {
+  f := Field { name: "x", type_: Int, public: true }
+  g := Field { name: "y", type_: Int, public: true }
+  f.key == g.key
+}

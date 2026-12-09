@@ -1,0 +1,9 @@
+// expect: `key` holds a `Type`, `Field`, `Kind` or `Key`, a value only while compiling
+type Point = { x: Int }
+
+type Holder = { key: Key }
+
+fn main() {
+  t := Point
+  _ := Holder { key: t.key }
+}

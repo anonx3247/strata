@@ -533,7 +533,15 @@ fn evaluate(mut e: Evaluation, expression: Expression, start: usize) -> Flow {
         TypeValue(read) => type_read(e, read, field),
         _ => match field_of(record: found, field) {
           Some(value) => Gave(value),
-          None => Stopped(NotYet { what: "a field left to its default" }),
+          None => if is_key_field(e, field) {
+            Stopped(
+              Panicked {
+                what: "this `Field` was built by the program, and has no key until its type is made (SPEC.md 12.10)",
+              },
+            )
+          } else {
+            Stopped(NotYet { what: "a field left to its default" })
+          },
         },
       },
       other => other,
@@ -817,7 +825,7 @@ fn record(
       match evaluate(mut e, expression: given, start: starts.get(0) or 0) {
         Gave(found) => match found.form {
           RecordValue { fields: copied } => {
-            values = copied
+            values = without_key(e, fields: copied)
           },
           _ => return Stopped(
             NotYet { what: "an update of a value that is not a record" },
@@ -1757,6 +1765,17 @@ fn contract_method(
       }
     }
   }
+  if core_key(index: e.index, module: "ops", name: "Eq") == Some(implemented)
+    && (name == "eq" || name == "ne") {
+    match values.get(1) {
+      Some(other) => return truth_value(
+        e,
+        true_: same(left: receiver, right: other) == (name == "eq"),
+        type_: None,
+      ),
+      None => {},
+    }
+  }
   if has_body {
     run_function(mut e, home, arguments, values)
   } else {
@@ -1975,6 +1994,12 @@ fn type_read(e: Evaluation, read: Expression, field: Key) -> Flow {
       NotYet { what: "a read of a type applied to arguments" },
     ),
   }
+  if declared_name_of(e, key: field) == "key" {
+    return match key_value(e, key) {
+      Ok(given) => Gave(given),
+      Err(reason) => Stopped(reason),
+    }
+  }
   value := match entry_of(index: e.index, key) {
     Some(entry) => match entry {
       TypeEntry { module, definition, .. } => match definition.form {
@@ -2014,20 +2039,26 @@ fn fields_of_type(
     Some(found) => found.names,
     None => return NotYet { what: "a type's module the program does not hold" },
   }
+  key_field := view_key_field(e)!
   mut values: []Value = []
   match value.form {
     RecordType { fields, .. } => {
       for field in fields {
+        read := core_record(
+          e,
+          name: "Field",
+          values: [
+            core_text(e, text_: names.get(field.id) or ""),
+            Value { type_: type_of_types(e), form: TypeValue(field.type_) },
+            truth_value_of(e, true_: field.public),
+          ],
+        )!
         mut values.push(
-          core_record(
-            e,
-            name: "Field",
-            values: [
-              core_text(e, text_: names.get(field.id) or ""),
-              Value { type_: type_of_types(e), form: TypeValue(field.type_) },
-              truth_value_of(e, true_: field.public),
-            ],
-          )!,
+          with_key(
+            read,
+            key_field,
+            key: key_value(e, key: Key { module, id: field.id })!,
+          ),
         )
       }
     },
@@ -2141,7 +2172,19 @@ fn core_record(
   name: String,
   values: []Value,
 ) -> Value ! Unevaluated {
-  type_ := core_type(e, name)!
+  core_record_in(e, module: "types", name, values)
+}
+
+/// A value of the record core's module `module` declares as `name`, its fields given in their written order.
+fn core_record_in(
+  e: Evaluation,
+  module, name: String,
+  values: []Value,
+) -> Value ! Unevaluated {
+  type_ := match core_key(index: e.index, module, name) {
+    Some(key) => Expression { type_: type_of_types(e), form: Global { key } },
+    None => return NotYet { what: f"core's `{name}`" },
+  }
   key := match type_.form {
     Global { key } => key,
     _ => return NotYet { what: f"core's `{name}`" },
@@ -2459,9 +2502,10 @@ pub fn items_known(index: Index, value: Value) -> []Value ! Unevaluated {
 pub fn is_compile_time_type(index: Index, type_: Expression) -> Bool {
   match type_.form {
     Global { key } => key.module.package == "core"
-      && ["Type", "TypeView", "Kind", "Field", "Record", "Sum"].any(
+      && (["Type", "TypeView", "Kind", "Field", "Record", "Sum"].any(
         name -> core_key(index, module: "types", name) == Some(key),
-      ),
+      )
+        || core_key(index, module: "keys", name: "Key") == Some(key)),
     TypeApplication { generic, arguments } => is_compile_time_type(
       index,
       type_: generic,
@@ -2508,5 +2552,114 @@ pub fn value_text(value: Value) -> String {
       + "]",
     TypeValue(type_) => type_key(type_),
     LambdaValue { lambda, start, .. } => f"lambda{start}:{type_key(lambda)}",
+  }
+}
+
+/// A key as a value of core's `Key` (SPEC.md 3.1, 12.10): its module's package and path, and its id.
+fn key_value(e: Evaluation, key: Key) -> Value ! Unevaluated {
+  text_type := match core_key(index: e.index, module: "text", name: "String") {
+    Some(found) => Expression {
+      type_: type_of_types(e),
+      form: Global { key: found },
+    },
+    None => return NotYet { what: "core's `String`" },
+  }
+  path := [core_text(e, text_: part) for part in key.module.path]
+  list_type := match core_key(
+    index: e.index,
+    module: "collections",
+    name: "List",
+  ) {
+    Some(found) => Expression {
+      type_: type_of_types(e),
+      form: TypeApplication {
+        generic: Expression {
+          type_: type_of_types(e),
+          form: Global { key: found },
+        },
+        arguments: [text_type],
+      },
+    },
+    None => return NotYet { what: "core's `List`" },
+  }
+  module := core_record_in(
+    e,
+    module: "keys",
+    name: "ModulePath",
+    values: [
+      core_text(e, text_: key.module.package),
+      Value { type_: list_type, form: ListValue(path) },
+    ],
+  )!
+  id_type := match core_key(index: e.index, module: "keys", name: "Id") {
+    Some(found) => Expression {
+      type_: type_of_types(e),
+      form: Global { key: found },
+    },
+    None => return NotYet { what: "core's `Id`" },
+  }
+  core_record_in(
+    e,
+    module: "keys",
+    name: "Key",
+    values: [module, Value { type_: id_type, form: IntegerValue(key.id) }],
+  )
+}
+
+/// The key of `TypeView`'s field `key`: a `Field` read from a type holds its key under it, which `f.key` reads (SPEC.md 12.10).
+fn view_key_field(e: Evaluation) -> Key ! Unevaluated {
+  view := match core_key(index: e.index, module: "types", name: "TypeView") {
+    Some(found) => found,
+    None => return NotYet { what: "core's `TypeView`" },
+  }
+  match entry_of(index: e.index, key: view) {
+    Some(entry) => match entry {
+      TypeEntry { definition, .. } => match definition.form {
+        TypeDefinition { value, .. } => match value.form {
+          RecordType { fields, .. } => {
+            for field in fields {
+              found := Key { module: view.module, id: field.id }
+              if declared_name_of(e, key: found) == "key" {
+                return found
+              }
+            }
+          },
+          _ => (),
+        },
+        _ => (),
+      },
+      _ => (),
+    },
+    None => (),
+  }
+  NotYet { what: "core's `TypeView.key`" }
+}
+
+/// A `Field` value read from a type, holding its key.
+fn with_key(read: Value, key_field: Key, key: Value) -> Value {
+  match read.form {
+    RecordValue { fields } => Value {
+      type_: read.type_,
+      form: RecordValue {
+        fields: with_field(fields, field: key_field, value: key),
+      },
+    },
+    _ => read,
+  }
+}
+
+/// A record's fields without the key a `Field` read from a type holds: an update of such a field is a field the program built.
+fn without_key(e: Evaluation, fields: []FieldOfValue) -> []FieldOfValue {
+  match view_key_field(e) {
+    Ok(key_field) => fields.filter(item -> item.field != key_field),
+    Err(_) => fields,
+  }
+}
+
+/// Whether a field is `TypeView`'s `key`, read on a `Field`.
+fn is_key_field(e: Evaluation, field: Key) -> Bool {
+  match view_key_field(e) {
+    Ok(found) => found == field,
+    Err(_) => false,
   }
 }

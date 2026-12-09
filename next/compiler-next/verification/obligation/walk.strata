@@ -3233,7 +3233,7 @@ fn types_reached(walk: Walk, from: Key) -> []Key {
   mut reached: []Key = []
   mut waiting := keys_of_definition(walk, key: from)
   while waiting.len() > 0 {
-    next := mut waiting.pop() or { break }
+    next := mut waiting.pop() or break
     if reached.contains(next) {
       continue
     }

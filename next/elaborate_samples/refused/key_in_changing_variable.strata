@@ -1,0 +1,9 @@
+// expect: a `Type`, `Field`, `Kind` or `Key` is a value only while compiling
+type Point = { x: Int }
+
+fn main() {
+  t := Point
+  mut key := t.key
+  key = t.key
+  _ := key
+}
