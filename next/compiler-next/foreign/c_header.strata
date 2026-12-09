@@ -1675,7 +1675,7 @@ type CrossingSignature = {
   length_ties: []String,
 }
 
-/// The signature a C function crosses with (a pointer to a pointer as a parameter is a `mut` `Ptr`, the pointer C writes there), None when it is variadic, its name is the compiler's (`_` first), or a parameter or its result doesn't cross. A function of one parameter takes it positionally.
+/// The signature a C function crosses with (a pointer to a pointer as a parameter is a `mut` `Ptr`, the pointer C writes there; a handle is passed with `cap`, SPEC.md 11.2), None when it is variadic, its name is the compiler's (`_` first), or a parameter or its result doesn't cross. A function of one parameter takes it positionally.
 fn crossing_signature(
   name: String,
   parameters: []CParameter,
@@ -1760,6 +1760,8 @@ fn crossing_signature(
       || plain.pointers == 1 && records.contains(plain.base)
       || element is Some(_) && element != Some("String") && !plain.constant {
       "mut "
+    } else if plain.pointers == 1 && handles.contains(plain.base) {
+      "cap "
     } else {
       ""
     })

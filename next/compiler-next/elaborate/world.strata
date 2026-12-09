@@ -486,7 +486,7 @@ pub fn named_capability(world: World, capability, key: Key) -> Bool {
   false
 }
 
-/// Records, for every contract and named type of the world, whether it is a capability's (`contract_under_capability`, `named_capability`), each looked into once.
+/// Records, for every contract and named type of the world, whether it is a capability's (`contract_under_capability`, `named_capability`, a handle), each looked into once.
 pub fn record_capability_types(mut _world: World, capability: Key) {
   mut contracts: Dict[Key, Bool] = Dict {}
   for key in _world.contracts.keys() {
@@ -513,7 +513,25 @@ pub fn record_capability_types(mut _world: World, capability: Key) {
       _ => (),
     }
   }
+  for (key, info) in _world.types.items() {
+    if is_handle_shape(world: _world, shape: info.shape) {
+      mut types.insert(key, value: true)
+    }
+  }
   _world.capability_types = types
+}
+
+/// Whether a type's shape is a handle's, `distinct type H = Ptr` over core's `Ptr` (SPEC.md 11.2): a foreign object's handle is a capability.
+pub fn is_handle_shape(world: World, shape: TypeShape) -> Bool {
+  match shape {
+    DistinctShape { underlying: TypeNamed { key, .. } } => key.module.package
+      == "core"
+      && match world.types.get(key) {
+        Some(info) => info.name == "Ptr",
+        None => false,
+      },
+    _ => false,
+  }
 }
 
 /// Rebuilds the tables that find methods and impls by name and by contract.
