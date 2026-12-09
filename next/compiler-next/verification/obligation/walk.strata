@@ -180,6 +180,8 @@ pub type Walk = {
   pub relied_on: []String,
   pub first_of_definition: Int,
   pub made_unknowns: Int,
+  /// The range of each unknown of a machine integer type made in the definition being walked: a fact of every obligation, for a value of such a type is in its range.
+  pub unknown_ranges: [](Int, Fact),
   /// The methods the impls give for each trait method, by the trait's key and the method's name; filled when first asked.
   pub impl_methods: Dict[String, []String],
   pub impl_methods_listed: Bool,
@@ -284,6 +286,7 @@ pub fn start_walk(packages: []Package, hashing: Bool) -> Walk {
     relied_on: [],
     first_of_definition: 0,
     made_unknowns: 0,
+    unknown_ranges: [],
     impl_methods: Dict {},
     impl_methods_listed: false,
     gaps: Dict {},
@@ -732,7 +735,44 @@ fn result_unknown(
     Some(declared) => sort_of(logic: mut walk.logic, type_: declared),
     None => BooleanSort,
   }
-  fresh(mut walk, frame, node, role, sort)
+  term := fresh(mut walk, frame, node, role, sort)
+  note_range(mut walk, frame, term, of: expression)
+  term
+}
+
+/// Notes the range of an unknown of a machine integer type, the type of `of`, among the facts of every obligation of the definition.
+fn note_range(mut walk: Walk, frame: Frame, term: Int, of: Expression) {
+  if sort_at(walk, term) != IntegerSort {
+    return
+  }
+  match machine_integer_of(walk, expression: of) {
+    Some(kind) => {
+      (origin, claim, _) := range_claim(mut walk, kind, value: term)
+      mut walk.unknown_ranges.push(
+        (term, Fact { origin, stamp: frame.stamp, term: claim }),
+      )
+    },
+    None => (),
+  }
+}
+
+/// The place written for each local a loop's body assigns, by the local's binder: its type is the local's.
+fn assigned_places(_node: Node, mut found: Dict[Int, Expression]) {
+  match _node {
+    StatementNode(statement) => match statement {
+      Assign { place, .. } => match place.form {
+        Local { binder } => {
+          mut found.insert(key: binder.to_int(), value: place)
+        },
+        _ => (),
+      },
+      _ => (),
+    },
+    _ => (),
+  }
+  for child in children(_node) {
+    assigned_places(child, mut found)
+  }
 }
 
 /// An operator applied, or the unknown of its node when its sorts don't fit.
@@ -899,6 +939,17 @@ fn oblige(
     return
   }
   mut held := frame.facts
+  if walk.unknown_ranges.len() > 0 {
+    marks := smt_terms.reached(
+      terms: walk.logic.terms,
+      roots: [goal, frame.guard] + [fact.term for fact in held],
+    )
+    for (unknown_term, range) in walk.unknown_ranges {
+      if 0 <= unknown_term < marks.len().to_int() && marks[unknown_term] {
+        mut held.push(range)
+      }
+    }
+  }
   if frame.guard != walk.yes {
     mut held.push(
       Fact { origin: PathNode { node }, stamp: frame.code, term: frame.guard },
@@ -4102,6 +4153,8 @@ fn run_loop(
   }
   mut changed: []Int = []
   changed_locals(walk, node: StatementNode(statement), found: mut changed)
+  mut places: Dict[Int, Expression] = Dict {}
+  assigned_places(StatementNode(statement), found: mut places)
   for binder in changed {
     match frame.env.get(binder) {
       Some(current) => {
@@ -4113,6 +4166,10 @@ fn run_loop(
           role: f"in pass {binder}",
           sort,
         )
+        match places.get(binder) {
+          Some(place) => note_range(mut walk, frame, term: any_pass, of: place),
+          None => (),
+        }
         mut frame.env.insert(key: binder, value: any_pass)
       },
       None => (),
@@ -4312,6 +4369,10 @@ fn run_loop(
           role: f"after the loop {binder}",
           sort,
         )
+        match places.get(binder) {
+          Some(place) => note_range(mut walk, frame, term: after, of: place),
+          None => (),
+        }
         mut frame.env.insert(key: binder, value: after)
       },
       None => (),
@@ -4649,6 +4710,7 @@ pub fn walk_function(mut walk: Walk, placed: Placed) {
   first := 0
   walk.first_of_definition = first
   walk.made_unknowns = 0
+  walk.unknown_ranges = []
   mut relied := walk.relied_on
   walk.relied_on = []
   mut frame := Frame {

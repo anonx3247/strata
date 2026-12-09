@@ -1682,10 +1682,12 @@ fn hashed(_text: String) -> HashedText {
   mut at: usize = 0
   count := _text.byte_len()
   step := multiplier()
-  while at + 8 <= count {
+  while at + 8 <= count
+    invariant at <= count {
     mut word := _text.word_at(at)
     mut within: usize = 0
-    while within < 8 {
+    while within < 8
+      invariant within <= 8 {
       hash = hash.wrapping_mul(step).wrapping_add(usize(word & 255))
       power = power.wrapping_mul(step)
       word = word >> 8
@@ -1693,7 +1695,8 @@ fn hashed(_text: String) -> HashedText {
     }
     at += 8
   }
-  while at < count {
+  while at < count
+    invariant at <= count {
     hash = hash.wrapping_mul(step).wrapping_add(usize(_text.byte_at(at)))
     power = power.wrapping_mul(step)
     at += 1
