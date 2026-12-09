@@ -99,7 +99,6 @@ use syntax.tree.{
   Old,
   Mock,
 }
-use parallel.spread.spread
 use syntax.program.{Package, Problem}
 use storage.hashes.definitions_hash
 use bytes.sha256.hexadecimal
@@ -11046,7 +11045,7 @@ fn lower_instance(mut _l: Lowering, instance: Instance) {
   }
 }
 
-/// Lowers the instances asked for, in waves: each wave's instances lowered apart from what the waves before found, spread over the carriers (`spread`), then merged in their order, which asks for the next wave's in the order lowering them one by one would.
+/// Lowers the instances asked for, in waves: each wave's instances lowered apart from what the waves before found, one after another (spread over the carriers once a task's result holding a block of the wave is copied: BUGS.md), then merged in their order, which asks for the next wave's in the order lowering them one by one would.
 fn lower_pending(mut _l: Lowering) {
   mut position: usize = 0
   while position < _l.pending.len() {
@@ -11069,7 +11068,11 @@ fn lower_pending(mut _l: Lowering) {
       layouts: Dict {},
       made: Set {},
     }
-    for lowered in spread(context, items: wave, work: lower_apart) {
+    for lowered in [lower_apart(
+      context,
+      position: at,
+      instance,
+    ) for (at, instance) in wave.enumerate()] {
       merge_lowered(l: mut _l, lowered)
     }
   }
