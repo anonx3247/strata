@@ -57,7 +57,6 @@ use syntax.tree.{
   Plain,
   Mutable,
   Capability,
-  AtComptime,
   FieldValue,
   Statement,
   Bind,
@@ -134,7 +133,6 @@ use syntax.written.{
   WrittenFrozen,
   WrittenMock,
   WrittenOld,
-  WrittenComptime,
   WrittenRecordType,
   WrittenTupleType,
   WrittenSumType,
@@ -1731,13 +1729,6 @@ pub fn type_node(mut state: State, written: WrittenExpression) -> Typed {
           ),
         }
         id := remember_structural(mut state, position: parameter.position, name)
-        if parameter.mode == AtComptime {
-          not_built(
-            mut state,
-            position: parameter.position,
-            what: "a `comptime` parameter",
-          )
-        }
         mut nodes.push(
           Parameter {
             id: id,
@@ -2655,7 +2646,6 @@ fn infer_form(
         type_: typed.type_,
       }
     },
-    WrittenComptime { .. } => unbuilt(mut state, position, what: "`comptime`"),
     WrittenRecordType { .. } => refuse(
       mut state,
       position,
@@ -4342,10 +4332,6 @@ fn check_mark(
           message: f"`{name}` is neither a `mut` nor a `cap` parameter: write this argument with no mark",
         )
       }
-      None
-    },
-    AtComptime => {
-      not_built(mut state, position, what: "a `comptime` parameter")
       None
     },
   }
@@ -6621,10 +6607,7 @@ fn statement_node(mut state: State, written: WrittenStatement) -> Statement {
         body: looped.expression,
       }
     },
-    WrittenFor { pattern, iterable, invariants, decreases_: decreasing, unrolled, body } => {
-      if unrolled {
-        not_built(mut state, position, what: "`comptime for`")
-      }
+    WrittenFor { pattern, iterable, invariants, decreases_: decreasing, body } => {
       mark := state.locals.len()
       size: usize = bind_size(mut state, written: pattern) or {
         report(
@@ -6688,7 +6671,7 @@ fn statement_node(mut state: State, written: WrittenStatement) -> Statement {
         iterable: source.expression,
         invariants: stored_invariants,
         decreases_: stored_decreasing,
-        unrolled,
+        unrolled: false,
         body: looped.expression,
       }
     },

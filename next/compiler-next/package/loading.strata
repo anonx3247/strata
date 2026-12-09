@@ -3,7 +3,7 @@
 //! by its name (SPEC.md 3.1), and what a module's file holds made from a
 //! loaded module.
 
-use syntax.tree.{Module, ModulePath, Key, Expression, Comptime, Unfold}
+use syntax.tree.{Module, ModulePath, Key, Expression, Unfold}
 use syntax.program.{
   WrittenPackage,
   WrittenPackageModule,
@@ -479,8 +479,7 @@ pub fn stamps_hold(mut stamps: Stamps, checks: []Check) -> Bool {
 }
 
 /// Adds the keys whose bodies a check of the node relies on (SPEC.md 4.7):
-/// the functions an `unfold` names, and every key a `comptime` expression
-/// names, since it is evaluated.
+/// the functions an `unfold` names.
 fn add_body_named(mut found: Dict[Key, Bool], node: Node) {
   match node {
     StatementNode(Unfold { functions }) => {
@@ -488,27 +487,10 @@ fn add_body_named(mut found: Dict[Key, Bool], node: Node) {
         mut found.insert(key, value: true)
       }
     },
-    ExpressionNode(expression) => match expression.form {
-      Comptime { value } => add_every_key(
-        mut found,
-        node: ExpressionNode(value),
-      ),
-      _ => (),
-    },
     _ => (),
   }
   for child in children(node) {
     add_body_named(mut found, node: child)
-  }
-}
-
-/// Adds every key named at and below a node.
-fn add_every_key(mut found: Dict[Key, Bool], node: Node) {
-  for key in own_keys(node) {
-    mut found.insert(key, value: true)
-  }
-  for child in children(node) {
-    add_every_key(mut found, node: child)
   }
 }
 
@@ -552,8 +534,7 @@ pub fn interface_modules(_module: Module) -> []ModulePath {
 
 /// What each definition of a module relies on (SPEC.md 4.7): the
 /// definitions, of any module, that declare the keys its nodes and their
-/// types name, sorted by key, each on its body when an `unfold` or a
-/// `comptime` evaluation reads it; and the stamp, the hash of their hashes
+/// types name, sorted by key, each on its body when an `unfold` reads it; and the stamp, the hash of their hashes
 /// in that order: a body dependency's code hash, any other's interface hash.
 pub fn checks_of(mut stamps: Stamps, member: PackageModule) -> []Check {
   mut checks: []Check = []

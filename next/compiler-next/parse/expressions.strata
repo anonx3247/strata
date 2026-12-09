@@ -80,7 +80,6 @@ use syntax.written.{
   WrittenFrozen,
   WrittenMock,
   WrittenOld,
-  WrittenComptime,
   WrittenHole,
   WrittenConflict,
   WrittenArgument,
@@ -231,7 +230,6 @@ use syntax.token.{
   KeywordBy,
   KeywordCalc,
   KeywordCap,
-  KeywordComptime,
   KeywordCompute,
   KeywordContinue,
   KeywordDbg,
@@ -326,7 +324,6 @@ use syntax.tree.{
   Mutable,
   Capability,
   ParameterMode,
-  AtComptime,
   Procedure,
   Arithmetic,
   Nonlinear,
@@ -906,10 +903,6 @@ fn parse_keyword_form(
     }
   } else if word == KeywordBreak || word == KeywordContinue {
     parse_jump(mut p)
-  } else if word == KeywordComptime {
-    advance(mut p)
-    value := parse_postfix(mut p, mark: Unmarked)!
-    expression(position, form: WrittenComptime { value })
   } else if word == KeywordOld {
     advance(mut p)
     value := parse_postfix(mut p, mark: Unmarked)!
@@ -1079,7 +1072,6 @@ pub fn starts_expression(_p: Parser) -> Bool {
       KeywordReturn,
       KeywordBreak,
       KeywordContinue,
-      KeywordComptime,
       KeywordOld,
       KeywordAwait,
       KeywordSpawn,
@@ -1920,7 +1912,7 @@ fn parse_function_type(mut _p: Parser) -> WrittenExpression ! ParseError {
   mut parameters: []WrittenParameter = []
   while !at_punctuation(p: _p, mark: MarkCloseParenthesis) {
     at := here(_p)
-    mode := parse_mode(p: mut _p, with_comptime: false)
+    mode := parse_mode(p: mut _p)
     mut given := f"_{parameters.len()}"
     if identifier_ahead(p: _p, offset: 0)
       && punctuation_ahead(p: _p, offset: 1, mark: MarkColon) {
@@ -1951,13 +1943,11 @@ fn parse_function_type(mut _p: Parser) -> WrittenExpression ! ParseError {
 }
 
 /// The mode a keyword before a parameter gives it.
-fn parse_mode(mut p: Parser, with_comptime: Bool) -> ParameterMode {
+fn parse_mode(mut p: Parser) -> ParameterMode {
   if accept_keyword(mut p, word: KeywordMut) {
     Mutable
   } else if accept_keyword(mut p, word: KeywordCap) {
     Capability
-  } else if with_comptime && accept_keyword(mut p, word: KeywordComptime) {
-    AtComptime
   } else {
     Plain
   }
@@ -2050,7 +2040,7 @@ pub fn parse_parameters(mut _p: Parser) -> []WrittenParameter ! ParseError {
     if at_keyword(p: _p, word: KeywordSelf)
       || at_keyword(p: _p, word: KeywordMut)
         && keyword_ahead(p: _p, offset: 1, word: KeywordSelf) {
-      mode := parse_mode(p: mut _p, with_comptime: false)
+      mode := parse_mode(p: mut _p)
       advance(mut _p)
       group = grouped_parameters(
         names: [GroupedName { position, name: "self" }],
@@ -2061,7 +2051,7 @@ pub fn parse_parameters(mut _p: Parser) -> []WrittenParameter ! ParseError {
         default: None,
       )
     } else {
-      mode := parse_mode(p: mut _p, with_comptime: true)
+      mode := parse_mode(p: mut _p)
       mut names: []GroupedName = []
       loop {
         at := here(_p)
@@ -2630,10 +2620,7 @@ fn parse_statement_form(mut _p: Parser) -> WrittenStatementForm ! ParseError {
     body := parse_block(mut _p)!
     return WrittenWhile { condition, invariants, decreases_: decreasing, body }
   }
-  if at_keyword(p: _p, word: KeywordFor)
-    || at_keyword(p: _p, word: KeywordComptime)
-      && keyword_ahead(p: _p, offset: 1, word: KeywordFor) {
-    unrolled := accept_keyword(p: mut _p, word: KeywordComptime)
+  if at_keyword(p: _p, word: KeywordFor) {
     advance(mut _p)
     was := _p.head
     _p.head = true
@@ -2648,7 +2635,6 @@ fn parse_statement_form(mut _p: Parser) -> WrittenStatementForm ! ParseError {
       iterable,
       invariants,
       decreases_: decreasing,
-      unrolled,
       body,
     }
   }

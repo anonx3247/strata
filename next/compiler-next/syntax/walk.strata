@@ -34,7 +34,6 @@ use syntax.tree.{
   Break,
   Calc,
   Call,
-  Comptime,
   Conflict,
   Constant,
   Construct,
@@ -553,7 +552,6 @@ fn map_expression(
     AnyValue => AnyValue,
     Mock { mocked } => Mock { mocked: through(change, item: mocked) },
     Old { value } => Old { value: through(change, item: value) },
-    Comptime { value } => Comptime { value: through(change, item: value) },
     RecordType { fields, open } => {
       changed := through_all(change, items: fields)
       RecordType { fields: changed, open }
@@ -939,7 +937,6 @@ fn expression_children(_expression: Expression) -> []Node {
     AnyValue => [],
     Mock { mocked, .. } => [ExpressionNode(mocked)],
     Old { value } => [ExpressionNode(value)],
-    Comptime { value } => [ExpressionNode(value)],
     RecordType { fields, .. } => [item.node() for item in fields],
     TupleType { elements } => [item.node() for item in elements],
     Named { inner, .. } => [ExpressionNode(inner)],

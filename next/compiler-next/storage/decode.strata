@@ -53,7 +53,6 @@ use syntax.tree.{
   AnyValue,
   Mock,
   Old,
-  Comptime,
   RecordType,
   TupleType,
   Named,
@@ -115,7 +114,6 @@ use syntax.tree.{
   Plain,
   Mutable,
   Capability,
-  AtComptime,
   Variance,
   Covariant,
   Contravariant,
@@ -962,10 +960,10 @@ fn read_node(mut _reader: Reader) -> Bool ! DecodeError {
   if tag <= 8 {
     definition := read_definition(reader: mut _reader, tag)!
     mut _reader.stack.push(DefinitionNode(definition))
-  } else if tag >= 16 && tag <= 63 || tag == 79 {
-    flags := if tag == 25 || tag == 32 || tag == 43 || tag == 59 {
+  } else if tag >= 16 && tag <= 62 || tag == 79 {
+    flags := if tag == 25 || tag == 32 || tag == 42 || tag == 58 {
       take_flags(reader: mut _reader, bits_: 1)!
-    } else if tag == 53 {
+    } else if tag == 52 {
       take_flags(reader: mut _reader, bits_: 3)!
     } else {
       0
@@ -1640,7 +1638,7 @@ fn read_expression(
   if tag == 35 {
     return Continue
   }
-  if tag == 36 || tag == 37 || tag == 38 || tag == 58 {
+  if tag == 36 || tag == 37 || tag == 38 || tag == 57 {
     right := pop_expression(mut reader)!
     left := pop_expression(mut reader)!
     if tag == 36 {
@@ -1668,104 +1666,100 @@ fn read_expression(
     return Old { value }
   }
   if tag == 42 {
-    value := pop_expression(mut reader)!
-    return Comptime { value }
-  }
-  if tag == 43 {
     count := take(mut reader)!
     fields := pop_fields(mut reader, count)!
     return RecordType { fields, open: flag(flags, index: 0) }
   }
-  if tag == 44 {
+  if tag == 43 {
     count := take(mut reader)!
     elements := pop_expressions(mut reader, count)!
     return TupleType { elements }
   }
-  if tag == 45 {
+  if tag == 44 {
     id := take_declared(mut reader)!
     inner := pop_expression(mut reader)!
     return Named { id, inner }
   }
-  if tag == 46 {
+  if tag == 45 {
     id := take_declared(mut reader)!
     return Atom { id }
   }
-  if tag == 47 {
+  if tag == 46 {
     count := take(mut reader)!
     members := pop_expressions(mut reader, count)!
     return SumType { members }
   }
-  if tag == 48 {
+  if tag == 47 {
     count := take(mut reader)!
     result := pop_expression(mut reader)!
     parameters := pop_parameters(mut reader, count)!
     return FunctionType { parameters, result }
   }
-  if tag == 49 {
+  if tag == 48 {
     predicate := pop_expression(mut reader)!
     base := pop_expression(mut reader)!
     return Refinement { base, predicate }
   }
-  if tag == 50 {
+  if tag == 49 {
     count := take(mut reader)!
     arguments := pop_expressions(mut reader, count)!
     generic := pop_expression(mut reader)!
     return TypeApplication { generic, arguments }
   }
-  if tag == 51 {
+  if tag == 50 {
     count := take(mut reader)!
     choices := pop_expressions(mut reader, count)!
     return Hole { choices }
   }
-  if tag == 52 {
+  if tag == 51 {
     body := pop_expression(mut reader)!
     return Scope { body }
   }
-  if tag == 53 {
+  if tag == 52 {
     task := pop_expression(mut reader)!
     on := pop_optional(mut reader, present: flag(flags, index: 2))!
     stack := pop_optional(mut reader, present: flag(flags, index: 1))!
     return Spawn { supervised_: flag(flags, index: 0), stack, on, task }
   }
-  if tag == 54 {
+  if tag == 53 {
     tasks := pop_expression(mut reader)!
     return Await { tasks }
   }
-  if tag == 55 {
+  if tag == 54 {
     count := take(mut reader)!
     arms := pop_select_arms(mut reader, count)!
     return Select { arms }
   }
-  if tag == 56 {
+  if tag == 55 {
     count := take(mut reader)!
     arms := pop_race_arms(mut reader, count)!
     return Race { arms }
   }
-  if tag == 57 {
+  if tag == 56 {
     mocked := pop_expression(mut reader)!
     return Mock { mocked }
   }
-  if tag == 59 {
+  if tag == 58 {
     count := take(mut reader)!
     body := pop_expression(mut reader)!
     size := pop_optional(mut reader, present: flag(flags, index: 0))!
     inputs := pop_expressions(mut reader, count)!
     return Arena { inputs, size, body }
   }
-  if tag == 60 {
+  if tag == 59 {
     count := take(mut reader)!
     body := pop_expression(mut reader)!
     bindings := pop_patterns(mut reader, count)!
     inputs := pop_expressions(mut reader, count)!
     return Frozen { inputs, bindings, body }
   }
-  if tag == 61 {
+  if tag == 60 {
     return It
   }
-  if tag == 62 {
+  if tag == 61 {
     return SelfValue
   }
-  if tag == 63 {
+  if tag == 62 {
     value := pop_expression(mut reader)!
     return Move { value }
   }
@@ -2222,8 +2216,6 @@ fn take_mode(mut _reader: Reader) -> ParameterMode ! DecodeError {
     Mutable
   } else if position == 2 {
     Capability
-  } else if position == 3 {
-    AtComptime
   } else {
     refused(
       reader: _reader,

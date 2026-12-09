@@ -97,7 +97,6 @@ type Expression =
   | Mock { _contract: Expression }
   // contracts and compile time
   | Old { value: Expression }
-  | Comptime { value: Expression }
   // types
   | RecordType { fields: List[Field], open: Bool }
   | TupleType { elements: List[Expression] }

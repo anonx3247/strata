@@ -61,12 +61,10 @@ use syntax.sugar.{
 use syntax.token.{
   Token,
   ModuleDocToken,
-  FormatStringToken,
   KeywordAs,
   KeywordAssumed,
   KeywordBlocking,
   KeywordBy,
-  KeywordComptime,
   KeywordContract,
   KeywordDecreases,
   KeywordDerive,
@@ -120,7 +118,6 @@ use syntax.written.{
   WrittenExpression,
   WrittenRefinement,
   WrittenAnd,
-  WrittenComptime,
   WrittenTupleType,
   WrittenParameter,
   WrittenFunction,
@@ -982,7 +979,7 @@ fn language_at(_p: Parser) -> ForeignLanguage? {
   }
 }
 
-/// `let name: T = literal`, or `= comptime e`.
+/// `let name: T = e`, its value evaluated while compiling (SPEC.md 6.7).
 fn parse_constant(mut _p: Parser) -> Named ! ParseError {
   pass_keyword(p: mut _p, word: KeywordLet)!
   given := expect_identifier(p: mut _p, what: "a constant's name")!
@@ -990,16 +987,6 @@ fn parse_constant(mut _p: Parser) -> Named ! ParseError {
   declared := parse_type(mut _p)!
   pass_punctuation(p: mut _p, mark: MarkAssign)!
   position := here(_p)
-  if accept_keyword(p: mut _p, word: KeywordComptime) {
-    computed := parse_expression_here(mut _p)!
-    return Named {
-      name: given,
-      form: WrittenConstant {
-        type_: declared,
-        value: expression(position, form: WrittenComptime { value: computed }),
-      },
-    }
-  }
   negative := accept_punctuation(p: mut _p, mark: MarkMinus)
   token := peek(_p)
   if negative && !is_number(token) {
@@ -1010,13 +997,10 @@ fn parse_constant(mut _p: Parser) -> Named ! ParseError {
       advance(mut _p)
       literal
     },
-    None => if token.kind is FormatStringToken(_) {
-      parse_expression_here(mut _p)!
+    None => if negative {
+      return unexpected(p: _p, expected: "a number")
     } else {
-      return unexpected(
-        p: _p,
-        expected: "a literal, or `comptime` and an expression",
-      )
+      parse_expression_here(mut _p)!
     },
   }
   value := if negative {
