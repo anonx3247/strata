@@ -360,6 +360,55 @@ SOURCE
   rm -rf "$scratch"
 }
 
+# release_replays_dependency: a program built with `--check-invariants`
+# whose dependency `bounds` has proofs of its own: `build --release --certify`
+# writes them into the certificate with the invariants recorded, and
+# check-certificate builds the same bytes again and replays the dependency's
+# proofs on the dependency's code (SPEC.md 8.8).
+release_replays_dependency() {
+  local scratch folder
+  scratch=$(mktemp -d) || return 1
+  folder="$scratch/app"
+  mkdir -p "$folder/bounds"
+  printf '[package]\nname = "app"\n\n[dependencies]\nbounds = { path = "bounds" }\n' > "$folder/strata.toml"
+  printf '[package]\nname = "bounds"\n' > "$folder/bounds/strata.toml"
+  cat > "$folder/bounds/bounds.strata" <<'SOURCE'
+//! A loop with an invariant, and an assert the solver proves.
+
+/// The sum of 0 up to `n`, at least `n`.
+pub fn sum_to(n: Int) -> Int
+  requires n >= 0 {
+  mut total := 0
+  mut at := 0
+  while at < n
+    invariant at <= n && total >= at
+    decreases n - at {
+    at += 1
+    total += at
+  }
+  assert total >= 0
+  total
+}
+SOURCE
+  cat > "$folder/main.strata" <<'SOURCE'
+//! Calls its dependency.
+
+use std.io.Console
+use bounds.bounds.sum_to
+
+fn main(cap console: Console) {
+  console.print(f"{sum_to(n: 4)}")
+}
+SOURCE
+  run 4000 300 "$next" verify "$folder/bounds" --core "$core" --std "$std" > "$scratch/verify.txt" 2>&1
+  [ -f "$folder/bounds/strata.proofs" ] || { echo "verify wrote no proofs for the dependency:"; cat "$scratch/verify.txt"; rm -rf "$scratch"; return 1; }
+  run 4000 300 "$next" build "$folder" --core "$core" --std "$std" --runtime "$runtime" --release --certify --check-invariants -o "$scratch/program" > "$scratch/output.txt" 2>&1 || { cat "$scratch/output.txt"; rm -rf "$scratch"; return 1; }
+  grep -q 'bounds:' "$scratch/program.certificate" || { echo "the certificate holds no proof of the dependency"; rm -rf "$scratch"; return 1; }
+  run 4000 300 "$next" check-certificate "$folder" "$scratch/program.certificate" --core "$core" --std "$std" --runtime "$runtime" > "$scratch/check.txt" 2>&1 || { echo "the certificate is refused:"; cat "$scratch/check.txt"; rm -rf "$scratch"; return 1; }
+  grep -q 'proofs replay' "$scratch/check.txt" || { echo "check-certificate says nothing replays:"; cat "$scratch/check.txt"; rm -rf "$scratch"; return 1; }
+  rm -rf "$scratch"
+}
+
 # The sample packages of next/elaborate_samples/packages (SPEC.md 5.1): each
 # accepted one checks, `shop` (which uses two others, one of them twice over)
 # builds and prints its expected.txt, and each refused case's `app` is
@@ -663,7 +712,8 @@ for part in $parts; do
       step "build --release verifies first" release_verifies
       step "build --release --certify writes a certificate" release_certifies
       step "check-certificate accepts it, and refuses it with a byte changed" release_checks_certificate
-      step "check-certificate replays the solver on the listed facts alone" release_replays_facts ;;
+      step "check-certificate replays the solver on the listed facts alone" release_replays_facts
+      step "check-certificate replays a dependency's proofs, invariants checked" release_replays_dependency ;;
     *) echo "check.sh: no part \`$part\` (check, packages, examples, invariants, fuzz, verdicts, kernel, tests, integration, storage, reproducible, release)"; exit 2 ;;
   esac
 done

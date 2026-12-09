@@ -110,7 +110,7 @@ use verification.obligation.walk.{
   proof_is_auto,
 }
 use storage.store.PackageFiles
-use verification.certificate.{Certificate, cached_verdicts, rung_of_evidence}
+use verification.certificate.{Certificate, cached_verdicts, not_replayed}
 use verification.fuzz.run.{Target, RanClean, CaseFailed, fuzz}
 use elaborate.purity.sealed_functions
 use storage.files.{task_stack, linked_libraries}
@@ -971,41 +971,6 @@ pub fn verify_packages(
   } else {
     1
   }
-}
-
-/// Each proof of a certificate that did not replay (SPEC.md 8.8): no verdict found again for its obligation at its code hash, or one not proven by the same rung.
-pub fn not_replayed(
-  certificate: Certificate,
-  replayed: []CachedVerdict,
-) -> []String {
-  mut missed: []String = []
-  for proof in certificate.proofs {
-    wanted := proof.obligation
-    rung := rung_of_evidence(proof.evidence)
-    again := replayed.find(
-      entry -> entry.definition == wanted.definition
-        && entry.code_hash == wanted.code_hash
-        && entry.node == wanted.node
-        && entry.part == wanted.part,
-    )
-    reason: String? = match again {
-      None => "its obligation is not stated by the source",
-      Some(found) => if found.kind != CachedProven {
-        "not proven again"
-      } else if found.rung != rung {
-        f"proven by rung {found.rung}, not by rung {rung}"
-      } else {
-        None
-      },
-    }
-    match reason {
-      Some(why) => mut missed.push(
-        f"{wanted.definition} node {wanted.node} part {wanted.part}: rung {rung} does not replay: {why}",
-      ),
-      None => (),
-    }
-  }
-  missed
 }
 
 /// `next verify FOLDER [SELECTOR] [--rung …] [--require proven] …`.
