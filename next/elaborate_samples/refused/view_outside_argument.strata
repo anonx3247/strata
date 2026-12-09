@@ -1,0 +1,4 @@
+// expect: a view `mut a[i..j]` is lent only as an argument
+fn first_part(mut a: [..]u8) -> [..]u8 {
+  mut a[0..2]
+}

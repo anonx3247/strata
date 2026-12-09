@@ -91,7 +91,7 @@ pub fn packed_store[T](buffer: Buffer[T], index: s64, value: T) {
 }
 
 /// An array of `count` elements in a zeroed buffer of its own, each to be stored before it is read.
-fn blank_array[T](count: s64 where 0 <= it < MEMORY_BOUND) -> Array[T] {
+fn blank_array[T](count: s64 where 0 <= it < MEMORY_BOUND) -> [..]T {
   if count == 0 {
     return Array { buffer: value_of(0), start: 0, length: 0 }
   }
@@ -104,8 +104,8 @@ fn blank_array[T](count: s64 where 0 <= it < MEMORY_BOUND) -> Array[T] {
 }
 
 /// An array of the elements of `array` in a buffer of its own.
-fn copied_array[T](array: Array[T]) -> Array[T] {
-  made: Array[T] = blank_array(count: array.length)
+fn copied_array[T](array: [..]T) -> [..]T {
+  made: [..]T = blank_array(count: array.length)
   mut at: s64 = 0
   while at < array.length
     invariant at >= 0 {
@@ -779,14 +779,14 @@ impl[T] Set[T] {
   }
 }
 
-impl[T] Finite for Array[T] {
+impl[T] Finite for [..]T {
   /// The number of elements.
   fn len(self) -> usize {
     value_of(self.length)
   }
 }
 
-impl[T] Array[T] {
+impl[T] [..]T {
   /// The element at an index inside the array.
   pub fn element(self, _index: usize) -> T
     requires _index < self.len() {
@@ -820,8 +820,8 @@ impl[T] Array[T] {
 
 impl[T] []T {
   /// The items, in order, as an array.
-  pub fn to_array(self) -> Array[T] {
-    made: Array[T] = blank_array(count: self.length)
+  pub fn to_array(self) -> [..]T {
+    made: [..]T = blank_array(count: self.length)
     mut at: s64 = 0
     for item in self {
       retain(item)
@@ -832,7 +832,7 @@ impl[T] []T {
   }
 }
 
-impl[I: Integer, T] Index[I, T] for Array[T] {
+impl[I: Integer, T] Index[I, T] for [..]T {
   fn at(self, key: I where 0 <= it.to_int()) -> T
     requires key.to_int() < self.len().to_int() {
     lent(self.element(index_within(key.to_int())))
@@ -843,9 +843,9 @@ impl[I: Integer, T] Index[I, T] for Array[T] {
   }
 }
 
-impl[T] Array[T] {
+impl[T] [..]T {
   /// The view `self[key]` lent to a `mut` parameter: the array is first made held once, then the view shares its buffer and is changed where it is until `set` takes it back.
-  pub fn lend_range[I: Integer](mut self, _key: Range[I]) -> Array[T]
+  pub fn lend_range[I: Integer](mut self, _key: Range[I]) -> [..]T
     requires 0 <= _key.start.to_int() <= _key.end.to_int() <= self.len().to_int() {
     if !(held_once(self) && held_once(self.buffer)) {
       self = copied_array(array: self)
@@ -857,16 +857,16 @@ impl[T] Array[T] {
   }
 }
 
-impl[I: Integer, T] Index[Range[I], Array[T]] for Array[T] {
+impl[I: Integer, T] Index[Range[I], [..]T] for [..]T {
   /// The view of the elements from `key.start` up to `key.end`: it shares the buffer, so it keeps the whole buffer alive.
-  fn at(self, key: Range[I]) -> Array[T]
+  fn at(self, key: Range[I]) -> [..]T
     requires 0 <= key.start.to_int() <= key.end.to_int() <= self.len().to_int() {
     from := word_of(index_within(key.start.to_int()))
     to := word_of(index_within(key.end.to_int()))
     Array { buffer: self.buffer, start: self.start + from, length: to - from }
   }
   /// Writes `value`'s elements over those from `key.start` up to `key.end`: nothing to write when `value` is the view lent there, changed where it is.
-  fn set(mut self, key: Range[I], value: Array[T])
+  fn set(mut self, key: Range[I], value: [..]T)
     requires 0 <= key.start.to_int() <= key.end.to_int() <= self.len().to_int()
     requires value.len().to_int() == key.end.to_int() - key.start.to_int() {
     from := word_of(index_within(key.start.to_int()))
@@ -893,12 +893,12 @@ impl[I: Integer, T] Index[Range[I], Array[T]] for Array[T] {
 }
 
 /// A view keeps its elements: `a[i..j]`'s element `k` is `a`'s element `i + k`.
-law view_elements[T: Eq](a: Array[T], i, j, k: usize)
+law view_elements[T: Eq](a: [..]T, i, j, k: usize)
   requires i <= j <= a.len() && k < j - i
   holds a[i..j][k] == a[i + k]
 
-impl[T] Eq for Array[T] {
-  fn eq(self, other: Array[T]) -> Bool {
+impl[T] Eq for [..]T {
+  fn eq(self, other: [..]T) -> Bool {
     if self.length != other.length {
       return false
     }

@@ -1375,6 +1375,7 @@ pub fn type_level(site: Site, written: Expression) -> Int where 0 <= it <= 5 {
       1 => 1,
       2 => 2,
       3 => 4,
+      4 => 2,
       _ => 0,
     },
     _ => 0,
@@ -1408,7 +1409,7 @@ pub fn integer_spelled_type(
 }
 
 /// The short notation a type application is written in under the reader's
-/// settings: 1 `T?`, 2 `[]T`, 3 `A ! E`, 0 none.
+/// settings: 1 `T?`, 2 `[]T`, 3 `A ! E`, 4 `[..]T`, 0 none.
 fn short_notation(
   site: Site,
   generic: Expression,
@@ -1424,6 +1425,10 @@ fn short_notation(
     && arguments.len() == 1
     && is_core_global(site, written: generic, name: "List") {
     2
+  } else if site.settings.short_list
+    && arguments.len() == 1
+    && is_core_global(site, written: generic, name: "Array") {
+    4
   } else if site.settings.short_result
     && arguments.len() == 2
     && is_core_global(site, written: generic, name: "Result") {
@@ -1620,6 +1625,9 @@ pub fn type_form(
         ),
         (2, Some(inner), _) => Sequence(
           [Words("[]"), type_operand(site, part: inner, place, limit: 2)],
+        ),
+        (4, Some(inner), _) => Sequence(
+          [Words("[..]"), type_operand(site, part: inner, place, limit: 2)],
         ),
         (3, Some(value_type), Some(error_type)) => Sequence(
           [
