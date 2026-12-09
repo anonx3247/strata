@@ -16,6 +16,8 @@ use syntax.program.{
   Other,
 }
 use storage.files.{SourcePackage, SourceModule}
+use storage.conflicts.{conflicts_of, conflict_lines}
+use syntax.token.Token
 use syntax.lex.{lex, line_column}
 use parse.parse_module
 use syntax.written.WrittenModule
@@ -24,12 +26,17 @@ use storage.renumber.{kept_ids, renumbered}
 use storage.store.PackageFiles
 
 /// A package as its commands use it: its files, every module as elaborated,
-/// and the text modules for the places of their problems.
+/// the text modules for the places of their problems, and the conflicts git
+/// left in them.
 pub type Loaded = {
   pub files: PackageFiles,
   pub package: Package,
   pub source: SourcePackage,
+  pub conflicts: []Report,
 }
+
+/// A package's texts parsed, with the conflicts git left in them.
+pub type ReadPackage = { pub written: WrittenPackage, pub conflicts: []Report }
 
 /// A package from its files read.
 pub fn load_files(
@@ -37,9 +44,9 @@ pub fn load_files(
   dependencies: []Package,
 ) -> Loaded ! []Report {
   source := SourcePackage { name: files.name, modules: files.texts }
-  written := written_package(source)!
+  read := written_package(source)!
   elaborated := elaborate_among(
-    written,
+    written: read.written,
     stored: [],
     dependencies,
   ) except problems {
@@ -59,6 +66,7 @@ pub fn load_files(
     files,
     package: Package { name: files.name, modules: settled.modules },
     source,
+    conflicts: read.conflicts,
   }
 }
 
@@ -87,13 +95,23 @@ pub fn paths_of(_modules: []PackageModule) -> []ModulePath {
   paths
 }
 
-/// A package's texts lexed and parsed, or the problems found, each at its
-/// place.
-pub fn written_package(_source: SourcePackage) -> WrittenPackage ! []Report {
+/// A package's texts lexed, each once, and parsed, or the problems found,
+/// each at its place.
+pub fn written_package(_source: SourcePackage) -> ReadPackage ! []Report {
   mut messages: []Report = []
   mut modules: []WrittenPackageModule = []
+  mut conflicts: []Report = []
   for module in _source.modules {
-    match written_module(module.text) {
+    tokens := lex(module.text) except found {
+      mut messages.push(
+        located(module, position: found.position, message: found.message),
+      )
+      continue
+    }
+    for place in conflicts_of(tokens, source: module.text) {
+      mut conflicts.push(conflict_lines(file: module.file, place))
+    }
+    match parsed_module(tokens, source: module.text) {
       Ok(written) => mut modules.push(
         WrittenPackageModule {
           path: module.path,
@@ -110,23 +128,34 @@ pub fn written_package(_source: SourcePackage) -> WrittenPackage ! []Report {
   if messages.len() > 0 {
     return messages
   }
-  WrittenPackage { name: _source.name, modules }
+  ReadPackage {
+    written: WrittenPackage { name: _source.name, modules },
+    conflicts,
+  }
 }
 
 /// A module's text lexed and parsed, or the first problem, at its offset.
 pub fn written_module(_text: String) -> WrittenModule ! Problem {
-  nowhere := numbered_path(package: "", path: [])
   match lex(_text) {
-    Ok(tokens) => match parse_module(tokens, source: _text) {
-      Ok(written) => written,
-      Err(found) => Problem {
-        module: nowhere,
-        position: found.position,
-        message: found.message,
-      },
-    },
+    Ok(tokens) => parsed_module(tokens, source: _text),
     Err(found) => Problem {
-      module: nowhere,
+      module: numbered_path(package: "", path: []),
+      position: found.position,
+      message: found.message,
+    },
+  }
+}
+
+/// A module's tokens, as `lex` gives them for `source`, parsed, or the
+/// first problem, at its offset.
+pub fn parsed_module(
+  _tokens: []Token,
+  source: String,
+) -> WrittenModule ! Problem {
+  match parse_module(_tokens, source) {
+    Ok(written) => written,
+    Err(found) => Problem {
+      module: numbered_path(package: "", path: []),
       position: found.position,
       message: found.message,
     },

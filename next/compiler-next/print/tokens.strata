@@ -1,7 +1,7 @@
 //! The printer of SPEC.md section 1.11: tokens written back as text in their canonical form.
 
 use std.fs.Files
-use bytes.{text_bytes, byte_of}
+use bytes.byte_of
 use syntax.token.{
   Token,
   TokenKind,
@@ -33,7 +33,6 @@ use syntax.token.{
 use syntax.tree.{LiteralNumber, Large, Small}
 use syntax.lex.{
   lex,
-  lex_bytes,
   decode,
   character_text,
   is_control,
@@ -159,10 +158,7 @@ fn would_join(
       return true
     }
     if kind is Punctuation(_) {
-      read := match punctuation_of(
-        bytes: text_bytes(previous_text + text),
-        position: 0,
-      ) {
+      read := match punctuation_of(source: previous_text + text, position: 0) {
         Some(mark) => punctuation_text(mark),
         None => "",
       }
@@ -235,11 +231,10 @@ fn render_tokens(source: String, tokens: []Token, leading: Bool) -> String {
 
 /// The characters of a string value as written between quotes.
 fn render_text(value: String, escape_braces: Bool) -> String {
-  bytes := text_bytes(value)
   mut text := ""
   mut position: usize = 0
-  while position < bytes.len() {
-    match decode(bytes, position) {
+  while position < value.byte_len() {
+    match decode(source: value, position) {
       Some(character) => {
         text += render_character(code: character.code, escape_braces)
         position += character.size
@@ -513,15 +508,14 @@ fn render_comment(marker, text: String) -> String {
 
 /// Whether the tokens of a text, rendered and read again, are the same
 /// tokens. True for a text that doesn't lex.
-pub fn renders_back(_bytes: []u8) -> Bool {
-  match lex_bytes(_bytes) {
+pub fn renders_back(_text: String) -> Bool {
+  match lex(_text) {
     Err(_) => true,
     Ok(tokens) => {
-      source := text_of_bytes(_bytes) except { return false }
-      rendered := render(tokens, source)
+      rendered := render(tokens, source: _text)
       match lex(rendered) {
         Ok(again) => spelled(again, source: rendered)
-          == spelled(tokens, source),
+          == spelled(tokens, source: _text),
         Err(_) => false,
       }
     },
@@ -550,16 +544,13 @@ pub law numbers_round_trip(_number: LiteralNumber)
   by ?proof_of_numbers_round_trip
 
 /// Whether the laws of section 1.11 hold for one text that lexes.
-fn laws_hold(_bytes: []u8) -> Bool {
-  match lex_bytes(_bytes) {
+fn laws_hold(_text: String) -> Bool {
+  match lex(_text) {
     Err(_) => false,
-    Ok(tokens) => renders_back(_bytes)
-      && in_order(_bytes)
-      && layout_only_drops_newlines(_bytes)
-      && no_identifier_is_keyword(
-        tokens,
-        source: text_of_bytes(_bytes) except { return false },
-      ),
+    Ok(tokens) => renders_back(_text)
+      && in_order(_text)
+      && layout_only_drops_newlines(_text)
+      && no_identifier_is_keyword(tokens, source: _text),
   }
 }
 
@@ -571,13 +562,13 @@ integration test the_laws_of_section_1_11_hold_over_the_examples(
   assert names.len() >= 6
   for name in names {
     if name.ends_with(".strata") {
-      bytes := disk.read_bytes("../examples/" + name) except []
-      assert bytes.len() > 0
-      assert lex_bytes(bytes) is Ok(_)
-      assert renders_back(bytes)
-      assert in_order(bytes)
-      assert layout_only_drops_newlines(bytes)
-      assert laws_hold(bytes)
+      text := disk.read("../examples/" + name) except ""
+      assert text.byte_len() > 0
+      assert lex(text) is Ok(_)
+      assert renders_back(text)
+      assert in_order(text)
+      assert layout_only_drops_newlines(text)
+      assert laws_hold(text)
     }
   }
 }
@@ -611,7 +602,7 @@ test the_laws_of_section_1_11_hold_over_short_texts {
     "// café 😀\n\"café 😀\"",
   ]
   for text in texts {
-    assert laws_hold(text_bytes(text))
+    assert laws_hold(text)
   }
 }
 
