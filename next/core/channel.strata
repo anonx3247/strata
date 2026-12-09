@@ -3,7 +3,6 @@
 use runtime.{
   word_of,
   owned_of,
-  int_word,
   copy_routine_of,
   runtime_channel_new,
   runtime_channel_receiver,
@@ -14,6 +13,7 @@ use runtime.{
   runtime_resource_let_go,
   release,
 }
+use numbers.int_word
 use run_model.{
   Run,
   Time,
