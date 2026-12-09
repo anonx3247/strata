@@ -2178,6 +2178,9 @@ fn eval_call(
           },
           _ => (),
         }
+        if primitive == "word_of" && is_list_buffer(walk, expression: arguments[0].value) {
+          return values[0]
+        }
         result_sort := match expression.type_ {
           Some(declared) => sort_of(logic: mut walk.logic, type_: declared),
           None => IntegerSort,
@@ -3241,7 +3244,7 @@ fn eval(
           }
           read
         },
-        None => list_field(mut walk, frame, record, field, whole, expression, node),
+        None => list_field(mut walk, mut frame, record, field, whole, expression, node),
       }
     },
     TupleElement { tuple, index } => {
@@ -3581,11 +3584,11 @@ fn list_field_set(
   before, after, value: Int,
   node: usize?,
 ) {
-  set := list_field(mut walk, frame, record, field, whole: after, expression: assigned, node)
+  set := list_field(mut walk, mut frame, record, field, whole: after, expression: assigned, node)
   if machine_integer_of(walk, expression: assigned) is Some(_) {
     take_list_equal(mut walk, mut frame, left: set, right: value)
-    buffer_after := list_buffer(mut walk, frame, record, whole: after)
-    buffer_before := list_buffer(mut walk, frame, record, whole: before)
+    buffer_after := list_buffer(mut walk, mut frame, record, whole: after)
+    buffer_before := list_buffer(mut walk, mut frame, record, whole: before)
     take_list_equal(
       mut walk,
       mut frame,
@@ -3614,7 +3617,7 @@ fn list_field_set(
 }
 
 /// The buffer of a list (`list_field`), of the integer sort.
-fn list_buffer(mut walk: Walk, frame: Frame, record: Expression, whole: Int) -> Int {
+fn list_buffer(mut walk: Walk, mut frame: Frame, record: Expression, whole: Int) -> Int {
   buffer := applied(
     mut walk,
     callee: "core.collections.List.buffer",
@@ -3622,7 +3625,56 @@ fn list_buffer(mut walk: Walk, frame: Frame, record: Expression, whole: Int) -> 
     result: IntegerSort,
   ) or { return walk.yes }
   mut walk.gaps.insert(key: buffer, value: "the buffer of a list, known by the list's type alone")
+  model := list_model(mut walk, list: whole, buffer)
+  code := frame.code
+  take_fact(
+    mut walk,
+    mut frame,
+    origin: EncodingAxiom { axiom: "a list's length and buffer" },
+    stamp: code,
+    term: model,
+  )
   buffer
+}
+
+/// What core's lists keep of every list (SPEC.md 12.6): its length is below the memory bound, its buffer's word is 0 or an address below it, and a list of items has a buffer.
+fn list_model(mut walk: Walk, list, buffer: Int) -> Int {
+  length := apply(
+    terms: mut walk.logic.terms,
+    operator: smt_terms.SequenceLength,
+    arguments: [list],
+  ) except { return walk.yes }
+  bound := integer(terms: mut walk.logic.terms, value: 281474976710656)
+  zero := integer(terms: mut walk.logic.terms, value: 0)
+  below := apply(
+    terms: mut walk.logic.terms,
+    operator: smt_terms.Less,
+    arguments: [length, bound],
+  ) except walk.yes
+  empty := apply(
+    terms: mut walk.logic.terms,
+    operator: smt_terms.Equal,
+    arguments: [length, zero],
+  ) except walk.no
+  held := apply(
+    terms: mut walk.logic.terms,
+    operator: smt_terms.Distinct,
+    arguments: [buffer, zero],
+  ) except walk.no
+  either_ := either(mut walk, left: empty, right: held)
+  low := apply(
+    terms: mut walk.logic.terms,
+    operator: smt_terms.LessEqual,
+    arguments: [zero, buffer],
+  ) except walk.yes
+  high := apply(
+    terms: mut walk.logic.terms,
+    operator: smt_terms.Less,
+    arguments: [buffer, bound],
+  ) except walk.yes
+  placed := both(mut walk, left: low, right: high)
+  sized := both(mut walk, left: below, right: either_)
+  both(mut walk, left: sized, right: placed)
 }
 
 /// The fact `left == right`, of a list's fields.
@@ -3640,6 +3692,18 @@ fn take_list_equal(mut walk: Walk, mut frame: Frame, left, right: Int) {
     stamp: code,
     term: equal,
   )
+}
+
+/// Whether an expression reads the buffer of a list, whose term (`list_buffer`) is the buffer's word.
+fn is_list_buffer(walk: Walk, expression: Expression) -> Bool {
+  match expression.form {
+    FieldAccess { record, .. } => match record.type_ {
+      Some(declared) => head_key(unrefined(declared)) == walk.logic.keys.list
+        && machine_integer_of(walk, expression) is None,
+      None => false,
+    },
+    _ => false,
+  }
 }
 
 /// A list written as a record, `List { buffer, length }`: a sequence nothing else is known of, whose length is `length` and whose `buffer` (`list_field`) is `buffer`.
@@ -3665,7 +3729,7 @@ fn list_made(
     next = past(next, count: size(ExpressionNode(written.value)))
     read := list_field(
       mut walk,
-      frame,
+      mut frame,
       record: expression,
       field: written.field,
       whole: made_list,
@@ -3692,7 +3756,7 @@ fn list_made(
 /// A field of a list, whose values are sequences in the logic: `length` (the field of an integer type, as `expression` is) is the sequence's length, `buffer` a function of the sequence to the integers (one term for each list). The unknown of its node for any other record without a datatype.
 fn list_field(
   mut walk: Walk,
-  frame: Frame,
+  mut frame: Frame,
   record: Expression,
   field: Key,
   whole: Int,
@@ -3707,6 +3771,7 @@ fn list_field(
     return unread(mut walk, frame, expression, node, role: "field")
   }
   if machine_integer_of(walk, expression) is Some(_) {
+    _ := list_buffer(mut walk, mut frame, record, whole)
     return made(
       mut walk,
       frame,
@@ -3716,7 +3781,7 @@ fn list_field(
       node,
     )
   }
-  list_buffer(mut walk, frame, record, whole)
+  list_buffer(mut walk, mut frame, record, whole)
 }
 
 /// A field every member of a sum has (SPEC.md 3.4, `with`): the field of the member the value is made by. The unknown of its node when a member lacks the field.
