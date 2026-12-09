@@ -106,7 +106,10 @@ pub fn folder_among(path: ModulePath, modules: []ModulePath) -> []String {
       return path.path
     }
   }
-  path.path.take((count - 1).max(0))
+  if count == 0 {
+    return []
+  }
+  path.path.take(count - 1)
 }
 
 /// The paths of these modules.

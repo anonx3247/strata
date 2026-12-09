@@ -2382,7 +2382,7 @@ fn zero_value(mut l: Lowering, mut f: Frame, type_: Expression) -> ValueIndex? {
   make_record_block(mut l, mut f, tag, values, slots)
 }
 
-/// The value the runtime gives for a capability parameter of `main` or of a test: the one value of std's type that implements the contract.
+/// The value the runtime gives for a capability parameter of `main` or of a test: the one value of the type of std, or of a foreign library's binding, that implements the contract.
 fn capability_value(
   mut l: Lowering,
   mut f: Frame,
@@ -2393,7 +2393,7 @@ fn capability_value(
       for candidate in l.index.impls.get(key_text(key)) or [] {
         match head_key(candidate.target) {
           Some(target) => {
-            if target.module.package == "std" {
+            if l.index.giving.contains(target.module.package) {
               for tag in tags_of(index: l.index, type_: candidate.target) {
                 return constant(b: mut f.builder, value: tag)
               }

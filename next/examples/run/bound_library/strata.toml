@@ -1,0 +1,5 @@
+[package]
+name = "bound_library"
+
+[dependencies]
+small_string = { path = "small_string" }

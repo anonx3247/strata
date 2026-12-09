@@ -88,6 +88,8 @@ pub type Index = {
   pub named: Dict[String, Key],
   /// The name each key was declared with.
   pub names: Dict[String, String],
+  /// The packages whose capabilities the runtime gives `main`: std, and each foreign library's binding (SPEC.md 6.9, 11.2).
+  pub giving: Set[String] = Set {},
 }
 
 pub fn module_text(_path: ModulePath) -> String {
@@ -451,9 +453,14 @@ pub fn build_index(_packages: []Package) -> Index {
     impls: Dict {},
     named: Dict {},
     names: Dict {},
+    giving: Set {},
   }
+  mut index.giving.insert("std")
   mut tags := Tags { next: 2 }
   for package in _packages {
+    if package.binding {
+      mut index.giving.insert(package.name)
+    }
     for item in package.modules {
       mut index.modules.insert(key: module_text(item.path), value: item.module)
     }
