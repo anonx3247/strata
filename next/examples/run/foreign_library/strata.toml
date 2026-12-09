@@ -1,0 +1,5 @@
+[package]
+name = "foreign_library"
+
+[foreign]
+small_string = { c = "small_string.h" }

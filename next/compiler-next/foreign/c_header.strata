@@ -928,7 +928,7 @@ type CrossingSignature = {
   result: String,
 }
 
-/// The signature a C function crosses with, None when it is variadic, its name is the compiler's (`_` first), or a parameter or its result doesn't cross. A function of one parameter takes it positionally.
+/// The signature a C function crosses with, None when it is variadic, its name is the compiler's (`_` first) or not in snake_case (a Strata function's name is its symbol), or a parameter or its result doesn't cross. A function of one parameter takes it positionally.
 fn crossing_signature(
   name: String,
   parameters: []CParameter,
@@ -937,7 +937,7 @@ fn crossing_signature(
   typedefs: Dict[String, CTypeName],
   handles: Set[String],
 ) -> CrossingSignature? {
-  if variadic || name.starts_with("_") {
+  if variadic || name.starts_with("_") || snake_case(name) != name {
     return None
   }
   mut written: []String = []
@@ -956,7 +956,7 @@ fn crossing_signature(
         if bare == "" {
           f"argument_{index}"
         } else {
-          value_name(bare)
+          value_name(snake_case(bare))
         }
       },
       None => f"argument_{index}",
@@ -972,6 +972,30 @@ fn crossing_signature(
   given := strata_type(type_: result, typedefs, handles, is_result: true)?
   CrossingSignature { parameters: written, names, result: given }
 }
+
+/// A C name in snake_case, as a Strata value's name is written: `pData` is `p_data`, `SQLITE_OK` is `sqlite_ok`.
+pub fn snake_case(_name: String) -> String {
+  mut result := ""
+  mut previous_lower := false
+  for byte in _name.bytes() {
+    is_upper := byte >= 65 && byte <= 90
+    if is_upper && previous_lower {
+      result += "_"
+    }
+    result += String.from_code_point(if is_upper {
+      Int(byte) + 32
+    } else {
+      Int(byte)
+    }) or ""
+    previous_lower = byte >= 97 && byte <= 122 || is_digit(byte)
+  }
+  result
+}
+
+/// A name already in snake_case is kept.
+law snake_names_kept(name: String)
+  requires name.lowercase() == name
+  holds snake_case(name) == name
 
 /// The word before a statement's first `(`: the name of a function the importer can't read.
 fn name_before_parenthesis(words: []CToken) -> String? {
