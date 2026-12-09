@@ -313,7 +313,11 @@ fn with_difference(known: Known, high, low: usize, limit: Int) -> Known
 
 /// `known`, with what a form at most zero says of one variable's range or of two variables' difference.
 fn with_form(known: Known, form: Linear) -> Known {
-  known_ := Known { ...known, forms: known.forms + [form] }
+  known_ := if is_plain_bound(form) {
+    known
+  } else {
+    Known { ...known, forms: known.forms + [form] }
+  }
   if form.parts.len() == 0 {
     return Known {
       ...known_,
@@ -562,6 +566,12 @@ fn multiple_of(goal, fact: Linear) -> Int where it >= 1 {
     }
   }
   1
+}
+
+/// Whether a form bounds one variable with a coefficient of 1 or -1: its range holds all it says, so it is kept out of the forms combined.
+fn is_plain_bound(form: Linear) -> Bool {
+  form.parts.len() == 1
+    && (form.parts[0].coefficient == 1 || form.parts[0].coefficient == -1)
 }
 
 /// The most variables the pass reads: its closure takes the cube of their count, once for each choice; past it the solver decides.
