@@ -1,14 +1,13 @@
-//! TCP connections and listeners, and name lookup (SPEC.md 13.1), over the C library. A read, a write or an accept waits through the carrier's poller, and a lookup or a connect runs on a helper thread (SPEC.md 9.13), so a task waiting on the network frees its carrier.
+//! TCP connections and listeners, and name lookup (SPEC.md 13.1), over the C library's binding std.posix. A read, a write or an accept waits through the carrier's poller, and a lookup or a connect runs on a helper thread (SPEC.md 9.13), so a task waiting on the network frees its carrier.
 
 use core.runtime.{
   word_of,
+  value_of,
   owned_of,
   runtime_allocate,
   runtime_free,
-  runtime_load,
   runtime_store,
   runtime_load_byte,
-  runtime_store_byte,
   runtime_copy_bytes,
   runtime_text_new,
   runtime_text_address,
@@ -17,6 +16,7 @@ use core.runtime.{
 }
 use core.numbers.{int_of, int_word}
 use core.channel.Deadline
+use posix.{LinkedPosix, TheLinkedPosix, Sockaddr, Addrinfo}
 
 /// An IPv4 address: its four bytes, the first the highest.
 pub type Address = { pub bytes: s64 where 0 <= it < 4294967296 }
@@ -96,61 +96,79 @@ pub contract Net: Capability {
 pub type SystemNet =
   | TheSystemNet
 
-extern c blocking fn getaddrinfo(node, service, hints, result: s64) -> s32
-
-extern c fn freeaddrinfo(_list: s64) -> s64
-
-extern c fn socket(domain, kind, protocol: s64) -> s32
-
-extern c fn setsockopt(descriptor, level, name, value, length: s64) -> s32
-
-extern c blocking fn connect(descriptor, address, length: s64) -> s32
-
-extern c fn bind(descriptor, address, length: s64) -> s32
-
-extern c fn listen(descriptor, backlog: s64) -> s32
-
-extern c fn getsockname(descriptor, address, length: s64) -> s32
-
-extern c fn accept(descriptor, address, length: s64) -> s32
-
-extern c fn getsockopt(descriptor, level, name, value, length: s64) -> s32
-
-extern c fn recv(descriptor, buffer, length, flags: s64) -> s64
-
-extern c fn send(descriptor, buffer, length, flags: s64) -> s64
-
-extern c fn close(_descriptor: s64) -> s32
-
-extern c fn __error() -> s64
-
 /// Flags and options of the BSD socket interface, as macOS numbers them.
-let ADDRESS_FAMILY_IPV4: s64 = 2
+let ADDRESS_FAMILY_IPV4: s32 = 2
 
-let STREAM_SOCKET: s64 = 1
+let STREAM_SOCKET: s32 = 1
 
-let SOCKET_LEVEL: s64 = 65535
+let SOCKET_LEVEL: s32 = 65535
 
-let REUSE_ADDRESS: s64 = 4
+let REUSE_ADDRESS: s32 = 4
 
-let NO_SIGPIPE: s64 = 4130
+let NO_SIGPIPE: s32 = 4130
 
-let SOCKET_ERROR: s64 = 4103
+let SOCKET_ERROR: s32 = 4103
 
-let DO_NOT_WAIT: s64 = 128
+let DO_NOT_WAIT: s32 = 128
+
+/// The size of a C `struct addrinfo`.
+let ADDRESS_INFO_SIZE: u64 = 48
+
+/// A descriptor as C's `int`; -1, which no call accepts, when it doesn't fit.
+fn c_descriptor(_descriptor: s64) -> s32 {
+  match s32(_descriptor) {
+    Ok(narrow) => narrow,
+    Err(_) => -1,
+  }
+}
+
+/// A byte count as C's `size_t`; 0 for a negative count.
+fn c_size(_count: s64) -> u64 {
+  match u64(_count) {
+    Ok(size) => size,
+    Err(_) => 0,
+  }
+}
+
+/// A byte, 0 … 255, as C's `char`.
+fn c_byte(_byte: s64) -> s8 {
+  signed := if _byte >= 128 {
+    _byte - 256
+  } else {
+    _byte
+  }
+  match s8(signed) {
+    Ok(byte) => byte,
+    Err(_) => 0,
+  }
+}
+
+/// A C `char` as the byte 0 … 255 it holds.
+fn byte_of(_byte: s8) -> s64 {
+  if _byte < 0 {
+    s64(_byte) + 256
+  } else {
+    s64(_byte)
+  }
+}
+
+/// A raw block of one word holding `value`, as C's pointer to an `int`; the caller frees it.
+fn int_block(_value: s64) -> s64 {
+  block := runtime_allocate(1)
+  _ := runtime_store(address: block, offset: 0, value: _value)
+  block
+}
 
 /// The error a socket has pending, or `None` when it has none.
-fn socket_failure(_descriptor: s64) -> NetError? {
-  value := runtime_allocate(1)
-  _ := runtime_store(address: value, offset: 0, value: 0)
-  length := runtime_allocate(1)
-  _ := runtime_store(address: length, offset: 0, value: 4)
-  _ := getsockopt(
-    descriptor: _descriptor,
-    level: SOCKET_LEVEL,
-    name: SOCKET_ERROR,
-    value,
-    length,
+fn socket_failure(_descriptor: s64, cap posix: LinkedPosix) -> NetError? {
+  value := int_block(0)
+  length := int_block(4)
+  _ := posix.getsockopt(
+    argument_0: c_descriptor(_descriptor),
+    argument_1: SOCKET_LEVEL,
+    argument_2: SOCKET_ERROR,
+    argument_3: value_of(value),
+    argument_4: value_of(length),
   )
   code := runtime_load_byte(address: value, offset: 0)
     + runtime_load_byte(address: value, offset: 1) * 256
@@ -163,46 +181,54 @@ fn socket_failure(_descriptor: s64) -> NetError? {
   }
 }
 
-/// A text as a C string in a raw block the caller frees.
-fn c_string(_text: String) -> s64 {
-  length := runtime_text_length(word_of(_text))
-  block := runtime_allocate(length / 8 + 1)
-  _ := runtime_copy_bytes(
-    to: block,
-    from: runtime_text_address(word_of(_text)),
-    count: length,
-  )
-  _ := runtime_store_byte(address: block, offset: length, value: 0)
-  block
+/// The `sockaddr_in` of an address and a port, as a `sockaddr`: its length, its family, the port and the address, highest byte first, then zeros.
+fn socket_address(address: Address, port: Int) -> Sockaddr {
+  number := int_word(port)
+  Sockaddr {
+    sa_len: 16,
+    sa_family: 2,
+    sa_data_0: c_byte(number / 256 % 256),
+    sa_data_1: c_byte(number % 256),
+    sa_data_2: c_byte(address.bytes / 16777216 % 256),
+    sa_data_3: c_byte(address.bytes / 65536 % 256),
+    sa_data_4: c_byte(address.bytes / 256 % 256),
+    sa_data_5: c_byte(address.bytes % 256),
+    sa_data_6: 0,
+    sa_data_7: 0,
+    sa_data_8: 0,
+    sa_data_9: 0,
+    sa_data_10: 0,
+    sa_data_11: 0,
+    sa_data_12: 0,
+    sa_data_13: 0,
+  }
 }
 
-/// A `sockaddr_in` for an address and a port, in a raw block of two words the caller frees.
-fn socket_address(address: Address, port: Int) -> s64 {
-  block := runtime_allocate(2)
-  _ := runtime_store(address: block, offset: 0, value: 0)
-  _ := runtime_store(address: block, offset: 1, value: 0)
-  number := int_word(port)
-  _ := runtime_store_byte(address: block, offset: 0, value: 16)
-  _ := runtime_store_byte(address: block, offset: 1, value: 2)
-  _ := runtime_store_byte(address: block, offset: 2, value: number / 256 % 256)
-  _ := runtime_store_byte(address: block, offset: 3, value: number % 256)
-  _ := runtime_store_byte(
-    address: block,
-    offset: 4,
-    value: address.bytes / 16777216 % 256,
+/// An `addrinfo` with every field 0: the hints of a lookup of any address, and the place an entry of its list is copied to.
+fn empty_address_info() -> Addrinfo {
+  Addrinfo {
+    ai_flags: 0,
+    ai_family: 0,
+    ai_socktype: 0,
+    ai_protocol: 0,
+    ai_addrlen: 0,
+    ai_canonname: null_pointer(),
+    ai_addr: null_pointer(),
+    ai_next: null_pointer(),
+  }
+}
+
+/// Turns off SIGPIPE on a socket: a write to a closed connection gives an error instead.
+fn without_sigpipe(_descriptor: s32, cap posix: LinkedPosix) {
+  one := int_block(1)
+  _ := posix.setsockopt(
+    argument_0: _descriptor,
+    argument_1: SOCKET_LEVEL,
+    argument_2: NO_SIGPIPE,
+    argument_3: value_of(one),
+    argument_4: 4,
   )
-  _ := runtime_store_byte(
-    address: block,
-    offset: 5,
-    value: address.bytes / 65536 % 256,
-  )
-  _ := runtime_store_byte(
-    address: block,
-    offset: 6,
-    value: address.bytes / 256 % 256,
-  )
-  _ := runtime_store_byte(address: block, offset: 7, value: address.bytes % 256)
-  block
+  _ := runtime_free(one)
 }
 
 /// The deadline as the runtime's time, -1 for none.
@@ -236,83 +262,77 @@ fn error_of(_number: s64) -> NetError {
 }
 
 /// The error a `getaddrinfo` code names, as macOS numbers them: `EAI_AGAIN` and `EAI_FAIL` are the name service's, `EAI_SYSTEM` is `errno`'s.
-fn lookup_error(_code: s64) -> NetError {
+fn lookup_error(_code: s64, cap posix: LinkedPosix) -> NetError {
   match _code {
     2 => NameServerFailed,
     4 => NameServerFailed,
-    11 => last_error(),
+    11 => last_error(cap posix),
     _ => NameNotFound,
   }
 }
 
 /// The C library's last error on this thread (`errno`).
-fn last_error() -> NetError {
+fn last_error(cap posix: LinkedPosix) -> NetError {
+  place := word_of(posix.error_number_place())
   error_of(
-    runtime_load_byte(address: __error(), offset: 0)
-      + runtime_load_byte(address: __error(), offset: 1) * 256,
+    runtime_load_byte(address: place, offset: 0)
+      + runtime_load_byte(address: place, offset: 1) * 256,
   )
 }
 
 /// A new TCP socket that never raises SIGPIPE.
-fn new_socket() -> s64 ! NetError {
-  descriptor := s64(
-    socket(domain: ADDRESS_FAMILY_IPV4, kind: STREAM_SOCKET, protocol: 0),
+fn new_socket(cap posix: LinkedPosix) -> s64 ! NetError {
+  descriptor := posix.socket(
+    argument_0: ADDRESS_FAMILY_IPV4,
+    argument_1: STREAM_SOCKET,
+    argument_2: 0,
   )
   if descriptor < 0 {
-    return last_error()
+    return last_error(cap posix)
   }
-  one := runtime_allocate(1)
-  _ := runtime_store(address: one, offset: 0, value: 1)
-  _ := setsockopt(
-    descriptor,
-    level: SOCKET_LEVEL,
-    name: NO_SIGPIPE,
-    value: one,
-    length: 4,
-  )
-  _ := runtime_free(one)
-  descriptor
+  without_sigpipe(descriptor, cap posix)
+  s64(descriptor)
 }
 
 impl Net for SystemNet {
   fn lookup(self, _host: String) -> []Address ! NetError {
-    hints := runtime_allocate(6)
-    mut at: s64 = 0
-    while at < 6 {
-      _ := runtime_store(address: hints, offset: at, value: 0)
-      at += 1
+    posix := TheLinkedPosix
+    if _host.contains("\0") {
+      return NameNotFound
     }
-    _ := runtime_store_byte(address: hints, offset: 4, value: 2)
-    _ := runtime_store_byte(address: hints, offset: 8, value: 1)
-    found := runtime_allocate(1)
-    _ := runtime_store(address: found, offset: 0, value: 0)
-    name := c_string(_host)
-    code := s64(getaddrinfo(node: name, service: 0, hints, result: found))
-    list := runtime_load(address: found, offset: 0)
-    _ := runtime_free(name)
-    _ := runtime_free(hints)
-    _ := runtime_free(found)
+    mut hints := empty_address_info()
+    hints.ai_family = ADDRESS_FAMILY_IPV4
+    hints.ai_socktype = STREAM_SOCKET
+    mut list := null_pointer()
+    code := s64(
+      posix.getaddrinfo(node: _host, service: "0", mut hints, result: mut list),
+    )
     if code != 0 {
-      return lookup_error(code)
+      return lookup_error(code, cap posix)
     }
     mut addresses: []Address = []
     mut entry := list
-    while entry != 0 {
-      socket_address := runtime_load(address: entry, offset: 4)
-      if socket_address != 0 {
+    while word_of(entry) != 0 {
+      mut info := empty_address_info()
+      _ := posix.copy_address_info(
+        destination: mut info,
+        source: entry,
+        count: ADDRESS_INFO_SIZE,
+      )
+      place := word_of(info.ai_addr)
+      if place != 0 {
         mut bytes: s64 = 0
-        mut place: s64 = 4
-        while place < 8 {
-          bytes = bytes * 256
-            + runtime_load_byte(address: socket_address, offset: place)
-          place += 1
+        mut at: s64 = 4
+        while at < 8 {
+          bytes = bytes * 256 + runtime_load_byte(address: place, offset: at)
+          at += 1
         }
         mut addresses.push(Address { bytes })
       }
-      entry = runtime_load(address: entry, offset: 5)
+      entry = info.ai_next
     }
-    if list != 0 {
-      _ := freeaddrinfo(list)
+    if word_of(list) != 0 {
+      posix.freeaddrinfo(list)
     }
     if addresses.len() == 0 {
       return NameNotFound
@@ -320,46 +340,56 @@ impl Net for SystemNet {
     addresses
   }
   fn connect(self, host: String, port: Int) -> Connection ! NetError {
+    posix := TheLinkedPosix
     addresses := self.lookup(host)!
-    descriptor := new_socket()!
-    target := socket_address(address: addresses[0], port)
-    code := s64(connect(descriptor, address: target, length: 16))
-    _ := runtime_free(target)
+    descriptor := new_socket(cap posix)!
+    mut target := socket_address(address: addresses[0], port)
+    code := posix.connect(
+      descriptor: c_descriptor(descriptor),
+      address: mut target,
+      length: 16,
+    )
     if code != 0 {
-      failure := last_error()
-      _ := close(descriptor)
+      failure := last_error(cap posix)
+      _ := posix.close(c_descriptor(descriptor))
       return failure
     }
     Connection { descriptor }
   }
   fn listen(self, host: String, port: Int) -> Listener ! NetError {
+    posix := TheLinkedPosix
     addresses := self.lookup(host)!
-    descriptor := new_socket()!
-    one := runtime_allocate(1)
-    _ := runtime_store(address: one, offset: 0, value: 1)
-    _ := setsockopt(
-      descriptor,
-      level: SOCKET_LEVEL,
-      name: REUSE_ADDRESS,
-      value: one,
-      length: 4,
+    descriptor := new_socket(cap posix)!
+    one := int_block(1)
+    _ := posix.setsockopt(
+      argument_0: c_descriptor(descriptor),
+      argument_1: SOCKET_LEVEL,
+      argument_2: REUSE_ADDRESS,
+      argument_3: value_of(one),
+      argument_4: 4,
     )
     _ := runtime_free(one)
-    place := socket_address(address: addresses[0], port)
-    if bind(descriptor, address: place, length: 16) != 0
-      || listen(descriptor, backlog: 128) != 0 {
-      failure := last_error()
-      _ := runtime_free(place)
-      _ := close(descriptor)
+    mut place := socket_address(address: addresses[0], port)
+    if posix.bind(
+      argument_0: c_descriptor(descriptor),
+      argument_1: mut place,
+      argument_2: 16,
+    )
+      != 0
+      || posix.listen(argument_0: c_descriptor(descriptor), argument_1: 128)
+        != 0 {
+      failure := last_error(cap posix)
+      _ := posix.close(c_descriptor(descriptor))
       return failure
     }
-    length := runtime_allocate(1)
-    _ := runtime_store(address: length, offset: 0, value: 16)
-    _ := getsockname(descriptor, address: place, length)
-    given := runtime_load_byte(address: place, offset: 2) * 256
-      + runtime_load_byte(address: place, offset: 3)
+    length := int_block(16)
+    _ := posix.getsockname(
+      argument_0: c_descriptor(descriptor),
+      argument_1: mut place,
+      argument_2: value_of(length),
+    )
     _ := runtime_free(length)
-    _ := runtime_free(place)
+    given := byte_of(place.sa_data_0) * 256 + byte_of(place.sa_data_1)
     Listener { descriptor, port: int_of(given) }
   }
   fn accept(
@@ -367,6 +397,7 @@ impl Net for SystemNet {
     listener: Listener,
     until: Deadline?,
   ) -> Connection ! NetError {
+    posix := TheLinkedPosix
     if runtime_descriptor_wait(
       descriptor: listener.descriptor,
       writing: 0,
@@ -375,23 +406,19 @@ impl Net for SystemNet {
       == 0 {
       return TimedOut
     }
-    descriptor := s64(
-      accept(descriptor: listener.descriptor, address: 0, length: 0),
+    mut peer := socket_address(address: Address { bytes: 0 }, port: 0)
+    length := int_block(16)
+    accepted: s32 = posix.accept(
+      argument_0: c_descriptor(listener.descriptor),
+      argument_1: mut peer,
+      argument_2: value_of(length),
     )
-    if descriptor < 0 {
-      return last_error()
+    _ := runtime_free(length)
+    if accepted < 0 {
+      return last_error(cap posix)
     }
-    one := runtime_allocate(1)
-    _ := runtime_store(address: one, offset: 0, value: 1)
-    _ := setsockopt(
-      descriptor,
-      level: SOCKET_LEVEL,
-      name: NO_SIGPIPE,
-      value: one,
-      length: 4,
-    )
-    _ := runtime_free(one)
-    Connection { descriptor }
+    without_sigpipe(accepted, cap posix)
+    Connection { descriptor: s64(accepted) }
   }
   fn read(
     self,
@@ -399,6 +426,7 @@ impl Net for SystemNet {
     most: Int,
     until: Deadline?,
   ) -> String ! NetError {
+    posix := TheLinkedPosix
     room := if int_word(most) > 0 {
       int_word(most)
     } else {
@@ -416,14 +444,14 @@ impl Net for SystemNet {
         _ := runtime_free(buffer)
         return TimedOut
       }
-      count = recv(
-        descriptor: connection.descriptor,
-        buffer,
-        length: room,
-        flags: DO_NOT_WAIT,
+      count = posix.recv(
+        argument_0: c_descriptor(connection.descriptor),
+        argument_1: value_of(buffer),
+        argument_2: c_size(room),
+        argument_3: DO_NOT_WAIT,
       )
       if count < 0 {
-        match socket_failure(connection.descriptor) {
+        match socket_failure(connection.descriptor, cap posix) {
           Some(failure) => {
             _ := runtime_free(buffer)
             return failure
@@ -444,19 +472,20 @@ impl Net for SystemNet {
     text: String,
     until: Deadline?,
   ) -> () ! NetError {
+    posix := TheLinkedPosix
     length := runtime_text_length(word_of(text))
     mut sent: s64 = 0
     while sent < length {
-      count := send(
-        descriptor: connection.descriptor,
-        buffer: runtime_text_address(word_of(text)) + sent,
-        length: length - sent,
-        flags: DO_NOT_WAIT,
+      count: s64 = posix.send(
+        argument_0: c_descriptor(connection.descriptor),
+        argument_1: value_of(runtime_text_address(word_of(text)) + sent),
+        argument_2: c_size(length - sent),
+        argument_3: DO_NOT_WAIT,
       )
       if count >= 0 {
         sent += count
       } else {
-        match socket_failure(connection.descriptor) {
+        match socket_failure(connection.descriptor, cap posix) {
           Some(failure) => return failure,
           None => {},
         }
@@ -473,9 +502,11 @@ impl Net for SystemNet {
     ()
   }
   fn close(self, _connection: Connection) {
-    _ := close(_connection.descriptor)
+    posix := TheLinkedPosix
+    _ := posix.close(c_descriptor(_connection.descriptor))
   }
   fn close_listener(self, _listener: Listener) {
-    _ := close(_listener.descriptor)
+    posix := TheLinkedPosix
+    _ := posix.close(c_descriptor(_listener.descriptor))
   }
 }

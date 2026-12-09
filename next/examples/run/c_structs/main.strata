@@ -1,7 +1,10 @@
-//! Records crossing to C as structs (SPEC.md 11.1, 11.2): returned by value in registers (`div`, `lldiv`), passed and returned as floating-point aggregates (`cabs`, `conj`), and a struct the binding of time.h reads from its header, given to `timegm` by pointer and changed by it.
+//! Records crossing to C as structs (SPEC.md 11.1, 11.2): returned by value in registers (`div`, `lldiv`), a struct over 16 bytes passed as a pointer to a copy (`strlen` reads its bytes), passed and returned as floating-point aggregates (`cabs`, `conj`), and a struct the binding of time.h reads from its header, given to `timegm` by pointer and changed by it.
 
 use std.io.Console
 use time.{Time, Tm}
+
+/// Three words, a struct over 16 bytes: C gets a pointer to a copy of it. Their bytes spell "abc", then zeros.
+type ThreeWords = { first: u64, second: u64, third: u64 }
 
 /// C's `div_t`.
 type Division = { quot: s32, rem: s32 }
@@ -15,6 +18,8 @@ type Complex = { real: f64, imaginary: f64 }
 /// A complex number inside a struct of its own: laid out as the same two doubles.
 type Wrapped = { inner: Complex }
 
+extern c "strlen" pure fn text_length(_words: ThreeWords) -> u64
+
 extern c pure fn div(numerator, denominator: s32) -> Division
 
 extern c pure fn lldiv(numerator, denominator: s64) -> LongDivision
@@ -26,6 +31,9 @@ extern c "cabs" pure fn wrapped_abs(_value: Wrapped) -> f64
 extern c pure fn conj(_value: Complex) -> Complex
 
 fn main(cap console: Console, cap time: Time) {
+  console.print(
+    f"strlen of a copy {text_length(ThreeWords { first: 6513249, second: 0, third: 0 })}",
+  )
   division := div(numerator: 17, denominator: 5)
   console.print(f"div {division.quot} {division.rem}")
   long := lldiv(numerator: -9000000000, denominator: 7)

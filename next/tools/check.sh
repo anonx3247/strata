@@ -238,6 +238,19 @@ bind_c() {
   "$next" check "$out/package" --core "$core" --std "$std"
 }
 
+# std_binding: std/posix.strata is `next bind-c` of sys/socket.h, netdb.h and
+# unistd.h with the notes next/tools/bindings/posix-notes.strata, reprinted by
+# `next fmt`: std is built from it without clang.
+std_binding() {
+  local out="$root/next/target/std_binding"
+  rm -rf "$out"; mkdir -p "$out" || return 1
+  printf '[package]\nname = "binding"\n' > "$out/strata.toml"
+  "$next" bind-c "sys/socket.h,netdb.h,unistd.h" --library posix \
+    --notes "$root/next/tools/bindings/posix-notes.strata" -o "$out/posix.strata" || return 1
+  "$next" fmt "$out" --core "$core" --std "$std" > /dev/null 2>&1
+  diff "$root/next/std/posix.strata" "$out/posix.strata"
+}
+
 holes() {
   local folder="$root/next/examples/holes" out="$root/next/target/holes" bad=0
   mkdir -p "$out"
@@ -412,7 +425,8 @@ for part in $parts; do
     packages)
       step "packages with dependencies" packages
       step "holes listed, and refused by build and test" holes
-      step "bind-c reads a header into a binding that checks" bind_c ;;
+      step "bind-c reads a header into a binding that checks" bind_c
+      step "std/posix.strata is the binding bind-c generates" std_binding ;;
     examples)
       for folder in "$root"/next/examples/run/*/; do
         folder=${folder%/}

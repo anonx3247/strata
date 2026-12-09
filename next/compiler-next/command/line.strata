@@ -241,6 +241,7 @@ pub fn valued_flags() -> []String {
   [
     "--seed",
     "--library",
+    "--notes",
     "--package",
     "--level",
     "-l",
@@ -317,7 +318,8 @@ pub fn usage() -> String {
       "  doc FOLDER [SELECTOR]   docs as a reader of the API wants them: a module's doc and its public definitions'",
       "                          docs and interfaces; a definition's, with the laws and the tests that mention it",
       "  bind-c HEADER [-o FILE] the binding module of a C header (SPEC.md 11.2): `extern c` declarations, handle",
-      "                          types and constants, read through `clang -E -C`; --library NAME names the library",
+      "                          types and constants, read through `clang -E -C`; --library NAME names the library;",
+      "                          HEADER may be system headers separated by `,`; --notes FILE: its externs replace the generated ones",
       "  holes FOLDER [SELECTOR] the holes left in the package (`?name`, a conflict's choices), each with its goal,",
       "                          the names in scope there with their types, and its definition's interface",
       "  edit FOLDER MODULE      the text piped in replaces or adds the definitions it gives, ids kept by name;",
