@@ -1926,7 +1926,7 @@ Each obligation climbs until a rung proves or refutes it. A rung that can't deci
 
 | rung | what | decides |
 |---|---|---|
-| 1. static | one pass over the typed tree: integer ranges, values known nonzero, difference bounds `x - y <= c`, lengths, Booleans, the variants a value may be made by | deterministic, no search; proves or refutes, else passes up |
+| 1. static | one pass over the typed tree: integer ranges, values known nonzero, difference bounds `x - y <= c`, lengths, Booleans, the variants a value may be made by | deterministic, no search; its numbers are 128-bit words, and a query whose numbers could leave them passes up; the facts are closed once for the goal and its negation, each forced choice added to the closed bounds in the square of the variable count; proves or refutes, else passes up |
 | 2. solver | Z3 under a budget of 2M resource units per query, on hash-consed terms | proves, refutes with a counterexample, or passes up when the budget is spent |
 | 3. kernel | a written proof (section 8.4), checked by the kernel (section 8.5) | proves, or fails with the step and goal |
 | fuzzing | random inputs meeting the `requires`, for what no rung decided | reported as fuzzed, never as proven |

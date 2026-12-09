@@ -32,18 +32,44 @@ pub type StaticAnswer =
   | StaticRefuted { pub world: World }
   | PassedUp
 
-/// What the facts give: the variables (the first, with no name, stands for zero), for each two the largest their difference may be, the forms known at most zero and known nonzero, the Booleans, the variants, and the choices still open.
+/// A variable's place among the pass's variables, times a whole number other than zero.
+type Slot = { place: usize, coefficient: s128 where it != 0 }
+
+/// A linear form over the places of variables: a constant and slots, in the order of their places, each place once. Its numbers are machine words: `static_answer` takes only forms whose numbers are small enough that no sum the pass makes leaves an `s128` (`fits_words`).
+type Sum = { constant: s128, slots: []Slot }
+
+/// A formula as the pass keeps it, each integer variable by its place.
+type Placed =
+  | PlacedTruth { value: Bool }
+  | PlacedAtMostZero { sum: Sum }
+  | PlacedIsZero { sum: Sum }
+  | PlacedNotZero { sum: Sum }
+  | PlacedFlag { variable: String, value: Bool }
+  | PlacedMadeBy { variable: String, variants: []String, among: []String }
+  | PlacedBoth { parts: []Placed }
+  | PlacedEither { parts: []Placed }
+  | PlacedUnread
+
+/// What the facts give: the variables (the first, with no name, stands for zero) and the place of each name, for each two the largest their difference may be, the forms known at most zero and known nonzero, the Booleans, the variants, and the choices still open.
 type Known = {
   names: []String,
-  bound: []Int,
+  places: Dict[String, usize],
+  bound: []Limit,
   has: []Bool,
-  forms: []Linear,
-  nonzero: []Linear,
+  forms: []Sum,
+  nonzero: []Sum,
   flags: Dict[String, Bool],
   makers: Dict[String, []String],
-  choices: [][]Formula,
+  choices: [][]Branch,
   contradiction: Bool,
 }
+
+/// The largest a difference may be, in a machine word (a record: a list of bare `s128` does not lower yet, BUGS.md).
+type Limit = { most: s128 }
+
+/// One part of a choice, kept with its negation: a part is ruled out when its negation is proven.
+type Branch = { part: Placed, negation: Placed }
+
 
 /// The form of a whole number.
 pub fn number(_value: Int) -> Linear {
@@ -252,32 +278,255 @@ fn reads_all(_formula: Formula) -> Bool {
   }
 }
 
-/// The place of a variable among the names, or None.
-fn place_of(names: []String, name: String) -> usize?
-  ensures match it {
-    Some(place) => place < names.len(),
-    None => true,
-  } {
-  for place in 0..names.len() {
-    if names[place] == name {
-      return place
+/// The form over places of a whole number.
+fn sum_number(_value: s128) -> Sum {
+  Sum { constant: _value, slots: [] }
+}
+
+/// The sum of two forms over places.
+fn sum_plus(left, right: Sum) -> Sum {
+  mut slots: []Slot = []
+  mut i: usize = 0
+  mut j: usize = 0
+  while i < left.slots.len() || j < right.slots.len()
+    decreases left.slots.len() - i + right.slots.len() - j {
+    if j >= right.slots.len() {
+      mut slots.push(left.slots[i])
+      i += 1
+    } else if i >= left.slots.len() {
+      mut slots.push(right.slots[j])
+      j += 1
+    } else {
+      a := left.slots[i]
+      b := right.slots[j]
+      if a.place == b.place {
+        if a.coefficient + b.coefficient != 0 {
+          mut slots.push(
+            Slot { place: a.place, coefficient: a.coefficient + b.coefficient },
+          )
+        }
+        i += 1
+        j += 1
+      } else if a.place < b.place {
+        mut slots.push(a)
+        i += 1
+      } else {
+        mut slots.push(b)
+        j += 1
+      }
     }
   }
-  None
+  Sum { constant: left.constant + right.constant, slots }
+}
+
+/// A form over places times a whole number.
+fn sum_scaled(form: Sum, times: s128) -> Sum {
+  if times == 0 {
+    return sum_number(0)
+  }
+  mut slots: []Slot = []
+  for slot in form.slots {
+    mut slots.push(
+      Slot { place: slot.place, coefficient: slot.coefficient * times },
+    )
+  }
+  Sum { constant: form.constant * times, slots }
+}
+
+/// The difference of two forms over places.
+fn sum_minus(left, right: Sum) -> Sum {
+  sum_plus(left, right: sum_scaled(form: right, times: -1))
+}
+
+/// A form's value in a world, its places read through `names`.
+fn sum_value(names: []String, form: Sum, world: World) -> Int {
+  mut total := Int(form.constant)
+  for slot in form.slots {
+    if slot.place < names.len() {
+      total += Int(slot.coefficient)
+        * (world.integers.get(names[slot.place]) or 0)
+    }
+  }
+  total
+}
+
+/// The largest constant a form may have for the pass to read it in machine words.
+let LARGEST_CONSTANT: Int = 1180591620717411303424
+
+/// The largest coefficient a form may have for the pass to read it in machine words.
+let LARGEST_COEFFICIENT: Int = 65536
+
+/// Whether a form's numbers are small enough for the pass's machine words: with at most 64 variables, a closed bound stays within 2^77 and a sum the pass makes within 2^120.
+fn form_fits_words(form: Linear) -> Bool {
+  form.constant.abs() <= LARGEST_CONSTANT
+    && form.parts.all(part -> part.coefficient.abs() <= LARGEST_COEFFICIENT)
+}
+
+/// Whether every form of a formula fits the pass's machine words.
+fn fits_words(_formula: Formula) -> Bool {
+  match _formula {
+    AtMostZero { form } => form_fits_words(form),
+    IsZero { form } => form_fits_words(form),
+    NotZero { form } => form_fits_words(form),
+    Both { parts } => parts.all(part -> fits_words(part)),
+    Either { parts } => parts.all(part -> fits_words(part)),
+    _ => true,
+  }
+}
+
+/// A whole number as a machine word, or None when it does not fit.
+fn word_of(_value: Int) -> s128? {
+  match s128(_value) {
+    Ok(word) => Some(word),
+    Err(_) => None,
+  }
+}
+
+/// A linear form over the places of its variables, or None when one has no place or a number does not fit a machine word.
+fn sum_of(places: Dict[String, usize], form: Linear) -> Sum? {
+  mut slots: []Slot = []
+  for part in form.parts {
+    coefficient := word_of(part.coefficient)?
+    if coefficient == 0 {
+      return None
+    }
+    mut slots.push(Slot { place: places.get(part.variable)?, coefficient })
+  }
+  Sum { constant: word_of(form.constant)?, slots }
+}
+
+/// A formula with each integer variable by its place; a form with a variable that has no place says nothing.
+fn placed_of(places: Dict[String, usize], formula: Formula) -> Placed {
+  match formula {
+    Truth { value } => PlacedTruth { value },
+    AtMostZero { form } => match sum_of(places, form) {
+      Some(sum) => PlacedAtMostZero { sum },
+      None => PlacedUnread,
+    },
+    IsZero { form } => match sum_of(places, form) {
+      Some(sum) => PlacedIsZero { sum },
+      None => PlacedUnread,
+    },
+    NotZero { form } => match sum_of(places, form) {
+      Some(sum) => PlacedNotZero { sum },
+      None => PlacedUnread,
+    },
+    Flag { variable: name, value } => PlacedFlag { variable: name, value },
+    MadeBy { variable: name, variants, among } => PlacedMadeBy {
+      variable: name,
+      variants,
+      among,
+    },
+    Both { parts } => PlacedBoth {
+      parts: [placed_of(places, formula: part) for part in parts],
+    },
+    Either { parts } => PlacedEither {
+      parts: [placed_of(places, formula: part) for part in parts],
+    },
+    Unread => PlacedUnread,
+  }
+}
+
+/// The kept formula that holds exactly where `formula` does not.
+fn placed_negated(_formula: Placed) -> Placed {
+  match _formula {
+    PlacedTruth { value } => PlacedTruth { value: !value },
+    PlacedAtMostZero { sum } => PlacedAtMostZero {
+      sum: sum_plus(left: sum_scaled(form: sum, times: -1), right: sum_number(1)),
+    },
+    PlacedIsZero { sum } => PlacedNotZero { sum },
+    PlacedNotZero { sum } => PlacedIsZero { sum },
+    PlacedFlag { variable: name, value } => PlacedFlag {
+      variable: name,
+      value: !value,
+    },
+    PlacedMadeBy { variable: name, variants, among } => PlacedMadeBy {
+      variable: name,
+      variants: among.filter(variant -> !variants.contains(variant)),
+      among,
+    },
+    PlacedBoth { parts } => PlacedEither {
+      parts: [placed_negated(part) for part in parts],
+    },
+    PlacedEither { parts } => PlacedBoth {
+      parts: [placed_negated(part) for part in parts],
+    },
+    PlacedUnread => PlacedUnread,
+  }
+}
+
+/// Whether a kept formula holds in a world, its places read through `names`, when the pass reads all of it.
+fn placed_holds(names: []String, formula: Placed, world: World) -> Bool? {
+  match formula {
+    PlacedTruth { value } => value,
+    PlacedAtMostZero { sum } => sum_value(names, form: sum, world) <= 0,
+    PlacedIsZero { sum } => sum_value(names, form: sum, world) == 0,
+    PlacedNotZero { sum } => sum_value(names, form: sum, world) != 0,
+    PlacedFlag { variable: name, value } => (world.flags.get(name) or false)
+      == value,
+    PlacedMadeBy { variable: name, variants, among } => {
+      maker := world.makers.get(name)?
+      if !among.contains(maker) {
+        return None
+      }
+      variants.contains(maker)
+    },
+    PlacedBoth { parts } => {
+      mut unread := false
+      for part in parts {
+        match placed_holds(names, formula: part, world) {
+          Some(held) => if !held {
+            return false
+          },
+          None => {
+            unread = true
+          },
+        }
+      }
+      if unread {
+        None
+      } else {
+        true
+      }
+    },
+    PlacedEither { parts } => {
+      mut unread := false
+      for part in parts {
+        match placed_holds(names, formula: part, world) {
+          Some(held) => if held {
+            return true
+          },
+          None => {
+            unread = true
+          },
+        }
+      }
+      if unread {
+        None
+      } else {
+        false
+      }
+    },
+    PlacedUnread => None,
+  }
 }
 
 /// What is known before any fact: each variable differs from itself by zero, and each length is a `usize`: at least zero and below 2^64.
 fn nothing_known(_names: []String) -> Known {
   count := _names.len()
-  mut bound: []Int = []
+  mut bound: []Limit = []
   mut has: []Bool = []
+  mut places: Dict[String, usize] = Dict {}
   for row in 0..count {
+    mut places.insert(key: _names[row], value: row)
     for column in 0..count {
       below_words := column == 0 && row != 0 && is_length(_names[row])
-      mut bound.push(if below_words {
-        LARGEST_LENGTH
-      } else {
-        0
+      mut bound.push(Limit {
+        most: if below_words {
+          s128(18446744073709551615)
+        } else {
+          s128(0)
+        },
       })
       mut has.push(
         row == column || row == 0 && is_length(_names[column]) || below_words,
@@ -286,6 +535,7 @@ fn nothing_known(_names: []String) -> Known {
   }
   Known {
     names: _names,
+    places,
     bound,
     has,
     forms: [],
@@ -298,101 +548,164 @@ fn nothing_known(_names: []String) -> Known {
 }
 
 /// `known`, with the difference of the variables at `high` and `low` at most `limit`.
-fn with_difference(known: Known, high, low: usize, limit: Int) -> Known
+fn with_difference(known: Known, high, low: usize, limit: s128) -> Known
   requires high < known.names.len() && low < known.names.len() {
-  at := high * known.names.len() + low
-  if known.has[at] && known.bound[at] <= limit {
+  count := known.names.len()
+  at := high * count + low
+  if at >= known.bound.len() || at >= known.has.len() {
+    return known
+  }
+  if known.has[at] && known.bound[at].most <= limit {
     return known
   }
   mut bound := known.bound
   mut has := known.has
-  bound[at] = limit
+  bound[at] = Limit { most: limit }
   has[at] = true
   Known { ...known, bound, has }
 }
 
+/// `known`, with the difference of the variables at `high` and `low` at most `limit`, and each bound through that one shortened: on closed bounds this is their closure with the new one, in the square of the variable count.
+fn tightened(known: Known, high, low: usize, limit: s128) -> Known
+  requires high < known.names.len() && low < known.names.len() {
+  count := known.names.len()
+  if count * count > known.bound.len() || count * count > known.has.len()
+    || known.contradiction {
+    return known
+  }
+  at := high * count + low
+  if known.has[at] && known.bound[at].most <= limit {
+    return known
+  }
+  mut into_high: []Limit = []
+  mut into_has: []Bool = []
+  mut from_low: []Limit = []
+  mut from_has: []Bool = []
+  for place in 0..count {
+    mut into_high.push(known.bound[place * count + high])
+    mut into_has.push(known.has[place * count + high])
+    mut from_low.push(known.bound[low * count + place])
+    mut from_has.push(known.has[low * count + place])
+  }
+  mut bound := known.bound
+  mut has := known.has
+  mut contradiction := known.contradiction
+  for row in 0..count {
+    if into_has[row] {
+      before := into_high[row].most + limit
+      for column in 0..count {
+        if from_has[column] {
+          through := before + from_low[column].most
+          cell := row * count + column
+          if !has[cell] || through < bound[cell].most {
+            bound[cell] = Limit { most: through }
+            has[cell] = true
+            if row == column && through < 0 {
+              contradiction = true
+            }
+          }
+        }
+      }
+    }
+  }
+  Known { ...known, bound, has, contradiction }
+}
+
+/// `known` with one more difference bound: closed again when `keep_closed`, else set alone.
+fn bounded_by(
+  known: Known,
+  high, low: usize,
+  limit: s128,
+  keep_closed: Bool,
+) -> Known {
+  if high >= known.names.len() || low >= known.names.len() {
+    return known
+  }
+  if keep_closed {
+    tightened(known, high, low, limit)
+  } else {
+    with_difference(known, high, low, limit)
+  }
+}
+
 /// `known`, with what a form at most zero says of one variable's range or of two variables' difference.
-fn with_form(known: Known, form: Linear) -> Known {
+fn with_form(known: Known, form: Sum, keep_closed: Bool) -> Known {
   known_ := if is_plain_bound(form) {
     known
   } else {
     Known { ...known, forms: known.forms + [form] }
   }
-  if form.parts.len() == 0 {
+  if form.slots.len() == 0 {
     return Known {
       ...known_,
       contradiction: known_.contradiction || form.constant > 0,
     }
   }
-  if form.parts.len() == 1 {
-    part := form.parts[0]
-    place := place_of(names: known_.names, name: part.variable) or {
-      return known_
-    }
-    if part.coefficient > 0 {
-      return with_difference(
+  if form.slots.len() == 1 {
+    slot := form.slots[0]
+    if slot.coefficient > 0 {
+      return bounded_by(
         known: known_,
-        high: place,
+        high: slot.place,
         low: 0,
-        limit: (0 - form.constant) / part.coefficient,
+        limit: (0 - form.constant) / slot.coefficient,
+        keep_closed,
       )
     }
-    return with_difference(
+    return bounded_by(
       known: known_,
       high: 0,
-      low: place,
-      limit: (0 - form.constant) / (0 - part.coefficient),
+      low: slot.place,
+      limit: (0 - form.constant) / (0 - slot.coefficient),
+      keep_closed,
     )
   }
-  if form.parts.len() == 2 {
-    first := form.parts[0]
-    second := form.parts[1]
+  if form.slots.len() == 2 {
+    first := form.slots[0]
+    second := form.slots[1]
     if first.coefficient + second.coefficient != 0 {
       return known_
     }
-    first_place := place_of(names: known_.names, name: first.variable) or {
-      return known_
-    }
-    second_place := place_of(names: known_.names, name: second.variable) or {
-      return known_
-    }
     if first.coefficient > 0 {
-      return with_difference(
+      return bounded_by(
         known: known_,
-        high: first_place,
-        low: second_place,
+        high: first.place,
+        low: second.place,
         limit: (0 - form.constant) / first.coefficient,
+        keep_closed,
       )
     }
-    return with_difference(
+    return bounded_by(
       known: known_,
-      high: second_place,
-      low: first_place,
+      high: second.place,
+      low: first.place,
       limit: (0 - form.constant) / second.coefficient,
+      keep_closed,
     )
   }
   known_
 }
 
-/// `known`, with a fact taken in. A choice is kept for later; what the pass does not read says nothing.
-fn with_fact(known: Known, fact: Formula) -> Known {
+/// `known`, with a kept fact taken in, its difference bounds closed again when `keep_closed`. A choice is kept for later; what the pass does not read says nothing.
+fn with_placed(known: Known, fact: Placed, keep_closed: Bool) -> Known {
   match fact {
-    Truth { value } => Known {
+    PlacedTruth { value } => Known {
       ...known,
       contradiction: known.contradiction || !value,
     },
-    AtMostZero { form } => with_form(known, form),
-    IsZero { form } => with_form(
-      known: with_form(known, form),
-      form: scaled(form, times: -1),
+    PlacedAtMostZero { sum } => with_form(known, form: sum, keep_closed),
+    PlacedIsZero { sum } => with_form(
+      known: with_form(known, form: sum, keep_closed),
+      form: sum_scaled(form: sum, times: -1),
+      keep_closed,
     ),
-    NotZero { form } => Known {
+    PlacedNotZero { sum } => Known {
       ...known,
-      nonzero: known.nonzero + [form],
+      nonzero: known.nonzero + [sum],
       contradiction: known.contradiction
-        || form.parts.len() == 0 && form.constant == 0,
+        || sum.slots.len() == 0 && sum.constant == 0,
     },
-    Flag { variable: name, value } => {
+    PlacedFlag { variable: name, value } => {
       mut flags := known.flags
       clash := match flags.get(name) {
         Some(before) => before != value,
@@ -401,7 +714,7 @@ fn with_fact(known: Known, fact: Formula) -> Known {
       mut flags.insert(key: name, value)
       Known { ...known, flags, contradiction: known.contradiction || clash }
     },
-    MadeBy { variable: name, variants, among } => {
+    PlacedMadeBy { variable: name, variants, among } => {
       mut makers := known.makers
       before := makers.get(name) or among
       left := before.filter(variant -> variants.contains(variant))
@@ -412,156 +725,146 @@ fn with_fact(known: Known, fact: Formula) -> Known {
         contradiction: known.contradiction || left.len() == 0,
       }
     },
-    Both { parts } => {
+    PlacedBoth { parts } => {
       mut known_ := known
       for part in parts {
-        known_ = with_fact(known: known_, fact: part)
+        known_ = with_placed(known: known_, fact: part, keep_closed)
       }
       known_
     },
-    Either { parts } => Known { ...known, choices: known.choices + [parts] },
-    Unread => known,
+    PlacedEither { parts } => Known {
+      ...known,
+      choices: known.choices
+        + [[Branch { part, negation: placed_negated(part) } for part in parts]],
+    },
+    PlacedUnread => known,
   }
 }
 
-/// `known`, with every difference bound that follows from two others through a third variable. A variable below itself is a contradiction.
+/// `known`, with a fact taken in. A choice is kept for later; what the pass does not read says nothing.
+fn with_fact(known: Known, fact: Formula) -> Known {
+  with_placed(
+    known,
+    fact: placed_of(places: known.places, formula: fact),
+    keep_closed: false,
+  )
+}
+
+/// `known`, with every difference bound that follows from two others through a third variable. A variable below itself is a contradiction: the closure stops at the end of the round that finds one, which keeps every bound within twice the longest path.
 fn closed(_known: Known) -> Known {
   count := _known.names.len()
+  if count * count > _known.bound.len() || count * count > _known.has.len() {
+    return _known
+  }
+  if _known.contradiction {
+    return _known
+  }
   mut bound := _known.bound
   mut has := _known.has
+  mut contradiction := false
   for through in 0..count {
+    if contradiction {
+      break
+    }
     for high in 0..count {
       if has[high * count + through] {
         for low in 0..count {
           if has[through * count + low] {
-            limit := bound[high * count + through]
-              + bound[through * count + low]
+            limit := bound[high * count + through].most
+              + bound[through * count + low].most
             at := high * count + low
-            if !has[at] || limit < bound[at] {
-              bound[at] = limit
+            if !has[at] || limit < bound[at].most {
+              bound[at] = Limit { most: limit }
               has[at] = true
-              ()
+              if high == low && limit < 0 {
+                contradiction = true
+              }
             }
           }
         }
       }
     }
   }
-  mut contradiction := _known.contradiction
-  for place in 0..count {
-    if bound[place * count + place] < 0 {
-      contradiction = true
-    }
-  }
   Known { ..._known, bound, has, contradiction }
 }
 
 /// The most a variable may be.
-fn upper_bound(known: Known, place: usize) -> Int?
-  requires place < known.names.len() {
+fn upper_bound(known: Known, place: usize) -> s128? {
   at := place * known.names.len()
-  if known.has[at] {
-    known.bound[at]
+  if place < known.names.len() && at < known.has.len()
+    && at < known.bound.len() && known.has[at] {
+    known.bound[at].most
   } else {
     None
   }
 }
 
 /// The least a variable may be.
-fn lower_bound(known: Known, place: usize) -> Int?
-  requires place < known.names.len() {
-  if known.has[place] {
-    0 - known.bound[place]
+fn lower_bound(known: Known, place: usize) -> s128? {
+  if place < known.names.len() && place < known.has.len()
+    && place < known.bound.len() && known.has[place] {
+    0 - known.bound[place].most
   } else {
     None
   }
 }
 
-/// `known`, with each range end that a variable is known not to take moved in by one.
+/// `known`, with each range end that a variable is known not to take moved in by one. Which ends move is decided on the bounds as they are, each move set alone; the moves are then taken in closed, as closing the bounds with them set alone would.
 fn sharpened(_known: Known) -> Known {
+  mut alone := _known
   mut known := _known
   for form in _known.nonzero {
-    if form.parts.len() == 1 {
-      part := form.parts[0]
-      found := place_of(names: known.names, name: part.variable)
-      if found is Some(place) && form.constant % part.coefficient == 0 {
-        excluded := (0 - form.constant) / part.coefficient
-        if upper_bound(known, place) == Some(excluded) {
-          known = with_difference(
+    if form.slots.len() == 1 {
+      slot := form.slots[0]
+      place := slot.place
+      if form.constant % slot.coefficient == 0 {
+        excluded := (0 - form.constant) / slot.coefficient
+        if upper_bound(known: alone, place) == Some(excluded) {
+          alone = bounded_by(
+            known: alone,
+            high: place,
+            low: 0,
+            limit: excluded - 1,
+            keep_closed: false,
+          )
+          known = bounded_by(
             known,
             high: place,
             low: 0,
             limit: excluded - 1,
+            keep_closed: true,
           )
         }
-        if lower_bound(known, place) == Some(excluded) {
-          known = with_difference(
+        if lower_bound(known: alone, place) == Some(excluded) {
+          alone = bounded_by(
+            known: alone,
+            high: 0,
+            low: place,
+            limit: 0 - excluded - 1,
+            keep_closed: false,
+          )
+          known = bounded_by(
             known,
             high: 0,
             low: place,
             limit: 0 - excluded - 1,
+            keep_closed: true,
           )
         }
       }
     }
   }
-  closed(known)
-}
-
-/// The most a form may be, from its variables' ranges.
-fn upper_of(known: Known, form: Linear) -> Int? {
-  mut total := form.constant
-  for part in form.parts {
-    place := place_of(names: known.names, name: part.variable)?
-    if part.coefficient > 0 {
-      total += part.coefficient * upper_bound(known, place)?
-    } else {
-      total += part.coefficient * lower_bound(known, place)?
-    }
-  }
-  total
-}
-
-/// Whether the ranges, or one difference bound, give `form <= 0`.
-fn bounded_at_most_zero(known: Known, form: Linear) -> Bool {
-  match upper_of(known, form) {
-    Some(most) => if most <= 0 {
-      return true
-    },
-    None => (),
-  }
-  if form.parts.len() != 2 {
-    return false
-  }
-  first := form.parts[0]
-  second := form.parts[1]
-  if first.coefficient + second.coefficient != 0 {
-    return false
-  }
-  first_place := place_of(names: known.names, name: first.variable) or {
-    return false
-  }
-  second_place := place_of(names: known.names, name: second.variable) or {
-    return false
-  }
-  count := known.names.len()
-  if first.coefficient > 0 {
-    at := first_place * count + second_place
-    known.has[at] && known.bound[at] <= (0 - form.constant) / first.coefficient
-  } else {
-    at := second_place * count + first_place
-    known.has[at] && known.bound[at] <= (0 - form.constant) / second.coefficient
-  }
+  known
 }
 
 /// The whole number of times `fact` goes into `goal` at the first variable they share with one sign, or 1.
-fn multiple_of(goal, fact: Linear) -> Int where it >= 1 {
-  for part in goal.parts {
-    for other in fact.parts {
-      if other.variable == part.variable
-        && part.coefficient % other.coefficient == 0
-        && part.coefficient / other.coefficient >= 1 {
-        return part.coefficient / other.coefficient
+fn multiple_of(goal, fact: Sum) -> s128 where it >= 1 {
+  for slot in goal.slots {
+    for other in fact.slots {
+      if other.place == slot.place
+        && slot.coefficient % other.coefficient == 0
+        && slot.coefficient / other.coefficient >= 1 {
+        return slot.coefficient / other.coefficient
       }
     }
   }
@@ -569,9 +872,9 @@ fn multiple_of(goal, fact: Linear) -> Int where it >= 1 {
 }
 
 /// Whether a form bounds one variable with a coefficient of 1 or -1: its range holds all it says, so it is kept out of the forms combined.
-fn is_plain_bound(form: Linear) -> Bool {
-  form.parts.len() == 1
-    && (form.parts[0].coefficient == 1 || form.parts[0].coefficient == -1)
+fn is_plain_bound(form: Sum) -> Bool {
+  form.slots.len() == 1
+    && (form.slots[0].coefficient == 1 || form.slots[0].coefficient == -1)
 }
 
 /// The most steps of closure the pass takes for one query, each closure the cube of the variable count; past it the solver decides.
@@ -602,18 +905,117 @@ fn pairing_limit() -> Int {
   48
 }
 
+/// The bound a range gives `coefficient` times the variable at `place`: its upper end times a positive coefficient, its lower end times a negative one.
+fn slot_upper(known: Known, place: usize, coefficient: s128) -> s128? {
+  if coefficient > 0 {
+    Some(coefficient * upper_bound(known, place)?)
+  } else {
+    Some(coefficient * lower_bound(known, place)?)
+  }
+}
+
+/// Whether the ranges, or one difference bound, give `goal - times * first - second <= 0`: read in one pass over the three forms, without building that form.
+fn difference_bounded(
+  known: Known,
+  goal, first, second: Sum,
+  times: s128,
+) -> Bool {
+  mut total := goal.constant - times * first.constant - second.constant
+  mut open := false
+  mut slots: usize = 0
+  mut low_place: usize = 0
+  mut low_coefficient := s128(0)
+  mut high_place: usize = 0
+  mut high_coefficient := s128(0)
+  mut i: usize = 0
+  mut j: usize = 0
+  mut k: usize = 0
+  while i < goal.slots.len() || j < first.slots.len() || k < second.slots.len()
+    decreases goal.slots.len() - i + first.slots.len() - j + second.slots.len() - k {
+    mut place: usize = 0
+    mut found := false
+    if i < goal.slots.len() {
+      place = goal.slots[i].place
+      found = true
+    }
+    if j < first.slots.len() && (!found || first.slots[j].place < place) {
+      place = first.slots[j].place
+      found = true
+    }
+    if k < second.slots.len() && (!found || second.slots[k].place < place) {
+      place = second.slots[k].place
+    }
+    mut coefficient := s128(0)
+    if i < goal.slots.len() && goal.slots[i].place == place {
+      coefficient += goal.slots[i].coefficient
+      i += 1
+    }
+    if j < first.slots.len() && first.slots[j].place == place {
+      coefficient -= times * first.slots[j].coefficient
+      j += 1
+    }
+    if k < second.slots.len() && second.slots[k].place == place {
+      coefficient -= second.slots[k].coefficient
+      k += 1
+    }
+    if coefficient != 0 {
+      if slots == 0 {
+        low_place = place
+        low_coefficient = coefficient
+      } else if slots == 1 {
+        high_place = place
+        high_coefficient = coefficient
+      }
+      slots += 1
+      if !open {
+        match slot_upper(known, place, coefficient) {
+          Some(most) => {
+            total += most
+          },
+          None => {
+            open = true
+          },
+        }
+      }
+    }
+  }
+  if !open && total <= 0 {
+    return true
+  }
+  if slots != 2 || low_coefficient + high_coefficient != 0 {
+    return false
+  }
+  constant := goal.constant - times * first.constant - second.constant
+  count := known.names.len()
+  at := if low_coefficient > 0 {
+    low_place * count + high_place
+  } else {
+    high_place * count + low_place
+  }
+  if low_place >= count || high_place >= count || at >= known.has.len()
+    || at >= known.bound.len() {
+    return false
+  }
+  if low_coefficient > 0 {
+    known.has[at] && known.bound[at].most <= (0 - constant) / low_coefficient
+  } else {
+    known.has[at] && known.bound[at].most <= (0 - constant) / high_coefficient
+  }
+}
+
 /// Whether what is known gives `form <= 0`: by ranges and differences, or after taking away a multiple of one known form, or two known forms.
-fn proves_at_most_zero(known: Known, form: Linear) -> Bool {
-  if bounded_at_most_zero(known, form) {
+fn proves_at_most_zero(known: Known, form: Sum) -> Bool {
+  nothing := sum_number(0)
+  if difference_bounded(known, goal: form, first: nothing, second: nothing, times: 1) {
     return true
   }
   for fact in known.forms {
-    if bounded_at_most_zero(
+    if difference_bounded(
       known,
-      form: minus(
-        left: form,
-        right: scaled(form: fact, times: multiple_of(goal: form, fact)),
-      ),
+      goal: form,
+      first: fact,
+      second: nothing,
+      times: multiple_of(goal: form, fact),
     ) {
       return true
     }
@@ -622,9 +1024,8 @@ fn proves_at_most_zero(known: Known, form: Linear) -> Bool {
     return false
   }
   for first in known.forms {
-    rest := minus(left: form, right: first)
     for second in known.forms {
-      if bounded_at_most_zero(known, form: minus(left: rest, right: second)) {
+      if difference_bounded(known, goal: form, first, second, times: 1) {
         return true
       }
     }
@@ -632,57 +1033,91 @@ fn proves_at_most_zero(known: Known, form: Linear) -> Bool {
   false
 }
 
-/// Whether what is known gives a formula.
-fn proves(known: Known, formula: Formula) -> Bool {
+/// Whether what is known gives a kept formula.
+fn proves_placed(known: Known, formula: Placed) -> Bool {
   if known.contradiction {
     return true
   }
   match formula {
-    Truth { value } => value,
-    AtMostZero { form } => proves_at_most_zero(known, form),
-    IsZero { form } => proves_at_most_zero(known, form)
-      && proves_at_most_zero(known, form: scaled(form, times: -1)),
-    NotZero { form } => {
-      opposite := scaled(form, times: -1)
-      proves_at_most_zero(known, form: plus(left: form, right: number(1)))
+    PlacedTruth { value } => value,
+    PlacedAtMostZero { sum } => proves_at_most_zero(known, form: sum),
+    PlacedIsZero { sum } => proves_at_most_zero(known, form: sum)
+      && proves_at_most_zero(known, form: sum_scaled(form: sum, times: -1)),
+    PlacedNotZero { sum } => {
+      opposite := sum_scaled(form: sum, times: -1)
+      proves_at_most_zero(known, form: sum_plus(left: sum, right: sum_number(1)))
         || proves_at_most_zero(
           known,
-          form: plus(left: opposite, right: number(1)),
+          form: sum_plus(left: opposite, right: sum_number(1)),
         )
-        || known.nonzero.any(other -> other == form || other == opposite)
+        || known.nonzero.any(other -> other == sum || other == opposite)
     },
-    Flag { variable: name, value } => known.flags.get(name) == Some(value),
-    MadeBy { variable: name, variants, among } => {
+    PlacedFlag { variable: name, value } => known.flags.get(name) == Some(value),
+    PlacedMadeBy { variable: name, variants, among } => {
       possible := known.makers.get(name) or among
       possible.all(variant -> variants.contains(variant))
     },
-    Both { parts } => parts.all(part -> proves(known, formula: part)),
-    Either { parts } => parts.any(part -> proves(known, formula: part)),
-    Unread => false,
+    PlacedBoth { parts } => parts.all(part -> proves_placed(known, formula: part)),
+    PlacedEither { parts } => parts.any(
+      part -> proves_placed(known, formula: part),
+    ),
+    PlacedUnread => false,
   }
+}
+
+/// Whether what is known gives a formula.
+fn proves(known: Known, formula: Formula) -> Bool {
+  proves_placed(known, formula: placed_of(places: known.places, formula))
+}
+
+/// `known`, with each open choice that has one part left taken in, and a choice with none left a contradiction. Each choice is looked at once. With it, whether a choice was taken or became a contradiction.
+fn forcing_choices(_known: Known) -> (Known, Bool) {
+  mut known := _known
+  mut changed := false
+  for branches in _known.choices {
+    left := branches.filter(
+      branch -> !proves_placed(known, formula: branch.negation),
+    )
+    if left.len() == 0 {
+      known = Known { ...known, contradiction: true }
+      changed = true
+    } else if left.len() == 1 {
+      known = sharpened(
+        with_placed(known, fact: left[0].part, keep_closed: true),
+      )
+      changed = true
+    }
+  }
+  (known, changed)
 }
 
 /// `known`, with each open choice that has one part left taken in, and a choice with none left a contradiction. Each choice is looked at once.
 fn with_forced_choices(_known: Known) -> Known {
-  mut known := _known
-  for parts in _known.choices {
-    left := parts.filter(part -> !proves(known, formula: negated(part)))
-    if left.len() == 0 {
-      known = Known { ...known, contradiction: true }
-    } else if left.len() == 1 {
-      known = with_fact(known, fact: left[0]) |> closed |> sharpened
-    }
-  }
-  known
+  forcing_choices(_known).0
 }
 
-/// What the facts give, over the variables named.
-fn settled(names: []String, facts: []Formula) -> Known {
+/// What closed bounds give once range ends are moved in and forced choices taken, twice. When the first round takes nothing, the second would take nothing either: it is left out.
+fn finished(_known: Known) -> Known {
+  (first_round, changed) := forcing_choices(sharpened(_known))
+  if changed {
+    with_forced_choices(first_round)
+  } else {
+    first_round
+  }
+}
+
+/// The facts taken in over the variables named, their difference bounds closed.
+fn gathered(names: []String, facts: []Formula) -> Known {
   mut known := nothing_known(names)
   for fact in facts {
     known = with_fact(known, fact)
   }
-  closed(known) |> sharpened |> with_forced_choices |> with_forced_choices
+  closed(known)
+}
+
+/// What the facts give, over the variables named.
+fn settled(names: []String, facts: []Formula) -> Known {
+  finished(gathered(names, facts))
 }
 
 /// A world from what is known: each variable at its upper end when `high`, else at its lower end; at the other end when that one is open; at 0 when both are.
@@ -691,10 +1126,22 @@ fn world_of(known: Known, high: Bool) -> World {
   for place in 1..known.names.len() {
     up := upper_bound(known, place)
     down := lower_bound(known, place)
-    value := if high {
-      up or { down or 0 }
+    first := if high {
+      up
     } else {
-      down or { up or 0 }
+      down
+    }
+    second := if high {
+      down
+    } else {
+      up
+    }
+    value := match first {
+      Some(end) => Int(end),
+      None => match second {
+        Some(end) => Int(end),
+        None => 0,
+      },
     }
     mut integers.insert(key: known.names[place], value)
   }
@@ -730,28 +1177,44 @@ pub fn is_counterexample(
     && holds_in(formula: goal, world) == Some(false)
 }
 
-/// Rung 1's answer for a goal under facts. It proves what the facts give, or what the facts with the goal's negation contradict; it refutes only in a world it has checked; else it passes the goal up.
-pub fn static_answer(facts: []Formula, goal: Formula) -> StaticAnswer {
-  mut names := [""]
+/// The variables of the facts and the goal: first the one with no name, which stands for zero, then the others in their order.
+fn variables_of(facts: []Formula, goal: Formula) -> []String {
+  mut names: []String = []
   for fact in facts {
     formula_names(formula: fact, mut names)
   }
   formula_names(formula: goal, mut names)
+  [""] + names.filter(name -> name != "").sorted()
+}
+
+/// Rung 1's answer for a goal under facts. It proves what the facts give, or what the facts with the goal's negation contradict; it refutes only in a world it has checked; else it passes the goal up. The facts are taken in and closed once, for the goal and for its negation.
+pub fn static_answer(facts: []Formula, goal: Formula) -> StaticAnswer {
+  names := variables_of(facts, goal)
   count := names.len().to_int()
   closures := 3
     + 2 * (choice_count(facts) + choice_count(facts: [negated(goal)]))
   if count > variable_limit()
-    || count * count * count * closures > work_limit() {
+    || count * count * count * closures > work_limit()
+    || !fits_words(goal)
+    || !facts.all(fact -> fits_words(fact)) {
     return PassedUp
   }
-  known := settled(names, facts)
+  base := gathered(names, facts)
+  known := finished(base)
   if known.contradiction {
     return StaticProven { facts_contradict: true }
   }
-  if proves(known, formula: goal) {
+  placed_goal := placed_of(places: base.places, formula: goal)
+  if proves_placed(known, formula: placed_goal) {
     return StaticProven { facts_contradict: false }
   }
-  against := settled(names, facts: facts + [negated(goal)])
+  against := finished(
+    with_placed(
+      known: base,
+      fact: placed_negated(placed_goal),
+      keep_closed: true,
+    ),
+  )
   if against.contradiction {
     return StaticProven { facts_contradict: false }
   }
@@ -816,20 +1279,25 @@ law nothing_known_agrees(names: []String, world: World)
 /// Whether a world is within everything known: each difference bound, each known form, each flag and each variant.
 fn agrees(known: Known, world: World) -> Bool {
   count := known.names.len()
+  if count * count > known.bound.len() || count * count > known.has.len() {
+    return false
+  }
   for high in 0..count {
     for low in 0..count {
       if known.has[high * count + low] {
         difference := (world.integers.get(known.names[high]) or 0) -
           (world.integers.get(known.names[low]) or 0)
-        if difference > known.bound[high * count + low] {
+        if difference > Int(known.bound[high * count + low].most) {
           return false
         }
       }
     }
   }
   !known.contradiction
-    && known.forms.all(form -> value_in(form, world) <= 0)
-    && known.nonzero.all(form -> value_in(form, world) != 0)
+    && known.forms.all(form -> sum_value(names: known.names, form, world) <= 0)
+    && known.nonzero.all(
+      form -> sum_value(names: known.names, form, world) != 0,
+    )
     && known.flags.items().all(
       entry -> (world.flags.get(entry.0) or false) == entry.1,
     )
@@ -838,7 +1306,10 @@ fn agrees(known: Known, world: World) -> Bool {
       None => false,
     })
     && known.choices.all(
-      parts -> parts.any(part -> holds_in(formula: part, world) != Some(false)),
+      branches -> branches.any(
+        branch -> placed_holds(names: known.names, formula: branch.part, world)
+          != Some(false),
+      ),
     )
 }
 
