@@ -54,12 +54,13 @@ use verification.static.rung.{
 }
 use verification.static.terms.formula_of
 
-/// How `verify` is asked to prove: the solver's path, a query's budget, the prover's version, and the one rung allowed to decide when `--rung` names one.
+/// How `verify` is asked to prove: the solver's path, a query's budget, the prover's version, the one rung allowed to decide when `--rung` names one, and whether the cache's proofs are replayed, each by its own rung alone (`check-certificate`, SPEC.md 8.8).
 pub type Settings = {
   pub solver: String,
   pub budget: u64,
   pub prover: String,
   pub only: Rung?,
+  pub replaying: Bool,
 }
 
 /// How a verdict was reached.
@@ -251,6 +252,9 @@ pub fn decide(
       return NoSuchTerm { id: fact.term }
     }
   }
+  if settings.replaying {
+    return replayed(settings, mut terms, cache, obligation, cap process)
+  }
   (kept, found) := kept_for(settings, cache, obligation)
   match kept {
     Some(standing) => return Outcome { verdict: standing, how: FromCache },
@@ -322,6 +326,64 @@ pub fn decide(
   )
   keep(mut cache, obligation, verdict: decided)
   Outcome { verdict: decided, how: ByFullQuery { fell_back } }
+}
+
+/// A kept proof of an obligation replayed by its rung alone (SPEC.md 8.8): rung 1 by the static step, rung 2 by the solver on the goal and the facts its core names, nothing else. Not asked when no proof is kept for the obligation's code hash, or when its rung is the kernel's, which rechecks the written proof from source.
+fn replayed(
+  settings: Settings where it.budget > 0,
+  mut terms: Terms,
+  cache: ProofCache,
+  obligation: Obligation,
+  cap process: Process,
+) -> Outcome ! TermError
+  requires has_term(terms, id: obligation.goal)
+    && obligation.facts.all(fact -> has_term(terms, id: fact.term)) {
+  not_asked := Outcome {
+    verdict: Unknown { reason: NoRungAsked },
+    how: NotAsked,
+  }
+  entry := entry_for(
+    cache,
+    definition: obligation.definition,
+    node: obligation.node,
+    part: obligation.part,
+  ) or { return not_asked }
+  if entry.kind != CachedProven || entry.code_hash != obligation.code_hash {
+    return not_asked
+  }
+  if entry.rung == 1 {
+    return match static_verdict(terms, obligation) {
+      Some(decided) => Outcome { verdict: decided, how: ByStaticPass },
+      None => not_asked,
+    }
+  }
+  if entry.rung != 2 {
+    return not_asked
+  }
+  assertions := assertions_of(
+    mut terms,
+    facts: obligation.facts,
+    goal: obligation.goal,
+  )!
+  part := assertions.filter(
+    assertion -> assertion.name == goal_name()
+      || entry.core.contains(assertion.name),
+  )
+  decided := verdict_of(
+    answer: ask(
+      solver: settings.solver,
+      terms,
+      assertions: part,
+      budget: settings.budget,
+      cap process,
+    ),
+    goal: goal_name(),
+    budget: settings.budget,
+  )
+  Outcome {
+    verdict: decided,
+    how: ByCore { sent: part.len() - 1, of: assertions.len() - 1 },
+  }
 }
 
 /// How a verdict was reached, as `verify` prints it.

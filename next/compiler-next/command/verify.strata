@@ -110,6 +110,7 @@ use verification.obligation.walk.{
   proof_is_auto,
 }
 use storage.store.PackageFiles
+use verification.certificate.{Certificate, cached_verdicts, rung_of_evidence}
 use verification.fuzz.run.{Target, RanClean, CaseFailed, fuzz}
 use elaborate.purity.sealed_functions
 use storage.files.{task_stack, linked_libraries}
@@ -257,7 +258,7 @@ fn ends_wholly(
         stated -> stated.kind == Terminates,
       )
       own_lines := verify_stated(
-        settings,
+        settings: Settings { ...settings, replaying: false },
         terms: mut walk.logic.terms,
         cache: mut scratch,
         stated: measured,
@@ -357,11 +358,13 @@ pub fn verify_packages(
   seed: Int,
   runtime: String,
   quiet: Bool = false,
+  certificate: Certificate? = None,
   cap console: Console,
   cap disk: Files,
   cap process: Process,
 ) -> Int {
   given := with_rung_names(arguments)
+  replaying := certificate is Some
   if given.contains("--samples") {
     return run_samples(given, cap console, cap disk, cap process)
   }
@@ -386,14 +389,25 @@ pub fn verify_packages(
     budget: default_budget(),
     prover: prover_version(),
     only: options.rung,
+    replaying,
   }
   timed := given.contains("--times")
   json := given.contains("--json")
   selector := selector_of(given)
-  keeps := !given.contains("--no-cache")
-    && options.rung is None
-    && !given.contains("--scripts")
-  loaded := if keeps {
+  keeps := replaying
+    || !given.contains("--no-cache")
+      && options.rung is None
+      && !given.contains("--scripts")
+  loaded := if replaying {
+    ProofCache {
+      prover: prover_version(),
+      verdicts: match certificate {
+        Some(given_certificate) => cached_verdicts(given_certificate),
+        None => [],
+      },
+      definitions: [],
+    }
+  } else if keeps {
     read_cache(folder, prover: prover_version(), cap disk)
   } else {
     empty_cache(prover_version())
@@ -422,6 +436,7 @@ pub fn verify_packages(
     }
   }
   mut lines: []Line = []
+  mut replayed_entries: []CachedVerdict = []
   mut targets: []Target = []
   mut translator: Translator? = None
   mut ended: Dict[String, Bool] = Dict {}
@@ -465,7 +480,7 @@ pub fn verify_packages(
         }
       }
     }
-    standing := if wanted && keeps {
+    standing := if wanted && keeps && !replaying {
       kept_lines(
         mut walk,
         placed,
@@ -671,6 +686,7 @@ pub fn verify_packages(
             OriginStamp { origin, stamp: walk.depends.get(origin) or "" },
           )
         }
+        replayed_entries += entries
         mut kept_entries.insert(key: own_key, value: entries)
         mut kept_definitions.insert(
           key: own_key,
@@ -719,7 +735,11 @@ pub fn verify_packages(
       }
     }
   }
-  runs := runs_of(given)
+  runs := if replaying {
+    0
+  } else {
+    runs_of(given)
+  }
   mut failures := 0
   if runs > 0 && options.rung is None && !given.contains("--scripts") {
     mut open: []Target = []
@@ -892,6 +912,20 @@ pub fn verify_packages(
       }
     }
   }
+  match certificate {
+    Some(certified) => {
+      missed := not_replayed(certificate: certified, replayed: replayed_entries)
+      for line in missed {
+        console.print_error(line)
+      }
+      return if missed.len() == 0 {
+        0
+      } else {
+        1
+      }
+    },
+    None => (),
+  }
   if keeps {
     mut verdicts: []CachedVerdict = []
     mut definitions: []CachedDefinition = []
@@ -937,6 +971,41 @@ pub fn verify_packages(
   } else {
     1
   }
+}
+
+/// Each proof of a certificate that did not replay (SPEC.md 8.8): no verdict found again for its obligation at its code hash, or one not proven by the same rung.
+pub fn not_replayed(
+  certificate: Certificate,
+  replayed: []CachedVerdict,
+) -> []String {
+  mut missed: []String = []
+  for proof in certificate.proofs {
+    wanted := proof.obligation
+    rung := rung_of_evidence(proof.evidence)
+    again := replayed.find(
+      entry -> entry.definition == wanted.definition
+        && entry.code_hash == wanted.code_hash
+        && entry.node == wanted.node
+        && entry.part == wanted.part,
+    )
+    reason: String? = match again {
+      None => "its obligation is not stated by the source",
+      Some(found) => if found.kind != CachedProven {
+        "not proven again"
+      } else if found.rung != rung {
+        f"proven by rung {found.rung}, not by rung {rung}"
+      } else {
+        None
+      },
+    }
+    match reason {
+      Some(why) => mut missed.push(
+        f"{wanted.definition} node {wanted.node} part {wanted.part}: rung {rung} does not replay: {why}",
+      ),
+      None => (),
+    }
+  }
+  missed
 }
 
 /// `next verify FOLDER [SELECTOR] [--rung …] [--require proven] …`.

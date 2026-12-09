@@ -68,78 +68,89 @@ pub fn proven_checks(
       }
     }
     found := entries.get(kept.definition) or []
-    if !stands
-      || !checks_invariants
-        && found.any(
-          entry -> (entry.what == 4 || entry.what == 5)
-            && entry.kind != CachedProven,
-        ) {
+    if !stands {
       continue
     }
-    mut ensured := 0
-    mut all_ensured := true
-    mut asserted: Dict[usize, Bool] = Dict {}
-    mut called: Dict[usize, Bool] = Dict {}
-    mut held: Dict[usize, Bool] = Dict {}
-    mut ranged: Dict[usize, Bool] = Dict {}
-    mut divided: Dict[usize, Bool] = Dict {}
-    for entry in found {
-      proven := entry.kind == CachedProven
-      if entry.what == 1 {
-        ensured += 1
-        all_ensured = all_ensured && proven
-      } else if entry.what == 3 {
-        before := asserted.get(entry.node) or true
-        mut asserted.insert(key: entry.node, value: before && proven)
-      } else if entry.what == 0 || entry.what == 2 || entry.what == 12 {
-        before := called.get(entry.node) or true
-        mut called.insert(key: entry.node, value: before && proven)
-      } else if entry.what == 4 || entry.what == 5 {
-        before := held.get(entry.node) or true
-        mut held.insert(key: entry.node, value: before && proven)
-      } else if entry.what == 9 {
-        before := ranged.get(entry.node) or true
-        mut ranged.insert(key: entry.node, value: before && proven)
-      } else if entry.what == 10 {
-        before := divided.get(entry.node) or true
-        mut divided.insert(key: entry.node, value: before && proven)
-      }
+    for check in checks_left_out(
+      definition: kept.definition,
+      found,
+      checks_invariants,
+    ) {
+      mut left_out.insert(check)
     }
-    if ensured > 0 && all_ensured {
-      mut left_out.insert(ensures_check(kept.definition))
+  }
+  left_out
+}
+
+/// The checks a definition's verdicts leave out: none when an invariant is not proven and invariants are not checked; else each `assert` whose every obligation is proven, the range and divisor checks of each integer operation whose obligations are proven, the `ensures` when every `ensures` obligation is proven, the checks on entry at each call whose obligations are all proven, and each invariant proven.
+pub fn checks_left_out(
+  definition: String,
+  found: []CachedVerdict,
+  checks_invariants: Bool,
+) -> []String {
+  mut left_out: []String = []
+  if !checks_invariants
+    && found.any(
+      entry -> (entry.what == 4 || entry.what == 5)
+        && entry.kind != CachedProven,
+    ) {
+    return left_out
+  }
+  mut ensured := 0
+  mut all_ensured := true
+  mut asserted: Dict[usize, Bool] = Dict {}
+  mut called: Dict[usize, Bool] = Dict {}
+  mut held: Dict[usize, Bool] = Dict {}
+  mut ranged: Dict[usize, Bool] = Dict {}
+  mut divided: Dict[usize, Bool] = Dict {}
+  for entry in found {
+    proven := entry.kind == CachedProven
+    if entry.what == 1 {
+      ensured += 1
+      all_ensured = all_ensured && proven
+    } else if entry.what == 3 {
+      before := asserted.get(entry.node) or true
+      mut asserted.insert(key: entry.node, value: before && proven)
+    } else if entry.what == 0 || entry.what == 2 || entry.what == 12 {
+      before := called.get(entry.node) or true
+      mut called.insert(key: entry.node, value: before && proven)
+    } else if entry.what == 4 || entry.what == 5 {
+      before := held.get(entry.node) or true
+      mut held.insert(key: entry.node, value: before && proven)
+    } else if entry.what == 9 {
+      before := ranged.get(entry.node) or true
+      mut ranged.insert(key: entry.node, value: before && proven)
+    } else if entry.what == 10 {
+      before := divided.get(entry.node) or true
+      mut divided.insert(key: entry.node, value: before && proven)
     }
-    for item in asserted.items() {
-      if item.1 {
-        mut left_out.insert(
-          assert_check(function: kept.definition, node: item.0),
-        )
-      }
+  }
+  if ensured > 0 && all_ensured {
+    mut left_out.push(ensures_check(definition))
+  }
+  for item in asserted.items() {
+    if item.1 {
+      mut left_out.push(assert_check(function: definition, node: item.0))
     }
-    for item in called.items() {
-      if item.1 {
-        mut left_out.insert(call_check(function: kept.definition, node: item.0))
-      }
+  }
+  for item in called.items() {
+    if item.1 {
+      mut left_out.push(call_check(function: definition, node: item.0))
     }
-    for item in held.items() {
-      if item.1 {
-        mut left_out.insert(
-          invariant_check(function: kept.definition, node: item.0),
-        )
-      }
+  }
+  for item in held.items() {
+    if item.1 {
+      mut left_out.push(invariant_check(function: definition, node: item.0))
     }
-    for item in ranged.items() {
-      if item.1 {
-        mut left_out.insert(
-          range_check(function: kept.definition, node: item.0),
-        )
-      }
+  }
+  for item in ranged.items() {
+    if item.1 {
+      mut left_out.push(range_check(function: definition, node: item.0))
     }
-    for item in divided.items() {
-      if item.1 {
-        mut left_out.insert(
-          divisor_check(function: kept.definition, node: item.0),
-        )
-      }
+  }
+  for item in divided.items() {
+    if item.1 {
+      mut left_out.push(divisor_check(function: definition, node: item.0))
     }
   }
   left_out

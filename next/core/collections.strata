@@ -185,6 +185,24 @@ fn copied[T](
   List { buffer: owned_of(buffer), length: count }
 }
 
+/// A list of the `count` items of `list`, held once with its buffer held once, moved to a buffer of its own with room for `room`: the items keep their counts, and the old buffer, emptied, holds none.
+fn grown[T](
+  list: []T,
+  count: s64,
+  room: s64 where it >= 0 && it <= 9223372036854775805,
+) -> []T {
+  buffer := runtime_allocate(room + HEADER_WORDS)
+  _ := runtime_copy_words(
+    to: buffer + HEADER_WORDS * 8,
+    from: word_of(list.buffer) + HEADER_WORDS * 8,
+    count,
+  )
+  _ := runtime_store(address: buffer, offset: 0, value: count)
+  _ := runtime_store(address: buffer, offset: 1, value: room)
+  _ := runtime_store(address: word_of(list.buffer), offset: 0, value: 0)
+  List { buffer: owned_of(buffer), length: count }
+}
+
 /// Puts the place `index` of a key in a table of places, at the first free slot from the key's hash. The table's first word is its room, its second how many slots are filled; a slot holds 0 or a place plus 1.
 fn fill_slot(slots: Buffer[s64] where word_of(it) != 0, hash, index: s64) {
   table := word_of(slots)
@@ -289,7 +307,14 @@ impl[T] []T {
       } else {
         count * 2
       }
-      self = copied(list: self, count, room)
+      if count > 0
+        && held_once(self)
+        && held_once(self.buffer)
+        && runtime_load(address: word_of(self.buffer), offset: 0) == count {
+        self = grown(list: self, count, room)
+      } else {
+        self = copied(list: self, count, room)
+      }
     }
     retain(_item)
     _ := runtime_store(

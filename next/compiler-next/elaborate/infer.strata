@@ -748,7 +748,7 @@ fn meets(
   }
 }
 
-/// Whether a type is one of a sum bound's members (SPEC.md 6.7): the member itself, never a sum of members. A type parameter is when its own sum bound's members are all among them; a type still unknown may be.
+/// Whether a type is one of a sum bound's members (SPEC.md 6.7): the member itself, never a sum of members. A type parameter is when each member of its own sum bound is one of them; a type still unknown may be.
 fn is_one_member(
   state: State,
   solver: Solver,
@@ -760,7 +760,7 @@ fn is_one_member(
     TypeGeneric { index } => match state.generics.get(index) {
       Some(generic) => generic.bounds.any(bound -> match bound {
         world.MemberBound { members: own } => own.all(
-          member -> members.contains(member),
+          member -> is_one_member(state, solver, subject: member, members),
         ),
         _ => false,
       }),

@@ -698,6 +698,8 @@ fn value_parameter(
       what: "a default for a value parameter",
     )
   }
+  expressions_before := state.expressions
+  state.expressions = true
   start := state.next_node
   typed := match parameter.bounds.get(0) {
     Some(written_type) => type_node(mut state, written: written_type),
@@ -720,6 +722,7 @@ fn value_parameter(
       }
     },
   }
+  state.expressions = expressions_before
   truth := TypeNamed { key: state.core.bool, arguments: [] }
   written_conditions: []WrittenExpression = parameter.bounds.drop(1)
   placeholder: usize = 4294967295

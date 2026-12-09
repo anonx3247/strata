@@ -9,6 +9,59 @@ fn always_on_passes() -> String {
   "function(sroa,mem2reg,instcombine<no-verify-fixpoint>),cgscc(inline)"
 }
 
+/// The tools a release build runs, by their versions: the first line of `opt --version`'s LLVM line, of `clang --version` for the `clang` beside `opt` and the system's, and the SDK's version `xcrun` gives; "?" for one that does not answer.
+pub fn toolchain(cap process: Process) -> String {
+  opt := process.variable("NEXT_OPT") or "/opt/homebrew/opt/llvm/bin/opt"
+  llvm := first_line_holding(
+    output: answer(program: opt, arguments: ["--version"], cap process),
+    word: "LLVM version",
+  )
+  release_clang := first_line_holding(
+    output: answer(
+      program: beside(program: opt, name: "clang"),
+      arguments: ["--version"],
+      cap process,
+    ),
+    word: "version",
+  )
+  system_clang := first_line_holding(
+    output: answer(program: "clang", arguments: ["--version"], cap process),
+    word: "version",
+  )
+  sdk := answer(
+    program: "xcrun",
+    arguments: ["--show-sdk-version"],
+    cap process,
+  ).trimmed()
+  f"{llvm}; {release_clang}; {system_clang}; SDK {sdk}"
+}
+
+/// What a program prints on standard output, or "?" when it fails.
+fn answer(
+  program: String,
+  arguments: []String,
+  cap process: Process,
+) -> String {
+  match process.run(program, arguments, input: "") {
+    Ok(finished) => if finished.code == 0 {
+      finished.output
+    } else {
+      "?"
+    },
+    Err(_) => "?",
+  }
+}
+
+/// The first line of `output` that holds `word`, trimmed; "?" when none does.
+fn first_line_holding(output, word: String) -> String {
+  for line in output.split("\n") {
+    if line.contains(word) {
+      return line.trimmed()
+    }
+  }
+  "?"
+}
+
 /// The size under which a function is inlined: tiny functions and the compiler's own (counts, wrappers).
 fn inline_limit() -> Int {
   25
