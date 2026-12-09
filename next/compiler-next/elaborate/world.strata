@@ -32,6 +32,10 @@ pub type World = {
   pub index: Index? = None,
   /// The shape each type function applied so far makes, by `made_key`: its key and its arguments' keys.
   pub made: Dict[String, TypeShape] = Dict {},
+  /// The named types looked into that are no refinement: `unrefined` gives such a type as it is.
+  pub unrefined_types: Set[Key],
+  /// For each sum looked into that takes no type argument: its members flattened (`flattened_members`).
+  pub flattened_sums: Dict[Key, []Type],
 }
 
 /// What a name of a module refers to.
@@ -233,6 +237,8 @@ pub fn empty_world() -> World {
     held_keys: Dict {},
     capability_contracts: Dict {},
     capability_types: Dict {},
+    unrefined_types: Set {},
+    flattened_sums: Dict {},
   }
 }
 
@@ -401,6 +407,25 @@ pub fn record_held_types(mut _world: World, keys: []Key) {
       mut seen,
     )
     mut _world.held_keys.insert(key, value: found)
+    match _world.types.get(key) {
+      Some(info) => match info.shape {
+        RefinementShape { .. } => (),
+        SumShape { .. } => {
+          mut _world.unrefined_types.insert(key)
+          if info.generics == 0 {
+            match flattened_members(
+              world: _world,
+              declared: TypeNamed { key, arguments: [] },
+            ) {
+              Some(flat) => mut _world.flattened_sums.insert(key, value: flat),
+              None => (),
+            }
+          }
+        },
+        _ => mut _world.unrefined_types.insert(key),
+      },
+      None => (),
+    }
   }
 }
 
@@ -620,6 +645,15 @@ pub fn generic_arguments(_count: usize) -> []Type {
 /// The members of a sum, each sum among them replaced by its own members:
 /// None for a type that is no sum.
 pub fn flattened_members(world: World, declared: Type) -> ([]Type)? {
+  match declared {
+    TypeNamed { key, arguments } => if arguments.len() == 0 {
+      match world.flattened_sums.get(key) {
+        Some(flat) => return flat,
+        None => (),
+      }
+    },
+    _ => (),
+  }
   flattened_within(world, declared, inside: [])
 }
 
@@ -676,15 +710,19 @@ fn flattened_within(world: World, declared: Type, inside: []Key) -> ([]Type)? {
 pub fn unrefined(world: World, declared: Type) -> Type {
   match declared {
     TypeRefined { base, .. } => unrefined(world, declared: base),
-    TypeNamed { key, arguments } => match world.types.get(key) {
-      Some(info) => match info.shape {
-        RefinementShape { base } => unrefined(
-          world,
-          declared: substitute(declared: base, arguments),
-        ),
-        _ => declared,
-      },
-      None => declared,
+    TypeNamed { key, arguments } => if world.unrefined_types.contains(key) {
+      declared
+    } else {
+      match world.types.get(key) {
+        Some(info) => match info.shape {
+          RefinementShape { base } => unrefined(
+            world,
+            declared: substitute(declared: base, arguments),
+          ),
+          _ => declared,
+        },
+        None => declared,
+      }
     },
     _ => declared,
   }

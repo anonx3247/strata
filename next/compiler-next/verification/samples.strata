@@ -1071,6 +1071,7 @@ pub fn run_samples(
     budget: default_budget(),
     prover: prover_version(),
     only: None,
+    replaying: false,
   }
   solver_verdicts(mut failed, settings, cap console, cap process)
   cache_story(mut failed, settings, cap console, cap disk, cap process)

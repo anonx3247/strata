@@ -975,6 +975,7 @@ pub fn command(
     budget: default_budget(),
     prover: prover_version(),
     only: None,
+    replaying: false,
   }
   selector := options.extras.get(0) or ""
   seed := seed_of(given: options.values.get("--seed"), cap process)
