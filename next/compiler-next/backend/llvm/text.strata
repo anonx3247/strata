@@ -255,16 +255,33 @@ fn arguments_text(
   join(parts, separator: ", ")
 }
 
-/// `value` modulo 2 to the `holder_bits`, between -2^(holder_bits-1) and 2^(holder_bits-1) - 1: the same bits, as LLVM reads a constant.
-fn in_signed_range(value, holder_bits: Int) -> Int {
-  whole := 2 ** holder_bits
+/// `value` modulo 2 to the 128 when `wide`, else 2 to the 64, between minus half of that and half of it less 1: the same bits, as LLVM reads a constant.
+fn in_signed_range(value: Int, wide: Bool) -> Int {
+  whole := if wide {
+    340282366920938463463374607431768211456
+  } else {
+    18446744073709551616
+  }
+  half := if wide {
+    170141183460469231731687303715884105728
+  } else {
+    9223372036854775808
+  }
+  if value >= -half && value < half {
+    return value
+  }
   low := value % whole
-  if low >= whole / 2 {
+  if low >= half {
     low - whole
   } else {
     low
   }
 }
+
+/// A constant already in its range is itself.
+law in_signed_range_keeps_small(value: Int, wide: Bool)
+  requires value >= -9223372036854775808 && value < 9223372036854775808
+  holds in_signed_range(value, wide) == value
 
 /// The type of each value of a function that is not a word: its parameters' and what its instructions give.
 fn value_types(function: Routine) -> Dict[ValueIndex, ValueType] {
@@ -305,14 +322,9 @@ fn instruction_lines(
   given := type_text(instruction.gives)
   match instruction.operation {
     IntegerConstant(value) => {
-      holder_bits := if instruction.gives == Wide {
-        128
-      } else {
-        64
-      }
       put_line(
         mut out,
-        line: f"  {name} = add {given} 0, {in_signed_range(value, holder_bits)}",
+        line: f"  {name} = add {given} 0, {in_signed_range(value, wide: instruction.gives == Wide)}",
       )
     },
     Extend { value, signed } => {
