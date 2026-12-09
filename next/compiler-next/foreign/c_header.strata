@@ -358,6 +358,8 @@ pub fn binding_text(declarations: []CDeclaration, library: String) -> String {
   mut left_out: []String = []
   mut seen: Set[String] = Set {}
   mut written: Set[String] = Set {}
+  mut methods: []String = []
+  mut bodies: []String = []
   for handle in handles {
     name := type_name(struct_name(handle))
     if !seen.contains(name) {
@@ -394,7 +396,7 @@ pub fn binding_text(declarations: []CDeclaration, library: String) -> String {
         name,
       ) {
         mut written.insert(name)
-        match extern_line(
+        match crossing_signature(
           name,
           parameters,
           result,
@@ -402,13 +404,30 @@ pub fn binding_text(declarations: []CDeclaration, library: String) -> String {
           typedefs,
           handles,
         ) {
-          Some(line) => {
+          Some(signature) => {
             paragraph := first_paragraph(doc)
-            if paragraph != "" {
-              mut lines.push("/// " + paragraph)
+            documented := if paragraph == "" {
+              []
+            } else {
+              ["/// " + paragraph]
             }
-            mut lines.push(line)
+            listed := join(parts: signature.parameters, separator: ", ")
+            lines += documented
+            mut lines.push(
+              f"extern c fn {name}({listed}) -> {signature.result}",
+            )
             mut lines.push("")
+            given := if signature.parameters.len() == 0 {
+              "self"
+            } else {
+              "self, " + listed
+            }
+            heading := f"fn {name}({given}) -> {signature.result}"
+            methods += ["  " + line for line in documented]
+            mut methods.push("  " + heading)
+            mut bodies.push(
+              f"  {heading} \{\n    {name}({join(parts: signature.names, separator: ", ")})\n  \}",
+            )
           },
           None => {
             mut left_out.push(name)
@@ -417,6 +436,26 @@ pub fn binding_text(declarations: []CDeclaration, library: String) -> String {
       },
       _ => {},
     }
+  }
+  capability := capability_name(library, taken: seen)
+  if methods.len() > 0 {
+    mut lines.push(
+      f"/// The library {library}, a capability (SPEC.md 11.2): its functions are its methods.",
+    )
+    mut lines.push(f"pub contract {capability}: Capability \{")
+    lines += methods
+    mut lines.push("}")
+    mut lines.push("")
+    mut lines.push(
+      f"/// The library {library} as the program links it, which the runtime gives `main`.",
+    )
+    mut lines.push(f"pub type Linked{capability} =")
+    mut lines.push(f"  | TheLinked{capability}")
+    mut lines.push("")
+    mut lines.push(f"impl {capability} for Linked{capability} \{")
+    lines += bodies
+    mut lines.push("}")
+    mut lines.push("")
   }
   mut header := [f"//! The binding of {library}, generated from its header."]
   if left_out.len() > 0 {
@@ -427,6 +466,21 @@ pub fn binding_text(declarations: []CDeclaration, library: String) -> String {
   mut header.push("")
   join(parts: header + lines, separator: "\n")
 }
+
+/// The name of a library's capability type: the library's name as a type's, followed by `Library` when the binding has a type of that name (SPEC.md 11.2: the crate `regex` and its `Regex` give `RegexLibrary`).
+pub fn capability_name(library: String, taken: Set[String]) -> String {
+  name := type_name(library)
+  if taken.contains(name) {
+    name + "Library"
+  } else {
+    name
+  }
+}
+
+/// A library's capability is never named as one of the binding's types.
+law capability_names_are_free(library: String, taken: Set[String])
+  requires !taken.contains(type_name(library) + "Library")
+  holds !taken.contains(capability_name(library, taken))
 
 /// A type's name is a name a Strata type may have: it starts with a capital letter and holds no `_`.
 law type_names_are_pascal(name: String)
@@ -589,7 +643,7 @@ fn enum_constants(words: []CToken) -> []CDeclaration {
       Some(CWord(name)) => if inside {
         mut value := next_value
         if words.get(at + 1) == Some(CMark("=")) {
-          negative: Bool = words.get(at + 2) == Some(CMark("-"))
+          negative := words.get(at + 2) == Some(CMark("-"))
           number_at := if negative {
             at + 3
           } else {
@@ -867,19 +921,27 @@ fn c_number(_written: String) -> Int? {
   text.parse_int()
 }
 
-/// The `extern c` line of a prototype, or None when a parameter or its result doesn't cross or it is variadic.
-fn extern_line(
+/// A function's parameters as a binding writes them (`path: CString`), their names, and its result's type, when every one crosses (SPEC.md 11.1).
+type CrossingSignature = {
+  parameters: []String,
+  names: []String,
+  result: String,
+}
+
+/// The signature a C function crosses with, None when it is variadic, its name is the compiler's (`_` first), or a parameter or its result doesn't cross. A function of one parameter takes it positionally.
+fn crossing_signature(
   name: String,
   parameters: []CParameter,
   result: CTypeName,
   variadic: Bool,
   typedefs: Dict[String, CTypeName],
   handles: Set[String],
-) -> String? {
+) -> CrossingSignature? {
   if variadic || name.starts_with("_") {
     return None
   }
   mut written: []String = []
+  mut names: []String = []
   mut index := 0
   for parameter in parameters {
     type_ := strata_type(
@@ -900,13 +962,15 @@ fn extern_line(
       None => f"argument_{index}",
     }
     mut written.push(f"{parameter_name}: {type_}")
+    mut names.push(parameter_name)
     index += 1
   }
   if written.len() == 1 {
     written = [f"_{written.get(0) or ""}"]
+    names = [f"_{names.get(0) or ""}"]
   }
   given := strata_type(type_: result, typedefs, handles, is_result: true)?
-  f"extern c fn {name}({join(parts: written, separator: ", ")}) -> {given}"
+  CrossingSignature { parameters: written, names, result: given }
 }
 
 /// The word before a statement's first `(`: the name of a function the importer can't read.
@@ -941,7 +1005,7 @@ fn without_attributes(tokens: []CToken) -> []CToken {
   mut at: usize = 0
   while at < tokens.len()
     decreases tokens.len() - at {
-    token: CToken = tokens.get(at) or CMark(";")
+    token := tokens.get(at) or CMark(";")
     is_attribute := match token {
       CWord(word) => word == "__attribute__"
         || word == "__asm"

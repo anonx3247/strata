@@ -28,3 +28,42 @@ extern c fn sample_ready(db: SampleDb, in_: u8) -> Bool
 
 pub let sample_flag: Int = 16
 
+/// The library sample, a capability (SPEC.md 11.2): its functions are its methods.
+pub contract Sample: Capability {
+  /// Opens a database at a path.
+  fn sample_open(self, path: CString, flags: s32) -> Option[SampleDb]
+  /// Closes a database.
+  fn sample_close(self, _db: SampleDb) -> s32
+  /// The library's version text.
+  fn sample_version(self) -> Option[CString]
+  /// How many rows a table has.
+  fn sample_rows(self, db: SampleDb, table: CString, status: Ptr) -> s64
+  fn sample_mean(self, values: Ptr, count: u64) -> f64
+  fn sample_ready(self, db: SampleDb, in_: u8) -> Bool
+}
+
+/// The library sample as the program links it, which the runtime gives `main`.
+pub type LinkedSample =
+  | TheLinkedSample
+
+impl Sample for LinkedSample {
+  fn sample_open(self, path: CString, flags: s32) -> Option[SampleDb] {
+    sample_open(path, flags)
+  }
+  fn sample_close(self, _db: SampleDb) -> s32 {
+    sample_close(_db)
+  }
+  fn sample_version(self) -> Option[CString] {
+    sample_version()
+  }
+  fn sample_rows(self, db: SampleDb, table: CString, status: Ptr) -> s64 {
+    sample_rows(db, table, status)
+  }
+  fn sample_mean(self, values: Ptr, count: u64) -> f64 {
+    sample_mean(values, count)
+  }
+  fn sample_ready(self, db: SampleDb, in_: u8) -> Bool {
+    sample_ready(db, in_)
+  }
+}
+

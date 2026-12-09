@@ -6,7 +6,12 @@
 use std.io.Console
 use std.fs.Files
 use std.process.Process
-use storage.files.{SourcePackage, package_name, package_dependencies}
+use storage.files.{
+  SourcePackage,
+  package_name,
+  package_dependencies,
+  is_binding,
+}
 use syntax.program.{Package, Problem, Report, Unplaced}
 use package.current.{load_package, load_current}
 use print.settings.{Settings, default_settings}
@@ -233,6 +238,7 @@ pub fn valued_flags() -> []String {
   [
     "--seed",
     "--library",
+    "--package",
     "--level",
     "-l",
     "--kind",
@@ -573,17 +579,25 @@ fn load_listed(
             ],
           )
         }
+        their_settings := match disk.read(folder_ + "/strata.toml") {
+          Ok(text) => text,
+          Err(_) => "",
+        }
+        made_package := Package {
+          ...made.package,
+          binding: is_binding(their_settings),
+        }
         mut sources.push(made.source)
-        mut packages.push(made.package)
+        mut packages.push(made_package)
         mut files.push(made.files)
         mut known.push(
           Known {
             folder: folder_,
             name: dependency.name,
-            package: made.package,
+            package: made_package,
           },
         )
-        made.package
+        made_package
       },
     }
     mut direct.push(package)

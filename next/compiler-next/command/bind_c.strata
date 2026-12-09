@@ -17,7 +17,7 @@ fn file_name(_path: String) -> String {
   _path.split("/").last() or _path
 }
 
-/// Writes the binding of the header `options.folder`.
+/// Writes the binding of the header `options.folder`: printed, to the file `-o` names, or as the package `--package` names (its strata.toml and its root module).
 pub fn command(
   options: Options,
   cap console: Console,
@@ -70,6 +70,41 @@ pub fn command(
   )
     + constants
   text := binding_text(declarations, library)
+  match options.values.get("--package") {
+    Some(folder) => {
+      if !disk.is_folder(folder) {
+        disk.make_folder(folder) except problem {
+          return mistaken(
+            messages: [f"next: {folder} can't be made: {problem.message}"],
+            cap console,
+          )
+        }
+      }
+      settings_path := folder + "/strata.toml"
+      disk.write(
+        path: settings_path,
+        text: binding_settings(library),
+      ) except problem {
+        return mistaken(
+          messages: [
+            f"next: {settings_path} can't be written: {problem.message}",
+          ],
+          cap console,
+        )
+      }
+      module_path := folder + "/module.strata"
+      disk.write(path: module_path, text: text + "\n") except problem {
+        return mistaken(
+          messages: [
+            f"next: {module_path} can't be written: {problem.message}",
+          ],
+          cap console,
+        )
+      }
+      return 0
+    },
+    None => {},
+  }
   match options.output {
     Some(path) => {
       disk.write(path, text: text + "\n") except problem {
@@ -82,4 +117,9 @@ pub fn command(
     None => console.print(text),
   }
   0
+}
+
+/// The strata.toml of a library's binding package: its name, and `foreign = "c"`, which makes its capability one the runtime gives `main` (SPEC.md 11.2).
+pub fn binding_settings(library: String) -> String {
+  f"[package]\nname = \"{library}\"\nforeign = \"c\"\n"
 }
