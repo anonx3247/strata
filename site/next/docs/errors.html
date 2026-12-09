@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Results and options · Strata</title><link rel="stylesheet" href="/style.css"></head><body>
+<header><b><a href="/next/">strata</a> <span class="muted">docs</span></b><nav><a href="/next/docs/">docs</a><a href="/">current site</a><a href="https://github.com/anonx3247/strata">repo</a></nav></header>
+<div class="docs">
+<nav class="sidebar"></nav>
+<article>
+<h1>Results and options</h1>
+<p>Thanks to its sum types, Strata expresses a missing value with an option, <code>T?</code>, and an error with a result, <code>T ! E</code>. Since errors are values, the signature shows whether a function can fail, and the caller has to deal with the error when it comes.</p>
+<h2 id="errors">Errors</h2>
+<p>Strata writes these with <code>!</code> for errors and <code>?</code> for options. In a type, <code>T ! E</code> is either a value of type <code>T</code> or an error of type <code>E</code>:</p>
+<pre class="strata">fn checked(_value: Int) -&gt; Int ! Failure</pre>
+<p>After a call, <code>!</code> returns the error early, so it passes up through each caller whose error type includes it:</p>
+<pre class="strata">type Failure =
+  | Empty
+  | Negative { value: Int }
+
+fn checked(_value: Int) -&gt; Int ! Failure {
+  if _value &lt; 0 {
+    return Negative { value: _value }
+  }
+  if _value == 0 {
+    return Empty
+  }
+  _value
+}
+
+fn doubled(_value: Int) -&gt; Int ! Failure {
+  value := checked(_value)! // returns the Failure early
+  value * 2
+}</pre>
+<h2 id="options">Options</h2>
+<p>In the same way, <code>?</code> after a value returns <code>None</code> early if there is no value:</p>
+<pre class="strata">fn first_positive(_values: []Int) -&gt; Int? {
+  _values.find(v -&gt; v &gt; 0)
+}
+
+fn next_after(_values: []Int) -&gt; Int? {
+  first := first_positive(_values)? // returns None if there is none
+  first + 1
+}</pre>
+<h2 id="handling">Handling them</h2>
+<p>To handle these values, you can <code>match</code> on them, pass them on with <code>!</code> or <code>?</code>, or give a fallback with <code>except</code> (for errors) or <code>or</code> (for options).</p>
+<pre class="strata">// match
+message := match doubled(n) {
+  Ok(v) =&gt; f"twice is {v}",
+  Err(Empty) =&gt; "nothing to double",
+  Err(Negative { value }) =&gt; f"{value} is negative",
+}
+
+// except: a fallback for any error
+value := checked(n) except 0
+
+// except, per error
+value := checked(n) except {
+  Empty =&gt; 0,
+  Negative { value } =&gt; -value,
+}
+
+// except, binding the error
+value := checked(n) except e {
+  log(e)
+  0
+}
+
+// or: a fallback for None
+port := setting("port") or 8080
+
+// jumps as fallbacks
+line := next() or break</pre>
+<nav class="pager"></nav>
+</article>
+<nav class="on-this-page"></nav>
+</div>
+<script src="/highlight.js"></script><script src="/next/nav.js"></script>
+</body></html>

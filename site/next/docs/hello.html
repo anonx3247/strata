@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hello, world · Strata</title><link rel="stylesheet" href="/style.css"></head><body>
+<header><b><a href="/next/">strata</a> <span class="muted">docs</span></b><nav><a href="/next/docs/">docs</a><a href="/">current site</a><a href="https://github.com/anonx3247/strata">repo</a></nav></header>
+<div class="docs">
+<nav class="sidebar"></nav>
+<article>
+<h1>Hello, world</h1>
+<p>To start a Strata project, run <code>strata init</code> in a git repository. This creates a <code>strata.toml</code> file, which declares the package, and a <code>main.strata</code> file. Let's edit that file to print hello world:</p>
+<pre class="strata">use std.io.Console
+
+fn main(cap console: Console) {
+  console.print("hello, world")
+}</pre>
+<h2 id="running">Running it</h2>
+<p>To run it:</p>
+<pre>$ strata run
+hello, world</pre>
+<h2 id="modules">Modules</h2>
+<p>The entry point of every program is the <code>main</code> function in the <code>main</code> module. Every Strata file is a module, and modules can be grouped in a folder, which becomes a module itself with a <code>module.strata</code> at its root, e.g.:</p>
+<pre>strata.toml
+main.strata              the module main
+geometry/
+  module.strata          the module geometry
+  shapes.strata          the module geometry.shapes
+  areas.strata           the module geometry.areas</pre>
+<h2 id="capabilities">Capabilities</h2>
+<p>Here the <code>main</code> function takes a <code>cap console: Console</code> argument. <code>Console</code> is a capability.
+Strata has many capabilities: anything that touches the outside of the program (here, the terminal) is a capability,
+and they must be marked <code>cap</code> and passed as arguments to functions like <code>main</code>.</p>
+<p>This makes it immediately visible to anyone
+that the function has side effects, and what it is touching outside.</p>
+<p>The <code>Console</code> capability
+shows it can read <code>stdin</code> and write <code>stdout</code> and <code>stderr</code>. If <code>main</code> had a <code>Files</code> or a <code>Net</code> capability
+you would know the program may read / write / edit files or access the network.</p>
+<h2 id="why">Why explicit effects</h2>
+<p>In general the philosophy of Strata is to make these potential effects explicit. This lets you split code into functions and always know which ones to watch for destructive actions or dangerous bugs.</p>
+<nav class="pager"></nav>
+</article>
+<nav class="on-this-page"></nav>
+</div>
+<script src="/highlight.js"></script><script src="/next/nav.js"></script>
+</body></html>

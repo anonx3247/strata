@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tasks and channels · Strata</title><link rel="stylesheet" href="/style.css"></head><body>
+<header><b><a href="/next/">strata</a> <span class="muted">docs</span></b><nav><a href="/next/docs/">docs</a><a href="/">current site</a><a href="https://github.com/anonx3247/strata">repo</a></nav></header>
+<div class="docs">
+<nav class="sidebar"></nav>
+<article>
+<h1>Tasks and channels</h1>
+<p>Many languages do concurrency in what is called a coloured approach: functions are either marked asynchronous or not, and any function that calls asynchronous functions has to itself be asynchronous.</p>
+<p>Strata takes a different path, that of structured concurrency: any function can run either way, and what matters is the scope in which its tasks start and end. This is more explicit, and no function needs an async and a sync version.</p>
+<h2 id="scopes">Scopes and spawn</h2>
+<p>To run operations concurrently, first create a <code>scope</code>. <code>spawn</code> starts a function, or any block after it, as a task straight away, and gives back a handle; <code>await</code> on the handle gives its value.</p>
+<pre class="strata">fn total(left: []Int, right: []Int) -&gt; Int {
+  scope {
+    a := spawn sum(left)
+    b := spawn sum(right)
+    await a + await b
+  }
+}</pre>
+<p>Tasks may finish in any order, and the scope waits for all of them.</p>
+
+<h2 id="channels">Channels</h2>
+<p>Channels transmit data between tasks. By default they don't buffer: a <code>send</code> waits until a receiver takes the value. You can give them an optional capacity, so that values get buffered.</p>
+<p>Below, the second channel has a capacity of two: two values can wait in it before a <code>send</code> has to wait. <code>produce</code> sends each word; <code>measure</code> receives each and sends it on with its byte length; the scope's loop sums the lengths.</p>
+<p>A <code>for</code> over a receiver waits for each message and ends when the channel closes. Since the tasks are spawned, all three loops run at once.</p>
+<pre class="strata">use std.io.Console
+
+fn produce(words: []String, out: Sender[String]) {
+  for word in words {
+    out.send(word) except return
+  }
+}
+
+fn measure(texts: Receiver[String], out: Sender[(String, Int)]) {
+  for text in texts {
+    out.send((text, text.byte_len())) except return
+  }
+}
+
+fn main(cap console: Console) {
+  words := [&quot;a&quot;, &quot;pipeline&quot;, &quot;of&quot;, &quot;three&quot;, &quot;tasks&quot;]
+  total: Int = scope {
+    (word_tx, word_rx) := channel()
+    (size_tx, size_rx) := channel(capacity: 2)
+    spawn produce(words, out: word_tx)
+    spawn measure(texts: word_rx, out: size_tx)
+    mut sum := 0
+    for pair in size_rx {
+      console.print(f&quot;{pair.0}: {pair.1}&quot;)
+      sum += pair.1
+    }
+    sum
+  }
+  console.print(f&quot;total {total}&quot;)
+}</pre>
+<p>A channel closes after its sender's last use: <code>produce</code> held <code>word_tx</code>, so it closed when <code>produce</code> ended, which stopped the loop in <code>measure</code>; likewise <code>size_tx</code> closed when <code>measure</code> ended. When the scope keeps a copy itself, say because it spawns in a loop, it closes it with <code>close()</code>:</p>
+<pre class="strata">fn fetch_all(urls: []String) {
+  (tx, rx) := channel()
+  scope {
+    for url in urls {
+      spawn {
+        tx.send(fetch(url)) except return
+      }
+    }
+    tx.close()
+    for page in rx {
+      save(page)
+    }
+  }
+}</pre>
+<h2>Actors</h2>
+<p>One way to share state across tasks is to have one task own it, an actor, while other tasks send it requests. A request may carry a <code>Reply</code>: a channel that carries a single message back.</p>
+<p>Below, <code>update</code> takes the count and a request and gives the new count; <code>Get</code> carries a reply, through which the actor sends the count back. <code>send</code> just delivers a request; <code>ask</code> sends one with a reply and waits for the answer.</p>
+<pre class="strata">type Request = Add(Int) | Get(Reply[Int])
+
+fn count_to(n: Int) -&gt; Int {
+  scope {
+    (counter, server) := actor(
+      initial: 0,
+      update: (count, request) -&gt; match request {
+        Add(k) =&gt; count + k,
+        Get(reply) =&gt; {
+          reply.send(count)
+          count
+        },
+      },
+    )
+    spawn server.run()
+    for i in 1..=n {
+      counter.send(Add(i)) except break
+    }
+    total := counter.ask(Get) or 0
+    counter.close()
+    total
+  }
+}</pre>
+
+<h2 id="select">select</h2>
+<p>Two more forms serve specific uses. A <code>select</code> waits on several channels and timers at once. If no channel is ready before the timeout arrives, as in this example, the timeout's arm runs. Otherwise it takes from whichever channel is ready first, and runs what is in its arm.</p>
+<pre class="strata">fn worker(jobs: Receiver[Job], results: Sender[Output], clock: Clock) {
+  loop {
+    select {
+      jobs.recv() as job =&gt; match job {
+        Some(j) =&gt; results.send(run(j)) except return,
+        None =&gt; return,
+      },
+      clock.after(ms(100)) =&gt; flush(),
+    }
+  }
+}</pre>
+<h2 id="race">race</h2>
+<p><code>race</code> runs several jobs at once and keeps the first to finish, cancelling the rest; a typical use is a timeout.</p>
+<pre class="strata">fn fetch_fast(url: String, mirror: String, clock: Clock) -&gt; Page ! FetchError {
+  race {
+    fetch(url) as page =&gt; page,
+    fetch(mirror) as page =&gt; page,
+    clock.after(seconds(5)) =&gt; Err(TimedOut),
+  }
+}</pre>
+<h2 id="supervised">supervised</h2>
+<p>A supervised spawn may panic without ending the program: <code>await</code> gives a <code>Result</code> with the panic as its error. Use it for code that may crash, such as a C library or an external program.</p>
+<pre class="strata">fn render_all(pages: []Page) -&gt; []String {
+  scope {
+    tasks := [supervised spawn render(p) for p in pages]
+    (await tasks).map(result -&gt; result except panic { f"failed: {panic}" })
+  }
+}</pre>
+
+<nav class="pager"></nav>
+</article>
+<nav class="on-this-page"></nav>
+</div>
+<script src="/highlight.js"></script><script src="/next/nav.js"></script>
+</body></html>
