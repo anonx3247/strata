@@ -189,6 +189,8 @@ pub type Walk = {
   pub bears_tree: Dict[String, Bool],
   /// The rank of each function in its group's order, by key text: how many functions it reaches by calls that pass its measured parameters unchanged.
   pub group_ranks: Dict[String, Int],
+  /// The self-calls of the definition being walked, settled once its body is walked.
+  pub self_calls: []SelfCall,
   pub relied_on: []String,
   pub first_of_definition: Int,
   pub made_unknowns: Int,
@@ -300,6 +302,7 @@ pub fn start_walk(packages: []Package, hashing: Bool) -> Walk {
     same_size_callees: Dict {},
     bears_tree: Dict {},
     group_ranks: Dict {},
+    self_calls: [],
     relied_on: [],
     first_of_definition: 0,
     made_unknowns: 0,
@@ -2960,68 +2963,147 @@ fn state_decrease(
     }
     place += 1
   }
-  for parameter in layout.parameters {
-    match callee.env.get(parameter) {
-      Some(given) => match frame.before.get(parameter) {
-        Some(whole) => if is_part_of(walk, part: given, whole) {
-          oblige_constant(
-            mut walk,
-            frame,
-            kind: Terminates,
-            node,
-            holds_: true,
-            blocked: None,
-          )
-          return
+  mut steps: []SizeStep = []
+  for sized in sized_parameters(walk, signature) {
+    step: SizeStep = if sized < layout.parameters.len() {
+      parameter := layout.parameters[sized]
+      match (callee.env.get(parameter), frame.before.get(parameter)) {
+        (Some(given), Some(whole)) => if given == whole {
+          Kept
+        } else if is_part_of(walk, part: given, whole) {
+          Shrinks
+        } else {
+          Changed
         },
-        None => (),
-      },
-      None => (),
+        _ => Changed,
+      }
+    } else {
+      Changed
+    }
+    mut steps.push(step)
+  }
+  at := walk.stated.len().to_int()
+  match counted_parameter(mut walk, signature) {
+    Some(counted) => {
+      mut call_reader := callee
+      mut start_reader := Frame { ...frame, env: frame.before, emit: false }
+      measure := CountedParameter { place: counted }
+      goal := match (
+        integer_measure_value(
+          mut walk,
+          frame: mut call_reader,
+          layout,
+          measure,
+        ),
+        integer_measure_value(
+          mut walk,
+          frame: mut start_reader,
+          layout,
+          measure,
+        ),
+      ) {
+        (Some(after), Some(start_value)) => integer_decrease(
+          mut walk,
+          after,
+          start: start_value,
+          lower: false,
+        ),
+        _ => walk.no,
+      }
+      mut walk.soft.insert(
+        key: at,
+        value: "the measure tried (the sizes of the parameters with parts, then the first integer parameter) does not go down: write a `decreases`",
+      )
+      oblige(mut walk, frame, kind: Terminates, node, goal, blocked: None)
+    },
+    None => oblige_constant(
+      mut walk,
+      frame,
+      kind: Terminates,
+      node,
+      holds_: false,
+      blocked: "no measure was found: write a `decreases`",
+    ),
+  }
+  if walk.stated.len().to_int() > at {
+    mut walk.self_calls.push(SelfCall { stated: at, steps })
+  } else {
+    mut walk.soft.remove(at)
+  }
+}
+
+/// How a self-call gives one of the function's parameters with parts (SPEC.md 8.3): unchanged, a part of it, or another value.
+type SizeStep =
+  | Kept
+  | Shrinks
+  | Changed
+
+/// A self-call of the definition being walked, its termination left to `settle_self_calls`: the index of its obligation among `walk.stated`, and how it gives each of `sized_parameters`.
+pub type SelfCall = { stated: Int, steps: []SizeStep }
+
+/// The parameters a function's own measure counts the sizes of (SPEC.md 8.3): those taken plainly whose type has parts.
+fn sized_parameters(walk: Walk, signature: Signature) -> []usize {
+  mut found: []usize = []
+  mut place: usize = 0
+  for parameter in signature.parameters {
+    if parameter.mode != Mutable
+      && parameter.mode != tree.Capability
+      && has_parts(logic: walk.logic, type_: parameter.type_) {
+      mut found.push(place)
+    }
+    place += 1
+  }
+  found
+}
+
+/// Settles the self-calls of the definition walked (SPEC.md 8.3) by one lexicographic measure: the sizes of parameters with parts, each taken in turn when no call left changes it to other than a part and some call gives a part of it, those calls then proven; the calls left keep the integer measure their obligations state.
+fn settle_self_calls(mut walk: Walk) {
+  mut left := walk.self_calls
+  walk.self_calls = []
+  mut taken: []usize = []
+  mut found := true
+  while found
+    decreases left.len() {
+    found = false
+    width := match left.first() {
+      Some(call) => call.steps.len(),
+      None => 0,
+    }
+    mut place: usize = 0
+    while !found && place < width
+      decreases width - place {
+      if !taken.contains(place)
+        && left.all(
+          call -> place < call.steps.len() && !(call.steps[place] is Changed),
+        )
+        && left.any(
+          call -> place < call.steps.len() && call.steps[place] is Shrinks,
+        ) {
+        found = true
+        mut taken.push(place)
+        mut kept: []SelfCall = []
+        for call in left {
+          if call.steps[place] is Shrinks {
+            settle_as_proven(mut walk, at: call.stated)
+          } else {
+            mut kept.push(call)
+          }
+        }
+        left = kept
+      }
+      place += 1
     }
   }
-  for parameter in layout.parameters {
-    match callee.env.get(parameter) {
-      Some(given) => match frame.before.get(parameter) {
-        Some(whole) => if sort_at(walk, term: whole) == IntegerSort {
-          zero := integer(terms: mut walk.logic.terms, value: 0)
-          down := apply(
-            terms: mut walk.logic.terms,
-            operator: smt_terms.Less,
-            arguments: [given, whole],
-          ) except walk.no
-          bounded := apply(
-            terms: mut walk.logic.terms,
-            operator: smt_terms.LessEqual,
-            arguments: [zero, given],
-          ) except walk.no
-          measured := both(mut walk, left: down, right: bounded)
-          mut walk.soft.insert(
-            key: walk.stated.len().to_int(),
-            value: "the measure tried (the first integer parameter) does not go down: write a `decreases`",
-          )
-          oblige(
-            mut walk,
-            frame,
-            kind: Terminates,
-            node,
-            goal: measured,
-            blocked: None,
-          )
-          return
-        },
-        None => (),
-      },
-      None => (),
-    }
+}
+
+/// Makes the obligation at `at` among `walk.stated` hold: a self-call proven to end by a size its measure counts.
+fn settle_as_proven(mut walk: Walk, at: Int) {
+  if 0 <= at < walk.stated.len().to_int() {
+    walk.stated[at].obligation.goal = walk.yes
+    walk.stated[at].obligation.facts = []
+    walk.stated[at].blocked = None
+    mut walk.soft.remove(at)
   }
-  oblige_constant(
-    mut walk,
-    frame,
-    kind: Terminates,
-    node,
-    holds_: false,
-    blocked: "no measure was found: write a `decreases`",
-  )
 }
 
 /// Whether a term is a field, at any depth, of another: structural recursion on a sum.
@@ -5418,6 +5500,7 @@ pub fn walk_function(mut walk: Walk, placed: Placed) {
   walk.no = boolean(terms: mut fresh_terms, value: false)
   walk.logic.terms = fresh_terms
   walk.items = Dict {}
+  walk.self_calls = []
   walk.stated = []
   walk.gaps = Dict {}
   first := 0
@@ -5546,6 +5629,7 @@ pub fn walk_function(mut walk: Walk, placed: Placed) {
     )
   }
   value := eval(mut walk, mut frame, expression: body, start: layout.body)
+  settle_self_calls(mut walk)
   match calls_of(mut walk, placed).unknown {
     Some(reason) => oblige_constant(
       mut walk,

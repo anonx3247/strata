@@ -46,7 +46,8 @@ pub fn normalize_fully(
   environment: Environment,
   term: Term,
   fuel: u64,
-) -> Term ! KernelError {
+) -> Term ! KernelError
+  decreases fuel {
   if fuel <= 0 {
     return OutOfFuel
   }

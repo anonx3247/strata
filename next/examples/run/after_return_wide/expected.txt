@@ -1,0 +1,3 @@
+sum: 6
+sum: none
+first positive: 7
