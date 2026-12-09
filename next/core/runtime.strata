@@ -723,7 +723,7 @@ pub fn copy_routine_of[T](_value: T) -> s64 {
   ?primitive
 }
 
-/// The bound on every address, length, capacity and count the runtime gives: 2^48 on arm64, the part of a 64-bit address space a program's memory lies in. Contracts name it and never repeat the number. It becomes a `comptime` choice by architecture when compile-time evaluation exists.
+/// The bound on every address, length, capacity and count the runtime gives: 2^48 on arm64, the part of a 64-bit address space a program's memory lies in. Contracts name it and never repeat the number. It becomes a choice by architecture, made while compiling, when compile-time evaluation exists.
 pub let memory_bound: s64 = 281474976710656
 
 extern c fn strata_int_low_word(_value: s64) -> s64

@@ -246,7 +246,7 @@ pub fn write_cache_with(
 }
 
 /// A module whose check relied on the body of a definition (SPEC.md 4.7:
-/// an `unfold`, a `comptime` evaluation), and that definition's key.
+/// an `unfold`, an evaluation while compiling), and that definition's key.
 pub type BodyUse = { pub user: ModulePath, pub key: Key }
 
 /// Where the cache lists every use of a body in the package in `folder`.

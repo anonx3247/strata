@@ -32,7 +32,6 @@ use syntax.tree.{
   Plain,
   Mutable,
   Capability,
-  AtComptime,
   TypeParameter,
   Invariant,
   Field,
@@ -923,13 +922,6 @@ fn parameters(mut state: State, written: []WrittenParameter) -> []Parameter {
           }
         },
       },
-    }
-    if parameter.mode == AtComptime {
-      not_built(
-        mut state,
-        position: parameter.position,
-        what: "a `comptime` parameter",
-      )
     }
     if state.expressions && !is_self {
       holds_ := is_capability(state, declared: typed.type_)

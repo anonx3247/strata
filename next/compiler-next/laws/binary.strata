@@ -768,7 +768,7 @@ test the_generated_modules_hold_every_tag_of_sections_4_6_and_8_9 {
   tag = 0
   while tag < 105 {
     is_tag := tag <= 8
-      || tag >= 16 && tag <= 61
+      || tag >= 16 && tag <= 60
       || tag >= 64 && tag <= 78
       || tag >= 80 && tag <= 88
       || tag >= 96

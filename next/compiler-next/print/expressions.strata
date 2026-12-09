@@ -47,7 +47,6 @@ use syntax.tree.{
   AnyValue,
   Mock,
   Old,
-  Comptime,
   RecordType,
   TupleType,
   Named,
@@ -62,7 +61,6 @@ use syntax.tree.{
   Plain,
   Mutable,
   Capability,
-  AtComptime,
   FieldValue,
   Field,
   Statement,
@@ -1203,17 +1201,6 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
         ),
       ],
     ),
-    Comptime { value } => Sequence(
-      [
-        Words("comptime "),
-        operand(
-          site,
-          part: placed(written: value, start: part.start),
-          place: of_operand(place),
-          limit: 2,
-        ),
-      ],
-    ),
     Hole { choices } => hole_form(site, part, place, choices),
     _ => type_form(site, part, place: of_type(place), value: false),
   }
@@ -1342,7 +1329,6 @@ pub fn mode_mark(_mode: ParameterMode) -> String {
     Plain => "",
     Mutable => "mut ",
     Capability => "cap ",
-    AtComptime => "comptime ",
   }
 }
 
@@ -2695,7 +2681,7 @@ fn bare_statement(
         ],
       )
     },
-    For { pattern, iterable, invariants, decreases_: decreasing, unrolled, body } => {
+    For { pattern, iterable, invariants, decreases_: decreasing, body, .. } => {
       iterable_start := start + pattern_size(pattern)
       clauses_start := iterable_start + expression_size(iterable)
       mut body_start := clauses_start
@@ -2704,13 +2690,7 @@ fn bare_statement(
       }
       Sequence(
         [
-          Words(
-            if unrolled {
-              "comptime for "
-            } else {
-              "for "
-            },
-          ),
+          Words("for "),
           pattern_form(site, pattern, start, head: true),
           Words(" in "),
           operand(

@@ -3448,7 +3448,6 @@ fn form_name(_expression: Expression) -> String {
     tree.Decimal { .. } => "a decimal",
     tree.Lambda { .. } => "a lambda",
     RecordLiteral { .. } => "a record written in place",
-    tree.Comptime { .. } => "comptime",
     tree.Hole { .. } => "a hole",
     Break { .. } => "break",
     tree.Continue => "continue",

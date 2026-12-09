@@ -48,7 +48,6 @@ use syntax.tree.{
   It,
   SelfValue,
   Move,
-  Comptime,
   Scope,
   Spawn,
   Await,
@@ -4001,7 +4000,6 @@ fn lower_form(
         },
       }
     },
-    Comptime { value } => lower_expression(mut l, mut f, expression: value),
     Move { value } => lower_expression(mut l, mut f, expression: value),
     Scope { body } => {
       made := foreign_call(

@@ -19,7 +19,6 @@ use syntax.tree.{
   Plain,
   Mutable,
   Capability,
-  AtComptime,
   Clause,
   Requires,
   Ensures,
@@ -422,7 +421,6 @@ fn head_of(definition: Definition) -> Head ! String {
       Plain => "",
       Mutable => "mut",
       Capability => "cap",
-      AtComptime => "comptime",
     }
     if mode != "" {
       return f"it takes a `{mode}` parameter"

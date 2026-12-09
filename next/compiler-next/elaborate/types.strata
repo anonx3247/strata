@@ -21,7 +21,6 @@ use syntax.tree.{
   Plain,
   Mutable,
   Capability,
-  AtComptime,
   Integer,
   Small,
 }
@@ -1264,7 +1263,6 @@ pub fn type_text(world: World, generics: []String, declared: Type) -> String {
           Plain => "",
           Mutable => "mut ",
           Capability => "cap ",
-          AtComptime => "comptime ",
         }
         mut parts.push(
           f"{mark}{parameter.name}: {type_text(world, generics, declared: parameter.type_)}",

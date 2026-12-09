@@ -69,7 +69,6 @@ pub type KeywordName =
   | KeywordLet
   | KeywordMut
   | KeywordCap
-  | KeywordComptime
   | KeywordMove
   | KeywordIf
   | KeywordElse
@@ -194,7 +193,6 @@ pub fn keyword_text(_word: KeywordName) -> String {
     KeywordLet => "let",
     KeywordMut => "mut",
     KeywordCap => "cap",
-    KeywordComptime => "comptime",
     KeywordMove => "move",
     KeywordIf => "if",
     KeywordElse => "else",
@@ -691,9 +689,6 @@ pub fn keyword_of(bytes: []u8, start, end: usize) -> KeywordName? {
   if size == 8 && first == 99 {
     if bytes_are(bytes, start, end, expected: "contract") {
       return KeywordContract
-    }
-    if bytes_are(bytes, start, end, expected: "comptime") {
-      return KeywordComptime
     }
     if bytes_are(bytes, start, end, expected: "continue") {
       return KeywordContinue

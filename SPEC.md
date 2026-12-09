@@ -1045,7 +1045,6 @@ type Expression =
   | Mock { contract_: Expression }
   // contracts and compile time
   | Old { value: Expression }
-  | Comptime { value: Expression }
   // types
   | RecordType { fields: List[Field], open: Bool }
   | TupleType { elements: List[Expression] }
@@ -1201,7 +1200,7 @@ type Parameter = {
   mode: ParameterMode,
   default: Option[Expression],
 }
-type ParameterMode = | Plain | Mutable | Capability | Comptime
+type ParameterMode = | Plain | Mutable | Capability
 
 type TypeParameter = {
   type_: Expression,
@@ -1427,9 +1426,9 @@ NodeLines = node:uint  lines:list(uint)
 | tags | nodes |
 |---|---|
 | 0–6, 8 | `Definition`: `Function`, `Extern`, `TypeDefinition`, `Contract`, `Impl`, `Test`, `Conflict`; `Constant` is 8, `Example` 9 |
-| 16–51 | `Expression`: `Integer`, `Decimal`, `Text`, `Local`, `Global`, `SelfType`, `Call`, `Lambda`, `Construct`, `RecordLiteral`, `Tuple`, `ListLiteral`, `FieldAccess`, `TupleElement`, `Block`, `If`, `Match`, `Return`, `Break`, `Continue`, `And`, `Or`, `Implies`, `Not`, `Is`, `Old`, `Comptime`, `RecordType`, `TupleType`, `Named`, `Atom`, `SumType`, `FunctionType`, `Refinement`, `TypeApplication`, `Hole` |
-| 52–56 | `Expression`, tasks: `Scope`, `Spawn`, `Await`, `Select`, `Race` |
-| 57–63 | `Expression`: `Mock`, `Iff`, `Arena`, `Frozen`, `It`, `SelfValue`, `Move` |
+| 16–50 | `Expression`: `Integer`, `Decimal`, `Text`, `Local`, `Global`, `SelfType`, `Call`, `Lambda`, `Construct`, `RecordLiteral`, `Tuple`, `ListLiteral`, `FieldAccess`, `TupleElement`, `Block`, `If`, `Match`, `Return`, `Break`, `Continue`, `And`, `Or`, `Implies`, `Not`, `Is`, `Old`, `RecordType`, `TupleType`, `Named`, `Atom`, `SumType`, `FunctionType`, `Refinement`, `TypeApplication`, `Hole` |
+| 51–55 | `Expression`, tasks: `Scope`, `Spawn`, `Await`, `Select`, `Race` |
+| 56–62 | `Expression`: `Mock`, `Iff`, `Arena`, `Frozen`, `It`, `SelfValue`, `Move` |
 | 79 | `Expression`: `AnyValue`, `_` as a value argument (section 6.7) |
 | 64–70 | `Statement`: `Bind`, `Assign`, `While`, `For`, `Assert`, `Evaluate`, `Debug` |
 | 80–88 | `Pattern`: `Wildcard`, `Binding`, `LiteralPattern`, `NamedPattern`, `RecordPattern`, `TuplePattern`, `TypeTest`, `Alternatives`, `ListPattern` |

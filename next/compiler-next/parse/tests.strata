@@ -226,10 +226,6 @@ test the_precedence_examples_of_section_2_5 {
   assert !same(left: "x or d.f", right: "(x or d).f")
   assert same(left: "-x or d", right: "-(x or d)")
   assert same(left: "a < b <= c", right: "a < b && b <= c")
-  assert same(
-    left: "comptime m.name or \"\"",
-    right: "comptime (m.name or \"\")",
-  )
   assert same(left: "old len(x)", right: "old (len(x))")
   assert same(left: "a + b * c", right: "a + (b * c)")
   assert same(left: "a - b - c", right: "(a - b) - c")
@@ -390,9 +386,6 @@ test statements {
   )
     == false
   assert shape("{ loop { break } }").contains("CoreTrue")
-  assert shape("{ comptime for f in fields { g(f) } }").contains(
-    "unrolled: true",
-  )
   assert shape("{ mut total: s64 = 0 }").contains(
     "WrittenBinding { name: \"total\", mutable: true }",
   )

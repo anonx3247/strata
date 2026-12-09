@@ -156,7 +156,6 @@ pub type ExpressionForm =
   | SelfValue
   | Mock { pub mocked: Expression }
   | Old { pub value: Expression }
-  | Comptime { pub value: Expression }
   | RecordType { pub fields: []Field, pub open: Bool }
   | TupleType { pub elements: []Expression }
   | Named { pub id: Id, pub inner: Expression }
@@ -207,7 +206,6 @@ pub type ParameterMode =
   | Plain
   | Mutable
   | Capability
-  | AtComptime
 
 pub type FieldValue = { pub field: Key, pub value: Expression }
 
