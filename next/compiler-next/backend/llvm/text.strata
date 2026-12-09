@@ -122,6 +122,15 @@ fn value_name(_index: ValueIndex) -> String {
   f"%v{_index.value}"
 }
 
+/// The name of a value of a function whose names are `names` (`value_name` of each value, in order).
+fn named(_index: ValueIndex, names: []String) -> String {
+  if _index.value < names.len() {
+    names.item(_index.value)
+  } else {
+    value_name(_index)
+  }
+}
+
 fn hex_digit(_value: usize) -> String {
   "0123456789ABCDEF".slice(from: _value, to: _value + 1)
 }
@@ -241,6 +250,7 @@ fn comparison_text(_comparison: Comparison) -> String {
 
 /// The arguments of a call as LLVM writes them, each with the type the callee takes (`types`), or its own when `types` gives none.
 fn arguments_text(
+  names: []String,
   arguments: []ValueIndex,
   types: []ValueType,
   own: Dict[ValueIndex, ValueType],
@@ -249,7 +259,7 @@ fn arguments_text(
   mut position: usize = 0
   for argument in arguments {
     taken := types.get(position) or { own.get(argument) or Word }
-    mut parts.push(type_text(taken) + " " + value_name(argument))
+    mut parts.push(type_text(taken) + " " + named(argument, names))
     position += 1
   }
   join(parts, separator: ", ")
@@ -313,12 +323,13 @@ fn value_type_text(
 
 /// The LLVM lines of one instruction; `types` gives the type of each value that is not a word.
 fn instruction_lines(
+  names: []String,
   signatures: Dict[String, Signature],
   types: Dict[ValueIndex, ValueType],
   instruction: Instruction,
   mut out: TextBuilder,
 ) {
-  name := value_name(instruction.defines)
+  name := named(instruction.defines, names)
   given := type_text(instruction.gives)
   match instruction.operation {
     IntegerConstant(value) => {
@@ -335,13 +346,13 @@ fn instruction_lines(
       }
       put_line(
         mut out,
-        line: f"  {name} = {extension} i64 {value_name(value)} to i128",
+        line: f"  {name} = {extension} i64 {named(value, names)} to i128",
       )
     },
     Truncate(value) => {
       put_line(
         mut out,
-        line: f"  {name} = trunc i128 {value_name(value)} to i64",
+        line: f"  {name} = trunc i128 {named(value, names)} to i64",
       )
     },
     TextAddress(text) => {
@@ -365,11 +376,11 @@ fn instruction_lines(
     WordArithmetic { operator, left, right } => if on_doubles(operator) {
       put_line(
         mut out,
-        line: f"  {name}.l = bitcast i64 {value_name(left)} to double",
+        line: f"  {name}.l = bitcast i64 {named(left, names)} to double",
       )
       put_line(
         mut out,
-        line: f"  {name}.r = bitcast i64 {value_name(right)} to double",
+        line: f"  {name}.r = bitcast i64 {named(right, names)} to double",
       )
       put_line(
         mut out,
@@ -379,17 +390,17 @@ fn instruction_lines(
     } else {
       put_line(
         mut out,
-        line: f"  {name} = {operator_text(operator)} {given} {value_name(left)}, {value_name(right)}",
+        line: f"  {name} = {operator_text(operator)} {given} {named(left, names)}, {named(right, names)}",
       )
     },
     Compare { comparison, left, right } => if compares_doubles(comparison) {
       put_line(
         mut out,
-        line: f"  {name}.l = bitcast i64 {value_name(left)} to double",
+        line: f"  {name}.l = bitcast i64 {named(left, names)} to double",
       )
       put_line(
         mut out,
-        line: f"  {name}.r = bitcast i64 {value_name(right)} to double",
+        line: f"  {name}.r = bitcast i64 {named(right, names)} to double",
       )
       put_line(
         mut out,
@@ -398,7 +409,7 @@ fn instruction_lines(
     } else {
       put_line(
         mut out,
-        line: f"  {name} = icmp {comparison_text(comparison)} {value_type_text(types, value: left)} {value_name(left)}, {value_name(right)}",
+        line: f"  {name} = icmp {comparison_text(comparison)} {value_type_text(types, value: left)} {named(left, names)}, {named(right, names)}",
       )
     },
     Overflows { operator, signed, left, right } => {
@@ -406,7 +417,7 @@ fn instruction_lines(
       operand := type_text(operands)
       put_line(
         mut out,
-        line: f"  {name}.o = call \{ {operand}, i1 \} {overflow_intrinsic(operator, signed, operands)}({operand} {value_name(left)}, {operand} {value_name(right)})",
+        line: f"  {name}.o = call \{ {operand}, i1 \} {overflow_intrinsic(operator, signed, operands)}({operand} {named(left, names)}, {operand} {named(right, names)})",
       )
       put_line(
         mut out,
@@ -417,7 +428,7 @@ fn instruction_lines(
       narrow := float_format_text(format)
       put_line(
         mut out,
-        line: f"  {name}.d = bitcast i64 {value_name(value)} to double",
+        line: f"  {name}.d = bitcast i64 {named(value, names)} to double",
       )
       put_line(
         mut out,
@@ -429,7 +440,7 @@ fn instruction_lines(
     FloatFunction { value, function } => {
       put_line(
         mut out,
-        line: f"  {name}.d = bitcast i64 {value_name(value)} to double",
+        line: f"  {name}.d = bitcast i64 {named(value, names)} to double",
       )
       put_line(
         mut out,
@@ -438,12 +449,12 @@ fn instruction_lines(
       put_line(mut out, line: f"  {name} = bitcast double {name}.r to i64")
     },
     BitWord(bit) => {
-      put_line(mut out, line: f"  {name} = zext i1 {value_name(bit)} to i64")
+      put_line(mut out, line: f"  {name} = zext i1 {named(bit, names)} to i64")
     },
     Load { address, offset, width } => {
       put_line(
         mut out,
-        line: f"  {name}.a = inttoptr i64 {value_name(address)} to ptr",
+        line: f"  {name}.a = inttoptr i64 {named(address, names)} to ptr",
       )
       unit := memory_type(width)
       put_line(
@@ -480,7 +491,7 @@ fn instruction_lines(
     Store { address, offset, value, width } => {
       put_line(
         mut out,
-        line: f"  {name}.a = inttoptr i64 {value_name(address)} to ptr",
+        line: f"  {name}.a = inttoptr i64 {named(address, names)} to ptr",
       )
       stored := value_type_text(types, value)
       unit := memory_type(width)
@@ -491,19 +502,19 @@ fn instruction_lines(
       match width {
         Whole => put_line(
           mut out,
-          line: f"  store {stored} {value_name(value)}, ptr {name}.p, align 8",
+          line: f"  store {stored} {named(value, names)}, ptr {name}.p, align 8",
         ),
         Narrow { .. } => {
           put_line(
             mut out,
-            line: f"  {name}.n = trunc i64 {value_name(value)} to {unit}",
+            line: f"  {name}.n = trunc i64 {named(value, names)} to {unit}",
           )
           put_line(mut out, line: f"  store {unit} {name}.n, ptr {name}.p")
         },
         Float32 => {
           put_line(
             mut out,
-            line: f"  {name}.d = bitcast i64 {value_name(value)} to double",
+            line: f"  {name}.d = bitcast i64 {named(value, names)} to double",
           )
           put_line(
             mut out,
@@ -516,7 +527,7 @@ fn instruction_lines(
     Replace { address, offset, value } => {
       put_line(
         mut out,
-        line: f"  {name}.a = inttoptr i64 {value_name(address)} to ptr",
+        line: f"  {name}.a = inttoptr i64 {named(address, names)} to ptr",
       )
       put_line(
         mut out,
@@ -525,13 +536,13 @@ fn instruction_lines(
       put_line(mut out, line: f"  {name} = load {given}, ptr {name}.p, align 8")
       put_line(
         mut out,
-        line: f"  store {given} {value_name(value)}, ptr {name}.p, align 8",
+        line: f"  store {given} {named(value, names)}, ptr {name}.p, align 8",
       )
     },
     PartAddress { block, offset } => {
       put_line(
         mut out,
-        line: f"  {name} = add i64 {value_name(block)}, {offset * 8}",
+        line: f"  {name} = add i64 {named(block, names)}, {offset * 8}",
       )
     },
     ReadSlot(slot) => {
@@ -541,28 +552,28 @@ fn instruction_lines(
       put_line(mut out, line: f"  {name} = load {given}, ptr %s{slot.value}")
       put_line(
         mut out,
-        line: f"  store {given} {value_name(value)}, ptr %s{slot.value}",
+        line: f"  store {given} {named(value, names)}, ptr %s{slot.value}",
       )
     },
     Same(value) => {
-      put_line(mut out, line: f"  {name} = add {given} {value_name(value)}, 0")
+      put_line(mut out, line: f"  {name} = add {given} {named(value, names)}, 0")
     },
     Take(value) => {
-      put_line(mut out, line: f"  {name} = add i64 {value_name(value)}, 0")
+      put_line(mut out, line: f"  {name} = add i64 {named(value, names)}, 0")
     },
     Move(value) => {
-      put_line(mut out, line: f"  {name} = add i64 {value_name(value)}, 0")
+      put_line(mut out, line: f"  {name} = add i64 {named(value, names)}, 0")
     },
     Unique { value, copy } => {
       put_line(
         mut out,
-        line: f"  {name} = call i64 {global_name(copy)}(i64 {value_name(value)})",
+        line: f"  {name} = call i64 {global_name(copy)}(i64 {named(value, names)})",
       )
     },
     WriteSlot { slot, value } => {
       put_line(
         mut out,
-        line: f"  store {value_type_text(types, value)} {value_name(value)}, ptr %s{slot.value}",
+        line: f"  store {value_type_text(types, value)} {named(value, names)}, ptr %s{slot.value}",
       )
     },
     SlotAddress(slot) => {
@@ -573,7 +584,7 @@ fn instruction_lines(
         Some(signature) => signature.parameters,
         None => [],
       }
-      call := f"call {given} {global_name(function)}({arguments_text(arguments, types: taken, own: types)})"
+      call := f"call {given} {global_name(function)}({arguments_text(names, arguments, types: taken, own: types)})"
       if instruction.gives == Nothing {
         put_line(mut out, line: "  " + call)
       } else {
@@ -583,51 +594,51 @@ fn instruction_lines(
     CallAddress { address, arguments } => {
       put_line(
         mut out,
-        line: f"  {name}.f = inttoptr i64 {value_name(address)} to ptr",
+        line: f"  {name}.f = inttoptr i64 {named(address, names)} to ptr",
       )
       put_line(
         mut out,
-        line: f"  {name} = call {given} {name}.f({arguments_text(arguments, types: [], own: types)})",
+        line: f"  {name} = call {given} {name}.f({arguments_text(names, arguments, types: [], own: types)})",
       )
     },
     Dup(value) => {
       put_line(
         mut out,
-        line: f"  call void @strata.dup(i64 {value_name(value)})",
+        line: f"  call void @strata.dup(i64 {named(value, names)})",
       )
     },
     TakeOut { value, block, offset } => {
       put_line(
         mut out,
-        line: f"  call void @strata.take(i64 {value_name(value)}, i64 {value_name(block)}, i64 {offset})",
+        line: f"  call void @strata.take(i64 {named(value, names)}, i64 {named(block, names)}, i64 {offset})",
       )
     },
     Retain(value) => {
       put_line(
         mut out,
-        line: f"  call void @strata.dup(i64 {value_name(value)})",
+        line: f"  call void @strata.dup(i64 {named(value, names)})",
       )
     },
     Drop { value, release } => {
       put_line(
         mut out,
-        line: f"  call void @strata.drop(i64 {value_name(value)}, ptr {global_name(release)})",
+        line: f"  call void @strata.drop(i64 {named(value, names)}, ptr {global_name(release)})",
       )
     },
     Release { value, release } => {
       put_line(
         mut out,
-        line: f"  call void @strata.drop(i64 {value_name(value)}, ptr {global_name(release)})",
+        line: f"  call void @strata.drop(i64 {named(value, names)}, ptr {global_name(release)})",
       )
     },
   }
 }
 
-fn end_line(end: Terminator, result: ValueType) -> String {
+fn end_line(names: []String, end: Terminator, result: ValueType) -> String {
   match end {
     Jump(block) => f"  br label %b{block.value}",
-    Branch { condition, then, otherwise } => f"  br i1 {value_name(condition)}, label %b{then.value}, label %b{otherwise.value}",
-    ReturnValue(value) => f"  ret {type_text(result)} {value_name(value)}",
+    Branch { condition, then, otherwise } => f"  br i1 {named(condition, names)}, label %b{then.value}, label %b{otherwise.value}",
+    ReturnValue(value) => f"  ret {type_text(result)} {named(value, names)}",
     ReturnNothing => "  ret void",
     Unreachable => "  unreachable",
   }
@@ -664,13 +675,17 @@ fn function_lines(
   }
   put_line(mut out, line: "  br label %b0")
   types := value_types(function)
+  mut names: []String = []
+  for value in 0..function.values {
+    mut names.push(value_name(value))
+  }
   mut index := 0
   for block in function.blocks {
     put_line(mut out, line: f"b{index}:")
     for instruction in block.instructions {
-      instruction_lines(signatures, types, instruction, mut out)
+      instruction_lines(names, signatures, types, instruction, mut out)
     }
-    put_line(mut out, line: end_line(end: block.end, result: function.result))
+    put_line(mut out, line: end_line(names, end: block.end, result: function.result))
     index += 1
   }
   put_line(mut out, line: "}")
@@ -1660,11 +1675,21 @@ fn hashed(_text: String) -> HashedText {
   mut power: usize = 1
   mut at: usize = 0
   count := _text.byte_len()
+  step := multiplier()
+  while at + 8 <= count {
+    mut word := _text.word_at(at)
+    mut within: usize = 0
+    while within < 8 {
+      hash = hash.wrapping_mul(step).wrapping_add(usize(word & 255))
+      power = power.wrapping_mul(step)
+      word = word >> 8
+      within += 1
+    }
+    at += 8
+  }
   while at < count {
-    hash = hash.wrapping_mul(multiplier()).wrapping_add(
-      usize(_text.byte_at(at)),
-    )
-    power = power.wrapping_mul(multiplier())
+    hash = hash.wrapping_mul(step).wrapping_add(usize(_text.byte_at(at)))
+    power = power.wrapping_mul(step)
     at += 1
   }
   HashedText { text: _text, hash: TextHash { hash }, power }
