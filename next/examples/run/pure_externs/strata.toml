@@ -1,0 +1,5 @@
+[package]
+name = "pure_externs"
+
+[foreign]
+numbers = { c = "numbers.h" }
