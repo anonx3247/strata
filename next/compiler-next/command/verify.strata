@@ -105,7 +105,6 @@ use verification.obligation.walk.{
   kernel_reason,
   code_hash_of,
   current_hash,
-  trust_stored_hashes,
   calls_of,
   trait_method_calls,
   proof_is_auto,
@@ -401,9 +400,6 @@ pub fn verify_packages(
   }
   mut reused: usize = 0
   mut walk := start_walk(packages, hashing: keeps)
-  if keeps {
-    trust_stored_hashes(mut walk, files)
-  }
   if options.list_assumed {
     for line in assumed_lines(walk, package) {
       console.print(line)

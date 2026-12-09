@@ -35,13 +35,10 @@ use command.line.{
   level_of,
   kinds_of,
   settings_of,
-  same_folder,
-  beside,
   report_problems,
 }
 use storage.files.package_name
 use storage.store.module_file
-use package.current.fresh_module
 use elaborate.purity.sealed_functions
 
 /// What a selector names: a package, one module of it, or one definition
@@ -433,20 +430,6 @@ pub fn command(
     },
     None => (),
   }
-  if !options.values.contains("--split") {
-    match program_around(options, cap disk, cap process) {
-      Some(program) => return run_view(
-        program,
-        selector: options.extras.get(0),
-        level: level_of(options),
-        kinds: kinds_of(options),
-        settings: settings_of(options),
-        json: options.flags.contains("--json"),
-        cap console,
-      ),
-      None => (),
-    }
-  }
   loaded := load(options, cap disk, cap process) except messages {
     return report_problems(problems: messages, cap console)
   }
@@ -547,96 +530,3 @@ fn split_view(
   0
 }
 
-/// The program a view of one module needs, read without the rest of its
-/// package: the module the selector names, and each module it refers to
-/// (its file's reference table names them), of its own package, of core
-/// and of std: their names and signatures are what its text is printed
-/// with. `None` where that does not apply (no selector, core or std
-/// themselves, a module still text, another package referred to): the
-/// whole package is read then.
-fn program_around(
-  options: Options,
-  cap disk: Files,
-  cap process: Process,
-) -> ([]Package)? {
-  selector := options.extras.get(0)?
-  toml := disk.read(options.folder + "/strata.toml") except { return None }
-  name := package_name(toml)?
-  parts := selector.split(".")
-  mut taken := parts.len()
-  mut target: PackageModule? = None
-  mut referred: []ModulePath = []
-  while taken > 0 && target == None {
-    path := ModulePath { package: name, path: parts.take(taken) }
-    file := module_file(folder: options.folder, path, cap disk)
-    if disk.exists(file) {
-      match fresh_module(folder: options.folder, path, cap disk) {
-        Some(read) => {
-          target = Some(PackageModule { path, module: read.stored.module })
-          for reference in read.stored.references {
-            mut referred.push(reference.key.module)
-          }
-        },
-        None => return None,
-      }
-    }
-    taken -= 1
-  }
-  viewed := target?
-  core_folder := options.core or {
-    process.variable("NEXT_CORE") or "next/core"
-  }
-  std_folder := options.std or {
-    process.variable("NEXT_STD") or beside(path: core_folder, name: "std")
-  }
-  if same_folder(left: options.folder, right: core_folder)
-    || same_folder(left: options.folder, right: std_folder) {
-    return None
-  }
-  // each module the file refers to, read from its package's folder; a
-  // package that is neither this one, core nor std is read as a whole view
-  // reads it
-  mut core: []PackageModule = []
-  mut std: []PackageModule = []
-  mut modules: []PackageModule = []
-  mut seen := [viewed.path]
-  for path in referred {
-    if seen.contains(path) || path.path.len() == 0 {
-      continue
-    }
-    mut seen.push(path)
-    folder := if path.package == name {
-      options.folder
-    } else if path.package == "core" {
-      core_folder
-    } else if path.package == "std" {
-      std_folder
-    } else {
-      return None
-    }
-    file := module_file(folder, path, cap disk)
-    if !disk.exists(file) {
-      continue
-    }
-    match fresh_module(folder, path, cap disk) {
-      Some(read) => {
-        member := PackageModule { path, module: read.stored.module }
-        if path.package == name {
-          mut modules.push(member)
-        } else if path.package == "core" {
-          mut core.push(member)
-        } else {
-          mut std.push(member)
-        }
-      },
-      None => return None,
-    }
-  }
-  mut modules.push(viewed)
-  mut program := [Package { name: "core", modules: core }]
-  if std.len() > 0 {
-    mut program.push(Package { name: "std", modules: std })
-  }
-  mut program.push(Package { name, modules })
-  program
-}

@@ -14,7 +14,6 @@ use verification.obligation.walk.{
   start_walk,
   code_hash_of,
   current_hash,
-  trust_stored_hashes,
 }
 use storage.store.PackageFiles
 
@@ -61,7 +60,6 @@ pub fn proven_checks(
     return left_out
   }
   mut walk := start_walk(packages, hashing: true)
-  trust_stored_hashes(mut walk, files)
   for kept in definitions {
     placed := walk.places.get(kept.definition) or continue
     if code_hash_of(mut walk, placed) != kept.code_hash {

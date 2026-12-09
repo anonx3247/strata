@@ -236,7 +236,7 @@ fn with_tests(
     match plan_trees(
       files,
       changes: [Change { module: member.path, text, removals: [] }],
-      also: [],
+      earlier: [member],
       dependencies,
       seed: "",
     ) {

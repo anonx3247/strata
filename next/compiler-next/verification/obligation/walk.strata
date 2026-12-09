@@ -153,7 +153,6 @@ use verification.smt.logic_sorts.{
   whole_constructor,
   type_definition_of,
 }
-use storage.store.PackageFiles
 
 /// A function among a program's definitions: its module, the top-level definition that holds it, the function itself, and where it starts among the top's nodes.
 pub type Placed = {
@@ -4506,29 +4505,6 @@ fn checks_on_entry(walk: Walk, key: String) -> Bool {
     || signature.parameters.any(
       parameter -> refined_at_top(walk, type_: parameter.type_),
     )
-}
-
-/// Takes the hashes the entries of the packages' module files hold as their definitions' (SPEC.md 4.10: hashes are trusted on read), so a walk hashes only what was read from text.
-pub fn trust_stored_hashes(mut walk: Walk, files: []PackageFiles) {
-  for package in files {
-    for file in package.stored {
-      mut index: usize = 0
-      for definition in file.stored.module.definitions {
-        match file.hashes.get(index) {
-          Some(held) => {
-            key := key_text(Key { module: file.stored.path, id: definition.id })
-            mut walk.interface_hashes.insert(
-              key,
-              value: hexadecimal(held.interface_hash),
-            )
-            mut walk.code_hashes.insert(key, value: hexadecimal(held.code_hash))
-          },
-          None => (),
-        }
-        index += 1
-      }
-    }
-  }
 }
 
 /// Whether a call's target is `to_int` of core's `Integer`, through a bound: in the logic an integer of any type is its value (SPEC.md 8.3), so the call is its argument; for a value of a type parameter it is one function of the logic, the same for equal arguments.

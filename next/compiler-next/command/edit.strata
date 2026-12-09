@@ -11,21 +11,15 @@ use syntax.tree.ModulePath
 use syntax.program.{Package, Report, Located, Unplaced}
 use storage.store.{
   FileText,
-  BodyUse,
-  body_uses_of,
-  write_body_uses,
   name_of,
   write_texts,
-  write_cache,
-  digest_of,
   module_file,
   lock_package,
   unlock_package,
 }
 use command.line.{Options, load_around, mistaken, report_problems}
 use package.current.load_current
-use command.edit_module.edit_module
-use package.planning.{Change, Planned, plan, dotted}
+use package.planning.{Change, Planned, plan}
 
 /// Edits the package in `folder`: plans the changes in memory, then writes
 /// every module file of the plan, all of them or none. A plan that does
@@ -61,8 +55,7 @@ pub fn edit_under_lock(
 }
 
 /// One edit: the package read as its text is now, the change planned,
-/// then each changed module's canonical text written, all of them or none,
-/// and the cache file of each module read again.
+/// then each changed module's canonical text written, all of them or none.
 fn edit_once(
   folder: String,
   name: String?,
@@ -71,25 +64,15 @@ fn edit_once(
   seed: String,
   cap disk: Files,
 ) -> Planned ! []Report {
-  if changes.len() == 1 {
-    match changes.get(0) {
-      Some(change) => match edit_module(
-        folder,
-        name,
-        change,
-        dependencies,
-        seed,
-        cap disk,
-      ) {
-        Some(planned) => return planned,
-        None => (),
-      },
-      None => (),
-    }
-  }
   current := load_current(folder, name, dependencies, cap disk)!
   files := current.loaded.files
-  planned := plan(files, changes, also: [], dependencies, seed)!
+  planned := plan(
+    files,
+    changes,
+    earlier: current.loaded.package.modules,
+    dependencies,
+    seed,
+  )!
   mut texts: []FileText = []
   for printed in planned.texts {
     mut texts.push(
@@ -100,38 +83,6 @@ fn edit_once(
     )
   }
   write_texts(folder, texts, removed: [], cap disk) except problem {
-    return Err([Unplaced { message: problem }])
-  }
-  for stored in planned.modules {
-    mut text := ""
-    for file in files.stored {
-      if file.stored.path == stored.path {
-        text = file.text
-      }
-    }
-    for printed in planned.texts {
-      if printed.module == stored.path {
-        text = printed.text
-      }
-    }
-    write_cache(
-      root: folder,
-      file: module_file(folder, path: stored.path, cap disk),
-      stored,
-      digest: digest_of(text),
-      cap disk,
-    ) except problem { return Err([Unplaced { message: problem }]) }
-  }
-  mut uses: []BodyUse = []
-  for file in files.stored {
-    if !planned.modules.any(stored -> stored.path == file.stored.path) {
-      uses += body_uses_of(file.stored)
-    }
-  }
-  for stored in planned.modules {
-    uses += body_uses_of(stored)
-  }
-  write_body_uses(folder, uses, cap disk) except problem {
     return Err([Unplaced { message: problem }])
   }
   planned
@@ -214,12 +165,8 @@ pub fn report(
   match result {
     Ok(planned) => {
       mut written: []String = []
-      for stored in planned.modules {
-        mut written.push(module_file(folder, path: stored.path, cap disk))
-      }
-      mut again: []String = []
-      for path in planned.checked_again {
-        mut again.push(dotted(path))
+      for printed in planned.texts {
+        mut written.push(module_file(folder, path: printed.module, cap disk))
       }
       if json {
         console.print(
@@ -227,8 +174,6 @@ pub fn report(
             + json_list(written)
             + ", \"removed\": "
             + json_list(planned.removed)
-            + ", \"checked_again\": "
-            + json_list(again)
             + "}",
         )
       } else {
@@ -237,9 +182,6 @@ pub fn report(
         }
         for place in planned.removed {
           console.print("removed " + place)
-        }
-        if again.len() > 0 {
-          console.print("checked again: " + join(parts: again, separator: ", "))
         }
       }
       0
