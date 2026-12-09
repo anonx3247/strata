@@ -573,6 +573,10 @@ impl Ord for String {
 
 impl Display for Int {
   fn text(self) -> String {
+    given := word_of(self)
+    if given & 1 == 1 {
+      return integer_text(given >> 1, signed: true)
+    }
     groups := int_decimal_groups(self)
     decimal_text(negative: groups.negative, groups: groups.limbs)
   }
