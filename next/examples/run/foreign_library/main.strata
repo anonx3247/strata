@@ -5,7 +5,7 @@ use small_string.SmallString
 
 /// How a library's strings compare, through the capability passed on.
 fn compared(cap strings: SmallString) -> s32 {
-  strings.strncmp(s1_: "abcd", s2_: "abc", n: 3)
+  strings.strncmp(s1_: "abcd", s2_: "abce", n: 3)
 }
 
 fn main(cap console: Console, cap strings: SmallString) {
