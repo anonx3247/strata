@@ -1,0 +1,5 @@
+first Ok(café
+)
+second Err(NotUtf8 { at: 0 })
+after the end Err(NullString)
+status 0

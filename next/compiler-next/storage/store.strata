@@ -33,6 +33,12 @@ pub fn read_files(
   files
 }
 
+/// Whether the package in `folder` names foreign libraries (`[foreign]` in its strata.toml): its folder `notes` then holds their notes, each compiled into its library's binding and not on its own (SPEC.md 11.2).
+fn holds_foreign_notes(folder: String, cap disk: Files) -> Bool {
+  settings := disk.read(folder + "/strata.toml") except ""
+  settings.contains("[foreign]")
+}
+
 /// Adds the modules of the files under `folder`, whose path in the package
 /// is `inside`. `depth` bounds how deep folders are read.
 fn read_folder(
@@ -51,6 +57,11 @@ fn read_folder(
       continue
     }
     if disk.is_folder(file) {
+      if inside.len() == 0
+        && name == "notes"
+        && holds_foreign_notes(folder, cap disk) {
+        continue
+      }
       if names.contains(name + ".strata") {
         return f"{file}: a module `{name}` beside a folder `{name}`: the folder's own module is `{name}/module.strata`"
       }
