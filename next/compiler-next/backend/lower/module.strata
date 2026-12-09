@@ -128,6 +128,14 @@ use backend.mir.{
   ByValue,
   ThroughSlot,
   NoValue,
+  StructByValue,
+  StructThroughPointer,
+  StructResult,
+  CStruct,
+  CField,
+  CLeaf,
+  CNested,
+  struct_leaves,
   ValueType,
   Kind,
   Plain,
@@ -748,7 +756,11 @@ fn find_kind(mut l: Lowering, type_: Expression) -> Kind {
       TypeEntry { definition, .. } => match definition.form {
         TypeDefinition { distinct_: is_distinct, value, .. } => {
           if is_distinct {
-            return released_kind(mut l, type_)
+            return if c_scalar(l, declared: type_) is Some(CPointer) {
+              Plain
+            } else {
+              released_kind(mut l, type_)
+            }
           }
           match unrefined(value).form {
             Hole { .. } => {
@@ -1690,6 +1702,127 @@ fn is_float_scalar(_scalar: CScalar) -> Bool {
   _scalar is CFloat { .. } || _scalar is CBrainFloat
 }
 
+/// The C struct a record crosses as (SPEC.md 11.1): each field, in the order its block holds them, a scalar or a record that crosses in turn. None for a scalar or a type with no fields.
+fn c_struct(l: Lowering, declared: Expression) -> CStruct? {
+  type_ := concrete(l, type_: declared)
+  if c_scalar(l, declared: type_) is Some(_) {
+    return None
+  }
+  fields := record_fields(index: l.index, source: l.source, type_)?
+  mut found: []CField = []
+  for field in fields {
+    match c_scalar(l, declared: field.declared) {
+      Some(scalar) => mut found.push(CLeaf(scalar)),
+      None => mut found.push(CNested(c_struct(l, declared: field.declared)?)),
+    }
+  }
+  if found.len() == 0 {
+    return None
+  }
+  CStruct { fields: found }
+}
+
+/// Writes the leaves of the record `record` of type `declared` into the block `block`, a word each from the word `next`; the word after them.
+fn store_leaves(
+  mut l: Lowering,
+  mut f: Frame,
+  record: ValueIndex,
+  declared: Expression,
+  block: ValueIndex,
+  next: usize,
+) -> usize {
+  type_ := concrete(l, type_: declared)
+  fields := record_fields(index: l.index, source: l.source, type_) or []
+  slots := slots_of_fields(l, fields)
+  mut at := next
+  mut position: usize = 0
+  for field in fields {
+    loaded := load_slot(
+      mut f,
+      address: record,
+      slot: slots.get(position) or whole_slot(position + 1),
+    )
+    if c_scalar(l, declared: field.declared) is Some(_) {
+      effect(
+        b: mut f.builder,
+        operation: Store { address: block, offset: at, value: loaded },
+      )
+      at += 1
+    } else {
+      at = store_leaves(
+        mut l,
+        mut f,
+        record: loaded,
+        declared: field.declared,
+        block,
+        next: at,
+      )
+    }
+    position += 1
+  }
+  at
+}
+
+/// A new record of type `declared` built from the leaves in the block `block`, from its word `next`; the record and the word after its leaves.
+fn record_from_leaves(
+  mut l: Lowering,
+  mut f: Frame,
+  declared: Expression,
+  block: ValueIndex,
+  next: usize,
+) -> (ValueIndex, usize) {
+  type_ := concrete(l, type_: declared)
+  fields := record_fields(index: l.index, source: l.source, type_) or []
+  slots := slots_of_fields(l, fields)
+  mut at := next
+  mut values: []ValueIndex = []
+  for field in fields {
+    if c_scalar(l, declared: field.declared) is Some(_) {
+      mut values.push(
+        word(b: mut f.builder, operation: Load { address: block, offset: at }),
+      )
+      at += 1
+    } else {
+      (inner, after) := record_from_leaves(
+        mut l,
+        mut f,
+        declared: field.declared,
+        block,
+        next: at,
+      )
+      mut values.push(inner)
+      at = after
+    }
+  }
+  mut tag := 0
+  match head_key(type_) {
+    Some(key) => match entry_of(index: l.index, key) {
+      Some(TypeEntry { tag: found, .. }) => {
+        tag = found
+      },
+      _ => {},
+    },
+    None => {},
+  }
+  built := make_record_block(mut l, mut f, tag, values, slots)
+  (typed(mut l, mut f, value: built, type_), at)
+}
+
+/// A `mut` record given to C by pointer: the slot holding it, the block of its leaves, and its type, to build it again after the call.
+type StructWriteBack = {
+  slot: ValueIndex,
+  block: ValueIndex,
+  type_: Expression,
+}
+
+/// A block of `count` words for the leaves of a C struct, held by the routine.
+fn leaves_block(mut l: Lowering, mut f: Frame, count: usize) -> ValueIndex {
+  block := allocate(mut l, mut f, words: count)
+  held := word(b: mut f.builder, operation: Take(block))
+  set_kind(b: mut f.builder, value: held, kind: leaf_kind(mut l))
+  held
+}
+
 /// Calls the extern `symbol` of a package other than core with the words of its parameters (SPEC.md 11.1): a `String` as its bytes' address and length, a `CString` as a NUL-terminated copy (released as any value the call made), an `Option` of a handle as a pointer that may be `NULL`, a `mut` scalar through its slot; then reads the result back: a `CString` copied, a float checked finite, a `Result[T, ForeignError]` built.
 fn call_extern(
   mut l: Lowering,
@@ -1701,6 +1834,7 @@ fn call_extern(
 ) -> ValueIndex {
   mut words: []ValueIndex = []
   mut passings: []CPassing = []
+  mut written_back: []StructWriteBack = []
   mut position: usize = 0
   for parameter in parameters {
     given := ValueIndex(position)
@@ -1711,10 +1845,34 @@ fn call_extern(
           mut words.push(given)
           mut passings.push(ThroughSlot(scalar))
         },
-        None => report(
-          mut l,
-          message: f"a `mut` parameter of `{symbol}` that isn't a number or a handle doesn't cross to C yet",
-        ),
+        None => match c_struct(l, declared: type_) {
+          Some(crossed) => {
+            block := leaves_block(
+              mut l,
+              mut f,
+              count: struct_leaves(crossed).len(),
+            )
+            record := word(
+              b: mut f.builder,
+              operation: Load { address: given, offset: 0 },
+            )
+            _ := store_leaves(
+              mut l,
+              mut f,
+              record,
+              declared: type_,
+              block,
+              next: 0,
+            )
+            mut words.push(block)
+            mut passings.push(StructThroughPointer(crossed))
+            mut written_back.push(StructWriteBack { slot: given, block, type_ })
+          },
+          None => report(
+            mut l,
+            message: f"a `mut` parameter of `{symbol}` that isn't a number, a handle or a record of them doesn't cross to C yet",
+          ),
+        },
       }
     } else if is_core(
       l,
@@ -1781,10 +1939,29 @@ fn call_extern(
           mut words.push(given)
           mut passings.push(ByValue(scalar))
         },
-        None => report(
-          mut l,
-          message: f"a parameter of `{symbol}` doesn't cross to C yet",
-        ),
+        None => match c_struct(l, declared: type_) {
+          Some(crossed) => {
+            block := leaves_block(
+              mut l,
+              mut f,
+              count: struct_leaves(crossed).len(),
+            )
+            _ := store_leaves(
+              mut l,
+              mut f,
+              record: given,
+              declared: type_,
+              block,
+              next: 0,
+            )
+            mut words.push(block)
+            mut passings.push(StructByValue(crossed))
+          },
+          None => report(
+            mut l,
+            message: f"a parameter of `{symbol}` doesn't cross to C yet",
+          ),
+        },
       }
     }
     position += 1
@@ -1834,12 +2011,28 @@ fn call_extern(
   } else {
     c_scalar(l, declared: given_type)
   }
+  struct_result := if !unit && scalar is None && !in_result {
+    c_struct(l, declared: given_type)
+  } else {
+    None
+  }
   passing := match scalar {
     Some(found) => ByValue(found),
-    None => NoValue,
+    None => match struct_result {
+      Some(crossed) => StructResult(crossed),
+      None => NoValue,
+    },
   }
-  if !unit && scalar is None {
+  if !unit && scalar is None && struct_result is None {
     report(mut l, message: f"the result of `{symbol}` doesn't cross to C yet")
+  }
+  result_block: ValueIndex? = match struct_result {
+    Some(crossed) => {
+      block := leaves_block(mut l, mut f, count: struct_leaves(crossed).len())
+      mut words.push(block)
+      block
+    },
+    None => None,
   }
   routine_name := "strata.c." + symbol
   if !l.foreign.contains(routine_name) {
@@ -1858,6 +2051,33 @@ fn call_extern(
     )
   }
   raw := call_foreign(mut l, mut f, symbol: routine_name, waits, values: words)
+  for back in written_back {
+    (record, _) := record_from_leaves(
+      mut l,
+      mut f,
+      declared: back.type_,
+      block: back.block,
+      next: 0,
+    )
+    former := word(
+      b: mut f.builder,
+      operation: Replace { address: back.slot, offset: 0, value: record },
+    )
+    _ := typed(mut l, mut f, value: former, type_: back.type_)
+  }
+  match result_block {
+    Some(block) => {
+      (record, _) := record_from_leaves(
+        mut l,
+        mut f,
+        declared: given_type,
+        block,
+        next: 0,
+      )
+      return record
+    },
+    None => {},
+  }
   float_result := match scalar {
     Some(found) => is_float_scalar(found),
     None => false,

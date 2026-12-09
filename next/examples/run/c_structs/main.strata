@@ -1,0 +1,55 @@
+//! Records crossing to C as structs (SPEC.md 11.1, 11.2): returned by value in registers (`div`, `lldiv`), passed and returned as floating-point aggregates (`cabs`, `conj`), and a struct the binding of time.h reads from its header, given to `timegm` by pointer and changed by it.
+
+use std.io.Console
+use time.{Time, Tm}
+
+/// C's `div_t`.
+type Division = { quot: s32, rem: s32 }
+
+/// C's `lldiv_t`.
+type LongDivision = { quot: s64, rem: s64 }
+
+/// C's `double complex`, laid out as two doubles.
+type Complex = { real: f64, imaginary: f64 }
+
+/// A complex number inside a struct of its own: laid out as the same two doubles.
+type Wrapped = { inner: Complex }
+
+extern c pure fn div(numerator, denominator: s32) -> Division
+
+extern c pure fn lldiv(numerator, denominator: s64) -> LongDivision
+
+extern c pure fn cabs(_value: Complex) -> f64
+
+extern c "cabs" pure fn wrapped_abs(_value: Wrapped) -> f64
+
+extern c pure fn conj(_value: Complex) -> Complex
+
+fn main(cap console: Console, cap time: Time) {
+  division := div(numerator: 17, denominator: 5)
+  console.print(f"div {division.quot} {division.rem}")
+  long := lldiv(numerator: -9000000000, denominator: 7)
+  console.print(f"lldiv {long.quot} {long.rem}")
+  console.print(f"cabs {cabs(Complex { real: 3.0, imaginary: 4.0 })}")
+  wrapped := Wrapped { inner: Complex { real: 6.0, imaginary: 8.0 } }
+  console.print(f"wrapped cabs {wrapped_abs(wrapped)}")
+  flipped := conj(Complex { real: 1.5, imaginary: 2.5 })
+  console.print(f"conj {flipped.real} {flipped.imaginary}")
+  mut moment := Tm {
+    tm_sec: 0,
+    tm_min: 0,
+    tm_hour: 12,
+    tm_mday: 1,
+    tm_mon: 0,
+    tm_year: 100,
+    tm_wday: 0,
+    tm_yday: 0,
+    tm_isdst: 0,
+    tm_gmtoff: 0,
+    tm_zone: null_pointer(),
+  }
+  seconds := time.timegm(mut moment)
+  console.print(
+    f"timegm {seconds}, weekday {moment.tm_wday}, day of year {moment.tm_yday}",
+  )
+}
