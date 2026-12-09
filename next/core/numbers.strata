@@ -120,7 +120,8 @@ impl Rem for Int {
 }
 
 impl Pow for Int {
-  fn pow(self, other: Int) -> Int {
+  fn pow(self, other: Int) -> Int
+    ensures other < 0 || self == 0 || it != 0 {
     ?primitive
   }
 }
@@ -1360,18 +1361,16 @@ pub fn real_of_decimal(digits: String, exponent: Int) -> Real {
   }
 }
 
-/// `a ** n` for a whole `n`; a negative `n` gives the reciprocal's power, and panics for 0.
+/// `a ** n` for a whole `n`; a negative `n` gives the reciprocal's power, so 0 takes none.
 impl Pow[Int, Real] for Real {
-  fn pow(self, other: Int) -> Real {
+  fn pow(self, other: Int) -> Real
+    requires other >= 0 || self.numerator != 0 {
     if other >= 0 {
       Real {
         numerator: self.numerator ** other,
         denominator: self.denominator ** other,
       }
     } else {
-      if self.numerator == 0 {
-        panic("a division by zero")
-      }
       ratio(
         numerator: self.denominator ** -other,
         denominator: self.numerator ** -other,
@@ -2833,11 +2832,13 @@ fn signed_int(negative: Bool, limbs: []u64) -> Int {
 
 /// Whether both words are small.
 fn both_small(left, right: s64) -> Bool {
-  left & right & 1 == 1
+  left & 1 == 1 && right & 1 == 1
 }
 
 /// The integer of a word that is in the range of a small one.
-fn small_int(_value: s64) -> Int {
+fn small_int(
+  _value: s64 where it >= -4611686018427387904 && it < 4611686018427387904,
+) -> Int {
   value_of(_value * 2 + 1)
 }
 
