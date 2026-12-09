@@ -2085,6 +2085,19 @@ fn eval_call(
           },
           _ => (),
         }
+        result_sort := match expression.type_ {
+          Some(declared) => sort_of(logic: mut walk.logic, type_: declared),
+          None => IntegerSort,
+        }
+        match applied(
+          mut walk,
+          callee: "core.runtime." + primitive,
+          arguments: values,
+          result: result_sort,
+        ) {
+          Some(term) => return term,
+          None => (),
+        }
       }
       if primitive.starts_with("Conversion.")
         && values.len() == 1
@@ -2994,6 +3007,9 @@ fn eval(
       }
       datatype := match sort {
         DatatypeSort { name } => name,
+        SequenceSort { .. } => {
+          return list_made(mut walk, mut frame, expression, value, start, sort, node)
+        },
         _ => {
           _ := eval(mut walk, mut frame, expression: value, start)
           return unread(mut walk, frame, expression, node, role: "value")
@@ -3116,7 +3132,7 @@ fn eval(
           }
           read
         },
-        None => unread(mut walk, frame, expression, node, role: "field"),
+        None => list_field(mut walk, frame, record, field, whole, expression, node),
       }
     },
     TupleElement { tuple, index } => {
@@ -3446,6 +3462,151 @@ fn eval(
   }
 }
 
+/// The facts of `record.field = value` on a list (`list_field`): the list `after` has `value` as that field and the other field of `before`.
+fn list_field_set(
+  mut walk: Walk,
+  mut frame: Frame,
+  record: Expression,
+  field: Key,
+  before, after, value: Int,
+  node: usize?,
+) {
+  name := name_of(index: walk.logic.index, key: field)
+  set := list_field(mut walk, frame, record, field, whole: after, expression: record, node)
+  if name.ends_with("length") {
+    take_list_equal(mut walk, mut frame, left: set, right: value)
+    buffer_after := list_buffer(mut walk, frame, record, whole: after)
+    buffer_before := list_buffer(mut walk, frame, record, whole: before)
+    take_list_equal(
+      mut walk,
+      mut frame,
+      left: buffer_after,
+      right: buffer_before,
+    )
+  } else {
+    take_list_equal(mut walk, mut frame, left: set, right: value)
+    length_after := apply(
+      terms: mut walk.logic.terms,
+      operator: smt_terms.SequenceLength,
+      arguments: [after],
+    ) except walk.yes
+    length_before := apply(
+      terms: mut walk.logic.terms,
+      operator: smt_terms.SequenceLength,
+      arguments: [before],
+    ) except walk.yes
+    take_list_equal(
+      mut walk,
+      mut frame,
+      left: length_after,
+      right: length_before,
+    )
+  }
+}
+
+/// The buffer of a list (`list_field`), of the integer sort.
+fn list_buffer(mut walk: Walk, frame: Frame, record: Expression, whole: Int) -> Int {
+  applied(
+    mut walk,
+    callee: "core.collections.List.buffer",
+    arguments: [whole],
+    result: IntegerSort,
+  ) or walk.yes
+}
+
+/// The fact `left == right`, of a list's fields.
+fn take_list_equal(mut walk: Walk, mut frame: Frame, left, right: Int) {
+  equal := apply(
+    terms: mut walk.logic.terms,
+    operator: smt_terms.Equal,
+    arguments: [left, right],
+  ) except walk.yes
+  take_fact(
+    mut walk,
+    mut frame,
+    origin: EncodingAxiom { axiom: "a list's fields" },
+    stamp: "",
+    term: equal,
+  )
+}
+
+/// A list written as a record, `List { buffer, length }`: a sequence nothing else is known of, whose length is `length` and whose `buffer` (`list_field`) is `buffer`.
+fn list_made(
+  mut walk: Walk,
+  mut frame: Frame,
+  expression, value: Expression,
+  start: usize?,
+  sort: Sort,
+  node: usize?,
+) -> Int {
+  made_list := fresh(mut walk, frame, node, role: "list", sort)
+  fields := match value.form {
+    RecordLiteral { base: None, fields } => fields,
+    _ => {
+      _ := eval(mut walk, mut frame, expression: value, start)
+      return made_list
+    },
+  }
+  mut next := start
+  for written in fields {
+    part := eval(mut walk, mut frame, expression: written.value, start: next)
+    next = past(next, count: size(ExpressionNode(written.value)))
+    read := list_field(
+      mut walk,
+      frame,
+      record: expression,
+      field: written.field,
+      whole: made_list,
+      expression: written.value,
+      node,
+    )
+    equal := apply(
+      terms: mut walk.logic.terms,
+      operator: smt_terms.Equal,
+      arguments: [read, part],
+    ) except walk.yes
+    take_fact(
+      mut walk,
+      mut frame,
+      origin: EncodingAxiom { axiom: "a list's fields" },
+      stamp: "",
+      term: equal,
+    )
+  }
+  made_list
+}
+
+/// A field of a list, whose values are sequences in the logic: `length` is the sequence's length, `buffer` a function of the sequence to the integers (one term for each list). The unknown of its node for any other record without a datatype.
+fn list_field(
+  mut walk: Walk,
+  frame: Frame,
+  record: Expression,
+  field: Key,
+  whole: Int,
+  expression: Expression,
+  node: usize?,
+) -> Int {
+  is_list := match record.type_ {
+    Some(declared) => head_key(unrefined(declared)) == walk.logic.keys.list,
+    None => false,
+  }
+  if !is_list {
+    return unread(mut walk, frame, expression, node, role: "field")
+  }
+  name := name_of(index: walk.logic.index, key: field)
+  if name.ends_with("length") {
+    return made(
+      mut walk,
+      frame,
+      operator: smt_terms.SequenceLength,
+      arguments: [whole],
+      expression,
+      node,
+    )
+  }
+  list_buffer(mut walk, frame, record, whole)
+}
+
 /// A field every member of a sum has (SPEC.md 3.4, `with`): the field of the member the value is made by. The unknown of its node when a member lacks the field.
 fn shared_field(
   mut walk: Walk,
@@ -3569,6 +3730,22 @@ fn run(mut walk: Walk, mut frame: Frame, statement: Statement, start: usize?) {
             Some(current) => {
               sort := sort_at(walk, term: current)
               after := fresh(mut walk, frame, node, role: "assigned", sort)
+              match place.form {
+                FieldAccess { record, field } => if (record.form is Local { .. })
+                  && (sort is SequenceSort { .. }) {
+                  list_field_set(
+                    mut walk,
+                    mut frame,
+                    record,
+                    field,
+                    before: current,
+                    after,
+                    value: term,
+                    node,
+                  )
+                },
+                _ => (),
+              }
               mut frame.env.insert(key: binder, value: after)
             },
             None => (),
