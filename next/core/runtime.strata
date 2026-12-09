@@ -76,7 +76,7 @@ pub fn runtime_text_hash(_text: s64) -> s64 {
 }
 
 extern c fn strata_allocate(_words: s64 where it >= 0) -> s64 where it != 0
-  assumed ensures 0 < it < memory_bound
+  assumed ensures 0 < it < MEMORY_BOUND
 
 /// The address of a block of `words` zeroed words, held once.
 pub fn runtime_allocate(_words: s64 where it >= 0) -> s64 {
@@ -185,7 +185,7 @@ pub fn runtime_write(
 }
 
 extern c pure fn strata_text_address(_text: s64) -> s64
-  assumed ensures 0 <= it < memory_bound
+  assumed ensures 0 <= it < MEMORY_BOUND
 
 /// The address of a text's bytes.
 pub fn runtime_text_address(_text: s64) -> s64 {
@@ -193,14 +193,14 @@ pub fn runtime_text_address(_text: s64) -> s64 {
 }
 
 extern c pure fn strata_text_length(_text: s64) -> s64 where it >= 0
-  assumed ensures it < memory_bound
+  assumed ensures it < MEMORY_BOUND
 
 pub fn runtime_text_length(_text: s64) -> s64 {
   strata_text_length(_text)
 }
 
 extern c fn strata_text_new(_length: s64 where it >= 0) -> s64 where it != 0
-  assumed ensures 0 < it < memory_bound
+  assumed ensures 0 < it < MEMORY_BOUND
 
 /// A new text of `length` zero bytes, to fill before anything reads it.
 pub fn runtime_text_new(_length: s64 where it >= 0) -> s64 {
@@ -258,7 +258,7 @@ pub fn runtime_write_file(path, text: s64) -> s64 {
 }
 
 extern c fn strata_argument_count() -> s64 where it >= 0
-  assumed ensures it < memory_bound
+  assumed ensures it < MEMORY_BOUND
 
 pub fn runtime_argument_count() -> s64 {
   strata_argument_count()
@@ -683,7 +683,7 @@ pub fn copy_routine_of[T](_value: T) -> s64 {
 }
 
 /// The bound on every address, length, capacity and count the runtime gives: 2^48 on arm64, the part of a 64-bit address space a program's memory lies in. Contracts name it and never repeat the number. It becomes a choice by architecture, made while compiling, when compile-time evaluation exists.
-pub let memory_bound: s64 = 281474976710656
+pub let MEMORY_BOUND: s64 = 281474976710656
 
 /// A value its place lends: a function whose result is `lent(…)` gives the caller a word an argument holds, with no holder of its own. The backend gives its code.
 pub fn lent[T](_value: T) -> T {

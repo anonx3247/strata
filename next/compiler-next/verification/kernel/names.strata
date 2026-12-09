@@ -72,7 +72,7 @@ use verification.kernel.core.{
   infer,
   instantiate,
   lambdas,
-  default_fuel,
+  DEFAULT_FUEL,
   group_of,
   constructor_count,
 }
@@ -251,7 +251,7 @@ pub fn resolve(
         environment: library.environment,
         context: [],
         term: result,
-        fuel: default_fuel,
+        fuel: DEFAULT_FUEL,
       ) except error {
         return refused(library, step: "resolve", goal: inductive, error)
       }

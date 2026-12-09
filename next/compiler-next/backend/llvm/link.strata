@@ -14,16 +14,62 @@ fn inline_limit() -> Int {
   25
 }
 
-/// Compiles the LLVM IR at `llvm_path` with the runtime's C source at `runtime_path` into the executable `output`, with frame pointers kept: the runtime reads a parked task's calls from them. The IR goes through `always_on_passes` with LLVM's `opt` (`$NEXT_OPT`, else Homebrew's), as bitcode to the `llc` beside that `opt`, which compiles it to an object with no pass of its own (`-O0`): the IR `opt` writes is of its LLVM, which the system's `clang` may not read; `clang` compiles the runtime (`runtime_object`) and links. `task_stack` is the size in bytes of a task's stack that the program's strata.toml gives, or 0: the runtime is compiled with it as its own (SPEC.md 9.10). `libraries` are linked too, each as `-l` (SPEC.md 11.2).
+/// Compiles the LLVM modules at `llvm_paths` with the runtime's C source at `runtime_path` into the executable `output`, with frame pointers kept: the runtime reads a parked task's calls from them. Each module goes through `always_on_passes` with LLVM's `opt` (`$NEXT_OPT`, else Homebrew's), as bitcode to the `llc` beside that `opt`, which compiles it to an object with no pass of its own (`-O0`), the modules at the same time (`object_of`): the IR `opt` writes is of its LLVM, which the system's `clang` may not read; `clang` compiles the runtime (`runtime_object`) and links. `task_stack` is the size in bytes of a task's stack that the program's strata.toml gives, or 0: the runtime is compiled with it as its own (SPEC.md 9.10). `libraries` are linked too, each as `-l` (SPEC.md 11.2).
 pub fn link(
-  llvm_path, runtime_path, output: String,
+  llvm_paths: []String,
+  runtime_path, output: String,
   task_stack: Int = 0,
   libraries: []String = [],
   cap disk: Files,
   cap process: Process,
 ) -> () ! String {
-  passed := output + ".passed.bc"
   opt := process.variable("NEXT_OPT") or "/opt/homebrew/opt/llvm/bin/opt"
+  runtime_object := match runtime_object(
+    runtime_path,
+    output,
+    task_stack,
+    cap disk,
+    cap process,
+  ) {
+    Ok(made) => made,
+    Err(problem) => return problem,
+  }
+  mut objects: []String = []
+  for path in llvm_paths {
+    mut objects.push(path + ".o")
+  }
+  problems: []String = scope {
+    mut handles: []Task[String] = []
+    for path in llvm_paths {
+      mut handles.push(spawn object_of(opt, llvm_path: path, cap process))
+    }
+    await handles
+  }
+  for problem in problems {
+    if problem != "" {
+      return problem
+    }
+  }
+  match process.run(
+    program: "clang",
+    arguments: ["-o", output]
+      + objects
+      + [runtime_object, "-lpthread"]
+      + ["-l" + library for library in libraries],
+    input: "",
+  ) {
+    Ok(finished) => if finished.code == 0 {
+      ()
+    } else {
+      "clang: " + finished.errors
+    },
+    Err(problem) => "clang: " + problem.message,
+  }
+}
+
+/// The LLVM module at `llvm_path` through `always_on_passes` with `opt`, as `llvm_path.bc`, then compiled by the `llc` beside `opt` to the object `llvm_path.o`, with no pass of its own (`-O0`); a problem, or "".
+fn object_of(opt, llvm_path: String, cap process: Process) -> String {
+  passed := llvm_path + ".bc"
   match process.run(
     program: opt,
     arguments: [
@@ -40,17 +86,6 @@ pub fn link(
     },
     Err(problem) => return "opt: " + problem.message,
   }
-  runtime_object := match runtime_object(
-    runtime_path,
-    output,
-    task_stack,
-    cap disk,
-    cap process,
-  ) {
-    Ok(made) => made,
-    Err(problem) => return problem,
-  }
-  program_object := output + ".o"
   match process.run(
     program: beside(program: opt, name: "llc"),
     arguments: [
@@ -59,28 +94,17 @@ pub fn link(
       "--relocation-model=pic",
       "-filetype=obj",
       "-o",
-      program_object,
+      llvm_path + ".o",
       passed,
     ],
     input: "",
   ) {
     Ok(finished) => if finished.code != 0 {
-      return "llc: " + finished.errors
-    },
-    Err(problem) => return "llc: " + problem.message,
-  }
-  match process.run(
-    program: "clang",
-    arguments: ["-o", output, program_object, runtime_object, "-lpthread"]
-      + ["-l" + library for library in libraries],
-    input: "",
-  ) {
-    Ok(finished) => if finished.code == 0 {
-      ()
+      "llc: " + finished.errors
     } else {
-      "clang: " + finished.errors
+      ""
     },
-    Err(problem) => "clang: " + problem.message,
+    Err(problem) => "llc: " + problem.message,
   }
 }
 

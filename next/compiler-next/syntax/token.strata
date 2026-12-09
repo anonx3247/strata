@@ -334,417 +334,411 @@ pub fn token_is(source: String, token: Token, expected: String) -> Bool {
   )
 }
 
-/// Whether the bytes from `start` up to `end` are those of `expected`.
-pub fn bytes_are(bytes: []u8, start, end: usize, expected: String) -> Bool {
-  if end < start || end > bytes.len() || end - start != expected.byte_len() {
-    return false
+/// The byte at a position, or 0 past the end of the text.
+pub fn byte_or_zero(text: String, position: usize) -> u8 {
+  if position < text.byte_len() {
+    text.byte_at(position)
+  } else {
+    0
   }
-  mut index: usize = 0
-  while index < expected.byte_len() {
-    if bytes[start + index] != expected.byte_at(index) {
-      return false
-    }
-    index += 1
-  }
-  true
 }
 
 /// The keyword the bytes from `start` up to `end` spell, if they spell one.
-pub fn keyword_of(bytes: []u8, start, end: usize) -> KeywordName? {
-  if end <= start || end > bytes.len() {
+pub fn keyword_of(source: String, start, end: usize) -> KeywordName? {
+  if end <= start || end > source.byte_len() {
     return None
   }
   size := end - start
-  first := bytes[start]
+  first := source.byte_at(start)
   if size == 2 && first == 97 {
-    if bytes_are(bytes, start, end, expected: "as") {
+    if span_is(text: source, start, end, expected: "as") {
       return KeywordAs
     }
     return None
   }
   if size == 2 && first == 98 {
-    if bytes_are(bytes, start, end, expected: "by") {
+    if span_is(text: source, start, end, expected: "by") {
       return KeywordBy
     }
     return None
   }
   if size == 2 && first == 102 {
-    if bytes_are(bytes, start, end, expected: "fn") {
+    if span_is(text: source, start, end, expected: "fn") {
       return KeywordFn
     }
     return None
   }
   if size == 2 && first == 105 {
-    if bytes_are(bytes, start, end, expected: "if") {
+    if span_is(text: source, start, end, expected: "if") {
       return KeywordIf
     }
-    if bytes_are(bytes, start, end, expected: "in") {
+    if span_is(text: source, start, end, expected: "in") {
       return KeywordIn
     }
-    if bytes_are(bytes, start, end, expected: "is") {
+    if span_is(text: source, start, end, expected: "is") {
       return KeywordIs
     }
-    if bytes_are(bytes, start, end, expected: "it") {
+    if span_is(text: source, start, end, expected: "it") {
       return KeywordIt
     }
     return None
   }
   if size == 2 && first == 111 {
-    if bytes_are(bytes, start, end, expected: "or") {
+    if span_is(text: source, start, end, expected: "or") {
       return KeywordOr
     }
     return None
   }
   if size == 3 && first == 99 {
-    if bytes_are(bytes, start, end, expected: "cap") {
+    if span_is(text: source, start, end, expected: "cap") {
       return KeywordCap
     }
     return None
   }
   if size == 3 && first == 100 {
-    if bytes_are(bytes, start, end, expected: "dbg") {
+    if span_is(text: source, start, end, expected: "dbg") {
       return KeywordDbg
     }
     return None
   }
   if size == 3 && first == 102 {
-    if bytes_are(bytes, start, end, expected: "for") {
+    if span_is(text: source, start, end, expected: "for") {
       return KeywordFor
     }
     return None
   }
   if size == 3 && first == 108 {
-    if bytes_are(bytes, start, end, expected: "law") {
+    if span_is(text: source, start, end, expected: "law") {
       return KeywordLaw
     }
-    if bytes_are(bytes, start, end, expected: "let") {
+    if span_is(text: source, start, end, expected: "let") {
       return KeywordLet
     }
     return None
   }
   if size == 3 && first == 109 {
-    if bytes_are(bytes, start, end, expected: "mut") {
+    if span_is(text: source, start, end, expected: "mut") {
       return KeywordMut
     }
     return None
   }
   if size == 3 && first == 111 {
-    if bytes_are(bytes, start, end, expected: "old") {
+    if span_is(text: source, start, end, expected: "old") {
       return KeywordOld
     }
     return None
   }
   if size == 3 && first == 112 {
-    if bytes_are(bytes, start, end, expected: "pub") {
+    if span_is(text: source, start, end, expected: "pub") {
       return KeywordPub
     }
     return None
   }
   if size == 3 && first == 117 {
-    if bytes_are(bytes, start, end, expected: "use") {
+    if span_is(text: source, start, end, expected: "use") {
       return KeywordUse
     }
     return None
   }
   if size == 4 && first == 83 {
-    if bytes_are(bytes, start, end, expected: "Self") {
+    if span_is(text: source, start, end, expected: "Self") {
       return KeywordSelfType
     }
     return None
   }
   if size == 4 && first == 97 {
-    if bytes_are(bytes, start, end, expected: "auto") {
+    if span_is(text: source, start, end, expected: "auto") {
       return KeywordAuto
     }
     return None
   }
   if size == 4 && first == 98 {
-    if bytes_are(bytes, start, end, expected: "bits") {
+    if span_is(text: source, start, end, expected: "bits") {
       return KeywordBits
     }
     return None
   }
   if size == 4 && first == 99 {
-    if bytes_are(bytes, start, end, expected: "calc") {
+    if span_is(text: source, start, end, expected: "calc") {
       return KeywordCalc
     }
     return None
   }
   if size == 4 && first == 101 {
-    if bytes_are(bytes, start, end, expected: "else") {
+    if span_is(text: source, start, end, expected: "else") {
       return KeywordElse
     }
     return None
   }
   if size == 4 && first == 105 {
-    if bytes_are(bytes, start, end, expected: "impl") {
+    if span_is(text: source, start, end, expected: "impl") {
       return KeywordImpl
     }
     return None
   }
   if size == 4 && first == 108 {
-    if bytes_are(bytes, start, end, expected: "loop") {
+    if span_is(text: source, start, end, expected: "loop") {
       return KeywordLoop
     }
     return None
   }
   if size == 4 && first == 109 {
-    if bytes_are(bytes, start, end, expected: "mock") {
+    if span_is(text: source, start, end, expected: "mock") {
       return KeywordMock
     }
-    if bytes_are(bytes, start, end, expected: "move") {
+    if span_is(text: source, start, end, expected: "move") {
       return KeywordMove
     }
     return None
   }
   if size == 4 && first == 111 {
-    if bytes_are(bytes, start, end, expected: "once") {
+    if span_is(text: source, start, end, expected: "once") {
       return KeywordOnce
     }
     return None
   }
   if size == 4 && first == 112 {
-    if bytes_are(bytes, start, end, expected: "pure") {
+    if span_is(text: source, start, end, expected: "pure") {
       return KeywordPure
     }
     return None
   }
   if size == 4 && first == 114 {
-    if bytes_are(bytes, start, end, expected: "race") {
+    if span_is(text: source, start, end, expected: "race") {
       return KeywordRace
     }
     return None
   }
   if size == 4 && first == 115 {
-    if bytes_are(bytes, start, end, expected: "self") {
+    if span_is(text: source, start, end, expected: "self") {
       return KeywordSelf
     }
     return None
   }
   if size == 4 && first == 116 {
-    if bytes_are(bytes, start, end, expected: "type") {
+    if span_is(text: source, start, end, expected: "type") {
       return KeywordType
     }
-    if bytes_are(bytes, start, end, expected: "test") {
+    if span_is(text: source, start, end, expected: "test") {
       return KeywordTest
     }
-    if bytes_are(bytes, start, end, expected: "true") {
+    if span_is(text: source, start, end, expected: "true") {
       return KeywordTrue
     }
     return None
   }
   if size == 4 && first == 119 {
-    if bytes_are(bytes, start, end, expected: "with") {
+    if span_is(text: source, start, end, expected: "with") {
       return KeywordWith
     }
     return None
   }
   if size == 5 && first == 97 {
-    if bytes_are(bytes, start, end, expected: "await") {
+    if span_is(text: source, start, end, expected: "await") {
       return KeywordAwait
     }
-    if bytes_are(bytes, start, end, expected: "arena") {
+    if span_is(text: source, start, end, expected: "arena") {
       return KeywordArena
     }
     return None
   }
   if size == 5 && first == 98 {
-    if bytes_are(bytes, start, end, expected: "break") {
+    if span_is(text: source, start, end, expected: "break") {
       return KeywordBreak
     }
     return None
   }
   if size == 5 && first == 102 {
-    if bytes_are(bytes, start, end, expected: "false") {
+    if span_is(text: source, start, end, expected: "false") {
       return KeywordFalse
     }
     return None
   }
   if size == 5 && first == 103 {
-    if bytes_are(bytes, start, end, expected: "ghost") {
+    if span_is(text: source, start, end, expected: "ghost") {
       return KeywordGhost
     }
     return None
   }
   if size == 5 && first == 104 {
-    if bytes_are(bytes, start, end, expected: "holds") {
+    if span_is(text: source, start, end, expected: "holds") {
       return KeywordHolds
     }
     return None
   }
   if size == 5 && first == 108 {
-    if bytes_are(bytes, start, end, expected: "lemma") {
+    if span_is(text: source, start, end, expected: "lemma") {
       return KeywordLemma
     }
     return None
   }
   if size == 5 && first == 109 {
-    if bytes_are(bytes, start, end, expected: "match") {
+    if span_is(text: source, start, end, expected: "match") {
       return KeywordMatch
     }
     return None
   }
   if size == 5 && first == 115 {
-    if bytes_are(bytes, start, end, expected: "spawn") {
+    if span_is(text: source, start, end, expected: "spawn") {
       return KeywordSpawn
     }
-    if bytes_are(bytes, start, end, expected: "scope") {
+    if span_is(text: source, start, end, expected: "scope") {
       return KeywordScope
     }
     return None
   }
   if size == 5 && first == 116 {
-    if bytes_are(bytes, start, end, expected: "trait") {
+    if span_is(text: source, start, end, expected: "trait") {
       return KeywordTrait
     }
     return None
   }
   if size == 5 && first == 119 {
-    if bytes_are(bytes, start, end, expected: "while") {
+    if span_is(text: source, start, end, expected: "while") {
       return KeywordWhile
     }
-    if bytes_are(bytes, start, end, expected: "where") {
+    if span_is(text: source, start, end, expected: "where") {
       return KeywordWhere
     }
     return None
   }
   if size == 6 && first == 97 {
-    if bytes_are(bytes, start, end, expected: "assert") {
+    if span_is(text: source, start, end, expected: "assert") {
       return KeywordAssert
     }
-    if bytes_are(bytes, start, end, expected: "assume") {
+    if span_is(text: source, start, end, expected: "assume") {
       return KeywordAssume
     }
     return None
   }
   if size == 6 && first == 100 {
-    if bytes_are(bytes, start, end, expected: "derive") {
+    if span_is(text: source, start, end, expected: "derive") {
       return KeywordDerive
     }
     return None
   }
   if size == 6 && first == 101 {
-    if bytes_are(bytes, start, end, expected: "extern") {
+    if span_is(text: source, start, end, expected: "extern") {
       return KeywordExtern
     }
-    if bytes_are(bytes, start, end, expected: "except") {
+    if span_is(text: source, start, end, expected: "except") {
       return KeywordExcept
     }
     return None
   }
   if size == 6 && first == 102 {
-    if bytes_are(bytes, start, end, expected: "frozen") {
+    if span_is(text: source, start, end, expected: "frozen") {
       return KeywordFrozen
     }
     return None
   }
   if size == 6 && first == 114 {
-    if bytes_are(bytes, start, end, expected: "return") {
+    if span_is(text: source, start, end, expected: "return") {
       return KeywordReturn
     }
     return None
   }
   if size == 6 && first == 115 {
-    if bytes_are(bytes, start, end, expected: "select") {
+    if span_is(text: source, start, end, expected: "select") {
       return KeywordSelect
     }
     return None
   }
   if size == 6 && first == 117 {
-    if bytes_are(bytes, start, end, expected: "unfold") {
+    if span_is(text: source, start, end, expected: "unfold") {
       return KeywordUnfold
     }
     return None
   }
   if size == 7 && first == 97 {
-    if bytes_are(bytes, start, end, expected: "assumed") {
+    if span_is(text: source, start, end, expected: "assumed") {
       return KeywordAssumed
     }
     return None
   }
   if size == 7 && first == 99 {
-    if bytes_are(bytes, start, end, expected: "compute") {
+    if span_is(text: source, start, end, expected: "compute") {
       return KeywordCompute
     }
     return None
   }
   if size == 7 && first == 101 {
-    if bytes_are(bytes, start, end, expected: "ensures") {
+    if span_is(text: source, start, end, expected: "ensures") {
       return KeywordEnsures
     }
     return None
   }
   if size == 7 && first == 119 {
-    if bytes_are(bytes, start, end, expected: "witness") {
+    if span_is(text: source, start, end, expected: "witness") {
       return KeywordWitness
     }
     return None
   }
   if size == 8 && first == 98 {
-    if bytes_are(bytes, start, end, expected: "blocking") {
+    if span_is(text: source, start, end, expected: "blocking") {
       return KeywordBlocking
     }
     return None
   }
   if size == 8 && first == 99 {
-    if bytes_are(bytes, start, end, expected: "contract") {
+    if span_is(text: source, start, end, expected: "contract") {
       return KeywordContract
     }
-    if bytes_are(bytes, start, end, expected: "continue") {
+    if span_is(text: source, start, end, expected: "continue") {
       return KeywordContinue
     }
     return None
   }
   if size == 8 && first == 100 {
-    if bytes_are(bytes, start, end, expected: "distinct") {
+    if span_is(text: source, start, end, expected: "distinct") {
       return KeywordDistinct
     }
     return None
   }
   if size == 8 && first == 114 {
-    if bytes_are(bytes, start, end, expected: "requires") {
+    if span_is(text: source, start, end, expected: "requires") {
       return KeywordRequires
     }
     return None
   }
   if size == 8 && first == 115 {
-    if bytes_are(bytes, start, end, expected: "simplify") {
+    if span_is(text: source, start, end, expected: "simplify") {
       return KeywordSimplify
     }
     return None
   }
   if size == 9 && first == 100 {
-    if bytes_are(bytes, start, end, expected: "decreases") {
+    if span_is(text: source, start, end, expected: "decreases") {
       return KeywordDecreases
     }
     return None
   }
   if size == 9 && first == 105 {
-    if bytes_are(bytes, start, end, expected: "invariant") {
+    if span_is(text: source, start, end, expected: "invariant") {
       return KeywordInvariant
     }
     return None
   }
   if size == 9 && first == 110 {
-    if bytes_are(bytes, start, end, expected: "nonlinear") {
+    if span_is(text: source, start, end, expected: "nonlinear") {
       return KeywordNonlinear
     }
     return None
   }
   if size == 10 && first == 97 {
-    if bytes_are(bytes, start, end, expected: "arithmetic") {
+    if span_is(text: source, start, end, expected: "arithmetic") {
       return KeywordArithmetic
     }
     return None
   }
   if size == 10 && first == 115 {
-    if bytes_are(bytes, start, end, expected: "supervised") {
+    if span_is(text: source, start, end, expected: "supervised") {
       return KeywordSupervised
     }
     return None
   }
   if size == 11 && first == 105 {
-    if bytes_are(bytes, start, end, expected: "integration") {
+    if span_is(text: source, start, end, expected: "integration") {
       return KeywordIntegration
     }
     return None
@@ -753,24 +747,24 @@ pub fn keyword_of(bytes: []u8, start, end: usize) -> KeywordName? {
 }
 
 /// The longest punctuation mark that starts at a position, if one does.
-pub fn punctuation_of(bytes: []u8, position: usize) -> PunctuationMark? {
-  byte_0 := bytes.get(position) or 0
+pub fn punctuation_of(source: String, position: usize) -> PunctuationMark? {
+  byte_0 := byte_or_zero(text: source, position)
   if byte_0 == 33 {
-    byte_1 := bytes.get(position + 1) or 0
+    byte_1 := byte_or_zero(text: source, position: position + 1)
     if byte_1 == 61 {
       return MarkNotEqual
     }
     return MarkNot
   }
   if byte_0 == 37 {
-    byte_1 := bytes.get(position + 1) or 0
+    byte_1 := byte_or_zero(text: source, position: position + 1)
     if byte_1 == 61 {
       return MarkRemainderAssign
     }
     return MarkPercent
   }
   if byte_0 == 38 {
-    byte_1 := bytes.get(position + 1) or 0
+    byte_1 := byte_or_zero(text: source, position: position + 1)
     if byte_1 == 38 {
       return MarkAnd
     }
@@ -783,7 +777,7 @@ pub fn punctuation_of(bytes: []u8, position: usize) -> PunctuationMark? {
     return MarkCloseParenthesis
   }
   if byte_0 == 42 {
-    byte_1 := bytes.get(position + 1) or 0
+    byte_1 := byte_or_zero(text: source, position: position + 1)
     if byte_1 == 42 {
       return MarkPower
     }
@@ -793,7 +787,7 @@ pub fn punctuation_of(bytes: []u8, position: usize) -> PunctuationMark? {
     return MarkStar
   }
   if byte_0 == 43 {
-    byte_1 := bytes.get(position + 1) or 0
+    byte_1 := byte_or_zero(text: source, position: position + 1)
     if byte_1 == 61 {
       return MarkAddAssign
     }
@@ -803,7 +797,7 @@ pub fn punctuation_of(bytes: []u8, position: usize) -> PunctuationMark? {
     return MarkComma
   }
   if byte_0 == 45 {
-    byte_1 := bytes.get(position + 1) or 0
+    byte_1 := byte_or_zero(text: source, position: position + 1)
     if byte_1 == 61 {
       return MarkSubtractAssign
     }
@@ -813,9 +807,9 @@ pub fn punctuation_of(bytes: []u8, position: usize) -> PunctuationMark? {
     return MarkMinus
   }
   if byte_0 == 46 {
-    byte_1 := bytes.get(position + 1) or 0
+    byte_1 := byte_or_zero(text: source, position: position + 1)
     if byte_1 == 46 {
-      byte_2 := bytes.get(position + 2) or 0
+      byte_2 := byte_or_zero(text: source, position: position + 2)
       if byte_2 == 46 {
         return MarkEllipsis
       }
@@ -827,26 +821,26 @@ pub fn punctuation_of(bytes: []u8, position: usize) -> PunctuationMark? {
     return MarkDot
   }
   if byte_0 == 47 {
-    byte_1 := bytes.get(position + 1) or 0
+    byte_1 := byte_or_zero(text: source, position: position + 1)
     if byte_1 == 61 {
       return MarkDivideAssign
     }
     return MarkSlash
   }
   if byte_0 == 58 {
-    byte_1 := bytes.get(position + 1) or 0
+    byte_1 := byte_or_zero(text: source, position: position + 1)
     if byte_1 == 61 {
       return MarkDeclare
     }
     return MarkColon
   }
   if byte_0 == 60 {
-    byte_1 := bytes.get(position + 1) or 0
+    byte_1 := byte_or_zero(text: source, position: position + 1)
     if byte_1 == 60 {
       return MarkShiftLeft
     }
     if byte_1 == 61 {
-      byte_2 := bytes.get(position + 2) or 0
+      byte_2 := byte_or_zero(text: source, position: position + 2)
       if byte_2 == 62 {
         return MarkEquivalent
       }
@@ -855,9 +849,9 @@ pub fn punctuation_of(bytes: []u8, position: usize) -> PunctuationMark? {
     return MarkLess
   }
   if byte_0 == 61 {
-    byte_1 := bytes.get(position + 1) or 0
+    byte_1 := byte_or_zero(text: source, position: position + 1)
     if byte_1 == 61 {
-      byte_2 := bytes.get(position + 2) or 0
+      byte_2 := byte_or_zero(text: source, position: position + 2)
       if byte_2 == 62 {
         return MarkImplies
       }
@@ -869,7 +863,7 @@ pub fn punctuation_of(bytes: []u8, position: usize) -> PunctuationMark? {
     return MarkAssign
   }
   if byte_0 == 62 {
-    byte_1 := bytes.get(position + 1) or 0
+    byte_1 := byte_or_zero(text: source, position: position + 1)
     if byte_1 == 61 {
       return MarkGreaterOrEqual
     }
@@ -894,7 +888,7 @@ pub fn punctuation_of(bytes: []u8, position: usize) -> PunctuationMark? {
     return MarkOpenBrace
   }
   if byte_0 == 124 {
-    byte_1 := bytes.get(position + 1) or 0
+    byte_1 := byte_or_zero(text: source, position: position + 1)
     if byte_1 == 62 {
       return MarkPipe
     }

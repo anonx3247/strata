@@ -99,11 +99,11 @@ fn copied[T](
   count: s64,
   room: s64 where it >= 0 && it <= 9223372036854775805,
 ) -> []T {
-  buffer := runtime_allocate(room + header_words)
+  buffer := runtime_allocate(room + HEADER_WORDS)
   if count > 0 {
     _ := runtime_copy_words(
-      to: buffer + header_words * 8,
-      from: word_of(list.buffer) + header_words * 8,
+      to: buffer + HEADER_WORDS * 8,
+      from: word_of(list.buffer) + HEADER_WORDS * 8,
       count,
     )
   }
@@ -112,7 +112,7 @@ fn copied[T](
   mut at: s64 = 0
   while at < count
     invariant at >= 0 {
-    item: T = value_of(runtime_load(address: buffer, offset: at + header_words))
+    item: T = value_of(runtime_load(address: buffer, offset: at + HEADER_WORDS))
     retain(item)
     at += 1
   }
@@ -124,12 +124,12 @@ fn fill_slot(slots: Buffer[s64] where word_of(it) != 0, hash, index: s64) {
   table := word_of(slots)
   room := runtime_load(address: table, offset: 0)
   mut at := hash % room
-  while runtime_load(address: table, offset: at + header_words) != 0 {
+  while runtime_load(address: table, offset: at + HEADER_WORDS) != 0 {
     at = (at + 1) % room
   }
   _ := runtime_store(
     address: table,
-    offset: at + header_words,
+    offset: at + HEADER_WORDS,
     value: index + 1,
   )
   _ := runtime_store(
@@ -144,14 +144,14 @@ fn table_of[T](
   keys: []T,
   room: s64 where it >= 0 && it <= 9223372036854775805,
 ) -> Buffer[s64] {
-  made := runtime_allocate(room + header_words)
+  made := runtime_allocate(room + HEADER_WORDS)
   _ := runtime_store(address: made, offset: 0, value: room)
   table: Buffer[s64] = owned_of(made)
   mut at: s64 = 0
   while at < keys.length
     invariant at >= 0 {
     key: T = value_of(
-      runtime_load(address: word_of(keys.buffer), offset: at + header_words),
+      runtime_load(address: word_of(keys.buffer), offset: at + HEADER_WORDS),
     )
     fill_slot(slots: table, hash: hash_of(key), index: at)
     at += 1
@@ -167,7 +167,7 @@ fn place_of[T](keys: []T, slots: Buffer[s64], key: T) -> s64 {
   }
   room := runtime_load(address: table, offset: 0)
   mut at := hash_of(key) % room
-  mut held := runtime_load(address: table, offset: at + header_words)
+  mut held := runtime_load(address: table, offset: at + HEADER_WORDS)
   while held != 0 {
     if held <= keys.length {
       other: T = value_of(
@@ -178,7 +178,7 @@ fn place_of[T](keys: []T, slots: Buffer[s64], key: T) -> s64 {
       }
     }
     at = (at + 1) % room
-    held = runtime_load(address: table, offset: at + header_words)
+    held = runtime_load(address: table, offset: at + HEADER_WORDS)
   }
   -1
 }
@@ -210,7 +210,7 @@ impl[T] []T {
   pub fn item(self, _index: usize) -> T
     requires _index < self.len() {
     index_ := word_of(_index)
-    runtime_load(address: word_of(self.buffer), offset: index_ + header_words)
+    runtime_load(address: word_of(self.buffer), offset: index_ + HEADER_WORDS)
       |> value_of
       |> lent
   }
@@ -230,7 +230,7 @@ impl[T] []T {
     retain(_item)
     _ := runtime_store(
       address: word_of(self.buffer),
-      offset: count + header_words,
+      offset: count + HEADER_WORDS,
       value: word_of(_item),
     )
     _ := runtime_store(
@@ -250,14 +250,14 @@ impl[T] []T {
       && held_once(self.buffer)
       && runtime_load(address: word_of(self.buffer), offset: 0) == self.length {
       taken: T = owned_of(
-        runtime_load(address: word_of(self.buffer), offset: at + header_words),
+        runtime_load(address: word_of(self.buffer), offset: at + HEADER_WORDS),
       )
       _ := runtime_store(address: word_of(self.buffer), offset: 0, value: at)
       self.length = at
       return Some(taken)
     }
     last: T = value_of(
-      runtime_load(address: word_of(self.buffer), offset: at + header_words),
+      runtime_load(address: word_of(self.buffer), offset: at + HEADER_WORDS),
     )
     self.length = at
     Some(last)
@@ -270,13 +270,13 @@ impl[T] []T {
       before: T = value_of(
         runtime_load(
           address: word_of(self.buffer),
-          offset: index_ + header_words,
+          offset: index_ + HEADER_WORDS,
         ),
       )
       retain(item)
       _ := runtime_store(
         address: word_of(self.buffer),
-        offset: index_ + header_words,
+        offset: index_ + HEADER_WORDS,
         value: word_of(item),
       )
       release(before)
@@ -299,7 +299,7 @@ impl[T] []T {
       }
       mut made.push(
         value_of(
-          runtime_load(address: word_of(self.buffer), offset: at + header_words),
+          runtime_load(address: word_of(self.buffer), offset: at + HEADER_WORDS),
         ),
       )
       at += 1
@@ -324,7 +324,7 @@ impl[T] []T {
           value_of(
             runtime_load(
               address: word_of(self.buffer),
-              offset: at + header_words,
+              offset: at + HEADER_WORDS,
             ),
           ),
         )
@@ -343,7 +343,7 @@ impl[T] []T {
       value_of(
         runtime_load(
           address: word_of(self.buffer),
-          offset: index_ + header_words,
+          offset: index_ + HEADER_WORDS,
         ),
       ),
     )
@@ -354,12 +354,12 @@ impl[T] []T {
     index_ := word_of(index)
     made := copied(list: self, count: self.length, room: self.length)
     before: T = value_of(
-      runtime_load(address: word_of(made.buffer), offset: index_ + header_words),
+      runtime_load(address: word_of(made.buffer), offset: index_ + HEADER_WORDS),
     )
     retain(item)
     _ := runtime_store(
       address: word_of(made.buffer),
-      offset: index_ + header_words,
+      offset: index_ + HEADER_WORDS,
       value: word_of(item),
     )
     release(before)
@@ -470,7 +470,7 @@ impl[T] []T {
       at -= 1
       mut made.push(
         value_of(
-          runtime_load(address: word_of(self.buffer), offset: at + header_words),
+          runtime_load(address: word_of(self.buffer), offset: at + HEADER_WORDS),
         ),
       )
     }
@@ -501,7 +501,7 @@ impl[T] []T {
         value_of(
           runtime_load(
             address: word_of(self.buffer),
-            offset: from_ + header_words,
+            offset: from_ + HEADER_WORDS,
           ),
         ),
       )
@@ -806,7 +806,7 @@ fn index_within(_value: Int) -> usize
 }
 
 /// The words a list's buffer holds before its items: the count, then the room.
-let header_words: s64 = 2
+let HEADER_WORDS: s64 = 2
 
 impl[I: Integer, T] Index[I, T] for []T {
   fn at(self, key: I where 0 <= it.to_int()) -> T

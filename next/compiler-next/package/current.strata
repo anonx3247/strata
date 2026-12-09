@@ -7,7 +7,6 @@ use syntax.program.{Package, Report, Unplaced}
 use storage.files.SourceModule
 use storage.store.read_files
 use package.loading.{Loaded, load_files}
-use storage.conflicts.{conflicts_in, conflict_lines}
 
 /// A package loaded from its text as it is now, and each conflict git left
 /// in a module's text, as `check` lists it.
@@ -24,14 +23,8 @@ pub fn load_current(
   files := read_files(folder, name, cap disk) except problem {
     return Err([Unplaced { message: problem }])
   }
-  mut conflicts: []Report = []
-  for source in files.texts {
-    for place in conflicts_in(source.text) {
-      mut conflicts.push(conflict_lines(file: source.file, place))
-    }
-  }
   loaded := load_files(files, dependencies, settle)!
-  Current { loaded, conflicts }
+  Current { loaded, conflicts: loaded.conflicts }
 }
 
 /// The package in `folder` loaded as its text is now.

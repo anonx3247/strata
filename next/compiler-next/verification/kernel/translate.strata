@@ -125,7 +125,7 @@ use verification.kernel.core.{
   check,
   statement_of,
   proof_of,
-  default_fuel,
+  DEFAULT_FUEL,
 }
 use verification.kernel.names.{
   NamedTerm,
@@ -4592,7 +4592,7 @@ law translation_agrees_with_kernel(
     context: [],
     term: proof_of(theorem),
     expected: statement_of(theorem),
-    fuel: default_fuel,
+    fuel: DEFAULT_FUEL,
   ) is Ok
 
 /// A verdict is proven only when the law's theorem exists.

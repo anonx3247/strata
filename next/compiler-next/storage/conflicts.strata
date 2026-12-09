@@ -2,7 +2,7 @@
 //! is, and each side's lines, for `check` to list and `run`, `build` and
 //! `test` to refuse.
 
-use syntax.token.ConflictToken
+use syntax.token.{Token, ConflictToken}
 use syntax.lex.{lex, line_column, conflict_marker_text}
 use syntax.program.{Report, Located}
 
@@ -14,21 +14,21 @@ pub type ConflictPlace = {
   pub theirs: String,
 }
 
-/// The conflicts of a text, in order; none for a text the lexer refuses or
-/// one without a `<<<<<<<`, which every conflict opens with.
+/// The conflicts of a text, in order; none for a text the lexer refuses.
 pub fn conflicts_in(_text: String) -> []ConflictPlace {
-  if !_text.contains("<<<<<<<") {
-    return []
-  }
-  tokens := lex(_text) except { return [] }
+  conflicts_of(lex(_text) except { return [] }, source: _text)
+}
+
+/// The conflicts among the tokens `lex` gives for `source`, in order.
+pub fn conflicts_of(_tokens: []Token, source: String) -> []ConflictPlace {
   mut places: []ConflictPlace = []
   mut start: usize? = None
   mut ours_end: usize? = None
   mut theirs_start: usize? = None
-  for token in tokens {
+  for token in _tokens {
     match token.kind {
       ConflictToken => {
-        marker := conflict_marker_text(source: _text, token)
+        marker := conflict_marker_text(source, token)
         if marker == "<<<<<<<" {
           start = Some(token.position)
           ours_end = None
@@ -39,18 +39,20 @@ pub fn conflicts_in(_text: String) -> []ConflictPlace {
           if ours_end == None {
             ours_end = Some(token.position)
           }
-          theirs_start = Some(after_line(text: _text, position: token.position))
+          theirs_start = Some(
+            after_line(text: source, position: token.position),
+          )
         } else if marker == ">>>>>>>" {
           match (start, theirs_start) {
             (Some(opened), Some(theirs_from)) => {
               mut places.push(
                 ConflictPlace {
-                  line: line_column(text: _text, position: opened).line,
-                  ours: _text.slice(
-                    from: after_line(text: _text, position: opened),
+                  line: line_column(text: source, position: opened).line,
+                  ours: source.slice(
+                    from: after_line(text: source, position: opened),
                     to: ours_end or opened,
                   ),
-                  theirs: _text.slice(from: theirs_from, to: token.position),
+                  theirs: source.slice(from: theirs_from, to: token.position),
                 },
               )
               start = None
