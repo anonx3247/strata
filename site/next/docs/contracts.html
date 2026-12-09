@@ -7,6 +7,7 @@
 <article>
 <h1>Contracts and laws</h1>
 <p>A contract is a promise to other sections of code that a particular type implements certain functions. One way to see it is that the contract is an API, and the laws are the invariant requirements and guarantees of the API.</p>
+<p>Contracts are similar to Rust traits, Go interfaces or abstract classes in OOP languages. However, they differ in two ways: laws can be stated over them, and an impl can't override a method the contract already defines. That ban means any exception to a contract's behaviour has to be written as a separate, explicit function, so exceptions are always visible in procedural code, and never hidden behind contract-based encapsulation.</p>
 
 <h2 id="impls">Contracts and impls</h2>
 <p>These functions, called methods, are called directly on the type. Some can mutate it, some do not.</p>
