@@ -2069,6 +2069,7 @@ Rung 1 is not trusted on its own word: it is Strata code whose laws (its ranges'
   - by rung 2: the facts the solver used (its unsat core), each named by origin, stamp and a hash of its term, so the solver is asked again on those facts alone;
   - by rung 3: the kernel term, checked again by `kernel_core`.
 - **Tying it to the executable.** The certificate records the executable's SHA-256, the compiler's version and hash, and the code hash of every definition compiled into it. A build is reproducible: its bytes depend only on the code and the compiler. So a reader rebuilds from the source, compares the hash, and checks the proofs. Signing a certificate is outside this specification.
+- **`core.build.definitions_hash()`** gives a program the hash over the code hashes of its definitions, computed once per `build --release`. Any other build gives `"dev"` and computes no hash, so a development build pays nothing for it; `--certify` needs `--release`, so a certificate always names the real hash.
 - `strata check-certificate NAME.certificate` does that check and reports each proof that doesn't replay.
 
 ### 8.9 Nodes
