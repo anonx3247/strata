@@ -514,8 +514,13 @@ pub fn binding_text(
             }
             listed := join(parts: signature.parameters, separator: ", ")
             lines += documented
+            contracts := join(
+              parts: ["\n  requires "
+                + clause for clause in signature.length_ties],
+              separator: "",
+            )
             mut lines.push(
-              f"extern c{symbol_part} fn {function_name}({listed}) -> {signature.result}",
+              f"extern c{symbol_part} fn {function_name}({listed}) -> {signature.result}{contracts}",
             )
             mut lines.push("")
             given := if signature.parameters.len() == 0 {
@@ -523,7 +528,12 @@ pub fn binding_text(
             } else {
               "self, " + listed
             }
-            heading := f"fn {function_name}({given}) -> {signature.result}"
+            method_contracts := join(
+              parts: ["\n    requires "
+                + clause for clause in signature.length_ties],
+              separator: "",
+            )
+            heading := f"fn {function_name}({given}) -> {signature.result}{method_contracts}"
             methods += ["  " + line for line in documented]
             mut methods.push("  " + heading)
             mut bodies.push(
@@ -1661,6 +1671,8 @@ type CrossingSignature = {
   parameters: []String,
   names: []String,
   result: String,
+  /// The `requires` tying an array parameter to the length parameter after it.
+  length_ties: []String,
 }
 
 /// The signature a C function crosses with (a pointer to a pointer as a parameter is a `mut` `Ptr`, the pointer C writes there), None when it is variadic, its name is the compiler's (`_` first), or a parameter or its result doesn't cross. A function of one parameter takes it positionally.
@@ -1678,26 +1690,11 @@ fn crossing_signature(
   mut written: []String = []
   mut names: []String = []
   mut modes: []String = []
-  mut index := 0
+  mut index: usize = 0
+  mut length_ties: []String = []
+  mut array_names: Dict[usize, (String, String)] = Dict {}
   for parameter in parameters {
     plain := resolved(type_: parameter.type_, typedefs)
-    type_ := if plain.pointers == 2 {
-      "Ptr"
-    } else {
-      strata_type(
-        type_: parameter.type_,
-        typedefs,
-        handles,
-        records,
-        is_result: false,
-      )?
-    }
-    mut modes.push(if plain.pointers == 2
-      || plain.pointers == 1 && records.contains(plain.base) {
-      "mut "
-    } else {
-      ""
-    })
     parameter_name := match parameter.name {
       Some(given) => {
         bare := without_leading_underscores(given)
@@ -1709,6 +1706,63 @@ fn crossing_signature(
       },
       None => f"argument_{index}",
     }
+    element := array_element(
+      written: parameter.type_,
+      plain,
+      next: parameters.get(index + 1),
+      typedefs,
+    )
+    match element {
+      Some(_) => {
+        mut array_names.insert(
+          key: index + 1,
+          value: (
+            parameter_name,
+            if element == Some("String") {
+              "byte_len"
+            } else {
+              "len"
+            },
+          ),
+        )
+      },
+      None => {},
+    }
+    length_of := array_names.get(index)
+    match length_of {
+      Some(array) => {
+        length_type := number_type(plain.base) or ""
+        (array_name, measure) := array
+        mut length_ties.push(if length_type == "usize" {
+          f"{parameter_name} == {array_name}.{measure}()"
+        } else {
+          f"{parameter_name}.to_int() == {array_name}.{measure}().to_int()"
+        })
+      },
+      None => {},
+    }
+    type_ := if plain.pointers == 2 {
+      "Ptr"
+    } else if element == Some("String") {
+      "String"
+    } else if element is Some(_) {
+      f"[..]{element or ""}"
+    } else {
+      strata_type(
+        type_: parameter.type_,
+        typedefs,
+        handles,
+        records,
+        is_result: false,
+      )?
+    }
+    mut modes.push(if plain.pointers == 2
+      || plain.pointers == 1 && records.contains(plain.base)
+      || element is Some(_) && element != Some("String") && !plain.constant {
+      "mut "
+    } else {
+      ""
+    })
     mut written.push(f"{parameter_name}: {type_}")
     mut names.push(parameter_name)
     index += 1
@@ -1734,7 +1788,49 @@ fn crossing_signature(
     mut moded_names.push(mode + (names.get(position) or ""))
     position += 1
   }
-  CrossingSignature { parameters: moded, names: moded_names, result: given }
+  CrossingSignature {
+    parameters: moded,
+    names: moded_names,
+    result: given,
+    length_ties,
+  }
+}
+
+/// The element type of an array parameter (SPEC.md 11.1), or `String` for text: a pointer to a C number (a `const char *` is text, a `char *` C writes an array of `u8`, as is a `uint8_t *`), followed by an integer parameter naming its length (`n`, or a name ending in `len`, `length`, `count` or `size`).
+fn array_element(
+  written, plain: CTypeName,
+  next: CParameter?,
+  typedefs: Dict[String, CTypeName],
+) -> String? {
+  if plain.pointers != 1 {
+    return None
+  }
+  element := if written.base == "char"
+    || written.base == "signed char"
+    || written.base == "unsigned char" {
+    if written.constant {
+      "String"
+    } else {
+      "u8"
+    }
+  } else {
+    number_type(plain.base)?
+  }
+  following := next?
+  length := resolved(type_: following.type_, typedefs)
+  if length.pointers != 0 || number_type(length.base) is None {
+    return None
+  }
+  name := snake_case(following.name or "")
+  if name == "n"
+    || name.ends_with("len")
+    || name.ends_with("length")
+    || name.ends_with("count")
+    || name.ends_with("size") {
+    element
+  } else {
+    None
+  }
 }
 
 /// A C name in snake_case, as a Strata value's name is written: `pData` is `p_data`, `SQLITE_OK` is `sqlite_ok`.

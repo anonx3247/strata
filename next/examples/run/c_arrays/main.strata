@@ -1,0 +1,26 @@
+//! Arrays crossing to C (SPEC.md 11.1): a pointer to the first element, the length a parameter of its own tied by a `requires`; a `mut` array written by C in place, a copy of it kept unchanged.
+
+use std.io.Console
+
+extern c pure fn bcmp(first, second: [..]u8, count: usize) -> s32
+  requires count <= first.len() && count <= second.len()
+
+extern c fn memset(mut target: [..]u8, value: s32, count: usize) -> Ptr
+  requires count == target.len()
+
+extern c pure fn strnlen(_text: [..]u8, limit: usize) -> u64
+  requires limit == _text.len()
+
+fn main(cap console: Console) {
+  hello: []u8 = [104, 101, 108, 108, 111]
+  help: []u8 = [104, 101, 108, 112]
+  first := hello.to_array()
+  second := help.to_array()
+  console.print(f"same 3: {bcmp(first, second, count: 3) == 0}")
+  console.print(f"same 4: {bcmp(first, second, count: 4) == 0}")
+  mut target := first
+  _ := memset(mut target, value: 120, count: 5)
+  console.print(f"set {target.to_list()}, kept {first.to_list()}")
+  zeroed: []u8 = [97, 0, 98]
+  console.print(f"strnlen {strnlen(zeroed.to_array(), limit: 3)}")
+}

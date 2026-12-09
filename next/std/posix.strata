@@ -386,7 +386,8 @@ extern c fn fork() -> s32
 
 extern c fn fpathconf(argument_0, argument_1: s32) -> s64
 
-extern c fn getcwd(argument_0: CString, size: u64) -> CString?
+extern c fn getcwd(mut argument_0: [..]u8, size: u64) -> CString?
+  requires size.to_int() == argument_0.len().to_int()
 
 extern c fn getegid() -> u32
 
@@ -436,14 +437,16 @@ extern c fn tcsetpgrp(argument_0, argument_1: s32) -> s32
 
 extern c fn ttyname(_argument_0: s32) -> CString?
 
-extern c fn ttyname_r(argument_0: s32, argument_1: CString, len: u64) -> s32
+extern c fn ttyname_r(argument_0: s32, mut argument_1: [..]u8, len: u64) -> s32
+  requires len.to_int() == argument_1.len().to_int()
 
 extern c fn unlink(_argument_0: CString) -> s32
 
 extern c fn write(fd: s32, buf: Ptr, nbyte: u64) -> s64
 
 /// Additional functionality provided by: POSIX.2-1992 C Language Binding Option
-extern c fn confstr(argument_0: s32, argument_1: CString, len: u64) -> u64
+extern c fn confstr(argument_0: s32, mut argument_1: [..]u8, len: u64) -> u64
+  requires len.to_int() == argument_1.len().to_int()
 
 /// Removed in Issue 6
 extern c fn brk(_argument_0: Ptr) -> Ptr
@@ -509,14 +512,21 @@ extern c fn fsync(_argument_0: s32) -> s32
 
 extern c fn ftruncate(argument_0: s32, argument_1: s64) -> s32
 
-extern c fn getlogin_r(argument_0: CString, namelen: u64) -> s32
+extern c fn getlogin_r(mut argument_0: [..]u8, namelen: u64) -> s32
+  requires namelen.to_int() == argument_0.len().to_int()
 
 /// Additional functionality provided by: POSIX.1-2001 ISO C99
 extern c fn fchown(argument_0: s32, argument_1, argument_2: u32) -> s32
 
-extern c fn gethostname(argument_0: CString, namelen: u64) -> s32
+extern c fn gethostname(mut argument_0: [..]u8, namelen: u64) -> s32
+  requires namelen.to_int() == argument_0.len().to_int()
 
-extern c fn readlink(argument_0, argument_1: CString, bufsize: u64) -> s64
+extern c fn readlink(
+  argument_0: CString,
+  mut argument_1: [..]u8,
+  bufsize: u64,
+) -> s64
+  requires bufsize.to_int() == argument_1.len().to_int()
 
 extern c fn setegid(_argument_0: u32) -> s32
 
@@ -545,7 +555,8 @@ extern c "execvP" fn execv_p(file, searchpath: CString, mut argv: Ptr) -> s32
 
 extern c fn fflagstostr(_argument_0: u64) -> CString?
 
-extern c fn getdomainname(argument_0: CString, namelen: s32) -> s32
+extern c fn getdomainname(mut argument_0: [..]u8, namelen: s32) -> s32
+  requires namelen.to_int() == argument_0.len().to_int()
 
 extern c fn getgrouplist(
   argument_0: CString,
@@ -580,16 +591,19 @@ extern c fn mktemp(_argument_0: CString) -> CString?
 
 extern c fn mkostemp(path: CString, oflags: s32) -> s32
 
-extern c fn mkostemps(path: CString, slen, oflags: s32) -> s32
+extern c fn mkostemps(mut path: [..]u8, slen, oflags: s32) -> s32
+  requires slen.to_int() == path.len().to_int()
 
 /// Non-portable mkstemp that uses open_dprotected_np
 extern c fn mkstemp_dprotected_np(path: CString, dpclass, dpflags: s32) -> s32
 
 extern c fn mkdtempat_np(dfd: s32, path: CString) -> CString?
 
-extern c fn mkstempsat_np(dfd: s32, path: CString, slen: s32) -> s32
+extern c fn mkstempsat_np(dfd: s32, mut path: [..]u8, slen: s32) -> s32
+  requires slen.to_int() == path.len().to_int()
 
-extern c fn mkostempsat_np(dfd: s32, path: CString, slen, oflags: s32) -> s32
+extern c fn mkostempsat_np(dfd: s32, mut path: [..]u8, slen, oflags: s32) -> s32
+  requires slen.to_int() == path.len().to_int()
 
 extern c fn nfssvc(argument_0: s32, argument_1: Ptr) -> s32
 
@@ -644,13 +658,15 @@ extern c fn ruserok(
   argument_2, argument_3: CString,
 ) -> s32
 
-extern c fn setdomainname(argument_0: CString, namelen: s32) -> s32
+extern c fn setdomainname(argument_0: String, namelen: s32) -> s32
+  requires namelen.to_int() == argument_0.byte_len().to_int()
 
 extern c fn setgroups(argument_0: s32, argument_1: Ptr) -> s32
 
 extern c fn sethostid(_argument_0: s64)
 
-extern c fn sethostname(argument_0: CString, namelen: s32) -> s32
+extern c fn sethostname(argument_0: String, namelen: s32) -> s32
+  requires namelen.to_int() == argument_0.byte_len().to_int()
 
 extern c fn setkey(_argument_0: CString)
 
@@ -1284,7 +1300,8 @@ pub contract Posix: Capability {
   fn execvp(self, file: CString, mut argv: Ptr) -> s32
   fn fork(self) -> s32
   fn fpathconf(self, argument_0, argument_1: s32) -> s64
-  fn getcwd(self, argument_0: CString, size: u64) -> CString?
+  fn getcwd(self, mut argument_0: [..]u8, size: u64) -> CString?
+    requires size.to_int() == argument_0.len().to_int()
   fn getegid(self) -> u32
   fn geteuid(self) -> u32
   fn getgid(self) -> u32
@@ -1309,11 +1326,13 @@ pub contract Posix: Capability {
   fn tcgetpgrp(self, _argument_0: s32) -> s32
   fn tcsetpgrp(self, argument_0, argument_1: s32) -> s32
   fn ttyname(self, _argument_0: s32) -> CString?
-  fn ttyname_r(self, argument_0: s32, argument_1: CString, len: u64) -> s32
+  fn ttyname_r(self, argument_0: s32, mut argument_1: [..]u8, len: u64) -> s32
+    requires len.to_int() == argument_1.len().to_int()
   fn unlink(self, _argument_0: CString) -> s32
   fn write(self, fd: s32, buf: Ptr, nbyte: u64) -> s64
   /// Additional functionality provided by: POSIX.2-1992 C Language Binding Option
-  fn confstr(self, argument_0: s32, argument_1: CString, len: u64) -> u64
+  fn confstr(self, argument_0: s32, mut argument_1: [..]u8, len: u64) -> u64
+    requires len.to_int() == argument_1.len().to_int()
   /// Removed in Issue 6
   fn brk(self, _argument_0: Ptr) -> Ptr
   fn chroot(self, _argument_0: CString) -> s32
@@ -1349,11 +1368,19 @@ pub contract Posix: Capability {
   /// End XSI
   fn fsync(self, _argument_0: s32) -> s32
   fn ftruncate(self, argument_0: s32, argument_1: s64) -> s32
-  fn getlogin_r(self, argument_0: CString, namelen: u64) -> s32
+  fn getlogin_r(self, mut argument_0: [..]u8, namelen: u64) -> s32
+    requires namelen.to_int() == argument_0.len().to_int()
   /// Additional functionality provided by: POSIX.1-2001 ISO C99
   fn fchown(self, argument_0: s32, argument_1, argument_2: u32) -> s32
-  fn gethostname(self, argument_0: CString, namelen: u64) -> s32
-  fn readlink(self, argument_0, argument_1: CString, bufsize: u64) -> s64
+  fn gethostname(self, mut argument_0: [..]u8, namelen: u64) -> s32
+    requires namelen.to_int() == argument_0.len().to_int()
+  fn readlink(
+    self,
+    argument_0: CString,
+    mut argument_1: [..]u8,
+    bufsize: u64,
+  ) -> s64
+    requires bufsize.to_int() == argument_1.len().to_int()
   fn setegid(self, _argument_0: u32) -> s32
   fn seteuid(self, _argument_0: u32) -> s32
   fn symlink(self, argument_0, argument_1: CString) -> s32
@@ -1374,7 +1401,8 @@ pub contract Posix: Capability {
   fn endusershell(self)
   fn execv_p(self, file, searchpath: CString, mut argv: Ptr) -> s32
   fn fflagstostr(self, _argument_0: u64) -> CString?
-  fn getdomainname(self, argument_0: CString, namelen: s32) -> s32
+  fn getdomainname(self, mut argument_0: [..]u8, namelen: s32) -> s32
+    requires namelen.to_int() == argument_0.len().to_int()
   fn getgrouplist(
     self,
     argument_0: CString,
@@ -1395,12 +1423,15 @@ pub contract Posix: Capability {
   fn mkstemps(self, argument_0: CString, argument_1: s32) -> s32
   fn mktemp(self, _argument_0: CString) -> CString?
   fn mkostemp(self, path: CString, oflags: s32) -> s32
-  fn mkostemps(self, path: CString, slen, oflags: s32) -> s32
+  fn mkostemps(self, mut path: [..]u8, slen, oflags: s32) -> s32
+    requires slen.to_int() == path.len().to_int()
   /// Non-portable mkstemp that uses open_dprotected_np
   fn mkstemp_dprotected_np(self, path: CString, dpclass, dpflags: s32) -> s32
   fn mkdtempat_np(self, dfd: s32, path: CString) -> CString?
-  fn mkstempsat_np(self, dfd: s32, path: CString, slen: s32) -> s32
-  fn mkostempsat_np(self, dfd: s32, path: CString, slen, oflags: s32) -> s32
+  fn mkstempsat_np(self, dfd: s32, mut path: [..]u8, slen: s32) -> s32
+    requires slen.to_int() == path.len().to_int()
+  fn mkostempsat_np(self, dfd: s32, mut path: [..]u8, slen, oflags: s32) -> s32
+    requires slen.to_int() == path.len().to_int()
   fn nfssvc(self, argument_0: s32, argument_1: Ptr) -> s32
   fn profil(
     self,
@@ -1447,10 +1478,12 @@ pub contract Posix: Capability {
     argument_1: s32,
     argument_2, argument_3: CString,
   ) -> s32
-  fn setdomainname(self, argument_0: CString, namelen: s32) -> s32
+  fn setdomainname(self, argument_0: String, namelen: s32) -> s32
+    requires namelen.to_int() == argument_0.byte_len().to_int()
   fn setgroups(self, argument_0: s32, argument_1: Ptr) -> s32
   fn sethostid(self, _argument_0: s64)
-  fn sethostname(self, argument_0: CString, namelen: s32) -> s32
+  fn sethostname(self, argument_0: String, namelen: s32) -> s32
+    requires namelen.to_int() == argument_0.byte_len().to_int()
   fn setkey(self, _argument_0: CString)
   fn setlogin(self, _argument_0: CString) -> s32
   fn setmode(self, _argument_0: CString) -> Ptr
@@ -1941,8 +1974,9 @@ impl Posix for LinkedPosix {
   fn fpathconf(self, argument_0, argument_1: s32) -> s64 {
     fpathconf(argument_0, argument_1)
   }
-  fn getcwd(self, argument_0: CString, size: u64) -> CString? {
-    getcwd(argument_0, size)
+  fn getcwd(self, mut argument_0: [..]u8, size: u64) -> CString?
+    requires size.to_int() == argument_0.len().to_int() {
+    getcwd(mut argument_0, size)
   }
   fn getegid(self) -> u32 {
     getegid()
@@ -2016,8 +2050,9 @@ impl Posix for LinkedPosix {
   fn ttyname(self, _argument_0: s32) -> CString? {
     ttyname(_argument_0)
   }
-  fn ttyname_r(self, argument_0: s32, argument_1: CString, len: u64) -> s32 {
-    ttyname_r(argument_0, argument_1, len)
+  fn ttyname_r(self, argument_0: s32, mut argument_1: [..]u8, len: u64) -> s32
+    requires len.to_int() == argument_1.len().to_int() {
+    ttyname_r(argument_0, mut argument_1, len)
   }
   fn unlink(self, _argument_0: CString) -> s32 {
     unlink(_argument_0)
@@ -2025,8 +2060,9 @@ impl Posix for LinkedPosix {
   fn write(self, fd: s32, buf: Ptr, nbyte: u64) -> s64 {
     write(fd, buf, nbyte)
   }
-  fn confstr(self, argument_0: s32, argument_1: CString, len: u64) -> u64 {
-    confstr(argument_0, argument_1, len)
+  fn confstr(self, argument_0: s32, mut argument_1: [..]u8, len: u64) -> u64
+    requires len.to_int() == argument_1.len().to_int() {
+    confstr(argument_0, mut argument_1, len)
   }
   fn brk(self, _argument_0: Ptr) -> Ptr {
     brk(_argument_0)
@@ -2115,17 +2151,25 @@ impl Posix for LinkedPosix {
   fn ftruncate(self, argument_0: s32, argument_1: s64) -> s32 {
     ftruncate(argument_0, argument_1)
   }
-  fn getlogin_r(self, argument_0: CString, namelen: u64) -> s32 {
-    getlogin_r(argument_0, namelen)
+  fn getlogin_r(self, mut argument_0: [..]u8, namelen: u64) -> s32
+    requires namelen.to_int() == argument_0.len().to_int() {
+    getlogin_r(mut argument_0, namelen)
   }
   fn fchown(self, argument_0: s32, argument_1, argument_2: u32) -> s32 {
     fchown(argument_0, argument_1, argument_2)
   }
-  fn gethostname(self, argument_0: CString, namelen: u64) -> s32 {
-    gethostname(argument_0, namelen)
+  fn gethostname(self, mut argument_0: [..]u8, namelen: u64) -> s32
+    requires namelen.to_int() == argument_0.len().to_int() {
+    gethostname(mut argument_0, namelen)
   }
-  fn readlink(self, argument_0, argument_1: CString, bufsize: u64) -> s64 {
-    readlink(argument_0, argument_1, bufsize)
+  fn readlink(
+    self,
+    argument_0: CString,
+    mut argument_1: [..]u8,
+    bufsize: u64,
+  ) -> s64
+    requires bufsize.to_int() == argument_1.len().to_int() {
+    readlink(argument_0, mut argument_1, bufsize)
   }
   fn setegid(self, _argument_0: u32) -> s32 {
     setegid(_argument_0)
@@ -2165,8 +2209,9 @@ impl Posix for LinkedPosix {
   fn fflagstostr(self, _argument_0: u64) -> CString? {
     fflagstostr(_argument_0)
   }
-  fn getdomainname(self, argument_0: CString, namelen: s32) -> s32 {
-    getdomainname(argument_0, namelen)
+  fn getdomainname(self, mut argument_0: [..]u8, namelen: s32) -> s32
+    requires namelen.to_int() == argument_0.len().to_int() {
+    getdomainname(mut argument_0, namelen)
   }
   fn getgrouplist(
     self,
@@ -2215,8 +2260,9 @@ impl Posix for LinkedPosix {
   fn mkostemp(self, path: CString, oflags: s32) -> s32 {
     mkostemp(path, oflags)
   }
-  fn mkostemps(self, path: CString, slen, oflags: s32) -> s32 {
-    mkostemps(path, slen, oflags)
+  fn mkostemps(self, mut path: [..]u8, slen, oflags: s32) -> s32
+    requires slen.to_int() == path.len().to_int() {
+    mkostemps(mut path, slen, oflags)
   }
   fn mkstemp_dprotected_np(self, path: CString, dpclass, dpflags: s32) -> s32 {
     mkstemp_dprotected_np(path, dpclass, dpflags)
@@ -2224,11 +2270,13 @@ impl Posix for LinkedPosix {
   fn mkdtempat_np(self, dfd: s32, path: CString) -> CString? {
     mkdtempat_np(dfd, path)
   }
-  fn mkstempsat_np(self, dfd: s32, path: CString, slen: s32) -> s32 {
-    mkstempsat_np(dfd, path, slen)
+  fn mkstempsat_np(self, dfd: s32, mut path: [..]u8, slen: s32) -> s32
+    requires slen.to_int() == path.len().to_int() {
+    mkstempsat_np(dfd, mut path, slen)
   }
-  fn mkostempsat_np(self, dfd: s32, path: CString, slen, oflags: s32) -> s32 {
-    mkostempsat_np(dfd, path, slen, oflags)
+  fn mkostempsat_np(self, dfd: s32, mut path: [..]u8, slen, oflags: s32) -> s32
+    requires slen.to_int() == path.len().to_int() {
+    mkostempsat_np(dfd, mut path, slen, oflags)
   }
   fn nfssvc(self, argument_0: s32, argument_1: Ptr) -> s32 {
     nfssvc(argument_0, argument_1)
@@ -2317,7 +2365,8 @@ impl Posix for LinkedPosix {
   ) -> s32 {
     ruserok(argument_0, argument_1, argument_2, argument_3)
   }
-  fn setdomainname(self, argument_0: CString, namelen: s32) -> s32 {
+  fn setdomainname(self, argument_0: String, namelen: s32) -> s32
+    requires namelen.to_int() == argument_0.byte_len().to_int() {
     setdomainname(argument_0, namelen)
   }
   fn setgroups(self, argument_0: s32, argument_1: Ptr) -> s32 {
@@ -2326,7 +2375,8 @@ impl Posix for LinkedPosix {
   fn sethostid(self, _argument_0: s64) {
     sethostid(_argument_0)
   }
-  fn sethostname(self, argument_0: CString, namelen: s32) -> s32 {
+  fn sethostname(self, argument_0: String, namelen: s32) -> s32
+    requires namelen.to_int() == argument_0.byte_len().to_int() {
     sethostname(argument_0, namelen)
   }
   fn setkey(self, _argument_0: CString) {

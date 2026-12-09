@@ -121,6 +121,25 @@ fn copied_array[T](array: [..]T) -> [..]T {
   made
 }
 
+/// The address of an array's first element, what C gets for an `Array` argument (SPEC.md 11.1): `NULL` for an array of no buffer.
+pub fn elements_address[T](_array: [..]T) -> s64 {
+  if word_of(_array.buffer) == 0 {
+    return 0
+  }
+  word_of(_array.buffer)
+    + HEADER_WORDS * 8
+    + _array.start * packed_size(_array.buffer)
+}
+
+/// The address of the first element of a `mut` array argument, which C writes in place (SPEC.md 11.1): the array is first copied into a buffer of its own unless nothing else holds it and its buffer, as `put` does.
+pub fn writable_elements_address[T](mut array: [..]T) -> s64 {
+  if !(held_once(array)
+    && (held_once(array.buffer) || lent_out(buffer: array.buffer))) {
+    array = copied_array(array)
+  }
+  elements_address(array)
+}
+
 /// The list of no items.
 pub fn empty_list[T]() -> []T {
   List { buffer: value_of(0), length: 0 }
