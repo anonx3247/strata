@@ -19,7 +19,8 @@ pub fn sha256(_message: []u8) -> []u8 {
     1541459225,
   ]
   mut offset: usize = 0
-  while offset < total {
+  while offset < total
+    invariant offset % 64 == 0 && offset <= total {
     state = compressed(state, constants, message: _message, total, offset)
     offset += 64
   }
@@ -110,10 +111,12 @@ fn compressed(
   state, constants: []u32,
   message: []u8,
   total, offset: usize,
-) -> []u32 {
+) -> []u32
+  requires offset + 64 <= total {
   mut schedule: []u32 = []
   mut index: usize = 0
-  while index < 16 {
+  while index < 16
+    invariant index <= 16 {
     at := offset + 4 * index
     mut schedule.push(
       padded(message, total, index: at) << 24
@@ -123,7 +126,8 @@ fn compressed(
     )
     index += 1
   }
-  while index < 64 {
+  while index < 64
+    invariant index >= 16 && index <= 64 {
     early := schedule.get(index - 15) or 0
     late := schedule.get(index - 2) or 0
     low := turned(word: early, count: 7)
@@ -147,7 +151,8 @@ fn compressed(
   mut g := state.get(6) or 0
   mut h := state.get(7) or 0
   mut round: usize = 0
-  while round < 64 {
+  while round < 64
+    invariant round <= 64 {
     mixed := turned(word: e, count: 6)
       ^ turned(word: e, count: 11)
       ^ turned(word: e, count: 25)
@@ -204,7 +209,7 @@ fn padded(message: []u8, total, index: usize) -> u32 {
 }
 
 /// A word turned right by `count` bits.
-fn turned(word, count: u32) -> u32 {
+fn turned(word: u32, count: u32 where it >= 1 && it <= 31) -> u32 {
   word >> count | word << 32 - count
 }
 

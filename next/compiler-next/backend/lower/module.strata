@@ -12807,7 +12807,7 @@ fn narrowed(
 fn outside_width(
   mut f: Frame,
   value: ValueIndex,
-  width: usize,
+  width: usize where it >= 1,
   signed: Bool,
 ) -> ValueIndex {
   limit := constant_like(mut f, value: 2 ** Int(width), like: value)

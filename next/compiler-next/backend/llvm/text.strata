@@ -131,7 +131,7 @@ fn named(_index: ValueIndex, names: []String) -> String {
   }
 }
 
-fn hex_digit(_value: usize) -> String {
+fn hex_digit(_value: usize where it < 16) -> String {
   "0123456789ABCDEF".slice(from: _value, to: _value + 1)
 }
 
@@ -998,7 +998,8 @@ fn scalar_size(_scalar: CScalar) -> usize where it >= 1 {
 }
 
 /// `_offset` rounded up to a multiple of `alignment`.
-fn rounded_up(_offset: usize, alignment: usize where it >= 1) -> usize {
+fn rounded_up(_offset: usize, alignment: usize where it >= 1) -> usize
+  requires _offset.to_int() + alignment.to_int() <= 18446744073709551616 {
   (_offset + alignment - 1) / alignment * alignment
 }
 
@@ -1682,10 +1683,12 @@ fn hashed(_text: String) -> HashedText {
   mut at: usize = 0
   count := _text.byte_len()
   step := multiplier()
-  while at + 8 <= count {
+  while at + 8 <= count
+    invariant at <= count {
     mut word := _text.word_at(at)
     mut within: usize = 0
-    while within < 8 {
+    while within < 8
+      invariant within <= 8 {
       hash = hash.wrapping_mul(step).wrapping_add(usize(word & 255))
       power = power.wrapping_mul(step)
       word = word >> 8
@@ -1693,7 +1696,8 @@ fn hashed(_text: String) -> HashedText {
     }
     at += 8
   }
-  while at < count {
+  while at < count
+    invariant at <= count {
     hash = hash.wrapping_mul(step).wrapping_add(usize(_text.byte_at(at)))
     power = power.wrapping_mul(step)
     at += 1
