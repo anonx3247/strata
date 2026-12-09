@@ -1,12 +1,7 @@
 //! What the hashes of SPEC.md section 4.1 compute from a module: the id
 //! table and each definition's texts.
 
-use syntax.tree.{
-  Module,
-  Definition,
-  Expression,
-  NodeIndex,
-}
+use syntax.tree.{Module, Definition, Expression, NodeIndex}
 use syntax.walk.{Node, DefinitionNode, ExpressionNode}
 use storage.nodes.{
   interface_children,

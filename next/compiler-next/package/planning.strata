@@ -286,11 +286,7 @@ fn without_spaces(text: String) -> String {
 
 /// A plan, the changed modules elaborated, and the packages they were
 /// elaborated among.
-type Narrow = {
-  planned: Planned,
-  changed: []PackageModule,
-  whole: []Package,
-}
+type Narrow = { planned: Planned, changed: []PackageModule, whole: []Package }
 
 /// A plan with the canonical text of each module it changed.
 fn printed(_plan: Narrow) -> Planned {
@@ -439,10 +435,11 @@ fn plan_with(
   settled := settled_package(
     fresh: elaborated,
     around: dependencies,
-    stored: Some(earlier),
+    stored: earlier,
     seed,
   )
-  whole := dependencies + [Package { name: files.name, modules: settled.modules }]
+  whole := dependencies
+    + [Package { name: files.name, modules: settled.modules }]
   mut removed: []String = []
   for gone in settled.removed {
     mut removed.push(dotted(gone.module) + ": " + gone.place)

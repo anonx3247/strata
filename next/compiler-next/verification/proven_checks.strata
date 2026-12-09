@@ -10,11 +10,7 @@ use verification.proof_cache.{
   prover_version,
   read_cache,
 }
-use verification.obligation.walk.{
-  start_walk,
-  code_hash_of,
-  current_hash,
-}
+use verification.obligation.walk.{start_walk, code_hash_of, current_hash}
 use storage.store.PackageFiles
 
 /// The key of an `assert`'s check: the function's key and the statement's node.

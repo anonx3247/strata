@@ -520,7 +520,11 @@ integration test an_edit_keeps_ids_draws_new_ones_and_reports_removals(
     assert false
     return
   }
-  assert (module_at(files: last, dependencies: [core], path) or later).module.definitions.len()
+  assert (module_at(
+    files: last,
+    dependencies: [core],
+    path,
+  ) or later).module.definitions.len()
     == earlier.module.definitions.len()
 }
 

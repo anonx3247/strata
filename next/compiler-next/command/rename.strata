@@ -172,9 +172,7 @@ pub fn rename(
           settings: default_settings(),
         )
         mut renamed.push(Renamed { path: member.path, file: source.file, text })
-        mut changes.push(
-          Change { module: member.path, text: "", removals: [] },
-        )
+        mut changes.push(Change { module: member.path, text: "", removals: [] })
       }
     }
     mut texts.push(SourceModule { ...source, text })
@@ -243,7 +241,6 @@ fn uses(module: Module, key: Key) -> Bool {
   }
   false
 }
-
 
 /// A place as a selector may write it: a method's without the `impl` and
 /// the contract before its type (`impl Show for Shape.show` is `Shape.show`).

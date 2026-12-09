@@ -37,7 +37,11 @@ pub fn load_files(
 ) -> Loaded ! []Report {
   source := SourcePackage { name: files.name, modules: files.texts }
   written := written_package(source)!
-  elaborated := elaborate_among(written, stored: [], dependencies) except problems {
+  elaborated := elaborate_among(
+    written,
+    stored: [],
+    dependencies,
+  ) except problems {
     mut messages: []Report = []
     for found in problems {
       mut messages.push(problem_text(source, problem: found))

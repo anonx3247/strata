@@ -529,4 +529,3 @@ fn split_view(
   console.print(f"{written} modules of {own.name} under {folder}")
   0
 }
-
