@@ -206,6 +206,7 @@ pub type CoreItem =
   | CoreSet
   | CoreOption
   | CoreList
+  | CoreArray
   | CoreResult
   | CoreRange
   | CoreRangeInclusive

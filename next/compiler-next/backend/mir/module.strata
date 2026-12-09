@@ -102,6 +102,15 @@ pub type Kind =
   | Plain
   | Counted { pub release: String }
 
+/// How many bytes a `Load` or `Store` moves, and how they become the word the routine holds.
+pub type MemoryWidth =
+  /// The whole value of the instruction's type: a word, or a wide integer in two words.
+  | Whole
+  /// An integer of `size` (8, 16 or 32) bits, held in a word extended by its sign when `signed`, else by zeros.
+  | Narrow { pub size: usize, pub signed: Bool }
+  /// A double held in a word, kept in memory as a 32-bit float.
+  | Float32
+
 pub type Operation =
   /// The integer `value`, of the type the instruction gives: a word or a wide integer.
   | IntegerConstant(Int)
@@ -140,10 +149,19 @@ pub type Operation =
   | FloatFunction { pub value: ValueIndex, pub function: String }
   /// A bit as the word 1 or 0.
   | BitWord(ValueIndex)
-  /// The value at `address` plus `offset` words, of the type the instruction gives: a word, or a wide integer in two words.
-  | Load { pub address: ValueIndex, pub offset: usize }
-  /// Writes `value` (a word, or a wide integer in two words) at `address` plus `offset` words, where no value was held: a word of a block just allocated, or a place whose value was taken out.
-  | Store { pub address: ValueIndex, pub offset: usize, pub value: ValueIndex }
+  /// The value at `address` plus `offset` units of `width`, of the type the instruction gives: a word, or a wide integer in two words.
+  | Load {
+    pub address: ValueIndex,
+    pub offset: usize,
+    pub width: MemoryWidth = Whole,
+  }
+  /// Writes `value` (a word, or a wide integer in two words) at `address` plus `offset` units of `width`, where no value was held: a word of a block just allocated, or a place whose value was taken out.
+  | Store {
+    pub address: ValueIndex,
+    pub offset: usize,
+    pub value: ValueIndex,
+    pub width: MemoryWidth = Whole,
+  }
   /// Writes the word `value` at `address` plus `offset` words, and gives the word that was there, which the routine now holds. With an offset other than 0 the address is a block held once (the result of a `Unique`).
   | Replace {
     pub address: ValueIndex,

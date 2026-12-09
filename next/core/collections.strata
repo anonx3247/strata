@@ -19,6 +19,7 @@ use runtime.{
   runtime_copy_words,
   hash_of,
   same_value,
+  MEMORY_BOUND,
 }
 use numbers.{int_word, int_low_word, int_bit_length}
 
@@ -27,6 +28,9 @@ pub type Buffer[T] = { first: T }
 
 /// A list of values of one type.
 pub type List[T] = { buffer: Buffer[T], length: s64 }
+
+/// An array whose length is known while running, `[..]T` (SPEC.md 12.6): a buffer of its elements packed at their own size (`packed_size`), and their count. The buffer's two first words both give the count, then the elements follow; the word 0 is the buffer of no elements.
+pub type Array[T] = { buffer: Buffer[T], length: s64 }
 
 /// A dict from keys to values: the keys and the values, each at the same place in its list.
 pub type Dict[K, V] =
@@ -50,6 +54,48 @@ pub type RangeTo[T] = { pub end: T }
 
 /// `start..`.
 pub type RangeFrom[T] = { pub start: T }
+
+/// The bytes one element of `T` takes in an array's buffer: its own size (SPEC.md 10.2) rounded up to 1, 2, 4, 8 or 16 bytes, and a word for a counted value. `_buffer` only names `T`. The backend gives its code.
+pub fn packed_size[T](_buffer: Buffer[T]) -> s64 {
+  ?primitive
+}
+
+/// The element at `index` of the elements packed in an array's buffer, with no holder of its own. The backend gives its code.
+pub fn packed_load[T](buffer: Buffer[T], index: s64) -> T {
+  ?primitive
+}
+
+/// Writes `value` as the element at `index` of the elements packed in an array's buffer, taking no holder of it. The backend gives its code.
+pub fn packed_store[T](buffer: Buffer[T], index: s64, value: T) {
+  ?primitive
+}
+
+/// An array of `count` elements in a zeroed buffer of its own, each to be stored before it is read.
+fn blank_array[T](count: s64 where 0 <= it < MEMORY_BOUND) -> Array[T] {
+  if count == 0 {
+    return Array { buffer: value_of(0), length: 0 }
+  }
+  named: Buffer[T] = value_of(0)
+  words := (count * packed_size(named) + 7) / 8
+  block := runtime_allocate(words + HEADER_WORDS)
+  _ := runtime_store(address: block, offset: 0, value: count)
+  _ := runtime_store(address: block, offset: 1, value: count)
+  Array { buffer: owned_of(block), length: count }
+}
+
+/// An array of the elements of `array` in a buffer of its own.
+fn copied_array[T](array: Array[T]) -> Array[T] {
+  made: Array[T] = blank_array(count: array.length)
+  mut at: s64 = 0
+  while at < array.length
+    invariant at >= 0 {
+    element := packed_load(buffer: array.buffer, index: at)
+    retain(element)
+    packed_store(buffer: made.buffer, index: at, value: element)
+    at += 1
+  }
+  made
+}
 
 /// The list of no items.
 pub fn empty_list[T]() -> []T {
@@ -707,6 +753,93 @@ impl[T] Set[T] {
     self.items
   }
 }
+
+impl[T] Finite for Array[T] {
+  /// The number of elements.
+  fn len(self) -> usize {
+    value_of(self.length)
+  }
+}
+
+impl[T] Array[T] {
+  /// The element at an index inside the array.
+  pub fn element(self, _index: usize) -> T
+    requires _index < self.len() {
+    lent(packed_load(buffer: self.buffer, index: word_of(_index)))
+  }
+  /// Sets the element at an index inside the array: where it is when nothing else holds the array or its buffer, else in a copy.
+  pub fn put(mut self, index: usize, element: T)
+    requires index < self.len() {
+    if !(held_once(self) && held_once(self.buffer)) {
+      self = copied_array(array: self)
+    }
+    index_ := word_of(index)
+    before := packed_load(buffer: self.buffer, index: index_)
+    retain(element)
+    packed_store(buffer: self.buffer, index: index_, value: element)
+    release(before)
+  }
+  /// The elements, in order, as a list.
+  pub fn to_list(self) -> []T {
+    mut made: []T = []
+    mut at: s64 = 0
+    while at < self.length
+      invariant at >= 0 {
+      mut made.push(packed_load(buffer: self.buffer, index: at))
+      at += 1
+    }
+    made
+  }
+}
+
+impl[T] []T {
+  /// The items, in order, as an array.
+  pub fn to_array(self) -> Array[T] {
+    made: Array[T] = blank_array(count: self.length)
+    mut at: s64 = 0
+    for item in self {
+      retain(item)
+      packed_store(buffer: made.buffer, index: at, value: item)
+      at += 1
+    }
+    made
+  }
+}
+
+impl[I: Integer, T] Index[I, T] for Array[T] {
+  fn at(self, key: I where 0 <= it.to_int()) -> T
+    requires key.to_int() < self.len().to_int() {
+    lent(self.element(index_within(key.to_int())))
+  }
+  fn set(mut self, key: I where 0 <= it.to_int(), value: T)
+    requires key.to_int() < self.len().to_int() {
+    mut self.put(index: index_within(key.to_int()), element: value)
+  }
+}
+
+impl[T] Eq for Array[T] {
+  fn eq(self, other: Array[T]) -> Bool {
+    if self.length != other.length {
+      return false
+    }
+    mut at: s64 = 0
+    while at < self.length
+      invariant at >= 0 {
+      if !same_value(
+        left: packed_load(buffer: self.buffer, index: at),
+        right: packed_load(buffer: other.buffer, index: at),
+      ) {
+        return false
+      }
+      at += 1
+    }
+    true
+  }
+}
+
+/// `to_array` keeps the items and their order.
+law array_keeps_items[T](xs: []T)
+  holds xs.to_array().to_list() == xs
 
 impl[T] Eq for []T {
   fn eq(self, other: []T) -> Bool {

@@ -42,6 +42,7 @@ use syntax.written.{
   CoreSet,
   CoreOption,
   CoreList,
+  CoreArray,
   CoreResult,
   CoreSigned,
   CoreUnsigned,
@@ -1039,6 +1040,7 @@ pub type Sugar =
   | NotEqual
   | OptionTypeSugar
   | ListTypeSugar
+  | ArrayTypeSugar
   | ResultTypeSugar
 
 /// A sugar whose core form is a statement.
@@ -1089,6 +1091,10 @@ pub fn rebuilt(form: Sugar, written: WrittenExpression) -> WrittenExpression? {
     },
     ListTypeSugar => match read_list_type(written) {
       Some(inner) => list_type(position: written.position, inner),
+      None => None,
+    },
+    ArrayTypeSugar => match read_array_type(written) {
+      Some(inner) => array_type(position: written.position, inner),
       None => None,
     },
     ResultTypeSugar => match read_result_type(written) {
@@ -1208,6 +1214,11 @@ law option_type_reads_back(position: usize, inner: WrittenExpression)
 /// SPEC.md 2.11 `sugar_pairs` for `[]T`: reading what `list_type` built gives its parts back.
 law list_type_reads_back(position: usize, inner: WrittenExpression)
   holds read_list_type(list_type(position, inner)) == Some(inner)
+  by simplify
+
+/// SPEC.md 2.11 `sugar_pairs` for `[..]T`: reading what `array_type` built gives its parts back.
+law array_type_reads_back(position: usize, inner: WrittenExpression)
+  holds read_array_type(array_type(position, inner)) == Some(inner)
   by simplify
 
 /// SPEC.md 2.11 `sugar_pairs` for `A ! E`: reading what `result_type` built gives its parts back.
@@ -1484,6 +1495,45 @@ pub fn list_type(position: usize, inner: WrittenExpression) -> WrittenExpression
     position,
     form: WrittenBracket {
       base: core(position, item: CoreList),
+      items: [inner],
+    },
+  )
+}
+
+/// The `T` of `[..]T`, when a type is the core form `array_type` builds.
+pub fn read_array_type(_written: WrittenExpression) -> WrittenExpression?
+  ensures match it {
+    Some(inner) => array_type(position: _written.position, inner) == _written,
+    None => true,
+  } {
+  match _written.form {
+    WrittenBracket { items, .. } => match items.get(0) {
+      Some(inner) => if _written
+        == array_type(position: _written.position, inner) {
+        inner
+      } else {
+        None
+      },
+      None => None,
+    },
+    _ => None,
+  }
+}
+
+/// `[..]T`: `Array[T]`, an array whose length is known while running.
+pub fn array_type(
+  position: usize,
+  inner: WrittenExpression,
+) -> WrittenExpression
+  ensures it.form
+    == (WrittenBracket {
+      base: core(position, item: CoreArray),
+      items: [inner],
+    }) {
+  expression(
+    position,
+    form: WrittenBracket {
+      base: core(position, item: CoreArray),
       items: [inner],
     },
   )

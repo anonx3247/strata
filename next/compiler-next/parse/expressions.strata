@@ -187,6 +187,7 @@ use syntax.sugar.{
   ValuePiece,
   option_type,
   list_type,
+  array_type,
   result_type,
   unit_type,
   refined,
@@ -1793,7 +1794,7 @@ fn parse_sum_type(mut _p: Parser) -> WrittenExpression ! ParseError {
   expression(position, form: WrittenSumType { members, shared: [] })
 }
 
-/// `[]T`, the prefix binding looser than `?`.
+/// `[]T` and `[..]T`, the prefixes binding looser than `?`.
 fn parse_list_type(mut _p: Parser) -> WrittenExpression ! ParseError {
   position := here(_p)
   if at_punctuation(p: _p, mark: MarkOpenBracket)
@@ -1802,6 +1803,14 @@ fn parse_list_type(mut _p: Parser) -> WrittenExpression ! ParseError {
     advance(mut _p)
     inner := parse_list_type(mut _p)!
     list_type(position, inner)
+  } else if at_punctuation(p: _p, mark: MarkOpenBracket)
+    && punctuation_ahead(p: _p, offset: 1, mark: MarkRange)
+    && punctuation_ahead(p: _p, offset: 2, mark: MarkCloseBracket) {
+    advance(mut _p)
+    advance(mut _p)
+    advance(mut _p)
+    inner := parse_list_type(mut _p)!
+    array_type(position, inner)
   } else {
     parse_option_type(mut _p)
   }

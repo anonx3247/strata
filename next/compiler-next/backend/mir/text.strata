@@ -1,6 +1,10 @@
 //! The mid-level IR as text to read: what `next dump --mir` prints.
 
 use backend.mir.{
+  MemoryWidth,
+  Whole,
+  Narrow,
+  Float32,
   ValueIndex,
   Program,
   Routine,
@@ -97,8 +101,8 @@ pub fn operation_text(_operation: Operation) -> String {
     FloatRounded { value, format } => f"FloatRounded {format} v{value.value}",
     FloatFunction { value, function } => f"FloatFunction {function} v{value.value}",
     BitWord(bit) => f"BitWord v{bit.value}",
-    Load { address, offset } => f"Load v{address.value} + {offset}",
-    Store { address, offset, value } => f"Store v{address.value} + {offset} <- v{value.value}",
+    Load { address, offset, width } => f"Load{width_text(width)} v{address.value} + {offset}",
+    Store { address, offset, value, width } => f"Store{width_text(width)} v{address.value} + {offset} <- v{value.value}",
     Replace { address, offset, value } => f"Replace v{address.value} + {offset} <- v{value.value}",
     PartAddress { block, offset } => f"PartAddress v{block.value} + {offset}",
     ReadSlot(slot) => f"ReadSlot s{slot.value}",
@@ -232,4 +236,17 @@ pub fn program_text(_program: Program) -> String {
   }
   mut lines.push("")
   join(parts: lines, separator: "\n")
+}
+
+/// The suffix naming a `Load`'s or `Store`'s width: none for a whole value.
+fn width_text(width: MemoryWidth) -> String {
+  match width {
+    Whole => "",
+    Narrow { size, signed } => if signed {
+      f" s{size}"
+    } else {
+      f" u{size}"
+    },
+    Float32 => " f32",
+  }
 }
