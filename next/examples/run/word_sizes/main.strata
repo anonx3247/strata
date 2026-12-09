@@ -18,6 +18,6 @@ fn main(cap console: Console) {
   console.print(f"{total(xs, count)} {xs[count - 1]}")
   wide: u64 = u64(count)
   back: usize = usize(wide * 2)
-  console.print(f"{wide} {back} {usize.maximum()} {wrap_usize((-1: Int))}")
+  console.print(f"{wide} {back} {usize.maximum()} {(0: usize).wrapping_sub(1)}")
   console.print(f"{u8(count)} {u8(back * 100)} {count.wrapping_sub(6)} {count.checked_sub(6)}")
 }

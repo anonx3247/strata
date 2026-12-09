@@ -1884,10 +1884,10 @@ fn method_name_clashes(
   works: []Work,
 ) -> []Problem {
   mut problems: []Problem = []
-  mut by_head: Dict[Key, []Int] = Dict {}
-  mut headless: []Int = []
-  mut every_contract_impl: []Int = []
-  mut place := 0
+  mut by_head: Dict[Key, []usize] = Dict {}
+  mut headless: []usize = []
+  mut every_contract_impl: []usize = []
+  mut place: usize = 0
   for implementation in world.impls {
     if implementation.contract_ is Some(_) {
       mut every_contract_impl.push(place)
@@ -1904,7 +1904,7 @@ fn method_name_clashes(
     }
     place += 1
   }
-  mut first := 0
+  mut first: usize = 0
   for left in world.impls {
     if left.contract_ is None {
       candidates := match left.target {
@@ -1912,7 +1912,7 @@ fn method_name_clashes(
         _ => every_contract_impl,
       }
       for second in candidates {
-        match world.impls.get(wrap_usize(second)) {
+        match world.impls.get(second) {
           Some(right) => {
             later := if first < second {
               right
@@ -2019,9 +2019,9 @@ fn instances_meet(
   ) {
     return false
   }
-  mut place := 0
+  mut place: usize = 0
   for argument in left.arguments {
-    other := right.arguments.get(wrap_usize(place)) or argument
+    other := right.arguments.get(place) or argument
     if !types.unify(
       solver: mut trial,
       world,

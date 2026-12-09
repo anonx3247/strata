@@ -383,19 +383,19 @@ fn function_interface(
         match typed_result.expression.form {
           TupleType { elements } => {
             mut index := state.next_node - 2
-            mut place := elements.len().to_int() - 1
-            while place >= 0 {
-              match result_names.get(wrap_usize(place)) {
+            mut place := elements.len()
+            while place > 0 {
+              place -= 1
+              match result_names.get(place) {
                 Some(name) => name_node(mut state, index, name),
                 None => (),
               }
-              match elements.get(wrap_usize(place)) {
+              match elements.get(place) {
                 Some(element) => {
                   index -= walk.size(walk.ExpressionNode(element))
                 },
                 None => (),
               }
-              place -= 1
             }
           },
           _ => (),

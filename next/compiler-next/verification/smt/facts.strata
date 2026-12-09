@@ -79,24 +79,25 @@ pub fn stamped_origin(_origin: Origin) -> String {
   }
 }
 
-/// The digits of a number in base 16.
+/// The digits of a number in base 16, after a `-` when it is negative.
 pub fn hex(_value: Int) -> String {
-  digits := "0123456789abcdef"
+  match usize(_value) {
+    Ok(magnitude) => hex_digits(magnitude),
+    Err(_) => "-" + hex(-_value),
+  }
+}
+
+/// The digits of a word in base 16.
+pub fn hex_digits(_value: usize) -> String {
   if _value < 16 {
-    return digits.slice(from: wrap_usize(_value), to: wrap_usize(_value + 1))
+    return hex_digit(_value)
   }
-  mut text := ""
-  mut rest := _value
-  while rest > 0
-    decreases rest {
-    text = digits.slice(
-      from: wrap_usize(rest % 16),
-      to: wrap_usize(rest % 16 + 1),
-    )
-      + text
-    rest /= 16
-  }
-  text
+  hex_digits(_value / 16) + hex_digit(_value % 16)
+}
+
+/// The base-16 digit of a value under 16.
+pub fn hex_digit(_value: usize where it < 16) -> String {
+  "0123456789abcdef".slice(from: _value, to: _value + 1)
 }
 
 /// The name a fact is asserted under: its origin and its term's structural hash. The order terms were made in never enters it.

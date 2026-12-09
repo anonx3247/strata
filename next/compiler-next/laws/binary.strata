@@ -77,13 +77,13 @@ pub fn hashes_right(bytes: []u8, path: ModulePath) -> Bool {
 /// Section 4.11, `hashes_are_local`: the hashes a file's entry holds for
 /// a definition are those of the definition and the module's path alone,
 /// whatever else the file holds.
-pub law hashes_are_local(stored: StoredModule, index: Int)
+pub law hashes_are_local(stored: StoredModule, index: usize)
   holds match encode_module(stored) {
-    Ok(bytes) => stored_hashes(bytes, path: stored.path).get(wrap_usize(index))
+    Ok(bytes) => stored_hashes(bytes, path: stored.path).get(index)
       == module_hashes(
         own: stored.path,
         definitions: stored.module.definitions,
-      ).get(wrap_usize(index)),
+      ).get(index),
     Err(_) => true,
   }
   by ?proof_of_hashes_are_local
