@@ -156,6 +156,8 @@ type Evaluation = {
   true_key: Key?,
   false_key: Key?,
   bool_key: Key?,
+  /// The type arguments of the instance being lowered, by the nodes of its type parameters: a type parameter read as a value is its argument.
+  types: Dict[usize, Expression] = Dict {},
 }
 
 /// The most steps an evaluation takes before it is `TooLong`.
@@ -437,9 +439,20 @@ fn evaluate(mut e: Evaluation, expression: Expression, start: usize) -> Flow {
     ),
     Local { binder } => match e.locals.get(binder) {
       Some(found) => Gave(found),
-      None => Stopped(
-        NotYet { what: "a variable bound outside the expression" },
-      ),
+      None => match e.types.get(binder) {
+        Some(argument) => Gave(
+          Value {
+            type_: expression.type_ or type_of_types(e),
+            form: match argument.form {
+              Integer { value: Small(number) } => IntegerValue(number),
+              _ => TypeValue(argument),
+            },
+          },
+        ),
+        None => Stopped(
+          NotYet { what: "a variable bound outside the expression" },
+        ),
+      },
     },
     Global { key } => global(mut e, expression, key),
     Call { target, arguments } => call(
@@ -2040,5 +2053,115 @@ fn declared_name_of(e: Evaluation, key: Key) -> String {
   match e.index.modules.get(module_text(key.module)) {
     Some(found) => found.names.get(key.id) or "",
     None => "",
+  }
+}
+
+/// What is known while compiling in the code being lowered (SPEC.md 6.7): the values of locals, by their binders, and the type arguments, by the nodes of the type parameters.
+pub type Known = {
+  pub locals: Dict[usize, Value],
+  pub types: Dict[usize, Expression],
+}
+
+fn known_evaluation(index: Index, known: Known) -> Evaluation {
+  mut e := new_evaluation(index)
+  e.locals = known.locals
+  e.types = known.types
+  e
+}
+
+/// The value of an expression whose nodes start at `start`, its locals read from what is known.
+pub fn evaluate_known(
+  index: Index,
+  known: Known,
+  expression: Expression,
+  start: usize,
+) -> Value ! Unevaluated {
+  mut e := known_evaluation(index, known)
+  match evaluate(mut e, expression, start) {
+    Gave(found) => found,
+    Returned(found) => found,
+    Stopped(reason) => reason,
+    _ => NotYet { what: "a `break` or `continue` outside a loop" },
+  }
+}
+
+/// The locals known once a pattern whose nodes start at `start` takes the value: `None` when it does not match.
+pub fn matched_known(
+  index: Index,
+  known: Known,
+  pattern: Pattern,
+  start: usize,
+  value: Value,
+) -> Dict[usize, Value]? ! Unevaluated {
+  mut e := known_evaluation(index, known)
+  if matches(mut e, pattern, start, value)! {
+    Ok(Some(e.locals))
+  } else {
+    Ok(None)
+  }
+}
+
+/// Whether a value is `true` (Some(true)), `false` (Some(false)), or not a truth value.
+pub fn truth_known(index: Index, value: Value) -> Bool? {
+  truth_of(e: new_evaluation(index), value)
+}
+
+/// The items a `for` takes from a value: a list's, or a range's.
+pub fn items_known(index: Index, value: Value) -> []Value ! Unevaluated {
+  items_of(e: new_evaluation(index), iterable: value)
+}
+
+/// Whether a type is one of those whose values exist only while compiling, or holds one: core's `Type`, `TypeView`, `Kind` and `Field` (SPEC.md 6.7).
+pub fn is_compile_time_type(index: Index, type_: Expression) -> Bool {
+  match type_.form {
+    Global { key } => key.module.package == "core"
+      && ["Type", "TypeView", "Kind", "Field"].any(
+        name -> core_key(index, module: "types", name) == Some(key),
+      ),
+    TypeApplication { generic, arguments } => is_compile_time_type(
+      index,
+      type_: generic,
+    )
+      || arguments.any(
+        argument -> is_compile_time_type(index, type_: argument),
+      ),
+    TupleType { elements } => elements.any(
+      element -> is_compile_time_type(index, type_: element),
+    ),
+    _ => false,
+  }
+}
+
+/// A text naming a value, the same for two values when they are `same`: an instance compiled for values known while compiling is named by them.
+pub fn value_text(value: Value) -> String {
+  match value.form {
+    IntegerValue(number) => f"{number}",
+    TextValue(text_) => f"{text_.byte_len()}:{text_}",
+    AtomValue(key) => key_text(key),
+    MemberValue { named, payload } => key_text(named)
+      + "("
+      + value_text(value: payload)
+      + ")",
+    RecordValue { fields } => "{"
+      + join(
+        parts: [key_text(field.field)
+          + "="
+          + value_text(value: field.value) for field in fields],
+        separator: ",",
+      )
+      + "}",
+    TupleValue(elements) => "("
+      + join(
+        parts: [value_text(value: element) for element in elements],
+        separator: ",",
+      )
+      + ")",
+    ListValue(elements) => "["
+      + join(
+        parts: [value_text(value: element) for element in elements],
+        separator: ",",
+      )
+      + "]",
+    TypeValue(type_) => type_key(type_),
   }
 }

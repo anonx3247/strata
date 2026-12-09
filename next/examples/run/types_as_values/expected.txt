@@ -1,3 +1,8 @@
 Point
 2 2
 x-y+
+x-y+
+record Point of 2
+sum Shape of 2
+["y"]
+Point

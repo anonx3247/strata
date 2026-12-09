@@ -224,7 +224,20 @@ use backend.mir.builder.{
   typed_constant,
 }
 use backend.mir.count.counted_program
-use backend.lower.evaluate.{evaluate_constant, is_refused, unevaluated_text}
+use backend.lower.evaluate.{
+  evaluate_constant,
+  is_refused,
+  unevaluated_text,
+  Value as KnownValue,
+  Known,
+  evaluate_known,
+  matched_known,
+  truth_known,
+  items_known,
+  is_compile_time_type,
+  value_text,
+  literal as literal_of,
+}
 use syntax.bounds.Bounds
 use backend.lower.index.{
   Index,
@@ -388,6 +401,8 @@ type Instance = {
   home: Home,
   arguments: []Expression,
   kind: InstanceKind,
+  /// The values of its parameters known while compiling (SPEC.md 6.7), by the parameters' nodes: a function with a `Type`, `Field` or `Key` parameter is compiled once per value.
+  known: Dict[usize, KnownValue] = Dict {},
 }
 
 /// A place whose new value a call left in a slot.
@@ -432,6 +447,10 @@ type Lowering = {
   first_arguments: Dict[String, []Expression] = Dict {},
   /// The payload types found so far whose `Some` was held as the pointer itself in a sum beside another member whose values are blocks: lowering runs again with them boxed.
   confused: Set[String],
+  /// The locals of the routine being lowered whose values are known while compiling, by their binders: its parameters of types that exist only while compiling, and what is bound from them.
+  known: Dict[usize, KnownValue] = Dict {},
+  /// A number for each list of values known while compiling that names an instance, by the list's text (`value_text`).
+  known_names: Dict[String, usize] = Dict {},
 }
 
 fn report(mut l: Lowering, message: String) {
@@ -3670,7 +3689,11 @@ fn read_late(l: Lowering, expressions: []Expression) -> []Bool {
   mut position := expressions.len()
   for expression in expressions {
     position -= 1
-    mut late.push(is_place(expression) && (quiet_after.get(position) or false))
+    mut late.push(
+      is_place(expression)
+        && !touches_compile_time(l, node: ExpressionNode(expression))
+        && (quiet_after.get(position) or false),
+    )
   }
   late
 }
@@ -4044,6 +4067,10 @@ fn lower_expression(
   mut f: Frame,
   expression: Expression,
 ) -> ValueIndex {
+  match folded(mut l, mut f, expression) {
+    Some(value) => return value,
+    None => {},
+  }
   lent_before := f.lent_back.len()
   value := lower_form(mut l, mut f, expression)
   if f.lent_back.len() > lent_before {
@@ -4060,6 +4087,316 @@ fn lower_expression(
     },
     None => value,
   }
+}
+
+/// What is known while compiling in the routine being lowered.
+fn known_now(l: Lowering) -> Known {
+  Known { locals: l.known, types: l.bindings }
+}
+
+/// Whether values of a type, read in the routine being lowered, exist only while compiling (SPEC.md 6.7).
+fn compile_time(l: Lowering, type_: Expression?) -> Bool {
+  match type_ {
+    Some(found) => is_compile_time_type(
+      index: l.index,
+      type_: concrete(l, type_: found),
+    ),
+    None => false,
+  }
+}
+
+/// Whether an expression reads a value known while compiling itself, or through one of its operands: a local known while compiling, or a value of a type that exists only while compiling. A block, a branch and a loop read through what they hold, and are lowered by their parts.
+fn reads_compile_time(l: Lowering, expression: Expression) -> Bool {
+  match expression.form {
+    Block { .. } | If { .. } | Match { .. } | Lambda { .. } => return false,
+    _ => {},
+  }
+  if compile_time_operand(l, expression) {
+    return true
+  }
+  children(ExpressionNode(expression)).any(child -> match child {
+    ExpressionNode(operand) => compile_time_operand(l, expression: operand),
+    _ => false,
+  })
+}
+
+/// Whether an expression is a local known while compiling or of a type that exists only while compiling.
+fn compile_time_operand(l: Lowering, expression: Expression) -> Bool {
+  match expression.form {
+    Local { binder } => if l.known.contains(binder) {
+      return true
+    },
+    _ => {},
+  }
+  compile_time(l, type_: expression.type_)
+}
+
+/// Whether anything under an expression reads a value known while compiling (`compile_time_operand`).
+fn touches_compile_time(l: Lowering, node: Node) -> Bool {
+  match node {
+    ExpressionNode(expression) => if compile_time_operand(l, expression) {
+      return true
+    },
+    _ => {},
+  }
+  children(node).any(child -> touches_compile_time(l, node: child))
+}
+
+/// An expression that reads values known while compiling, folded to the literal of its value and lowered as that; `None` when it is not folded (it reads a value of run time, or the evaluator has no rule for it), and it is lowered by its parts.
+fn folded(
+  mut l: Lowering,
+  mut f: Frame,
+  expression: Expression,
+) -> ValueIndex? {
+  if !reads_compile_time(l, expression) {
+    return None
+  }
+  start := l.next
+  value := evaluate_known(
+    index: l.index,
+    known: known_now(l),
+    expression,
+    start,
+  ) except { return None }
+  if compile_time(l, type_: expression.type_) {
+    return None
+  }
+  written := literal_of(index: l.index, value) except { return None }
+  lowered := lower_expression(
+    mut l,
+    mut f,
+    expression: Expression { type_: expression.type_, form: written.form },
+  )
+  l.next = start + size(ExpressionNode(expression))
+  lowered
+}
+
+/// The value of an expression known while compiling, its nodes skipped; reported where it is not known.
+fn known_value(
+  mut l: Lowering,
+  expression: Expression,
+  what: String,
+) -> KnownValue? {
+  start := l.next
+  skip(mut l, node: ExpressionNode(expression))
+  match evaluate_known(index: l.index, known: known_now(l), expression, start) {
+    Ok(value) => value,
+    Err(reason) => {
+      report(
+        mut l,
+        message: f"{what} is a value only while compiling (SPEC.md 6.7), and this one is not known while compiling: {unevaluated_text(reason)}",
+      )
+      None
+    },
+  }
+}
+
+/// The name of a function's instance for values known while compiling, beside its type arguments: one number per list of values.
+fn known_routine_name(
+  mut l: Lowering,
+  key: Key,
+  arguments: []Expression,
+  values: []KnownValue,
+) -> String {
+  text_ := join(parts: [value_text(value) for value in values], separator: ";")
+  number := match l.known_names.get(text_) {
+    Some(found) => found,
+    None => {
+      count := l.known_names.len()
+      mut l.known_names.insert(key: text_, value: count)
+      count
+    },
+  }
+  routine_name(l, key, arguments) + f"$known{number}"
+}
+
+/// An `if` whose condition is known while compiling: only the branch taken is compiled (SPEC.md 6.7). `None`, with nothing lowered, when the condition is not known.
+fn lower_known_if(
+  mut l: Lowering,
+  mut f: Frame,
+  condition, then, otherwise: Expression,
+) -> ValueIndex? {
+  if !touches_compile_time(l, node: ExpressionNode(condition)) {
+    return None
+  }
+  start := l.next
+  value := evaluate_known(
+    index: l.index,
+    known: known_now(l),
+    expression: condition,
+    start,
+  ) except { return None }
+  taken := truth_known(index: l.index, value)?
+  skip(mut l, node: ExpressionNode(condition))
+  if taken {
+    result := lower_expression(mut l, mut f, expression: then)
+    skip(mut l, node: ExpressionNode(otherwise))
+    result
+  } else {
+    skip(mut l, node: ExpressionNode(then))
+    lower_expression(mut l, mut f, expression: otherwise)
+  }
+}
+
+/// A `match` whose subject is known while compiling: only the arm that takes it is compiled, its bindings known while compiling (SPEC.md 6.7). `None`, with nothing lowered, when the subject is not known.
+fn lower_known_match(
+  mut l: Lowering,
+  mut f: Frame,
+  subject: Expression,
+  name: Pattern?,
+  arms: []Arm,
+) -> ValueIndex? {
+  if name is Some(_)
+    || !touches_compile_time(l, node: ExpressionNode(subject)) {
+    return None
+  }
+  start := l.next
+  value := evaluate_known(
+    index: l.index,
+    known: known_now(l),
+    expression: subject,
+    start,
+  ) except { return None }
+  skip(mut l, node: ExpressionNode(subject))
+  saved := l.known
+  mut chosen: ValueIndex? = None
+  for arm in arms {
+    pattern_start := l.next
+    skip(mut l, node: PatternNode(arm.pattern))
+    mut taking: Dict[usize, KnownValue]? = None
+    if chosen is None {
+      match matched_known(
+        index: l.index,
+        known: known_now(l),
+        pattern: arm.pattern,
+        start: pattern_start,
+        value,
+      ) {
+        Ok(found) => {
+          taking = found
+        },
+        Err(reason) => report(
+          mut l,
+          message: f"a `match` over a value known while compiling: {unevaluated_text(reason)}",
+        ),
+      }
+    }
+    match arm.condition {
+      Some(condition) => {
+        condition_start := l.next
+        skip(mut l, node: ExpressionNode(condition))
+        match taking {
+          Some(locals) => {
+            kept_arm := match evaluate_known(
+              index: l.index,
+              known: Known { locals, types: l.bindings },
+              expression: condition,
+              start: condition_start,
+            ) {
+              Ok(tested) => truth_known(index: l.index, value: tested),
+              Err(_) => None,
+            }
+            match kept_arm {
+              Some(true) => {},
+              Some(false) => {
+                taking = None
+              },
+              None => {
+                report(
+                  mut l,
+                  message: "a `match` over a value known while compiling has a condition that is not known while compiling",
+                )
+                taking = None
+              },
+            }
+          },
+          None => {},
+        }
+      },
+      None => {},
+    }
+    match taking {
+      Some(locals) => {
+        l.known = locals
+        chosen = Some(lower_expression(mut l, mut f, expression: arm.body))
+        l.known = saved
+      },
+      None => skip(mut l, node: ExpressionNode(arm.body)),
+    }
+    _ := take(mut l)
+  }
+  match chosen {
+    Some(result) => result,
+    None => {
+      report(
+        mut l,
+        message: "no arm of a `match` takes its value, known while compiling",
+      )
+      constant(b: mut f.builder, value: 0)
+    },
+  }
+}
+
+/// A `for` over a list known while compiling (`For.unrolled`): its body compiled once per item, the pattern's bindings known while compiling in each (SPEC.md 6.7).
+fn lower_unrolled_for(
+  mut l: Lowering,
+  mut f: Frame,
+  pattern: Pattern,
+  iterable: Expression,
+  invariants, decreases_: []Expression,
+  body: Expression,
+) {
+  start := l.next
+  skip(mut l, node: PatternNode(pattern))
+  listed := known_value(
+    mut l,
+    expression: iterable,
+    what: "the list of an unrolled `for`",
+  )
+  for clause in invariants + decreases_ {
+    skip(mut l, node: ExpressionNode(clause))
+  }
+  body_start := l.next
+  items: []KnownValue = match listed {
+    Some(value) => match items_known(index: l.index, value) {
+      Ok(found) => found,
+      Err(reason) => {
+        report(mut l, message: f"an unrolled `for`: {unevaluated_text(reason)}")
+        []
+      },
+    },
+    None => [],
+  }
+  saved := l.known
+  after := new_block(mut f.builder)
+  for item in items {
+    match matched_known(
+      index: l.index,
+      known: known_now(l),
+      pattern,
+      start,
+      value: item,
+    ) {
+      Ok(Some(locals)) => {
+        l.known = locals
+      },
+      _ => report(
+        mut l,
+        message: "an unrolled `for`'s pattern does not take an item",
+      ),
+    }
+    again := new_block(mut f.builder)
+    mut f.loops.push(
+      Loop { continue_to: again, break_to: after, regions: f.regions.len() },
+    )
+    l.next = body_start
+    _ := lower_expression(mut l, mut f, expression: body)
+    _ := mut f.loops.pop()
+    end_block(b: mut f.builder, end: Jump(again), next: again)
+    l.known = saved
+  }
+  end_block(b: mut f.builder, end: Jump(after), next: after)
+  l.next = body_start + size(ExpressionNode(body))
 }
 
 fn lower_form(
@@ -4276,6 +4613,10 @@ fn lower_form(
       lower_expression(mut l, mut f, expression: result)
     },
     If { condition, then, otherwise } => {
+      match lower_known_if(mut l, mut f, condition, then, otherwise) {
+        Some(value) => return value,
+        None => {},
+      }
       tested := lower_expression(mut l, mut f, expression: condition)
       bit := truth(b: mut f.builder, word: tested)
       result := new_slot(mut f.builder)
@@ -7264,7 +7605,8 @@ fn lower_function_call(
     arguments,
     result: expression.type_,
   )
-  routine := request_function(mut l, key, home, arguments: type_arguments_given)
+  mut known_arguments: Dict[usize, KnownValue] = Dict {}
+  mut known_values: []KnownValue = []
   mut slots: []SlotIndex? = []
   mut places: Dict[usize, Expression] = Dict {}
   mut lent: Dict[usize, Expression] = Dict {}
@@ -7310,7 +7652,26 @@ fn lower_function_call(
     mut slot: SlotIndex? = None
     match given {
       Some(expression_) => {
-        if !(parameter.mode is Mutable) && (late.get(position) or false) {
+        if is_compile_time_type(index: l.index, type_: parameter.type_) {
+          match known_value(
+            mut l,
+            expression: expression_,
+            what: "an argument of this type",
+          ) {
+            Some(known_argument) => {
+              parameter_node := layout.parameters.get(position) or 0
+              mut known_arguments.insert(
+                key: parameter_node,
+                value: known_argument,
+              )
+              mut known_values.push(known_argument)
+            },
+            None => {},
+          }
+          nothing := constant(b: mut f.builder, value: 0)
+          slot = Some(kept(mut f, value: nothing))
+        } else if !(parameter.mode is Mutable)
+          && (late.get(position) or false) {
           skip(mut l, node: ExpressionNode(expression_))
           mut lent.insert(key: position, value: expression_)
         } else if parameter.mode is Mutable {
@@ -7374,6 +7735,26 @@ fn lower_function_call(
     }
     position += 1
   }
+  routine := if known_values.len() == 0 {
+    request_function(mut l, key, home, arguments: type_arguments_given)
+  } else {
+    known_name := known_routine_name(
+      mut l,
+      key,
+      arguments: type_arguments_given,
+      values: known_values,
+    )
+    request(
+      mut l,
+      instance: Instance {
+        name: known_name,
+        home,
+        arguments: type_arguments_given,
+        kind: FunctionInstance,
+        known: known_arguments,
+      },
+    )
+  }
   mut values: []ValueIndex = []
   position = 0
   for late_slot in slots {
@@ -7405,6 +7786,7 @@ fn lower_function_call(
         home,
         arguments: type_arguments_given,
         kind: UncheckedInstance,
+        known: known_arguments,
       },
     )
   } else {
@@ -7449,6 +7831,10 @@ fn lower_match(
       None => (),
     },
     _ => (),
+  }
+  match lower_known_match(mut l, mut f, subject, name, arms) {
+    Some(value) => return value,
+    None => {},
   }
   value := lower_expression(mut l, mut f, expression: subject)
   subject_ := kept(mut f, value)
@@ -8167,6 +8553,32 @@ fn lower_statement(mut l: Lowering, mut f: Frame, statement: Statement) {
     Bind { pattern, value } => {
       start := l.next
       skip(mut l, node: PatternNode(pattern))
+      if compile_time(l, type_: value.type_) {
+        match known_value(
+          mut l,
+          expression: value,
+          what: "a variable of this type",
+        ) {
+          Some(given) => match matched_known(
+            index: l.index,
+            known: known_now(l),
+            pattern,
+            start,
+            value: given,
+          ) {
+            Ok(Some(locals)) => {
+              l.known = locals
+            },
+            _ => report(
+              mut l,
+              message: "a binding of a value known while compiling does not take it",
+            ),
+          },
+          None => {},
+        }
+        _ := take(mut l)
+        return
+      }
       bound := lower_expression(mut l, mut f, expression: value)
       slot := kept(mut f, value: bound)
       bind_pattern(mut l, mut f, slot, pattern, start)
@@ -8229,8 +8641,20 @@ fn lower_statement(mut l: Lowering, mut f: Frame, statement: Statement) {
       end_block(b: mut f.builder, end: Jump(head), next: after)
       _ := take(mut l)
     },
-    For { pattern, iterable, invariants, decreases_, body, .. } => {
-      lower_for(mut l, mut f, pattern, iterable, invariants, decreases_, body)
+    For { pattern, iterable, invariants, decreases_, body, unrolled } => {
+      if unrolled || compile_time(l, type_: iterable.type_) {
+        lower_unrolled_for(
+          mut l,
+          mut f,
+          pattern,
+          iterable,
+          invariants,
+          decreases_,
+          body,
+        )
+      } else {
+        lower_for(mut l, mut f, pattern, iterable, invariants, decreases_, body)
+      }
       _ := take(mut l)
     },
     Assert { condition, proof } => {
@@ -8572,6 +8996,7 @@ fn enter(mut l: Lowering, instance: Instance) {
   l.self_type = unknown_type()
   l.instance = instance.name
   l.lambdas = 0
+  l.known = instance.known
 }
 
 /// An `old e` of an `ensures`: the first node of `e`, and `e`.

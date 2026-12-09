@@ -568,6 +568,26 @@ fn named(_key: Key) -> Type {
   TypeNamed { key: _key, arguments: [] }
 }
 
+/// Whether values of a type exist only while compiling (SPEC.md 6.7): core's `Type`, `TypeView`, `Kind` and `Field`, or a type that holds one.
+pub fn compile_time_only(state: State, declared: Type) -> Bool {
+  match top(state, declared) {
+    TypeNamed { key, arguments } => [
+      state.core.type_of_types,
+      state.core.type_view,
+      state.core.type_kind,
+      state.core.type_field,
+    ].contains(key)
+      || arguments.any(
+        argument -> compile_time_only(state, declared: argument),
+      ),
+    TypeTuple { elements } => elements.any(
+      element -> compile_time_only(state, declared: element),
+    ),
+    TypeRefined { base, .. } => compile_time_only(state, declared: base),
+    _ => false,
+  }
+}
+
 fn top(state: State, declared: Type) -> Type {
   head(solver: state.solver, world: state.world, declared)
 }
@@ -6587,6 +6607,13 @@ fn statement_node(mut state: State, written: WrittenStatement) -> Statement {
       } else {
         typed.type_
       }
+      if mutable && compile_time_only(state, declared) {
+        report(
+          mut state,
+          position: pattern.position,
+          message: "a `Type`, `Field` or `Kind` is a value only while compiling (SPEC.md 6.7): a variable that changes can't hold one",
+        )
+      }
       owned_copied(mut state, value)
       locals_before := state.locals.len()
       bound := late_pattern(mut state, written: pattern, declared, base, size)
@@ -6707,7 +6734,7 @@ fn statement_node(mut state: State, written: WrittenStatement) -> Statement {
         iterable: source.expression,
         invariants: stored_invariants,
         decreases_: stored_decreasing,
-        unrolled: false,
+        unrolled: compile_time_only(state, declared: element),
         body: looped.expression,
       }
     },

@@ -131,6 +131,7 @@ use elaborate.state.{
   variable,
 }
 use elaborate.infer.{
+  compile_time_only,
   Typed,
   hold_replies,
   hold_parameters,
@@ -1326,6 +1327,15 @@ fn field_node(mut state: State, field: WrittenField, id: Id) -> Field {
       mut state,
       position: field.position,
       what: f"`{field.name}` holds an `Owned`, which goes only into a type declared owned (how a type is declared owned is not settled)",
+    )
+  }
+  if state.expressions
+    && state.module_scope.path.package != "core"
+    && compile_time_only(state, declared: typed.type_) {
+    report(
+      mut state,
+      position: field.position,
+      message: f"`{field.name}` holds a `Type`, `Field` or `Kind`, a value only while compiling (SPEC.md 6.7): a type of the program can't hold one",
     )
   }
   default: Expression? = match field.default {
