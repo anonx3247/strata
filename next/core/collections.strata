@@ -926,6 +926,9 @@ impl[T] Eq for []T {
     if self.length != other.length {
       return false
     }
+    if word_of(self.buffer) == word_of(other.buffer) {
+      return true
+    }
     mut at: usize = 0
     for item in self {
       if !same_value(left: item, right: other.item(at)) {
