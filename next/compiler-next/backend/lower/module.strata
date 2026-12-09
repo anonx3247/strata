@@ -2029,6 +2029,25 @@ fn free_leaves(mut l: Lowering, mut f: Frame, blocks: []ValueIndex) {
   }
 }
 
+/// The routine calling C through `crossing`: `strata.c.` and its symbol, followed by `.N` when an extern of another signature has that symbol too (two externs of one C function, as `extern c "strlen"` beside `strlen`), the first `N` not taken by a crossing of another signature.
+fn crossing_routine_name(l: Lowering, crossing: Crossing) -> String {
+  base := "strata.c." + crossing.symbol
+  mut candidate := base
+  mut count: usize = 0
+  while count < l.foreign.len() + 1
+    decreases l.foreign.len() + 1 - count {
+    match l.foreign.get(candidate) {
+      Some(existing) => if existing.crossing == Some(crossing) {
+        return candidate
+      },
+      None => return candidate,
+    }
+    count += 1
+    candidate = f"{base}.{count}"
+  }
+  candidate
+}
+
 /// Calls the extern `symbol` of a package other than core with the words of its parameters (SPEC.md 11.1): a `String` as its bytes' address and length, a `CString` as a NUL-terminated copy (released as any value the call made), an `Option` of a handle as a pointer that may be `NULL`, a `mut` scalar through its slot; then reads the result back: a `CString` copied, a float checked finite, a `Result[T, ForeignError]` built.
 fn call_extern(
   mut l: Lowering,
@@ -2246,7 +2265,8 @@ fn call_extern(
     },
     None => None,
   }
-  routine_name := "strata.c." + symbol
+  crossing := Crossing { symbol, parameters: passings, result: passing }
+  routine_name := crossing_routine_name(l, crossing)
   if !l.foreign.contains(routine_name) {
     mut word_types: []ValueType = []
     for _ in words {
@@ -2258,7 +2278,7 @@ fn call_extern(
         name: routine_name,
         parameters: word_types,
         result: Word,
-        crossing: Crossing { symbol, parameters: passings, result: passing },
+        crossing: crossing,
       },
     )
   }
