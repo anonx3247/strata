@@ -183,11 +183,16 @@ pub fn identifier_ahead(p: Parser, offset: usize) -> Bool {
 
 /// The token `offset` places after the current one; `End` past the last.
 pub fn peek_at(p: Parser, offset: usize) -> Token {
-  p.tokens.get(p.at + offset) or Token {
-    kind: End,
-    position: end_position(p),
-    length: 0,
-    space_before: true,
+  index := p.at + offset
+  if index < p.tokens.len() {
+    p.tokens.item(index)
+  } else {
+    Token {
+      kind: End,
+      position: end_position(p),
+      length: 0,
+      space_before: true,
+    }
   }
 }
 
@@ -252,7 +257,12 @@ pub fn punctuation_ahead(
   offset: usize,
   mark: PunctuationMark,
 ) -> Bool {
-  peek_at(p, offset).kind == Punctuation(mark)
+  index := p.at + offset
+  index < p.tokens.len()
+    && match p.tokens.item(index).kind {
+      Punctuation(found) => found == mark,
+      _ => false,
+    }
 }
 
 /// The byte offset of the current token.
@@ -339,7 +349,12 @@ pub fn at_keyword(p: Parser, word: KeywordName) -> Bool {
 
 /// Whether the token `offset` places ahead is the keyword `word`.
 pub fn keyword_ahead(p: Parser, offset: usize, word: KeywordName) -> Bool {
-  peek_at(p, offset).kind == Keyword(word)
+  index := p.at + offset
+  index < p.tokens.len()
+    && match p.tokens.item(index).kind {
+      Keyword(found) => found == word,
+      _ => false,
+    }
 }
 
 /// Moves past an identifier and gives its name; `what` says what it names.
@@ -535,12 +550,7 @@ pub fn statement_operator(_p: Parser) -> PunctuationMark? {
   mut depth := 0
   mut index := _p.at
   while index < _p.tokens.len() {
-    match (_p.tokens.get(index) or Token {
-      kind: End,
-      position: 0,
-      length: 0,
-      space_before: true,
-    }).kind {
+    match _p.tokens.item(index).kind {
       Punctuation(mark) => if is_opening(mark) {
         depth += 1
       } else if is_closing(mark) {
