@@ -66,3 +66,44 @@ law spread_is_in_order[C, T, R](
       Some(item) => Some(work(context, at, item)),
       None => None,
     }
+
+/// Every `step`-th item from position `first` on, in their order.
+pub fn strided[T](items: []T, first, step: usize) -> []T {
+  mut taken: []T = []
+  for at in first..items.len() {
+    if step > 0 && (at - first) % step == 0 {
+      match items.get(at) {
+        Some(item) => mut taken.push(item),
+        None => {},
+      }
+    }
+  }
+  taken
+}
+
+/// The first `count` items of `parts` in the order `strided` took them from: position `at` is item `at / parts.len()` of part `at % parts.len()`.
+pub fn interleaved[T](parts: [][]T, count: usize) -> []T {
+  mut items: []T = []
+  if parts.len() == 0 {
+    return items
+  }
+  for at in 0..count {
+    match parts.get(at % parts.len()) {
+      Some(part) => match part.get(at / parts.len()) {
+        Some(item) => mut items.push(item),
+        None => {},
+      },
+      None => {},
+    }
+  }
+  items
+}
+
+/// Items cut into `step` strides and interleaved again are the items, in their order: work spread so comes back as if done one item after another, whatever the number of tasks.
+law strided_then_interleaved[T](items: []T, step: usize)
+  requires step > 0
+  holds interleaved(
+    parts: [strided(items, first, step) for first in 0..step],
+    count: items.len(),
+  )
+    == items

@@ -1,4 +1,4 @@
-//! `next verify DIR [SELECTOR] [--rung static|z3|kernel|1|2|3] [--require proven] [--assumed] [--no-cache] [--times] [--scripts] [--z3 PATH]`, and `--samples` for the prover's parts on sample terms (SPEC.md 14.4): walks each function and law of the package, sends each obligation up the ladder, prints a line for each as it is decided, then the count for each verdict. Interim: `strata.proofs` is read and written only under `--cache`, while `interim_hashes` stands in for the real hashes.
+//! `next verify DIR [SELECTOR] [--rung static|z3|kernel|1|2|3] [--require proven] [--assumed] [--no-cache] [--workers N] [--times] [--scripts] [--z3 PATH]`, and `--samples` for the prover's parts on sample terms (SPEC.md 14.4): walks each function and law of the package, sends each obligation up the ladder, prints a line for each as it is decided, then the count for each verdict. Interim: `strata.proofs` is read and written only under `--cache`, while `interim_hashes` stands in for the real hashes.
 
 use std.fs.Files
 use std.process.Process
@@ -19,7 +19,7 @@ use command.line as command_line
 use command.edit.json_text
 use stored.index.{Index, name_of, key_text}
 use verification.smt.solver.{find_solver, default_budget}
-use verification.smt.terms.script
+use verification.smt.terms.{Terms, script, empty_terms}
 use verification.smt.facts.assertions_of
 use verification.smt.verdict.{
   Static,
@@ -114,6 +114,7 @@ use verification.certificate.{Certificate, cached_verdicts, not_replayed}
 use verification.fuzz.run.{Target, RanClean, CaseFailed, fuzz}
 use elaborate.purity.sealed_functions
 use storage.files.{task_stack, linked_libraries}
+use parallel.spread.{strided, interleaved}
 
 /// The milliseconds since 1970, asked of `perl`. 0 when it can't be asked.
 fn milliseconds(cap process: Process) -> Int {
@@ -155,6 +156,7 @@ fn selector_of(_arguments: []String) -> String? {
       || argument == "--require"
       || argument == "--z3"
       || argument == "--runs"
+      || argument == "--workers"
       || argument == "--case-seconds" {
       skip = true
     } else if !argument.starts_with("--") {
@@ -254,9 +256,7 @@ fn ends_wholly(
     Some(placed) => {
       walk_function(mut walk, placed)
       mut scratch := empty_cache(prover_version())
-      measured: []Stated = walk.stated.filter(
-        stated -> stated.kind == Terminates,
-      )
+      measured := walk.stated.filter(stated -> stated.kind == Terminates)
       own_lines := verify_stated(
         settings: Settings { ...settings, replaying: false },
         terms: mut walk.logic.terms,
@@ -340,6 +340,116 @@ fn kept_lines(
     ...line,
     finding: vacuity_finding(kind: line.kind, verdict: line.outcome.verdict),
   } for line in lines]
+}
+
+/// A definition `verify` asks about, as its walk left it: what it states, with the store of its terms, and what printing and keeping its lines needs once the ladder has decided them. `kept` holds its kept lines when they all stand: then nothing is asked.
+type Pending = {
+  placed: Placed,
+  name: String,
+  own_key: String,
+  kept: ([]Line)?,
+  stated: []Stated,
+  terms: Terms,
+  cache: ProofCache,
+  callees_end: Bool,
+  gaps: Dict[Int, String],
+  soft: Dict[Int, String],
+  depends: Dict[String, String],
+  code: String,
+  stamp: String,
+  scripts: []String,
+  started: Int,
+  walked: Int,
+}
+
+/// How many tasks decide definitions at once: `--workers N`, else one for each carrier (each core). One decides them one after another.
+fn workers_of(_arguments: []String) -> usize ! String {
+  mut after := false
+  for argument in _arguments {
+    if after {
+      count := argument.parse_int() or {
+        return f"`--workers` takes a number, not `{argument}`"
+      }
+      return match usize(count) {
+        Ok(workers) => if workers > 0 {
+          workers
+        } else {
+          return "`--workers` takes a number from 1"
+        },
+        Err(_) => return "`--workers` takes a number from 1",
+      }
+    }
+    after = argument == "--workers"
+  }
+  if after {
+    return "`--workers` needs a value"
+  }
+  match usize(carrier_count()) {
+    Ok(carriers) => if carriers > 0 {
+      carriers
+    } else {
+      1
+    },
+    Err(_) => 1,
+  }
+}
+
+/// The lines each pending definition's obligations reach up the ladder, in the definitions' order, decided by `workers` tasks at once (each solver query is its own process): the task at position `first` takes every `workers`-th definition from `first` on. A definition whose kept lines stand has none.
+fn decide_pending(
+  settings: Settings where it.budget > 0,
+  pending: []Pending,
+  workers: usize,
+  cap process: Process,
+) -> [][]Line {
+  parts := min(workers, pending.len())
+  if parts < 2 {
+    return decide_every(settings, pending, first: 0, step: 1, cap process)
+  }
+  found: [][][]Line = scope {
+    mut handles: []Task[[][]Line] = []
+    for part in 0..parts {
+      mut handles.push(
+        spawn decide_every(
+          settings,
+          pending,
+          first: part,
+          step: parts,
+          cap process,
+        ),
+      )
+    }
+    await handles
+  }
+  interleaved(parts: found, count: pending.len())
+}
+
+/// The lines of every `step`-th pending definition from position `first` on, each decided apart, on its own store of terms.
+fn decide_every(
+  settings: Settings where it.budget > 0,
+  pending: []Pending,
+  first, step: usize,
+  cap process: Process,
+) -> [][]Line {
+  mut decided: [][]Line = []
+  for item in strided(items: pending, first, step) {
+    if item.kept is Some {
+      mut decided.push([])
+    } else {
+      mut terms := item.terms
+      mut cache := item.cache
+      mut decided.push(
+        verify_stated(
+          settings,
+          mut terms,
+          mut cache,
+          stated: item.stated,
+          callees_end: item.callees_end,
+          cap process,
+        ),
+      )
+    }
+  }
+  decided
 }
 
 /// Prints a line of `verify`'s report on standard output, unless `quiet`.
@@ -440,77 +550,97 @@ pub fn verify_packages(
   mut targets: []Target = []
   mut translator: Translator? = None
   mut ended: Dict[String, Bool] = Dict {}
-  for placed in provable(walk, package) {
-    name := shown_name(walk, placed)
-    wanted := match selector {
-      Some(text) => name == text
-        || name.ends_with("." + text)
-        || name.starts_with(text + "."),
-      None => true,
-    }
-    own_key := key_text(Key { module: placed.module, id: placed.function.id })
-    if wanted && placed.top.id == placed.function.id {
-      match placed.function.form {
-        Function { .. } => mut targets.push(
-          Target {
-            key: own_key,
-            name,
-            module: placed.module,
-            definition: placed.function,
-            foreign: false,
-          },
-        ),
-        _ => (),
+  workers := workers_of(given) except problem {
+    console.print_error("next verify: " + problem)
+    return 1
+  }
+  placed_ones := provable(walk, package)
+  wave := workers * 16
+  for first in 0..(placed_ones.len() + wave - 1) / wave {
+    mut pending: []Pending = []
+    for placed in placed_ones.slice(
+      from: first * wave,
+      to: min(first * wave + wave, placed_ones.len()),
+    ) {
+      name := shown_name(walk, placed)
+      wanted := match selector {
+        Some(text) => name == text
+          || name.ends_with("." + text)
+          || name.starts_with(text + "."),
+        None => true,
       }
-    }
-    mut callees_end := true
-    if wanted {
-      for callee in calls_of(mut walk, placed).named {
-        mut asking := [own_key]
-        if callee != own_key
-          && !ends_wholly(
-            mut walk,
-            ends: mut ended,
-            settings,
-            key: callee,
-            mut asking,
-            cap process,
-          ) {
-          callees_end = false
+      own_key := key_text(Key { module: placed.module, id: placed.function.id })
+      if wanted && placed.top.id == placed.function.id {
+        match placed.function.form {
+          Function { .. } => mut targets.push(
+            Target {
+              key: own_key,
+              name,
+              module: placed.module,
+              definition: placed.function,
+              foreign: false,
+            },
+          ),
+          _ => (),
         }
       }
-    }
-    standing := if wanted && keeps && !replaying {
-      kept_lines(
-        mut walk,
-        placed,
-        key: own_key,
-        kept: kept_definitions.get(own_key),
-        entries: kept_entries.get(own_key) or [],
-      )
-    } else {
-      None
-    }
-    match standing {
-      Some(as_kept) => {
-        kept := with_the_end(lines: as_kept, callees_end)
-        for line in kept {
-          mut lines.push(line)
+      mut callees_end := true
+      if wanted {
+        for callee in calls_of(mut walk, placed).named {
+          mut asking := [own_key]
+          if callee != own_key
+            && !ends_wholly(
+              mut walk,
+              ends: mut ended,
+              settings,
+              key: callee,
+              mut asking,
+              cap process,
+            ) {
+            callees_end = false
+          }
         }
-        reused += kept.len()
-        text := report(kept)
-        for position in 0..text.len().saturating_sub(1) {
-          say(
-            quiet,
-            cap console,
-            line: text[position].replace(old_: own_key, new: name),
+      }
+      standing := if wanted && keeps && !replaying {
+        kept_lines(
+          mut walk,
+          placed,
+          key: own_key,
+          kept: kept_definitions.get(own_key),
+          entries: kept_entries.get(own_key) or [],
+        )
+      } else {
+        None
+      }
+      match standing {
+        Some(as_kept) => {
+          mut pending.push(
+            Pending {
+              placed,
+              name,
+              own_key,
+              kept: as_kept,
+              stated: [],
+              terms: empty_terms(),
+              cache: empty_cache(prover_version()),
+              callees_end,
+              gaps: Dict {},
+              soft: Dict {},
+              depends: Dict {},
+              code: "",
+              stamp: "",
+              scripts: [],
+              started: 0,
+              walked: 0,
+            },
           )
-        }
+          continue
+        },
+        None => (),
+      }
+      if !wanted {
         continue
-      },
-      None => (),
-    }
-    if wanted {
+      }
       started := if timed {
         milliseconds(cap process)
       } else {
@@ -522,7 +652,8 @@ pub fn verify_packages(
         verdicts: kept_entries.get(own_key) or [],
         definitions: [],
       }
-      stated: []Stated = walk.stated
+      stated := walk.stated
+      mut scripts: []String = []
       if given.contains("--scripts") {
         for asked in stated {
           mut store := walk.logic.terms
@@ -531,15 +662,11 @@ pub fn verify_packages(
             facts: asked.obligation.facts,
             goal: asked.obligation.goal,
           ) {
-            Ok(assertions) => say(
-              quiet,
-              cap console,
-              line: f"; {name} node {asked.obligation.node}\n{script(terms: store, assertions)}",
+            Ok(assertions) => mut scripts.push(
+              f"; {name} node {asked.obligation.node}\n{script(terms: store, assertions)}",
             ),
-            Err(_) => say(
-              quiet,
-              cap console,
-              line: f"; {name} node {asked.obligation.node}: no script",
+            Err(_) => mut scripts.push(
+              f"; {name} node {asked.obligation.node}: no script",
             ),
           }
         }
@@ -549,14 +676,65 @@ pub fn verify_packages(
       } else {
         0
       }
-      reached := verify_stated(
-        settings,
-        terms: mut walk.logic.terms,
-        mut cache,
-        stated,
-        callees_end,
-        cap process,
+      mut pending.push(
+        Pending {
+          placed,
+          name,
+          own_key,
+          kept: None,
+          stated,
+          terms: walk.logic.terms,
+          cache,
+          callees_end,
+          gaps: walk.gaps,
+          soft: walk.soft,
+          depends: walk.depends,
+          code: walk.code,
+          stamp: walk.stamp,
+          scripts,
+          started,
+          walked,
+        },
       )
+    }
+    decided_all := decide_pending(settings, pending, workers, cap process)
+    for at in 0..pending.len() {
+      item := pending.get(at) or continue
+      reached := decided_all.get(at) or []
+      placed := item.placed
+      name := item.name
+      own_key := item.own_key
+      match item.kept {
+        Some(as_kept) => {
+          kept := with_the_end(lines: as_kept, callees_end: item.callees_end)
+          for line in kept {
+            mut lines.push(line)
+          }
+          reused += kept.len()
+          text := report(kept)
+          for position in 0..text.len().saturating_sub(1) {
+            say(
+              quiet,
+              cap console,
+              line: text[position].replace(old_: own_key, new: name),
+            )
+          }
+          continue
+        },
+        None => (),
+      }
+      for written in item.scripts {
+        say(quiet, cap console, line: written)
+      }
+      stated := item.stated
+      started := item.started
+      walked := item.walked
+      walk.logic.terms = item.terms
+      walk.gaps = item.gaps
+      walk.soft = item.soft
+      walk.depends = item.depends
+      walk.code = item.code
+      walk.stamp = item.stamp
       mut decided: []Line = []
       mut asked_at: usize = 0
       for line in reached {
