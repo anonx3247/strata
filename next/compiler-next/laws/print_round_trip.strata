@@ -139,7 +139,11 @@ fn context_of(texts: []Source, problem: String) -> []String {
   for source in texts {
     if join(parts: source.path, separator: ".") == module {
       lines := source.text.split("\n")
-      return [f"    {line}| {lines.get(wrap_usize(line - 1)) or ""}"]
+      shown := match usize(line - 1) {
+        Ok(place) => lines.get(place) or "",
+        Err(_) => "",
+      }
+      return [f"    {line}| {shown}"]
     }
   }
   []

@@ -1865,17 +1865,17 @@ fn value_inside(
       ) or { return unsupported("a text with no `String` in core") }
       _ := named_type(mut t, key: string_key)!
       mut bytes := call(function: "empty", arguments: [Name("Integer")])
-      mut position := text.byte_len().to_int() - 1
-      while position >= 0 {
+      mut position := text.byte_len()
+      while position > 0 {
+        position -= 1
         bytes = call(
           function: "prepend",
           arguments: [
             Name("Integer"),
-            Number(Int(text.byte_at(wrap_usize(position)))),
+            Number(Int(text.byte_at(position))),
             bytes,
           ],
         )
-        position -= 1
       }
       call(function: "String.of", arguments: [bytes])
     },
@@ -1967,8 +1967,7 @@ fn value_inside(
           Some(FunctionEntry { home }) => {
             layouts := function_layouts(home.top)
             shapes := interfaces(home.top)
-            if home.method < layouts.len().to_int()
-              && home.method < shapes.len().to_int() {
+            if home.method < layouts.len() && home.method < shapes.len() {
               shape := shapes[home.method]
               generics := match home.top.form {
                 Impl { type_parameters: outer, .. } => outer
@@ -5301,8 +5300,7 @@ fn function_made(mut t: Translator, key: Key) -> String ! ProofError {
   note_read(mut t, key: Key { module: home.module, id: home.top.id })
   layouts := function_layouts(home.top)
   shapes := interfaces(home.top)
-  if home.method >= layouts.len().to_int()
-    || home.method >= shapes.len().to_int() {
+  if home.method >= layouts.len() || home.method >= shapes.len() {
     return unsupported(f"the method `{name}`")
   }
   layout := layouts[home.method]

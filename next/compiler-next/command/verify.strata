@@ -477,7 +477,7 @@ pub fn verify_packages(
         }
         reused += kept.len()
         text := report(kept)
-        for position in 0..text.len().to_int() - 1 {
+        for position in 0..text.len().saturating_sub(1) {
           console.print(text[position].replace(old_: own_key, new: name))
         }
         continue
@@ -671,13 +671,13 @@ pub fn verify_packages(
         mut lines.push(line)
       }
       text := report(decided)
-      for position in 0..text.len().to_int() - 1 {
+      for position in 0..text.len().saturating_sub(1) {
         shown := text[position].replace(
           old_: key_text(Key { module: placed.module, id: placed.function.id }),
           new: name,
         )
         if json {
-          node := match decided.get(wrap_usize(position)) {
+          node := match decided.get(position) {
             Some(line) => line.node,
             None => 0,
           }

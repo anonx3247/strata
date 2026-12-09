@@ -135,8 +135,11 @@ fn word(mut state: State) -> String {
   mut text := ""
   mut at := 0
   while at < count {
-    place := below(mut state, bound: 8)
-    text += letters.slice(from: wrap_usize(place), to: wrap_usize(place + 1))
+    place := match usize(below(mut state, bound: 8)) {
+      Ok(place) => place,
+      Err(_) => 0,
+    }
+    text += letters.slice(from: place, to: place + 1)
     at += 1
   }
   text
@@ -237,10 +240,13 @@ fn made(
   deeper := place.depth + 1
   match type_.form {
     SumType { members } => {
-      pick := below(mut state, bound: members.len().max(1).to_int())
-      chosen := members.get(wrap_usize(pick)) or {
-        return "a sum with no member"
+      pick := match usize(
+        below(mut state, bound: members.len().max(1).to_int()),
+      ) {
+        Ok(pick) => pick,
+        Err(_) => 0,
       }
+      chosen := members.get(pick) or { return "a sum with no member" }
       made(
         context,
         type_: chosen,
@@ -437,9 +443,9 @@ fn head_of(definition: Definition) -> Head ! String {
 /// The arguments that pass each parameter its value: `name: value`, or the value alone for a `_name`.
 fn passed(names, values: []String) -> String {
   mut texts: []String = []
-  mut at := 0
+  mut at: usize = 0
   for name in names {
-    value := values.get(wrap_usize(at)) or name
+    value := values.get(at) or name
     if name.starts_with("_") {
       mut texts.push(value)
     } else {
