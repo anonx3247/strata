@@ -12809,7 +12809,8 @@ fn outside_width(
   value: ValueIndex,
   width: usize,
   signed: Bool,
-) -> ValueIndex {
+) -> ValueIndex
+  requires width >= 1 {
   limit := constant_like(mut f, value: 2 ** Int(width), like: value)
   moved := if signed {
     half := constant_like(mut f, value: 2 ** Int(width - 1), like: value)

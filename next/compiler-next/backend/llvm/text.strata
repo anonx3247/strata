@@ -131,7 +131,7 @@ fn named(_index: ValueIndex, names: []String) -> String {
   }
 }
 
-fn hex_digit(_value: usize) -> String {
+fn hex_digit(_value: usize where it < 16) -> String {
   "0123456789ABCDEF".slice(from: _value, to: _value + 1)
 }
 
@@ -998,7 +998,8 @@ fn scalar_size(_scalar: CScalar) -> usize where it >= 1 {
 }
 
 /// `_offset` rounded up to a multiple of `alignment`.
-fn rounded_up(_offset: usize, alignment: usize where it >= 1) -> usize {
+fn rounded_up(_offset: usize, alignment: usize where it >= 1) -> usize
+  requires _offset.to_int() + alignment.to_int() <= 18446744073709551616 {
   (_offset + alignment - 1) / alignment * alignment
 }
 

@@ -144,7 +144,8 @@ pub fn start(_tokens: []Token, source: String) -> Parser {
 /// Whether the newline at `index` is kept by the lexer only to say that the
 /// comment after it starts a line of its own: comment lines follow it, and
 /// the newline after the last of them was dropped (section 1.10).
-fn only_before_comments(tokens: []Token, index: usize) -> Bool {
+fn only_before_comments(tokens: []Token, index: usize) -> Bool
+  requires index < tokens.len() {
   mut next := index + 1
   mut comments := 0
   while next < tokens.len() {
@@ -506,7 +507,8 @@ pub fn at_newline(_p: Parser) -> Bool {
 
 /// Reads the first item after the bracket at token `open`, up to its `,`, its
 /// line break or the closing bracket.
-pub fn first_item(p: Parser, open: usize) -> FirstItem {
+pub fn first_item(p: Parser, open: usize) -> FirstItem
+  requires open < p.tokens.len() {
   mut depth := 0
   mut index := open + 1
   mut arrow := false
