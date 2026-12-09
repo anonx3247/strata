@@ -461,6 +461,8 @@ type Lowering = {
   tagged: Set[String],
   /// The record definitions found so far held inline (`inline_record`) where a sum or a contract value reads their tag: lowering runs again with them `tagged`.
   needs_tag: Set[String],
+  /// The layouts of the functions of each top-level definition asked so far, by the definition's key.
+  layouts: Dict[Key, []FunctionLayout] = Dict {},
 }
 
 fn report(mut l: Lowering, message: String) {
@@ -855,7 +857,7 @@ fn find_kind(mut l: Lowering, type_: Expression) -> Kind {
       },
       _ => Plain,
     },
-    None => if l.index.impls.contains(key_text(key)) {
+    None => if l.index.impls.contains(key) {
       released_kind(mut l, type_)
     } else {
       Plain
@@ -2543,8 +2545,18 @@ fn interface_at(_home: Home) -> Interface? {
   callable_interfaces(_home.top).get(_home.method)
 }
 
-fn layout_at(_home: Home) -> FunctionLayout? {
-  function_layouts(_home.top).get(_home.method)
+/// The layout of the function at `home`: its top-level definition's layouts are made once per lowering.
+fn layout_at(mut l: Lowering, home: Home) -> FunctionLayout? {
+  top := Key { module: home.module, id: home.top.id }
+  layouts := match l.layouts.get(top) {
+    Some(known) => known,
+    None => {
+      made := function_layouts(home.top)
+      mut l.layouts.insert(key: top, value: made)
+      made
+    },
+  }
+  layouts.get(home.method)
 }
 
 /// The type arguments in the order of the callee's type parameters: what `found` holds for each, or the unknown type.
@@ -2983,7 +2995,7 @@ fn lower_dynamic_instance(
     operation: WriteSlot { slot: result_slot, value: nothing_value },
   )
   end_block(b: mut f.builder, end: Jump(exit_block), next: real)
-  for candidate in l.index.impls.get(key_text(implemented)) or [] {
+  for candidate in l.index.impls.get(implemented) or [] {
     subject := substituted(bindings: Dict {}, type_: candidate.target)
     note_tagged(mut l, type_: subject)
     for tag in tags_of(index: l.index, type_: subject) {
@@ -3124,7 +3136,7 @@ fn capability_value(
 ) -> ValueIndex {
   match head_key(type_) {
     Some(key) => {
-      for candidate in l.index.impls.get(key_text(key)) or [] {
+      for candidate in l.index.impls.get(key) or [] {
         match head_key(candidate.target) {
           Some(target) => {
             if l.index.giving.contains(target.module.package) {
@@ -3153,22 +3165,14 @@ fn test_capability(
   type_: Expression,
 ) -> ValueIndex {
   asked := match head_key(type_) {
-    Some(key) => key_text(key),
-    None => "",
+    Some(key) => key,
+    None => return constant(b: mut f.builder, value: mock_tag()),
   }
-  files := match l.index.named.get("std:fs.Files") {
-    Some(key) => key_text(key),
-    None => "none",
-  }
-  clock := match l.index.named.get("std:time.Clock") {
-    Some(key) => key_text(key),
-    None => "none",
-  }
-  if asked == files {
+  if l.index.named.get("std:fs.Files") == Some(asked) {
     _ := foreign_call(mut l, mut f, symbol: "strata_test_folder", arguments: [])
     return capability_value(mut l, mut f, type_)
   }
-  if asked == clock {
+  if l.index.named.get("std:time.Clock") == Some(asked) {
     for candidate in l.index.impls.get(asked) or [] {
       match head_key(candidate.target) {
         Some(target) => {
@@ -3567,7 +3571,7 @@ fn default_method(
                   ContractMethodEntry { home, has_body, .. } => {
                     if has_body {
                       mut arguments := [subject] + contract_arguments
-                      match layout_at(home) {
+                      match layout_at(mut l, home) {
                         Some(layout) => {
                           while arguments.len() < layout.type_parameters.len() {
                             mut arguments.push(unknown_type())
@@ -3627,7 +3631,7 @@ fn call_method(
 
 /// Whether an impl of the contract is for the type `subject`.
 fn has_impl(l: Lowering, implemented: Key, subject: Expression) -> Bool {
-  for candidate in l.index.impls.get(key_text(implemented)) or [] {
+  for candidate in l.index.impls.get(implemented) or [] {
     nodes := impl_type_parameters(candidate.home.top)
     mut found: Dict[usize, Expression] = Dict {}
     bind_type_parameters(
@@ -3652,7 +3656,7 @@ fn method_target(
   given: Expression,
 ) -> MethodTarget {
   subject := without_names(index: l.index, type_: given)
-  for candidate in l.index.impls.get(key_text(implemented)) or [] {
+  for candidate in l.index.impls.get(implemented) or [] {
     nodes := impl_type_parameters(candidate.home.top)
     mut found: Dict[usize, Expression] = Dict {}
     bind_type_parameters(
@@ -3669,7 +3673,7 @@ fn method_target(
           Some(entry) => match entry {
             FunctionEntry { home } => {
               mut arguments := arguments_in_order(nodes, found)
-              match layout_at(home) {
+              match layout_at(mut l, home) {
                 Some(layout) => {
                   while arguments.len() < layout.type_parameters.len() {
                     mut arguments.push(unknown_type())
@@ -5573,7 +5577,7 @@ fn function_value(
   match interface_at(home) {
     Some(interface) => {
       count = interface.parameters.len()
-      match layout_at(home) {
+      match layout_at(mut l, home) {
         Some(layout) => {
           nodes = layout.type_parameters
           match concrete(l, type_: expression.type_).form {
@@ -7962,7 +7966,7 @@ fn lower_function_call(
       return skip_type(mut l, mut f, expression)
     },
   }
-  layout := match layout_at(home) {
+  layout := match layout_at(mut l, home) {
     Some(found) => found,
     None => {
       return skip_type(mut l, mut f, expression)
@@ -8896,7 +8900,7 @@ fn closes_resource(l: Lowering, home: Home) -> Bool {
     module: "resource",
     name: "Resource",
   ) or { return false }
-  for candidate in l.index.impls.get(key_text(resource)) or [] {
+  for candidate in l.index.impls.get(resource) or [] {
     match candidate.methods.get("close") {
       Some(method) => match entry_of(index: l.index, key: method) {
         Some(entry) => match entry {
@@ -9363,20 +9367,25 @@ fn lower_for(
   end_block(b: mut f.builder, end: Jump(head), next: after)
 }
 
+/// The key of the function or method a home holds.
+fn function_key(home: Home) -> Key {
+  Key {
+    module: home.module,
+    id: match home.top.form {
+      Impl { methods, .. } => match methods.get(home.method) {
+        Some(method) => method.id,
+        None => home.top.id,
+      },
+      _ => home.top.id,
+    },
+  }
+}
+
 fn enter(mut l: Lowering, instance: Instance) {
   l.module = instance.home.module
   l.source = l.index.modules.get(module_text(instance.home.module)) or l.source
   l.definition = instance.home.top.id
-  l.function = key_text(Key {
-    module: instance.home.module,
-    id: match instance.home.top.form {
-      Impl { methods, .. } => match methods.get(instance.home.method) {
-        Some(method) => method.id,
-        None => instance.home.top.id,
-      },
-      _ => instance.home.top.id,
-    },
-  })
+  l.function = key_text(function_key(home: instance.home))
   l.next = 0
   l.bindings = Dict {}
   l.self_type = unknown_type()
@@ -9416,7 +9425,7 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
       return report(mut l, message: "a function whose definition was not found")
     },
   }
-  layout := match layout_at(instance.home) {
+  layout := match layout_at(mut l, home: instance.home) {
     Some(found) => found,
     None => {
       return report(mut l, message: "a function whose layout was not found")
@@ -9524,7 +9533,9 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
         if checked && !clause.assumed_ {
           l.next = layout.contracts.get(position) or 0
           tested := lower_expression(mut l, mut f, expression: condition)
-          name := l.index.names.get(l.function) or instance.name
+          name := l.index.names.get(
+            function_key(home: instance.home),
+          ) or instance.name
           check(
             mut l,
             mut f,
@@ -10200,13 +10211,13 @@ fn lower_release_instance(
   value := kept(mut f, value: 0)
   is_contract := match head_key(subject) {
     Some(key) => entry_of(index: l.index, key) is None
-      && l.index.impls.contains(key_text(key)),
+      && l.index.impls.contains(key),
     None => false,
   }
   if is_contract {
     match head_key(subject) {
       Some(key) => {
-        for candidate in l.index.impls.get(key_text(key)) or [] {
+        for candidate in l.index.impls.get(key) or [] {
           target := substituted(bindings: Dict {}, type_: candidate.target)
           match kind_of(mut l, given: target) {
             Counted { release } => {
@@ -10417,13 +10428,13 @@ fn lower_copy_instance(
   effect(b: mut f.builder, operation: WriteSlot { slot, value: 0 })
   is_contract := match head_key(subject) {
     Some(key) => entry_of(index: l.index, key) is None
-      && l.index.impls.contains(key_text(key)),
+      && l.index.impls.contains(key),
     None => false,
   }
   if is_contract {
     match head_key(subject) {
       Some(key) => {
-        for candidate in l.index.impls.get(key_text(key)) or [] {
+        for candidate in l.index.impls.get(key) or [] {
           target := substituted(bindings: Dict {}, type_: candidate.target)
           match kind_of(mut l, given: target) {
             Counted { release } => {
@@ -10680,13 +10691,13 @@ fn lower_input_walk_instance(
   effect(b: mut f.builder, operation: WriteSlot { slot, value: 0 })
   is_contract := match head_key(subject) {
     Some(key) => entry_of(index: l.index, key) is None
-      && l.index.impls.contains(key_text(key)),
+      && l.index.impls.contains(key),
     None => false,
   }
   if is_contract {
     match head_key(subject) {
       Some(key) => {
-        for candidate in l.index.impls.get(key_text(key)) or [] {
+        for candidate in l.index.impls.get(key) or [] {
           target := substituted(bindings: Dict {}, type_: candidate.target)
           match kind_of(mut l, given: target) {
             Counted { release } => {
@@ -11398,8 +11409,7 @@ fn shareable(mut l: Lowering, release: String, mut seen: []String) -> Bool {
   }
   match head_key(subject) {
     Some(key) => {
-      if entry_of(index: l.index, key) is None
-        && l.index.impls.contains(key_text(key)) {
+      if entry_of(index: l.index, key) is None && l.index.impls.contains(key) {
         return false
       }
     },

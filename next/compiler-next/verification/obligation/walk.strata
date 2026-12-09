@@ -990,15 +990,18 @@ pub fn current_hash(mut walk: Walk, origin: String) -> String {
       None => "gone",
     }
   } else if origin.starts_with("type:") {
-    match walk.logic.index.entries.get(
+    match lower_index.key_of_text(
       origin.slice(from: 5, to: origin.byte_len()),
     ) {
-      Some(lower_index.TypeEntry { module, definition, .. }) => hashes_of(
-        mut walk,
-        module,
-        top: definition,
-      ).1,
-      _ => "gone",
+      Some(key) => match walk.logic.index.entries.get(key) {
+        Some(lower_index.TypeEntry { module, definition, .. }) => hashes_of(
+          mut walk,
+          module,
+          top: definition,
+        ).1,
+        _ => "gone",
+      },
+      None => "gone",
     }
   } else if origin.starts_with("definition:") {
     match walk.tops.get(origin.slice(from: 11, to: origin.byte_len())) {
@@ -1636,7 +1639,7 @@ pub fn calls_of(mut walk: Walk, placed: Placed) -> Calls {
 
 /// What a trait method of a key stands for in a call through a bound or a trait value: each impl's method of its name, and what its default body calls. None for a key that names no trait method.
 pub fn trait_method_calls(mut walk: Walk, key: String) -> Calls? {
-  match walk.logic.index.entries.get(key) {
+  match walk.logic.index.entries.get(lower_index.key_of_text(key)?) {
     Some(ContractMethodEntry { implemented, name: method_name, home, .. }) => {
       list_impl_methods(mut walk)
       mut calls := Calls {
