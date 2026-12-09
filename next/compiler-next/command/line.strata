@@ -652,7 +652,11 @@ pub fn normal_path(_path: String) -> String {
 /// The packages a command's folder is read against, and the folder's own
 /// name when it is core's or std's (they have no strata.toml yet): nothing
 /// for core, core for std, both for any other.
-pub type Around = { pub name: String?, pub packages: []Package }
+pub type Around = {
+  pub name: String?,
+  pub packages: []Package,
+  pub dependencies: Dependencies?,
+}
 
 pub fn load_around(
   options: Options,
@@ -663,22 +667,26 @@ pub fn load_around(
     process.variable("NEXT_CORE") or "next/core"
   }
   if same_folder(left: options.folder, right: core_folder) {
-    return Around { name: "core", packages: [] }
+    return Around { name: "core", packages: [], dependencies: None }
   }
-  core := load_package(
-    folder: core_folder,
-    name: "core",
-    dependencies: [],
-    cap disk,
-  )!
   std_folder := options.std or {
     process.variable("NEXT_STD") or beside(path: core_folder, name: "std")
   }
   if same_folder(left: options.folder, right: std_folder) {
-    return Around { name: "std", packages: [core.package] }
+    core := load_package(
+      folder: core_folder,
+      name: "core",
+      dependencies: [],
+      cap disk,
+    )!
+    return Around { name: "std", packages: [core.package], dependencies: None }
   }
   dependencies := load_dependencies(options, cap disk, cap process)!
-  Around { name: None, packages: dependencies.direct }
+  Around {
+    name: None,
+    packages: dependencies.direct,
+    dependencies: dependencies,
+  }
 }
 
 /// Whether two paths name one folder, a `/` at the end apart.
@@ -714,7 +722,9 @@ pub fn load(
       files: [program.loaded.files],
     }
   }
-  dependencies := load_dependencies(options, cap disk, cap process)!
+  dependencies := around.dependencies or {
+    load_dependencies(options, cap disk, cap process)!
+  }
   program := load_current(
     folder: options.folder,
     name: None,
