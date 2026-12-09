@@ -1176,58 +1176,81 @@ fn type_claims(
       Some(kind) => {
         mut claims.push(range_claim(mut walk, kind, value))
       },
-      None => (),
+      None => match head_key(type_) {
+        Some(key) => {
+          for claim in named_refinement_claims(mut walk, mut frame, key, value) {
+            mut claims.push(claim)
+          }
+        },
+        None => (),
+      },
     },
     Global { key } => {
       match machine_integer(index: walk.logic.index, type_) {
         Some(kind) => {
           mut claims.push(range_claim(mut walk, kind, value))
         },
-        None => match type_definition_of(index: walk.logic.index, key) {
-          Some(definition) => match definition.form {
-            TypeDefinition { type_parameters, value: value_, .. } => match value_.form {
-              Refinement { .. } => {
-                mut start_: usize = 0
-                for type_parameter in type_parameters {
-                  start_ += size(TypeParameterNode(type_parameter))
-                }
-                name := key_text(key)
-                stamp := interface_stamp(mut walk, key: name)
-                mut inner := frame_for(
-                  caller: frame,
-                  module: key.module,
-                  name,
-                  origin: TypeFrame { refined: name },
-                  stamp,
-                  at: 0,
-                )
-                for claim in type_claims(
-                  mut walk,
-                  frame: mut inner,
-                  type_: value_,
-                  start: start_,
-                  value,
-                ) {
-                  mut claims.push((
-                    if claim.2 {
-                      claim.0
-                    } else {
-                      TypeRefinement { refined: name }
-                    },
-                    claim.1,
-                    claim.2,
-                  ))
-                }
-              },
-              _ => (),
-            },
-            _ => (),
-          },
-          None => (),
+        None => {
+          for claim in named_refinement_claims(mut walk, mut frame, key, value) {
+            mut claims.push(claim)
+          }
         },
       }
     },
     _ => (),
+  }
+  claims
+}
+
+/// What a named type's own refinement (`type T = U where …`, generic or not) says of a value, as claims of `type_claims`.
+fn named_refinement_claims(
+  mut walk: Walk,
+  mut frame: Frame,
+  key: Key,
+  value: Int,
+) -> [](Origin, Int, Bool) {
+  mut claims: [](Origin, Int, Bool) = []
+  match type_definition_of(index: walk.logic.index, key) {
+    Some(definition) => match definition.form {
+      TypeDefinition { type_parameters, value: value_, .. } => match value_.form {
+        Refinement { .. } => {
+          mut start_: usize = 0
+          for type_parameter in type_parameters {
+            start_ += size(TypeParameterNode(type_parameter))
+          }
+          name := key_text(key)
+          stamp := interface_stamp(mut walk, key: name)
+          mut inner := frame_for(
+            caller: frame,
+            module: key.module,
+            name,
+            origin: TypeFrame { refined: name },
+            stamp,
+            at: 0,
+          )
+          for claim in type_claims(
+            mut walk,
+            frame: mut inner,
+            type_: value_,
+            start: start_,
+            value,
+          ) {
+            mut claims.push((
+              if claim.2 {
+                claim.0
+              } else {
+                TypeRefinement { refined: name }
+              },
+              claim.1,
+              claim.2,
+            ))
+          }
+        },
+        _ => (),
+      },
+      _ => (),
+    },
+    None => (),
   }
   claims
 }
@@ -2165,7 +2188,23 @@ fn eval_call(
           arguments: values,
           result: result_sort,
         ) {
-          Some(term) => return term,
+          Some(term) => {
+            mut walk.gaps.insert(
+              key: term,
+              value: f"the result of {primitive}, known by its contract alone",
+            )
+            match expression.type_ {
+              Some(declared) => take_type_facts(
+                mut walk,
+                mut frame,
+                type_: declared,
+                start: None,
+                value: term,
+              ),
+              None => (),
+            }
+            return term
+          },
           None => (),
         }
       }
@@ -3532,18 +3571,18 @@ fn eval(
   }
 }
 
-/// The facts of `record.field = value` on a list (`list_field`): the list `after` has `value` as that field and the other field of `before`.
+/// The facts of `record.field = assigned` on a list (`list_field`), `value` the term of `assigned`: the list `after` has `value` as that field and the other field of `before`.
 fn list_field_set(
   mut walk: Walk,
   mut frame: Frame,
   record: Expression,
   field: Key,
+  assigned: Expression,
   before, after, value: Int,
   node: usize?,
 ) {
-  name := name_of(index: walk.logic.index, key: field)
-  set := list_field(mut walk, frame, record, field, whole: after, expression: record, node)
-  if name.ends_with("length") {
+  set := list_field(mut walk, frame, record, field, whole: after, expression: assigned, node)
+  if machine_integer_of(walk, expression: assigned) is Some(_) {
     take_list_equal(mut walk, mut frame, left: set, right: value)
     buffer_after := list_buffer(mut walk, frame, record, whole: after)
     buffer_before := list_buffer(mut walk, frame, record, whole: before)
@@ -3576,12 +3615,14 @@ fn list_field_set(
 
 /// The buffer of a list (`list_field`), of the integer sort.
 fn list_buffer(mut walk: Walk, frame: Frame, record: Expression, whole: Int) -> Int {
-  applied(
+  buffer := applied(
     mut walk,
     callee: "core.collections.List.buffer",
     arguments: [whole],
     result: IntegerSort,
-  ) or walk.yes
+  ) or { return walk.yes }
+  mut walk.gaps.insert(key: buffer, value: "the buffer of a list, known by the list's type alone")
+  buffer
 }
 
 /// The fact `left == right`, of a list's fields.
@@ -3591,11 +3632,12 @@ fn take_list_equal(mut walk: Walk, mut frame: Frame, left, right: Int) {
     operator: smt_terms.Equal,
     arguments: [left, right],
   ) except walk.yes
+  code := frame.code
   take_fact(
     mut walk,
     mut frame,
     origin: EncodingAxiom { axiom: "a list's fields" },
-    stamp: "",
+    stamp: code,
     term: equal,
   )
 }
@@ -3635,18 +3677,19 @@ fn list_made(
       operator: smt_terms.Equal,
       arguments: [read, part],
     ) except walk.yes
+    code := frame.code
     take_fact(
       mut walk,
       mut frame,
       origin: EncodingAxiom { axiom: "a list's fields" },
-      stamp: "",
+      stamp: code,
       term: equal,
     )
   }
   made_list
 }
 
-/// A field of a list, whose values are sequences in the logic: `length` is the sequence's length, `buffer` a function of the sequence to the integers (one term for each list). The unknown of its node for any other record without a datatype.
+/// A field of a list, whose values are sequences in the logic: `length` (the field of an integer type, as `expression` is) is the sequence's length, `buffer` a function of the sequence to the integers (one term for each list). The unknown of its node for any other record without a datatype.
 fn list_field(
   mut walk: Walk,
   frame: Frame,
@@ -3663,8 +3706,7 @@ fn list_field(
   if !is_list {
     return unread(mut walk, frame, expression, node, role: "field")
   }
-  name := name_of(index: walk.logic.index, key: field)
-  if name.ends_with("length") {
+  if machine_integer_of(walk, expression) is Some(_) {
     return made(
       mut walk,
       frame,
@@ -3800,6 +3842,7 @@ fn run(mut walk: Walk, mut frame: Frame, statement: Statement, start: usize?) {
             Some(current) => {
               sort := sort_at(walk, term: current)
               after := fresh(mut walk, frame, node, role: "assigned", sort)
+              mut walk.gaps.insert(key: after, value: "a value changed in part, known by the parts written")
               match place.form {
                 FieldAccess { record, field } => if (record.form is Local { .. })
                   && (sort is SequenceSort { .. }) {
@@ -3808,6 +3851,7 @@ fn run(mut walk: Walk, mut frame: Frame, statement: Statement, start: usize?) {
                     mut frame,
                     record,
                     field,
+                    assigned: value,
                     before: current,
                     after,
                     value: term,
