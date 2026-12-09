@@ -32,7 +32,8 @@ type Definition =
       target: Expression,
       models: List[ModelValue],
       laws: List[LawProof],
-      derived: Option[Key],
+      derived_: Option[Key],
+      for_derives: Bool,
       methods: List[Definition.Function],
     }
   | Test { parameters: List[Parameter], body: Expression }

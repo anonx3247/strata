@@ -46,6 +46,7 @@ use elaborate.world.{
   substitute,
   Bound,
   PresentBound,
+  DeriveBound,
 }
 use elaborate.builtin_keys.{CoreKeys, integer_type}
 use elaborate.value_arguments.{left_out, is_left_out}
@@ -534,8 +535,8 @@ pub fn unify(
   }
 }
 
-/// Whether each value parameter that is not optional (`PresentBound`) takes a value given, not an optional parameter's argument left out (SPEC.md 6.7).
-pub fn values_present(
+/// Whether an impl's type arguments are ones it takes beyond unifying (SPEC.md 6.6, 6.7): a value parameter that is not optional (`PresentBound`) takes a value given, not an optional parameter's argument left out; the type parameter of a `derived impl` (`DeriveBound`) a type that derives its contract, or one not known yet.
+pub fn instance_allowed(
   solver: Solver,
   world: World,
   core: CoreKeys,
@@ -544,20 +545,41 @@ pub fn values_present(
 ) -> Bool {
   mut index: usize = 0
   for of_parameter in bounds {
-    if of_parameter.any(bound -> bound is PresentBound) {
-      match arguments.get(index) {
-        Some(argument) => if is_left_out(
-          core,
-          declared: head(solver, world, declared: argument),
-        ) {
-          return false
-        },
-        None => (),
-      }
+    match arguments.get(index) {
+      Some(argument) => {
+        argument_head := head(solver, world, declared: argument)
+        for bound in of_parameter {
+          match bound {
+            PresentBound => if is_left_out(core, declared: argument_head) {
+              return false
+            },
+            DeriveBound { contract_: derived_contract } => if !derives(
+              world,
+              declared: argument_head,
+              contract_key: derived_contract,
+            ) {
+              return false
+            },
+            _ => (),
+          }
+        }
+      },
+      None => (),
     }
     index += 1
   }
   true
+}
+
+/// Whether a type derives a contract (`derive C for`, SPEC.md 6.6): a named type that does, or a type not known yet.
+pub fn derives(world: World, declared: Type, contract_key: Key) -> Bool {
+  match declared {
+    TypeNamed { key, .. } => (world.derives.get(key) or []).contains(
+      contract_key,
+    ),
+    TypeVariable { .. } => true,
+    _ => false,
+  }
 }
 
 /// A named type's arguments made `length` long with the arguments of optional value parameters left out (`left_out`, SPEC.md 6.7): `Array[s64]` unifies with `Array[s64, None]`.
@@ -792,7 +814,7 @@ pub fn implements(
             instantiation,
             wanted: wanted_arguments,
           )
-          && values_present(
+          && instance_allowed(
             solver: trial,
             world,
             core,

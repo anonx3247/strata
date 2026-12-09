@@ -398,6 +398,8 @@ pub type WrittenDefinitionForm =
     pub target: WrittenExpression,
     pub models: []WrittenModelValue,
     pub laws: []WrittenLawProof,
+    /// Written `derived impl` (SPEC.md 6.6).
+    pub for_derives: Bool,
     pub methods: []WrittenDefinition,
   }
   | WrittenTest {

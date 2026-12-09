@@ -62,6 +62,7 @@ pub type KeywordName =
   | KeywordAs
   | KeywordMock
   | KeywordDerive
+  | KeywordDerived
   | KeywordWith
   | KeywordBlocking
   | KeywordPure
@@ -186,6 +187,7 @@ pub fn keyword_text(_word: KeywordName) -> String {
     KeywordAs => "as",
     KeywordMock => "mock",
     KeywordDerive => "derive",
+    KeywordDerived => "derived",
     KeywordWith => "with",
     KeywordBlocking => "blocking",
     KeywordPure => "pure",
@@ -659,6 +661,12 @@ pub fn keyword_of(source: String, start, end: usize) -> KeywordName? {
   if size == 7 && first == 99 {
     if span_is(text: source, start, end, expected: "compute") {
       return KeywordCompute
+    }
+    return None
+  }
+  if size == 7 && first == 100 {
+    if span_is(text: source, start, end, expected: "derived") {
+      return KeywordDerived
     }
     return None
   }

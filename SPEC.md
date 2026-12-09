@@ -86,7 +86,7 @@ The keywords are reserved: none of them can be an identifier anywhere, including
 
 | group | keywords |
 |---|---|
-| definitions | `fn` `type` `distinct` `contract` `impl` `test` `example` `prints` `law` `lemma` `extern` `pub` `use` `as` `mock` `derive` `with` `blocking` `pure` `ghost` |
+| definitions | `fn` `type` `distinct` `contract` `impl` `test` `example` `prints` `law` `lemma` `extern` `pub` `use` `as` `mock` `derive` `derived` `with` `blocking` `pure` `ghost` |
 | bindings | `let` `global` `mut` `cap` `move` `defer` |
 | control | `if` `else` `match` `while` `for` `in` `loop` `return` `break` `continue` `assert` `dbg` `except` `or` |
 | values | `true` `false` `is` `self` `Self` `it` `old` |
@@ -470,8 +470,8 @@ extern c blocking fn sqlite3_step(statement: Statement) -> s32
   - **The result** is compared with `==`, so its type implements `Eq`.
   - **`=> prints text`** checks instead what the call writes to the console. The example takes exactly one `Console` parameter, in `with(…)`.
   - **Capabilities** an example needs are its parameters, in `with(…)`, mocked as a test's are (section 6.10).
-- `derive Tr for` before a definition derives `Tr` for it: the contract's module provides `fn derived(T: Type) -> Impl` (section 6.7), which `edit` runs and stores the impl it gives, shown as the `derive` line. std derives `Json`, `Toml` and `CommandLine`; any contract may provide one. Core's `Eq`, `Hash`, `Debug` and `Display` are built in and `Ord` has no impl outside core (section 6.6), so none of them is derived: `derive` of one is refused. The impl stores the derive it came from (`Impl.derived`), and the printer writes the `derive Tr for` line back above the type instead of the impl.
-- **Derives with exceptions.** `derive Tr for T { Member { … } => … }` keeps the arms written by hand, and `derived` fills in the members not written. The stored impl records which arms were written by hand. The printer writes the `derive` line with those arms and nothing else. A call that reaches a hand-written arm, or an impl that isn't the derived one, is marked by `view` and the editor, so the exceptions stay visible.
+- `derive Tr for` before a definition derives `Tr` for it (user, 2026-12-09): the contract's module provides a **`derived impl`**, a generic impl written once over a kind bound with `for f in t.fields` unrolled per type (section 6.7): `derived impl[T: Record] Json for T { … }`. Unlike a plain generic impl it applies only to the types that derive its contract, not to every type meeting its bound. It is checked and verified once, and compiled per type that derives it. There are no `Impl` values. std derives `Json`, `Toml` and `CommandLine`; any contract may provide one. Core's `Eq`, `Hash`, `Debug` and `Display` are built in and `Ord` has no impl outside core (section 6.6), so none of them is derived: `derive` of one is refused, as is `derive` of a contract with no `derived impl`. A type's own `impl Tr for T` beside its derive is two impls of one contract, refused. The derive is stored as an impl with no methods that names the contract it derives (`Impl.derived_`), and the printer writes the `derive Tr for` line back above the type instead of the impl; a `derived impl` is stored with `Impl.for_derives`.
+- **Derives with exceptions.** `derive Tr for T { Member { … } => … }` keeps the arms written by hand, and the `derived impl` fills in the members not written. The stored impl records which arms were written by hand. The printer writes the `derive` line with those arms and nothing else. A call that reaches a hand-written arm, or an impl that isn't the derived one, is marked by `view` and the editor, so the exceptions stay visible.
 - Repeated code is turned into an abstraction, never hidden by a view: text is the source, and there is no reader setting to fold code with (`fix --generalize`, section 14.3).
 - **Ghost state.** A contract may declare `ghost name: T`, state its implementations represent differently (a ledger's balances), and each impl gives it: `ghost name = e`. Contracts and laws may read ghost state; code may not. `ghost` is the one keyword for it: `model` is an ordinary name.
 - **Contract-level `ensures`** states a rule every `mut` method of the contract keeps, those an impl adds included: `ensures len(self.balances) >= old len(self.balances)`. A contract's `ghost` declarations and its own `ensures` come before its laws and methods; `parse` refuses one written after a method.
@@ -948,7 +948,8 @@ type Definition =
       target: Expression,
       models: List[ModelValue],
       laws: List[LawProof],
-      derived: Option[Key],
+      derived_: Option[Key],
+      for_derives: Bool,
       methods: List[Definition.Function],
     }
   | Test { parameters: List[Parameter], body: Expression }

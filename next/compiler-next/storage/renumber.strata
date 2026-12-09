@@ -562,7 +562,7 @@ fn rekeyed(
             methods,
           }
         },
-        Impl { type_parameters, contract_: implemented, target, models, laws, derived, methods } => {
+        Impl { type_parameters, contract_: implemented, target, models, laws, derived_, for_derives, methods } => {
           mut changed: []ModelValue = []
           for model in models {
             mut changed.push(
@@ -587,10 +587,11 @@ fn rekeyed(
             target,
             models: changed,
             laws: proofs,
-            derived: match derived {
+            derived_: match derived_ {
               Some(key) => new_key(key, maps),
               None => None,
             },
+            for_derives,
             methods,
           }
         },

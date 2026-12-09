@@ -101,6 +101,7 @@ use elaborate.world.{
   MemberBound,
   ConditionBound,
   PresentBound,
+  DeriveBound,
   ModelInfo,
 }
 use syntax.walk
@@ -475,7 +476,7 @@ fn read_definition(
         },
       )
     },
-    Impl { type_parameters, contract_: implemented, target, methods, .. } => {
+    Impl { type_parameters, contract_: implemented, target, methods, derived_, for_derives, .. } => {
       generics := type_parameters.len()
       outer := ReadContext {
         ...base,
@@ -501,6 +502,17 @@ fn read_definition(
         },
         None => (),
       }
+      match (derived_, target_type) {
+        (Some(contract_key), TypeNamed { key: type_key, .. }) => {
+          mut contracts := world.derives.get(type_key) or []
+          if !contracts.contains(contract_key) {
+            mut contracts.push(contract_key)
+          }
+          mut world.derives.insert(key: type_key, value: contracts)
+          return ()
+        },
+        _ => (),
+      }
       read := read_methods(
         mut world,
         context,
@@ -510,16 +522,32 @@ fn read_definition(
         methods,
         home: ImplMethod { implementation: key },
       )!
+      mut bounds := bounds_of(outer)!
+      match (implemented_key, target_type) {
+        (Some(contract_key), TypeGeneric { index }) => if for_derives {
+          match bounds.get(index) {
+            Some(of_parameter) => {
+              mut with_derive := of_parameter
+              mut with_derive.push(DeriveBound { contract_: contract_key })
+              bounds[index] = with_derive
+              ()
+            },
+            None => (),
+          }
+        },
+        _ => (),
+      }
       mut world.impls.push(
         ImplInfo {
           key,
           module: path,
           generics,
-          bounds: bounds_of(outer)!,
+          bounds,
           contract_: implemented_key,
           arguments,
           target: target_type,
           methods: read,
+          for_derives,
         },
       )
     },

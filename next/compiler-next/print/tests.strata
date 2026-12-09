@@ -1083,7 +1083,8 @@ test contracts_impls_tests_constants_and_externs {
       target: node(Global { key: own(105) }),
       models: [],
       laws: [],
-      derived: None,
+      derived_: None,
+      for_derives: false,
       methods: [
         method(
           id: 211,

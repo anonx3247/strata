@@ -1,0 +1,21 @@
+// expect: two impls of `Described` apply to one type
+contract Described {
+  fn described(self) -> String
+}
+
+derived impl[T: Record] Described for T {
+  fn described(self) -> String {
+    _ := self
+    "x"
+  }
+}
+
+derive Described for
+type Point = { x: s64 }
+
+impl Described for Point {
+  fn described(self) -> String {
+    _ := self
+    "y"
+  }
+}

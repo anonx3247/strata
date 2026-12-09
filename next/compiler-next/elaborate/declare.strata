@@ -1994,7 +1994,7 @@ fn impl_definition(
 ) -> Declared {
   mut jobs: []BodyJob = []
   match written.form {
-    WrittenImpl { type_parameters: written_type_parameters, contract_: implemented, target, models, laws, methods } => {
+    WrittenImpl { type_parameters: written_type_parameters, contract_: implemented, target, models, laws, for_derives, methods } => {
       stored_type_parameters := type_parameters(
         mut state,
         written: written_type_parameters,
@@ -2169,7 +2169,7 @@ fn impl_definition(
         }
         mut stored_methods.push(signature.definition)
       }
-      derived: Key? = match used {
+      derived_: Key? = match used {
         Some(used_contract) => if written.derives.len() > 0 {
           used_contract.key
         } else {
@@ -2177,23 +2177,23 @@ fn impl_definition(
         },
         None => None,
       }
-      match derived {
+      match derived_ {
         Some(derived_key) => if is_built_in(state, contract_key: derived_key) {
           report(
             mut state,
             position: written.position,
             message: "`Eq`, `Hash`, `Debug` and `Display` are built in for every type whose parts have them (SPEC.md 6.6): leave out the `derive`; a `Display` of the type's own is written as an impl",
           )
-        } else {
-          not_built(
+        } else if !has_derived_impl(state, contract_key: derived_key) {
+          report(
             mut state,
             position: written.position,
-            what: "`derive` of a contract other than core's built-in ones",
+            message: "this contract has no `derived impl` to derive it with (SPEC.md 6.6)",
           )
         },
         None => (),
       }
-      if state.expressions && derived == None {
+      if state.expressions && derived_ == None {
         match used {
           Some(used_contract) => check_impl(
             mut state,
@@ -2223,7 +2223,8 @@ fn impl_definition(
           target: typed_target.expression,
           models: stored_models,
           laws: stored_laws,
-          derived,
+          derived_,
+          for_derives,
           methods: stored_methods,
         },
       }
@@ -2235,6 +2236,14 @@ fn impl_definition(
     },
     _ => type_definition(mut state, written, id),
   }
+}
+
+/// Whether a contract has a `derived impl`, which `derive` opts a type into (SPEC.md 6.6).
+fn has_derived_impl(state: State, contract_key: Key) -> Bool {
+  state.world.impls.any(
+    implementation -> implementation.for_derives
+      && implementation.contract_ == Some(contract_key),
+  )
 }
 
 /// Whether a contract is one of core's built in for every type whose parts have it (SPEC.md 6.6), so never derived.
@@ -2756,13 +2765,14 @@ fn with_body(
       laws,
       methods: with_method_body(methods, method, body),
     },
-    Impl { type_parameters, contract_: implemented, target, models, laws, derived, methods } => Impl {
+    Impl { type_parameters, contract_: implemented, target, models, laws, derived_, for_derives, methods } => Impl {
       type_parameters,
       contract_: implemented,
       target,
       models,
       laws: with_law_proof(laws, law_, body),
-      derived,
+      derived_,
+      for_derives,
       methods: if law_ != None {
         methods
       } else {
