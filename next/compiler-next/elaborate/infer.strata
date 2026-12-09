@@ -255,7 +255,14 @@ use elaborate.world.{
   structural_key,
   no_key,
 }
-use elaborate.value_arguments.{allows, is_value_type, computed, ValueBinding}
+use elaborate.value_arguments.{
+  allows,
+  is_value_type,
+  computed,
+  ValueBinding,
+  optional_value_type,
+  required_arguments,
+}
 use elaborate.builtin_keys.{
   OperatorMethod,
   IntegerType,
@@ -1941,8 +1948,21 @@ fn named_type(
     },
     None => generics_of(state, key: entry.key),
   }
-  if items.len() != wanted {
-    message := f"`{state.world.names.get(entry.key) or "?"}` takes {wanted} type arguments, and {items.len()} are written"
+  parameter_types := match state.world.types.get(entry.key) {
+    Some(info) => info.parameter_types,
+    None => [],
+  }
+  required := if parameter_types.len() == wanted {
+    required_arguments(core: state.core, parameter_types)
+  } else {
+    wanted
+  }
+  if items.len() > wanted || items.len() < required && items.len() > 0 {
+    message := if required < wanted {
+      f"`{state.world.names.get(entry.key) or "?"}` takes {required} to {wanted} type arguments, and {items.len()} are written"
+    } else {
+      f"`{state.world.names.get(entry.key) or "?"}` takes {wanted} type arguments, and {items.len()} are written"
+    }
     report(mut state, position, message)
   }
   generic := make(
@@ -1952,14 +1972,21 @@ fn named_type(
     form: Global { key: entry.key },
   )
   if items.len() == 0 {
+    if required > 0 {
+      message := f"`{state.world.names.get(entry.key) or "?"}` takes {wanted} type arguments, and 0 are written"
+      report(mut state, position, message)
+    } else if wanted > 0 {
+      apply_type_function(
+        mut state,
+        position,
+        function: entry.key,
+        arguments: [],
+      )
+    }
     return Typed {
       expression: generic,
       type_: TypeNamed { key: entry.key, arguments: [] },
     }
-  }
-  parameter_types := match state.world.types.get(entry.key) {
-    Some(info) => info.parameter_types,
-    None => [],
   }
   mut nodes: []Expression = []
   mut arguments: []Type = []
@@ -2023,6 +2050,23 @@ fn named_type(
     ),
     type_: TypeNamed { key: entry.key, arguments },
   }
+}
+
+/// Whether a type takes `count` arguments: all its parameters, or all but some of its trailing optional value parameters (SPEC.md 6.7).
+fn written_arity(state: State, key: Key, count: usize) -> Bool {
+  generics := generics_of(state, key)
+  required := match state.world.types.get(key) {
+    Some(info) => if info.parameter_types.len() == generics {
+      required_arguments(
+        core: state.core,
+        parameter_types: info.parameter_types,
+      )
+    } else {
+      generics
+    },
+    None => generics,
+  }
+  required <= count <= generics
 }
 
 /// When `function` is a type function and its arguments are known types, the shape it makes for them, computed once and kept in the world's `made` (SPEC.md 6.7); a problem at `position` when it can't be made.
@@ -2152,12 +2196,19 @@ fn value_argument(
     WrittenName { name } => name == "_",
     _ => false,
   }
-  value_parameter := match parameter_type {
+  expected_type := match parameter_type {
+    Some(declared) => match optional_value_type(core: state.core, declared) {
+      Some(written_value) => Some(written_value),
+      None => Some(declared),
+    },
+    None => None,
+  }
+  value_parameter := match expected_type {
     Some(declared) => is_value_type(core: state.core, declared),
     None => false,
   }
   if wildcard {
-    if parameter_type is Some(_) && !value_parameter {
+    if expected_type is Some(_) && !value_parameter {
       return refuse(
         mut state,
         position,
@@ -2176,7 +2227,7 @@ fn value_argument(
     }
   }
   typed := type_node(mut state, written)
-  match (typed.type_, parameter_type) {
+  match (typed.type_, expected_type) {
     (TypeValue { value }, Some(declared)) => if !value_parameter {
       report(
         mut state,
@@ -4625,7 +4676,8 @@ fn record(
               Some(member) => member.sum == key,
               None => false,
             }
-            if (key == entry.key || is_sum) && arguments.len() == generics {
+            if (key == entry.key || is_sum)
+              && written_arity(state, key: entry.key, count: arguments.len()) {
               instantiation = arguments
             }
           },
@@ -4633,7 +4685,7 @@ fn record(
         },
         None => (),
       }
-      if instantiation.len() != generics {
+      if !written_arity(state, key: entry.key, count: instantiation.len()) {
         instantiation = fresh_types(mut state, count: generics)
       }
       own = TypeNamed { key: entry.key, arguments: instantiation }

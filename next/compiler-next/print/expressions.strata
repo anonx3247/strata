@@ -205,6 +205,7 @@ use elaborate.world.{
 }
 use elaborate.types.{empty_solver, fits_without_change, as_sum}
 use elaborate.builtin_keys.is_number
+use elaborate.value_arguments.is_value_type
 
 /// Where an expression stands, for what its place changes in how it is
 /// written.
@@ -2998,6 +2999,16 @@ fn without_refinement(_written: Expression) -> Expression {
   }
 }
 
+/// Whether a type has value parameters (SPEC.md 6.7), which no field of a literal settles.
+fn has_value_parameters(site: Site, key: Key) -> Bool {
+  match site.world.types.get(key) {
+    Some(info) => info.parameter_types.any(
+      declared -> is_value_type(core: site.core, declared),
+    ),
+    None => false,
+  }
+}
+
 /// Whether an expression's stored type is the one inference gives it with no
 /// expected type. True only for the forms where that is sure: names, fields,
 /// literals of the default types, logic, calls of functions with no type
@@ -3052,7 +3063,9 @@ pub fn synthesizes(site: Site, written: Expression) -> Bool {
       anchored
     },
     Construct { named, value } => declared_without_parameters(site, key: named)
-      || synthesizes(site, written: value) && has_head(written, key: named),
+      || synthesizes(site, written: value)
+        && has_head(written, key: named)
+        && !has_value_parameters(site, key: named),
     Tuple { elements } => {
       for element in elements {
         if !synthesizes(site, written: element) {

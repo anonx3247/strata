@@ -845,7 +845,7 @@ fn type_parameters_form(
             site,
             part: placed(written: type_parameter.type_, start: next),
             place: Place { ...anywhere(), in_type: true },
-            limit: 0,
+            limit: 1,
           ),
         )
       }

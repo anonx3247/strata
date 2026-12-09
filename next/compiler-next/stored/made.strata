@@ -34,6 +34,7 @@ pub fn with_made_types(index: Index) -> Index {
         Global { key } => key,
         _ => continue,
       },
+      Global { key } => key,
       _ => continue,
     }
     arguments := match applied.form {
@@ -104,9 +105,19 @@ fn applications_in(index: Index, node: Node, mut found: []Expression) {
   }
 }
 
-/// Whether an expression applies a type function to arguments that name no type parameter.
+/// Whether an expression applies a type function to arguments that name no type parameter, or names one whose parameters are all optional value parameters left out (SPEC.md 6.7).
 fn is_made_application(index: Index, expression: Expression) -> Bool {
   match expression.form {
+    Global { key } => match entry_of(index, key) {
+      Some(TypeEntry { definition, .. }) => match definition.form {
+        TypeDefinition { value, type_parameters, .. } => is_type_function_value(
+          value,
+        )
+          && type_parameters.len() > 0,
+        _ => false,
+      },
+      _ => false,
+    },
     TypeApplication { generic, arguments } => match generic.form {
       Global { key } => match entry_of(index, key) {
         Some(TypeEntry { definition, .. }) => match definition.form {

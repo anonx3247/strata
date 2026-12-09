@@ -1,6 +1,7 @@
 //! Evaluation while compiling (SPEC.md 6.7, 7.7): a constant's value computed from its stored expression, then written back as a literal that lowering builds in place of the expression.
 
 use syntax.tree.{
+  TypeParameter,
   Lambda,
   Key,
   Expression,
@@ -2254,10 +2255,24 @@ pub fn made_type(
     },
   }
   mut e := new_evaluation(index)
+  parameters := match definition.form {
+    TypeDefinition { type_parameters, .. } => type_parameters,
+    _ => [],
+  }
   mut place: usize = 0
   for node in type_definition_parameters(definition) {
-    match arguments.get(place) {
-      Some(argument) => mut e.types.insert(key: node, value: argument),
+    match parameters.get(place) {
+      Some(parameter) => match optional_value(
+        index,
+        parameter,
+        argument: arguments.get(place),
+      ) {
+        Some(known) => mut e.locals.insert(key: node, value: known),
+        None => match arguments.get(place) {
+          Some(argument) => mut e.types.insert(key: node, value: argument),
+          None => (),
+        },
+      },
       None => (),
     }
     place += 1
@@ -2273,6 +2288,39 @@ pub fn made_type(
     _ => return NotYet { what: "a `break` or `continue` outside a loop" },
   }
   made_of(e, value: given)
+}
+
+/// The value an optional value parameter (`size: usize?`, SPEC.md 6.7) reads for its argument: `Some(n)` for an argument `n`, `None` for one left out. None when the parameter is no optional value parameter.
+pub fn optional_value(
+  index: Index,
+  parameter: TypeParameter,
+  argument: Expression?,
+) -> Value? {
+  option_key := core_key(index, module: "types", name: "Option")?
+  some_key := core_key(index, module: "types", name: "Some")?
+  none_key := core_key(index, module: "types", name: "None")?
+  written_payload := match parameter.type_.form {
+    TypeApplication { generic, arguments } => match generic.form {
+      Global { key } => if key == option_key {
+        arguments.get(0)?
+      } else {
+        return None
+      },
+      _ => return None,
+    },
+    _ => return None,
+  }
+  form := match argument {
+    Some(given) => match given.form {
+      Integer { value: Small(number) } => MemberValue {
+        named: some_key,
+        payload: Value { type_: written_payload, form: IntegerValue(number) },
+      },
+      _ => AtomValue(none_key),
+    },
+    None => AtomValue(none_key),
+  }
+  Value { type_: parameter.type_, form }
 }
 
 /// A `Record` or `Sum` value read as the type it describes.

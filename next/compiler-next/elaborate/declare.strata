@@ -153,6 +153,7 @@ use elaborate.infer.{
   type_holds,
 }
 use elaborate.settle.{SettleContext, settle_node, settle_type}
+use elaborate.value_arguments.without_left_out
 
 /// A definition's stored interface, the bodies it still lacks, and how many
 /// nodes the interface has.
@@ -1089,7 +1090,11 @@ fn settle_context(mut _state: State) -> SettleContext {
   }
   SettleContext {
     core: _state.core,
-    slots,
+    slots: [without_left_out(
+      world: _state.world,
+      core: _state.core,
+      declared: slot,
+    ) for slot in slots],
     binders,
     self_generic: _state.self_generic,
     targets: _state.targets,

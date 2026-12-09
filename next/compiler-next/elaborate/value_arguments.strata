@@ -1,7 +1,15 @@
 //! Value arguments (SPEC.md 6.7): whether an integer is a value a value parameter's type allows, and the arithmetic of a `where` over value parameters.
 
 use syntax.tree.{Expression, Target, Static, Dynamic, Bound, Refinement}
-use elaborate.world.{World, Type, TypeNamed, TypeRefined}
+use elaborate.world.{
+  World,
+  Type,
+  TypeNamed,
+  TypeRefined,
+  TypeTuple,
+  TypeSum,
+  TypeAnyValue,
+}
 use syntax.computed.computed_by
 use elaborate.builtin_keys.{CoreKeys, integer_type}
 
@@ -89,5 +97,89 @@ fn method_name(world: World, target: Target) -> String? {
     Dynamic { method } => world.names.get(method),
     Bound { method, .. } => world.names.get(method),
     _ => None,
+  }
+}
+
+/// The type of the value written for an optional value parameter (`size: usize?`, SPEC.md 6.7): `usize` for a parameter of type `Option[usize]`; None for any other parameter.
+pub fn optional_value_type(core: CoreKeys, declared: Type) -> Type? {
+  match declared {
+    TypeNamed { key, arguments } => if key == core.option {
+      arguments.get(0)
+    } else {
+      None
+    },
+    _ => None,
+  }
+}
+
+/// How many type arguments a definition with these parameter types takes at least: all but its trailing optional value parameters, which may be left out (SPEC.md 6.7).
+pub fn required_arguments(core: CoreKeys, parameter_types: []Type) -> usize
+  ensures it <= parameter_types.len() {
+  mut required := parameter_types.len()
+  while required > 0 {
+    match parameter_types.get(required - 1) {
+      Some(declared) => if optional_value_type(core, declared) is Some(_) {
+        required -= 1
+      } else {
+        return required
+      },
+      None => return required,
+    }
+  }
+  required
+}
+
+/// The argument of an optional value parameter left out: the type of the atom `None`, as the parameter reads `None` (SPEC.md 6.7).
+pub fn left_out(core: CoreKeys) -> Type {
+  TypeNamed { key: core.none, arguments: [] }
+}
+
+/// `declared` with the trailing arguments left out of each optional value parameter dropped, as they are written (SPEC.md 6.7): `Array[s64, None]` is `Array[s64]`.
+pub fn without_left_out(world: World, core: CoreKeys, declared: Type) -> Type {
+  match declared {
+    TypeNamed { key, arguments } => {
+      parameter_types := match world.types.get(key) {
+        Some(info) => info.parameter_types,
+        None => [],
+      }
+      required := required_arguments(core, parameter_types)
+      mut kept := [without_left_out(
+        world,
+        core,
+        declared: argument,
+      ) for argument in arguments]
+      while kept.len() > required
+        && is_left_out(core, declared: kept.last() or TypeAnyValue) {
+        kept = kept.slice(from: 0, to: kept.len() - 1)
+      }
+      TypeNamed { key, arguments: kept }
+    },
+    TypeTuple { elements } => TypeTuple {
+      elements: [without_left_out(
+        world,
+        core,
+        declared: element,
+      ) for element in elements],
+    },
+    TypeSum { members } => TypeSum {
+      members: [without_left_out(
+        world,
+        core,
+        declared: member,
+      ) for member in members],
+    },
+    TypeRefined { base, source } => TypeRefined {
+      base: without_left_out(world, core, declared: base),
+      source,
+    },
+    other => other,
+  }
+}
+
+/// Whether a type argument is an optional value parameter's argument left out (`left_out`).
+pub fn is_left_out(core: CoreKeys, declared: Type) -> Bool {
+  match declared {
+    TypeNamed { key, arguments } => key == core.none && arguments.len() == 0,
+    _ => false,
   }
 }

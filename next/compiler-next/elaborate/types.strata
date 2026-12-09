@@ -46,6 +46,7 @@ use elaborate.world.{
   substitute,
 }
 use elaborate.builtin_keys.{CoreKeys, integer_type}
+use elaborate.value_arguments.left_out
 
 /// What unification has found: the type of each variable that has one, and
 /// which variables stand for an integer literal's type.
@@ -344,13 +345,15 @@ fn fits_arguments(
   key: Key,
   given, wanted: []Type,
 ) -> Bool {
-  if given.len() != wanted.len() {
+  given_all := padded(core, items: given, length: wanted.len())
+  wanted_all := padded(core, items: wanted, length: given.len())
+  if given_all.len() != wanted_all.len() {
     return false
   }
   variances := variances_of(world, key)
   mut index: usize = 0
-  for item in given {
-    other := wanted.get(index) or item
+  for item in given_all {
+    other := wanted_all.get(index) or item
     held := match variances.get(index) or tree.Invariant {
       tree.Covariant => fits(
         mut solver,
@@ -434,8 +437,8 @@ pub fn unify(
             mut solver,
             world,
             core,
-            left: arguments,
-            right: other_arguments,
+            left: padded(core, items: arguments, length: other_arguments.len()),
+            right: padded(core, items: other_arguments, length: arguments.len()),
           )
         }
         if is_sum(world, declared: first) && is_sum(world, declared: second) {
@@ -527,6 +530,16 @@ pub fn unify(
     TypeRefined { .. } => false,
     TypeVariable { .. } => false,
   }
+}
+
+/// A named type's arguments made `length` long with the arguments of optional value parameters left out (`left_out`, SPEC.md 6.7): `Array[s64]` unifies with `Array[s64, None]`.
+fn padded(core: CoreKeys, items: []Type, length: usize) -> []Type
+  ensures it.len() >= items.len() {
+  mut whole := items
+  while whole.len() < length {
+    mut whole.push(left_out(core))
+  }
+  whole
 }
 
 fn unify_all(
