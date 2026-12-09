@@ -556,7 +556,10 @@ fn instruction_lines(
       )
     },
     Same(value) => {
-      put_line(mut out, line: f"  {name} = add {given} {named(value, names)}, 0")
+      put_line(
+        mut out,
+        line: f"  {name} = add {given} {named(value, names)}, 0",
+      )
     },
     Take(value) => {
       put_line(mut out, line: f"  {name} = add i64 {named(value, names)}, 0")
@@ -685,7 +688,10 @@ fn function_lines(
     for instruction in block.instructions {
       instruction_lines(names, signatures, types, instruction, mut out)
     }
-    put_line(mut out, line: end_line(names, end: block.end, result: function.result))
+    put_line(
+      mut out,
+      line: end_line(names, end: block.end, result: function.result),
+    )
     index += 1
   }
   put_line(mut out, line: "}")
