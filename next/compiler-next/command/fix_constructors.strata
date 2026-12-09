@@ -56,10 +56,10 @@ type Builder = {
 }
 
 /// Where the calls of one round stood among a definition's nodes, and where the nodes of each argument went in the literal. Indices are from the start of the call.
-type Step = { start: Int, end: Int, moves: []Move, delta: Int }
+type Step = { start: usize, end: usize, moves: []Move, delta: Int }
 
 /// The nodes of one argument: their first index in the call, their number, and their first index in the literal.
-type Move = { from: Int, count: Int, to: Int }
+type Move = { from: usize, count: usize, to: usize }
 
 /// A module with the calls of a function written as its literal, and the number of calls.
 type Rewritten = { module: Module, calls: usize }
@@ -301,10 +301,10 @@ fn rewritten(definition: Definition, made: Builder) -> RewrittenDefinition {
     ordered := nodes(current)
     call := innermost(ordered, made) or break
     replacement := literal_of(made, call) or break
-    mut ends: []Int = []
+    mut ends: []usize = []
     for index in 0..ordered.len() {
       if is_same(node: ordered[index], call) {
-        mut ends.push(index.to_int())
+        mut ends.push(index)
       }
     }
     steps := steps_of(call, replacement, made, ends)
@@ -422,24 +422,24 @@ fn replaced_in(node: Node, call, replacement: Expression) -> Node {
 fn steps_of(
   call, replacement: Expression,
   made: Builder,
-  ends: []Int,
+  ends: []usize,
 ) -> []Step {
   arguments := match call.form {
     Call { arguments, .. } => arguments,
     _ => [],
   }
-  mut counts: Dict[Int, Int] = Dict {}
+  mut counts: Dict[Int, usize] = Dict {}
   for argument in arguments {
     mut counts.insert(
       key: argument.parameter.id,
-      value: size(ExpressionNode(argument.value)).to_int(),
+      value: size(ExpressionNode(argument.value)),
     )
   }
   mut moves: []Move = []
-  mut from := 0
+  mut from: usize = 0
   for argument in arguments {
     count := counts.get(argument.parameter.id) or 0
-    mut to := 0
+    mut to: usize = 0
     for id in made.order {
       if id == argument.parameter.id {
         break
@@ -449,9 +449,9 @@ fn steps_of(
     mut moves.push(Move { from, count, to })
     from += count
   }
-  total := size(ExpressionNode(call)).to_int()
-  delta := size(ExpressionNode(replacement)).to_int() - total
-  [Step { start: end - total + 1, end, moves, delta } for end in ends]
+  total := size(ExpressionNode(call))
+  delta := size(ExpressionNode(replacement)).to_int() - total.to_int()
+  [Step { start: end + 1 - total, end, moves, delta } for end in ends]
 }
 
 /// The index an old index of the definition has after a round, None for a node of a call that is no argument's.
@@ -459,14 +459,14 @@ fn moved(_index: usize, steps: []Step) -> Int? {
   index := _index.to_int()
   mut shift := 0
   for step in steps {
-    if index < step.start {
+    if index < step.start.to_int() {
       return index + shift
     }
-    if index <= step.end {
+    if index <= step.end.to_int() {
       for shifted in step.moves {
-        offset := index - step.start - shifted.from
-        if offset >= 0 && offset < shifted.count {
-          return step.start + shift + shifted.to + offset
+        offset := index - step.start.to_int() - shifted.from.to_int()
+        if offset >= 0 && offset < shifted.count.to_int() {
+          return step.start.to_int() + shift + shifted.to.to_int() + offset
         }
       }
       return None

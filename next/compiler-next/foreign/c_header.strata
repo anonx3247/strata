@@ -589,7 +589,7 @@ fn enum_constants(words: []CToken) -> []CDeclaration {
       Some(CWord(name)) => if inside {
         mut value := next_value
         if words.get(at + 1) == Some(CMark("=")) {
-          negative: Bool = words.get(at + 2) == Some(CMark("-"))
+          negative := words.get(at + 2) == Some(CMark("-"))
           number_at := if negative {
             at + 3
           } else {
@@ -941,7 +941,7 @@ fn without_attributes(tokens: []CToken) -> []CToken {
   mut at: usize = 0
   while at < tokens.len()
     decreases tokens.len() - at {
-    token: CToken = tokens.get(at) or CMark(";")
+    token := tokens.get(at) or CMark(";")
     is_attribute := match token {
       CWord(word) => word == "__attribute__"
         || word == "__asm"
