@@ -10062,6 +10062,7 @@ pub fn lower_program(
   entry := request_function(mut l, key, home, arguments: [])
   lower_pending(mut l)
   lower_entry(mut l, main: entry, home)
+  lower_pending(mut l)
   if l.confused.difference(boxed).len() > 0 {
     return lower_program(
       packages,
