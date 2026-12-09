@@ -15,19 +15,61 @@ use backend.mir.{
   Drop,
   Release,
 }
-use backend.mir.text.routine_lines
+use backend.mir.{WordConstant, TextAddress, Load, Store, ReadSlot, WriteSlot}
 use backend.mir.model.{World, Ignored, run, agree}
 
-/// The name each routine of `program` is shared under, for the routines shared under another's: the first routine of its class, the entry before any.
+/// The name each routine of `program` is shared under, for the routines shared under another's: the first routine of its class, the entry before any. Each routine's code, names left out, is compared once (`code_hash`, `same_code`); a round then compares that and the classes of the names it holds, in order, until no class changes.
 pub fn shared_names(program: Program) -> Dict[String, String] {
+  routines := ordered(program)
+  mut shapes: []usize = []
+  mut buckets: Dict[Int, []usize] = Dict {}
+  mut referenced: [][]String = []
+  mut shape_count: usize = 0
+  mut position: usize = 0
+  for function in routines {
+    mut referenced.push(references(routine: function))
+    hash := code_hash(routine: function)
+    mut found: usize? = None
+    for earlier in buckets.get(hash) or [] {
+      if found is None {
+        match routines.get(earlier) {
+          Some(other) => if same_code(first: other, second: function) {
+            found = shapes.get(earlier)
+          },
+          None => {},
+        }
+      }
+    }
+    match found {
+      Some(id) => mut shapes.push(id),
+      None => {
+        mut shapes.push(shape_count)
+        shape_count += 1
+        mut list := buckets.get(hash) or []
+        mut list.push(position)
+        mut buckets.insert(key: hash, value: list)
+      },
+    }
+    position += 1
+  }
   mut names: Dict[String, String] = Dict {}
   mut changed := true
   while changed {
     changed = false
     mut seen: Dict[String, String] = Dict {}
-    for function in ordered(program) {
+    position = 0
+    for function in routines {
       if !names.contains(function.name) {
-        key := code_key(renamed(routine: function, names, own: ""))
+        mut parts := [f"{shapes.get(position) or 0}"]
+        for name in referenced.get(position) or [] {
+          found := class_of(names, name)
+          mut parts.push(if found == function.name {
+            "$"
+          } else {
+            found
+          })
+        }
+        key := join(parts, separator: "\n")
         match seen.get(key) {
           Some(first) => {
             mut names.insert(key: function.name, value: first)
@@ -38,6 +80,7 @@ pub fn shared_names(program: Program) -> Dict[String, String] {
           },
         }
       }
+      position += 1
     }
   }
   names
@@ -52,7 +95,13 @@ pub fn shared_routines(_program: Program) -> Program {
   mut functions: []Routine = []
   for function in _program.functions {
     if !names.contains(function.name) {
-      mut functions.push(renamed(routine: function, names, own: function.name))
+      if references(routine: function).any(name -> names.contains(name)) {
+        mut functions.push(
+          renamed(routine: function, names, own: function.name),
+        )
+      } else {
+        mut functions.push(function)
+      }
     }
   }
   Program {
@@ -60,6 +109,38 @@ pub fn shared_routines(_program: Program) -> Program {
     externs: _program.externs,
     texts: _program.texts,
     entry: _program.entry,
+  }
+}
+
+/// The names of routines a routine's code holds, in one order: its values' kinds, its slots' kinds, its result's kind, then its instructions'.
+fn references(routine: Routine) -> []String {
+  mut found: []String = []
+  for kind in routine.value_kinds {
+    kind_reference(kind, mut found)
+  }
+  for kind in routine.slot_kinds {
+    kind_reference(kind, mut found)
+  }
+  kind_reference(kind: routine.result_kind, mut found)
+  for block in routine.blocks {
+    for instruction in block.instructions {
+      match instruction.operation {
+        FunctionAddress(function) => mut found.push(function),
+        Unique { copy, .. } => mut found.push(copy),
+        CallNamed { function, .. } => mut found.push(function),
+        Drop { release, .. } => mut found.push(release),
+        Release { release, .. } => mut found.push(release),
+        _ => {},
+      }
+    }
+  }
+  found
+}
+
+fn kind_reference(kind: Kind, mut found: []String) {
+  match kind {
+    Counted { release } => mut found.push(release),
+    Plain => {},
   }
 }
 
@@ -97,11 +178,129 @@ pub fn class_of(names: Dict[String, String], name: String) -> String {
   current
 }
 
-/// A routine's code as one text, its own name included.
-fn code_key(_routine: Routine) -> String {
-  mut lines: []String = []
-  routine_lines(_routine, mut lines)
-  join(parts: lines, separator: "\n")
+/// A number that two routines of the same code share, names left out (`same_code`); others mostly differ.
+fn code_hash(routine: Routine) -> Int {
+  mut hash := mix(hash: routine.values.to_int(), value: routine.slots.to_int())
+  hash = mix(hash, value: routine.parameters.len().to_int())
+  hash = mix(hash, value: routine.blocks.len().to_int())
+  for kind in routine.value_kinds {
+    hash = mix(
+      hash,
+      value: if kind is Counted {
+        2
+      } else {
+        1
+      },
+    )
+  }
+  for block in routine.blocks {
+    hash = mix(hash, value: block.instructions.len().to_int())
+    for instruction in block.instructions {
+      hash = mix(hash, value: instruction.defines.value.to_int())
+      hash = mix(hash, value: operation_hash(operation: instruction.operation))
+    }
+  }
+  hash
+}
+
+fn mix(hash, value: Int) -> Int {
+  (hash * 31 + value) % 2147483647
+}
+
+/// A number for an operation's variant and its first operand.
+fn operation_hash(operation: Operation) -> Int {
+  match operation {
+    WordConstant(value) => 3 + value % 1000003,
+    TextAddress(text) => 5 + text.to_int(),
+    FunctionAddress(_) => 7,
+    Load { offset, .. } => 11 + offset.to_int(),
+    Store { offset, .. } => 13 + offset.to_int(),
+    ReadSlot(slot) => 17 + slot.value.to_int(),
+    WriteSlot { slot, .. } => 19 + slot.value.to_int(),
+    CallNamed { arguments, .. } => 23 + arguments.len().to_int(),
+    Release { .. } => 29,
+    Drop { .. } => 31,
+    Unique { .. } => 37,
+    _ => 41,
+  }
+}
+
+/// Whether two routines have the same code once every name in them is left out.
+fn same_code(first, second: Routine) -> Bool {
+  if first.parameters != second.parameters
+    || first.result != second.result
+    || first.values != second.values
+    || first.slots != second.slots
+    || first.by_hand != second.by_hand
+    || first.lends != second.lends
+    || first.blocks.len() != second.blocks.len()
+    || !same_kinds(first: first.value_kinds, second: second.value_kinds)
+    || !same_kinds(first: first.slot_kinds, second: second.slot_kinds)
+    || (first.result_kind is Counted) != (second.result_kind is Counted)
+    || first.kept != second.kept
+    || first.uncounted != second.uncounted {
+    return false
+  }
+  mut index: usize = 0
+  while index < first.blocks.len() {
+    match first.blocks.get(index) {
+      Some(left) => match second.blocks.get(index) {
+        Some(right) => {
+          if left.end != right.end
+            || left.instructions.len() != right.instructions.len() {
+            return false
+          }
+          mut at: usize = 0
+          while at < left.instructions.len() {
+            match left.instructions.get(at) {
+              Some(one) => match right.instructions.get(at) {
+                Some(other) => if one.defines != other.defines
+                  || one.gives != other.gives
+                  || nameless(operation: one.operation)
+                    != nameless(operation: other.operation) {
+                  return false
+                },
+                None => {},
+              },
+              None => {},
+            }
+            at += 1
+          }
+        },
+        None => {},
+      },
+      None => {},
+    }
+    index += 1
+  }
+  true
+}
+
+fn same_kinds(first, second: []Kind) -> Bool {
+  if first.len() != second.len() {
+    return false
+  }
+  mut index: usize = 0
+  while index < first.len() {
+    if (first.get(index) or Plain is Counted)
+      != (second.get(index) or Plain is Counted) {
+      return false
+    }
+    index += 1
+  }
+  true
+}
+
+/// An operation with the name of a routine it holds left out.
+fn nameless(operation: Operation) -> Operation {
+  match operation {
+    FunctionAddress(_) => FunctionAddress(""),
+    Unique { value, .. } => Unique { value, copy: "" },
+    CallNamed { arguments, .. } => CallNamed { function: "", arguments },
+    Drop { value, .. } => Drop { value, release: "" },
+    Release { value, .. } => Release { value, release: "" },
+    _ => operation,
+  }
 }
 
 /// A name in `routine` (named `current`) as its class has it; its own name as `own`.
