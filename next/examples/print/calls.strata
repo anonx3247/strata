@@ -80,9 +80,9 @@ fn propagated(names: Dict[String, Int]) -> Result[Int, Failure] {
   value + other
 }
 
-fn optional(values: List[Int]) -> Option[Int] {
+fn optional(values: List[usize]) -> Option[usize] {
   first := values.get(0)?
-  values.get(first)? + 1
+  values.get(usize(first))? + 1
 }
 
 fn tested(failure: Failure) -> Int {

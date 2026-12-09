@@ -1202,7 +1202,11 @@ fn definition_problems(
                 f"binder_in_scope: node {index} refers to node {binder}, which the definition lacks",
               ),
             }
-            if binder >= index {
+            covers_the_definition := match ordered.get(binder) {
+              Some(TypeParameterNode(_)) => true,
+              _ => false,
+            }
+            if binder >= index && !covers_the_definition {
               mut problems.push(
                 f"binder_in_scope: node {index} is used before its binder {binder}",
               )

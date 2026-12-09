@@ -2281,6 +2281,7 @@ fn is_type_form(_written: Expression) -> Bool {
     TypeApplication { .. } => true,
     SelfType => true,
     It => true,
+    AnyValue => true,
     _ => false,
   }
 }
