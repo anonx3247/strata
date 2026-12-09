@@ -73,6 +73,8 @@ pub type Bound =
   | MemberBound { pub members: []Type }
   /// A `where` on value parameters (SPEC.md 6.7): `condition` holds for the values the definition's type parameters take, `binders[i]` being the binder of the type parameter at index `i`.
   | ConditionBound { pub condition: Expression, pub binders: []usize }
+  /// A value parameter that is not optional: it never takes the argument an optional value parameter has when left out (`Array[T, n]` is never `Array[T]`, SPEC.md 6.7).
+  | PresentBound
 
 /// A type as elaboration computes with it. A stored type is an expression;
 /// `read` turns one into this and `types.type_expression` turns it back.

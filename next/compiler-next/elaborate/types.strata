@@ -44,9 +44,11 @@ use elaborate.world.{
   declaring_sum,
   fields_of,
   substitute,
+  Bound,
+  PresentBound,
 }
 use elaborate.builtin_keys.{CoreKeys, integer_type}
-use elaborate.value_arguments.left_out
+use elaborate.value_arguments.{left_out, is_left_out}
 
 /// What unification has found: the type of each variable that has one, and
 /// which variables stand for an integer literal's type.
@@ -532,6 +534,32 @@ pub fn unify(
   }
 }
 
+/// Whether each value parameter that is not optional (`PresentBound`) takes a value given, not an optional parameter's argument left out (SPEC.md 6.7).
+pub fn values_present(
+  solver: Solver,
+  world: World,
+  core: CoreKeys,
+  bounds: [][]Bound,
+  arguments: []Type,
+) -> Bool {
+  mut index: usize = 0
+  for of_parameter in bounds {
+    if of_parameter.any(bound -> bound is PresentBound) {
+      match arguments.get(index) {
+        Some(argument) => if is_left_out(
+          core,
+          declared: head(solver, world, declared: argument),
+        ) {
+          return false
+        },
+        None => (),
+      }
+    }
+    index += 1
+  }
+  true
+}
+
 /// A named type's arguments made `length` long with the arguments of optional value parameters left out (`left_out`, SPEC.md 6.7): `Array[s64]` unifies with `Array[s64, None]`.
 fn padded(core: CoreKeys, items: []Type, length: usize) -> []Type
   ensures it.len() >= items.len() {
@@ -763,6 +791,13 @@ pub fn implements(
             given: implementation.arguments,
             instantiation,
             wanted: wanted_arguments,
+          )
+          && values_present(
+            solver: trial,
+            world,
+            core,
+            bounds: implementation.bounds,
+            arguments: instantiation,
           ) {
           solver = trial
           return true

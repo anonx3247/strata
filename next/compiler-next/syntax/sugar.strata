@@ -1041,6 +1041,7 @@ pub type Sugar =
   | OptionTypeSugar
   | ListTypeSugar
   | ArrayTypeSugar
+  | FixedArrayTypeSugar
   | ResultTypeSugar
 
 /// A sugar whose core form is a statement.
@@ -1095,6 +1096,14 @@ pub fn rebuilt(form: Sugar, written: WrittenExpression) -> WrittenExpression? {
     },
     ArrayTypeSugar => match read_array_type(written) {
       Some(inner) => array_type(position: written.position, inner),
+      None => None,
+    },
+    FixedArrayTypeSugar => match read_fixed_array_type(written) {
+      Some(sides) => fixed_array_type(
+        position: written.position,
+        inner: sides.left,
+        size: sides.right,
+      ),
       None => None,
     },
     ResultTypeSugar => match read_result_type(written) {
@@ -1219,6 +1228,12 @@ law list_type_reads_back(position: usize, inner: WrittenExpression)
 /// SPEC.md 2.11 `sugar_pairs` for `[..]T`: reading what `array_type` built gives its parts back.
 law array_type_reads_back(position: usize, inner: WrittenExpression)
   holds read_array_type(array_type(position, inner)) == Some(inner)
+  by simplify
+
+/// SPEC.md 2.11 `sugar_pairs` for `[n]T`: reading what `fixed_array_type` built gives its parts back.
+law fixed_array_type_reads_back(position: usize, inner, size: WrittenExpression)
+  holds read_fixed_array_type(fixed_array_type(position, inner, size))
+    == Some(Sides { left: inner, right: size })
   by simplify
 
 /// SPEC.md 2.11 `sugar_pairs` for `A ! E`: reading what `result_type` built gives its parts back.
@@ -1535,6 +1550,55 @@ pub fn array_type(
     form: WrittenBracket {
       base: core(position, item: CoreArray),
       items: [inner],
+    },
+  )
+}
+
+/// The `T` (left) and `n` (right) of `[n]T`, when a type is the core form
+/// `fixed_array_type` builds.
+pub fn read_fixed_array_type(_written: WrittenExpression) -> Sides?
+  ensures match it {
+    Some(sides) => fixed_array_type(
+      position: _written.position,
+      inner: sides.left,
+      size: sides.right,
+    )
+      == _written,
+    None => true,
+  } {
+  match _written.form {
+    WrittenBracket { items, .. } => match (items.get(0), items.get(1)) {
+      (Some(left), Some(right)) => if _written
+        == fixed_array_type(
+          position: _written.position,
+          inner: left,
+          size: right,
+        ) {
+        Sides { left, right }
+      } else {
+        None
+      },
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
+/// `[n]T`: `Array[T, n]`, an array of exactly `n` elements.
+pub fn fixed_array_type(
+  position: usize,
+  inner, size: WrittenExpression,
+) -> WrittenExpression
+  ensures it.form
+    == (WrittenBracket {
+      base: core(position, item: CoreArray),
+      items: [inner, size],
+    }) {
+  expression(
+    position,
+    form: WrittenBracket {
+      base: core(position, item: CoreArray),
+      items: [inner, size],
     },
   )
 }

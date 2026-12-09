@@ -1377,6 +1377,7 @@ pub fn type_level(site: Site, written: Expression) -> Int where 0 <= it <= 5 {
       2 => 2,
       3 => 4,
       4 => 2,
+      5 => 2,
       _ => 0,
     },
     _ => 0,
@@ -1430,6 +1431,10 @@ fn short_notation(
     && arguments.len() == 1
     && is_core_global(site, written: generic, name: "Array") {
     4
+  } else if site.settings.short_list
+    && arguments.len() == 2
+    && is_core_global(site, written: generic, name: "Array") {
+    5
   } else if site.settings.short_result
     && arguments.len() == 2
     && is_core_global(site, written: generic, name: "Result") {
@@ -1629,6 +1634,14 @@ pub fn type_form(
         ),
         (4, Some(inner), _) => Sequence(
           [Words("[..]"), type_operand(site, part: inner, place, limit: 2)],
+        ),
+        (5, Some(inner), Some(count)) => Sequence(
+          [
+            Words("["),
+            type_argument(site, part: count, place),
+            Words("]"),
+            type_operand(site, part: inner, place, limit: 2),
+          ],
         ),
         (3, Some(value_type), Some(error_type)) => Sequence(
           [
