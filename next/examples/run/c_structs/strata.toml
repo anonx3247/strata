@@ -1,0 +1,5 @@
+[package]
+name = "c_structs"
+
+[foreign]
+time = { c = "time.h" }

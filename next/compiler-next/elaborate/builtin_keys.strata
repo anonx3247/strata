@@ -1,5 +1,6 @@
 //! The keys of core's definitions that the compiler itself needs. This is the one module that knows them by name: it looks each up once, and every other module uses the record.
 
+use syntax.tree.numbered_path
 use syntax.tree.{Key, ModulePath}
 use syntax.written.{
   Operator,
@@ -546,7 +547,7 @@ fn lookup(world: World, module, name: String, mut missing: []String) -> Key {
 }
 
 fn core_module(_name: String) -> ModulePath {
-  ModulePath { package: "core", path: [_name] }
+  numbered_path(package: "core", path: [_name])
 }
 
 fn find_method(

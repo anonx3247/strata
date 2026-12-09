@@ -4,6 +4,15 @@
 /// A `sample_db *` of sample.
 pub distinct type SampleDb = Ptr
 
+/// The C struct `struct sample_point` of sample.
+pub type SamplePoint = {
+  pub x: s32,
+  pub y: s32,
+  pub label_0: s8,
+  pub label_1: s8,
+  pub label_2: s8,
+}
+
 pub let SAMPLE_OK: Int = 0
 
 pub let SAMPLE_BUSY: Int = 5
@@ -26,6 +35,12 @@ extern c fn sample_mean(values: Ptr, count: u64) -> f64
 
 extern c fn sample_ready(db: SampleDb, in_: u8) -> Bool
 
+/// The point at the grid's origin.
+extern c fn sample_origin() -> SamplePoint
+
+/// Moves a point by a step.
+extern c fn sample_move(mut point: SamplePoint, step: s32) -> s32
+
 pub let SAMPLE_FLAG: Int = 16
 
 pub let SAMPLE_VERSION: Int = 3
@@ -42,6 +57,10 @@ pub contract Sample: Capability {
   fn sample_rows(self, db: SampleDb, table: CString, status: Ptr) -> s64
   fn sample_mean(self, values: Ptr, count: u64) -> f64
   fn sample_ready(self, db: SampleDb, in_: u8) -> Bool
+  /// The point at the grid's origin.
+  fn sample_origin(self) -> SamplePoint
+  /// Moves a point by a step.
+  fn sample_move(self, mut point: SamplePoint, step: s32) -> s32
 }
 
 /// The library sample as the program links it, which the runtime gives `main`.
@@ -66,6 +85,12 @@ impl Sample for LinkedSample {
   }
   fn sample_ready(self, db: SampleDb, in_: u8) -> Bool {
     sample_ready(db, in_)
+  }
+  fn sample_origin(self) -> SamplePoint {
+    sample_origin()
+  }
+  fn sample_move(self, mut point: SamplePoint, step: s32) -> s32 {
+    sample_move(mut point, step)
   }
 }
 

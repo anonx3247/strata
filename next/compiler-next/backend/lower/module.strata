@@ -1,5 +1,6 @@
 //! Lowering: a program of stored packages to the mid-level IR. Each function is compiled for the types it is used with; every value is a word; a record, a tuple and a member with contents are blocks whose first word is a tag; an atom is its tag.
 
+use syntax.tree.numbered_path
 use syntax.tree.{
   Extern,
   Module,
@@ -127,6 +128,14 @@ use backend.mir.{
   ByValue,
   ThroughSlot,
   NoValue,
+  StructByValue,
+  StructThroughPointer,
+  StructResult,
+  CStruct,
+  CField,
+  CLeaf,
+  CNested,
+  struct_leaves,
   ValueType,
   Kind,
   Plain,
@@ -186,6 +195,7 @@ use backend.mir.{
   FloatRounded,
   FloatFunction,
   Equal,
+  NotEqual,
   LessSigned,
   LessOrEqualSigned,
   LessUnsigned,
@@ -252,7 +262,8 @@ use backend.lower.layout.{
   field_types,
 }
 use backend.lower.numbers.{
-  RuntimeCall,
+  NumbersCall,
+  IntOperation,
   InlineOperation,
   SameWord,
   Widened,
@@ -747,7 +758,11 @@ fn find_kind(mut l: Lowering, type_: Expression) -> Kind {
       TypeEntry { definition, .. } => match definition.form {
         TypeDefinition { distinct_: is_distinct, value, .. } => {
           if is_distinct {
-            return released_kind(mut l, type_)
+            return if c_scalar(l, declared: type_) is Some(CPointer) {
+              Plain
+            } else {
+              released_kind(mut l, type_)
+            }
           }
           match unrefined(value).form {
             Hole { .. } => {
@@ -1689,6 +1704,127 @@ fn is_float_scalar(_scalar: CScalar) -> Bool {
   _scalar is CFloat { .. } || _scalar is CBrainFloat
 }
 
+/// The C struct a record crosses as (SPEC.md 11.1): each field, in the order its block holds them, a scalar or a record that crosses in turn. None for a scalar or a type with no fields.
+fn c_struct(l: Lowering, declared: Expression) -> CStruct? {
+  type_ := concrete(l, type_: declared)
+  if c_scalar(l, declared: type_) is Some(_) {
+    return None
+  }
+  fields := record_fields(index: l.index, source: l.source, type_)?
+  mut found: []CField = []
+  for field in fields {
+    match c_scalar(l, declared: field.declared) {
+      Some(scalar) => mut found.push(CLeaf(scalar)),
+      None => mut found.push(CNested(c_struct(l, declared: field.declared)?)),
+    }
+  }
+  if found.len() == 0 {
+    return None
+  }
+  CStruct { fields: found }
+}
+
+/// Writes the leaves of the record `record` of type `declared` into the block `block`, a word each from the word `next`; the word after them.
+fn store_leaves(
+  mut l: Lowering,
+  mut f: Frame,
+  record: ValueIndex,
+  declared: Expression,
+  block: ValueIndex,
+  next: usize,
+) -> usize {
+  type_ := concrete(l, type_: declared)
+  fields := record_fields(index: l.index, source: l.source, type_) or []
+  slots := slots_of_fields(l, fields)
+  mut at := next
+  mut position: usize = 0
+  for field in fields {
+    loaded := load_slot(
+      mut f,
+      address: record,
+      slot: slots.get(position) or whole_slot(position + 1),
+    )
+    if c_scalar(l, declared: field.declared) is Some(_) {
+      effect(
+        b: mut f.builder,
+        operation: Store { address: block, offset: at, value: loaded },
+      )
+      at += 1
+    } else {
+      at = store_leaves(
+        mut l,
+        mut f,
+        record: loaded,
+        declared: field.declared,
+        block,
+        next: at,
+      )
+    }
+    position += 1
+  }
+  at
+}
+
+/// A new record of type `declared` built from the leaves in the block `block`, from its word `next`; the record and the word after its leaves.
+fn record_from_leaves(
+  mut l: Lowering,
+  mut f: Frame,
+  declared: Expression,
+  block: ValueIndex,
+  next: usize,
+) -> (ValueIndex, usize) {
+  type_ := concrete(l, type_: declared)
+  fields := record_fields(index: l.index, source: l.source, type_) or []
+  slots := slots_of_fields(l, fields)
+  mut at := next
+  mut values: []ValueIndex = []
+  for field in fields {
+    if c_scalar(l, declared: field.declared) is Some(_) {
+      mut values.push(
+        word(b: mut f.builder, operation: Load { address: block, offset: at }),
+      )
+      at += 1
+    } else {
+      (inner, after) := record_from_leaves(
+        mut l,
+        mut f,
+        declared: field.declared,
+        block,
+        next: at,
+      )
+      mut values.push(inner)
+      at = after
+    }
+  }
+  mut tag := 0
+  match head_key(type_) {
+    Some(key) => match entry_of(index: l.index, key) {
+      Some(TypeEntry { tag: found, .. }) => {
+        tag = found
+      },
+      _ => {},
+    },
+    None => {},
+  }
+  built := make_record_block(mut l, mut f, tag, values, slots)
+  (typed(mut l, mut f, value: built, type_), at)
+}
+
+/// A `mut` record given to C by pointer: the slot holding it, the block of its leaves, and its type, to build it again after the call.
+type StructWriteBack = {
+  slot: ValueIndex,
+  block: ValueIndex,
+  type_: Expression,
+}
+
+/// A block of `count` words for the leaves of a C struct, held by the routine.
+fn leaves_block(mut l: Lowering, mut f: Frame, count: usize) -> ValueIndex {
+  block := allocate(mut l, mut f, words: count)
+  held := word(b: mut f.builder, operation: Take(block))
+  set_kind(b: mut f.builder, value: held, kind: leaf_kind(mut l))
+  held
+}
+
 /// Calls the extern `symbol` of a package other than core with the words of its parameters (SPEC.md 11.1): a `String` as its bytes' address and length, a `CString` as a NUL-terminated copy (released as any value the call made), an `Option` of a handle as a pointer that may be `NULL`, a `mut` scalar through its slot; then reads the result back: a `CString` copied, a float checked finite, a `Result[T, ForeignError]` built.
 fn call_extern(
   mut l: Lowering,
@@ -1700,6 +1836,7 @@ fn call_extern(
 ) -> ValueIndex {
   mut words: []ValueIndex = []
   mut passings: []CPassing = []
+  mut written_back: []StructWriteBack = []
   mut position: usize = 0
   for parameter in parameters {
     given := ValueIndex(position)
@@ -1710,10 +1847,34 @@ fn call_extern(
           mut words.push(given)
           mut passings.push(ThroughSlot(scalar))
         },
-        None => report(
-          mut l,
-          message: f"a `mut` parameter of `{symbol}` that isn't a number or a handle doesn't cross to C yet",
-        ),
+        None => match c_struct(l, declared: type_) {
+          Some(crossed) => {
+            block := leaves_block(
+              mut l,
+              mut f,
+              count: struct_leaves(crossed).len(),
+            )
+            record := word(
+              b: mut f.builder,
+              operation: Load { address: given, offset: 0 },
+            )
+            _ := store_leaves(
+              mut l,
+              mut f,
+              record,
+              declared: type_,
+              block,
+              next: 0,
+            )
+            mut words.push(block)
+            mut passings.push(StructThroughPointer(crossed))
+            mut written_back.push(StructWriteBack { slot: given, block, type_ })
+          },
+          None => report(
+            mut l,
+            message: f"a `mut` parameter of `{symbol}` that isn't a number, a handle or a record of them doesn't cross to C yet",
+          ),
+        },
       }
     } else if is_core(
       l,
@@ -1780,10 +1941,29 @@ fn call_extern(
           mut words.push(given)
           mut passings.push(ByValue(scalar))
         },
-        None => report(
-          mut l,
-          message: f"a parameter of `{symbol}` doesn't cross to C yet",
-        ),
+        None => match c_struct(l, declared: type_) {
+          Some(crossed) => {
+            block := leaves_block(
+              mut l,
+              mut f,
+              count: struct_leaves(crossed).len(),
+            )
+            _ := store_leaves(
+              mut l,
+              mut f,
+              record: given,
+              declared: type_,
+              block,
+              next: 0,
+            )
+            mut words.push(block)
+            mut passings.push(StructByValue(crossed))
+          },
+          None => report(
+            mut l,
+            message: f"a parameter of `{symbol}` doesn't cross to C yet",
+          ),
+        },
       }
     }
     position += 1
@@ -1833,12 +2013,28 @@ fn call_extern(
   } else {
     c_scalar(l, declared: given_type)
   }
+  struct_result := if !unit && scalar is None && !in_result {
+    c_struct(l, declared: given_type)
+  } else {
+    None
+  }
   passing := match scalar {
     Some(found) => ByValue(found),
-    None => NoValue,
+    None => match struct_result {
+      Some(crossed) => StructResult(crossed),
+      None => NoValue,
+    },
   }
-  if !unit && scalar is None {
+  if !unit && scalar is None && struct_result is None {
     report(mut l, message: f"the result of `{symbol}` doesn't cross to C yet")
+  }
+  result_block: ValueIndex? = match struct_result {
+    Some(crossed) => {
+      block := leaves_block(mut l, mut f, count: struct_leaves(crossed).len())
+      mut words.push(block)
+      block
+    },
+    None => None,
   }
   routine_name := "strata.c." + symbol
   if !l.foreign.contains(routine_name) {
@@ -1857,6 +2053,33 @@ fn call_extern(
     )
   }
   raw := call_foreign(mut l, mut f, symbol: routine_name, waits, values: words)
+  for back in written_back {
+    (record, _) := record_from_leaves(
+      mut l,
+      mut f,
+      declared: back.type_,
+      block: back.block,
+      next: 0,
+    )
+    former := word(
+      b: mut f.builder,
+      operation: Replace { address: back.slot, offset: 0, value: record },
+    )
+    _ := typed(mut l, mut f, value: former, type_: back.type_)
+  }
+  match result_block {
+    Some(block) => {
+      (record, _) := record_from_leaves(
+        mut l,
+        mut f,
+        declared: given_type,
+        block,
+        next: 0,
+      )
+      return record
+    },
+    None => {},
+  }
   float_result := match scalar {
     Some(found) => is_float_scalar(found),
     None => false,
@@ -2077,23 +2300,30 @@ fn hash_value(
     )
   }
   if is_core(l, type_, module: "numbers", name: "Int") {
-    return foreign_call(
+    return numbers_call(mut l, mut f, name: "int_hash", arguments: [value])
+  }
+  match core_key(index: l.index, module: "numbers", name: "Hash") {
+    Some(key) => call_method(
       mut l,
       mut f,
-      symbol: "strata_int_hash",
-      arguments: [value],
-    )
+      implemented: key,
+      name: "hash",
+      subject: type_,
+      values: [value],
+    ),
+    None => {
+      routine := request_generated(
+        mut l,
+        stem: "strata$hash",
+        subject: type_,
+        kind: HashInstance { subject: type_ },
+      )
+      word(
+        b: mut f.builder,
+        operation: CallNamed { function: routine, arguments: [value] },
+      )
+    },
   }
-  routine := request_generated(
-    mut l,
-    stem: "strata$hash",
-    subject: type_,
-    kind: HashInstance { subject: type_ },
-  )
-  word(
-    b: mut f.builder,
-    operation: CallNamed { function: routine, arguments: [value] },
-  )
 }
 
 /// Mixes the word at `offset` of the block the routine's parameter holds, a value of `type`, into the hash in `total`.
@@ -2527,14 +2757,7 @@ fn zero_value(mut l: Lowering, mut f: Frame, type_: Expression) -> ValueIndex? {
     return text_address(mut l, mut f, text: "")
   }
   if is_core(l, type_, module: "numbers", name: "Int") {
-    zero := constant(b: mut f.builder, value: 0)
-    one := constant(b: mut f.builder, value: 1)
-    return foreign_call(
-      mut l,
-      mut f,
-      symbol: "strata_int_from_word",
-      arguments: [zero, one],
-    )
+    return int_constant(mut f, value: 0)
   }
   if integer_name(index: l.index, type_) is Some(_) {
     return constant(b: mut f.builder, value: 0)
@@ -3869,7 +4092,7 @@ fn lower_form(
         name: "Int",
       ) {
         match value {
-          Small(number) => if number < 2305843009213693952 {
+          Small(number) => if number < 4611686018427387904 {
             int_constant(mut f, value: number)
           } else {
             integer_address(mut l, mut f, value: number)
@@ -4250,10 +4473,10 @@ fn lower_form(
             b: mut f.builder,
             operation: Load { address: sized, offset: 1 },
           )
-          bytes := foreign_call(
+          bytes := numbers_call(
             mut l,
             mut f,
-            symbol: "strata_int_word",
+            name: "int_word",
             arguments: [count],
           )
           kept(mut f, value: bytes)
@@ -5242,12 +5465,7 @@ fn lower_spawn(
         b: mut f.builder,
         operation: Load { address: sized, offset: 1 },
       )
-      bytes := foreign_call(
-        mut l,
-        mut f,
-        symbol: "strata_int_word",
-        arguments: [given],
-      )
+      bytes := numbers_call(mut l, mut f, name: "int_word", arguments: [given])
       stack_ = Some(kept(mut f, value: bytes))
     },
     None => {},
@@ -6330,7 +6548,232 @@ fn lower_call(
   }
 }
 
-/// The code of a primitive of core: a word seen as another type, or an integer operation as a call of the runtime.
+/// A call of the function `name` of `core.numbers` with words.
+fn numbers_call(
+  mut l: Lowering,
+  mut f: Frame,
+  name: String,
+  arguments: []ValueIndex,
+) -> ValueIndex {
+  routine := core_routine(mut l, module: "numbers", name, arguments: [])
+  word(b: mut f.builder, operation: CallNamed { function: routine, arguments })
+}
+
+/// The code of a method of `Int` on its operands (swapped already for `gt` and `ge`): when both are small words, inline code for the methods that have it, which goes to the call of `routine` when its result is not a small word; else that call. A division checks its divisor first.
+fn lower_int(
+  mut l: Lowering,
+  mut f: Frame,
+  method, routine: String,
+  operands: []ValueIndex,
+) -> ValueIndex {
+  mut given := operands
+  if method == "div" || method == "rem" {
+    if !l.left_out.contains(f"{l.function} divisor {l.next}") {
+      zero := int_constant(mut f, value: 0)
+      is_zero := compare(
+        mut f,
+        comparison: Equal,
+        left: given.get(1) or ValueIndex(0),
+        right: zero,
+      )
+      site: String? = if l.located {
+        divisor_site(function: l.function, node: l.next)
+      } else {
+        None
+      }
+      given = stop_when(
+        mut l,
+        mut f,
+        failing: is_zero,
+        message: "a division by zero",
+        site,
+        carried: given,
+      )
+    }
+  }
+  inline := [
+    "add",
+    "sub",
+    "mul",
+    "neg",
+    "bit_and",
+    "bit_or",
+    "bit_xor",
+    "eq",
+    "lt",
+    "le",
+    "gt",
+    "ge",
+  ]
+  if !inline.contains(method) {
+    return numbers_call(mut l, mut f, name: routine, arguments: given)
+  }
+  mut slots: []SlotIndex = []
+  for value in given {
+    mut slots.push(kept(mut f, value))
+  }
+  left := given.get(0) or ValueIndex(0)
+  one := constant(b: mut f.builder, value: 1)
+  tags := if given.len() > 1 {
+    operate(mut f, operator: AndBits, left, right: given.get(1) or left)
+  } else {
+    left
+  }
+  low := operate(mut f, operator: AndBits, left: tags, right: one)
+  not_small := compare(mut f, comparison: NotEqual, left: low, right: one)
+  result := new_slot(mut f.builder)
+  fast := new_block(mut f.builder)
+  slow := new_block(mut f.builder)
+  after := new_block(mut f.builder)
+  end_block(
+    b: mut f.builder,
+    end: Branch { condition: not_small, then: slow, otherwise: fast },
+    next: fast,
+  )
+  mut words: []ValueIndex = []
+  for slot in slots {
+    mut words.push(read_slot(mut f, slot))
+  }
+  a := words.get(0) or ValueIndex(0)
+  second := words.get(1) or a
+  one_again := constant(b: mut f.builder, value: 1)
+  overflow: ValueIndex? = if method == "add" {
+    lowered := operate(
+      mut f,
+      operator: WrappingSubtract,
+      left: second,
+      right: one_again,
+    )
+    int_overflow(mut f, operator: AddOverflows, left: a, right: lowered)
+  } else if method == "sub" {
+    lowered := operate(
+      mut f,
+      operator: WrappingSubtract,
+      left: second,
+      right: one_again,
+    )
+    int_overflow(mut f, operator: SubtractOverflows, left: a, right: lowered)
+  } else if method == "mul" {
+    lowered := operate(
+      mut f,
+      operator: WrappingSubtract,
+      left: a,
+      right: one_again,
+    )
+    half := operate(
+      mut f,
+      operator: ShiftRightSigned,
+      left: second,
+      right: one_again,
+    )
+    int_overflow(mut f, operator: MultiplyOverflows, left: lowered, right: half)
+  } else if method == "neg" {
+    two := constant(b: mut f.builder, value: 2)
+    int_overflow(mut f, operator: SubtractOverflows, left: two, right: a)
+  } else {
+    None
+  }
+  match overflow {
+    Some(bit) => {
+      done := new_block(mut f.builder)
+      end_block(
+        b: mut f.builder,
+        end: Branch { condition: bit, then: slow, otherwise: done },
+        next: done,
+      )
+      words = []
+      for slot in slots {
+        mut words.push(read_slot(mut f, slot))
+      }
+    },
+    None => {},
+  }
+  value := small_int_operation(mut f, method, words)
+  effect(b: mut f.builder, operation: WriteSlot { slot: result, value })
+  end_block(b: mut f.builder, end: Jump(after), next: slow)
+  mut arguments: []ValueIndex = []
+  for slot in slots {
+    mut arguments.push(read_slot(mut f, slot))
+  }
+  called := numbers_call(mut l, mut f, name: routine, arguments)
+  effect(b: mut f.builder, operation: WriteSlot { slot: result, value: called })
+  end_block(b: mut f.builder, end: Jump(after), next: after)
+  read_slot(mut f, slot: result)
+}
+
+/// Whether an operation on two words overflows 64 signed bits: a bit.
+fn int_overflow(
+  mut f: Frame,
+  operator: OverflowOperator,
+  left, right: ValueIndex,
+) -> ValueIndex {
+  emit(
+    b: mut f.builder,
+    gives: Bit,
+    operation: Overflows { operator, signed: true, left, right },
+  )
+}
+
+/// The word of a method of `Int` on small words whose result is a small word: `2a + 1` stands for `a`, so a sum is `x + (y - 1)`, a product `(x - 1) * (y >> 1) + 1`, a negation `2 - x`, and the bit operations and comparisons work on the words as they are, an exclusive or with its low bit set again.
+fn small_int_operation(
+  mut f: Frame,
+  method: String,
+  words: []ValueIndex,
+) -> ValueIndex {
+  a := words.get(0) or ValueIndex(0)
+  second := words.get(1) or a
+  one := constant(b: mut f.builder, value: 1)
+  if method == "add" || method == "sub" {
+    lowered := operate(
+      mut f,
+      operator: WrappingSubtract,
+      left: second,
+      right: one,
+    )
+    operator: ArithmeticOperator = if method == "add" {
+      WrappingAdd
+    } else {
+      WrappingSubtract
+    }
+    return operate(mut f, operator, left: a, right: lowered)
+  }
+  if method == "mul" {
+    lowered := operate(mut f, operator: WrappingSubtract, left: a, right: one)
+    half := operate(mut f, operator: ShiftRightSigned, left: second, right: one)
+    product := operate(
+      mut f,
+      operator: WrappingMultiply,
+      left: lowered,
+      right: half,
+    )
+    return operate(mut f, operator: WrappingAdd, left: product, right: one)
+  }
+  if method == "neg" {
+    two := constant(b: mut f.builder, value: 2)
+    return operate(mut f, operator: WrappingSubtract, left: two, right: a)
+  }
+  if method == "bit_and" {
+    return operate(mut f, operator: AndBits, left: a, right: second)
+  }
+  if method == "bit_or" {
+    return operate(mut f, operator: OrBits, left: a, right: second)
+  }
+  if method == "bit_xor" {
+    flipped := operate(mut f, operator: XorBits, left: a, right: second)
+    return operate(mut f, operator: OrBits, left: flipped, right: one)
+  }
+  comparison: Comparison = if method == "eq" {
+    Equal
+  } else if method == "le" || method == "ge" {
+    LessOrEqualSigned
+  } else {
+    LessSigned
+  }
+  bit := compare(mut f, comparison, left: a, right: second)
+  word(b: mut f.builder, operation: BitWord(bit))
+}
+
+/// The code of a primitive of core: a word seen as another type, or an integer operation as inline code or a call of core.
 fn lower_primitive(
   mut l: Lowering,
   mut f: Frame,
@@ -6364,26 +6807,24 @@ fn lower_primitive(
         signed: signed == 1,
         values,
       ),
-      RuntimeCall { symbol, swapped, constants } => {
-        mut arguments: []ValueIndex = []
-        if swapped {
-          mut arguments.push(values.get(1) or ValueIndex(0))
-          mut arguments.push(first)
-        } else {
-          arguments = values
-        }
+      NumbersCall { name: routine, constants } => {
+        mut arguments := values
         for value in constants {
           mut arguments.push(constant(b: mut f.builder, value))
         }
-        given := foreign_call(mut l, mut f, symbol, arguments)
-        if gives_int(symbol) {
-          made := word(b: mut f.builder, operation: Take(given))
-          set_kind(b: mut f.builder, value: made, kind: leaf_kind(mut l))
-          made
-        } else {
-          given
-        }
+        numbers_call(mut l, mut f, name: routine, arguments)
       },
+      IntOperation { method, routine, swapped } => lower_int(
+        mut l,
+        mut f,
+        method,
+        routine,
+        operands: if swapped {
+          [values.get(1) or ValueIndex(0), first]
+        } else {
+          values
+        },
+      ),
       CheckedFromInt { width: wide, signed } => {
         if wide > 64 {
           return wide_of_int(
@@ -6397,10 +6838,10 @@ fn lower_primitive(
         given := kept(mut f, value: first)
         width := constant(b: mut f.builder, value: wide)
         to := constant(b: mut f.builder, value: signed)
-        fits := foreign_call(
+        fits := numbers_call(
           mut l,
           mut f,
-          symbol: "strata_int_fits",
+          name: "int_fits",
           arguments: [first, width, to],
         )
         bit := truth(b: mut f.builder, word: fits)
@@ -6414,12 +6855,7 @@ fn lower_primitive(
           next: inside,
         )
         held := read_slot(mut f, slot: given)
-        value := foreign_call(
-          mut l,
-          mut f,
-          symbol: "strata_int_word",
-          arguments: [held],
-        )
+        value := numbers_call(mut l, mut f, name: "int_word", arguments: [held])
         ok_tag := core_tag(mut l, module: "types", name: "Ok")
         ok := wrap(
           mut l,
@@ -6524,13 +6960,6 @@ fn held_in_width(
   }
 }
 
-/// An `Int` the routine holds, from the runtime's word.
-fn taken_int(mut l: Lowering, mut f: Frame, given: ValueIndex) -> ValueIndex {
-  made := word(b: mut f.builder, operation: Take(given))
-  set_kind(b: mut f.builder, value: made, kind: leaf_kind(mut l))
-  made
-}
-
 /// The `Int` of a wide integer, signed or not: its high word, signed or not, times 2^64, plus its low word read unsigned.
 fn int_of_wide(
   mut l: Lowering,
@@ -6551,44 +6980,30 @@ fn int_of_wide(
   )
   high_word := word(b: mut f.builder, operation: Truncate(shifted))
   low_word := word(b: mut f.builder, operation: Truncate(value))
-  sign := constant(
-    b: mut f.builder,
-    value: if signed {
-      1
+  high := numbers_call(
+    mut l,
+    mut f,
+    name: if signed {
+      "int_of"
     } else {
-      0
+      "int_of_unsigned"
     },
+    arguments: [high_word],
   )
-  zero := constant(b: mut f.builder, value: 0)
-  high_given := foreign_call(
+  low := numbers_call(
     mut l,
     mut f,
-    symbol: "strata_int_from_word",
-    arguments: [high_word, sign],
+    name: "int_of_unsigned",
+    arguments: [low_word],
   )
-  high := taken_int(mut l, mut f, given: high_given)
-  low_given := foreign_call(
-    mut l,
-    mut f,
-    symbol: "strata_int_from_word",
-    arguments: [low_word, zero],
-  )
-  low := taken_int(mut l, mut f, given: low_given)
   places := int_constant(mut f, value: 64)
-  raised_given := foreign_call(
+  raised := numbers_call(
     mut l,
     mut f,
-    symbol: "strata_int_shl",
+    name: "int_shift_left",
     arguments: [high, places],
   )
-  raised := taken_int(mut l, mut f, given: raised_given)
-  sum_given := foreign_call(
-    mut l,
-    mut f,
-    symbol: "strata_int_add",
-    arguments: [raised, low],
-  )
-  taken_int(mut l, mut f, given: sum_given)
+  numbers_call(mut l, mut f, name: "int_add", arguments: [raised, low])
 }
 
 /// `Ok` of the machine integer of `width` bits (above 64), signed or not, an `Int` is, or `Err(OutOfRange)` when it is outside the type: the low 128 bits of the `Int`, narrowed to the width, fit when their `Int` is the one given.
@@ -6600,24 +7015,23 @@ fn wide_of_int(
   signed: Bool,
 ) -> ValueIndex {
   given := kept(mut f, value)
-  low_word := foreign_call(
+  low_word := numbers_call(
     mut l,
     mut f,
-    symbol: "strata_int_low_word",
+    name: "int_low_word",
     arguments: [value],
   )
   places := int_constant(mut f, value: 64)
-  above_given := foreign_call(
+  above := numbers_call(
     mut l,
     mut f,
-    symbol: "strata_int_shr",
+    name: "int_shift_right",
     arguments: [value, places],
   )
-  above := taken_int(mut l, mut f, given: above_given)
-  high_word := foreign_call(
+  high_word := numbers_call(
     mut l,
     mut f,
-    symbol: "strata_int_low_word",
+    name: "int_low_word",
     arguments: [above],
   )
   high := emit(
@@ -6637,10 +7051,10 @@ fn wide_of_int(
   held := kept(mut f, value: candidate)
   back := int_of_wide(mut l, mut f, value: candidate, signed)
   original := read_slot(mut f, slot: given)
-  same := foreign_call(
+  same := numbers_call(
     mut l,
     mut f,
-    symbol: "strata_int_equal",
+    name: "int_equal",
     arguments: [back, original],
   )
   bit := truth(b: mut f.builder, word: same)
@@ -6737,27 +7151,6 @@ fn double_primitive(
     return None
   }
   word(b: mut f.builder, operation: FloatRounded { value: left, format })
-}
-
-/// Whether a C function of the runtime gives an `Int` the caller holds.
-fn gives_int(_symbol: String) -> Bool {
-  _symbol == "strata_int_add"
-    || _symbol == "strata_int_sub"
-    || _symbol == "strata_int_mul"
-    || _symbol == "strata_int_div"
-    || _symbol == "strata_int_rem"
-    || _symbol == "strata_int_pow"
-    || _symbol == "strata_int_neg"
-    || _symbol == "strata_int_abs"
-    || _symbol == "strata_int_shl"
-    || _symbol == "strata_int_shr"
-    || _symbol == "strata_int_and"
-    || _symbol == "strata_int_or"
-    || _symbol == "strata_int_xor"
-    || _symbol == "strata_int_min"
-    || _symbol == "strata_int_max"
-    || _symbol == "strata_int_from_word"
-    || _symbol == "strata_int_parse"
 }
 
 /// A call of one of core's count operations: `retain` and `release` change a count by hand, `held_once` reads one, `owned_of` says a word came with a count, `lent` that the routine's result is lent by an argument. The argument is lowered where it is used, with no slot of its own, so that it is not held once more while its count is read.
@@ -9668,12 +10061,7 @@ fn lower_entry(mut l: Lowering, main: String, home: Home) {
   }
   mut code := given
   if is_core(l, type_: result, module: "numbers", name: "Int") {
-    code = foreign_call(
-      mut l,
-      mut f,
-      symbol: "strata_int_word",
-      arguments: [given],
-    )
+    code = numbers_call(mut l, mut f, name: "int_word", arguments: [given])
   } else if is_core(l, type_: result, module: "types", name: "Result") {
     held := kept(mut f, value: given)
     own := tag_of(mut f, value: given)
@@ -9815,7 +10203,7 @@ pub fn lower_program(
   boxed: Set[String] = Set {},
 ) -> Program ! []Problem {
   index := build_index(packages)
-  nowhere := ModulePath { package: "", path: [] }
+  nowhere := numbered_path(package: "", path: [])
   key := match main_key(index, packages) {
     Some(found) => found,
     None => {
@@ -9907,6 +10295,7 @@ pub fn lower_program(
     }
   }
   entry := request_function(mut l, key, home, arguments: [])
+  _ := core_routine(mut l, module: "numbers", name: "int_word", arguments: [])
   lower_pending(mut l)
   lower_entry(mut l, main: entry, home)
   if l.confused.difference(boxed).len() > 0 {
@@ -9957,7 +10346,7 @@ pub fn lower_tests(
   boxed: Set[String] = Set {},
 ) -> TestProgram ! []Problem {
   index := build_index(packages)
-  nowhere := ModulePath { package: "", path: [] }
+  nowhere := numbered_path(package: "", path: [])
   mut own: []Package = []
   for package in packages {
     own = [package]
@@ -10680,10 +11069,10 @@ fn order_value(
     )
   }
   if is_core(l, type_, module: "numbers", name: "Int") {
-    return foreign_call(
+    return numbers_call(
       mut l,
       mut f,
-      symbol: "strata_int_order",
+      name: "int_order",
       arguments: [left, right],
     )
   }

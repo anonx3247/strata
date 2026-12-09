@@ -26,6 +26,9 @@ pub type CTypeName = {
 /// A parameter of a C function: its name, when the header gives one.
 pub type CParameter = { pub name: String?, pub type_: CTypeName }
 
+/// A field of a C struct, and the length of the array it is, None for a single value.
+pub type CField = { pub name: String, pub type_: CTypeName, pub length: usize? }
+
 /// A declaration of a header that a binding can say something about.
 pub type CDeclaration =
   /// A function prototype, with the header's comment before it.
@@ -40,6 +43,8 @@ pub type CDeclaration =
   | CTypedef { pub name: String, pub type_: CTypeName }
   /// `struct name;` or a `typedef struct name name;` whose fields the header doesn't give: what a handle points to.
   | COpaqueStruct { pub name: String }
+  /// A struct with its fields (`struct tm { … }`, `typedef struct { … } div_t`): a record laid out as C lays it out. `name` is its type's base as a declaration writes it, `struct tm` or `div_t`.
+  | CRecord { pub name: String, pub fields: []CField, pub inside: Bool = true }
   /// An `enum`'s constants with their values, or a simple `#define` of a number.
   | CConstant { pub name: String, pub value: Int }
   /// A function the importer can't read (a parameter that is a function pointer or an array): named in the binding's list of what it left out.
@@ -164,7 +169,7 @@ pub fn c_tokens(_text: String) -> []CToken {
   tokens
 }
 
-/// The declarations of a header's tokens, those of files outside `headers` (the line markers say) left out. A declaration the importer can't read is passed over to its `;` or its closing `}`.
+/// The declarations of a header's tokens, those of files outside `headers` (the line markers say) left out but for their typedefs and structs, which the header's declarations may name. A declaration the importer can't read is passed over to its `;` or its closing `}`.
 pub fn c_declarations(tokens: []CToken, headers: []String) -> []CDeclaration {
   mut found: []CDeclaration = []
   mut at: usize = 0
@@ -184,12 +189,20 @@ pub fn c_declarations(tokens: []CToken, headers: []String) -> []CDeclaration {
       },
       Some(_) => {
         end := statement_end(tokens, from: at)
-        if inside {
-          for declaration in declaration_of(
-            statement: tokens.slice(from: at, to: end),
-            doc,
-          ) {
+        for declaration in declaration_of(
+          statement: tokens.slice(from: at, to: end),
+          doc,
+        ) {
+          if inside {
             mut found.push(declaration)
+          } else {
+            match declaration {
+              CTypedef { .. } => mut found.push(declaration),
+              CRecord { name, fields, .. } => mut found.push(
+                CRecord { name, fields, inside: false },
+              ),
+              _ => {},
+            }
           }
         }
         doc = ""
@@ -276,16 +289,23 @@ pub fn resolved(
   current
 }
 
-/// The Strata type a C type crosses as (SPEC.md 11.1), None when it doesn't cross: a machine number for C's numbers, `Bool`, `()` for a `void` result, `CString` for a `char *` parameter and `Option[CString]` for a result, a handle type for a pointer to an opaque struct (`Option` of it as a result), `Ptr` for any other single pointer.
+/// The Strata type a C type crosses as (SPEC.md 11.1), None when it doesn't cross: a machine number for C's numbers, `Bool`, `()` for a `void` result, a record for a struct with fields (as a parameter, a pointer to one is a `mut` record; as a result, a `Ptr`), `CString` for a `char *` parameter and `Option[CString]` for a result, a handle type for a pointer to an opaque struct (`Option` of it as a result), `Ptr` for any other single pointer.
 pub fn strata_type(
   type_: CTypeName,
   typedefs: Dict[String, CTypeName],
-  handles: Set[String],
+  handles, records: Set[String],
   is_result: Bool,
 ) -> String? {
   plain := resolved(type_, typedefs)
   if plain.pointers >= 2 {
     return None
+  }
+  if records.contains(plain.base) {
+    return if plain.pointers == 0 || !is_result {
+      type_name(struct_name(plain.base))
+    } else {
+      "Ptr"
+    }
   }
   if plain.pointers == 1 {
     if plain.base == "char"
@@ -344,6 +364,9 @@ pub fn first_paragraph(_comment: String) -> String {
 pub fn binding_text(declarations: []CDeclaration, library: String) -> String {
   mut typedefs: Dict[String, CTypeName] = Dict {}
   mut handles: Set[String] = Set {}
+  mut structs: Dict[String, []CField] = Dict {}
+  mut struct_names: []String = []
+  mut wanted: Set[String] = Set {}
   for declaration in declarations {
     match declaration {
       CTypedef { name, type_ } => {
@@ -352,7 +375,34 @@ pub fn binding_text(declarations: []CDeclaration, library: String) -> String {
       COpaqueStruct { name } => {
         mut handles.insert(name)
       },
+      CRecord { name, fields, inside } => if !structs.contains(name) {
+        mut structs.insert(key: name, value: fields)
+        mut struct_names.push(name)
+        if inside {
+          mut wanted.insert(name)
+        }
+      },
       _ => {},
+    }
+  }
+  records := crossing_records(structs, typedefs)
+  for declaration in declarations {
+    match declaration {
+      CFunction { parameters, result, .. } => {
+        for parameter in parameters {
+          mut wanted.insert(resolved(type_: parameter.type_, typedefs).base)
+        }
+        mut wanted.insert(resolved(type_: result, typedefs).base)
+      },
+      _ => {},
+    }
+  }
+  written_records := records_named(wanted, structs, typedefs, records)
+  for struct_ in struct_names {
+    if records.contains(struct_) {
+      mut handles.remove(struct_)
+    } else if wanted.contains(struct_) {
+      mut handles.insert(struct_)
     }
   }
   mut lines: []String = []
@@ -371,6 +421,25 @@ pub fn binding_text(declarations: []CDeclaration, library: String) -> String {
       mut lines.push("")
     }
   }
+  for struct_ in struct_names {
+    if written_records.contains(struct_) {
+      name := type_name(struct_name(struct_))
+      if !seen.contains(name) {
+        mut seen.insert(name)
+        mut lines.push(f"/// The C struct `{struct_}` of {library}.")
+        mut lines.push(f"pub type {name} = \{")
+        for field in record_fields(
+          fields: structs.get(struct_) or [],
+          typedefs,
+          records,
+        ) {
+          mut lines.push(f"  pub {field},")
+        }
+        mut lines.push("}")
+        mut lines.push("")
+      }
+    }
+  }
   for declaration in declarations {
     match declaration {
       CFunction { name, .. } => {
@@ -382,8 +451,10 @@ pub fn binding_text(declarations: []CDeclaration, library: String) -> String {
   for declaration in declarations {
     match declaration {
       CConstant { name, value } => {
-        constant_name := value_name(name.uppercase())
-        if seen.contains(constant_name) {
+        constant_name := value_name(
+          without_leading_underscores(name).uppercase(),
+        )
+        if seen.contains(constant_name) || constant_name == "" {
           mut left_out.push(name)
         } else {
           mut seen.insert(constant_name)
@@ -416,6 +487,7 @@ pub fn binding_text(declarations: []CDeclaration, library: String) -> String {
           variadic,
           typedefs,
           handles,
+          records,
         ) {
           Some(signature) => {
             paragraph := first_paragraph(doc)
@@ -480,6 +552,126 @@ pub fn binding_text(declarations: []CDeclaration, library: String) -> String {
   join(parts: header + lines, separator: "\n")
 }
 
+/// The structs whose fields all cross (SPEC.md 11.1), a struct inside one among them: what the binding writes as records.
+fn crossing_records(
+  structs: Dict[String, []CField],
+  typedefs: Dict[String, CTypeName],
+) -> Set[String] {
+  mut records: Set[String] = Set {}
+  for key in structs.keys() {
+    mut records.insert(key)
+  }
+  mut changed := true
+  mut rounds: usize = 0
+  while changed && rounds <= structs.len()
+    decreases structs.len() + 1 - rounds {
+    changed = false
+    for key in structs.keys() {
+      fields := structs.get(key) or []
+      if records.contains(key)
+        && !fields.all(
+          field -> field_type(field, typedefs, records) is Some(_),
+        ) {
+        mut records.remove(key)
+        changed = true
+      }
+    }
+    rounds += 1
+  }
+  records
+}
+
+/// The records among `wanted`, with the records their fields hold, and theirs in turn.
+fn records_named(
+  wanted: Set[String],
+  structs: Dict[String, []CField],
+  typedefs: Dict[String, CTypeName],
+  records: Set[String],
+) -> Set[String] {
+  mut found: Set[String] = Set {}
+  mut waiting: []String = []
+  for name in wanted {
+    if records.contains(name) {
+      mut waiting.push(name)
+    }
+  }
+  while waiting.len() > 0
+    decreases records.len() - found.len() {
+    name := waiting.last() or ""
+    last := waiting.len() - 1
+    mut waiting.remove(last)
+    if !found.contains(name) {
+      mut found.insert(name)
+      for field in structs.get(name) or [] {
+        base := resolved(type_: field.type_, typedefs).base
+        if records.contains(base) && !found.contains(base) {
+          mut waiting.push(base)
+        }
+      }
+    }
+  }
+  found
+}
+
+/// The Strata type of a field of a C struct, None when it doesn't cross: a number, a record, or `Ptr` for any pointer. An array's elements are numbers.
+fn field_type(
+  field: CField,
+  typedefs: Dict[String, CTypeName],
+  records: Set[String],
+) -> String? {
+  plain := resolved(type_: field.type_, typedefs)
+  if plain.pointers >= 1 {
+    return if field.length is None {
+      "Ptr"
+    } else {
+      None
+    }
+  }
+  if records.contains(plain.base) {
+    return if field.length is None {
+      type_name(struct_name(plain.base))
+    } else {
+      None
+    }
+  }
+  if plain.base.starts_with("enum ") {
+    return "s32"
+  }
+  number_type(plain.base)
+}
+
+/// The fields of a record as the binding writes them (`tm_sec: s32`); an array of `n` numbers is `n` fields, `name_0` …
+fn record_fields(
+  fields: []CField,
+  typedefs: Dict[String, CTypeName],
+  records: Set[String],
+) -> []String {
+  mut written: []String = []
+  mut index := 0
+  for field in fields {
+    bare := without_leading_underscores(field.name)
+    name := if bare == "" {
+      f"field_{index}"
+    } else {
+      snake_case(bare)
+    }
+    type_ := field_type(field, typedefs, records) or "Ptr"
+    match field.length {
+      Some(length) => {
+        mut at: usize = 0
+        while at < length
+          decreases length - at {
+          mut written.push(f"{name}_{at}: {type_}")
+          at += 1
+        }
+      },
+      None => mut written.push(f"{value_name(name)}: {type_}"),
+    }
+    index += 1
+  }
+  written
+}
+
 /// The name of a library's capability type: the library's name as a type's, followed by `Library` when the binding has a type of that name (SPEC.md 11.2: the crate `regex` and its `Regex` give `RegexLibrary`).
 pub fn capability_name(library: String, taken: Set[String]) -> String {
   name := type_name(library)
@@ -518,19 +710,19 @@ law resolving_is_idempotent(type_: CTypeName, typedefs: Dict[String, CTypeName])
 law double_pointers_dont_cross(
   type_: CTypeName,
   typedefs: Dict[String, CTypeName],
-  handles: Set[String],
+  handles, records: Set[String],
   is_result: Bool,
 )
   requires resolved(type_, typedefs).pointers >= 2
-  holds strata_type(type_, typedefs, handles, is_result) is None
+  holds strata_type(type_, typedefs, handles, records, is_result) is None
 
 /// A result string may be `NULL`: a binding never promises one isn't.
 law string_results_are_optional(
   type_: CTypeName,
   typedefs: Dict[String, CTypeName],
-  handles: Set[String],
+  handles, records: Set[String],
 )
-  holds strata_type(type_, typedefs, handles, is_result: true)
+  holds strata_type(type_, typedefs, handles, records, is_result: true)
     != Some("CString")
 
 /// Whether a byte at an offset starts a line.
@@ -583,13 +775,15 @@ fn declaration_of(statement: []CToken, doc: String) -> []CDeclaration {
     Some(CWord("typedef")) => typedef_of(
       words: words.slice(from: 1, to: words.len()),
     ),
-    Some(CWord("struct")) => if words.len() == 2 {
-      match words.get(1) {
-        Some(CWord(name)) => [COpaqueStruct { name: "struct " + name }],
-        _ => [],
-      }
-    } else {
-      []
+    Some(CWord("struct")) => match words.get(1) {
+      Some(CWord(name)) => if words.len() == 2 {
+        [COpaqueStruct { name: "struct " + name }]
+      } else if words.get(2) == Some(CMark("{")) {
+        [struct_of(name: "struct " + name, words, opening: 2)]
+      } else {
+        []
+      },
+      _ => [],
     },
     Some(CWord("enum")) => enum_constants(words),
     Some(_) => match function_of(words, doc) {
@@ -611,6 +805,45 @@ fn typedef_of(words: []CToken) -> []CDeclaration {
   name := match words.last() {
     Some(CWord(found)) => found,
     _ => return [],
+  }
+  if words.get(0) == Some(CWord("struct")) {
+    match position_of(words, token: CMark("{")) {
+      Some(opening) => {
+        before_name := words.get(words.len() - 2)
+        return match words.get(1) {
+          Some(CWord(tag)) => if opening == 2 {
+            mut found := [struct_of(name: "struct " + tag, words, opening)]
+            if before_name == Some(CMark("}")) {
+              mut found.push(
+                CTypedef {
+                  name,
+                  type_: CTypeName {
+                    base: "struct " + tag,
+                    constant: false,
+                    pointers: 0,
+                  },
+                },
+              )
+            }
+            found
+          } else {
+            []
+          },
+          _ => if opening == 1 && before_name == Some(CMark("}")) {
+            [
+              struct_of(name, words, opening),
+              CTypedef {
+                name,
+                type_: CTypeName { base: name, constant: false, pointers: 0 },
+              },
+            ]
+          } else {
+            []
+          },
+        }
+      },
+      None => {},
+    }
   }
   if words.any(token -> token == CMark("{")) {
     mut found := enum_constants(words)
@@ -636,6 +869,100 @@ fn typedef_of(words: []CToken) -> []CDeclaration {
     ]
   }
   [CTypedef { name, type_ }]
+}
+
+/// The offset of the first `token` among `words`.
+fn position_of(words: []CToken, token: CToken) -> usize? {
+  mut at: usize = 0
+  while at < words.len()
+    decreases words.len() - at {
+    if words.get(at) == Some(token) {
+      return at
+    }
+    at += 1
+  }
+  None
+}
+
+/// The struct `name` whose fields are between the `{` at `opening` and its `}`: a record when each field is a plain declaration (`int x;`, `char data[14];`), else an opaque struct (a bit field, a function pointer, a union or struct written inside it, `int a, b;`).
+fn struct_of(name: String, words: []CToken, opening: usize) -> CDeclaration {
+  mut depth := 0
+  mut closing := words.len()
+  mut at := opening
+  while at < words.len()
+    decreases words.len() - at {
+    if words.get(at) == Some(CMark("{")) {
+      depth += 1
+    } else if words.get(at) == Some(CMark("}")) {
+      depth -= 1
+      if depth == 0 {
+        closing = at
+        at = words.len()
+      }
+    }
+    at += 1
+  }
+  mut fields: []CField = []
+  mut part: []CToken = []
+  for token in words.slice(from: opening + 1, to: closing) {
+    if token == CMark(";") {
+      match field_of(part) {
+        Some(field) => mut fields.push(field),
+        None => return COpaqueStruct { name },
+      }
+      part = []
+    } else {
+      mut part.push(token)
+    }
+  }
+  if part.len() > 0 || fields.len() == 0 {
+    return COpaqueStruct { name }
+  }
+  CRecord { name, fields }
+}
+
+/// A field `T name;` or `T name[N];`, or None for any other.
+fn field_of(part: []CToken) -> CField? {
+  if part.any(
+    token -> token == CMark("(")
+      || token == CMark("{")
+      || token == CMark(":")
+      || token == CMark(","),
+  ) {
+    return None
+  }
+  mut end := part.len()
+  mut length: usize? = None
+  if part.last() == Some(CMark("]")) {
+    if part.len() < 4 || part.get(part.len() - 3) != Some(CMark("[")) {
+      return None
+    }
+    written := match part.get(part.len() - 2) {
+      Some(CNumber(number)) => number,
+      _ => return None,
+    }
+    count := c_number(written)?
+    if count < 1 {
+      return None
+    }
+    length = match usize(count) {
+      Ok(converted) => Some(converted),
+      Err(_) => return None,
+    }
+    end = part.len() - 3
+  }
+  if end < 2 {
+    return None
+  }
+  name := match part.get(end - 1) {
+    Some(CWord(found)) => found,
+    _ => return None,
+  }
+  CField {
+    name,
+    type_: type_of(words: part.slice(from: 0, to: end - 1)),
+    length,
+  }
 }
 
 /// The constants of an `enum { A, B = 4, … }`, numbered as C numbers them.
@@ -865,7 +1192,7 @@ fn struct_name(_base: String) -> String {
 
 /// The machine number a C number type is (SPEC.md 11.1), for macOS on arm64.
 fn number_type(_base: String) -> String? {
-  match _base {
+  match in_usual_order(_base) {
     "char" => "s8",
     "signed char" => "s8",
     "unsigned char" => "u8",
@@ -910,6 +1237,28 @@ fn number_type(_base: String) -> String? {
   }
 }
 
+/// The words of a C integer type in the order the importer's table writes them, which C leaves free: `long unsigned int` is `unsigned long int`. Any other type is kept.
+fn in_usual_order(_base: String) -> String {
+  words := _base.split(" ")
+  if words.len() < 2
+    || !words.all(
+      word -> ["signed", "unsigned", "short", "long", "int", "char"].contains(
+        word,
+      ),
+    ) {
+    return _base
+  }
+  mut ordered: []String = []
+  for word in ["signed", "unsigned", "short", "long", "char", "int"] {
+    for written in words {
+      if written == word {
+        mut ordered.push(word)
+      }
+    }
+  }
+  join(parts: ordered, separator: " ")
+}
+
 /// A C integer literal's value: decimal, `0x` hexadecimal or `0` octal, its `u` and `l` suffixes dropped.
 fn c_number(_written: String) -> Int? {
   mut text := _written.lowercase()
@@ -948,21 +1297,29 @@ fn crossing_signature(
   result: CTypeName,
   variadic: Bool,
   typedefs: Dict[String, CTypeName],
-  handles: Set[String],
+  handles, records: Set[String],
 ) -> CrossingSignature? {
   if variadic || name.starts_with("_") {
     return None
   }
   mut written: []String = []
   mut names: []String = []
+  mut modes: []String = []
   mut index := 0
   for parameter in parameters {
     type_ := strata_type(
       type_: parameter.type_,
       typedefs,
       handles,
+      records,
       is_result: false,
     )?
+    plain := resolved(type_: parameter.type_, typedefs)
+    mut modes.push(if plain.pointers == 1 && records.contains(plain.base) {
+      "mut "
+    } else {
+      ""
+    })
     parameter_name := match parameter.name {
       Some(given) => {
         bare := without_leading_underscores(given)
@@ -982,8 +1339,24 @@ fn crossing_signature(
     written = [f"_{written.get(0) or ""}"]
     names = [f"_{names.get(0) or ""}"]
   }
-  given := strata_type(type_: result, typedefs, handles, is_result: true)?
-  CrossingSignature { parameters: written, names, result: given }
+  given := strata_type(
+    type_: result,
+    typedefs,
+    handles,
+    records,
+    is_result: true,
+  )?
+  mut moded: []String = []
+  mut moded_names: []String = []
+  mut position: usize = 0
+  while position < written.len()
+    decreases written.len() - position {
+    mode := modes.get(position) or ""
+    mut moded.push(mode + (written.get(position) or ""))
+    mut moded_names.push(mode + (names.get(position) or ""))
+    position += 1
+  }
+  CrossingSignature { parameters: moded, names: moded_names, result: given }
 }
 
 /// A C name in snake_case, as a Strata value's name is written: `pData` is `p_data`, `SQLITE_OK` is `sqlite_ok`.

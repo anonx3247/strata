@@ -42,9 +42,7 @@ pub fn sealed_functions(_packages: []Package) -> []Key {
 
 /// Whether a declaration of core's `runtime` touches nothing outside the program's own memory.
 fn stays_inside(_name: String) -> Bool {
-  _name.starts_with("strata_integer_")
-    || _name.starts_with("strata_text_")
-    || _name.starts_with("strata_int_")
+  _name.starts_with("strata_text_")
     || _name.starts_with("strata_load")
     || _name.starts_with("strata_store")
     || _name.starts_with("strata_copy_")

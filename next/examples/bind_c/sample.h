@@ -32,3 +32,12 @@ int sample_printf(const char *format, ...);
 int sample_each(sample_db *db, int (*callback)(void *), void *context);
 
 _Bool sample_ready(sample_db *db, uint8_t in);
+
+/* A point on a grid, with a short label. */
+typedef struct sample_point { int32_t x; int32_t y; char label[3]; } sample_point;
+
+/* The point at the grid's origin. */
+sample_point sample_origin(void);
+
+/* Moves a point by a step. */
+int sample_move(sample_point *point, int step);

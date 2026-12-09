@@ -1,6 +1,6 @@
 //! The printed form of every expression, type, pattern and statement of the stored tree (SPEC.md sections 2.4 to 2.9, read from core form to text).
 
-use syntax.tree
+use syntax.tree.numbered_path
 use print.sugar_readers
 use syntax.tree.{
   Small,
@@ -1970,7 +1970,7 @@ fn function_type_parameter(
   name := match item.parameter.id {
     Some(id) => name_of_key(
       site,
-      key: Key { module: tree.ModulePath { package: "core", path: [] }, id },
+      key: Key { module: numbered_path(package: "core", path: []), id },
     ),
     None => binder_name(site, index: parameter_index(item)),
   }
