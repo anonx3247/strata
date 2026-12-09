@@ -6,55 +6,64 @@
 <nav class="sidebar"></nav>
 <article>
 <h1>Memory</h1>
-<p class="todo">[YOU: counted, not collected; values are never shared between threads]</p>
-<h2>Reference counting</h2>
+<p>Strata takes a pragmatic approach to memory management. We believe a standard default of cheap reference counting makes most programs much simpler to write, while still being memory safe. Nevertheless, Strata recognises that some programs need optimisations that are simply impossible with the overhead of a reference counter or of a garbage collector.</p>
+<p>For these, Strata gives lower-level tools, such as arenas, owned values, shared references and frozen values, giving programmers more direct control to write performant code when the overhead of reference counting is too much.</p>
+<h2 id="counting">Reference counting</h2>
 <p class="todo">[YOU: what is counted, in-place updates when unique]</p>
+<h2 id="arenas">Arenas</h2>
+<p class="todo">[YOU: everything made inside is freed at once; only the result leaves, by copy]</p>
+<pre class="strata">type Summary = { errors: Int, slowest: Duration }
 
-<h2>Arenas</h2>
-<p class="todo">[YOU: arena (inputs) { … }: everything inside freed at once; the value leaves by copy]</p>
-<pre class="strata">fn first_above(rows: [][]Int, limit: Int) -&gt; []Int {
-  for row in rows {
-    found: []Int = arena (row, limit) {
-      mut hit: []Int = []
-      for cell in row {
-        if hit.len() == 0 {
-          squares: []Int = arena (cell) {
-            [cell * cell, cell]
-          }
-          if squares[0] &gt; limit {
-            hit = squares
-          }
-        }
-      }
-      hit
-    }
-    if found.len() &gt; 0 {
-      return found
+/// Parses every entry of a log, but keeps only two numbers.
+fn summarise(log: String) -&gt; Summary {
+  arena (log) {
+    entries := lines(log).map(parse_entry)
+    Summary {
+      errors: entries.filter(e -&gt; e.level == Error).len(),
+      slowest: entries.map(e -&gt; e.duration).max() or seconds(0),
     }
   }
-  []
 }</pre>
-<p class="muted">draft example, from <code>next/examples/run/arenas/main.strata</code></p>
-<h2>Frozen</h2>
-<p class="todo">[YOU: frozen (inputs) { … }: no counting inside]</p>
-<pre class="strata">fn pick(rows: [][]Int) -&gt; []Int {
-  rows[0]
+<h2 id="owned">Owned values</h2>
+<p class="todo">[YOU: one owner, no count; given away with move, never copied]</p>
+<pre class="strata">fn ingest(log: Owned[[..]u8], out: Sender[Owned[[..]u8]]) -&gt; u32 {
+  sum := checksum(log)
+  out.send(move log)
+  sum
+}</pre>
+<h2 id="refs">Shared references</h2>
+<p class="todo">[YOU: several places in one task see each other's changes]</p>
+<pre class="strata">fn count_errors(lines: []String, mut errors: Ref[Int]) {
+  for line in lines {
+    if line.starts_with("error") {
+      mut errors.mutate(mut count -&gt; count += 1)
+    }
+  }
 }
 
-fn main(cap console: Console) {
-  rows := [[1, 2, 3], [4, 5, 6]]
-  kept: []Int = frozen (rows) {
-    pick(rows)
-  }
-  chosen: Chosen = frozen (rows) {
-    choose(rows, at: 1)
-  }
-  total: Int = frozen (rows) {
-    rows[0][0] + rows[1][2]
-  }
-  …
+fn errors_in(today: []String, yesterday: []String) -&gt; Int {
+  errors := ref(0)
+  count_errors(today, mut errors)
+  count_errors(yesterday, mut errors)
+  errors.snapshot()
 }</pre>
-<p class="muted">draft example, from <code>next/examples/run/frozen_leaves/main.strata</code></p>
+<h2 id="frozen">Frozen values</h2>
+<p class="todo">[YOU: one large value read by many tasks, never counted, never copied per task]</p>
+<pre class="strata">fn serve_all(connections: []Connection, routes: Routes) {
+  frozen (routes) {
+    scope {
+      for connection in connections {
+        spawn serve(connection, routes)
+      }
+    }
+  }
+}</pre>
+<h2 id="noalloc">noalloc</h2>
+<p class="todo">[YOU: a function that never allocates, checked]</p>
+<pre class="strata">noalloc fn checksum(bytes: [..]u8) -&gt; u32 {
+  bytes.fold(0, (sum, byte) -&gt; sum * 31 + u32(byte))
+}</pre>
+
 <nav class="pager"></nav>
 </article>
 <nav class="on-this-page"></nav>
