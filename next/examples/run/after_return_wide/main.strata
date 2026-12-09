@@ -1,0 +1,49 @@
+//! A `?`, `return`, `break` or `continue` inside an expression whose value is a 128-bit integer: the code after the jump is never reached and the program builds.
+
+use std.io.Console
+
+fn wide_of(_value: Int) -> s128? {
+  match s128(_value) {
+    Ok(wide) => wide,
+    Err(_) => None,
+  }
+}
+
+fn sum_of(values: []Int) -> s128? {
+  mut total: s128 = 0
+  for value in values {
+    wide := wide_of(value)?
+    if wide == 0 {
+      return None
+    }
+    total += wide
+  }
+  total + wide_of(1)?
+}
+
+fn first_positive(values: []Int) -> s128 {
+  mut found: s128 = 0
+  for value in values {
+    found = if value > 0 {
+      wide_of(value) or 0
+    } else {
+      continue
+    }
+    break
+  }
+  found
+}
+
+fn main(cap console: Console) {
+  match sum_of(values: [2, 3]) {
+    Some(total) => console.print(f"sum: {total.to_int()}"),
+    None => console.print("sum: none"),
+  }
+  match sum_of(values: [2, 0]) {
+    Some(total) => console.print(f"sum: {total.to_int()}"),
+    None => console.print("sum: none"),
+  }
+  console.print(
+    f"first positive: {first_positive(values: [-1, 0, 7, 9]).to_int()}",
+  )
+}
