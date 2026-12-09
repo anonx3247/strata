@@ -19,9 +19,9 @@ pub type Origin =
   | CalleeContract { pub callee: String }
   | CalleeBody { pub callee: String }
   | TypeRefinement { pub refined: String }
-  | PathNode { pub node: Int }
-  | GoalNode { pub node: Int }
-  | OwnCode { pub node: Int }
+  | PathNode { pub node: usize? }
+  | GoalNode { pub node: usize? }
+  | OwnCode { pub node: usize? }
   | LemmaStated { pub lemma_key: String }
   | EncodingAxiom { pub axiom: String }
 
@@ -33,10 +33,18 @@ pub type Obligation = {
   pub definition: String,
   pub code_hash: String,
   pub stamp: String,
-  pub node: Int,
+  pub node: usize,
   pub part: Int,
   pub facts: []Fact,
   pub goal: TermId,
+}
+
+/// A node's index as text, `none` for no node.
+pub fn node_text(_node: usize?) -> String {
+  match _node {
+    Some(index) => index.text(),
+    None => "none",
+  }
 }
 
 /// An origin whose stamp a cache entry records, with that stamp.
@@ -61,9 +69,9 @@ pub fn origin_text(_origin: Origin) -> String {
     CalleeContract { callee } => "contract:" + callee,
     CalleeBody { callee } => "body:" + callee,
     TypeRefinement { refined } => "refinement:" + refined,
-    PathNode { node } => f"path:{node}",
-    GoalNode { node } => f"goal:{node}",
-    OwnCode { node } => f"code:{node}",
+    PathNode { node } => "path:" + node_text(node),
+    GoalNode { node } => "goal:" + node_text(node),
+    OwnCode { node } => "code:" + node_text(node),
     LemmaStated { lemma_key } => "lemma:" + lemma_key,
     EncodingAxiom { axiom } => "axiom:" + axiom,
   }
@@ -103,7 +111,7 @@ pub fn hex_digit(_value: usize where it < 16) -> String {
 /// The name a fact is asserted under: its origin and its term's structural hash. The order terms were made in never enters it.
 pub fn fact_name(terms: Terms, fact: Fact) -> String
   requires has_term(terms, id: fact.term) {
-  f"{origin_text(fact.origin)}~{hex(terms.nodes[fact.term].hash)}"
+  f"{origin_text(fact.origin)}~{hex(terms.nodes[fact.term].hash.to_int())}"
 }
 
 /// The name the negated goal is asserted under.

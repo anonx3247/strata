@@ -15,9 +15,13 @@ use backend.mir.{
   value_kind,
   slot_kind,
   Word,
+  Wide,
+  Extend,
+  Truncate,
+  slot_type,
   Bit,
   Nothing,
-  WordConstant,
+  IntegerConstant,
   TextAddress,
   IntegerAddress,
   FunctionAddress,
@@ -56,6 +60,7 @@ use backend.mir.{
 fn type_text(_type: ValueType) -> String {
   match _type {
     Word => "Word",
+    Wide => "Wide",
     Bit => "Bit",
     Nothing => "Nothing",
   }
@@ -80,7 +85,9 @@ fn values_text(_values: []ValueIndex) -> String {
 /// An operation as its name and its operands.
 pub fn operation_text(_operation: Operation) -> String {
   match _operation {
-    WordConstant(value) => f"WordConstant {value}",
+    IntegerConstant(value) => f"IntegerConstant {value}",
+    Extend { value, signed } => f"Extend {signed} v{value.value}",
+    Truncate(value) => f"Truncate v{value.value}",
     TextAddress(text) => f"TextAddress {text}",
     IntegerAddress(integer) => f"IntegerAddress {integer}",
     FunctionAddress(function) => f"FunctionAddress \"{function}\"",
@@ -116,6 +123,7 @@ pub fn operation_text(_operation: Operation) -> String {
 pub fn instruction_text(routine: Routine, instruction: Instruction) -> String {
   typed := match instruction.gives {
     Word => "",
+    Wide => ": Wide",
     Bit => ": Bit",
     Nothing => ": Nothing",
   }
@@ -169,8 +177,19 @@ pub fn routine_lines(_routine: Routine, mut lines: []String) {
       },
     }
   }
+  mut wide_slots: []String = []
+  for slot in 0.._routine.slots {
+    if slot_type(routine: _routine, slot: slot) == Wide {
+      mut wide_slots.push(f"s{slot}")
+    }
+  }
+  wide := if wide_slots.len() > 0 {
+    f", wide slots [{join(parts: wide_slots, separator: ", ")}]"
+  } else {
+    ""
+  }
   mut lines.push(
-    f"  values {_routine.values}, slots {_routine.slots}, counted slots [{join(parts: slots, separator: ", ")}]",
+    f"  values {_routine.values}, slots {_routine.slots}, counted slots [{join(parts: slots, separator: ", ")}]{wide}",
   )
   mut index := 0
   for block in _routine.blocks {

@@ -580,15 +580,29 @@ impl Display for Int {
   }
 }
 
-impl[n: u8] Display for Signed[n] {
+impl[n: u8] Display for Signed[n] where n <= 64 {
   fn text(self) -> String {
     owned_of(runtime_integer_text(value: word_of(self), signed: 1))
   }
 }
 
-impl[n: u8] Display for Unsigned[n] {
+/// A machine integer wider than a word is shown as its `Int`.
+impl[n: u8] Display for Signed[n] where n > 64 {
+  fn text(self) -> String {
+    Int(self).text()
+  }
+}
+
+impl[n: u8] Display for Unsigned[n] where n <= 64 {
   fn text(self) -> String {
     owned_of(runtime_integer_text(value: word_of(self), signed: 0))
+  }
+}
+
+/// A machine integer wider than a word is shown as its `Int`.
+impl[n: u8] Display for Unsigned[n] where n > 64 {
+  fn text(self) -> String {
+    Int(self).text()
   }
 }
 

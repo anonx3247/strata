@@ -1,12 +1,12 @@
-//! The hashes and stamps of SPEC.md section 4.7: SHA-256 kept to 16 bytes,
+//! The hashes and stamps of SPEC.md section 4.1: SHA-256 kept to 16 bytes,
 //! over a definition's hashed form, which holds ids and keys and no name.
 
-use syntax.tree.{Module, ModulePath, Definition, Contract, Id}
+use syntax.tree.{Module, ModulePath, Definition}
 use bytes.{write_count, write_bool, write_text}
 use bytes.sha256.hexadecimal
 use bytes.sha256.sha256
-use syntax.walk.{Node, DefinitionNode, ExpressionNode}
-use storage.nodes.{interface_children, bodies, declared_ids}
+use syntax.walk.{DefinitionNode, ExpressionNode}
+use storage.nodes.bodies
 use storage.node_writer.{hashed_writer, write_nodes, definition_tag}
 use storage.file_layout.{
   Hash,
@@ -209,59 +209,5 @@ fn write_texts_in_full(mut buffer: []u8, texts: DefinitionTexts) {
     for line in comment.lines {
       write_text(out: mut buffer, text: line)
     }
-  }
-}
-
-/// A stamp: the hash of a definition's dependencies' hashes, one after
-/// another, in their order.
-pub fn stamp_of(_dependencies: []Hash) -> Hash {
-  mut buffer: []u8 = []
-  for hash in _dependencies {
-    write_hash(out: mut buffer, hash)
-  }
-  hash_of(buffer)
-}
-
-/// The hash of one part of a definition, for a dependency on that part
-/// alone: of the hashed form of the node that declares `id` (a member, a
-/// field, a parameter, a method), or of a contract's model. None when the
-/// definition's interface declares no such id.
-pub fn part_hash(own: ModulePath, definition: Definition, id: Id) -> Hash? {
-  match find_part(node: DefinitionNode(definition), id) {
-    Some(part) => {
-      mut writer := hashed_writer(own)
-      write_nodes(mut writer, root: part)
-      hash_of(writer.out)
-    },
-    None => None,
-  }
-}
-
-/// The node at or below `node` that declares `id`: the first in postorder.
-/// A contract's model is found as its type.
-fn find_part(node: Node, id: Id) -> Node? {
-  for child in interface_children(node) {
-    match find_part(node: child, id) {
-      Some(found) => return found,
-      None => (),
-    }
-  }
-  match node {
-    DefinitionNode(definition) => match definition.form {
-      Contract { models, .. } => {
-        for model in models {
-          if model.id == id {
-            return ExpressionNode(model.type_)
-          }
-        }
-      },
-      _ => (),
-    },
-    _ => (),
-  }
-  if declared_ids(node).contains(id) {
-    node
-  } else {
-    None
   }
 }

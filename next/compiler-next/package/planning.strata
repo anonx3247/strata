@@ -1,9 +1,7 @@
-//! What a change to a package's text gives (SPEC.md 14.3, 3.1, 4.7): the
-//! modules changed are read from their text and elaborated in memory among
-//! the cached ones, each id kept by its name in its scope; the modules that
-//! use them are read again when a stamp of theirs no longer holds.
+//! What a change to a package's text gives (SPEC.md 14.3, 3.1): the whole
+//! package read from its text with the change, elaborated in memory, each
+//! id kept by its name in its scope against the modules as they were.
 
-use syntax.tree.{ModulePath, WholeModule, Names}
 use syntax.program.{
   WrittenPackage,
   WrittenPackageModule,
@@ -14,47 +12,36 @@ use syntax.program.{
   Located,
   Unplaced,
 }
+use syntax.tree.ModulePath
 use storage.files.SourceModule
 use syntax.written.{WrittenModule, WrittenDefinition, WrittenImport}
 use syntax.lex.line_column
 use print.print_module_beside
 use print.settings.{default_settings, module_scope}
-use storage.file_layout.StoredModule
 use storage.store.PackageFiles
 use package.loading.{
-  restored,
   folder_among,
-  paths_of,
   written_module,
   elaborate_among,
   settled_package,
   located,
-  stamps_over,
-  trust_entries,
-  checks_of,
-  stamps_hold,
-  stored_form,
-  named_in,
 }
 
 /// A change to one module: the text given for it, and the definitions and
-/// imports to remove (`NAME`, or `use a.b`). A module still text becomes a
-/// module file, with what its text holds.
+/// imports to remove (`NAME`, or `use a.b`).
 pub type Change = {
   pub module: ModulePath,
   pub text: String,
   pub removals: []String,
 }
 
-/// What an edit would write: each module's tree as its cache would hold
-/// it, the canonical text of each module changed, the places whose ids are
-/// gone, each as `module: place`, and the modules checked again because
-/// they use what changed.
+/// What an edit would write: each changed module as elaborated, the
+/// canonical text of each, and the places whose ids are gone, each as
+/// `module: place`.
 pub type Planned = {
-  pub modules: []StoredModule,
+  pub modules: []PackageModule,
   pub texts: []Printed,
   pub removed: []String,
-  pub checked_again: []ModulePath,
 }
 
 /// A module's canonical text (SPEC.md 2.10).
@@ -67,90 +54,39 @@ type Draft = {
   file: String,
   before: String,
   given: String,
-  was_stored: Bool,
   written: WrittenModule,
 }
 
-/// The module files an edit would write, or why it is refused. The stored
-/// modules `also` are read again from their text and checked with the
-/// change. A changed module is first read alone: its ids are settled to
-/// those it had, so the stored modules that use it still name it, and their
-/// stamps say whether what they relied on changed (SPEC.md 4.7). Only when
-/// a stamp no longer holds are those modules, and their users, read again
-/// with the change. A changed module that uses one of its own users (the
-/// modules of one folder may), or that is refused alone, is read with them
-/// at once: the problems reported are those of that reading.
+/// The module texts an edit would write, or why it is refused: the package
+/// read from its text with the changes and elaborated whole. `earlier` are
+/// the modules as they were: each id they declare is kept by its name in
+/// its scope (SPEC.md 3.1), and every other name draws one from `seed`.
 pub fn plan(
   files: PackageFiles,
   changes: []Change,
-  also: []ModulePath,
+  earlier: []PackageModule,
   dependencies: []Package,
   seed: String,
 ) -> Planned ! []Report {
-  printed(planned_narrow(files, changes, also, dependencies, seed)!)
+  printed(plan_with(files, changes, earlier, dependencies, seed)!)
 }
 
 /// What `plan` gives with no text: the trees only, the printer not run
-/// (`texts` is empty), for a package read as its text is written.
+/// (`texts` is empty).
 pub fn plan_trees(
   files: PackageFiles,
   changes: []Change,
-  also: []ModulePath,
+  earlier: []PackageModule,
   dependencies: []Package,
   seed: String,
 ) -> Planned ! []Report {
-  narrow := planned_narrow(files, changes, also, dependencies, seed)!
-  Planned { ...narrow.planned, texts: [] }
-}
-
-/// The modules `plan` reads again, read alone first when they can be.
-fn planned_narrow(
-  files: PackageFiles,
-  changes: []Change,
-  also: []ModulePath,
-  dependencies: []Package,
-  seed: String,
-) -> Narrow ! []Report {
-  if also.len() == 0 && changes.len() > 0 && !uses_its_users(files, changes) {
-    match plan_with(
-      files,
-      changes,
-      also,
-      dependencies,
-      seed,
-      with_users: false,
-    ) {
-      Ok(alone) => {
-        if alone.stale.len() == 0 {
-          return alone
-        }
-        return plan_with(
-          files,
-          changes,
-          also: alone.stale,
-          dependencies,
-          seed,
-          with_users: true,
-        )
-      },
-      Err(_) => (),
-    }
-  }
-  plan_with(files, changes, also, dependencies, seed, with_users: true)
+  narrow := plan_with(files, changes, earlier, dependencies, seed)!
+  narrow.planned
 }
 
 /// A module's path as text, without its package.
 pub fn dotted(_path: ModulePath) -> String {
   join(parts: _path.path, separator: ".")
-}
-
-fn is_stored(files: PackageFiles, path: ModulePath) -> Bool {
-  for file in files.stored {
-    if file.stored.path == path {
-      return true
-    }
-  }
-  false
 }
 
 pub fn is_changed(changes: []Change, path: ModulePath) -> Bool {
@@ -160,42 +96,6 @@ pub fn is_changed(changes: []Change, path: ModulePath) -> Bool {
     }
   }
   false
-}
-
-/// The stored modules that use one of the modules `from`, or one that does.
-fn dependents(files: PackageFiles, from: []ModulePath) -> []ModulePath {
-  mut reached := from
-  mut found: []ModulePath = []
-  mut grown := true
-  while grown {
-    grown = false
-    for file in files.stored {
-      path := file.stored.path
-      if !reached.contains(path) {
-        mut uses := false
-        for reference in file.stored.references {
-          if reached.contains(reference.key.module) {
-            uses = true
-          }
-        }
-        for imported in file.stored.module.imports {
-          used := match imported {
-            WholeModule { module, .. } => module,
-            Names { module, .. } => module,
-          }
-          if reached.contains(used) {
-            uses = true
-          }
-        }
-        if uses {
-          mut reached.push(path)
-          mut found.push(path)
-          grown = true
-        }
-      }
-    }
-  }
-  found
 }
 
 /// What a definition is matched by in its module (SPEC.md 3.1): its name,
@@ -384,62 +284,9 @@ fn without_spaces(text: String) -> String {
   kept
 }
 
-/// A plan, and the stored modules it leaves stale when it read the changed
-/// modules alone.
-type Narrow = {
-  planned: Planned,
-  stale: []ModulePath,
-  changed: []PackageModule,
-  whole: []Package,
-}
-
-/// One module's change planned among the modules given, the modules that
-/// use it left unread: its tree as its cache would hold it, the module
-/// elaborated, the packages it was elaborated among, and the places whose
-/// ids are gone.
-pub type ModuleChange = {
-  pub stored: StoredModule,
-  pub module: PackageModule,
-  pub whole: []Package,
-  pub removed: []String,
-}
-
-/// A change to one module planned among the cached modules of `files`
-/// alone.
-pub fn plan_module_change(
-  files: PackageFiles,
-  change: Change,
-  dependencies: []Package,
-  seed: String,
-) -> ModuleChange ! []Report {
-  narrow := plan_with(
-    files,
-    changes: [change],
-    also: [],
-    dependencies,
-    seed,
-    with_users: false,
-  )!
-  for stored in narrow.planned.modules {
-    for module in narrow.changed {
-      if stored.path == change.module && module.path == change.module {
-        return ModuleChange {
-          stored,
-          module,
-          whole: narrow.whole,
-          removed: narrow.planned.removed,
-        }
-      }
-    }
-  }
-  Err(
-    [
-      Unplaced {
-        message: dotted(change.module) + ": the change gives no module",
-      },
-    ],
-  )
-}
+/// A plan, the changed modules elaborated, and the packages they were
+/// elaborated among.
+type Narrow = { planned: Planned, changed: []PackageModule, whole: []Package }
 
 /// A plan with the canonical text of each module it changed.
 fn printed(_plan: Narrow) -> Planned {
@@ -463,76 +310,24 @@ fn printed(_plan: Narrow) -> Planned {
   Planned { ..._plan.planned, texts }
 }
 
-/// The cached modules with a stamp that is no more the hash of what its
-/// definitions relied on (SPEC.md 4.7).
-pub fn stale_modules(
-  files: PackageFiles,
-  dependencies: []Package,
-) -> []ModulePath {
-  mut stamps := stamps_over(
-    dependencies + [Package { name: files.name, modules: restored(files) }],
-  )
-  mut stored: []ModulePath = []
-  for file in files.stored {
-    mut stored.push(file.stored.path)
-  }
-  trust_entries(mut stamps, files, unchanged: stored)
-  mut stale: []ModulePath = []
-  for file in files.stored {
-    if !stamps_hold(mut stamps, checks: file.stored.checks) {
-      mut stale.push(file.stored.path)
-    }
-  }
-  stale
-}
-
-/// Whether a changed module refers to a stored module that uses it.
-fn uses_its_users(files: PackageFiles, changes: []Change) -> Bool {
-  mut changed: []ModulePath = []
-  for change in changes {
-    mut changed.push(change.module)
-  }
-  users := dependents(files, from: changed)
-  for file in files.stored {
-    if changed.contains(file.stored.path) {
-      for reference in file.stored.references {
-        if users.contains(reference.key.module) {
-          return true
-        }
-      }
-    }
-  }
-  false
-}
-
 fn plan_with(
   files: PackageFiles,
   changes: []Change,
-  also: []ModulePath,
+  earlier: []PackageModule,
   dependencies: []Package,
   seed: String,
-  with_users: Bool,
 ) -> Narrow ! []Report {
-  members := restored(files)
   mut drafts: []Draft = []
   for change in changes {
     mut before := ""
-    mut was_stored := false
     mut file_name := dotted(change.module)
-    for file in files.stored {
-      if file.stored.path == change.module {
-        before = file.text
-        file_name = file.file
-        was_stored = true
-      }
-    }
     for source in files.texts {
       if source.path == change.module {
         before = source.text
         file_name = source.file
       }
     }
-    earlier := written_module(before) except found {
+    held := written_module(before) except found {
       place := line_column(text: before, position: found.position)
       return Err(
         [
@@ -563,7 +358,7 @@ fn plan_with(
       )
     }
     written := merged(
-      earlier,
+      earlier: held,
       earlier_text: before,
       given,
       given_text: padded,
@@ -577,35 +372,13 @@ fn plan_with(
         file: file_name,
         before,
         given: change.text,
-        was_stored,
         written,
       },
     )
   }
-  // a stored module that uses one read again is read again too: one read
-  // again is elaborated anew, and what stays stored would name its old tree
-  mut read_again: []ModulePath = []
-  for change in changes {
-    mut read_again.push(change.module)
-  }
-  for path in also {
-    if !read_again.contains(path) {
-      mut read_again.push(path)
-    }
-  }
-  mut again := if with_users {
-    dependents(files, from: read_again)
-  } else {
-    []
-  }
-  for path in also {
-    if !again.contains(path) && !is_changed(changes, path) {
-      mut again.push(path)
-    }
-  }
   mut modules: []WrittenPackageModule = []
   mut sources: []SourceModule = []
-  mut paths := paths_of(members)
+  mut paths: []ModulePath = []
   for source in files.texts {
     mut paths.push(source.path)
   }
@@ -648,54 +421,9 @@ fn plan_with(
       mut sources.push(source)
     }
   }
-  for file in files.stored {
-    member := PackageModule {
-      path: file.stored.path,
-      module: file.stored.module,
-    }
-    if again.contains(member.path) && !is_changed(changes, path: member.path) {
-      text := file.text
-      written := written_module(text) except found {
-        place := line_column(text, position: found.position)
-        return Err(
-          [
-            Located {
-              file: file.file,
-              line: place.line,
-              column: place.column,
-              message: found.message,
-            },
-          ],
-        )
-      }
-      folder := folder_among(path: member.path, modules: paths)
-      mut modules.push(
-        WrittenPackageModule {
-          path: member.path,
-          folder,
-          text,
-          module: written,
-        },
-      )
-      mut sources.push(
-        SourceModule { path: member.path, folder, file: file.file, text },
-      )
-    }
-  }
-  mut kept: []PackageModule = []
-  mut earlier_forms: []PackageModule = []
-  for member in members {
-    if is_stored(files, path: member.path) {
-      if is_changed(changes, path: member.path) || again.contains(member.path) {
-        mut earlier_forms.push(member)
-      } else {
-        mut kept.push(member)
-      }
-    }
-  }
   elaborated := elaborate_among(
     written: WrittenPackage { name: files.name, modules },
-    stored: kept,
+    stored: [],
     dependencies,
   ) except problems {
     mut messages: []Report = []
@@ -704,55 +432,17 @@ fn plan_with(
     }
     return messages
   }
-  around := dependencies + [Package { name: files.name, modules: kept }]
   settled := settled_package(
     fresh: elaborated,
-    around,
-    stored: earlier_forms,
+    around: dependencies,
+    stored: earlier,
     seed,
   )
-  mut all := kept
-  for member in settled.modules {
-    mut all.push(member)
-  }
-  whole := dependencies + [Package { name: files.name, modules: all }]
-  mut stamps := stamps_over(whole)
-  mut unchanged: []ModulePath = []
-  for member in kept {
-    mut unchanged.push(member.path)
-  }
-  trust_entries(mut stamps, files, unchanged)
-  named := named_in(whole)
-  mut stored: []StoredModule = []
-  for member in settled.modules {
-    if is_changed(changes, path: member.path) || again.contains(member.path) {
-      checks := checks_of(mut stamps, member)
-      form := stored_form(named, member, checks) except problem {
-        return Err([Unplaced { message: problem }])
-      }
-      mut stored.push(form)
-    }
-  }
+  whole := dependencies
+    + [Package { name: files.name, modules: settled.modules }]
   mut removed: []String = []
   for gone in settled.removed {
     mut removed.push(dotted(gone.module) + ": " + gone.place)
-  }
-  // read alone, a changed module leaves stale the stored modules whose
-  // stamps held its old hashes
-  mut stale: []ModulePath = []
-  if !with_users {
-    users := dependents(files, from: read_again)
-    for file in files.stored {
-      if users.contains(file.stored.path) {
-        for member in kept {
-          if member.path == file.stored.path {
-            if checks_of(mut stamps, member) != file.stored.checks {
-              mut stale.push(member.path)
-            }
-          }
-        }
-      }
-    }
   }
   mut changed: []PackageModule = []
   for member in settled.modules {
@@ -761,13 +451,7 @@ fn plan_with(
     }
   }
   Narrow {
-    planned: Planned {
-      modules: stored,
-      texts: [],
-      removed,
-      checked_again: again,
-    },
-    stale,
+    planned: Planned { modules: changed, texts: [], removed },
     changed,
     whole,
   }

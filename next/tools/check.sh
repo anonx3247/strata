@@ -4,7 +4,7 @@
 #   next check   compiler-next, with core and std
 #                (an example's check reads core and std alone); before it,
 #                `next fmt --check` on core, std and compiler-next read from
-#                text with no cache: each file must be in the built
+#                text: each file must be in the built
 #                compiler's canonical form
 #   packages     the sample packages with `[dependencies]`: accepted ones
 #                check and run, refused ones are refused as expected
@@ -22,7 +22,7 @@
 #   next test    where there are tests: the examples with an
 #                expected-tests.txt, and
 #                compiler-next (the laws as tests: lexer, parser, elaborate,
-#                printer and binary round trips over the samples). The
+#                printer round trips over the samples). The
 #                tests that fail must be those of the package's
 #                known-failures.txt, no more and no fewer.
 #                A plain test's tasks run in the order a seed gives: the
@@ -31,9 +31,8 @@
 #                none lost; a file out of canonical form is read by `check`
 #                and `build` as written, left as it is, refused by
 #                `fmt --check` and reprinted by `fmt`; two branches of
-#                a git repository merged as text: both sides' changes, the
-#                modules that used a changed interface read again by
-#                `check`; the same through `next merge-file` once
+#                a git repository merged as text: both sides' changes
+#                checked; the same through `next merge-file` once
 #                `next setup-git` set it as the driver, and a definition
 #                changed on both sides left with git's markers
 #   integration  `next test --integration` on the same: the plain tests and
@@ -68,7 +67,7 @@ not_yet=${NEXT_NOT_YET-}
 failed=0
 
 # core, std and compiler-next read from their text alone by the built
-# compiler's `fmt --check`, with no cache: a file the printer would write
+# compiler's `fmt --check`: a file the printer would write
 # another way fails the step, so a change to the printer comes with its
 # reprint.
 in_form() {
@@ -329,7 +328,6 @@ canonical() {
   export NEXT_CORE="$core" NEXT_STD="$std" NEXT_RUNTIME="$runtime"
   printf 'fn main() -> Int { 0 }\n' > "$folder/main.strata"
   "$next" check "$folder" || { echo "check refuses a file out of canonical form"; return 1; }
-  [ -f "$folder/.strata/cache/main.strata" ] || { echo "no cache file is written for a file out of canonical form"; return 1; }
   "$next" build "$folder" --backend llvm -o "$folder/.next/out" || return 1
   printf 'fn main() -> Int { 0 }\n' | cmp -s - "$folder/main.strata" || { echo "build changed the file:"; cat "$folder/main.strata"; return 1; }
   "$next" fmt "$folder" --check > "$folder/fmt.txt" 2>&1 && { echo "fmt --check accepts a file out of canonical form"; return 1; }
@@ -345,8 +343,7 @@ canonical() {
 # `second` <- `third` (each uses the one before): theirs changes an
 # interface of `first` and a body of `numbers`, ours a body of `second` and
 # another body of `numbers`. git merges the files as text; `check` reads the
-# merged modules again, with those that used the changed interface, and
-# passes. Nothing of `.strata/` is committed.
+# merged package and passes. Nothing of `.strata/` is committed.
 git_text() {
   local repo="$root/next/target/storage/git-text" commit="git -c user.name=check -c user.email=check@localhost commit -q"
   rm -rf "$repo" && mkdir -p "$repo/pkg" && cd "$repo" || return 1
@@ -358,7 +355,7 @@ git_text() {
   printf 'pub fn one() -> Int {\n  1\n}\n\npub fn two() -> Int {\n  2\n}\n\npub fn three() -> Int {\n  3\n}\n' > pkg/numbers.strata
   "$next" check pkg > /dev/null || { echo "the package does not check as written"; "$next" check pkg; return 1; }
   git add -A && $commit -m base || return 1
-  git ls-files | grep -q '^pkg/.strata' && { echo "a cache file is committed"; return 1; }
+  git ls-files | grep -q '^pkg/.strata' && { echo "a file of .strata/ is committed"; return 1; }
   git checkout -q -b theirs
   printf 'pub fn unit(size: Int = 4) -> Unit {\n  Unit { size }\n}\n' | "$next" edit pkg first > /dev/null || return 1
   printf 'pub fn three() -> Int {\n  33\n}\n\npub fn four() -> Int {\n  three() + 1\n}\n' | "$next" edit pkg numbers > /dev/null || return 1
@@ -370,10 +367,8 @@ git_text() {
   git diff HEAD~1 | grep -q '^+  11' || { echo "git diff does not show the module as text"; return 1; }
   git -c user.name=check -c user.email=check@localhost merge -q theirs || { echo "the merge has a conflict"; return 1; }
   "$next" check pkg > checked.txt 2>&1 || { echo "check fails after the merge:"; cat checked.txt; return 1; }
-  grep -q 'read again' checked.txt && ! grep -q ' 0 read again' checked.txt || { echo "no module was read again:"; cat checked.txt; return 1; }
   grep -q 'count: 2' pkg/second.strata && grep -q 'size: Int = 4' pkg/first.strata || { echo "the merge lost a side"; return 1; }
   grep -q '^  11$' pkg/numbers.strata && grep -q '^  33$' pkg/numbers.strata || { echo "the merge lost a side of numbers"; return 1; }
-  "$next" check pkg | grep -q ' 0 read again' || { echo "the second check reads modules again"; return 1; }
 }
 
 # The same through `next merge-file`, once `next setup-git` set it as git's

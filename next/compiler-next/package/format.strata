@@ -6,25 +6,17 @@ use std.fs.Files
 use syntax.tree.ModulePath
 use syntax.program.{Package, Report, Unplaced}
 use storage.files.SourceModule
-use storage.store.{
-  PackageFiles,
-  ModuleFile,
-  FileText,
-  read_files,
-  write_cache,
-  write_texts,
-  digest_of,
-}
+use storage.store.{PackageFiles, FileText, read_files, write_texts}
 use storage.conflicts.{conflicts_in, conflict_lines}
 use package.planning.{Change, Planned, plan}
+use package.loading.load_files
 
 /// A module whose text is not canonical: its file, and the text the
 /// printer writes for it.
 pub type Reprinted = { pub file: String, pub text: String }
 
 /// The modules of the package in `folder` whose text is not canonical.
-/// With `write`, each is written as the printer writes it, with its cache
-/// file. Refused when a module holds a conflict git left, or when the
+/// With `write`, each is written as the printer writes it. Refused when a module holds a conflict git left, or when the
 /// printer's text of the package does not check (SPEC.md 2.11: the
 /// canonical text reads back as the same tree; refusing is a printer bug).
 pub fn format_package(
@@ -39,14 +31,6 @@ pub fn format_package(
   }
   mut conflicts: []Report = []
   mut changes: []Change = []
-  for file in files.stored {
-    for place in conflicts_in(file.text) {
-      mut conflicts.push(conflict_lines(file: file.file, place))
-    }
-    mut changes.push(
-      Change { module: file.stored.path, text: "", removals: [] },
-    )
-  }
   for source in files.texts {
     for place in conflicts_in(source.text) {
       mut conflicts.push(conflict_lines(file: source.file, place))
@@ -58,7 +42,7 @@ pub fn format_package(
   if conflicts.len() > 0 {
     return conflicts
   }
-  planned := plan(files, changes, also: [], dependencies, seed: "")!
+  planned := plan(files, changes, earlier: [], dependencies, seed: "")!
   mut reprinted: []Reprinted = []
   for printed in planned.texts {
     found := file_and_text(files, path: printed.module)
@@ -69,7 +53,7 @@ pub fn format_package(
   if reprinted.len() == 0 {
     return reprinted
   }
-  reprinted_checks(files, planned, changes, dependencies)!
+  reprinted_checks(files, planned, dependencies)!
   if write {
     write_texts(
       folder,
@@ -77,24 +61,6 @@ pub fn format_package(
       removed: [],
       cap disk,
     ) except problem { return Err([Unplaced { message: problem }]) }
-    for stored in planned.modules {
-      found := file_and_text(files, path: stored.path)
-      mut text := found.text
-      for printed in planned.texts {
-        if printed.module == stored.path {
-          text = printed.text
-        }
-      }
-      if found.file != "" {
-        write_cache(
-          root: folder,
-          file: found.file,
-          stored,
-          digest: digest_of(text),
-          cap disk,
-        ) except problem { return Err([Unplaced { message: problem }]) }
-      }
-    }
   }
   reprinted
 }
@@ -103,11 +69,6 @@ pub fn format_package(
 /// has no such module.
 fn file_and_text(files: PackageFiles, path: ModulePath) -> FileText {
   mut found := FileText { file: "", text: "" }
-  for known in files.stored {
-    if known.stored.path == path {
-      found = FileText { file: known.file, text: known.text }
-    }
-  }
   for source in files.texts {
     if source.path == path {
       found = FileText { file: source.file, text: source.text }
@@ -121,19 +82,8 @@ fn file_and_text(files: PackageFiles, path: ModulePath) -> FileText {
 fn reprinted_checks(
   files: PackageFiles,
   planned: Planned,
-  changes: []Change,
   dependencies: []Package,
 ) -> () ! []Report {
-  mut stored: []ModuleFile = []
-  for known in files.stored {
-    mut text := known.text
-    for printed in planned.texts {
-      if printed.module == known.stored.path {
-        text = printed.text
-      }
-    }
-    mut stored.push(ModuleFile { ...known, text })
-  }
   mut texts: []SourceModule = []
   for source in files.texts {
     mut text := source.text
@@ -144,8 +94,8 @@ fn reprinted_checks(
     }
     mut texts.push(SourceModule { ...source, text })
   }
-  printed_files := PackageFiles { ...files, stored, texts }
-  match plan(files: printed_files, changes, also: [], dependencies, seed: "") {
+  printed_files := PackageFiles { ...files, texts }
+  match load_files(files: printed_files, dependencies) {
     Ok(_) => (),
     Err(problems) => return [
       Unplaced {

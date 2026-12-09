@@ -14,10 +14,18 @@ use backend.mir.{
   Plain,
   Counted,
   Word,
+  Wide,
   Bit,
+  ReadSlot,
+  WriteSlot,
+  SwapSlot,
+  Same,
+  ReturnValue,
+  Replace,
+  Extend,
   Nothing,
   Unreachable,
-  WordConstant,
+  IntegerConstant,
   Compare,
   NotEqual,
 }
@@ -39,6 +47,10 @@ pub type Builder = {
   pub uncounted: Set[
     usize,
   ] = Set {}, // the blocks of an arena's body, which count nothing
+  /// The type of each value that is not a word.
+  pub types: Dict[ValueIndex, ValueType] = Dict {},
+  /// The type of each slot that holds no word.
+  pub slot_types: Dict[SlotIndex, ValueType] = Dict {},
 }
 
 /// A builder of a function of `parameters` word parameters, its block 0 open.
@@ -65,16 +77,101 @@ pub fn set_kind(mut b: Builder, value: ValueIndex, kind: Kind) {
   }
 }
 
-/// Adds an instruction to the open block; the value it defines.
+/// The type of a value of the function being built.
+pub fn value_type(b: Builder, value: ValueIndex) -> ValueType {
+  b.types.get(value) or Word
+}
+
+/// Says the parameter at `position` is of the type `type_`.
+pub fn set_parameter_type(mut b: Builder, position: usize, type_: ValueType) {
+  if type_ != Word {
+    mut b.types.insert(key: ValueIndex(position), value: type_)
+  }
+}
+
+/// The type an instruction that is said to give a word gives: a slot's value has the slot's type, and a `Same` its operand's.
+fn settled_type(
+  b: Builder,
+  gives: ValueType,
+  operation: Operation,
+) -> ValueType {
+  if gives != Word {
+    return gives
+  }
+  match operation {
+    ReadSlot(slot) => b.slot_types.get(slot) or Word,
+    SwapSlot { slot, .. } => b.slot_types.get(slot) or Word,
+    Same(value) => value_type(b, value),
+    Replace { value, .. } => value_type(b, value),
+    _ => Word,
+  }
+}
+
+/// Adds an instruction to the open block; the value it defines. A value written to a slot gives the slot its type.
 pub fn emit(
   mut b: Builder,
   gives: ValueType,
   operation: Operation,
 ) -> ValueIndex {
+  match operation {
+    WriteSlot { slot, value } => if value_type(b, value) == Wide {
+      mut b.slot_types.insert(key: slot, value: Wide)
+    },
+    SwapSlot { slot, value } => if value_type(b, value) == Wide {
+      mut b.slot_types.insert(key: slot, value: Wide)
+    },
+    _ => {},
+  }
+  settled := settled_type(b, gives, operation)
   defines := ValueIndex(b.values)
   b.values = defines.value + 1
-  mut b.instructions.push(Instruction { defines, gives, operation })
+  mut b.instructions.push(Instruction { defines, gives: settled, operation })
+  if settled != Word {
+    mut b.types.insert(key: defines, value: settled)
+  }
   defines
+}
+
+/// Says a value the open block defines is of the type `type_`, where it was taken for a word: a call's result, a slot's value or a load whose type the caller knows. A slot read gets the type too, and a word seen as a wide integer (`Same`) is extended by its sign.
+pub fn retype(mut b: Builder, value: ValueIndex, type_: ValueType) {
+  if value_type(b, value) == type_ {
+    return
+  }
+  mut instructions: []Instruction = []
+  for instruction in b.instructions {
+    if instruction.defines == value && instruction.gives == Word {
+      match instruction.operation {
+        ReadSlot(slot) => {
+          mut b.slot_types.insert(key: slot, value: type_)
+        },
+        _ => {},
+      }
+      operation: Operation = match instruction.operation {
+        Same(word) => if type_ == Wide && value_type(b, value: word) == Word {
+          Extend { value: word, signed: true }
+        } else {
+          instruction.operation
+        },
+        _ => instruction.operation,
+      }
+      mut instructions.push(
+        Instruction { defines: value, gives: type_, operation },
+      )
+      mut b.types.insert(key: value, value: type_)
+    } else {
+      mut instructions.push(instruction)
+    }
+  }
+  b.instructions = instructions
+}
+
+/// The integer `value` as a value of the type `type_`: a word or a wide integer.
+pub fn typed_constant[N: Integer](
+  mut b: Builder,
+  value: N,
+  type_: ValueType,
+) -> ValueIndex {
+  emit(mut b, gives: type_, operation: IntegerConstant(value.to_int()))
 }
 
 /// Adds an instruction that gives a word.
@@ -89,7 +186,7 @@ pub fn effect(mut b: Builder, operation: Operation) {
 
 /// The word `value`.
 pub fn constant[N: Integer](mut b: Builder, value: N) -> ValueIndex {
-  emit(mut b, gives: Word, operation: WordConstant(value.to_int()))
+  emit(mut b, gives: Word, operation: IntegerConstant(value.to_int()))
 }
 
 /// The bit that says a word is not 0.
@@ -144,8 +241,17 @@ pub fn finish(_builder: Builder) -> Routine {
     }
   }
   mut parameters: []ValueType = []
-  for _ in 0.._builder.parameters {
-    mut parameters.push(Word)
+  for position in 0.._builder.parameters {
+    mut parameters.push(value_type(b: _builder, value: position))
+  }
+  mut result := Word
+  for block in blocks {
+    match block.end {
+      ReturnValue(value) => if value_type(b: _builder, value) == Wide {
+        result = Wide
+      },
+      _ => {},
+    }
   }
   mut value_kinds: []Kind = []
   if _builder.kinds.len() > 0 {
@@ -156,12 +262,13 @@ pub fn finish(_builder: Builder) -> Routine {
   Routine {
     name: _builder.name,
     parameters,
-    result: Word,
+    result,
     values: _builder.values,
     slots: _builder.slots,
     blocks,
     value_kinds,
     slot_kinds: [],
+    slot_types: _builder.slot_types,
     result_kind: _builder.result_kind,
     by_hand: _builder.by_hand,
     lends: _builder.lends,

@@ -1,0 +1,7 @@
+42
+-7
+hello, world
+40 144
+careful 55
+255
+10 primes, the last 29

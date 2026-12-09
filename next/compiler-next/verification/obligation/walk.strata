@@ -123,6 +123,7 @@ use verification.smt.facts.{
   PathNode,
   OwnCode,
   EncodingAxiom,
+  node_text,
 }
 use verification.obligation.{
   Stated,
@@ -152,7 +153,6 @@ use verification.smt.logic_sorts.{
   whole_constructor,
   type_definition_of,
 }
-use storage.store.PackageFiles
 
 /// A function among a program's definitions: its module, the top-level definition that holds it, the function itself, and where it starts among the top's nodes.
 pub type Placed = {
@@ -609,7 +609,7 @@ fn layout_of(_placed: Placed) -> Layout {
 }
 
 /// The node of an expression that starts at `start`.
-fn node_at(expression: Expression, start: usize?) -> Int {
+fn node_at(expression: Expression, start: usize?) -> usize? {
   last_node(start, count: size(ExpressionNode(expression)))
 }
 
@@ -621,16 +621,32 @@ fn past(_start: usize?, count: usize) -> usize? {
   }
 }
 
-/// The last of `count` nodes from `start`, or -1 with no start.
-fn last_node(_start: usize?, count: usize) -> Int {
+/// The last of `count` nodes from `start`, if it has a start.
+fn last_node(_start: usize?, count: usize where it >= 1) -> usize? {
   match _start {
-    Some(at) => (at + count).to_int() - 1,
-    None => -1,
+    Some(at) => at + count - 1,
+    None => None,
+  }
+}
+
+/// The node of a binder the frame keys by its index.
+fn binder_node(_binder: Int) -> usize? {
+  match usize(_binder) {
+    Ok(index) => index,
+    Err(_) => None,
+  }
+}
+
+/// Whether the walk leaves out the invariant at a node.
+fn is_skipped(walk: Walk, node: usize?) -> Bool {
+  match node {
+    Some(at) => walk.skipped.contains(at.to_int()),
+    None => false,
   }
 }
 
 /// A frame's origin for a fact made at a node.
-fn origin_at(frame: Frame, node: Int) -> Origin {
+fn origin_at(frame: Frame, node: usize?) -> Origin {
   match frame.origin {
     OwnFrame => OwnCode { node },
     ContractFrame { callee } => CalleeContract { callee },
@@ -652,7 +668,7 @@ fn sort_at(walk: Walk, term: Int) -> Sort {
 fn fresh(
   mut walk: Walk,
   frame: Frame,
-  node: Int,
+  node: usize?,
   role: String,
   sort: Sort,
 ) -> Int {
@@ -661,15 +677,7 @@ fn fresh(
     walk.made_unknowns += 1
     role_ = f"{role_} #{walk.made_unknowns}"
   }
-  standing := Standing {
-    definition: frame.name,
-    node: if node < 0 {
-      0
-    } else {
-      node
-    },
-    role: role_,
-  }
+  standing := Standing { definition: frame.name, node: node or 0, role: role_ }
   term := match unknown(terms: mut walk.logic.terms, standing, sort) {
     Ok(found) => found,
     Err(_) => walk.yes,
@@ -706,7 +714,7 @@ fn unread(
   mut walk: Walk,
   frame: Frame,
   expression: Expression,
-  node: Int,
+  node: usize?,
   role: String,
 ) -> Int {
   result_unknown(mut walk, frame, expression, node, role)
@@ -717,7 +725,7 @@ fn result_unknown(
   mut walk: Walk,
   frame: Frame,
   expression: Expression,
-  node: Int,
+  node: usize?,
   role: String,
 ) -> Int {
   sort := match expression.type_ {
@@ -734,7 +742,7 @@ fn made(
   operator: Operator,
   arguments: []Int,
   expression: Expression,
-  node: Int,
+  node: usize?,
 ) -> Int {
   match apply(terms: mut walk.logic.terms, operator, arguments) {
     Ok(term) => term,
@@ -797,7 +805,8 @@ fn negation(mut walk: Walk, term: Int) -> Int {
 fn chosen(
   mut walk: Walk,
   frame: Frame,
-  condition, then, otherwise, node: Int,
+  condition, then, otherwise: Int,
+  node: usize?,
 ) -> Int {
   if then == otherwise || condition == walk.yes {
     return then
@@ -846,7 +855,8 @@ fn oblige(
   mut walk: Walk,
   frame: Frame,
   kind: ObligationKind,
-  node, goal: Int,
+  node: usize?,
+  goal: Int,
   blocked: String?,
 ) {
   if !frame.emit || frame.guard == walk.no {
@@ -858,11 +868,7 @@ fn oblige(
       Fact { origin: PathNode { node }, stamp: frame.code, term: frame.guard },
     )
   }
-  at := if node < 0 {
-    0
-  } else {
-    node
-  }
+  at := node or 0
   mut part := 0
   for earlier in walk.stated.drop(walk.first_of_definition) {
     if earlier.obligation.node == at {
@@ -893,7 +899,7 @@ fn oblige_constant(
   mut walk: Walk,
   frame: Frame,
   kind: ObligationKind,
-  node: Int,
+  node: usize?,
   holds_: Bool,
   blocked: String?,
 ) {
@@ -1032,12 +1038,12 @@ fn frame_for(
   name: String,
   origin: FrameOrigin,
   stamp: String,
-  at: Int,
+  at: usize?,
 ) -> Frame {
   Frame {
     module,
     name: caller.name,
-    prefix: f"{caller.prefix}at {at}: ",
+    prefix: f"{caller.prefix}at {node_text(at)}: ",
     env: Dict {},
     before: Dict {},
     subject: -1,
@@ -1203,7 +1209,8 @@ fn oblige_type(
   frame, reader: Frame,
   type_: Expression,
   start: usize?,
-  value, node: Int,
+  value: Int,
+  node: usize?,
 ) {
   mut reader_ := reader
   for claim in type_claims(mut walk, frame: mut reader_, type_, start, value) {
@@ -1266,8 +1273,9 @@ fn matches(
   match pattern.form {
     Wildcard => walk.yes,
     Binding { .. } => {
-      if node >= 0 {
-        mut frame.env.insert(key: node, value)
+      match node {
+        Some(binder) => mut frame.env.insert(key: binder.to_int(), value),
+        None => (),
       }
       match pattern.type_ {
         Some(declared) => take_type_facts(
@@ -1447,7 +1455,7 @@ fn joined(
   frame: Frame,
   condition: Int,
   then, otherwise: Dict[Int, Int],
-  node: Int,
+  node: usize?,
 ) -> Dict[Int, Int] {
   mut result := otherwise
   for entry in then.items() {
@@ -2585,7 +2593,7 @@ fn havoc_arguments(
   mut frame: Frame,
   target: Target,
   arguments: []Argument,
-  node: Int,
+  node: usize?,
   by_contract: Bool,
 ) {
   mut place := 0
@@ -2625,7 +2633,7 @@ fn state_decrease(
   signature: Signature,
   layout: Layout,
   callee: Frame,
-  node: Int,
+  node: usize?,
 ) {
   mut reader := callee
   mut place := 0
@@ -2847,7 +2855,7 @@ fn eval(
           mut walk,
           frame,
           expression,
-          node: binder.to_int(),
+          node: binder,
           role: "local",
         )
         mut frame.env.insert(key: binder.to_int(), value: made_now)
@@ -3391,7 +3399,7 @@ fn shared_field(
   datatype, field: String,
   whole: Int,
   expression: Expression,
-  node: Int,
+  node: usize?,
 ) -> Int {
   declaration := datatype_named(terms: walk.logic.terms, name: datatype) or {
     return unread(mut walk, frame, expression, node, role: "field")
@@ -3601,8 +3609,8 @@ fn run_loop(
   condition: Expression?,
   invariants, measures: []Expression,
   body: Expression,
-  head: usize?,
-  node, iterated: Int,
+  head, node: usize?,
+  iterated: Int,
   element: Expression?,
 ) {
   mut invariant_start := match condition {
@@ -3611,8 +3619,9 @@ fn run_loop(
   }
   first_invariant := invariant_start
   for stated_invariant in invariants {
-    if !walk.skipped.contains(
-      node_at(expression: stated_invariant, start: invariant_start),
+    if !is_skipped(
+      walk,
+      node: node_at(expression: stated_invariant, start: invariant_start),
     ) {
       goal := eval(
         mut walk,
@@ -3691,8 +3700,9 @@ fn run_loop(
   }
   mut at := first_invariant
   for stated_invariant in invariants {
-    if !walk.skipped.contains(
-      node_at(expression: stated_invariant, start: at),
+    if !is_skipped(
+      walk,
+      node: node_at(expression: stated_invariant, start: at),
     ) {
       held := eval(mut walk, mut frame, expression: stated_invariant, start: at)
       origin := origin_at(
@@ -3725,8 +3735,9 @@ fn run_loop(
   _ := eval(mut walk, mut frame, expression: body, start: body_start)
   at = first_invariant
   for stated_invariant in invariants {
-    if !walk.skipped.contains(
-      node_at(expression: stated_invariant, start: at),
+    if !is_skipped(
+      walk,
+      node: node_at(expression: stated_invariant, start: at),
     ) {
       goal := eval(mut walk, mut frame, expression: stated_invariant, start: at)
       oblige(
@@ -3869,8 +3880,9 @@ fn run_loop(
   }
   at = first_invariant
   for stated_invariant in invariants {
-    if !walk.skipped.contains(
-      node_at(expression: stated_invariant, start: at),
+    if !is_skipped(
+      walk,
+      node: node_at(expression: stated_invariant, start: at),
     ) {
       held := eval(mut walk, mut frame, expression: stated_invariant, start: at)
       origin := origin_at(
@@ -3898,7 +3910,8 @@ fn run_loop(
 fn take_item_facts(
   mut walk: Walk,
   mut frame: Frame,
-  iterated, item, node: Int,
+  iterated, item: Int,
+  node: usize?,
 ) {
   if iterated < 0 {
     return
@@ -4097,7 +4110,7 @@ fn returns(_node: Node) -> Bool {
 }
 
 /// States what the function being walked promises of a value it returns: its result type's refinements and each `ensures` but an `assumed` one, which is trusted and never checked (SPEC.md 8.1).
-fn state_ensures(mut walk: Walk, mut frame: Frame, value, node: Int) {
+fn state_ensures(mut walk: Walk, mut frame: Frame, value: Int, node: usize?) {
   if !frame.emit {
     return
   }
@@ -4213,7 +4226,7 @@ pub fn walk_function(mut walk: Walk, placed: Placed) {
       value := fresh(
         mut walk,
         frame,
-        node: layout.parameters[place],
+        node: binder_node(layout.parameters[place]),
         role: "parameter",
         sort,
       )
@@ -4494,29 +4507,6 @@ fn checks_on_entry(walk: Walk, key: String) -> Bool {
     )
 }
 
-/// Takes the hashes the entries of the packages' module files hold as their definitions' (SPEC.md 4.10: hashes are trusted on read), so a walk hashes only what was read from text.
-pub fn trust_stored_hashes(mut walk: Walk, files: []PackageFiles) {
-  for package in files {
-    for file in package.stored {
-      mut index: usize = 0
-      for definition in file.stored.module.definitions {
-        match file.hashes.get(index) {
-          Some(held) => {
-            key := key_text(Key { module: file.stored.path, id: definition.id })
-            mut walk.interface_hashes.insert(
-              key,
-              value: hexadecimal(held.interface_hash),
-            )
-            mut walk.code_hashes.insert(key, value: hexadecimal(held.code_hash))
-          },
-          None => (),
-        }
-        index += 1
-      }
-    }
-  }
-}
-
 /// Whether a call's target is `to_int` of core's `Integer`, through a bound: in the logic an integer of any type is its value (SPEC.md 8.3), so the call is its argument; for a value of a type parameter it is one function of the logic, the same for equal arguments.
 fn is_to_int(walk: Walk, target: Target) -> Bool {
   match target {
@@ -4558,7 +4548,7 @@ fn state_ensures_say_something(mut walk: Walk, typed: Frame) {
             after := fresh(
               mut walk,
               frame: typed,
-              node: layout.parameters[at],
+              node: binder_node(layout.parameters[at]),
               role: "any value afterwards",
               sort,
             )

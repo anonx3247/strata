@@ -1,0 +1,32 @@
+use std.io.Console
+
+/// A record with a wide field between two words: each field at its own size.
+type Ledger = { count: u8, total: s128, last: s64 }
+
+/// Wide values through a generic function.
+fn larger[T: Ord](a, b: T) -> T {
+  if a > b {
+    a
+  } else {
+    b
+  }
+}
+
+fn doubled(x: u100) -> u100 {
+  x + x
+}
+
+fn main(cap console: Console) {
+  big: s128 = 170141183460469231731687303715884105727
+  small: s128 = -5
+  console.print(f"{big} {small} {big - 1 > small} {small * 3}")
+  console.print(f"{big.wrapping_add(1)} {small / 2} {small % 3}")
+  wide: u100 = 1267650600228229401496703205375
+  console.print(f"{doubled(x: 100)} {wide} {wide >> 64} {u128(wide) + 1}")
+  ledger := Ledger { count: 3, total: 18446744073709551616, last: -2 }
+  console.print(f"{ledger.count} {ledger.total * 2} {ledger.last}")
+  console.print(f"{larger(a: big, b: small)} {larger(a: -1, b: (1: s65))}")
+  maybe: s128? = small
+  console.print(f"{maybe} {-7 == -7} {u128.checked(-1)}")
+  console.print(f"{s64.checked(Int(big))} {s64(small)} {5 << 66}")
+}

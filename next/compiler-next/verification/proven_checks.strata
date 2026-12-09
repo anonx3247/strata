@@ -10,21 +10,16 @@ use verification.proof_cache.{
   prover_version,
   read_cache,
 }
-use verification.obligation.walk.{
-  start_walk,
-  code_hash_of,
-  current_hash,
-  trust_stored_hashes,
-}
+use verification.obligation.walk.{start_walk, code_hash_of, current_hash}
 use storage.store.PackageFiles
 
 /// The key of an `assert`'s check: the function's key and the statement's node.
-pub fn assert_check(function: String, node: Int) -> String {
+pub fn assert_check(function: String, node: usize) -> String {
   f"{function} assert {node}"
 }
 
 /// The key of a loop invariant's check: the function's key and the invariant's node.
-pub fn invariant_check(function: String, node: Int) -> String {
+pub fn invariant_check(function: String, node: usize) -> String {
   f"{function} invariant {node}"
 }
 
@@ -61,7 +56,6 @@ pub fn proven_checks(
     return left_out
   }
   mut walk := start_walk(packages, hashing: true)
-  trust_stored_hashes(mut walk, files)
   for kept in definitions {
     placed := walk.places.get(kept.definition) or continue
     if code_hash_of(mut walk, placed) != kept.code_hash {
@@ -84,11 +78,11 @@ pub fn proven_checks(
     }
     mut ensured := 0
     mut all_ensured := true
-    mut asserted: Dict[Int, Bool] = Dict {}
-    mut called: Dict[Int, Bool] = Dict {}
-    mut held: Dict[Int, Bool] = Dict {}
-    mut ranged: Dict[Int, Bool] = Dict {}
-    mut divided: Dict[Int, Bool] = Dict {}
+    mut asserted: Dict[usize, Bool] = Dict {}
+    mut called: Dict[usize, Bool] = Dict {}
+    mut held: Dict[usize, Bool] = Dict {}
+    mut ranged: Dict[usize, Bool] = Dict {}
+    mut divided: Dict[usize, Bool] = Dict {}
     for entry in found {
       proven := entry.kind == CachedProven
       if entry.what == 1 {
@@ -152,17 +146,17 @@ pub fn proven_checks(
 }
 
 /// The key of a call's checks, all of them: the callee's `requires` and the refinements of its parameters' types, which a call that proved them does not run.
-pub fn call_check(function: String, node: Int) -> String {
+pub fn call_check(function: String, node: usize) -> String {
   f"{function} call {node}"
 }
 
 /// The key of the range check of a machine integer operation: its result is in its type.
-pub fn range_check(function: String, node: Int) -> String {
+pub fn range_check(function: String, node: usize) -> String {
   f"{function} range {node}"
 }
 
 /// The key of the divisor check of a division: the divisor is not 0.
-pub fn divisor_check(function: String, node: Int) -> String {
+pub fn divisor_check(function: String, node: usize) -> String {
   f"{function} divisor {node}"
 }
 

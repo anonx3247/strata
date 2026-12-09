@@ -1,0 +1,69 @@
+use std.io.Console
+
+/// A record a constant holds.
+type Limits = { low: Int, high: Int }
+
+/// A sum a constant holds.
+type Mode =
+  | Fast
+  | Careful(Int)
+
+let answer: Int = 6 * 7
+
+let below_zero: Int = 3 - 10
+
+let greeting: String = "hello, " + "world"
+
+let limits: Limits = Limits { low: answer - 2, high: square(n: 12) }
+
+let mode: Mode = Careful(triangle(n: 10))
+
+let small: u8 = 200 + 55
+
+let primes: []Int = primes_below(limit: 30)
+
+/// `n * n`, evaluated while compiling where a constant reads it.
+fn square(n: Int) -> Int {
+  n * n
+}
+
+/// `1 + 2 + … + n`, by a loop.
+fn triangle(n: Int) -> Int {
+  mut total := 0
+  mut at := 1
+  while at <= n {
+    total = total + at
+    at = at + 1
+  }
+  total
+}
+
+/// The primes below `limit`, by trial division.
+fn primes_below(limit: Int) -> []Int {
+  mut found: []Int = []
+  for candidate in 2..limit {
+    mut prime := true
+    for divisor in found {
+      if candidate % divisor == 0 {
+        prime = false
+      }
+    }
+    if prime {
+      mut found.push(candidate)
+    }
+  }
+  found
+}
+
+fn main(cap console: Console) {
+  console.print(f"{answer}")
+  console.print(f"{below_zero}")
+  console.print(greeting)
+  console.print(f"{limits.low} {limits.high}")
+  match mode {
+    Fast => console.print("fast"),
+    Careful(steps) => console.print(f"careful {steps}"),
+  }
+  console.print(f"{small}")
+  console.print(f"{primes.len()} primes, the last {primes.get(primes.len() - 1) or 0}")
+}

@@ -8,19 +8,16 @@ Mocks (SPEC.md 6.10) as the LLVM backend builds them: a test's `cap` parameters 
 
 # Open after text became the source
 
-Module files are canonical text (SPEC.md 2.10) and trees are cached under `.strata/cache/` (section 4). What is not built, or built another way than the spec says:
+Module files are canonical text (SPEC.md 2.10); trees are kept in memory only (section 4). What is not built, or built another way than the spec says:
 
 - `[n]T` (SPEC.md 2.4): core has no `Array`, so the parser and the printer don't have the form.
 - The lexer does not read git's conflict markers as tokens (4.9): a file that holds them does not parse. `Conflict` definitions and conflict holes still exist in the tree and the printer; nothing makes one any more.
 - `strata rename` (3.1) is not built: a rename by hand is a removal and an addition, and its ids are drawn again.
-- Ids are drawn from the package, the module and the place of a name (`renumber.drawn`), not at random, when a module is read for its cache: two commands reading one text at once write the same cache file, so readers need no lock. `edit --seed` still changes the ids of the names it adds.
-- The cache's SHA-256 of the text is the 32 bytes after the four offsets of the file's start (4.2 says "in its header"); `encode` writes zeros there and `store.write_cache` puts the hash in.
-- A cache is written only for a canonical file, so a cache whose hash is the text's says the file is canonical without printing it. A module read again only because a stamp no longer holds is not printed again: its text is taken as still canonical.
+- Ids are drawn from the package, the module and the place of a name (`renumber.drawn`), not at random, when a module is read: two commands reading one text give the same ids. `edit --seed` still changes the ids of the names it adds; nothing keeps an id between runs.
 - The language server's save is not built. `fmt` reprints; `fmt --check` (in the pre-commit hook and check.sh) refuses.
 - The samples under `elaborate_samples`, `examples` and `kernel-check` are `.strata` text never checked for canonical form (the refused samples are wrong on purpose).
 - The printer's settings for the short type forms are still fields of `Settings` (the tests of the long forms use them); no command sets them.
 - `view --types` with the short forms is not read back by any test.
-- Speed, on this package (104 modules, 2.8 MB of text): the first command in a fresh clone takes 128 s: it reads everything from text (about 12 s) and prints every module to compare it with its file (the rest, 0.8 ms a line: the printer); `check` with nothing changed 3.6 s and an `edit` of one body 4.7 s, of which 2.4 s read the package (decoding every cache file 1.3 s, the SHA-256 of every text 0.7 s at 4 MB/s); `view` of one definition 0.2 to 0.5 s; `view` of one module prints its file. An `edit` of one module whose interfaces stay as they were reads only that module and the ones it refers to (`edit_alone`): 0.9 s in a module with no imports, 1.0 to 1.7 s in one with ten or more (about 23 ms for each module read: its cache decoded and its text hashed; core and std read whole, 0.25 s). An edit that changes an interface, changes a body another module unfolds, removes a definition, touches several modules, or is refused is planned with the whole package as before (the refusal is then reported after 4.7 s).
 - `merge-file` merges whole definitions by name and leaves the rest to `git merge-file`; it does not check the merge.
 - One `edit` at a time per package (the lock); a command that only reads takes no lock.
 - `edit` with nothing piped in (the editor), the pager and the pickers (L5); `move`, `new`.
@@ -109,7 +106,7 @@ A lambda's parameter with a leading `_` (5.6 allows the underscore "only on a fu
 - A conflict around whole definitions reads as ours: the tree holds no `Conflict` definition for it (SPEC.md 4.9). `check` lists it with both sides, from the text.
 - Markers are read where a statement or a definition goes. Elsewhere (between parameters, fields or match arms, or inside an expression that spans lines) they are a parse error at the marker.
 - A name a conflicted side binds is not in scope after the conflict: each side is a block of its own.
-- The printer writes the labels `ours`, `base` and `theirs`, whatever git wrote; a module holding markers is never reprinted or cached, so its file keeps git's labels until an edit.
+- The printer writes the labels `ours`, `base` and `theirs`, whatever git wrote; a module holding markers is never reprinted, so its file keeps git's labels until an edit.
 
 ## Open after `rename` and the pre-commit hook
 
@@ -152,6 +149,12 @@ Every law SPEC.md names is stated in the code under its name (`grep -rw 'law NAM
 - **A general niche rule in `wrapper_of`** (`lower.strata`). A sum's member that wraps a value is held as the value itself whenever the payload's type has a word it can never be, and that word stands for the other member: an odd word, a pointer, a value out of a refinement's range. Built: an integer whose values fit 32 bits, in the member's word beside the tag (a machine integer of at most 32 bits, or one whose refinement's interval fits, `run/refined_niches`; only conjuncts comparing `it` with literals are read, `syntax.bounds`); `Some` of a text or of a named record or tuple (`List` among them) held as the pointer itself; a record held inline (item 3) must leave this rule (`run/pointer_niches`). Such a `Some` is boxed, for that payload type across the whole program, when a sum of the program holds it beside any member other than an atom (`pointer_member`, `boxed`: lowering runs again). Not built: `Some` of a closure, other members than `Some` (`Ok` of a pointer), and a contract value of an `Option` type (its tag is read from its block). Exceptions: payloads that use every bit pattern (`s64`, `u64`, `Int` with no bounding refinement), and nested options, which need two different `None`s.
 - **A refined integer held in the smallest width its range needs.** `Int where 0 <= it < 10` as a `u8`, or as 4 bits in a `Packed` record or an array. `a + b` on refined values gives an `Int`. Where a refined result is expected, the operation is refused unless the bound is proven: nothing is refined back for free. Narrow arithmetic applies only where the result's range is known from proven bounds (an interval for each expression); anywhere else it is ordinary `Int` arithmetic. The type's out-of-range values give an option over it a niche for free.
 - A `distinct` type that wraps a narrow integer is still a block: its word is reached as a field's place (`field_place`) in the reads, writes and `mut` paths.
+
+# L6: compile time, what is left
+
+- **Constants** (SPEC.md 6.7, 7.7) are evaluated while compiling by `backend.lower.evaluate`, a walk of the stored tree over integers (`Int` and the machine integers, their primitives checked against their types), `Bool`, text (`+`, `==`, the order), atoms, members, records, tuples and lists (`len`, `is_empty`, `get`, `push`), blocks, `if`, `match`, `while`, `for` over lists and ranges, assignments to variables and their fields, and calls of functions with bodies and of contracts' methods by the receiver's impl. Lowering builds the literal it gives in place of the expression. What it has no rule for yet (floats, `Real`, `Dict`, `Set`, f-strings, lambdas, `mut` arguments other than `push`, parameters left to their defaults, generic code whose values carry type parameters) is computed when the program runs, as before; a constant that needs a capability or a foreign function, panics, or runs past 50,000,000 steps or 2,000 calls deep is refused, by `build` (not yet by `check`, and not where it is written).
+- A constant's value is still a routine called at each use, now building the literal.
+- Not built: parameters of type `Type`, `Field`, `Key` or `Impl` known while compiling, `for` over `T.fields` unrolled, a branch on a value known while compiling keeping one branch, type functions, derives as generic impls, `key_of` and the hashes.
 
 # L7: backend passes, to build
 

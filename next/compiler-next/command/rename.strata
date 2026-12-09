@@ -1,29 +1,28 @@
 //! `rename` (SPEC.md 3.1): a definition's name and every use of it in the
-//! package's text are rewritten, and the name's id stays where the caches
-//! hold it. The name changes in the module's table of names and in no node;
-//! the module and each module that refers to the definition are printed
-//! again, read back in memory to check them, then written.
+//! package's text are rewritten, and the name's id stays. The name changes
+//! in the module's table of names and in no node; the module and each
+//! module that refers to the definition are printed again, read back in
+//! memory to check them, then written.
 
 use syntax.tree.numbered_path
 use std.io.Console
 use std.fs.Files
 use std.process.Process
-use syntax.tree.{ModulePath, Key, Id, Module}
+use syntax.tree.{ModulePath, Key, Id, Module, WholeModule, Names}
+use syntax.number.nodes
+use storage.nodes.own_keys
 use syntax.token.{Identifier, End}
 use syntax.lex.lex
 use syntax.program.{Package, PackageModule, Report, Unplaced}
-use storage.file_layout.{StoredModule, ReferenceName}
 use print.print_module
 use print.settings.default_settings
+use storage.files.SourceModule
 use storage.store.{
   PackageFiles,
-  ModuleFile,
   FileText,
   lock_package,
   unlock_package,
   write_texts,
-  write_cache,
-  digest_of,
 }
 use package.current.load_current
 use storage.renumber.placed_ids
@@ -31,9 +30,8 @@ use package.loading.names_world
 use package.planning.{Change, plan}
 use command.line.{Options, load_around, failed, mistaken, report_problems}
 
-/// A module of a rename: its file, its text with the new name, and its
-/// tree with the new name, as its cache will hold it.
-type Renamed = { file: String, text: String, stored: StoredModule }
+/// A module of a rename: its path, its file and its text with the new name.
+type Renamed = { path: ModulePath, file: String, text: String }
 
 /// `next rename FOLDER MODULE.NAME NEW`: prints each file written; the exit
 /// code is 1, and nothing is written, when the name is not found, the new
@@ -111,16 +109,12 @@ pub fn rename(
       parts: parts.drop(count).take(parts.len() - count - 1) + [new],
       separator: ".",
     )
-    for file in files.stored {
-      if file.stored.path == module {
+    for member in current.loaded.package.modules {
+      if member.path == module {
         mut here: Id? = None
         mut exact := false
         mut held := false
-        for placed in placed_ids(
-          path: module,
-          module: file.stored.module,
-          world,
-        ) {
+        for placed in placed_ids(path: module, module: member.module, world) {
           if placed.place == place {
             here = Some(placed.id)
             exact = true
@@ -167,53 +161,33 @@ pub fn rename(
   whole := dependencies + [Package { name: files.name, modules }]
   mut renamed: []Renamed = []
   mut changes: []Change = []
-  mut held: []ModuleFile = []
-  for file in files.stored {
-    stored := file.stored
-    mut text := file.text
-    mut tree := stored
-    if stored.path == path
-      || stored.references.any(used -> used.key.module == path) {
-      for member in modules {
-        if member.path == stored.path {
-          text = print_module(
-            module: member,
-            program: whole,
-            settings: default_settings(),
-          )
-          tree = StoredModule {
-            ...stored,
-            module: with_name(
-              module: stored.module,
-              own: stored.path,
-              key,
-              new,
-            ),
-            references: [if used.key == key {
-              ReferenceName { key, name: new }
-            } else {
-              used
-            } for used in stored.references],
-          }
-          mut renamed.push(Renamed { file: file.file, text, stored: tree })
-          mut changes.push(
-            Change { module: stored.path, text: "", removals: [] },
-          )
-        }
+  mut texts: []SourceModule = []
+  for source in files.texts {
+    mut text := source.text
+    for member in modules {
+      if member.path == source.path
+        && (member.path == path || uses(module: member.module, key)) {
+        text = print_module(
+          module: member,
+          program: whole,
+          settings: default_settings(),
+        )
+        mut renamed.push(Renamed { path: member.path, file: source.file, text })
+        mut changes.push(Change { module: member.path, text: "", removals: [] })
       }
     }
-    mut held.push(ModuleFile { ...file, stored: tree, text })
+    mut texts.push(SourceModule { ...source, text })
   }
   planned := plan(
-    files: PackageFiles { ...files, stored: held },
+    files: PackageFiles { ...files, texts },
     changes,
-    also: [],
+    earlier: modules,
     dependencies,
     seed: "",
   )!
   for module in renamed {
     for printed in planned.texts {
-      if printed.module == module.stored.path && printed.text != module.text {
+      if printed.module == module.path && printed.text != module.text {
         return Err(
           [
             Unplaced {
@@ -244,22 +218,29 @@ pub fn rename(
     removed: [],
     cap disk,
   ) except problem { return Err([Unplaced { message: problem }]) }
-  mut written: []String = []
-  for module in renamed {
-    for stored in planned.modules {
-      if stored.path == module.stored.path {
-        write_cache(
-          root: folder,
-          file: module.file,
-          stored,
-          digest: digest_of(module.text),
-          cap disk,
-        ) except problem { return Err([Unplaced { message: problem }]) }
+  [module.file for module in renamed]
+}
+
+/// Whether a module names `key`: it is the key's module, imports it, or
+/// one of its nodes refers to the key.
+fn uses(module: Module, key: Key) -> Bool {
+  for imported in module.imports {
+    used := match imported {
+      WholeModule { module: whole, .. } => whole,
+      Names { module: named, .. } => named,
+    }
+    if used == key.module {
+      return true
+    }
+  }
+  for definition in module.definitions {
+    for node in nodes(definition) {
+      if own_keys(node).contains(key) {
+        return true
       }
     }
-    mut written.push(module.file)
   }
-  written
+  false
 }
 
 /// A place as a selector may write it: a method's without the `impl` and
