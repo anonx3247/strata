@@ -1,0 +1,185 @@
+//! Values that cross to C (SPEC.md 11.1, 12.11), and the conversions the backend calls around an extern's call.
+
+use runtime.{
+  word_of,
+  value_of,
+  owned_of,
+  memory_bound,
+  runtime_load_byte,
+  runtime_copy_bytes,
+  runtime_text_new,
+  runtime_text_address,
+  runtime_text_length,
+  runtime_utf8_fault,
+}
+
+/// A pointer C made. A handle type is `distinct type H = Ptr`.
+pub distinct type Ptr = usize
+
+/// A text with no NUL byte: what C reads as a NUL-terminated string.
+pub type CString = String where !it.contains("\0")
+
+/// The error of an extern that returns `Result[T, ForeignError]`.
+pub type ForeignError =
+  /// A float result that isn't finite.
+  | NotFinite
+  /// A `CString` result that is `NULL`: an extern whose string may be absent returns `Option[CString]`.
+  | NullString
+  /// A `CString` result whose bytes aren't UTF-8 from the offset `at`.
+  | NotUtf8 { pub at: usize }
+  /// A C++ exception, caught by the wrapper the compiler generates.
+  | Thrown { pub code: s32, pub message: String }
+
+/// The bytes of a `CString` argument: the text with a NUL added, which the backend passes by its bytes' address and drops after the call.
+pub fn c_string_argument(_text: CString) -> String
+  ensures runtime_text_length(word_of(it))
+    == runtime_text_length(word_of(_text)) + 1 {
+  count := runtime_text_length(word_of(_text))
+  made := runtime_text_new(count + 1)
+  _ := runtime_copy_bytes(
+    to: runtime_text_address(made),
+    from: runtime_text_address(word_of(_text)),
+    count,
+  )
+  owned_of(made)
+}
+
+/// The number of bytes before the first NUL at an address C gave.
+fn c_length(_address: s64 where it != 0) -> s64 where it >= 0 {
+  mut count: s64 = 0
+  while runtime_load_byte(address: _address, offset: count) != 0
+    decreases memory_bound - count {
+    if count >= memory_bound {
+      return count
+    }
+    count += 1
+  }
+  count
+}
+
+/// The text of `length` bytes at an address C gave, copied; the offset of its first byte that isn't UTF-8 instead, when there is one.
+fn copied_text(
+  address: s64 where it != 0,
+  length: s64 where it >= 0,
+) -> String ! InvalidUtf8 {
+  made := runtime_text_new(length)
+  _ := runtime_copy_bytes(
+    to: runtime_text_address(made),
+    from: address,
+    count: length,
+  )
+  text: String = owned_of(made)
+  bad := runtime_utf8_fault(made)
+  if bad >= 0 {
+    InvalidUtf8 { at: value_of(bad) }
+  } else {
+    text
+  }
+}
+
+/// The text at a NUL-terminated address C gave as a `CString` result, copied; `NullString` for `NULL`, `NotUtf8` for bytes that aren't UTF-8.
+pub fn c_string_result(_address: Ptr) -> String ! ForeignError {
+  address := word_of(_address)
+  if address == 0 {
+    return NullString
+  }
+  match copied_text(address, length: c_length(address)) {
+    Ok(text) => text,
+    Err(bad) => NotUtf8 { at: bad.at },
+  }
+}
+
+/// The text of `length` bytes C keeps at `address`, copied: a string result of known length (SPEC.md 11.1).
+pub fn text_at(address: Ptr, length: usize) -> String ! ForeignError {
+  start := word_of(address)
+  count := word_of(length)
+  if start == 0 {
+    return NullString
+  }
+  if count < 0 {
+    return ""
+  }
+  match copied_text(address: start, length: count) {
+    Ok(text) => text,
+    Err(bad) => NotUtf8 { at: bad.at },
+  }
+}
+
+/// Whether a word holds the bits of a finite double: its exponent isn't all ones.
+pub fn finite_word(_word: s64) -> Bool {
+  _word >> 52 & 2047 != 2047
+}
+
+/// A foreign call's result as an extern returning `Result[T, ForeignError]` gives it: `Ok`, or `NotFinite` when it was a float that isn't finite.
+pub fn foreign_result[T](value: T, finite: Bool) -> T ! ForeignError {
+  if finite {
+    Ok(value)
+  } else {
+    Err(NotFinite)
+  }
+}
+
+/// A `CString` result of an extern returning `Result[CString, ForeignError]`.
+pub fn foreign_text_result(_address: Ptr) -> String ! ForeignError {
+  c_string_result(_address)
+}
+
+/// A `CString` result of an extern returning `Option[CString]`: `None` for `NULL`; a panic when its bytes aren't UTF-8.
+pub fn optional_text_result(_address: Ptr) -> String? {
+  if word_of(_address) == 0 {
+    return None
+  }
+  plain_text_result(_address)
+}
+
+/// A `CString` result of an extern returning a `CString`: a panic when it is `NULL` or its bytes aren't UTF-8 (SPEC.md 7.3).
+pub fn plain_text_result(_address: Ptr) -> String {
+  match c_string_result(_address) {
+    Ok(text) => text,
+    Err(NullString) => panic("the foreign function gave a NULL string"),
+    Err(_) => panic("the foreign function gave a string that isn't UTF-8"),
+  }
+}
+
+/// A foreign float result of an extern not returning a `Result`: a panic when it isn't finite (SPEC.md 11.1).
+pub fn plain_float_result(_word: s64) -> s64 {
+  if !finite_word(_word) {
+    panic("the foreign function gave a float that isn't finite")
+  }
+  _word
+}
+
+/// The handle C gave, or `None` for `NULL`: an `Option[H]` of a handle.
+pub fn pointer_option(_address: Ptr) -> Ptr? {
+  if word_of(_address) == 0 {
+    None
+  } else {
+    _address
+  }
+}
+
+/// The address an `Option[H]` of a handle passes: `NULL` for `None`.
+pub fn pointer_or_null(_handle: Ptr?) -> Ptr {
+  match _handle {
+    Some(address) => address,
+    None => value_of(0),
+  }
+}
+
+/// A `CString` argument holds one byte more than the text: its NUL.
+law c_string_argument_adds_nul(text: CString)
+  holds runtime_text_length(word_of(c_string_argument(text)))
+    == runtime_text_length(word_of(text)) + 1
+
+/// A handle that isn't `NULL` passes to C and back unchanged.
+law handle_round_trip(handle: Ptr?)
+  requires pointer_or_null(handle) != value_of(0) || handle is None
+  holds pointer_option(pointer_or_null(handle)) == handle
+
+/// A result that is finite is `Ok`.
+law finite_results_are_ok[T: Eq](value: T)
+  holds foreign_result(value, finite: true) == Ok(value)
+
+/// A `NULL` string result is an error, never an empty text.
+law null_string_is_an_error()
+  holds c_string_result(value_of(0)) is Err(NullString)

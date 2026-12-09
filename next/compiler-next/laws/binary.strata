@@ -79,11 +79,11 @@ pub fn hashes_right(bytes: []u8, path: ModulePath) -> Bool {
 /// whatever else the file holds.
 pub law hashes_are_local(stored: StoredModule, index: Int)
   holds match encode_module(stored) {
-    Ok(bytes) => stored_hashes(bytes, path: stored.path).get(index)
+    Ok(bytes) => stored_hashes(bytes, path: stored.path).get(wrap_usize(index))
       == module_hashes(
         own: stored.path,
         definitions: stored.module.definitions,
-      ).get(index),
+      ).get(wrap_usize(index)),
     Err(_) => true,
   }
   by ?proof_of_hashes_are_local

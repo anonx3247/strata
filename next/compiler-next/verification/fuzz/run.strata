@@ -66,7 +66,7 @@ fn tag_of(_line: String) -> (String, String)? {
   }
   last := parts.last() or ""
   before := join(parts: parts.take(parts.len().to_int() - 1), separator: " [")
-  Some((before, last.slice(from: 0, to: last.byte_len() - 1)))
+  (before, last.slice(from: 0, to: last.byte_len() - 1))
 }
 
 /// The call a noted site names, when it is the site of a call that entered `routine`: the calling function's key and the call's node (`lower.call_site`).
@@ -74,10 +74,7 @@ fn site_of(_site, routine: String) -> (String, Int)? {
   if !_site.ends_with(" " + routine) {
     return None
   }
-  call: String = _site.slice(
-    from: 0,
-    to: _site.byte_len() - routine.byte_len() - 1,
-  )
+  call := _site.slice(from: 0, to: _site.byte_len() - routine.byte_len() - 1)
   parts := call.split(" call ")
   if parts.len() != 2 {
     return None
@@ -108,7 +105,7 @@ pub fn failed_check(_said: String) -> FailedCheck {
   for line in _said.split("\n") {
     (message, tag) := tag_of(line) or continue
     if tag.starts_with("entry ") {
-      routine: String = tag.slice(from: 6, to: tag.byte_len())
+      routine := tag.slice(from: 6, to: tag.byte_len())
       (definition, node) := site_of(site, routine) or continue
       if message.contains("a `requires` of ") {
         return RequiresFailed { definition, node }

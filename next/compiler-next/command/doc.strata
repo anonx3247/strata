@@ -66,7 +66,7 @@ fn interface_text(
     started = true
     mut kept.push(line)
   }
-  while kept.len() > 0 && (kept.get(kept.len().to_int() - 1) or "") == "" {
+  while kept.len() > 0 && (kept.last() or "") == "" {
     _ := mut kept.pop()
   }
   join(parts: kept, separator: "\n")
@@ -172,7 +172,7 @@ fn indented(text, margin: String) -> []String {
       margin + line
     })
   }
-  while lines.len() > 0 && (lines.get(lines.len().to_int() - 1) or "") == "" {
+  while lines.len() > 0 && (lines.last() or "") == "" {
     _ := mut lines.pop()
   }
   lines

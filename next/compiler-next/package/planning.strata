@@ -17,8 +17,8 @@ use syntax.program.{
 use storage.files.SourceModule
 use syntax.written.{WrittenModule, WrittenDefinition, WrittenImport}
 use syntax.lex.line_column
-use print.print_module
-use print.settings.default_settings
+use print.print_module_beside
+use print.settings.{default_settings, module_scope}
 use storage.file_layout.StoredModule
 use storage.store.PackageFiles
 use package.loading.{
@@ -295,7 +295,7 @@ fn merged(
   }
   for removal in removals {
     if removal.starts_with("use ") {
-      wanted: String = removal.slice(from: 4, to: removal.byte_len())
+      wanted := removal.slice(from: 4, to: removal.byte_len())
       mut left: []WrittenImport = []
       for imported in imports {
         if join(parts: imported.path, separator: ".") != wanted {
@@ -444,15 +444,19 @@ pub fn plan_module_change(
 /// A plan with the canonical text of each module it changed.
 fn printed(_plan: Narrow) -> Planned {
   mut texts: []Printed = []
+  first := _plan.changed.get(0) or {
+    return Planned { ..._plan.planned, texts }
+  }
+  site := module_scope(
+    module: first,
+    program: _plan.whole,
+    settings: default_settings(),
+  )
   for member in _plan.changed {
     mut texts.push(
       Printed {
         module: member.path,
-        text: print_module(
-          module: member,
-          program: _plan.whole,
-          settings: default_settings(),
-        ),
+        text: print_module_beside(site, module: member),
       },
     )
   }

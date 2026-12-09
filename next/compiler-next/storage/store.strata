@@ -475,7 +475,7 @@ fn make_folders_of(file: String, cap disk: Files) -> () ! String {
   if end <= 1 {
     return ()
   }
-  folder: String = file.slice(from: 0, to: end - 1)
+  folder := file.slice(from: 0, to: end - 1)
   if disk.is_folder(folder) {
     return ()
   }
@@ -567,7 +567,7 @@ fn finish_journal(
   }
   for line in text.split("\n") {
     if line.starts_with("write ") {
-      file: String = line.slice(from: 6, to: line.byte_len())
+      file := line.slice(from: 6, to: line.byte_len())
       if disk.exists(file + ".new") {
         if !goes_on(mut steps) {
           return ()
@@ -580,7 +580,7 @@ fn finish_journal(
         }
       }
     } else if line.starts_with("remove ") {
-      file: String = line.slice(from: 7, to: line.byte_len())
+      file := line.slice(from: 7, to: line.byte_len())
       if disk.exists(file) {
         if !goes_on(mut steps) {
           return ()

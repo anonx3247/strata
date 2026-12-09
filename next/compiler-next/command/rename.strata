@@ -143,7 +143,7 @@ pub fn rename(
       [Unplaced { message: f"{selector}: there is a `{new}` there already" }],
     )
   }
-  old_ := parts.get(parts.len().to_int() - 1) or ""
+  old_ := parts.last() or ""
   id := found or {
     return Err(
       [
@@ -267,9 +267,9 @@ fn plain(_place: String) -> String {
   if !_place.starts_with("impl ") {
     return _place
   }
-  rest: String = _place.slice(from: 5, to: _place.byte_len())
+  rest := _place.slice(from: 5, to: _place.byte_len())
   parts := rest.split(" for ")
-  parts.get(parts.len().to_int() - 1) or rest
+  parts.last() or rest
 }
 
 /// A module with `new` as the name of `key`, when the key is its own.
@@ -286,6 +286,6 @@ fn with_name(module: Module, own: ModulePath, key: Key, new: String) -> Module {
 fn is_name(_text: String) -> Bool {
   tokens := lex(_text) except { return false }
   tokens.len() == 2
-    && (tokens.get(0) or { return false }).kind == Identifier(_text)
+    && (tokens.get(0) or { return false }).kind == Identifier
     && (tokens.get(1) or { return false }).kind == End
 }

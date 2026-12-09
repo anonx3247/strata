@@ -392,7 +392,7 @@ fn marked_pure(_text: String) -> String {
   mut done := false
   mut first := true
   for line in _text.split("\n") {
-    shown: String = if !done && line.starts_with("pub fn ") {
+    shown := if !done && line.starts_with("pub fn ") {
       done = true
       "pub pure fn " + line.slice(from: 7, to: line.byte_len())
     } else if !done && line.starts_with("fn ") {
