@@ -84,7 +84,7 @@ pub fn fix(
     Some(first) => first.path.package,
     None => return Ok([]),
   }
-  written := written_package(
+  read := written_package(
     SourcePackage { name: package_name, modules: texts },
   ) except reports {
     return Err(
@@ -95,7 +95,7 @@ pub fn fix(
     )
   }
   package := elaborate_package(
-    written,
+    written: read.written,
     dependencies,
     refuse_builders: false,
   ) except problems {

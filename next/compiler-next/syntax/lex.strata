@@ -1,6 +1,6 @@
 //! The lexer of SPEC.md section 1: a text's tokens and their layout.
 
-use bytes.{text_bytes, byte_of}
+use bytes.byte_of
 use syntax.token.{
   Token,
   TokenKind,
@@ -30,7 +30,6 @@ use syntax.token.{
   punctuation_text,
   keyword_of,
   punctuation_of,
-  bytes_are,
   token_text,
   token_is,
   KeywordAs,
@@ -110,17 +109,9 @@ pub type Character = { pub code: Int, pub size: usize where it >= 1 }
 /// One token read: its kind and the offset after it.
 type Read = { kind: TokenKind, end: usize }
 
-/// The offsets where a token starts and ends.
-pub type Span = { pub start: usize, pub end: usize } where it.start <= it.end
-
-/// The tokens of a text as read, before layout, with each one's span: no
-/// token ends after the next one's start.
-pub type Scan = {
-  pub tokens: []Token,
-  pub spans: []Span,
-  pub end: usize,
-} where it.tokens.len() == it.spans.len()
-  && (1..it.spans.len()).all(i -> it.spans[i - 1].end <= it.spans[i].start)
+/// The tokens of a text as read, before layout, and the offset after the
+/// last (law `tokens_in_order`).
+pub type Scan = { pub tokens: []Token, pub end: usize }
 
 /// A run of digits, each as its value, and the offset after the run.
 type Digits = { values: []Int, end: usize }
@@ -160,8 +151,8 @@ fn is_continuation(_byte: u8) -> Bool {
 }
 
 /// Whether a byte at a position, inside the text, is a UTF-8 continuation.
-fn continues_at(bytes: []u8, position: usize) -> Bool {
-  match bytes.get(position) {
+fn continues_at(source: String, position: usize) -> Bool {
+  match byte_in(source, position) {
     Some(byte) => is_continuation(byte),
     None => false,
   }
@@ -210,57 +201,56 @@ pub fn hex_digit_byte(_value: HexDigit) -> u8 {
 
 /// The tokens of `text`, ending with `End`, or the first error.
 pub fn lex(_text: String) -> []Token ! LexError {
-  lex_bytes(text_bytes(_text))
+  layout(scan_text(_text)!.tokens)
 }
 
-/// `lex` on a text given as its bytes, which need not be valid UTF-8.
-pub fn lex_bytes(_bytes: []u8) -> []Token ! LexError {
-  scanned := scan_text(_bytes)!
-  keep_marked(tokens: scanned.tokens, keeps: layout_keeps(scanned.tokens))
-}
-
-/// The tokens of a text before layout drops newlines, with each token's span.
-pub fn scan_text(_bytes: []u8) -> Scan ! LexError {
-  start: usize = if _bytes.get(0) == Some(239)
-    && _bytes.get(1) == Some(187)
-    && _bytes.get(2) == Some(191) {
+/// The tokens of a text before layout drops newlines.
+pub fn scan_text(_source: String) -> Scan ! LexError {
+  start: usize = if byte_is(source: _source, position: 0, value: 239)
+    && byte_is(source: _source, position: 1, value: 187)
+    && byte_is(source: _source, position: 2, value: 191) {
     3
   } else {
     0
   }
-  scan(bytes: _bytes, start, opening: None)
+  scan(source: _source, start, opening: None)
+}
+
+/// The byte at a position, when it is inside the text.
+fn byte_in(source: String, position: usize) -> u8? {
+  if position < source.byte_len() {
+    source.byte_at(position)
+  } else {
+    None
+  }
 }
 
 /// Whether the byte at a position is inside the text and has a value.
-fn byte_is(bytes: []u8, position: usize, value: u8) -> Bool {
-  bytes.get(position) == Some(value)
+fn byte_is(source: String, position: usize, value: u8) -> Bool {
+  position < source.byte_len() && source.byte_at(position) == value
 }
 
 /// Reads tokens from `start`. With no `opening`, to the end of the
 /// text, and adds `End`. Else `opening` is the `{` of an interpolation, and
 /// the tokens end before the `}` that matches it.
-fn scan(bytes: []u8, start: usize, opening: usize?) -> Scan ! LexError
-  decreases bytes.len() - start {
+fn scan(source: String, start: usize, opening: usize?) -> Scan ! LexError
+  decreases source.byte_len() - start {
   mut tokens: []Token = []
-  mut spans: []Span = []
   mut position := start
   mut space: Bool = opening == None
   mut depth := 0
   mut module_doc_allowed := true
   mut after_dot := false
-  while position < bytes.len()
-    invariant position >= start
-    invariant tokens.len() == spans.len()
-    invariant (1..spans.len()).all(i -> spans[i - 1].end <= spans[i].start)
-    invariant spans.len() > 0 ==> spans[spans.len() - 1].end <= position {
-    byte := bytes[position]
+  while position < source.byte_len()
+    invariant position >= start {
+    byte := source.byte_at(position)
     if byte == 32 || byte == 9 {
       position += 1
       space = true
       continue
     }
     if byte == 10
-      || byte == 13 && byte_is(bytes, position: position + 1, value: 10) {
+      || byte == 13 && byte_is(source, position: position + 1, value: 10) {
       if opening is Some(open) {
         return LexError { position: open, message: "an unclosed interpolation" }
       }
@@ -272,7 +262,6 @@ fn scan(bytes: []u8, start: usize, opening: usize?) -> Scan ! LexError
       mut tokens.push(
         Token { kind: Newline, position, length: size, space_before: space },
       )
-      mut spans.push(Span { start: position, end: position + size })
       position += size
       space = true
       after_dot = false
@@ -282,22 +271,22 @@ fn scan(bytes: []u8, start: usize, opening: usize?) -> Scan ! LexError
       if tokens.len() == 0 {
         return LexError { position: open, message: "an empty interpolation" }
       }
-      return Scan { tokens, spans, end: position + 1 }
+      return Scan { tokens, end: position + 1 }
     }
     mut kind := End
     mut end := position
-    if byte == 102 && byte_is(bytes, position: position + 1, value: 34) {
+    if byte == 102 && byte_is(source, position: position + 1, value: 34) {
       mut parts: []FormatPart = []
       mut cursor := position + 2
       mut closed := false
-      while cursor < bytes.len()
+      while cursor < source.byte_len()
         invariant cursor >= position + 2 {
         run := read_format_text(
-          bytes,
+          source,
           start: position,
           position: cursor,
         ) except error { return within(opening, error) }
-        if run.end < cursor || run.end >= bytes.len() {
+        if run.end < cursor || run.end >= source.byte_len() {
           return within(
             opening,
             error: LexError { position, message: unclosed_string() },
@@ -311,7 +300,7 @@ fn scan(bytes: []u8, start: usize, opening: usize?) -> Scan ! LexError
           cursor = run.end + 1
           break
         }
-        inner := scan(bytes, start: run.end + 1, opening: run.end)!
+        inner := scan(source, start: run.end + 1, opening: run.end)!
         if inner.end <= run.end {
           return LexError {
             position: run.end,
@@ -330,7 +319,7 @@ fn scan(bytes: []u8, start: usize, opening: usize?) -> Scan ! LexError
       kind = FormatStringToken(parts)
       end = cursor
     } else {
-      read := read_token(bytes, position, after_dot) except error {
+      read := read_token(source, position, after_dot) except error {
         return within(opening, error)
       }
       kind = read.kind
@@ -364,7 +353,6 @@ fn scan(bytes: []u8, start: usize, opening: usize?) -> Scan ! LexError
     mut tokens.push(
       Token { kind, position, length: end - position, space_before: space },
     )
-    mut spans.push(Span { start: position, end })
     space = is_comment(kind)
     after_dot = kind == Punctuation(MarkDot)
     position = end
@@ -373,18 +361,22 @@ fn scan(bytes: []u8, start: usize, opening: usize?) -> Scan ! LexError
     return LexError { position: open, message: "an unclosed interpolation" }
   }
   mut tokens.push(Token { kind: End, position, length: 0, space_before: space })
-  mut spans.push(Span { start: position, end: position })
-  Scan { tokens, spans, end: position }
+  Scan { tokens, end: position }
 }
 
 /// Reads an f-string's text from `position` up to its closing quote or its
 /// next interpolation. `start` is the f-string's.
-fn read_format_text(bytes: []u8, start, position: usize) -> TextRun ! LexError {
+fn read_format_text(
+  source: String,
+  start, position: usize,
+) -> TextRun ! LexError {
   mut text := ""
   mut index := position
-  while index < bytes.len() {
-    byte := bytes[index]
+  mut run := position
+  while index < source.byte_len() {
+    byte := source.byte_at(index)
     if byte == 34 || byte == 123 {
+      text += source.slice(from: run, to: index)
       return TextRun { text, end: index, closes: byte == 34 }
     }
     if byte == 125 {
@@ -394,12 +386,17 @@ fn read_format_text(bytes: []u8, start, position: usize) -> TextRun ! LexError {
       }
     }
     if byte == 92 {
-      escape := read_escape(bytes, position: index)!
-      text += character_text(escape.code)
+      escape := read_escape(source, position: index)!
+      text += source.slice(from: run, to: index) + character_text(escape.code)
       index += escape.size
+      run = index
       continue
     }
-    character := read_character(bytes, position: index)!
+    if is_printable_ascii(byte) {
+      index += 1
+      continue
+    }
+    character := read_character(source, position: index)!
     if character.code == 10 {
       return LexError { position: start, message: unclosed_string() }
     }
@@ -409,27 +406,26 @@ fn read_format_text(bytes: []u8, start, position: usize) -> TextRun ! LexError {
         message: "a control character in a string",
       }
     }
-    text += character_text(character.code)
     index += character.size
   }
   LexError { position: start, message: unclosed_string() }
 }
 
 /// Reads an escape from its `\`: the code point it stands for and its size.
-fn read_escape(bytes: []u8, position: usize) -> Character ! LexError {
-  next := bytes.get(position + 1) or 0
+fn read_escape(source: String, position: usize) -> Character ! LexError {
+  next := byte_in(source, position: position + 1) or 0
   match simple_escape(next) {
     Some(code) => return Character { code, size: 2 },
     None => (),
   }
-  if next != 117 || !byte_is(bytes, position: position + 2, value: 123) {
+  if next != 117 || !byte_is(source, position: position + 2, value: 123) {
     return LexError { position, message: "an unknown escape" }
   }
   mut code := 0
   mut count := 0
   mut index := position + 3
-  while index >= 0 && index < bytes.len() && count < 7 {
-    byte := bytes[index]
+  while index >= 0 && index < source.byte_len() && count < 7 {
+    byte := source.byte_at(index)
     if !is_hex_digit(byte) {
       break
     }
@@ -437,7 +433,7 @@ fn read_escape(bytes: []u8, position: usize) -> Character ! LexError {
     count += 1
     index += 1
   }
-  if count == 0 || !byte_is(bytes, position: index, value: 125) {
+  if count == 0 || !byte_is(source, position: index, value: 125) {
     return LexError { position, message: "an unknown escape" }
   }
   if count > 6 || !is_scalar_value(code) {
@@ -481,15 +477,15 @@ pub fn character_text(_code: Int) -> String {
 
 /// The character at a position under the rules of section 1.1: a CR LF pair
 /// reads as one LF.
-fn read_character(bytes: []u8, position: usize) -> Character ! LexError {
-  character := decode(bytes, position) or {
+fn read_character(source: String, position: usize) -> Character ! LexError {
+  character := decode(source, position) or {
     return LexError { position, message: "invalid UTF-8" }
   }
   if character.code == 65279 {
     return LexError { position, message: "a byte order mark not at the start" }
   }
   if character.code == 13 {
-    if byte_is(bytes, position: position + 1, value: 10) {
+    if byte_is(source, position: position + 1, value: 10) {
       return Character { code: 10, size: 2 }
     }
     return LexError { position, message: "a CR not followed by LF" }
@@ -499,8 +495,8 @@ fn read_character(bytes: []u8, position: usize) -> Character ! LexError {
 
 /// The UTF-8 sequence at a position, decoded; `None` for bytes that are no
 /// UTF-8 sequence.
-pub fn decode(bytes: []u8, position: usize) -> Character? {
-  first_byte := bytes.get(position)?
+pub fn decode(source: String, position: usize) -> Character? {
+  first_byte := byte_in(source, position)?
   first := Int(first_byte)
   if first < 128 {
     return Character { code: first, size: 1 }
@@ -509,15 +505,15 @@ pub fn decode(bytes: []u8, position: usize) -> Character? {
     return None
   }
   for offset in 1..sequence_size(first) {
-    if !continues_at(bytes, position: position + offset) {
+    if !continues_at(source, position: position + offset) {
       return None
     }
   }
-  second := continuation_value(bytes, position: position + 1)
+  second := continuation_value(source, position: position + 1)
   if first < 224 {
     return Character { code: (first - 192) * 64 + second, size: 2 }
   }
-  third := continuation_value(bytes, position: position + 2)
+  third := continuation_value(source, position: position + 2)
   if first < 240 {
     code := (first - 224) * 4096 + second * 64 + third
     if code < 2048 || code >= 55296 && code <= 57343 {
@@ -525,7 +521,7 @@ pub fn decode(bytes: []u8, position: usize) -> Character? {
     }
     return Character { code, size: 3 }
   }
-  fourth := continuation_value(bytes, position: position + 3)
+  fourth := continuation_value(source, position: position + 3)
   code := (first - 240) * 262144 + second * 4096 + third * 64 + fourth
   if code < 65536 || code > 1114111 {
     return None
@@ -534,8 +530,8 @@ pub fn decode(bytes: []u8, position: usize) -> Character? {
 }
 
 /// The six bits a continuation byte at a position adds to a code point.
-fn continuation_value(bytes: []u8, position: usize) -> Int {
-  match bytes.get(position) {
+fn continuation_value(source: String, position: usize) -> Int {
+  match byte_in(source, position) {
     Some(byte) => Int(byte) - 128,
     None => 0,
   }
@@ -562,6 +558,12 @@ pub fn is_control(_code: Int) -> Bool {
   _code >= 0 && _code < 32 || _code == 127
 }
 
+/// An ASCII byte that is no control character: in a string it stands for
+/// itself, unless it is a quote, a backslash or a brace.
+fn is_printable_ascii(_byte: u8) -> Bool {
+  _byte >= 32 && _byte < 127
+}
+
 /// An error found inside the interpolation that opens at `opening`, if
 /// any: a string its line doesn't close leaves the interpolation unclosed.
 fn within(opening: usize?, error: LexError) -> LexError {
@@ -579,46 +581,46 @@ fn within(opening: usize?, error: LexError) -> LexError {
 /// line end and no f-string. `after_dot` says the token before is the
 /// punctuation `.`.
 fn read_token(
-  bytes: []u8,
+  source: String,
   position: usize,
   after_dot: Bool,
 ) -> Read ! LexError {
-  byte := bytes.get(position) or 0
-  next := bytes.get(position + 1)
-  match conflict_marker(bytes, position) {
+  byte := byte_in(source, position) or 0
+  next := byte_in(source, position: position + 1)
+  match conflict_marker(source, position) {
     Some(marker) => return marker,
     None => (),
   }
   if byte == 34 {
-    return read_string(bytes, start: position)
+    return read_string(source, start: position)
   }
   if byte == 114 && next == Some(34) {
-    return read_raw_string(bytes, start: position)
+    return read_raw_string(source, start: position)
   }
   if is_word_start(byte) {
-    end := word_end(bytes, start: position)
-    return Read { kind: word_kind(bytes, start: position, end), end }
+    end := word_end(source, start: position)
+    return Read { kind: word_kind(source, start: position, end), end }
   }
   if is_decimal_digit(byte) {
-    return read_number(bytes, start: position, integer_only: after_dot)
+    return read_number(source, start: position, integer_only: after_dot)
   }
   if byte == 47 && next == Some(47) {
-    return read_comment(bytes, start: position)
+    return read_comment(source, start: position)
   }
-  if byte == 63 && starts_word_at(bytes, position: position + 1) {
-    end := word_end(bytes, start: position + 1)
-    if word_kind(bytes, start: position + 1, end) is Identifier {
+  if byte == 63 && starts_word_at(source, position: position + 1) {
+    end := word_end(source, start: position + 1)
+    if word_kind(source, start: position + 1, end) is Identifier {
       return Read { kind: HoleToken, end }
     }
   }
-  match punctuation_of(bytes, position) {
+  match punctuation_of(source, position) {
     Some(mark) => return Read {
       kind: Punctuation(mark),
       end: position + punctuation_text(mark).byte_len(),
     },
     None => (),
   }
-  _ := read_character(bytes, position)!
+  _ := read_character(source, position)!
   LexError {
     position,
     message: "a character not allowed outside strings and comments",
@@ -629,69 +631,76 @@ fn read_token(
 /// seven of `<`, `|`, `=` or `>` at the start of a line, then a space and a
 /// label, or for `=` the end of the line (SPEC.md 4.9). The token ends
 /// where the line does.
-fn conflict_marker(bytes: []u8, position: usize) -> Read? {
-  byte := bytes.get(position)?
+fn conflict_marker(source: String, position: usize) -> Read? {
+  byte := byte_in(source, position)?
   if byte != 60 && byte != 124 && byte != 61 && byte != 62 {
     return None
   }
-  if position > 0 && !byte_is(bytes, position: position - 1, value: 10) {
+  if position > 0 && !byte_is(source, position: position - 1, value: 10) {
     return None
   }
   for offset in 1..7 {
-    if !byte_is(bytes, position: position + offset, value: byte) {
+    if !byte_is(source, position: position + offset, value: byte) {
       return None
     }
   }
-  after := bytes.get(position + 7)
+  after := byte_in(source, position: position + 7)
   ends := after == None || after == Some(10) || after == Some(13)
   if !(after == Some(32) || byte == 61 && ends) {
     return None
   }
   mut end := position + 7
-  while end < bytes.len()
-    && !byte_is(bytes, position: end, value: 10)
-    && !byte_is(bytes, position: end, value: 13) {
+  while end < source.byte_len()
+    && !byte_is(source, position: end, value: 10)
+    && !byte_is(source, position: end, value: 13) {
     end += 1
   }
   Read { kind: ConflictToken, end }
 }
 
 /// Reads a string literal from its opening quote.
-fn read_string(bytes: []u8, start: usize) -> Read ! LexError {
+fn read_string(source: String, start: usize) -> Read ! LexError {
   mut value := ""
   mut position := start + 1
-  while position >= 0 && position < bytes.len() {
-    byte := bytes[position]
+  mut run := position
+  while position < source.byte_len() {
+    byte := source.byte_at(position)
     if byte == 34 {
+      value += source.slice(from: run, to: position)
       return Read { kind: StringToken(value), end: position + 1 }
     }
     if byte == 92 {
-      escape := read_escape(bytes, position)!
-      value += character_text(escape.code)
+      escape := read_escape(source, position)!
+      value += source.slice(from: run, to: position)
+        + character_text(escape.code)
       position += escape.size
+      run = position
       continue
     }
-    character := read_character(bytes, position)!
+    if is_printable_ascii(byte) {
+      position += 1
+      continue
+    }
+    character := read_character(source, position)!
     if character.code == 10 {
       return LexError { position: start, message: unclosed_string() }
     }
     if is_control(character.code) {
       return LexError { position, message: "a control character in a string" }
     }
-    value += character_text(character.code)
     position += character.size
   }
   LexError { position: start, message: unclosed_string() }
 }
 
 /// Reads a raw string from its `r`.
-fn read_raw_string(bytes: []u8, start: usize) -> Read ! LexError {
+fn read_raw_string(source: String, start: usize) -> Read ! LexError {
   mut position := start + 2
-  while position < bytes.len() {
-    if byte_is(bytes, position, value: 34) {
+  while position < source.byte_len() {
+    if byte_is(source, position, value: 34) {
       return Read { kind: RawStringToken, end: position + 1 }
     }
-    character := read_character(bytes, position)!
+    character := read_character(source, position)!
     if character.code == 10 {
       return LexError { position: start, message: unclosed_string() }
     }
@@ -703,28 +712,41 @@ fn read_raw_string(bytes: []u8, start: usize) -> Read ! LexError {
   LexError { position: start, message: unclosed_string() }
 }
 
+/// The class of each byte in identifiers, at the byte's offset: `s` for
+/// one that starts and continues an identifier (a letter or `_`), `c` for
+/// one that only continues it (a digit), `.` for any other.
+let WORD_BYTES: String = "................................................cccccccccc......"
+  + ".ssssssssssssssssssssssssss....s.ssssssssssssssssssssssssss....."
+  + "................................................................"
+  + "................................................................"
+
 /// A byte that can start an identifier.
 pub fn is_word_start(_byte: u8) -> Bool {
-  is_letter(_byte) || _byte == 95
+  WORD_BYTES.byte_at(usize(_byte)) == 115
 }
 
 /// Whether an identifier can start at a position.
-fn starts_word_at(bytes: []u8, position: usize) -> Bool {
-  match bytes.get(position) {
+fn starts_word_at(source: String, position: usize) -> Bool {
+  match byte_in(source, position) {
     Some(byte) => is_word_start(byte),
     None => false,
   }
 }
+
+/// The table `WORD_BYTES` classifies each byte as its definition says.
+pub law word_bytes_classified(_byte: u8)
+  holds is_word_start(_byte) == (is_letter(_byte) || _byte == 95)
+    && is_word_byte(_byte) == (is_word_start(_byte) || is_decimal_digit(_byte))
 
 fn is_letter(_byte: u8) -> Bool {
   _byte >= 97 && _byte <= 122 || _byte >= 65 && _byte <= 90
 }
 
 /// The offset after the word that starts at `start`.
-fn word_end(bytes: []u8, start: usize) -> usize
+fn word_end(source: String, start: usize) -> usize
   ensures it >= start {
   mut end := start
-  while continues_word_at(bytes, position: end) {
+  while end < source.byte_len() && is_word_byte(source.byte_at(end)) {
     end += 1
   }
   end
@@ -732,12 +754,12 @@ fn word_end(bytes: []u8, start: usize) -> usize
 
 /// A byte that can continue an identifier.
 pub fn is_word_byte(_byte: u8) -> Bool {
-  is_letter(_byte) || is_decimal_digit(_byte) || _byte == 95
+  WORD_BYTES.byte_at(usize(_byte)) != 46
 }
 
 /// Whether an identifier can continue at a position.
-fn continues_word_at(bytes: []u8, position: usize) -> Bool {
-  match bytes.get(position) {
+fn continues_word_at(source: String, position: usize) -> Bool {
+  match byte_in(source, position) {
     Some(byte) => is_word_byte(byte),
     None => false,
   }
@@ -748,8 +770,8 @@ fn is_decimal_digit(_byte: u8) -> Bool {
 }
 
 /// Whether a decimal digit is at a position.
-fn digit_at(bytes: []u8, position: usize) -> Bool {
-  match bytes.get(position) {
+fn digit_at(source: String, position: usize) -> Bool {
+  match byte_in(source, position) {
     Some(byte) => is_decimal_digit(byte),
     None => false,
   }
@@ -757,12 +779,12 @@ fn digit_at(bytes: []u8, position: usize) -> Bool {
 
 /// The token the word from `start` up to `end` is: the wildcard, a keyword
 /// or an identifier.
-fn word_kind(bytes: []u8, start, end: usize) -> TokenKind
+fn word_kind(source: String, start, end: usize) -> TokenKind
   requires end >= start {
-  if bytes_are(bytes, start, end, expected: "_") {
+  if end == start + 1 && source.byte_at(start) == 95 {
     WildcardToken
   } else {
-    match keyword_of(bytes, start, end) {
+    match keyword_of(source, start, end) {
       Some(word) => Keyword(word),
       None => Identifier,
     }
@@ -771,29 +793,28 @@ fn word_kind(bytes: []u8, start, end: usize) -> TokenKind
 
 /// Whether a text is a keyword.
 pub fn is_keyword(_text: String) -> Bool {
-  bytes := text_bytes(_text)
-  keyword_of(bytes, start: 0, end: bytes.len()) != None
+  keyword_of(source: _text, start: 0, end: _text.byte_len()) != None
 }
 
 /// Reads a number literal from its first digit. With `integer_only`, the
 /// literal has no fraction and no exponent.
 fn read_number(
-  bytes: []u8,
+  source: String,
   start: usize,
   integer_only: Bool,
 ) -> Read ! LexError {
   malformed := LexError { position: start, message: "a malformed number" }
-  second := bytes.get(start + 1)
-  if byte_is(bytes, position: start, value: 48)
+  second := byte_in(source, position: start + 1)
+  if byte_is(source, position: start, value: 48)
     && (second == Some(120) || second == Some(98)) {
     base := if second == Some(120) {
       16
     } else {
       2
     }
-    digits := read_digits(bytes, start: start + 2, base)
+    digits := read_digits(source, start: start + 2, base)
     if digits.values.len() == 0
-      || continues_word_at(bytes, position: digits.end) {
+      || continues_word_at(source, position: digits.end) {
       return malformed
     }
     return Read {
@@ -803,8 +824,8 @@ fn read_number(
       end: digits.end,
     }
   }
-  whole := read_digits(bytes, start, base: 10)
-  if byte_is(bytes, position: start, value: 48) && whole.values.len() > 1 {
+  whole := read_digits(source, start, base: 10)
+  if byte_is(source, position: start, value: 48) && whole.values.len() > 1 {
     return malformed
   }
   mut position := whole.end
@@ -812,26 +833,27 @@ fn read_number(
   mut exponent := 0
   mut is_decimal := false
   if !integer_only {
-    if byte_is(bytes, position, value: 46)
-      && digit_at(bytes, position: position + 1) {
-      fraction := read_digits(bytes, start: position + 1, base: 10)
+    if byte_is(source, position, value: 46)
+      && digit_at(source, position: position + 1) {
+      fraction := read_digits(source, start: position + 1, base: 10)
       values += fraction.values
       exponent = 0 - fraction.values.len().to_int()
       position = fraction.end
       is_decimal = true
     }
-    if byte_is(bytes, position, value: 101)
-      || byte_is(bytes, position, value: 69) {
-      sign := bytes.get(position + 1)
+    if byte_is(source, position, value: 101)
+      || byte_is(source, position, value: 69) {
+      sign := byte_in(source, position: position + 1)
       mut index := if sign == Some(43) || sign == Some(45) {
         position + 2
       } else {
         position + 1
       }
-      if digit_at(bytes, position: index) {
+      if digit_at(source, position: index) {
         mut written := 0
-        while index < bytes.len() && is_decimal_digit(bytes[index]) {
-          written = written * 10 + (Int(bytes[index]) - 48)
+        while index < source.byte_len()
+          && is_decimal_digit(source.byte_at(index)) {
+          written = written * 10 + (Int(source.byte_at(index)) - 48)
           if written > exponent_limit() {
             return malformed
           }
@@ -847,7 +869,7 @@ fn read_number(
       }
     }
   }
-  if continues_word_at(bytes, position) {
+  if continues_word_at(source, position) {
     return malformed
   }
   if !is_decimal {
@@ -885,18 +907,18 @@ fn read_number(
 
 /// Reads `digit { [ "_" ] digit }` in a base; no digits when none starts
 /// at `start`.
-fn read_digits(bytes: []u8, start: usize, base: Int) -> Digits {
+fn read_digits(source: String, start: usize, base: Int) -> Digits {
   mut values: []Int = []
   mut position := start
-  while position < bytes.len() {
-    match digit_value(bytes, position, base) {
+  while position < source.byte_len() {
+    match digit_value(source, position, base) {
       Some(value) => {
         mut values.push(value)
         position += 1
       },
-      None => if byte_is(bytes, position, value: 95)
+      None => if byte_is(source, position, value: 95)
         && values.len() > 0
-        && digit_value(bytes, position: position + 1, base) != None {
+        && digit_value(source, position: position + 1, base) != None {
         position += 1
       } else {
         break
@@ -908,8 +930,8 @@ fn read_digits(bytes: []u8, start: usize, base: Int) -> Digits {
 
 /// The value of the digit at a position in a base (2, 10 or 16); `None`
 /// for no digit of it.
-fn digit_value(bytes: []u8, position: usize, base: Int) -> HexDigit? {
-  byte := bytes.get(position)?
+fn digit_value(source: String, position: usize, base: Int) -> HexDigit? {
+  byte := byte_in(source, position)?
   if !is_hex_digit(byte) {
     return None
   }
@@ -979,17 +1001,17 @@ fn exponent_limit() -> Int {
 }
 
 /// Reads a comment of any kind from its `//`, up to the end of its line.
-fn read_comment(bytes: []u8, start: usize) -> Read ! LexError {
-  is_module_doc := byte_is(bytes, position: start + 2, value: 33)
-  is_doc := byte_is(bytes, position: start + 2, value: 47)
-    && !byte_is(bytes, position: start + 3, value: 47)
+fn read_comment(source: String, start: usize) -> Read ! LexError {
+  is_module_doc := byte_is(source, position: start + 2, value: 33)
+  is_doc := byte_is(source, position: start + 2, value: 47)
+    && !byte_is(source, position: start + 3, value: 47)
   mut position := if is_module_doc || is_doc {
     start + 3
   } else {
     start + 2
   }
-  while position < bytes.len() {
-    character := read_character(bytes, position)!
+  while position < source.byte_len() {
+    character := read_character(source, position)!
     if character.code == 10 {
       break
     }
@@ -1069,159 +1091,100 @@ pub fn is_comment(_kind: TokenKind) -> Bool {
   }
 }
 
-/// The tokens whose mark is true.
-fn keep_marked(tokens: []Token, keeps: []Bool) -> []Token {
+/// A newline or a plain comment that layout has yet to settle, and for a
+/// newline whether what comes before it drops it (rules 1 and 2).
+type Pending = { token: Token, dropped_before: Bool }
+
+/// Tokens after the newline rules of section 1.10, in one pass: a newline
+/// is dropped inside `(` or `[` (rule 1), after a token that continues
+/// the line (rule 2), and before one that continues the line before it
+/// (rule 3). A newline right before a comment is always kept: it says the
+/// comment starts a line of its own, and the parser sets it aside with the
+/// comment when the newline after the comment was dropped.
+pub fn layout(_tokens: []Token) -> []Token {
   mut kept: []Token = []
-  mut index: usize = 0
-  while index < tokens.len() && index < keeps.len() {
-    if keeps[index] {
-      mut kept.push(tokens[index])
+  mut brackets: []PunctuationMark = []
+  mut pending: []Pending = []
+  mut continues := false
+  mut derive_on_line := false
+  for token in _tokens {
+    match token.kind {
+      Newline => {
+        inside := match brackets.last() {
+          Some(MarkOpenParenthesis) | Some(MarkOpenBracket) => true,
+          _ => false,
+        }
+        mut pending.push(Pending { token, dropped_before: inside || continues })
+        derive_on_line = false
+      },
+      CommentToken => mut pending.push(
+        Pending { token, dropped_before: false },
+      ),
+      kind => {
+        settle(mut kept, pending, dropped_after: continues_before(kind))
+        pending = []
+        match kind {
+          Punctuation(mark) => if mark == MarkOpenParenthesis
+            || mark == MarkOpenBracket
+            || mark == MarkOpenBrace {
+            mut brackets.push(mark)
+          } else if mark == MarkCloseParenthesis
+            || mark == MarkCloseBracket
+            || mark == MarkCloseBrace {
+            _ := mut brackets.pop()
+          },
+          Keyword(KeywordDerive) => {
+            derive_on_line = true
+          },
+          _ => (),
+        }
+        continues = continues_after(kind, derive_on_line)
+        mut kept.push(token)
+      },
     }
-    index += 1
   }
+  settle(mut kept, pending, dropped_after: false)
   kept
 }
 
-/// For each token, whether layout keeps it: false for the newlines that
-/// section 1.10 drops. A newline right before a comment is always kept: it
-/// says the comment starts a line of its own, and the parser sets it aside
-/// with the comment when the newline after the comment was dropped.
-fn layout_keeps(_tokens: []Token) -> []Bool
-  ensures it.len() == _tokens.len() {
-  mut keeps: []Bool = []
-  mut brackets: []PunctuationMark = []
-  mut previous: usize? = None
-  mut index: usize = 0
-  while index < _tokens.len()
-    invariant keeps.len() == index {
-    match _tokens[index].kind {
-      Newline => {
-        innermost: PunctuationMark? = if brackets.len() > 0 {
-          brackets[brackets.len() - 1]
-        } else {
-          None
-        }
-        next := next_significant(tokens: _tokens, index)
-        dropped := innermost == Some(MarkOpenParenthesis)
-          || innermost == Some(MarkOpenBracket)
-          || match previous {
-            Some(before) => before < _tokens.len()
-              && continues_after(tokens: _tokens, index: before),
-            None => false,
-          }
-          || next < _tokens.len() && continues_before(_tokens[next].kind)
-        before_comment := index + 1 < _tokens.len()
-          && _tokens[index + 1].kind is CommentToken
-        mut keeps.push(!dropped || before_comment)
-      },
-      CommentToken => mut keeps.push(true),
-      Punctuation(mark) => {
-        if mark == MarkOpenParenthesis
-          || mark == MarkOpenBracket
-          || mark == MarkOpenBrace {
-          mut brackets.push(mark)
-        }
-        if (mark == MarkCloseParenthesis
-          || mark == MarkCloseBracket
-          || mark == MarkCloseBrace)
-          && brackets.len() > 0 {
-          brackets = brackets[0..brackets.len() - 1]
-        }
-        previous = Some(index)
-        mut keeps.push(true)
-      },
-      _ => {
-        previous = Some(index)
-        mut keeps.push(true)
-      },
+/// Adds the pending tokens that layout keeps: every comment, and each
+/// newline that neither what comes before it nor `dropped_after` drops,
+/// or that a comment follows.
+fn settle(mut kept: []Token, pending: []Pending, dropped_after: Bool) {
+  mut waiting: Token? = None
+  for item in pending {
+    if waiting is Some(newline) {
+      if item.token.kind is CommentToken {
+        mut kept.push(newline)
+      }
+      waiting = None
     }
-    index += 1
+    if item.token.kind is Newline && (item.dropped_before || dropped_after) {
+      waiting = Some(item.token)
+    } else {
+      mut kept.push(item.token)
+    }
   }
-  keeps
 }
 
-/// The index of the first token after `index` that is no newline and no
-/// plain comment; the list's length when there is none.
-fn next_significant(tokens: []Token, index: usize) -> usize
-  ensures it > index {
-  mut next := index + 1
-  while next < tokens.len() {
-    match tokens[next].kind {
-      Newline => (),
-      CommentToken => (),
-      _ => return next,
-    }
-    next += 1
-  }
-  next
-}
-
-/// Whether a newline after the token at `index` is dropped (rule 2).
-fn continues_after(tokens: []Token, index: usize) -> Bool
-  requires index < tokens.len() {
-  match tokens[index].kind {
+/// Whether a newline after a token of this kind is dropped (rule 2):
+/// `derive_on_line` says a `derive` comes before it on its line.
+fn continues_after(_kind: TokenKind, derive_on_line: Bool) -> Bool {
+  match _kind {
     Punctuation(mark) => mark == MarkOpenBrace
       || mark == MarkComma
       || is_continuing_operator(mark),
-    Keyword(word) => word == KeywordFor && ends_derive_line(tokens, index),
+    Keyword(word) => word == KeywordFor && derive_on_line,
     _ => false,
   }
 }
 
 /// The operators that continue a line across a newline (section 1.10).
 fn is_continuing_operator(_mark: PunctuationMark) -> Bool {
-  [
-    MarkEquivalent,
-    MarkImplies,
-    MarkPipe,
-    MarkPower,
-    MarkShiftLeft,
-    MarkShiftRight,
-    MarkDeclare,
-    MarkArrow,
-    MarkFatArrow,
-    MarkEqual,
-    MarkNotEqual,
-    MarkLessOrEqual,
-    MarkGreaterOrEqual,
-    MarkAnd,
-    MarkOr,
-    MarkAddAssign,
-    MarkSubtractAssign,
-    MarkMultiplyAssign,
-    MarkDivideAssign,
-    MarkRemainderAssign,
-    MarkColon,
-    MarkAssign,
-    MarkLess,
-    MarkGreater,
-    MarkPlus,
-    MarkMinus,
-    MarkStar,
-    MarkSlash,
-    MarkPercent,
-    MarkBar,
-    MarkAmpersand,
-    MarkCaret,
-  ].contains(_mark)
-}
-
-/// Whether the line that ends with the `for` at `index` holds a `derive`
-/// before it.
-fn ends_derive_line(tokens: []Token, index: usize) -> Bool
-  requires index <= tokens.len() {
-  mut before := index
-  while before > 0 {
-    before -= 1
-    kind := tokens[before].kind
-    if kind is Newline {
-      return false
-    }
-    if kind == Keyword(KeywordDerive) {
-      return true
-    }
+  match _mark {
+    MarkEquivalent | MarkImplies | MarkPipe | MarkPower | MarkShiftLeft | MarkShiftRight | MarkDeclare | MarkArrow | MarkFatArrow | MarkEqual | MarkNotEqual | MarkLessOrEqual | MarkGreaterOrEqual | MarkAnd | MarkOr | MarkAddAssign | MarkSubtractAssign | MarkMultiplyAssign | MarkDivideAssign | MarkRemainderAssign | MarkColon | MarkAssign | MarkLess | MarkGreater | MarkPlus | MarkMinus | MarkStar | MarkSlash | MarkPercent | MarkBar | MarkAmpersand | MarkCaret => true,
+    _ => false,
   }
-  false
 }
 
 /// Whether a newline before a token of this kind is dropped (rule 3).
@@ -1239,20 +1202,10 @@ fn continues_before(_kind: TokenKind) -> Bool {
 
 /// The keywords that continue the line before them (section 1.10).
 fn is_continuing_keyword(_word: KeywordName) -> Bool {
-  [
-    KeywordElse,
-    KeywordOr,
-    KeywordExcept,
-    KeywordWith,
-    KeywordWhere,
-    KeywordRequires,
-    KeywordEnsures,
-    KeywordHolds,
-    KeywordDecreases,
-    KeywordInvariant,
-    KeywordBy,
-    KeywordAs,
-  ].contains(_word)
+  match _word {
+    KeywordElse | KeywordOr | KeywordExcept | KeywordWith | KeywordWhere | KeywordRequires | KeywordEnsures | KeywordHolds | KeywordDecreases | KeywordInvariant | KeywordBy | KeywordAs => true,
+    _ => false,
+  }
 }
 
 /// A token as its text spells it, for comparing the tokens of two texts
@@ -1343,29 +1296,28 @@ pub law spans_slice_back_to_their_text(_text: String, index: usize)
   }
 
 /// Section 1.11: tokens come in the order of the text, and never overlap.
-pub law tokens_in_order(bytes: []u8, index: usize)
-  holds match scan_text(bytes) {
-    Ok(scanned) => index + 1 < scanned.spans.len()
-      ==> scanned.spans[index].start <= scanned.spans[index].end
-        && scanned.spans[index].end <= scanned.spans[index + 1].start,
+pub law tokens_in_order(_text: String, index: usize)
+  holds match scan_text(_text) {
+    Ok(scanned) => index + 1 < scanned.tokens.len()
+      ==> scanned.tokens[index].position + scanned.tokens[index].length
+        <= scanned.tokens[index + 1].position,
     Err(_) => true,
   }
 
 /// Section 1.11: an identifier is never a keyword.
-pub law identifiers_are_not_keywords(bytes: []u8, start, end: usize)
-  holds end >= start && word_kind(bytes, start, end) is Identifier
-    ==> keyword_of(bytes, start, end) == None
+pub law identifiers_are_not_keywords(_text: String, start, end: usize)
+  holds end >= start && word_kind(source: _text, start, end) is Identifier
+    ==> keyword_of(source: _text, start, end) == None
 
 /// The value of a string literal's text; `None` when the text is no string
 /// literal.
 pub fn string_value(_text: String) -> String? {
-  bytes := text_bytes(_text)
-  if !byte_is(bytes, position: 0, value: 34) {
+  if !byte_is(source: _text, position: 0, value: 34) {
     return None
   }
-  match read_string(bytes, start: 0) {
+  match read_string(source: _text, start: 0) {
     Ok(read) => match read.kind {
-      StringToken(value) => if read.end == bytes.len() {
+      StringToken(value) => if read.end == _text.byte_len() {
         value
       } else {
         None
@@ -1388,13 +1340,12 @@ pub fn is_canonical_number(_number: LiteralNumber) -> Bool {
 /// The value of an integer literal's text; `None` when the text is no
 /// integer literal.
 pub fn literal_value(_text: String) -> LiteralNumber? {
-  bytes := text_bytes(_text)
-  if !digit_at(bytes, position: 0) {
+  if !digit_at(source: _text, position: 0) {
     return None
   }
-  match read_number(bytes, start: 0, integer_only: true) {
+  match read_number(source: _text, start: 0, integer_only: true) {
     Ok(read) => match read.kind {
-      IntegerToken(number) => if read.end == bytes.len() {
+      IntegerToken(number) => if read.end == _text.byte_len() {
         number
       } else {
         None
@@ -1421,11 +1372,6 @@ pub fn without_newlines(_tokens: []Token) -> []Token {
   kept
 }
 
-/// Tokens after the newline rules of section 1.10.
-pub fn layout(_tokens: []Token) -> []Token {
-  keep_marked(tokens: _tokens, keeps: layout_keeps(_tokens))
-}
-
 /// How many newline tokens `lex` keeps in a text.
 fn newlines_kept(_text: String) -> Int {
   mut count := 0
@@ -1448,29 +1394,28 @@ pub fn kinds_of(_text: String) -> []TokenKind {
 
 /// The error `lex` gives for a text, as `position: message`; empty when it
 /// lexes.
-fn error_of(_bytes: []u8) -> String {
-  match lex_bytes(_bytes) {
+fn error_of(_text: String) -> String {
+  match lex(_text) {
     Ok(_) => "",
     Err(error) => f"{error.position}: {error.message}",
   }
 }
 
-/// Whether the offsets a scan records are its tokens' positions, and each
-/// token but `End` ends after its start. True for a text that doesn't lex.
-pub fn in_order(_bytes: []u8) -> Bool {
-  match scan_text(_bytes) {
+/// Whether each token of a scan but `End` is not empty and ends at or
+/// before the next one's start. True for a text that doesn't lex.
+pub fn in_order(_text: String) -> Bool {
+  match scan_text(_text) {
     Err(_) => true,
     Ok(scanned) => {
-      mut index: usize = 0
-      while index < scanned.tokens.len() && index < scanned.spans.len() {
-        if scanned.tokens[index].position != scanned.spans[index].start {
+      mut end: usize = 0
+      for token in scanned.tokens {
+        if token.position < end {
           return false
         }
-        if index + 1 < scanned.tokens.len()
-          && scanned.spans[index].end <= scanned.spans[index].start {
+        if !(token.kind is End) && token.length == 0 {
           return false
         }
-        index += 1
+        end = token.position + token.length
       }
       true
     },
@@ -1478,8 +1423,8 @@ pub fn in_order(_bytes: []u8) -> Bool {
 }
 
 /// Whether layout leaves every token of a text but newlines.
-pub fn layout_only_drops_newlines(_bytes: []u8) -> Bool {
-  match scan_text(_bytes) {
+pub fn layout_only_drops_newlines(_text: String) -> Bool {
+  match scan_text(_text) {
     Err(_) => true,
     Ok(scanned) => without_newlines(layout(scanned.tokens))
       == without_newlines(scanned.tokens),
@@ -1814,22 +1759,13 @@ test line_column_counts_lines_and_code_points_from_1 {
 
 /// each error of section 1.12 is reported at its position
 test each_error_of_section_1_12_is_reported_at_its_position {
-  assert error_of([120, 32, 255]) == "2: invalid UTF-8"
-  assert error_of([226, 130]) == "0: invalid UTF-8"
-  assert error_of([192, 128]) == "0: invalid UTF-8"
-  assert error_of([237, 160, 128]) == "0: invalid UTF-8"
-  assert error_of([47, 47, 32, 255]) == "3: invalid UTF-8"
-  assert error_of([34, 255, 34]) == "1: invalid UTF-8"
-  assert error_of(text_bytes("x\u{feff}"))
-    == "1: a byte order mark not at the start"
-  assert error_of(text_bytes("\"\u{feff}\""))
-    == "1: a byte order mark not at the start"
-  assert error_of(text_bytes("// \u{feff}"))
-    == "3: a byte order mark not at the start"
-  assert error_of(text_bytes("\u{feff}x")) == ""
-  assert error_of(text_bytes("a\rb")) == "1: a CR not followed by LF"
-  assert error_of(text_bytes("// a\rb")) == "4: a CR not followed by LF"
-  assert error_of(text_bytes("a\r\nb")) == ""
+  assert error_of("x\u{feff}") == "1: a byte order mark not at the start"
+  assert error_of("\"\u{feff}\"") == "1: a byte order mark not at the start"
+  assert error_of("// \u{feff}") == "3: a byte order mark not at the start"
+  assert error_of("\u{feff}x") == ""
+  assert error_of("a\rb") == "1: a CR not followed by LF"
+  assert error_of("// a\rb") == "4: a CR not followed by LF"
+  assert error_of("a\r\nb") == ""
   for text in [
     "é",
     "$",
@@ -1843,7 +1779,7 @@ test each_error_of_section_1_12_is_reported_at_its_position {
     "\u{1}",
     "\u{7f}",
   ] {
-    assert error_of(text_bytes("ab " + text))
+    assert error_of("ab " + text)
       == "3: a character not allowed outside strings and comments"
   }
   for text in [
@@ -1865,37 +1801,32 @@ test each_error_of_section_1_12_is_reported_at_its_position {
     "0X1f",
     "1_.5",
   ] {
-    assert error_of(text_bytes("x = " + text)) == "4: a malformed number"
+    assert error_of("x = " + text) == "4: a malformed number"
   }
-  assert error_of(text_bytes("\"\\d\"")) == "1: an unknown escape"
-  assert error_of(text_bytes("\"\\u{}\"")) == "1: an unknown escape"
-  assert error_of(text_bytes("\"a\\u{d800}\""))
+  assert error_of("\"\\d\"") == "1: an unknown escape"
+  assert error_of("\"\\u{}\"") == "1: an unknown escape"
+  assert error_of("\"a\\u{d800}\"")
     == r"2: an escape `\u{…}` out of range or a surrogate"
-  assert error_of(text_bytes("\"\\u{110000}\""))
+  assert error_of("\"\\u{110000}\"")
     == r"1: an escape `\u{…}` out of range or a surrogate"
-  assert error_of(text_bytes("\"\\u{0000041}\""))
+  assert error_of("\"\\u{0000041}\"")
     == r"1: an escape `\u{…}` out of range or a surrogate"
-  assert error_of(text_bytes("\"a\tb\""))
-    == "2: a control character in a string"
-  assert error_of(text_bytes("r\"a\u{7f}b\""))
-    == "3: a control character in a string"
-  assert error_of(text_bytes("x \"abc")) == "2: a string not closed on its line"
-  assert error_of(text_bytes("\"abc\nd\""))
-    == "0: a string not closed on its line"
-  assert error_of(text_bytes("r\"abc")) == "0: a string not closed on its line"
-  assert error_of(text_bytes("f\"abc")) == "0: a string not closed on its line"
-  assert error_of(text_bytes("f\"a}b\""))
-    == "3: `}` alone in an f-string's text"
-  assert error_of(text_bytes("f\"{}\"")) == "2: an empty interpolation"
-  assert error_of(text_bytes("f\"{ }\"")) == "2: an empty interpolation"
-  assert error_of(text_bytes("f\"{x\"")) == "2: an unclosed interpolation"
-  assert error_of(text_bytes("f\"{x")) == "2: an unclosed interpolation"
-  assert error_of(text_bytes("f\"{x\n}\"")) == "2: an unclosed interpolation"
-  assert error_of(text_bytes("f\"a{{x}}\"")) == "3: `{{` in an f-string"
-  assert error_of(text_bytes("f\"{x // c}\""))
-    == "5: a comment in an interpolation"
-  assert error_of(text_bytes("x\n//! doc")) == "2: `//!` after the first token"
-  assert error_of(text_bytes("// c\n//! doc\nx")) == ""
+  assert error_of("\"a\tb\"") == "2: a control character in a string"
+  assert error_of("r\"a\u{7f}b\"") == "3: a control character in a string"
+  assert error_of("x \"abc") == "2: a string not closed on its line"
+  assert error_of("\"abc\nd\"") == "0: a string not closed on its line"
+  assert error_of("r\"abc") == "0: a string not closed on its line"
+  assert error_of("f\"abc") == "0: a string not closed on its line"
+  assert error_of("f\"a}b\"") == "3: `}` alone in an f-string's text"
+  assert error_of("f\"{}\"") == "2: an empty interpolation"
+  assert error_of("f\"{ }\"") == "2: an empty interpolation"
+  assert error_of("f\"{x\"") == "2: an unclosed interpolation"
+  assert error_of("f\"{x") == "2: an unclosed interpolation"
+  assert error_of("f\"{x\n}\"") == "2: an unclosed interpolation"
+  assert error_of("f\"a{{x}}\"") == "3: `{{` in an f-string"
+  assert error_of("f\"{x // c}\"") == "5: a comment in an interpolation"
+  assert error_of("x\n//! doc") == "2: `//!` after the first token"
+  assert error_of("// c\n//! doc\nx") == ""
 }
 
 /// git's conflict markers at the start of a line are tokens of their own; elsewhere the same characters are punctuation
