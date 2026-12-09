@@ -35,6 +35,9 @@
 #                checked; the same through `next merge-file` once
 #                `next setup-git` set it as the driver, and a definition
 #                changed on both sides left with git's markers
+#   reproducible an example built twice, from copies in two folders of
+#                other names, to executables of other names: the same bytes
+#                (SPEC.md 8.8)
 #   integration  `next test --integration` on the same: the plain tests and
 #                the integration tests, whose capabilities are the real
 #                ones (they read the samples, write files, run programs)
@@ -60,7 +63,7 @@ if [ ! -x "$next" ] || [ "${BUILD:-}" = 1 ]; then
   "$root/next/tools/bootstrap.sh" || exit 1
 fi
 mkdir -p "$logs"
-parts=${*:-check packages examples invariants fuzz verdicts kernel tests integration storage}
+parts=${*:-check packages examples invariants fuzz verdicts kernel tests integration storage reproducible}
 integration=
 # Examples the LLVM backend does not build yet, by name: none today.
 not_yet=${NEXT_NOT_YET-}
@@ -193,6 +196,24 @@ example() {
     echo "blocks are left when it ends, with freed memory used again: $(grep '^memory: ' "$out/plain-memory.txt")"
     return 1
   fi
+}
+
+# reproducible EXAMPLE: the example copied into two folders of other names,
+# each built to an executable of another name: the two are the same bytes.
+reproducible() {
+  local scratch first second
+  scratch=$(mktemp -d) || return 1
+  first="$scratch/one/$(basename "$1")" second="$scratch/two/elsewhere"
+  mkdir -p "$scratch/one" "$scratch/two"
+  cp -R "$1" "$first" && cp -R "$1" "$second" || return 1
+  rm -rf "$first/.next" "$second/.next"
+  run 4000 300 "$next" build "$first" --core "$core" --std "$std" --runtime "$runtime" -o "$scratch/one/program" || return 1
+  run 4000 300 "$next" build "$second" --core "$core" --std "$std" --runtime "$runtime" -o "$scratch/two/other" || return 1
+  if ! cmp "$scratch/one/program" "$scratch/two/other"; then
+    rm -rf "$scratch"
+    return 1
+  fi
+  rm -rf "$scratch"
 }
 
 # The sample packages of next/elaborate_samples/packages (SPEC.md 5.1): each
@@ -467,7 +488,11 @@ for part in $parts; do
       step "check and build read as written, fmt reprints" canonical
       step "git merges module files as text" git_text
       step "git merges through merge-file" git_driver ;;
-    *) echo "check.sh: no part \`$part\` (check, packages, examples, invariants, fuzz, verdicts, kernel, tests, integration, storage)"; exit 2 ;;
+    reproducible)
+      for example in hello collections foreign_library; do
+        step "the example $example built twice is the same bytes" reproducible "$root/next/examples/run/$example"
+      done ;;
+    *) echo "check.sh: no part \`$part\` (check, packages, examples, invariants, fuzz, verdicts, kernel, tests, integration, storage, reproducible)"; exit 2 ;;
   esac
 done
 exit $failed
