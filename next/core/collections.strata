@@ -494,25 +494,28 @@ impl[T] []T {
   pub fn sorted(self) -> []T {
     ?primitive
   }
-  /// The elements in the order `less` gives, the smallest first; equal ones stay in their order.
+  /// The elements in the order `less` gives, the smallest first; equal ones stay in their order. A bottom-up merge sort: runs of 1, 2, 4… items merged in pairs.
   pub fn sorted_by(self, _less: (T, T) -> Bool) -> []T {
-    mut made: []T = empty_list()
+    mut runs: [][]T = empty_list()
     for item_ in self {
-      mut placed: []T = empty_list()
-      mut done := false
-      for other in made {
-        if !done && _less(item_, other) {
-          mut placed.push(item_)
-          done = true
-        }
-        mut placed.push(other)
-      }
-      if !done {
-        mut placed.push(item_)
-      }
-      made = placed
+      mut runs.push([item_])
     }
-    made
+    while runs.len() > 1 {
+      mut paired: [][]T = empty_list()
+      mut at: usize = 0
+      while at < runs.len() {
+        match runs.get(at) {
+          Some(left) => match runs.get(at + 1) {
+            Some(right) => mut paired.push(merged(_less, left, right)),
+            None => mut paired.push(left),
+          },
+          None => {},
+        }
+        at += 2
+      }
+      runs = paired
+    }
+    runs.get(0) or empty_list()
   }
   pub fn first(self) -> T? {
     self.get(0)
@@ -1079,3 +1082,53 @@ law equal_dicts_same_order[K: Hash, V](a, b: Dict[K, V])
 law equal_sets_same_order[T: Hash](a, b: Set[T])
   requires a == b
   holds a.to_list() == b.to_list()
+
+/// `left` and `right`, each in the order `less` gives, merged into one in that order; of two equal items the one of `left` comes first.
+fn merged[T](_less: (T, T) -> Bool, left, right: []T) -> []T {
+  mut made: []T = empty_list()
+  mut from_left: usize = 0
+  mut from_right: usize = 0
+  while from_left < left.len() || from_right < right.len() {
+    match left.get(from_left) {
+      Some(first) => match right.get(from_right) {
+        Some(second) => if _less(second, first) {
+          mut made.push(second)
+          from_right += 1
+        } else {
+          mut made.push(first)
+          from_left += 1
+        },
+        None => {
+          mut made.push(first)
+          from_left += 1
+        },
+      },
+      None => match right.get(from_right) {
+        Some(second) => {
+          mut made.push(second)
+          from_right += 1
+        },
+        None => {},
+      },
+    }
+  }
+  made
+}
+
+/// `sorted_by` orders: no item of the result is less than the one before it.
+law sorted_by_ordered[T](xs: []T, less: (T, T) -> Bool)
+  holds (1..xs.len()).all(at -> match (
+    xs.sorted_by(less).get(at - 1),
+    xs.sorted_by(less).get(at),
+  ) {
+    (Some(before), Some(after)) => !less(after, before),
+    _ => true,
+  })
+
+/// `sorted_by` is a stable permutation: for each item, the items equal to it under `less` come out the same, in the same order.
+law sorted_by_stable_permutation[T: Eq](xs: []T, less: (T, T) -> Bool)
+  holds xs.sorted_by(less).len() == xs.len()
+    && xs.all(
+      x -> xs.sorted_by(less).filter(y -> !less(x, y) && !less(y, x))
+        == xs.filter(y -> !less(x, y) && !less(y, x)),
+    )

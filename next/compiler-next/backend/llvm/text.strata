@@ -255,16 +255,33 @@ fn arguments_text(
   join(parts, separator: ", ")
 }
 
-/// `value` modulo 2 to the `holder_bits`, between -2^(holder_bits-1) and 2^(holder_bits-1) - 1: the same bits, as LLVM reads a constant.
-fn in_signed_range(value, holder_bits: Int) -> Int {
-  whole := 2 ** holder_bits
+/// `value` modulo 2 to the 128 when `wide`, else 2 to the 64, between minus half of that and half of it less 1: the same bits, as LLVM reads a constant.
+fn in_signed_range(value: Int, wide: Bool) -> Int {
+  whole := if wide {
+    340282366920938463463374607431768211456
+  } else {
+    18446744073709551616
+  }
+  half := if wide {
+    170141183460469231731687303715884105728
+  } else {
+    9223372036854775808
+  }
+  if value >= -half && value < half {
+    return value
+  }
   low := value % whole
-  if low >= whole / 2 {
+  if low >= half {
     low - whole
   } else {
     low
   }
 }
+
+/// A constant already in its range is itself.
+law in_signed_range_keeps_small(value: Int, wide: Bool)
+  requires value >= -9223372036854775808 && value < 9223372036854775808
+  holds in_signed_range(value, wide) == value
 
 /// The type of each value of a function that is not a word: its parameters' and what its instructions give.
 fn value_types(function: Routine) -> Dict[ValueIndex, ValueType] {
@@ -305,14 +322,9 @@ fn instruction_lines(
   given := type_text(instruction.gives)
   match instruction.operation {
     IntegerConstant(value) => {
-      holder_bits := if instruction.gives == Wide {
-        128
-      } else {
-        64
-      }
       put_line(
         mut out,
-        line: f"  {name} = add {given} 0, {in_signed_range(value, holder_bits)}",
+        line: f"  {name} = add {given} 0, {in_signed_range(value, wide: instruction.gives == Wide)}",
       )
     },
     Extend { value, signed } => {
@@ -1297,7 +1309,7 @@ pub fn llvm_modules(_program: Program, parts: usize = 0) -> LlvmModules {
     work: function_piece,
   )
   mut out: TextBuilder = TextBuilder.empty()
-  mut identity := TextHash { low: 0, high: 0 }
+  mut identity := TextHash { hash: 0 }
   for constant in constants {
     mut out.append(constant.text)
     identity = followed_by(before: identity, piece: constant)
@@ -1314,7 +1326,7 @@ pub fn llvm_modules(_program: Program, parts: usize = 0) -> LlvmModules {
   }
   mut out.append(entry)
   identity = followed_by(before: identity, piece: hashed(entry))
-  identity_line := f"@strata_program_identity_value = constant i64 {Int(identity.high) * 1073741824 + Int(identity.low)}\n"
+  identity_line := f"@strata_program_identity_value = constant i64 {Int(identity.hash / 4)}\n"
   mut out.append(identity_line)
   if parts < 2 || _program.functions.len() < 2 {
     return LlvmModules { whole: out.finished(), parts: [] }
@@ -1501,64 +1513,37 @@ fn function_piece(
   }
 }
 
-/// The two polynomial hashes of a text, modulo primes near 2^30, whose pair is the program's identity: each `low = low * 257 + byte` and `high = high * 263 + byte`, over its bytes.
-type TextHash = { low: usize, high: usize }
+/// The polynomial hash of a text, modulo 2 to the 64, which is the program's identity: `hash = hash * 1099511628211 + byte` over its bytes.
+type TextHash = { hash: usize }
 
-/// A text with its hash and its power: 257 and 263 to its length, modulo the primes.
-type HashedText = { text: String, hash: TextHash, power: TextHash }
+/// A text with its hash and its power: the multiplier to its length, modulo 2 to the 64.
+type HashedText = { text: String, hash: TextHash, power: usize }
 
-/// The low prime.
-fn low_prime() -> usize {
-  1000000007
-}
-
-/// The high prime.
-fn high_prime() -> usize {
-  998244353
+/// The hash's multiplier, odd so that its powers are never 0 modulo 2 to the 64.
+fn multiplier() -> usize {
+  1099511628211
 }
 
 /// `_text` with its hash and power.
 fn hashed(_text: String) -> HashedText {
-  mut low: usize = 0
-  mut high: usize = 0
+  mut hash: usize = 0
+  mut power: usize = 1
   mut at: usize = 0
   count := _text.byte_len()
   while at < count {
-    byte := usize(_text.byte_at(at))
-    low = (low * 257 + byte) % low_prime()
-    high = (high * 263 + byte) % high_prime()
+    hash = hash.wrapping_mul(multiplier()).wrapping_add(
+      usize(_text.byte_at(at)),
+    )
+    power = power.wrapping_mul(multiplier())
     at += 1
   }
-  HashedText {
-    text: _text,
-    hash: TextHash { low, high },
-    power: TextHash {
-      low: power_of(base: 257, exponent: count, prime: low_prime()),
-      high: power_of(base: 263, exponent: count, prime: high_prime()),
-    },
-  }
-}
-
-/// `base` to the `exponent`, modulo `prime`, by squaring.
-fn power_of(base, exponent, prime: usize) -> usize {
-  mut result: usize = 1
-  mut square := base % prime
-  mut left := exponent
-  while left > 0 {
-    if left % 2 == 1 {
-      result = result * square % prime
-    }
-    square = square * square % prime
-    left /= 2
-  }
-  result
+  HashedText { text: _text, hash: TextHash { hash }, power }
 }
 
 /// The hash of a text whose hash is `before`, followed by `piece`'s text.
 fn followed_by(before: TextHash, piece: HashedText) -> TextHash {
   TextHash {
-    low: (before.low * piece.power.low + piece.hash.low) % low_prime(),
-    high: (before.high * piece.power.high + piece.hash.high) % high_prime(),
+    hash: before.hash.wrapping_mul(piece.power).wrapping_add(piece.hash.hash),
   }
 }
 
