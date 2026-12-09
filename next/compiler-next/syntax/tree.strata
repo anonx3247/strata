@@ -58,6 +58,12 @@ pub type ImportedName =
 /// What an id names, in any module.
 pub type Key = { pub module: ModulePath, pub id: Id }
 
+impl Eq for Key {
+  fn eq(self, other: Key) -> Bool {
+    self.id == other.id && self.module == other.module
+  }
+}
+
 /// The id of a definition, field, parameter, member, model or law within its
 /// module.
 pub type Id = Int where it > 0 && it < 4294967296
