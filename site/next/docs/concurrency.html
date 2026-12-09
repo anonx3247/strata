@@ -98,7 +98,7 @@ fn count_to(n: Int) -&gt; Int {
 }</pre>
 
 <h2 id="select">select</h2>
-<p class="todo">[YOU: wait for whichever channel is ready first]</p>
+<p>A <code>select</code> waits on several channels and timers at once. If no channel is ready before the timeout arrives, as in this example, the timeout's arm runs. Otherwise it takes from whichever channel is ready first, and runs what is in its arm.</p>
 <pre class="strata">fn worker(jobs: Receiver[Job], results: Sender[Output], clock: Clock) {
   loop {
     select {
