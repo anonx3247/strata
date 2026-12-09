@@ -1,13 +1,6 @@
 //! Value arguments (SPEC.md 6.7): whether an integer is a value a value parameter's type allows, and the arithmetic of a `where` over value parameters.
 
-use syntax.tree.{
-  Expression,
-  Target,
-  Static,
-  Dynamic,
-  Bound,
-  Refinement,
-}
+use syntax.tree.{Expression, Target, Static, Dynamic, Bound, Refinement}
 use elaborate.world.{World, Type, TypeNamed, TypeRefined}
 use syntax.computed.computed_by
 use elaborate.builtin_keys.{CoreKeys, integer_type}
@@ -71,9 +64,9 @@ pub fn computed(
     it_value,
     value_of: binder -> bound_value(bindings, binder),
     atom_value: key -> if key == core.true_atom {
-      1
+      Some(1)
     } else if key == core.false_atom {
-      0
+      Some(0)
     } else {
       None
     },

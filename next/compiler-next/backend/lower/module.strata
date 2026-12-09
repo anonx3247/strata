@@ -3355,7 +3355,12 @@ fn read_late(l: Lowering, expressions: []Expression) -> []Bool {
 
 /// The integer a value parameter's binder stands for in the instantiation being lowered.
 fn bound_integer(l: Lowering, binder: usize) -> Int? {
-  bound := l.bindings.get(binder)?
+  bound_value(values: l.bindings, binder)
+}
+
+/// The integer a value parameter's binder is bound to, when it is a literal.
+fn bound_value(values: Dict[usize, Expression], binder: usize) -> Int? {
+  bound := values.get(binder)?
   match bound.form {
     Integer { value: Small(number) } => number,
     _ => None,
@@ -3369,25 +3374,20 @@ fn conditions_allow(
   values: Dict[usize, Expression],
 ) -> Bool {
   match top.form {
-    Impl { type_parameters, .. } => type_parameters.all(
-      parameter -> parameter.bounds.all(
-        bound -> computed_by(
-          expression: bound,
-          it_value: 0,
-          value_of: binder -> match values.get(binder) {
-            Some(Expression { form: Integer { value: Small(number) }, .. }) => Int(number),
-            _ => None,
-          },
-          atom_value: atom -> None,
-          method_of: target -> match target {
-            Static { definition, .. } => name_of(index: l.index, key: definition),
-            Bound { method, .. } => name_of(index: l.index, key: method),
-            _ => None,
-          },
-        )
-          != Some(0),
-      ),
-    ),
+    Impl { type_parameters, .. } => type_parameters.all(parameter -> parameter.bounds.all(bound -> computed_by(
+      expression: bound,
+      it_value: 0,
+      value_of: binder -> bound_value(values, binder),
+      atom_value: atom -> None,
+      method_of: target -> match target {
+        Static { definition, .. } => Some(
+          name_of(index: l.index, key: definition),
+        ),
+        Bound { method, .. } => Some(name_of(index: l.index, key: method)),
+        _ => None,
+      },
+    )
+      != Some(0))),
     _ => true,
   }
 }
@@ -3783,7 +3783,7 @@ fn lower_form(
         }
       } else if machine_type(l, type_: expression.type_) == Wide {
         number := match value {
-          Small(small) => Int(small),
+          Small(small) => small,
           Large(bytes) => {
             mut total := 0
             for byte in bytes.reversed() {
@@ -10998,7 +10998,11 @@ fn divide(
   if signed && method == "div" && width == holder_bits && ranged {
     first_operand := operands.get(0) or dividend
     second_operand := operands.get(1) or divided_by
-    least := constant_like(mut f, value: Int(-(2 ** Int(holder_bits - 1))), like: dividend)
+    least := constant_like(
+      mut f,
+      value: -2 ** Int(holder_bits - 1),
+      like: dividend,
+    )
     at_least := compare(
       mut f,
       comparison: Equal,
@@ -11164,7 +11168,7 @@ fn narrowed(
     raised := operate(mut f, operator: ShiftLeft, left: value, right: places)
     operate(mut f, operator: ShiftRightSigned, left: raised, right: places)
   } else {
-    mask := constant_like(mut f, value: Int(2 ** Int(width) - 1), like: value)
+    mask := constant_like(mut f, value: 2 ** Int(width) - 1, like: value)
     operate(mut f, operator: AndBits, left: value, right: mask)
   }
 }
@@ -11176,9 +11180,9 @@ fn outside_width(
   width: usize,
   signed: Bool,
 ) -> ValueIndex {
-  limit := constant_like(mut f, value: Int(2 ** Int(width)), like: value)
+  limit := constant_like(mut f, value: 2 ** Int(width), like: value)
   moved := if signed {
-    half := constant_like(mut f, value: Int(2 ** Int(width - 1)), like: value)
+    half := constant_like(mut f, value: 2 ** Int(width - 1), like: value)
     operate(mut f, operator: WrappingAdd, left: value, right: half)
   } else {
     value
@@ -11203,7 +11207,7 @@ fn fits(
     }
   }
   if signed && !from_signed {
-    limit := constant_like(mut f, value: Int(2 ** Int(width - 1)), like: value)
+    limit := constant_like(mut f, value: 2 ** Int(width - 1), like: value)
     return compare(mut f, comparison: LessUnsigned, left: value, right: limit)
   }
   outside := outside_width(mut f, value, width, signed)
@@ -11241,7 +11245,7 @@ fn constant_like(mut f: Frame, value: Int, like: ValueIndex) -> ValueIndex {
 }
 
 /// A bit as 1 or 0, held as `like` is.
-fn bit_value(mut f: Frame, bit: ValueIndex, like: ValueIndex) -> ValueIndex {
+fn bit_value(mut f: Frame, bit, like: ValueIndex) -> ValueIndex {
   made := word(b: mut f.builder, operation: BitWord(bit))
   if value_type(b: f.builder, value: like) == Wide {
     emit(

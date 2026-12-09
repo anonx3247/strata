@@ -238,7 +238,7 @@ fn arguments_text(
   mut parts: []String = []
   mut position: usize = 0
   for argument in arguments {
-    taken := types.get(position) or (own.get(argument) or Word)
+    taken := types.get(position) or { own.get(argument) or Word }
     mut parts.push(type_text(taken) + " " + value_name(argument))
     position += 1
   }
@@ -246,7 +246,7 @@ fn arguments_text(
 }
 
 /// `value` modulo 2 to the `holder_bits`, between -2^(holder_bits-1) and 2^(holder_bits-1) - 1: the same bits, as LLVM reads a constant.
-fn in_signed_range(value: Int, holder_bits: Int) -> Int {
+fn in_signed_range(value, holder_bits: Int) -> Int {
   whole := 2 ** holder_bits
   low := value % whole
   if low >= whole / 2 {
@@ -277,7 +277,10 @@ fn value_types(function: Routine) -> Dict[ValueIndex, ValueType] {
 }
 
 /// The LLVM type of a value, by `types` (`value_types`).
-fn value_type_text(types: Dict[ValueIndex, ValueType], value: ValueIndex) -> String {
+fn value_type_text(
+  types: Dict[ValueIndex, ValueType],
+  value: ValueIndex,
+) -> String {
   type_text(types.get(value) or Word)
 }
 
@@ -314,7 +317,10 @@ fn instruction_lines(
       )
     },
     Truncate(value) => {
-      put_line(mut out, line: f"  {name} = trunc i128 {value_name(value)} to i64")
+      put_line(
+        mut out,
+        line: f"  {name} = trunc i128 {value_name(value)} to i64",
+      )
     },
     TextAddress(text) => {
       put_line(

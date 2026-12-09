@@ -1015,7 +1015,8 @@ pub fn first_misfit(_program: Program) -> String? {
   signatures := signatures_of(_program)
   for function in _program.functions {
     if !fits_among(program: _program, signatures, function) {
-      return function.name + misfit_place(program: _program, signatures, function)
+      return function.name
+        + misfit_place(program: _program, signatures, function)
     }
     if !counts_balance(owning, keeping, routine: function) {
       return function.name + " (its counts do not balance)"

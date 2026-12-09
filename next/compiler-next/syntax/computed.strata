@@ -148,7 +148,6 @@ fn operation(name: String, first, second: Int) -> Int? {
   }
 }
 
-
 fn truth(_condition: Bool) -> Int {
   if _condition {
     1

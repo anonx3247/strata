@@ -595,7 +595,7 @@ pub fn literal_fits(
 /// The natural number a literal's digits write; a large one's bytes are least significant first.
 fn literal_value(value: LiteralNumber) -> Int {
   match value {
-    Small(number) => Int(number),
+    Small(number) => number,
     Large(bytes) => {
       mut total := 0
       for byte in bytes.reversed() {

@@ -90,7 +90,11 @@ pub fn set_parameter_type(mut b: Builder, position: usize, type_: ValueType) {
 }
 
 /// The type an instruction that is said to give a word gives: a slot's value has the slot's type, and a `Same` its operand's.
-fn settled_type(b: Builder, gives: ValueType, operation: Operation) -> ValueType {
+fn settled_type(
+  b: Builder,
+  gives: ValueType,
+  operation: Operation,
+) -> ValueType {
   if gives != Word {
     return gives
   }
@@ -142,7 +146,7 @@ pub fn retype(mut b: Builder, value: ValueIndex, type_: ValueType) {
         },
         _ => {},
       }
-      operation := match instruction.operation {
+      operation: Operation = match instruction.operation {
         Same(word) => if type_ == Wide && value_type(b, value: word) == Word {
           Extend { value: word, signed: true }
         } else {
@@ -150,7 +154,9 @@ pub fn retype(mut b: Builder, value: ValueIndex, type_: ValueType) {
         },
         _ => instruction.operation,
       }
-      mut instructions.push(Instruction { defines: value, gives: type_, operation })
+      mut instructions.push(
+        Instruction { defines: value, gives: type_, operation },
+      )
       mut b.types.insert(key: value, value: type_)
     } else {
       mut instructions.push(instruction)
@@ -236,9 +242,9 @@ pub fn finish(_builder: Builder) -> Routine {
   }
   mut parameters: []ValueType = []
   for position in 0.._builder.parameters {
-    mut parameters.push(value_type(b: _builder, value: ValueIndex(position)))
+    mut parameters.push(value_type(b: _builder, value: position))
   }
-  mut result: ValueType = Word
+  mut result := Word
   for block in blocks {
     match block.end {
       ReturnValue(value) => if value_type(b: _builder, value) == Wide {

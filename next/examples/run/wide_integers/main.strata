@@ -4,7 +4,7 @@ use std.io.Console
 type Ledger = { count: u8, total: s128, last: s64 }
 
 /// Wide values through a generic function.
-fn larger[T: Ord](a: T, b: T) -> T {
+fn larger[T: Ord](a, b: T) -> T {
   if a > b {
     a
   } else {
@@ -25,8 +25,8 @@ fn main(cap console: Console) {
   console.print(f"{doubled(x: 100)} {wide} {wide >> 64} {u128(wide) + 1}")
   ledger := Ledger { count: 3, total: 18446744073709551616, last: -2 }
   console.print(f"{ledger.count} {ledger.total * 2} {ledger.last}")
-  console.print(f"{larger(a: big, b: small)} {larger(a: s65(-1), b: s65(1))}")
-  maybe: s128? = Some(small)
-  console.print(f"{maybe} {s128(-7) == s128(-7)} {u128.checked(-1)}")
-  console.print(f"{s64.checked(Int(big))} {s64(small)} {u70(5) << 66}")
+  console.print(f"{larger(a: big, b: small)} {larger(a: -1, b: (1: s65))}")
+  maybe: s128? = small
+  console.print(f"{maybe} {-7 == -7} {u128.checked(-1)}")
+  console.print(f"{s64.checked(Int(big))} {s64(small)} {5 << 66}")
 }
