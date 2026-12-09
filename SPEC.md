@@ -1412,7 +1412,7 @@ An error says which two things have the name, and where each comes from.
 
 A module's name is used only in a `use` and before a `.`: `channel()` calls core's function `channel`, while `channel.Sender` names the module's type. So a module and a definition may share a name (core's `channel` module and its `channel` function).
 
-What follows a `.` is resolved by section 6 when it is a field or a method of a value (`order.total`, `xs.len()`). After a module name it is a definition of that module (`orders.ship`). After a type, a contract or `Self` it is a method of that type or contract (`Money.zero()`, `Add.add`), or, for a field, a key path (`Todo.title`, a `KeyPath[Todo, String]`, section 12.10). A type's fields and its own methods have different names, so the two never meet. `key_of(Todo.title)` is the field's key. A call `f(x, …)` where no `f` is in scope calls the method `f` of `x`'s type, `len(xs)` being `xs.len()`, which gives `u64 where it < 2 ** 62`.
+What follows a `.` is resolved by section 6 when it is a field or a method of a value (`order.total`, `xs.len()`). After a module name it is a definition of that module (`orders.ship`). After a type, a contract or `Self` it is a method of that type or contract (`Money.zero()`, `Add.add`), or, for a field, a key path (`Todo.title`, a `KeyPath[Todo, String]`, section 12.10). A type's fields and its own methods have different names, so the two never meet. A field's key is read on its `Field` value (`f.key`, section 6.7). A call `f(x, …)` where no `f` is in scope calls the method `f` of `x`'s type, `len(xs)` being `xs.len()`, which gives `u64 where it < 2 ** 62`.
 
 ```strata
 law one_meaning(m: Module, d: Definition, at: NodeIndex, name: Name)
@@ -1631,7 +1631,10 @@ fn largest[T: Ord](items: List[T]) -> Option[T] { … }
 
 type Change[T] = Keep | Replace(T)
 
-type Patch[T: Record] = Record { fields: [Field { name: f.name, type_: Change[f.type_], public: f.public, default: Some(Keep) } for f in fields(T)] }
+type Patch[T: Record] = {
+  t := T
+  Record { fields: [Field { name: f.name, type_: Change[f.type_], public: f.public, default: Some(Keep) } for f in t.fields] }
+}
 ```
 
 - A function or type has type parameters, each with bounds: contracts, a kind (`T: Record`, section 12), or a sum. A record type is never a bound, open or not: `edit` refuses `T: { x: f64, .. }`; a parameter of the open record type takes any record with that field. A value parameter is a type parameter that takes a value.
@@ -1653,10 +1656,10 @@ type Patch[T: Record] = Record { fields: [Field { name: f.name, type_: Change[f.
 - **Type functions.** A `type` definition with parameters whose value is an expression computes a type while compiling. It must be proven to terminate when it is stored (section 8). A type it makes is identified by the function's key and its arguments' keys: `Patch[User]` is the same type wherever it is written.
 - **Evaluated while compiling** (user, 2026-12-06: no `comptime` keyword). What runs while compiling is known by what it is: a constant's value, a type function, a derive, and any expression over `Type`, `Field`, `Key` or `Impl` values, or over type parameters. A parameter of one of those types takes a value known while compiling, and the function is compiled once per value. A branch on a value known while compiling (`if OS == MacOs`, `match T { … }`) keeps only the branch taken. Nothing else is evaluated early by request: a value wanted folded is a constant.
   - **`Type`, `Field` and `Key` exist only while compiling** (user, 2026-12-09). They are read and folded by the evaluator, and code generation gives them no representation. The checker refuses one, or a value holding one, that would reach run time: stored in a variable or field of run-time code, passed to a function compiled for run time, or printed. What run-time code keeps of them is what they fold to: a `String`, a number, a `Bool`.
-  - **A type is read through a value** (user, 2026-12-09). `Point.x` written on a type name is always a key path (section 12.10), and no field name is reserved. A type's `name`, `parameters`, `kind` and `fields` are read on a value of type `Type`: `t := Point; t.fields`, a parameter `t: Type`, or a function over a type such as `fields(Point)`.
+  - **A type is read through a value** (user, 2026-12-09). `Point.x` written on a type name is always a key path (section 12.10), and no field name is reserved. A type's `name`, `parameters`, `kind` and `fields` are read on a value of type `Type`: `t := Point; t.fields`, or a parameter `t: Type`. Core has no function over a type such as `fields(T)` (user, 2026-12-09): `T.fields` is a key path when `T` names a record with a field `fields`, so a type is read through a value.
 - **`Where[T]`**, a predicate as a value: `where e` is a predicate over `it`, its one variable, whose type comes from the expected `Where[T]` (`mask: Where[Vec3] = where it.x > threshold`); with no expected type it is an error. It captures as a lambda does (section 6.12): values, read when it is made. It keeps its expression, so the checker and `verify` read it as they read a refinement, and `xs.filter(mask)` can give `List[Vec3 where it.x > threshold]`. A function that takes a predicate may take a `Where[T]` or a function.
 - **Type functions** compute types with the full language evaluated while compiling, `where` predicates over a type's fields included, so `Patch[T]` and representation types (`simd.ROA[[..]Vec3]`: a type with a column per field, section 12.13) are type functions.
-- **Keys and hashes while compiling**. `key_of(x)` gives the `Key` of what `x` names: a definition (`key_of(area)`, `key_of(Point)`), a type or atom declared in a sum (`key_of(Circle)`), or a field (`key_of(Point.x)`). `interface_hash(x)`, `code_hash(x)` and `text_hash(x)` give a definition's hashes (section 4.1). Each is evaluated while compiling and gives a constant that run-time code may use. Applied to anything without an id (a local, an expression), it is an error where it is written.
+- **Keys and hashes while compiling**. There is no `key_of` (user, 2026-12-09): a key is read on a value known while compiling, as `name` and `fields` are: `t.key` on a `Type` (`t := Point; t.key`; a type or atom declared in a sum included), `f.key` on a `Field`. `interface_hash(x)`, `code_hash(x)` and `text_hash(x)` give a definition's hashes (section 4.1). Each is evaluated while compiling and gives a constant that run-time code may use. Applied to anything without an id (a local, an expression), it is an error where it is written.
   - A key is stable through edits and renames, so it refers to the same definition in the proof kernel (section 8), in derived code and in stored data, one to one.
   - Reading a hash makes that definition a dependency of the reader, so a change to it is seen through the reader's stamp. A definition can't read the hash of itself or of a definition that depends on it.
   - `Key` is a core type with `Eq` and `Hash` (section 12).
@@ -1727,9 +1730,9 @@ law one_target(p: Program, c: Call where stored(it))
 law matches_exhaustive(m: Match where stored(it))
   holds covers(m.arms, m.subject.type_)
 
-// key_of gives each definition its own key, and different definitions different keys
+// each definition has its own key, and different definitions different keys
 law ids_one_to_one(a: Definition, b: Definition)
-  holds (key_of(a) == key_of(b)) == (a == b)
+  holds (a.key == b.key) == (a == b)
 
 // a sum's members never overlap, except error types meant to merge
 law sum_members_disjoint(s: SumType where stored(it), a: Type, b: Type, i: u32, j: u32)
@@ -2903,7 +2906,7 @@ law cstrings_hold_no_nul(d: Definition, call: NodeIndex, i: u32)
 | `channel` | `channel`, `Sender`, `Receiver`, `NoReceiver`, `Reply` |
 | `resource` | `Resource`, `Capability` |
 | `memory` | `Ref`, `Weak`, `Owned`, `Atomic`, `Mutex`, `same` (section 12.9) |
-| `keys` | `Key`, `key_of`, the hashes, `KeyPath` (section 12.10) |
+| `keys` | `Key`, the hashes, `KeyPath` (section 12.10) |
 | `foreign` | `Ptr`, `CString`, `Machine`, `ForeignError` (section 12.11) |
 | `simd` | `Vector`, `width`, `Chunk`, `chunks`, `Lanes`, `ROA`, and the functions across lanes (section 12.13) |
 | `runtime` | the C runtime's declarations (section 12.12); never bare |
@@ -3020,7 +3023,7 @@ contract Hash: Eq {
 
 ### 12.10 Keys and compile time
 
-- `Key` (section 3.1) has `Eq` and `Hash`. `key_of(x)` gives the key of what `x` names; `interface_hash(x)`, `code_hash(x)` and `text_hash(x)` its hashes, at compile time (section 6.7).
+- `Key` (section 3.1) has `Eq` and `Hash`. A `Type` or `Field` value reads its key as `t.key`; `interface_hash(x)`, `code_hash(x)` and `text_hash(x)` its hashes, at compile time (section 6.7).
 - `KeyPath[R, T] = { pub name: String, pub get: (R) -> T }` is what `R.field` gives (section 5.5).
 
 ### 12.11 Foreign values
