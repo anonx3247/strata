@@ -20,7 +20,7 @@ pub type World = {
   /// For each named type looked into: whether its values hold a function, its type arguments left out (`holds_function_within`).
   pub function_holders: Dict[Key, Bool],
   /// For each named type looked into: the named types its values hold, its type arguments left out (`held_keys_within`).
-  pub held_keys: Dict[Key, []Key],
+  pub held_keys: Dict[Key, Set[Key]],
 }
 
 /// What a name of a module refers to.
@@ -284,22 +284,22 @@ pub fn named_parts(world: World, key: Key) -> []Type {
 }
 
 /// Adds to `found` the keys of the named types a type holds: itself, a type argument, a field, an element or a member's contents, as `infer.type_holds` looks for them. `seen` holds the named types already looked into.
-pub fn held_keys_within(world: World, declared: Type, mut found, seen: []Key) {
+pub fn held_keys_within(
+  world: World,
+  declared: Type,
+  mut found, seen: Set[Key],
+) {
   whole := unrefined(world, declared)
   match whole {
     TypeNamed { key, arguments } => {
-      if !found.contains(key) {
-        mut found.push(key)
-      }
+      mut found.insert(key)
       for argument in arguments {
         held_keys_within(world, declared: argument, mut found, mut seen)
       }
       match world.held_keys.get(key) {
         Some(keys) => {
           for held in keys {
-            if !found.contains(held) {
-              mut found.push(held)
-            }
+            mut found.insert(held)
           }
           return
         },
@@ -308,7 +308,7 @@ pub fn held_keys_within(world: World, declared: Type, mut found, seen: []Key) {
       if seen.contains(key) {
         return
       }
-      mut seen.push(key)
+      mut seen.insert(key)
       for field in fields_of(world, declared: whole) or [] {
         held_keys_within(world, declared: field.type_, mut found, mut seen)
       }
@@ -376,8 +376,8 @@ pub fn record_held_types(mut _world: World, keys: []Key) {
       part -> holds_function_within(world: _world, declared: part, seen: [key]),
     )
     mut _world.function_holders.insert(key, value: holds_one)
-    mut found: []Key = []
-    mut seen: []Key = []
+    mut found: Set[Key] = Set {}
+    mut seen: Set[Key] = Set {}
     held_keys_within(
       world: _world,
       declared: TypeNamed { key, arguments: [] },
