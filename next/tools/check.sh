@@ -124,6 +124,16 @@ constructors() {
 # `next verify` on a copy of the fuzz example: its lines, the traces of the
 # failed cases left out, are those of expected.txt (a failed check refuted, a
 # case stopped at its one second), and it exits with 1.
+# pure_binding: `verify` on next/examples/run/pure_externs fuzzes the `ensures`
+# of the `pure` extern its c_bindings module writes, in the binding, and
+# accepts it (SPEC.md 11.1).
+pure_binding() {
+  local folder="$root/next/examples/run/pure_externs" out="$root/next/target/pure_binding"
+  rm -rf "$out" && mkdir -p "$out" || return 1
+  run 3000 300 "$next" verify "$folder" --core "$core" --std "$std" --runtime "$runtime" --seed 7 --runs 50 > "$out/verify.txt" 2>&1 || { cat "$out/verify.txt"; return 1; }
+  grep -qF 'abs_foreign: fuzzed: 50 cases from seed 7, no failure' "$out/verify.txt" || { echo "the pure extern is not fuzzed"; cat "$out/verify.txt"; return 1; }
+}
+
 fuzzed() {
   local out="$root/next/target/fuzz"
   rm -rf "$out" && mkdir -p "$out" && cp -R "$root/next/examples/fuzz/cases" "$out/cases" || return 1
@@ -482,7 +492,8 @@ for part in $parts; do
       step "fix --invariants" invariants
       step "fix writes constructors as literals" constructors ;;
     fuzz)
-      step "fuzz" fuzzed ;;
+      step "fuzz" fuzzed
+      step "a binding's pure extern is fuzzed" pure_binding ;;
     verdicts)
       for folder in "$root"/next/examples/verify/*/; do
         step "verdicts of $(basename "$folder")" verdicts "${folder%/}"

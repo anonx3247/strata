@@ -1,0 +1,7 @@
+//! What numbers.h doesn't say: `abs` is pure, `labs` isn't marked.
+
+extern c pure fn abs(value: s32) -> s32
+  requires value > -2147483648
+  ensures it >= 0
+
+extern c fn labs(value: s64) -> s64

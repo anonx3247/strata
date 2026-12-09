@@ -17,7 +17,7 @@ use syntax.tree.{
 use syntax.program.Package
 use command.line as command_line
 use command.edit.json_text
-use stored.index.{name_of, key_text}
+use stored.index.{Index, name_of, key_text}
 use verification.smt.solver.{find_solver, default_budget}
 use verification.smt.terms.script
 use verification.smt.facts.assertions_of
@@ -112,6 +112,7 @@ use verification.obligation.walk.{
 use storage.store.PackageFiles
 use verification.fuzz.run.{Target, RanClean, CaseFailed, fuzz}
 use elaborate.purity.sealed_functions
+use storage.files.{task_stack, linked_libraries}
 
 /// The milliseconds since 1970, asked of `perl`. 0 when it can't be asked.
 fn milliseconds(cap process: Process) -> Int {
@@ -728,34 +729,10 @@ pub fn verify_packages(
         console.print(f"{target.name}: not fuzzed: it is not shown to end")
       }
     }
-    for module in package.modules {
-      for definition in module.module.definitions {
-        if is_pure_promise(definition)
-          && !(module.path.package == "core"
-            && module.path.path == ["runtime"]) {
-          key := Key { module: module.path, id: definition.id }
-          name := name_of(index: walk.logic.index, key)
-          wanted := match selector {
-            Some(text) => name == text
-              || name.ends_with("." + text)
-              || name.starts_with(text + "."),
-            None => true,
-          }
-          if wanted {
-            mut open.push(
-              Target {
-                key: key_text(key),
-                name,
-                module: module.path,
-                definition,
-                foreign: true,
-              },
-            )
-          }
-        }
-      }
-    }
-    found := match files.last() {
+    open += pure_promises(package, index: walk.logic.index, selector)
+    package_settings := disk.read(folder + "/strata.toml") except ""
+    libraries := linked_libraries(package_settings)
+    mut found := match files.last() {
       Some(own) => if open.len() > 0 {
         fuzz(
           packages,
@@ -765,6 +742,8 @@ pub fn verify_packages(
           seed,
           limit: case_limit(given),
           runtime,
+          task_stack: task_stack(package_settings),
+          libraries,
           cap disk,
           cap process,
         )
@@ -772,6 +751,34 @@ pub fn verify_packages(
         []
       },
       None => [],
+    }
+    for binding in packages {
+      if !binding.binding {
+        continue
+      }
+      promised := pure_promises(
+        package: binding,
+        index: walk.logic.index,
+        selector,
+      )
+      binding_files := files.find(each -> each.name == binding.name) or continue
+      if promised.len() > 0 {
+        found += fuzz(
+          packages: packages.filter(
+            each -> each.name != package.name && each.name != binding.name,
+          )
+            + [binding],
+          files: binding_files,
+          targets: promised,
+          runs,
+          seed,
+          limit: case_limit(given),
+          runtime,
+          libraries,
+          cap disk,
+          cap process,
+        )
+      }
     }
     mut names: Dict[String, String] = Dict {}
     for target in targets {
@@ -934,6 +941,42 @@ fn is_open(_line: Line) -> Bool {
     Unknown { .. } => true,
     _ => false,
   }
+}
+
+/// The externs of `package` that `verify` runs (`is_pure_promise`), core's runtime declarations apart, whose names `selector` picks when given, as fuzzing targets.
+fn pure_promises(
+  package: Package,
+  index: Index,
+  selector: String?,
+) -> []Target {
+  mut found: []Target = []
+  for module in package.modules {
+    for definition in module.module.definitions {
+      if is_pure_promise(definition)
+        && !(module.path.package == "core" && module.path.path == ["runtime"]) {
+        key := Key { module: module.path, id: definition.id }
+        name := name_of(index, key)
+        wanted := match selector {
+          Some(text) => name == text
+            || name.ends_with("." + text)
+            || name.starts_with(text + "."),
+          None => true,
+        }
+        if wanted {
+          mut found.push(
+            Target {
+              key: key_text(key),
+              name,
+              module: module.path,
+              definition,
+              foreign: true,
+            },
+          )
+        }
+      }
+    }
+  }
+  found
 }
 
 /// Whether a definition is an `extern c pure fn` that promises something of its result, by an `ensures` or a refined result type: the externs `verify` runs (SPEC.md 11.1).
