@@ -2,6 +2,10 @@
 
 Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07), found by reading the code; remove an entry in the PR that fixes it.
 
+
+## next: tasks
+
+- [ ] **A task's result that holds a block of the scope's shared captures is freed early.** With `lower_pending` spreading each wave over the carriers (#1144), `next build next/examples/run/types_as_values` panicked about 5 times in 12 ("a block is used after it was freed", releasing `pending` -> `Instance.known` -> `Value`); with one carrier, never. Lowering runs its waves one after another until the cause is found and fixed; then `lower_pending` spreads them again.
 ## Verification (soundness)
 
 - [ ] **`mock Database` (a capability trait with a model) can't be generated.** Without models (as before) its contracts name `self.rows`, which `mock_method` refuses; letting `mock_of` hold the model for a capability trait gives `$mock_Database does not implement Database`, since `mock_of` leaves out the methods its `ensures` don't determine (`insert_row`'s is a `match`, `select_rows` has none). The mock needs, for a method left out, a generated result checked against its `ensures` with the models as its fields, and a new model value chosen to satisfy them. build-std_sqlite keeps its `Unreachable` stand-in until then.
