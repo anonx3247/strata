@@ -230,7 +230,7 @@ fn import_form(site: Site, imported: Import) -> Document {
 /// module: it is written as the `derive … for` line above that type.
 pub fn is_shown_as_derive(module: Module, definition: Definition) -> Bool {
   match definition.form {
-    Impl { derived, target, contract_: implemented, .. } => derived != None
+    Impl { derived_, target, contract_: implemented, .. } => derived_ != None
       && implemented != None
       && target_definition(module, target) != None,
     _ => false,
@@ -531,13 +531,19 @@ fn definition_form(
       }
       parts += [Words(" "), braced_lines(lines)]
     },
-    Impl { type_parameters, contract_: implemented, target, models, laws, methods, .. } => {
+    Impl { type_parameters, contract_: implemented, target, models, laws, for_derives, methods, .. } => {
       mut next := start
       for type_parameter in type_parameters {
         next += size(TypeParameterNode(type_parameter))
       }
       parts += [
-        Words("impl"),
+        Words(
+          if for_derives {
+            "derived impl"
+          } else {
+            "impl"
+          },
+        ),
         type_parameters_form(
           site,
           type_parameters,
@@ -1167,7 +1173,8 @@ fn derived_for(site: Site, id: Id) -> []String {
   mut contracts: []String = []
   for definition in site.module.module.definitions {
     match definition.form {
-      Impl { derived, target, contract_: implemented, .. } => if derived != None
+      Impl { derived_, target, contract_: implemented, .. } => if derived_
+        != None
         && target_definition(module: site.module.module, target) == Some(id) {
         match implemented {
           Some(implemented_contract) => mut contracts.push(

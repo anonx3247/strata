@@ -370,7 +370,7 @@ fn map_definition(
         methods: through_all(change, items: methods),
       }
     },
-    Impl { type_parameters, contract_: implemented, target, models, laws, derived, methods } => {
+    Impl { type_parameters, contract_: implemented, target, models, laws, derived_, for_derives, methods } => {
       changed_type_parameters := through_all(change, items: type_parameters)
       changed_implemented := through_optional(change, item: implemented)
       changed_target := through(change, item: target)
@@ -382,7 +382,8 @@ fn map_definition(
         target: changed_target,
         models: changed_models,
         laws: changed_laws,
-        derived,
+        derived_,
+        for_derives,
         methods: through_all(change, items: methods),
       }
     },

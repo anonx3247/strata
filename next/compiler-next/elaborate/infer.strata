@@ -440,6 +440,7 @@ pub fn finish_types(mut _state: State) -> []Type {
         world.MemberBound { members } => members_shown(state: _state, members),
         world.ConditionBound { .. } => "its `where`",
         world.PresentBound => "a value given",
+        world.DeriveBound { contract_: derived_contract } => f"`derive {_state.world.names.get(derived_contract) or "?"}`",
       }
       message_2 := f"`{obligation.callee}` needs a type that meets `{wanted}`, and `{show(state: _state, declared: obligation.type_)}` does not"
       report(
@@ -685,6 +686,11 @@ fn meets(
   match bound {
     world.ConditionBound { .. } => true,
     world.PresentBound => !is_left_out(core: state.core, declared: subject),
+    world.DeriveBound { contract_: derived_contract } => types.derives(
+      world: state.world,
+      declared: subject,
+      contract_key: derived_contract,
+    ),
     world.MemberBound { members } => is_one_member(
       state,
       solver,
@@ -846,6 +852,7 @@ fn bound_contracts(state: State, index: usize) -> []BoundContract {
           world.RecordBound { .. } => (),
           world.ConditionBound { .. } => (),
           world.PresentBound => (),
+          world.DeriveBound { .. } => (),
           world.MemberBound { members } => {
             for shared in contracts_of_every_member(state, members) {
               if !found.any(earlier -> earlier.contract_ == shared.contract_) {
@@ -3307,6 +3314,7 @@ fn field_access(
               world.MemberBound { .. } => (),
               world.ConditionBound { .. } => (),
               world.PresentBound => (),
+              world.DeriveBound { .. } => (),
             }
           }
         },

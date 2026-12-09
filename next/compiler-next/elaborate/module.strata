@@ -686,8 +686,8 @@ fn with_derived_impls(module: WrittenModule) -> WrittenModule {
   mut definitions: []WrittenDefinition = []
   for definition in module.definitions {
     mut definitions.push(definition)
-    for derived in derived_impls(written: definition) {
-      mut definitions.push(derived)
+    for derived_ in derived_impls(written: definition) {
+      mut definitions.push(derived_)
     }
   }
   WrittenModule { ...module, definitions }
@@ -738,6 +738,7 @@ fn derived_impls(written: WrittenDefinition) -> []WrittenDefinition
               target,
               models: [],
               laws: [],
+              for_derives: false,
               methods: [],
             },
           },
@@ -2127,14 +2128,14 @@ fn conditions_meet(
   left, right: ImplInfo,
   left_arguments, right_arguments: []Type,
 ) -> Bool {
-  if !types.values_present(
+  if !types.instance_allowed(
     solver,
     world,
     core,
     bounds: left.bounds,
     arguments: left_arguments,
   )
-    || !types.values_present(
+    || !types.instance_allowed(
       solver,
       world,
       core,

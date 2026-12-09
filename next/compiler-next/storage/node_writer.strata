@@ -323,7 +323,7 @@ fn write_definition(mut writer: Writer, definition: Definition) {
       put(mut writer, value: laws.len())
       put(mut writer, value: methods.len())
     },
-    Impl { type_parameters, contract_: implemented, models, laws, derived, methods, .. } => {
+    Impl { type_parameters, contract_: implemented, models, laws, derived_, for_derives, methods, .. } => {
       put_flags(mut writer, flags: [definition.public, implemented is Some(_)])
       put_id(mut writer, id: definition.id)
       put(mut writer, value: type_parameters.len())
@@ -336,7 +336,8 @@ fn write_definition(mut writer: Writer, definition: Definition) {
         put_key(mut writer, key: stated.law_)
         put_bool(mut writer, value: stated.proof is Some(_))
       }
-      put_optional_key(mut writer, key: derived)
+      put_optional_key(mut writer, key: derived_)
+      put_bool(mut writer, value: for_derives)
       put(mut writer, value: methods.len())
     },
     Test { integration_, parameters, .. } => {

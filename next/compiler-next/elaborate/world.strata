@@ -32,6 +32,8 @@ pub type World = {
   pub index: Index? = None,
   /// The shape each type function applied so far makes, by `made_key`: its key and its arguments' keys.
   pub made: Dict[String, TypeShape] = Dict {},
+  /// For each named type: the contracts it derives (`derive C for`), each through the contract's `derived impl` (SPEC.md 6.6).
+  pub derives: Dict[Key, []Key] = Dict {},
   /// The named types looked into that are no refinement: `unrefined` gives such a type as it is.
   pub unrefined_types: Set[Key],
   /// For each sum looked into that takes no type argument: its members flattened (`flattened_members`).
@@ -75,6 +77,8 @@ pub type Bound =
   | ConditionBound { pub condition: Expression, pub binders: []usize }
   /// A value parameter that is not optional: it never takes the argument an optional value parameter has when left out (`Array[T, n]` is never `Array[T]`, SPEC.md 6.7).
   | PresentBound
+  /// The type parameter of a `derived impl`: only a type that derives `contract_` (`derive C for`) takes it (SPEC.md 6.6).
+  | DeriveBound { pub contract_: Key }
 
 /// A type as elaboration computes with it. A stored type is an expression;
 /// `read` turns one into this and `types.type_expression` turns it back.
@@ -213,6 +217,8 @@ pub type ImplInfo = {
   pub arguments: []Type,
   pub target: Type,
   pub methods: []MethodName,
+  /// A `derived impl`: it applies only to the types that derive its contract (SPEC.md 6.6).
+  pub for_derives: Bool,
 }
 
 /// A method of a type's own impl, by its name.

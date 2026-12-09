@@ -226,7 +226,7 @@ pub fn interface_of(_definition: Definition) -> Definition {
       laws: interfaces_of(laws),
       methods: interfaces_of(methods),
     },
-    Impl { type_parameters, contract_: implemented, target, models, laws, derived, methods } => {
+    Impl { type_parameters, contract_: implemented, target, models, laws, derived_, for_derives, methods } => {
       mut stated: []LawProof = []
       for proven in laws {
         mut stated.push(LawProof { law_: proven.law_, proof: None })
@@ -237,7 +237,8 @@ pub fn interface_of(_definition: Definition) -> Definition {
         target,
         models,
         laws: stated,
-        derived,
+        derived_,
+        for_derives,
         methods: interfaces_of(methods),
       }
     },

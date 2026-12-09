@@ -81,14 +81,14 @@ pub fn own_keys(_node: Node) -> []Key {
   mut keys: []Key = []
   match _node {
     DefinitionNode(definition) => match definition.form {
-      Impl { models, laws, derived, .. } => {
+      Impl { models, laws, derived_, .. } => {
         for model in models {
           mut keys.push(model.model)
         }
         for stated in laws {
           mut keys.push(stated.law_)
         }
-        match derived {
+        match derived_ {
           Some(key) => mut keys.push(key),
           None => (),
         }

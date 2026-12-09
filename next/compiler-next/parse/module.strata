@@ -67,6 +67,7 @@ use syntax.token.{
   KeywordContract,
   KeywordDecreases,
   KeywordDerive,
+  KeywordDerived,
   KeywordDistinct,
   KeywordEnsures,
   KeywordExtern,
@@ -347,7 +348,8 @@ fn parse_definition_form(mut _p: Parser) -> Named ! ParseError {
       position: here(_p),
       message: "`trait` is now written `contract` (SPEC.md 6)",
     }
-  } else if at_keyword(p: _p, word: KeywordImpl) {
+  } else if at_keyword(p: _p, word: KeywordImpl)
+    || at_keyword(p: _p, word: KeywordDerived) {
     parse_impl(mut _p)
   } else if at_keyword(p: _p, word: KeywordTest)
     || at_keyword(p: _p, word: KeywordIntegration) {
@@ -822,6 +824,7 @@ fn parse_method(
 /// `impl[T] Contract for Target { methods, ghost values, law proofs }`, or `impl
 /// Target { methods }`. With nothing to give, no block.
 fn parse_impl(mut _p: Parser) -> Named ! ParseError {
+  for_derives := accept_keyword(p: mut _p, word: KeywordDerived)
   pass_keyword(p: mut _p, word: KeywordImpl)!
   mut type_parameters: []WrittenTypeParameter = []
   if at_punctuation(p: _p, mark: MarkOpenBracket)
@@ -926,6 +929,7 @@ fn parse_impl(mut _p: Parser) -> Named ! ParseError {
       target,
       models,
       laws,
+      for_derives,
       methods,
     },
   }

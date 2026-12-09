@@ -1,0 +1,17 @@
+// expect: `Plain` has no method `described`
+contract Described {
+  fn described(self) -> String
+}
+
+derived impl[T: Record] Described for T {
+  fn described(self) -> String {
+    _ := self
+    "x"
+  }
+}
+
+type Plain = { value: s64 }
+
+fn main() {
+  _ := Plain { value: 1 }.described()
+}

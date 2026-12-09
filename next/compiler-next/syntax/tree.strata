@@ -108,7 +108,9 @@ pub type DefinitionForm =
     pub target: Expression,
     pub models: []ModelValue,
     pub laws: []LawProof,
-    pub derived: Key?,
+    pub derived_: Key?,
+    /// `derived impl`: it applies only to the types that derive its contract (`derive C for`), not to every type meeting its bounds (SPEC.md 6.6).
+    pub for_derives: Bool,
     pub methods: []Definition,
   }
   // `integration_`: an `integration test`, whose capability parameters are the real ones

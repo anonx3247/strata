@@ -114,7 +114,7 @@ fn interface_children(
         ),
       )
     },
-    Impl { type_parameters, contract_: implemented, target, models, laws, derived, methods } => {
+    Impl { type_parameters, contract_: implemented, target, models, laws, derived_, for_derives, methods } => {
       mut unproven: []LawProof = []
       for stated in laws {
         match stated.proof {
@@ -134,7 +134,8 @@ fn interface_children(
               target,
               models,
               laws: unproven,
-              derived,
+              derived_,
+              for_derives,
               methods,
             },
           },
