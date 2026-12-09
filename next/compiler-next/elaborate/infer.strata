@@ -5859,6 +5859,10 @@ fn holds_function(
       ) {
         return true
       }
+      match state.world.function_holders.get(key) {
+        Some(answer) => return answer,
+        None => (),
+      }
       parts := match state.world.types.get(key) {
         Some(info) => match info.shape {
           world.RecordShape { fields } => [field.type_ for field in fields],
@@ -8613,6 +8617,10 @@ fn holds_key(state: State, declared: Type, key: Key, mut seen: []Key) -> Bool {
         if holds_key(state, declared: argument, key, mut seen) {
           return true
         }
+      }
+      match state.world.held_keys.get(key_) {
+        Some(held) => return held.contains(key),
+        None => (),
       }
       if seen.contains(key_) {
         return false
