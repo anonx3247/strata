@@ -6,12 +6,24 @@
 <nav class="sidebar"></nav>
 <article>
 <h1>Tasks and channels</h1>
-<p class="todo">[YOU: structured concurrency: tasks live inside a scope]</p>
-<h2>Scopes and spawn</h2>
-<p class="todo">[YOU: scope, spawn, await]</p>
+<p>Many languages do concurrency in what is called a coloured approach: functions are either marked asynchronous or not, and any function that calls asynchronous functions has to itself be asynchronous.</p>
+<p>Strata takes a different path, that of structured concurrency. This means any function can be used both asynchronously and synchronously. What matters is simply creating a scope where we know that functions are going to be called asynchronously and then return. This makes things more explicit, and removes the need to write two versions of each function, one async and one synchronous.</p>
+<h2 id="scopes">Scopes and spawn</h2>
+<p>The first step to running operations concurrently is to create a <code>scope</code>. <code>spawn</code> runs a function, or any block you put after it, and gives back a handle to what it returns. As soon as <code>spawn</code> is called, a task starts and the function runs: it doesn't wait until later. You can <code>await</code> a handle within the scope to get its value back.</p>
+<pre class="strata">fn total(left: []Int, right: []Int) -&gt; Int {
+  scope {
+    a := spawn sum(left)
+    b := spawn sum(right)
+    await a + await b
+  }
+}</pre>
+<p>Tasks may finish in any order, and every task has to complete before the scope finishes.</p>
 
-<h2>Channels</h2>
-<p class="todo">[YOU: channel(), send, closing, for over a receiver]</p>
+<h2 id="channels">Channels</h2>
+<p>Channels transmit data between tasks. By default they don't buffer: a <code>send</code> waits until a receiver takes the value. You can give them an optional capacity, so that values get buffered.</p>
+<p>In the example below, we create two channels: one with a word sender and a word receiver, and one with a size sender and a size receiver. The second has a capacity of two, which means two values can wait in it before a <code>send</code> has to wait.</p>
+<p>We then spawn <code>produce</code> on the word sender and <code>measure</code> on the size sender. <code>produce</code> sends each word from the list, one by one, while <code>measure</code> receives each text and sends out the text with its byte length.</p>
+<p>A <code>for</code> loop over a receiver, like the one in <code>measure</code> and the one over the pairs, waits for each next message, and finishes when the channel closes. Since both tasks are spawned, the loop in the scope starts straight away: <code>produce</code> sends the words, <code>measure</code> receives them and sends them on, and the loop in the scope receives the pairs, prints them and sums them up. Finally we return the full sum.</p>
 <pre class="strata">use std.io.Console
 
 fn produce(words: []String, out: Sender[String]) {
@@ -42,12 +54,63 @@ fn main(cap console: Console) {
   }
   console.print(f&quot;total {total}&quot;)
 }</pre>
-<p class="muted">draft example, from <code>next/examples/run/tasks_pipeline/main.strata</code></p>
+<p class="todo">[YOU: closing channels]</p>
 <h2>Actors</h2>
 <p class="todo">[YOU: one task owns a state; requests with a Reply]</p>
+<pre class="strata">type Request = Add(Int) | Get(Reply[Int])
 
-<h2>select, race, supervised</h2>
-<p class="todo">[YOU: the other forms]</p>
+fn count_to(n: Int) -&gt; Int {
+  scope {
+    (counter, server) := actor(
+      initial: 0,
+      update: (count, request) -&gt; match request {
+        Add(k) =&gt; count + k,
+        Get(reply) =&gt; {
+          reply.send(count)
+          count
+        },
+      },
+    )
+    spawn server.run()
+    for i in 1..=n {
+      counter.send(Add(i)) except break
+    }
+    total := counter.ask(Get) or 0
+    counter.close()
+    total
+  }
+}</pre>
+
+<h2 id="select">select</h2>
+<p class="todo">[YOU: wait for whichever channel is ready first]</p>
+<pre class="strata">fn worker(jobs: Receiver[Job], results: Sender[Output], clock: Clock) {
+  loop {
+    select {
+      jobs.recv() as job =&gt; match job {
+        Some(j) =&gt; results.send(run(j)) except return,
+        None =&gt; return,
+      },
+      clock.after(ms(100)) =&gt; flush(),
+    }
+  }
+}</pre>
+<h2 id="race">race</h2>
+<p class="todo">[YOU: first to finish wins, the others are cancelled; deadlines]</p>
+<pre class="strata">fn fetch_fast(url: String, mirror: String, clock: Clock) -&gt; Page ! FetchError {
+  race {
+    fetch(url) as page =&gt; page,
+    fetch(mirror) as page =&gt; page,
+    clock.after(seconds(5)) =&gt; Err(TimedOut),
+  }
+}</pre>
+<h2 id="supervised">supervised</h2>
+<p class="todo">[YOU: a panic ends the program, unless the task is supervised]</p>
+<pre class="strata">fn render_all(pages: []Page) -&gt; []String {
+  scope {
+    tasks := [supervised spawn render(p) for p in pages]
+    (await tasks).map(result -&gt; result except panic { f"failed: {panic}" })
+  }
+}</pre>
 
 <nav class="pager"></nav>
 </article>
