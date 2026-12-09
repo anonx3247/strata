@@ -1259,7 +1259,7 @@ fn always_block(l: Lowering, type_: Expression) -> Bool {
   }
 }
 
-/// Whether a record's values are held as one word, with no block (SPEC.md 10.2): a named record, not `distinct` and not core's `Buffer` (a list's items), whose fields are plain scalars that pack into one word, and that no sum or contract value of the program holds (`tagged`).
+/// Whether a record's values are held as one word, with no block (SPEC.md 10.2): a named record of the program, not of core (the runtime reads core's records as blocks), not `distinct`, whose fields are plain scalars that pack into one word, and that no sum or contract value of the program holds (`tagged`).
 fn inline_record(l: Lowering, type_: Expression) -> Bool {
   held_inline(
     l,
@@ -1279,8 +1279,7 @@ fn held_inline(l: Lowering, type_: Expression, depth: usize) -> Bool {
       return false
     },
   }
-  if l.tagged.contains(key_text(key))
-    || is_core(l, type_, module: "collections", name: "Buffer") {
+  if l.tagged.contains(key_text(key)) || key.module.package == "core" {
     return false
   }
   match entry_of(index: l.index, key) {
@@ -1316,7 +1315,10 @@ fn held_inline(l: Lowering, type_: Expression, depth: usize) -> Bool {
 
 /// `own_size_kind` of a field's type as its record gives it, its type parameters already replaced: the bindings of the definition being walked don't apply to it.
 fn declared_size_kind(l: Lowering, type_: Expression) -> IntegerKind? {
-  name := integer_name(index: l.index, type_: without_names(index: l.index, type_))?
+  name := integer_name(
+    index: l.index,
+    type_: without_names(index: l.index, type_),
+  )?
   kind := integer_kind(name)?
   if kind.width == 64 {
     return None
@@ -1375,6 +1377,22 @@ fn note_tagged(mut l: Lowering, type_: Expression) {
       },
       None => {},
     }
+  }
+}
+
+/// Notes a type that crosses to C, and each record among its fields, as `note_tagged` does: a C struct is read from and written to a block.
+fn note_crossing(mut l: Lowering, type_: Expression, depth: usize) {
+  if depth > inline_depth() {
+    return
+  }
+  note_tagged(mut l, type_)
+  plain := without_names(index: l.index, type_: concrete(l, type_: type_))
+  for field in record_fields(
+    index: l.index,
+    source: l.source,
+    type_: plain,
+  ) or [] {
+    note_crossing(mut l, type_: field.declared, depth: depth + 1)
   }
 }
 
@@ -2019,9 +2037,11 @@ fn call_extern(
   mut passings: []CPassing = []
   mut written_back: []StructWriteBack = []
   mut position: usize = 0
+  note_crossing(mut l, type_: declared, depth: 0)
   for parameter in parameters {
     given := ValueIndex(position)
     type_ := concrete(l, type_: parameter.type_)
+    note_crossing(mut l, type_, depth: 0)
     if parameter.mode is Mutable {
       match c_scalar(l, declared: type_) {
         Some(scalar) => {
