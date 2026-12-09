@@ -2270,7 +2270,7 @@ race {
 
 - `race` starts each arm's operation as a task. The first to end wins. Every other arm is cancelled, the `race` waits until each has stopped, then runs the winner's body with its `as` binding.
 - A `supervised` arm's binding is a `Result[T, Panic]`, and its panic is its result: an arm that panics first wins the race.
-- **Cancellation.** A cancelled task stops at its next cancellation point: any wait (`recv`, `send`, `await`, `select`, `race`, a sleep, the end of a `scope`, an I/O wait), every function entry, and the back edge of every loop, so a deep recursion is cancelled too. It then unwinds as `return` would: what it holds is dropped, its copies of senders close, and the tasks it started are cancelled. Code between two cancellation points always runs to its end.
+- **Cancellation.** A cancelled task stops at its next cancellation point: any wait (`recv`, `send`, `await`, `select`, `race`, a sleep, the end of a `scope`, an I/O wait), every function entry but a leaf's (section 9.7), and the back edge of every loop, so a deep recursion is cancelled too. It then unwinds as `return` would: what it holds is dropped, its copies of senders close, and the tasks it started are cancelled. Code between two cancellation points always runs to its end.
 - **Deadlines.** A deadline is a `race` against `clock.after(d)`. Cancellation reaches every task below the cancelled one, so every call made inside a raced arm is under its deadline, with nothing passed down.
 
 ### 9.6 Values across tasks
@@ -2306,7 +2306,7 @@ scope {
 ### 9.7 Scheduling and deadlocks
 
 - Tasks are scheduled by the runtime (sections 9.8 to 9.14), not the operating system. The runtime runs one carrier thread per core. A task runs on one carrier for its whole life and never moves to another; which carrier is the runtime's choice. So no object is counted by two threads, and counts stay plain.
-- **Time slices.** Every function entry and every loop back edge checks whether the task has used up its time slice while other tasks on its carrier are ready; if so, it yields. Code between two such points runs without interruption. Nothing about the order of tasks is promised beyond what channels, `await` and `scope` give.
+- **Time slices.** Every function entry and every loop back edge checks whether the task has used up its time slice while other tasks on its carrier are ready; if so, it yields. A leaf function, one that calls no Strata function (directly or through a function value), has no check at its entry: it runs for a bounded time, its loops still check at their back edges. Code between two such points runs without interruption. Nothing about the order of tasks is promised beyond what channels, `await` and `scope` give.
 - **Foreign calls.** A call of an `extern c` function runs in place, on the task's carrier, at the cost of a plain call. A C library that keeps state per thread keeps it, since a task's carrier never changes.
 - A function declared `extern c blocking fn` may wait (I/O, a sleep, a lock). Its calls run on a helper thread while the task is parked, so the carrier's other tasks go on. Such a call costs microseconds, can't be cancelled midway (a cancelled task stops when it returns), copies a `String` result back, and may run on a different helper thread each time.
 - A call that waits but isn't marked `blocking` holds its carrier: the carrier's other tasks wait until it returns.
