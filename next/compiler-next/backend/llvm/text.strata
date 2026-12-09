@@ -36,6 +36,11 @@ use backend.mir.{
   Comparison,
   Word,
   Wide,
+  Aggregate,
+  is_aggregate,
+  Assemble,
+  ExtractWord,
+  InsertWord,
   Extend,
   Truncate,
   slot_type,
@@ -108,6 +113,7 @@ fn type_text(_type: ValueType) -> String {
   match _type {
     Word => "i64",
     Wide => "i128",
+    Aggregate { words } => f"[{words} x i64]",
     Bit => "i1",
     Nothing => "void",
   }
@@ -355,6 +361,35 @@ fn instruction_lines(
         line: f"  {name} = trunc i128 {named(value, names)} to i64",
       )
     },
+    Assemble(values) => {
+      mut former := "poison"
+      mut position: usize = 0
+      for value in values {
+        made := if position + 1 == values.len() {
+          name
+        } else {
+          f"{name}.{position}"
+        }
+        put_line(
+          mut out,
+          line: f"  {made} = insertvalue {given} {former}, i64 {named(value, names)}, {position}",
+        )
+        former = made
+        position += 1
+      }
+    },
+    ExtractWord { aggregate, word } => {
+      put_line(
+        mut out,
+        line: f"  {name} = extractvalue {value_type_text(types, value: aggregate)} {named(aggregate, names)}, {word}",
+      )
+    },
+    InsertWord { aggregate, word, value } => {
+      put_line(
+        mut out,
+        line: f"  {name} = insertvalue {given} {named(aggregate, names)}, i64 {named(value, names)}, {word}",
+      )
+    },
     TextAddress(text) => {
       put_line(
         mut out,
@@ -555,7 +590,12 @@ fn instruction_lines(
         line: f"  store {given} {named(value, names)}, ptr %s{slot.value}",
       )
     },
-    Same(value) => {
+    Same(value) => if is_aggregate(instruction.gives) {
+      put_line(
+        mut out,
+        line: f"  {name} = select i1 true, {given} {named(value, names)}, {given} poison",
+      )
+    } else {
       put_line(
         mut out,
         line: f"  {name} = add {given} {named(value, names)}, 0",

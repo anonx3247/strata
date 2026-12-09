@@ -20,6 +20,10 @@ use backend.mir.{
   slot_kind,
   Word,
   Wide,
+  Aggregate,
+  Assemble,
+  ExtractWord,
+  InsertWord,
   Extend,
   Truncate,
   slot_type,
@@ -65,6 +69,7 @@ fn type_text(_type: ValueType) -> String {
   match _type {
     Word => "Word",
     Wide => "Wide",
+    Aggregate { words } => f"Aggregate {words}",
     Bit => "Bit",
     Nothing => "Nothing",
   }
@@ -92,6 +97,9 @@ pub fn operation_text(_operation: Operation) -> String {
     IntegerConstant(value) => f"IntegerConstant {value}",
     Extend { value, signed } => f"Extend {signed} v{value.value}",
     Truncate(value) => f"Truncate v{value.value}",
+    Assemble(values) => f"Assemble [{values_text(values)}]",
+    ExtractWord { aggregate, word } => f"ExtractWord v{aggregate.value} + {word}",
+    InsertWord { aggregate, word, value } => f"InsertWord v{aggregate.value} + {word} <- v{value.value}",
     TextAddress(text) => f"TextAddress {text}",
     IntegerAddress(integer) => f"IntegerAddress {integer}",
     FunctionAddress(function) => f"FunctionAddress \"{function}\"",
@@ -125,11 +133,10 @@ pub fn operation_text(_operation: Operation) -> String {
 
 /// An instruction as one line: the value it defines, its type when it is not a word, its operation, and its kind when it is counted.
 pub fn instruction_text(routine: Routine, instruction: Instruction) -> String {
-  typed := match instruction.gives {
-    Word => "",
-    Wide => ": Wide",
-    Bit => ": Bit",
-    Nothing => ": Nothing",
+  typed := if instruction.gives == Word {
+    ""
+  } else {
+    ": " + type_text(instruction.gives)
   }
   kind := match value_kind(routine, value: instruction.defines) {
     Plain => "",
@@ -183,12 +190,14 @@ pub fn routine_lines(_routine: Routine, mut lines: []String) {
   }
   mut wide_slots: []String = []
   for slot in 0.._routine.slots {
-    if slot_type(routine: _routine, slot: slot) == Wide {
-      mut wide_slots.push(f"s{slot}")
+    if slot_type(routine: _routine, slot: slot) != Word {
+      mut wide_slots.push(
+        f"s{slot}: {type_text(slot_type(routine: _routine, slot: slot))}",
+      )
     }
   }
   wide := if wide_slots.len() > 0 {
-    f", wide slots [{join(parts: wide_slots, separator: ", ")}]"
+    f", slot types [{join(parts: wide_slots, separator: ", ")}]"
   } else {
     ""
   }

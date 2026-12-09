@@ -147,6 +147,12 @@ use backend.mir.{
   Counted,
   Word,
   Wide,
+  Aggregate,
+  Assemble,
+  ExtractWord,
+  InsertWord,
+  is_aggregate,
+  words_held,
   Bit,
   well_formed,
   settle_types,
@@ -472,6 +478,8 @@ type Lowering = {
   earlier: Earlier = Earlier { kinds: Dict {}, released: Dict {} },
   /// The names of the routines instances lowered apart gave: one made by two instances of a wave, as a function value's (`strata$value:`), is kept from the first.
   made: Set[String] = Set {},
+  /// The keys of the types `note_held_in_types` looked into.
+  types_seen: Set[String] = Set {},
 }
 
 /// What the instances lowered so far found: the kind of each type asked, by its key, and the type each release routine is of.
@@ -985,13 +993,9 @@ fn allocate(mut l: Lowering, mut f: Frame, words: usize) -> ValueIndex {
   foreign_call(mut l, mut f, symbol: "strata_allocate", arguments: [count])
 }
 
-/// How many words a value takes in a block: two for a wide integer, one for any other.
+/// How many words a value takes in a block: two for a wide integer, an aggregate's words, one for any other.
 fn words_of(f: Frame, value: ValueIndex) -> usize {
-  if value_type(b: f.builder, value) == Wide {
-    2
-  } else {
-    1
-  }
+  words_held(value_type(b: f.builder, value))
 }
 
 /// A new block holding `tag`, then `values`, each in as many words as it takes: a value the routine holds.
@@ -1024,8 +1028,17 @@ fn whole_slot(_index: usize) -> FieldSlot {
   FieldSlot { word: _index, bit: 0, width: 64, signed: false }
 }
 
-/// The machine type a value of `type_` (as the instance being lowered writes it) is held in: a wide integer for a machine integer wider than 64 bits, a word for any other.
+/// The machine type a value of `type_` (as the instance being lowered writes it) is held in: a wide integer for a machine integer wider than 64 bits, an aggregate for a record held in place in several words, a word for any other.
 fn machine_type(l: Lowering, type_: Expression?) -> ValueType {
+  match type_ {
+    Some(given) => {
+      words := inline_words(l, type_: given)
+      if words >= 2 {
+        return Aggregate { words }
+      }
+    },
+    None => {},
+  }
   name := integer_name(index: l.index, type_: concrete(l, type_)) or ""
   match integer_kind(name) {
     Some(kind) => if kind.width > 64 {
@@ -1124,6 +1137,10 @@ fn lower_packed(
 
 /// A machine integer type a record holds at its own size (SPEC.md 10.2): narrower than a word, packed with others, or wider, in two words.
 fn own_size_kind(l: Lowering, type_: Expression) -> IntegerKind? {
+  words := inline_words(l, type_)
+  if words >= 2 {
+    return IntegerKind { width: 64 * words, signed: 0 }
+  }
   name := integer_name(index: l.index, type_: concrete(l, type_: type_))?
   kind := integer_kind(name)?
   if kind.width == 64 {
@@ -1138,7 +1155,18 @@ fn record_slots(l: Lowering, types: []Expression) -> []FieldSlot {
   for type_ in types {
     mut kinds.push(own_size_kind(l, type_))
   }
-  pack_slots(kinds)
+  mut slots: []FieldSlot = []
+  mut position: usize = 0
+  for slot in pack_slots(kinds) {
+    mut held := slot
+    held.aggregate = match types.get(position) {
+      Some(type_) => in_several_words(l, type_),
+      None => false,
+    }
+    mut slots.push(held)
+    position += 1
+  }
+  slots
 }
 
 /// The slots of the fields of a record's declaration.
@@ -1179,6 +1207,15 @@ fn inline_slot(slot: FieldSlot) -> FieldSlot {
   held
 }
 
+/// Says a generated routine's parameters, values of `subject`, are records held in place when they are, of the machine type they are held in.
+fn hold_parameters(l: Lowering, mut f: Frame, subject: Expression) {
+  f.parameters_inline = inline_record(l, type_: subject)
+  held := machine_type(l, type_: subject)
+  for position in 0..f.builder.parameters {
+    set_parameter_type(b: mut f.builder, position, type_: held)
+  }
+}
+
 /// The slots of the parts of a generated routine's parameters: `inline` when the parameters are records held inline.
 fn part_slots(f: Frame, slots: []FieldSlot) -> []FieldSlot {
   if f.parameters_inline {
@@ -1200,11 +1237,40 @@ fn as_word(_value: Int) -> Int {
 /// The value a field holds in its slot of the block at `address`, or of the record `address` when the slot is `inline`.
 fn load_slot(mut f: Frame, address: ValueIndex, slot: FieldSlot) -> ValueIndex {
   loaded := if slot.inline {
-    address
+    if is_aggregate(value_type(b: f.builder, value: address)) {
+      if slot.aggregate {
+        mut parts: []ValueIndex = []
+        for at in 0..slot.width / 64 {
+          mut parts.push(
+            word(
+              b: mut f.builder,
+              operation: ExtractWord {
+                aggregate: address,
+                word: slot.word - 1 + at,
+              },
+            ),
+          )
+        }
+        emit(
+          b: mut f.builder,
+          gives: Aggregate { words: parts.len() },
+          operation: Assemble(parts),
+        )
+      } else {
+        word(
+          b: mut f.builder,
+          operation: ExtractWord { aggregate: address, word: slot.word - 1 },
+        )
+      }
+    } else {
+      address
+    }
   } else {
     emit(
       b: mut f.builder,
-      gives: if slot.width > 64 {
+      gives: if slot.aggregate {
+        Aggregate { words: slot.width / 64 }
+      } else if slot.width > 64 {
         Wide
       } else {
         Word
@@ -1271,7 +1337,32 @@ fn make_record_block(
     position += 1
   }
   if slots.any(slot -> slot.inline) {
-    return words.get(1) or constant(b: mut f.builder, value: 0)
+    if slot_words(slots) <= 1 {
+      return words.get(1) or constant(b: mut f.builder, value: 0)
+    }
+    mut parts: []ValueIndex = []
+    mut at: usize = 1
+    while at <= slot_words(slots) {
+      value := words.get(at) or constant(b: mut f.builder, value: 0)
+      if is_aggregate(value_type(b: f.builder, value)) {
+        for inner in 0..words_of(f, value) {
+          mut parts.push(
+            word(
+              b: mut f.builder,
+              operation: ExtractWord { aggregate: value, word: inner },
+            ),
+          )
+        }
+      } else {
+        mut parts.push(value)
+      }
+      at += words_of(f, value)
+    }
+    return emit(
+      b: mut f.builder,
+      gives: Aggregate { words: parts.len() },
+      operation: Assemble(parts),
+    )
   }
   mut ordered: []ValueIndex = []
   mut at: usize = 1
@@ -1409,58 +1500,99 @@ fn always_block(l: Lowering, type_: Expression) -> Bool {
   }
 }
 
-/// Whether a record's values are held as one word, with no block (SPEC.md 10.2): a named record of the program, not of core (the runtime reads core's records as blocks), not `distinct`, whose fields are plain scalars that pack into one word, and that no sum or contract value of the program holds (`tagged`).
+/// Whether a record's values are held in place, with no block (SPEC.md 10.2): a named record of the program, not of core (the runtime reads core's records as blocks), not `distinct`, whose fields are plain scalars that pack into at most `inline_limit` words, and that no sum, contract value or generic type of the program holds (`tagged`).
 fn inline_record(l: Lowering, type_: Expression) -> Bool {
-  held_inline(
+  inline_words(l, type_) > 0
+}
+
+/// How many words a record held in place takes (`inline_record`): 0 for any other type.
+fn inline_words(l: Lowering, type_: Expression) -> usize {
+  held_words(
     l,
     type_: without_names(index: l.index, type_: concrete(l, type_: type_)),
     depth: 0,
   )
 }
 
+/// Whether a type is a record held in place in more than one word: its values are aggregates.
+fn in_several_words(l: Lowering, type_: Expression) -> Bool {
+  inline_words(l, type_) >= 2
+}
+
 /// `inline_record` for a type as lowering sees it, looking at most `inline_depth` records deep.
 fn held_inline(l: Lowering, type_: Expression, depth: usize) -> Bool {
+  held_words(l, type_, depth) > 0
+}
+
+/// `inline_words` for a type as lowering sees it, looking at most `inline_depth` records deep.
+fn held_words(
+  l: Lowering,
+  type_: Expression,
+  depth: usize,
+) -> usize where it <= inline_limit() {
   if depth > inline_depth() {
-    return false
+    return 0
   }
   key := match head_key(type_) {
     Some(found) => found,
     None => {
-      return false
+      return 0
     },
   }
   if l.tagged.contains(key_text(key)) || key.module.package == "core" {
-    return false
+    return 0
   }
   match entry_of(index: l.index, key) {
     Some(TypeEntry { definition, .. }) => match definition.form {
       TypeDefinition { distinct_: is_distinct, value, .. } => {
         if is_distinct || !(unrefined(value).form is RecordType { .. }) {
-          return false
+          return 0
         }
       },
       _ => {
-        return false
+        return 0
       },
     },
     _ => {
-      return false
+      return 0
     },
   }
   fields := match record_fields(index: l.index, source: l.source, type_) {
     Some(found) => found,
     None => {
-      return false
+      return 0
     },
   }
   mut kinds: []IntegerKind? = []
   for field in fields {
     if !plain_scalar(l, type_: field.declared, depth) {
-      return false
+      return 0
     }
-    mut kinds.push(declared_size_kind(l, type_: field.declared))
+    plain := without_names(index: l.index, type_: field.declared)
+    nested := held_words(l, type_: plain, depth: depth + 1)
+    if nested >= 2 {
+      mut kinds.push(Some(IntegerKind { width: 64 * nested, signed: 0 }))
+    } else {
+      field_kind := declared_size_kind(l, type_: field.declared)
+      match field_kind {
+        Some(kind) => if kind.width > 64 {
+          return 0
+        },
+        None => {},
+      }
+      mut kinds.push(field_kind)
+    }
   }
-  fields.len() > 0 && slot_words(pack_slots(kinds)) == 1
+  words := slot_words(pack_slots(kinds))
+  if fields.len() == 0 || words > inline_limit() {
+    return 0
+  }
+  words
+}
+
+/// The most words a record held in place takes; a larger record is a block.
+fn inline_limit() -> usize {
+  4
 }
 
 /// `own_size_kind` of a field's type as its record gives it, its type parameters already replaced: the bindings of the definition being walked don't apply to it.
@@ -1527,6 +1659,52 @@ fn note_tagged(mut l: Lowering, type_: Expression) {
       },
       None => {},
     }
+  }
+}
+
+/// Notes each record held in several words that a type holds inside it, as `note_tagged` does: a generic type, a tuple, a function or a sum holds its parts as one word each.
+fn note_held_in_types(mut l: Lowering, type_: Expression) {
+  match type_.form {
+    Global { .. } => {
+      return
+    },
+    _ => {},
+  }
+  concrete_type := concrete(l, type_: type_)
+  text := type_key(concrete_type)
+  if l.types_seen.contains(text) {
+    return
+  }
+  mut l.types_seen.insert(text)
+  for part in type_parts(type_: concrete_type) {
+    note_several_words(mut l, type_: part, depth: 0)
+  }
+}
+
+/// `note_held_in_types` for a type held inside another: noted when it is a record held in several words, and its own parts looked into.
+fn note_several_words(mut l: Lowering, type_: Expression, depth: usize) {
+  if depth > inline_depth() {
+    return
+  }
+  if in_several_words(l, type_) {
+    note_tagged(mut l, type_)
+  }
+  for part in type_parts(type_) {
+    note_several_words(mut l, type_: part, depth: depth + 1)
+  }
+}
+
+/// The types a type is made of: a generic type's arguments, a tuple's elements, a function's parameters and result, a sum's members, a refinement's base.
+fn type_parts(type_: Expression) -> []Expression {
+  match type_.form {
+    TypeApplication { arguments, .. } => arguments,
+    TupleType { elements } => elements,
+    FunctionType { parameters, result } => [parameter.type_ for parameter in parameters]
+      + [result],
+    SumType { members } => members,
+    Refinement { base, .. } => [base],
+    Named { inner, .. } => [inner],
+    _ => [],
   }
 }
 
@@ -2834,7 +3012,7 @@ fn lower_hash_instance(
 ) {
   enter(mut l, instance)
   mut f := new_frame(name: instance.name, parameters: 1)
-  f.parameters_inline = inline_record(l, type_: subject)
+  hold_parameters(l, mut f, subject)
   if hashed_by_runtime(
     l,
     type_: without_names(index: l.index, type_: subject),
@@ -3536,7 +3714,7 @@ fn lower_text_instance(
 ) {
   enter(mut l, instance)
   mut f := new_frame(name: instance.name, parameters: 1)
-  f.parameters_inline = inline_record(l, type_: subject)
+  hold_parameters(l, mut f, subject)
   f.builder.result_kind = leaf_kind(mut l)
   set_kind(b: mut f.builder, value: 0, kind: kind_of(mut l, given: subject))
   match collection_text(mut l, mut f, subject) {
@@ -4306,7 +4484,7 @@ fn place_word(mut l: Lowering, mut f: Frame, place: Expression) -> PlaceWord {
         return InRecordValue { record, slot }
       }
       match unique_block(mut l, mut f, place: record) {
-        Some(block) => if slot.width >= 64 {
+        Some(block) => if slot.width >= 64 && !slot.aggregate {
           AtAddress { address: block, offset: slot.word }
         } else {
           InPackedWord { address: block, slot }
@@ -4412,11 +4590,7 @@ fn store_place(
     InRecordValue { record, slot: field } => {
       value := read_slot(mut f, slot)
       whole := read_place(mut l, mut f, place: record)
-      changed := if field.width >= 64 {
-        value
-      } else {
-        with_slot(mut f, former: whole, value, slot: field)
-      }
+      changed := with_field(mut f, whole, value, slot: field)
       changed_slot := kept(mut f, value: changed)
       store_place(mut l, mut f, place: record, slot: changed_slot)
     },
@@ -4424,13 +4598,74 @@ fn store_place(
   }
 }
 
-/// Writes `value` in a narrow slot of the block at `address`, held once.
+/// The value of a record held in place, `whole`, with `value` written in the field at `slot`.
+fn with_field(
+  mut f: Frame,
+  whole, value: ValueIndex,
+  slot: FieldSlot,
+) -> ValueIndex {
+  if !is_aggregate(value_type(b: f.builder, value: whole)) {
+    return if slot.width >= 64 {
+      value
+    } else {
+      with_slot(mut f, former: whole, value, slot)
+    }
+  }
+  if slot.aggregate {
+    mut changed := whole
+    for at in 0..slot.width / 64 {
+      part := word(
+        b: mut f.builder,
+        operation: ExtractWord { aggregate: value, word: at },
+      )
+      held := value_type(b: f.builder, value: whole)
+      changed = emit(
+        b: mut f.builder,
+        gives: held,
+        operation: InsertWord {
+          aggregate: changed,
+          word: slot.word - 1 + at,
+          value: part,
+        },
+      )
+    }
+    return changed
+  }
+  placed := if slot.width >= 64 {
+    value
+  } else {
+    former := word(
+      b: mut f.builder,
+      operation: ExtractWord { aggregate: whole, word: slot.word - 1 },
+    )
+    with_slot(mut f, former, value, slot)
+  }
+  held := value_type(b: f.builder, value: whole)
+  emit(
+    b: mut f.builder,
+    gives: held,
+    operation: InsertWord {
+      aggregate: whole,
+      word: slot.word - 1,
+      value: placed,
+    },
+  )
+}
+
+/// Writes `value` in a narrow slot of the block at `address`, held once, or in the words of a record held in place there.
 fn store_packed(
   mut f: Frame,
   address: ValueIndex,
   slot: FieldSlot,
   value: ValueIndex,
 ) {
+  if slot.aggregate {
+    effect(
+      b: mut f.builder,
+      operation: Store { address, offset: slot.word, value },
+    )
+    return
+  }
   former := word(
     b: mut f.builder,
     operation: Load { address, offset: slot.word },
@@ -4513,9 +4748,10 @@ fn lower_expression(
   }
   _ := take(mut l)
   match expression.type_ {
-    Some(_) => {
+    Some(given) => {
+      note_held_in_types(mut l, type_: given)
       held := machine_type(l, type_: expression.type_)
-      if held == Wide {
+      if held != Word {
         retype(b: mut f.builder, value, type_: held)
       }
       typed_read(mut l, mut f, value, type_: expression.type_)
@@ -10140,7 +10376,7 @@ fn lower_equal_instance(
 ) {
   enter(mut l, instance)
   mut f := new_frame(name: instance.name, parameters: 2)
-  f.parameters_inline = inline_record(l, type_: subject)
+  hold_parameters(l, mut f, subject)
   match subject.form {
     TupleType { elements } => {
       if elements.len() > 0 {
@@ -12350,7 +12586,7 @@ fn lower_order_instance(
 ) {
   enter(mut l, instance)
   mut f := new_frame(name: instance.name, parameters: 2)
-  f.parameters_inline = inline_record(l, type_: subject)
+  hold_parameters(l, mut f, subject)
   if is_core(l, type_: subject, module: "collections", name: "List") {
     element := type_arguments(subject)
     length := core_routine(

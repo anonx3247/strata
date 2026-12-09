@@ -23,6 +23,9 @@ use backend.mir.{
   IntegerConstant,
   Extend,
   Truncate,
+  Assemble,
+  ExtractWord,
+  InsertWord,
   TextAddress,
   IntegerAddress,
   FunctionAddress,
@@ -819,7 +822,7 @@ fn kind_at[I](kinds: Dict[I, Kind], index: I) -> Kind {
 /// Whether an operation's value is never the address of a counted block: a constant, a text of the program, arithmetic, an address the routine made.
 fn never_counted(_operation: Operation) -> Bool {
   match _operation {
-    IntegerConstant(_) | Extend { .. } | Truncate(_) | TextAddress(_) | IntegerAddress(_) | FunctionAddress(_) | WordArithmetic { .. } | Compare { .. } | Overflows { .. } | FloatRounded { .. } | FloatFunction { .. } | BitWord(_) | SlotAddress(_) | PartAddress { .. } => true,
+    IntegerConstant(_) | Extend { .. } | Truncate(_) | Assemble(_) | ExtractWord { .. } | InsertWord { .. } | TextAddress(_) | IntegerAddress(_) | FunctionAddress(_) | WordArithmetic { .. } | Compare { .. } | Overflows { .. } | FloatRounded { .. } | FloatFunction { .. } | BitWord(_) | SlotAddress(_) | PartAddress { .. } => true,
     _ => false,
   }
 }

@@ -15,6 +15,7 @@ use backend.mir.{
   Counted,
   Word,
   Wide,
+  is_held_type,
   Bit,
   ReadSlot,
   WriteSlot,
@@ -114,11 +115,13 @@ pub fn emit(
   operation: Operation,
 ) -> ValueIndex {
   match operation {
-    WriteSlot { slot, value } => if value_type(b, value) == Wide {
-      mut b.slot_types.insert(key: slot, value: Wide)
+    WriteSlot { slot, value } => if is_held_type(value_type(b, value))
+      && value_type(b, value) != Word {
+      mut b.slot_types.insert(key: slot, value: value_type(b, value))
     },
-    SwapSlot { slot, value } => if value_type(b, value) == Wide {
-      mut b.slot_types.insert(key: slot, value: Wide)
+    SwapSlot { slot, value } => if is_held_type(value_type(b, value))
+      && value_type(b, value) != Word {
+      mut b.slot_types.insert(key: slot, value: value_type(b, value))
     },
     _ => {},
   }
@@ -247,8 +250,8 @@ pub fn finish(_builder: Builder) -> Routine {
   mut result := Word
   for block in blocks {
     match block.end {
-      ReturnValue(value) => if value_type(b: _builder, value) == Wide {
-        result = Wide
+      ReturnValue(value) => if is_held_type(value_type(b: _builder, value)) {
+        result = value_type(b: _builder, value)
       },
       _ => {},
     }
