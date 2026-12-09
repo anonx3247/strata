@@ -564,6 +564,11 @@ fn multiple_of(goal, fact: Linear) -> Int where it >= 1 {
   1
 }
 
+/// The most variables the pass reads: its closure takes the cube of their count, once for each choice; past it the solver decides.
+fn variable_limit() -> Int {
+  64
+}
+
 /// The most known forms the pass combines two by two.
 fn pairing_limit() -> Int {
   48
@@ -704,6 +709,9 @@ pub fn static_answer(facts: []Formula, goal: Formula) -> StaticAnswer {
     formula_names(formula: fact, mut names)
   }
   formula_names(formula: goal, mut names)
+  if names.len().to_int() > variable_limit() {
+    return PassedUp
+  }
   known := settled(names, facts)
   if known.contradiction {
     return StaticProven { facts_contradict: true }

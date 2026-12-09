@@ -349,7 +349,9 @@ impl String {
   /// The eight bytes from an offset, as one word whose lowest byte is the first.
   pub fn word_at(self, _offset: usize) -> u64
     requires _offset + 8 <= self.byte_len() {
-    value_of(runtime_load(address: bytes_of(self) + word_of(_offset), offset: 0))
+    value_of(
+      runtime_load(address: bytes_of(self) + word_of(_offset), offset: 0),
+    )
   }
   pub fn bytes(self) -> []u8 {
     mut found: []u8 = []
