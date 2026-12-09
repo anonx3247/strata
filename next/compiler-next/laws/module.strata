@@ -1,5 +1,6 @@
 //! The laws of SPEC.md section 3 as checks of a stored package: what `elaborate` gives is tested against them.
 
+use syntax.tree.numbered_path
 use syntax.tree
 use syntax.tree.{
   Module,
@@ -990,7 +991,7 @@ pub fn violations(dependencies: []Package, stored: Package) -> []String {
 
 fn known_of(_packages: []Package) -> Known {
   mut type_of_types := Key {
-    module: ModulePath { package: "", path: [] },
+    module: numbered_path(package: "", path: []),
     id: 1,
   }
   mut parameters: Dict[Key, []Id] = Dict {}

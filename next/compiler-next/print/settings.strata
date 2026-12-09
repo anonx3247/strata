@@ -1,5 +1,6 @@
 //! What the printer knows where it prints: the reader's settings, the module and the packages it reads, the names of ids and binders, the index of each node, and a callee's parameters.
 
+use syntax.tree.numbered_path
 use syntax.sugar.{IntegerSpelling, integer_spelled}
 use syntax.tree.{
   Integer,
@@ -871,10 +872,7 @@ pub fn written_name(site: Site, key: Key) -> String {
         for entry in names {
           match entry {
             ImportedModule { name: below, alias } => match path_below(
-              outer: ModulePath {
-                package: module.package,
-                path: module.path + [below],
-              },
+              outer: numbered_path(package: module.package, path: module.path + [below]),
               inner: key.module,
             ) {
               Some(rest) => return (alias or below) + rest + "." + name,

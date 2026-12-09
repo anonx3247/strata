@@ -1,6 +1,7 @@
 //! Reads a module file (SPEC.md sections 4.2 to 4.5 and 4.10): total on
 //! any bytes, every malformed file an error.
 
+use syntax.tree.numbered_path
 use syntax.tree.{
   Definition,
   Function,
@@ -462,7 +463,7 @@ fn read_header_fields(
   while index < module_count {
     package := take_text(mut reader)!
     path := take_texts(mut reader)!
-    mut modules.push(ModulePath { package, path })
+    mut modules.push(numbered_path(package: package, path: path))
     index += 1
   }
   declared_count := take(mut reader)!

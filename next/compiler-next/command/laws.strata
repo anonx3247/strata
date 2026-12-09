@@ -2,6 +2,7 @@
 //! caches (SPEC.md 2.10, 3.1, 4.7, 14.3), stated, and run over small
 //! packages, each in a folder under `.next/laws`.
 
+use syntax.tree.numbered_path
 use std.io.Console
 use std.fs.Files
 use std.process.Process
@@ -367,7 +368,7 @@ fn empty_package(name: String, cap disk: Files) -> String {
 }
 
 fn at(package, module: String) -> ModulePath {
-  ModulePath { package, path: [module] }
+  numbered_path(package: package, path: [module])
 }
 
 fn shapes_text() -> String {

@@ -7,7 +7,7 @@
 use std.io.Console
 use std.fs.Files
 use std.process.Process
-use syntax.tree.ModulePath
+use syntax.tree.numbered_path
 use syntax.program.{Package, Report, Located, Unplaced}
 use storage.store.{
   FileText,
@@ -320,7 +320,7 @@ pub fn run_edit(
     }
   }
   change := Change {
-    module: ModulePath { package, path: module.split(".") },
+    module: numbered_path(package: package, path: module.split(".")),
     text,
     removals,
   }

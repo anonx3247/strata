@@ -1,6 +1,7 @@
 //! Stored modules made from a seed, of every node form, for the tests of
 //! the binary format.
 
+use syntax.tree.numbered_path
 use bytes.byte_of
 use syntax.tree.{
   Definition,
@@ -780,19 +781,19 @@ fn chance(mut source: Generator, one_in: usize where it >= 1) -> Bool {
 
 /// The path the sample modules are at.
 pub fn sample_path() -> ModulePath {
-  ModulePath { package: "sample", path: ["shapes", "area"] }
+  numbered_path(package: "sample", path: ["shapes", "area"])
 }
 
 /// The path of another module, one of four.
 fn other_path(_which: usize) -> ModulePath {
   if _which == 0 {
-    ModulePath { package: "core", path: [] }
+    numbered_path(package: "core", path: [])
   } else if _which == 1 {
-    ModulePath { package: "core", path: ["ops"] }
+    numbered_path(package: "core", path: ["ops"])
   } else if _which == 2 {
-    ModulePath { package: "std", path: ["time"] }
+    numbered_path(package: "std", path: ["time"])
   } else {
-    ModulePath { package: "sample", path: ["shapes"] }
+    numbered_path(package: "sample", path: ["shapes"])
   }
 }
 
@@ -1200,7 +1201,7 @@ pub fn stored_with(
   if chance(mut source, one_in: 4) {
     mut imports.push(
       WholeModule {
-        module: ModulePath { package: "zeta", path: ["a", "b", "c"] },
+        module: numbered_path(package: "zeta", path: ["a", "b", "c"]),
         alias: None,
       },
     )

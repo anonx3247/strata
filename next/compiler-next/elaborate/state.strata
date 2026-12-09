@@ -1,5 +1,6 @@
 //! What elaboration carries while it works on a module: the world, the module's names (SPEC.md 5.3), the tables it fills, and for the definition at hand its locals, its type variables and its node count. Every node of the stored tree is made here, so each gets its index as it is made.
 
+use syntax.tree.numbered_path
 use elaborate.types
 use elaborate.builtin_keys
 use syntax.tree
@@ -836,7 +837,7 @@ pub fn make(
 /// The module that stands for a call whose target is found when the
 /// definition is settled.
 pub fn deferred_module() -> ModulePath {
-  ModulePath { package: "", path: ["deferred"] }
+  numbered_path(package: "", path: ["deferred"])
 }
 
 /// Reports a field or a local variable named with a leading `_`. A trailing `_` escapes a keyword and means nothing else.

@@ -1,5 +1,6 @@
 //! The laws of SPEC.md section 4.11, stated, and run over generated modules.
 
+use syntax.tree.numbered_path
 use bytes.byte_of
 use syntax.tree.{
   Module,
@@ -721,7 +722,7 @@ test a_key_of_this_module_is_hashed_by_its_id_alone_another_modules_with_its_pat
     type_: None,
     form: Global {
       key: Key {
-        module: ModulePath { package: "sample", path: ["shapes"] },
+        module: numbered_path(package: "sample", path: ["shapes"]),
         id: 9,
       },
     },
@@ -738,7 +739,7 @@ test a_key_of_this_module_is_hashed_by_its_id_alone_another_modules_with_its_pat
   }
   assert interface_hash(own: sample_path(), definition: constant_here)
     != interface_hash(own: sample_path(), definition: constant_there)
-  elsewhere := ModulePath { package: "sample", path: ["shapes"] }
+  elsewhere := numbered_path(package: "sample", path: ["shapes"])
   assert interface_hash(own: elsewhere, definition: constant_there)
     == interface_hash(own: sample_path(), definition: constant_here)
   assert hash_text(
@@ -779,7 +780,7 @@ test the_generated_modules_hold_every_tag_of_sections_4_6_and_8_9 {
 
 /// a constant's file, byte by byte
 test a_constants_file_byte_by_byte {
-  core := ModulePath { package: "core", path: [] }
+  core := numbered_path(package: "core", path: [])
   type_of_all := Expression {
     type_: None,
     form: Global { key: Key { module: core, id: 1 } },

@@ -1,5 +1,6 @@
 //! The printer tested over stored trees built by hand, with a small core beside them.
 
+use syntax.tree.numbered_path
 use syntax.tree.{
   Module,
   ModulePath,
@@ -83,7 +84,7 @@ fn own(_id: Id) -> Key {
 }
 
 fn here() -> ModulePath {
-  ModulePath { package: "demo", path: ["main"] }
+  numbered_path(package: "demo", path: ["main"])
 }
 
 fn add(left, right: Expression) -> Expression {
@@ -144,7 +145,7 @@ fn core_key(_id: Id) -> Key {
 }
 
 fn core_path() -> ModulePath {
-  ModulePath { package: "core", path: ["ops"] }
+  numbered_path(package: "core", path: ["ops"])
 }
 
 fn multiply(left, right: Expression) -> Expression {
@@ -1148,7 +1149,7 @@ test contracts_impls_tests_constants_and_externs {
       doc: ["Shapes."],
       imports: [
         WholeModule {
-          module: ModulePath { package: "std", path: ["time"] },
+          module: numbered_path(package: "std", path: ["time"]),
           alias: "t",
         },
       ],
