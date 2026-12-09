@@ -14,7 +14,7 @@ fn inline_limit() -> Int {
   25
 }
 
-/// Compiles the LLVM modules at `llvm_paths` with the runtime's C source at `runtime_path` into the executable `output`, with frame pointers kept: the runtime reads a parked task's calls from them. Each module goes through `always_on_passes` with LLVM's `opt` (`$NEXT_OPT`, else Homebrew's), as bitcode to the `llc` beside that `opt`, which compiles it to an object with no pass of its own (`-O0`), the modules at the same time (`object_of`): the IR `opt` writes is of its LLVM, which the system's `clang` may not read; `clang` compiles the runtime (`runtime_object`) and links. `task_stack` is the size in bytes of a task's stack that the program's strata.toml gives, or 0: the runtime is compiled with it as its own (SPEC.md 9.10). `libraries` are linked too, each as `-l` (SPEC.md 11.2).
+/// Compiles the LLVM modules at `llvm_paths` with the runtime's C source at `runtime_path` into the executable `output`, with frame pointers kept: the runtime reads a parked task's calls from them. Each module goes through `always_on_passes` with LLVM's `opt` (`$NEXT_OPT`, else Homebrew's), as bitcode to the `llc` beside that `opt`, which compiles it to an object with no pass of its own (`-O0`), the modules at the same time (`object_of`): the IR `opt` writes is of its LLVM, which the system's `clang` may not read; `clang` compiles the runtime (`runtime_object`) and links, under `linked_name` in `linking_folder`, then renamed to `output`. `task_stack` is the size in bytes of a task's stack that the program's strata.toml gives, or 0: the runtime is compiled with it as its own (SPEC.md 9.10). `libraries` are linked too, each as `-l` (SPEC.md 11.2).
 pub fn link(
   llvm_paths: []String,
   runtime_path, output: String,
@@ -50,21 +50,43 @@ pub fn link(
       return problem
     }
   }
+  linking := linking_folder(output)
+  match disk.make_folder(linking) {
+    Ok(_) => (),
+    Err(_) => (),
+  }
+  linked := linking + "/" + linked_name()
   match process.run(
     program: "clang",
-    arguments: ["-o", output]
+    arguments: ["-o", linked]
       + objects
       + [runtime_object, "-lpthread"]
       + ["-l" + library for library in libraries],
     input: "",
   ) {
-    Ok(finished) => if finished.code == 0 {
-      ()
-    } else {
-      "clang: " + finished.errors
-    },
-    Err(problem) => "clang: " + problem.message,
+    Ok(finished) => if finished.code != 0 {
+      return "clang: " + finished.errors
+    } else {},
+    Err(problem) => return "clang: " + problem.message,
   }
+  match disk.rename(from: linked, to: output) {
+    Ok(_) => (),
+    Err(problem) => return output + ": " + problem.message,
+  }
+  match disk.remove(linking) {
+    Ok(_) => (),
+    Err(_) => (),
+  }
+}
+
+/// The name every executable is linked under, then renamed from: the linker writes it into the executable's signature, and a build's bytes depend only on its code and the compiler (SPEC.md 8.8).
+fn linked_name() -> String {
+  "program"
+}
+
+/// The folder beside `output` an executable is linked in.
+fn linking_folder(_output: String) -> String {
+  _output + ".linking"
 }
 
 /// The LLVM module at `llvm_path` through `always_on_passes` with `opt`, as `llvm_path.bc`, then compiled by the `llc` beside `opt` to the object `llvm_path.o`, with no pass of its own (`-O0`); a problem, or "".
