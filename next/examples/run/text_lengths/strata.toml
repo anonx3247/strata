@@ -1,0 +1,5 @@
+[package]
+name = "text_lengths"
+
+[foreign]
+lines = { c = "lines.h" }

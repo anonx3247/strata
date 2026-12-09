@@ -1,0 +1,4 @@
+//! What lines.h doesn't say: `fgetln`'s pointer and length are text.
+
+/// The next line of a stream, copied: `NotUtf8` when its bytes aren't UTF-8, `NullString` at the end.
+extern c fn fgetln(_stream: Stream) -> String
