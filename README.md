@@ -1,88 +1,67 @@
 # Strata
 
-An experimental programming language designed for working with agents: code that says what it means, checked and proven as it is written.
+Contract programming for mortals.
 
-```rust
-/// A decimal digit: an `Int` with a constraint, checked wherever one is made.
-type Digit = Int where 0 <= it && it <= 9
+Strata is a strongly and statically typed, compiled, opinionated programming language. Express the high-level invariants, relationships and rules your program follows, and prove your program respects them.
 
-/// n! is never 0.
-fn factorial(n: Natural) -> Positive {
-  if n == 0 { 1 } else { n * factorial(n - 1) }
-}
+```strata
+type Tree[T] =
+  | Leaf
+  | Node { left: Tree[T], value: T, right: Tree[T] }
 
-/// Wrong: a digit plus one isn't always a digit.
-fn next_digit(d: Digit) -> Digit {
-  d + 1
+/// Mirroring twice gives the tree back.
+law mirror_twice[T](tree: Tree[T])
+  holds mirror(mirror(tree)) == tree
+
+fn divide(_n: s64, divisor: s64 where it != 0) -> (quotient: s64, remainder: s64)
+  ensures quotient * divisor + remainder == _n {
+  (_n / divisor, _n % divisor)
 }
 ```
 
-```text
-$ strata --file examples/math.strata verify
-✓ factorial                proven (2 checks)
-✗ next_digit               Refinement violation (found by the solver)
-    input:   9
-    result of `next_digit`: 10 does not satisfy `Digit` (where 0 <= it && it <= 9) (stack: next_digit)
-```
+- **Contracts and laws**: state what must hold, and the compiler proves it, statically, with an SMT solver, or with a written proof.
+- **Preconditions and postconditions**: refinements in types and `requires`/`ensures` on functions, instead of flaky unit tests.
+- **Explicit effects**: anything that touches the outside of the program is a capability, passed as an argument, so you always know what a function can touch.
+- **Structured concurrency**: safe, explicit, uncoloured concurrency with scopes, tasks and channels.
+- **Manual memory when you need it**: reference counted by default, with owned values, arenas and shared references when you need the performance.
 
-`factorial` is proven for every input: its result is always positive, and it always terminates. `verify` refutes `next_digit` before anything runs, and shows the input that breaks it.
+## Why
 
-## What Strata is for
+Proofs are better than tests, and automatic proofs are even better. Agentic programming is here to stay, and a force multiplier only so far as we trust what it does: code must stay legible, and we must rely on proofs of high-level laws rather than thousands of AI-generated unit tests.
 
-- Types state constraints. Strata has refinement types (`Int where 1 <= it && it <= 99`), `requires` and `ensures` contracts, algebraic data types, unions and exhaustive matching.
-- Contracts are proven. An SMT solver (Z3 or cvc5) proves what it can, and a fuzzer tests the rest. Each result says which of the two it came from. Termination is proven too, or reported as unproven.
-- You edit definitions. Each definition is stored as a syntax tree and identified by the hash of its content. Text is a view of it, at the level of detail you ask for. Every edit is checked against the whole codebase before it is committed.
-- Incomplete programs still type-check. A typed hole (`?name`) has a goal type, a context and obligations, which together make a precise task to hand to an agent.
-- Capabilities are values. A database or a clock is a trait passed as a parameter. A function's signature shows what it can touch, and a test passes a `mock`.
-- Values print as code. Messages, traces and counterexamples show each value the way it would be written (`Circle { radius: 2 }`), and `strata run f ARGS` reads its arguments in the same syntax. JSON is a library (`derive Json`) that checks what it reads against the types, refinements included.
-- Concurrency has no function colouring. `scope`, `spawn` and `await` run tasks on threads. Tasks communicate with channels, `select` and `race`, which cancels the losers. Any function can block, and there is no `async`.
+The philosophy of Strata is to write clear, procedural code, to be explicit about your assumptions and guarantees everywhere, and to use types, laws and contracts to ensure your code is correct. The full manifesto is in the [introduction](https://strata-lang.dev/docs/).
 
-> Status: **an experimental draft**. The compiler is written in Strata (`compiler/`) and builds itself. It lexes, parses, type-checks, verifies (with Z3) and generates code through LLVM, either to an executable (`strata build`) or in memory. The in-memory JIT runs `strata run`, the fuzzing in `verify`, and compile-time code. The runtime is in C (`runtime/runtime.c`), except for the memory allocator, which is written in Strata (`core.rt`).
+## Install
 
-## Try it
-
-Not ready to install Strata? Read the programs in [`examples/`](examples/) first. Each example has a `.st` text version next to its `.strata` file (for example [`examples/math.st`](examples/math.st)), so you can read it in any editor or on GitHub.
-
-On macOS (Apple silicon), install the latest release into `~/.strata`. The release includes LLVM, the runtime, std and Z3, so nothing else is needed.
+On macOS (Apple silicon):
 
 ```sh
 curl -fsSL https://strata-lang.dev/install.sh | sh
 ```
 
-Set `STRATA_VERSION=v0.1` to pin a release, `STRATA_INSTALL=DIR` to install somewhere else, or `STRATA_MODIFY_PATH=1` to add its `bin` to your shell's PATH. Running the script again upgrades.
+This installs the compiler and toolchain to `~/.strata`; you may need to add `~/.strata/bin` to your `$PATH`.
 
-To build from source, you need an existing `strata`, because the compiler is written in Strata. `tools/bootstrap.sh` uses `STRATA_SEED` if set, then a `strata` on the PATH, and otherwise downloads the latest release. The build links LLVM 23 and lld into the binary, so they are needed to build it but not to run it.
+> This installs the pre-alpha prototype compiler. I am building a full rewrite (in `next/`), which is not on par yet; the docs describe the new version of the language.
 
-```sh
-brew install llvm zstd                 # LLVM 23, and clang
-tools/build-lld.sh                     # lld's libraries, into target/lld
-tools/bootstrap.sh                     # target/strata, built by itself (a fixed point)
-alias strata=$PWD/target/strata
+## Hello, world
 
-# Code is stored as its syntax tree (binary .strata files): read it as text…
-strata --file examples/orders.strata view main
+Run `strata init` in a git repository, then edit `main.strata`:
 
-# …work directly on a file…
-strata --file examples/orders.strata check
-strata --file examples/orders.strata test
-strata --file examples/orders.strata verify
+```strata
+use std.io.Console
 
-# …or in a package, where every change is checked and logged
-mkdir /tmp/shop && cd /tmp/shop
-strata init
-strata add path/to/examples/orders.strata
-strata view --level 0              # map of everything
-strata view slice:Order --level 1  # Order, what it uses, what uses it: interfaces only
-strata holes                       # what's left to implement
+fn main(cap console: Console) {
+  console.print("hello, world")
+}
 ```
 
-## Documentation
+```sh
+$ strata run
+hello, world
+```
 
-- [The language](docs/language.md): types, refinements, unions, traits, modules, mutation, errors, tasks and programs.
-- [Verification](docs/verification.md): what `strata verify` proves, with examples and the verifier's output.
-- [Tools](docs/tools.md): the command line, structural diffs, storage, packages and git.
-- [Learn Strata in Y minutes](docs/learn-strata.md): the whole language in one valid file, written for agents.
-- References: [the language](docs/language-reference.md), [verification](docs/verification-reference.md) and [the tools](docs/tools-reference.md).
-- [Internals](docs/internals.md): the source layout, `core` and the compiler. [The binary format](docs/binary-format.md) describes `.strata` files.
-- [IDEAS.md](IDEAS.md): decisions, open questions and plans.
-- [site/](site/README.md): the website, strata-lang.dev: a front page, About and the docs as plain HTML.
+## Learn more
+
+- [The docs](https://strata-lang.dev/docs/): the language, page by page.
+- [SPEC.md](SPEC.md): the language the rewrite implements.
+- [CLAUDE.md](CLAUDE.md): how to build Strata from source and work on it.
