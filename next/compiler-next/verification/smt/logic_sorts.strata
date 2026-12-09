@@ -359,6 +359,58 @@ pub fn sort_of(mut logic: Logic, type_: Expression) -> Sort {
   }
 }
 
+/// Whether a value of a type has parts that its size counts (SPEC.md 8.3): a record, a sum, a non-empty tuple, a list or a string. Read from the type alone, as `sort_of` sorts it, declaring nothing.
+pub fn has_parts(logic: Logic, type_: Expression) -> Bool {
+  plain := unrefined(type_)
+  key := match plain.form {
+    Global { key } => key,
+    TypeApplication { .. } => match head_key(plain) {
+      Some(head) => head,
+      None => return false,
+    },
+    TupleType { elements } => return elements.len() > 0,
+    RecordType { .. } => return true,
+    SumType { .. } => return true,
+    _ => return false,
+  }
+  if Some(key) == logic.keys.string || Some(key) == logic.keys.list {
+    return true
+  }
+  if Some(key) == logic.keys.bool
+    || Some(key) == logic.keys.int
+    || machine_integer(index: logic.index, type_: plain) is Some(_) {
+    return false
+  }
+  match entry_of(index: logic.index, key) {
+    Some(TypeEntry { definition, .. }) => match definition.form {
+      TypeDefinition { value, .. } => match value.form {
+        RecordType { .. } => true,
+        SumType { .. } => true,
+        TupleType { elements } => elements.len() > 0,
+        _ => false,
+      },
+      _ => false,
+    },
+    Some(MemberEntry { .. }) => true,
+    _ => false,
+  }
+}
+
+/// Whether a type is an integer one, read from the type alone as `sort_of` sorts it: `Int`, a machine integer, `Signed` or `Unsigned`.
+pub fn is_integer_type(logic: Logic, type_: Expression) -> Bool {
+  plain := unrefined(type_)
+  key := match plain.form {
+    Global { key } => key,
+    _ => return false,
+  }
+  Some(key) == logic.keys.int
+    || machine_integer(index: logic.index, type_: plain) is Some(_)
+    || Some(key)
+      == core_key(index: logic.index, module: "numbers", name: "Signed")
+    || Some(key)
+      == core_key(index: logic.index, module: "numbers", name: "Unsigned")
+}
+
 /// The definition of the type a key names, when it is a type definition.
 pub fn type_definition_of(index: Index, key: Key) -> Definition? {
   match entry_of(index, key) {

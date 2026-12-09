@@ -149,6 +149,8 @@ use verification.smt.logic_sorts.{
   find_logic_keys,
   sort_of,
   machine_integer,
+  has_parts,
+  is_integer_type,
   integer_range,
   whole_constructor,
   type_definition_of,
@@ -177,6 +179,16 @@ pub type Walk = {
   pub code: String,
   pub stamp: String,
   pub ends_plainly: Dict[String, Bool],
+  /// The list each loop item of the definition being walked was taken from: the item is a part of the list.
+  pub items: Dict[Int, Int],
+  /// Whether a function is in a group of mutually recursive functions, by key text.
+  pub in_group: Dict[String, Bool],
+  /// The callees a function passes its measured parameters to unchanged, by key text (SPEC.md 8.3).
+  pub same_size_callees: Dict[String, []String],
+  /// Whether a type, by key text, reaches a type that holds itself, through the types its definition names.
+  pub bears_tree: Dict[String, Bool],
+  /// The rank of each function in its group's order, by key text: how many functions it reaches by calls that pass its measured parameters unchanged.
+  pub group_ranks: Dict[String, Int],
   pub relied_on: []String,
   pub first_of_definition: Int,
   pub made_unknowns: Int,
@@ -283,6 +295,11 @@ pub fn start_walk(packages: []Package, hashing: Bool) -> Walk {
     code: no_hash(),
     stamp: no_hash(),
     ends_plainly: Dict {},
+    items: Dict {},
+    in_group: Dict {},
+    same_size_callees: Dict {},
+    bears_tree: Dict {},
+    group_ranks: Dict {},
     relied_on: [],
     first_of_definition: 0,
     made_unknowns: 0,
@@ -2556,21 +2573,34 @@ fn eval_call(
     match frame.own {
       Some(own) => if key_text(Key { module: own.module, id: own.function.id })
         == name {
-        state_decrease(mut walk, frame, own, signature, layout, callee, node)
+        if in_group(mut walk, key: name) {
+          state_group_self_decrease(
+            mut walk,
+            frame,
+            own,
+            signature,
+            layout,
+            callee,
+            node,
+          )
+        } else {
+          state_decrease(mut walk, frame, own, signature, layout, callee, node)
+        }
       } else if frame.depth == 0
         && leads_to(
           mut walk,
           from: name,
           to: key_text(Key { module: own.module, id: own.function.id }),
         ) {
-        callee_name := name_of(index: walk.logic.index, key: definition)
-        oblige_constant(
+        state_group_decrease(
           mut walk,
           frame,
-          kind: Terminates,
+          own,
+          placed,
+          signature,
+          layout,
+          callee,
           node,
-          holds_: false,
-          blocked: f"`{callee_name}` calls back here: no measure is read across functions",
         )
       },
       None => (),
@@ -3000,6 +3030,11 @@ fn is_part_of(walk: Walk, part, whole: Int) -> Bool
   if !smt_terms.has_term(terms: walk.logic.terms, id: part) {
     return false
   }
+  match walk.items.get(part) {
+    Some(list) => return list == whole
+      || 0 <= list < part && is_part_of(walk, part: list, whole),
+    None => (),
+  }
   match walk.logic.terms.nodes[part].form {
     Apply { operator, arguments } => match operator {
       smt_terms.FieldOf { .. } => match arguments.first() {
@@ -3010,6 +3045,682 @@ fn is_part_of(walk: Walk, part, whole: Int) -> Bool
       _ => false,
     },
     _ => false,
+  }
+}
+
+/// The root among `roots` that a term is, or is a part of (a field, at any depth, or an item of a list), with the steps from that root down to it, the root's first: `Case.field` for a field, the empty text for an item.
+fn path_from(walk: Walk, part: Int, roots: []Int) -> (usize, []String)?
+  decreases part {
+  mut place: usize = 0
+  for root in roots {
+    if root == part {
+      return Some((place, []))
+    }
+    place += 1
+  }
+  if part < 0 || !smt_terms.has_term(terms: walk.logic.terms, id: part) {
+    return None
+  }
+  match walk.items.get(part) {
+    Some(list) => return if 0 <= list < part {
+      match path_from(walk, part: list, roots) {
+        Some((root, steps)) => (root, steps + [""]),
+        None => None,
+      }
+    } else {
+      None
+    },
+    None => (),
+  }
+  match walk.logic.terms.nodes[part].form {
+    Apply { operator, arguments } => match operator {
+      smt_terms.FieldOf { constructor, field, .. } => match arguments.first() {
+        Some(inner) => if 0 <= inner < part {
+          match path_from(walk, part: inner, roots) {
+            Some((root, steps)) => (root, steps + [f"{constructor}.{field}"]),
+            None => None,
+          }
+        } else {
+          None
+        },
+        None => None,
+      },
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
+/// Whether two paths from one root reach parts that lie apart: they first differ at two fields. A path that is a prefix of the other, or that first differs at an item, may reach the same part.
+fn lie_apart(left, right: []String) -> Bool {
+  mut place: usize = 0
+  while place < left.len() && place < right.len()
+    decreases left.len() - place {
+    if left[place] != right[place] {
+      return left[place] != "" && right[place] != ""
+    }
+    place += 1
+  }
+  false
+}
+
+/// How the group measure (SPEC.md 8.3), the sum of the sizes of a function's measured parameters, changes from a caller's start (`wholes`) to its call (`given`). Each given value is a whole or a part of one; parts of one whole lie apart, and a whole given unchanged is the only value given from it. A size is at least one, and the parts of a value that lie apart are smaller than it together.
+type SizeChange =
+  | Smaller
+  | Unchanged
+  | NotSmaller
+
+/// How the sum of the sizes of `given` compares with that of `wholes`, by the paths from the wholes to the given values alone.
+fn size_change(walk: Walk, wholes, given: []Int) -> SizeChange {
+  mut paths: [](usize, []String) = []
+  for value in given {
+    match path_from(walk, part: value, roots: wholes) {
+      Some(found) => mut paths.push(found),
+      None => return NotSmaller,
+    }
+  }
+  mut used: []usize = []
+  mut any_part := false
+  mut place: usize = 0
+  for (root, steps) in paths {
+    if steps.len() > 0 {
+      any_part = true
+    }
+    mut earlier: usize = 0
+    while earlier < place
+      decreases place - earlier {
+      (other_root, other_steps) := paths[earlier]
+      if other_root == root && !lie_apart(left: steps, right: other_steps) {
+        return NotSmaller
+      }
+      earlier += 1
+    }
+    if !used.contains(root) {
+      mut used.push(root)
+    }
+    place += 1
+  }
+  if any_part || used.len() < wholes.len() {
+    Smaller
+  } else {
+    Unchanged
+  }
+}
+
+/// The parameters a function's group measure counts (SPEC.md 8.3): those taken plainly whose type has parts. Its measure is the sum of their sizes, unless it states a `decreases`.
+fn measured_parameters(mut walk: Walk, signature: Signature) -> []usize {
+  mut found: []usize = []
+  mut place: usize = 0
+  for parameter in signature.parameters {
+    if parameter.mode != Mutable
+      && parameter.mode != tree.Capability
+      && has_parts(logic: walk.logic, type_: parameter.type_)
+      && bears_tree(mut walk, type_: parameter.type_) {
+      mut found.push(place)
+    }
+    place += 1
+  }
+  found
+}
+
+/// Whether a type reaches a type that holds itself (a tree), through the types its definition names: a parameter of such a type carries the parts a group's recursion goes down.
+fn bears_tree(mut walk: Walk, type_: Expression) -> Bool {
+  mut named: []Key = []
+  keys_named(node: ExpressionNode(type_), found: mut named)
+  for key in named {
+    if reaches_tree(mut walk, key) {
+      return true
+    }
+  }
+  false
+}
+
+/// Adds the keys of the types named at and below `node`.
+fn keys_named(node: Node, mut found: []Key) {
+  match node {
+    ExpressionNode(expression) => match expression.form {
+      Global { key } => if !found.contains(key) {
+        mut found.push(key)
+      },
+      _ => (),
+    },
+    _ => (),
+  }
+  for child in children(node) {
+    keys_named(node: child, mut found)
+  }
+}
+
+/// The keys of the types a type definition's value names: its fields', its cases' and its arguments' types. For a case of a sum, its sum.
+fn keys_of_definition(walk: Walk, key: Key) -> []Key {
+  mut found: []Key = []
+  match entry_of(index: walk.logic.index, key) {
+    Some(lower_index.TypeEntry { definition, .. }) => match definition.form {
+      TypeDefinition { value, .. } => keys_named(
+        node: ExpressionNode(value),
+        mut found,
+      ),
+      _ => (),
+    },
+    Some(lower_index.MemberEntry { module, owner, .. }) => mut found.push(
+      Key { module, id: owner.id },
+    ),
+    _ => (),
+  }
+  found
+}
+
+/// Whether a type, by its key, reaches a type that reaches itself.
+fn reaches_tree(mut walk: Walk, key: Key) -> Bool {
+  text := key_text(key)
+  match walk.bears_tree.get(text) {
+    Some(known) => return known,
+    None => (),
+  }
+  reached := types_reached(walk, from: key)
+  mut found := false
+  for other in reached {
+    if !found && types_reached(walk, from: other).contains(other) {
+      found = true
+    }
+  }
+  mut walk.bears_tree.insert(key: text, value: found)
+  found
+}
+
+/// The types reached from a type's key through the types each definition names, the type itself among them only when it reaches itself.
+fn types_reached(walk: Walk, from: Key) -> []Key {
+  mut reached: []Key = []
+  mut waiting := keys_of_definition(walk, key: from)
+  while waiting.len() > 0 {
+    next := mut waiting.pop() or { break }
+    if reached.contains(next) {
+      continue
+    }
+    mut reached.push(next)
+    for named in keys_of_definition(walk, key: next) {
+      mut waiting.push(named)
+    }
+  }
+  reached
+}
+
+/// Whether a function states a `decreases`.
+fn states_decreases(signature: Signature) -> Bool {
+  signature.contracts.any(clause -> clause.form is Decreases { .. })
+}
+
+/// A function's group measure when it is an integer (SPEC.md 8.3): its written `decreases`, or, with no measured parameter, its first integer parameter taken plainly.
+type IntegerMeasure =
+  | WrittenMeasure { place: usize, measure: Expression }
+  | CountedParameter { place: usize }
+
+/// Whether a function's group measure is an integer: it states a `decreases`, or has no measured parameter and an integer one.
+fn measures_by_integer(mut walk: Walk, signature: Signature) -> Bool {
+  states_decreases(signature)
+    || measured_parameters(mut walk, signature).len() == 0
+      && counted_parameter(mut walk, signature) is Some(_)
+}
+
+/// A function's first integer parameter taken plainly.
+fn counted_parameter(mut walk: Walk, signature: Signature) -> usize? {
+  mut place: usize = 0
+  for parameter in signature.parameters {
+    if parameter.mode != Mutable
+      && parameter.mode != tree.Capability
+      && is_integer_type(logic: walk.logic, type_: parameter.type_) {
+      return place
+    }
+    place += 1
+  }
+  None
+}
+
+/// A function's integer group measure. None when it has none, or states a `decreases` of several measures.
+fn integer_measure(mut walk: Walk, signature: Signature) -> IntegerMeasure? {
+  mut place: usize = 0
+  for clause in signature.contracts {
+    match clause.form {
+      Decreases { measures } => return if measures.len() == 1 {
+        WrittenMeasure { place, measure: measures[0] }
+      } else {
+        None
+      },
+      _ => (),
+    }
+    place += 1
+  }
+  if measured_parameters(mut walk, signature).len() > 0 {
+    return None
+  }
+  match counted_parameter(mut walk, signature) {
+    Some(counted) => CountedParameter { place: counted },
+    None => None,
+  }
+}
+
+/// The value of an integer measure in a frame whose terms of the function's parameters are `frame.env`, a term of the logic. None when a part is missing.
+fn integer_measure_value(
+  mut walk: Walk,
+  mut frame: Frame,
+  layout: Layout,
+  measure: IntegerMeasure,
+) -> Int? {
+  match measure {
+    WrittenMeasure { place, measure: written } => if place
+      < layout.contracts.len() {
+      eval(
+        mut walk,
+        mut frame,
+        expression: written,
+        start: layout.contracts[place],
+      )
+    } else {
+      None
+    },
+    CountedParameter { place } => if place < layout.parameters.len() {
+      frame.env.get(layout.parameters[place])
+    } else {
+      None
+    },
+  }
+}
+
+/// The values of the measured parameters at the indexes `places`, from a function's terms of its parameters. None when one is missing.
+fn measured_values(
+  values: Dict[Int, Int],
+  layout: Layout,
+  places: []usize,
+) -> ([]Int)? {
+  mut found: []Int = []
+  for place in places {
+    if place >= layout.parameters.len() {
+      return None
+    }
+    match values.get(layout.parameters[place]) {
+      Some(value) => mut found.push(value),
+      None => return None,
+    }
+  }
+  found
+}
+
+/// Whether a function calls a function other than itself that calls back to it: it is in a group of mutually recursive functions.
+fn in_group(mut walk: Walk, key: String) -> Bool {
+  match walk.in_group.get(key) {
+    Some(known) => return known,
+    None => (),
+  }
+  mut found := false
+  match walk.places.get(key) {
+    Some(placed) => {
+      for callee in static_callees(placed) {
+        if !found
+          && callee != key
+          && leads_to(mut walk, from: callee, to: key) {
+          found = true
+        }
+      }
+    },
+    None => (),
+  }
+  mut walk.in_group.insert(key, value: found)
+  found
+}
+
+/// Adds each call by name at and below `node`, with its callee's key text and its arguments.
+fn static_calls(node: Node, mut found: [](String, []Argument)) {
+  match node {
+    ExpressionNode(expression) => match expression.form {
+      Call { target, arguments } => match target {
+        Static { definition, .. } => mut found.push(
+          (key_text(definition), arguments),
+        ),
+        _ => (),
+      },
+      _ => (),
+    },
+    _ => (),
+  }
+  for child in children(node) {
+    static_calls(node: child, mut found)
+  }
+}
+
+/// The functions a function calls with each of their measured parameters given one of its own measured parameters, as written: calls that may leave the group measure unchanged. None for a function that states a `decreases`.
+fn same_size_callees(mut walk: Walk, key: String) -> []String {
+  match walk.same_size_callees.get(key) {
+    Some(known) => return known,
+    None => (),
+  }
+  mut found: []String = []
+  match walk.places.get(key) {
+    Some(placed) => match signature_of(placed.function) {
+      Some(signature) => if !measures_by_integer(mut walk, signature) {
+        layout := layout_of(placed)
+        mut own: []Int = []
+        for place in measured_parameters(mut walk, signature) {
+          if place < layout.parameters.len() {
+            mut own.push(layout.parameters[place])
+          }
+        }
+        mut calls: [](String, []Argument) = []
+        match signature.body {
+          Some(body) => static_calls(
+            node: ExpressionNode(body),
+            found: mut calls,
+          ),
+          None => (),
+        }
+        for (callee_key, arguments) in calls {
+          if !found.contains(callee_key)
+            && passes_unchanged(mut walk, callee_key, arguments, own) {
+            mut found.push(callee_key)
+          }
+        }
+      },
+      None => (),
+    },
+    None => (),
+  }
+  mut walk.same_size_callees.insert(key, value: found)
+  found
+}
+
+/// Whether a call gives each measured parameter of its callee a different one of `own`, the binders of the caller's measured parameters, and gives them all.
+fn passes_unchanged(
+  mut walk: Walk,
+  callee_key: String,
+  arguments: []Argument,
+  own: []Int,
+) -> Bool {
+  placed := walk.places.get(callee_key) or { return false }
+  signature := signature_of(placed.function) or { return false }
+  if measures_by_integer(mut walk, signature) {
+    return false
+  }
+  measured := measured_parameters(mut walk, signature)
+  if measured.len() != own.len() {
+    return false
+  }
+  mut taken: []Int = []
+  for place in measured {
+    id := signature.parameters[place].id or { return false }
+    mut passed: Int? = None
+    for argument in arguments {
+      if argument.parameter.id == id {
+        match argument.value.form {
+          Local { binder } => {
+            passed = Some(binder.to_int())
+          },
+          _ => (),
+        }
+      }
+    }
+    match passed {
+      Some(binder) => if own.contains(binder) && !taken.contains(binder) {
+        mut taken.push(binder)
+      } else {
+        return false
+      },
+      None => return false,
+    }
+  }
+  true
+}
+
+/// A function's rank in its group's order (SPEC.md 8.3): how many functions it reaches by calls that pass its measured parameters unchanged. A call that leaves the sizes unchanged goes down when its callee's rank is lower.
+fn group_rank(mut walk: Walk, key: String) -> Int where it >= 0 {
+  match walk.group_ranks.get(key) {
+    Some(known) => return known,
+    None => (),
+  }
+  mut waiting := same_size_callees(mut walk, key)
+  mut seen: Set[String] = Set {}
+  while waiting.len() > 0 {
+    next := mut waiting.pop() or break
+    if seen.contains(next) {
+      continue
+    }
+    mut seen.insert(next)
+    for callee in same_size_callees(mut walk, key: next) {
+      mut waiting.push(callee)
+    }
+  }
+  rank := seen.len().to_int()
+  mut walk.group_ranks.insert(key, value: rank)
+  rank
+}
+
+/// That an integer measure goes down from `start` at a call to `after`, staying at least zero; with `lower` (the callee lower in the group's order) staying the same is enough.
+fn integer_decrease(mut walk: Walk, after, start: Int, lower: Bool) -> Int {
+  zero := integer(terms: mut walk.logic.terms, value: 0)
+  down := apply(
+    terms: mut walk.logic.terms,
+    operator: smt_terms.Less,
+    arguments: [after, start],
+  ) except walk.no
+  bounded := apply(
+    terms: mut walk.logic.terms,
+    operator: smt_terms.LessEqual,
+    arguments: [zero, start],
+  ) except walk.no
+  measured := both(mut walk, left: down, right: bounded)
+  if !lower {
+    return measured
+  }
+  same := apply(
+    terms: mut walk.logic.terms,
+    operator: smt_terms.Equal,
+    arguments: [after, start],
+  ) except walk.no
+  apply(
+    terms: mut walk.logic.terms,
+    operator: smt_terms.Or,
+    arguments: [measured, same],
+  ) except walk.no
+}
+
+/// States that a call of a function in the group of the one being walked (one that calls back to it) comes nearer the group's end (SPEC.md 8.3): the callee's measure is below the caller's at its start, or the same with the callee lower in the group's order. Each function's measure is its written `decreases`, else the sum of the sizes of its measured parameters; a group measures by one kind or the other.
+fn state_group_decrease(
+  mut walk: Walk,
+  frame: Frame,
+  own, placed: Placed,
+  signature: Signature,
+  layout: Layout,
+  callee: Frame,
+  node: usize?,
+) {
+  callee_name := name_of(
+    index: walk.logic.index,
+    key: Key { module: placed.module, id: placed.function.id },
+  )
+  own_signature := signature_of(own.function) or {
+    oblige_constant(
+      mut walk,
+      frame,
+      kind: Terminates,
+      node,
+      holds_: false,
+      blocked: "the function's signature was not found",
+    )
+    return
+  }
+  own_layout := layout_of(own)
+  lower := group_rank(
+    mut walk,
+    key: key_text(Key { module: placed.module, id: placed.function.id }),
+  )
+    < group_rank(
+      mut walk,
+      key: key_text(Key { module: own.module, id: own.function.id }),
+    )
+  own_by_integer := measures_by_integer(mut walk, signature: own_signature)
+  if own_by_integer || measures_by_integer(mut walk, signature) {
+    own_integer := integer_measure(mut walk, signature: own_signature)
+    callee_integer := integer_measure(mut walk, signature)
+    match (own_integer, callee_integer) {
+      (Some(own_measure), Some(measure)) => if own_by_integer
+        && measures_by_integer(mut walk, signature) {
+        mut reader := callee
+        mut start := Frame { ...frame, env: frame.before, emit: false }
+        match (
+          integer_measure_value(mut walk, frame: mut reader, layout, measure),
+          integer_measure_value(
+            mut walk,
+            frame: mut start,
+            layout: own_layout,
+            measure: own_measure,
+          ),
+        ) {
+          (Some(after), Some(start_value)) => {
+            goal := integer_decrease(mut walk, after, start: start_value, lower)
+            oblige(mut walk, frame, kind: Terminates, node, goal, blocked: None)
+            return
+          },
+          _ => (),
+        }
+      },
+      _ => (),
+    }
+    oblige_constant(
+      mut walk,
+      frame,
+      kind: Terminates,
+      node,
+      holds_: false,
+      blocked: f"`{callee_name}` calls back here: the functions of a group measure alike, each by one integer (a `decreases`, or its first integer parameter) or each by its parameters' sizes",
+    )
+    return
+  }
+  wholes := measured_values(
+    values: frame.before,
+    layout: own_layout,
+    places: measured_parameters(mut walk, signature: own_signature),
+  )
+  given := measured_values(
+    values: callee.env,
+    layout,
+    places: measured_parameters(mut walk, signature),
+  )
+  change := match (wholes, given) {
+    (Some(start_sizes), Some(call_sizes)) => size_change(
+      walk,
+      wholes: start_sizes,
+      given: call_sizes,
+    ),
+    _ => NotSmaller,
+  }
+  match change {
+    Smaller => oblige_constant(
+      mut walk,
+      frame,
+      kind: Terminates,
+      node,
+      holds_: true,
+      blocked: None,
+    ),
+    Unchanged => oblige_constant(
+      mut walk,
+      frame,
+      kind: Terminates,
+      node,
+      holds_: lower,
+      blocked: if lower {
+        None
+      } else {
+        f"`{callee_name}` calls back here with its parameters' sizes unchanged, and is not lower in the group's order"
+      },
+    ),
+    NotSmaller => oblige_constant(
+      mut walk,
+      frame,
+      kind: Terminates,
+      node,
+      holds_: false,
+      blocked: f"`{callee_name}` calls back here: the sizes of the parameters with parts do not go down",
+    ),
+  }
+}
+
+/// States that a call of the function being walked, itself in a group of mutually recursive functions, comes nearer its end (SPEC.md 8.3): the group measure goes down, or stays and its own measure goes down (`state_decrease`).
+fn state_group_self_decrease(
+  mut walk: Walk,
+  frame: Frame,
+  own: Placed,
+  signature: Signature,
+  layout: Layout,
+  callee: Frame,
+  node: usize?,
+) {
+  if states_decreases(signature) {
+    state_decrease(mut walk, frame, own, signature, layout, callee, node)
+    return
+  }
+  if measures_by_integer(mut walk, signature) {
+    mut goal := walk.no
+    match integer_measure(mut walk, signature) {
+      Some(measure) => {
+        mut reader := callee
+        mut start := Frame { ...frame, env: frame.before, emit: false }
+        match (
+          integer_measure_value(mut walk, frame: mut reader, layout, measure),
+          integer_measure_value(mut walk, frame: mut start, layout, measure),
+        ) {
+          (Some(after), Some(start_value)) => {
+            goal = integer_decrease(
+              mut walk,
+              after,
+              start: start_value,
+              lower: false,
+            )
+          },
+          _ => (),
+        }
+      },
+      None => (),
+    }
+    oblige(mut walk, frame, kind: Terminates, node, goal, blocked: None)
+    return
+  }
+  measured := measured_parameters(mut walk, signature)
+  change := match (
+    measured_values(values: frame.before, layout, places: measured),
+    measured_values(values: callee.env, layout, places: measured),
+  ) {
+    (Some(start_sizes), Some(call_sizes)) => size_change(
+      walk,
+      wholes: start_sizes,
+      given: call_sizes,
+    ),
+    _ => NotSmaller,
+  }
+  match change {
+    Smaller => oblige_constant(
+      mut walk,
+      frame,
+      kind: Terminates,
+      node,
+      holds_: true,
+      blocked: None,
+    ),
+    Unchanged => state_decrease(
+      mut walk,
+      frame,
+      own,
+      signature,
+      layout,
+      callee,
+      node,
+    ),
+    NotSmaller => oblige_constant(
+      mut walk,
+      frame,
+      kind: Terminates,
+      node,
+      holds_: false,
+      blocked: "the sizes of the parameters with parts do not go down, in a function of a group of mutually recursive functions",
+    ),
   }
 }
 
@@ -4469,6 +5180,7 @@ fn take_item_facts(
       take_fact(mut walk, mut frame, origin, stamp: code, term: low)
       take_fact(mut walk, mut frame, origin, stamp: code, term: high)
       take_fact(mut walk, mut frame, origin, stamp: code, term: same)
+      mut walk.items.insert(key: item, value: iterated)
     },
     DatatypeSort { name: datatype } => {
       inclusive := datatype.starts_with(walk.logic.range_inclusive_name)
@@ -4705,6 +5417,7 @@ pub fn walk_function(mut walk: Walk, placed: Placed) {
   walk.yes = boolean(terms: mut fresh_terms, value: true)
   walk.no = boolean(terms: mut fresh_terms, value: false)
   walk.logic.terms = fresh_terms
+  walk.items = Dict {}
   walk.stated = []
   walk.gaps = Dict {}
   first := 0
