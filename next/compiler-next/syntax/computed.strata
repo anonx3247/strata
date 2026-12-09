@@ -1,0 +1,158 @@
+//! The arithmetic of a `where` over value parameters (SPEC.md 6.7) on the stored tree: elaboration and lowering each give it the values and names they read their own way.
+
+use syntax.tree.{
+  Expression,
+  Key,
+  Integer,
+  Small,
+  It,
+  Local,
+  Global,
+  And,
+  Or,
+  Not,
+  Implies,
+  Iff,
+  Call,
+  Target,
+}
+
+/// The integer an expression computes to, a truth value as 1 or 0: integer literals, `it`, value parameters, atoms, the operators `+ - * / % ** == != < <= > >=` and `&& || ! ==> <=>`; None for any other expression. With the value of each value parameter by its binder (`value_of`), the truth value of an atom (`atom_value`) and the name of a call's method (`method_of`) given: a stage that reads the stored tree its own way computes a `where` with the same arithmetic.
+pub fn computed_by(
+  expression: Expression,
+  it_value: Int,
+  value_of: (usize) -> Int?,
+  atom_value: (Key) -> Int?,
+  method_of: (Target) -> String?,
+) -> Int? {
+  match expression.form {
+    Integer { value: Small(number) } => number,
+    It => it_value,
+    Local { binder } => value_of(binder),
+    Global { key } => atom_value(key),
+    And { left, right } => truth(
+      computed_by(expression: left, it_value, value_of, atom_value, method_of)?
+        != 0
+        && computed_by(
+          expression: right,
+          it_value,
+          value_of,
+          atom_value,
+          method_of,
+        )?
+          != 0,
+    ),
+    Or { left, right } => truth(
+      computed_by(expression: left, it_value, value_of, atom_value, method_of)?
+        != 0
+        || computed_by(
+          expression: right,
+          it_value,
+          value_of,
+          atom_value,
+          method_of,
+        )?
+          != 0,
+    ),
+    Implies { left, right } => truth(
+      computed_by(expression: left, it_value, value_of, atom_value, method_of)?
+        == 0
+        || computed_by(
+          expression: right,
+          it_value,
+          value_of,
+          atom_value,
+          method_of,
+        )?
+          != 0,
+    ),
+    Iff { left, right } => truth(
+      (computed_by(expression: left, it_value, value_of, atom_value, method_of)?
+        != 0)
+        == (computed_by(
+          expression: right,
+          it_value,
+          value_of,
+          atom_value,
+          method_of,
+        )?
+          != 0),
+    ),
+    Not { value } => truth(
+      computed_by(expression: value, it_value, value_of, atom_value, method_of)?
+        == 0,
+    ),
+    Call { target, arguments } => {
+      name := method_of(target)?
+      first := match arguments.get(0) {
+        Some(argument) => computed_by(
+          expression: argument.value,
+          it_value,
+          value_of,
+          atom_value,
+          method_of,
+        )?,
+        None => return None,
+      }
+      if arguments.len() == 1 {
+        return if name == "neg" {
+          -first
+        } else {
+          None
+        }
+      }
+      second := match arguments.get(1) {
+        Some(argument) => computed_by(
+          expression: argument.value,
+          it_value,
+          value_of,
+          atom_value,
+          method_of,
+        )?,
+        None => return None,
+      }
+      operation(name, first, second)
+    },
+    _ => None,
+  }
+}
+
+/// A binary operator's method, by name, on two integers.
+fn operation(name: String, first, second: Int) -> Int? {
+  if name == "add" {
+    first + second
+  } else if name == "sub" {
+    first - second
+  } else if name == "mul" {
+    first * second
+  } else if name == "div" && second != 0 {
+    first / second
+  } else if name == "rem" && second != 0 {
+    first % second
+  } else if name == "pow" && second >= 0 && second <= 256 {
+    first ** second
+  } else if name == "eq" {
+    truth(first == second)
+  } else if name == "ne" {
+    truth(first != second)
+  } else if name == "lt" {
+    truth(first < second)
+  } else if name == "le" {
+    truth(first <= second)
+  } else if name == "gt" {
+    truth(first > second)
+  } else if name == "ge" {
+    truth(first >= second)
+  } else {
+    None
+  }
+}
+
+
+fn truth(_condition: Bool) -> Int {
+  if _condition {
+    1
+  } else {
+    0
+  }
+}

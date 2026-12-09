@@ -22,6 +22,7 @@ use backend.mir.{
   Same,
   ReturnValue,
   Replace,
+  Extend,
   Nothing,
   Unreachable,
   IntegerConstant,
@@ -127,7 +128,7 @@ pub fn emit(
   defines
 }
 
-/// Says a value the open block defines is of the type `type_`, where it was taken for a word: a call's result, a slot's value or a load whose type the caller knows. A slot read gets the type too.
+/// Says a value the open block defines is of the type `type_`, where it was taken for a word: a call's result, a slot's value or a load whose type the caller knows. A slot read gets the type too, and a word seen as a wide integer (`Same`) is extended by its sign.
 pub fn retype(mut b: Builder, value: ValueIndex, type_: ValueType) {
   if value_type(b, value) == type_ {
     return
@@ -141,13 +142,15 @@ pub fn retype(mut b: Builder, value: ValueIndex, type_: ValueType) {
         },
         _ => {},
       }
-      mut instructions.push(
-        Instruction {
-          defines: value,
-          gives: type_,
-          operation: instruction.operation,
+      operation := match instruction.operation {
+        Same(word) => if type_ == Wide && value_type(b, value: word) == Word {
+          Extend { value: word, signed: true }
+        } else {
+          instruction.operation
         },
-      )
+        _ => instruction.operation,
+      }
+      mut instructions.push(Instruction { defines: value, gives: type_, operation })
       mut b.types.insert(key: value, value: type_)
     } else {
       mut instructions.push(instruction)

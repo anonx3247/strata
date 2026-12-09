@@ -1015,13 +1015,42 @@ pub fn first_misfit(_program: Program) -> String? {
   signatures := signatures_of(_program)
   for function in _program.functions {
     if !fits_among(program: _program, signatures, function) {
-      return function.name
+      return function.name + misfit_place(program: _program, signatures, function)
     }
     if !counts_balance(owning, keeping, routine: function) {
       return function.name + " (its counts do not balance)"
     }
   }
   None
+}
+
+/// Where a routine that does not fit first fails: ", at v<n>" for an instruction, ", at the end of b<n>" for a block's end; nothing for a routine with no block or a value defined twice.
+fn misfit_place(
+  program: Program,
+  signatures: Dict[String, Signature],
+  function: Routine,
+) -> String {
+  mut block_index: usize = 0
+  for block in function.blocks {
+    mut defined: Dict[ValueIndex, ValueType] = Dict {}
+    for instruction in block.instructions {
+      if !instruction_fits(
+        program,
+        signatures,
+        function,
+        defined,
+        instruction,
+      ) {
+        return f", at v{instruction.defines.value}"
+      }
+      mut defined.insert(key: instruction.defines, value: instruction.gives)
+    }
+    if !end_fits(function, defined, end: block.end) {
+      return f", at the end of b{block_index}"
+    }
+    block_index += 1
+  }
+  ""
 }
 
 /// The names a routine calls or takes the address of.
