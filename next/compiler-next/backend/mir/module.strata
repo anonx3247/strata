@@ -1232,6 +1232,57 @@ pub type OverflowOperator =
   | SubtractOverflows
   | MultiplyOverflows
 
+/// The blocks with each integer constant taken for a word and written to a slot of another integer type, such as the placeholder value of an arm that returned, given the slot's type.
+fn with_constants_typed_by_slots(
+  blocks: []BasicBlock,
+  slot_types: Dict[SlotIndex, ValueType],
+  types: Dict[ValueIndex, ValueType],
+) -> []BasicBlock {
+  mut wanted: Dict[ValueIndex, ValueType] = Dict {}
+  for block in blocks {
+    for instruction in block.instructions {
+      written := match instruction.operation {
+        WriteSlot { slot, value } => Some((slot, value)),
+        SwapSlot { slot, value } => Some((slot, value)),
+        _ => None,
+      }
+      match written {
+        Some((slot, value)) => {
+          held := slot_types.get(slot) or Word
+          if held != Word
+            && is_integer_type(held)
+            && type_in(types, value) == Word {
+            mut wanted.insert(key: value, value: held)
+          }
+        },
+        None => {},
+      }
+    }
+  }
+  if wanted.len() == 0 {
+    return blocks
+  }
+  mut settled: []BasicBlock = []
+  for block in blocks {
+    mut instructions: []Instruction = []
+    for instruction in block.instructions {
+      mut gives := instruction.gives
+      if instruction.operation is IntegerConstant(_) {
+        gives = wanted.get(instruction.defines) or gives
+      }
+      mut instructions.push(
+        Instruction {
+          defines: instruction.defines,
+          gives,
+          operation: instruction.operation,
+        },
+      )
+    }
+    mut settled.push(BasicBlock { instructions, end: block.end })
+  }
+  settled
+}
+
 /// The type a value of a routine has, by `types` (each value that is not a word).
 fn type_in(types: Dict[ValueIndex, ValueType], value: ValueIndex) -> ValueType {
   types.get(value) or Word
@@ -1298,6 +1349,7 @@ fn settled_routine(
     }
     blocks = settled_blocks
   }
+  blocks = with_constants_typed_by_slots(blocks, slot_types, types)
   mut result := routine.result
   for block in blocks {
     match block.end {
