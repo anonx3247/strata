@@ -99,6 +99,7 @@ use syntax.tree.{
   Old,
   Mock,
 }
+use parallel.spread.spread
 use syntax.program.{Package, Problem}
 use storage.hashes.definitions_hash
 use bytes.sha256.hexadecimal
@@ -118,6 +119,8 @@ use backend.mir.{
   BlockIndex,
   Program,
   Routine,
+  BasicBlock,
+  Instruction,
   ForeignFunction,
   Crossing,
   CScalar,
@@ -453,20 +456,37 @@ type Lowering = {
   released: Dict[String, Expression],
   /// The payload types, by `type_key`, whose `Some` is held in a block: some sum of the program holds their `Some` beside another member whose values are blocks.
   boxed: Set[String],
-  /// The first type arguments asked of each operation that ignores them, by the operation's key and their counting class (`shared_arguments`).
-  first_arguments: Dict[String, []Expression] = Dict {},
   /// The payload types found so far whose `Some` was held as the pointer itself in a sum beside another member whose values are blocks: lowering runs again with them boxed.
   confused: Set[String],
   /// The locals of the routine being lowered whose values are known while compiling, by their binders: its parameters of types that exist only while compiling, and what is bound from them.
   known: Dict[usize, KnownValue] = Dict {},
-  /// A number for each list of values known while compiling that names an instance, by the list's text (`value_text`).
-  known_names: Dict[String, usize] = Dict {},
   /// The record definitions, by `key_text`, whose values are blocks that hold their tag: a sum or a contract value of the program holds them, and reads the tag.
   tagged: Set[String],
   /// The record definitions found so far held inline (`inline_record`) where a sum or a contract value reads their tag: lowering runs again with them `tagged`.
   needs_tag: Set[String],
   /// The layouts of the functions of each top-level definition asked so far, by the definition's key.
   layouts: Dict[Key, []FunctionLayout] = Dict {},
+  /// The kinds and release routines the instances lowered before this one found, read along `kinds` and `released`, which hold this instance's own.
+  earlier: Earlier = Earlier { kinds: Dict {}, released: Dict {} },
+  /// The names of the routines instances lowered apart gave: one made by two instances of a wave, as a function value's (`strata$value:`), is kept from the first.
+  made: Set[String] = Set {},
+}
+
+/// What the instances lowered so far found: the kind of each type asked, by its key, and the type each release routine is of.
+type Earlier = { kinds: Dict[String, Kind], released: Dict[String, Expression] }
+
+/// What lowering one instance on its own adds to the program, merged in the instances' order (`merge_lowered`): its routines, with its texts and integers numbered from 0; the C functions it calls and the instances it asks for, in the order it first does; what it found.
+type InstanceLowered = {
+  routines: []Routine,
+  texts: []String,
+  integers: []Int,
+  foreign: []ForeignFunction,
+  pending: []Instance,
+  problems: []Problem,
+  kinds: Dict[String, Kind],
+  released: Dict[String, Expression],
+  confused: Set[String],
+  needs_tag: Set[String],
 }
 
 fn report(mut l: Lowering, message: String) {
@@ -614,7 +634,7 @@ fn released_kind(mut l: Lowering, type_: Expression) -> Kind {
     subject: type_,
     kind: ReleaseInstance { subject: type_ },
   )
-  if !l.released.contains(release) {
+  if released_type(l, release) is None {
     mut l.released.insert(key: release, value: type_)
   }
   Counted { release }
@@ -631,6 +651,14 @@ fn buffer_type(l: Lowering, element: []Expression) -> Expression {
       },
     },
     None => unknown_type(),
+  }
+}
+
+/// The type the release routine `release` is of, when a type asked for it.
+fn released_type(l: Lowering, release: String) -> Expression? {
+  match l.released.get(release) {
+    Some(found) => found,
+    None => l.earlier.released.get(release),
   }
 }
 
@@ -883,6 +911,12 @@ fn kind_of(mut l: Lowering, given: Expression) -> Kind {
   }
   key := type_key(type_)
   match l.kinds.get(key) {
+    Some(found) => {
+      return found
+    },
+    None => {},
+  }
+  match l.earlier.kinds.get(key) {
     Some(found) => {
       return found
     },
@@ -1821,16 +1855,16 @@ fn request_function(
   home: Home,
   arguments: []Expression,
 ) -> String {
-  arguments_ := shared_arguments(mut l, key, home, arguments)
-  name := routine_name(l, key, arguments: arguments_)
+  name := match shared_class(mut l, key, home, arguments) {
+    Some(class) => routine_name(l, key, arguments: [])
+      + "<class "
+      + class
+      + ">",
+    None => routine_name(l, key, arguments),
+  }
   request(
     mut l,
-    instance: Instance {
-      name,
-      home,
-      arguments: arguments_,
-      kind: FunctionInstance,
-    },
+    instance: Instance { name, home, arguments, kind: FunctionInstance },
   )
 }
 
@@ -1895,33 +1929,24 @@ fn counting_class(
   class
 }
 
-/// The type arguments an instance is made for. An operation that ignores its type arguments (`ignores_type_arguments`) is made once per counting class of them (`counting_class`), and one that moves items only (`moves_items_only`) once per release routine of its item type, for the first arguments of that class asked.
-fn shared_arguments(
+/// The class an instance is made for in place of its type arguments, when there are some. An operation that ignores its type arguments (`ignores_type_arguments`) is made once per counting class of them (`counting_class`), and one that moves items only (`moves_items_only`) once per release routine of its item type, for the arguments of the first request of that class.
+fn shared_class(
   mut l: Lowering,
   key: Key,
   home: Home,
   arguments: []Expression,
-) -> []Expression {
+) -> String? {
   if arguments.len() == 0 {
-    return arguments
+    return None
   }
   by_release: Bool = if ignores_type_arguments(l, key, home) {
     false
   } else if moves_items_only(l, key, home) {
     true
   } else {
-    return arguments
+    return None
   }
-  class := key_text(key)
-    + "/"
-    + counting_class(mut l, types: arguments, by_release)
-  match l.first_arguments.get(class) {
-    Some(first) => first,
-    None => {
-      mut l.first_arguments.insert(key: class, value: arguments)
-      arguments
-    },
-  }
+  counting_class(mut l, types: arguments, by_release)
 }
 
 /// Calls the C function `symbol` with the words `values`; through a helper thread when it `waits` (SPEC.md 9.13), the arguments in a block the caller holds meanwhile.
@@ -2143,23 +2168,9 @@ fn free_leaves(mut l: Lowering, mut f: Frame, blocks: []ValueIndex) {
   }
 }
 
-/// The routine calling C through `crossing`: `strata.c.` and its symbol, followed by `.N` when an extern of another signature has that symbol too (two externs of one C function, as `extern c "strlen"` beside `strlen`), the first `N` not taken by a crossing of another signature.
-fn crossing_routine_name(l: Lowering, crossing: Crossing) -> String {
-  base := "strata.c." + crossing.symbol
-  mut candidate := base
-  mut count: usize = 0
-  while count < l.foreign.len() + 1
-    decreases l.foreign.len() + 1 - count {
-    match l.foreign.get(candidate) {
-      Some(existing) => if existing.crossing == Some(crossing) {
-        return candidate
-      },
-      None => return candidate,
-    }
-    count += 1
-    candidate = f"{base}.{count}"
-  }
-  candidate
+/// The routine calling C through `crossing`: `strata.c.`, its symbol and a hash of its signature, so two externs of one C function with other signatures (`extern c "strlen"` beside `strlen`) have routines of their own.
+fn crossing_routine_name(crossing: Crossing) -> String {
+  f"strata.c.{crossing.symbol}.{crossing.hash()}"
 }
 
 /// Calls the extern `symbol` of a package other than core with the words of its parameters (SPEC.md 11.1): a `String` as its bytes' address and length, a `CString` as a NUL-terminated copy (released as any value the call made), an `Option` of a handle as a pointer that may be `NULL`, a `mut` scalar through its slot; then reads the result back: a `CString` copied, a float checked finite, a `Result[T, ForeignError]` built.
@@ -2380,7 +2391,7 @@ fn call_extern(
     None => None,
   }
   crossing := Crossing { symbol, parameters: passings, result: passing }
-  routine_name := crossing_routine_name(l, crossing)
+  routine_name := crossing_routine_name(crossing)
   if !l.foreign.contains(routine_name) {
     mut word_types: []ValueType = []
     for _ in words {
@@ -4551,23 +4562,20 @@ fn known_value(
   }
 }
 
-/// The name of a function's instance for values known while compiling, beside its type arguments: one number per list of values.
+/// The name of a function's instance for values known while compiling, beside its type arguments: the values written out, with `%`, `"` and `\` as `%25`, `%22` and `%5C`, as a name holds no `"` and no `\`.
 fn known_routine_name(
-  mut l: Lowering,
+  l: Lowering,
   key: Key,
   arguments: []Expression,
   values: []KnownValue,
 ) -> String {
   text_ := join(parts: [value_text(value) for value in values], separator: ";")
-  number := match l.known_names.get(text_) {
-    Some(found) => found,
-    None => {
-      count := l.known_names.len()
-      mut l.known_names.insert(key: text_, value: count)
-      count
-    },
-  }
-  routine_name(l, key, arguments) + f"$known{number}"
+  backslash := String.from_code_point(92) or ""
+  escaped := text_.replace(old_: "%", new: "%25").replace(
+    old_: "\"",
+    new: "%22",
+  ).replace(old_: backslash, new: "%5C")
+  routine_name(l, key, arguments) + "$known<" + escaped + ">"
 }
 
 /// An `if` whose condition is known while compiling: only the branch taken is compiled (SPEC.md 6.7). `None`, with nothing lowered, when the condition is not known.
@@ -5842,7 +5850,7 @@ fn copy_routine(mut l: Lowering, release: String) -> String {
     declare_foreign(mut l, symbol: "strata_resource_copy", parameters: 1)
     return "strata_resource_copy"
   }
-  match l.released.get(release) {
+  match released_type(l, release) {
     Some(subject) => {
       index := l.index
       request_generated(
@@ -5877,7 +5885,7 @@ fn input_walk_routine(mut l: Lowering, release: String) -> String {
     || release == "strata_resource_drop" {
     return leaf
   }
-  match l.released.get(release) {
+  match released_type(l, release) {
     Some(subject) => {
       index := l.index
       request_generated(
@@ -8122,7 +8130,7 @@ fn lower_function_call(
     request_function(mut l, key, home, arguments: type_arguments_given)
   } else {
     known_name := known_routine_name(
-      mut l,
+      l,
       key,
       arguments: type_arguments_given,
       values: known_values,
@@ -10970,77 +10978,213 @@ fn main_key(index: Index, packages: []Package) -> Key? {
 }
 
 /// Lowers every instance asked for, and those they ask for in turn.
+/// Lowers one instance into `_l`: its routines, and what it asks for.
+fn lower_instance(mut _l: Lowering, instance: Instance) {
+  match instance.kind {
+    FunctionInstance => lower_function_instance(l: mut _l, instance),
+    UncheckedInstance => lower_function_instance(l: mut _l, instance),
+    RefinementInstance => lower_refinement_instance(l: mut _l, instance),
+    HashInstance { subject } => lower_hash_instance(
+      l: mut _l,
+      instance,
+      subject,
+    ),
+    OrderInstance { subject } => lower_order_instance(
+      l: mut _l,
+      instance,
+      subject,
+    ),
+    TextInstance { subject, debug } => lower_text_instance(
+      l: mut _l,
+      instance,
+      subject,
+      debug,
+    ),
+    LessInstance { subject } => lower_less_instance(
+      l: mut _l,
+      instance,
+      subject,
+    ),
+    ShowInstance { subject } => lower_show_instance(
+      l: mut _l,
+      instance,
+      subject,
+    ),
+    DynamicInstance { implemented, method } => lower_dynamic_instance(
+      l: mut _l,
+      instance,
+      implemented,
+      method,
+    ),
+    ConstantInstance => lower_constant_instance(l: mut _l, instance),
+    EqualInstance { subject } => lower_equal_instance(
+      l: mut _l,
+      instance,
+      subject,
+    ),
+    ReleaseInstance { subject } => lower_release_instance(
+      l: mut _l,
+      instance,
+      subject,
+    ),
+    UniqueInstance { subject } => lower_unique_instance(
+      l: mut _l,
+      instance,
+      subject,
+    ),
+    CopyInstance { subject } => lower_copy_instance(
+      l: mut _l,
+      instance,
+      subject,
+    ),
+    InputWalkInstance { subject } => lower_input_walk_instance(
+      l: mut _l,
+      instance,
+      subject,
+    ),
+  }
+}
+
+/// Lowers the instances asked for, in waves: each wave's instances lowered apart from what the waves before found, spread over the carriers (`spread`), then merged in their order, which asks for the next wave's in the order lowering them one by one would.
 fn lower_pending(mut _l: Lowering) {
   mut position: usize = 0
   while position < _l.pending.len() {
-    match _l.pending.get(position) {
-      Some(instance) => match instance.kind {
-        FunctionInstance => lower_function_instance(l: mut _l, instance),
-        UncheckedInstance => lower_function_instance(l: mut _l, instance),
-        RefinementInstance => lower_refinement_instance(l: mut _l, instance),
-        HashInstance { subject } => lower_hash_instance(
-          l: mut _l,
-          instance,
-          subject,
-        ),
-        OrderInstance { subject } => lower_order_instance(
-          l: mut _l,
-          instance,
-          subject,
-        ),
-        TextInstance { subject, debug } => lower_text_instance(
-          l: mut _l,
-          instance,
-          subject,
-          debug,
-        ),
-        LessInstance { subject } => lower_less_instance(
-          l: mut _l,
-          instance,
-          subject,
-        ),
-        ShowInstance { subject } => lower_show_instance(
-          l: mut _l,
-          instance,
-          subject,
-        ),
-        DynamicInstance { implemented, method } => lower_dynamic_instance(
-          l: mut _l,
-          instance,
-          implemented,
-          method,
-        ),
-        ConstantInstance => lower_constant_instance(l: mut _l, instance),
-        EqualInstance { subject } => lower_equal_instance(
-          l: mut _l,
-          instance,
-          subject,
-        ),
-        ReleaseInstance { subject } => lower_release_instance(
-          l: mut _l,
-          instance,
-          subject,
-        ),
-        UniqueInstance { subject } => lower_unique_instance(
-          l: mut _l,
-          instance,
-          subject,
-        ),
-        CopyInstance { subject } => lower_copy_instance(
-          l: mut _l,
-          instance,
-          subject,
-        ),
-        InputWalkInstance { subject } => lower_input_walk_instance(
-          l: mut _l,
-          instance,
-          subject,
-        ),
-      },
-      None => {},
+    wave := _l.pending.slice(from: position, to: _l.pending.len())
+    position = _l.pending.len()
+    fold_found(mut _l)
+    context := Lowering {
+      ..._l,
+      routines: [],
+      foreign: Dict {},
+      texts: [],
+      integers: [],
+      requested: Set {},
+      pending: [],
+      problems: [],
+      kinds: Dict {},
+      released: Dict {},
+      confused: Set {},
+      needs_tag: Set {},
+      layouts: Dict {},
+      made: Set {},
     }
-    position += 1
+    for lowered in spread(context, items: wave, work: lower_apart) {
+      merge_lowered(l: mut _l, lowered)
+    }
   }
+  fold_found(mut _l)
+}
+
+/// Moves the kinds and release routines `_l` found into `earlier`.
+fn fold_found(mut _l: Lowering) {
+  for (key, kind) in _l.kinds.items() {
+    if _l.earlier.kinds.get(key) is None {
+      mut _l.earlier.kinds.insert(key, value: kind)
+    }
+  }
+  for (release, type_) in _l.released.items() {
+    if _l.earlier.released.get(release) is None {
+      mut _l.earlier.released.insert(key: release, value: type_)
+    }
+  }
+  _l.kinds = Dict {}
+  _l.released = Dict {}
+}
+
+/// One instance lowered on its own from `context`: what it adds to the program.
+fn lower_apart(
+  context: Lowering,
+  position: usize,
+  instance: Instance,
+) -> InstanceLowered {
+  mut l := context
+  lower_instance(mut l, instance)
+  InstanceLowered {
+    routines: l.routines,
+    texts: l.texts,
+    integers: l.integers,
+    foreign: l.foreign.values(),
+    pending: l.pending,
+    problems: l.problems,
+    kinds: l.kinds,
+    released: l.released,
+    confused: l.confused,
+    needs_tag: l.needs_tag,
+  }
+}
+
+/// Adds what an instance lowered apart gives to the program: its routines with their texts and integers numbered after the program's, the C functions and instances not yet there, in its order.
+fn merge_lowered(mut l: Lowering, lowered: InstanceLowered) {
+  texts := l.texts.len()
+  integers := l.integers.len()
+  for routine in lowered.routines {
+    if !l.made.contains(routine.name) {
+      mut l.made.insert(routine.name)
+      mut l.routines.push(shifted_addresses(routine, texts, integers))
+    }
+  }
+  for text in lowered.texts {
+    mut l.texts.push(text)
+  }
+  for integer in lowered.integers {
+    mut l.integers.push(integer)
+  }
+  for function in lowered.foreign {
+    if !l.foreign.contains(function.name) {
+      mut l.foreign.insert(key: function.name, value: function)
+    }
+  }
+  for instance in lowered.pending {
+    _ := request(mut l, instance)
+  }
+  for problem in lowered.problems {
+    mut l.problems.push(problem)
+  }
+  for (key, kind) in lowered.kinds.items() {
+    if l.earlier.kinds.get(key) is None {
+      mut l.earlier.kinds.insert(key, value: kind)
+    }
+  }
+  for (release, type_) in lowered.released.items() {
+    if l.earlier.released.get(release) is None {
+      mut l.earlier.released.insert(key: release, value: type_)
+    }
+  }
+  l.confused = l.confused.union(lowered.confused)
+  l.needs_tag = l.needs_tag.union(lowered.needs_tag)
+}
+
+/// A routine lowered apart, its texts numbered from `texts` and its integers from `integers`.
+fn shifted_addresses(_routine: Routine, texts, integers: usize) -> Routine {
+  if texts == 0 && integers == 0 {
+    return _routine
+  }
+  mut blocks: []BasicBlock = []
+  for block in _routine.blocks {
+    if block.instructions.any(
+      instruction -> instruction.operation is TextAddress(_)
+        || instruction.operation is IntegerAddress(_),
+    ) {
+      mut moved: []Instruction = []
+      for instruction in block.instructions {
+        mut moved.push(match instruction.operation {
+          TextAddress(at) => Instruction {
+            ...instruction,
+            operation: TextAddress(at + texts),
+          },
+          IntegerAddress(at) => Instruction {
+            ...instruction,
+            operation: IntegerAddress(at + integers),
+          },
+          _ => instruction,
+        })
+      }
+      mut blocks.push(BasicBlock { ...block, instructions: moved })
+    } else {
+      mut blocks.push(block)
+    }
+  }
+  Routine { ..._routine, blocks }
 }
 
 /// The program of stored packages, core first and the program's own package last, in the mid-level IR. Its entry runs `main` and gives its value as the exit code.
@@ -11052,6 +11196,19 @@ pub fn lower_program(
   tagged: Set[String] = Set {},
 ) -> Program ! []Problem {
   index := build_index(packages)
+  frozen (index) {
+    lower_indexed(index, packages, left_out, checks_invariants, boxed, tagged)
+  }
+}
+
+/// `lower_program` over the index of its packages, frozen: the tasks lowering instances read its definitions without counting or copying them (SPEC.md 10.4).
+fn lower_indexed(
+  index: Index,
+  packages: []Package,
+  left_out: Set[String],
+  checks_invariants: Bool,
+  boxed, tagged: Set[String],
+) -> Program ! []Problem {
   nowhere := numbered_path(package: "", path: [])
   key := match main_key(index, packages) {
     Some(found) => found,
@@ -11152,7 +11309,8 @@ pub fn lower_program(
   lower_entry(mut l, main: entry, home)
   if l.confused.difference(boxed).len() > 0
     || l.needs_tag.difference(tagged).len() > 0 {
-    return lower_program(
+    return lower_indexed(
+      index,
       packages,
       left_out,
       checks_invariants,
@@ -11401,7 +11559,7 @@ fn shareable(mut l: Lowering, release: String, mut seen: []String) -> Bool {
     return true
   }
   mut seen.push(release)
-  subject := match l.released.get(release) {
+  subject := match released_type(l, release) {
     Some(found) => found,
     None => return false,
   }
