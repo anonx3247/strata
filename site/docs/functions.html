@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Functions · Strata</title><link rel="stylesheet" href="/style.css"></head><body>
-<header><b><a href="/next/">strata</a> <span class="muted">docs</span></b><nav><a href="/next/docs/">docs</a><a href="/">current site</a><a href="https://github.com/anonx3247/strata">repo</a></nav></header>
+<header><b><a href="/">strata</a> <span class="muted">docs</span></b><nav><a href="/docs/">docs</a><a href="/about">about</a><a href="https://github.com/anonx3247/strata">repo</a></nav></header>
 <div class="docs">
 <nav class="sidebar"></nav>
 <article>
@@ -51,7 +51,7 @@ mut xs := [5, 43, 2, 1]
 sort(mut xs) // mut at call site</pre>
 <p>So you can tell at a glance when a call changes a variable.</p>
 <h2 id="capabilities">Capabilities</h2>
-<p>Similarly, as in the <a href="/next/docs/hello.html#capabilities">hello world</a> example, capabilities are marked both on the parameter and at the call.</p>
+<p>Similarly, as in the <a href="/docs/hello.html#capabilities">hello world</a> example, capabilities are marked both on the parameter and at the call.</p>
 <pre class="strata">fn saved(path, text: String, cap files: Files) -&gt; Bool {
   match files.write(path, text) {
     Ok(_) =&gt; true,
@@ -64,5 +64,5 @@ saved(path: "notes.txt", text: "hi", cap files)</pre>
 </article>
 <nav class="on-this-page"></nav>
 </div>
-<script src="/highlight.js"></script><script src="/next/nav.js"></script>
+<script src="/highlight.js"></script><script src="/nav.js"></script>
 </body></html>
