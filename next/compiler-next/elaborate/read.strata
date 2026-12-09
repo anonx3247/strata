@@ -43,8 +43,8 @@ use syntax.tree.{
   Field,
   TypeParameter,
 }
+use stored.types.structural_id
 use elaborate.world.{
-  structural_id,
   World,
   Type,
   TypeNamed,
@@ -738,7 +738,7 @@ fn stored_type(context: ReadContext, expression: Expression) -> Type ! String {
       base: stored_type(context, expression: base)!,
       source: expression,
     },
-    _ => "an expression that is no type (type functions and value arguments are not built yet)",
+    _ => "an expression that is no type",
   }
 }
 

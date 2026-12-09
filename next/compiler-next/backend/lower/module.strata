@@ -243,6 +243,7 @@ use stored.evaluate.{
   literal as literal_of,
 }
 use syntax.bounds.Bounds
+use stored.made.with_made_types
 use stored.index.{
   Index,
   Home,
@@ -11032,7 +11033,7 @@ pub fn lower_program(
   boxed: Set[String] = Set {},
   tagged: Set[String] = Set {},
 ) -> Program ! []Problem {
-  index := build_index(packages)
+  index := with_made_types(index: build_index(packages))
   nowhere := numbered_path(package: "", path: [])
   key := match main_key(index, packages) {
     Some(found) => found,
@@ -11180,7 +11181,7 @@ pub fn lower_tests(
   boxed: Set[String] = Set {},
   tagged: Set[String] = Set {},
 ) -> TestProgram ! []Problem {
-  index := build_index(packages)
+  index := with_made_types(index: build_index(packages))
   nowhere := numbered_path(package: "", path: [])
   mut own: []Package = []
   for package in packages {

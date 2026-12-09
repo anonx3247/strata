@@ -517,6 +517,17 @@ fn function_interface(
   }
 }
 
+/// Whether a written bound names core's `Record`, the kind of record types (SPEC.md 6.7), rather than a type of the program's own of that name.
+fn names_record_kind(mut state: State, written: WrittenExpression) -> Bool {
+  match written.form {
+    WrittenName { name } => match find_global(mut state, name) {
+      Some(entry) => entry.key == state.core.record_kind,
+      None => false,
+    },
+    _ => false,
+  }
+}
+
 /// A definition's type parameters, each with its bounds: contracts, or an open
 /// record. A default is read only where `defaults` allows one (a contract's).
 fn type_parameters(
@@ -554,6 +565,21 @@ fn type_parameters(
     mut stored_bounds: []Expression = []
     mut bounds: []Bound = []
     for bound in parameter.bounds {
+      if names_record_kind(mut state, written: bound) {
+        kind_bound := kind_type(state)
+        record_kind := state.core.record_kind
+        kind_node := make(
+          mut state,
+          position: bound.position,
+          declared: kind_bound,
+          form: Global { key: record_kind },
+        )
+        mut stored_bounds.push(kind_node)
+        mut bounds.push(
+          RecordBound { type_: TypeRecord { fields: [], open: true } },
+        )
+        continue
+      }
       match bound.form {
         WrittenRecordType { open, .. } => {
           typed := type_node(mut state, written: bound)
@@ -561,7 +587,7 @@ fn type_parameters(
             report(
               mut state,
               position: bound.position,
-              message: "a record is no bound: a bound is a contract, or a kind such as `Record` (kinds as bounds are not built yet)",
+              message: "a record is no bound: a bound is a contract, a sum, or the kind `Record`",
             )
           }
           mut stored_bounds.push(typed.expression)
@@ -575,20 +601,6 @@ fn type_parameters(
             other => [other],
           }
           mut bounds.push(MemberBound { members })
-        },
-        WrittenName { name: "Record" } => {
-          kind_bound := kind_type(state)
-          record_kind := state.core.record_kind
-          kind_node := make(
-            mut state,
-            position: bound.position,
-            declared: kind_bound,
-            form: Global { key: record_kind },
-          )
-          mut stored_bounds.push(kind_node)
-          mut bounds.push(
-            RecordBound { type_: TypeRecord { fields: [], open: true } },
-          )
         },
         _ => match named_sum(mut state, written: bound) {
           Some(typed) => {

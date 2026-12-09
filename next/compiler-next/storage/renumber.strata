@@ -306,7 +306,7 @@ fn add_key_names(
 }
 
 /// Whether an id follows from its name alone: the id of a structural
-/// record's field or of a function type's parameter (`world.structural_id`
+/// record's field or of a function type's parameter (`stored.types.structural_id`
 /// gives those from 2^31 up). Such an id is the same in every module and is
 /// never drawn or changed.
 pub fn is_derived(_id: Int) -> Bool {
