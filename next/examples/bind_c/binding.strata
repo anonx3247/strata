@@ -1,0 +1,30 @@
+//! The binding of sample, generated from its header.
+//! Left out, a parameter or the result not crossing to C or a name taken: sample_printf, sample_each, SAMPLE_VERSION.
+
+/// A `sample_db *` of sample.
+pub distinct type SampleDb = Ptr
+
+pub let sample_ok: Int = 0
+
+pub let sample_busy: Int = 5
+
+pub let sample_done: Int = 6
+
+/// Opens a database at a path.
+extern c fn sample_open(path: CString, flags: s32) -> Option[SampleDb]
+
+/// Closes a database.
+extern c fn sample_close(_db: SampleDb) -> s32
+
+/// The library's version text.
+extern c fn sample_version() -> Option[CString]
+
+/// How many rows a table has.
+extern c fn sample_rows(db: SampleDb, table: CString, status: Ptr) -> s64
+
+extern c fn sample_mean(values: Ptr, count: u64) -> f64
+
+extern c fn sample_ready(db: SampleDb, in_: u8) -> Bool
+
+pub let sample_flag: Int = 16
+

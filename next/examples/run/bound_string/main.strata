@@ -1,0 +1,18 @@
+//! Calls libc through externs `next bind-c small_string.h` generated (SPEC.md 11.2).
+
+use std.io.Console
+
+/// The length of a string.
+extern c fn strlen(_s: CString) -> u64
+
+/// Compares at most n bytes of two strings.
+extern c fn strncmp(s1_, s2_: CString, n: u64) -> s32
+
+/// The message of an error number.
+extern c fn strerror(_errnum: s32) -> CString?
+
+fn main(cap console: Console) {
+  console.print(f"strlen {strlen("binding")}")
+  console.print(f"strncmp {strncmp(s1_: "abcd", s2_: "abce", n: 3)}")
+  console.print(f"strerror {strerror(2)}")
+}

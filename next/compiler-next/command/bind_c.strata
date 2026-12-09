@@ -3,7 +3,13 @@
 use std.io.Console
 use std.fs.Files
 use std.process.Process
-use foreign.c_header.{CConstant, c_tokens, c_declarations, defined_constants, binding_text}
+use foreign.c_header.{
+  CConstant,
+  c_tokens,
+  c_declarations,
+  defined_constants,
+  binding_text,
+}
 use command.line.{Options, mistaken}
 
 /// The header's file name, the part of its path after the last `/`.
@@ -19,13 +25,19 @@ pub fn command(
   cap process: Process,
 ) -> Int {
   header := options.folder
-  library := options.values.get("--library") or file_name(header).replace(old_: ".h", new: "")
+  library := options.values.get("--library") or file_name(header).replace(
+    old_: ".h",
+    new: "",
+  )
   preprocessed := process.run(
     program: "clang",
     arguments: ["-E", "-C", "-x", "c", header],
     input: "",
   ) except problem {
-    return mistaken(messages: [f"next: clang can't be run: {problem}"], cap console)
+    return mistaken(
+      messages: [f"next: clang can't be run: {problem}"],
+      cap console,
+    )
   }
   if preprocessed.code != 0 {
     return mistaken(messages: [preprocessed.errors], cap console)
@@ -35,26 +47,36 @@ pub fn command(
     arguments: ["-E", "-dM", "-x", "c", header],
     input: "",
   ) except problem {
-    return mistaken(messages: [f"next: clang can't be run: {problem}"], cap console)
+    return mistaken(
+      messages: [f"next: clang can't be run: {problem}"],
+      cap console,
+    )
   }
   own := disk.read(header) except problem {
-    return mistaken(messages: [f"next: {header} can't be read: {problem}"], cap console)
+    return mistaken(
+      messages: [f"next: {header} can't be read: {problem}"],
+      cap console,
+    )
   }
-  constants := defined_constants(defines.output).filter(
-    constant -> match constant {
-      CConstant { name, .. } => own.contains("define " + name),
-      _ => false,
-    },
-  )
+  constants := defined_constants(
+    defines.output,
+  ).filter(constant -> match constant {
+    CConstant { name, .. } => own.contains("define " + name),
+    _ => false,
+  })
   declarations := c_declarations(
     tokens: c_tokens(preprocessed.output),
     headers: [file_name(header)],
-  ) + constants
+  )
+    + constants
   text := binding_text(declarations, library)
   match options.output {
     Some(path) => {
       disk.write(path, text: text + "\n") except problem {
-        return mistaken(messages: [f"next: {path} can't be written: {problem}"], cap console)
+        return mistaken(
+          messages: [f"next: {path} can't be written: {problem}"],
+          cap console,
+        )
       }
     },
     None => console.print(text),
