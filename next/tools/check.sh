@@ -246,6 +246,25 @@ packages() {
 # next/examples/holes: `next holes` prints its expected.txt, `next doc` of
 # `total` runs (what it gives is a test of command_doc), and `build` and
 # `test` refuse the program, naming a hole it reaches.
+# binding_stamp: a library's cached binding is made again when a header its
+# header includes changes, as a system header does when the SDK changes: the
+# stamp is of what clang's preprocessor gives, not the header's own text alone.
+binding_stamp() {
+  local out="$root/next/target/binding_stamp"
+  rm -rf "$out"; mkdir -p "$out"
+  printf '[package]\nname = "stamped"\n\n[foreign]\nouter = { c = "outer.h" }\n' > "$out/strata.toml"
+  printf '//! Reads the binding.\n\nfn main() {}\n' > "$out/main.strata"
+  printf '#include "inner.h"\nint outer_value(void);\n' > "$out/outer.h"
+  printf 'int inner_value(void);\n' > "$out/inner.h"
+  run 4000 300 "$next" check "$out" --core "$core" --std "$std" || return 1
+  local first; first=$(cat "$out/.strata/foreign/outer/stamp") || return 1
+  run 4000 300 "$next" check "$out" --core "$core" --std "$std" || return 1
+  [ "$first" = "$(cat "$out/.strata/foreign/outer/stamp")" ] || { echo "the stamp changed with nothing changed"; return 1; }
+  printf 'long inner_value(void);\n' > "$out/inner.h"
+  run 4000 300 "$next" check "$out" --core "$core" --std "$std" || return 1
+  [ "$first" != "$(cat "$out/.strata/foreign/outer/stamp")" ] || { echo "an included header changed and the stamp did not"; return 1; }
+}
+
 # bind_c: `next bind-c` on next/examples/bind_c/sample.h gives
 # binding.strata, and that binding checks as a module of a package.
 bind_c() {
@@ -447,6 +466,7 @@ for part in $parts; do
       step "packages with dependencies" packages
       step "holes listed, and refused by build and test" holes
       step "bind-c reads a header into a binding that checks" bind_c
+      step "a binding's stamp follows the headers its header includes" binding_stamp
       step "the std binding posix is what bind-c generates" std_binding ;;
     examples)
       for folder in "$root"/next/examples/run/*/; do
