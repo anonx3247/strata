@@ -778,6 +778,63 @@ fn fixed_symbols() -> []String {
   ["strata_start", "strata_dup", "strata_attend"]
 }
 
+/// The runtime's word and byte loads and stores (`strata_load`, `strata_store`, `strata_load_byte`, `strata_store_byte`) as LLVM definitions of the module's own, always inlined, in place of calls of the runtime's C functions of the same meaning.
+fn memory_access_lines(_name: String) -> ([]String)? {
+  head := f"define internal i64 {global_name(_name)}"
+  pointer := "  %a = inttoptr i64 %address to ptr"
+  if _name == "strata_load" {
+    return Some(
+      [
+        head + "(i64 %address, i64 %offset) alwaysinline {",
+        pointer,
+        "  %p = getelementptr i64, ptr %a, i64 %offset",
+        "  %v = load i64, ptr %p",
+        "  ret i64 %v",
+        "}",
+      ],
+    )
+  }
+  if _name == "strata_store" {
+    return Some(
+      [
+        head + "(i64 %address, i64 %offset, i64 %value) alwaysinline {",
+        pointer,
+        "  %p = getelementptr i64, ptr %a, i64 %offset",
+        "  store i64 %value, ptr %p",
+        "  ret i64 0",
+        "}",
+      ],
+    )
+  }
+  if _name == "strata_load_byte" {
+    return Some(
+      [
+        head + "(i64 %address, i64 %offset) alwaysinline {",
+        pointer,
+        "  %p = getelementptr i8, ptr %a, i64 %offset",
+        "  %b = load i8, ptr %p",
+        "  %v = zext i8 %b to i64",
+        "  ret i64 %v",
+        "}",
+      ],
+    )
+  }
+  if _name == "strata_store_byte" {
+    return Some(
+      [
+        head + "(i64 %address, i64 %offset, i64 %value) alwaysinline {",
+        pointer,
+        "  %p = getelementptr i8, ptr %a, i64 %offset",
+        "  %b = trunc i64 %value to i8",
+        "  store i8 %b, ptr %p",
+        "  ret i64 0",
+        "}",
+      ],
+    )
+  }
+  None
+}
+
 fn extern_line(_extern: ForeignFunction) -> String {
   mut parameters: []String = []
   for parameter in _extern.parameters {
@@ -1282,7 +1339,14 @@ pub fn llvm_modules(_program: Program, parts: usize = 0) -> LlvmModules {
       None => if declared.name != "strata.poll"
         && !declared_symbols.contains(declared.name) {
         mut declared_symbols.insert(declared.name)
-        put_line(out: mut declarations, line: extern_line(declared))
+        match memory_access_lines(declared.name) {
+          Some(lines) => {
+            for line in lines {
+              put_line(out: mut declarations, line)
+            }
+          },
+          None => put_line(out: mut declarations, line: extern_line(declared)),
+        }
       },
     }
   }
@@ -1339,11 +1403,15 @@ pub fn llvm_modules(_program: Program, parts: usize = 0) -> LlvmModules {
     )
   }
   mut owners: Dict[String, usize] = Dict {}
+  mut positions: Dict[String, usize] = Dict {}
   mut owner: usize = 0
   for run in runs {
     for at in run.from..run.to {
       match _program.functions.get(at) {
-        Some(function) => mut owners.insert(key: function.name, value: owner),
+        Some(function) => {
+          mut owners.insert(key: function.name, value: owner)
+          mut positions.insert(key: function.name, value: at)
+        },
         None => {},
       }
     }
@@ -1357,6 +1425,7 @@ pub fn llvm_modules(_program: Program, parts: usize = 0) -> LlvmModules {
     declared,
     functions,
     owners,
+    positions,
     entry: entry + identity_line,
   }
   LlvmModules {
@@ -1377,6 +1446,7 @@ type Pieces = {
   declared: String,
   functions: []FunctionPiece,
   owners: Dict[String, usize],
+  positions: Dict[String, usize],
   entry: String,
 }
 
@@ -1401,6 +1471,29 @@ fn part_text(pieces: Pieces, position: usize, run: PartRun) -> String {
       None => {},
     }
   }
+  mut shared: Set[usize] = Set {}
+  for name in called.to_list() {
+    match (pieces.owners.get(name), pieces.positions.get(name)) {
+      (Some(owner), Some(at)) => if owner != position {
+        match pieces.functions.get(at) {
+          Some(function) => if function.small {
+            mut shared.insert(at)
+            for text in function.texts {
+              mut texts.insert(text)
+            }
+            for integer in function.integers {
+              mut integers.insert(integer)
+            }
+            for callee in function.called {
+              mut called.insert(callee)
+            }
+          },
+          None => {},
+        }
+      },
+      _ => {},
+    }
+  }
   holds_main := match pieces.owners.get(pieces.entry_name) {
     Some(owner) => owner == position,
     None => position == 0,
@@ -1423,8 +1516,12 @@ fn part_text(pieces: Pieces, position: usize, run: PartRun) -> String {
   }
   mut out.append(pieces.declared)
   for name in called.to_list().sorted() {
+    shared_here := match pieces.positions.get(name) {
+      Some(at) => shared.contains(at),
+      None => false,
+    }
     match pieces.owners.get(name) {
-      Some(owner) => if owner != position {
+      Some(owner) => if owner != position && !shared_here {
         match pieces.signatures.get(name) {
           Some(signature) => put_line(
             mut out,
@@ -1440,6 +1537,14 @@ fn part_text(pieces: Pieces, position: usize, run: PartRun) -> String {
   for at in run.from..run.to {
     match pieces.functions.get(at) {
       Some(function) => mut out.append(function.lines.text),
+      None => {},
+    }
+  }
+  for at in shared.to_list().sorted() {
+    match pieces.functions.get(at) {
+      Some(function) => mut out.append(
+        available_externally(lines: function.lines.text),
+      ),
       None => {},
     }
   }
@@ -1471,6 +1576,15 @@ fn uses_of(
   }
 }
 
+/// A function's lines as a copy of a definition in another part, which LLVM may inline and then drops.
+fn available_externally(lines: String) -> String {
+  if lines.starts_with("define ") {
+    "define available_externally " + lines.slice(from: 7, to: lines.byte_len())
+  } else {
+    lines
+  }
+}
+
 /// The declaration of the function `name`, defined in another part.
 fn declaration_line(name: String, signature: Signature) -> String {
   mut parameters: []String = []
@@ -1491,6 +1605,7 @@ type FunctionPiece = {
   texts: []usize,
   integers: []usize,
   called: []String,
+  small: Bool,
 }
 
 /// The piece of `function`, the `position`th of the program.
@@ -1510,7 +1625,22 @@ fn function_piece(
     texts: texts.to_list(),
     integers: integers.to_list(),
     called: called.to_list(),
+    small: instruction_count(function) <= shared_size_limit(),
   }
+}
+
+/// The instructions of a function, over its blocks.
+fn instruction_count(function: Routine) -> usize {
+  mut count: usize = 0
+  for block in function.blocks {
+    count += block.instructions.len()
+  }
+  count
+}
+
+/// The most instructions a function may have to be copied into the other parts, as `available_externally`, so that their calls of it may be inlined.
+fn shared_size_limit() -> usize {
+  64
 }
 
 /// The polynomial hash of a text, modulo 2 to the 64, which is the program's identity: `hash = hash * 1099511628211 + byte` over its bytes.
