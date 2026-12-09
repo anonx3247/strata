@@ -528,6 +528,31 @@ fn is_digit_byte(_byte: Int) -> Bool {
   _byte >= 48 && _byte <= 57
 }
 
+/// SPEC.md 5.6: `[A-Z][A-Z0-9_]*`.
+pub fn is_capital_snake_case(_name: String) -> Bool {
+  if _name.byte_len() == 0 || !is_upper(Int(_name.byte_at(0))) {
+    return false
+  }
+  for byte in _name.bytes() {
+    if !(is_upper(Int(byte)) || byte == 95 || is_digit_byte(Int(byte))) {
+      return false
+    }
+  }
+  true
+}
+
+/// Reports a constant whose name isn't in `CAPITAL_SNAKE_CASE` (SPEC.md 5.6). Interim, while the seed reads constants in snake_case: `snake_case` is accepted too.
+pub fn require_constant_case(mut state: State, position: usize, name: String) {
+  require_not_built_in(mut state, position, what: "a constant", name)
+  if !is_capital_snake_case(name) && !is_snake_case(name) {
+    report(
+      mut state,
+      position,
+      message: f"a constant is named in CAPITAL_SNAKE_CASE: `{to_snake_case(name).uppercase()}`",
+    )
+  }
+}
+
 /// The `snake_case` name closest to a name.
 pub fn to_snake_case(_name: String) -> String {
   mut text := ""

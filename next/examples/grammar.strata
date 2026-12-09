@@ -6,10 +6,10 @@ use std.io.Console
 use std.collections.{Queue, Stack as Pile}
 
 /// The circle constant.
-pub let pi: f64 = 3.141592653589793
-let lowest: s64 = -1
-let greeting: String = "hello"
-pub let table: List[u32] = crc_table()
+pub let PI: f64 = 3.141592653589793
+let LOWEST: s64 = -1
+let GREETING: String = "hello"
+pub let TABLE: List[u32] = crc_table()
 
 // a comment above a type
 type Point = {

@@ -1,9 +1,9 @@
 //! Decimal literals: an `f64` or an `f32` where one is expected, a `Real` otherwise.
 
-let pi: f64 = 3.141592653589793
+let PI: f64 = 3.141592653589793
 
 fn area(radius: f64) -> f64 {
-  pi * radius * radius
+  PI * radius * radius
 }
 
 fn half(value: f32) -> f32 {

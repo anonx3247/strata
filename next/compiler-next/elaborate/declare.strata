@@ -126,6 +126,7 @@ use elaborate.state.{
   find_in_module,
   show,
   require_snake_case,
+  require_constant_case,
   require_upper_camel,
   variable,
 }
@@ -212,10 +213,9 @@ pub fn interface(
     WrittenContract { .. } => contract_definition(mut state, written, id),
     WrittenImpl { .. } => impl_definition(mut state, written, id),
     WrittenConstant { type_: declared, value } => {
-      require_snake_case(
+      require_constant_case(
         mut state,
         position: written.position,
-        what: "a constant",
         name: written.name,
       )
       require_no_leading_underscore(

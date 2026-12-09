@@ -452,7 +452,7 @@ pub fn binding_text(declarations: []CDeclaration, library: String) -> String {
     match declaration {
       CConstant { name, value } => {
         constant_name := value_name(
-          without_leading_underscores(name).lowercase(),
+          without_leading_underscores(name).uppercase(),
         )
         if seen.contains(constant_name) || constant_name == "" {
           mut left_out.push(name)

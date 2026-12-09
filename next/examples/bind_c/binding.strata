@@ -1,5 +1,5 @@
 //! The binding of sample, generated from its header.
-//! Left out, a parameter or the result not crossing to C or a name taken: sample_printf, sample_each, SAMPLE_VERSION.
+//! Left out, a parameter or the result not crossing to C or a name taken: sample_printf, sample_each.
 
 /// A `sample_db *` of sample.
 pub distinct type SampleDb = Ptr
@@ -13,11 +13,11 @@ pub type SamplePoint = {
   pub label_2: s8,
 }
 
-pub let sample_ok: Int = 0
+pub let SAMPLE_OK: Int = 0
 
-pub let sample_busy: Int = 5
+pub let SAMPLE_BUSY: Int = 5
 
-pub let sample_done: Int = 6
+pub let SAMPLE_DONE: Int = 6
 
 /// Opens a database at a path.
 extern c fn sample_open(path: CString, flags: s32) -> Option[SampleDb]
@@ -41,7 +41,9 @@ extern c fn sample_origin() -> SamplePoint
 /// Moves a point by a step.
 extern c fn sample_move(mut point: SamplePoint, step: s32) -> s32
 
-pub let sample_flag: Int = 16
+pub let SAMPLE_FLAG: Int = 16
+
+pub let SAMPLE_VERSION: Int = 3
 
 /// The library sample, a capability (SPEC.md 11.2): its functions are its methods.
 pub contract Sample: Capability {
