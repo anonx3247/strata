@@ -54,9 +54,25 @@ fn main(cap console: Console) {
   }
   console.print(f&quot;total {total}&quot;)
 }</pre>
-<p class="todo">[YOU: closing channels]</p>
+<p>A channel closes after its sender's last use. Above, <code>produce</code> took <code>word_tx</code>, so it closed when <code>produce</code> ended; <code>word_rx</code> then had nothing left, and the loop in <code>measure</code> stopped. Likewise <code>size_tx</code> was given to <code>measure</code>, and closed when it finished, which ended the loop over <code>size_rx</code>.</p>
+<p>A sender always has to be closed before the end of its scope; in these cases, it always is. When the scope keeps a copy itself, say because it spawns inside a loop, you close that copy with <code>close()</code>:</p>
+<pre class="strata">fn fetch_all(urls: []String) {
+  (tx, rx) := channel()
+  scope {
+    for url in urls {
+      spawn {
+        tx.send(fetch(url)) except return
+      }
+    }
+    tx.close()
+    for page in rx {
+      save(page)
+    }
+  }
+}</pre>
 <h2>Actors</h2>
-<p class="todo">[YOU: one task owns a state; requests with a Reply]</p>
+<p>One way to share state across tasks is to have one task own it, an actor, while other tasks send it requests. A request may carry a <code>Reply</code>: a channel that carries a single message back.</p>
+<p>Below, <code>actor</code> takes an initial value and an update function, which takes the count and a request and gives the new count. <code>Get</code> carries a reply, through which the actor sends the count back. So you can either <code>send</code> a request, or <code>ask</code> for a value: <code>ask</code> makes the reply, sends the request, and waits for the answer, which is how we get the total at the bottom.</p>
 <pre class="strata">type Request = Add(Int) | Get(Reply[Int])
 
 fn count_to(n: Int) -&gt; Int {
@@ -95,7 +111,7 @@ fn count_to(n: Int) -&gt; Int {
   }
 }</pre>
 <h2 id="race">race</h2>
-<p class="todo">[YOU: first to finish wins, the others are cancelled; deadlines]</p>
+<p>There are two more forms for specific uses. <code>race</code> runs several jobs concurrently and waits for whichever finishes first; the others are cancelled. A typical use is adding a timeout to a job, as in this example.</p>
 <pre class="strata">fn fetch_fast(url: String, mirror: String, clock: Clock) -&gt; Page ! FetchError {
   race {
     fetch(url) as page =&gt; page,
@@ -104,7 +120,7 @@ fn count_to(n: Int) -&gt; Int {
   }
 }</pre>
 <h2 id="supervised">supervised</h2>
-<p class="todo">[YOU: a panic ends the program, unless the task is supervised]</p>
+<p>A supervised spawn differs from a regular one in that what runs in it may panic without ending the program: <code>await</code> gives a <code>Result</code> with the panic as its error. This is useful when running code that may panic, such as a C library, or an external program that may crash: you can dispatch many tasks and stay panic-safe.</p>
 <pre class="strata">fn render_all(pages: []Page) -&gt; []String {
   scope {
     tasks := [supervised spawn render(p) for p in pages]
