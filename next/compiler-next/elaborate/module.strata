@@ -89,6 +89,7 @@ use elaborate.world.{
   RefinementShape,
   DistinctShape,
   PrimitiveShape,
+  FunctionShape,
   RecordPayload,
   TuplePayload,
   WrapperPayload,
@@ -1347,6 +1348,7 @@ fn held_types(world: World, info: TypeInfo) -> []Type {
     RefinementShape { base } => mut held.push(base),
     DistinctShape { underlying } => mut held.push(underlying),
     PrimitiveShape => (),
+    FunctionShape { .. } => (),
   }
   held
 }
@@ -1714,6 +1716,7 @@ fn package_problems(
             RefinementShape { base } => mut shown.push(base),
             DistinctShape { underlying } => mut shown.push(underlying),
             PrimitiveShape => (),
+            FunctionShape { .. } => (),
           },
           None => (),
         }

@@ -26,6 +26,7 @@ use syntax.tree.{
   SumType,
   TypeApplication,
   Hole,
+  Block,
   Tuple,
   Parameter,
   LawProof,
@@ -45,6 +46,9 @@ use syntax.tree.{
 use syntax.written.{
   is_value_parameter_name,
   WrittenBlock,
+  WrittenIf,
+  WrittenMatch,
+  WrittenRecord,
   WrittenDefinition,
   WrittenFunction,
   WrittenExtern,
@@ -132,6 +136,7 @@ use elaborate.state.{
 }
 use elaborate.infer.{
   compile_time_only,
+  type_of_types,
   Typed,
   hold_replies,
   hold_parameters,
@@ -570,6 +575,20 @@ fn type_parameters(
             other => [other],
           }
           mut bounds.push(MemberBound { members })
+        },
+        WrittenName { name: "Record" } => {
+          kind_bound := kind_type(state)
+          record_kind := state.core.record_kind
+          kind_node := make(
+            mut state,
+            position: bound.position,
+            declared: kind_bound,
+            form: Global { key: record_kind },
+          )
+          mut stored_bounds.push(kind_node)
+          mut bounds.push(
+            RecordBound { type_: TypeRecord { fields: [], open: true } },
+          )
         },
         _ => match named_sum(mut state, written: bound) {
           Some(typed) => {
@@ -1201,6 +1220,41 @@ fn type_definition(
           mut state,
           written: value,
         ).expression,
+        WrittenBlock { .. } | WrittenRecord { .. } | WrittenIf { .. } | WrittenMatch { .. } => {
+          declared_type := type_of_types(state)
+          if state.expressions {
+            computed := infer(mut state, written: value, expected: None)
+            makes_type := match computed.type_ {
+              TypeNamed { key, .. } => [
+                state.core.type_of_types,
+                state.core.record_kind,
+                state.core.sum_kind,
+              ].contains(key),
+              _ => false,
+            }
+            if !makes_type {
+              report(
+                mut state,
+                position: value.position,
+                message: "a type function's value is a `Type`, a `Record { fields }` or a `Sum { members }` (SPEC.md 6.7)",
+              )
+            }
+            computed.expression
+          } else {
+            waiting := make(
+              mut state,
+              position: value.position,
+              declared: declared_type,
+              form: Hole { choices: [] },
+            )
+            make(
+              mut state,
+              position: value.position,
+              declared: declared_type,
+              form: Block { statements: [], result: waiting },
+            )
+          }
+        },
         _ => {
           if !is_distinct {
             report(
