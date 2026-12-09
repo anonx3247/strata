@@ -170,9 +170,7 @@ fn place_of[T](keys: []T, slots: Buffer[s64], key: T) -> s64 {
   mut held := runtime_load(address: table, offset: at + HEADER_WORDS)
   while held != 0 {
     if held <= keys.length {
-      other: T = value_of(
-        runtime_load(address: word_of(keys.buffer), offset: held + 1),
-      )
+      other: T = keys.item(value_of(held - 1))
       if same_value(left: other, right: key) {
         return held - 1
       }
