@@ -15,7 +15,7 @@ use syntax.tree.{
   Hole,
   Refinement,
 }
-use backend.lower.index.{
+use stored.index.{
   Index,
   TypeEntry,
   MemberEntry,
@@ -26,9 +26,9 @@ use backend.lower.index.{
   head_key,
   integer_name,
 }
-use backend.lower.types.{unrefined, substituted, type_key, type_arguments}
-use backend.lower.layout.type_definition_parameters
-use backend.lower.numbers.{IntegerKind, integer_kind}
+use stored.types.{unrefined, substituted, type_key, type_arguments}
+use stored.layout.type_definition_parameters
+use stored.numbers.{IntegerKind, integer_kind}
 use verification.smt.terms.{
   Terms,
   Sort,

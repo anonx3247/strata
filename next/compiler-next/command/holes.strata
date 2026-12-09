@@ -26,7 +26,7 @@ use syntax.walk.{
   ParameterNode,
 }
 use syntax.number.nodes
-use backend.lower.layout.{interfaces, function_layouts}
+use stored.layout.{interfaces, function_layouts}
 use syntax.dump.type_text
 use print.print_definition
 use print.settings.Settings

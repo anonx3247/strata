@@ -224,7 +224,7 @@ use backend.mir.builder.{
   typed_constant,
 }
 use backend.mir.count.counted_program
-use backend.lower.evaluate.{
+use stored.evaluate.{
   evaluate_constant,
   is_refused,
   unevaluated_text,
@@ -239,7 +239,7 @@ use backend.lower.evaluate.{
   literal as literal_of,
 }
 use syntax.bounds.Bounds
-use backend.lower.index.{
+use stored.index.{
   Index,
   Home,
   FunctionEntry,
@@ -262,7 +262,7 @@ use backend.lower.index.{
   primitive_for_subject,
   conversion_for,
 }
-use backend.lower.layout.{
+use stored.layout.{
   FunctionLayout,
   Interface,
   PlacedType,
@@ -274,7 +274,7 @@ use backend.lower.layout.{
   type_value_start,
   field_types,
 }
-use backend.lower.numbers.{
+use stored.numbers.{
   NumbersCall,
   IntOperation,
   InlineOperation,
@@ -289,7 +289,7 @@ use backend.lower.numbers.{
   decimal_of_bytes,
   integer_of_bytes,
 }
-use backend.lower.types.{
+use stored.types.{
   RecordField,
   unknown_type,
   unrefined,

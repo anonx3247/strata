@@ -80,7 +80,7 @@ use syntax.walk.{
   ClauseNode,
   ArmNode,
 }
-use backend.lower.index.{
+use stored.index.{
   PrimitiveEntry,
   ContractMethodEntry,
   entry_of,
@@ -90,9 +90,9 @@ use backend.lower.index.{
   head_key,
   name_of,
 }
-use backend.lower.types.{unrefined, type_arguments}
-use backend.lower.index as lower_index
-use backend.lower.numbers.{IntegerKind, integer_kind}
+use stored.types.{unrefined, type_arguments}
+use stored.index as lower_index
+use stored.numbers.{IntegerKind, integer_kind}
 use storage.interim_hashes.interim_stamp
 use storage.hashes.entry_hashes
 use bytes.sha256.hexadecimal

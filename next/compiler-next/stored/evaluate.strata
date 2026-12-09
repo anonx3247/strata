@@ -74,7 +74,7 @@ use syntax.walk.{
   children,
   size,
 }
-use backend.lower.index.{
+use stored.index.{
   Index,
   Home,
   FunctionEntry,
@@ -93,14 +93,14 @@ use backend.lower.index.{
   name_of,
   primitive_for_subject,
 }
-use backend.lower.layout.{
+use stored.layout.{
   function_layouts,
   interfaces,
   constant_value_start,
   impl_type_parameters,
 }
-use backend.lower.numbers.{integer_kind, IntegerKind}
-use backend.lower.types.{
+use stored.numbers.{integer_kind, IntegerKind}
+use stored.types.{
   unrefined,
   without_names,
   substituted,
