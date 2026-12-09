@@ -1010,7 +1010,11 @@ fn slots_of_fields(l: Lowering, fields: []RecordField) -> []FieldSlot {
 }
 
 /// The slots of a record's fields, `inline` when the record is held inline.
-fn slots_held(l: Lowering, record: Expression, slots: []FieldSlot) -> []FieldSlot {
+fn slots_held(
+  l: Lowering,
+  record: Expression,
+  slots: []FieldSlot,
+) -> []FieldSlot {
   if inline_record(l, type_: record) {
     [inline_slot(slot) for slot in slots]
   } else {
@@ -1255,11 +1259,11 @@ fn always_block(l: Lowering, type_: Expression) -> Bool {
   }
 }
 
-/// Whether a record's values are held as one word, with no block (SPEC.md 10.2): a named record, not `distinct`, whose fields are plain scalars that pack into one word, and that no sum or contract value of the program holds (`tagged`).
+/// Whether a record's values are held as one word, with no block (SPEC.md 10.2): a named record, not `distinct` and not core's `Buffer` (a list's items), whose fields are plain scalars that pack into one word, and that no sum or contract value of the program holds (`tagged`).
 fn inline_record(l: Lowering, type_: Expression) -> Bool {
   held_inline(
     l,
-    type_: without_names(index: l.index, type_: concrete(l, type_)),
+    type_: without_names(index: l.index, type_: concrete(l, type_: type_)),
     depth: 0,
   )
 }
@@ -1275,7 +1279,8 @@ fn held_inline(l: Lowering, type_: Expression, depth: usize) -> Bool {
       return false
     },
   }
-  if l.tagged.contains(key_text(key)) {
+  if l.tagged.contains(key_text(key))
+    || is_core(l, type_, module: "collections", name: "Buffer") {
     return false
   }
   match entry_of(index: l.index, key) {
@@ -1304,9 +1309,19 @@ fn held_inline(l: Lowering, type_: Expression, depth: usize) -> Bool {
     if !plain_scalar(l, type_: field.declared, depth) {
       return false
     }
-    mut kinds.push(own_size_kind(l, type_: field.declared))
+    mut kinds.push(declared_size_kind(l, type_: field.declared))
   }
   fields.len() > 0 && slot_words(pack_slots(kinds)) == 1
+}
+
+/// `own_size_kind` of a field's type as its record gives it, its type parameters already replaced: the bindings of the definition being walked don't apply to it.
+fn declared_size_kind(l: Lowering, type_: Expression) -> IntegerKind? {
+  name := integer_name(index: l.index, type_: without_names(index: l.index, type_))?
+  kind := integer_kind(name)?
+  if kind.width == 64 {
+    return None
+  }
+  kind
 }
 
 /// How many records deep `held_inline` looks into fields that are records.
@@ -1316,7 +1331,7 @@ fn inline_depth() -> usize {
 
 /// Whether a value of a type is one word that holds no block: a machine integer, a float, a sum of atoms, or a record held inline.
 fn plain_scalar(l: Lowering, type_: Expression, depth: usize) -> Bool {
-  plain := without_names(index: l.index, type_: concrete(l, type_))
+  plain := without_names(index: l.index, type_)
   if integer_name(index: l.index, type_: plain) is Some(_) {
     return true
   }
@@ -1336,7 +1351,9 @@ fn atoms_only(l: Lowering, type_: Expression) -> Bool {
         TypeDefinition { distinct_: false, value, .. } => match unrefined(
           value,
         ).form {
-          SumType { members } => members.all(member -> member.form is Atom { .. }),
+          SumType { members } => members.all(
+            member -> member.form is Atom { .. },
+          ),
           _ => false,
         },
         _ => false,
@@ -1350,7 +1367,9 @@ fn atoms_only(l: Lowering, type_: Expression) -> Bool {
 /// Notes a record held inline whose tag a sum or a contract value reads: lowering runs again with it in a block (`tagged`).
 fn note_tagged(mut l: Lowering, type_: Expression) {
   if inline_record(l, type_) {
-    match head_key(without_names(index: l.index, type_: concrete(l, type_))) {
+    match head_key(
+      without_names(index: l.index, type_: concrete(l, type_: type_)),
+    ) {
       Some(key) => {
         mut l.needs_tag.insert(key_text(key))
       },
