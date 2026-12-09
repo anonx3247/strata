@@ -10,7 +10,11 @@ pub type Sort =
   | UninterpretedSort { pub name: String }
 
 /// What an unknown stands for: a node of a definition and the part it plays there (`parameter`, `result`, `old`), never a count of what was made before it.
-pub type Standing = { pub definition: String, pub node: Int, pub role: String }
+pub type Standing = {
+  pub definition: String,
+  pub node: usize,
+  pub role: String,
+}
 
 /// What a term applies to its arguments.
 pub type Operator =
@@ -464,7 +468,11 @@ pub fn power_of_two(_exponent: Int where it >= 0) -> Int where it > 0 {
 }
 
 /// The bit vector of `width` bits whose unsigned value is `value`.
-pub fn bit_vector(mut terms: Terms, value: Int, width: u32) -> TermId ! TermError {
+pub fn bit_vector(
+  mut terms: Terms,
+  value: Int,
+  width: u32,
+) -> TermId ! TermError {
   if width == 0 || value < 0 || value >= power_of_two(width.to_int()) {
     return WrongArgumentCount { operator: "bits", given: 0 }
   }

@@ -114,7 +114,8 @@ law rename_one_entry(
 pub fn verdict_in(
   folder: String,
   definition: Key,
-  node, part: Int,
+  node: usize,
+  part: Int,
   cap disk: Files,
 ) -> String? {
   ?verdict_in
@@ -125,7 +126,8 @@ law rename_keeps_proofs(
   folder, selector, new: String,
   dependencies: []Package,
   definition: Key,
-  node, part: Int,
+  node: usize,
+  part: Int,
   before: String?,
   cap disk: Files,
 )

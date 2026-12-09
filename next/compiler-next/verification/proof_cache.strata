@@ -19,7 +19,7 @@ pub type CachedVerdict = {
   pub definition: String,
   pub code_hash: String where is_hash(it),
   pub stamp: String where is_hash(it),
-  pub node: Int where it >= 0,
+  pub node: usize,
   pub part: Int where it >= 0,
   pub what: Int where it >= 0,
   pub named: String,
@@ -159,7 +159,7 @@ pub fn encode(_cache: ProofCache) -> []Int {
     write_text(mut out, text: cached.definition)
     write_hash(mut out, hash: cached.code_hash)
     write_hash(mut out, hash: cached.stamp)
-    write_unsigned(mut out, value: cached.node)
+    write_unsigned(mut out, value: cached.node.to_int())
     write_unsigned(mut out, value: cached.part)
     write_unsigned(mut out, value: cached.what)
     write_text(mut out, text: cached.named)
@@ -332,7 +332,11 @@ pub fn decode(_bytes: []Int) -> ProofCache ! CacheError {
     definition := read_text(mut reader)!
     code_hash := read_hash(mut reader)!
     stamp := read_hash(mut reader)!
-    node := read_unsigned(mut reader)!
+    node_number := read_unsigned(mut reader)!
+    node := match usize(node_number) {
+      Ok(index) => index,
+      Err(_) => return NotCanonical { at: reader.at },
+    }
     part := read_unsigned(mut reader)!
     what := read_unsigned(mut reader)!
     named := read_text(mut reader)!
@@ -400,7 +404,8 @@ pub fn decode(_bytes: []Int) -> ProofCache ! CacheError {
 pub fn entry_for(
   cache: ProofCache,
   definition: String,
-  node, part: Int,
+  node: usize,
+  part: Int,
 ) -> CachedVerdict? {
   cache.verdicts.find(
     cached -> cached.definition == definition
@@ -413,7 +418,8 @@ pub fn entry_for(
 pub fn look_up(
   cache: ProofCache,
   prover, definition, code_hash, stamp: String,
-  node, part: Int,
+  node: usize,
+  part: Int,
   origins: []OriginStamp,
 ) -> Lookup {
   if cache.prover != prover {
@@ -452,7 +458,8 @@ pub fn record(mut cache: ProofCache, entry: CachedVerdict) {
 law cache_exact(
   cache: ProofCache,
   prover, definition, code_hash, stamp: String,
-  node, part: Int,
+  node: usize,
+  part: Int,
   origins: []OriginStamp,
 )
   holds match look_up(
@@ -478,7 +485,8 @@ law cache_exact(
 law replay_only_solver_proofs(
   cache: ProofCache,
   prover, definition, code_hash, stamp: String,
-  node, part: Int,
+  node: usize,
+  part: Int,
   origins: []OriginStamp,
 )
   holds match look_up(

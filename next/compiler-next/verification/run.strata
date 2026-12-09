@@ -47,7 +47,7 @@ pub type Options = {
 /// One obligation's line: where, what, its verdict and how it was reached, and a vacuity finding when there is one.
 pub type Line = {
   pub definition: String,
-  pub node: Int,
+  pub node: usize,
   pub kind: ObligationKind,
   pub outcome: Outcome,
   pub finding: String?,

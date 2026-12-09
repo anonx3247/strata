@@ -70,7 +70,7 @@ fn tag_of(_line: String) -> (String, String)? {
 }
 
 /// The call a noted site names, when it is the site of a call that entered `routine`: the calling function's key and the call's node (`lower.call_site`).
-fn site_of(_site, routine: String) -> (String, Int)? {
+fn site_of(_site, routine: String) -> (String, usize)? {
   if !_site.ends_with(" " + routine) {
     return None
   }
@@ -79,8 +79,17 @@ fn site_of(_site, routine: String) -> (String, Int)? {
   if parts.len() != 2 {
     return None
   }
-  node := (parts.get(1) or "").parse_int()?
+  node := parsed_node(parts.get(1) or "")?
   (parts.get(0) or "", node)
+}
+
+/// A node's index written in decimal.
+fn parsed_node(_text: String) -> usize? {
+  number := _text.parse_int()?
+  match usize(number) {
+    Ok(index) => index,
+    Err(_) => None,
+  }
 }
 
 /// The check a failed run stopped at, from what the run printed (the tags a build for fuzzing ends its checks' messages with, and the site a call noted): `NotTied` when no line says.
@@ -94,7 +103,7 @@ pub fn failed_check(_said: String) -> FailedCheck {
   if _said.contains("panic: a division by zero") {
     parts := site.split(" divisor ")
     if parts.len() == 2 {
-      match (parts.get(1) or "").parse_int() {
+      match parsed_node(parts.get(1) or "") {
         Some(node) => {
           return DivisorFailed { definition: parts.get(0) or "", node }
         },
@@ -126,7 +135,7 @@ pub fn failed_check(_said: String) -> FailedCheck {
     } else {
       parts := tag.split(" assert ")
       if parts.len() == 2 {
-        match (parts.get(1) or "").parse_int() {
+        match parsed_node(parts.get(1) or "") {
           Some(node) => {
             return AssertFailed { definition: parts.get(0) or "", node }
           },

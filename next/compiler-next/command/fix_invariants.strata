@@ -760,9 +760,9 @@ fn tried(
     for line in decided(settings, mut walk, placed, cap process) {
       if is_invariant(line) {
         if !is_proven(line)
-          && candidates.contains(line.node)
-          && !failing.contains(line.node) {
-          mut failing.push(line.node)
+          && candidates.contains(line.node.to_int())
+          && !failing.contains(line.node.to_int()) {
+          mut failing.push(line.node.to_int())
         }
       } else if is_proven(line) && !is_vacuity_check(line.kind) {
         proven += 1

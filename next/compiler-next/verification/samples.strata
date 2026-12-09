@@ -132,12 +132,12 @@ fn against(
 }
 
 /// A fact of the sample definition's own code at a node.
-fn own(term: TermId, node: Int) -> Fact {
-  Fact { origin: OwnCode { node }, stamp: stamp("1"), term }
+fn own(term: TermId, node: usize) -> Fact {
+  Fact { origin: OwnCode { node: node }, stamp: stamp("1"), term }
 }
 
 /// An obligation of the sample definition.
-fn sample_obligation(facts: []Fact, goal: TermId, node: Int) -> Obligation {
+fn sample_obligation(facts: []Fact, goal: TermId, node: usize) -> Obligation {
   Obligation {
     definition: "sample.f",
     code_hash: stamp("1"),
@@ -238,7 +238,7 @@ fn solver_sample(mut terms: Terms, which: Int) -> Obligation ! TermError {
   sample_obligation(
     facts: [own(term: above, node: 1), own(term: below, node: 2)],
     goal,
-    node: 3 + which,
+    node: usize(3 + which) except 3,
   )
 }
 
@@ -906,7 +906,7 @@ fn stated_sample(mut _terms: Terms) -> []Stated ! TermError {
         obligation: Obligation {
           ...obligation,
           definition: "sample.half",
-          node: 10 + which,
+          node: usize(10 + which) except 10,
         },
         blocked: None,
       },
