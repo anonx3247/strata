@@ -1,4 +1,4 @@
-//! A certificate, `NAME.certificate` (SPEC.md 8.8): what a release build's proofs are, tied to its executable. The file, in the primitives of SPEC.md 4.1: the bytes `STRATA`, the format's version `2`, the kind `1`; the executable's SHA-256, the compiler's version and hash, the tools' versions, the definitions' code hashes; the proofs, then the checks left in, not proven.
+//! A certificate, `NAME.certificate` (SPEC.md 8.8): what a release build's proofs are, tied to its executable. The file, in the primitives of SPEC.md 4.1: the bytes `STRATA`, the format's version `2`, the kind `1`; the executable's SHA-256, the compiler's version and hash, the tools' versions, whether the build checks invariants, the definitions' code hashes; the proofs, then the checks left in, not proven.
 
 use bytes.{
   DecodeError,
@@ -11,13 +11,16 @@ use bytes.{
 }
 use verification.proof_cache.{CachedVerdict, CachedProven, CachedUnknown}
 use verification.smt.facts.{OriginStamp, is_hash}
+use syntax.program.Package
+use storage.hashes.definition_hashes
 
-/// A certificate: the executable's SHA-256, the compiler's version and hash, the versions of the tools that built it (LLVM, clang, the SDK), the code hash of every definition compiled in, the proofs, and the checks left to run.
+/// A certificate: the executable's SHA-256, the compiler's version and hash, the versions of the tools that built it (LLVM, clang, the SDK), whether it was built with `--check-invariants` (its checks of loop invariants kept), the code hash of every definition compiled in, the proofs, and the checks left to run.
 pub type Certificate = {
   pub executable: []u8,
   pub compiler_version: String,
   pub compiler_hash: String,
   pub toolchain: String,
+  pub checks_invariants: Bool,
   pub definitions: [][]u8,
   pub proofs: []CertifiedProof,
   pub unproven: []Unproven,
@@ -197,6 +200,14 @@ pub fn encode_certificate(_certificate: Certificate) -> []u8 {
   write_text(mut out, text: _certificate.compiler_version)
   write_text(mut out, text: _certificate.compiler_hash)
   write_text(mut out, text: _certificate.toolchain)
+  write_count(
+    mut out,
+    value: if _certificate.checks_invariants {
+      1
+    } else {
+      0
+    },
+  )
   write_count(mut out, value: _certificate.definitions.len())
   for hash in _certificate.definitions {
     write_bytes(mut out, content: hash)
@@ -268,6 +279,7 @@ fn parse_certificate(_bytes: []u8) -> Certificate ! DecodeError {
   compiler_version := take_text(mut cursor)!
   compiler_hash := take_text(mut cursor)!
   toolchain := take_text(mut cursor)!
+  checks_invariants := take_count(mut cursor)! == 1
   mut definitions: [][]u8 = []
   for _ in 0..take_count(mut cursor)! {
     mut definitions.push(take_bytes(mut cursor)!)
@@ -311,6 +323,7 @@ fn parse_certificate(_bytes: []u8) -> Certificate ! DecodeError {
     compiler_version,
     compiler_hash,
     toolchain,
+    checks_invariants,
     definitions,
     proofs,
     unproven,
@@ -348,6 +361,111 @@ fn take_bytes(mut cursor: Cursor) -> []u8 ! DecodeError {
   read.value
 }
 
+/// Each proof of a certificate that did not replay (SPEC.md 8.8): no verdict found again for its obligation at its code hash, or one not proven by the same rung.
+pub fn not_replayed(
+  certificate: Certificate,
+  replayed: []CachedVerdict,
+) -> []String {
+  mut missed: []String = []
+  for proof in certificate.proofs {
+    wanted := proof.obligation
+    rung := rung_of_evidence(proof.evidence)
+    again := replayed.find(
+      entry -> entry.definition == wanted.definition
+        && entry.code_hash == wanted.code_hash
+        && entry.node == wanted.node
+        && entry.part == wanted.part,
+    )
+    reason: String? = match again {
+      None => "its obligation is not stated by the source",
+      Some(found) => if found.kind != CachedProven {
+        "not proven again"
+      } else if found.rung != rung {
+        f"proven by rung {found.rung}, not by rung {rung}"
+      } else {
+        None
+      },
+    }
+    match reason {
+      Some(why) => mut missed.push(
+        f"{wanted.definition} node {wanted.node} part {wanted.part}: rung {rung} does not replay: {why}",
+      ),
+      None => (),
+    }
+  }
+  missed
+}
+
 /// A certificate read back is the one written.
 law certificate_round_trip(certificate: Certificate)
   holds decode_certificate(encode_certificate(certificate)) == Ok(certificate)
+
+/// The package a definition's key text names: `core` for `core:collections#12`.
+pub fn package_of_key(_definition: String) -> String {
+  _definition.split(":").first() or ""
+}
+
+/// The part of a certificate about one package: its proofs and checks left in, of that package's definitions, the rest as they are.
+pub fn certificate_of_package(
+  _certificate: Certificate,
+  package: String,
+) -> Certificate {
+  Certificate {
+    ..._certificate,
+    proofs: [proof for proof in _certificate.proofs where package_of_key(
+      proof.obligation.definition,
+    )
+      == package],
+    unproven: [left for left in _certificate.unproven where package_of_key(
+      left.obligation.definition,
+    )
+      == package],
+  }
+}
+
+/// A certificate split by package loses no proof: each proof is in the part of its definition's package.
+law split_keeps_proofs(certificate: Certificate, proof: CertifiedProof)
+  requires certificate.proofs.contains(proof)
+  holds certificate_of_package(
+    certificate,
+    package: package_of_key(proof.obligation.definition),
+  ).proofs.contains(proof)
+
+/// The SHA-256 of the executable `build --release` makes of packages, built with its invariants checked or not.
+pub fn released_executable(
+  packages: []Package,
+  checks_invariants: Bool,
+) -> []u8 {
+  ?released_executable
+}
+
+/// The verdicts `verify` finds again for a certificate's proofs on packages' code, each package's proofs replayed on that package and the ones before it.
+pub fn replayed_verdicts(
+  certificate: Certificate,
+  packages: []Package,
+) -> []CachedVerdict {
+  ?replayed_verdicts
+}
+
+/// The packages with their laws' written proofs taken out.
+pub fn without_proofs(packages: []Package) -> []Package {
+  ?without_proofs
+}
+
+/// SPEC.md 8.11 `certificate_replays`: a certificate's proofs replay on the code it names, dependencies' proofs included.
+law certificate_replays(certificate: Certificate, packages: []Package)
+  requires released_executable(
+    packages,
+    checks_invariants: certificate.checks_invariants,
+  )
+    == certificate.executable
+  holds not_replayed(
+    certificate,
+    replayed: replayed_verdicts(certificate, packages),
+  ).len()
+    == 0
+
+/// SPEC.md 4.4 `proofs_outside_hashes`: a written proof changes no definition's code hash, so a certificate names the code whatever proofs it was proven with.
+law proofs_outside_hashes(packages, others: []Package)
+  requires without_proofs(packages) == without_proofs(packages: others)
+  holds definition_hashes(packages) == definition_hashes(packages: others)

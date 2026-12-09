@@ -1,4 +1,4 @@
-//! `next check-certificate FOLDER NAME.certificate` (SPEC.md 8.8): the program in FOLDER built again with `--release`, leaving out the checks the certificate proves; its SHA-256, the compiler's version and hash and the definitions' code hashes compared with the certificate's; each proof replayed by its rung. Each difference and each proof that does not replay is reported.
+//! `next check-certificate FOLDER NAME.certificate` (SPEC.md 8.8): the program in FOLDER built again with `--release`, leaving out the checks the certificate proves; its SHA-256, the compiler's version and hash and the definitions' code hashes compared with the certificate's; each proof replayed by its rung, a dependency's on that dependency's code. Each difference and each proof that does not replay is reported.
 
 use std.io.Console
 use std.fs.Files
@@ -14,6 +14,7 @@ use verification.certificate.{
   compiler_version,
   decode_certificate,
   cached_verdicts,
+  certificate_of_package,
 }
 use verification.proof_cache.CachedVerdict
 use verification.proven_checks.checks_left_out
@@ -32,7 +33,7 @@ pub fn certified_checks(certificate: Certificate) -> Set[String] {
     for check in checks_left_out(
       definition,
       found: by_definition.get(definition) or [],
-      checks_invariants: false,
+      checks_invariants: certificate.checks_invariants,
     ) {
       mut left_out.insert(check)
     }
@@ -115,6 +116,7 @@ pub fn command(
     output,
     left_out: certified_checks(certificate),
     task_stack: task_stack(settings),
+    checks_invariants: certificate.checks_invariants,
     libraries: linked_libraries(settings),
     release: true,
     cap disk,
@@ -138,19 +140,29 @@ pub fn command(
   for line in found {
     console.print_error(path + ": " + line)
   }
-  replays := verify_packages(
-    packages: loaded.packages,
-    files: loaded.files,
-    folder: options.folder,
-    arguments: [],
-    seed: 0,
-    runtime,
-    quiet: true,
-    certificate: certificate,
-    cap console,
-    cap disk,
-    cap process,
-  )
+  mut replays := 0
+  mut position: usize = 0
+  while position < loaded.files.len()
+    decreases loaded.files.len() - position {
+    package := loaded.files.get(position) or break
+    own := certificate_of_package(certificate, package: package.name)
+    if own.proofs.len() > 0 {
+      replays += verify_packages(
+        packages: loaded.packages.take(position + 1),
+        files: loaded.files.take(position + 1),
+        folder: package.folder,
+        arguments: [],
+        seed: 0,
+        runtime,
+        quiet: true,
+        certificate: own,
+        cap console,
+        cap disk,
+        cap process,
+      )
+    }
+    position += 1
+  }
   if found.len() == 0 && replays == 0 {
     console.print(
       f"{path}: the executable built again is the one certified; {certificate.proofs.len()} proofs replay",

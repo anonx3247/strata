@@ -122,6 +122,7 @@ fn build_through_llvm(
         files: loaded.files,
         output,
         tools: toolchain(cap process),
+        checks_invariants: options.flags.contains("--check-invariants"),
         cap disk,
       ) {
         Ok(_) => (),
@@ -156,11 +157,12 @@ fn build_through_llvm(
   }
 }
 
-/// Writes `output.certificate` (SPEC.md 8.8): the executable's SHA-256, the compiler's version and its `definitions_hash`, the versions of the tools that built it, the code hash of each definition of `packages`, each standing proof of their proof caches by its rung, and each check left to run.
+/// Writes `output.certificate` (SPEC.md 8.8): the executable's SHA-256, the compiler's version and its `definitions_hash`, the versions of the tools that built it, whether it checks invariants, the code hash of each definition of `packages`, each standing proof of their proof caches by its rung, and each check left to run.
 fn certify(
   packages: []Package,
   files: []PackageFiles,
   output, tools: String,
+  checks_invariants: Bool,
   cap disk: Files,
 ) -> () ! String {
   executable := match disk.read_bytes(output) {
@@ -191,6 +193,7 @@ fn certify(
     compiler_version: compiler_version(),
     compiler_hash: definitions_hash(),
     toolchain: tools,
+    checks_invariants,
     definitions: definition_hashes(packages),
     proofs,
     unproven,
