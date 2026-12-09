@@ -335,6 +335,7 @@ pub fn usage() -> String {
       "  build FOLDER -o EXE     build an executable through LLVM and the C runtime (beside it EXE.ll, its LLVM text)",
       "                          --release verifies first (Z3 too), links the program whole and drops what nothing reaches; an unused member is an error",
       "                          --certify (with --release) writes EXE.certificate: the proofs, tied to EXE",
+      "  check-certificate FOLDER NAME.certificate   builds FOLDER again, compares it with the certificate, replays each proof",
       "    --no-verify           keep every run-time check: without it a check proven in strata.proofs is left out",
       "    --check-invariants    check at run time each loop invariant not proven (by default an invariant only serves the proofs)",
       "    --check-mir           check the lowered program is well formed, a check of the compiler (or NEXT_CHECK_MIR set)",

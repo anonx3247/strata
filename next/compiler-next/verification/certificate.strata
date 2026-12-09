@@ -1,4 +1,4 @@
-//! A certificate, `NAME.certificate` (SPEC.md 8.8): what a release build's proofs are, tied to its executable. The file, in the primitives of SPEC.md 4.1: the bytes `STRATA`, the format's version `2`, the kind `1`; the executable's SHA-256, the compiler's version and hash, the definitions' code hashes; the proofs, then the checks left in, not proven.
+//! A certificate, `NAME.certificate` (SPEC.md 8.8): what a release build's proofs are, tied to its executable. The file, in the primitives of SPEC.md 4.1: the bytes `STRATA`, the format's version `2`, the kind `1`; the executable's SHA-256, the compiler's version and hash, the tools' versions, the definitions' code hashes; the proofs, then the checks left in, not proven.
 
 use bytes.{
   DecodeError,
@@ -9,24 +9,27 @@ use bytes.{
   read_text,
   read_bytes,
 }
-use verification.proof_cache.{CachedVerdict, CachedProven}
+use verification.proof_cache.{CachedVerdict, CachedProven, CachedUnknown}
+use verification.smt.facts.{OriginStamp, is_hash}
 
-/// A certificate: the executable's SHA-256, the compiler's version and hash, the code hash of every definition compiled in, the proofs, and the checks left to run.
+/// A certificate: the executable's SHA-256, the compiler's version and hash, the versions of the tools that built it (LLVM, clang, the SDK), the code hash of every definition compiled in, the proofs, and the checks left to run.
 pub type Certificate = {
   pub executable: []u8,
   pub compiler_version: String,
   pub compiler_hash: String,
+  pub toolchain: String,
   pub definitions: [][]u8,
   pub proofs: []CertifiedProof,
   pub unproven: []Unproven,
 }
 
-/// Which obligation: the definition's key and code hash, the node, the part among the node's obligations.
+/// Which obligation: the definition's key and code hash, the node, the part among the node's obligations, and what it is (its number in the proof cache), which says the check it stands for.
 pub type Obligation = {
   pub definition: String,
   pub code_hash: String,
   pub node: usize,
   pub part: Int where it >= 0,
+  pub what: Int where it >= 0,
 }
 
 /// One obligation's proof: which obligation, the evidence.
@@ -110,6 +113,80 @@ pub fn obligation_of(_entry: CachedVerdict) -> Obligation {
     code_hash: _entry.code_hash,
     node: _entry.node,
     part: _entry.part,
+    what: _entry.what,
+  }
+}
+
+/// The proof-cache entries a certificate stands for: each proof proven by its rung, with its facts as the core's names and their origins' stamps; each check left in, unknown. An obligation whose code hash is no hash has none.
+pub fn cached_verdicts(_certificate: Certificate) -> []CachedVerdict {
+  mut entries: []CachedVerdict = []
+  for proof in _certificate.proofs {
+    code_hash := proof.obligation.code_hash
+    if !is_hash(code_hash) {
+      continue
+    }
+    rung := rung_of_evidence(proof.evidence)
+    (core, origins) := match proof.evidence {
+      Static => ([], []),
+      Solver { facts } => (
+        [if fact.term == "" {
+          fact.origin
+        } else {
+          fact.origin + "~" + fact.term
+        } for fact in facts],
+        [OriginStamp {
+          origin: fact.origin,
+          stamp: fact.stamp,
+        } for fact in facts where is_hash(fact.stamp)],
+      ),
+      Kernel { .. } => ([], []),
+    }
+    mut entries.push(
+      CachedVerdict {
+        definition: proof.obligation.definition,
+        code_hash,
+        stamp: code_hash,
+        node: proof.obligation.node,
+        part: proof.obligation.part,
+        what: proof.obligation.what,
+        named: "",
+        kind: CachedProven,
+        rung,
+        core,
+        origins,
+      },
+    )
+  }
+  for left in _certificate.unproven {
+    code_hash := left.obligation.code_hash
+    if !is_hash(code_hash) {
+      continue
+    }
+    mut entries.push(
+      CachedVerdict {
+        definition: left.obligation.definition,
+        code_hash,
+        stamp: code_hash,
+        node: left.obligation.node,
+        part: left.obligation.part,
+        what: left.obligation.what,
+        named: "",
+        kind: CachedUnknown,
+        rung: 0,
+        core: [],
+        origins: [],
+      },
+    )
+  }
+  entries
+}
+
+/// The rung a proof's evidence is of: 1 static, 2 the solver, 3 the kernel.
+pub fn rung_of_evidence(_evidence: Evidence) -> Int where 1 <= it <= 3 {
+  match _evidence {
+    Static => 1,
+    Solver { .. } => 2,
+    Kernel { .. } => 3,
   }
 }
 
@@ -119,6 +196,7 @@ pub fn encode_certificate(_certificate: Certificate) -> []u8 {
   write_bytes(mut out, content: _certificate.executable)
   write_text(mut out, text: _certificate.compiler_version)
   write_text(mut out, text: _certificate.compiler_hash)
+  write_text(mut out, text: _certificate.toolchain)
   write_count(mut out, value: _certificate.definitions.len())
   for hash in _certificate.definitions {
     write_bytes(mut out, content: hash)
@@ -151,12 +229,13 @@ pub fn encode_certificate(_certificate: Certificate) -> []u8 {
   out
 }
 
-/// Adds an obligation's key, code hash, node and part.
+/// Adds an obligation's key, code hash, node, part and what it is.
 fn write_obligation(mut out: []u8, obligation: Obligation) {
   write_text(mut out, text: obligation.definition)
   write_text(mut out, text: obligation.code_hash)
   write_count(mut out, value: obligation.node)
   write_count(mut out, value: obligation.part)
+  write_count(mut out, value: obligation.what)
 }
 
 /// A file being read and the offset reached.
@@ -188,6 +267,7 @@ fn parse_certificate(_bytes: []u8) -> Certificate ! DecodeError {
   executable := take_bytes(mut cursor)!
   compiler_version := take_text(mut cursor)!
   compiler_hash := take_text(mut cursor)!
+  toolchain := take_text(mut cursor)!
   mut definitions: [][]u8 = []
   for _ in 0..take_count(mut cursor)! {
     mut definitions.push(take_bytes(mut cursor)!)
@@ -230,6 +310,7 @@ fn parse_certificate(_bytes: []u8) -> Certificate ! DecodeError {
     executable,
     compiler_version,
     compiler_hash,
+    toolchain,
     definitions,
     proofs,
     unproven,
@@ -242,7 +323,8 @@ fn take_obligation(mut cursor: Cursor) -> Obligation ! DecodeError {
   code_hash := take_text(mut cursor)!
   node := take_count(mut cursor)!
   part := take_count(mut cursor)!.to_int()
-  Obligation { definition, code_hash, node, part }
+  what := take_count(mut cursor)!.to_int()
+  Obligation { definition, code_hash, node, part, what }
 }
 
 /// Reads a `uint` as a whole number.
