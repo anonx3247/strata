@@ -50,6 +50,7 @@ use syntax.written.{
   WrittenCore,
   WrittenSelfType,
   WrittenIt,
+  WrittenRefinement,
   WrittenMember,
   WrittenApply,
   WrittenBracket,
@@ -1591,7 +1592,23 @@ pub fn parse_type_parameters(
     mut bounds: []WrittenExpression = []
     if is_value_parameter_name(given) {
       pass_punctuation(p: mut _p, text_: ":")!
-      mut bounds.push(parse_type(mut _p)!)
+      was_tracking := _p.tracking
+      was_mentions := _p.mentions
+      _p.tracking = true
+      _p.mentions = []
+      written_type := parse_type(mut _p)!
+      reads_it := _p.mentions.any(mentioned -> mentioned == "it")
+      _p.tracking = was_tracking
+      _p.mentions = was_mentions
+      match written_type.form {
+        WrittenRefinement { base, predicate } => if reads_it {
+          mut bounds.push(written_type)
+        } else {
+          mut bounds.push(base)
+          mut bounds.push(predicate)
+        },
+        _ => mut bounds.push(written_type),
+      }
     } else if accept_punctuation(p: mut _p, text: ":") {
       mut bounds.push(parse_bound(mut _p)!)
       while accept_punctuation(p: mut _p, text: "+") {

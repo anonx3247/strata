@@ -391,6 +391,22 @@ pub fn finish_types(mut _state: State) -> []Type {
     default_literals(state: mut _state, declared: slot)
   }
   for obligation in _state.obligations {
+    match obligation.bound {
+      world.ConditionBound { condition, binders } => if !condition_allows(
+        state: _state,
+        solver: _state.solver,
+        condition,
+        binders,
+        instantiation: obligation.instantiation,
+      ) {
+        report(
+          state: mut _state,
+          position: obligation.position,
+          message: f"`{obligation.callee}` is called with values its `where` refuses",
+        )
+      },
+      _ => (),
+    }
     if !meets(
       state: _state,
       solver: _state.solver,
@@ -1913,6 +1929,7 @@ fn named_type(
                   type_: argument,
                   bound,
                   callee: info.name,
+                  instantiation: arguments,
                 },
               )
             }
@@ -3880,7 +3897,13 @@ fn call_function(
       Some(argument) => {
         for bound in of_parameter {
           mut state.obligations.push(
-            Obligation { position, type_: argument, bound, callee: info.name },
+            Obligation {
+              position,
+              type_: argument,
+              bound,
+              callee: info.name,
+              instantiation,
+            },
           )
         }
       },
