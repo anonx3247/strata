@@ -845,8 +845,11 @@ fn text_address(mut l: Lowering, mut f: Frame, text: String) -> ValueIndex {
 }
 
 /// An `Int` a word can't hold, as the address of its block in the program's data: made once, never freed.
-fn integer_address(mut l: Lowering, mut f: Frame, value: Int) -> ValueIndex
-  requires value >= 0 {
+fn integer_address(
+  mut l: Lowering,
+  mut f: Frame,
+  value: Int where it >= 0,
+) -> ValueIndex {
   mut l.integers.push(value)
   word(b: mut f.builder, operation: IntegerAddress(l.integers.len() - 1))
 }

@@ -129,13 +129,12 @@ fn text_constant(index: Int, text_: String) -> String {
 }
 
 /// An `Int` block that is never freed (its count is -1, like a text's): the header word, the sign (0: integers literals write are not negative), the count of 32-bit limbs, then the limbs, least significant first.
-fn integer_constant(index: Int, value: Int) -> String
-  requires value >= 0 {
+fn integer_constant(index: Int, value: Int where it >= 0) -> String {
   mut limbs: []String = []
   mut rest := value
   while rest > 0 {
     mut limbs.push(f"i32 {rest % 4294967296}")
-    rest = rest / 4294967296
+    rest /= 4294967296
   }
   count := limbs.len()
   if count % 2 == 1 {

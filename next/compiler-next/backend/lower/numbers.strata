@@ -158,8 +158,7 @@ pub fn decimal_of_bytes(_bytes: []u8) -> String {
 }
 
 /// The integer of a literal's bytes, least significant first.
-pub fn integer_of_bytes(_bytes: []u8) -> Int
-  ensures it >= 0 {
+pub fn integer_of_bytes(_bytes: []u8) -> Int where it >= 0 {
   mut value := 0
   for byte in _bytes.reversed() {
     value = value * 256 + Int(byte)
