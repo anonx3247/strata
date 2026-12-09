@@ -61,6 +61,10 @@ sum(prices) // Money { cents: 370 }</pre>
   fn add(self, other: Self) -&gt; Self
 }</pre>
 <p>This, for example, is useful for using the sum operation on concurrent tasks, as it means that the order in which the results come does not matter. We will get into the proofs of such laws and how they can be expressed in the <a href="/next/docs/proofs.html">proofs</a> section. But for now, suffice it to say that as long as a law has been proven, we know that it is true from compiler checking across the entire program. And this gives us much stronger guarantees than any tests we could hope for.</p>
+<p>A law can also stand on its own, outside a contract:</p>
+<pre class="strata">/// Mirroring twice gives the tree back.
+law mirror_twice[T](_tree: Tree[T])
+  holds mirror(mirror(_tree)) == _tree</pre>
 <nav class="pager"></nav>
 </article>
 <nav class="on-this-page"></nav>

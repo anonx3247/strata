@@ -6,9 +6,12 @@
 <nav class="sidebar"></nav>
 <article>
 <h1>Requires, ensures, invariants</h1>
-<p class="todo">[YOU: saying what a function does, without proving it yet]</p>
-<h2>requires and ensures</h2>
-<p class="todo">[YOU: preconditions, postconditions, it]</p>
+<p>Requires, ensures and invariants allow us to make explicit requirements about functions and about procedural code. These are checked and proven, either statically with an SMT solver or through our dependent kernel proof language, which we will explain further in its <a href="/next/docs/proofs.html">dedicated section</a>.</p>
+<p>They are used not only to verify the correctness of code, by making sure that no code breaks these assumptions, but also to speed up code that would otherwise need these assertions at run time. Requires, ensures and invariants are only left at run time if we weren't able to prove them. Anything proven is removed from run time, and therefore we get security at no cost.</p>
+<h2 id="requires-ensures">Requires and ensures</h2>
+<p>Requires and ensures are preconditions and postconditions on functions: they give constraints on the inputs and outputs of that function.</p>
+<p>We can also give preconditions and postconditions through refinement types. For example, below we specify that the divisor is non-zero. We could write this as a <code>requires</code>, but auto-formatting will always move it back up to a refinement type; usually you would rather have a <code>requires</code> clause state a relationship between two or more inputs, as <code>lo &lt;= hi</code> does in <code>clamp</code>.</p>
+<p>Similarly, an <code>ensures</code> is on the output, written <code>it</code> or by its name, and may also refer to the inputs.</p>
 <pre class="strata">pub fn clamp(_x, lo, hi: s64) -&gt; s64
   requires lo &lt;= hi
   ensures lo &lt;= it &lt;= hi {
@@ -25,10 +28,11 @@ fn divide(_n: s64, divisor: s64 where it != 0) -&gt; (quotient: s64, remainder: 
   ensures quotient * divisor + remainder == _n {
   (_n / divisor, _n % divisor)
 }</pre>
-<p class="muted">draft example, from <code>next/examples/syntax.strata</code></p>
-<h2>Loop invariants</h2>
-<p class="todo">[YOU: invariant clauses]</p>
-<pre class="strata">fn total(xs: []Int) -&gt; Int {
+<h2 id="invariants">Loop invariants</h2>
+<p>Most of the time you need not specify an invariant, but sometimes one is useful: for yourself, to read the code and know that it holds, and to prove aspects of the function, whether its preconditions and postconditions or its termination, which Strata also proves automatically.</p>
+<p>Invariants like these act as helpful hints for the proving system, letting it know, for example, whether a <code>for</code> or <code>while</code> loop will finish.</p>
+<pre class="strata">fn total(xs: []Int where it.all(x -&gt; x &gt;= 0)) -&gt; Int
+  ensures it &gt;= 0 {
   mut sum := 0
   for x in xs
     invariant sum &gt;= 0 {
@@ -36,15 +40,9 @@ fn divide(_n: s64, divisor: s64 where it != 0) -&gt; (quotient: s64, remainder: 
   }
   sum
 }</pre>
-<p class="muted">draft example, from <code>next/examples/run/loop_invariants/main.strata</code></p>
-<h2>Laws on their own</h2>
-<p class="todo">[YOU: a law outside a contract]</p>
-<pre class="strata">/// Mirroring twice gives the tree back.
-law mirror_twice[T](_tree: Tree[T])
-  holds mirror(mirror(_tree)) == _tree</pre>
-<p class="muted">draft example, from <code>next/examples/laws/main.strata (proof removed)</code></p>
-<h2>What is checked when</h2>
-<p class="todo">[YOU: proven: no check; not proven: checked when it runs]</p>
+<h2 id="checked-when">What is checked when</h2>
+<p>When a condition is proven, it is only checked at compile time. When it is not proven, it is checked at run time.</p>
+<p>When unable to prove a condition, the proving system can fall back to fuzzing it with random values. This also avoids the difficulty of writing tests for these conditions, since it tries out many different values automatically.</p>
 
 <nav class="pager"></nav>
 </article>
