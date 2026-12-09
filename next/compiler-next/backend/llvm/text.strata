@@ -1,5 +1,6 @@
 //! LLVM IR as text from the mid-level IR: one LLVM function per function, every value an `i64`, an `i128`, an `i1` or nothing.
 
+use parallel.spread.spread
 use backend.mir.{
   ValueIndex,
   Program,
@@ -885,40 +886,49 @@ fn crossing_lines(name: String, crossing: Crossing, mut lines: []String) {
   mut lines.push("}")
 }
 
-/// The LLVM module of a well-formed program, with a C `main` that starts the runtime and runs the program's entry.
-pub fn llvm_text(_program: Program) -> String {
-  mut out: TextBuilder = TextBuilder.empty()
-  mut index := 0
-  for text in _program.texts {
-    put_line(mut out, line: text_constant(index, text_: text))
-    index += 1
-  }
-  index = 0
+/// A program's LLVM IR: the whole module, and the same functions cut into modules that are compiled apart and linked into the same program.
+pub type LlvmModules = { pub whole: String, pub parts: []String }
+
+/// The LLVM module of a well-formed program, with a C `main` that starts the runtime and runs the program's entry, and its functions cut into `parts` runs of neighbours, each a module of its own (none when `parts` is under 2). A part holds the text and integer constants and declares the functions its functions use; the part of the entry holds `main`, so that the entry may be inlined into it as in the whole module. The functions' and the text constants' lines are written spread over the carriers (`spread`), and joined in the program's order.
+pub fn llvm_modules(_program: Program, parts: usize = 0) -> LlvmModules {
+  constants: []HashedText = spread(
+    context: (),
+    items: _program.texts,
+    work: text_constant_line,
+  )
+  mut integer_lines: []HashedText = []
+  mut integer_index := 0
   for integer in _program.integers {
-    put_line(mut out, line: integer_constant(index, value: integer))
-    index += 1
+    mut integer_lines.push(
+      hashed(integer_constant(index: integer_index, value: integer) + "\n"),
+    )
+    integer_index += 1
   }
-  put_line(mut out, line: "")
-  put_line(mut out, line: "declare void @strata_start(i32, ptr)")
+  mut declarations: TextBuilder = TextBuilder.empty()
+  put_line(out: mut declarations, line: "")
+  put_line(out: mut declarations, line: "declare void @strata_start(i32, ptr)")
   for sign in ["s", "u"] {
     for name in ["add", "sub", "mul"] {
       for width in ["i64", "i128"] {
         put_line(
-          mut out,
+          out: mut declarations,
           line: f"declare \{ {width}, i1 \} @llvm.{sign}{name}.with.overflow.{width}({width}, {width})",
         )
       }
     }
   }
   for function in ["sqrt", "floor", "ceil"] {
-    put_line(mut out, line: f"declare double @llvm.{function}.f64(double)")
+    put_line(
+      out: mut declarations,
+      line: f"declare double @llvm.{function}.f64(double)",
+    )
   }
-  put_line(mut out, line: "declare void @strata_dup(i64)")
+  put_line(out: mut declarations, line: "declare void @strata_dup(i64)")
   for line in count_lines() {
-    put_line(mut out, line)
+    put_line(out: mut declarations, line)
   }
   for line in poll_lines() {
-    put_line(mut out, line)
+    put_line(out: mut declarations, line)
   }
   for declared in _program.externs {
     match declared.crossing {
@@ -926,50 +936,309 @@ pub fn llvm_text(_program: Program) -> String {
         mut crossed: []String = []
         crossing_lines(name: declared.name, crossing, lines: mut crossed)
         for line in crossed {
-          put_line(mut out, line)
+          put_line(out: mut declarations, line)
         }
       },
       None => if declared.name != "strata.poll" {
-        put_line(mut out, line: extern_line(declared))
+        put_line(out: mut declarations, line: extern_line(declared))
       },
     }
   }
-  put_line(mut out, line: "")
-  signatures := signatures_of(_program)
-  for function in _program.functions {
-    function_lines(signatures, function, mut out)
-  }
-  put_line(mut out, line: "define i32 @main(i32 %argc, ptr %argv) {")
-  put_line(mut out, line: "  call void @strata_start(i32 %argc, ptr %argv)")
-  put_line(mut out, line: f"  %code = call i64 {global_name(_program.entry)}()")
-  put_line(mut out, line: "  %status = trunc i64 %code to i32")
-  put_line(mut out, line: "  ret i32 %status")
-  put_line(mut out, line: "}")
-  identity := text_identity(out)
+  put_line(out: mut declarations, line: "")
+  declared := declarations.finished()
+  mut tail: TextBuilder = TextBuilder.empty()
+  put_line(out: mut tail, line: "define i32 @main(i32 %argc, ptr %argv) {")
   put_line(
-    mut out,
-    line: f"@strata_program_identity_value = constant i64 {identity}",
+    out: mut tail,
+    line: "  call void @strata_start(i32 %argc, ptr %argv)",
   )
+  put_line(
+    out: mut tail,
+    line: f"  %code = call i64 {global_name(_program.entry)}()",
+  )
+  put_line(out: mut tail, line: "  %status = trunc i64 %code to i32")
+  put_line(out: mut tail, line: "  ret i32 %status")
+  put_line(out: mut tail, line: "}")
+  entry := tail.finished()
+  signatures := signatures_of(_program)
+  functions: []FunctionPiece = spread(
+    context: signatures,
+    items: _program.functions,
+    work: function_piece,
+  )
+  mut out: TextBuilder = TextBuilder.empty()
+  mut identity := TextHash { low: 0, high: 0 }
+  for constant in constants {
+    mut out.append(constant.text)
+    identity = followed_by(before: identity, piece: constant)
+  }
+  for constant in integer_lines {
+    mut out.append(constant.text)
+    identity = followed_by(before: identity, piece: constant)
+  }
+  mut out.append(declared)
+  identity = followed_by(before: identity, piece: hashed(declared))
+  for function in functions {
+    mut out.append(function.lines.text)
+    identity = followed_by(before: identity, piece: function.lines)
+  }
+  mut out.append(entry)
+  identity = followed_by(before: identity, piece: hashed(entry))
+  identity_line := f"@strata_program_identity_value = constant i64 {Int(identity.high) * 1073741824 + Int(identity.low)}\n"
+  mut out.append(identity_line)
+  if parts < 2 || _program.functions.len() < 2 {
+    return LlvmModules { whole: out.finished(), parts: [] }
+  }
+  mut runs: []PartRun = []
+  count := _program.functions.len()
+  for part in 0..parts {
+    mut runs.push(
+      PartRun { from: count * part / parts, to: count * (part + 1) / parts },
+    )
+  }
+  mut owners: Dict[String, usize] = Dict {}
+  mut owner: usize = 0
+  for run in runs {
+    for at in run.from..run.to {
+      match _program.functions.get(at) {
+        Some(function) => mut owners.insert(key: function.name, value: owner),
+        None => {},
+      }
+    }
+    owner += 1
+  }
+  pieces := Pieces {
+    entry_name: _program.entry,
+    signatures,
+    constants,
+    integers: integer_lines,
+    declared,
+    functions,
+    owners,
+    entry: entry + identity_line,
+  }
+  LlvmModules {
+    whole: out.finished(),
+    parts: spread(context: pieces, items: runs, work: part_text),
+  }
+}
+
+/// The functions of a part: those from position `from` up to `to`.
+type PartRun = { from: usize, to: usize }
+
+/// What the parts of a module are made of: the name of the program's entry, its functions' signatures, the lines of its text and integer constants, its declarations, its functions' lines, which part each function is in, and the lines of `main`.
+type Pieces = {
+  entry_name: String,
+  signatures: Dict[String, Signature],
+  constants: []HashedText,
+  integers: []HashedText,
+  declared: String,
+  functions: []FunctionPiece,
+  owners: Dict[String, usize],
+  entry: String,
+}
+
+/// The module of the part `run`, the `position`th: the text and integer constants its functions use, the declarations, a declaration of each function of another part they use, its functions, and `main` in the entry's part.
+fn part_text(pieces: Pieces, position: usize, run: PartRun) -> String {
+  mut texts: Set[usize] = Set {}
+  mut integers: Set[usize] = Set {}
+  mut called: Set[String] = Set {}
+  for at in run.from..run.to {
+    match pieces.functions.get(at) {
+      Some(function) => {
+        for text in function.texts {
+          mut texts.insert(text)
+        }
+        for integer in function.integers {
+          mut integers.insert(integer)
+        }
+        for name in function.called {
+          mut called.insert(name)
+        }
+      },
+      None => {},
+    }
+  }
+  holds_main := match pieces.owners.get(pieces.entry_name) {
+    Some(owner) => owner == position,
+    None => position == 0,
+  }
+  if holds_main {
+    mut called.insert(pieces.entry_name)
+  }
+  mut out: TextBuilder = TextBuilder.empty()
+  for text in texts.to_list().sorted() {
+    match pieces.constants.get(text) {
+      Some(constant) => mut out.append(constant.text),
+      None => {},
+    }
+  }
+  for integer in integers.to_list().sorted() {
+    match pieces.integers.get(integer) {
+      Some(constant) => mut out.append(constant.text),
+      None => {},
+    }
+  }
+  mut out.append(pieces.declared)
+  for name in called.to_list().sorted() {
+    match pieces.owners.get(name) {
+      Some(owner) => if owner != position {
+        match pieces.signatures.get(name) {
+          Some(signature) => put_line(
+            mut out,
+            line: declaration_line(name, signature),
+          ),
+          None => {},
+        }
+      },
+      None => {},
+    }
+  }
+  put_line(mut out, line: "")
+  for at in run.from..run.to {
+    match pieces.functions.get(at) {
+      Some(function) => mut out.append(function.lines.text),
+      None => {},
+    }
+  }
+  if holds_main {
+    mut out.append(pieces.entry)
+  }
   out.finished()
 }
 
-/// Writes `line` and a line end.
-fn put_line(mut out: TextBuilder, line: String) {
-  mut out.append(line)
-  mut out.append("\n")
+/// The texts and integers `function` takes the address of, and the functions it calls or takes the address of, added to `texts`, `integers` and `called`.
+fn uses_of(
+  function: Routine,
+  mut texts, integers: Set[usize],
+  mut called: Set[String],
+) {
+  for block in function.blocks {
+    for instruction in block.instructions {
+      match instruction.operation {
+        TextAddress(text) => mut texts.insert(text),
+        IntegerAddress(integer) => mut integers.insert(integer),
+        FunctionAddress(name) => mut called.insert(name),
+        CallNamed { function: name, arguments: _ } => mut called.insert(name),
+        Unique { value: _, copy } => mut called.insert(copy),
+        Drop { value: _, release } => mut called.insert(release),
+        Release { value: _, release } => mut called.insert(release),
+        _ => {},
+      }
+    }
+  }
 }
 
-/// A hash of the bytes written, the same for the same bytes: two polynomial hashes modulo primes near 2^30, side by side.
-fn text_identity(_text: TextBuilder) -> Int {
+/// The declaration of the function `name`, defined in another part.
+fn declaration_line(name: String, signature: Signature) -> String {
+  mut parameters: []String = []
+  for parameter in signature.parameters {
+    mut parameters.push(type_text(parameter))
+  }
+  f"declare {type_text(signature.result)} {global_name(name)}({join(parts: parameters, separator: ", ")})"
+}
+
+/// The line of the text constant at `index`, with its hash.
+fn text_constant_line(nothing: (), index: usize, text_: String) -> HashedText {
+  hashed(text_constant(index: Int(index), text_) + "\n")
+}
+
+/// A function's lines with their hash, and the texts and functions it uses (`uses_of`).
+type FunctionPiece = {
+  lines: HashedText,
+  texts: []usize,
+  integers: []usize,
+  called: []String,
+}
+
+/// The piece of `function`, the `position`th of the program.
+fn function_piece(
+  signatures: Dict[String, Signature],
+  position: usize,
+  function: Routine,
+) -> FunctionPiece {
+  mut out: TextBuilder = TextBuilder.empty()
+  function_lines(signatures, function, mut out)
+  mut texts: Set[usize] = Set {}
+  mut integers: Set[usize] = Set {}
+  mut called: Set[String] = Set {}
+  uses_of(function, mut texts, mut integers, mut called)
+  FunctionPiece {
+    lines: hashed(out.finished()),
+    texts: texts.to_list(),
+    integers: integers.to_list(),
+    called: called.to_list(),
+  }
+}
+
+/// The two polynomial hashes of a text, modulo primes near 2^30, whose pair is the program's identity: each `low = low * 257 + byte` and `high = high * 263 + byte`, over its bytes.
+type TextHash = { low: usize, high: usize }
+
+/// A text with its hash and its power: 257 and 263 to its length, modulo the primes.
+type HashedText = { text: String, hash: TextHash, power: TextHash }
+
+/// The low prime.
+fn low_prime() -> usize {
+  1000000007
+}
+
+/// The high prime.
+fn high_prime() -> usize {
+  998244353
+}
+
+/// `_text` with its hash and power.
+fn hashed(_text: String) -> HashedText {
   mut low: usize = 0
   mut high: usize = 0
   mut at: usize = 0
   count := _text.byte_len()
   while at < count {
     byte := usize(_text.byte_at(at))
-    low = (low * 257 + byte) % 1000000007
-    high = (high * 263 + byte) % 998244353
+    low = (low * 257 + byte) % low_prime()
+    high = (high * 263 + byte) % high_prime()
     at += 1
   }
-  Int(high) * 1073741824 + Int(low)
+  HashedText {
+    text: _text,
+    hash: TextHash { low, high },
+    power: TextHash {
+      low: power_of(base: 257, exponent: count, prime: low_prime()),
+      high: power_of(base: 263, exponent: count, prime: high_prime()),
+    },
+  }
+}
+
+/// `base` to the `exponent`, modulo `prime`, by squaring.
+fn power_of(base, exponent, prime: usize) -> usize {
+  mut result: usize = 1
+  mut square := base % prime
+  mut left := exponent
+  while left > 0 {
+    if left % 2 == 1 {
+      result = result * square % prime
+    }
+    square = square * square % prime
+    left /= 2
+  }
+  result
+}
+
+/// The hash of a text whose hash is `before`, followed by `piece`'s text.
+fn followed_by(before: TextHash, piece: HashedText) -> TextHash {
+  TextHash {
+    low: (before.low * piece.power.low + piece.hash.low) % low_prime(),
+    high: (before.high * piece.power.high + piece.hash.high) % high_prime(),
+  }
+}
+
+/// Hashing a text piece by piece gives its hash as a whole.
+law hash_follows(first, second: String)
+  holds followed_by(before: hashed(first).hash, piece: hashed(second))
+    == hashed(first + second).hash
+
+/// Writes `line` and a line end.
+fn put_line(mut out: TextBuilder, line: String) {
+  mut out.append(line)
+  mut out.append("\n")
 }

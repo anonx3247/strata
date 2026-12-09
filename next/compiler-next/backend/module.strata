@@ -6,7 +6,7 @@ use syntax.program.{Package, Report, Unplaced, without_place}
 use backend.mir.{Program, well_formed, first_misfit}
 use backend.lower.{lower_program, lower_tests, LoweredTest}
 use backend.mir.count.counted_program
-use backend.llvm.text.llvm_text
+use backend.llvm.text.llvm_modules
 use backend.llvm.link.link
 
 /// Builds the program of `packages` (core first, the program's own package last) as the executable `output`, beside its LLVM IR `output.ll`. `runtime_path` is the C runtime's source; `task_stack` the size of a task's stack that the program's strata.toml gives, or 0; `checks_invariants` checks each loop invariant not proven at run time; `checks_mir` checks the lowered program is well formed (a check of the compiler, for its tests); `libraries` the C libraries to link, `sqlite3` for `-lsqlite3`. Else the problems, as messages.
@@ -77,7 +77,7 @@ pub fn build_tests_llvm(
   }
 }
 
-/// A lowered program written as `output.ll` and linked as `output`; with `checks_mir`, checked well formed first.
+/// A lowered program written as `output.ll`, and as one module a carrier (`output.partN.ll`) that are compiled at the same time, linked as `output`, and removed; with `checks_mir`, checked well formed first.
 fn write_and_link(
   lowered: Program,
   runtime_path, output: String,
@@ -97,14 +97,35 @@ fn write_and_link(
       ],
     )
   }
-  match disk.write(path: output + ".ll", text: llvm_text(lowered)) {
+  parts := match usize(carrier_count()) {
+    Ok(count) => count,
+    Err(_) => 1,
+  }
+  modules := llvm_modules(lowered, parts)
+  match disk.write(path: output + ".ll", text: modules.whole) {
     Ok(_) => {},
     Err(problem) => {
       return Err([Unplaced { message: problem.message }])
     },
   }
+  mut llvm_paths: []String = []
+  mut position := 0
+  for part in modules.parts {
+    path := f"{output}.part{position}.ll"
+    match disk.write(path, text: part) {
+      Ok(_) => {},
+      Err(problem) => {
+        return Err([Unplaced { message: problem.message }])
+      },
+    }
+    mut llvm_paths.push(path)
+    position += 1
+  }
+  if llvm_paths.len() == 0 {
+    mut llvm_paths.push(output + ".ll")
+  }
   match link(
-    llvm_path: output + ".ll",
+    llvm_paths,
     runtime_path,
     output,
     task_stack,
@@ -112,7 +133,16 @@ fn write_and_link(
     cap disk,
     cap process,
   ) {
-    Ok(_) => (),
+    Ok(_) => {
+      if modules.parts.len() > 0 {
+        for path in llvm_paths {
+          for made in [path, path + ".bc", path + ".o"] {
+            _ := disk.remove(made)
+          }
+        }
+      }
+      ()
+    },
     Err(problem) => Err([Unplaced { message: problem }]),
   }
 }
