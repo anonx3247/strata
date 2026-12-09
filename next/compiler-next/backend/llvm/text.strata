@@ -1188,12 +1188,19 @@ pub fn llvm_modules(_program: Program, parts: usize = 0) -> LlvmModules {
   for line in poll_lines() {
     put_line(out: mut declarations, line)
   }
+  mut declared_symbols: Set[String] = Set {}
   for declared in _program.externs {
     match declared.crossing {
       Some(crossing) => {
         mut crossed: []String = []
         crossing_lines(name: declared.name, crossing, lines: mut crossed)
         for line in crossed {
+          if line.starts_with("declare ") {
+            if declared_symbols.contains(crossing.symbol) {
+              continue
+            }
+            mut declared_symbols.insert(crossing.symbol)
+          }
           put_line(out: mut declarations, line)
         }
       },

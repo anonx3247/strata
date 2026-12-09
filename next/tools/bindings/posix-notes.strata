@@ -8,7 +8,12 @@ extern c "memcpy" fn copy_address_info(mut destination: Addrinfo, source: Ptr, c
 extern c "__error" fn error_number_place() -> Ptr
 
 /// Looks a host up, on a helper thread: the name service can take long.
-extern c blocking fn getaddrinfo(node: CString, service: CString, mut hints: Addrinfo, mut result: Ptr) -> s32
+extern c blocking fn getaddrinfo(
+  node: CString,
+  service: CString,
+  mut hints: Addrinfo,
+  mut result: Ptr,
+) -> s32
 
 /// Connects a socket, on a helper thread: the handshake can take long.
 extern c blocking fn connect(descriptor: s32, mut address: Sockaddr, length: u32) -> s32

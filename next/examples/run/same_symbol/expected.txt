@@ -1,0 +1,2 @@
+strlen 7
+strlen of words 3

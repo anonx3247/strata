@@ -1,0 +1,17 @@
+//! Two externs of one C function with different signatures (SPEC.md 11.1): `strlen` given a `CString`, and given a record over 16 bytes, which C gets as a pointer to a copy of it.
+
+use std.io.Console
+
+/// Three words, a struct over 16 bytes: C gets a pointer to a copy of it. Their bytes spell "abc", then zeros.
+type ThreeWords = { first: u64, second: u64, third: u64 }
+
+extern c pure fn strlen(_text: CString) -> u64
+
+extern c "strlen" pure fn words_length(_words: ThreeWords) -> u64
+
+fn main(cap console: Console) {
+  console.print(f"strlen {strlen("binding")}")
+  console.print(
+    f"strlen of words {words_length(ThreeWords { first: 6513249, second: 0, third: 0 })}",
+  )
+}
