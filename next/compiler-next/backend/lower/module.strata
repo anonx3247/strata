@@ -8070,6 +8070,44 @@ fn compare_words(
   unless_equal(mut f, same)
 }
 
+/// Compares two records' fields, the cheapest first: plain words, then integers, then the rest, so two values that differ mostly differ at a word compare.
+fn compare_fields(
+  mut l: Lowering,
+  mut f: Frame,
+  types: []Expression,
+  slots: []FieldSlot,
+) {
+  for rank in 0..3 {
+    mut position: usize = 0
+    for type_ in types {
+      if comparison_rank(mut l, type_) == rank {
+        compare_words(
+          mut l,
+          mut f,
+          type_,
+          slot: slots.get(position) or whole_slot(position + 1),
+        )
+      }
+      position += 1
+    }
+  }
+}
+
+/// How costly comparing two values of a type is: 0 for a plain word, 1 for an `Int`, 2 for a value in a block.
+fn comparison_rank(
+  mut l: Lowering,
+  type_: Expression,
+) -> Int where 0 <= it < 3 {
+  plain := without_names(index: l.index, type_)
+  if kind_of(mut l, given: type_) is Plain {
+    0
+  } else if is_core(l, type_: plain, module: "numbers", name: "Int") {
+    1
+  } else {
+    2
+  }
+}
+
 /// Compares what two blocks of one tag hold after it: a record's fields, a tuple's elements, or the one word of a wrapper.
 fn compare_payload(
   mut l: Lowering,
@@ -8080,16 +8118,12 @@ fn compare_payload(
   match payload.form {
     RecordType { fields, .. } => {
       slots := declared_slots(l, fields)
-      mut position: usize = 0
-      for field in fields {
-        compare_words(
-          mut l,
-          mut f,
-          type_: field.type_,
-          slot: slots.get(position) or whole_slot(position + 1),
-        )
-        position += 1
-      }
+      compare_fields(
+        mut l,
+        mut f,
+        types: [field.type_ for field in fields],
+        slots,
+      )
     },
     TupleType { elements } => {
       mut offset: usize = 1
@@ -8306,16 +8340,12 @@ fn lower_equal_instance(
         type_: subject,
       ) or []
       slots := slots_of_fields(l, fields)
-      mut position: usize = 0
-      for field in fields {
-        compare_words(
-          mut l,
-          mut f,
-          type_: field.declared,
-          slot: slots.get(position) or whole_slot(position + 1),
-        )
-        position += 1
-      }
+      compare_fields(
+        mut l,
+        mut f,
+        types: [field.declared for field in fields],
+        slots,
+      )
     },
     _ => {
       mut shapes: []MemberShape = []
