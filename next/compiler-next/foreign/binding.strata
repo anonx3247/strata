@@ -17,10 +17,10 @@ pub fn file_name(_path: String) -> String {
   _path.split("/").last() or _path
 }
 
-/// The binding module's text of `header`, read from `folder` when it is a file there, else as the compiler finds it (`#include <header>`), for the library `library`; several headers, separated by `,`, make one binding of what they all declare; `notes` is the text of the library's notes module (SPEC.md 11.2), whose externs replace the generated ones. A header's declarations are its own and those of the `_NAME.h` macOS splits it into. Else why it can't be read.
+/// The binding module's text of `header`, read from `folder` when it is a file there, else as the compiler finds it (`#include <header>`), for the library `library`; several headers, separated by `,`, make one binding of what they all declare; `c_bindings` is the text of the library's c_bindings module (SPEC.md 11.2), whose externs replace the generated ones. A header's declarations are its own and those of the `_NAME.h` macOS splits it into. Else why it can't be read.
 pub fn header_binding(
   header, folder, library: String,
-  notes: String = "",
+  c_bindings: String = "",
   cap disk: Files,
   cap process: Process,
 ) -> String ! String {
@@ -88,7 +88,7 @@ pub fn header_binding(
     headers: markers,
   )
     + constants
-  Ok(binding_text(declarations, library, notes))
+  Ok(binding_text(declarations, library, c_bindings))
 }
 
 /// The path a line marker of preprocessed C gives for the file `header` names: `# 1 "/usr/include/string.h"`.
@@ -150,9 +150,9 @@ pub fn cached_binding(
   } else {
     ""
   }
-  notes_path := folder + "/notes/" + library.name + ".strata"
-  notes := if disk.exists(notes_path) {
-    disk.read(notes_path) except ""
+  c_bindings_path := folder + "/c_bindings/" + library.name + ".strata"
+  c_bindings := if disk.exists(c_bindings_path) {
+    disk.read(c_bindings_path) except ""
   } else {
     ""
   }
@@ -162,7 +162,7 @@ pub fn cached_binding(
         + "\n"
         + header_text
         + "\n"
-        + notes
+        + c_bindings
         + "\n"
         + f"{program_identity()}").bytes(),
     ),
@@ -176,7 +176,7 @@ pub fn cached_binding(
     header: library.header,
     folder,
     library: library.name,
-    notes,
+    c_bindings,
     cap disk,
     cap process,
   )!
