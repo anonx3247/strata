@@ -423,8 +423,8 @@ type WriteBack = { place: Expression, slot: SlotIndex }
 /// The state of lowering a program, and of the definition being walked: its module, its id, the next node's index, and what its type parameters are.
 type Lowering = {
   index: Index,
-  /// The packages lowered, core first: what `core.build.definitions_hash` is the hash of.
-  packages: []Package,
+  /// `core.build.definitions_hash`: the hash of the packages lowered, core first, in hexadecimal.
+  packages_hash: String,
   routines: []Routine,
   foreign: Dict[String, ForeignFunction],
   texts: []String,
@@ -7585,7 +7585,7 @@ fn lower_primitive(
 ) -> ValueIndex {
   first := values.get(0) or ValueIndex(0)
   if name == "definitions_hash" {
-    hash := hexadecimal(definitions_hash(packages: l.packages))
+    hash := l.packages_hash
     return text_address(mut l, mut f, text: hash)
   }
   if name == "word_of" || name == "value_of" {
@@ -11248,24 +11248,44 @@ fn shifted_addresses(_routine: Routine, texts, integers: usize) -> Routine {
   Routine { ..._routine, blocks }
 }
 
-/// The program of stored packages, core first and the program's own package last, in the mid-level IR. Its entry runs `main` and gives its value as the exit code.
+/// The program of stored packages, core first and the program's own package last, in the mid-level IR. Its entry runs `main` and gives its value as the exit code. `core.build.definitions_hash` gives the packages' hash in a `release` build, and `dev_hash()` in any other (SPEC.md 8.8).
 pub fn lower_program(
   packages: []Package,
   left_out: Set[String],
   checks_invariants: Bool = false,
+  release: Bool = false,
   boxed: Set[String] = Set {},
   tagged: Set[String] = Set {},
 ) -> Program ! []Problem {
   index := with_made_types(index: build_index(packages))
-  frozen (index) {
-    lower_indexed(index, packages, left_out, checks_invariants, boxed, tagged)
+  packages_hash := if release {
+    hexadecimal(definitions_hash(packages))
+  } else {
+    dev_hash()
   }
+  frozen (index) {
+    lower_indexed(
+      index,
+      packages,
+      packages_hash,
+      left_out,
+      checks_invariants,
+      boxed,
+      tagged,
+    )
+  }
+}
+
+/// What `core.build.definitions_hash` gives in a build that is not a release: no hash is computed.
+fn dev_hash() -> String {
+  "dev"
 }
 
 /// `lower_program` over the index of its packages, frozen: the tasks lowering instances read its definitions without counting or copying them (SPEC.md 10.4).
 fn lower_indexed(
   index: Index,
   packages: []Package,
+  packages_hash: String,
   left_out: Set[String],
   checks_invariants: Bool,
   boxed, tagged: Set[String],
@@ -11328,7 +11348,7 @@ fn lower_indexed(
   }
   mut l := Lowering {
     index,
-    packages,
+    packages_hash,
     routines: [tag_routine()],
     foreign: Dict {},
     texts: [],
@@ -11373,6 +11393,7 @@ fn lower_indexed(
     return lower_indexed(
       index,
       packages,
+      packages_hash,
       left_out,
       checks_invariants,
       boxed: boxed.union(l.confused),
@@ -11489,7 +11510,7 @@ pub fn lower_tests(
   }
   mut l := Lowering {
     index,
-    packages,
+    packages_hash: dev_hash(),
     routines: [tag_routine()],
     foreign: Dict {},
     texts: [],

@@ -22,7 +22,12 @@ pub fn build_llvm(
   cap disk: Files,
   cap process: Process,
 ) -> () ! []Report {
-  lowered := match lower_program(packages, left_out, checks_invariants) {
+  lowered := match lower_program(
+    packages,
+    left_out,
+    checks_invariants,
+    release,
+  ) {
     Ok(found) => counted_program(found),
     Err(problems) => {
       mut messages: []Report = []

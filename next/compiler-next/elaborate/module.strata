@@ -481,8 +481,20 @@ fn folder_cycles(
   }
   mut problems: []Problem = []
   mut reported: [][]String = []
+  mut joined: Set[([]String, []String)] = Set {}
+  mut onward: Dict[[]String, [][]String] = Dict {}
+  mut firsts: []FolderEdge = []
   for edge in edges {
-    match folder_path(edges, start: edge.to, goal: edge.from) {
+    if !joined.contains((edge.from, edge.to)) {
+      mut joined.insert((edge.from, edge.to))
+      mut ends := onward.get(edge.from) or []
+      mut ends.push(edge.to)
+      mut onward.insert(key: edge.from, value: ends)
+      mut firsts.push(edge)
+    }
+  }
+  for edge in firsts {
+    match folder_path(onward, start: edge.to, goal: edge.from) {
       Some(back) => {
         cycle := [edge.from] + back
         mut members: []String = []
@@ -535,23 +547,26 @@ fn folder_name(_folder: []String) -> String {
   }
 }
 
-/// The folders from `start` to `goal` along the edges, both included, by a
-/// shortest way: None when `goal` can't be reached.
-fn folder_path(edges: []FolderEdge, start, goal: []String) -> ([][]String)? {
+/// The folders from `start` to `goal` along the edges (`onward` gives the folders each folder has an edge to, in the edges' order), both included, by a shortest way: None when `goal` can't be reached.
+fn folder_path(
+  onward: Dict[[]String, [][]String],
+  start, goal: []String,
+) -> ([][]String)? {
   mut ways := [[start]]
-  mut seen := [start]
+  mut seen: Set[[]String] = Set {}
+  mut seen.insert(start)
   mut next_way: usize = 0
   while next_way < ways.len() {
-    way := ways.get(next_way) or []
+    way := ways.item(next_way)
     next_way += 1
     last := way.last() or start
     if last == goal {
       return way
     }
-    for edge in edges {
-      if edge.from == last && !seen.contains(edge.to) {
-        mut seen.push(edge.to)
-        mut ways.push(way + [edge.to])
+    for to in onward.get(last) or [] {
+      if !seen.contains(to) {
+        mut seen.insert(to)
+        mut ways.push(way + [to])
       }
     }
   }

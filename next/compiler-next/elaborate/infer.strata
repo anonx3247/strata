@@ -1041,6 +1041,7 @@ fn impls_taking(
     Some(info) => info.name,
     None => return found,
   }
+  receiver := head(solver: state.solver, world: state.world, declared: target)
   for place in state.world.impls_of.get(method.contract_) or [] {
     match state.world.impls.get(place) {
       Some(implementation) => match method_named(
@@ -1048,7 +1049,12 @@ fn impls_taking(
         name,
       ) {
         Some(own_method) => match state.world.functions.get(own_method) {
-          Some(info) => {
+          Some(info) => if !(info.has_self
+            && named_apart(
+              known: state.world,
+              receiver,
+              target: implementation.target,
+            )) {
             mut solver := state.solver
             instantiation := fresh_in(mut solver, count: info.generics)
             mut taken := targets(
@@ -1168,6 +1174,24 @@ fn impls_taking(
     }
   }
   found
+}
+
+/// Whether a receiver of the named type `receiver` (its head) can never be taken by an impl for `target`: both are named, apart, and the target's type is a record, a tuple, a primitive or a distinct type, none of which another named type fits or widens to (no sum, refinement, type function or contract).
+fn named_apart(known: world.World, receiver, target: Type) -> Bool {
+  match receiver {
+    TypeNamed { key, .. } => match target {
+      TypeNamed { key: target_key, .. } => key != target_key
+        && match known.types.get(target_key) {
+          Some(info) => match info.shape {
+            world.RecordShape { .. } | TupleShape { .. } | world.PrimitiveShape | DistinctShape { .. } => true,
+            _ => false,
+          },
+          None => false,
+        },
+      _ => false,
+    },
+    _ => false,
+  }
 }
 
 fn method_named(methods: []world.MethodName, name: String) -> Key? {

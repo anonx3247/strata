@@ -10,6 +10,7 @@ use syntax.tree.{
   Argument,
   Pattern,
   Definition,
+  ModulePath,
 }
 use syntax.walk.{
   Node,
@@ -35,7 +36,7 @@ use elaborate.world.{
 }
 use elaborate.builtin_keys.CoreKeys
 use elaborate.types.type_expression
-use elaborate.state.{SettledTarget, deferred_module}
+use elaborate.state.SettledTarget
 
 /// What settling needs: the type found for each slot, the node index of each
 /// type parameter in scope, and the target found for each operator left for
@@ -46,6 +47,8 @@ pub type SettleContext = {
   pub binders: []usize,
   pub self_generic: Bool,
   pub targets: []SettledTarget?,
+  /// `deferred_module()`, made once.
+  pub deferred: ModulePath,
 }
 
 pub fn settle_definition(
@@ -87,7 +90,7 @@ pub fn settle_node(context: SettleContext, node: Node) -> Node {
 fn settle_form(context: SettleContext, form: ExpressionForm) -> ExpressionForm {
   match form {
     Global { key } => {
-      if key.module != deferred_module() {
+      if key.module != context.deferred {
         return form
       }
       match match usize(key.id - 1) {
@@ -105,7 +108,7 @@ fn settle_form(context: SettleContext, form: ExpressionForm) -> ExpressionForm {
     },
     Call { target, arguments } => match target {
       Static { definition, written_as } => {
-        if definition.module != deferred_module() {
+        if definition.module != context.deferred {
           return form
         }
         match match usize(definition.id - 1) {
