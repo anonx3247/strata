@@ -18,7 +18,7 @@ pub fn load_current(
   name: String?,
   dependencies: []Package,
   cap disk: Files,
-  settle: Bool = true,
+  settle: Bool = false,
 ) -> Current ! []Report {
   files := read_files(folder, name, cap disk) except problem {
     return Err([Unplaced { message: problem }])
@@ -33,7 +33,7 @@ pub fn load_package(
   name: String?,
   dependencies: []Package,
   cap disk: Files,
-  settle: Bool = true,
+  settle: Bool = false,
 ) -> Loaded ! []Report {
   current := load_current(folder, name, dependencies, cap disk, settle)!
   current.loaded

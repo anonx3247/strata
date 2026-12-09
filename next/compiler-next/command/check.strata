@@ -25,7 +25,6 @@ pub fn run_check(
     name,
     dependencies,
     cap disk,
-    settle: false,
   ) except problems {
     say_problems(messages: problems, json, cap console)
     return 1
@@ -58,12 +57,9 @@ pub fn command(
   cap disk: Files,
   cap process: Process,
 ) -> Int {
-  around := load_around(
-    options,
-    cap disk,
-    cap process,
-    settle: false,
-  ) except messages { return report_problems(problems: messages, cap console) }
+  around := load_around(options, cap disk, cap process) except messages {
+    return report_problems(problems: messages, cap console)
+  }
   run_check(
     folder: options.folder,
     name: around.name,

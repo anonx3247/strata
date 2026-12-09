@@ -39,13 +39,13 @@ pub type Loaded = {
 pub type ReadPackage = { pub written: WrittenPackage, pub conflicts: []Report }
 
 /// A package from its files read.
-/// With `settle`, every id is settled by its name (`settled_package`), as a
-/// command that keeps or compares ids across runs needs; without, the ids
-/// are elaboration's.
+/// With `settle`, every id is settled by its name (`settled_package`), as
+/// ids kept across runs need (verify's proof cache); without, the ids are
+/// elaboration's, consistent within the run.
 pub fn load_files(
   files: PackageFiles,
   dependencies: []Package,
-  settle: Bool = true,
+  settle: Bool = false,
 ) -> Loaded ! []Report {
   source := SourcePackage { name: files.name, modules: files.texts }
   read := written_package(source)!
