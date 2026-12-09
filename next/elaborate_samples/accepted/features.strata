@@ -1,9 +1,9 @@
 //! Contracts, named results, generics, closures, structural records, conversions, constants.
 
 /// The largest count a page holds.
-pub let page_size: Int = 50
+pub let PAGE_SIZE: Int = 50
 
-let lowest: s8 = -128
+let LOWEST: s8 = -128
 
 pub type Pair[A, B] = { pub first: A, pub second: B }
 
@@ -128,7 +128,7 @@ fn count_to(limit: Int) -> Int {
 }
 
 fn widen(small: u8, medium: u32) -> s64 {
-  s64(small) + s64(medium) + (s64(page_size) except 0)
+  s64(small) + s64(medium) + (s64(PAGE_SIZE) except 0)
 }
 
 fn narrow(value: s64) -> u8 {

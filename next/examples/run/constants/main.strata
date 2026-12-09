@@ -8,19 +8,19 @@ type Mode =
   | Fast
   | Careful(Int)
 
-let answer: Int = 6 * 7
+let ANSWER: Int = 6 * 7
 
-let below_zero: Int = 3 - 10
+let BELOW_ZERO: Int = 3 - 10
 
-let greeting: String = "hello, " + "world"
+let GREETING: String = "hello, " + "world"
 
-let limits: Limits = Limits { low: answer - 2, high: square(n: 12) }
+let LIMITS: Limits = Limits { low: ANSWER - 2, high: square(n: 12) }
 
-let mode: Mode = Careful(triangle(n: 10))
+let MODE: Mode = Careful(triangle(n: 10))
 
-let small: u8 = 200 + 55
+let SMALL: u8 = 200 + 55
 
-let primes: []Int = primes_below(limit: 30)
+let PRIMES: []Int = primes_below(limit: 30)
 
 /// `n * n`, evaluated while compiling where a constant reads it.
 fn square(n: Int) -> Int {
@@ -56,14 +56,14 @@ fn primes_below(limit: Int) -> []Int {
 }
 
 fn main(cap console: Console) {
-  console.print(f"{answer}")
-  console.print(f"{below_zero}")
-  console.print(greeting)
-  console.print(f"{limits.low} {limits.high}")
-  match mode {
+  console.print(f"{ANSWER}")
+  console.print(f"{BELOW_ZERO}")
+  console.print(GREETING)
+  console.print(f"{LIMITS.low} {LIMITS.high}")
+  match MODE {
     Fast => console.print("fast"),
     Careful(steps) => console.print(f"careful {steps}"),
   }
-  console.print(f"{small}")
-  console.print(f"{primes.len()} primes, the last {primes.get(primes.len() - 1) or 0}")
+  console.print(f"{SMALL}")
+  console.print(f"{PRIMES.len()} primes, the last {PRIMES.get(PRIMES.len() - 1) or 0}")
 }

@@ -119,7 +119,7 @@ law clamp_is_idempotent(x, lo, hi: Int)
   requires lo <= hi
   holds clamp(x: clamp(x, lo, hi), lo, hi) == clamp(x, lo, hi)
 
-let limit: Int = 100
+let LIMIT: Int = 100
 
 contract Made {
   fn made() -> Self
