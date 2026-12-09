@@ -306,6 +306,7 @@ fn definition_form(
         type_parameters,
         start: next,
         skipped: 0,
+        conditions_inside: true,
       )
       for type_parameter in type_parameters {
         next += size(TypeParameterNode(type_parameter))
@@ -403,7 +404,13 @@ fn definition_form(
       }
       parts += [
         Words(text + "type " + name),
-        type_parameters_form(site, type_parameters, start, skipped: 0),
+        type_parameters_form(
+          site,
+          type_parameters,
+          start,
+          skipped: 0,
+          conditions_inside: true,
+        ),
         Words(" ="),
       ]
       value_part := placed(written: value, start: next)
@@ -439,7 +446,13 @@ fn definition_form(
       }
       parts += [
         Words(visibility + "contract " + name),
-        type_parameters_form(site, type_parameters, start, skipped: 1),
+        type_parameters_form(
+          site,
+          type_parameters,
+          start,
+          skipped: 1,
+          conditions_inside: true,
+        ),
       ]
       if supercontracts.len() > 0 {
         mut parts.push(Words(": "))
@@ -518,7 +531,13 @@ fn definition_form(
       }
       parts += [
         Words("impl"),
-        type_parameters_form(site, type_parameters, start, skipped: 0),
+        type_parameters_form(
+          site,
+          type_parameters,
+          start,
+          skipped: 0,
+          conditions_inside: false,
+        ),
         Words(" "),
       ]
       head := Place { ...before_block(anywhere()), in_type: true }
@@ -753,7 +772,13 @@ fn definition_form(
       }
       parts += [
         Words(visibility + "law " + name),
-        type_parameters_form(site, type_parameters, start, skipped: 0),
+        type_parameters_form(
+          site,
+          type_parameters,
+          start,
+          skipped: 0,
+          conditions_inside: true,
+        ),
         parameters_form(site, parameters: listed_parameters),
         Nested(Sequence(clauses)),
       ]
@@ -792,6 +817,7 @@ fn type_parameters_form(
   site: Site,
   type_parameters: []TypeParameter,
   start, skipped: usize,
+  conditions_inside: Bool,
 ) -> Document {
   mut items: []Document = []
   mut next := start
@@ -831,6 +857,22 @@ fn type_parameters_form(
       )]
       if bounds.len() > 0 {
         parts += [Words(": "), joined(items: bounds, separator: " + ")]
+      }
+      if value_parameter && conditions_inside {
+        conditions := [expression(
+          site,
+          part: condition,
+          place: anywhere(),
+        ) for condition in placed_in_order(
+          items: type_parameter.bounds,
+          start: next + expression_size(type_parameter.type_),
+        )]
+        if conditions.len() > 0 {
+          parts += [
+            Words(" where "),
+            joined(items: conditions, separator: " && "),
+          ]
+        }
       }
       match type_parameter.default {
         Some(default) => {

@@ -6,7 +6,12 @@
 use std.io.Console
 use std.fs.Files
 use std.process.Process
-use storage.files.{SourcePackage, package_name, package_dependencies}
+use storage.files.{
+  SourcePackage,
+  package_name,
+  package_dependencies,
+  is_binding,
+}
 use syntax.program.{Package, Problem, Report, Unplaced}
 use package.current.{load_package, load_current}
 use print.settings.{Settings, default_settings}
@@ -232,6 +237,8 @@ pub fn settings_of(_options: Options) -> Settings {
 pub fn valued_flags() -> []String {
   [
     "--seed",
+    "--library",
+    "--package",
     "--level",
     "-l",
     "--kind",
@@ -309,6 +316,8 @@ pub fn usage() -> String {
       "                          --split DIR writes every module as a text file under DIR",
       "  doc FOLDER [SELECTOR]   docs as a reader of the API wants them: a module's doc and its public definitions'",
       "                          docs and interfaces; a definition's, with the laws and the tests that mention it",
+      "  bind-c HEADER [-o FILE] the binding module of a C header (SPEC.md 11.2): `extern c` declarations, handle",
+      "                          types and constants, read through `clang -E -C`; --library NAME names the library",
       "  holes FOLDER [SELECTOR] the holes left in the package (`?name`, a conflict's choices), each with its goal,",
       "                          the names in scope there with their types, and its definition's interface",
       "  edit FOLDER MODULE      the text piped in replaces or adds the definitions it gives, ids kept by name;",
@@ -570,17 +579,25 @@ fn load_listed(
             ],
           )
         }
+        their_settings := match disk.read(folder_ + "/strata.toml") {
+          Ok(text) => text,
+          Err(_) => "",
+        }
+        made_package := Package {
+          ...made.package,
+          binding: is_binding(their_settings),
+        }
         mut sources.push(made.source)
-        mut packages.push(made.package)
+        mut packages.push(made_package)
         mut files.push(made.files)
         mut known.push(
           Known {
             folder: folder_,
             name: dependency.name,
-            package: made.package,
+            package: made_package,
           },
         )
-        made.package
+        made_package
       },
     }
     mut direct.push(package)

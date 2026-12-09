@@ -16,14 +16,28 @@ pub type SourceModule = {
 /// The package's name in a strata.toml's text: `name = "…"` of `[package]`,
 /// or before any section.
 pub fn package_name(_toml: String) -> String? {
+  package_setting(_toml, key: "name")
+}
+
+/// Whether a strata.toml's text is a foreign library's binding (SPEC.md 11.2):
+/// `foreign = "c"` in `[package]`, which `bind-c` writes.
+pub fn is_binding(_toml: String) -> Bool {
+  package_setting(_toml, key: "foreign") == Some("c")
+}
+
+/// The quoted text of `key = "…"` in `[package]` of a strata.toml's text, or
+/// before any section.
+fn package_setting(_toml, key: String) -> String? {
   mut section := ""
   for line in _toml.split("\n") {
     entry := without_spaces(line)
     if entry.starts_with("[") {
       section = entry
     } else if (section == "" || section == "[package]")
-      && entry.starts_with("name") {
-      rest := without_spaces(entry.slice(from: 4, to: entry.byte_len()))
+      && entry.starts_with(key) {
+      rest := without_spaces(
+        entry.slice(from: key.byte_len(), to: entry.byte_len()),
+      )
       if rest.starts_with("=") {
         value := without_spaces(rest.slice(from: 1, to: rest.byte_len()))
         if value.byte_len() >= 2

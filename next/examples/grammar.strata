@@ -9,7 +9,7 @@ use std.collections.{Queue, Stack as Pile}
 pub let pi: f64 = 3.141592653589793
 let lowest: s64 = -1
 let greeting: String = "hello"
-pub let table: List[u32] = comptime crc_table()
+pub let table: List[u32] = crc_table()
 
 // a comment above a type
 type Point = {
@@ -70,7 +70,7 @@ fn search[T: Ord](
   target: T, // what to find
   mut steps: s64,
   cap console: Console,
-  comptime width: s64 = 8,
+  width: s64 = 8,
 ) -> s64?
   assumed requires sorted(items)
   decreases len(items), steps {
@@ -139,7 +139,7 @@ fn handlers(text: String, queue: Queue) -> s64 ! Error {
   next := mut queue.pop() except { return Ok(0) }
   header := read(text) except Header { module, entries: [] }
   low := lowest(text) or -1
-  name := comptime m.name or ""
+  name := m.name or ""
   for line in lines(text) {
     send(line) except break
     check(line) or continue
@@ -179,7 +179,7 @@ fn statements(mut grid: List[List[s64]], mut p: Point, xs: List[s64]) {
     }
     total += 1
   }
-  comptime for field in fields(Point) {
+  for field in Point.fields {
     dbg field
   }
   for (index, value) in xs.enumerate() {

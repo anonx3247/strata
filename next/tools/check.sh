@@ -226,6 +226,19 @@ packages() {
 # next/examples/holes: `next holes` prints its expected.txt, `next doc` of
 # `total` runs (what it gives is a test of command_doc), and `build` and
 # `test` refuse the program, naming a hole it reaches.
+# bind_c: `next bind-c` on next/examples/bind_c/sample.h gives
+# binding.strata, and that binding checks as a module of a package.
+bind_c() {
+  local folder="$root/next/examples/bind_c" out="$root/next/target/bind_c"
+  rm -rf "$out"; mkdir -p "$out/package"
+  "$next" bind-c "$folder/sample.h" > "$out/binding.strata" 2>&1 || return 1
+  diff "$folder/binding.strata" "$out/binding.strata" || return 1
+  printf '[package]\nname = "bound"\n' > "$out/package/strata.toml"
+  cp "$out/binding.strata" "$out/package/sample.strata"
+  printf '//! Reads the binding.\n\nfn main() {}\n' > "$out/package/main.strata"
+  "$next" check "$out/package" --core "$core" --std "$std"
+}
+
 holes() {
   local folder="$root/next/examples/holes" out="$root/next/target/holes" bad=0
   mkdir -p "$out"
@@ -403,7 +416,8 @@ for part in $parts; do
       done ;;
     packages)
       step "packages with dependencies" packages
-      step "holes listed, and refused by build and test" holes ;;
+      step "holes listed, and refused by build and test" holes
+      step "bind-c reads a header into a binding that checks" bind_c ;;
     examples)
       for folder in "$root"/next/examples/run/*/; do
         folder=${folder%/}

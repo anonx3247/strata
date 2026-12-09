@@ -1299,11 +1299,6 @@ pub fn wrap_u64[T: Integer](_value: T) -> u64 {
   low_bits(_value.to_int())
 }
 
-/// An integer's low 64 bits as a `usize`.
-pub fn wrap_usize[T: Integer](_value: T) -> usize {
-  low_bits(_value.to_int())
-}
-
 /// The value of a machine integer type with an integer's low bits.
 pub fn low_bits[T: MachineInteger](_value: Int) -> T {
   T.wrapped(_value)

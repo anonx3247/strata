@@ -594,11 +594,11 @@ fn with_clauses(
 ) -> (Module, Definition)? {
   mut current := module
   mut definition := top
-  mut number := loops.len().to_int() - 1
-  while number >= 0 {
-    found := loops[number]
-    clauses := chosen.get(wrap_usize(number)) or []
+  mut number := loops.len()
+  while number > 0 {
     number -= 1
+    found := loops[number]
+    clauses := chosen.get(number) or []
     if clauses.len() == 0 {
       continue
     }

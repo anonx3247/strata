@@ -48,7 +48,6 @@ use syntax.tree.{
   It,
   SelfValue,
   Move,
-  Comptime,
   Scope,
   Spawn,
   Await,
@@ -1822,11 +1821,11 @@ fn trusts_its_result(_home: Home) -> Bool {
 }
 
 fn interface_at(_home: Home) -> Interface? {
-  callable_interfaces(_home.top).get(wrap_usize(_home.method))
+  callable_interfaces(_home.top).get(_home.method)
 }
 
 fn layout_at(_home: Home) -> FunctionLayout? {
-  function_layouts(_home.top).get(wrap_usize(_home.method))
+  function_layouts(_home.top).get(_home.method)
 }
 
 /// The type arguments in the order of the callee's type parameters: what `found` holds for each, or the unknown type.
@@ -2396,7 +2395,7 @@ fn zero_value(mut l: Lowering, mut f: Frame, type_: Expression) -> ValueIndex? {
   make_record_block(mut l, mut f, tag, values, slots)
 }
 
-/// The value the runtime gives for a capability parameter of `main` or of a test: the one value of std's type that implements the contract.
+/// The value the runtime gives for a capability parameter of `main` or of a test: the one value of the type of std, or of a foreign library's binding, that implements the contract.
 fn capability_value(
   mut l: Lowering,
   mut f: Frame,
@@ -2407,7 +2406,7 @@ fn capability_value(
       for candidate in l.index.impls.get(key_text(key)) or [] {
         match head_key(candidate.target) {
           Some(target) => {
-            if target.module.package == "std" {
+            if l.index.giving.contains(target.module.package) {
               for tag in tags_of(index: l.index, type_: candidate.target) {
                 return constant(b: mut f.builder, value: tag)
               }
@@ -4002,7 +4001,6 @@ fn lower_form(
         },
       }
     },
-    Comptime { value } => lower_expression(mut l, mut f, expression: value),
     Move { value } => lower_expression(mut l, mut f, expression: value),
     Scope { body } => {
       made := foreign_call(
@@ -4146,16 +4144,13 @@ fn lower_form(
       changed := changeable_in(f, body)
       saved := held_once_more(mut f, changed)
       mut regions: []Region = []
-      mut index := 0
+      mut index: usize = 0
       for binding in bindings {
-        input_type := match inputs.get(wrap_usize(index)) {
+        input_type := match inputs.get(index) {
           Some(input) => input.type_,
           None => None,
         }
-        given := givens.get(wrap_usize(index)) or constant(
-          b: mut f.builder,
-          value: 0,
-        )
+        given := givens.get(index) or constant(b: mut f.builder, value: 0)
         kind := kind_read(mut l, type_: input_type)
         routine := copy_address(mut l, mut f, kind)
         made := foreign_call(
@@ -5558,7 +5553,7 @@ fn lower_record(
   owner: Home?,
 ) -> ValueIndex {
   mut expressions: []Expression = []
-  mut first := 0
+  mut first: usize = 0
   match base {
     Some(expression) => {
       mut expressions.push(expression)
@@ -5578,7 +5573,7 @@ fn lower_record(
     mut position := first
     for field in given {
       if field.field.id == id {
-        found = operands.get(wrap_usize(position))
+        found = operands.get(position)
       }
       position += 1
     }
@@ -7767,9 +7762,7 @@ fn enter(mut l: Lowering, instance: Instance) {
   l.function = key_text(Key {
     module: instance.home.module,
     id: match instance.home.top.form {
-      Impl { methods, .. } => match methods.get(
-        wrap_usize(instance.home.method),
-      ) {
+      Impl { methods, .. } => match methods.get(instance.home.method) {
         Some(method) => method.id,
         None => instance.home.top.id,
       },

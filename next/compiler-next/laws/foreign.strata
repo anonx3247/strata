@@ -34,17 +34,17 @@ pub fn is_foreign_handle(_declared: Expression) -> Bool {
 }
 
 /// The type of the node at an index of a definition.
-pub fn type_at(definition: Definition, node: Int) -> Expression {
+pub fn type_at(definition: Definition, node: usize) -> Expression {
   ?type_at
 }
 
 /// Whether the node at an index holds its value only where a capability may be held (SPEC.md 6.9).
-pub fn holds_capability_only(definition: Definition, node: Int) -> Bool {
+pub fn holds_capability_only(definition: Definition, node: usize) -> Bool {
   ?holds_capability_only
 }
 
 /// SPEC.md 11.4 `handles_are_capabilities`: a foreign object's handle is held only where a capability may be.
-law handles_are_capabilities(definition: Definition, node: Int)
+law handles_are_capabilities(definition: Definition, node: usize)
   requires is_foreign_handle(type_at(definition, node))
   holds holds_capability_only(definition, node)
 

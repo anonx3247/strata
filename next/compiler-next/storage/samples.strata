@@ -51,7 +51,6 @@ use syntax.tree.{
   It,
   Mock,
   Old,
-  Comptime,
   RecordType,
   TupleType,
   Named,
@@ -111,7 +110,6 @@ use syntax.tree.{
   Plain,
   Mutable,
   Capability,
-  AtComptime,
   Covariant,
   Contravariant,
   Invariant,
@@ -430,7 +428,7 @@ fn random_form(mut source: Generator, depth: Int) -> ExpressionForm {
   which := if depth <= 0 {
     pick(mut source, bound: 10)
   } else {
-    pick(mut source, bound: 46)
+    pick(mut source, bound: 45)
   }
   if which == 0 {
     Integer { value: random_number(mut source, for_decimal: false) }
@@ -655,8 +653,6 @@ fn random_form(mut source: Generator, depth: Int) -> ExpressionForm {
   } else if which == 36 {
     Old { value: random_expression(mut source, depth: below) }
   } else if which == 37 {
-    Comptime { value: random_expression(mut source, depth: below) }
-  } else if which == 38 {
     mut fields: []Field = []
     count := pick(mut source, bound: 3)
     mut index: usize = 0
@@ -672,28 +668,28 @@ fn random_form(mut source: Generator, depth: Int) -> ExpressionForm {
       index += 1
     }
     RecordType { fields, open: chance(mut source, one_in: 2) }
-  } else if which == 39 {
+  } else if which == 38 {
     TupleType {
       elements: random_expressions(mut source, depth: below, most: 3),
     }
-  } else if which == 40 {
+  } else if which == 39 {
     Named {
       id: fresh_id(mut source),
       inner: random_expression(mut source, depth: below),
     }
-  } else if which == 41 {
+  } else if which == 40 {
     SumType { members: random_expressions(mut source, depth: below, most: 3) }
-  } else if which == 42 {
+  } else if which == 41 {
     FunctionType {
       parameters: random_parameters(mut source, depth: below, named: true),
       result: random_expression(mut source, depth: below),
     }
-  } else if which == 43 {
+  } else if which == 42 {
     Refinement {
       base: random_expression(mut source, depth: below),
       predicate: random_expression(mut source, depth: below),
     }
-  } else if which == 44 {
+  } else if which == 43 {
     TypeApplication {
       generic: random_expression(mut source, depth: below),
       arguments: random_expressions(mut source, depth: below, most: 2),
@@ -814,15 +810,13 @@ fn random_parameters(
     if named {
       id = Some(fresh_id(mut source))
     }
-    which := pick(mut source, bound: 4)
+    which := pick(mut source, bound: 3)
     mode := if which == 0 {
       Plain
     } else if which == 1 {
       Mutable
-    } else if which == 2 {
-      Capability
     } else {
-      AtComptime
+      Capability
     }
     mut parameters.push(
       Parameter {

@@ -28,7 +28,11 @@ use syntax.tree.{
 use syntax.program.Package
 
 /// Where a function is: its module, the top-level definition holding it, and its place among an impl's methods (0 for a function of its own).
-pub type Home = { pub module: ModulePath, pub top: Definition, pub method: Int }
+pub type Home = {
+  pub module: ModulePath,
+  pub top: Definition,
+  pub method: usize,
+}
 
 pub type Entry =
   /// A function or a method with a body.
@@ -84,6 +88,8 @@ pub type Index = {
   pub named: Dict[String, Key],
   /// The name each key was declared with.
   pub names: Dict[String, String],
+  /// The packages whose capabilities the runtime gives `main`: std, and each foreign library's binding (SPEC.md 6.9, 11.2).
+  pub giving: Set[String] = Set {},
 }
 
 pub fn module_text(_path: ModulePath) -> String {
@@ -294,7 +300,7 @@ fn add_impl(
     },
     None => {},
   }
-  mut position := 0
+  mut position: usize = 0
   for method in methods {
     match method.form {
       Function { parameters, body, .. } => {
@@ -395,7 +401,7 @@ fn add_definition(
     },
     Contract { methods, .. } => {
       mut index.named.insert(key: qualified, value: key)
-      mut position := 0
+      mut position: usize = 0
       for method in methods {
         method_name := source.names.get(method.id) or ""
         method_key := Key { module: path, id: method.id }
@@ -447,9 +453,14 @@ pub fn build_index(_packages: []Package) -> Index {
     impls: Dict {},
     named: Dict {},
     names: Dict {},
+    giving: Set {},
   }
+  mut index.giving.insert("std")
   mut tags := Tags { next: 2 }
   for package in _packages {
+    if package.binding {
+      mut index.giving.insert(package.name)
+    }
     for item in package.modules {
       mut index.modules.insert(key: module_text(item.path), value: item.module)
     }

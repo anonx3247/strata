@@ -90,7 +90,10 @@ fn settle_form(context: SettleContext, form: ExpressionForm) -> ExpressionForm {
       if key.module != deferred_module() {
         return form
       }
-      match context.slots.get(wrap_usize(key.id - 1)) {
+      match match usize(key.id - 1) {
+        Ok(place) => context.slots.get(place),
+        Err(_) => None,
+      } {
         Some(declared) => type_expression(
           core: context.core,
           binders: context.binders,
@@ -105,18 +108,20 @@ fn settle_form(context: SettleContext, form: ExpressionForm) -> ExpressionForm {
         if definition.module != deferred_module() {
           return form
         }
-        match context.targets.get(wrap_usize(definition.id - 1)) {
+        match match usize(definition.id - 1) {
+          Ok(place) => context.targets.get(place),
+          Err(_) => None,
+        } {
           Some(Some(found)) => {
             mut settled_arguments: []Argument = []
             for argument in arguments {
-              mut settled_arguments.push(
-                Argument {
-                  parameter: found.parameters.get(
-                    wrap_usize(argument.parameter.id - 1),
-                  ) or argument.parameter,
-                  value: argument.value,
-                },
-              )
+              mut settled_arguments.push(Argument {
+                parameter: match usize(argument.parameter.id - 1) {
+                  Ok(place) => found.parameters.get(place),
+                  Err(_) => None,
+                } or argument.parameter,
+                value: argument.value,
+              })
             }
             Call {
               target: Static { definition: found.definition, written_as },
@@ -141,7 +146,10 @@ fn settle_typed(context: SettleContext, typed: Expression?) -> Expression? {
         if marker.type_ is Some(_) {
           return typed
         }
-        match context.slots.get(wrap_usize(id - 1)) {
+        match match usize(id - 1) {
+          Ok(place) => context.slots.get(place),
+          Err(_) => None,
+        } {
           Some(declared) => settle_expression(
             context,
             expression: type_expression(

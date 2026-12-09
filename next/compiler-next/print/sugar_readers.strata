@@ -34,7 +34,6 @@ use syntax.tree.{
   It,
   Mock,
   Old,
-  Comptime,
   SumType,
   FunctionType,
   Refinement,
@@ -1663,7 +1662,6 @@ pub fn level_of(
       Construct { .. } => 2,
       TypeApplication { .. } => 2,
       Old { .. } => 2,
-      Comptime { .. } => 2,
       Await { .. } => 2,
       Not { .. } => 4,
       Is { .. } => 13,
@@ -1705,7 +1703,6 @@ pub fn takes_postfix(reading: Reading, written: Expression) -> Bool {
     Handled { .. } => false,
     PlainForm => match written.form {
       Old { .. } => false,
-      Comptime { .. } => false,
       Await { .. } => false,
       Integer { .. } => false,
       Mock { .. } => false,

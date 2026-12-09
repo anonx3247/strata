@@ -108,7 +108,7 @@ law indices_dense(definition: Definition)
 /// Where a module declares an id: the top-level definition and the node in
 /// it. A field is declared once in its definition, at its first node: a
 /// shared field has one id in every member of its sum.
-pub type Declaration = { pub id: Id, pub definition: Id, pub node: Int }
+pub type Declaration = { pub id: Id, pub definition: Id, pub node: usize }
 
 /// Every declaration of an id in a module, ids derived from a name apart
 /// (a structural field's, a function type's parameter's).
@@ -116,7 +116,7 @@ pub fn declarations(_module: Module) -> []Declaration {
   mut found: []Declaration = []
   for definition in _module.definitions {
     mut fields_here: []Id = []
-    mut index := 0
+    mut index: usize = 0
     for node in nodes(definition) {
       match node {
         FieldNode(field) => if field.id < 2147483648
@@ -466,7 +466,7 @@ pub fn follows_convention(
 ) -> Bool {
   for definition in member.module.definitions {
     if definition.id == declared.definition {
-      is_type := match nodes(definition).get(wrap_usize(declared.node)) {
+      is_type := match nodes(definition).get(declared.node) {
         Some(DefinitionNode(inner)) => inner.id == declared.id
           && (inner.form is TypeDefinition { .. }
             || inner.form is Contract { .. }),

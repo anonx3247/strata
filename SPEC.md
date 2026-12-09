@@ -1045,7 +1045,6 @@ type Expression =
   | Mock { contract_: Expression }
   // contracts and compile time
   | Old { value: Expression }
-  | Comptime { value: Expression }
   // types
   | RecordType { fields: List[Field], open: Bool }
   | TupleType { elements: List[Expression] }
@@ -1201,7 +1200,7 @@ type Parameter = {
   mode: ParameterMode,
   default: Option[Expression],
 }
-type ParameterMode = | Plain | Mutable | Capability | Comptime
+type ParameterMode = | Plain | Mutable | Capability
 
 type TypeParameter = {
   type_: Expression,
@@ -1427,9 +1426,9 @@ NodeLines = node:uint  lines:list(uint)
 | tags | nodes |
 |---|---|
 | 0–6, 8 | `Definition`: `Function`, `Extern`, `TypeDefinition`, `Contract`, `Impl`, `Test`, `Conflict`; `Constant` is 8, `Example` 9 |
-| 16–51 | `Expression`: `Integer`, `Decimal`, `Text`, `Local`, `Global`, `SelfType`, `Call`, `Lambda`, `Construct`, `RecordLiteral`, `Tuple`, `ListLiteral`, `FieldAccess`, `TupleElement`, `Block`, `If`, `Match`, `Return`, `Break`, `Continue`, `And`, `Or`, `Implies`, `Not`, `Is`, `Old`, `Comptime`, `RecordType`, `TupleType`, `Named`, `Atom`, `SumType`, `FunctionType`, `Refinement`, `TypeApplication`, `Hole` |
-| 52–56 | `Expression`, tasks: `Scope`, `Spawn`, `Await`, `Select`, `Race` |
-| 57–63 | `Expression`: `Mock`, `Iff`, `Arena`, `Frozen`, `It`, `SelfValue`, `Move` |
+| 16–50 | `Expression`: `Integer`, `Decimal`, `Text`, `Local`, `Global`, `SelfType`, `Call`, `Lambda`, `Construct`, `RecordLiteral`, `Tuple`, `ListLiteral`, `FieldAccess`, `TupleElement`, `Block`, `If`, `Match`, `Return`, `Break`, `Continue`, `And`, `Or`, `Implies`, `Not`, `Is`, `Old`, `RecordType`, `TupleType`, `Named`, `Atom`, `SumType`, `FunctionType`, `Refinement`, `TypeApplication`, `Hole` |
+| 51–55 | `Expression`, tasks: `Scope`, `Spawn`, `Await`, `Select`, `Race` |
+| 56–62 | `Expression`: `Mock`, `Iff`, `Arena`, `Frozen`, `It`, `SelfValue`, `Move` |
 | 79 | `Expression`: `AnyValue`, `_` as a value argument (section 6.7) |
 | 64–70 | `Statement`: `Bind`, `Assign`, `While`, `For`, `Assert`, `Evaluate`, `Debug` |
 | 80–88 | `Pattern`: `Wildcard`, `Binding`, `LiteralPattern`, `NamedPattern`, `RecordPattern`, `TuplePattern`, `TypeTest`, `Alternatives`, `ListPattern` |
@@ -1835,7 +1834,7 @@ type Patch[T: Record] = Record { fields: [Field { name: f.name, type_: Change[f.
   - A value parameter may have a default, written last: `type Matrix[S: MachineScalar, rows: usize, columns: usize, layout: Layout = RowMajor]`.
   - **Tuples of any length** as parameters: `Tuple[T, ..]`, `T` repeated any number of times, is allowed only as a value parameter's type, since each use fixes its length: `type Tensor[S: MachineScalar, shape: Tuple[usize, ..]]`, used as `Tensor[f32, (2, 3, 4)]`. Its length is `shape.len`, known while compiling, so the rank isn't a second parameter.
   - **`_` for a value argument** in a sum's member stands for every value the parameter's (refined) type allows: `Signed[_]` is the sum `Signed[1] | … | Signed[128]`, written short. It is spelling only, so a bound `T: Signed[_] | f64` still takes one member. `_` is refused for a type parameter.
-  - **`where` on value parameters** of an impl or a generic function limits it to the values that satisfy it, checked while compiling: `impl[m: u8, n: u8] Conversion[Signed[m], Signed[n]] for Signed[n] where m <= n` and, beside it, `… Conversion[Signed[m], Result[Signed[n], OutOfRange]] … where m > n`. Two impls whose `where`s cannot both hold don't overlap (section 6.6).
+  - **`where` on value parameters** of an impl or a generic function limits it to the values that satisfy it, checked while compiling: `impl[m: u8, n: u8] Conversion[Signed[m], Signed[n]] for Signed[n] where m <= n` and, beside it, `… Conversion[Signed[m], Result[Signed[n], OutOfRange]] … where m > n`. A generic function writes it inside its brackets, after the last value parameter it reads (user, 2026-12-09): `fn widen[m: u8, n: u8 where m <= n](x: Signed[m]) -> Signed[n]`; a call whose values don't satisfy it is refused. A refinement that reads `it` (`n: u8 where it <= 16`) stays the parameter's type; one that doesn't is a `where`. Two impls whose `where`s cannot both hold don't overlap (section 6.6).
   - In a generic signature, arithmetic over value parameters is written in the type: `fn concat[T, n: usize, m: usize](a: [n]T, b: [m]T) -> [n + m]T`. Each use has concrete values, so the arithmetic is computed there.
   - A size known only while running is never a type argument: it is an `Array[T]`'s length, or a refinement (`[]T where it.len == n`). `xs.to_array[n]()` gives `[n]T?`, or `[n]T` when `xs.len == n` is proven.
 - **`Plain`** (user, 2026-12-07) is a type refinement, not a contract and not a type application: `Plain` is the types `T` where `is_plain(T)` holds, a predicate on types evaluated while compiling (written with `Where[T]` and type functions). A plain type has a fixed size and holds nothing counted: the machine numbers, `Bool`, and records, tuples and sums made only of plain types (`Option` and other sums with a tagged layout, sized arrays nested). `String`, `List`, `Dict`, `Array[T]` without a size, closures and capabilities aren't plain. **Not yet enforced** (user, 2026-12-07): until the checker can verify it through `where` clauses, `Array` takes any element type and plainness is a convention; the bound `T: Plain` is added to `Array` when `Where[T]` lands. This definition is the target.

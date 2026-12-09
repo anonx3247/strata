@@ -1,0 +1,125 @@
+//! `bind-c` (SPEC.md 11.2): the binding module of a C header, read through clang's preprocessor, printed or written to `-o`.
+
+use std.io.Console
+use std.fs.Files
+use std.process.Process
+use foreign.c_header.{
+  CConstant,
+  c_tokens,
+  c_declarations,
+  defined_constants,
+  binding_text,
+}
+use command.line.{Options, mistaken}
+
+/// The header's file name, the part of its path after the last `/`.
+fn file_name(_path: String) -> String {
+  _path.split("/").last() or _path
+}
+
+/// Writes the binding of the header `options.folder`: printed, to the file `-o` names, or as the package `--package` names (its strata.toml and its root module).
+pub fn command(
+  options: Options,
+  cap console: Console,
+  cap disk: Files,
+  cap process: Process,
+) -> Int {
+  header := options.folder
+  library := options.values.get("--library") or file_name(header).replace(
+    old_: ".h",
+    new: "",
+  )
+  preprocessed := process.run(
+    program: "clang",
+    arguments: ["-E", "-C", "-x", "c", header],
+    input: "",
+  ) except problem {
+    return mistaken(
+      messages: [f"next: clang can't be run: {problem}"],
+      cap console,
+    )
+  }
+  if preprocessed.code != 0 {
+    return mistaken(messages: [preprocessed.errors], cap console)
+  }
+  defines := process.run(
+    program: "clang",
+    arguments: ["-E", "-dM", "-x", "c", header],
+    input: "",
+  ) except problem {
+    return mistaken(
+      messages: [f"next: clang can't be run: {problem}"],
+      cap console,
+    )
+  }
+  own := disk.read(header) except problem {
+    return mistaken(
+      messages: [f"next: {header} can't be read: {problem}"],
+      cap console,
+    )
+  }
+  constants := defined_constants(
+    defines.output,
+  ).filter(constant -> match constant {
+    CConstant { name, .. } => own.contains("define " + name),
+    _ => false,
+  })
+  declarations := c_declarations(
+    tokens: c_tokens(preprocessed.output),
+    headers: [file_name(header)],
+  )
+    + constants
+  text := binding_text(declarations, library)
+  match options.values.get("--package") {
+    Some(folder) => {
+      if !disk.is_folder(folder) {
+        disk.make_folder(folder) except problem {
+          return mistaken(
+            messages: [f"next: {folder} can't be made: {problem.message}"],
+            cap console,
+          )
+        }
+      }
+      settings_path := folder + "/strata.toml"
+      disk.write(
+        path: settings_path,
+        text: binding_settings(library),
+      ) except problem {
+        return mistaken(
+          messages: [
+            f"next: {settings_path} can't be written: {problem.message}",
+          ],
+          cap console,
+        )
+      }
+      module_path := folder + "/module.strata"
+      disk.write(path: module_path, text: text + "\n") except problem {
+        return mistaken(
+          messages: [
+            f"next: {module_path} can't be written: {problem.message}",
+          ],
+          cap console,
+        )
+      }
+      return 0
+    },
+    None => {},
+  }
+  match options.output {
+    Some(path) => {
+      disk.write(path, text: text + "\n") except problem {
+        return mistaken(
+          messages: [f"next: {path} can't be written: {problem}"],
+          cap console,
+        )
+      }
+    },
+    None => console.print(text),
+  }
+  0
+}
+
+/// The strata.toml of a library's binding package: its name, and `foreign = "c"`, which makes its capability one the runtime gives `main` (SPEC.md 11.2).
+pub fn binding_settings(library: String) -> String {
+  f"[package]\nname = \"{library}\"\nforeign = \"c\"\n"
+}

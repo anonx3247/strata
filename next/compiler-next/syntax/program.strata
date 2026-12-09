@@ -16,8 +16,12 @@ pub type WrittenPackageModule = {
   pub module: WrittenModule,
 }
 
-/// A package of stored modules.
-pub type Package = { pub name: String, pub modules: []PackageModule }
+/// A package of stored modules; `binding` when it is a foreign library's binding (SPEC.md 11.2), whose capabilities the runtime gives `main`.
+pub type Package = {
+  pub name: String,
+  pub modules: []PackageModule,
+  pub binding: Bool = false,
+}
 
 pub type PackageModule = { pub path: ModulePath, pub module: Module }
 

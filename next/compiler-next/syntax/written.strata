@@ -126,7 +126,6 @@ pub type WrittenExpressionForm =
   }
   | WrittenMock { pub mocked: WrittenExpression }
   | WrittenOld { pub value: WrittenExpression }
-  | WrittenComptime { pub value: WrittenExpression }
   | WrittenRecordType { pub fields: []WrittenField, pub open: Bool }
   | WrittenTupleType { pub elements: []WrittenExpression }
   // `| A { … } | B(T) | C with { … }`, or `A | B`: each member a type, or a `WrittenDeclared`
@@ -262,7 +261,6 @@ pub type WrittenStatementForm =
     pub iterable: WrittenExpression,
     pub invariants: []WrittenExpression,
     pub decreases_: []WrittenExpression,
-    pub unrolled: Bool,
     pub body: WrittenExpression,
   }
   | WrittenAssert {

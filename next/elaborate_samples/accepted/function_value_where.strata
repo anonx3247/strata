@@ -1,0 +1,11 @@
+//! `where` on a generic function's value parameters (SPEC.md 6.7): written inside its brackets, checked at each call.
+
+type Padded[width: u8] = { text: String }
+
+fn growth[m: u8, n: u8 where m <= n](small: Padded[m], large: Padded[n]) -> Int {
+  Int(n) - Int(m)
+}
+
+fn grown(small: Padded[3], large: Padded[12]) -> Int {
+  growth(small, large)
+}

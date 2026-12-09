@@ -1638,9 +1638,7 @@ pub fn trait_method_calls(mut walk: Walk, key: String) -> Calls? {
         unknown: None,
       }
       match home.top.form {
-        tree.Contract { methods, .. } => match methods.get(
-          wrap_usize(home.method),
-        ) {
+        tree.Contract { methods, .. } => match methods.get(home.method) {
           Some(method) => match method.form {
             Function { body, .. } => match body {
               Some(written) => scan_calls(
@@ -2191,24 +2189,24 @@ fn eval_call(
     stamp,
     at: node,
   )
-  mut place := 0
+  mut place: usize = 0
   for parameter in signature.parameters {
     value := match parameter.id {
       Some(id) => {
         mut given: Int? = None
-        mut at := 0
+        mut at: usize = 0
         for argument in arguments {
-          if argument.parameter.id == id && at < values.len().to_int() {
+          if argument.parameter.id == id && at < values.len() {
             given = Some(values[at])
           }
           at += 1
         }
         given
       },
-      None => values.get(wrap_usize(place)),
+      None => values.get(place),
     }
     match value {
-      Some(term) => if place < layout.parameters.len().to_int() {
+      Some(term) => if place < layout.parameters.len() {
         mut callee.env.insert(key: layout.parameters[place], value: term)
       },
       None => (),
@@ -2218,7 +2216,7 @@ fn eval_call(
   callee.before = callee.env
   place = 0
   for parameter in signature.parameters {
-    if place < layout.parameters.len().to_int() {
+    if place < layout.parameters.len() {
       stated_whole := states_refinements(
         walk,
         type_: parameter.type_,
@@ -2264,7 +2262,7 @@ fn eval_call(
   place = 0
   for clause in signature.contracts {
     match clause.form {
-      Requires { condition } => if place < layout.contracts.len().to_int() {
+      Requires { condition } => if place < layout.contracts.len() {
         goal := eval(
           mut walk,
           frame: mut callee,
@@ -2435,7 +2433,7 @@ fn eval_call(
   havoc_arguments(mut walk, mut frame, target, arguments, node, by_contract)
   place = 0
   for parameter in signature.parameters {
-    if parameter.mode == Mutable && place < layout.parameters.len().to_int() {
+    if parameter.mode == Mutable && place < layout.parameters.len() {
       match parameter.id {
         Some(id) => {
           mut at := 0
@@ -2490,7 +2488,7 @@ fn eval_call(
   place = 0
   for clause in signature.contracts {
     match clause.form {
-      Ensures { condition } => if place < layout.contracts.len().to_int() {
+      Ensures { condition } => if place < layout.contracts.len() {
         promised := eval(
           mut walk,
           frame: mut callee,
@@ -2574,8 +2572,8 @@ fn guarded(mut walk: Walk, frame: Frame, term: Int) -> Int {
 }
 
 /// The local the argument at `place` starts at.
-fn root_of_argument(arguments: []Argument, place: Int) -> Int? {
-  match arguments.get(wrap_usize(place)) {
+fn root_of_argument(arguments: []Argument, place: usize) -> Int? {
+  match arguments.get(place) {
     Some(argument) => root_local(argument.value),
     None => None,
   }
@@ -3448,7 +3446,6 @@ fn form_name(_expression: Expression) -> String {
     tree.Decimal { .. } => "a decimal",
     tree.Lambda { .. } => "a lambda",
     RecordLiteral { .. } => "a record written in place",
-    tree.Comptime { .. } => "comptime",
     tree.Hole { .. } => "a hole",
     Break { .. } => "break",
     tree.Continue => "continue",
@@ -4501,9 +4498,9 @@ fn checks_on_entry(walk: Walk, key: String) -> Bool {
 pub fn trust_stored_hashes(mut walk: Walk, files: []PackageFiles) {
   for package in files {
     for file in package.stored {
-      mut index := 0
+      mut index: usize = 0
       for definition in file.stored.module.definitions {
-        match file.hashes.get(wrap_usize(index)) {
+        match file.hashes.get(index) {
           Some(held) => {
             key := key_text(Key { module: file.stored.path, id: definition.id })
             mut walk.interface_hashes.insert(

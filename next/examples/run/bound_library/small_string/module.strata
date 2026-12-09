@@ -1,0 +1,37 @@
+//! The binding of small_string, generated from its header.
+
+/// The length of a string.
+extern c fn strlen(_s: CString) -> u64
+
+/// Compares at most n bytes of two strings.
+extern c fn strncmp(s1_: CString, s2_: CString, n: u64) -> s32
+
+/// The message of an error number.
+extern c fn strerror(_errnum: s32) -> Option[CString]
+
+/// The library small_string, a capability (SPEC.md 11.2): its functions are its methods.
+pub contract SmallString: Capability {
+  /// The length of a string.
+  fn strlen(self, _s: CString) -> u64
+  /// Compares at most n bytes of two strings.
+  fn strncmp(self, s1_: CString, s2_: CString, n: u64) -> s32
+  /// The message of an error number.
+  fn strerror(self, _errnum: s32) -> Option[CString]
+}
+
+/// The library small_string as the program links it, which the runtime gives `main`.
+pub type LinkedSmallString =
+  | TheLinkedSmallString
+
+impl SmallString for LinkedSmallString {
+  fn strlen(self, _s: CString) -> u64 {
+    strlen(_s)
+  }
+  fn strncmp(self, s1_: CString, s2_: CString, n: u64) -> s32 {
+    strncmp(s1_, s2_, n)
+  }
+  fn strerror(self, _errnum: s32) -> Option[CString] {
+    strerror(_errnum)
+  }
+}
+
