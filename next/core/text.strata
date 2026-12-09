@@ -166,8 +166,7 @@ impl Eq for String {
 }
 
 /// The length of a text in bytes, as a word.
-fn length_of(_text: String) -> s64
-  ensures 0 <= it < MEMORY_BOUND {
+fn length_of(_text: String) -> s64 where 0 <= it < MEMORY_BOUND {
   runtime_text_length(word_of(_text))
 }
 

@@ -812,7 +812,7 @@ fn same_bits(
   whole := integer(terms: mut walk.logic.terms, value: 18446744073709551616)
   half := integer(terms: mut walk.logic.terms, value: 9223372036854775808)
   zero := integer(terms: mut walk.logic.terms, value: 0)
-  kept := if to_signed {
+  kept: Int = if to_signed {
     apply(
       terms: mut walk.logic.terms,
       operator: smt_terms.Less,
@@ -825,7 +825,7 @@ fn same_bits(
       arguments: [zero, value],
     ) except walk.no
   }
-  moved := if to_signed {
+  moved: Int = if to_signed {
     apply(
       terms: mut walk.logic.terms,
       operator: smt_terms.Subtract,
@@ -1178,7 +1178,12 @@ fn type_claims(
       },
       None => match head_key(type_) {
         Some(key) => {
-          for claim in named_refinement_claims(mut walk, mut frame, key, value) {
+          for claim in named_refinement_claims(
+            mut walk,
+            mut frame,
+            key,
+            value,
+          ) {
             mut claims.push(claim)
           }
         },
@@ -1191,7 +1196,12 @@ fn type_claims(
           mut claims.push(range_claim(mut walk, kind, value))
         },
         None => {
-          for claim in named_refinement_claims(mut walk, mut frame, key, value) {
+          for claim in named_refinement_claims(
+            mut walk,
+            mut frame,
+            key,
+            value,
+          ) {
             mut claims.push(claim)
           }
         },
@@ -2178,7 +2188,8 @@ fn eval_call(
           },
           _ => (),
         }
-        if primitive == "word_of" && is_list_buffer(walk, expression: arguments[0].value) {
+        if primitive == "word_of"
+          && is_list_buffer(walk, expression: arguments[0].value) {
           return values[0]
         }
         result_sort := match expression.type_ {
@@ -3120,7 +3131,15 @@ fn eval(
       datatype := match sort {
         DatatypeSort { name } => name,
         SequenceSort { .. } => {
-          return list_made(mut walk, mut frame, expression, value, start, sort, node)
+          return list_made(
+            mut walk,
+            mut frame,
+            expression,
+            value,
+            start,
+            sort,
+            node,
+          )
         },
         _ => {
           _ := eval(mut walk, mut frame, expression: value, start)
@@ -3244,7 +3263,15 @@ fn eval(
           }
           read
         },
-        None => list_field(mut walk, mut frame, record, field, whole, expression, node),
+        None => list_field(
+          mut walk,
+          mut frame,
+          record,
+          field,
+          whole,
+          expression,
+          node,
+        ),
       }
     },
     TupleElement { tuple, index } => {
@@ -3584,7 +3611,15 @@ fn list_field_set(
   before, after, value: Int,
   node: usize?,
 ) {
-  set := list_field(mut walk, mut frame, record, field, whole: after, expression: assigned, node)
+  set := list_field(
+    mut walk,
+    mut frame,
+    record,
+    field,
+    whole: after,
+    expression: assigned,
+    node,
+  )
   if machine_integer_of(walk, expression: assigned) is Some(_) {
     take_list_equal(mut walk, mut frame, left: set, right: value)
     buffer_after := list_buffer(mut walk, mut frame, record, whole: after)
@@ -3617,14 +3652,22 @@ fn list_field_set(
 }
 
 /// The buffer of a list (`list_field`), of the integer sort.
-fn list_buffer(mut walk: Walk, mut frame: Frame, record: Expression, whole: Int) -> Int {
+fn list_buffer(
+  mut walk: Walk,
+  mut frame: Frame,
+  record: Expression,
+  whole: Int,
+) -> Int {
   buffer := applied(
     mut walk,
     callee: "core.collections.List.buffer",
     arguments: [whole],
     result: IntegerSort,
   ) or { return walk.yes }
-  mut walk.gaps.insert(key: buffer, value: "the buffer of a list, known by the list's type alone")
+  mut walk.gaps.insert(
+    key: buffer,
+    value: "the buffer of a list, known by the list's type alone",
+  )
   model := list_model(mut walk, list: whole, buffer)
   code := frame.code
   take_fact(
@@ -3907,10 +3950,13 @@ fn run(mut walk: Walk, mut frame: Frame, statement: Statement, start: usize?) {
             Some(current) => {
               sort := sort_at(walk, term: current)
               after := fresh(mut walk, frame, node, role: "assigned", sort)
-              mut walk.gaps.insert(key: after, value: "a value changed in part, known by the parts written")
+              mut walk.gaps.insert(
+                key: after,
+                value: "a value changed in part, known by the parts written",
+              )
               match place.form {
-                FieldAccess { record, field } => if (record.form is Local { .. })
-                  && (sort is SequenceSort { .. }) {
+                FieldAccess { record, field } => if record.form is (Local { .. })
+                  && sort is (SequenceSort { .. }) {
                   list_field_set(
                     mut walk,
                     mut frame,
