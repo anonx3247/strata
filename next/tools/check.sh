@@ -41,7 +41,7 @@
 #   release      `build --release`: an unused member of a sum refused (a
 #                plain build warns); verify runs first, its verdicts kept
 #                and its proven checks left out; with `--json` the output is
-#                the JSON line alone
+#                the JSON line alone; `--certify` writes a certificate
 #   integration  `next test --integration` on the same: the plain tests and
 #                the integration tests, whose capabilities are the real
 #                ones (they read the samples, write files, run programs)
@@ -268,6 +268,24 @@ release_verifies() {
       echo "no call of $line goes to its entry without checks"; rm -rf "$scratch"; return 1
     fi
   done < "$folder/proven-calls.txt"
+  rm -rf "$scratch"
+}
+
+# release_certifies: `build --release --certify` of checks_at_call writes
+# program.certificate, a certificate's file (SPEC.md 8.8) naming the compiler;
+# `--certify` without `--release` is refused.
+release_certifies() {
+  local scratch folder
+  scratch=$(mktemp -d) || return 1
+  folder="$scratch/checks_at_call"
+  cp -R "$root/next/examples/run/checks_at_call" "$folder" || return 1
+  rm -rf "$folder/.next" "$folder/strata.proofs"
+  run 4000 300 "$next" build "$folder" --core "$core" --std "$std" --runtime "$runtime" --release --certify -o "$scratch/program" > "$scratch/output.txt" 2>&1 || { cat "$scratch/output.txt"; rm -rf "$scratch"; return 1; }
+  [ "$(head -c 8 "$scratch/program.certificate" | od -An -tx1 | tr -d ' \n')" = 5354524154410201 ] || { echo "program.certificate is not a certificate"; rm -rf "$scratch"; return 1; }
+  grep -q 'next 0.1' "$scratch/program.certificate" || { echo "the certificate names no compiler version"; rm -rf "$scratch"; return 1; }
+  if "$next" build "$folder" --core "$core" --std "$std" --runtime "$runtime" --certify -o "$scratch/plain" > /dev/null 2>&1; then
+    echo "--certify without --release is accepted"; rm -rf "$scratch"; return 1
+  fi
   rm -rf "$scratch"
 }
 
@@ -571,7 +589,8 @@ for part in $parts; do
       step "the example collections built twice with --release is the same bytes" reproducible "$root/next/examples/run/collections" --release --no-verify ;;
     release)
       step "build --release refuses an unused member" release_unused
-      step "build --release verifies first" release_verifies ;;
+      step "build --release verifies first" release_verifies
+      step "build --release --certify writes a certificate" release_certifies ;;
     *) echo "check.sh: no part \`$part\` (check, packages, examples, invariants, fuzz, verdicts, kernel, tests, integration, storage, reproducible, release)"; exit 2 ;;
   esac
 done

@@ -100,6 +100,8 @@ use syntax.tree.{
   Mock,
 }
 use syntax.program.{Package, Problem}
+use storage.hashes.definitions_hash
+use bytes.sha256.hexadecimal
 use syntax.computed.computed_by
 use syntax.walk.{
   Node,
@@ -417,6 +419,8 @@ type WriteBack = { place: Expression, slot: SlotIndex }
 /// The state of lowering a program, and of the definition being walked: its module, its id, the next node's index, and what its type parameters are.
 type Lowering = {
   index: Index,
+  /// The packages lowered, core first: what `core.build.definitions_hash` is the hash of.
+  packages: []Package,
   routines: []Routine,
   foreign: Dict[String, ForeignFunction],
   texts: []String,
@@ -7511,6 +7515,10 @@ fn lower_primitive(
   values: []ValueIndex,
 ) -> ValueIndex {
   first := values.get(0) or ValueIndex(0)
+  if name == "definitions_hash" {
+    hash := hexadecimal(definitions_hash(packages: l.packages))
+    return text_address(mut l, mut f, text: hash)
+  }
   if name == "word_of" || name == "value_of" {
     return word(b: mut f.builder, operation: Same(first))
   }
@@ -11102,6 +11110,7 @@ pub fn lower_program(
   }
   mut l := Lowering {
     index,
+    packages,
     routines: [tag_routine()],
     foreign: Dict {},
     texts: [],
@@ -11261,6 +11270,7 @@ pub fn lower_tests(
   }
   mut l := Lowering {
     index,
+    packages,
     routines: [tag_routine()],
     foreign: Dict {},
     texts: [],
