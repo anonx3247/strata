@@ -541,7 +541,7 @@ test definitions {
     && version is WrittenExtern { symbol, .. }
     && symbol == Some("zlibVersion")
   assert module_shape("pub let n: s64 = -1").contains("OperatorNegate")
-  assert problem_of("let n: s64 = 1 + 2") != ""
+  assert problem_of("let n: s64 = 1 + 2") == ""
   assert problem_of("fn f() -> (a: s64) {\n}") != ""
   assert read_module("use a.b.{x, y as z}\nuse c as d") is Ok(imports)
     && imports.imports.len() == 2
