@@ -426,7 +426,7 @@ for part in $parts; do
       step "packages with dependencies" packages
       step "holes listed, and refused by build and test" holes
       step "bind-c reads a header into a binding that checks" bind_c
-      step "std/posix.strata is the binding bind-c generates" std_binding ;;
+      step "the std binding posix is what bind-c generates" std_binding ;;
     examples)
       for folder in "$root"/next/examples/run/*/; do
         folder=${folder%/}
