@@ -275,7 +275,7 @@ fn nothing_known(_names: []String) -> Known {
     for column in 0..count {
       below_words := column == 0 && row != 0 && is_length(_names[row])
       mut bound.push(if below_words {
-        largest_length
+        LARGEST_LENGTH
       } else {
         0
       })
@@ -677,12 +677,12 @@ fn world_of(known: Known, high: Bool) -> World {
 }
 
 /// The largest length: a length is a `usize`.
-let largest_length: Int = 18446744073709551615
+let LARGEST_LENGTH: Int = 18446744073709551615
 
 /// Whether a world gives each length a `usize` value.
 pub fn lengths_are_natural(_world: World) -> Bool {
   _world.integers.items().all(
-    entry -> !is_length(entry.0) || entry.1 >= 0 && entry.1 <= largest_length,
+    entry -> !is_length(entry.0) || entry.1 >= 0 && entry.1 <= LARGEST_LENGTH,
   )
 }
 

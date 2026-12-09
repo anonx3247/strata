@@ -125,19 +125,19 @@ extern c fn close(_descriptor: s64) -> s32
 extern c fn __error() -> s64
 
 /// Flags and options of the BSD socket interface, as macOS numbers them.
-let address_family_ipv4: s64 = 2
+let ADDRESS_FAMILY_IPV4: s64 = 2
 
-let stream_socket: s64 = 1
+let STREAM_SOCKET: s64 = 1
 
-let socket_level: s64 = 65535
+let SOCKET_LEVEL: s64 = 65535
 
-let reuse_address: s64 = 4
+let REUSE_ADDRESS: s64 = 4
 
-let no_sigpipe: s64 = 4130
+let NO_SIGPIPE: s64 = 4130
 
-let socket_error: s64 = 4103
+let SOCKET_ERROR: s64 = 4103
 
-let do_not_wait: s64 = 128
+let DO_NOT_WAIT: s64 = 128
 
 /// The error a socket has pending, or `None` when it has none.
 fn socket_failure(_descriptor: s64) -> NetError? {
@@ -147,8 +147,8 @@ fn socket_failure(_descriptor: s64) -> NetError? {
   _ := runtime_store(address: length, offset: 0, value: 4)
   _ := getsockopt(
     descriptor: _descriptor,
-    level: socket_level,
-    name: socket_error,
+    level: SOCKET_LEVEL,
+    name: SOCKET_ERROR,
     value,
     length,
   )
@@ -256,7 +256,7 @@ fn last_error() -> NetError {
 /// A new TCP socket that never raises SIGPIPE.
 fn new_socket() -> s64 ! NetError {
   descriptor := s64(
-    socket(domain: address_family_ipv4, kind: stream_socket, protocol: 0),
+    socket(domain: ADDRESS_FAMILY_IPV4, kind: STREAM_SOCKET, protocol: 0),
   )
   if descriptor < 0 {
     return last_error()
@@ -265,8 +265,8 @@ fn new_socket() -> s64 ! NetError {
   _ := runtime_store(address: one, offset: 0, value: 1)
   _ := setsockopt(
     descriptor,
-    level: socket_level,
-    name: no_sigpipe,
+    level: SOCKET_LEVEL,
+    name: NO_SIGPIPE,
     value: one,
     length: 4,
   )
@@ -339,8 +339,8 @@ impl Net for SystemNet {
     _ := runtime_store(address: one, offset: 0, value: 1)
     _ := setsockopt(
       descriptor,
-      level: socket_level,
-      name: reuse_address,
+      level: SOCKET_LEVEL,
+      name: REUSE_ADDRESS,
       value: one,
       length: 4,
     )
@@ -385,8 +385,8 @@ impl Net for SystemNet {
     _ := runtime_store(address: one, offset: 0, value: 1)
     _ := setsockopt(
       descriptor,
-      level: socket_level,
-      name: no_sigpipe,
+      level: SOCKET_LEVEL,
+      name: NO_SIGPIPE,
       value: one,
       length: 4,
     )
@@ -420,7 +420,7 @@ impl Net for SystemNet {
         descriptor: connection.descriptor,
         buffer,
         length: room,
-        flags: do_not_wait,
+        flags: DO_NOT_WAIT,
       )
       if count < 0 {
         match socket_failure(connection.descriptor) {
@@ -451,7 +451,7 @@ impl Net for SystemNet {
         descriptor: connection.descriptor,
         buffer: runtime_text_address(word_of(text)) + sent,
         length: length - sent,
-        flags: do_not_wait,
+        flags: DO_NOT_WAIT,
       )
       if count >= 0 {
         sent += count

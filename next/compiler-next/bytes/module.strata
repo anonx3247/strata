@@ -3,7 +3,7 @@
 //! bytes.
 
 /// The largest `u64`, 2^64 - 1.
-let largest_unsigned: u64 = 18446744073709551615
+let LARGEST_UNSIGNED: u64 = 18446744073709551615
 
 /// Why bytes are refused, and the offset of the refused byte.
 pub type DecodeError = { pub position: usize, pub message: String }

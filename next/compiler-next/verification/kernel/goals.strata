@@ -48,7 +48,7 @@ use verification.kernel.core.{
   axiom_statement,
   lift,
   instantiate,
-  default_fuel,
+  DEFAULT_FUEL,
   statement_of,
   proof_of,
   admit,
@@ -926,7 +926,7 @@ fn kernel_refusals(library: Library, mut failures: []String) {
       context: [],
       term: Sort(0),
       expected: Sort(0),
-      fuel: default_fuel,
+      fuel: DEFAULT_FUEL,
     ) is Err,
     mut failures,
   )
@@ -992,7 +992,7 @@ fn kernel_refusals(library: Library, mut failures: []String) {
       environment,
       context: [],
       term: LiteralLessEqual { left: 3, right: 2 },
-      fuel: default_fuel,
+      fuel: DEFAULT_FUEL,
     ) is Err,
     mut failures,
   )
@@ -1002,7 +1002,7 @@ fn kernel_refusals(library: Library, mut failures: []String) {
       environment,
       context: [],
       term: LiteralNotLessEqual { left: 2, right: 3, level: 0 },
-      fuel: default_fuel,
+      fuel: DEFAULT_FUEL,
     ) is Err,
     mut failures,
   )
@@ -1039,7 +1039,7 @@ fn kernel_laws(library: Library, mut failures: []String) {
         environment: empty_environment(),
         context: [],
         term: axiom_statement(axiom),
-        fuel: default_fuel,
+        fuel: DEFAULT_FUEL,
       ) is Ok,
     ),
     mut failures,
@@ -1052,7 +1052,7 @@ fn kernel_laws(library: Library, mut failures: []String) {
         environment,
         context: [],
         term: value,
-        fuel: default_fuel,
+        fuel: DEFAULT_FUEL,
       ) {
         Ok(found) => {
           typed = typed
@@ -1061,7 +1061,7 @@ fn kernel_laws(library: Library, mut failures: []String) {
               context: [],
               term: value,
               expected: found,
-              fuel: default_fuel,
+              fuel: DEFAULT_FUEL,
             ) is Ok
         },
         Err(_) => {

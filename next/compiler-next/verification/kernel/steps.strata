@@ -35,7 +35,7 @@ use verification.kernel.core.{
   prove,
   constructor_count,
   constant_value,
-  default_fuel,
+  DEFAULT_FUEL,
   statement_of,
   proof_of,
   group_of,
@@ -195,7 +195,7 @@ fn computed(library: Library, goal: Goal, step: String) -> Term ! ProofError {
   reduced := weak_head(
     environment,
     term: goal.statement,
-    fuel: default_fuel,
+    fuel: DEFAULT_FUEL,
   ) except error { return refused_goal(library, step, goal, error) }
   match equality_sides(reduced) {
     Some(sides) => {
@@ -203,7 +203,7 @@ fn computed(library: Library, goal: Goal, step: String) -> Term ! ProofError {
         environment,
         left: sides.1,
         right: sides.2,
-        fuel: default_fuel,
+        fuel: DEFAULT_FUEL,
       ) except error { return refused_goal(library, step, goal, error) }
       if same {
         apply(function: Reflexive(0), arguments: [sides.0, sides.1])
@@ -239,7 +239,7 @@ fn typed(
     environment: library.environment,
     context: goal.context,
     term,
-    fuel: default_fuel,
+    fuel: DEFAULT_FUEL,
   ) {
     Ok(statement) => (term, statement),
     Err(error) => refused_goal(library, step, goal, error),
@@ -283,7 +283,7 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
               environment,
               context: goal.context,
               term: goal.statement,
-              fuel: default_fuel,
+              fuel: DEFAULT_FUEL,
             ) except error {
               return refused_goal(library, step: "simplify", goal, error)
             }
@@ -323,7 +323,7 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
           environment,
           left: resolved.1,
           right: goal.statement,
-          fuel: default_fuel,
+          fuel: DEFAULT_FUEL,
         ) except error {
           return refused_goal(library, step: "a fact", goal, error)
         }
@@ -390,7 +390,7 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
       reduced := weak_head(
         environment,
         term: goal.statement,
-        fuel: default_fuel,
+        fuel: DEFAULT_FUEL,
       ) except error {
         return refused_goal(library, step: "witness", goal, error)
       }
@@ -423,7 +423,7 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
       reduced := weak_head(
         environment,
         term: goal.statement,
-        fuel: default_fuel,
+        fuel: DEFAULT_FUEL,
       ) except error {
         return refused_goal(library, step: "assume", goal, error)
       }
@@ -434,7 +434,7 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
             environment,
             left: domain,
             right: given,
-            fuel: default_fuel,
+            fuel: DEFAULT_FUEL,
           ) except error {
             return refused_goal(library, step: "assume", goal, error)
           }
@@ -496,7 +496,7 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
           environment,
           left: chain.1,
           right: goal.statement,
-          fuel: default_fuel,
+          fuel: DEFAULT_FUEL,
         ) except error {
           return refused_goal(library, step: "calc", goal, error)
         }
@@ -626,7 +626,7 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
         environment,
         context: goal.context,
         term: goal.statement,
-        fuel: default_fuel,
+        fuel: DEFAULT_FUEL,
       ) except error { return refused_goal(library, step: "if", goal, error) }
       mut cases: []Term = []
       for value in ["true", "false"] {
@@ -1015,7 +1015,7 @@ fn differences(
     environment: library.environment,
     context: goal.context,
     term: left,
-    fuel: default_fuel,
+    fuel: DEFAULT_FUEL,
   ) {
     Ok(found_type) => {
       if found_type == Integer {
@@ -1065,7 +1065,7 @@ fn alike(library: Library, goal: Goal) -> Term? {
     environment,
     context: goal.context,
     term: goal.statement,
-    fuel: default_fuel,
+    fuel: DEFAULT_FUEL,
   ) {
     Ok(found) => found,
     Err(_) => {
@@ -1137,7 +1137,7 @@ fn split_alike(
   reduced := weak_head(
     environment: library.environment,
     term: goal.context[position],
-    fuel: default_fuel,
+    fuel: DEFAULT_FUEL,
   ) except error { return refused_goal(library, step: "match", goal, error) }
   (head, _) := spine(reduced)
   match head {
@@ -1245,7 +1245,7 @@ fn split(
   reduced := weak_head(
     environment,
     term: subject_type,
-    fuel: default_fuel,
+    fuel: DEFAULT_FUEL,
   ) except error { return refused_goal(library, step: "match", goal, error) }
   (head, parameters) := spine(reduced)
   match head {
@@ -1266,7 +1266,7 @@ fn split(
         environment,
         context: outer + [subject_type],
         term: motive_body,
-        fuel: default_fuel,
+        fuel: DEFAULT_FUEL,
       ) except error {
         return refused_goal(library, step: "match", goal, error)
       }
@@ -1283,7 +1283,7 @@ fn split(
         environment,
         context: [],
         term: Recursor { inductive: id, level },
-        fuel: default_fuel,
+        fuel: DEFAULT_FUEL,
       ) except error {
         return refused_goal(library, step: "match", goal, error)
       }
@@ -1340,7 +1340,7 @@ fn split(
                 opened := weak_head(
                   environment,
                   term: conclusion,
-                  fuel: default_fuel,
+                  fuel: DEFAULT_FUEL,
                 ) except error {
                   return refused_goal(library, step: "match", goal, error)
                 }
@@ -1572,7 +1572,7 @@ law run_is_checked(
     context: [],
     term: proof_of(theorem),
     expected: statement_of(theorem),
-    fuel: default_fuel,
+    fuel: DEFAULT_FUEL,
   ) is Ok
 
 /// A link of a chain: `==` when `is_equal`, else `<=`.
@@ -1613,7 +1613,7 @@ fn conditions_met(
     reduced := match weak_head(
       environment: library.environment,
       term: current,
-      fuel: default_fuel,
+      fuel: DEFAULT_FUEL,
     ) {
       Ok(found) => found,
       Err(_) => {
