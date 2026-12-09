@@ -1883,6 +1883,48 @@ fn integer_operator(_name: String) -> (Operator, Bool)? {
   }
 }
 
+/// A shift right by a literal `k` as division by `2^k` (rounding down, as an arithmetic shift does), and a mask by a literal `2^k - 1` as the remainder of `2^k`: the operator and `2^k`, for integer operands of core's primitives.
+fn power_operator(
+  _name: String,
+  walk: Walk,
+  values: []Int,
+) -> (Operator, Int)? {
+  parts := _name.split(".")
+  if parts.len() != 3 || values.len() != 2 {
+    return None
+  }
+  kind := parts[1]
+  if kind != "Int"
+    && kind != "Signed"
+    && kind != "Unsigned"
+    && integer_kind(kind) is None {
+    return None
+  }
+  if !values.all(value -> sort_at(walk, term: value) == IntegerSort) {
+    return None
+  }
+  if !smt_terms.has_term(terms: walk.logic.terms, id: values[1]) {
+    return None
+  }
+  literal := match walk.logic.terms.nodes[values[1]].form {
+    smt_terms.IntegerLiteral { value } => value,
+    _ => return None,
+  }
+  if parts[2] == "shr" && literal >= 0 && literal < 64 {
+    return Some((smt_terms.Divide, smt_terms.power_of_two(literal)))
+  }
+  if parts[2] == "bit_and" && literal >= 0 {
+    mut exponent := 0
+    while exponent < 64 {
+      if smt_terms.power_of_two(exponent) - 1 == literal {
+        return Some((smt_terms.Modulo, literal + 1))
+      }
+      exponent += 1
+    }
+  }
+  None
+}
+
 /// Whether a call is written as `==`: its target is a method `eq` of core's `Eq`.
 fn written_as_equal(walk: Walk, target: Target) -> Bool {
   match target {
@@ -2018,6 +2060,34 @@ fn eval_call(
             }
             return result
           }
+        },
+        None => (),
+      }
+      match power_operator(primitive, walk, values) {
+        Some(found) => {
+          (operator, power) := found
+          divisor := integer(terms: mut walk.logic.terms, value: power)
+          result := made(
+            mut walk,
+            frame,
+            operator,
+            arguments: [values[0], divisor],
+            expression,
+            node,
+          )
+          match expression.type_ {
+            Some(declared) => oblige_type(
+              mut walk,
+              frame,
+              reader: frame,
+              type_: declared,
+              start: None,
+              value: result,
+              node,
+            ),
+            None => (),
+          }
+          return result
         },
         None => (),
       }
