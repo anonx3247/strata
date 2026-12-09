@@ -2174,7 +2174,7 @@ fn crossing_routine_name(crossing: Crossing) -> String {
   f"strata.c.{crossing.symbol}.{crossing.hash()}"
 }
 
-/// Calls the extern `symbol` of a package other than core with the words of its parameters (SPEC.md 11.1): a `String` as its bytes' address and length, a `CString` as a NUL-terminated copy (released as any value the call made), an `Option` of a handle as a pointer that may be `NULL`, a `mut` scalar through its slot; then reads the result back: a `CString` copied, a float checked finite, a `Result[T, ForeignError]` built.
+/// Calls the extern `symbol` of a package other than core with the words of its parameters (SPEC.md 11.1): a `String` or an array as its first byte's or element's address, a `CString` as a NUL-terminated copy (released as any value the call made), an `Option` of a handle as a pointer that may be `NULL`, a `mut` scalar through its slot; then reads the result back: a `CString` copied, a float checked finite, a `Result[T, ForeignError]` built.
 fn call_extern(
   mut l: Lowering,
   mut f: Frame,
@@ -2186,6 +2186,7 @@ fn call_extern(
   mut words: []ValueIndex = []
   mut passings: []CPassing = []
   mut written_back: []StructWriteBack = []
+  mut optional_back: []StructWriteBack = []
   mut scratch: []ValueIndex = []
   mut position: usize = 0
   note_crossing(mut l, type_: declared, depth: 0)
@@ -2193,7 +2194,25 @@ fn call_extern(
     given := ValueIndex(position)
     type_ := concrete(l, type_: parameter.type_)
     note_crossing(mut l, type_, depth: 0)
-    if parameter.mode is Mutable {
+    if is_core(l, type_, module: "collections", name: "Array") {
+      name := if parameter.mode is Mutable {
+        "writable_elements_address"
+      } else {
+        "elements_address"
+      }
+      routine := core_routine(
+        mut l,
+        module: "collections",
+        name,
+        arguments: [type_arguments(type_).get(0) or unknown_type()],
+      )
+      address := word(
+        b: mut f.builder,
+        operation: CallNamed { function: routine, arguments: [given] },
+      )
+      mut words.push(address)
+      mut passings.push(ByValue(CPointer))
+    } else if parameter.mode is Mutable {
       match c_scalar(l, declared: type_) {
         Some(scalar) => {
           mut words.push(given)
@@ -2223,10 +2242,40 @@ fn call_extern(
             mut passings.push(StructThroughPointer(crossed))
             mut written_back.push(StructWriteBack { slot: given, block, type_ })
           },
-          None => report(
-            mut l,
-            message: f"a `mut` parameter of `{symbol}` that isn't a number, a handle or a record of them doesn't cross to C yet",
-          ),
+          None => if optional_handle(l, declared: type_) {
+            block := leaves_block(mut l, mut f, count: 1)
+            held := word(
+              b: mut f.builder,
+              operation: Load { address: given, offset: 0 },
+            )
+            routine := core_routine(
+              mut l,
+              module: "foreign",
+              name: "pointer_or_null",
+              arguments: [],
+            )
+            address := word(
+              b: mut f.builder,
+              operation: CallNamed { function: routine, arguments: [held] },
+            )
+            effect(
+              b: mut f.builder,
+              operation: Store { address: block, offset: 0, value: address },
+            )
+            mut words.push(block)
+            mut scratch.push(block)
+            mut passings.push(
+              StructThroughPointer(CStruct { fields: [CLeaf(CPointer)] }),
+            )
+            mut optional_back.push(
+              StructWriteBack { slot: given, block, type_ },
+            )
+          } else {
+            report(
+              mut l,
+              message: f"a `mut` parameter of `{symbol}` that isn't a number, a handle, an `Option` of a handle or a record of them doesn't cross to C yet",
+            )
+          },
         },
       }
     } else if is_core(
@@ -2265,16 +2314,8 @@ fn call_extern(
         symbol: "strata_text_address",
         arguments: [given],
       )
-      length := foreign_call(
-        mut l,
-        mut f,
-        symbol: "strata_text_length",
-        arguments: [given],
-      )
       mut words.push(address)
       mut passings.push(ByValue(CPointer))
-      mut words.push(length)
-      mut passings.push(ByValue(CInteger { width: 64, signed: false }))
     } else if optional_handle(l, declared: type_) {
       routine := core_routine(
         mut l,
@@ -2420,6 +2461,27 @@ fn call_extern(
     former := word(
       b: mut f.builder,
       operation: Replace { address: back.slot, offset: 0, value: record },
+    )
+    _ := typed(mut l, mut f, value: former, type_: back.type_)
+  }
+  for back in optional_back {
+    routine := core_routine(
+      mut l,
+      module: "foreign",
+      name: "pointer_option",
+      arguments: [],
+    )
+    address := word(
+      b: mut f.builder,
+      operation: Load { address: back.block, offset: 0 },
+    )
+    option := word(
+      b: mut f.builder,
+      operation: CallNamed { function: routine, arguments: [address] },
+    )
+    former := word(
+      b: mut f.builder,
+      operation: Replace { address: back.slot, offset: 0, value: option },
     )
     _ := typed(mut l, mut f, value: former, type_: back.type_)
   }

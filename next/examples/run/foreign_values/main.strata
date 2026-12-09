@@ -1,4 +1,4 @@
-//! Values crossing to C and back (SPEC.md 11.1): numbers of each width, floats, strings as (pointer, length), `CString`, handles, `Option` of a handle, `mut` parameters and `Result[T, ForeignError]`.
+//! Values crossing to C and back (SPEC.md 11.1): numbers of each width, floats, strings as a pointer with their length a parameter of its own, `CString`, handles, `Option` of a handle, `mut` parameters (an `Option` of a handle among them) and `Result[T, ForeignError]`.
 
 use std.io.Console
 
@@ -23,7 +23,10 @@ extern c pure fn log(_value: f64) -> f64 ! ForeignError
 
 extern c pure fn frexp(value: f64, mut exponent: s32) -> f64
 
-extern c pure fn strnlen(_text: String) -> u64
+extern c pure fn strnlen(text: String, limit: usize) -> u64
+  requires limit == text.byte_len()
+
+extern c fn strtol(text: CString, mut end: Ptr?, base: s32) -> s64
 
 extern c fn fopen(path, mode: CString) -> File?
 
@@ -47,7 +50,10 @@ fn main(cap console: Console) {
   mut exponent: s32 = 0
   fraction := frexp(value: 8.0, mut exponent)
   console.print(f"frexp {fraction} {exponent}")
-  console.print(f"strnlen {strnlen("hello world")}")
+  mut end: Ptr? = None
+  number := strtol(text: "42 left", mut end, base: 10)
+  console.print(f"strtol {number}, end set {end is Some(_)}")
+  console.print(f"strnlen {strnlen(text: "hello world", limit: 11)}")
   match fopen(path: "/nonexistent/file", mode: "r") {
     Some(file) => {
       _ := fclose(file)

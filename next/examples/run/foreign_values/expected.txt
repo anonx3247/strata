@@ -5,6 +5,7 @@ cbrt 3.0, cbrtf 2.0
 log 1 is 0.0
 error NotFinite
 frexp 0.5 4
+strtol 42, end set true
 strnlen 11
 no file
 closed 0

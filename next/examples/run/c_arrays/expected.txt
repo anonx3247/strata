@@ -1,0 +1,4 @@
+same 3: true
+same 4: false
+set [120, 120, 120, 120, 120], kept [104, 101, 108, 108, 111]
+strnlen 1

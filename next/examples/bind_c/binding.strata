@@ -31,7 +31,8 @@ extern c fn sample_version() -> Option[CString]
 /// How many rows a table has.
 extern c fn sample_rows(db: SampleDb, table: CString, status: Ptr) -> s64
 
-extern c fn sample_mean(values: Ptr, count: u64) -> f64
+extern c fn sample_mean(values: [..]f64, count: u64) -> f64
+  requires count.to_int() == values.len().to_int()
 
 extern c fn sample_ready(db: SampleDb, in_: u8) -> Bool
 
@@ -55,7 +56,8 @@ pub contract Sample: Capability {
   fn sample_version(self) -> Option[CString]
   /// How many rows a table has.
   fn sample_rows(self, db: SampleDb, table: CString, status: Ptr) -> s64
-  fn sample_mean(self, values: Ptr, count: u64) -> f64
+  fn sample_mean(self, values: [..]f64, count: u64) -> f64
+    requires count.to_int() == values.len().to_int()
   fn sample_ready(self, db: SampleDb, in_: u8) -> Bool
   /// The point at the grid's origin.
   fn sample_origin(self) -> SamplePoint
@@ -80,7 +82,8 @@ impl Sample for LinkedSample {
   fn sample_rows(self, db: SampleDb, table: CString, status: Ptr) -> s64 {
     sample_rows(db, table, status)
   }
-  fn sample_mean(self, values: Ptr, count: u64) -> f64 {
+  fn sample_mean(self, values: [..]f64, count: u64) -> f64
+    requires count.to_int() == values.len().to_int() {
     sample_mean(values, count)
   }
   fn sample_ready(self, db: SampleDb, in_: u8) -> Bool {

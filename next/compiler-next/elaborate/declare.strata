@@ -2404,6 +2404,24 @@ fn check_impl(
   }
 }
 
+/// Whether a type crosses to C as one number or pointer: an array of it is packed as C packs one (SPEC.md 11.1).
+fn scalar_crosses(state: State, declared: Type) -> Bool {
+  head := types.head(solver: state.solver, world: state.world, declared)
+  match head {
+    TypeNamed { key, .. } => integer_type(
+      core: state.core,
+      declared: head,
+    ) is Some(_)
+      || state.core.floats.contains(key)
+      || key == state.core.bool
+      || match state.world.types.get(key) {
+        Some(info) => info.shape is DistinctShape { .. },
+        None => false,
+      },
+    _ => false,
+  }
+}
+
 /// Whether a value of a type crosses to C (SPEC.md 11.1): machine integers,
 /// floats, `Bool`, a `distinct` type (a handle), an `Option` of one, a
 /// `CString`, a `String` as a parameter, `()` and a `Result[T, ForeignError]`
@@ -2424,6 +2442,12 @@ fn crosses(state: State, declared: Type, is_result: Bool) -> Bool {
       }
       if key == state.core.string {
         return !is_result
+      }
+      if key == state.core.array {
+        return !is_result
+          && arguments.all(
+            argument -> scalar_crosses(state, declared: argument),
+          )
       }
       if key == state.core.option {
         return arguments.all(
