@@ -1,0 +1,12 @@
+-3 70000
+8 -5 Point { x: 10, y: -7 }
+false true
+17
+Cell { at: Point { x: 8, y: 42 }, color: Green, lit: true, weight: 44 }
+Point { x: -1, y: 10 } 2 Point { x: 8, y: 42 }
+[Point { x: 2, y: 1 }, Point { x: 1, y: 5 }, Point { x: 1, y: 2 }]
+2 true
+some 8
+5.0
+spot 8 -5 some 9 none
+25
