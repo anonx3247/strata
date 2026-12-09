@@ -1,0 +1,235 @@
+//! A 128-bit hash of a stream of 64-bit words (SPEC.md 4.1): two lanes of
+//! xxHash64's round, each with its own primes and turn, and xxHash64's final
+//! mix of each. Words go in as they are made, with no buffer. It keys what
+//! is kept between runs; it is no defence against a forged input.
+
+use bytes.low_byte
+
+/// xxHash64's first prime.
+let PRIME_1: u64 = 11400714785074694791
+
+/// xxHash64's second prime.
+let PRIME_2: u64 = 14029467366897019727
+
+/// xxHash64's third prime.
+let PRIME_3: u64 = 1609587929392839161
+
+/// xxHash64's fourth prime.
+let PRIME_4: u64 = 9650029242287828579
+
+/// xxHash64's fifth prime.
+let PRIME_5: u64 = 2870177450012600261
+
+/// A hash part way through its words: each lane, and the words taken.
+pub type WordHash = { first: u64, second: u64, count: u64 }
+
+/// A hash that has taken no word.
+pub fn word_hash() -> WordHash {
+  WordHash { first: PRIME_5, second: PRIME_1, count: 0 }
+}
+
+/// Takes one word into each lane.
+pub fn take(mut _hash: WordHash, word: u64) {
+  _hash.first = turned(
+    word: _hash.first.wrapping_add(word.wrapping_mul(PRIME_2)),
+    count: 31,
+  ).wrapping_mul(PRIME_1)
+  _hash.second = turned(
+    word: _hash.second ^ word.wrapping_mul(PRIME_4),
+    count: 27,
+  ).wrapping_mul(PRIME_3)
+  _hash.count = _hash.count.wrapping_add(1)
+}
+
+/// Takes a text: its length in bytes, then its bytes, eight to a word, the
+/// first the lowest.
+pub fn take_text(mut _hash: WordHash, text: String) {
+  length := text.byte_len()
+  take(mut _hash, word: u64(length))
+  mut word: u64 = 0
+  mut shift: u64 = 0
+  mut index: usize = 0
+  while index < length
+    invariant shift < 64 && shift % 8 == 0
+    decreases length - index {
+    word = word | u64(text.byte_at(index)) << shift
+    shift += 8
+    index += 1
+    if shift == 64 {
+      take(mut _hash, word)
+      word = 0
+      shift = 0
+    }
+  }
+  if shift > 0 {
+    take(mut _hash, word)
+  }
+}
+
+/// Takes bytes: their count, then the bytes, eight to a word, the first the
+/// lowest.
+pub fn take_bytes(mut _hash: WordHash, bytes: []u8) {
+  length := bytes.len()
+  take(mut _hash, word: u64(length))
+  mut word: u64 = 0
+  mut shift: u64 = 0
+  mut index: usize = 0
+  while index < length
+    invariant shift < 64 && shift % 8 == 0
+    decreases length - index {
+    word = word | u64(bytes[index]) << shift
+    shift += 8
+    index += 1
+    if shift == 64 {
+      take(mut _hash, word)
+      word = 0
+      shift = 0
+    }
+  }
+  if shift > 0 {
+    take(mut _hash, word)
+  }
+}
+
+/// Bytes as words, eight to a word, the first the lowest; the last word
+/// holds what is left.
+pub fn bytes_words(_bytes: []u8) -> []u64 {
+  mut words: []u64 = []
+  mut word: u64 = 0
+  mut shift: u64 = 0
+  mut index: usize = 0
+  while index < _bytes.len()
+    invariant shift < 64 && shift % 8 == 0
+    decreases _bytes.len() - index {
+    word = word | u64(_bytes[index]) << shift
+    shift += 8
+    index += 1
+    if shift == 64 {
+      mut words.push(word)
+      word = 0
+      shift = 0
+    }
+  }
+  if shift > 0 {
+    mut words.push(word)
+  }
+  words
+}
+
+/// Takes a hash's 16 bytes, as the two words `hash_as_words` gives.
+pub fn take_hash(mut _hash: WordHash, taken: []u8) {
+  take(mut _hash, word: word_at(taken, offset: 0))
+  take(mut _hash, word: word_at(taken, offset: 8))
+}
+
+/// A hash's 16 bytes as two words, eight bytes to a word, the first the
+/// lowest.
+pub fn hash_as_words(_taken: []u8) -> []u64 {
+  [word_at(_taken, offset: 0), word_at(_taken, offset: 8)]
+}
+
+/// The word the 8 bytes at `offset` spell, the first the lowest; a byte past
+/// the end counts as 0.
+fn word_at(_taken: []u8, offset: usize) -> u64 {
+  mut word: u64 = 0
+  mut place: usize = 8
+  while place > 0
+    invariant place <= 8 {
+    place -= 1
+    byte := _taken.get(offset + place) or 0
+    word = word << 8 | u64(byte)
+  }
+  word
+}
+
+/// The 16 bytes of a finished hash: each lane mixed with the count of words,
+/// the second with the first too, eight bytes each, the lowest first.
+pub fn finished(_hash: WordHash) -> ([]u8) where it.len() == 16 {
+  first := mixed(_hash.first.wrapping_add(_hash.count.wrapping_mul(PRIME_5)))
+  second := mixed(_hash.second ^ first)
+  [
+    low_byte(first),
+    low_byte(first >> 8),
+    low_byte(first >> 16),
+    low_byte(first >> 24),
+    low_byte(first >> 32),
+    low_byte(first >> 40),
+    low_byte(first >> 48),
+    low_byte(first >> 56),
+    low_byte(second),
+    low_byte(second >> 8),
+    low_byte(second >> 16),
+    low_byte(second >> 24),
+    low_byte(second >> 32),
+    low_byte(second >> 40),
+    low_byte(second >> 48),
+    low_byte(second >> 56),
+  ]
+}
+
+/// The hash of a list of words: each taken in order, then finished.
+pub fn hash_words(_words: []u64) -> ([]u8) where it.len() == 16 {
+  mut hash := word_hash()
+  for word in _words {
+    take(mut hash, word)
+  }
+  finished(hash)
+}
+
+/// xxHash64's final mix of a lane: one to one, every bit of the result
+/// depending on every bit of the lane.
+fn mixed(_lane: u64) -> u64 {
+  mut value := _lane ^ _lane >> 33
+  value = value.wrapping_mul(PRIME_2)
+  value = value ^ value >> 29
+  value = value.wrapping_mul(PRIME_3)
+  value ^ value >> 32
+}
+
+/// A word turned left by `count` bits.
+fn turned(word: u64, count: u64 where it >= 1 && it <= 63) -> u64 {
+  word << count | word >> 64 - count
+}
+
+/// Two different words taken after the same words leave both lanes
+/// different: each lane's step is one to one in the word.
+law different_words_different_lanes(hash: WordHash, a, b: u64)
+  requires a != b
+  holds {
+    mut left := hash
+    take(mut left, word: a)
+    mut right := hash
+    take(mut right, word: b)
+    left.first != right.first && left.second != right.second
+  }
+
+/// Finishing is one to one on the lanes of hashes that took as many words.
+law finished_tells_lanes_apart(left, right: WordHash)
+  requires left.count == right.count && finished(left) == finished(right)
+  holds left == right
+
+/// Taking a text is taking its length, then its bytes as words.
+law take_text_is_its_words(hash: WordHash, text: String)
+  holds {
+    mut whole := hash
+    take_text(mut whole, text)
+    mut parts := hash
+    take(mut parts, word: u64(text.byte_len()))
+    for word in bytes_words(text.bytes()) {
+      take(mut parts, word)
+    }
+    whole == parts
+  }
+
+/// Taking bytes is taking their count, then them as words.
+law take_bytes_is_its_words(hash: WordHash, bytes: []u8)
+  holds {
+    mut whole := hash
+    take_bytes(mut whole, bytes)
+    mut parts := hash
+    take(mut parts, word: u64(bytes.len()))
+    for word in bytes_words(bytes) {
+      take(mut parts, word)
+    }
+    whole == parts
+  }

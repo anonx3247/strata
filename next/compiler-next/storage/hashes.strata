@@ -1,14 +1,30 @@
-//! The hashes and stamps of SPEC.md section 4.1: SHA-256 kept to 16 bytes,
+//! The hashes and stamps of SPEC.md section 4.1: a `WordHash` of 16 bytes,
 //! over a definition's hashed form, which holds ids and keys and no name.
 
 use syntax.tree.{Module, ModulePath, Definition}
 use syntax.program.Package
-use bytes.{write_count, write_bool, write_text}
 use bytes.sha256.hexadecimal
-use bytes.sha256.sha256
+use bytes.word_hash.{
+  WordHash,
+  word_hash,
+  take,
+  take_text,
+  take_hash,
+  finished,
+  hash_words,
+  hash_as_words,
+}
 use syntax.walk.{DefinitionNode, ExpressionNode}
 use storage.nodes.bodies
-use storage.node_writer.{hashed_writer, write_nodes, definition_tag}
+use storage.node_writer.{
+  Writer,
+  hashed_writer,
+  recording_writer,
+  write_nodes,
+  definition_tag,
+  put,
+  put_bool,
+}
 use storage.file_layout.{
   Hash,
   EntryHashes,
@@ -78,34 +94,17 @@ pub fn entry_hashes(own: ModulePath, definition: Definition) -> EntryHashes {
 /// The hash of what other code relies on: `public`, the variant's tag and
 /// the hashed interface part, for a definition of the module at `own`.
 pub fn interface_hash(own: ModulePath, definition: Definition) -> Hash {
-  mut buffer: []u8 = []
-  write_bool(out: mut buffer, value: definition.public)
-  write_count(out: mut buffer, value: definition_tag(definition))
-  for byte in hashed_interface(own, definition) {
-    mut buffer.push(byte)
-  }
-  hash_of(buffer)
-}
-
-/// The hashed form of a definition's interface part: its nodes in
-/// postorder, bodies left out, every index written out in full.
-pub fn hashed_interface(own: ModulePath, definition: Definition) -> []u8 {
   mut writer := hashed_writer(own)
-  write_nodes(mut writer, root: DefinitionNode(definition))
-  writer.out
+  write_interface(mut writer, definition)
+  finished(writer.hash)
 }
 
-/// The hash of a buffer: the first 16 bytes of its SHA-256 digest.
-pub fn hash_of(_buffer: []u8) -> Hash {
-  digest := sha256(_buffer)
-  mut hash: []u8 = []
-  mut index: usize = 0
-  while index < 16
-    invariant index >= 0 && index <= 16 && hash.len() == index {
-    mut hash.push(digest.get(index) or 0)
-    index += 1
-  }
-  hash
+/// Writes what `interface_hash` is the hash of: `public`, the variant's tag,
+/// then the definition's nodes in postorder, bodies left out.
+fn write_interface(mut writer: Writer, definition: Definition) {
+  put_bool(mut writer, value: definition.public)
+  put(mut writer, value: definition_tag(definition))
+  write_nodes(mut writer, root: DefinitionNode(definition))
 }
 
 /// The code hash from an interface hash: of it and the hashed body part.
@@ -114,31 +113,34 @@ fn code_hash_after(
   definition: Definition,
   interface: Hash,
 ) -> Hash {
-  mut buffer: []u8 = []
-  write_hash(out: mut buffer, hash: interface)
-  for byte in hashed_bodies(own, definition) {
-    mut buffer.push(byte)
-  }
-  hash_of(buffer)
-}
-
-/// Adds a hash's bytes to a buffer.
-pub fn write_hash(mut out: []u8, hash: Hash) {
-  for byte in hash {
-    mut out.push(byte)
-  }
-}
-
-/// The hashed form of a definition's body part: the list of its bodies,
-/// each a list of nodes.
-pub fn hashed_bodies(own: ModulePath, definition: Definition) -> []u8 {
   mut writer := hashed_writer(own)
+  take_hash(mut writer.hash, taken: interface)
+  write_bodies(mut writer, definition)
+  finished(writer.hash)
+}
+
+/// Writes the hashed body part: the count of the definition's bodies, then
+/// each body's nodes in postorder.
+fn write_bodies(mut writer: Writer, definition: Definition) {
   found := bodies(definition)
-  write_count(out: mut writer.out, value: found.len())
+  put(mut writer, value: found.len())
   for body in found {
     write_nodes(mut writer, root: ExpressionNode(body))
   }
-  writer.out
+}
+
+/// The words `interface_hash` takes, in order.
+pub fn interface_words(own: ModulePath, definition: Definition) -> []u64 {
+  mut writer := recording_writer(own)
+  write_interface(mut writer, definition)
+  writer.words
+}
+
+/// The words `code_hash` takes after the interface hash, in order.
+pub fn body_words(own: ModulePath, definition: Definition) -> []u64 {
+  mut writer := recording_writer(own)
+  write_bodies(mut writer, definition)
+  writer.words
 }
 
 /// The hash of everything a reader of definition `index` sees: its code
@@ -156,8 +158,8 @@ pub fn text_hash(
   definition := module.definitions[index]
   table := id_table(module.definitions)
   owner := table.positions.get(definition.id) or table.ids.len()
-  mut buffer: []u8 = []
-  write_hash(out: mut buffer, hash: code_hash(own, definition))
+  mut hash := word_hash()
+  take_hash(mut hash, taken: code_hash(own, definition))
   mut named: []String? = []
   mut place: usize = 0
   while place < table.ids.len() && place < table.owners.len()
@@ -168,18 +170,18 @@ pub fn text_hash(
     }
     place += 1
   }
-  write_count(out: mut buffer, value: named.len())
+  take(mut hash, word: u64(named.len()))
   for name in named {
     match name {
       Some(text) => {
-        write_bool(out: mut buffer, value: true)
-        write_text(out: mut buffer, text)
+        take(mut hash, word: 1)
+        take_text(mut hash, text)
       },
-      None => write_bool(out: mut buffer, value: false),
+      None => take(mut hash, word: 0),
     }
   }
-  write_texts_in_full(mut buffer, texts: texts[index])
-  hash_of(buffer)
+  take_texts(mut hash, texts: texts[index])
+  finished(hash)
 }
 
 /// The hash of everything a definition does: of its interface hash and its
@@ -188,27 +190,27 @@ pub fn code_hash(own: ModulePath, definition: Definition) -> Hash {
   code_hash_after(own, definition, interface: interface_hash(own, definition))
 }
 
-/// Writes a definition's texts with each string written out.
-fn write_texts_in_full(mut buffer: []u8, texts: DefinitionTexts) {
-  write_count(out: mut buffer, value: texts.local_names.len())
+/// Takes a definition's texts, each string in full.
+fn take_texts(mut hash: WordHash, texts: DefinitionTexts) {
+  take(mut hash, word: u64(texts.local_names.len()))
   for named in texts.local_names {
-    write_count(out: mut buffer, value: named.node)
-    write_text(out: mut buffer, text: named.name)
+    take(mut hash, word: u64(named.node))
+    take_text(mut hash, text: named.name)
   }
-  write_count(out: mut buffer, value: texts.docs.len())
+  take(mut hash, word: u64(texts.docs.len()))
   for doc in texts.docs {
-    write_count(out: mut buffer, value: doc.node)
-    write_count(out: mut buffer, value: doc.lines.len())
+    take(mut hash, word: u64(doc.node))
+    take(mut hash, word: u64(doc.lines.len()))
     for line in doc.lines {
-      write_text(out: mut buffer, text: line)
+      take_text(mut hash, text: line)
     }
   }
-  write_count(out: mut buffer, value: texts.comments.len())
+  take(mut hash, word: u64(texts.comments.len()))
   for comment in texts.comments {
-    write_count(out: mut buffer, value: comment.node)
-    write_count(out: mut buffer, value: comment.lines.len())
+    take(mut hash, word: u64(comment.node))
+    take(mut hash, word: u64(comment.lines.len()))
     for line in comment.lines {
-      write_text(out: mut buffer, text: line)
+      take_text(mut hash, text: line)
     }
   }
 }
@@ -228,11 +230,36 @@ pub fn definition_hashes(packages: []Package) -> []Hash {
 
 /// The hash over `definition_hashes(packages)`, in their order: what `core.build.definitions_hash` gives a program built from `packages`.
 pub fn definitions_hash(packages: []Package) -> Hash {
-  mut buffer: []u8 = []
-  for hash in definition_hashes(packages) {
-    for byte in hash {
-      mut buffer.push(byte)
-    }
+  mut hash := word_hash()
+  for code in definition_hashes(packages) {
+    take_hash(mut hash, taken: code)
   }
-  hash_of(buffer)
+  finished(hash)
 }
+
+/// A definition's hashes are a function of the definition and its module's
+/// path alone: no address, allocation or order of other work enters them.
+law same_definition_same_hashes(own: ModulePath, a, b: Definition)
+  requires a == b
+  holds entry_hashes(own, definition: a) == entry_hashes(own, definition: b)
+
+/// The interface hash is the hash of the interface's words.
+law interface_hash_is_of_its_words(own: ModulePath, definition: Definition)
+  holds interface_hash(own, definition)
+    == hash_words(interface_words(own, definition))
+
+/// The code hash is the hash of the interface hash's words, then the body's.
+law code_hash_is_of_its_words(own: ModulePath, definition: Definition)
+  holds code_hash(own, definition)
+    == hash_words(
+      hash_as_words(interface_hash(own, definition))
+        + body_words(own, definition),
+    )
+
+/// The words leave nothing of a definition out: two definitions of one
+/// module with the same interface words and body words are the same.
+law words_tell_definitions_apart(own: ModulePath, a, b: Definition)
+  requires interface_words(own, definition: a)
+    == interface_words(own, definition: b)
+    && body_words(own, definition: a) == body_words(own, definition: b)
+  holds a == b

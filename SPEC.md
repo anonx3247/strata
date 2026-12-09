@@ -1293,9 +1293,9 @@ Every command reads each module from its text, elaborates it, and keeps the tree
 
 ### 4.1 Hashes
 
-All hashes are SHA-256, kept to their first 16 bytes. `strata` shows a hash as the hex of its first 8 bytes. 16 bytes are far past any accidental collision; they don't stop someone forging a text, which nothing here tries to.
+All hashes are 16 bytes: two lanes of xxHash64's round, each with its own primes, over a stream of 64-bit words, each lane given xxHash64's final mix at the end. The words go into the hash as the definition is walked, with no buffer between. `strata` shows a hash as the hex of its first 8 bytes. 16 bytes are far past any accidental collision; they don't stop someone forging a text, which nothing here tries to. The executable's hash in a certificate (section 8.8) is SHA-256.
 
-The hashes are taken over a definition's **hashed form**: its interface and bodies as elaborated, nodes in postorder, each with its tag, its fields and the type of each node written out in full. A string is written as its UTF-8 bytes, a large number as its bytes. A key of the definition's own module is `0` then its `id`; a key of another module is `1`, its `ModulePath` with each part as text, then its `id`. So a definition's hashes don't depend on the rest of its module.
+The hashes are taken over a definition's **hashed form**: its interface and bodies as elaborated, nodes in postorder, each with its children's count, its tag, its fields and the type of each node written out in full, each number one word. A string is written as its length in bytes, then its UTF-8 bytes eight to a word, a large number likewise. A key of the definition's own module is `0` then its `id`; a key of another module is `1`, its `ModulePath` with each part as text, then its `id`. So a definition's hashes don't depend on the rest of its module.
 
 | hash | of | changes when |
 |---|---|---|
