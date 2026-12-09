@@ -38,6 +38,10 @@
 #   reproducible an example built twice, from copies in two folders of
 #                other names, to executables of other names: the same bytes
 #                (SPEC.md 8.8); and once with `--release`
+#   release      `build --release`: an unused member of a sum refused (a
+#                plain build warns); verify runs first, its verdicts kept
+#                and its proven checks left out; with `--json` the output is
+#                the JSON line alone
 #   integration  `next test --integration` on the same: the plain tests and
 #                the integration tests, whose capabilities are the real
 #                ones (they read the samples, write files, run programs)
@@ -63,7 +67,7 @@ if [ ! -x "$next" ] || [ "${BUILD:-}" = 1 ]; then
   "$root/next/tools/bootstrap.sh" || exit 1
 fi
 mkdir -p "$logs"
-parts=${*:-check packages examples invariants fuzz verdicts kernel tests integration storage reproducible}
+parts=${*:-check packages examples invariants fuzz verdicts kernel tests integration storage reproducible release}
 integration=
 # Examples the LLVM backend does not build yet, by name: none today.
 not_yet=${NEXT_NOT_YET-}
@@ -214,6 +218,46 @@ reproducible() {
     rm -rf "$scratch"
     return 1
   fi
+  rm -rf "$scratch"
+}
+
+# release_unused: a program with a member of a sum used nowhere builds with a
+# warning, and `build --release` refuses it, naming the member (SPEC.md R4).
+release_unused() {
+  local scratch
+  scratch=$(mktemp -d) || return 1
+  mkdir "$scratch/unused"
+  printf '[package]\nname = "unused"\n' > "$scratch/unused/strata.toml"
+  printf 'use std.io.Console\n\n/// A side.\ntype Side =\n  | Left\n  | Right\n\n/// Prints a side.\nfn main(cap console: Console) {\n  side := Left\n  if side is Left {\n    console.print("left")\n  }\n}\n' > "$scratch/unused/main.strata"
+  run 4000 300 "$next" build "$scratch/unused" --core "$core" --std "$std" --runtime "$runtime" -o "$scratch/plain" > "$scratch/plain.txt" 2>&1 || { cat "$scratch/plain.txt"; rm -rf "$scratch"; return 1; }
+  grep -q '^warning: .*`Right`' "$scratch/plain.txt" || { echo "a plain build does not warn of Right:"; cat "$scratch/plain.txt"; rm -rf "$scratch"; return 1; }
+  if run 4000 300 "$next" build "$scratch/unused" --core "$core" --std "$std" --runtime "$runtime" --release --no-verify -o "$scratch/release" > "$scratch/release.txt" 2>&1; then
+    echo "build --release accepts an unused member"; rm -rf "$scratch"; return 1
+  fi
+  grep -q '^error: .*`Right`' "$scratch/release.txt" || { echo "build --release refuses it without naming Right:"; cat "$scratch/release.txt"; rm -rf "$scratch"; return 1; }
+  rm -rf "$scratch"
+}
+
+# release_verifies: `build --release` of checks_at_call with no strata.proofs
+# verifies it first: the file is written, and each call proven-calls.txt names
+# goes to the entry that checks nothing; with `--json` the build prints its
+# JSON line alone.
+release_verifies() {
+  local scratch folder line
+  scratch=$(mktemp -d) || return 1
+  folder="$scratch/checks_at_call"
+  cp -R "$root/next/examples/run/checks_at_call" "$folder" || return 1
+  rm -rf "$folder/.next" "$folder/strata.proofs"
+  run 4000 300 "$next" build "$folder" --core "$core" --std "$std" --runtime "$runtime" --release --json -o "$scratch/program" > "$scratch/output.txt" 2> "$scratch/errors.txt" || { cat "$scratch/errors.txt"; rm -rf "$scratch"; return 1; }
+  [ -f "$folder/strata.proofs" ] || { echo "no strata.proofs written"; rm -rf "$scratch"; return 1; }
+  if [ "$(cat "$scratch/output.txt")" != "{\"built\": \"$scratch/program\"}" ]; then
+    echo "the output is not the JSON line alone:"; cat "$scratch/output.txt"; rm -rf "$scratch"; return 1
+  fi
+  while IFS= read -r line; do
+    if ! grep -F "$line#" "$scratch/program.ll" | grep -F 'call ' | grep -qF '$proven"'; then
+      echo "no call of $line goes to its entry without checks"; rm -rf "$scratch"; return 1
+    fi
+  done < "$folder/proven-calls.txt"
   rm -rf "$scratch"
 }
 
@@ -514,7 +558,10 @@ for part in $parts; do
         step "the example $example built twice is the same bytes" reproducible "$root/next/examples/run/$example"
       done
       step "the example collections built twice with --release is the same bytes" reproducible "$root/next/examples/run/collections" --release --no-verify ;;
-    *) echo "check.sh: no part \`$part\` (check, packages, examples, invariants, fuzz, verdicts, kernel, tests, integration, storage, reproducible)"; exit 2 ;;
+    release)
+      step "build --release refuses an unused member" release_unused
+      step "build --release verifies first" release_verifies ;;
+    *) echo "check.sh: no part \`$part\` (check, packages, examples, invariants, fuzz, verdicts, kernel, tests, integration, storage, reproducible, release)"; exit 2 ;;
   esac
 done
 exit $failed

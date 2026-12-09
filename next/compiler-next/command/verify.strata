@@ -340,7 +340,14 @@ fn kept_lines(
   } for line in lines]
 }
 
-/// Verifies the last of the packages, the program's own, kept in `folder`. The exit code: 0 when `verify` accepts what it found.
+/// Prints a line of `verify`'s report on standard output, unless `quiet`.
+fn say(quiet: Bool, cap console: Console, line: String) {
+  if !quiet {
+    console.print(line)
+  }
+}
+
+/// Verifies the last of the packages, the program's own, kept in `folder`. The exit code: 0 when `verify` accepts what it found. With `quiet`, its report is not printed; its errors are.
 pub fn verify_packages(
   packages: []Package,
   files: []PackageFiles,
@@ -348,6 +355,7 @@ pub fn verify_packages(
   arguments: []String,
   seed: Int,
   runtime: String,
+  quiet: Bool = false,
   cap console: Console,
   cap disk: Files,
   cap process: Process,
@@ -402,11 +410,13 @@ pub fn verify_packages(
   mut walk := start_walk(packages, hashing: keeps)
   if options.list_assumed {
     for line in assumed_lines(walk, package) {
-      console.print(line)
+      say(quiet, cap console, line)
     }
     for name in rung_one_laws() {
-      console.print(
-        f"next.static_rung.{name}: a law of rung 1, trusted: stated, and not yet proven by the kernel",
+      say(
+        quiet,
+        cap console,
+        line: f"next.static_rung.{name}: a law of rung 1, trusted: stated, and not yet proven by the kernel",
       )
     }
   }
@@ -474,7 +484,11 @@ pub fn verify_packages(
         reused += kept.len()
         text := report(kept)
         for position in 0..text.len().saturating_sub(1) {
-          console.print(text[position].replace(old_: own_key, new: name))
+          say(
+            quiet,
+            cap console,
+            line: text[position].replace(old_: own_key, new: name),
+          )
         }
         continue
       },
@@ -501,11 +515,15 @@ pub fn verify_packages(
             facts: asked.obligation.facts,
             goal: asked.obligation.goal,
           ) {
-            Ok(assertions) => console.print(
-              f"; {name} node {asked.obligation.node}\n{script(terms: store, assertions)}",
+            Ok(assertions) => say(
+              quiet,
+              cap console,
+              line: f"; {name} node {asked.obligation.node}\n{script(terms: store, assertions)}",
             ),
-            Err(_) => console.print(
-              f"; {name} node {asked.obligation.node}: no script",
+            Err(_) => say(
+              quiet,
+              cap console,
+              line: f"; {name} node {asked.obligation.node}: no script",
             ),
           }
         }
@@ -677,21 +695,25 @@ pub fn verify_packages(
             Some(line) => line.node,
             None => 0,
           }
-          console.print(
-            "{\"definition\": "
+          say(
+            quiet,
+            cap console,
+            line: "{\"definition\": "
               + json_text(name)
               + f", \"node\": {node}, \"line\": "
               + json_text(shown)
               + "}",
           )
         } else {
-          console.print(shown)
+          say(quiet, cap console, line: shown)
         }
       }
       if timed {
         finished := milliseconds(cap process)
-        console.print(
-          f"  {name}: {decided.len()} obligations, {walked - started} ms to state, {finished - walked} ms to decide",
+        say(
+          quiet,
+          cap console,
+          line: f"  {name}: {decided.len()} obligations, {walked - started} ms to state, {finished - walked} ms to decide",
         )
       }
     }
@@ -719,13 +741,19 @@ pub fn verify_packages(
         }
       }
       if waits && !harmless.contains(target.key) {
-        console.print(
-          f"{target.name}: not fuzzed: it is not pure, and a run could reach the outside world",
+        say(
+          quiet,
+          cap console,
+          line: f"{target.name}: not fuzzed: it is not pure, and a run could reach the outside world",
         )
       } else if waits && ends {
         mut open.push(target)
       } else if waits {
-        console.print(f"{target.name}: not fuzzed: it is not shown to end")
+        say(
+          quiet,
+          cap console,
+          line: f"{target.name}: not fuzzed: it is not shown to end",
+        )
       }
     }
     for module in package.modules {
@@ -778,7 +806,7 @@ pub fn verify_packages(
       mut names.insert(key: target.key, value: target.name)
     }
     for each in found {
-      console.print(each.line)
+      say(quiet, cap console, line: each.line)
       if each.ending is CaseFailed {
         failures += 1
         marked := after_failed_run(lines, failed: each.failed, case: each.case)
@@ -790,8 +818,10 @@ pub fn verify_packages(
             refuted += 1
             (what, named) := kind_code(line.kind)
             text := report([line]).get(0) or ""
-            console.print(
-              text.replace(
+            say(
+              quiet,
+              cap console,
+              line: text.replace(
                 old_: line.definition,
                 new: names.get(line.definition) or line.definition,
               ),
@@ -819,7 +849,11 @@ pub fn verify_packages(
           }
         }
         if refuted == 0 {
-          console.print("  " + untied_text(failed: each.failed, lines))
+          say(
+            quiet,
+            cap console,
+            line: "  " + untied_text(failed: each.failed, lines),
+          )
         }
         lines = marked
       }
@@ -864,7 +898,11 @@ pub fn verify_packages(
       }
     }
     if timed {
-      console.print(f"  {reused} verdicts kept from strata.proofs")
+      say(
+        quiet,
+        cap console,
+        line: f"  {reused} verdicts kept from strata.proofs",
+      )
     }
     match write_cache(
       folder,
@@ -877,13 +915,15 @@ pub fn verify_packages(
   }
   counts := counts_of(lines)
   if json {
-    console.print(
-      "{"
+    say(
+      quiet,
+      cap console,
+      line: "{"
         + f"\"proven\": {counts.proven}, \"proven_if_they_end\": {counts.proven_if_it_ends}, \"refuted\": {counts.refuted}, \"fuzzed\": {counts.fuzzed}, \"unknown\": {counts.unknown}, \"failed_proofs\": {counts.failed_proofs}, \"accepted\": {accepted(counts, options)}"
         + "}",
     )
   } else {
-    console.print(report(lines).last() or "")
+    say(quiet, cap console, line: report(lines).last() or "")
   }
   if accepted(counts, options) && failures == 0 {
     0

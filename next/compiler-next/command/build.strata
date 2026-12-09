@@ -62,6 +62,7 @@ fn build_through_llvm(
       arguments: [],
       seed: 0,
       runtime,
+      quiet: options.flags.contains("--json"),
       cap console,
       cap disk,
       cap process,
