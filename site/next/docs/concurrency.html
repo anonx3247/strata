@@ -7,9 +7,9 @@
 <article>
 <h1>Tasks and channels</h1>
 <p>Many languages do concurrency in what is called a coloured approach: functions are either marked asynchronous or not, and any function that calls asynchronous functions has to itself be asynchronous.</p>
-<p>Strata takes a different path, that of structured concurrency. This means any function can be used both asynchronously and synchronously. What matters is simply creating a scope where we know that functions are going to be called asynchronously and then return. This makes things more explicit, and removes the need to write two versions of each function, one async and one synchronous.</p>
+<p>Strata takes a different path, that of structured concurrency: any function can run either way, and what matters is the scope in which its tasks start and end. This is more explicit, and no function needs an async and a sync version.</p>
 <h2 id="scopes">Scopes and spawn</h2>
-<p>The first step to running operations concurrently is to create a <code>scope</code>. <code>spawn</code> runs a function, or any block you put after it, and gives back a handle to what it returns. As soon as <code>spawn</code> is called, a task starts and the function runs: it doesn't wait until later. You can <code>await</code> a handle within the scope to get its value back.</p>
+<p>To run operations concurrently, first create a <code>scope</code>. <code>spawn</code> starts a function, or any block after it, as a task straight away, and gives back a handle; <code>await</code> on the handle gives its value.</p>
 <pre class="strata">fn total(left: []Int, right: []Int) -&gt; Int {
   scope {
     a := spawn sum(left)
@@ -17,13 +17,12 @@
     await a + await b
   }
 }</pre>
-<p>Tasks may finish in any order, and every task has to complete before the scope finishes.</p>
+<p>Tasks may finish in any order, and the scope waits for all of them.</p>
 
 <h2 id="channels">Channels</h2>
 <p>Channels transmit data between tasks. By default they don't buffer: a <code>send</code> waits until a receiver takes the value. You can give them an optional capacity, so that values get buffered.</p>
-<p>In the example below, we create two channels: one with a word sender and a word receiver, and one with a size sender and a size receiver. The second has a capacity of two, which means two values can wait in it before a <code>send</code> has to wait.</p>
-<p>We then spawn <code>produce</code> on the word sender and <code>measure</code> on the size sender. <code>produce</code> sends each word from the list, one by one, while <code>measure</code> receives each text and sends out the text with its byte length.</p>
-<p>A <code>for</code> loop over a receiver, like the one in <code>measure</code> and the one over the pairs, waits for each next message, and finishes when the channel closes. Since both tasks are spawned, the loop in the scope starts straight away: <code>produce</code> sends the words, <code>measure</code> receives them and sends them on, and the loop in the scope receives the pairs, prints them and sums them up. Finally we return the full sum.</p>
+<p>Below, the second channel has a capacity of two: two values can wait in it before a <code>send</code> has to wait. <code>produce</code> sends each word; <code>measure</code> receives each and sends it on with its byte length; the scope's loop sums the lengths.</p>
+<p>A <code>for</code> over a receiver waits for each message and ends when the channel closes. Since the tasks are spawned, all three loops run at once.</p>
 <pre class="strata">use std.io.Console
 
 fn produce(words: []String, out: Sender[String]) {
@@ -54,8 +53,7 @@ fn main(cap console: Console) {
   }
   console.print(f&quot;total {total}&quot;)
 }</pre>
-<p>A channel closes after its sender's last use. Above, <code>produce</code> took <code>word_tx</code>, so it closed when <code>produce</code> ended; <code>word_rx</code> then had nothing left, and the loop in <code>measure</code> stopped. Likewise <code>size_tx</code> was given to <code>measure</code>, and closed when it finished, which ended the loop over <code>size_rx</code>.</p>
-<p>A sender always has to be closed before the end of its scope; in these cases, it always is. When the scope keeps a copy itself, say because it spawns inside a loop, you close that copy with <code>close()</code>:</p>
+<p>A channel closes after its sender's last use: <code>produce</code> held <code>word_tx</code>, so it closed when <code>produce</code> ended, which stopped the loop in <code>measure</code>; likewise <code>size_tx</code> closed when <code>measure</code> ended. When the scope keeps a copy itself, say because it spawns in a loop, it closes it with <code>close()</code>:</p>
 <pre class="strata">fn fetch_all(urls: []String) {
   (tx, rx) := channel()
   scope {
@@ -72,7 +70,7 @@ fn main(cap console: Console) {
 }</pre>
 <h2>Actors</h2>
 <p>One way to share state across tasks is to have one task own it, an actor, while other tasks send it requests. A request may carry a <code>Reply</code>: a channel that carries a single message back.</p>
-<p>Below, <code>actor</code> takes an initial value and an update function, which takes the count and a request and gives the new count. <code>Get</code> carries a reply, through which the actor sends the count back. So you can either <code>send</code> a request, or <code>ask</code> for a value: <code>ask</code> makes the reply, sends the request, and waits for the answer, which is how we get the total at the bottom.</p>
+<p>Below, <code>update</code> takes the count and a request and gives the new count; <code>Get</code> carries a reply, through which the actor sends the count back. <code>send</code> just delivers a request; <code>ask</code> sends one with a reply and waits for the answer.</p>
 <pre class="strata">type Request = Add(Int) | Get(Reply[Int])
 
 fn count_to(n: Int) -&gt; Int {
@@ -98,7 +96,7 @@ fn count_to(n: Int) -&gt; Int {
 }</pre>
 
 <h2 id="select">select</h2>
-<p>A <code>select</code> waits on several channels and timers at once. If no channel is ready before the timeout arrives, as in this example, the timeout's arm runs. Otherwise it takes from whichever channel is ready first, and runs what is in its arm.</p>
+<p>Two more forms serve specific uses. A <code>select</code> waits on several channels and timers at once. If no channel is ready before the timeout arrives, as in this example, the timeout's arm runs. Otherwise it takes from whichever channel is ready first, and runs what is in its arm.</p>
 <pre class="strata">fn worker(jobs: Receiver[Job], results: Sender[Output], clock: Clock) {
   loop {
     select {
@@ -111,7 +109,7 @@ fn count_to(n: Int) -&gt; Int {
   }
 }</pre>
 <h2 id="race">race</h2>
-<p>There are two more forms for specific uses. <code>race</code> runs several jobs concurrently and waits for whichever finishes first; the others are cancelled. A typical use is adding a timeout to a job, as in this example.</p>
+<p><code>race</code> runs several jobs at once and keeps the first to finish, cancelling the rest; a typical use is a timeout.</p>
 <pre class="strata">fn fetch_fast(url: String, mirror: String, clock: Clock) -&gt; Page ! FetchError {
   race {
     fetch(url) as page =&gt; page,
@@ -120,7 +118,7 @@ fn count_to(n: Int) -&gt; Int {
   }
 }</pre>
 <h2 id="supervised">supervised</h2>
-<p>A supervised spawn differs from a regular one in that what runs in it may panic without ending the program: <code>await</code> gives a <code>Result</code> with the panic as its error. This is useful when running code that may panic, such as a C library, or an external program that may crash: you can dispatch many tasks and stay panic-safe.</p>
+<p>A supervised spawn may panic without ending the program: <code>await</code> gives a <code>Result</code> with the panic as its error. Use it for code that may crash, such as a C library or an external program.</p>
 <pre class="strata">fn render_all(pages: []Page) -&gt; []String {
   scope {
     tasks := [supervised spawn render(p) for p in pages]

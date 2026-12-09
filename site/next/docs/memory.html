@@ -37,6 +37,7 @@ fn summarise(log: String) -&gt; Summary {
   out.send(move log)
   sum
 }</pre>
+<p><code>checksum(log)</code> only borrows <code>log</code>, so it is still ours afterwards; <code>move</code> is needed only to give it away.</p>
 <h2 id="refs">Shared references</h2>
 <p>Shared references are for when several places need to refer to one value. Changing a value normally copies it if anything else refers to it; a <code>Ref</code> is never copied: every <code>mutate</code>, through any of its references, changes the same original value, and each of them sees the change.</p>
 <pre class="strata">fn count_errors(lines: []String, mut errors: Ref[Int]) {
