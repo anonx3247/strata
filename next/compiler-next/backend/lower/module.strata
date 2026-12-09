@@ -382,13 +382,13 @@ type Lowering = {
   problems: []Problem,
   module: ModulePath,
   source: Module,
-  definition: Int,
+  definition: Id,
   next: usize,
   bindings: Dict[usize, Expression],
   /// What `Self` is in the definition being walked.
   self_type: Expression,
   instance: String,
-  lambdas: Int,
+  lambdas: usize,
   /// The kind of the values of each type asked so far, by the type's key.
   kinds: Dict[String, Kind],
   /// Core's functions that are count operations, by key: `retain`, `release`, `held_once`, `owned_of`.
@@ -7948,8 +7948,8 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
       finish_frame(mut l, mut f, value: result)
     },
     None => match instance.home.top.form {
-      Extern { blocking_, parameters, result: declared, .. } => {
-        symbol := name_of(
+      Extern { blocking_, parameters, result: declared, symbol: given, .. } => {
+        symbol := given or name_of(
           index: l.index,
           key: Key { module: instance.home.module, id: instance.home.top.id },
         )

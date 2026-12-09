@@ -1020,9 +1020,14 @@ fn read_definition(mut reader: Reader, tag: usize) -> Definition ! DecodeError {
     }
   }
   if tag == 1 {
-    flags := take_flags(mut reader, bits_: 3)!
+    flags := take_flags(mut reader, bits_: 4)!
     id := take_declared(mut reader)!
     language := take_language(mut reader)!
+    symbol: String? = if flag(flags, index: 3) {
+      Some(take_text(mut reader)!)
+    } else {
+      None
+    }
     parameter_count := take(mut reader)!
     contract_count := take(mut reader)!
     contracts := pop_contracts(mut reader, count: contract_count)!
@@ -1038,6 +1043,7 @@ fn read_definition(mut reader: Reader, tag: usize) -> Definition ! DecodeError {
         parameters,
         result,
         contracts,
+        symbol,
       },
     }
   }

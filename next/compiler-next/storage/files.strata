@@ -83,6 +83,81 @@ pub fn package_dependencies(_toml: String) -> []Dependency ! String {
   found
 }
 
+/// A C library a package names in `[foreign]` (SPEC.md 11.2): its name, the header it is read from (a path from the package's folder, or a header the compiler finds, `sqlite3.h`), and the library to link, when one is named.
+pub type ForeignLibrary = {
+  pub name: String,
+  pub header: String,
+  pub link: String? = None,
+}
+
+/// The `[foreign]` of a strata.toml's text (SPEC.md 11.2): each
+/// `name = { c = "header.h", link = "library" }`, `link` left out for a
+/// library the program already links (libc). Else what is wrong with a line
+/// of the section.
+pub fn package_foreign_libraries(_toml: String) -> []ForeignLibrary ! String {
+  mut found: []ForeignLibrary = []
+  mut section := ""
+  for line in _toml.split("\n") {
+    entry := without_spaces(line)
+    if entry.starts_with("[") {
+      section = entry
+    } else if section == "[foreign]" && entry != "" && !entry.starts_with("#") {
+      library := foreign_library_of(entry) or {
+        return "`"
+          + entry
+          + "`: a foreign library is written `name = { c = \"header.h\", link = \"library\" }`"
+      }
+      for other in found {
+        if other.name == library.name {
+          return "the foreign library `" + library.name + "` is listed twice"
+        }
+      }
+      mut found.push(library)
+    }
+  }
+  found
+}
+
+/// One line of `[foreign]`: `name = { c = "…", link = "…" }`.
+fn foreign_library_of(_entry: String) -> ForeignLibrary? {
+  before := _entry.split("=").get(0) or ""
+  if before.byte_len() == _entry.byte_len() {
+    return None
+  }
+  name := without_spaces(before)
+  table := without_spaces(
+    _entry.slice(from: before.byte_len() + 1, to: _entry.byte_len()),
+  )
+  if name == "" || !table.starts_with("{") || !table.ends_with("}") {
+    return None
+  }
+  inside := table.slice(from: 1, to: table.byte_len() - 1)
+  mut header: String? = None
+  mut link: String? = None
+  for part in inside.split(",") {
+    pair := part.split("=")
+    if pair.len() != 2 {
+      return None
+    }
+    key := without_spaces(pair[0])
+    quoted := without_spaces(pair[1])
+    if quoted.byte_len() < 2
+      || !quoted.starts_with("\"")
+      || !quoted.ends_with("\"") {
+      return None
+    }
+    value := quoted.slice(from: 1, to: quoted.byte_len() - 1)
+    if key == "c" {
+      header = Some(value)
+    } else if key == "link" {
+      link = Some(value)
+    } else {
+      return None
+    }
+  }
+  ForeignLibrary { name, header: header?, link }
+}
+
 /// One line of `[dependencies]`: `name = { path = "…" }`.
 fn dependency_of(_entry: String) -> Dependency? {
   parts := _entry.split("=")
@@ -150,6 +225,23 @@ test a_packages_dependencies_are_read_from_its_strata_toml {
     "[dependencies]\na = { path = \"a\" }\na = { path = \"b\" }\n",
   ) is Err(_)
   assert package_name("[dependencies]\nname = { path = \"x\" }\n") == None
+}
+
+/// a package's foreign libraries are read from `[foreign]`, and a binding is marked by `foreign = "c"`
+test foreign_libraries_are_read_from_a_strata_toml {
+  toml := "[package]\nname = \"app\"\n\n[foreign]\nsqlite = { c = \"sqlite3.h\", link = \"sqlite3\" }\nstrings={c=\"strings.h\"}\n"
+  assert package_foreign_libraries(toml)
+    == Ok(
+      [
+        ForeignLibrary { name: "sqlite", header: "sqlite3.h", link: "sqlite3" },
+        ForeignLibrary { name: "strings", header: "strings.h" },
+      ],
+    )
+  assert package_foreign_libraries(
+    "[foreign]\nx = { rust = \"regex@1\" }\n",
+  ) is Err(_)
+  assert !is_binding(toml)
+  assert is_binding("[package]\nname = \"sqlite\"\nforeign = \"c\"\n")
 }
 
 /// The size in bytes of a task's stack that a strata.toml's text gives

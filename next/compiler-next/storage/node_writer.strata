@@ -291,10 +291,17 @@ fn write_definition(mut writer: Writer, definition: Definition) {
       put(mut writer, value: parameters.len())
       put(mut writer, value: contracts.len())
     },
-    Extern { language, blocking_, pure_: is_pure, parameters, contracts, .. } => {
-      put_flags(mut writer, flags: [definition.public, blocking_, is_pure])
+    Extern { language, blocking_, pure_: is_pure, parameters, contracts, symbol, .. } => {
+      put_flags(
+        mut writer,
+        flags: [definition.public, blocking_, is_pure, symbol != None],
+      )
       put_id(mut writer, id: definition.id)
       put(mut writer, value: language_position(language))
+      match symbol {
+        Some(given) => put_text(mut writer, text: given),
+        None => {},
+      }
       put(mut writer, value: parameters.len())
       put(mut writer, value: contracts.len())
     },

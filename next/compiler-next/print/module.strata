@@ -84,6 +84,7 @@ use print.settings.{
   expression_size,
 }
 use print.sugar_readers.{Placed, placed, placed_in_order}
+use print.tokens.render_string
 use print.expressions.{
   Place,
   anywhere,
@@ -352,7 +353,7 @@ fn definition_form(
         None => (),
       }
     },
-    Extern { language, blocking_, pure_: is_pure, parameters, result, contracts } => {
+    Extern { language, blocking_, pure_: is_pure, parameters, result, contracts, symbol } => {
       mut text := visibility
         + "extern "
         + match language {
@@ -361,6 +362,12 @@ fn definition_form(
           Python => "python",
           TypeScript => "ts",
         }
+      match symbol {
+        Some(given) => {
+          text += " " + render_string(given)
+        },
+        None => {},
+      }
       if blocking_ {
         text += " blocking"
       }

@@ -1,0 +1,9 @@
+//! Calls zlib, whose functions are named in camelCase: its binding names them in snake_case and keeps each C name as its symbol (SPEC.md 11.1, 11.2).
+
+use std.io.Console
+use zlib.Zlib
+
+fn main(cap console: Console, cap zlib: Zlib) {
+  console.print(f"version given {zlib.zlib_version() != None}")
+  console.print(f"error text {zlib.z_error(-3)}")
+}

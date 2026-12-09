@@ -1934,8 +1934,8 @@ pub fn shared_fields(_members: []Expression) -> usize {
 }
 
 /// The items two lists both start with.
-fn common_start(first, second: []Int) -> []Int {
-  mut common: []Int = []
+fn common_start[T: Eq](first, second: []T) -> []T {
+  mut common: []T = []
   mut index: usize = 0
   mut going := true
   for item in first {

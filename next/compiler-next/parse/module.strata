@@ -60,6 +60,7 @@ use syntax.sugar.{
 }
 use syntax.token.{
   Token,
+  StringToken,
   ModuleDocToken,
   KeywordAs,
   KeywordAssumed,
@@ -933,7 +934,7 @@ fn parse_impl(mut _p: Parser) -> Named ! ParseError {
   }
 }
 
-/// `extern c blocking pure fn name(parameters) -> result contracts`.
+/// `extern c "symbol" blocking pure fn name(parameters) -> result contracts`, the symbol written only when it isn't the name.
 fn parse_extern(mut _p: Parser) -> Named ! ParseError {
   pass_keyword(p: mut _p, word: KeywordExtern)!
   language := language_at(_p) or {
@@ -943,6 +944,13 @@ fn parse_extern(mut _p: Parser) -> Named ! ParseError {
     )
   }
   advance(mut _p)
+  symbol: String? = match peek(_p).kind {
+    StringToken(text) => {
+      advance(mut _p)
+      text
+    },
+    _ => None,
+  }
   blocking_ := accept_keyword(p: mut _p, word: KeywordBlocking)
   is_pure := accept_keyword(p: mut _p, word: KeywordPure)
   pass_keyword(p: mut _p, word: KeywordFn)!
@@ -960,6 +968,7 @@ fn parse_extern(mut _p: Parser) -> Named ! ParseError {
       parameters: signature.parameters,
       result: signature.result,
       contracts: signature.contracts,
+      symbol,
     },
   }
 }
