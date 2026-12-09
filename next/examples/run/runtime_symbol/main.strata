@@ -1,0 +1,12 @@
+//! An extern of a symbol core's runtime declares too, with other C types (SPEC.md 11.1): the program declares the C function once, and both calls reach it.
+
+use std.io.Console
+
+/// The runtime's mixing of a hash with a word, through 32-bit C types.
+extern c "strata_hash_mix" fn mixed(hash, word: s32) -> s32
+
+fn main(cap console: Console) {
+  number := 5
+  console.print(f"{number.hash()}")
+  console.print(f"{mixed(hash: 17, word: 2)}")
+}
