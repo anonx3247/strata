@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Contracts and laws · Strata</title><link rel="stylesheet" href="/style.css"></head><body>
-<header><b><a href="/next/">strata</a> <span class="muted">docs</span></b><nav><a href="/next/docs/">docs</a><a href="/">current site</a><a href="https://github.com/anonx3247/strata">repo</a></nav></header>
+<header><b><a href="/">strata</a> <span class="muted">docs</span></b><nav><a href="/docs/">docs</a><a href="/about">about</a><a href="https://github.com/anonx3247/strata">repo</a></nav></header>
 <div class="docs">
 <nav class="sidebar"></nav>
 <article>
@@ -60,7 +60,7 @@ sum(prices) // Money { cents: 370 }</pre>
     holds a + b == b + a
   fn add(self, other: Self) -&gt; Self
 }</pre>
-<p>This, for example, is useful for using the sum operation on concurrent tasks, as it means that the order in which the results come does not matter. We will get into the proofs of such laws and how they can be expressed in the <a href="/next/docs/proofs.html">proofs</a> section. But for now, suffice it to say that as long as a law has been proven, we know that it is true from compiler checking across the entire program. And this gives us much stronger guarantees than any tests we could hope for.</p>
+<p>This, for example, is useful for using the sum operation on concurrent tasks, as it means that the order in which the results come does not matter. We will get into the proofs of such laws and how they can be expressed in the <a href="/docs/proofs.html">proofs</a> section. But for now, suffice it to say that as long as a law has been proven, we know that it is true from compiler checking across the entire program. And this gives us much stronger guarantees than any tests we could hope for.</p>
 <p>A law can also stand on its own, outside a contract:</p>
 <pre class="strata">/// Mirroring twice gives the tree back.
 law mirror_twice[T](_tree: Tree[T])
@@ -69,5 +69,5 @@ law mirror_twice[T](_tree: Tree[T])
 </article>
 <nav class="on-this-page"></nav>
 </div>
-<script src="/highlight.js"></script><script src="/next/nav.js"></script>
+<script src="/highlight.js"></script><script src="/nav.js"></script>
 </body></html>
