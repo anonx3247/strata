@@ -3803,13 +3803,27 @@ fn field_place(mut l: Lowering, record: Expression, field: Key) -> FieldSlot {
     },
     None => {},
   }
-  if !is_wrapper(l, type_: subject) {
+  if is_type_of_types(l, type_: subject) {
+    report(
+      mut l,
+      message: "a `Type` is a value only while compiling (SPEC.md 6.7): a function reading one is evaluated where a constant calls it; compiling it once per type for run-time code is not built yet",
+    )
+  } else if !is_wrapper(l, type_: subject) {
     report(
       mut l,
       message: f"no field {key_text(field)} in the type {type_key(subject)}",
     )
   }
   whole
+}
+
+/// Whether a type is core's `Type`.
+fn is_type_of_types(l: Lowering, type_: Expression) -> Bool {
+  match type_.form {
+    Global { key } => core_key(index: l.index, module: "types", name: "Type")
+      == Some(key),
+    _ => false,
+  }
 }
 
 /// Whether a type's values are a tag and one word: a `distinct` type.

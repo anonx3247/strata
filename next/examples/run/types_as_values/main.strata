@@ -1,0 +1,56 @@
+//! Types as values while compiling (SPEC.md 6.7): constants read a type's name, fields and kind through functions over `Type`.
+
+use std.io.Console
+
+type Point = { x: Int, pub y: Int }
+
+type Shape =
+  | Circle(Int)
+  | Empty
+
+let POINT_NAME: String = name_of(t: Point)
+
+let POINT_FIELDS: usize = field_count(t: Point)
+
+let FIELD_NAMES: String = names(t: Point)
+
+let SHAPE_MEMBERS: usize = member_count(t: Shape)
+
+/// The type's name.
+fn name_of(t: Type) -> String {
+  t.name
+}
+
+/// How many fields.
+fn field_count(t: Type) -> usize {
+  t.fields.len()
+}
+
+/// How many members a sum has.
+fn member_count(t: Type) -> usize {
+  match t.kind {
+    SumKind { members } => members.len(),
+    _ => 0,
+  }
+}
+
+/// The names of a record type's fields, joined.
+fn names(t: Type) -> String {
+  mut out := ""
+  for f in t.fields {
+    out = out
+      + f.name
+      + if f.public {
+        "+"
+      } else {
+        "-"
+      }
+  }
+  out
+}
+
+fn main(cap console: Console) {
+  console.print(POINT_NAME)
+  console.print(f"{POINT_FIELDS} {SHAPE_MEMBERS}")
+  console.print(FIELD_NAMES)
+}
