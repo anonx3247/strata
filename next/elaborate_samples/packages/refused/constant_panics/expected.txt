@@ -1,0 +1,1 @@
+main.strata:5:19: a constant panics while compiling: `Add.u8.add` gives 256, outside `u8`

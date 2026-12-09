@@ -1,0 +1,79 @@
+//! Constants evaluated while checking (SPEC.md 6.7, 7.7): a constant whose value needs the outside world, panics or runs too long is a problem where its value is written.
+
+use syntax.tree.{ModulePath, Constant}
+use syntax.program.{Package, PackageModule, WrittenPackage, Problem}
+use syntax.written.WrittenConstant
+use backend.lower.index.{build_index, Home}
+use backend.lower.evaluate.{evaluate_constant, is_refused, unevaluated_text}
+
+/// The problems of a package's constants that can't be evaluated while compiling, each at its value as written; a gap of the evaluator is none.
+pub fn constant_problems(
+  written: WrittenPackage,
+  modules: []PackageModule,
+  dependencies: []Package,
+) -> []Problem {
+  mut problems: []Problem = []
+  if !has_constants(modules) {
+    return problems
+  }
+  index := build_index(dependencies + [Package { name: written.name, modules }])
+  for module in modules {
+    for definition in module.module.definitions {
+      if definition.form is Constant {
+        match evaluate_constant(
+          index,
+          home: Home { module: module.path, top: definition, method: 0 },
+        ) {
+          Err(reason) => if is_refused(reason) {
+            mut problems.push(
+              Problem {
+                module: module.path,
+                position: value_position(
+                  written,
+                  path: module.path,
+                  name: module.module.names.get(definition.id) or "",
+                ),
+                message: "a constant " + unevaluated_text(reason),
+              },
+            )
+          },
+          Ok(_) => (),
+        }
+      }
+    }
+  }
+  problems
+}
+
+/// Whether a module holds a constant.
+fn has_constants(modules: []PackageModule) -> Bool {
+  for module in modules {
+    for definition in module.module.definitions {
+      if definition.form is Constant {
+        return true
+      }
+    }
+  }
+  false
+}
+
+/// The byte offset of the value of the constant with this name as written in its module, or 0.
+fn value_position(
+  written: WrittenPackage,
+  path: ModulePath,
+  name: String,
+) -> usize {
+  for module in written.modules {
+    if module.path == path {
+      for definition in module.module.definitions {
+        if definition.name == name {
+          return match definition.form {
+            WrittenConstant { value, .. } => value.position,
+            _ => definition.position,
+          }
+        }
+      }
+    }
+  }
+  0
+}
