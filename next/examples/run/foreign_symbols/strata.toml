@@ -1,0 +1,5 @@
+[package]
+name = "foreign_symbols"
+
+[foreign]
+zlib = { c = "zlib.h", link = "z" }

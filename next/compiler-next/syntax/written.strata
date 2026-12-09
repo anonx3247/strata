@@ -375,6 +375,8 @@ pub type WrittenDefinitionForm =
     pub parameters: []WrittenParameter,
     pub result: WrittenExpression,
     pub contracts: []WrittenClause,
+    /// The C symbol when it isn't the extern's name: `zlibVersion` for `zlib_version` (SPEC.md 11.2).
+    pub symbol: String? = None,
   }
   | WrittenTypeDefinition {
     pub distinct_: Bool,

@@ -249,7 +249,7 @@ pub fn interface(
         nodes: state.next_node,
       }
     },
-    WrittenExtern { language, blocking_, pure_: is_pure, parameters: written_parameters, result, contracts: written_contracts } => {
+    WrittenExtern { language, blocking_, pure_: is_pure, parameters: written_parameters, result, contracts: written_contracts, symbol } => {
       require_snake_case(
         mut state,
         position: written.position,
@@ -304,6 +304,7 @@ pub fn interface(
           parameters: stored_parameters,
           result: typed_result.expression,
           contracts: stored_contracts,
+          symbol,
         },
       }
       Declared {

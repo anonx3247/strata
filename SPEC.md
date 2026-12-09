@@ -381,7 +381,7 @@ method      = { doc_comment } ( function | "fn" identifier [ type_params ] "(" [
 test        = "test" identifier [ "(" [ params ] ")" ] block ;
 example     = "example" [ "for" path ":" ] [ "with" "(" params ")" ] expression "=>" [ "prints" ] expression ;
 path        = identifier { "." identifier } ;
-extern      = "extern" language [ "blocking" ] [ "pure" ] "fn" identifier "(" [ params ] ")"
+extern      = "extern" language [ string ] [ "blocking" ] [ "pure" ] "fn" identifier "(" [ params ] ")"
               [ "->" type ] { contract } ;
 language    = "c" ;
 ```
@@ -2888,7 +2888,7 @@ extern c fn edit_distance(a, b: String) -> s32 where it >= 0
 extern c blocking fn sqlite3_step(statement: Statement) -> s32
 ```
 
-- An `extern c` declaration declares a C function by its symbol, with a signature and contracts and no body. Its name is the symbol, a leading `_` included (`__error`). Section 5.5's rule holds: it isn't `pub`, and its module, or a binding (section 11.2), wraps it.
+- An `extern c` declaration declares a C function by its symbol, with a signature and contracts and no body. Its name is the symbol, a leading `_` included (`__error`), unless a string after the language gives the symbol: `extern c "zlibVersion" fn zlib_version() -> Option[CString]`, as a binding writes a foreign name that isn't a Strata function's name (section 11.2). Section 5.5's rule holds: it isn't `pub`, and its module, or a binding (section 11.2), wraps it.
 - **Values that cross:**
 
 | Strata | C |

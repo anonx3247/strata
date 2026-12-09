@@ -343,13 +343,14 @@ fn map_definition(
       contracts: through_all(change, items: contracts),
       body: through_optional(change, item: body),
     },
-    Extern { language, blocking_, pure_: is_pure, parameters, result, contracts } => Extern {
+    Extern { language, blocking_, pure_: is_pure, parameters, result, contracts, symbol } => Extern {
       language,
       blocking_,
       pure_: is_pure,
       parameters: through_all(change, items: parameters),
       result: through(change, item: result),
       contracts: through_all(change, items: contracts),
+      symbol,
     },
     TypeDefinition { distinct_: is_distinct, type_parameters, value } => TypeDefinition {
       distinct_: is_distinct,

@@ -49,6 +49,8 @@ pub type DefinitionForm =
     pub parameters: []Parameter,
     pub result: Expression,
     pub contracts: []Clause,
+    /// The C symbol when it isn't the extern's name: `zlibVersion` for `zlib_version` (SPEC.md 11.2).
+    pub symbol: String? = None,
   }
   | TypeDefinition {
     pub distinct_: Bool,
