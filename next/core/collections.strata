@@ -30,11 +30,12 @@ pub type Buffer[T] = { first: T }
 /// A list of values of one type.
 pub type List[T] = { buffer: Buffer[T], length: s64 }
 
-/// An array whose length is known while running, `[..]T` (SPEC.md 12.6): `length` elements packed at their own size (`packed_size`) in a buffer, from its element `start`. A part `a[i..j]` shares the buffer (a view). The buffer's first word gives how many elements it holds, its second the same, or `LENT` while a view of it is lent to a `mut` parameter (`lend_range`); the elements follow. The word 0 is the buffer of no elements.
-pub type Array[T] = { buffer: Buffer[T], start: s64, length: s64 } where 0
-  <= it.start
-  && 0 <= it.length
-  && it.start + it.length < MEMORY_BOUND
+/// An array (SPEC.md 12.6): `[..]T` (`size` left out) has a length known while running, `[n]T` (`size` is `Some(n)`) exactly `n` elements. `length` elements packed at their own size (`packed_size`) in a buffer, from its element `start`; for `[n]T` it is `n` (`fixed_length`), read from the type. A part `a[i..j]` shares the buffer (a view). The buffer's first word gives how many elements it holds, its second the same, or `LENT` while a view of it is lent to a `mut` parameter (`lend_range`); the elements follow. The word 0 is the buffer of no elements.
+pub type Array[T, size: usize?] = {
+  buffer: Buffer[T],
+  start: s64,
+  length: s64,
+} where 0 <= it.start && 0 <= it.length && it.start + it.length < MEMORY_BOUND
 
 /// The second word of a buffer a view of which is lent to a `mut` parameter: that view is changed where it is.
 let LENT: s64 = -1
@@ -842,35 +843,128 @@ impl[T] Finite for [..]T {
   }
 }
 
+impl[T, n: usize] Finite for [n]T {
+  /// The type's `n`, known while compiling.
+  fn len(self) -> usize {
+    _ := self
+    n
+  }
+}
+
+/// An array of `n` elements holds `n` in its `length` (SPEC.md 12.6).
+law fixed_length[T, n: usize](array: [n]T)
+  holds array.length == word_of(n)
+
+/// The element at an index inside an array.
+fn element_at[T, size: usize?](array: [size]T, index: s64) -> T {
+  lent(packed_load(buffer: array.buffer, index: array.start + index))
+}
+
+/// Sets the element at an index inside an array: where it is when nothing else holds the array, and nothing else its buffer or the array is a view lent to a `mut` parameter; else in a copy.
+fn put_at[T, size: usize?](mut array: [size]T, index: s64, element: T) {
+  if !(held_once(array)
+    && (held_once(array.buffer) || lent_out(buffer: array.buffer))) {
+    copy: [..]T = copied_array(
+      array: Array {
+        buffer: array.buffer,
+        start: array.start,
+        length: array.length,
+      },
+    )
+    array = Array {
+      buffer: copy.buffer,
+      start: copy.start,
+      length: copy.length,
+    }
+  }
+  place := array.start + index
+  before := packed_load(buffer: array.buffer, index: place)
+  retain(element)
+  packed_store(buffer: array.buffer, index: place, value: element)
+  release(before)
+}
+
+/// The elements of an array, in order, as a list.
+fn listed[T, size: usize?](array: [size]T) -> []T {
+  mut made: []T = []
+  mut at: s64 = 0
+  while at < array.length
+    invariant at >= 0 {
+    mut made.push(packed_load(buffer: array.buffer, index: array.start + at))
+    at += 1
+  }
+  made
+}
+
+/// Whether two arrays hold the same elements in the same order.
+fn same_elements[T, size: usize?](left, right: [size]T) -> Bool {
+  if left.length != right.length {
+    return false
+  }
+  mut at: s64 = 0
+  while at < left.length
+    invariant at >= 0 {
+    if !same_value(
+      left: packed_load(buffer: left.buffer, index: left.start + at),
+      right: packed_load(buffer: right.buffer, index: right.start + at),
+    ) {
+      return false
+    }
+    at += 1
+  }
+  true
+}
+
 impl[T] [..]T {
   /// The element at an index inside the array.
   pub fn element(self, _index: usize) -> T
     requires _index < self.len() {
-    lent(packed_load(buffer: self.buffer, index: self.start + word_of(_index)))
+    element_at(array: self, index: word_of(_index))
   }
   /// Sets the element at an index inside the array: where it is when nothing else holds the array, and nothing else its buffer or the array is a view lent to a `mut` parameter; else in a copy.
   pub fn put(mut self, index: usize, element: T)
     requires index < self.len() {
-    if !(held_once(self)
-      && (held_once(self.buffer) || lent_out(buffer: self.buffer))) {
-      self = copied_array(array: self)
-    }
-    index_ := self.start + word_of(index)
-    before := packed_load(buffer: self.buffer, index: index_)
-    retain(element)
-    packed_store(buffer: self.buffer, index: index_, value: element)
-    release(before)
+    put_at(array: mut self, index: word_of(index), element)
   }
   /// The elements, in order, as a list.
   pub fn to_list(self) -> []T {
-    mut made: []T = []
-    mut at: s64 = 0
-    while at < self.length
-      invariant at >= 0 {
-      mut made.push(packed_load(buffer: self.buffer, index: self.start + at))
-      at += 1
-    }
-    made
+    listed(array: self)
+  }
+}
+
+impl[T, n: usize] [n]T {
+  /// The element at an index inside the array.
+  pub fn element(self, _index: usize where it < n) -> T {
+    element_at(array: self, index: word_of(_index))
+  }
+  /// Sets the element at an index inside the array, as `[..]T`'s `put` does.
+  pub fn put(mut self, index: usize where it < n, element: T) {
+    put_at(array: mut self, index: word_of(index), element)
+  }
+  /// The elements, in order, as a list.
+  pub fn to_list(self) -> []T {
+    listed(array: self)
+  }
+  /// The same elements as an array whose length is known while running, sharing the buffer.
+  pub fn to_array(self) -> [..]T {
+    Array { buffer: self.buffer, start: self.start, length: self.length }
+  }
+}
+
+impl[I: Integer, T, n: usize] Index[I, T] for [n]T {
+  fn at(self, key: I where 0 <= it.to_int()) -> T
+    requires key.to_int() < self.len().to_int() {
+    lent(self.element(key.as_index()))
+  }
+  fn set(mut self, key: I where 0 <= it.to_int(), value: T)
+    requires key.to_int() < self.len().to_int() {
+    mut self.put(index: key.as_index(), element: value)
+  }
+}
+
+impl[T, n: usize] Eq for [n]T {
+  fn eq(self, other: [n]T) -> Bool {
+    same_elements(left: self, right: other)
   }
 }
 
@@ -885,6 +979,14 @@ impl[T] []T {
       at += 1
     }
     made
+  }
+  /// The items as an array of exactly `n` elements, or `None` when there are not `n` of them.
+  pub fn to_fixed_array[n: usize](self) -> ([n]T)? {
+    if self.len() != n {
+      return None
+    }
+    made := self.to_array()
+    Some(Array { buffer: made.buffer, start: made.start, length: made.length })
   }
 }
 
@@ -955,21 +1057,7 @@ law view_elements[T: Eq](a: [..]T, i, j, k: usize)
 
 impl[T] Eq for [..]T {
   fn eq(self, other: [..]T) -> Bool {
-    if self.length != other.length {
-      return false
-    }
-    mut at: s64 = 0
-    while at < self.length
-      invariant at >= 0 {
-      if !same_value(
-        left: packed_load(buffer: self.buffer, index: self.start + at),
-        right: packed_load(buffer: other.buffer, index: other.start + at),
-      ) {
-        return false
-      }
-      at += 1
-    }
-    true
+    same_elements(left: self, right: other)
   }
 }
 

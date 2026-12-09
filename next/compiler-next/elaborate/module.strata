@@ -2127,6 +2127,22 @@ fn conditions_meet(
   left, right: ImplInfo,
   left_arguments, right_arguments: []Type,
 ) -> Bool {
+  if !types.values_present(
+    solver,
+    world,
+    core,
+    bounds: left.bounds,
+    arguments: left_arguments,
+  )
+    || !types.values_present(
+      solver,
+      world,
+      core,
+      bounds: right.bounds,
+      arguments: right_arguments,
+    ) {
+    return false
+  }
   left_conditions := conditions_of(implementation: left)
   right_conditions := conditions_of(implementation: right)
   if left_conditions.len() == 0 && right_conditions.len() == 0 {
