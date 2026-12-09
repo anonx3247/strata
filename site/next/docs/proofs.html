@@ -6,12 +6,20 @@
 <nav class="sidebar"></nav>
 <article>
 <h1>Proofs</h1>
-<p class="todo">[YOU: how a law or ensures gets proven: the static pass, Z3, the kernel]</p>
+<p>The core of Strata is proofs. Proofs check refinements, contracts, laws, requires, ensures and invariants, and are tied to type checking within the compiler.</p>
+<p>To prove things, Strata uses a mix of three strategies:</p>
+<ul>
+<li>a static analysis, built into Strata's type checker;</li>
+<li>an SMT solver, here Z3, for more general automatic solving;</li>
+<li>a dependently typed kernel, similar to the way Lean proofs work, with written proofs for what can't be proven by the other two.</li>
+</ul>
 <h2>Automatic proofs</h2>
-<p class="todo">[YOU: what verify finds alone; strata verify output]</p>
+<p>By default, Strata attempts to prove everything automatically, through the static pass or, failing that, through the SMT solver. Most refinements, requires, ensures and invariants are proven this way. Those that can't be proven are fuzzed with different values.</p>
+<p>The verifier always outputs whether each one was proven, disproven or not proven, and exactly what proved it.</p>
 
 <h2>Written proofs</h2>
-<p class="todo">[YOU: by { … }: induction by calling the law, simplify, compute]</p>
+<p>Some clauses, however, are too complex to be proven automatically, and require a written proof. Most of the time these are simple to write, since they use common steps: calling an existing law, simplifying an expression, computing, and recursion, by matching on a value and calling the law itself.</p>
+<p>In the example below, we define a function that swaps the left and right sides of a tree, and we prove that mirroring twice gives the tree back: mirroring is its own inverse.</p>
 <pre class="strata">fn mirror[T](_tree: Tree[T]) -&gt; Tree[T] {
   match _tree {
     Leaf =&gt; Leaf,
@@ -36,22 +44,38 @@ law mirror_twice[T](_tree: Tree[T])
       },
     }
   }</pre>
-<p class="muted">draft example, from <code>next/examples/laws/main.strata</code></p>
+<p>You'll notice that the proof looks almost identical to the code. This is no accident: the code works on a recursive data structure, and the proof is an inductive, recursive proof. For a <code>Leaf</code>, it uses <code>compute</code>; for a <code>Node</code>, it calls the law on both children, then simplifies.</p>
+<p>Most proofs can be written this simply, and the more complicated ones are exactly the kind of task that can be handed to an agent. As long as the law is stated correctly, you don't need to care how its proof is written: if the proof is accepted, the statement at the top is proven. In the same way, a proven theorem can be used anywhere in mathematics without knowing its proof.</p>
 <h2>Proofs in impls</h2>
-<p class="todo">[YOU: proving a contract&#x27;s law for one impl]</p>
-<pre class="strata">impl Copied for Shelf {
-  law copy_is_same by {
-    match value {
-      _ =&gt; simplify by rebuilt_is_same,
-    }
+<p>Proofs can also be written for a contract's laws inside an impl, and even at a function call, with <code>assert … by</code>, for a stubborn requires or ensures.</p>
+<pre class="strata">contract Hash: Eq {
+  fn hash(self) -&gt; u64
+  law agrees_with_eq(a, b: Self)
+    requires a == b
+    holds a.hash() == b.hash()
+}
+
+impl Hash for Point {
+  fn hash(self) -&gt; u64 {
+    combine(self.x.hash(), self.y.hash())
   }
-  fn copy(self) -&gt; Shelf {
-    Shelf { items: rebuilt(items: self.items) }
-  }
+  law agrees_with_eq by auto
 }</pre>
-<p class="muted">draft example, from <code>next/examples/laws/impl_proofs.strata</code></p>
 <h2>Proof steps</h2>
-<p class="todo">[YOU: simplify, unfold, calc, witness, assume, decide procedures]</p>
+<p>The steps the kernel takes are few and simple:</p>
+<ul>
+<li><code>simplify by l1, l2</code>: rewrites the goal with the named laws and the definitions in scope until nothing changes; <code>simplify once by l</code> rewrites once.</li>
+<li><code>l(a, b)</code>: a law called on a line adds its statement as a fact; as the last line, it closes the goal when its statement matches.</li>
+<li><code>unfold f</code>: replaces calls of <code>f</code> by its body.</li>
+<li><code>witness e</code>: gives the value for an <code>exists</code>.</li>
+<li><code>assume p</code>: takes <code>p</code> as a hypothesis. A bare <code>assume</code> trusts the goal, and is only allowed in capability code.</li>
+<li><code>lemma h: p by …</code>: proves <code>p</code> and names it <code>h</code> for the rest of the proof.</li>
+<li><code>calc { a == b by … &lt; c }</code>: a chain of equalities and inequalities, each step with its own proof.</li>
+<li><code>compute</code>: evaluates the goal.</li>
+<li><code>arithmetic</code>, <code>nonlinear</code>, <code>bits</code>: linear arithmetic, nonlinear arithmetic and bit vectors, the last two handed to Z3.</li>
+<li><code>auto</code>: tries the automatic proofs.</li>
+</ul>
+<p>A proof can also split a value with <code>match</code> and a condition with <code>if</code>.</p>
 
 <nav class="pager"></nav>
 </article>
