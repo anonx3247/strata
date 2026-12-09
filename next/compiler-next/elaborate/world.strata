@@ -108,6 +108,8 @@ pub type TypeShape =
   // the name of a refinement: no new type
   | RefinementShape { pub base: Type }
   | DistinctShape { pub underlying: Type }
+  // a type function (SPEC.md 6.7): its value, an expression of type `Type` over its type parameters, computes the type while compiling
+  | FunctionShape { pub value: Expression }
 
 pub type FieldInfo = {
   pub key: Key,
@@ -277,6 +279,7 @@ pub fn named_parts(world: World, key: Key) -> []Type {
       RefinementShape { base } => [base],
       DistinctShape { underlying } => [underlying],
       PrimitiveShape => [],
+      FunctionShape { .. } => [],
     },
     None => match world.members.get(key) {
       Some(member) => match member.payload {

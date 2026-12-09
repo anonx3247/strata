@@ -579,6 +579,8 @@ pub fn compile_time_only(state: State, declared: Type) -> Bool {
       state.core.type_view,
       state.core.type_kind,
       state.core.type_field,
+      state.core.record_kind,
+      state.core.sum_kind,
     ].contains(key)
       || arguments.any(
         argument -> compile_time_only(state, declared: argument),
@@ -1235,7 +1237,7 @@ fn boolean(_state: State) -> Type {
   named(_state.core.bool)
 }
 
-fn type_of_types(_state: State) -> Type {
+pub fn type_of_types(_state: State) -> Type {
   named(_state.core.type_of_types)
 }
 
@@ -1884,7 +1886,17 @@ fn named_type(
     return failed(mut state, position)
   }
   match entry.kind {
-    TypeEntry => (),
+    TypeEntry => match state.world.types.get(entry.key) {
+      Some(info) => if info.shape is (world.FunctionShape { .. }) {
+        report(
+          mut state,
+          position,
+          message: f"`{info.name}` is a type function: a type it computes while compiling is not built yet (SPEC.md 6.7)",
+        )
+        return failed(mut state, position)
+      },
+      None => (),
+    },
     MemberEntry => (),
     ContractEntry => match contract_value_problem(state, key: entry.key) {
       Some(reason) => report(mut state, position, message: reason),
@@ -5890,6 +5902,7 @@ fn holds_function(
           world.RefinementShape { base } => [base],
           DistinctShape { underlying } => [underlying],
           world.PrimitiveShape => [],
+          world.FunctionShape { .. } => [],
         },
         None => match state.world.members.get(key) {
           Some(member) => match member.payload {

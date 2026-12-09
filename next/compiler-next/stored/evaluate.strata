@@ -2115,7 +2115,7 @@ pub fn items_known(index: Index, value: Value) -> []Value ! Unevaluated {
 pub fn is_compile_time_type(index: Index, type_: Expression) -> Bool {
   match type_.form {
     Global { key } => key.module.package == "core"
-      && ["Type", "TypeView", "Kind", "Field"].any(
+      && ["Type", "TypeView", "Kind", "Field", "Record", "Sum"].any(
         name -> core_key(index, module: "types", name) == Some(key),
       ),
     TypeApplication { generic, arguments } => is_compile_time_type(
