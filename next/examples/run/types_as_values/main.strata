@@ -49,8 +49,44 @@ fn names(t: Type) -> String {
   out
 }
 
+/// A type described in words: a branch on what is known while compiling keeps one arm.
+fn describe(t: Type) -> String {
+  if t.fields.len() > 0 {
+    f"record {t.name} of {t.fields.len()}"
+  } else {
+    match t.kind {
+      SumKind { members } => f"sum {t.name} of {members.len()}",
+      _ => "builtin",
+    }
+  }
+}
+
+/// The public fields' names, each on its own: a loop over a type's fields is unrolled.
+fn public_names(t: Type) -> []String {
+  mut out: []String = []
+  own := t.fields
+  for f in own {
+    if !f.public {
+      continue
+    }
+    mut out.push(f.name)
+  }
+  out
+}
+
+/// The name of a value's type, through its type parameter read as a value.
+fn type_name_of[T](value: T) -> String {
+  _ := value
+  name_of(t: T)
+}
+
 fn main(cap console: Console) {
   console.print(POINT_NAME)
   console.print(f"{POINT_FIELDS} {SHAPE_MEMBERS}")
   console.print(FIELD_NAMES)
+  console.print(names(t: Point))
+  console.print(describe(t: Point))
+  console.print(describe(t: Shape))
+  console.print(f"{public_names(t: Point)}")
+  console.print(type_name_of(value: Point { x: 1, y: 2 }))
 }
