@@ -6,10 +6,10 @@ use lines.Lines
 fn main(cap console: Console, cap lines: Lines) {
   match lines.popen(command: r"printf 'caf\303\251\n\377\n'", mode: "r") {
     Some(stream) => {
-      console.print(f"first {lines.fgetln(stream)}")
-      console.print(f"second {lines.fgetln(stream)}")
-      console.print(f"after the end {lines.fgetln(stream)}")
-      console.print(f"status {lines.pclose(stream)}")
+      console.print(f"first {lines.fgetln(cap stream)}")
+      console.print(f"second {lines.fgetln(cap stream)}")
+      console.print(f"after the end {lines.fgetln(cap stream)}")
+      console.print(f"status {lines.pclose(cap stream)}")
     },
     None => console.print("popen failed"),
   }

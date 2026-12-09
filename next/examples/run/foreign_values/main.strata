@@ -30,7 +30,7 @@ extern c fn strtol(text: CString, mut end: Ptr?, base: s32) -> s64
 
 extern c fn fopen(path, mode: CString) -> File?
 
-extern c fn fclose(_file: File) -> s32
+extern c fn fclose(cap _file: File) -> s32
 
 extern c blocking fn usleep(_microseconds: u32) -> s32
 
@@ -56,14 +56,14 @@ fn main(cap console: Console) {
   console.print(f"strnlen {strnlen(text: "hello world", limit: 11)}")
   match fopen(path: "/nonexistent/file", mode: "r") {
     Some(file) => {
-      _ := fclose(file)
+      _ := fclose(cap file)
       console.print("opened")
     },
     None => console.print("no file"),
   }
   match fopen(path: "/dev/null", mode: "r") {
     Some(file) => {
-      console.print(f"closed {fclose(file)}")
+      console.print(f"closed {fclose(cap file)}")
     },
     None => console.print("no /dev/null"),
   }

@@ -739,10 +739,10 @@ extern c fn getdirentriesattr(
 
 extern c fn searchfs(
   argument_0: CString,
-  argument_1: Fssearchblock,
+  cap argument_1: Fssearchblock,
   argument_2: Ptr,
   argument_3, argument_4: u32,
-  argument_5: Searchstate,
+  cap argument_5: Searchstate,
 ) -> s32
 
 extern c fn fsctl(
@@ -1539,10 +1539,10 @@ pub contract Posix: Capability {
   fn searchfs(
     self,
     argument_0: CString,
-    argument_1: Fssearchblock,
+    cap argument_1: Fssearchblock,
     argument_2: Ptr,
     argument_3, argument_4: u32,
-    argument_5: Searchstate,
+    cap argument_5: Searchstate,
   ) -> s32
   fn fsctl(
     self,
@@ -2487,18 +2487,18 @@ impl Posix for LinkedPosix {
   fn searchfs(
     self,
     argument_0: CString,
-    argument_1: Fssearchblock,
+    cap argument_1: Fssearchblock,
     argument_2: Ptr,
     argument_3, argument_4: u32,
-    argument_5: Searchstate,
+    cap argument_5: Searchstate,
   ) -> s32 {
     searchfs(
       argument_0,
-      argument_1,
+      cap argument_1,
       argument_2,
       argument_3,
       argument_4,
-      argument_5,
+      cap argument_5,
     )
   }
   fn fsctl(
