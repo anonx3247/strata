@@ -16,7 +16,7 @@ pub type World = {
   pub names: Dict[Key, String],
   pub own_methods: Dict[String, []OwnMethod],
   pub contract_methods: Dict[String, []ContractMethodName],
-  pub impls_of: Dict[Key, []Int],
+  pub impls_of: Dict[Key, []usize],
   /// For each named type looked into: whether its values hold a function, its type arguments left out (`holds_function_within`).
   pub function_holders: Dict[Key, Bool],
   /// For each named type looked into: the named types its values hold, its type arguments left out (`held_keys_within`).
@@ -197,7 +197,7 @@ pub type ImplInfo = {
 }
 
 /// A method of a type's own impl, by its name.
-pub type OwnMethod = { pub implementation: Int, pub method: Key }
+pub type OwnMethod = { pub implementation: usize, pub method: Key }
 
 /// A contract's method, by its name.
 pub type ContractMethodName = { pub contract_: Key, pub method: Key }
@@ -392,8 +392,8 @@ pub fn record_held_types(mut _world: World, keys: []Key) {
 pub fn index_methods(mut _world: World) {
   settle_member_bounds(mut _world)
   mut own: Dict[String, []OwnMethod] = Dict {}
-  mut of_contract: Dict[Key, []Int] = Dict {}
-  mut position := 0
+  mut of_contract: Dict[Key, []usize] = Dict {}
+  mut position: usize = 0
   for implementation in _world.impls {
     match implementation.contract_ {
       Some(implemented) => {

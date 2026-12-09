@@ -101,7 +101,7 @@ Each layer lists what it adds, by SPEC.md section; nothing else exists yet.
 
 ### L6: compile time
 
-- **Types as values** (section 6): type functions, `comptime` parameters and expressions, `comptime for`, `x.(e)`, value type parameters; derives as generic impls verified once.
+- **Types as values** (section 6): type functions; evaluation while compiling, known by what it is (no `comptime` keyword: parameters of type `Type`, `Field`, `Key` or `Impl`, and a `for` over `T.fields`); a field picked while compiling read through its `KeyPath` (12.10), no `x.(e)`; value type parameters, `where` included; derives as generic impls verified once.
 - **Keys and hashes while compiling** (section 12.10): `key_of`, `interface_hash`, `code_hash`, `text_hash`.
 - `derive Tree` generating the one walker; `std.typing` over trees.
 

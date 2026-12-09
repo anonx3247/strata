@@ -23,12 +23,12 @@ pub type Input = { pub seed: Int }
 pub type ForeignObject = { pub number: Int }
 
 /// Whether a run evaluates the node at an index of a definition.
-pub fn evaluates(run: Run, definition: Definition, node: Int) -> Bool {
+pub fn evaluates(run: Run, definition: Definition, node: usize) -> Bool {
   ?evaluates
 }
 
 /// The value a run gives the node at an index of a definition.
-pub fn value_at(run: Run, definition: Definition, node: Int) -> Value {
+pub fn value_at(run: Run, definition: Definition, node: usize) -> Value {
   ?value_at
 }
 
@@ -41,33 +41,33 @@ pub fn has_type(value: Value, declared: Expression) -> Bool {
 law values_have_their_types(
   run: Run,
   definition: Definition,
-  node: Int,
+  node: usize,
   declared: Expression,
 )
   requires evaluates(run, definition, node)
-    && match nodes(definition).get(wrap_usize(node)) {
+    && match nodes(definition).get(node) {
       Some(found) => stored_type(found) == Some(declared),
       None => false,
     }
   holds has_type(value: value_at(run, definition, node), declared)
 
 /// Whether the variable bound at `binder` is narrowed at the node `at` (SPEC.md 6.5).
-pub fn narrowed(definition: Definition, binder, at: Int) -> Bool {
+pub fn narrowed(definition: Definition, binder, at: usize) -> Bool {
   ?narrowed
 }
 
 /// The type a narrowed variable has at a node.
-pub fn narrowed_type(definition: Definition, binder, at: Int) -> Expression {
+pub fn narrowed_type(definition: Definition, binder, at: usize) -> Expression {
   ?narrowed_type
 }
 
 /// The value the variable bound at `binder` holds when a run evaluates the node `at`.
-pub fn value_of(run: Run, definition: Definition, binder, at: Int) -> Value {
+pub fn value_of(run: Run, definition: Definition, binder, at: usize) -> Value {
   ?value_of
 }
 
 /// SPEC.md 6.12 `narrowing_holds`: a narrowed variable holds a value of the narrowed type where the narrowing holds.
-law narrowing_holds(run: Run, definition: Definition, binder, at: Int)
+law narrowing_holds(run: Run, definition: Definition, binder, at: usize)
   requires narrowed(definition, binder, at)
     && evaluates(run, definition, node: at)
   holds has_type(
@@ -117,7 +117,7 @@ law values_never_change(
     == value_when(run, definition, binder, when: later)
 
 /// Whether the node at an index is an operation on floats.
-pub fn is_float_operation(definition: Definition, node: Int) -> Bool {
+pub fn is_float_operation(definition: Definition, node: usize) -> Bool {
   ?is_float_operation
 }
 
@@ -127,12 +127,12 @@ pub fn is_finite(_value: Value) -> Bool {
 }
 
 /// Whether a run panics at the node at an index.
-pub fn panics_at(run: Run, definition: Definition, node: Int) -> Bool {
+pub fn panics_at(run: Run, definition: Definition, node: usize) -> Bool {
   ?panics_at
 }
 
 /// SPEC.md 7.8 `floats_stay_finite`: a float operation gives a finite value or panics.
-law floats_stay_finite(run: Run, definition: Definition, node: Int)
+law floats_stay_finite(run: Run, definition: Definition, node: usize)
   requires is_float_operation(definition, node)
     && evaluates(run, definition, node)
   holds is_finite(value_at(run, definition, node))
@@ -141,7 +141,7 @@ law floats_stay_finite(run: Run, definition: Definition, node: Int)
 /// Whether the argument at a place of the call at a node is given to a `mut` parameter.
 pub fn is_mutable_argument(
   definition: Definition,
-  call, argument: Int,
+  call, argument: usize,
 ) -> Bool {
   ?is_mutable_argument
 }
@@ -150,7 +150,7 @@ pub fn is_mutable_argument(
 pub fn after_call(
   run: Run,
   definition: Definition,
-  call, argument: Int,
+  call, argument: usize,
 ) -> Value {
   ?after_call
 }
@@ -159,13 +159,13 @@ pub fn after_call(
 pub fn at_return(
   run: Run,
   definition: Definition,
-  call, argument: Int,
+  call, argument: usize,
 ) -> Value {
   ?at_return
 }
 
 /// SPEC.md 7.8 `in_place`: a `mut` argument holds what the callee left in it.
-law in_place(run: Run, definition: Definition, call, argument: Int)
+law in_place(run: Run, definition: Definition, call, argument: usize)
   requires is_mutable_argument(definition, call, argument)
     && evaluates(run, definition, node: call)
   holds after_call(run, definition, call, argument)

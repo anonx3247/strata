@@ -278,6 +278,10 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Tools
 
+- [ ] **next's printer drops the type of a static call on `usize`.** `next fmt` on a package with `fn main(cap console: Console) { console.print(f"{usize.maximum()}") }` refuses to write it: the printed text gives "no `maximum` is in scope" (`next/examples/run/word_sizes` on main shows it). `usize.exact(x)` likewise becomes "no `exact` is in scope, and `Int` has no method `exact`".
+  Where: next printer (static calls on a machine integer type). Source: no-wrap-usize PR. Confidence: confirmed.
+- [ ] **next's printer drops the type of `usize.checked(...)`.** `fn f(x: Int) -> usize { match usize.checked(x) { Some(i) => i, None => 0 } }` reprints to text that gives "no `checked` is in scope, and `Int` has no method `checked`", then "`Some` is not a member of `Never`", so `next fmt` refuses it. compiler-next writes `usize(x)` (a Result) instead.
+  Where: next printer (static calls on a machine integer type). Source: no-wrap-usize PR. Confidence: confirmed.
 - [ ] **next's printer writes a distinct type's literal with an unresolvable path.** Reprinting `next/compiler-next/backend/mir/count.strata`, where `BlockIndex` was not imported, wrote `backend.mir.BlockIndex(1)`, which the checker can't resolve. The file's own import fixed it there. The printer should write a name the module can resolve, adding the import or writing the path through an existing one.
   Where: next/compiler-next print (expressions, sugar). Source: compiler-reorg PR #979. Confidence: confirmed.
 

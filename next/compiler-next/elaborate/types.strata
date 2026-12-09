@@ -725,7 +725,7 @@ pub fn implements(
     _ => (),
   }
   for place in world.impls_of.get(wanted) or [] {
-    match world.impls.get(wrap_usize(place)) {
+    match world.impls.get(place) {
       Some(implementation) => {
         mut trial := solver
         mut instantiation: []Type = []

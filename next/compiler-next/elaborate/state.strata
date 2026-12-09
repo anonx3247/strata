@@ -182,6 +182,7 @@ pub type Obligation = {
   pub type_: Type,
   pub bound: world.Bound,
   pub callee: String,
+  pub instantiation: []Type,
 }
 
 /// A pattern node and its index.
@@ -482,15 +483,15 @@ pub fn is_written_name(_name: String) -> Bool {
 
 /// The local variable a name refers to: the innermost binding of that name.
 pub fn find_local(state: State, name: String) -> LocalBinding? {
-  mut index := state.locals.len().to_int() - 1
-  while index >= 0 {
-    match state.locals.get(wrap_usize(index)) {
+  mut index := state.locals.len()
+  while index > 0 {
+    index -= 1
+    match state.locals.get(index) {
       Some(binding) => if binding.name == name {
         return binding
       },
       None => (),
     }
-    index -= 1
   }
   None
 }
@@ -555,9 +556,10 @@ fn is_upper(_byte: Int) -> Bool {
 
 /// Gives a variable a narrower type from here to where the scope is cut back.
 pub fn narrow(mut state: State, fact: Fact) {
-  mut index := state.locals.len().to_int() - 1
-  while index >= 0 {
-    match state.locals.get(wrap_usize(index)) {
+  mut index := state.locals.len()
+  while index > 0 {
+    index -= 1
+    match state.locals.get(index) {
       Some(binding) => if binding.binder == fact.binder {
         mut state.locals.push(
           LocalBinding { ...binding, type_: fact.narrowed, narrowing: true },
@@ -566,7 +568,6 @@ pub fn narrow(mut state: State, fact: Fact) {
       },
       None => (),
     }
-    index -= 1
   }
 }
 

@@ -350,7 +350,7 @@ type ImplChoice = {
 
 /// Where each parameter's argument comes from: the index of a written
 /// argument, or -1 when none is written for it.
-type ArgumentPlan = { sources: []Int, problems: []PlanProblem }
+type ArgumentPlan = { sources: []usize?, problems: []PlanProblem }
 
 type PlanProblem = { position: usize, message: String }
 
@@ -391,6 +391,22 @@ pub fn finish_types(mut _state: State) -> []Type {
     default_literals(state: mut _state, declared: slot)
   }
   for obligation in _state.obligations {
+    match obligation.bound {
+      world.ConditionBound { condition, binders } => if !condition_allows(
+        state: _state,
+        solver: _state.solver,
+        condition,
+        binders,
+        instantiation: obligation.instantiation,
+      ) {
+        report(
+          state: mut _state,
+          position: obligation.position,
+          message: f"`{obligation.callee}` is called with values its `where` refuses",
+        )
+      },
+      _ => (),
+    }
     if !meets(
       state: _state,
       solver: _state.solver,
@@ -659,7 +675,7 @@ fn meets(
           _ => (),
         }
         for place in state.world.impls_of.get(implemented) or [] {
-          match state.world.impls.get(wrap_usize(place)) {
+          match state.world.impls.get(place) {
             Some(implementation) => {
               mut trial := solver
               instantiation := fresh_in(
@@ -982,7 +998,7 @@ fn impls_taking(
     None => return found,
   }
   for place in state.world.impls_of.get(method.contract_) or [] {
-    match state.world.impls.get(wrap_usize(place)) {
+    match state.world.impls.get(place) {
       Some(implementation) => match method_named(
         methods: implementation.methods,
         name,
@@ -1025,16 +1041,17 @@ fn impls_taking(
               && operands.len() > 1 {
               solver = state.solver
               backwards := fresh_in(mut solver, count: info.generics)
-              mut operand_place := operands.len().to_int() - 1
+              mut operand_place := operands.len()
               mut fitted := true
-              while operand_place >= 0 {
+              while operand_place > 0 {
+                operand_place -= 1
                 wanted: Type? = if operand_place == 0 && info.has_self {
                   substitute(
                     declared: implementation.target,
                     arguments: backwards,
                   )
                 } else {
-                  match info.parameters.get(wrap_usize(operand_place)) {
+                  match info.parameters.get(operand_place) {
                     Some(parameter) => substitute(
                       declared: parameter.type_,
                       arguments: backwards,
@@ -1048,7 +1065,7 @@ fn impls_taking(
                       mut solver,
                       world: state.world,
                       core: state.core,
-                      actual: operands.get(wrap_usize(operand_place)) or target,
+                      actual: operands.get(operand_place) or target,
                       expected: declared_wanted,
                     )
                   },
@@ -1056,7 +1073,6 @@ fn impls_taking(
                     fitted = false
                   },
                 }
-                operand_place -= 1
               }
               if fitted
                 && bounds_met(
@@ -1913,6 +1929,7 @@ fn named_type(
                   type_: argument,
                   bound,
                   callee: info.name,
+                  instantiation: arguments,
                 },
               )
             }
@@ -3717,17 +3734,23 @@ fn call_function(
     report(mut state, position: problem.position, message: problem.message)
   }
   mut index: usize = 0
-  mut last_written := -1
+  mut last_written: usize? = None
   for parameter in info.parameters {
     if index >= first {
       declared := substitute(
         declared: parameter.type_,
         arguments: instantiation,
       )
-      source := plan.sources.get(index) or -1
-      match arguments.get(wrap_usize(source)) {
+      source := plan.sources.get(index) or None
+      match match source {
+        Some(place) => arguments.get(place),
+        None => None,
+      } {
         Some(argument) => {
-          if source < last_written {
+          if match last_written {
+            Some(last) => (source or last) < last,
+            None => false,
+          } {
             report(
               mut state,
               position: argument.position,
@@ -3880,7 +3903,13 @@ fn call_function(
       Some(argument) => {
         for bound in of_parameter {
           mut state.obligations.push(
-            Obligation { position, type_: argument, bound, callee: info.name },
+            Obligation {
+              position,
+              type_: argument,
+              bound,
+              callee: info.name,
+              instantiation,
+            },
           )
         }
       },
@@ -4123,25 +4152,25 @@ fn plan_arguments(
   first: usize,
   arguments: []WrittenArgument,
 ) -> ArgumentPlan {
-  mut sources: []Int = []
+  mut sources: []usize? = []
   for _ in parameters {
-    mut sources.push(-1)
+    mut sources.push(None)
   }
   mut problems: []PlanProblem = []
-  mut written_index := 0
+  mut written_index: usize = 0
   for argument in arguments {
     if !argument.spread {
-      mut chosen := -1
+      mut chosen: usize? = None
       match argument.name {
         Some(name) => {
           mut index: usize = 0
           for parameter in parameters {
             if index >= first && parameter.name == name {
-              chosen = index.to_int()
+              chosen = Some(index)
             }
             index += 1
           }
-          if chosen < 0 {
+          if chosen is None {
             mut problems.push(
               PlanProblem {
                 position: argument.position,
@@ -4151,42 +4180,40 @@ fn plan_arguments(
           }
         },
         None => {
-          mut pun := -1
-          mut required := -1
-          mut open := -1
+          mut pun: usize? = None
+          mut required: usize? = None
+          mut open: usize? = None
           bare_name := match argument.value.form {
             WrittenName { name } => name,
             _ => "",
           }
           mut index: usize = 0
           for parameter in parameters {
-            if index >= first && (sources.get(index) or 0) < 0 {
+            if index >= first && sources.get(index) or None is None {
               if is_positional(parameter.name) {
-                if open < 0 {
-                  open = index.to_int()
+                if open is None {
+                  open = Some(index)
                 }
-                if required < 0 && !parameter.has_default {
-                  required = index.to_int()
+                if required is None && !parameter.has_default {
+                  required = Some(index)
                 }
-              } else if parameter.name == bare_name && pun < 0 {
-                pun = index.to_int()
+              } else if parameter.name == bare_name && pun is None {
+                pun = Some(index)
               }
             }
             index += 1
           }
-          if pun >= 0 && required < 0 {
+          if pun is Some(_) && required is None {
             chosen = pun
-          } else if open >= 0 {
-            chosen = if required >= 0 {
-              required
-            } else {
-              open
-            }
+          } else if open is Some(_) {
+            chosen = required or open
           } else {
             mut wanted := ""
             mut scan: usize = 0
             for parameter in parameters {
-              if scan >= first && (sources.get(scan) or 0) < 0 && wanted == "" {
+              if scan >= first
+                && sources.get(scan) or None is None
+                && wanted == "" {
                 wanted = parameter.name
               }
               scan += 1
@@ -4202,18 +4229,21 @@ fn plan_arguments(
           }
         },
       }
-      if chosen >= 0 && chosen < sources.len().to_int() {
-        if (sources.get(wrap_usize(chosen)) or -1) >= 0 {
-          mut problems.push(
-            PlanProblem {
-              position: argument.position,
-              message: "this parameter is given twice",
-            },
-          )
-        } else {
-          sources[chosen] = written_index
-          ()
-        }
+      match chosen {
+        Some(place) => if place < sources.len() {
+          if sources.get(place) or None is Some(_) {
+            mut problems.push(
+              PlanProblem {
+                position: argument.position,
+                message: "this parameter is given twice",
+              },
+            )
+          } else {
+            sources[place] = Some(written_index)
+            ()
+          }
+        },
+        None => (),
       }
     }
     written_index += 1
@@ -5113,7 +5143,7 @@ fn methods_of(
   }
   if only is None {
     for own in state.world.own_methods.get(name) or [] {
-      match state.world.impls.get(wrap_usize(own.implementation)) {
+      match state.world.impls.get(own.implementation) {
         Some(implementation) => match state.world.functions.get(own.method) {
           Some(info) => {
             mut solver := state.solver
@@ -5153,7 +5183,7 @@ fn methods_of(
   for contract_method in state.world.contract_methods.get(name) or [] {
     if only is None || only == Some(contract_method.contract_) {
       for place in state.world.impls_of.get(contract_method.contract_) or [] {
-        match state.world.impls.get(wrap_usize(place)) {
+        match state.world.impls.get(place) {
           Some(implementation) => {
             mut solver := state.solver
             match method_named(methods: implementation.methods, name) {
@@ -6344,7 +6374,7 @@ fn element_type(mut state: State, position: usize, iterable: Type) -> Type {
   places := (state.world.impls_of.get(state.core.iterable) or [])
     + (state.world.impls_of.get(state.core.iterator) or [])
   for place in places {
-    match state.world.impls.get(wrap_usize(place)) {
+    match state.world.impls.get(place) {
       Some(implementation) => {
         mut trial := state.solver
         instantiation := fresh_in(
@@ -9287,9 +9317,9 @@ fn frozen_block(
   mark := state.locals.len()
   frozen_before := state.frozen_names.len()
   mut bindings: []Pattern = []
-  mut index := 0
+  mut index: usize = 0
   for name in names {
-    frozen_type := match frozen_types.get(wrap_usize(index)) {
+    frozen_type := match frozen_types.get(index) {
       Some(found) => found,
       None => variable(mut state),
     }
@@ -10335,8 +10365,11 @@ fn widen(mut state: State, branch: Expression, declared: Type) {
   match branch.type_ {
     Some(placeholder) => match placeholder.form {
       tree.Atom { id } => {
-        place := id - 1
-        own := state.slots.get(wrap_usize(place)) or return
+        place := match usize(id - 1) {
+          Ok(place) => place,
+          Err(_) => return,
+        }
+        own := state.slots.get(place) or return
         if is_never(state, declared: own) {
           return
         }
