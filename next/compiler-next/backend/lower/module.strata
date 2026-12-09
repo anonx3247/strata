@@ -5989,6 +5989,66 @@ fn closure_copy(
   word(b: mut f.builder, operation: FunctionAddress(name))
 }
 
+/// The routines with the check at the entry of each leaf left out: a leaf calls no routine of the program, directly or through an address, so it runs for a bounded time between the checks of its caller and of its own loops' back edges (SPEC.md 9.7).
+fn without_leaf_polls(
+  routines: []Routine,
+  foreign: Dict[String, ForeignFunction],
+) -> []Routine {
+  mut kept: []Routine = []
+  for routine in routines {
+    if is_leaf(routine, foreign) {
+      mut kept.push(without_entry_poll(routine))
+    } else {
+      mut kept.push(routine)
+    }
+  }
+  kept
+}
+
+/// Whether `routine` calls only foreign functions, and none through an address.
+fn is_leaf(routine: Routine, foreign: Dict[String, ForeignFunction]) -> Bool {
+  for block in routine.blocks {
+    for instruction in block.instructions {
+      match instruction.operation {
+        CallNamed { function, .. } => if !foreign.contains(function) {
+          return false
+        },
+        CallAddress { .. } => return false,
+        _ => {},
+      }
+    }
+  }
+  true
+}
+
+/// `routine` without the first call of `strata.poll` in its first block: the check at its entry.
+fn without_entry_poll(routine: Routine) -> Routine {
+  mut blocks: []BasicBlock = []
+  mut first := true
+  for block in routine.blocks {
+    if first {
+      first = false
+      mut instructions: []Instruction = []
+      mut removed := false
+      for instruction in block.instructions {
+        polls := match instruction.operation {
+          CallNamed { function, .. } => function == "strata.poll",
+          _ => false,
+        }
+        if !removed && polls {
+          removed = true
+          continue
+        }
+        mut instructions.push(instruction)
+      }
+      mut blocks.push(BasicBlock { ...block, instructions })
+    } else {
+      mut blocks.push(block)
+    }
+  }
+  Routine { ...routine, blocks }
+}
+
 /// The check at a function's entry and at a loop's back edge (SPEC.md 9.5, 9.7): when the runtime asks, the task yields, or stops if it was cancelled.
 fn poll(mut l: Lowering, mut f: Frame) {
   declare_foreign(mut l, symbol: "strata.poll", parameters: 0)
@@ -11345,7 +11405,7 @@ fn lower_indexed(
   }
   settle_types(
     program: Program {
-      functions: l.routines,
+      functions: without_leaf_polls(routines: l.routines, foreign: l.foreign),
       externs: l.foreign.values(),
       texts: l.texts,
       integers: l.integers,
@@ -11558,7 +11618,7 @@ pub fn lower_tests(
   TestProgram {
     program: settle_types(
       program: Program {
-        functions: l.routines,
+        functions: without_leaf_polls(routines: l.routines, foreign: l.foreign),
         externs: l.foreign.values(),
         texts: l.texts,
         integers: l.integers,
