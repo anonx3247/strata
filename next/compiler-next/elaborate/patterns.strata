@@ -1,9 +1,9 @@
 //! Exhaustiveness (SPEC.md 6.5), in one place: whether the arms of a `match` cover every value of its subject's type, a value they miss, and whether an arm can be reached.
 
+use stored.types.structural_id
 use elaborate.world
 use syntax.tree.Key
 use elaborate.world.{
-  structural_id,
   World,
   Type,
   TypeNamed,

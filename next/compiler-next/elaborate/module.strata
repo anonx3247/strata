@@ -124,6 +124,7 @@ use elaborate.state.{
 }
 use elaborate.declare.{Declared, interface, whole, bodies}
 use elaborate.constants.constant_problems
+use stored.index.build_index
 
 /// A module being elaborated: its text's tree, its state, the id of each of
 /// its definitions, and what its interfaces gave.
@@ -262,11 +263,25 @@ pub fn elaborate_package(
     core = find_builtin_keys(first_world)
   }
   record_capability_types(mut first_world, capability: core.capability)
-  mut second: []Work = []
-  for work in first {
-    mut second.push(
-      declare_module(work, seen: first_world, core, expressions: true),
+  mut second := declare_all(works: first, seen: first_world, core)
+  if defines_type_function(world: first_world, package: written.name) {
+    mut unread_early: []Problem = []
+    early_world := read_works(base, works: second, problems: mut unread_early)
+    mut early: []PackageModule = []
+    for work in second {
+      finished_early := finish_module(work, seen: early_world, core)
+      mut early.push(
+        PackageModule { path: work.path, module: finished_early.module },
+      )
+    }
+    first_world.index = Some(
+      build_index(
+        dependencies + [Package { name: written.name, modules: early }],
+      ),
     )
+    second = declare_all(works: first, seen: first_world, core)
+  } else if applies_type_functions(world: first_world) {
+    first_world.index = Some(build_index(dependencies))
   }
   mut unread_second: []Problem = []
   mut second_world := read_works(
@@ -287,6 +302,7 @@ pub fn elaborate_package(
     }
   }
   record_capability_types(mut second_world, capability: core.capability)
+  second_world.index = first_world.index
   mut varied_world := second_world
   with_variance := with_variances(world: mut varied_world, core, works: second)
   mut finished: []Work = []
@@ -312,11 +328,10 @@ pub fn elaborate_package(
   for found in folder_cycles(written, known, works: finished) {
     mut problems.push(found)
   }
-  for found in unread {
-    mut problems.push(found)
-  }
-  for found in unread_second {
-    mut problems.push(found)
+  if problems.len() == 0 {
+    for found in unread + unread_second {
+      mut problems.push(found)
+    }
   }
   if problems.len() > 0 {
     return problems
@@ -334,6 +349,28 @@ pub fn elaborate_package(
     return refused
   }
   Package { name: written.name, modules }
+}
+
+/// Each module's interfaces declared against `seen`, their expressions elaborated.
+fn declare_all(works: []Work, seen: World, core: CoreKeys) -> []Work {
+  mut declared: []Work = []
+  for work in works {
+    mut declared.push(declare_module(work, seen, core, expressions: true))
+  }
+  declared
+}
+
+/// Whether the package defines a type function (SPEC.md 6.7): its uses are applied once its definition, and the functions it calls, are elaborated.
+fn defines_type_function(world: World, package: String) -> Bool {
+  world.types.values().any(
+    info -> info.key.module.package == package
+      && info.shape is FunctionShape { .. },
+  )
+}
+
+/// Whether the world holds a type function, which the package may apply.
+fn applies_type_functions(world: World) -> Bool {
+  world.types.values().any(info -> info.shape is FunctionShape { .. })
 }
 
 /// The rules of a package's files and folders (SPEC.md 5.1): no file beside a

@@ -19,7 +19,8 @@ use syntax.tree.{
 }
 use syntax.program.Problem
 use syntax.sugar.integer_spelling
-use elaborate.world.{World, Type, Entry, structural_id, with_derived_name}
+use elaborate.world.{World, Type, Entry, with_derived_name}
+use stored.types.structural_id
 use elaborate.builtin_keys.CoreKeys
 use elaborate.types.{Solver, empty_solver, fresh}
 

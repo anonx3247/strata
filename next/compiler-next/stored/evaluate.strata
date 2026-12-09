@@ -1,6 +1,7 @@
 //! Evaluation while compiling (SPEC.md 6.7, 7.7): a constant's value computed from its stored expression, then written back as a literal that lowering builds in place of the expression.
 
 use syntax.tree.{
+  Lambda,
   Key,
   Expression,
   Statement,
@@ -68,6 +69,7 @@ use syntax.tree.{
 use syntax.walk.{
   Node,
   ExpressionNode,
+  ParameterNode,
   PatternNode,
   StatementNode,
   ArmNode,
@@ -75,6 +77,10 @@ use syntax.walk.{
   size,
 }
 use stored.index.{
+  MadeField,
+  MadeType,
+  MadeRecord,
+  MadeSum,
   Index,
   Home,
   FunctionEntry,
@@ -98,6 +104,8 @@ use stored.layout.{
   interfaces,
   constant_value_start,
   impl_type_parameters,
+  type_definition_parameters,
+  type_value_start,
 }
 use stored.numbers.{integer_kind, IntegerKind}
 use stored.types.{
@@ -106,6 +114,7 @@ use stored.types.{
   substituted,
   type_key,
   bind_type_parameters,
+  structural_id,
 }
 
 /// A value computed while compiling, with the type of the expression that made it.
@@ -123,6 +132,12 @@ pub type ValueForm =
   | ListValue([]Value)
   /// A type, as the stored expression that names it: a value only while compiling (SPEC.md 6.7).
   | TypeValue(Expression)
+  /// A lambda with the locals it captured where it was made: its nodes start at `start`.
+  | LambdaValue {
+    pub lambda: Expression,
+    pub start: usize,
+    pub captured: Dict[usize, Value],
+  }
 
 /// A record value's field.
 pub type FieldOfValue = { pub field: Key, pub value: Value }
@@ -267,6 +282,9 @@ pub fn literal(index: Index, value: Value) -> Expression ! Unevaluated {
       elements: literals(index, values: elements)!,
     },
     TypeValue(type_) => type_.form,
+    LambdaValue { .. } => return NotYet {
+      what: "a function as a constant's value",
+    },
   }
   Expression { type_: value.type_, form }
 }
@@ -674,8 +692,66 @@ fn evaluate(mut e: Evaluation, expression: Expression, start: usize) -> Flow {
       },
       other => other,
     },
+    Lambda { .. } => Gave(
+      Value {
+        type_: expression.type_ or expression,
+        form: LambdaValue { lambda: expression, start, captured: e.locals },
+      },
+    ),
+    TypeApplication { generic, arguments } => applied_type(
+      mut e,
+      expression,
+      generic,
+      arguments,
+      starts,
+    ),
     _ => Stopped(NotYet { what: "this kind of expression" }),
   }
+}
+
+/// A generic type applied to arguments, as a value (SPEC.md 6.7): each argument a type or a value known while compiling (`Change[f.type_]`), written back as the type expression it names.
+fn applied_type(
+  mut e: Evaluation,
+  expression, generic: Expression,
+  arguments: []Expression,
+  starts: []usize,
+) -> Flow {
+  mut written: []Expression = []
+  mut place: usize = 1
+  for argument in arguments {
+    given := match evaluate(
+      mut e,
+      expression: argument,
+      start: starts.get(place) or 0,
+    ) {
+      Gave(found) => found,
+      other => return other,
+    }
+    match given.form {
+      TypeValue(type_) => mut written.push(type_),
+      IntegerValue(number) => mut written.push(
+        Expression {
+          type_: argument.type_,
+          form: Integer { value: Small(number) },
+        },
+      ),
+      _ => return Stopped(
+        NotYet { what: "a type argument that is neither a type nor an integer" },
+      ),
+    }
+    place += 1
+  }
+  Gave(
+    Value {
+      type_: type_of_types(e),
+      form: TypeValue(
+        Expression {
+          type_: expression.type_,
+          form: TypeApplication { generic, arguments: written },
+        },
+      ),
+    },
+  )
 }
 
 /// The values of expressions evaluated in order, each starting at its own entry of `starts`.
@@ -1337,6 +1413,7 @@ fn call(
     Some(entry) => match entry {
       FunctionEntry { home } => match core_list_method(
         mut e,
+        expression,
         key: definition,
         arguments,
         values,
@@ -1396,6 +1473,7 @@ fn call(
 /// A call of one of core's list methods on a list value, run by the evaluator itself: core's own code reads blocks, which a value made while compiling has none of. `push` sets the place its list was read from.
 fn core_list_method(
   mut e: Evaluation,
+  expression: Expression,
   key: Key,
   arguments: []Argument,
   values: []Value,
@@ -1409,6 +1487,51 @@ fn core_list_method(
     _ => return None,
   }
   method := name_of(index: e.index, key)
+  if ["map", "filter", "flat_map", "any", "all"].contains(method) {
+    function := values.get(1)?
+    mut kept: []Value = []
+    for item in items {
+      given := match apply_lambda(mut e, function, arguments: [item]) {
+        Gave(found) => found,
+        other => return other,
+      }
+      if method == "map" {
+        mut kept.push(given)
+      } else if method == "flat_map" {
+        match given.form {
+          ListValue(inner) => {
+            kept += inner
+          },
+          _ => return None,
+        }
+      } else {
+        kept_item := truth_of(e, value: given)?
+        if method == "filter" && kept_item {
+          mut kept.push(item)
+        } else if method == "any" && kept_item {
+          return truth_value(e, true_: true, type_: None)
+        } else if method == "all" && !kept_item {
+          return truth_value(e, true_: false, type_: None)
+        }
+      }
+    }
+    return if method == "any" {
+      truth_value(e, true_: false, type_: None)
+    } else if method == "all" {
+      truth_value(e, true_: true, type_: None)
+    } else {
+      Gave(
+        Value {
+          type_: if method == "filter" {
+            receiver.type_
+          } else {
+            expression.type_ or receiver.type_
+          },
+          form: ListValue(kept),
+        },
+      )
+    }
+  }
   if method == "len" {
     Gave(Value { type_: receiver.type_, form: IntegerValue(Int(items.len())) })
   } else if method == "is_empty" {
@@ -1458,6 +1581,56 @@ fn core_list_method(
     }
   } else {
     None
+  }
+}
+
+/// Runs a lambda value on arguments: its parameters bound to them over the locals it captured.
+fn apply_lambda(
+  mut e: Evaluation,
+  function: Value,
+  arguments: []Value,
+) -> Flow {
+  (lambda, start, captured) := match function.form {
+    LambdaValue { lambda, start, captured } => (lambda, start, captured),
+    _ => return Stopped(NotYet { what: "a call of a value that is no lambda" }),
+  }
+  (parameters, body) := match lambda.form {
+    Lambda { parameters, body } => (parameters, body),
+    _ => return Stopped(NotYet { what: "a call of a value that is no lambda" }),
+  }
+  if parameters.len() != arguments.len() {
+    return Stopped(NotYet { what: "a lambda given other arguments" })
+  }
+  if e.depth >= depth_limit() {
+    return Stopped(TooLong)
+  }
+  starts := child_starts(node: ExpressionNode(lambda), start)
+  mut frame := captured
+  mut position: usize = 0
+  for parameter in parameters {
+    binder := own_node(
+      node: ParameterNode(parameter),
+      start: starts.get(position) or 0,
+    )
+    match arguments.get(position) {
+      Some(argument) => mut frame.insert(key: binder, value: argument),
+      None => (),
+    }
+    position += 1
+  }
+  saved := e.locals
+  e.locals = frame
+  e.depth += 1
+  flow := evaluate(
+    mut e,
+    expression: body,
+    start: starts.get(parameters.len()) or start,
+  )
+  e.depth -= 1
+  e.locals = saved
+  match flow {
+    Returned(found) => Gave(found),
+    other => other,
   }
 }
 
@@ -2056,6 +2229,129 @@ fn declared_name_of(e: Evaluation, key: Key) -> String {
   }
 }
 
+/// Whether a type definition's value is an expression that computes a type while compiling (a type function, SPEC.md 6.7) rather than a type written out.
+pub fn is_type_function_value(value: Expression) -> Bool {
+  value.form is Block { .. } | RecordLiteral { .. } | Construct { .. } | If { .. } | Match { .. }
+}
+
+/// The type the type function `function` makes for `arguments` (SPEC.md 6.7): its value evaluated with each type parameter bound to its argument, read as a `Record` or a `Sum`.
+pub fn made_type(
+  index: Index,
+  function: Key,
+  arguments: []Expression,
+) -> MadeType ! Unevaluated {
+  definition := match entry_of(index, key: function) {
+    Some(entry) => match entry {
+      TypeEntry { definition, .. } => definition,
+      _ => return NotYet { what: "a type function that is not a type" },
+    },
+    None => return NotYet { what: "a type function the program does not hold" },
+  }
+  value := match definition.form {
+    TypeDefinition { value, .. } => value,
+    _ => return NotYet {
+      what: "a type function whose definition was not found",
+    },
+  }
+  mut e := new_evaluation(index)
+  mut place: usize = 0
+  for node in type_definition_parameters(definition) {
+    match arguments.get(place) {
+      Some(argument) => mut e.types.insert(key: node, value: argument),
+      None => (),
+    }
+    place += 1
+  }
+  given := match evaluate(
+    mut e,
+    expression: value,
+    start: type_value_start(definition),
+  ) {
+    Gave(found) => found,
+    Returned(found) => found,
+    Stopped(reason) => return reason,
+    _ => return NotYet { what: "a `break` or `continue` outside a loop" },
+  }
+  made_of(e, value: given)
+}
+
+/// A `Record` or `Sum` value read as the type it describes.
+fn made_of(e: Evaluation, value: Value) -> MadeType ! Unevaluated {
+  made := match value.type_.form {
+    Global { key } => declared_name_of(e, key),
+    _ => "",
+  }
+  record := match value.form {
+    MemberValue { payload, .. } => payload,
+    _ => value,
+  }
+  listed := match record.form {
+    RecordValue { fields } => match fields.get(0) {
+      Some(only) => match only.value.form {
+        ListValue(items) => items,
+        _ => return NotYet {
+          what: "a type function's value that holds no list",
+        },
+      },
+      None => return NotYet {
+        what: "a type function's value that holds no list",
+      },
+    },
+    TypeValue(_) => return NotYet {
+      what: "a type function whose value is a `Type` (only `Record` and `Sum` are made)",
+    },
+    _ => return NotYet {
+      what: "a type function's value that is no `Record` or `Sum`",
+    },
+  }
+  if made == "Sum" {
+    mut members: []Expression = []
+    for item in listed {
+      match item.form {
+        TypeValue(type_) => mut members.push(type_),
+        _ => return NotYet { what: "a sum member that is not a type" },
+      }
+    }
+    return MadeSum(members)
+  }
+  mut fields: []MadeField = []
+  for item in listed {
+    mut name := ""
+    mut type_: Expression? = None
+    mut public := false
+    described := match item.form {
+      MemberValue { payload, .. } => payload,
+      _ => item,
+    }
+    match described.form {
+      RecordValue { fields: parts } => {
+        for part in parts {
+          match (declared_name_of(e, key: part.field), part.value.form) {
+            ("name", TextValue(text_)) => {
+              name = text_
+            },
+            ("type_", TypeValue(found)) => {
+              type_ = Some(found)
+            },
+            ("public", AtomValue(key)) => {
+              public = Some(key) == e.true_key
+            },
+            _ => (),
+          }
+        }
+      },
+      _ => return NotYet { what: "a field that is not a `Field`" },
+    }
+    match type_ {
+      Some(found) => mut fields.push(
+        MadeField { id: structural_id(name), name, type_: found, public },
+      ),
+      None => return NotYet { what: "a field whose type is not known" },
+    }
+  }
+  MadeRecord(fields)
+}
+
 /// What is known while compiling in the code being lowered (SPEC.md 6.7): the values of locals, by their binders, and the type arguments, by the nodes of the type parameters.
 pub type Known = {
   pub locals: Dict[usize, Value],
@@ -2163,5 +2459,6 @@ pub fn value_text(value: Value) -> String {
       )
       + "]",
     TypeValue(type_) => type_key(type_),
+    LambdaValue { lambda, start, .. } => f"lambda{start}:{type_key(lambda)}",
   }
 }

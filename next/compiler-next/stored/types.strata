@@ -25,6 +25,8 @@ use syntax.tree.{
   SelfType,
 }
 use stored.index.{
+  MadeRecord,
+  MadeSum,
   Index,
   TypeEntry,
   MemberEntry,
@@ -37,6 +39,7 @@ use stored.index.{
 }
 use stored.layout.type_definition_parameters
 use stored.numbers.IntegerKind
+use bytes.sha256.sha256
 use syntax.bounds.{Bounds, both, bounds_of}
 
 /// A type without the refinements around it.
@@ -291,6 +294,16 @@ pub fn record_fields(
         Some(entry) => match entry {
           TypeEntry { module, definition, .. } => match definition.form {
             TypeDefinition { value, .. } => {
+              match index.made.get(type_key(type_)) {
+                Some(MadeRecord(made)) => {
+                  return [RecordField {
+                    id: field.id,
+                    name: field.name,
+                    declared: field.type_,
+                  } for field in made]
+                },
+                _ => (),
+              }
               bindings := bindings_of(
                 nodes: type_definition_parameters(definition),
                 arguments: type_arguments(type_),
@@ -367,18 +380,39 @@ pub fn payload_type(index: Index, type_: Expression, key: Key) -> Expression? {
         type_: inner,
       ),
       TypeEntry { definition, .. } => match definition.form {
-        TypeDefinition { value, .. } => substituted(
-          bindings: bindings_of(
-            nodes: type_definition_parameters(definition),
-            arguments: type_arguments(type_),
+        TypeDefinition { value, .. } => made_value(index, type_) or Some(
+          substituted(
+            bindings: bindings_of(
+              nodes: type_definition_parameters(definition),
+              arguments: type_arguments(type_),
+            ),
+            type_: value,
           ),
-          type_: value,
         ),
         _ => None,
       },
       _ => None,
     },
     None => None,
+  }
+}
+
+/// The record or sum type a type function applied in `type_` makes, written out (SPEC.md 6.7): None when it is no such application.
+pub fn made_value(index: Index, type_: Expression) -> Expression? {
+  match index.made.get(type_key(type_))? {
+    MadeRecord(fields) => Expression {
+      type_: None,
+      form: RecordType {
+        fields: [Field {
+          id: field.id,
+          public: field.public,
+          type_: field.type_,
+          default: None,
+        } for field in fields],
+        open: false,
+      },
+    },
+    MadeSum(members) => Expression { type_: None, form: SumType { members } },
   }
 }
 
@@ -697,3 +731,36 @@ law slot_within_word(kinds: []IntegerKind?, position: usize)
 law slots_of_prefix_stay(kinds, more: []IntegerKind?, position: usize)
   requires position < kinds.len()
   holds pack_slots(kinds + more)[position] == pack_slots(kinds)[position]
+
+/// The id derived from a structural field's or a function type's parameter's
+/// name: the first 4 bytes of the name's SHA-256, the next 4 when those are
+/// 0, with the top bit set, which no id drawn by counting has.
+pub fn structural_id(
+  _name: String,
+) -> Id where it >= 2147483648 && it < 4294967296 {
+  mut bytes: []u8 = []
+  mut index: usize = 0
+  while index < _name.byte_len() {
+    mut bytes.push(_name.byte_at(index))
+    index += 1
+  }
+  digest := sha256(bytes)
+  first := four_bytes(digest, offset: 0)
+  chosen := if first == 0 {
+    four_bytes(digest, offset: 4)
+  } else {
+    first
+  }
+  2147483648 + Int(chosen % 2147483648)
+}
+
+/// The word the 4 bytes at an offset of a digest spell, the first the
+/// highest.
+fn four_bytes(_digest: []u8, offset: usize) -> u32 {
+  mut value: u32 = 0
+  for index in offset..offset + 4 {
+    byte := _digest.get(index) or 0
+    value = value << 8 | u32(byte)
+  }
+  value
+}
