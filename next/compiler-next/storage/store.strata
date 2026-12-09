@@ -84,10 +84,13 @@ fn read_folder(
         )!
       }
     } else if name.ends_with(".strata") {
-      path := numbered_path(package: files.name, path: module_path(
+      path := numbered_path(
+        package: files.name,
+        path: module_path(
           inside,
           stem: name.slice(from: 0, to: name.byte_len() - 7),
-        ))
+        ),
+      )
       match read_module_file(root: files.folder, file, path, cap disk) {
         Ok(read) => mut files.stored.push(read),
         Err(_) => match disk.read(file) {
@@ -281,9 +284,15 @@ pub fn read_body_uses(folder: String, cap disk: Files) -> ([]BodyUse)? {
     id := (parts.get(4) or "").parse_int()?
     mut uses.push(
       BodyUse {
-        user: numbered_path(package: parts.get(0) or "", path: dotted_parts(parts.get(1) or "")),
+        user: numbered_path(
+          package: parts.get(0) or "",
+          path: dotted_parts(parts.get(1) or ""),
+        ),
         key: Key {
-          module: numbered_path(package: parts.get(2) or "", path: dotted_parts(parts.get(3) or "")),
+          module: numbered_path(
+            package: parts.get(2) or "",
+            path: dotted_parts(parts.get(3) or ""),
+          ),
           id,
         },
       },

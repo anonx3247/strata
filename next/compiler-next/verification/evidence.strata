@@ -389,7 +389,7 @@ fn parse_certificate(_bytes: []u8) -> Certificate ! DecodeError {
         term := take_hash(mut cursor)!
         mut facts.push(
           Fact {
-            origin: Key { module: numbered_path(package: package, path: path), id: id.value },
+            origin: Key { module: numbered_path(package, path), id: id.value },
             stamp,
             term,
           },

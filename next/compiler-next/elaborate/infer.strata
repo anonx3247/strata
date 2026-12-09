@@ -1368,7 +1368,10 @@ fn written_module(mut state: State, written: WrittenExpression) -> ModulePath? {
     WrittenMember { base, name } => {
       match written_module(mut state, written: base) {
         Some(outer) => {
-          below := numbered_path(package: outer.package, path: outer.path + [name])
+          below := numbered_path(
+            package: outer.package,
+            path: outer.path + [name],
+          )
           return if world.module_or_prefix(
             known: state.world.modules,
             path: below,
@@ -1385,7 +1388,7 @@ fn written_module(mut state: State, written: WrittenExpression) -> ModulePath? {
           if find_local(state, name: package) is Some(_) {
             return None
           }
-          path := numbered_path(package: package, path: [name])
+          path := numbered_path(package, path: [name])
           if world.module_or_prefix(known: state.world.modules, path)
             && (package == "core"
               || package == state.module_scope.path.package) {

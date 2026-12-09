@@ -345,7 +345,10 @@ fn layout_problems(written: WrittenPackage, known: []ModulePath) -> []Problem {
       }
     } else {
       for definition in module.module.definitions {
-        below := numbered_path(package: module.path.package, path: module.path.path + [definition.name])
+        below := numbered_path(
+          package: module.path.package,
+          path: module.path.path + [definition.name],
+        )
         if module_or_prefix(known, path: below) {
           mut problems.push(
             Problem {
@@ -398,7 +401,10 @@ fn folder_cycles(
         Some(target) => {
           mut targets.push((target, written_.position))
           for item in written_.names or [] {
-            below := numbered_path(package: target.package, path: target.path + [item.name])
+            below := numbered_path(
+              package: target.package,
+              path: target.path + [item.name],
+            )
             if module_or_prefix(known, path: below) {
               mut targets.push((below, item.position))
             }
@@ -592,7 +598,7 @@ fn module_for(
   package: String,
   parts: []String,
 ) -> ModulePath? {
-  own := numbered_path(package: package, path: parts)
+  own := numbered_path(package, path: parts)
   if parts.len() > 0 && module_or_prefix(known, path: own) {
     return own
   }
@@ -811,7 +817,10 @@ fn open_module(
         } else {
           mut stored: []ImportedName = []
           for (name, alias, position) in wanted {
-            below := numbered_path(package: module.package, path: module.path + [name])
+            below := numbered_path(
+              package: module.package,
+              path: module.path + [name],
+            )
             found_name: Entry? = (world.module_names.get(module) or {
               Dict {}
             }).get(name)

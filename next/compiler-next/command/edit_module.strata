@@ -67,7 +67,7 @@ pub fn edit_module(
   }
   for imported in before.imports + given.imports {
     for count in 1..imported.path.len() + 1 {
-      mut wanted.push(numbered_path(package: package, path: imported.path.take(count)))
+      mut wanted.push(numbered_path(package, path: imported.path.take(count)))
     }
   }
   files := files_around(folder, package, held, wanted, cap disk)?

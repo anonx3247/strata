@@ -320,7 +320,7 @@ pub fn run_edit(
     }
   }
   change := Change {
-    module: numbered_path(package: package, path: module.split(".")),
+    module: numbered_path(package, path: module.split(".")),
     text,
     removals,
   }

@@ -872,7 +872,10 @@ pub fn written_name(site: Site, key: Key) -> String {
         for entry in names {
           match entry {
             ImportedModule { name: below, alias } => match path_below(
-              outer: numbered_path(package: module.package, path: module.path + [below]),
+              outer: numbered_path(
+                package: module.package,
+                path: module.path + [below],
+              ),
               inner: key.module,
             ) {
               Some(rest) => return (alias or below) + rest + "." + name,
