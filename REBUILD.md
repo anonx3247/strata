@@ -92,12 +92,10 @@ Each layer lists what it adds, by SPEC.md section; nothing else exists yet.
 - **Numbers** (section 7.3, section 12.4): `Int`, `Real`, `Natural`, `Positive` and the other refinements, floats `f16`, `f32`, `f64`, `bf16`, finite only, with each format's limits and rounding.
 - **Layout** (section 10.2, section 12.11): fields and elements at their own size, machine integers packed in records, `Array[T: Plain]` with views, `Option` of a pointer as a nullable pointer.
 
-### L5: tools
+### L5: certificates and foreign code
 
-- **The rest of section 14**: pickers, the pager and colour, `edit` in the editor, `find`, `refs`, `history`, `diff`, `tour`, `rename`, `move`, `new`, `revert`, `fix --dead`; `setup-git`, `merge-file` and conflicts as holes, `update`, the edit journal; reader settings.
 - **Certificates** (section 8.8): `build --release --certify`, `check-certificate`, reproducible builds.
-- **Foreign code** (section 11): `extern c` in full (`Result[T, ForeignError]`, `CString`, strings as (pointer, length), `pure`), then the importers in order: C headers, Rust crates, Python modules (an actor on `OwnThread`), TypeScript packages; notes modules; foreign objects as capabilities.
-- Threading a value up the call graph, and its reverse through `fix --dead`; semantic versioning from interfaces and contracts; memory docs and `run --memory` with its advice; an LSP later.
+- **Foreign code** (section 11): `extern c` in full (`Result[T, ForeignError]`, `CString`, strings as (pointer, length), `pure`), C headers through `bind-c`, `c_bindings` modules, foreign objects as capabilities. The Rust, Python and TypeScript importers come after L7 (user, 2026-12-09).
 
 ### L6: compile time
 
@@ -117,6 +115,14 @@ Each layer lists what it adds, by SPEC.md section; nothing else exists yet.
   5. a 256-entry table of character classes, a constant;
   6. numbers converted in `elaborate`, the lexer keeping the window;
   7. later: an arena for the tokens, SIMD to skip spaces and comments.
+
+### After L7: tools
+
+Built only once L7's speed and memory work is done (user, 2026-12-09): until then code is written as text and the compiler's own commands (`check`, `build`, `run`, `test`, `verify`, profiling) are what's needed.
+
+- **The rest of section 14**: pickers, the pager and colour, `edit` in the editor, `find`, `refs`, `history`, `diff`, `tour`, `rename`, `move`, `new`, `revert`, `fix --dead`; `setup-git`, `merge-file` and conflicts as holes, `update`, the edit journal; reader settings.
+- Threading a value up the call graph, and its reverse through `fix --dead`; semantic versioning from interfaces and contracts; memory docs and `run --memory` with its advice; an LSP.
+- The Rust, Python and TypeScript importers (section 11.3).
 
 ## Tried in the rebuild
 

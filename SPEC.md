@@ -3157,6 +3157,8 @@ std is the package above core that programs import by `use std.…`. It is writt
 
 The `strata` command reads, changes, checks, proves, builds and runs code. This section says what each command does, and how it looks to a person at a terminal and to a program or an agent reading its output.
 
+The rebuild builds `check`, `build`, `run`, `test`, `verify`, `view`, `edit` and profiling first; the other commands of this section come after L7 (REBUILD.md, "After L7: tools").
+
 ### 14.1 At a terminal, and elsewhere
 
 Every command behaves in one of two ways, decided when it starts:
