@@ -3,6 +3,7 @@
 
 use runtime.{
   word_of,
+  MEMORY_BOUND,
   value_of,
   owned_of,
   runtime_fail,
@@ -165,7 +166,7 @@ impl Eq for String {
 }
 
 /// The length of a text in bytes, as a word.
-fn length_of(_text: String) -> s64 {
+fn length_of(_text: String) -> s64 where 0 <= it < MEMORY_BOUND {
   runtime_text_length(word_of(_text))
 }
 
@@ -340,10 +341,10 @@ impl String {
   }
   /// The byte at an offset inside the text.
   pub fn byte_at(self, _offset: usize) -> u8 {
-    if _offset >= self.byte_len() {
+    offset := word_of(_offset)
+    if offset < 0 || offset >= length_of(self) {
       _ := runtime_fail(2)
     }
-    offset := word_of(_offset)
     value_of(runtime_load_byte(address: bytes_of(self), offset))
   }
   /// The eight bytes from an offset, as one word whose lowest byte is the first.

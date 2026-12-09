@@ -93,21 +93,21 @@ pub fn runtime_allocate(_words: s64 where it >= 0) -> s64 {
 extern c fn strata_panic(_message: s64) -> s64 where it != it
 
 /// Stops the program with a message on standard error.
-pub fn runtime_panic(_message: s64) -> s64 {
+pub fn runtime_panic(_message: s64) -> s64 where it != it {
   strata_panic(_message)
 }
 
 extern c fn strata_fail(_code: s64) -> s64 where it != it
 
 /// Stops the program with the message of a code: 1 an index outside a list, 2 a byte offset outside a text, 3 a slice outside a text, 4 a key a dict does not have.
-pub fn runtime_fail(_code: s64) -> s64 {
+pub fn runtime_fail(_code: s64) -> s64 where it != it {
   strata_fail(_code)
 }
 
 extern c fn strata_exit(_code: s64) -> s64 where it != it
 
 /// Ends the program with an exit code.
-pub fn runtime_exit(_code: s64) -> s64 {
+pub fn runtime_exit(_code: s64) -> s64 where it != it {
   strata_exit(_code)
 }
 
@@ -192,7 +192,7 @@ pub fn runtime_write(
 }
 
 extern c pure fn strata_text_address(_text: s64) -> s64
-  assumed ensures 0 <= it < MEMORY_BOUND
+  assumed ensures 16 <= it < MEMORY_BOUND
 
 /// The address of a text's bytes.
 pub fn runtime_text_address(_text: s64) -> s64 {

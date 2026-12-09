@@ -31,7 +31,10 @@ pub type Buffer[T] = { first: T }
 pub type List[T] = { buffer: Buffer[T], length: s64 }
 
 /// An array whose length is known while running, `[..]T` (SPEC.md 12.6): `length` elements packed at their own size (`packed_size`) in a buffer, from its element `start`. A part `a[i..j]` shares the buffer (a view). The buffer's first word gives how many elements it holds, its second the same, or `LENT` while a view of it is lent to a `mut` parameter (`lend_range`); the elements follow. The word 0 is the buffer of no elements.
-pub type Array[T] = { buffer: Buffer[T], start: s64, length: s64 }
+pub type Array[T] = { buffer: Buffer[T], start: s64, length: s64 } where 0
+  <= it.start
+  && 0 <= it.length
+  && it.start + it.length < MEMORY_BOUND
 
 /// The second word of a buffer a view of which is lent to a `mut` parameter: that view is changed where it is.
 let LENT: s64 = -1
