@@ -13,7 +13,7 @@ pub type Problem = { pub position: Int, pub message: String }
 pub type Kind =
   | Named { key: Key, arguments: List[Kind] }
   | Tuple { elements: List[Kind] }
-  | Variable { index: Int }
+  | Variable { index: usize }
 
 pub type State = {
   names: Dict[String, Entry],
@@ -30,8 +30,8 @@ pub fn is_snake_case(_name: String) -> Bool {
   if _name.byte_len() == 0 {
     return false
   }
-  mut index := 0
-  while index < _name.byte_len().to_int() {
+  mut index: usize = 0
+  while index < _name.byte_len() {
     byte := _name.byte_at(index)
     if !(is_lower(byte)
       || byte == 95
@@ -45,8 +45,8 @@ pub fn is_snake_case(_name: String) -> Bool {
 
 pub fn to_snake_case(_name: String) -> String {
   mut text := ""
-  mut index := 0
-  while index < _name.byte_len().to_int() {
+  mut index: usize = 0
+  while index < _name.byte_len() {
     byte := _name.byte_at(index)
     if byte >= 65 && byte <= 90 {
       if index > 0 {
@@ -102,7 +102,7 @@ pub fn resolve(state: State, kind: Kind) -> Kind {
   }
 }
 
-pub fn occurs(state: State, index: Int, kind: Kind) -> Bool {
+pub fn occurs(state: State, index: usize, kind: Kind) -> Bool {
   match resolve(state, kind) {
     Named { arguments, .. } => arguments.any(
       argument -> occurs(state, index, kind: argument),
@@ -114,11 +114,11 @@ pub fn occurs(state: State, index: Int, kind: Kind) -> Bool {
   }
 }
 
-pub fn bind(mut state: State, index: Int, kind: Kind) -> Bool {
+pub fn bind(mut state: State, index: usize, kind: Kind) -> Bool {
   if occurs(state, index, kind) {
     return false
   }
-  if index >= 0 && index < state.bindings.len().to_int() {
+  if index < state.bindings.len() {
     state.bindings[index] = Some(kind)
     true
   } else {
