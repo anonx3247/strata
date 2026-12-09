@@ -38,6 +38,12 @@ use syntax.tree.{
   Is,
   TupleType,
   TypeApplication,
+  RecordType,
+  SumType,
+  Named,
+  Atom,
+  TypeDefinition,
+  ModulePath,
   Bind,
   Assign,
   While,
@@ -78,6 +84,7 @@ use backend.lower.index.{
   MemberEntry,
   AtomEntry,
   ConstantEntry,
+  TypeEntry,
   key_text,
   module_text,
   head_key,
@@ -114,6 +121,8 @@ pub type ValueForm =
   | RecordValue { pub fields: []FieldOfValue }
   | TupleValue([]Value)
   | ListValue([]Value)
+  /// A type, as the stored expression that names it: a value only while compiling (SPEC.md 6.7).
+  | TypeValue(Expression)
 
 /// A record value's field.
 pub type FieldOfValue = { pub field: Key, pub value: Value }
@@ -255,6 +264,7 @@ pub fn literal(index: Index, value: Value) -> Expression ! Unevaluated {
     ListValue(elements) => ListLiteral {
       elements: literals(index, values: elements)!,
     },
+    TypeValue(type_) => type_.form,
   }
   Expression { type_: value.type_, form }
 }
@@ -487,9 +497,12 @@ fn evaluate(mut e: Evaluation, expression: Expression, start: usize) -> Flow {
       expression: record,
       start: first,
     ) {
-      Gave(found) => match field_of(record: found, field) {
-        Some(value) => Gave(value),
-        None => Stopped(NotYet { what: "a field left to its default" }),
+      Gave(found) => match found.form {
+        TypeValue(read) => type_read(e, read, field),
+        _ => match field_of(record: found, field) {
+          Some(value) => Gave(value),
+          None => Stopped(NotYet { what: "a field left to its default" }),
+        },
       },
       other => other,
     },
@@ -778,6 +791,12 @@ fn global(mut e: Evaluation, expression: Expression, key: Key) -> Flow {
       MemberEntry { .. } => Gave(
         Value { type_: expression.type_ or expression, form: AtomValue(key) },
       ),
+      TypeEntry { .. } => Gave(
+        Value {
+          type_: expression.type_ or expression,
+          form: TypeValue(expression),
+        },
+      ),
       ConstantEntry { home } => match home.top.form {
         Constant { value, .. } => {
           if e.depth >= depth_limit() {
@@ -1003,6 +1022,7 @@ pub fn same(left, right: Value) -> Bool {
     },
     (TupleValue(a), TupleValue(b)) => all_same(left: a, right: b),
     (ListValue(a), ListValue(b)) => all_same(left: a, right: b),
+    (TypeValue(a), TypeValue(b)) => a.form == b.form,
     _ => false,
   }
 }
@@ -1759,3 +1779,266 @@ law literal_evaluates(index: Index, value: Value)
 /// `same` is an equivalence: every value is the same as itself.
 law same_reflexive(value: Value)
   holds same(left: value, right: value)
+
+/// A field of `TypeView` read on a type (SPEC.md 6.7): its `name`, `parameters`, `kind`, or `fields`.
+fn type_read(e: Evaluation, read: Expression, field: Key) -> Flow {
+  key := match read.form {
+    Global { key } => key,
+    _ => return Stopped(
+      NotYet { what: "a read of a type applied to arguments" },
+    ),
+  }
+  value := match entry_of(index: e.index, key) {
+    Some(entry) => match entry {
+      TypeEntry { module, definition, .. } => match definition.form {
+        TypeDefinition { value, .. } => value,
+        _ => return Stopped(
+          NotYet { what: "a type whose definition was not found" },
+        ),
+      },
+      _ => return Stopped(
+        NotYet { what: "a read of a sum's member as a type" },
+      ),
+    },
+    None => return Stopped(NotYet { what: "a type the program does not hold" }),
+  }
+  fields := fields_of_type(e, module: key.module, value) except reason {
+    return Stopped(reason)
+  }
+  given := match declared_name_of(e, key: field) {
+    "name" => core_text(e, text_: declared_name_of(e, key)),
+    "parameters" => core_list(e, element: "Type", values: []),
+    "fields" => fields,
+    "kind" => kind_of_type(e, module: key.module, value, fields) except reason {
+      return Stopped(reason)
+    },
+    other => return Stopped(NotYet { what: f"the read `{other}` of a type" }),
+  }
+  Gave(given)
+}
+
+/// The `Field` values of a type's definition: its fields when it is a record, none otherwise.
+fn fields_of_type(
+  e: Evaluation,
+  module: ModulePath,
+  value: Expression,
+) -> Value ! Unevaluated {
+  names := match e.index.modules.get(module_text(module)) {
+    Some(found) => found.names,
+    None => return NotYet { what: "a type's module the program does not hold" },
+  }
+  mut values: []Value = []
+  match value.form {
+    RecordType { fields, .. } => {
+      for field in fields {
+        mut values.push(
+          core_record(
+            e,
+            name: "Field",
+            values: [
+              core_text(e, text_: names.get(field.id) or ""),
+              Value { type_: type_of_types(e), form: TypeValue(field.type_) },
+              truth_value_of(e, true_: field.public),
+            ],
+          )!,
+        )
+      }
+    },
+    _ => (),
+  }
+  core_list(e, element: "Field", values)
+}
+
+/// The `Kind` of a type's definition: `RecordKind` with its fields, `SumKind` with its members, or `BuiltinKind`.
+fn kind_of_type(
+  e: Evaluation,
+  module: ModulePath,
+  value: Expression,
+  fields: Value,
+) -> Value ! Unevaluated {
+  kind_type := core_type(e, name: "Kind")!
+  match value.form {
+    RecordType { .. } => core_member(
+      e,
+      sum: kind_type,
+      member: "RecordKind",
+      payload: fields,
+    ),
+    SumType { members } => {
+      mut values: []Value = []
+      for member in members {
+        named := match member.form {
+          Named { id, .. } => Expression {
+            type_: type_of_types(e),
+            form: Global { key: Key { module, id } },
+          },
+          Atom { id } => Expression {
+            type_: type_of_types(e),
+            form: Global { key: Key { module, id } },
+          },
+          _ => member,
+        }
+        mut values.push(
+          Value { type_: type_of_types(e), form: TypeValue(named) },
+        )
+      }
+      core_member(
+        e,
+        sum: kind_type,
+        member: "SumKind",
+        payload: core_list(e, element: "Type", values),
+      )
+    },
+    _ => match core_key(index: e.index, module: "types", name: "BuiltinKind") {
+      Some(atom) => Value { type_: kind_type, form: AtomValue(atom) },
+      None => NotYet { what: "core's `BuiltinKind`" },
+    },
+  }
+}
+
+/// `Type`, the type of a type value.
+fn type_of_types(e: Evaluation) -> Expression {
+  match core_key(index: e.index, module: "types", name: "Type") {
+    Some(key) => Expression { type_: None, form: Global { key } },
+    None => Expression { type_: None, form: Tuple { elements: [] } },
+  }
+}
+
+/// The type core's module `types` declares as `name`.
+fn core_type(e: Evaluation, name: String) -> Expression ! Unevaluated {
+  match core_key(index: e.index, module: "types", name) {
+    Some(key) => Expression { type_: type_of_types(e), form: Global { key } },
+    None => NotYet { what: f"core's `{name}`" },
+  }
+}
+
+/// A `String` value.
+fn core_text(e: Evaluation, text_: String) -> Value {
+  string := match core_key(index: e.index, module: "text", name: "String") {
+    Some(key) => Expression { type_: type_of_types(e), form: Global { key } },
+    None => type_of_types(e),
+  }
+  Value { type_: string, form: TextValue(text_) }
+}
+
+/// `true` or `false` as a value.
+fn truth_value_of(e: Evaluation, true_: Bool) -> Value {
+  match truth_value(e, true_, type_: None) {
+    Gave(found) => found,
+    _ => unit(e),
+  }
+}
+
+/// A list of core's type `element` (from the module `types`) holding the values.
+fn core_list(e: Evaluation, element: String, values: []Value) -> Value {
+  item := match core_type(e, name: element) {
+    Ok(found) => found,
+    Err(_) => type_of_types(e),
+  }
+  type_ := match core_key(index: e.index, module: "collections", name: "List") {
+    Some(key) => Expression {
+      type_: type_of_types(e),
+      form: TypeApplication {
+        generic: Expression { type_: type_of_types(e), form: Global { key } },
+        arguments: [item],
+      },
+    },
+    None => item,
+  }
+  Value { type_, form: ListValue(values) }
+}
+
+/// A value of the record core's module `types` declares as `name`, its fields given in their written order.
+fn core_record(
+  e: Evaluation,
+  name: String,
+  values: []Value,
+) -> Value ! Unevaluated {
+  type_ := core_type(e, name)!
+  key := match type_.form {
+    Global { key } => key,
+    _ => return NotYet { what: f"core's `{name}`" },
+  }
+  declared := match entry_of(index: e.index, key) {
+    Some(entry) => match entry {
+      TypeEntry { definition, .. } => match definition.form {
+        TypeDefinition { value, .. } => value,
+        _ => return NotYet { what: f"core's `{name}`" },
+      },
+      _ => return NotYet { what: f"core's `{name}`" },
+    },
+    None => return NotYet { what: f"core's `{name}`" },
+  }
+  Value {
+    type_,
+    form: RecordValue {
+      fields: zipped_fields(module: key.module, declared, values)!,
+    },
+  }
+}
+
+/// A member of a core sum whose payload is a record of one field, holding `payload`.
+fn core_member(
+  e: Evaluation,
+  sum: Expression,
+  member: String,
+  payload: Value,
+) -> Value ! Unevaluated {
+  named := core_key(index: e.index, module: "types", name: member) or {
+    return NotYet { what: f"core's `{member}`" }
+  }
+  inner := match entry_of(index: e.index, key: named) {
+    Some(entry) => match entry {
+      MemberEntry { inner, .. } => inner,
+      _ => return NotYet { what: f"core's `{member}`" },
+    },
+    None => return NotYet { what: f"core's `{member}`" },
+  }
+  record := Value {
+    type_: inner,
+    form: RecordValue {
+      fields: zipped_fields(
+        module: named.module,
+        declared: inner,
+        values: [payload],
+      )!,
+    },
+  }
+  Value { type_: sum, form: MemberValue { named, payload: record } }
+}
+
+/// The fields of a record type, in their written order, each holding the value at its place.
+fn zipped_fields(
+  module: ModulePath,
+  declared: Expression,
+  values: []Value,
+) -> []FieldOfValue ! Unevaluated {
+  match declared.form {
+    RecordType { fields, .. } => {
+      if fields.len() != values.len() {
+        return NotYet { what: "a record of core with other fields" }
+      }
+      mut zipped: []FieldOfValue = []
+      mut at: usize = 0
+      for field in fields {
+        match values.get(at) {
+          Some(value) => mut zipped.push(
+            FieldOfValue { field: Key { module, id: field.id }, value },
+          ),
+          None => (),
+        }
+        at += 1
+      }
+      zipped
+    },
+    _ => NotYet { what: "a record of core that is not a record" },
+  }
+}
+
+/// The name a key's definition or field is declared with in its module.
+fn declared_name_of(e: Evaluation, key: Key) -> String {
+  match e.index.modules.get(module_text(key.module)) {
+    Some(found) => found.names.get(key.id) or "",
+    None => "",
+  }
+}

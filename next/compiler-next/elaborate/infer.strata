@@ -1506,7 +1506,7 @@ fn generics_of(state: State, key: Key) -> usize {
   }
 }
 
-/// A type parameter bound by a sum, used as a value (`match T { s64 => …, f64 => … }`, SPEC.md 6.7): the parameter's node, of the sum of its members, so a `match` over it names each member. `None` for any other name; a parameter with no sum bound is no value yet (types as values, L6).
+/// A type parameter bound by a sum, used as a value (`match T { s64 => …, f64 => … }`, SPEC.md 6.7): the parameter's node, of the sum of its members, so a `match` over it names each member. Any other type parameter is a `Type` value, known while compiling; `None` for any other name.
 fn parameter_as_value(
   mut state: State,
   position: usize,
@@ -1544,6 +1544,16 @@ fn parameter_as_value(
           },
           _ => (),
         }
+      }
+      declared := type_of_types(state)
+      return Typed {
+        expression: make(
+          mut state,
+          position,
+          declared,
+          form: Local { binder: generic.binder },
+        ),
+        type_: declared,
       }
     }
   }
@@ -2882,11 +2892,19 @@ fn global_value(
         message: "this constant is not known",
       ),
     },
-    TypeEntry => refuse(
-      mut state,
-      position,
-      message: "this names a type where a value is expected (types as values are not built yet)",
-    ),
+    TypeEntry => if generics_of(state, key) > 0 {
+      refuse(
+        mut state,
+        position,
+        message: "a generic type as a value takes its arguments (types applied as values are not built yet)",
+      )
+    } else {
+      declared := type_of_types(state)
+      Typed {
+        expression: make(mut state, position, declared, form: Global { key }),
+        type_: declared,
+      }
+    },
     ContractEntry => refuse(
       mut state,
       position,
@@ -3035,7 +3053,7 @@ fn field_access(
   if is_never(state, declared: subject.type_) {
     return failed(mut state, position)
   }
-  whole := match top(state, declared: subject.type_) {
+  whole: Type = match top(state, declared: subject.type_) {
     TypeGeneric { index } => {
       mut bounded := top(state, declared: subject.type_)
       match state.generics.get(index) {
@@ -3054,6 +3072,11 @@ fn field_access(
         None => (),
       }
       bounded
+    },
+    TypeNamed { key, arguments } => if key == state.core.type_of_types {
+      named(state.core.type_view)
+    } else {
+      TypeNamed { key, arguments }
     },
     other => other,
   }

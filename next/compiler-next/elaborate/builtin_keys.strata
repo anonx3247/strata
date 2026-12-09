@@ -35,6 +35,8 @@ use elaborate.world.{World, Type, TypeNamed, TypeValue, no_key}
 
 pub type CoreKeys = {
   pub type_of_types: Key,
+  /// `TypeView`: the fields a `Type` value reads while compiling (SPEC.md 6.7).
+  pub type_view: Key,
   pub never: Key,
   pub bool: Key,
   pub true_atom: Key,
@@ -240,6 +242,12 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
     world: _world,
     module: "types",
     name: "Type",
+    mut missing,
+  )
+  type_view := lookup(
+    world: _world,
+    module: "types",
+    name: "TypeView",
     mut missing,
   )
   never := lookup(world: _world, module: "types", name: "Never", mut missing)
@@ -458,6 +466,7 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
   )
   CoreKeys {
     type_of_types,
+    type_view,
     never,
     bool,
     true_atom,

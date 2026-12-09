@@ -1,8 +1,26 @@
-//! The types every program names: `Bool`, `Option`, `Result`, `Type`, `Never`.
+//! The types every program names: `Bool`, `Option`, `Result`, `Type` and what it reads, `Never`.
 //! Interim: a type the language can't express yet is declared `?primitive`.
 
-/// The type of types.
+/// The type of types. A `Type` is a value only while compiling (SPEC.md 6.7): it is read through `TypeView`'s fields, and never reaches run time.
 pub type Type = ?primitive
+
+/// What a `Type` value reads while compiling: `T.name`, `T.parameters`, `T.kind`, and `T.fields`, a record's fields (none for another kind).
+pub type TypeView = {
+  pub name: String,
+  pub parameters: []Type,
+  pub kind: Kind,
+  pub fields: []Field,
+}
+
+/// What a type is made of.
+pub type Kind =
+  | RecordKind { pub fields: []Field }
+  | SumKind { pub members: []Type }
+  /// A type core declares `?primitive`: the numbers, `String`, `Type`.
+  | BuiltinKind
+
+/// A field of a record type, as a value while compiling (SPEC.md 12). Its default waits for core's `Expression` (next/compiler-next/GAPS.md).
+pub type Field = { pub name: String, pub type_: Type, pub public: Bool }
 
 /// The type with no value.
 pub type Never = ?primitive
