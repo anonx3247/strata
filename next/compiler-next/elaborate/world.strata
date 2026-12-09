@@ -1,5 +1,6 @@
 //! What elaboration knows of every module it can see: the types it computes with, and what each key names. All of it is read from stored trees (`read`), so a dependency and the package being elaborated are known the same way.
 
+use syntax.tree.numbered_path
 use syntax.tree
 use syntax.tree.{Key, ModulePath, Id, Expression, ParameterMode}
 use bytes.sha256.sha256
@@ -500,7 +501,7 @@ fn member_bounds(world: World, bounds: [][]Bound) -> [][]Bound {
 
 /// The key that stands for nothing: no module has it.
 pub fn no_key() -> Key {
-  Key { module: ModulePath { package: "", path: [] }, id: 1 }
+  Key { module: numbered_path(package: "", path: []), id: 1 }
 }
 
 /// The type parameters `0` to `count - 1`, as types.
@@ -716,7 +717,7 @@ fn substitute_fields(fields: []FieldInfo, arguments: []Type) -> []FieldInfo {
 /// module (SPEC.md 3.4).
 pub fn structural_key(_name: String) -> Key {
   Key {
-    module: ModulePath { package: "core", path: [] },
+    module: numbered_path(package: "core", path: []),
     id: structural_id(_name),
   }
 }

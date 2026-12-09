@@ -4,6 +4,7 @@
 //! module that refers to the definition are printed again, read back in
 //! memory to check them, then written.
 
+use syntax.tree.numbered_path
 use std.io.Console
 use std.fs.Files
 use std.process.Process
@@ -97,12 +98,12 @@ pub fn rename(
   files := current.loaded.files
   parts := selector.split(".")
   world := names_world(dependencies + [current.loaded.package])
-  mut path := ModulePath { package: files.name, path: [] }
+  mut path := numbered_path(package: files.name, path: [])
   mut found: Id? = None
   mut taken := false
   // the module is the longest start of the selector that names one
   for count in 1..parts.len() {
-    module := ModulePath { package: files.name, path: parts.take(count) }
+    module := numbered_path(package: files.name, path: parts.take(count))
     place := join(parts: parts.drop(count), separator: ".")
     wanted := join(
       parts: parts.drop(count).take(parts.len() - count - 1) + [new],

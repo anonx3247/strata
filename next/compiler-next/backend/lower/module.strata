@@ -1,5 +1,6 @@
 //! Lowering: a program of stored packages to the mid-level IR. Each function is compiled for the types it is used with; every value is a word; a record, a tuple and a member with contents are blocks whose first word is a tag; an atom is its tag.
 
+use syntax.tree.numbered_path
 use syntax.tree.{
   Extern,
   Module,
@@ -2084,16 +2085,28 @@ fn hash_value(
       arguments: [value],
     )
   }
-  routine := request_generated(
-    mut l,
-    stem: "strata$hash",
-    subject: type_,
-    kind: HashInstance { subject: type_ },
-  )
-  word(
-    b: mut f.builder,
-    operation: CallNamed { function: routine, arguments: [value] },
-  )
+  match core_key(index: l.index, module: "numbers", name: "Hash") {
+    Some(key) => call_method(
+      mut l,
+      mut f,
+      implemented: key,
+      name: "hash",
+      subject: type_,
+      values: [value],
+    ),
+    None => {
+      routine := request_generated(
+        mut l,
+        stem: "strata$hash",
+        subject: type_,
+        kind: HashInstance { subject: type_ },
+      )
+      word(
+        b: mut f.builder,
+        operation: CallNamed { function: routine, arguments: [value] },
+      )
+    },
+  }
 }
 
 /// Mixes the word at `offset` of the block the routine's parameter holds, a value of `type`, into the hash in `total`.
@@ -9815,7 +9828,7 @@ pub fn lower_program(
   boxed: Set[String] = Set {},
 ) -> Program ! []Problem {
   index := build_index(packages)
-  nowhere := ModulePath { package: "", path: [] }
+  nowhere := numbered_path(package: "", path: [])
   key := match main_key(index, packages) {
     Some(found) => found,
     None => {
@@ -9957,7 +9970,7 @@ pub fn lower_tests(
   boxed: Set[String] = Set {},
 ) -> TestProgram ! []Problem {
   index := build_index(packages)
-  nowhere := ModulePath { package: "", path: [] }
+  nowhere := numbered_path(package: "", path: [])
   mut own: []Package = []
   for package in packages {
     own = [package]

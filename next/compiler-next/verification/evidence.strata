@@ -2,7 +2,7 @@
 //! `strata.proofs` (section 8.7) and a certificate (section 8.8). Their
 //! layout only: neither enters any hash.
 
-use syntax.tree.{Key, ModulePath, NodeIndex}
+use syntax.tree.{Key, numbered_path, NodeIndex}
 use bytes.{
   byte_of,
   write_count,
@@ -389,7 +389,7 @@ fn parse_certificate(_bytes: []u8) -> Certificate ! DecodeError {
         term := take_hash(mut cursor)!
         mut facts.push(
           Fact {
-            origin: Key { module: ModulePath { package, path }, id: id.value },
+            origin: Key { module: numbered_path(package, path), id: id.value },
             stamp,
             term,
           },
@@ -501,7 +501,7 @@ test a_certificate_is_read_back_the_same {
           facts: [
             Fact {
               origin: Key {
-                module: ModulePath { package: "core", path: ["ops"] },
+                module: numbered_path(package: "core", path: ["ops"]),
                 id: 77,
               },
               stamp: sample_hash(10),

@@ -2,6 +2,7 @@
 //! level 2 is the text `edit` reads back; level 1 is each definition's
 //! interface, level 0 a map of names and kinds.
 
+use syntax.tree.numbered_path
 use std.io.Console
 use std.fs.Files
 use std.process.Process
@@ -19,7 +20,6 @@ use syntax.tree.{
   Constant,
   Law,
   LawProof,
-  ModulePath,
 }
 use syntax.program.{Package, PackageModule}
 use print.{print_module, print_definition}
@@ -465,7 +465,7 @@ fn module_text(options: Options, cap disk: Files) -> String? {
   name := package_name(toml)?
   file := module_file(
     folder: options.folder,
-    path: ModulePath { package: name, path: selector.split(".") },
+    path: numbered_path(package: name, path: selector.split(".")),
     cap disk,
   )
   if !disk.exists(file) {

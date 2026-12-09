@@ -1,6 +1,7 @@
 //! A package loaded from its folder: its modules read from their text and
 //! elaborated, every id settled by its name (SPEC.md 3.1).
 
+use syntax.tree.numbered_path
 use syntax.tree.{Module, ModulePath, Key}
 use syntax.program.{
   WrittenPackage,
@@ -114,7 +115,7 @@ pub fn written_package(_source: SourcePackage) -> WrittenPackage ! []Report {
 
 /// A module's text lexed and parsed, or the first problem, at its offset.
 pub fn written_module(_text: String) -> WrittenModule ! Problem {
-  nowhere := ModulePath { package: "", path: [] }
+  nowhere := numbered_path(package: "", path: [])
   match lex(_text) {
     Ok(tokens) => match parse_module(tokens, source: _text) {
       Ok(written) => written,

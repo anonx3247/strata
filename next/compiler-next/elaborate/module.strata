@@ -1,5 +1,6 @@
 //! `elaborate`: names and types, from the written tree to the stored tree (SPEC.md sections 5 and 6). A package's modules are opened in the order of their imports; then every interface is elaborated, twice (first for the types alone, so that an interface's contracts, defaults and refinements may use any definition of the package); then every body.
 
+use syntax.tree.numbered_path
 use syntax.tree
 use elaborate.types
 use elaborate.value_arguments.{computed, ValueBinding}
@@ -185,7 +186,7 @@ pub fn elaborate_package(
   if written.name != "core" && !is_snake_case(written.name) {
     mut problems.push(
       Problem {
-        module: ModulePath { package: written.name, path: [] },
+        module: numbered_path(package: written.name, path: []),
         position: 0,
         message: f"a package is named in snake_case: `{to_snake_case(written.name)}`",
       },
@@ -194,7 +195,7 @@ pub fn elaborate_package(
   if written.name.starts_with("_") {
     mut problems.push(
       Problem {
-        module: ModulePath { package: written.name, path: [] },
+        module: numbered_path(package: written.name, path: []),
         position: 0,
         message: f"a package is named with a leading `_`, which marks a positional parameter and nothing else: `{written.name.slice(from: 1, to: written.name.byte_len())}`",
       },
@@ -238,7 +239,7 @@ pub fn elaborate_package(
     for missing in core.missing {
       mut problems.push(
         Problem {
-          module: ModulePath { package: "core", path: [] },
+          module: numbered_path(package: "core", path: []),
           position: 0,
           message: f"core has no `{missing}`: a package is elaborated against core",
         },
@@ -271,7 +272,7 @@ pub fn elaborate_package(
     for missing in core.missing {
       mut problems.push(
         Problem {
-          module: ModulePath { package: "core", path: [] },
+          module: numbered_path(package: "core", path: []),
           position: 0,
           message: f"core has no `{missing}`, which the compiler needs",
         },
@@ -349,10 +350,10 @@ fn layout_problems(written: WrittenPackage, known: []ModulePath) -> []Problem {
       }
     } else {
       for definition in module.module.definitions {
-        below := ModulePath {
+        below := numbered_path(
           package: module.path.package,
           path: module.path.path + [definition.name],
-        }
+        )
         if module_or_prefix(known, path: below) {
           mut problems.push(
             Problem {
@@ -405,10 +406,10 @@ fn folder_cycles(
         Some(target) => {
           mut targets.push((target, written_.position))
           for item in written_.names or [] {
-            below := ModulePath {
+            below := numbered_path(
               package: target.package,
               path: target.path + [item.name],
-            }
+            )
             if module_or_prefix(known, path: below) {
               mut targets.push((below, item.position))
             }
@@ -602,13 +603,13 @@ fn module_for(
   package: String,
   parts: []String,
 ) -> ModulePath? {
-  own := ModulePath { package, path: parts }
+  own := numbered_path(package, path: parts)
   if parts.len() > 0 && module_or_prefix(known, path: own) {
     return own
   }
   match parts.get(0) {
     Some(first) => {
-      other := ModulePath { package: first, path: parts.drop(1) }
+      other := numbered_path(package: first, path: parts.drop(1))
       if known.contains(other)
         || parts.len() > 1 && module_or_prefix(known, path: other) {
         other
@@ -821,10 +822,10 @@ fn open_module(
         } else {
           mut stored: []ImportedName = []
           for (name, alias, position) in wanted {
-            below := ModulePath {
+            below := numbered_path(
               package: module.package,
               path: module.path + [name],
-            }
+            )
             found_name: Entry? = (world.module_names.get(module) or {
               Dict {}
             }).get(name)
@@ -1025,7 +1026,7 @@ fn entry_kind(_form: WrittenDefinitionForm) -> EntryKind? {
 }
 
 fn runtime_module() -> ModulePath {
-  ModulePath { package: "core", path: ["runtime"] }
+  numbered_path(package: "core", path: ["runtime"])
 }
 
 /// Elaborates every interface of a module against the world. With

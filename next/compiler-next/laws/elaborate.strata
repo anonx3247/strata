@@ -7,7 +7,7 @@ use elaborate.builtin_keys
 use syntax.tree
 use syntax.lex.{lex, line_column}
 use parse.parse_module
-use syntax.tree.ModulePath
+use syntax.tree.numbered_path
 use syntax.program.{
   WrittenPackage,
   WrittenPackageModule,
@@ -120,7 +120,7 @@ pub fn written_package(
   mut problems: []Problem = []
   for source in sources {
     place := module_place(source.path)
-    path := ModulePath { package: name, path: place.path }
+    path := numbered_path(package: name, path: place.path)
     match lex(source.text) {
       Err(e) => mut problems.push(
         Problem { module: path, position: e.position, message: e.message },

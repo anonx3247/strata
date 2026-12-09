@@ -1,5 +1,6 @@
 //! Types for expressions (SPEC.md 6.4 to 6.11): each written expression, statement, pattern and type becomes its stored node, checked against the type its place expects or inferred from its parts.
 
+use syntax.tree.numbered_path
 use syntax.sugar.{integer_spelling, name_or_integer}
 use syntax.tree
 use elaborate.types
@@ -1379,10 +1380,10 @@ fn written_module(mut state: State, written: WrittenExpression) -> ModulePath? {
     WrittenMember { base, name } => {
       match written_module(mut state, written: base) {
         Some(outer) => {
-          below := ModulePath {
+          below := numbered_path(
             package: outer.package,
             path: outer.path + [name],
-          }
+          )
           return if world.module_or_prefix(
             known: state.world.modules,
             path: below,
@@ -1399,7 +1400,7 @@ fn written_module(mut state: State, written: WrittenExpression) -> ModulePath? {
           if find_local(state, name: package) is Some(_) {
             return None
           }
-          path := ModulePath { package, path: [name] }
+          path := numbered_path(package, path: [name])
           if world.module_or_prefix(known: state.world.modules, path)
             && (package == "core"
               || package == state.module_scope.path.package) {

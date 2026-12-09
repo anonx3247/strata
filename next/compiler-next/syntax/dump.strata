@@ -1,5 +1,6 @@
 //! A stored definition as lines, one for each node at its index: what tests of `elaborate` read.
 
+use syntax.tree.numbered_path
 use syntax.tree
 use syntax.tree.{
   Module,
@@ -84,7 +85,7 @@ pub fn names_of(_packages: []Package) -> Dict[Key, String] {
           value: module.module.names.get(id) or "",
         )
         mut names.insert(
-          key: Key { module: ModulePath { package: "core", path: [] }, id },
+          key: Key { module: numbered_path(package: "core", path: []), id },
           value: module.module.names.get(id) or "",
         )
       }
@@ -274,7 +275,7 @@ pub fn type_text(names: Dict[Key, String], declared: Expression) -> String {
       mut parts: []String = []
       for field in fields {
         mut parts.push(
-          f"{key_text(names, key: Key { module: ModulePath { package: "core", path: [] }, id: field.id })}: {type_text(names, declared: field.type_)}",
+          f"{key_text(names, key: Key { module: numbered_path(package: "core", path: []), id: field.id })}: {type_text(names, declared: field.type_)}",
         )
       }
       if open {

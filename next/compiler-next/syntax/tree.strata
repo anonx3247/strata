@@ -16,8 +16,39 @@ pub type Import =
   | WholeModule { pub module: ModulePath, pub alias: String? }
   | Names { pub module: ModulePath, pub names: []ImportedName }
 
-/// A module's package and its path within it.
-pub type ModulePath = { pub package: String, pub path: []String }
+/// A module's package and its path within it, and `number`, a hash of the two (`path_number`): paths are compared and hashed by it first.
+pub type ModulePath = {
+  pub package: String,
+  pub path: []String,
+  pub number: u64,
+}
+
+/// The path of a module of a package, with its number.
+pub fn numbered_path(package: String, path: []String) -> ModulePath
+  ensures it.package == package
+    && it.path == path
+    && it.number == path_number(package, path) {
+  ModulePath { package, path, number: path_number(package, path) }
+}
+
+/// A hash of a module's package and path.
+pub fn path_number(package: String, path: []String) -> u64 {
+  ([package] + path).hash()
+}
+
+impl Eq for ModulePath {
+  fn eq(self, other: ModulePath) -> Bool {
+    self.number == other.number
+      && self.package == other.package
+      && self.path == other.path
+  }
+}
+
+impl Hash for ModulePath {
+  fn hash(self) -> u64 {
+    self.number
+  }
+}
 
 /// A name an import lists: a definition of the module, or a module below it.
 pub type ImportedName =
