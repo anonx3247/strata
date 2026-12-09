@@ -1,0 +1,2 @@
+// expect: a constant is named in CAPITAL_SNAKE_CASE: `PAGE_SIZE`
+let page_size: Int = 50

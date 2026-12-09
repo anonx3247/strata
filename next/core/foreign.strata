@@ -4,7 +4,7 @@ use runtime.{
   word_of,
   value_of,
   owned_of,
-  memory_bound,
+  MEMORY_BOUND,
   runtime_load_byte,
   runtime_copy_bytes,
   runtime_text_new,
@@ -53,8 +53,8 @@ pub fn c_string_argument(_text: CString) -> String
 fn c_length(_address: s64 where it != 0) -> s64 where it >= 0 {
   mut count: s64 = 0
   while runtime_load_byte(address: _address, offset: count) != 0
-    decreases memory_bound - count {
-    if count >= memory_bound {
+    decreases MEMORY_BOUND - count {
+    if count >= MEMORY_BOUND {
       return count
     }
     count += 1

@@ -24,7 +24,7 @@ use verification.kernel.core.{
   lift,
   instantiate,
   equal,
-  default_fuel,
+  DEFAULT_FUEL,
 }
 use verification.kernel.names.{Library, ProofError, Goal, failed, refused_goal}
 
@@ -50,7 +50,7 @@ pub fn normalize_fully(
   if fuel <= 0 {
     return OutOfFuel
   }
-  reduced := weak_head(environment, term, fuel: default_fuel)!
+  reduced := weak_head(environment, term, fuel: DEFAULT_FUEL)!
   match reduced {
     Pi { domain, body } => {
       normal_domain := normalize_fully(
@@ -139,7 +139,7 @@ pub fn opened_once(
   match head {
     Constant(id) => {
       if constant_value(environment, id)! is Some(_) {
-        reduced := weak_head(environment, term, fuel: default_fuel)!
+        reduced := weak_head(environment, term, fuel: DEFAULT_FUEL)!
         if is_waiting(reduced)
           && stays_open(environment, reduced, wanted, visible: arguments) {
           (inner_head, inner) := spine(reduced)
@@ -275,7 +275,7 @@ fn holds_wanted(
           Ok(Some(_)) => match weak_head(
             environment,
             term,
-            fuel: default_fuel,
+            fuel: DEFAULT_FUEL,
           ) {
             Ok(reduced) => {
               if is_waiting(reduced) {
@@ -374,7 +374,7 @@ fn noted(
       },
     }
   }
-  pattern := weak_head(environment, term: body, fuel: default_fuel)!
+  pattern := weak_head(environment, term: body, fuel: DEFAULT_FUEL)!
   if is_waiting(pattern) {
     mut foldings.push(Folding { constant: id, variables, pattern })
   } else {
@@ -456,7 +456,7 @@ fn settled(
     return OutOfFuel
   }
   (head, _) := head_and_count(term)
-  reduced := weak_head(environment, term, fuel: default_fuel)!
+  reduced := weak_head(environment, term, fuel: DEFAULT_FUEL)!
   match head {
     Constant(id) => {
       match constant_value(environment, id)! {
@@ -1008,7 +1008,7 @@ fn pattern_of(
     environment: library.environment,
     context,
     term: proof,
-    fuel: default_fuel,
+    fuel: DEFAULT_FUEL,
   )!
   mut body := normalize(
     environment: library.environment,
@@ -1092,7 +1092,7 @@ pub fn simplified(
     environment,
     context: goal.context,
     term: goal.statement,
-    fuel: default_fuel,
+    fuel: DEFAULT_FUEL,
   ) except error { return refused_goal(library, step: "simplify", goal, error) }
   mut hypotheses: [](Term, Term) = []
   mut hypotheses_read := false
@@ -1186,7 +1186,7 @@ pub fn rewrite_with(
     environment,
     context: goal.context,
     term: equation,
-    fuel: default_fuel,
+    fuel: DEFAULT_FUEL,
   ) except error { return refused_goal(library, step: "simplify", goal, error) }
   normal := normalize(
     environment,
@@ -1273,7 +1273,7 @@ law normal_form_is_convertible(
   fuel: u64,
 )
   requires normalize(environment, term, fuel) == Ok(normal)
-  holds convertible(environment, left: term, right: normal, fuel: default_fuel)
+  holds convertible(environment, left: term, right: normal, fuel: DEFAULT_FUEL)
     == Ok(true)
 
 /// Putting the target back where it was taken out gives the term back.

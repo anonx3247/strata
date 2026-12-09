@@ -541,10 +541,10 @@ pub fn is_capital_snake_case(_name: String) -> Bool {
   true
 }
 
-/// Reports a constant whose name isn't in `CAPITAL_SNAKE_CASE` (SPEC.md 5.6). Interim, while the seed reads constants in snake_case: `snake_case` is accepted too.
+/// Reports a constant whose name isn't in `CAPITAL_SNAKE_CASE` (SPEC.md 5.6).
 pub fn require_constant_case(mut state: State, position: usize, name: String) {
   require_not_built_in(mut state, position, what: "a constant", name)
-  if !is_capital_snake_case(name) && !is_snake_case(name) {
+  if !is_capital_snake_case(name) {
     report(
       mut state,
       position,

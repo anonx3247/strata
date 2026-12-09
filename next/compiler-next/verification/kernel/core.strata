@@ -115,7 +115,7 @@ pub type Environment = {
 pub type Theorem = { statement: Term, proof: Term, basis: []String }
 
 /// The reduction steps one check may take.
-pub let default_fuel: Int = 1000000
+pub let DEFAULT_FUEL: Int = 1000000
 
 /// The environment with the built-ins only.
 pub fn empty_environment() -> Environment {
@@ -1311,13 +1311,13 @@ pub fn prove(
   environment: Environment,
   statement, proof: Term,
 ) -> Theorem ! KernelError {
-  _ := sort_of(environment, context: [], term: statement, fuel: default_fuel)!
+  _ := sort_of(environment, context: [], term: statement, fuel: DEFAULT_FUEL)!
   check(
     environment,
     context: [],
     term: proof,
     expected: statement,
-    fuel: default_fuel,
+    fuel: DEFAULT_FUEL,
   )!
   mut basis: []String = []
   for id in term_basis(environment, term: proof) {
@@ -1338,13 +1338,13 @@ pub fn define(
   environment: Environment,
   statement, value: Term,
 ) -> (Environment, usize) ! KernelError {
-  _ := sort_of(environment, context: [], term: statement, fuel: default_fuel)!
+  _ := sort_of(environment, context: [], term: statement, fuel: DEFAULT_FUEL)!
   check(
     environment,
     context: [],
     term: value,
     expected: statement,
-    fuel: default_fuel,
+    fuel: DEFAULT_FUEL,
   )!
   id := environment.constants.len()
   (
@@ -1378,7 +1378,7 @@ pub fn declare(
   environment: Environment,
   statement: Term,
 ) -> (Environment, usize) ! KernelError {
-  _ := sort_of(environment, context: [], term: statement, fuel: default_fuel)!
+  _ := sort_of(environment, context: [], term: statement, fuel: DEFAULT_FUEL)!
   if !ends_in_sort(statement) {
     return NotAType { statement }
   }
@@ -1399,7 +1399,7 @@ pub fn admit(
   oracle: String,
   statement: Term,
 ) -> (Environment, usize) ! KernelError {
-  _ := sort_of(environment, context: [], term: statement, fuel: default_fuel)!
+  _ := sort_of(environment, context: [], term: statement, fuel: DEFAULT_FUEL)!
   id := environment.constants.len()
   (
     Environment {
@@ -1494,7 +1494,7 @@ pub fn add_inductives(
   }
   mut context: []Term = []
   for parameter in group.parameters {
-    _ := sort_of(environment, context, term: parameter, fuel: default_fuel)!
+    _ := sort_of(environment, context, term: parameter, fuel: DEFAULT_FUEL)!
     mut context.push(parameter)
   }
   first := environment.inductives.len()
@@ -1541,7 +1541,7 @@ pub fn add_inductives(
             environment: provisional,
             context: field_context,
             term: fields[field],
-            fuel: default_fuel,
+            fuel: DEFAULT_FUEL,
           )!
           if level > group.level {
             return FieldTooLarge { member, constructor: index, field }
@@ -1596,14 +1596,14 @@ law theorem_is_well_typed(
       environment,
       context: [],
       term: statement,
-      fuel: default_fuel,
+      fuel: DEFAULT_FUEL,
     ) is Ok
     && check(
       environment,
       context: [],
       term: proof_of(theorem),
       expected: statement,
-      fuel: default_fuel,
+      fuel: DEFAULT_FUEL,
     ) is Ok
 
 /// The type `infer` gives is one `check` accepts.
@@ -1720,7 +1720,7 @@ law axioms_are_statements(axiom: IntegerAxiom)
     environment: empty_environment(),
     context: [],
     term: axiom_statement(axiom),
-    fuel: default_fuel,
+    fuel: DEFAULT_FUEL,
   ) is Ok
 
 /// Instantiating a term lifted over the binder gives the term back.
