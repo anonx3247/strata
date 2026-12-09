@@ -1,6 +1,6 @@
 //! The C header importer (SPEC.md 11.2): a header, preprocessed by `clang -E -C`, read into its declarations, and those written as a binding module of `extern c` declarations and handle types.
 
-use syntax.lex.keywords
+use syntax.lex.is_keyword
 
 /// A token of preprocessed C.
 pub type CToken =
@@ -240,7 +240,7 @@ pub fn type_name(_name: String) -> String {
 
 /// A C name as a Strata value's name: a keyword or the name of a number type takes a trailing `_` (`in` is `in_`, `s1` is `s1_`), never a leading one.
 pub fn value_name(_name: String) -> String {
-  if keywords().contains(_name) || is_number_type_name(_name) {
+  if is_keyword(_name) || is_number_type_name(_name) {
     _name + "_"
   } else {
     _name
@@ -435,11 +435,11 @@ law type_names_are_pascal(name: String)
 
 /// A value's name is never a keyword.
 law value_names_are_no_keywords(name: String)
-  holds !keywords().contains(value_name(name))
+  holds !is_keyword(value_name(name))
 
 /// A name that is no keyword is kept.
 law plain_names_kept(name: String)
-  requires !keywords().contains(name) && !is_number_type_name(name)
+  requires !is_keyword(name) && !is_number_type_name(name)
   holds value_name(name) == name
 
 /// Reading through `typedef`s twice gives what reading once gives.
