@@ -1,0 +1,5 @@
+[package]
+name = "c_bindings_contracts"
+
+[foreign]
+numbers = { c = "numbers.h" }
