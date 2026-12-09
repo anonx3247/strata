@@ -27,8 +27,9 @@ use backend.mir.{Program, Routine}
 use backend.lower.lower_program
 use backend.mir.passes.{pass_names, program_after}
 use backend.mir.text.program_text
+use command.verify.verify_packages
 
-/// `build` and `run`: the executable `output`, beside its LLVM IR `output.ll`.
+/// `build` and `run`: the executable `output`, beside its LLVM IR `output.ll`. With `--release` (SPEC.md 14.5), `verify` runs first, every rung, its verdicts kept for the proven checks left out, and the program is linked whole.
 fn build_through_llvm(
   options: Options,
   loaded: LoadedProgram,
@@ -51,6 +52,20 @@ fn build_through_llvm(
   }
   runtime := options.runtime or {
     process.variable("NEXT_RUNTIME") or "next/runtime/runtime.c"
+  }
+  release := options.flags.contains("--release")
+  if release && !options.flags.contains("--no-verify") {
+    _ := verify_packages(
+      packages: loaded.packages,
+      files: loaded.files,
+      folder: options.folder,
+      arguments: [],
+      seed: 0,
+      runtime,
+      cap console,
+      cap disk,
+      cap process,
+    )
   }
   left_out: Set[String] = if options.flags.contains("--no-verify") {
     Set {}
@@ -76,6 +91,7 @@ fn build_through_llvm(
     checks_mir: options.flags.contains("--check-mir")
       || (process.variable("NEXT_CHECK_MIR") or "") != "",
     libraries: linked_libraries(settings),
+    release,
     cap disk,
     cap process,
   ) {
@@ -177,7 +193,7 @@ fn dump_mir(
   }
 }
 
-/// `next build|run|dump FOLDER`: the program built through LLVM; `run` runs
+/// `next build|run|dump FOLDER`: the program built through LLVM (with `--release`, an unused member of a sum is an error, SPEC.md R4); `run` runs
 /// it then, and exits with its code; `dump` writes the stored packages as
 /// debug text, or the mid-level IR with `--mir`.
 pub fn command(
@@ -204,7 +220,14 @@ pub fn command(
   if options.command == "build" {
     match loaded.packages.last() {
       Some(own) => {
-        for line in unused_members(stored: own) {
+        unused := unused_members(stored: own)
+        if options.flags.contains("--release") && unused.len() > 0 {
+          return failed(
+            messages: [f"error: {line}" for line in unused],
+            cap console,
+          )
+        }
+        for line in unused {
           console.print_error(f"warning: {line}")
         }
       },

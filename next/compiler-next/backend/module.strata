@@ -9,7 +9,7 @@ use backend.mir.count.counted_program
 use backend.llvm.text.llvm_modules
 use backend.llvm.link.link
 
-/// Builds the program of `packages` (core first, the program's own package last) as the executable `output`, beside its LLVM IR `output.ll`. `runtime_path` is the C runtime's source; `task_stack` the size of a task's stack that the program's strata.toml gives, or 0; `checks_invariants` checks each loop invariant not proven at run time; `checks_mir` checks the lowered program is well formed (a check of the compiler, for its tests); `libraries` the C libraries to link, `sqlite3` for `-lsqlite3`. Else the problems, as messages.
+/// Builds the program of `packages` (core first, the program's own package last) as the executable `output`, beside its LLVM IR `output.ll`. `runtime_path` is the C runtime's source; `task_stack` the size of a task's stack that the program's strata.toml gives, or 0; `checks_invariants` checks each loop invariant not proven at run time; `checks_mir` checks the lowered program is well formed (a check of the compiler, for its tests); `libraries` the C libraries to link, `sqlite3` for `-lsqlite3`; `release` links it as one optimised whole (SPEC.md 14.5). Else the problems, as messages.
 pub fn build_llvm(
   packages: []Package,
   runtime_path, output: String,
@@ -18,6 +18,7 @@ pub fn build_llvm(
   checks_invariants: Bool = false,
   checks_mir: Bool = false,
   libraries: []String = [],
+  release: Bool = false,
   cap disk: Files,
   cap process: Process,
 ) -> () ! []Report {
@@ -38,6 +39,7 @@ pub fn build_llvm(
     task_stack,
     checks_mir,
     libraries,
+    release,
     cap disk,
     cap process,
   )
@@ -77,13 +79,14 @@ pub fn build_tests_llvm(
   }
 }
 
-/// A lowered program written as `output.ll`, and as one module a carrier (`output.partN.ll`) that are compiled at the same time, linked as `output`, and removed; with `checks_mir`, checked well formed first.
+/// A lowered program written as `output.ll`, and as one module a carrier (`output.partN.ll`) that are compiled at the same time, linked as `output`, and removed (with `release`, `output.ll` alone, linked whole); with `checks_mir`, checked well formed first.
 fn write_and_link(
   lowered: Program,
   runtime_path, output: String,
   task_stack: Int = 0,
   checks_mir: Bool = false,
   libraries: []String = [],
+  release: Bool = false,
   cap disk: Files,
   cap process: Process,
 ) -> () ! []Report {
@@ -110,7 +113,11 @@ fn write_and_link(
   }
   mut llvm_paths: []String = []
   mut position := 0
-  for part in modules.parts {
+  for part in if release {
+    []
+  } else {
+    modules.parts
+  } {
     path := f"{output}.part{position}.ll"
     match disk.write(path, text: part) {
       Ok(_) => {},
@@ -130,11 +137,16 @@ fn write_and_link(
     output,
     task_stack,
     libraries,
+    release,
     cap disk,
     cap process,
   ) {
     Ok(_) => {
-      if modules.parts.len() > 0 {
+      if release {
+        for made in [".whole.bc", ".whole.passed.bc", ".whole.o"] {
+          _ := disk.remove(output + made)
+        }
+      } else if modules.parts.len() > 0 {
         for path in llvm_paths {
           for made in [path, path + ".bc", path + ".o"] {
             _ := disk.remove(made)
