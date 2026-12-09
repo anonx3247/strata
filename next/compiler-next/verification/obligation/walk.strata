@@ -801,6 +801,46 @@ fn negation(mut walk: Walk, term: Int) -> Int {
   ) except walk.no
 }
 
+/// A 64-bit word read as the other sign (two's complement): an unsigned value of 2^63 or more less 2^64 as signed; a negative signed value plus 2^64 as unsigned; any other value itself.
+fn same_bits(
+  mut walk: Walk,
+  frame: Frame,
+  value: Int,
+  to_signed: Bool,
+  node: usize?,
+) -> Int {
+  whole := integer(terms: mut walk.logic.terms, value: 18446744073709551616)
+  half := integer(terms: mut walk.logic.terms, value: 9223372036854775808)
+  zero := integer(terms: mut walk.logic.terms, value: 0)
+  kept := if to_signed {
+    apply(
+      terms: mut walk.logic.terms,
+      operator: smt_terms.Less,
+      arguments: [value, half],
+    ) except walk.no
+  } else {
+    apply(
+      terms: mut walk.logic.terms,
+      operator: smt_terms.LessEqual,
+      arguments: [zero, value],
+    ) except walk.no
+  }
+  moved := if to_signed {
+    apply(
+      terms: mut walk.logic.terms,
+      operator: smt_terms.Subtract,
+      arguments: [value, whole],
+    ) except value
+  } else {
+    apply(
+      terms: mut walk.logic.terms,
+      operator: smt_terms.Add,
+      arguments: [value, whole],
+    ) except value
+  }
+  chosen(mut walk, frame, condition: kept, then: value, otherwise: moved, node)
+}
+
 /// The value that is `then` where `condition` holds and `otherwise` elsewhere.
 fn chosen(
   mut walk: Walk,
@@ -2027,10 +2067,21 @@ fn eval_call(
           machine_integer_of(walk, expression: arguments[0].value),
           machine_integer_of(walk, expression),
         ) {
-          (Some(from), Some(to)) => if (from.width < 64 || from.signed == 1)
-            && to.width == 64
-            && to.signed == 1 {
-            return values[0]
+          (Some(from), Some(to)) => {
+            if (from.width < 64 || from.signed == 1)
+              && to.width == 64
+              && to.signed == 1 {
+              return values[0]
+            }
+            if from.width == 64 && to.width == 64 && from.signed != to.signed {
+              return same_bits(
+                mut walk,
+                frame,
+                value: values[0],
+                to_signed: to.signed == 1,
+                node,
+              )
+            }
           },
           _ => (),
         }
