@@ -163,6 +163,15 @@ Proposed (user asked, 2026-11-28; spec section 8; tried by lab-trials.md trial 1
 ### Atoms from another module's type in your own unions (user, 2026-11-30)
 Variants are atoms, so any union can list another type's variant: `X | None | Keep`. Proposal: forbid listing an atom that is a variant of another module's type (`None`, `Some`, `Ok`, `Keep`) in your own types; a module declares its own atom instead (std.sqlite's `type Null`). The reason: nested in `Option` or `Patch`, the borrowed atom reads as two things to a person (`Option[Int | None]`: `None`, or `Some(None)`), though the values stay distinct (unwrapping is only syntax and keeps `Some(None)`). Undecided: whether standalone atoms another module declares for sharing stay allowed.
 
+### One keyword for `race` and `select`
+
+(2026-12-09, not decided.) `race` starts each arm as a task, so two `recv` arms can both take a value before the loser is cancelled, and the loser's value is lost; a losing `send` arm may already have delivered. `select` performs exactly one channel operation. Proposal: one keyword, defined as a select over channel operations.
+
+- Channel arms (`recv`, `send`, `clock.after`) are waited on together, and only the winner happens.
+- Any other arm is desugared to a spawned task whose result goes to a one-shot channel, so it too is a channel operation, and a losing task is cancelled (its resources close as on any path).
+- Ties: first written wins; in test runs the scheduler's seed picks among ready arms, so tests explore orderings.
+- Hazard: arm kind is syntactic, so moving `ch.recv()` into a helper turns it into a task arm that can lose a value. The checker warns when a task arm's body can receive or send on a channel. Later, a helper could return the operation as a value (`-> Recv[Job]`, as Concurrent ML's events), which removes the hazard.
+
 ## Memory and speed
 
 ### Axioms as definitions (user, 2026-11-28)
