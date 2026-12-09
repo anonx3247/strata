@@ -11767,6 +11767,27 @@ pub fn lower_tests(
   tagged: Set[String] = Set {},
 ) -> TestProgram ! []Problem {
   index := with_made_types(index: build_index(packages))
+  frozen (index) {
+    lower_tests_indexed(
+      index,
+      packages,
+      filter,
+      integration_,
+      located,
+      boxed,
+      tagged,
+    )
+  }
+}
+
+/// `lower_tests` over the index of its packages, frozen: the tasks lowering instances read its definitions, the tests' among them, without counting or copying them (SPEC.md 10.4).
+fn lower_tests_indexed(
+  index: Index,
+  packages: []Package,
+  filter: String,
+  integration_, located: Bool,
+  boxed, tagged: Set[String],
+) -> TestProgram ! []Problem {
   nowhere := numbered_path(package: "", path: [])
   mut own: []Package = []
   for package in packages {
@@ -11798,10 +11819,12 @@ pub fn lower_tests(
               for parameter in parameters {
                 own_node += size(ParameterNode(parameter))
               }
-              mut homes.push(
-                Home { module: item.path, top: definition, method: 0 },
-              )
-              mut keys.push(Key { module: item.path, id: definition.id })
+              key := Key { module: item.path, id: definition.id }
+              mut homes.push(match entry_of(index, key) {
+                Some(FunctionEntry { home: found }) => found,
+                _ => Home { module: item.path, top: definition, method: 0 },
+              })
+              mut keys.push(key)
               mut tests.push(
                 LoweredTest {
                   name: join(parts: item.path.path, separator: ".")
@@ -11929,7 +11952,8 @@ pub fn lower_tests(
   return_frame(mut l, mut f)
   if l.confused.difference(boxed).len() > 0
     || l.needs_tag.difference(tagged).len() > 0 {
-    return lower_tests(
+    return lower_tests_indexed(
+      index,
       packages,
       filter,
       integration_,
