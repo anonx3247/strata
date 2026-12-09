@@ -182,6 +182,7 @@ pub type Obligation = {
   pub type_: Type,
   pub bound: world.Bound,
   pub callee: String,
+  pub instantiation: []Type,
 }
 
 /// A pattern node and its index.
