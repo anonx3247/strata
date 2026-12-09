@@ -1,5 +1,5 @@
-//! Writes the nodes of a stored tree (SPEC.md sections 4.4 and 4.6), as
-//! stored or in the hashed form of section 4.7.
+//! Hashes the nodes of a definition in the hashed form of SPEC.md 4.1:
+//! each node's fields, as words, go straight into a `WordHash`.
 
 use syntax.tree.{
   Definition,
@@ -122,13 +122,14 @@ use syntax.tree.{
   Compute,
   Auto,
 }
-use bytes.{
-  write_unsigned,
-  write_signed,
-  write_bool,
-  write_id,
-  write_text,
-  write_bytes,
+use bytes.zigzag
+use bytes.word_hash.{
+  WordHash,
+  word_hash,
+  take,
+  take_text,
+  take_bytes,
+  bytes_words,
 }
 use syntax.walk.{
   Node,
@@ -144,63 +145,86 @@ use syntax.walk.{
   RaceArmNode,
   ClauseNode,
 }
-use storage.nodes.{interface_children, node_count}
+use storage.nodes.interface_children
 
-/// What writing nodes needs: the bytes so far and the file's tables.
-/// With `hashed`, every index into a table is written out in full instead
-/// (section 4.7), and the tables are not read.
+/// What hashing nodes needs: the hash so far, the module the nodes are in,
+/// and, while `recording`, each word taken, in order (what the hash is the
+/// hash of, for the laws of `storage.hashes`).
 pub type Writer = {
-  pub out: []u8,
-  pub hashed: Bool,
+  pub hash: WordHash,
   pub own: ModulePath,
-  pub ids: Dict[Int, usize],
-  pub references: Dict[Key, usize],
-  pub types: Dict[Expression, usize],
-  pub shared_types: usize,
-  pub local_types: Dict[Expression, usize],
-  pub constants: []PoolConstant,
-  pub texts: Dict[String, usize],
-  pub numbers: Dict[[]u8, usize],
+  pub recording: Bool,
+  pub words: []u64,
   pub problem: String?,
 }
-
-/// A constant of the pool: a text, or the bytes of a large number.
-pub type PoolConstant =
-  | TextConstant(String)
-  | NumberConstant([]u8)
 
 /// A writer of hashed forms for a module at `own`.
 pub fn hashed_writer(_own: ModulePath) -> Writer {
   Writer {
-    out: [],
-    hashed: true,
+    hash: word_hash(),
     own: _own,
-    ids: Dict {},
-    references: Dict {},
-    types: Dict {},
-    shared_types: 0,
-    local_types: Dict {},
-    constants: [],
-    texts: Dict {},
-    numbers: Dict {},
+    recording: false,
+    words: [],
     problem: None,
   }
 }
 
-/// Writes a list of nodes: their count, then the nodes below `root` in
-/// postorder.
+/// A writer of hashed forms for a module at `own` that keeps each word.
+pub fn recording_writer(_own: ModulePath) -> Writer {
+  Writer {
+    hash: word_hash(),
+    own: _own,
+    recording: true,
+    words: [],
+    problem: None,
+  }
+}
+
+/// Takes one word into the hash, and keeps it while recording.
+pub fn put_word(mut writer: Writer, word: u64) {
+  take(mut writer.hash, word)
+  if writer.recording {
+    mut writer.words.push(word)
+  }
+}
+
+/// Takes a text into the hash: its length in bytes, then its bytes, eight to
+/// a word.
+fn put_text_words(mut writer: Writer, text: String) {
+  if writer.recording {
+    put_word(mut writer, word: u64(text.byte_len()))
+    for word in bytes_words(text.bytes()) {
+      put_word(mut writer, word)
+    }
+  } else {
+    take_text(mut writer.hash, text)
+  }
+}
+
+/// Takes bytes into the hash: their count, then the bytes, eight to a word.
+fn put_bytes_words(mut writer: Writer, content: []u8) {
+  if writer.recording {
+    put_word(mut writer, word: u64(content.len()))
+    for word in bytes_words(content) {
+      put_word(mut writer, word)
+    }
+  } else {
+    take_bytes(mut writer.hash, bytes: content)
+  }
+}
+
+/// Writes the nodes below `root` in postorder.
 pub fn write_nodes(mut writer: Writer, root: Node) {
-  put(mut writer, value: node_count(root))
   write_tree(mut writer, node: root)
 }
 
 /// Writes a `uint`; a value no `uint` holds is a problem.
 pub fn put[N: Integer](mut writer: Writer, value: N) {
   match u64(value.to_int()) {
-    Ok(word) => write_unsigned(out: mut writer.out, value: word),
+    Ok(word) => put_word(mut writer, word),
     Err(_) => {
       fail(mut writer, message: "a number does not fit 64 bits")
-      mut writer.out.push(0)
+      put_word(mut writer, word: 0)
     },
   }
 }
@@ -212,11 +236,15 @@ pub fn fail(mut writer: Writer, message: String) {
   }
 }
 
-/// Writes a node after its children, in postorder, each body left out.
+/// Writes a node after its children, in postorder, each body left out: the
+/// children, their count, then the node's own fields. A postorder that gives
+/// each node's count of children reads back as one tree only.
 pub fn write_tree(mut writer: Writer, node: Node) {
-  for child in interface_children(node) {
+  children := interface_children(node)
+  for child in children {
     write_tree(mut writer, node: child)
   }
+  put(mut writer, value: children.len())
   write_own(mut writer, node)
 }
 
@@ -393,21 +421,10 @@ fn put_flags(mut writer: Writer, flags: []Bool) {
   put(mut writer, value)
 }
 
-/// Writes an id the node declares: its index in the id table, or `0` and
-/// the id in a hashed form.
+/// Writes an id the node declares: `0`, then the id.
 fn put_id(mut writer: Writer, id: Id) {
-  if writer.hashed {
-    mut writer.out.push(0)
-    write_id(out: mut writer.out, id)
-  } else {
-    match writer.ids.get(id) {
-      Some(index) => put(mut writer, value: index),
-      None => {
-        fail(mut writer, message: "an id is missing from the id table")
-        put(mut writer, value: 0)
-      },
-    }
-  }
+  put_word(mut writer, word: 0)
+  put(mut writer, value: id)
 }
 
 /// The position of a foreign language among its type's members.
@@ -420,54 +437,37 @@ pub fn language_position(_language: ForeignLanguage) -> Int {
   }
 }
 
-/// Writes a key: its index in the id table, or in a hashed form `0` and the
-/// id for a key of this module, `1`, the module path and the id for another.
+/// Writes a key: `0` and the id for a key of this module, `1`, the module
+/// path and the id for another.
 pub fn put_key(mut writer: Writer, key: Key) {
-  if writer.hashed {
-    if key.module == writer.own {
-      mut writer.out.push(0)
-    } else {
-      mut writer.out.push(1)
-      put_module_path(mut writer, path: key.module)
-    }
-    write_id(out: mut writer.out, id: key.id)
-  } else if key.module == writer.own {
-    match writer.ids.get(key.id) {
-      Some(index) => put(mut writer, value: index),
-      None => {
-        fail(
-          mut writer,
-          message: "a key of this module names an id nothing in it declares",
-        )
-        put(mut writer, value: 0)
-      },
-    }
+  if key.module == writer.own {
+    put_word(mut writer, word: 0)
   } else {
-    match writer.references.get(key) {
-      Some(index) => put(mut writer, value: index),
-      None => {
-        fail(
-          mut writer,
-          message: "a key of another module is missing from the id table",
-        )
-        put(mut writer, value: 0)
-      },
-    }
+    put_word(mut writer, word: 1)
+    put_module_path(mut writer, path: key.module)
   }
+  put(mut writer, value: key.id)
 }
 
 /// Writes a module path in full.
 pub fn put_module_path(mut writer: Writer, path: ModulePath) {
-  write_text(out: mut writer.out, text: path.package)
+  put_text_words(mut writer, text: path.package)
   put(mut writer, value: path.path.len())
   for part in path.path {
-    write_text(out: mut writer.out, text: part)
+    put_text_words(mut writer, text: part)
   }
 }
 
 /// Writes a `bool`.
 pub fn put_bool(mut writer: Writer, value: Bool) {
-  write_bool(out: mut writer.out, value)
+  put_word(
+    mut writer,
+    word: if value {
+      1
+    } else {
+      0
+    },
+  )
 }
 
 /// Writes a key that may be absent, as an `option`.
@@ -501,7 +501,7 @@ fn write_expression(mut writer: Writer, expression: Expression) {
         put(mut writer, value: 0)
       } else {
         match s64(exponent) {
-          Ok(word) => write_signed(out: mut writer.out, value: word),
+          Ok(word) => put_word(mut writer, word: zigzag(word)),
           Err(_) => put(mut writer, value: 0),
         }
       }
@@ -730,35 +730,20 @@ fn put_head(mut writer: Writer, tag: usize, typed: Expression?) {
   put_typed(mut writer, typed)
 }
 
-/// Writes the type of an expression or a pattern: `0` for none, else 1 plus
-/// its index in the type list; in a hashed form, `1` and the type's nodes.
+/// Writes the type of an expression or a pattern: `0` for none, else `1`
+/// and the type's nodes.
 fn put_typed(mut writer: Writer, typed: Expression?) {
   match typed {
     None => put(mut writer, value: 0),
-    Some(stored) => if writer.hashed {
+    Some(stored) => {
       put(mut writer, value: 1)
       write_type_entry(mut writer, stored)
-    } else {
-      match writer.types.get(stored) {
-        Some(index) => put(mut writer, value: 1 + index),
-        None => match writer.local_types.get(stored) {
-          Some(position) => {
-            value := 1 + writer.shared_types + position
-            put(mut writer, value)
-          },
-          None => {
-            fail(mut writer, message: "a type is missing from the type list")
-            put(mut writer, value: 0)
-          },
-        },
-      }
     },
   }
 }
 
-/// Writes a type entry: the count of its nodes, then the nodes in postorder.
+/// Writes a type entry: its nodes in postorder.
 pub fn write_type_entry(mut writer: Writer, stored: Expression) {
-  put(mut writer, value: node_count(ExpressionNode(stored)))
   write_tree(mut writer, node: ExpressionNode(stored))
 }
 
@@ -777,19 +762,7 @@ fn put_number(mut writer: Writer, number: LiteralNumber) {
           message: "a large number is below 2^64 or ends with a zero byte",
         )
       }
-      if writer.hashed {
-        write_bytes(out: mut writer.out, content)
-      } else {
-        match writer.numbers.get(content) {
-          Some(index) => put(mut writer, value: index),
-          None => {
-            index := writer.constants.len()
-            mut writer.numbers.insert(key: content, value: index)
-            mut writer.constants.push(NumberConstant(content))
-            put(mut writer, value: index)
-          },
-        }
-      }
+      put_bytes_words(mut writer, content)
     },
   }
 }
@@ -816,24 +789,9 @@ pub fn ends_in_zero(_number: LiteralNumber) -> Bool {
   }
 }
 
-/// Writes a text: its constant's index, or the text itself in a hashed form.
+/// Writes a text in full.
 pub fn put_text(mut writer: Writer, text: String) {
-  if writer.hashed {
-    write_text(out: mut writer.out, text)
-  } else {
-    index := text_index(mut writer, text)
-    put(mut writer, value: index)
-  }
-}
-
-/// The index of a text in the pool, added at its first use.
-pub fn text_index(mut writer: Writer, text: String) -> usize {
-  writer.texts.get(text) or {
-    index := writer.constants.len()
-    mut writer.texts.insert(key: text, value: index)
-    mut writer.constants.push(TextConstant(text))
-    index
-  }
+  put_text_words(mut writer, text)
 }
 
 /// Writes the tag, the flags and the type of an expression or pattern.

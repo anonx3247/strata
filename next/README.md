@@ -61,7 +61,7 @@ A module file may hold git's conflict markers (SPEC.md 4.3): the sides of one wh
 - `compiler-next/`: the compiler, the `next` command. Each folder depends only on folders listed before it (SPEC.md 5.7: folders form no cycles):
   - `syntax/`: the trees and what reads them as text: `tree` (the stored tree, section 3), `token`, `written` (what `parse` gives), `walk` (`children`, `map_children`), `number` (node indices), `lex` (section 1), `sugar` (the builders of each sugar's core form), `program` (packages and problems), `dump` (a stored definition as lines), `failures`.
   - `parse/`: the parser of section 2: `parse` (`parse_module`), `cursor`, `expressions`, and its tests.
-  - `bytes/`: byte primitives (`bytes`, section 4.1), `sha256` and `text_hash`.
+  - `bytes/`: byte primitives (`bytes`, section 4.1), `sha256`, and `word_hash`, the hash of definitions (section 4.1).
   - `storage/`: module files (section 4): `files` (a package folder as texts), `store` (the one write path), `nodes` and `node_writer` (what hashing walks), `file_layout`, `hashes` (4.1), `renumber` (how text keeps its ids), `conflicts` (git's markers), `interim_hashes`.
   - `elaborate/`: names and types, from the written tree to the stored tree (sections 5 and 6): `elaborate` (`elaborate_package`), `declare`, `infer`, `settle`, `state`, `world`, `read`, `types`, `builtin_keys`, `patterns` (exhaustiveness), `purity`, `trivial` (functions that only build a value).
   - `print/`: the printer of section 2.10: `print`, `expressions`, `settings`, `sugar_readers`, `layout`, and its tests.
