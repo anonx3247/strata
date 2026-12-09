@@ -6,39 +6,60 @@
 <nav class="sidebar"></nav>
 <article>
 <h1>Contracts and laws</h1>
-<p class="todo">[YOU: contracts: what a type promises; impls keep the promise]</p>
-<h2>Contracts and impls</h2>
-<p class="todo">[YOU: methods, default methods, impls, bounds]</p>
-<pre class="strata">contract Shape {
-  fn area(self) -&gt; Int
-  fn describe(self, _prefix: String) -&gt; String {
-    f&quot;{_prefix} of area {self.area()}&quot;
+<p>A contract is a promise to other sections of code that a particular type implements certain functions. One way to see it is that the contract is an API, and the laws are the invariant requirements and guarantees of the API.</p>
+
+<h2 id="impls">Contracts and impls</h2>
+<p>These functions, called methods, are called directly on the type. Some can mutate it, some do not.</p>
+<pre class="strata">contract Counter {
+  fn count(self) -&gt; Int
+  fn increment(mut self)
+}
+
+type Clicks = { total: Int }
+
+impl Counter for Clicks {
+  fn count(self) -&gt; Int {
+    self.total
+  }
+  fn increment(mut self) {
+    self.total += 1
   }
 }
 
-impl Shape for Circle {
-  fn area(self) -&gt; Int {
-    3 * self.radius * self.radius
+mut clicks := Clicks { total: 0 }
+mut clicks.increment()
+clicks.count() // 1</pre>
+<aside><b>Note</b> Methods that mutate their object also take a <code>mut</code> marker, just like regular functions, but this one comes before the call. This means we can also see when objects get mutated by methods.</aside>
+<p>A contract allows us to write generics that are bounded by it. This means we can define generics on types whilst writing what we assume the types have in terms of operations that work on them. For example, if I use the <code>Add</code> contract, I can define a generic sum function on a list of values and know that all of the values within this list are summable.</p>
+<pre class="strata">fn sum[T: Add](_values: []T where it.len() &gt; 0) -&gt; T {
+  mut total := _values[0]
+  for value in _values[1..] {
+    total = total + value
+  }
+  total
+}</pre>
+<p>I wouldn't be able to define this otherwise, as the plus operation isn't defined on every type. For example, when adding two records, it isn't clear what that sum should be equal to. But were I to implement the contract for a particular record, then I would be able to use this function for free. And this is what implementations do.</p>
+<pre class="strata">type Money = { cents: Int }
+
+impl Add for Money {
+  fn add(self, other: Money) -&gt; Money {
+    Money { cents: self.cents + other.cents }
   }
 }
 
-fn total[T: Shape](_shapes: []T) -&gt; Int {
-  mut sum := 0
-  for shape in _shapes {
-    sum += shape.area()
-  }
-  sum
+prices := [Money { cents: 250 }, Money { cents: 120 }]
+sum(prices) // Money { cents: 370 }</pre>
+
+<h2 id="laws">Laws</h2>
+<p>Laws, on the other hand, express high-level constraints on the values of the contract. An example of a law could be that addition is associative and that addition is commutative.</p>
+<pre class="strata">contract Add {
+  law associative(a, b, c: Self)
+    holds (a + b) + c == a + (b + c)
+  law commutative(a, b: Self)
+    holds a + b == b + a
+  fn add(self, other: Self) -&gt; Self
 }</pre>
-<p class="muted">draft example, from <code>next/examples/run/traits/main.strata</code></p>
-<h2>Laws</h2>
-<p class="todo">[YOU: a contract states laws every impl must satisfy (stated here, proofs later)]</p>
-<pre class="strata">/// A value with a copy of itself that is the same value.
-contract Copied: Eq {
-  law copy_is_same(value: Self)
-    holds value.copy() == value
-  fn copy(self) -&gt; Self
-}</pre>
-<p class="muted">draft example, from <code>next/examples/laws/impl_proofs.strata</code></p>
+<p>This, for example, is useful for using the sum operation on concurrent tasks, as it means that the order in which the results come does not matter. We will get into the proofs of such laws and how they can be expressed in the <a href="/next/docs/proofs.html">proofs</a> section. But for now, suffice it to say that as long as a law has been proven, we know that it is true from compiler checking across the entire program. And this gives us much stronger guarantees than any tests we could hope for.</p>
 <nav class="pager"></nav>
 </article>
 <nav class="on-this-page"></nav>

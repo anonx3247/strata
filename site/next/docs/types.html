@@ -121,7 +121,8 @@ fn area(s: Shape) -> f64 {
 <aside><b>Note</b> Here <code>Tree</code> has a type parameter <code>T</code>. Generics are covered later, but this means it can be a tree containing values of any type <code>T</code>.</aside>
 
 <h3 id="shared-fields">Shared fields</h3>
-<p class="todo">[YOU: a with clause gives every member the same fields]</p>
+<p>To avoid repetition, you may specify a <code>with</code> clause on a sum, to add a parameter
+to every record in the sum.</p>
 <pre class="strata">type Event =
   | Click { x, y: s32 }
   | Key { code: u32 }
