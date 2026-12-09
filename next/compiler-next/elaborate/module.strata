@@ -120,6 +120,7 @@ use elaborate.state.{
   to_upper_camel,
 }
 use elaborate.declare.{Declared, interface, whole, bodies}
+use elaborate.constants.constant_problems
 
 /// A module being elaborated: its text's tree, its state, the id of each of
 /// its definitions, and what its interfaces gave.
@@ -318,6 +319,10 @@ pub fn elaborate_package(
         mut modules.push(PackageModule { path: work.path, module: work.module })
       }
     }
+  }
+  refused := constant_problems(written, modules, dependencies)
+  if refused.len() > 0 {
+    return refused
   }
   Package { name: written.name, modules }
 }

@@ -1,0 +1,9 @@
+use std.io.Console
+
+let fine: u8 = 200 + 55
+
+let too_big: u8 = 200 + 56
+
+fn main(cap console: Console) {
+  console.print(f"{fine} {too_big}")
+}
