@@ -110,3 +110,31 @@ law fourfold_is_even(n: Int)
 fn main() {
   _ := fourfold(n: 1)
 }
+
+/// A binary tree with no values.
+pub type Shape =
+  | Leaf
+  | Node { left: Shape, right: Shape }
+
+/// Never ends for two nodes: one call takes a part of the first tree and grows the second, the other the reverse.
+pub fn swaps(a: Shape, b: Shape) -> Int {
+  match a {
+    Node { left, .. } => swaps(a: left, b: Node { left: b, right: b }),
+    Leaf => match b {
+      Node { left, .. } => swaps(a: Node { left: a, right: a }, b: left),
+      Leaf => 0,
+    },
+  }
+}
+
+/// Zero: the tree goes down, or stays while the count goes down.
+pub fn counts_down(tree: Shape, n: Int) -> Int {
+  if n > 0 {
+    counts_down(tree, n: n - 1)
+  } else {
+    match tree {
+      Node { left, .. } => counts_down(tree: left, n: 5),
+      Leaf => 0,
+    }
+  }
+}

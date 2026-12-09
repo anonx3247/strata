@@ -1,11 +1,11 @@
-main.ping node 9, termination: unknown: not encoded (`pong` calls back here: no measure is read across functions) (not asked)
+main.ping node 9, termination: refuted [static] when main.ping#1.parameter = 0 (static pass)
 main.ping node 10, ensures: proven if it ends [static] (static pass)
-main.pong node 9, termination: unknown: not encoded (`ping` calls back here: no measure is read across functions) (not asked)
+main.pong node 9, termination: refuted [static] when main.pong#1.parameter = 0 (static pass)
 main.pong node 10, ensures: proven if it ends [static] (static pass)
 main.spin node 22, termination: unknown: not encoded (a `while` with no `decreases`, and no measure found in its condition) (not asked)
 main.spin node 24, ensures: proven if it ends [static] (static pass)
 main.calls_spin node 10, ensures: proven if it ends [static] (static pass)
-main.loops node 10, termination: unknown: not encoded (the measure tried (the first integer parameter) does not go down: write a `decreases`) (static pass)
+main.loops node 10, termination: unknown: not encoded (the measure tried (the sizes of the parameters with parts, then the first integer parameter) does not go down: write a `decreases`) (static pass)
 main.loops node 11, ensures: proven if it ends [static] (static pass)
 main.doubled node 7, ensures says something: says something (full query)
 main.doubled node 13, ensures: proven [static] (static pass)
@@ -22,5 +22,9 @@ main.size_of node 10, ensures says something: says something (full query)
 main.size_of node 18, ensures: proven if it ends [static] (static pass)
 main.absurd node 9, law: proven if it ends [static] (static pass)
 main.fourfold_is_even node 8, law: proven [static] (static pass)
-4 proven, 9 proven if they end, 0 refuted, 0 fuzzed, 5 unknown, 0 failed proofs
-exit 0
+main.swaps node 15, termination: unknown: not encoded (no measure was found: write a `decreases`) (not asked)
+main.swaps node 28, termination: unknown: not encoded (no measure was found: write a `decreases`) (not asked)
+main.counts_down node 13, termination: proven [static] (static pass)
+main.counts_down node 21, termination: proven [static] (static pass)
+6 proven, 9 proven if they end, 2 refuted, 0 fuzzed, 5 unknown, 0 failed proofs
+exit 1
