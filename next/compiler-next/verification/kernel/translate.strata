@@ -4363,7 +4363,7 @@ fn names_local(node: Node, from, to: Int) -> Bool {
 pub fn assert_proven(
   mut t: Translator,
   key: Key,
-  node: Int,
+  node: usize,
 ) -> Theorem ! ProofError {
   outer := begin_reading(mut t)
   result := assert_made(mut t, key, node)
@@ -4377,11 +4377,15 @@ pub fn assert_proven(
 }
 
 /// The definitions the kernel read to prove the assert at `node` of the function `key`.
-pub fn read_for_assert(t: Translator, key: Key, node: Int) -> []Key {
+pub fn read_for_assert(t: Translator, key: Key, node: usize) -> []Key {
   t.read_for.get(f"assert:{key_text(key)}:{node}") or []
 }
 
-fn assert_made(mut t: Translator, key: Key, node: Int) -> Theorem ! ProofError {
+fn assert_made(
+  mut t: Translator,
+  key: Key,
+  node: usize,
+) -> Theorem ! ProofError {
   name := qualified(t, key)
   home := match entry_of(index: t.index, key) {
     Some(FunctionEntry { home: found }) => found,
@@ -4415,7 +4419,7 @@ fn assert_made(mut t: Translator, key: Key, node: Int) -> Theorem ! ProofError {
       found := statement_at(
         node: ExpressionNode(given),
         start: layout.body.to_int(),
-        wanted: node,
+        wanted: node.to_int(),
       ) or {
         return unsupported("an `assert … by` that is not found in its function")
       }
@@ -4522,7 +4526,7 @@ fn assert_made(mut t: Translator, key: Key, node: Int) -> Theorem ! ProofError {
 }
 
 /// The kernel's verdict on the `assert … by proof` at `node` of the function `key`.
-pub fn prove_assert_with(mut t: Translator, key: Key, node: Int) -> Verdict {
+pub fn prove_assert_with(mut t: Translator, key: Key, node: usize) -> Verdict {
   match assert_proven(mut t, key, node) {
     Ok(theorem) => Proven {
       rung: Kernel,

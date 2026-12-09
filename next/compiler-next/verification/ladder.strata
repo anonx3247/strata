@@ -57,7 +57,7 @@ use verification.static.terms.formula_of
 /// How `verify` is asked to prove: the solver's path, a query's budget, the prover's version, and the one rung allowed to decide when `--rung` names one.
 pub type Settings = {
   pub solver: String,
-  pub budget: Int,
+  pub budget: u64,
   pub prover: String,
   pub only: Rung?,
 }
