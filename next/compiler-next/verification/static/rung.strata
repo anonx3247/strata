@@ -349,28 +349,60 @@ fn sum_value(names: []String, form: Sum, world: World) -> Int {
   total
 }
 
-/// The largest constant a form may have for the pass to read it in machine words.
-let LARGEST_CONSTANT: Int = 1180591620717411303424
-
-/// The largest coefficient a form may have for the pass to read it in machine words.
-let LARGEST_COEFFICIENT: Int = 65536
-
-/// Whether a form's numbers are small enough for the pass's machine words: with at most 64 variables, a closed bound stays within 2^77 and a sum the pass makes within 2^120.
-fn form_fits_words(form: Linear) -> Bool {
-  form.constant.abs() <= LARGEST_CONSTANT
-    && form.parts.all(part -> part.coefficient.abs() <= LARGEST_COEFFICIENT)
+/// The largest magnitudes among a formula's numbers: its coefficients and its constants.
+type Magnitudes = {
+  coefficient: Int where it >= 0,
+  constant: Int where it >= 0,
 }
 
-/// Whether every form of a formula fits the pass's machine words.
-fn fits_words(_formula: Formula) -> Bool {
-  match _formula {
-    AtMostZero { form } => form_fits_words(form),
-    IsZero { form } => form_fits_words(form),
-    NotZero { form } => form_fits_words(form),
-    Both { parts } => parts.all(part -> fits_words(part)),
-    Either { parts } => parts.all(part -> fits_words(part)),
-    _ => true,
+/// The largest magnitudes of `magnitudes` and a form's numbers.
+fn form_magnitudes(magnitudes: Magnitudes, form: Linear) -> Magnitudes {
+  mut coefficient := magnitudes.coefficient
+  for part in form.parts {
+    if part.coefficient.abs() > coefficient {
+      coefficient = part.coefficient.abs()
+    }
   }
+  Magnitudes {
+    coefficient,
+    constant: if form.constant.abs() > magnitudes.constant {
+      form.constant.abs()
+    } else {
+      magnitudes.constant
+    },
+  }
+}
+
+/// The largest magnitudes of `magnitudes` and every form of a formula.
+fn formula_magnitudes(magnitudes: Magnitudes, formula: Formula) -> Magnitudes {
+  match formula {
+    AtMostZero { form } => form_magnitudes(magnitudes, form),
+    IsZero { form } => form_magnitudes(magnitudes, form),
+    NotZero { form } => form_magnitudes(magnitudes, form),
+    Both { parts } => all_magnitudes(magnitudes, formulas: parts),
+    Either { parts } => all_magnitudes(magnitudes, formulas: parts),
+    _ => magnitudes,
+  }
+}
+
+/// The largest magnitudes of `magnitudes` and every form of the formulas.
+fn all_magnitudes(magnitudes: Magnitudes, formulas: []Formula) -> Magnitudes {
+  mut most := magnitudes
+  for formula in formulas {
+    most = formula_magnitudes(magnitudes: most, formula)
+  }
+  most
+}
+
+/// The most a sum the pass makes may reach, below the `s128` limit with room to spare.
+let LARGEST_SUM: Int = 1329227995784915872903807060280344576
+
+/// Whether the numbers are small enough for the pass's machine words. With at most 64 variables a closed bound is at most 64 times the largest constant; a form the pass combines has coefficients up to the coefficient plus its square, read against such bounds over at most 192 slots, plus constants up to the coefficient plus two times the largest constant; 2^14 covers 64 * 192 and the constants.
+fn fits_words(magnitudes: Magnitudes) -> Bool {
+  (magnitudes.coefficient * magnitudes.coefficient + magnitudes.coefficient + 2)
+    * (magnitudes.constant + 1)
+    * 16384
+    <= LARGEST_SUM
 }
 
 /// A whole number as a machine word, or None when it does not fit.
@@ -1221,8 +1253,12 @@ pub fn static_answer(facts: []Formula, goal: Formula) -> StaticAnswer {
     + 2 * (choice_count(facts) + choice_count(facts: [negated(goal)]))
   if count > variable_limit()
     || count * count * count * closures > work_limit()
-    || !fits_words(goal)
-    || !facts.all(fact -> fits_words(fact)) {
+    || !fits_words(
+      magnitudes: all_magnitudes(
+        magnitudes: Magnitudes { coefficient: 0, constant: 0 },
+        formulas: facts + [goal],
+      ),
+    ) {
     return PassedUp
   }
   base := gathered(names, facts)
