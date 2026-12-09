@@ -218,7 +218,7 @@ pub fn module_at(
   dependencies: []Package,
   path: ModulePath,
 ) -> PackageModule? {
-  loaded := load_files(files, dependencies) except { return None }
+  loaded := load_files(files, dependencies, settle: true) except { return None }
   for member in loaded.package.modules {
     if member.path == path {
       return member
@@ -233,7 +233,7 @@ pub fn viewed(
   dependencies: []Package,
   path: ModulePath,
 ) -> String? {
-  loaded := load_files(files, dependencies) except { return None }
+  loaded := load_files(files, dependencies, settle: true) except { return None }
   for member in loaded.package.modules {
     if member.path == path {
       return print_module(
@@ -253,7 +253,7 @@ pub fn stored_again(
   path: ModulePath,
 ) -> PackageModule? {
   text := viewed(files, dependencies, path) or { return None }
-  loaded := load_files(files, dependencies) except { return None }
+  loaded := load_files(files, dependencies, settle: true) except { return None }
   planned := plan(
     files,
     changes: [Change { module: path, text, removals: [] }],
@@ -320,7 +320,7 @@ pub fn planned_module(
   dependencies: []Package,
   change: Change,
 ) -> PackageModule? {
-  loaded := load_files(files, dependencies) except { return None }
+  loaded := load_files(files, dependencies, settle: true) except { return None }
   planned := plan(
     files,
     changes: [change],
@@ -342,7 +342,7 @@ pub fn planned_removals(
   dependencies: []Package,
   change: Change,
 ) -> ([]String)? {
-  loaded := load_files(files, dependencies) except { return None }
+  loaded := load_files(files, dependencies, settle: true) except { return None }
   match plan(
     files,
     changes: [change],

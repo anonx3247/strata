@@ -1,0 +1,97 @@
+//! Small records held inline (SPEC.md 10.2): a record whose fields are plain scalars that fit one word has no block. It is built, read, changed in place, matched, compared, hashed, ordered and shown as any record; one a sum holds keeps its block and tag.
+
+use std.io.Console
+
+type Point = { x: s32, y: s32 }
+
+type Color =
+  | Red
+  | Green
+
+type Cell = { at: Point, color: Color, lit: Bool, weight: u8 }
+
+type Grid = { name: String, corner: Point, cells: []Cell }
+
+type Probe = { reading: f64 }
+
+type Spot = { place: Point }
+
+type Found = Spot? | Spot
+
+contract Area {
+  fn area(self) -> s64
+}
+
+type Square = { side: u16, depth: u16 }
+
+impl Area for Square {
+  fn area(self) -> s64 {
+    s64(self.side) * s64(self.side)
+  }
+}
+
+fn moved(_point: Point, step: s32) -> Point {
+  Point { x: _point.x + step, y: _point.y - step }
+}
+
+fn shift(mut _point: Point) {
+  _point.x += 10
+}
+
+fn bump(mut _value: s32) {
+  _value += 1
+}
+
+fn total(shapes: []Area) -> s64 {
+  mut sum: s64 = 0
+  for shape in shapes {
+    sum += shape.area()
+  }
+  sum
+}
+
+fn where_(_found: Found) -> String {
+  match _found {
+    Some(spot) => f"some {spot.place.y}",
+    None => "none",
+    spot: Spot => f"spot {spot.place.x} {spot.place.y}",
+  }
+}
+
+fn main(cap console: Console) {
+  mut point := Point { x: -3, y: 70000 }
+  console.print(f"{point.x} {point.y}")
+  point.y = -5
+  shift(mut point)
+  bump(mut point.x)
+  console.print(f"{point.x} {point.y} {moved(point, step: 2)}")
+  copy := Point { ...point, y: 9 }
+  console.print(f"{copy == point} {copy == Point { x: 8, y: 9 }}")
+  match copy {
+    { x, y } => console.print(f"{x + y}"),
+  }
+  mut cell := Cell { at: point, color: if point.x > 100 { Red } else { Green }, lit: true, weight: 200 }
+  cell.at.y = 42
+  cell.weight = cell.weight.wrapping_add(100)
+  console.print(f"{cell}")
+  mut grid := Grid { name: "g", corner: copy, cells: [cell, cell] }
+  grid.corner.x = -1
+  bump(mut grid.corner.y)
+  console.print(f"{grid.corner} {grid.cells.len()} {grid.cells[1].at}")
+  points := [Point { x: 2, y: 1 }, Point { x: 1, y: 5 }, Point { x: 1, y: 2 }]
+  console.print(f"{points}")
+  seen := Set { point, copy, point }
+  console.print(f"{seen.len()} {seen.contains(copy)}")
+  maybe: Point? = Some(point)
+  match maybe {
+    Some(Point { x, .. }) => console.print(f"some {x}"),
+    None => console.print("none"),
+  }
+  probe := Probe { reading: 2.5 }
+  console.print(f"{probe.reading * 2.0}")
+  nothing: Spot? = None
+  console.print(
+    where_(Spot { place: point }) + " " + where_(Some(Spot { place: copy })) + " " + where_(nothing),
+  )
+  console.print(f"{total(shapes: [Square { side: 3, depth: 1 }, Square { side: 4, depth: 2 }])}")
+}

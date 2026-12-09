@@ -205,6 +205,8 @@ use syntax.written.{
 }
 use elaborate.world.{
   Type,
+  named_capability,
+  contract_under_capability,
   TypeNamed,
   TypeRecord,
   TypeTuple,
@@ -4137,23 +4139,11 @@ pub fn is_capability(state: State, declared: Type) -> Bool {
           argument -> is_capability(state, declared: argument),
         )
       }
-      if under_capability(state, key) {
-        return true
-      }
-      for implementation in state.world.impls {
-        match implementation.contract_ {
-          Some(implemented) => if under_capability(state, key: implemented) {
-            match implementation.target {
-              TypeNamed { key: target_key, .. } => if target_key == key {
-                return true
-              },
-              _ => (),
-            }
-          },
-          None => (),
-        }
-      }
-      false
+      named_capability(
+        world: state.world,
+        capability: state.core.capability,
+        key,
+      )
     },
     TypeRecord { fields, .. } => fields.len() > 0
       && fields.all(field -> is_capability(state, declared: field.type_)),
@@ -4166,26 +4156,11 @@ pub fn is_capability(state: State, declared: Type) -> Bool {
 
 /// Whether a contract is core's `Capability` or under it.
 pub fn under_capability(state: State, key: Key) -> Bool {
-  mut above := [key]
-  mut place: usize = 0
-  while place < above.len() {
-    current := above.get(place) or key
-    if current == state.core.capability {
-      return true
-    }
-    match state.world.contracts.get(current) {
-      Some(info) => {
-        for parent in info.supercontracts {
-          if !above.contains(parent.contract_) {
-            mut above.push(parent.contract_)
-          }
-        }
-      },
-      None => (),
-    }
-    place += 1
-  }
-  false
+  contract_under_capability(
+    world: state.world,
+    capability: state.core.capability,
+    key,
+  )
 }
 
 /// SPEC.md 2.6: which parameter each written argument is for, read from the

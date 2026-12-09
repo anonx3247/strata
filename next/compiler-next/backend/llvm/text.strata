@@ -613,7 +613,7 @@ fn function_lines(
   put_line(mut out, line: "")
 }
 
-/// The count operations, in the program's own module so that a call of one is cheap (in line they would make the module half as large again for clang): a word that is no block's address (odd, or below the first block's) is left alone; a count above 0 gets one more holder, and a count above 1 one fewer, there and then; a word read out of a block held once is taken out of it, and gets a holder otherwise; anything else (the last holder, a block never freed, a freed block) is the runtime's or the type's release routine's.
+/// The count operations, in the program's own module so that a call of one is cheap (in line they would make the module half as large again for clang): a word that is no block's address (odd, or below the first block's) is left alone; a count above 0 gets one more holder, and a count above 1 one fewer, there and then; a word read out of a block held once is taken out of it, and gets a holder otherwise; a block never counted (count -1: static, frozen, an arena's) is left alone; anything else (the last holder, a shared block, a freed block) is the runtime's or the type's release routine's.
 fn count_lines() -> []String {
   [
     "define internal void @strata.dup(i64 %v) noinline {",
@@ -633,6 +633,9 @@ fn count_lines() -> []String {
     "  store i64 %next, ptr %p",
     "  br label %done",
     "other:",
+    "  %never = icmp eq i64 %count, -1",
+    "  br i1 %never, label %done, label %runtime",
+    "runtime:",
     "  call void @strata_dup(i64 %v)",
     "  br label %done",
     "done:",
@@ -677,6 +680,9 @@ fn count_lines() -> []String {
     "  store i64 %next, ptr %p",
     "  br label %done",
     "other:",
+    "  %never = icmp eq i64 %count, -1",
+    "  br i1 %never, label %done, label %last",
+    "last:",
     "  %ignored = call i64 %release(i64 %v)",
     "  br label %done",
     "done:",

@@ -6,7 +6,7 @@ use std.process.Process
 use foreign.binding.{file_name, header_binding, write_binding_package}
 use command.line.{Options, mistaken}
 
-/// Writes the binding of the header `options.folder`: printed, to the file `-o` names, or as the package `--package` names (its strata.toml and its root module).
+/// Writes the binding of the header `options.folder` (a file, or system headers separated by `,`): printed, to the file `-o` names, or as the package `--package` names (its strata.toml and its root module).
 pub fn command(
   options: Options,
   cap console: Console,
@@ -14,18 +14,38 @@ pub fn command(
   cap process: Process,
 ) -> Int {
   header := options.folder
-  library := options.values.get("--library") or file_name(header).replace(
+  first := header.split(",").get(0) or header
+  library := options.values.get("--library") or file_name(first).replace(
     old_: ".h",
     new: "",
   )
+  local := disk.exists(first)
+  notes := match options.values.get("--notes") {
+    Some(path) => disk.read(path) except problem {
+      return mistaken(
+        messages: [f"next: {path} can't be read: {problem.message}"],
+        cap console,
+      )
+    },
+    None => "",
+  }
   text := header_binding(
-    header: file_name(header),
-    folder: header.slice(
-      from: 0,
-      to: header.byte_len() - file_name(header).byte_len(),
-    )
-      + ".",
+    header: if local {
+      file_name(header)
+    } else {
+      header
+    },
+    folder: if local {
+      header.slice(
+        from: 0,
+        to: header.byte_len() - file_name(header).byte_len(),
+      )
+        + "."
+    } else {
+      "."
+    },
     library,
+    notes,
     cap disk,
     cap process,
   ) except problem {
