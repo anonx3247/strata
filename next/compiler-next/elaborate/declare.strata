@@ -1411,7 +1411,7 @@ fn field_node(mut state: State, field: WrittenField, id: Id) -> Field {
     report(
       mut state,
       position: field.position,
-      message: f"`{field.name}` holds a `Type`, `Field` or `Kind`, a value only while compiling (SPEC.md 6.7): a type of the program can't hold one",
+      message: f"`{field.name}` holds a `Type`, `Field`, `Kind` or `Key`, a value only while compiling (SPEC.md 6.7): a type of the program can't hold one",
     )
   }
   default: Expression? = match field.default {

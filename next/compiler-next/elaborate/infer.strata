@@ -589,7 +589,7 @@ fn named(_key: Key) -> Type {
   TypeNamed { key: _key, arguments: [] }
 }
 
-/// Whether values of a type exist only while compiling (SPEC.md 6.7): core's `Type`, `TypeView`, `Kind` and `Field`, or a type that holds one.
+/// Whether values of a type exist only while compiling (SPEC.md 6.7, 12.10): core's `Type`, `TypeView`, `Kind`, `Field` and `Key`, or a type that holds one.
 pub fn compile_time_only(state: State, declared: Type) -> Bool {
   match top(state, declared) {
     TypeNamed { key, arguments } => [
@@ -599,6 +599,7 @@ pub fn compile_time_only(state: State, declared: Type) -> Bool {
       state.core.type_field,
       state.core.record_kind,
       state.core.sum_kind,
+      state.core.key_type,
     ].contains(key)
       || arguments.any(
         argument -> compile_time_only(state, declared: argument),
@@ -3322,7 +3323,8 @@ fn field_access(
       }
       bounded
     },
-    TypeNamed { key, arguments } => if key == state.core.type_of_types {
+    TypeNamed { key, arguments } => if key == state.core.type_of_types
+      || key == state.core.type_field && name == "key" {
       named(state.core.type_view)
     } else {
       TypeNamed { key, arguments }
@@ -5829,6 +5831,13 @@ fn display(
     Some(operand) => operand.type_,
     None => unit(),
   }
+  if compile_time_only(state, declared: subject) {
+    return refuse(
+      mut state,
+      position,
+      message: "a `Type`, `Field`, `Kind` or `Key` is a value only while compiling (SPEC.md 6.7): it can't be printed; print what it folds to, such as `t.name`",
+    )
+  }
   match top(state, declared: subject) {
     TypeGeneric { .. } => return operator_call(
       mut state,
@@ -6869,7 +6878,7 @@ fn statement_node(mut state: State, written: WrittenStatement) -> Statement {
         report(
           mut state,
           position: pattern.position,
-          message: "a `Type`, `Field` or `Kind` is a value only while compiling (SPEC.md 6.7): a variable that changes can't hold one",
+          message: "a `Type`, `Field`, `Kind` or `Key` is a value only while compiling (SPEC.md 6.7): a variable that changes can't hold one",
         )
       }
       owned_copied(mut state, value)

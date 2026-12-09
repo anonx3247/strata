@@ -1,0 +1,45 @@
+//! Keys while compiling (SPEC.md 12.10): `t.key` on a `Type` and `f.key` on a `Field` read from a type, compared and folded to what run-time code keeps.
+
+use std.io.Console
+
+type Point = { x: Int, y: Int }
+
+type Other = { x: Int }
+
+let SAME_TYPE: Bool = same_key(a: Point, b: Point)
+
+let OTHER_TYPE: Bool = same_key(a: Point, b: Other)
+
+let FIELDS_APART: Bool = fields_apart(t: Point)
+
+let HOME: String = home(t: Point)
+
+/// Whether two types are the same definition.
+fn same_key(a, b: Type) -> Bool {
+  a.key == b.key
+}
+
+/// Whether a record's first two fields have different keys.
+fn fields_apart(t: Type) -> Bool {
+  match (t.fields.get(0), t.fields.get(1)) {
+    (Some(first), Some(second)) => first.key != second.key,
+    _ => false,
+  }
+}
+
+/// The package and module path a type's key names.
+fn home(t: Type) -> String {
+  mut out := t.key.module.package
+  for part in t.key.module.path {
+    out = out + "." + part
+  }
+  out
+}
+
+fn main(cap console: Console) {
+  console.print(f"same type: {SAME_TYPE}")
+  console.print(f"other type: {OTHER_TYPE}")
+  console.print(f"fields apart: {FIELDS_APART}")
+  console.print(f"home: {HOME}")
+  console.print(f"run time: {home(t: Other)}")
+}

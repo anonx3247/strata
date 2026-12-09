@@ -1660,10 +1660,10 @@ type Patch[T: Record] = {
   - **A type is read through a value** (user, 2026-12-09). `Point.x` written on a type name is always a key path (section 12.10), and no field name is reserved. A type's `name`, `parameters`, `kind` and `fields` are read on a value of type `Type`: `t := Point; t.fields`, or a parameter `t: Type`. Core has no function over a type such as `fields(T)` (user, 2026-12-09): `T.fields` is a key path when `T` names a record with a field `fields`, so a type is read through a value.
 - **`Where[T]`**, a predicate as a value: `where e` is a predicate over `it`, its one variable, whose type comes from the expected `Where[T]` (`mask: Where[Vec3] = where it.x > threshold`); with no expected type it is an error. It captures as a lambda does (section 6.12): values, read when it is made. It keeps its expression, so the checker and `verify` read it as they read a refinement, and `xs.filter(mask)` can give `List[Vec3 where it.x > threshold]`. A function that takes a predicate may take a `Where[T]` or a function.
 - **Type functions** compute types with the full language evaluated while compiling, `where` predicates over a type's fields included, so `Patch[T]` and representation types (`simd.ROA[[..]Vec3]`: a type with a column per field, section 12.13) are type functions.
-- **Keys and hashes while compiling**. There is no `key_of` (user, 2026-12-09): a key is read on a value known while compiling, as `name` and `fields` are: `t.key` on a `Type` (`t := Point; t.key`; a type or atom declared in a sum included), `f.key` on a `Field`. `interface_hash(x)`, `code_hash(x)` and `text_hash(x)` give a definition's hashes (section 4.1). Each is evaluated while compiling and gives a constant that run-time code may use. Applied to anything without an id (a local, an expression), it is an error where it is written.
-  - A key is stable through edits and renames, so it refers to the same definition in the proof kernel (section 8), in derived code and in stored data, one to one.
-  - Reading a hash makes that definition a dependency of the reader, so a change to it is seen through the reader's stamp. A definition can't read the hash of itself or of a definition that depends on it.
+- **Keys while compiling**. There is no `key_of` (user, 2026-12-09): a key is read on a value known while compiling, as `name` and `fields` are: `t.key` on a `Type` (`t := Point; t.key`; a type or atom declared in a sum included), `f.key` on a `Field` read from a type. A `Field` a program builds (`Field { name, type_, public }` in a type function) has no key until its type is made: `.key` on it is refused where it is written.
+  - A key refers to the same definition in the proof kernel (section 8) and in derived code, one to one. Like `Type`, a `Key` exists only while compiling (user, 2026-12-09): run-time code keeps what a key folds to (whether two keys are equal, a module's name), never the key.
   - `Key` is a core type with `Eq` and `Hash` (section 12).
+  - **Hashes are not offered to programs** (user, 2026-12-09). A definition's `interface_hash`, `code_hash` and `text_hash` (section 4.1) are the compiler's own: the proof cache, stamps, certificates and breaking-change detection read them; no program does.
 
 ### 6.8 Errors
 
@@ -1739,11 +1739,6 @@ law ids_one_to_one(a: Definition, b: Definition)
 law sum_members_disjoint(s: SumType where stored(it), a: Type, b: Type, i: u32, j: u32)
   requires i != j && member(s, i) == a && member(s, j) == b && !(is_error(a) && is_error(b))
   holds disjoint(a, b)
-
-// a hash read while compiling is the hash the definition has
-law hash_read_is_current(reader: Definition, d: Definition)
-  requires reads_hash(reader, d)
-  holds hash_read(reader, d) == code_hash(d) && depends_on(reader, d)
 
 // every capability parameter is used, itself or through a callee
 law capabilities_used(f: Function, p: Parameter where it.mode == Capability)
@@ -2912,7 +2907,7 @@ law cstrings_hold_no_nul(d: Definition, call: NodeIndex, i: u32)
 | `channel` | `channel`, `Sender`, `Receiver`, `NoReceiver`, `Reply` |
 | `resource` | `Resource`, `Capability` |
 | `memory` | `Ref`, `Weak`, `Owned`, `Atomic`, `Mutex`, `same` (section 12.9) |
-| `keys` | `Key`, the hashes, `KeyPath` (section 12.10) |
+| `keys` | `Key`, `ModulePath`, `Id`, `KeyPath` (section 12.10) |
 | `foreign` | `Ptr`, `CString`, `Machine`, `ForeignError` (section 12.11) |
 | `simd` | `Vector`, `width`, `Chunk`, `chunks`, `Lanes`, `ROA`, and the functions across lanes (section 12.13) |
 | `runtime` | the C runtime's declarations (section 12.12); never bare |
@@ -3029,7 +3024,7 @@ contract Hash: Eq {
 
 ### 12.10 Keys and compile time
 
-- `Key` (section 3.1) has `Eq` and `Hash`. A `Type` or `Field` value reads its key as `t.key`; `interface_hash(x)`, `code_hash(x)` and `text_hash(x)` its hashes, at compile time (section 6.7).
+- `Key` (section 3.1) has `Eq` and `Hash`, and exists only while compiling. A `Type` value reads its key as `t.key`, a `Field` read from a type as `f.key` (section 6.7). Hashes are the compiler's own, not offered to programs.
 - `KeyPath[R, T] = { pub name: String, pub get: (R) -> T }` is what `R.field` gives (section 5.5).
 
 ### 12.11 Foreign values

@@ -930,27 +930,6 @@ law sum_members_disjoint(
       && is_error(packages: dependencies + [stored], declared: second))
   holds disjoint(packages: dependencies + [stored], first, second)
 
-/// The hash of another definition that a definition read while it was compiled (SPEC.md 6.7, 12.10), when it read one.
-pub fn hash_read(packages: []Package, reader, read: Key) -> String? {
-  ?hash_read
-}
-
-/// The code hash a definition has, as text.
-pub fn current_code_hash(packages: []Package, key: Key) -> String {
-  ?current_code_hash
-}
-
-/// Whether a definition's check depends on another's body (SPEC.md 4.7).
-pub fn depends_on(packages: []Package, reader, read: Key) -> Bool {
-  ?depends_on
-}
-
-/// SPEC.md 6.12 `hash_read_is_current`: a hash read while compiling is the hash the definition has, and the reader depends on it.
-law hash_read_is_current(packages: []Package, reader, read: Key, hash: String)
-  requires hash_read(packages, reader, read) == Some(hash)
-  holds hash == current_code_hash(packages, key: read)
-    && depends_on(packages, reader, read)
-
 /// Whether what `elaborate` gives for a package keeps the laws: true when it
 /// gives problems, since nothing is stored then.
 pub fn elaborated_keeps_laws(

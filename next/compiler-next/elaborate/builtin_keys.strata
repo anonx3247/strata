@@ -43,6 +43,8 @@ pub type CoreKeys = {
   /// `Record` and `Sum`: what a type function's value makes; `Record` is also the kind bound `T: Record`.
   pub record_kind: Key,
   pub sum_kind: Key,
+  /// `Key`: what `t.key` and `f.key` read (SPEC.md 12.10), a value only while compiling as `Type` is.
+  pub key_type: Key,
   pub never: Key,
   pub bool: Key,
   pub true_atom: Key,
@@ -272,6 +274,7 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
     mut missing,
   )
   sum_kind := lookup(world: _world, module: "types", name: "Sum", mut missing)
+  key_type := lookup(world: _world, module: "keys", name: "Key", mut missing)
   never := lookup(world: _world, module: "types", name: "Never", mut missing)
   bool := lookup(world: _world, module: "types", name: "Bool", mut missing)
   true_atom := lookup(world: _world, module: "types", name: "True", mut missing)
@@ -499,6 +502,7 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
     type_field,
     record_kind,
     sum_kind,
+    key_type,
     never,
     bool,
     true_atom,

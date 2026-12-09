@@ -70,7 +70,6 @@ type Limit = { most: s128 }
 /// One part of a choice, kept with its negation: a part is ruled out when its negation is proven.
 type Branch = { part: Placed, negation: Placed }
 
-
 /// The form of a whole number.
 pub fn number(_value: Int) -> Linear {
   Linear { constant: _value, parts: [] }
@@ -377,7 +376,7 @@ fn fits_words(_formula: Formula) -> Bool {
 /// A whole number as a machine word, or None when it does not fit.
 fn word_of(_value: Int) -> s128? {
   match s128(_value) {
-    Ok(word) => Some(word),
+    Ok(word) => word,
     Err(_) => None,
   }
 }
@@ -432,7 +431,10 @@ fn placed_negated(_formula: Placed) -> Placed {
   match _formula {
     PlacedTruth { value } => PlacedTruth { value: !value },
     PlacedAtMostZero { sum } => PlacedAtMostZero {
-      sum: sum_plus(left: sum_scaled(form: sum, times: -1), right: sum_number(1)),
+      sum: sum_plus(
+        left: sum_scaled(form: sum, times: -1),
+        right: sum_number(1),
+      ),
     },
     PlacedIsZero { sum } => PlacedNotZero { sum },
     PlacedNotZero { sum } => PlacedIsZero { sum },
@@ -523,9 +525,9 @@ fn nothing_known(_names: []String) -> Known {
       below_words := column == 0 && row != 0 && is_length(_names[row])
       mut bound.push(Limit {
         most: if below_words {
-          s128(18446744073709551615)
+          18446744073709551615
         } else {
-          s128(0)
+          0
         },
       })
       mut has.push(
@@ -569,7 +571,8 @@ fn with_difference(known: Known, high, low: usize, limit: s128) -> Known
 fn tightened(known: Known, high, low: usize, limit: s128) -> Known
   requires high < known.names.len() && low < known.names.len() {
   count := known.names.len()
-  if count * count > known.bound.len() || count * count > known.has.len()
+  if count * count > known.bound.len()
+    || count * count > known.has.len()
     || known.contradiction {
     return known
   }
@@ -791,8 +794,10 @@ fn closed(_known: Known) -> Known {
 /// The most a variable may be.
 fn upper_bound(known: Known, place: usize) -> s128? {
   at := place * known.names.len()
-  if place < known.names.len() && at < known.has.len()
-    && at < known.bound.len() && known.has[at] {
+  if place < known.names.len()
+    && at < known.has.len()
+    && at < known.bound.len()
+    && known.has[at] {
     known.bound[at].most
   } else {
     None
@@ -801,8 +806,10 @@ fn upper_bound(known: Known, place: usize) -> s128? {
 
 /// The least a variable may be.
 fn lower_bound(known: Known, place: usize) -> s128? {
-  if place < known.names.len() && place < known.has.len()
-    && place < known.bound.len() && known.has[place] {
+  if place < known.names.len()
+    && place < known.has.len()
+    && place < known.bound.len()
+    && known.has[place] {
     0 - known.bound[place].most
   } else {
     None
@@ -908,9 +915,9 @@ fn pairing_limit() -> Int {
 /// The bound a range gives `coefficient` times the variable at `place`: its upper end times a positive coefficient, its lower end times a negative one.
 fn slot_upper(known: Known, place: usize, coefficient: s128) -> s128? {
   if coefficient > 0 {
-    Some(coefficient * upper_bound(known, place)?)
+    coefficient * upper_bound(known, place)?
   } else {
-    Some(coefficient * lower_bound(known, place)?)
+    coefficient * lower_bound(known, place)?
   }
 }
 
@@ -924,14 +931,19 @@ fn difference_bounded(
   mut open := false
   mut slots: usize = 0
   mut low_place: usize = 0
-  mut low_coefficient := s128(0)
+  mut low_coefficient: s128 = 0
   mut high_place: usize = 0
-  mut high_coefficient := s128(0)
+  mut high_coefficient: s128 = 0
   mut i: usize = 0
   mut j: usize = 0
   mut k: usize = 0
   while i < goal.slots.len() || j < first.slots.len() || k < second.slots.len()
-    decreases goal.slots.len() - i + first.slots.len() - j + second.slots.len() - k {
+    decreases goal.slots.len() -
+      i
+      + first.slots.len() -
+      j
+      + second.slots.len() -
+      k {
     mut place: usize = 0
     mut found := false
     if i < goal.slots.len() {
@@ -945,7 +957,7 @@ fn difference_bounded(
     if k < second.slots.len() && (!found || second.slots[k].place < place) {
       place = second.slots[k].place
     }
-    mut coefficient := s128(0)
+    mut coefficient: s128 = 0
     if i < goal.slots.len() && goal.slots[i].place == place {
       coefficient += goal.slots[i].coefficient
       i += 1
@@ -992,7 +1004,9 @@ fn difference_bounded(
   } else {
     high_place * count + low_place
   }
-  if low_place >= count || high_place >= count || at >= known.has.len()
+  if low_place >= count
+    || high_place >= count
+    || at >= known.has.len()
     || at >= known.bound.len() {
     return false
   }
@@ -1006,7 +1020,13 @@ fn difference_bounded(
 /// Whether what is known gives `form <= 0`: by ranges and differences, or after taking away a multiple of one known form, or two known forms.
 fn proves_at_most_zero(known: Known, form: Sum) -> Bool {
   nothing := sum_number(0)
-  if difference_bounded(known, goal: form, first: nothing, second: nothing, times: 1) {
+  if difference_bounded(
+    known,
+    goal: form,
+    first: nothing,
+    second: nothing,
+    times: 1,
+  ) {
     return true
   }
   for fact in known.forms {
@@ -1045,19 +1065,25 @@ fn proves_placed(known: Known, formula: Placed) -> Bool {
       && proves_at_most_zero(known, form: sum_scaled(form: sum, times: -1)),
     PlacedNotZero { sum } => {
       opposite := sum_scaled(form: sum, times: -1)
-      proves_at_most_zero(known, form: sum_plus(left: sum, right: sum_number(1)))
+      proves_at_most_zero(
+        known,
+        form: sum_plus(left: sum, right: sum_number(1)),
+      )
         || proves_at_most_zero(
           known,
           form: sum_plus(left: opposite, right: sum_number(1)),
         )
         || known.nonzero.any(other -> other == sum || other == opposite)
     },
-    PlacedFlag { variable: name, value } => known.flags.get(name) == Some(value),
+    PlacedFlag { variable: name, value } => known.flags.get(name)
+      == Some(value),
     PlacedMadeBy { variable: name, variants, among } => {
       possible := known.makers.get(name) or among
       possible.all(variant -> variants.contains(variant))
     },
-    PlacedBoth { parts } => parts.all(part -> proves_placed(known, formula: part)),
+    PlacedBoth { parts } => parts.all(
+      part -> proves_placed(known, formula: part),
+    ),
     PlacedEither { parts } => parts.any(
       part -> proves_placed(known, formula: part),
     ),

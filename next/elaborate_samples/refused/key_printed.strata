@@ -1,0 +1,7 @@
+// expect: it can't be printed
+type Point = { x: Int }
+
+fn main() {
+  t := Point
+  _ := f"{t.key}"
+}
