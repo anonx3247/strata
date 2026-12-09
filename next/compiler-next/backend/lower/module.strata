@@ -238,6 +238,7 @@ use stored.evaluate.{
   is_refused,
   unevaluated_text,
   Value as KnownValue,
+  optional_value,
   Known,
   evaluate_known,
   matched_known,
@@ -8277,7 +8278,7 @@ fn lower_match(
 ) -> ValueIndex {
   match subject.form {
     Local { binder } => match l.bindings.get(binder) {
-      Some(given) => {
+      Some(given) => if !l.known.contains(binder) {
         return lower_member_match(mut l, mut f, subject, name, given, arms)
       },
       None => (),
@@ -9493,6 +9494,32 @@ fn find_olds(node: Node, start: usize, mut found: []OldValue) {
   }
 }
 
+/// The values of a function's optional value parameters (`size: usize?`, SPEC.md 6.7), known while compiling: `Some(n)` for an argument `n`, `None` for one left out. Its own type parameters are the last of the layout's.
+fn know_optional_values(
+  mut l: Lowering,
+  layout: FunctionLayout,
+  interface: Interface,
+) {
+  own := interface.type_parameters.len()
+  if own > layout.type_parameters.len() {
+    return
+  }
+  first := layout.type_parameters.len() - own
+  mut position: usize = 0
+  for parameter in interface.type_parameters {
+    node := layout.type_parameters.get(first + position) or 0
+    position += 1
+    match optional_value(
+      index: l.index,
+      parameter,
+      argument: l.bindings.get(node),
+    ) {
+      Some(known) => mut l.known.insert(key: node, value: known),
+      None => {},
+    }
+  }
+}
+
 /// A function compiled for its instance's type arguments: its `requires` and its parameters' refinements checked on entry (SPEC.md 7.6: at the call, after the arguments are evaluated), its `ensures` before it returns. An unchecked instance leaves the checks on entry out: the calls that reach it proved them.
 fn lower_function_instance(mut l: Lowering, instance: Instance) {
   enter(mut l, instance)
@@ -9516,6 +9543,7 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
     )
     position += 1
   }
+  know_optional_values(mut l, layout, interface)
   match instance.home.top.form {
     Impl { target, .. } => {
       l.self_type = without_names(

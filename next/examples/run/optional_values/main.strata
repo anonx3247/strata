@@ -1,0 +1,33 @@
+//! Optional value parameters (SPEC.md 6.7): left out, or given a value.
+
+use std.io.Console
+
+/// A box that may know a size while compiling.
+type Sized[T, size: usize?] = { item: T }
+
+/// The size its type gives, or 0.
+fn size_of[T, size: usize?](sized: Sized[T, size]) -> usize {
+  _ := sized
+  match size {
+    Some(n) => n,
+    None => 0,
+  }
+}
+
+/// A count fixed by the type, or held in a field when the type leaves it out.
+type Counted[size: usize?] = match size {
+  Some(_) => Record { fields: [] },
+  None => Record {
+    fields: [Field { name: "count", type_: usize, public: true }],
+  },
+}
+
+fn main(cap console: Console) {
+  open: Sized[s64] = Sized { item: 1 }
+  four: Sized[s64, 4] = Sized { item: 2 }
+  console.print(f"{size_of(sized: open)} {size_of(sized: four)}")
+  counted: Counted = Counted { count: 3 }
+  fixed: Counted[4] = Counted {}
+  _ := fixed
+  console.print(f"{counted.count}")
+}
