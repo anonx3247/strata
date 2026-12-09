@@ -20,7 +20,7 @@ use syntax.tree.{
 use syntax.program.Package
 use syntax.walk.{Node, DefinitionNode, ExpressionNode}
 use syntax.number.nodes
-use backend.lower.index.head_key
+use stored.index.head_key
 
 /// What is known of one function: whether it is impure by itself, and the
 /// definitions it calls.

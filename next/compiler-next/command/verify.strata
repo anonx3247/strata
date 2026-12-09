@@ -17,7 +17,7 @@ use syntax.tree.{
 use syntax.program.Package
 use command.line as command_line
 use command.edit.json_text
-use backend.lower.index.{name_of, key_text}
+use stored.index.{name_of, key_text}
 use verification.smt.solver.{find_solver, default_budget}
 use verification.smt.terms.script
 use verification.smt.facts.assertions_of

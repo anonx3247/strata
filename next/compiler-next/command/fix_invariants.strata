@@ -70,7 +70,7 @@ use verification.obligation.walk.{
   provable,
   body_start,
 }
-use backend.lower.index.name_of
+use stored.index.name_of
 
 /// A `while` loop of a definition: the index its nodes start at in the definition, the statement, and the candidates to try. A `loop` has none.
 type Loop = { start: usize, statement: Statement, candidates: []Expression }

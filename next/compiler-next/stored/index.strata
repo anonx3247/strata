@@ -1,4 +1,4 @@
-//! What each key of a program names, for lowering: where each function is, each type's and member's tag, the impls of each contract, and core's definitions the backend itself calls, found by name once, here.
+//! What each key of a stored program names, for lowering and for evaluation while compiling (read by `check` too): where each function is, each type's and member's tag, the impls of each contract, and core's definitions the backend itself calls, found by name once, here.
 
 use syntax.tree.{
   Module,

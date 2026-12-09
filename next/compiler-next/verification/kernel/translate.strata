@@ -105,7 +105,7 @@ use syntax.walk.{
   children,
   size,
 }
-use backend.lower.index.{
+use stored.index.{
   Index,
   FunctionEntry,
   ImplEntry,
@@ -118,7 +118,7 @@ use backend.lower.index.{
   head_key,
   core_key,
 }
-use backend.lower.layout.function_layouts
+use stored.layout.function_layouts
 use verification.kernel.core.{
   Theorem,
   basis_of,
@@ -161,7 +161,7 @@ use verification.kernel.steps.{
   calc_link,
   step_decide,
 }
-use backend.lower.layout.interfaces
+use stored.layout.interfaces
 
 /// A constructor as the translation knows it: its name in the library, its fields' names, and which fields are of the type itself.
 type ConstructorInfo = {

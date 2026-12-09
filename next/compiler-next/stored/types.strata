@@ -24,7 +24,7 @@ use syntax.tree.{
   Hole,
   SelfType,
 }
-use backend.lower.index.{
+use stored.index.{
   Index,
   TypeEntry,
   MemberEntry,
@@ -35,8 +35,8 @@ use backend.lower.index.{
   head_key,
   name_of,
 }
-use backend.lower.layout.type_definition_parameters
-use backend.lower.numbers.IntegerKind
+use stored.layout.type_definition_parameters
+use stored.numbers.IntegerKind
 use syntax.bounds.{Bounds, both, bounds_of}
 
 /// A type without the refinements around it.
