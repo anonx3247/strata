@@ -405,6 +405,8 @@ type Lowering = {
   released: Dict[String, Expression],
   /// The payload types, by `type_key`, whose `Some` is held in a block: some sum of the program holds their `Some` beside another member whose values are blocks.
   boxed: Set[String],
+  /// The first type arguments asked of each operation that ignores them, by the operation's key and their counting class (`shared_arguments`).
+  first_arguments: Dict[String, []Expression] = Dict {},
   /// The payload types found so far whose `Some` was held as the pointer itself in a sum beside another member whose values are blocks: lowering runs again with them boxed.
   confused: Set[String],
 }
@@ -1434,11 +1436,107 @@ fn request_function(
   home: Home,
   arguments: []Expression,
 ) -> String {
-  name := routine_name(l, key, arguments)
+  arguments_ := shared_arguments(mut l, key, home, arguments)
+  name := routine_name(l, key, arguments: arguments_)
   request(
     mut l,
-    instance: Instance { name, home, arguments, kind: FunctionInstance },
+    instance: Instance {
+      name,
+      home,
+      arguments: arguments_,
+      kind: FunctionInstance,
+    },
   )
+}
+
+/// The operations of core whose code holds no count operation of their type parameters' values and calls no method of them: a list's `len` and `item`, `empty_list`, `list_of_block`, a dict's and a set's `len`. Their code for one type argument is their code for any other whose values are counted alike (`counting_class`), names of instances aside.
+fn ignores_type_arguments(l: Lowering, key: Key, home: Home) -> Bool {
+  if module_text(home.module) != "core:collections" {
+    return false
+  }
+  name := name_of(index: l.index, key)
+  match home.top.form {
+    Impl { target, .. } => if is_core(
+      l,
+      type_: target,
+      module: "collections",
+      name: "List",
+    ) {
+      ["len", "item"].contains(name)
+    } else {
+      name == "len"
+        && (is_core(l, type_: target, module: "collections", name: "Dict")
+          || is_core(l, type_: target, module: "collections", name: "Set"))
+    },
+    _ => ["empty_list", "list_of_block"].contains(name),
+  }
+}
+
+/// A list's operations of core that move items as words and count them by their release routine alone: `push` and `copied`. Their code for one item type is their code for any other released by the same routine (`counting_class` with `by_release`), names of instances aside.
+fn moves_items_only(l: Lowering, key: Key, home: Home) -> Bool {
+  if module_text(home.module) != "core:collections" {
+    return false
+  }
+  name := name_of(index: l.index, key)
+  match home.top.form {
+    Impl { target, .. } => is_core(
+      l,
+      type_: target,
+      module: "collections",
+      name: "List",
+    )
+      && name == "push",
+    _ => name == "copied",
+  }
+}
+
+/// How a list of types have their values counted, as one name: for each, whether its values are counted, and with `by_release` the routine that releases them.
+fn counting_class(
+  mut l: Lowering,
+  types: []Expression,
+  by_release: Bool,
+) -> String {
+  mut class := ""
+  for type_ in types {
+    class += match kind_of(mut l, given: type_) {
+      Counted { release } => if by_release {
+        release + ";"
+      } else {
+        "c"
+      },
+      Plain => "p",
+    }
+  }
+  class
+}
+
+/// The type arguments an instance is made for. An operation that ignores its type arguments (`ignores_type_arguments`) is made once per counting class of them (`counting_class`), and one that moves items only (`moves_items_only`) once per release routine of its item type, for the first arguments of that class asked.
+fn shared_arguments(
+  mut l: Lowering,
+  key: Key,
+  home: Home,
+  arguments: []Expression,
+) -> []Expression {
+  if arguments.len() == 0 {
+    return arguments
+  }
+  by_release: Bool = if ignores_type_arguments(l, key, home) {
+    false
+  } else if moves_items_only(l, key, home) {
+    true
+  } else {
+    return arguments
+  }
+  class := key_text(key)
+    + "/"
+    + counting_class(mut l, types: arguments, by_release)
+  match l.first_arguments.get(class) {
+    Some(first) => first,
+    None => {
+      mut l.first_arguments.insert(key: class, value: arguments)
+      arguments
+    },
+  }
 }
 
 /// Calls the C function `symbol` with the words `values`; through a helper thread when it `waits` (SPEC.md 9.13), the arguments in a block the caller holds meanwhile.
