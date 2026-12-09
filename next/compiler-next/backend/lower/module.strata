@@ -134,6 +134,7 @@ use backend.mir.{
   Bit,
   well_formed,
   TextAddress,
+  IntegerAddress,
   FunctionAddress,
   WordArithmetic,
   Compare,
@@ -250,6 +251,7 @@ use backend.lower.numbers.{
   integer_kind,
   IntegerKind,
   decimal_of_bytes,
+  integer_of_bytes,
 }
 use backend.lower.types.{
   RecordField,
@@ -374,6 +376,7 @@ type Lowering = {
   routines: []Routine,
   foreign: Dict[String, ForeignFunction],
   texts: []String,
+  integers: []Int,
   requested: Set[String],
   pending: []Instance,
   problems: []Problem,
@@ -838,6 +841,16 @@ fn typed(
 fn text_address(mut l: Lowering, mut f: Frame, text: String) -> ValueIndex {
   mut l.texts.push(text)
   word(b: mut f.builder, operation: TextAddress(l.texts.len() - 1))
+}
+
+/// An `Int` a word can't hold, as the address of its block in the program's data: made once, never freed.
+fn integer_address(
+  mut l: Lowering,
+  mut f: Frame,
+  value: Int where it >= 0,
+) -> ValueIndex {
+  mut l.integers.push(value)
+  word(b: mut f.builder, operation: IntegerAddress(l.integers.len() - 1))
 }
 
 /// Stops the program with a message. The open block goes on, unreachable.
@@ -3667,25 +3680,13 @@ fn lower_form(
           Small(number) => if number < 2305843009213693952 {
             int_constant(mut f, value: number)
           } else {
-            digits := text_address(mut l, mut f, text: f"{number}")
-            parsed := foreign_call(
-              mut l,
-              mut f,
-              symbol: "strata_int_parse",
-              arguments: [digits],
-            )
-            word(b: mut f.builder, operation: Take(parsed))
+            integer_address(mut l, mut f, value: number)
           },
-          Large(bytes) => {
-            digits := text_address(mut l, mut f, text: decimal_of_bytes(bytes))
-            parsed := foreign_call(
-              mut l,
-              mut f,
-              symbol: "strata_int_parse",
-              arguments: [digits],
-            )
-            word(b: mut f.builder, operation: Take(parsed))
-          },
+          Large(bytes) => integer_address(
+            mut l,
+            mut f,
+            value: integer_of_bytes(bytes),
+          ),
         }
       } else {
         match value {
@@ -9431,6 +9432,7 @@ pub fn lower_program(
     routines: [tag_routine()],
     foreign: Dict {},
     texts: [],
+    integers: [],
     requested: Set {},
     pending: [],
     problems: [],
@@ -9478,6 +9480,7 @@ pub fn lower_program(
     functions: l.routines,
     externs: l.foreign.values(),
     texts: l.texts,
+    integers: l.integers,
     entry: "strata$entry",
   }
 }
@@ -9580,6 +9583,7 @@ pub fn lower_tests(
     routines: [tag_routine()],
     foreign: Dict {},
     texts: [],
+    integers: [],
     requested: Set {},
     pending: [],
     problems: [],
@@ -9681,6 +9685,7 @@ pub fn lower_tests(
       functions: l.routines,
       externs: l.foreign.values(),
       texts: l.texts,
+      integers: l.integers,
       entry: "strata$entry",
     },
     tests,

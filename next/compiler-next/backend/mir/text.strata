@@ -19,6 +19,7 @@ use backend.mir.{
   Nothing,
   WordConstant,
   TextAddress,
+  IntegerAddress,
   FunctionAddress,
   WordArithmetic,
   Compare,
@@ -81,6 +82,7 @@ pub fn operation_text(_operation: Operation) -> String {
   match _operation {
     WordConstant(value) => f"WordConstant {value}",
     TextAddress(text) => f"TextAddress {text}",
+    IntegerAddress(integer) => f"IntegerAddress {integer}",
     FunctionAddress(function) => f"FunctionAddress \"{function}\"",
     WordArithmetic { operator, left, right } => f"WordArithmetic {operator.debug()} v{left.value}, v{right.value}",
     Compare { comparison, left, right } => f"Compare {comparison.debug()} v{left.value}, v{right.value}",
@@ -195,6 +197,11 @@ pub fn program_text(_program: Program) -> String {
   mut index := 0
   for text in _program.texts {
     mut lines.push(f"text {index} {text.debug()}")
+    index += 1
+  }
+  index = 0
+  for integer in _program.integers {
+    mut lines.push(f"integer {index} {integer}")
     index += 1
   }
   for declared in _program.externs {
