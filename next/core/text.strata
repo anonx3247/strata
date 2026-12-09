@@ -6,6 +6,7 @@ use runtime.{
   value_of,
   owned_of,
   runtime_fail,
+  runtime_load,
   runtime_load_byte,
   runtime_store_byte,
   runtime_store,
@@ -344,6 +345,11 @@ impl String {
     }
     offset := word_of(_offset)
     value_of(runtime_load_byte(address: bytes_of(self), offset))
+  }
+  /// The eight bytes from an offset, as one word whose lowest byte is the first.
+  pub fn word_at(self, _offset: usize) -> u64
+    requires _offset + 8 <= self.byte_len() {
+    value_of(runtime_load(address: bytes_of(self) + word_of(_offset), offset: 0))
   }
   pub fn bytes(self) -> []u8 {
     mut found: []u8 = []
