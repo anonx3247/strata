@@ -1817,12 +1817,17 @@ type StructWriteBack = {
   type_: Expression,
 }
 
-/// A block of `count` words for the leaves of a C struct, held by the routine.
+/// A block of `count` words for the leaves of a C struct: a plain word, which `free_leaves` frees after the call.
 fn leaves_block(mut l: Lowering, mut f: Frame, count: usize) -> ValueIndex {
-  block := allocate(mut l, mut f, words: count)
-  held := word(b: mut f.builder, operation: Take(block))
-  set_kind(b: mut f.builder, value: held, kind: leaf_kind(mut l))
-  held
+  allocate(mut l, mut f, words: count)
+}
+
+/// Frees the blocks of leaves a call made.
+fn free_leaves(mut l: Lowering, mut f: Frame, blocks: []ValueIndex) {
+  declare_foreign(mut l, symbol: "strata_free", parameters: 1)
+  for block in blocks {
+    _ := foreign_call(mut l, mut f, symbol: "strata_free", arguments: [block])
+  }
 }
 
 /// Calls the extern `symbol` of a package other than core with the words of its parameters (SPEC.md 11.1): a `String` as its bytes' address and length, a `CString` as a NUL-terminated copy (released as any value the call made), an `Option` of a handle as a pointer that may be `NULL`, a `mut` scalar through its slot; then reads the result back: a `CString` copied, a float checked finite, a `Result[T, ForeignError]` built.
@@ -1837,6 +1842,7 @@ fn call_extern(
   mut words: []ValueIndex = []
   mut passings: []CPassing = []
   mut written_back: []StructWriteBack = []
+  mut scratch: []ValueIndex = []
   mut position: usize = 0
   for parameter in parameters {
     given := ValueIndex(position)
@@ -1867,6 +1873,7 @@ fn call_extern(
               next: 0,
             )
             mut words.push(block)
+            mut scratch.push(block)
             mut passings.push(StructThroughPointer(crossed))
             mut written_back.push(StructWriteBack { slot: given, block, type_ })
           },
@@ -1957,6 +1964,7 @@ fn call_extern(
               next: 0,
             )
             mut words.push(block)
+            mut scratch.push(block)
             mut passings.push(StructByValue(crossed))
           },
           None => report(
@@ -2032,6 +2040,7 @@ fn call_extern(
     Some(crossed) => {
       block := leaves_block(mut l, mut f, count: struct_leaves(crossed).len())
       mut words.push(block)
+      mut scratch.push(block)
       block
     },
     None => None,
@@ -2076,9 +2085,12 @@ fn call_extern(
         block,
         next: 0,
       )
+      free_leaves(mut l, mut f, blocks: scratch)
       return record
     },
-    None => {},
+    None => {
+      free_leaves(mut l, mut f, blocks: scratch)
+    },
   }
   float_result := match scalar {
     Some(found) => is_float_scalar(found),
