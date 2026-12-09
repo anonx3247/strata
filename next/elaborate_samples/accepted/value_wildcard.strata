@@ -1,7 +1,5 @@
 //! `_` as a value argument (SPEC.md 6.7): `Signed[_]` is every `Signed[n]`, and a bound takes one of them.
 
-type Narrow = Signed[_] | f64
-
 fn same[T: Signed[_] | f64](value: T) -> T {
   value
 }

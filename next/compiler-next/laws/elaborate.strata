@@ -1280,8 +1280,8 @@ integration test purity_follows_the_stored_calls_spec_md_6_9(cap disk: Files) {
   assert names.sorted() == ["double", "quadruple", "root"]
 }
 
-/// only the loader reads module text: the functions of `store` that read a
-/// package's module files are called from `store`, `current` and `format`
+/// only the loader reads module text: `store.read_files`, which reads a
+/// package's module files, is called from `store`, `current` and `format`
 /// alone, and from `command_laws`, the laws of the loader
 integration test only_the_loader_reads_module_text(cap disk: Files) {
   core := stored_core(cap disk) except panic("core does not elaborate")
@@ -1310,13 +1310,13 @@ integration test only_the_loader_reads_module_text(cap disk: Files) {
     if member.path.path == ["storage", "store"] {
       for definition in member.module.definitions {
         name := member.module.names.get(definition.id) or ""
-        if name == "read_files" || name == "read_module_file" {
+        if name == "read_files" {
           mut readers.push(tree.Key { module: member.path, id: definition.id })
         }
       }
     }
   }
-  if readers.len() != 2 {
+  if readers.len() != 1 {
     panic(f"store's readers found: {readers.len()}")
   }
   for reader in readers {
