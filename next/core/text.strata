@@ -514,11 +514,6 @@ impl String {
   }
 }
 
-/// The integer of a literal's decimal text: what the backend builds a literal past a small word with.
-pub fn literal_int(_digits: String) -> Int {
-  _digits.parse_int() or 0
-}
-
 fn is_space(_byte: s64) -> Bool {
   _byte == 32 || _byte == 9 || _byte == 10 || _byte == 13
 }
