@@ -12,6 +12,7 @@ use runtime.{
   retain,
   release,
   held_once,
+  owned_here,
   runtime_allocate,
   runtime_fail,
   runtime_load,
@@ -268,6 +269,7 @@ fn place_of[T](keys: []T, slots: Buffer[s64], key: T) -> s64 {
 /// A table with a free slot for one more key than `keys`: `table` when under half of it is filled, else a new one of twice the room.
 fn table_with_room[T](keys: []T, table: Buffer[s64]) -> Buffer[s64] {
   if word_of(table) != 0
+    && owned_here(word_of(table))
     && (runtime_load(address: word_of(table), offset: 1) + 1) * 2
       <= runtime_load(address: word_of(table), offset: 0) {
     return table
@@ -296,10 +298,17 @@ impl[T] []T {
       |> value_of
       |> lent
   }
+  /// A copy with an item added at the end.
+  pub fn pushed(self, _item: T) -> []T {
+    mut made := self
+    mut made.push(_item)
+    made
+  }
   /// Adds an item at the end.
   pub fn push(mut self, _item: T) {
     count := self.length
     if count == 0
+      || !owned_here(word_of(self.buffer))
       || runtime_load(address: word_of(self.buffer), offset: 0) != count
       || runtime_load(address: word_of(self.buffer), offset: 1) == count {
       room := if count < 4 {
@@ -1079,6 +1088,18 @@ law insert_then_get[K: Hash, V](d: Dict[K, V], k, other: K, v: V)
 law range_len(a, b: Int)
   requires a <= b
   holds (a..b).len().to_int() == b - a
+
+/// SPEC.md 10.5: a push writes in place only into a buffer the running task owns (`owned_here`); onto a list whose buffer a scope shares with its tasks, or a frozen or static one, it writes into a buffer of its own, and the list it came from keeps its items.
+law push_into_owned_only[T](list: []T, item: T)
+  requires list.len() > 0 && !owned_here(word_of(list.buffer))
+  holds word_of(list.pushed(item).buffer) != word_of(list.buffer)
+    && list.pushed(item).len() == list.len() + 1
+
+/// SPEC.md 10.5: a dict's table is filled in place only when the running task owns it (`owned_here`).
+law table_filled_only_if_owned[K, V](d: Dict[K, V], key: K, value: V)
+  requires word_of(d.table) != 0 && !owned_here(word_of(d.table))
+  holds word_of(d.inserted(key, value).table) != word_of(d.table)
+    || d.contains(key)
 
 /// SPEC.md 12.6, 7.2: a dict's items come in an order that depends on its contents alone: two equal dicts give the same keys, values and items.
 law equal_dicts_same_order[K: Hash, V](a, b: Dict[K, V])
