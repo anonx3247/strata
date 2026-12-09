@@ -812,32 +812,28 @@ fn same_bits(
   whole := integer(terms: mut walk.logic.terms, value: 18446744073709551616)
   half := integer(terms: mut walk.logic.terms, value: 9223372036854775808)
   zero := integer(terms: mut walk.logic.terms, value: 0)
-  kept: Int = if to_signed {
-    apply(
-      terms: mut walk.logic.terms,
-      operator: smt_terms.Less,
-      arguments: [value, half],
-    ) except walk.no
-  } else {
-    apply(
-      terms: mut walk.logic.terms,
-      operator: smt_terms.LessEqual,
-      arguments: [zero, value],
-    ) except walk.no
-  }
-  moved: Int = if to_signed {
-    apply(
-      terms: mut walk.logic.terms,
-      operator: smt_terms.Subtract,
-      arguments: [value, whole],
-    ) except value
-  } else {
-    apply(
-      terms: mut walk.logic.terms,
-      operator: smt_terms.Add,
-      arguments: [value, whole],
-    ) except value
-  }
+  kept := apply(
+    terms: mut walk.logic.terms,
+    operator: if to_signed {
+      smt_terms.Less
+    } else {
+      smt_terms.LessEqual
+    },
+    arguments: if to_signed {
+      [value, half]
+    } else {
+      [zero, value]
+    },
+  ) except walk.no
+  moved := apply(
+    terms: mut walk.logic.terms,
+    operator: if to_signed {
+      smt_terms.Subtract
+    } else {
+      smt_terms.Add
+    },
+    arguments: [value, whole],
+  ) except value
   chosen(mut walk, frame, condition: kept, then: value, otherwise: moved, node)
 }
 
