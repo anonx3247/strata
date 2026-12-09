@@ -6770,7 +6770,12 @@ fn int_of_wide(
     },
     arguments: [high_word],
   )
-  low := numbers_call(mut l, mut f, name: "int_of_unsigned", arguments: [low_word])
+  low := numbers_call(
+    mut l,
+    mut f,
+    name: "int_of_unsigned",
+    arguments: [low_word],
+  )
   places := int_constant(mut f, value: 64)
   raised := numbers_call(
     mut l,
@@ -6790,7 +6795,12 @@ fn wide_of_int(
   signed: Bool,
 ) -> ValueIndex {
   given := kept(mut f, value)
-  low_word := numbers_call(mut l, mut f, name: "int_low_word", arguments: [value])
+  low_word := numbers_call(
+    mut l,
+    mut f,
+    name: "int_low_word",
+    arguments: [value],
+  )
   places := int_constant(mut f, value: 64)
   above := numbers_call(
     mut l,
@@ -6798,7 +6808,12 @@ fn wide_of_int(
     name: "int_shift_right",
     arguments: [value, places],
   )
-  high_word := numbers_call(mut l, mut f, name: "int_low_word", arguments: [above])
+  high_word := numbers_call(
+    mut l,
+    mut f,
+    name: "int_low_word",
+    arguments: [above],
+  )
   high := emit(
     b: mut f.builder,
     gives: Wide,
