@@ -4,6 +4,7 @@
 
 use parallel.spread.spread
 use backend.mir.{
+  Whole,
   BlockIndex,
   ValueIndex,
   SlotIndex,
@@ -1545,9 +1546,10 @@ fn counted_block(
           mut r.instructions.push(instruction)
         }
       },
-      Load { address, offset } => {
+      Load { address, offset, width } => {
         mut r.instructions.push(instruction)
-        if facts.values.contains(own)
+        if width == Whole
+          && facts.values.contains(own)
           && r.held.contains(address)
           && !r.given.contains(address) {
           mut r.parts.insert(key: own, value: Part { block: address, offset })

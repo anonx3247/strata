@@ -155,6 +155,10 @@ use backend.mir.{
   BitWord,
   Load,
   Store,
+  MemoryWidth,
+  Whole,
+  Narrow,
+  Float32,
   Replace,
   PartAddress,
   ReadSlot,
@@ -988,6 +992,91 @@ fn machine_type(l: Lowering, type_: Expression?) -> ValueType {
       Word
     },
     None => Word,
+  }
+}
+
+/// How an array's buffer holds one element: the width a `Load` or `Store` of it moves, and the bytes it takes.
+type PackedElement = { width: MemoryWidth, bytes: usize }
+
+/// How an array holds an integer of a kind: in the fewest of 1, 2, 4, 8 or 16 bytes that hold its width.
+fn packed_integer(kind: IntegerKind) -> PackedElement
+  ensures it.bytes * 8 >= kind.width || kind.width > 128 {
+  if kind.width > 64 {
+    PackedElement { width: Whole, bytes: 16 }
+  } else if kind.width > 32 {
+    PackedElement { width: Whole, bytes: 8 }
+  } else {
+    bits_held: usize = if kind.width <= 8 {
+      8
+    } else if kind.width <= 16 {
+      16
+    } else {
+      32
+    }
+    PackedElement {
+      width: Narrow { size: bits_held, signed: kind.signed == 1 },
+      bytes: bits_held / 8,
+    }
+  }
+}
+
+/// How an array holds an element of a type (SPEC.md 10.2): a machine integer and an `f32` at their own size, any other value in its word (a counted one included) or its wide integer.
+fn packed_element(mut l: Lowering, type_: Expression) -> PackedElement {
+  if kind_of(mut l, given: type_) is Counted {
+    return PackedElement { width: Whole, bytes: 8 }
+  }
+  plain := without_names(index: l.index, type_: concrete(l, type_: type_))
+  match integer_kind(integer_name(index: l.index, type_: plain) or "") {
+    Some(kind) => packed_integer(kind),
+    None => if is_core(l, type_: plain, module: "numbers", name: "f32") {
+      PackedElement { width: Float32, bytes: 4 }
+    } else {
+      PackedElement { width: Whole, bytes: 8 }
+    },
+  }
+}
+
+/// The code of core's `packed_size`, `packed_load` and `packed_store` for elements of `element`: an element `index` lies `index` times its size past the buffer's two header words.
+fn lower_packed(
+  mut l: Lowering,
+  mut f: Frame,
+  name: String,
+  element: Expression,
+  values: []ValueIndex,
+) -> ValueIndex {
+  packed := packed_element(mut l, type_: element)
+  if name == "packed_size" {
+    return constant(b: mut f.builder, value: packed.bytes)
+  }
+  buffer := values.get(0) or ValueIndex(0)
+  index := values.get(1) or ValueIndex(0)
+  element_bytes := constant(b: mut f.builder, value: packed.bytes)
+  scaled := operate(
+    mut f,
+    operator: WrappingMultiply,
+    left: index,
+    right: element_bytes,
+  )
+  header := constant(b: mut f.builder, value: 16)
+  start := operate(mut f, operator: WrappingAdd, left: buffer, right: header)
+  address := operate(mut f, operator: WrappingAdd, left: start, right: scaled)
+  if name == "packed_load" {
+    emit(
+      b: mut f.builder,
+      gives: machine_type(l, type_: element),
+      operation: Load { address, offset: 0, width: packed.width },
+    )
+  } else {
+    effect(
+      b: mut f.builder,
+      operation: Store {
+        address,
+        offset: 0,
+        value: values.get(2) or ValueIndex(0),
+        width: packed.width,
+      },
+    )
+    constant(b: mut f.builder, value: 0)
   }
 }
 
@@ -7076,6 +7165,16 @@ fn lower_call(
                 function: sorted,
                 arguments: [values.get(0) or ValueIndex(0), closure],
               },
+            )
+          } else if name == "packed_size"
+            || name == "packed_load"
+            || name == "packed_store" {
+            lower_packed(
+              mut l,
+              mut f,
+              name,
+              element: type_arguments(subject).get(0) or unknown_type(),
+              values,
             )
           } else {
             lower_primitive(mut l, mut f, name, values)

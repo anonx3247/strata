@@ -2,7 +2,11 @@
 
 use parallel.spread.spread
 use backend.mir.{
+  Whole,
+  Narrow,
+  Float32,
   ValueIndex,
+  MemoryWidth,
   Program,
   Routine,
   Instruction,
@@ -424,30 +428,78 @@ fn instruction_lines(
     BitWord(bit) => {
       put_line(mut out, line: f"  {name} = zext i1 {value_name(bit)} to i64")
     },
-    Load { address, offset } => {
+    Load { address, offset, width } => {
       put_line(
         mut out,
         line: f"  {name}.a = inttoptr i64 {value_name(address)} to ptr",
       )
+      unit := memory_type(width)
       put_line(
         mut out,
-        line: f"  {name}.p = getelementptr i64, ptr {name}.a, i64 {offset}",
+        line: f"  {name}.p = getelementptr {unit}, ptr {name}.a, i64 {offset}",
       )
-      put_line(mut out, line: f"  {name} = load {given}, ptr {name}.p, align 8")
+      match width {
+        Whole => put_line(
+          mut out,
+          line: f"  {name} = load {given}, ptr {name}.p, align 8",
+        ),
+        Narrow { signed, .. } => {
+          put_line(mut out, line: f"  {name}.n = load {unit}, ptr {name}.p")
+          extension := if signed {
+            "sext"
+          } else {
+            "zext"
+          }
+          put_line(
+            mut out,
+            line: f"  {name} = {extension} {unit} {name}.n to i64",
+          )
+        },
+        Float32 => {
+          put_line(mut out, line: f"  {name}.n = load float, ptr {name}.p")
+          put_line(
+            mut out,
+            line: f"  {name}.d = fpext float {name}.n to double",
+          )
+          put_line(mut out, line: f"  {name} = bitcast double {name}.d to i64")
+        },
+      }
     },
-    Store { address, offset, value } => {
+    Store { address, offset, value, width } => {
       put_line(
         mut out,
         line: f"  {name}.a = inttoptr i64 {value_name(address)} to ptr",
       )
+      stored := value_type_text(types, value)
+      unit := memory_type(width)
       put_line(
         mut out,
-        line: f"  {name}.p = getelementptr i64, ptr {name}.a, i64 {offset}",
+        line: f"  {name}.p = getelementptr {unit}, ptr {name}.a, i64 {offset}",
       )
-      put_line(
-        mut out,
-        line: f"  store {value_type_text(types, value)} {value_name(value)}, ptr {name}.p, align 8",
-      )
+      match width {
+        Whole => put_line(
+          mut out,
+          line: f"  store {stored} {value_name(value)}, ptr {name}.p, align 8",
+        ),
+        Narrow { .. } => {
+          put_line(
+            mut out,
+            line: f"  {name}.n = trunc i64 {value_name(value)} to {unit}",
+          )
+          put_line(mut out, line: f"  store {unit} {name}.n, ptr {name}.p")
+        },
+        Float32 => {
+          put_line(
+            mut out,
+            line: f"  {name}.d = bitcast i64 {value_name(value)} to double",
+          )
+          put_line(
+            mut out,
+            line: f"  {name}.n = fptrunc double {name}.d to float",
+          )
+          put_line(mut out, line: f"  store float {name}.n, ptr {name}.p")
+        },
+      }
     },
     Replace { address, offset, value } => {
       put_line(
@@ -1512,4 +1564,13 @@ law hash_follows(first, second: String)
 fn put_line(mut out: TextBuilder, line: String) {
   mut out.append(line)
   mut out.append("\n")
+}
+
+/// The LLVM type of the unit a `Load` or `Store` of `width` counts its offset in: a word for a whole value.
+fn memory_type(width: MemoryWidth) -> String {
+  match width {
+    Whole => "i64",
+    Narrow { size, .. } => f"i{size}",
+    Float32 => "float",
+  }
 }

@@ -163,6 +163,7 @@ use syntax.written.{
   CoreSet,
   CoreOption,
   CoreList,
+  CoreArray,
   CoreResult,
   CoreRange,
   CoreRangeInclusive,
@@ -1480,6 +1481,7 @@ fn core_entry(state: State, item: CoreItem) -> Entry {
       kind: TypeEntry,
     },
     CoreList => Entry { key: state.core.list, public: true, kind: TypeEntry },
+    CoreArray => Entry { key: state.core.array, public: true, kind: TypeEntry },
     CoreResult => Entry {
       key: state.core.result,
       public: true,

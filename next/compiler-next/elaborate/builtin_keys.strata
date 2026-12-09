@@ -56,6 +56,8 @@ pub type CoreKeys = {
   /// `ForeignError`, the error of an extern returning a `Result` (SPEC.md 12.11).
   pub foreign_error: Key,
   pub list: Key,
+  /// `Array[T]`, written `[..]T` (SPEC.md 12.6).
+  pub array: Key,
   pub dict: Key,
   pub set: Key,
   pub range_type: Key,
@@ -294,6 +296,12 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
     name: "List",
     mut missing,
   )
+  array := lookup(
+    world: _world,
+    module: "collections",
+    name: "Array",
+    mut missing,
+  )
   dict := lookup(
     world: _world,
     module: "collections",
@@ -493,6 +501,7 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
     c_string,
     foreign_error,
     list,
+    array,
     dict,
     set,
     range_type,
