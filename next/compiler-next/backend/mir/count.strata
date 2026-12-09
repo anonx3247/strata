@@ -938,23 +938,30 @@ fn complete_kinds(
   Facts { kept, results, values, slots, lent, pinned }
 }
 
-/// A routine without its copies of a block's own: a counted slot written once, with a word read from another slot that only this routine writes or with a parameter, and read only after that in the same block, is left out, and each read of it is the word itself. So is one written with a lent result (an item read out of a list) when no call but of such readers comes before its last read: only a callee given the list's place could let the item go, and the checker keeps a place apart from the other arguments of its call. The word stays good to the block's end: the slot it was read from is let go of no earlier, and no callee can change a block that slot holds.
+/// A routine without its copies of a block's own: a counted slot written once, with a word read from another slot that only this routine writes or with a parameter, and read only after that in the same block, is left out, and each read of it is the word itself; one written with a word the caller holds for the whole routine (a parameter the routine does not keep, or a read of a slot only lent one) may be read in any block, each read then the parameter or a read of that slot. So is one written with a lent result (an item read out of a list) when no call that may be given a place (a `mut` argument, `may_give_a_place`) or through a function value comes before its last read: only a callee given the list's place could let the item go, and the checker keeps a place apart from the other arguments of its call. The word stays good to the block's end: the slot it was read from is let go of no earlier, and no callee can change a block that slot holds.
 fn without_copies(facts: Facts, routine: Routine) -> Routine {
   mut written: Dict[SlotIndex, Int] = Dict {}
   mut source: Dict[SlotIndex, ValueIndex] = Dict {}
   mut refused: Set[SlotIndex] = Set {}
   mut calls_before: Dict[SlotIndex, Int] = Dict {}
+  mut read_elsewhere: Set[SlotIndex] = Set {}
+  mut lent_reads: Dict[ValueIndex, SlotIndex] = Dict {}
+  mut held_by_caller: Dict[SlotIndex, Operation] = Dict {}
   mut at := 0
   for block in routine.blocks {
     mut borrowed: Set[ValueIndex] = Set {}
     mut lent_results: Set[ValueIndex] = Set {}
+    mut plain_words: Set[ValueIndex] = Set {}
     mut calls := 0
     for instruction in block.instructions {
+      if is_plain_word(instruction.operation) {
+        mut plain_words.insert(instruction.defines)
+      }
       match instruction.operation {
-        CallNamed { function, .. } => {
+        CallNamed { function, arguments } => {
           if facts.results.get(function) is Some(Plain) {
             mut lent_results.insert(instruction.defines)
-          } else {
+          } else if may_give_a_place(facts, arguments, plain_words) {
             calls += 1
           }
         },
@@ -962,9 +969,13 @@ fn without_copies(facts: Facts, routine: Routine) -> Routine {
           calls += 1
         },
         ReadSlot(slot) => {
-          if (written.get(slot) or -1) != at
-            || (calls_before.get(slot) or calls) != calls {
+          if (calls_before.get(slot) or calls) != calls {
             mut refused.insert(slot)
+          } else if (written.get(slot) or -1) != at {
+            mut read_elsewhere.insert(slot)
+          }
+          if facts.lent.contains(slot) {
+            mut lent_reads.insert(key: instruction.defines, value: slot)
           }
           if facts.slots.contains(slot) && !facts.pinned.contains(slot) {
             mut borrowed.insert(instruction.defines)
@@ -980,6 +991,17 @@ fn without_copies(facts: Facts, routine: Routine) -> Routine {
           }
           if lent_results.contains(value) {
             mut calls_before.insert(key: slot, value: calls)
+          }
+          if value.value < routine.parameters.len()
+            && !facts.kept.contains(value) {
+            mut held_by_caller.insert(key: slot, value: Same(value))
+          } else {
+            match lent_reads.get(value) {
+              Some(lent_slot) => {
+                mut held_by_caller.insert(key: slot, value: ReadSlot(lent_slot))
+              },
+              None => {},
+            }
           }
           mut written.insert(key: slot, value: at)
           mut source.insert(key: slot, value)
@@ -998,6 +1020,7 @@ fn without_copies(facts: Facts, routine: Routine) -> Routine {
   mut copies: Set[SlotIndex] = Set {}
   for slot in written.keys() {
     if !refused.contains(slot)
+      && (!read_elsewhere.contains(slot) || held_by_caller.contains(slot))
       && facts.slots.contains(slot)
       && !facts.lent.contains(slot) {
       mut copies.insert(slot)
@@ -1017,7 +1040,9 @@ fn without_copies(facts: Facts, routine: Routine) -> Routine {
               Instruction {
                 defines: instruction.defines,
                 gives: Word,
-                operation: Same(source.get(slot) or ValueIndex(0)),
+                operation: held_by_caller.get(slot) or Same(
+                  source.get(slot) or ValueIndex(0),
+                ),
               },
             )
           } else {
@@ -1050,6 +1075,29 @@ fn without_copies(facts: Facts, routine: Routine) -> Routine {
     by_hand: routine.by_hand,
     lends: routine.lends,
     uncounted: routine.uncounted,
+  }
+}
+
+/// Whether a call may be given a place (a `mut` argument, whose word is an address): one of its arguments is neither a counted value nor a word made by `is_plain_word`.
+fn may_give_a_place(
+  facts: Facts,
+  arguments: []ValueIndex,
+  plain_words: Set[ValueIndex],
+) -> Bool {
+  for argument in arguments {
+    if !plain_words.contains(argument)
+      && !is_counted(kind_at(kinds: facts.values, index: argument)) {
+      return true
+    }
+  }
+  false
+}
+
+/// Whether an operation's word is never a place's address nor a block's: a constant, arithmetic, a comparison.
+fn is_plain_word(_operation: Operation) -> Bool {
+  match _operation {
+    SlotAddress(_) | PartAddress { .. } => false,
+    _ => never_counted(_operation),
   }
 }
 
