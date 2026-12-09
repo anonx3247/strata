@@ -26,6 +26,7 @@ use backend.mir.{
   Extend,
   Nothing,
   Unreachable,
+  successors,
   IntegerConstant,
   Compare,
   NotEqual,
@@ -226,16 +227,16 @@ pub fn end_block(mut b: Builder, end: Terminator, next: BlockIndex) {
   b.current = next
 }
 
-/// The function built: the open block ends as unreachable, as does a block never opened.
+/// The function built: the open block ends as unreachable, as does a block never opened; a block no path from the first reaches is left empty and unreachable.
 pub fn finish(_builder: Builder) -> Routine {
-  mut blocks: []BasicBlock = []
+  mut opened: []BasicBlock = []
   for index in 0.._builder.blocks {
     if index == _builder.current.value {
-      mut blocks.push(
+      mut opened.push(
         BasicBlock { instructions: _builder.instructions, end: Unreachable },
       )
     } else {
-      mut blocks.push(
+      mut opened.push(
         _builder.done.get(BlockIndex(index)) or BasicBlock {
           instructions: [],
           end: Unreachable,
@@ -243,6 +244,7 @@ pub fn finish(_builder: Builder) -> Routine {
       )
     }
   }
+  blocks := without_unreached(blocks: opened)
   mut parameters: []ValueType = []
   for position in 0.._builder.parameters {
     mut parameters.push(value_type(b: _builder, value: position))
@@ -277,4 +279,40 @@ pub fn finish(_builder: Builder) -> Routine {
     lends: _builder.lends,
     uncounted: _builder.uncounted,
   }
+}
+
+/// `blocks` with each block that no path from the first reaches emptied and ended as unreachable: the code after a `return`, `break` or `continue`, whose values were made for no use and need not fit the slots they are written to.
+fn without_unreached(blocks: []BasicBlock) -> []BasicBlock
+  ensures it.len() == blocks.len() {
+  mut reached: Set[usize] = Set {}
+  mut waiting: []usize = []
+  if blocks.len() > 0 {
+    mut reached.insert(0)
+    mut waiting.push(0)
+  }
+  while waiting.len() > 0 {
+    at := mut waiting.pop() or 0
+    match blocks.get(at) {
+      Some(block) => {
+        for next in successors(block.end) {
+          if !reached.contains(next.value) {
+            mut reached.insert(next.value)
+            mut waiting.push(next.value)
+          }
+        }
+      },
+      None => {},
+    }
+  }
+  mut kept: []BasicBlock = []
+  mut index: usize = 0
+  for block in blocks {
+    if reached.contains(index) {
+      mut kept.push(block)
+    } else {
+      mut kept.push(BasicBlock { instructions: [], end: Unreachable })
+    }
+    index += 1
+  }
+  kept
 }
