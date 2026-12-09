@@ -4,6 +4,7 @@ use syntax.tree.numbered_path
 use syntax.sugar.{integer_spelling, name_or_integer}
 use syntax.tree
 use elaborate.types
+use stored.types.structural_id
 use elaborate.world
 use syntax.walk
 use syntax.tree.{
@@ -206,6 +207,8 @@ use syntax.written.{
   WrittenField,
 }
 use elaborate.world.{
+  made_key,
+  made_shape,
   Type,
   named_capability,
   contract_under_capability,
@@ -250,7 +253,6 @@ use elaborate.world.{
   declaring_sum,
   fields_of,
   structural_key,
-  structural_id,
   no_key,
 }
 use elaborate.value_arguments.{allows, is_value_type, computed, ValueBinding}
@@ -294,6 +296,7 @@ use elaborate.state.{
   Obligation,
   report,
   remember_structural,
+  remember_derived,
   not_built,
   make,
   make_pattern,
@@ -421,7 +424,11 @@ pub fn finish_types(mut _state: State) -> []Type {
         world.ContractBound { contract_: implemented, .. } => _state.world.names.get(
           implemented,
         ) or "?",
-        world.RecordBound { type_: declared } => show(state: _state, declared),
+        world.RecordBound { type_: declared } => if is_record_kind(declared) {
+          "Record"
+        } else {
+          show(state: _state, declared)
+        },
         world.MemberBound { members } => members_shown(state: _state, members),
         world.ConditionBound { .. } => "its `where`",
       }
@@ -1887,17 +1894,7 @@ fn named_type(
     return failed(mut state, position)
   }
   match entry.kind {
-    TypeEntry => match state.world.types.get(entry.key) {
-      Some(info) => if info.shape is (world.FunctionShape { .. }) {
-        report(
-          mut state,
-          position,
-          message: f"`{info.name}` is a type function: a type it computes while compiling is not built yet (SPEC.md 6.7)",
-        )
-        return failed(mut state, position)
-      },
-      None => (),
-    },
+    TypeEntry => (),
     MemberEntry => (),
     ContractEntry => match contract_value_problem(state, key: entry.key) {
       Some(reason) => report(mut state, position, message: reason),
@@ -1992,6 +1989,7 @@ fn named_type(
     },
     None => (),
   }
+  apply_type_function(mut state, position, function: entry.key, arguments)
   Typed {
     expression: make(
       mut state,
@@ -2000,6 +1998,122 @@ fn named_type(
       form: TypeApplication { generic, arguments: nodes },
     ),
     type_: TypeNamed { key: entry.key, arguments },
+  }
+}
+
+/// When `function` is a type function and its arguments are known types, the shape it makes for them, computed once and kept in the world's `made` (SPEC.md 6.7); a problem at `position` when it can't be made.
+fn apply_type_function(
+  mut state: State,
+  position: usize,
+  function: Key,
+  arguments: []Type,
+) {
+  is_function := match state.world.types.get(function) {
+    Some(info) => info.shape is world.FunctionShape { .. },
+    None => false,
+  }
+  if !is_function || state.world.index is None {
+    return
+  }
+  known := made_key(function, arguments) or return
+  if state.world.made.contains(known) {
+    return
+  }
+  name := state.world.names.get(function) or "?"
+  match made_shape(world: state.world, function, arguments) {
+    Ok(shape) => {
+      if shape is (SumShape { .. }) {
+        report(
+          mut state,
+          position,
+          message: f"`{name}` makes a sum: applying a type function that makes a `Sum` is not built yet (SPEC.md 6.7)",
+        )
+      }
+      mut state.world.made.insert(key: known, value: shape)
+    },
+    Err(reason) => report(
+      mut state,
+      position,
+      message: f"`{name}[…]` can't be made: {reason}",
+    ),
+  }
+}
+
+/// Whether a record bound is the kind `Record` (SPEC.md 6.7), held as the open record with no field.
+fn is_record_kind(declared: Type) -> Bool {
+  match declared {
+    TypeRecord { fields, open } => open && fields.len() == 0,
+    _ => false,
+  }
+}
+
+/// Puts the name of a field a type function made (its id derived from its name, SPEC.md 6.7) in the module's names, as a structural record's field's is.
+fn name_made_field(mut state: State, position: usize, field: FieldInfo) {
+  if field.key.id >= 2147483648 {
+    remember_derived(mut state, position, id: field.key.id, name: field.name)
+  }
+}
+
+/// Whether a name written before `[…]` is a type's rather than a variable's.
+fn names_type(mut state: State, written: WrittenExpression) -> Bool {
+  match written.form {
+    WrittenName { name } => if find_local(state, name) is Some(_) {
+      false
+    } else {
+      match find_global(mut state, name) {
+        Some(entry) => entry.kind is TypeEntry,
+        None => false,
+      }
+    },
+    _ => false,
+  }
+}
+
+/// A generic type applied to arguments as a value of type `Type` (SPEC.md 6.7): `List[Int]`, or `Change[f.type_]`, whose argument is a value known while compiling. An argument that starts from a variable is a `Type` value; any other is a type.
+fn applied_type_value(
+  mut state: State,
+  position: usize,
+  base: WrittenExpression,
+  items: []WrittenExpression,
+) -> Typed {
+  kind := type_of_types(state)
+  if items.all(item -> place_root(state, written: item) is None) {
+    typed := type_node(
+      mut state,
+      written: written(position, form: WrittenBracket { base, items }),
+    )
+    return Typed { expression: typed.expression, type_: kind }
+  }
+  entry := type_entry(mut state, written: base) or {
+    return refuse(mut state, position, message: "no such type is in scope")
+  }
+  wanted := generics_of(state, key: entry.key)
+  if items.len() != wanted {
+    message := f"`{state.world.names.get(entry.key) or "?"}` takes {wanted} type arguments, and {items.len()} are written"
+    report(mut state, position, message)
+  }
+  generic := make(
+    mut state,
+    position: base.position,
+    declared: kind,
+    form: Global { key: entry.key },
+  )
+  mut arguments: []Expression = []
+  for item in items {
+    if place_root(state, written: item) is Some(_) {
+      mut arguments.push(check(mut state, written: item, expected: kind))
+    } else {
+      mut arguments.push(type_node(mut state, written: item).expression)
+    }
+  }
+  Typed {
+    expression: make(
+      mut state,
+      position,
+      declared: kind,
+      form: TypeApplication { generic, arguments },
+    ),
+    type_: kind,
   }
 }
 
@@ -2313,6 +2427,9 @@ fn infer_form(
       ),
     },
     WrittenBracket { base, items } => {
+      if names_type(mut state, written: base) {
+        return applied_type_value(mut state, position, base, items)
+      }
       subject := infer(mut state, written: base, expected: None)
       key := index_key(mut state, position, items)
       method := state.core.index_at
@@ -3128,6 +3245,7 @@ fn field_access(
     Some(fields) => {
       for field in fields {
         if field.name == name {
+          name_made_field(mut state, position, field)
           if !field.public && field.key.module != state.module_scope.path {
             report(
               mut state,
@@ -4636,6 +4754,7 @@ fn record(
                   message: f"the field `{name}` is private to module `{world.module_text(field.key.module)}`",
                 )
               }
+              name_made_field(mut state, position: field_position, field)
               mut values.push(
                 FieldValue {
                   field: field.key,

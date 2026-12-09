@@ -1,4 +1,4 @@
-//! Type functions declared.
+//! Type functions declared and applied.
 
 use std.io.Console
 
@@ -17,7 +17,24 @@ type Opened[T: Record] = {
 /// A sum of two types.
 type Either[A, B] = Sum { members: [A, B] }
 
-type User = { name: String, age: Int }
+/// A change to one value: kept, or replaced.
+type Change[T] =
+  | Keep
+  | Replace(T)
+
+/// A change to each field of a record.
+type Patch[T: Record] = {
+  t := T
+  Record {
+    fields: [Field {
+      name: f.name,
+      type_: Change[f.type_],
+      public: f.public,
+    } for f in t.fields],
+  }
+}
+
+type User = { pub name: String, pub age: Int }
 
 /// How many fields a record type has.
 fn count[T: Record](value: T) -> usize {
@@ -26,6 +43,23 @@ fn count[T: Record](value: T) -> usize {
   t.fields.len()
 }
 
+/// The user with the patch's changes.
+fn patched(user: User, patch: Patch[User]) -> User {
+  User {
+    name: match patch.name {
+      Keep => user.name,
+      Replace(name) => name,
+    },
+    age: match patch.age {
+      Keep => user.age,
+      Replace(age) => age,
+    },
+  }
+}
+
 fn main(cap console: Console) {
-  console.print(f"{count(value: User { name: "a", age: 3 })}")
+  user := User { name: "a", age: 3 }
+  console.print(f"{count(value: user)}")
+  changed := patched(user, patch: Patch { name: Keep, age: Replace(4) })
+  console.print(f"{changed.name} {changed.age}")
 }

@@ -958,6 +958,9 @@ impl[n: u8] Integer for Signed[n] {
   fn to_int(self) -> Int {
     Int(self)
   }
+  fn as_index(self) -> usize {
+    Int(self).as_index()
+  }
 }
 
 impl[n: u8] MachineInteger for Signed[n] {
@@ -975,6 +978,9 @@ impl[n: u8] MachineInteger for Signed[n] {
 impl[n: u8] Integer for Unsigned[n] {
   fn to_int(self) -> Int {
     Int(self)
+  }
+  fn as_index(self) -> usize {
+    Int(self).as_index()
   }
 }
 
@@ -1057,19 +1063,31 @@ impl Eq for usize {
 
 /// An integer type: `Int` and the machine integers. Each of its values is an `Int`.
 pub contract Integer {
+  /// An index is the value.
+  law as_index_keeps(a: Self)
+    requires 0 <= a.to_int() && a.to_int() <= 9223372036854775807
+    holds a.as_index().to_int() == a.to_int()
   /// The value as an `Int`.
   fn to_int(self) -> Int
+  /// The value as an index: itself when it is between 0 and the largest signed word.
+  fn as_index(self) -> usize
 }
 
 impl Integer for Int {
   fn to_int(self) -> Int {
     self
   }
+  fn as_index(self) -> usize {
+    index_of_int(self)
+  }
 }
 
 impl Integer for usize {
   fn to_int(self) -> Int {
     Int(self)
+  }
+  fn as_index(self) -> usize {
+    self
   }
 }
 
@@ -3400,4 +3418,17 @@ pub fn integer_power(base, exponent, width_, signed: s64) -> s64 {
     }
   }
   int_low_word(result)
+}
+
+/// An index from an `Int`: 0 for a negative one, the largest signed word for a larger one.
+fn index_of_int(_value: Int) -> usize
+  ensures _value < 0 || _value > 9223372036854775807 || it.to_int() == _value
+  ensures _value >= 0 || it == 0 {
+  if _value < 0 {
+    0
+  } else if word_of(_value) & 1 == 1 || int_bit_length(_value) <= 63 {
+    value_of(int_low_word(_value))
+  } else {
+    9223372036854775807
+  }
 }

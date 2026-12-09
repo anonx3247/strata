@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Memory · Strata</title><link rel="stylesheet" href="/style.css"></head><body>
+<header><b><a href="/">strata</a> <span class="muted">docs</span></b><nav><a href="/docs/">docs</a><a href="/about">about</a><a href="https://github.com/anonx3247/strata">repo</a></nav></header>
+<div class="docs">
+<nav class="sidebar"></nav>
+<article>
+<h1>Memory</h1>
+<p>Strata takes a pragmatic approach to memory management. We believe a standard default of cheap reference counting makes most programs much simpler to write, while still being memory safe. Nevertheless, Strata recognises that some programs need optimisations that are simply impossible with the overhead of a reference counter or of a garbage collector.</p>
+<p>For these, Strata gives lower-level tools, such as arenas, owned values, shared references and frozen values, giving programmers more direct control to write performant code when the overhead of reference counting is too much.</p>
+<h2 id="counting">Reference counting</h2>
+<p>Reference counting works in the following way: a counter is attached to every value in memory, to keep track of how many references to it exist.</p>
+<pre class="strata">x := 4
+mut y := x // no new allocation here but x's reference count rises to 2
+y = 5 // y only allocated here</pre>
+<p>When a value that other references still point to is changed, it is copied, and the copy starts its own counter. At the end of every scope, the counts of the references that go out of scope are decreased, and once a count reaches zero, the memory is freed.</p>
+<p>This can add overhead, especially on in-place changes, where every change to a value would increase and then decrease its counter. Strata detects these and removes the counting operations.</p>
+<h2 id="arenas">Arenas</h2>
+<p>Arenas allocate a large chunk of memory at once, and free it at once. This is much cheaper than the heap allocation reference counting uses: allocating is just moving a pointer up, and freeing is moving it all the way back down at the end.</p>
+<p>However, since the whole arena is freed, the value it returns has to be copied out. So the best use of an arena is building a large data structure for a computation, then keeping only a small result that is cheap to copy. Below, every entry of the log is parsed into the arena, only two small numbers are returned, and the rest is freed in one go, instead of counting every intermediate object.</p>
+<pre class="strata">type Summary = { errors: Int, slowest: Duration }
+
+/// Parses every entry of a log, but keeps only two numbers.
+fn summarise(log: String) -&gt; Summary {
+  arena (log) {
+    entries := lines(log).map(parse_entry)
+    Summary {
+      errors: entries.filter(e -&gt; e.level == Error).len(),
+      slowest: entries.map(e -&gt; e.duration).max() or seconds(0),
+    }
+  }
+}</pre>
+<h2 id="owned">Owned values</h2>
+<p>Owned values work like values under Rust's borrow checker: an owned value has a single owner at any moment, and giving it to another place takes the <code>move</code> keyword. Below, once <code>log</code> has been moved into the channel, it can no longer be used in the rest of the function.</p>
+<pre class="strata">fn ingest(log: Owned[[..]u8], out: Sender[Owned[[..]u8]]) -&gt; u32 {
+  sum := checksum(log)
+  out.send(move log)
+  sum
+}</pre>
+<p><code>checksum(log)</code> only borrows <code>log</code>, so it is still ours afterwards; <code>move</code> is needed only to give it away.</p>
+<h2 id="refs">Shared references</h2>
+<p>Shared references are for when several places need to refer to one value. Changing a value normally copies it if anything else refers to it; a <code>Ref</code> is never copied: every <code>mutate</code>, through any of its references, changes the same original value, and each of them sees the change.</p>
+<pre class="strata">fn count_errors(lines: []String, mut errors: Ref[Int]) {
+  for line in lines {
+    if line.starts_with("error") {
+      mut errors.mutate(mut count -&gt; count += 1)
+    }
+  }
+}
+
+fn errors_in(today: []String, yesterday: []String) -&gt; Int {
+  errors := ref(0)
+  count_errors(today, mut errors)
+  count_errors(yesterday, mut errors)
+  errors.snapshot()
+}</pre>
+<h2 id="frozen">Frozen values</h2>
+<p>Frozen values are useful when many tasks read one value. By default, a value given to a task is copied into it. Freezing a value guarantees it won't change until the end of the block, so every task can share it, usually a large one, without copies or reference counting.</p>
+<pre class="strata">fn serve_all(connections: []Connection, routes: Routes) {
+  frozen (routes) {
+    scope {
+      for connection in connections {
+        spawn serve(connection, routes)
+      }
+    }
+  }
+}</pre>
+<h2 id="noalloc">noalloc</h2>
+<p>Finally, <code>noalloc</code> marks a function that never allocates. The compiler checks it, so you get a guarantee that such a function is cheap in memory.</p>
+<pre class="strata">noalloc fn checksum(bytes: [..]u8) -&gt; u32 {
+  bytes.fold(0, (sum, byte) -&gt; sum * 31 + u32(byte))
+}</pre>
+
+<nav class="pager"></nav>
+</article>
+<nav class="on-this-page"></nav>
+</div>
+<script src="/highlight.js"></script><script src="/nav.js"></script>
+</body></html>

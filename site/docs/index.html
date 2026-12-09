@@ -1,36 +1,58 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Overview · Strata</title><link rel="stylesheet" href="/style.css"></head><body>
-<header><b><a href="/">strata</a> <span class="muted">docs</span></b><nav><a href="/docs/">docs</a><a href="/about.html">about</a><a href="https://github.com/anonx3247/strata">repo</a></nav></header>
+<title>Introduction · Strata</title><link rel="stylesheet" href="/style.css"></head><body>
+<header><b><a href="/">strata</a> <span class="muted">docs</span></b><nav><a href="/docs/">docs</a><a href="/about">about</a><a href="https://github.com/anonx3247/strata">repo</a></nav></header>
 <div class="docs">
-<nav class="sidebar"><h3>Guide</h3><a href="/docs/index.html" class="current">Overview</a><a href="/docs/language.html" data-page="language">The language</a><a href="/docs/verification.html" data-page="verification">Verification</a><a href="/docs/tools.html" data-page="tools">Tools</a><h3>Annex</h3><a href="/docs/learn-strata.html" data-page="learn-strata">Learn Strata in Y minutes</a><a href="/docs/language-reference.html" data-page="language-reference">Language reference</a><a href="/docs/verification-reference.html" data-page="verification-reference">Verification reference</a><a href="/docs/tools-reference.html" data-page="tools-reference">Tools reference</a><h3>Standard library</h3><a href="/docs/std/index.html" data-page="std/index">Overview</a><a href="/docs/std/agent.html" data-page="std/agent">agent</a><a href="/docs/std/array.html" data-page="std/array">array</a><a href="/docs/std/cli.html" data-page="std/cli">cli</a><a href="/docs/std/code.html" data-page="std/code">code</a><a href="/docs/std/collections.html" data-page="std/collections">collections</a><a href="/docs/std/ffi.html" data-page="std/ffi">ffi</a><a href="/docs/std/fs.html" data-page="std/fs">fs</a><a href="/docs/std/http.html" data-page="std/http">http</a><a href="/docs/std/io.html" data-page="std/io">io</a><a href="/docs/std/json.html" data-page="std/json">json</a><a href="/docs/std/lemmas.html" data-page="std/lemmas">lemmas</a><a href="/docs/std/memory.html" data-page="std/memory">memory</a><a href="/docs/std/net.html" data-page="std/net">net</a><a href="/docs/std/orm.html" data-page="std/orm">orm</a><a href="/docs/std/process.html" data-page="std/process">process</a><a href="/docs/std/python.html" data-page="std/python">python</a><a href="/docs/std/regex.html" data-page="std/regex">regex</a><a href="/docs/std/rust.html" data-page="std/rust">rust</a><a href="/docs/std/sqlite.html" data-page="std/sqlite">sqlite</a><a href="/docs/std/term.html" data-page="std/term">term</a><a href="/docs/std/time.html" data-page="std/time">time</a><a href="/docs/std/toml.html" data-page="std/toml">toml</a><a href="/docs/std/ts.html" data-page="std/ts">ts</a><a href="/docs/std/typing.html" data-page="std/typing">typing</a><a href="/docs/std/unicode.html" data-page="std/unicode">unicode</a><a href="/docs/std/unicode_tables.html" data-page="std/unicode_tables">unicode_tables</a><a href="/docs/std/utf8.html" data-page="std/utf8">utf8</a><a href="/docs/std/web.html" data-page="std/web">web</a><h3>Internals</h3><a href="/docs/internals.html" data-page="internals">Internals</a><a href="/docs/binary-format.html" data-page="binary-format">The binary format</a></nav>
+<nav class="sidebar"></nav>
 <article>
-<h1 id="strata-documentation">Strata documentation</h1>
-<p>Strata is an experimental language for working with agents. Types
-carry constraints, an SMT solver proves contracts (or a fuzzer tests the
-ones it can't), unfinished code is a typed hole, and side effects are
-capabilities passed as parameters.</p>
-<p>Install it (macOS on Apple silicon; <a
-href="/docs/tools.html#installing">other ways</a>):</p>
-<pre class="output">curl -fsSL https://strata-lang.dev/install.sh | sh</pre>
-<ul>
-<li><a href="/docs/language.html">The language</a>: Types and
-refinements, unions and patterns, traits, modules, mutation, errors,
-tasks, and programs.</li>
-<li><a href="/docs/verification.html">Verification</a>: What strata
-verify proves, with examples and the verifier's output.</li>
-<li><a href="/docs/tools.html">Tools</a>: The command line, structural
-diffs, packages and git.</li>
-<li><a href="/docs/learn-strata.html">Learn Strata in Y minutes</a>: The
-language in one valid file. Give it to an agent before it writes
-Strata.</li>
-</ul>
-<p>The references cover the detailed rules: <a
-href="/docs/language-reference.html">language</a>, <a
-href="/docs/verification-reference.html">verification</a> and <a
-href="/docs/tools-reference.html">tools</a>. <a
-href="/docs/internals.html">Internals</a> is for working on Strata
-itself.</p>
+<h1>Introduction</h1>
+<p>Strata is a strongly and statically typed, compiled, opinionated programming language. Its goals come from a few beliefs about programming:</p>
+<ol>
+<li>The more we can express constraints and invariants and rules as compiler-enforced assurances the better.
+<ol type="a">
+<li>Relatedly, comments are usually bad: they go stale and hide bugs, and are better replaced by well-named values
+and types. In fact, distinct types, refinements on types, and generics go much further in ensuring code correctness
+than documentation, or tests ever will.</li>
+<li>TDD is fundamentally flawed: tests give an illusion of correctness and often miss bugs, and a world full of LLM-written code makes this worse.</li>
+<li>Proofs are better than tests, and static analysis or automatic proofs are even better.</li>
+</ol></li>
+<li>Abstraction needs to be limited, and understanding favored, by requiring things to be explicit, with as little
+hidden behaviour as possible. Pure functions should be visibly pure, side effects immediately visible,
+and concurrency structured and easy to follow.</li>
+<li>Abstraction, simplicity and programmer happiness should not come at the cost
+of performance when wanted, and a programmer with manual memory management and explicit knowledge of
+the code and data structures will always do better than an optimising compiler.
+<ol type="a">
+<li>Relatedly, compilers should not be clever: they should translate what is written, and the programmer should
+do the work of optimising.</li>
+<li>The compiler should prefer suggesting optimisations to doing them itself.</li>
+</ol></li>
+<li>Agentic programming / vibecoding, or whatever we want to call it, is here to stay and a force multiplier only so far as we trust what it does.
+This means code must stay legible, and we must rely on proofs of high level laws, rather than thousands of AI-generated unit tests.
+<ol type="a">
+<li>Agents can write good code but often have limited context, keeping that context fully typed, backed by proofs
+and compiler guarantees, limits context rot and the issues that come with stale comments, docs, and AGENTS.md.</li>
+<li>The tooling, language and system should be very fast, allowing not only a better quality of life for programmers, but also fast iteration and checking speed
+for agents, which climb error messages and typecheckers until code completion.</li>
+<li>Error messages from the compiler and tools should be clear, explicit, and helpful, and should point you to
+better alternatives.</li>
+</ol></li>
+<li>Build-it-yourself is almost always what you want, except for the standard pieces you will need, like
+an HTTP server or a math library. Therefore the standard library should stay small, concise and legible, and most programs
+should be built on it and maybe one or two libraries. The dependency hell of frameworks built on frameworks is antithetical
+to good code.</li>
+</ol>
+<p>Overall the philosophy of Strata is to write clear, procedural code,
+to be explicit about what your assumptions and guarantees are everywhere and use
+the types and laws and contracts to ensure correctness of your code. A 50-layer inheritance schema
+in a multi-framework untyped JavaScript project with 10k unit tests, which never thinks about
+performance, is basically everything Strata tries to fight against.</p>
+<h2 id="reading">How to read these pages</h2>
+<p>With the manifesto out of the way: these pages give you a very high-level overview of the language
+and its core concepts, more experience will come from studying examples and how they're built,
+and I'll be working on this heavily as the language matures.</p>
+
+<nav class="pager"></nav>
 </article>
 <nav class="on-this-page"></nav>
 </div>

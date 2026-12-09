@@ -21,7 +21,7 @@ use runtime.{
   same_value,
   MEMORY_BOUND,
 }
-use numbers.{int_word, int_low_word, int_bit_length}
+use numbers.int_word
 
 /// The block a list keeps its items in: the count of items written, its room, then the items. A table of a dict is one of plain words: its room, the count of slots filled, then the slots. A buffer is made and read through the runtime, never as a record; the word 0 is no buffer.
 pub type Buffer[T] = { first: T }
@@ -570,11 +570,11 @@ impl[T] []T {
   }
   /// The first `count` items, or all of them when there are fewer.
   pub fn take[I: Integer](self, _count: I) -> []T {
-    self.slice(from: 0, to: index_within(_count.to_int()))
+    self.slice(from: 0, to: _count.as_index())
   }
   /// The items after the first `count`.
   pub fn drop[I: Integer](self, _count: I) -> []T {
-    self.slice(from: index_within(_count.to_int()), to: self.len())
+    self.slice(from: _count.as_index(), to: self.len())
   }
   /// The items from `from` up to `to`, both kept inside the list.
   pub fn slice(self, from, to: usize) -> []T {
@@ -645,15 +645,12 @@ impl[T] []T {
 
 impl[I: Integer, T] Index[Range[I], []T] for []T {
   fn at(self, key: Range[I]) -> []T {
-    self.slice(
-      from: index_within(key.start.to_int()),
-      to: index_within(key.end.to_int()),
-    )
+    self.slice(from: key.start.as_index(), to: key.end.as_index())
   }
   fn set(mut self, key: Range[I], value: []T) {
-    self = self.slice(from: 0, to: index_within(key.start.to_int()))
+    self = self.slice(from: 0, to: key.start.as_index())
       + value
-      + self.slice(from: index_within(key.end.to_int()), to: self.len())
+      + self.slice(from: key.end.as_index(), to: self.len())
   }
 }
 
@@ -863,11 +860,11 @@ impl[T] []T {
 impl[I: Integer, T] Index[I, T] for [..]T {
   fn at(self, key: I where 0 <= it.to_int()) -> T
     requires key.to_int() < self.len().to_int() {
-    lent(self.element(index_within(key.to_int())))
+    lent(self.element(key.as_index()))
   }
   fn set(mut self, key: I where 0 <= it.to_int(), value: T)
     requires key.to_int() < self.len().to_int() {
-    mut self.put(index: index_within(key.to_int()), element: value)
+    mut self.put(index: key.as_index(), element: value)
   }
 }
 
@@ -889,15 +886,15 @@ impl[I: Integer, T] Index[Range[I], [..]T] for [..]T {
   /// The view of the elements from `key.start` up to `key.end`: it shares the buffer, so it keeps the whole buffer alive.
   fn at(self, key: Range[I]) -> [..]T
     requires 0 <= key.start.to_int() <= key.end.to_int() <= self.len().to_int() {
-    from := word_of(index_within(key.start.to_int()))
-    to := word_of(index_within(key.end.to_int()))
+    from := word_of(key.start.as_index())
+    to := word_of(key.end.as_index())
     Array { buffer: self.buffer, start: self.start + from, length: to - from }
   }
   /// Writes `value`'s elements over those from `key.start` up to `key.end`: nothing to write when `value` is the view lent there, changed where it is.
   fn set(mut self, key: Range[I], value: [..]T)
     requires 0 <= key.start.to_int() <= key.end.to_int() <= self.len().to_int()
     requires value.len().to_int() == key.end.to_int() - key.start.to_int() {
-    from := word_of(index_within(key.start.to_int()))
+    from := word_of(key.start.as_index())
     end_lending(buffer: self.buffer)
     if word_of(value.buffer) == word_of(self.buffer)
       && value.start == self.start + from {
@@ -1036,30 +1033,17 @@ impl[I: Integer + Ord] Range[I] {
   }
 }
 
-/// An index from an `Int`: 0 for a negative one, the largest signed word for a larger one.
-fn index_within(_value: Int) -> usize
-  ensures _value < 0 || _value > 9223372036854775807 || it.to_int() == _value
-  ensures _value >= 0 || it == 0 {
-  if _value < 0 {
-    0
-  } else if word_of(_value) & 1 == 1 || int_bit_length(_value) <= 63 {
-    value_of(int_low_word(_value))
-  } else {
-    9223372036854775807
-  }
-}
-
 /// The words a list's buffer holds before its items: the count, then the room.
 let HEADER_WORDS: s64 = 2
 
 impl[I: Integer, T] Index[I, T] for []T {
   fn at(self, key: I where 0 <= it.to_int()) -> T
     requires key.to_int() < self.len().to_int() {
-    lent(self.item(index_within(key.to_int())))
+    lent(self.item(key.as_index()))
   }
   fn set(mut self, key: I where 0 <= it.to_int(), value: T)
     requires key.to_int() < self.len().to_int() {
-    mut self.put(index: index_within(key.to_int()), item: value)
+    mut self.put(index: key.as_index(), item: value)
   }
 }
 

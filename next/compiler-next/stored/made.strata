@@ -1,0 +1,134 @@
+//! The types type functions make in a stored program (SPEC.md 6.7), computed once each while compiling, for lowering.
+
+use syntax.tree.{Expression, Global, TypeApplication, Local}
+use syntax.walk.{Node, DefinitionNode, ExpressionNode, children}
+use stored.index.{Index, TypeEntry, MadeRecord, MadeSum, entry_of}
+use stored.types.type_key
+use stored.evaluate.{made_type, is_type_function_value}
+use syntax.tree.TypeDefinition
+
+/// The index with the type each type function applied in the program makes, by the applied type's key: every application written with known arguments, and those in the types it makes.
+pub fn with_made_types(index: Index) -> Index {
+  if !has_type_functions(index) {
+    return index
+  }
+  mut pending: []Expression = []
+  for module in index.modules.values() {
+    for definition in module.definitions {
+      applications_in(
+        index,
+        node: DefinitionNode(definition),
+        found: mut pending,
+      )
+    }
+  }
+  mut made := index
+  while pending.len() > 0 {
+    applied := mut pending.pop() or { return made }
+    known := type_key(applied)
+    if made.made.contains(known) {
+      continue
+    }
+    function := match applied.form {
+      TypeApplication { generic, .. } => match generic.form {
+        Global { key } => key,
+        _ => continue,
+      },
+      _ => continue,
+    }
+    arguments := match applied.form {
+      TypeApplication { arguments, .. } => arguments,
+      _ => [],
+    }
+    match made_type(index: made, function, arguments) {
+      Ok(type_) => {
+        match type_ {
+          MadeRecord(fields) => {
+            for field in fields {
+              applications_in(
+                index: made,
+                node: ExpressionNode(field.type_),
+                found: mut pending,
+              )
+            }
+          },
+          MadeSum(members) => {
+            for member in members {
+              applications_in(
+                index: made,
+                node: ExpressionNode(member),
+                found: mut pending,
+              )
+            }
+          },
+        }
+        mut made.made.insert(key: known, value: type_)
+      },
+      Err(_) => (),
+    }
+  }
+  made
+}
+
+/// Whether a type definition of the program computes its type while compiling.
+fn has_type_functions(index: Index) -> Bool {
+  index.entries.values().any(entry -> match entry {
+    TypeEntry { definition, .. } => match definition.form {
+      TypeDefinition { value, .. } => is_type_function_value(value),
+      _ => false,
+    },
+    _ => false,
+  })
+}
+
+/// Adds to `found` each type function applied under a node, its arguments known (no type parameter among them), the types written on its expressions included.
+fn applications_in(index: Index, node: Node, mut found: []Expression) {
+  match node {
+    ExpressionNode(expression) => {
+      if is_made_application(index, expression) {
+        mut found.push(expression)
+      }
+      match expression.type_ {
+        Some(declared) => applications_in(
+          index,
+          node: ExpressionNode(declared),
+          mut found,
+        ),
+        None => (),
+      }
+    },
+    _ => (),
+  }
+  for child in children(node) {
+    applications_in(index, node: child, mut found)
+  }
+}
+
+/// Whether an expression applies a type function to arguments that name no type parameter.
+fn is_made_application(index: Index, expression: Expression) -> Bool {
+  match expression.form {
+    TypeApplication { generic, arguments } => match generic.form {
+      Global { key } => match entry_of(index, key) {
+        Some(TypeEntry { definition, .. }) => match definition.form {
+          TypeDefinition { value, .. } => is_type_function_value(value)
+            && arguments.all(argument -> is_closed(type_: argument)),
+          _ => false,
+        },
+        _ => false,
+      },
+      _ => false,
+    },
+    _ => false,
+  }
+}
+
+/// Whether a type names no type parameter or variable.
+fn is_closed(type_: Expression) -> Bool {
+  match type_.form {
+    Local { .. } => false,
+    _ => children(ExpressionNode(type_)).all(child -> match child {
+      ExpressionNode(inner) => is_closed(type_: inner),
+      _ => true,
+    }),
+  }
+}

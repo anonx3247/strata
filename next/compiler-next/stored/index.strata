@@ -1,6 +1,7 @@
 //! What each key of a stored program names, for lowering and for evaluation while compiling (read by `check` too): where each function is, each type's and member's tag, the impls of each contract, and core's definitions the backend itself calls, found by name once, here.
 
 use syntax.tree.{
+  Id,
   numbered_path,
   Module,
   ModulePath,
@@ -72,6 +73,19 @@ pub type Entry =
   | AtomEntry { pub tag: Int }
   | ConstantEntry { pub home: Home }
 
+/// A field of a record type a type function makes (SPEC.md 6.7): its id is derived from its name, as a structural record's is.
+pub type MadeField = {
+  pub id: Id,
+  pub name: String,
+  pub type_: Expression,
+  pub public: Bool,
+}
+
+/// The type a type function makes for its arguments: a record with these fields, or a sum of these members.
+pub type MadeType =
+  | MadeRecord([]MadeField)
+  | MadeSum([]Expression)
+
 /// An impl of a contract: the type it is for and its methods by name.
 pub type ImplEntry = {
   pub home: Home,
@@ -91,6 +105,8 @@ pub type Index = {
   pub names: Dict[Key, String],
   /// The packages whose capabilities the runtime gives `main`: std, and each foreign library's binding (SPEC.md 6.9, 11.2).
   pub giving: Set[String] = Set {},
+  /// The type each type function applied in the program makes, by the applied type's key (`type_key`, SPEC.md 6.7).
+  pub made: Dict[String, MadeType] = Dict {},
 }
 
 pub fn module_text(_path: ModulePath) -> String {

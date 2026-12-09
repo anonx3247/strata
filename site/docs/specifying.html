@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Requires, ensures, invariants · Strata</title><link rel="stylesheet" href="/style.css"></head><body>
+<header><b><a href="/">strata</a> <span class="muted">docs</span></b><nav><a href="/docs/">docs</a><a href="/about">about</a><a href="https://github.com/anonx3247/strata">repo</a></nav></header>
+<div class="docs">
+<nav class="sidebar"></nav>
+<article>
+<h1>Requires, ensures, invariants</h1>
+<p>Requires, ensures and invariants state requirements on functions and procedural code. They are proven either by an SMT solver or in our dependent kernel proof language, which we will explain further in its <a href="/docs/proofs.html">dedicated section</a>.</p>
+
+<h2 id="requires-ensures">Requires and ensures</h2>
+<p>Requires and ensures are preconditions and postconditions: they constrain a function's inputs and output.</p>
+<p>A condition on a single input is better written as a refinement type, like the non-zero divisor below; auto-formatting moves such a <code>requires</code> there. A <code>requires</code> should relate two or more inputs, such as <code>lo &lt;= hi</code>.</p>
+<p>Similarly, an <code>ensures</code> is on the output, written <code>it</code> or by its name, and may also refer to the inputs.</p>
+<pre class="strata">pub fn clamp(_x, lo, hi: s64) -&gt; s64
+  requires lo &lt;= hi
+  ensures lo &lt;= it &lt;= hi {
+  if _x &lt; lo {
+    lo
+  } else if _x &gt; hi {
+    hi
+  } else {
+    _x
+  }
+}
+
+fn divide(_n: s64, divisor: s64 where it != 0) -&gt; (quotient: s64, remainder: s64)
+  ensures quotient * divisor + remainder == _n {
+  (_n / divisor, _n % divisor)
+}</pre>
+<h2 id="invariants">Loop invariants</h2>
+<p>You rarely need to write an invariant. When you do, it documents the loop for the reader and helps the prover show the function's ensures or its termination (which Strata otherwise proves on its own).</p>
+
+<pre class="strata">fn total(xs: []Int where it.all(x -&gt; x &gt;= 0)) -&gt; Int
+  ensures it &gt;= 0 {
+  mut sum := 0
+  for x in xs
+    invariant sum &gt;= 0 {
+    sum += x
+  }
+  sum
+}</pre>
+<h2 id="checked-when">What is checked when</h2>
+<p>These conditions verify that no code breaks your assumptions, and they make code faster: anything proven needs no check at run time. Only what can't be proven stays as a run-time check, so the safety costs nothing.</p>
+
+<nav class="pager"></nav>
+</article>
+<nav class="on-this-page"></nav>
+</div>
+<script src="/highlight.js"></script><script src="/nav.js"></script>
+</body></html>

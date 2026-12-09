@@ -3,7 +3,9 @@
 use syntax.tree.numbered_path
 use syntax.tree
 use syntax.tree.{Key, ModulePath, Id, Expression, ParameterMode}
-use bytes.sha256.sha256
+use stored.types.{structural_id, type_key}
+use stored.index.{Index, MadeRecord, MadeSum}
+use stored.evaluate.{made_type, unevaluated_text}
 
 pub type World = {
   pub modules: []ModulePath,
@@ -26,6 +28,10 @@ pub type World = {
   pub capability_contracts: Dict[Key, Bool],
   /// For each named type and contract once the world holds every one: whether it is a capability's, its type arguments left out (`named_capability`).
   pub capability_types: Dict[Key, Bool],
+  /// The program's index for applying type functions (SPEC.md 6.7): the dependencies' definitions, and the package's once its type functions and what they call are elaborated. None while they are not.
+  pub index: Index? = None,
+  /// The shape each type function applied so far makes, by `made_key`: its key and its arguments' keys.
+  pub made: Dict[String, TypeShape] = Dict {},
   /// The named types looked into that are no refinement: `unrefined` gives such a type as it is.
   pub unrefined_types: Set[Key],
   /// For each sum looked into that takes no type argument: its members flattened (`flattened_members`).
@@ -804,6 +810,14 @@ pub fn fields_of(world: World, declared: Type) -> ([]FieldInfo)? {
     TypeNamed { key, arguments } => match world.types.get(key) {
       Some(info) => match info.shape {
         RecordShape { fields } => substitute_fields(fields, arguments),
+        FunctionShape { .. } => match made_shape(
+          world,
+          function: key,
+          arguments,
+        ) {
+          Ok(RecordShape { fields }) => fields,
+          _ => None,
+        },
         _ => None,
       },
       None => match world.members.get(key) {
@@ -854,39 +868,6 @@ pub fn structural_key(_name: String) -> Key {
     module: numbered_path(package: "core", path: []),
     id: structural_id(_name),
   }
-}
-
-/// The id derived from a structural field's or a function type's parameter's
-/// name: the first 4 bytes of the name's SHA-256, the next 4 when those are
-/// 0, with the top bit set, which no id drawn by counting has.
-pub fn structural_id(
-  _name: String,
-) -> Id where it >= 2147483648 && it < 4294967296 {
-  mut bytes: []u8 = []
-  mut index: usize = 0
-  while index < _name.byte_len() {
-    mut bytes.push(_name.byte_at(index))
-    index += 1
-  }
-  digest := sha256(bytes)
-  first := four_bytes(digest, offset: 0)
-  chosen := if first == 0 {
-    four_bytes(digest, offset: 4)
-  } else {
-    first
-  }
-  2147483648 + Int(chosen % 2147483648)
-}
-
-/// The word the 4 bytes at an offset of a digest spell, the first the
-/// highest.
-fn four_bytes(_digest: []u8, offset: usize) -> u32 {
-  mut value: u32 = 0
-  for index in offset..offset + 4 {
-    byte := _digest.get(index) or 0
-    value = value << 8 | u32(byte)
-  }
-  value
 }
 
 /// The names table with a derived name under its id, or the other name
@@ -952,3 +933,138 @@ pub fn module_or_prefix(known: []ModulePath, path: ModulePath) -> Bool {
   }
   false
 }
+
+/// The text a type function applied to arguments is known by (SPEC.md 6.7): its key and its arguments' keys, `Patch[User]` the same wherever it is written. None when an argument is not known yet.
+pub fn made_key(function: Key, arguments: []Type) -> String? {
+  applied := stored_of(declared: TypeNamed { key: function, arguments })?
+  type_key(applied)
+}
+
+/// The shape the type function `function` makes for `arguments`: from `made` when it was applied so before, else computed by the evaluator over `index`. An error says why it can't be.
+pub fn made_shape(
+  world: World,
+  function: Key,
+  arguments: []Type,
+) -> TypeShape ! String {
+  known := made_key(function, arguments) or {
+    return "a type function's arguments must be known types"
+  }
+  match world.made.get(known) {
+    Some(shape) => return shape,
+    None => (),
+  }
+  index := world.index or {
+    return "a type function is applied only in function bodies and in the signatures of a package that doesn't define it yet"
+  }
+  mut stored_arguments: []Expression = []
+  for argument in arguments {
+    mut stored_arguments.push(
+      stored_of(declared: argument) or {
+        return "a type function's arguments must be known types"
+      },
+    )
+  }
+  made := made_type(
+    index,
+    function,
+    arguments: stored_arguments,
+  ) except reason { return unevaluated_text(reason) }
+  match made {
+    MadeRecord(fields) => {
+      mut infos: []FieldInfo = []
+      for field in fields {
+        mut infos.push(
+          FieldInfo {
+            key: Key { module: function.module, id: field.id },
+            name: field.name,
+            public: field.public,
+            type_: closed_type(field.type_) or {
+              return "a field's type made by a type function is not a known type"
+            },
+            has_default: false,
+          },
+        )
+      }
+      RecordShape { fields: infos }
+    },
+    MadeSum(members) => {
+      mut read: []Type = []
+      for member in members {
+        mut read.push(
+          closed_type(member) or {
+            return "a member made by a type function is not a known type"
+          },
+        )
+      }
+      SumShape { members: read }
+    },
+  }
+}
+
+/// The stored expression of a type that names only definitions and values: None for one with a type parameter, a variable or a structural part.
+fn stored_of(declared: Type) -> Expression? {
+  match declared {
+    TypeNamed { key, arguments } => {
+      generic := Expression { type_: None, form: tree.Global { key } }
+      if arguments.len() == 0 {
+        return generic
+      }
+      mut stored: []Expression = []
+      for argument in arguments {
+        mut stored.push(stored_of(declared: argument)?)
+      }
+      Expression {
+        type_: None,
+        form: tree.TypeApplication { generic, arguments: stored },
+      }
+    },
+    TypeValue { value } => Expression {
+      type_: None,
+      form: tree.Integer { value: tree.Small(value) },
+    },
+    TypeTuple { elements } => {
+      mut stored: []Expression = []
+      for element in elements {
+        mut stored.push(stored_of(declared: element)?)
+      }
+      Expression { type_: None, form: tree.TupleType { elements: stored } }
+    },
+    _ => None,
+  }
+}
+
+/// The type a stored expression that names only definitions and values stands for: `stored_of` read back.
+fn closed_type(_stored: Expression) -> Type? {
+  match _stored.form {
+    tree.Global { key } => TypeNamed { key, arguments: [] },
+    tree.TypeApplication { generic, arguments } => match generic.form {
+      tree.Global { key } => {
+        mut read: []Type = []
+        for argument in arguments {
+          mut read.push(closed_type(argument)?)
+        }
+        TypeNamed { key, arguments: read }
+      },
+      _ => None,
+    },
+    tree.Integer { value } => match value {
+      tree.Small(number) => TypeValue { value: number },
+      _ => None,
+    },
+    tree.TupleType { elements } => {
+      mut read: []Type = []
+      for element in elements {
+        mut read.push(closed_type(element)?)
+      }
+      TypeTuple { elements: read }
+    },
+    _ => None,
+  }
+}
+
+/// `closed_type` reads back what `stored_of` writes.
+law closed_type_reads_stored(declared: Type)
+  holds match stored_of(declared) {
+    Some(stored) => closed_type(stored) == Some(declared),
+    None => true,
+  }
