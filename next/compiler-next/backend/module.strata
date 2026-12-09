@@ -43,7 +43,7 @@ pub fn build_llvm(
   )
 }
 
-/// Builds the tests of the last package whose names hold `filter` as the executable `output`: run with a test's position, it runs that test. The integration tests are among them with `integration_`. Gives the tests, in the order of their positions.
+/// Builds the tests of the last package whose names hold `filter` as the executable `output`: run with a test's position, it runs that test. The integration tests are among them with `integration_`. `task_stack` and `libraries` as `build_llvm` takes them. Gives the tests, in the order of their positions.
 pub fn build_tests_llvm(
   packages: []Package,
   filter: String,
@@ -51,6 +51,8 @@ pub fn build_tests_llvm(
   runtime_path, output: String,
   located: Bool = false,
   checks_mir: Bool = false,
+  task_stack: Int = 0,
+  libraries: []String = [],
   cap disk: Files,
   cap process: Process,
 ) -> []LoweredTest ! []Report {
@@ -68,7 +70,9 @@ pub fn build_tests_llvm(
     lowered: counted_program(lowered.program),
     runtime_path,
     output,
+    task_stack,
     checks_mir,
+    libraries,
     cap disk,
     cap process,
   ) {

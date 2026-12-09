@@ -1,0 +1,13 @@
+//! Calls zlib, a library `[foreign]` names with `link`: `build`, `run` and `test` link it (SPEC.md 11.2).
+
+use std.io.Console
+use zlib.Zlib
+
+fn main(cap console: Console, cap zlib: Zlib) {
+  console.print(f"compress_bound {zlib.compress_bound(100)}")
+}
+
+/// The test program links zlib too, and an integration test calls it.
+integration test bound_of_a_hundred_bytes(cap zlib: Zlib) {
+  assert zlib.compress_bound(100) == 113
+}

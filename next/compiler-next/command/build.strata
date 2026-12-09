@@ -22,7 +22,7 @@ use command.line.{
 }
 use command.edit.{say_problems, json_text}
 use elaborate.unused_members
-use storage.files.{task_stack, package_foreign_libraries}
+use storage.files.{task_stack, linked_libraries}
 use backend.mir.{Program, Routine}
 use backend.lower.lower_program
 use backend.mir.passes.{pass_names, program_after}
@@ -235,22 +235,4 @@ fn built(options: Options, output: String, cap console: Console) -> Int {
     console.print("{\"built\": " + json_text(output) + "}")
   }
   0
-}
-
-/// The libraries a strata.toml's `[foreign]` names to link (SPEC.md 11.2).
-fn linked_libraries(_settings: String) -> []String {
-  mut names: []String = []
-  libraries := match package_foreign_libraries(_settings) {
-    Ok(found) => found,
-    Err(_) => [],
-  }
-  for library in libraries {
-    match library.link {
-      Some(name) => {
-        mut names.push(name)
-      },
-      None => {},
-    }
-  }
-  names
 }
