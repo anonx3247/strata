@@ -1,0 +1,49 @@
+//! Views of arrays (SPEC.md 6.1): `a[i..j]` shares the array's buffer, copied only when changed while shared; `mut a[i..j]` lends a part to a `mut` parameter, changed where it is.
+
+use std.io.Console
+
+type Keeper = { kept: [..]u8 }
+
+fn sum(_part: [..]u8) -> Int {
+  mut total: Int = 0
+  for value in _part.to_list() {
+    total += value.to_int()
+  }
+  total
+}
+
+fn double_each(mut _part: [..]u8) {
+  mut at: usize = 0
+  while at < _part.len() {
+    _part[at] = _part[at] * 2
+    at += 1
+  }
+}
+
+fn replace_all(mut _part: [..]u8) {
+  fresh: []u8 = [7, 7]
+  _part = fresh.to_array()
+}
+
+fn keep_and_change(mut _part: [..]u8, mut keeper: Keeper) {
+  keeper.kept = _part
+  _part[0] = 100
+}
+
+fn main(cap console: Console) {
+  items: []u8 = [1, 2, 3, 4, 5, 6]
+  mut a := items.to_array()
+  console.print(f"{sum(a[1..4])} {a[2..5].to_list()} {a[1..5][1..3].to_list()}")
+  before := a
+  double_each(mut a[1..4])
+  console.print(f"{a.to_list()} {before.to_list()}")
+  replace_all(mut a[4..6])
+  console.print(f"{a.to_list()}")
+  mut keeper := Keeper { kept: before }
+  keep_and_change(mut a[0..2], mut keeper)
+  a[1] = 50
+  console.print(f"{a.to_list()} {keeper.kept.to_list()}")
+  mut part := a[2..4]
+  part[0] = 9
+  console.print(f"{part.to_list()} {a.to_list()} {a[2..4] == part}")
+}
