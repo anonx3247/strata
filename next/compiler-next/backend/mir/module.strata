@@ -1,9 +1,11 @@
 //! The mid-level IR: a program as functions of blocks of typed values, between the stored tree and LLVM.
 
-/// What a value is: a 64-bit word (an integer, an atom's tag or an address), a 128-bit integer (a machine integer wider than 64 bits, extended to 128 by its sign or by zeros; two words in memory), a truth bit, or nothing.
+/// What a value is: a 64-bit word (an integer, an atom's tag or an address), a 128-bit integer (a machine integer wider than 64 bits, extended to 128 by its sign or by zeros; two words in memory), several words held together (a record held in place: the words one after another in memory), a truth bit, or nothing.
 pub type ValueType =
   | Word
   | Wide
+  /// `words` words, at least 2, that hold no counted word.
+  | Aggregate { pub words: usize }
   | Bit
   | Nothing
 
@@ -118,6 +120,16 @@ pub type Operation =
   | Extend { pub value: ValueIndex, pub signed: Bool }
   /// The low 64 bits of a wide integer, as a word.
   | Truncate(ValueIndex)
+  /// The words `values`, in order, as an aggregate of that many words.
+  | Assemble([]ValueIndex)
+  /// The word at `word` of an aggregate.
+  | ExtractWord { pub aggregate: ValueIndex, pub word: usize }
+  /// An aggregate with the word at `word` replaced by the word `value`.
+  | InsertWord {
+    pub aggregate: ValueIndex,
+    pub word: usize,
+    pub value: ValueIndex,
+  }
   /// The address of the program's text at `text`: a block of a header word, the length in bytes, and the bytes.
   | TextAddress(usize)
   /// The address of the program's integer at `integer`: an `Int` too large for a word, a block the program holds for its whole run.
@@ -447,6 +459,28 @@ fn is_integer_type(_type: ValueType) -> Bool {
   _type == Word || _type == Wide
 }
 
+/// Whether a value of a type is held in memory, in slots and passed to calls: an integer or an aggregate.
+pub fn is_held_type(_type: ValueType) -> Bool {
+  is_integer_type(_type) || is_aggregate(_type)
+}
+
+/// Whether a type is an aggregate's.
+pub fn is_aggregate(_type: ValueType) -> Bool {
+  match _type {
+    Aggregate { .. } => true,
+    _ => false,
+  }
+}
+
+/// How many words a value of a type takes in memory: two for a wide integer, an aggregate's words, one for any other.
+pub fn words_held(_type: ValueType) -> usize {
+  match _type {
+    Wide => 2,
+    Aggregate { words } => words,
+    _ => 1,
+  }
+}
+
 /// Whether two operands are integers of one type, the type `gives` names.
 fn same_integers(
   function: Routine,
@@ -465,7 +499,7 @@ fn all_values(
   defined: Dict[ValueIndex, ValueType],
   indices: []ValueIndex,
 ) -> Bool {
-  indices.all(index -> is_integer_type(type_of_value(function, defined, index)))
+  indices.all(index -> is_held_type(type_of_value(function, defined, index)))
 }
 
 /// Whether an instruction's operands are defined before it, in its block or as parameters, with the types its operation takes, and whether it gives the type its operation gives.
@@ -482,6 +516,19 @@ fn instruction_fits(
       && usable(function, defined, index: value, wanted: Word),
     Truncate(value) => instruction.gives == Word
       && usable(function, defined, index: value, wanted: Wide),
+    Assemble(values) => instruction.gives == Aggregate { words: values.len() }
+      && values.len() >= 2
+      && values.all(
+        value -> usable(function, defined, index: value, wanted: Word),
+      ),
+    ExtractWord { aggregate, word } => instruction.gives == Word
+      && word < words_held(type_of_value(function, defined, index: aggregate))
+      && is_aggregate(type_of_value(function, defined, index: aggregate)),
+    InsertWord { aggregate, word, value } => instruction.gives
+      == type_of_value(function, defined, index: aggregate)
+      && is_aggregate(instruction.gives)
+      && word < words_held(instruction.gives)
+      && usable(function, defined, index: value, wanted: Word),
     TextAddress(text) => instruction.gives == Word
       && text < program.texts.len(),
     IntegerAddress(integer) => instruction.gives == Word
@@ -517,11 +564,14 @@ fn instruction_fits(
       && usable(function, defined, index: value, wanted: Word),
     BitWord(bit) => instruction.gives == Word
       && usable(function, defined, index: bit, wanted: Bit),
-    Load { address, .. } => is_integer_type(instruction.gives)
+    Load { address, width, .. } => (is_integer_type(instruction.gives)
+      || is_aggregate(instruction.gives) && width == Whole)
       && usable(function, defined, index: address, wanted: Word),
-    Store { address, value, .. } => instruction.gives == Nothing
+    Store { address, value, width, .. } => instruction.gives == Nothing
       && usable(function, defined, index: address, wanted: Word)
-      && is_integer_type(type_of_value(function, defined, index: value)),
+      && (is_integer_type(type_of_value(function, defined, index: value))
+        || is_aggregate(type_of_value(function, defined, index: value))
+          && width == Whole),
     Replace { address, value, .. } => is_integer_type(instruction.gives)
       && usable(function, defined, index: address, wanted: Word)
       && usable(function, defined, index: value, wanted: instruction.gives),
@@ -543,7 +593,7 @@ fn instruction_fits(
       && usable(function, defined, index: value, wanted: instruction.gives),
     SlotAddress(slot) => instruction.gives == Word
       && slot.value < function.slots,
-    Same(value) => is_integer_type(instruction.gives)
+    Same(value) => is_held_type(instruction.gives)
       && usable(function, defined, index: value, wanted: instruction.gives),
     Take(value) => instruction.gives == Word
       && usable(function, defined, index: value, wanted: Word),
@@ -568,7 +618,7 @@ fn instruction_fits(
           )),
       None => false,
     },
-    CallAddress { address, arguments } => is_integer_type(instruction.gives)
+    CallAddress { address, arguments } => is_held_type(instruction.gives)
       && usable(function, defined, index: address, wanted: Word)
       && all_values(function, defined, indices: arguments),
     Dup(value) => instruction.gives == Nothing
@@ -654,6 +704,17 @@ pub fn signatures_of(_program: Program) -> Dict[String, Signature] {
   signatures
 }
 
+/// An aggregate holds no counted word: a well-formed routine's aggregates are plain.
+law aggregates_are_plain(
+  program: Program where well_formed(it),
+  routine: Routine,
+  instruction: Instruction,
+)
+  requires program.functions.contains(routine)
+    && routine.blocks.any(block -> block.instructions.contains(instruction))
+    && is_aggregate(instruction.gives)
+  holds !is_counted(value_kind(routine, value: instruction.defines))
+
 /// `function_fits`, with the program's signatures already by name.
 fn fits_among(
   program: Program,
@@ -677,6 +738,10 @@ fn fits_among(
         return false
       }
       own := instruction.defines
+      if is_aggregate(instruction.gives)
+        && is_counted(value_kind(routine: function, value: own)) {
+        return false
+      }
       if own.value < function.parameters.len()
         || own.value >= function.values
         || taken.contains(own) {
@@ -927,6 +992,9 @@ pub fn values_read(_operation: Operation) -> []ValueIndex {
     Overflows { left, right, .. } => [left, right],
     Extend { value, .. } => [value],
     Truncate(value) => [value],
+    Assemble(values) => values,
+    ExtractWord { aggregate, .. } => [aggregate],
+    InsertWord { aggregate, value, .. } => [aggregate, value],
     FloatRounded { value, .. } => [value],
     FloatFunction { value, .. } => [value],
     BitWord(bit) => [bit],
@@ -959,6 +1027,10 @@ pub fn reads_value(_operation: Operation, value: ValueIndex) -> Bool {
     Overflows { left, right, .. } => left == value || right == value,
     Extend { value: read, .. } => read == value,
     Truncate(read) => read == value,
+    Assemble(values) => values.contains(value),
+    ExtractWord { aggregate, .. } => aggregate == value,
+    InsertWord { aggregate, value: read, .. } => aggregate == value
+      || read == value,
     FloatRounded { value: read, .. } => read == value,
     FloatFunction { value: read, .. } => read == value,
     BitWord(bit) => bit == value,
@@ -1165,7 +1237,7 @@ fn type_in(types: Dict[ValueIndex, ValueType], value: ValueIndex) -> ValueType {
   types.get(value) or Word
 }
 
-/// A routine whose values lowering took for words given their types: a call's result the type its callee gives, a slot the type of a wide value written to it, a slot's value and a `Same` the type of what they read, the result the type of a wide value returned. Only words become wide.
+/// A routine whose values lowering took for words given their types: a call's result the type its callee gives, a slot the type of a wide value written to it, a slot's value and a `Same` the type of what they read, the result the type of a wide value returned. Only words become wide integers or aggregates.
 fn settled_routine(
   routine: Routine,
   signatures: Dict[String, Signature],
@@ -1201,9 +1273,9 @@ fn settled_routine(
           }
         }
         match instruction.operation {
-          WriteSlot { slot, value } => if type_in(types, value) == Wide
+          WriteSlot { slot, value } => if type_in(types, value) != Word
             && !slot_types.contains(slot) {
-            mut slot_types.insert(key: slot, value: Wide)
+            mut slot_types.insert(key: slot, value: type_in(types, value))
             changed = true
           },
           _ => {},
@@ -1229,8 +1301,8 @@ fn settled_routine(
   mut result := routine.result
   for block in blocks {
     match block.end {
-      ReturnValue(value) => if result == Word && type_in(types, value) == Wide {
-        result = Wide
+      ReturnValue(value) => if result == Word && type_in(types, value) != Word {
+        result = type_in(types, value)
       },
       _ => {},
     }

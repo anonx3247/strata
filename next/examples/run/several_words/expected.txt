@@ -1,0 +1,11 @@
+Vector { x: 1.5, y: 2.5, z: 3.5 } 14.0
+Vector { x: 1.0, y: 2.0, z: -1.0 } false true
+Segment { from: Pair { first: 1, second: 20 }, to: Pair { first: 4, second: 104 } } Segment { from: Pair { first: 4, second: 104 }, to: Pair { first: 1, second: 20 } }
+105
+Tagged { count: 7, at: Pair { first: -5, second: 6 }, flag: true } -5
+line Segment { from: Pair { first: 1, second: 20 }, to: Pair { first: 99, second: 104 } } 2
+false true
+2 true
+[Listed { left: 1, right: 2 }, Listed { left: 3, right: 4 }] 4
+some 3
+Pair { first: 6, second: -6 }

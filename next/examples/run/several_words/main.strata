@@ -1,0 +1,74 @@
+//! Records held in place in several words (SPEC.md 10.2): a record of plain scalars that packs into at most four words has no block. It is passed, returned, kept in a variable or a field, changed in place, compared, hashed, ordered and shown as any record; one a list, an option, a tuple or a function holds keeps its block.
+
+use std.io.Console
+
+type Vector = { x: f64, y: f64, z: f64 }
+
+type Pair = { first: s64, second: s64 }
+
+type Segment = { from: Pair, to: Pair }
+
+type Tagged = { count: u8, at: Pair, flag: Bool }
+
+type Shape = { name: String, outline: Segment, scale: s32 }
+
+type Listed = { left: s64, right: s64 }
+
+type Wrapped = { a: s64, b: s64, c: s64 }
+
+fn sum(a: Vector, b: Vector) -> Vector {
+  Vector { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z }
+}
+
+fn length_squared(v: Vector) -> f64 {
+  v.x * v.x + v.y * v.y + v.z * v.z
+}
+
+fn swapped(_segment: Segment) -> Segment {
+  Segment { from: _segment.to, to: _segment.from }
+}
+
+fn stretch(mut _segment: Segment, amount: s64) {
+  _segment.to.second += amount
+}
+
+fn bump(mut _value: s64) {
+  _value += 1
+}
+
+fn main(cap console: Console) {
+  mut v := Vector { x: 1.0, y: 2.0, z: 3.0 }
+  w := sum(a: v, b: Vector { x: 0.5, y: 0.5, z: 0.5 })
+  console.print(f"{w} {length_squared(v)}")
+  v.z = -1.0
+  console.print(f"{v} {v == w} {v == Vector { x: 1.0, y: 2.0, z: -1.0 }}")
+  mut segment := Segment { from: Pair { first: 1, second: 2 }, to: Pair { first: 3, second: 4 } }
+  segment.from.second = 20
+  stretch(mut segment, amount: 100)
+  bump(mut segment.to.first)
+  console.print(f"{segment} {swapped(segment)}")
+  match segment {
+    { from, to } => console.print(f"{from.first + to.second}"),
+  }
+  tagged := Tagged { count: 7, at: Pair { first: -5, second: 6 }, flag: true }
+  console.print(f"{tagged} {tagged.at.first}")
+  mut shape := Shape { name: "line", outline: segment, scale: 2 }
+  shape.outline.to.first = 99
+  console.print(f"{shape.name} {shape.outline} {shape.scale}")
+  copy := Segment { ...segment, to: Pair { first: 0, second: 0 } }
+  console.print(f"{copy == segment} {copy.to == Pair { first: 0, second: 0 }}")
+  seen := Set { segment, copy, segment }
+  console.print(f"{seen.len()} {seen.contains(copy)}")
+  listed := [Listed { left: 1, right: 2 }, Listed { left: 3, right: 4 }]
+  console.print(f"{listed} {listed[1].right}")
+  maybe: Wrapped? = Some(Wrapped { a: 1, b: 2, c: 3 })
+  match maybe {
+    Some(Wrapped { c, .. }) => console.print(f"some {c}"),
+    None => console.print("none"),
+  }
+  mut total := Pair { first: 0, second: 0 }
+  for step in 0..4 {
+    total = Pair { first: total.first + step, second: total.second - step }
+  }
+  console.print(f"{total}")
+}
