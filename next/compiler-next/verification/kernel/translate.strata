@@ -176,7 +176,7 @@ type ConstructorInfo = {
 type TypeInfo = { name: String, constructors: []ConstructorInfo }
 
 /// A member of a sum: its type's key text and its place among the constructors.
-type MemberInfo = { owner: String, position: Int }
+type MemberInfo = { owner: String, position: usize }
 
 /// What has been translated so far: the library, and what each key became.
 pub type Translator = {
@@ -220,7 +220,7 @@ type Frame = {
   outward: Dict[Int, String],
   again: Dict[Int, String],
   own: String,
-  subject: Int,
+  subject: usize?,
   it_name: String,
   self_name: String,
 }
@@ -243,7 +243,7 @@ fn frame_of(module: Module, path: ModulePath, definition: Id) -> Frame {
     outward: Dict {},
     again: Dict {},
     own: "",
-    subject: -1,
+    subject: None,
     it_name: "it",
     self_name: "Self",
   }
@@ -765,7 +765,7 @@ fn constructors_of(
   text := key_text(key)
   mut constructors: [](String, [](String, NamedTerm)) = []
   mut infos: []ConstructorInfo = []
-  mut position := 0
+  mut position: usize = 0
   for member in members {
     mut constructor := name + ".make"
     mut declared: [](String, Expression) = []
@@ -1460,9 +1460,9 @@ fn type_info(
 /// The constructor at `position` of a type, when the type is made and has it.
 fn constructor_of(
   info: TypeInfo,
-  position: Int,
+  position: usize,
 ) -> ConstructorInfo ! ProofError {
-  if position < 0 || position >= info.constructors.len().to_int() {
+  if position >= info.constructors.len() {
     return unsupported(
       f"a member of `{info.name}` used before the type is made, or of another type,",
     )
@@ -1732,17 +1732,23 @@ fn list_call(
     domain := type_term(mut t, frame: f, type_: listed or arguments[0].value)!
     result := type_term(mut t, frame: f, type_: type_ or arguments[0].value)!
     into_items := type_arguments(mut t, frame: f, type_)!
-    mut some := -1
-    mut none := -1
+    mut some: usize? = None
+    mut none: usize? = None
     for position in 0..into.constructors.len() {
       if into.constructors[position].fields.len() == 1 {
-        some = position.to_int()
+        some = Some(position)
       } else {
-        none = position.to_int()
+        none = Some(position)
       }
     }
-    found := constructor_of(info: into, position: some)!
-    missing := constructor_of(info: into, position: none)!
+    found := constructor_of(
+      info: into,
+      position: some or into.constructors.len(),
+    )!
+    missing := constructor_of(
+      info: into,
+      position: none or into.constructors.len(),
+    )!
     taken := constructor_of(info: from, position: 1)!
     mut names := ["get.head", "_"]
     if taken.recursive.len() > 0 && taken.recursive[0] {
@@ -1935,15 +1941,16 @@ fn value_inside(
         if method != "" && arguments.len() > 0 {
           return list_call(mut t, mut f, method, arguments, type_: e.type_)
         }
-        if key_text(definition) == f.own && f.subject >= 0 {
+        subject := f.subject or arguments.len()
+        if key_text(definition) == f.own && f.subject is Some {
           operands := values(mut t, mut f, arguments)!
-          if f.subject < arguments.len().to_int() {
-            match arguments[f.subject].value.form {
+          if subject < arguments.len() {
+            match arguments[subject].value.form {
               Local { binder } => match f.again.get(binder.to_int()) {
                 Some(hypothesis) => {
                   mut others: []NamedTerm = []
                   for position in 0..operands.len() {
-                    if position.to_int() != f.subject {
+                    if position != subject {
                       mut others.push(operands[position])
                     }
                   }
@@ -2751,10 +2758,10 @@ fn entries_of(
             info := type_info(mut t, frame: f, type_: pattern.type_)!
             items := type_arguments(mut t, frame: f, type_: pattern.type_)!
             read := shape_of(t, mut f, info, pattern)!
-            shape := if read.position >= 0 {
+            shape := if read.position is Some(place) {
               outward_shape(
                 mut f,
-                constructor: constructor_of(info, position: read.position)!,
+                constructor: constructor_of(info, position: place)!,
                 shape: read,
               )
             } else {
@@ -2956,23 +2963,26 @@ fn mapped_list(
   }
 }
 
-/// What an arm's pattern matches: the constructor's place (-1 for every one), a name for each of its fields, and the node of each field's binding (-1 with none).
-type Shape = { position: Int, names: []String, nodes: []Int }
+/// What an arm's pattern matches: the constructor's place (None for every one), a name for each of its fields, and the node of each field's binding (-1 with none).
+type Shape = { position: usize?, names: []String, nodes: []Int }
 
 fn bound_field(
   mut f: Frame,
   pattern: Pattern,
-  position: Int,
+  position: usize?,
   mut shape: Shape,
 ) -> () ! ProofError {
   match pattern.form {
     Binding { .. } => {
       name := local_name(frame: f, index: f.next)
       mut f.binders.insert(key: f.next, value: name)
-      if position >= 0 && position < shape.names.len().to_int() {
-        shape.names[position] = name
-        shape.nodes[position] = f.next
-        ()
+      match position {
+        Some(place) => if place < shape.names.len() {
+          shape.names[place] = name
+          shape.nodes[place] = f.next
+          ()
+        },
+        None => (),
       }
       f.next += 1
       ()
@@ -2993,7 +3003,7 @@ fn shape_of(
   pattern: Pattern,
 ) -> Shape ! ProofError {
   end := f.next + size(PatternNode(pattern)).to_int()
-  mut shape := Shape { position: -1, names: [], nodes: [] }
+  mut shape := Shape { position: None, names: [], nodes: [] }
   match pattern.form {
     Wildcard => {},
     LiteralPattern { value: literal } => match literal.form {
@@ -3023,10 +3033,10 @@ fn shape_of(
         RecordPattern { fields, .. } => {
           for field in fields {
             wanted := field_name(t, field: field.field)
-            mut position := -1
+            mut position: usize? = None
             for index in 0..constructor.fields.len() {
               if constructor.fields[index] == wanted {
-                position = index.to_int()
+                position = Some(index)
               }
             }
             bound_field(mut f, pattern: field.pattern, position, mut shape)!
@@ -3037,7 +3047,7 @@ fn shape_of(
             bound_field(
               mut f,
               pattern: elements[index],
-              position: index.to_int(),
+              position: index,
               mut shape,
             )!
           }
@@ -3056,10 +3066,10 @@ fn shape_of(
       }
       for field in fields {
         wanted := field_name(t, field: field.field)
-        mut position := -1
+        mut position: usize? = None
         for index in 0..constructor.fields.len() {
           if constructor.fields[index] == wanted {
-            position = index.to_int()
+            position = Some(index)
           }
         }
         bound_field(mut f, pattern: field.pattern, position, mut shape)!
@@ -3075,7 +3085,7 @@ fn shape_of(
         bound_field(
           mut f,
           pattern: elements[index],
-          position: index.to_int(),
+          position: index,
           mut shape,
         )!
       }
@@ -3115,18 +3125,18 @@ type Tested =
     info: TypeInfo,
     items: []NamedTerm,
     domain: NamedTerm,
-    position: Int,
+    position: usize,
     parts: []Tested,
   }
 
 /// What is known of a variable on one path of a match: its constructor, and the names of its fields.
-type Known = { name: String, position: Int, fields: []String }
+type Known = { name: String, position: usize, fields: []String }
 
 fn made_of(
   mut t: Translator,
   f: Frame,
   pattern: Pattern,
-  position: Int,
+  position: usize,
   parts: []Tested,
 ) -> Tested ! ProofError {
   info := type_info(mut t, frame: f, type_: pattern.type_)!
@@ -3141,11 +3151,11 @@ fn made_of(
   Made { info, items, domain, position, parts: parts_ }
 }
 
-fn field_place(constructor: ConstructorInfo, wanted: String) -> Int {
-  mut position := -1
+fn field_place(constructor: ConstructorInfo, wanted: String) -> usize? {
+  mut position: usize? = None
   for index in 0..constructor.fields.len() {
     if constructor.fields[index] == wanted {
-      position = index.to_int()
+      position = Some(index)
     }
   }
   position
@@ -3205,9 +3215,12 @@ fn read_pattern_inside(
               constructor,
               wanted: field_name(t, field: field.field),
             )
-            if place >= 0 {
-              parts[place] = one
-              ()
+            match place {
+              Some(at) => {
+                parts[at] = one
+                ()
+              },
+              None => (),
             }
           }
         },
@@ -3240,9 +3253,12 @@ fn read_pattern_inside(
           constructor,
           wanted: field_name(t, field: field.field),
         )
-        if place >= 0 {
-          parts[place] = one
-          ()
+        match place {
+          Some(at) => {
+            parts[at] = one
+            ()
+          },
+          None => (),
         }
       }
       made_of(mut t, f, pattern, position: 0, parts)
@@ -3367,9 +3383,8 @@ fn tested(
             mut names.push("_")
           }
         }
-        known_ := known
-          + [Known { name: subject, position: index.to_int(), fields }]
-        inner := if index.to_int() == position {
+        known_ := known + [Known { name: subject, position: index, fields }]
+        inner := if index == position {
           mut more: [](String, Tested) = []
           for place in 0..parts.len() {
             if place < fields.len() {
@@ -3441,14 +3456,14 @@ fn arms_of(
   arms: []Arm,
   others: [](String, NamedTerm),
 ) -> []NamedArm ! ProofError {
-  mut found: [](Int, NamedArm) = []
+  mut found: [](usize?, NamedArm) = []
   for arm in arms {
     shape := shape_of(t, mut f, info, pattern: arm.pattern)!
     if arm.condition is Some(_) {
       return unsupported("an arm with a condition")
     }
-    names := if shape.position >= 0 {
-      constructor := constructor_of(info, position: shape.position)!
+    names := if shape.position is Some(place) {
+      constructor := constructor_of(info, position: place)!
       arm_names(mut f, constructor, shape)
     } else {
       []
@@ -3467,7 +3482,7 @@ fn arms_of(
     mut chosen: NamedArm? = None
     for candidate in found {
       if chosen is None
-        && (candidate.0 == position.to_int() || candidate.0 == -1) {
+        && (candidate.0 == Some(position) || candidate.0 is None) {
         chosen = Some(candidate.1)
       }
     }
@@ -3517,13 +3532,13 @@ fn recursive_value(
   match matched.form {
     Match { subject, arms, .. } => match subject.form {
       Local { binder } => {
-        mut position := -1
+        mut found: usize? = None
         for index in 0..parameter_nodes.len() {
           if parameter_nodes[index] == binder.to_int() {
-            position = index.to_int()
+            found = Some(index)
           }
         }
-        if position < 0 {
+        position := found or {
           return unsupported(
             "a function that calls itself and matches a value that is no parameter",
           )
@@ -3531,7 +3546,7 @@ fn recursive_value(
         mut others: [](String, NamedTerm) = []
         mut other_names: []NamedTerm = []
         for index in 0..parameters.len() {
-          if index.to_int() != position {
+          if index != position {
             mut others.push(parameters[index])
             mut other_names.push(Name(parameters[index].0))
           }
@@ -3539,7 +3554,7 @@ fn recursive_value(
         info := type_info(mut t, frame: f, type_: subject.type_)!
         items := type_arguments(mut t, frame: f, type_: subject.type_)!
         f.own = own
-        f.subject = position
+        f.subject = Some(position)
         f.next += 1
         read := arms_of(mut t, mut f, info, arms, others)!
         mut translated: []NamedArm = []
@@ -4070,11 +4085,11 @@ fn proof_inside(
         _ => Some(value(mut t, mut f, e: subject)!),
       }
       {
-        mut found: [](Int, []String, []Step) = []
+        mut found: [](usize?, []String, []Step) = []
         for arm in arms {
           shape := shape_of(t, mut f, info, pattern: arm.pattern)!
-          names := if shape.position >= 0 {
-            constructor := constructor_of(info, position: shape.position)!
+          names := if shape.position is Some(place) {
+            constructor := constructor_of(info, position: place)!
             arm_names(mut f, constructor, shape)
           } else {
             []
@@ -4088,7 +4103,7 @@ fn proof_inside(
           mut chosen := false
           for candidate in found {
             if !chosen
-              && (candidate.0 == position.to_int() || candidate.0 == -1) {
+              && (candidate.0 == Some(position) || candidate.0 is None) {
               mut ordered.push(
                 ProofArm { names: candidate.1, proof: candidate.2 },
               )
