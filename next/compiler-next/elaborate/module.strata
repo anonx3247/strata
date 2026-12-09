@@ -89,6 +89,7 @@ use elaborate.world.{
   RefinementShape,
   DistinctShape,
   PrimitiveShape,
+  FunctionShape,
   RecordPayload,
   TuplePayload,
   WrapperPayload,
@@ -1347,6 +1348,7 @@ fn held_types(world: World, info: TypeInfo) -> []Type {
     RefinementShape { base } => mut held.push(base),
     DistinctShape { underlying } => mut held.push(underlying),
     PrimitiveShape => (),
+    FunctionShape { .. } => (),
   }
   held
 }
@@ -1714,6 +1716,7 @@ fn package_problems(
             RefinementShape { base } => mut shown.push(base),
             DistinctShape { underlying } => mut shown.push(underlying),
             PrimitiveShape => (),
+            FunctionShape { .. } => (),
           },
           None => (),
         }
@@ -1829,6 +1832,7 @@ fn package_problems(
 /// nodes.
 pub fn referenced_modules(_module: Module) -> []ModulePath {
   mut found: []ModulePath = []
+  mut seen: Set[ModulePath] = Set {}
   for definition in _module.definitions {
     for node in nodes(definition) {
       mut keys: []Key = []
@@ -1867,7 +1871,8 @@ pub fn referenced_modules(_module: Module) -> []ModulePath {
         _ => (),
       }
       for key in keys {
-        if key.module.path.len() > 0 && !found.contains(key.module) {
+        if key.module.path.len() > 0 && !seen.contains(key.module) {
+          mut seen.insert(key.module)
           mut found.push(key.module)
         }
       }
@@ -2338,24 +2343,18 @@ fn named_in(declared: Type, mut found: []Key) {
 /// …`. A warning for `check` and a build, an error for a release build: the
 /// caller decides which.
 pub fn unused_members(stored: Package) -> []String {
-  mut used: []Key = []
+  mut used: Set[Key] = Set {}
   for module in stored.modules {
     for definition in module.module.definitions {
       for node in nodes(definition) {
         match node {
           ExpressionNode(expression) => match expression.form {
-            Global { key } => if !used.contains(key) {
-              mut used.push(key)
-            },
-            Construct { named, .. } => if !used.contains(named) {
-              mut used.push(named)
-            },
+            Global { key } => mut used.insert(key),
+            Construct { named, .. } => mut used.insert(named),
             _ => (),
           },
           PatternNode(pattern) => match pattern.form {
-            NamedPattern { named, .. } => if !used.contains(named) {
-              mut used.push(named)
-            },
+            NamedPattern { named, .. } => mut used.insert(named),
             _ => (),
           },
           _ => (),

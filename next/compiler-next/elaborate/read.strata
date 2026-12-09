@@ -1,7 +1,13 @@
 //! Reads stored modules into the world: the names of a module, and what each of its definitions is.
 
 use syntax.tree
+use syntax.tree.numbered_path
 use syntax.tree.{
+  Block,
+  RecordLiteral,
+  Construct,
+  If,
+  Match,
   Module,
   ModulePath,
   Key,
@@ -68,6 +74,7 @@ use elaborate.world.{
   TupleShape,
   SumShape,
   RefinementShape,
+  FunctionShape,
   DistinctShape,
   FieldInfo,
   MemberInfo,
@@ -107,6 +114,8 @@ type ReadContext = {
   self_type: Type?,
   all_binders: []usize, // every type parameter of the definition, with its node index
   all_parameters: []TypeParameter,
+  /// Core's `Record`: as a bound, the kind of record types.
+  record_kind: Key?,
 }
 
 /// Puts a module's names in the world.
@@ -220,6 +229,15 @@ fn read_definition(
     self_type: None,
     all_binders,
     all_parameters: type_parameters_in(nodes(definition)),
+    record_kind: match world.module_names.get(
+      numbered_path(package: "core", path: ["types"]),
+    ) {
+      Some(names) => match names.get("Record") {
+        Some(entry) => entry.key,
+        None => None,
+      },
+      None => None,
+    },
   }
   match definition.form {
     Function { .. } => match function_info(
@@ -312,6 +330,9 @@ fn read_definition(
           _ => RefinementShape {
             base: stored_type(context: base, expression: refined)!,
           },
+        },
+        Block { .. } | RecordLiteral { .. } | Construct { .. } | If { .. } | Match { .. } => FunctionShape {
+          value,
         },
         _ => if is_distinct {
           DistinctShape {
@@ -744,9 +765,15 @@ fn bounds_of(_context: ReadContext) -> [][]Bound ! String {
           Some(parameter) => {
             for bound in parameter.bounds {
               match bound.form {
-                Global { key } => mut bounds.push(
-                  ContractBound { contract_: key, arguments: [] },
-                ),
+                Global { key } => if Some(key) == _context.record_kind {
+                  mut bounds.push(
+                    RecordBound { type_: TypeRecord { fields: [], open: true } },
+                  )
+                } else {
+                  mut bounds.push(
+                    ContractBound { contract_: key, arguments: [] },
+                  )
+                },
                 TypeApplication { generic, arguments } => match generic.form {
                   Global { key } => mut bounds.push(
                     ContractBound {

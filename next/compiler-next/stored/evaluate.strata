@@ -1540,7 +1540,7 @@ fn contract_method(
     None => {},
   }
   subject := without_names(index: e.index, type_: unrefined(receiver.type_))
-  for candidate in e.index.impls.get(key_text(implemented)) or [] {
+  for candidate in e.index.impls.get(implemented) or [] {
     nodes := impl_type_parameters(candidate.home.top)
     mut found: Dict[usize, Expression] = Dict {}
     bind_type_parameters(
@@ -2115,7 +2115,7 @@ pub fn items_known(index: Index, value: Value) -> []Value ! Unevaluated {
 pub fn is_compile_time_type(index: Index, type_: Expression) -> Bool {
   match type_.form {
     Global { key } => key.module.package == "core"
-      && ["Type", "TypeView", "Kind", "Field"].any(
+      && ["Type", "TypeView", "Kind", "Field", "Record", "Sum"].any(
         name -> core_key(index, module: "types", name) == Some(key),
       ),
     TypeApplication { generic, arguments } => is_compile_time_type(

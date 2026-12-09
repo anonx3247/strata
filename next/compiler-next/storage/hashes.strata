@@ -2,6 +2,7 @@
 //! over a definition's hashed form, which holds ids and keys and no name.
 
 use syntax.tree.{Module, ModulePath, Definition}
+use syntax.program.Package
 use bytes.{write_count, write_bool, write_text}
 use bytes.sha256.hexadecimal
 use bytes.sha256.sha256
@@ -210,4 +211,28 @@ fn write_texts_in_full(mut buffer: []u8, texts: DefinitionTexts) {
       write_text(out: mut buffer, text: line)
     }
   }
+}
+
+/// The code hash of every definition of `packages`, package by package and module by module, each in its order: the definitions a program built from them is compiled from (SPEC.md 8.8).
+pub fn definition_hashes(packages: []Package) -> []Hash {
+  mut hashes: []Hash = []
+  for package in packages {
+    for placed in package.modules {
+      for definition in placed.module.definitions {
+        mut hashes.push(entry_hashes(own: placed.path, definition).code_hash)
+      }
+    }
+  }
+  hashes
+}
+
+/// The hash over `definition_hashes(packages)`, in their order: what `core.build.definitions_hash` gives a program built from `packages`.
+pub fn definitions_hash(packages: []Package) -> Hash {
+  mut buffer: []u8 = []
+  for hash in definition_hashes(packages) {
+    for byte in hash {
+      mut buffer.push(byte)
+    }
+  }
+  hash_of(buffer)
 }

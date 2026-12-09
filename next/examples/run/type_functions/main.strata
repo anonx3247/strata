@@ -1,0 +1,31 @@
+//! Type functions declared.
+
+use std.io.Console
+
+/// The same record type, its fields public.
+type Opened[T: Record] = {
+  t := T
+  Record {
+    fields: [Field {
+      name: f.name,
+      type_: f.type_,
+      public: true,
+    } for f in t.fields],
+  }
+}
+
+/// A sum of two types.
+type Either[A, B] = Sum { members: [A, B] }
+
+type User = { name: String, age: Int }
+
+/// How many fields a record type has.
+fn count[T: Record](value: T) -> usize {
+  _ := value
+  t := T
+  t.fields.len()
+}
+
+fn main(cap console: Console) {
+  console.print(f"{count(value: User { name: "a", age: 3 })}")
+}

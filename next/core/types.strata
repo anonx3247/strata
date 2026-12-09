@@ -22,6 +22,12 @@ pub type Kind =
 /// A field of a record type, as a value while compiling (SPEC.md 12). Its default waits for core's `Expression` (next/compiler-next/GAPS.md).
 pub type Field = { pub name: String, pub type_: Type, pub public: Bool }
 
+/// A record type made while compiling by a type function (SPEC.md 6.7): `Record { fields }` is the type with those fields. As a bound, `T: Record` takes any record type.
+pub type Record = { pub fields: []Field }
+
+/// A sum type made while compiling by a type function (SPEC.md 6.7): `Sum { members }` is the sum of those types.
+pub type Sum = { pub members: []Type }
+
 /// The type with no value.
 pub type Never = ?primitive
 

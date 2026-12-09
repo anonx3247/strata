@@ -773,6 +773,11 @@ fn poll_lines() -> []String {
   ]
 }
 
+/// The C functions every program's text declares before its externs: an extern of one of these symbols, or of a symbol another extern took, is not declared again (LLVM refuses a function declared twice).
+fn fixed_symbols() -> []String {
+  ["strata_start", "strata_dup", "strata_attend"]
+}
+
 fn extern_line(_extern: ForeignFunction) -> String {
   mut parameters: []String = []
   for parameter in _extern.parameters {
@@ -1258,7 +1263,7 @@ pub fn llvm_modules(_program: Program, parts: usize = 0) -> LlvmModules {
   for line in poll_lines() {
     put_line(out: mut declarations, line)
   }
-  mut declared_symbols: Set[String] = Set {}
+  mut declared_symbols := set(fixed_symbols())
   for declared in _program.externs {
     match declared.crossing {
       Some(crossing) => {
@@ -1274,7 +1279,9 @@ pub fn llvm_modules(_program: Program, parts: usize = 0) -> LlvmModules {
           put_line(out: mut declarations, line)
         }
       },
-      None => if declared.name != "strata.poll" {
+      None => if declared.name != "strata.poll"
+        && !declared_symbols.contains(declared.name) {
+        mut declared_symbols.insert(declared.name)
         put_line(out: mut declarations, line: extern_line(declared))
       },
     }

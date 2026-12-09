@@ -150,6 +150,7 @@ use syntax.written.{
   MarkedMove,
   Operator,
   OperatorNegate,
+  OperatorRange,
   CoreItem,
   CoreOk,
   CoreErr,
@@ -579,6 +580,8 @@ pub fn compile_time_only(state: State, declared: Type) -> Bool {
       state.core.type_view,
       state.core.type_kind,
       state.core.type_field,
+      state.core.record_kind,
+      state.core.sum_kind,
     ].contains(key)
       || arguments.any(
         argument -> compile_time_only(state, declared: argument),
@@ -1235,7 +1238,7 @@ fn boolean(_state: State) -> Type {
   named(_state.core.bool)
 }
 
-fn type_of_types(_state: State) -> Type {
+pub fn type_of_types(_state: State) -> Type {
   named(_state.core.type_of_types)
 }
 
@@ -1884,7 +1887,17 @@ fn named_type(
     return failed(mut state, position)
   }
   match entry.kind {
-    TypeEntry => (),
+    TypeEntry => match state.world.types.get(entry.key) {
+      Some(info) => if info.shape is (world.FunctionShape { .. }) {
+        report(
+          mut state,
+          position,
+          message: f"`{info.name}` is a type function: a type it computes while compiling is not built yet (SPEC.md 6.7)",
+        )
+        return failed(mut state, position)
+      },
+      None => (),
+    },
     MemberEntry => (),
     ContractEntry => match contract_value_problem(state, key: entry.key) {
       Some(reason) => report(mut state, position, message: reason),
@@ -2333,6 +2346,13 @@ fn infer_form(
       _ => {
         if mark == MarkedMove {
           return moved_value(mut state, position, value, expected)
+        }
+        if range_index(value) is Some(_) {
+          return refuse(
+            mut state,
+            position,
+            message: "a view `mut a[i..j]` is lent only as an argument: it is never stored or returned",
+          )
         }
         refuse(
           mut state,
@@ -3291,6 +3311,58 @@ fn ghost_of(
   None
 }
 
+/// The base and the key of `base[a..b]`, an index by a written range.
+fn range_index(
+  _written: WrittenExpression,
+) -> (WrittenExpression, WrittenExpression)? {
+  match _written.form {
+    WrittenBracket { base, items } => if items.len() == 1 {
+      key := items.get(0)?
+      match key.form {
+        WrittenOperator { operator: OperatorRange, .. } => (base, key),
+        _ => None,
+      }
+    } else {
+      None
+    },
+    _ => None,
+  }
+}
+
+/// What a lent place `mut xs[k]` is taken out as: `mut a.lend_range(i..j)` for a view `mut a[i..j]`, which the callee changes where it is; else the element `xs[k]` itself.
+fn lent_value(position: usize, place: WrittenExpression) -> WrittenExpression {
+  match range_index(place) {
+    Some(parts) => WrittenExpression {
+      position,
+      annotation: None,
+      form: WrittenMarked {
+        mark: MarkedMutable,
+        value: WrittenExpression {
+          position,
+          annotation: None,
+          form: WrittenApply {
+            function: WrittenExpression {
+              position,
+              annotation: None,
+              form: WrittenMember { base: parts.0, name: "lend_range" },
+            },
+            arguments: [
+              WrittenArgument {
+                position,
+                name: None,
+                mark: Unmarked,
+                spread: false,
+                value: parts.1,
+              },
+            ],
+          },
+        },
+      },
+    },
+    None => place,
+  }
+}
+
 /// `f(…, mut xs[i], …)` as the block that lends the element (SPEC.md 6.11):
 /// it is taken out into a nameless variable, the call changes that, and it is
 /// set back with `Index.set`. None for a call that lends nothing.
@@ -3356,7 +3428,7 @@ fn lending(
           annotation: None,
           form: WrittenBlock {
             statements: [
-              bind(lent, true, argument.value),
+              bind(lent, true, lent_value(position, place: argument.value)),
               bind(result, false, call),
               back,
             ],
@@ -5890,6 +5962,7 @@ fn holds_function(
           world.RefinementShape { base } => [base],
           DistinctShape { underlying } => [underlying],
           world.PrimitiveShape => [],
+          world.FunctionShape { .. } => [],
         },
         None => match state.world.members.get(key) {
           Some(member) => match member.payload {

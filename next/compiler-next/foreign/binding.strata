@@ -17,13 +17,19 @@ pub fn file_name(_path: String) -> String {
   _path.split("/").last() or _path
 }
 
-/// The binding module's text of `header`, read from `folder` when it is a file there, else as the compiler finds it (`#include <header>`), for the library `library`; several headers, separated by `,`, make one binding of what they all declare; `c_bindings` is the text of the library's c_bindings module (SPEC.md 11.2), whose externs replace the generated ones. A header's declarations are its own and those of the `_NAME.h` macOS splits it into. Else why it can't be read.
-pub fn header_binding(
-  header, folder, library: String,
-  c_bindings: String = "",
+/// How clang reads `header`'s headers, separated by `,`: `source`, the one header's path when it is a single file in `folder`, else `-`, with `given` the `#include` lines clang reads from its input; and `text`, what the preprocessor gives with comments kept, every header each includes among it. Else why clang can't read them.
+pub type PreprocessedHeaders = {
+  pub source: String,
+  pub given: String,
+  pub text: String,
+}
+
+/// `header`'s headers through clang's preprocessor, each a file in `folder` or else as the compiler finds it (`#include <header>`).
+pub fn preprocessed_headers(
+  header, folder: String,
   cap disk: Files,
   cap process: Process,
-) -> String ! String {
+) -> PreprocessedHeaders ! String {
   headers := header.split(",")
   mut input := ""
   mut locals: []String = []
@@ -51,10 +57,24 @@ pub fn header_binding(
     program: "clang",
     arguments: ["-E", "-C", "-x", "c", source],
     input: given,
-  ) except problem { return Err(f"clang can't be run: {problem.message}") }
+  ) except problem { return f"clang can't be run: {problem.message}" }
   if preprocessed.code != 0 {
-    return Err(preprocessed.errors)
+    return preprocessed.errors
   }
+  PreprocessedHeaders { source, given, text: preprocessed.output }
+}
+
+/// The binding module's text of `header`, read from `folder` when it is a file there, else as the compiler finds it (`#include <header>`), for the library `library`; several headers, separated by `,`, make one binding of what they all declare; `c_bindings` is the text of the library's c_bindings module (SPEC.md 11.2), whose externs replace the generated ones. A header's declarations are its own and those of the `_NAME.h` macOS splits it into. Else why it can't be read.
+pub fn header_binding(
+  header, folder, library: String,
+  c_bindings: String = "",
+  cap disk: Files,
+  cap process: Process,
+) -> String ! String {
+  headers := header.split(",")
+  read := preprocessed_headers(header, folder, cap disk, cap process)!
+  source := read.source
+  given := read.given
   defines := process.run(
     program: "clang",
     arguments: ["-E", "-dM", "-x", "c", source],
@@ -69,7 +89,7 @@ pub fn header_binding(
     path := if disk.exists(local) {
       local
     } else {
-      included_path(preprocessed: preprocessed.output, header: named) or {
+      included_path(preprocessed: read.text, header: named) or {
         return Err(f"{named}: clang doesn't find it")
       }
     }
@@ -83,10 +103,7 @@ pub fn header_binding(
     CConstant { name, .. } => own.contains("define " + name),
     _ => false,
   })
-  declarations := c_declarations(
-    tokens: c_tokens(preprocessed.output),
-    headers: markers,
-  )
+  declarations := c_declarations(tokens: c_tokens(read.text), headers: markers)
     + constants
   Ok(binding_text(declarations, library, c_bindings))
 }
@@ -135,7 +152,7 @@ pub fn write_binding_package(
   }
 }
 
-/// The folder of the binding of `library`, a library the package in `folder` names in `[foreign]`: `.strata/foreign/NAME` in it, written again when its stamp, the header's name and text and the compiler's identity, has changed. Else why it can't be made.
+/// The folder of the binding of `library`, a library the package in `folder` names in `[foreign]`: `.strata/foreign/NAME` in it, written again when its stamp has changed: the header's name, what the preprocessor gives for it (the text of every header it includes, a system header's among them), its c_bindings module and the compiler's identity. Else why it can't be made.
 pub fn cached_binding(
   folder: String,
   library: ForeignLibrary,
@@ -144,12 +161,12 @@ pub fn cached_binding(
 ) -> String ! String {
   bindings := folder + "/.strata/foreign"
   place := bindings + "/" + library.name
-  local := folder + "/" + library.header
-  header_text := if disk.exists(local) {
-    disk.read(local) except ""
-  } else {
-    ""
-  }
+  preprocessed := preprocessed_headers(
+    header: library.header,
+    folder,
+    cap disk,
+    cap process,
+  )!
   c_bindings_path := folder + "/c_bindings/" + library.name + ".strata"
   c_bindings := if disk.exists(c_bindings_path) {
     disk.read(c_bindings_path) except ""
@@ -160,7 +177,7 @@ pub fn cached_binding(
     sha256(
       (library.header
         + "\n"
-        + header_text
+        + preprocessed.text
         + "\n"
         + c_bindings
         + "\n"

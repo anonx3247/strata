@@ -198,6 +198,45 @@ pub fn kept_verdicts(
   kept
 }
 
+/// The verdicts of the packages' proof caches that stand: their definition's code hash is the one it has now, and so is the hash of everything their proofs read.
+pub fn standing_verdicts(
+  packages: []Package,
+  files: []PackageFiles,
+  cap disk: Files,
+) -> []CachedVerdict {
+  mut standing: []CachedVerdict = []
+  mut walk := start_walk(packages, hashing: true)
+  for package in files {
+    cache := read_cache(
+      folder: package.folder,
+      prover: prover_version(),
+      cap disk,
+    )
+    for kept in cache.definitions {
+      placed := walk.places.get(kept.definition) or continue
+      if code_hash_of(mut walk, placed) != kept.code_hash {
+        continue
+      }
+      mut stands := true
+      for read in kept.depends {
+        if stands && current_hash(mut walk, origin: read.origin) != read.stamp {
+          stands = false
+        }
+      }
+      if !stands {
+        continue
+      }
+      for entry in cache.verdicts {
+        if entry.definition == kept.definition
+          && entry.code_hash == kept.code_hash {
+          mut standing.push(entry)
+        }
+      }
+    }
+  }
+  standing
+}
+
 /// SPEC.md 7.8 `checks_removed_only_when_proven`: a check is left out of
 /// the compiled code only when every obligation kept for it is proven.
 law checks_removed_only_when_proven(

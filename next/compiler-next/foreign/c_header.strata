@@ -368,6 +368,7 @@ pub fn binding_text(
 ) -> String {
   replacements := c_bindings_externs(c_bindings)
   mut c_bindings_names: Set[String] = Set {}
+  mut c_bindings_docs: Dict[String, String] = Dict {}
   for extern_ in replacements {
     mut c_bindings_names.insert(extern_.name)
   }
@@ -478,6 +479,10 @@ pub fn binding_text(
         value_name(snake_case(name)),
       ) {
         mut written.insert(value_name(snake_case(name)))
+        mut c_bindings_docs.insert(
+          key: value_name(snake_case(name)),
+          value: first_paragraph(doc),
+        )
       } else if written.contains(value_name(snake_case(name))) {
         if !symbols.contains(name) {
           mut left_out.push(name)
@@ -534,16 +539,19 @@ pub fn binding_text(
     }
   }
   if c_bindings != "" {
-    mut lines.push(c_bindings_written(c_bindings))
+    mut lines.push(c_bindings_written(c_bindings, docs: c_bindings_docs))
     mut lines.push("")
   }
   for extern_ in replacements {
+    if extern_.pure_ {
+      continue
+    }
     given := if extern_.parameters.len() == 0 {
       "self"
     } else {
       "self, " + join(parts: extern_.parameters, separator: ", ")
     }
-    heading := f"fn {extern_.name}({given}) -> {c_bindings_result(extern_)}"
+    heading := f"fn {extern_.name}({given}) -> {c_bindings_result(extern_)}{extern_.contracts}"
     mut methods.push("  " + heading)
     mut bodies.push(
       f"  {heading} \{\n    {extern_.name}({join(parts: extern_.names, separator: ", ")})\n  \}",
@@ -699,7 +707,7 @@ fn record_fields(
   written
 }
 
-/// The lines of a c_bindings module's text, an `extern c` written over several lines joined into one: its lines after the first are added while its parentheses are open, a trailing `,` before `)` dropped.
+/// The lines of a c_bindings module's text, an `extern c` written over several lines joined into one: its lines after the first are added while its parentheses are open, a trailing `,` before `)` dropped, and the lines of its contracts after it (`requires …` on a line of its own).
 pub fn c_bindings_statements(_c_bindings: String) -> []String {
   mut statements: []String = []
   mut current := ""
@@ -735,15 +743,62 @@ pub fn c_bindings_statements(_c_bindings: String) -> []String {
   if current != "" {
     mut statements.push(current)
   }
-  statements
+  mut joined: []String = []
+  for statement in statements {
+    first_word := statement.trimmed().split(" ").get(0) or ""
+    if contract_words().contains(first_word)
+      && (joined.last() or "").starts_with("extern c") {
+      last := mut joined.pop() or ""
+      mut joined.push(last + " " + statement.trimmed())
+    } else {
+      mut joined.push(statement)
+    }
+  }
+  joined
 }
 
-/// An `extern` a binding's c_bindings module writes (SPEC.md 11.2): its name, its parameters as written (`mut list: Ptr`), the names a call passes (`mut list`), and its result.
+/// An `extern` a binding's c_bindings module writes (SPEC.md 11.2): its name, its parameters as written (`mut list: Ptr`), the names a call passes (`mut list`), its result type, the contracts written after it (` where it >= 0`, ` requires n > 0`), each after a space, or `""`, and whether it is marked `pure`.
 pub type CBindingsExtern = {
   pub name: String,
   pub parameters: []String,
   pub names: []String,
   pub result: String,
+  pub contracts: String = "",
+  pub pure_: Bool = false,
+}
+
+/// The words that start an extern's contracts after its result (SPEC.md 7.1).
+fn contract_words() -> []String {
+  ["where", "requires", "ensures"]
+}
+
+/// A result as written after `->`, split where its first contract starts (`contract_words`): the result type, and the contracts after a space, or `""`.
+pub fn result_and_contracts(_written: String) -> (String, String) {
+  words := _written.split(" ")
+  mut position: usize = 0
+  while position < words.len()
+    decreases words.len() - position {
+    word := words.get(position) or ""
+    if contract_words().contains(word) {
+      result := join(parts: words.slice(from: 0, to: position), separator: " ")
+      contracts := join(
+        parts: words.slice(from: position, to: words.len()),
+        separator: " ",
+      )
+      return (result.trimmed(), " " + contracts.trimmed())
+    }
+    position += 1
+  }
+  (_written.trimmed(), "")
+}
+
+/// the contracts after a c_bindings extern's result are not part of its type
+test contracts_after_a_result_are_split_off {
+  assert result_and_contracts("s32 where it >= 0") == ("s32", " where it >= 0")
+  assert result_and_contracts("s64 requires value > 0 ensures it >= 0")
+    == ("s64", " requires value > 0 ensures it >= 0")
+  assert result_and_contracts("String ! ForeignError")
+    == ("String ! ForeignError", "")
 }
 
 /// The externs of a c_bindings module's text, one written over several lines included (`c_bindings_statements`): they replace the generated declarations of the same names, and are methods of the capability.
@@ -758,6 +813,7 @@ pub fn c_bindings_externs(_c_bindings: String) -> []CBindingsExtern {
       continue
     }
     rest := parts.get(1) or ""
+    pure_ := (parts.get(0) or "").split(" ").contains("pure")
     pieces := rest.split("(")
     name := pieces.get(0) or ""
     after_name := rest.slice(from: name.byte_len() + 1, to: rest.byte_len())
@@ -765,6 +821,7 @@ pub fn c_bindings_externs(_c_bindings: String) -> []CBindingsExtern {
     mut current := ""
     mut parameters: []String = []
     mut result := "()"
+    mut contracts := ""
     mut at: usize = 0
     bytes := after_name.bytes()
     while at < bytes.len()
@@ -779,7 +836,13 @@ pub fn c_bindings_externs(_c_bindings: String) -> []CBindingsExtern {
           to: after_name.byte_len(),
         ).trimmed()
         if tail.starts_with("->") {
-          result = tail.slice(from: 2, to: tail.byte_len()).trimmed()
+          split := result_and_contracts(
+            tail.slice(from: 2, to: tail.byte_len()),
+          )
+          result = split.0
+          contracts = split.1
+        } else if tail != "" {
+          contracts = " " + tail
         }
         at = bytes.len()
       } else {
@@ -801,7 +864,9 @@ pub fn c_bindings_externs(_c_bindings: String) -> []CBindingsExtern {
     for parameter in parameters {
       mut names.push(parameter.split(":").get(0) or parameter)
     }
-    mut found.push(CBindingsExtern { name, parameters, names, result })
+    mut found.push(
+      CBindingsExtern { name, parameters, names, result, contracts, pure_ },
+    )
   }
   found
 }
@@ -846,14 +911,7 @@ fn bare_name(_parameter: String) -> String {
 /// The text replacing a c_bindings extern that reads text (SPEC.md 11.1): the extern as C declares it, named with `_foreign` after the name, a pointer and a `usize` for each pair, and a function of the c_bindings module's name and parameters copying the text from them, with `c_bindings_result` as its result. `line` is the extern's line.
 pub fn text_reading_wrapper(line: String, extern_: CBindingsExtern) -> String {
   name := extern_.name
-  before := line.split(" fn ").get(0) or "extern c"
-  prefix := if before.contains("\"") {
-    before
-  } else {
-    "extern c "
-      + render_string(name)
-      + before.slice(from: "extern c".byte_len(), to: before.byte_len())
-  }
+  prefix := symbol_prefix(line, name)
   base := result_without_error(extern_.result)
   checked := extern_.result != base
   text_result := base == "String"
@@ -916,13 +974,49 @@ pub fn text_reading_wrapper(line: String, extern_: CBindingsExtern) -> String {
     "value"
   }
   body := locals + [f"  value := {call}"] + copies + [f"  {returned}"]
-  wrapper := f"fn {name}({join(parts: extern_.parameters, separator: ", ")}) -> {c_bindings_result(extern_)} \{\n{join(parts: body, separator: "\n")}\n\}"
+  visibility := if extern_.pure_ {
+    "pub "
+  } else {
+    ""
+  }
+  wrapper := f"{visibility}fn {name}({join(parts: extern_.parameters, separator: ", ")}) -> {c_bindings_result(extern_)}{extern_.contracts} \{\n{join(parts: body, separator: "\n")}\n\}"
   raw := f"/// `{name}` as C declares it: the pointer and length of each text it gives.\n{prefix} fn {raw_name}({join(parts: raw_parameters, separator: ", ")}) -> {raw_result}"
   wrapper + "\n\n" + raw
 }
 
-/// The c_bindings module's text as the binding writes it: without its own doc (`//!`), each extern that reads text replaced by `text_reading_wrapper`.
-pub fn c_bindings_written(_c_bindings: String) -> String {
+/// The words of an extern's line before ` fn `, with the symbol written: `extern c pure` for `cbrt` is `extern c "cbrt" pure`, so a function of another name can declare it.
+fn symbol_prefix(line, name: String) -> String {
+  before := line.split(" fn ").get(0) or "extern c"
+  if before.contains("\"") {
+    before
+  } else {
+    "extern c "
+      + render_string(name)
+      + before.slice(from: "extern c".byte_len(), to: before.byte_len())
+  }
+}
+
+/// The text replacing a `pure` c_bindings extern (SPEC.md 11.2: a library's `pure` functions are plain functions of its binding, needing no capability): a `pub` function of the extern's name, signature and contracts, with the header's doc `doc`, calling the extern, which is named with `_foreign` after the name.
+pub fn pure_wrapper(line, doc: String, extern_: CBindingsExtern) -> String {
+  name := extern_.name
+  raw_name := name + "_foreign"
+  listed := join(parts: extern_.parameters, separator: ", ")
+  signature := f"({listed}) -> {extern_.result}{extern_.contracts}"
+  documented := if doc == "" {
+    ""
+  } else {
+    f"/// {doc}\n"
+  }
+  wrapper := f"{documented}pub fn {name}{signature} \{\n  {raw_name}({join(parts: extern_.names, separator: ", ")})\n\}"
+  raw := f"/// `{name}` as C declares it.\n{symbol_prefix(line, name)} fn {raw_name}{signature}"
+  wrapper + "\n\n" + raw
+}
+
+/// The c_bindings module's text as the binding writes it: without its own doc (`//!`), each extern that reads text replaced by `text_reading_wrapper`, and each other `pure` one by `pure_wrapper`, with its header's doc from `docs` when the module gives it none.
+pub fn c_bindings_written(
+  _c_bindings: String,
+  docs: Dict[String, String] = Dict {},
+) -> String {
   mut lines: []String = []
   for line in c_bindings_statements(_c_bindings.trimmed()) {
     if line.starts_with("//!") {
@@ -932,6 +1026,14 @@ pub fn c_bindings_written(_c_bindings: String) -> String {
     match found.get(0) {
       Some(extern_) => if reads_text(extern_) {
         mut lines.push(text_reading_wrapper(line, extern_))
+      } else if extern_.pure_ {
+        documented := (lines.last() or "").trimmed().starts_with("///")
+        doc := if documented {
+          ""
+        } else {
+          docs.get(extern_.name) or ""
+        }
+        mut lines.push(pure_wrapper(line, doc, extern_))
       } else {
         mut lines.push(line)
       },
