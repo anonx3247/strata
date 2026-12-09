@@ -21,6 +21,7 @@ use command.{
   fix,
   fmt,
   bind_c,
+  check_certificate,
 }
 
 fn main(cap console: Console, cap disk: Files, cap process: Process) -> Int {
@@ -44,6 +45,12 @@ fn main(cap console: Console, cap disk: Files, cap process: Process) -> Int {
     ),
     "test" => test_.command(options, cap console, cap disk, cap process),
     "verify" => verify.command(options, cap console, cap disk, cap process),
+    "check-certificate" => check_certificate.command(
+      options,
+      cap console,
+      cap disk,
+      cap process,
+    ),
     "merge-file" | "setup-git" => merge.command(
       options,
       cap console,

@@ -7,7 +7,7 @@ use std.io.Console
 use std.fs.Files
 use std.process.Process
 use backend.build_llvm
-use backend.llvm.link.program_path
+use backend.llvm.link.{program_path, toolchain}
 use verification.proven_checks.proven_checks
 use command.line.{
   Options,
@@ -121,6 +121,7 @@ fn build_through_llvm(
         packages: loaded.packages,
         files: loaded.files,
         output,
+        tools: toolchain(cap process),
         cap disk,
       ) {
         Ok(_) => (),
@@ -155,11 +156,11 @@ fn build_through_llvm(
   }
 }
 
-/// Writes `output.certificate` (SPEC.md 8.8): the executable's SHA-256, the compiler's version and its `definitions_hash`, the code hash of each definition of `packages`, each standing proof of their proof caches by its rung, and each check left to run.
+/// Writes `output.certificate` (SPEC.md 8.8): the executable's SHA-256, the compiler's version and its `definitions_hash`, the versions of the tools that built it, the code hash of each definition of `packages`, each standing proof of their proof caches by its rung, and each check left to run.
 fn certify(
   packages: []Package,
   files: []PackageFiles,
-  output: String,
+  output, tools: String,
   cap disk: Files,
 ) -> () ! String {
   executable := match disk.read_bytes(output) {
@@ -189,6 +190,7 @@ fn certify(
     executable: sha256(executable),
     compiler_version: compiler_version(),
     compiler_hash: definitions_hash(),
+    toolchain: tools,
     definitions: definition_hashes(packages),
     proofs,
     unproven,

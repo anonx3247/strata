@@ -289,6 +289,77 @@ release_certifies() {
   rm -rf "$scratch"
 }
 
+# release_checks_certificate: a certificate written by `build --release
+# --certify` of checks_at_call is checked: the program built again is the
+# same bytes and every proof replays; with one byte of the executable's
+# SHA-256 changed it is refused, naming the SHA-256 (SPEC.md 8.8).
+release_checks_certificate() {
+  local scratch folder
+  scratch=$(mktemp -d) || return 1
+  folder="$scratch/checks_at_call"
+  cp -R "$root/next/examples/run/checks_at_call" "$folder" || return 1
+  rm -rf "$folder/.next" "$folder/strata.proofs"
+  run 4000 300 "$next" build "$folder" --core "$core" --std "$std" --runtime "$runtime" --release --certify -o "$scratch/program" > "$scratch/output.txt" 2>&1 || { cat "$scratch/output.txt"; rm -rf "$scratch"; return 1; }
+  run 4000 300 "$next" check-certificate "$folder" "$scratch/program.certificate" --core "$core" --std "$std" --runtime "$runtime" > "$scratch/check.txt" 2>&1 || { echo "the certificate is refused:"; cat "$scratch/check.txt"; rm -rf "$scratch"; return 1; }
+  grep -q 'proofs replay' "$scratch/check.txt" || { echo "check-certificate says nothing replays:"; cat "$scratch/check.txt"; rm -rf "$scratch"; return 1; }
+  perl -0777 -pi -e 'substr($_, 9, 1) = chr(ord(substr($_, 9, 1)) ^ 1)' "$scratch/program.certificate"
+  if run 4000 300 "$next" check-certificate "$folder" "$scratch/program.certificate" --core "$core" --std "$std" --runtime "$runtime" > "$scratch/tampered.txt" 2>&1; then
+    echo "a certificate with a byte changed is accepted"; rm -rf "$scratch"; return 1
+  fi
+  grep -q 'SHA-256 differs' "$scratch/tampered.txt" || { echo "the changed byte is refused for another reason:"; cat "$scratch/tampered.txt"; rm -rf "$scratch"; return 1; }
+  rm -rf "$scratch"
+}
+
+# release_replays_facts: a certificate's proof by the solver replays on the
+# facts it lists alone, and a proof by the kernel from its source; with the
+# term hash of one listed fact changed, that proof does not replay.
+release_replays_facts() {
+  local scratch folder term
+  scratch=$(mktemp -d) || return 1
+  folder="$scratch/facts"
+  mkdir -p "$folder" && printf '[package]\nname = "facts"\n' > "$folder/strata.toml"
+  cat > "$folder/main.strata" <<'SOURCE'
+//! A proof by the solver on two facts, and one by the kernel.
+
+use std.io.Console
+
+fn scaled(x: Int, y: Int) -> Int
+  requires x > 3 && y > 3 {
+  assert x * y > 9
+  x * y
+}
+
+/// Induction over an integer.
+law doubled_at_least(n, start: Int)
+  requires n >= 0 && start >= 0
+  holds n + n + start >= n
+  by {
+    if n <= 0 {
+      arithmetic
+    } else {
+      doubled_at_least(n: n - 1, start)
+      arithmetic
+    }
+  }
+
+fn main(cap console: Console) {
+  console.print(f"{scaled(x: 5, y: 6)}")
+}
+SOURCE
+  run 4000 300 "$next" build "$folder" --core "$core" --std "$std" --runtime "$runtime" --release --certify -o "$scratch/program" > "$scratch/output.txt" 2>&1 || { cat "$scratch/output.txt"; rm -rf "$scratch"; return 1; }
+  grep -q 'assert: proven \[z3\] by 2 facts' "$scratch/output.txt" || { echo "the assert is not proven by the solver on two facts:"; cat "$scratch/output.txt"; rm -rf "$scratch"; return 1; }
+  grep -q 'law: proven \[kernel\]' "$scratch/output.txt" || { echo "the law is not proven by the kernel:"; cat "$scratch/output.txt"; rm -rf "$scratch"; return 1; }
+  run 4000 300 "$next" check-certificate "$folder" "$scratch/program.certificate" --core "$core" --std "$std" --runtime "$runtime" > "$scratch/check.txt" 2>&1 || { echo "the certificate is refused:"; cat "$scratch/check.txt"; rm -rf "$scratch"; return 1; }
+  term=$(strings -n 16 "$scratch/program.certificate" | grep -E '^[0-9a-f]{16}$' | head -1)
+  [ -n "$term" ] || { echo "the certificate lists no fact's term hash"; rm -rf "$scratch"; return 1; }
+  TERM_HASH="$term" perl -0777 -pi -e 's/$ENV{TERM_HASH}/substr($ENV{TERM_HASH}, 0, 15) . (substr($ENV{TERM_HASH}, 15) eq "0" ? "1" : "0")/e' "$scratch/program.certificate"
+  if run 4000 300 "$next" check-certificate "$folder" "$scratch/program.certificate" --core "$core" --std "$std" --runtime "$runtime" > "$scratch/changed.txt" 2>&1; then
+    echo "a certificate with a fact changed is accepted"; rm -rf "$scratch"; return 1
+  fi
+  grep -q 'rung 2 does not replay' "$scratch/changed.txt" || { echo "the changed fact is refused for another reason:"; cat "$scratch/changed.txt"; rm -rf "$scratch"; return 1; }
+  rm -rf "$scratch"
+}
+
 # The sample packages of next/elaborate_samples/packages (SPEC.md 5.1): each
 # accepted one checks, `shop` (which uses two others, one of them twice over)
 # builds and prints its expected.txt, and each refused case's `app` is
@@ -590,7 +661,9 @@ for part in $parts; do
     release)
       step "build --release refuses an unused member" release_unused
       step "build --release verifies first" release_verifies
-      step "build --release --certify writes a certificate" release_certifies ;;
+      step "build --release --certify writes a certificate" release_certifies
+      step "check-certificate accepts it, and refuses it with a byte changed" release_checks_certificate
+      step "check-certificate replays the solver on the listed facts alone" release_replays_facts ;;
     *) echo "check.sh: no part \`$part\` (check, packages, examples, invariants, fuzz, verdicts, kernel, tests, integration, storage, reproducible, release)"; exit 2 ;;
   esac
 done
