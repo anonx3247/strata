@@ -1,0 +1,10 @@
+mapped: true, on a 16 KiB boundary: true
+fresh memory is zero: 0
+stored and loaded: 41
+exchange gives the old word: 41, then 42
+compare-exchange expecting 0 finds 42 and writes nothing: 42
+compare-exchange expecting 42 finds 42 and writes: 43
+add gives the old word: 43, then 40
+four tasks added 400000: the word holds 400000
+given back: true
+unmapped: true
