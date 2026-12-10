@@ -2314,11 +2314,7 @@ scope {
 - A call that waits but isn't marked `blocking` holds its carrier: the carrier's other tasks wait until it returns.
 - Core's own `extern c` declarations, the runtime's (section 11.1), are not `blocking`.
 - A C library that both waits and keeps state per thread is served by a task spawned `on: OwnThread`, which has a thread to itself (section 9.9).
-<<<<<<< HEAD
 - Under `strata test`, tasks run on a scheduler seeded per test, whose time slice is a fixed number of checks (back edges and recursive functions' entries), not a time, so a busy task still yields and the order depends only on the seed. A failing order is reported with its seed, and the seed replays it.
-=======
-- Under `strata test`, tasks run on a scheduler seeded per test, whose time slice is a fixed number of checks (back edges and recursive entries), not a time, so a busy task still yields and the order depends only on the seed. A failing order is reported with its seed, and the seed replays it.
->>>>>>> origin/main
 - **A deadlock is a panic.** When every task is waiting and no wait can end on its own, the program stops and reports what each task waits on and where, with the number of sender copies each waited-on channel has left (and, in a test, the seed). A wait on a real timer, a socket, a file or a foreign call ends on its own; a wait on a channel, a task or a `VirtualClock` doesn't.
 - Time comes from a `Clock` capability (section 6). With `VirtualClock`, sleeps and `after` arms end in deadline order, each once everything else is waiting, so a test of timers takes no real time.
 
@@ -2331,11 +2327,7 @@ The runtime is the part of a program that runs tasks and waits. It is C (`runtim
 - A **carrier** is an OS thread that runs tasks. The runtime starts one per core. Each carrier has a ready list, a run-next slot (a task woken by the running one goes next), a timer heap and a readiness poller (kqueue on macOS, epoll on Linux).
 - A **run** is a program, or one test under `strata test`. It holds its tasks, scopes, waiters and, under a `VirtualClock`, its virtual time.
 - A task stays on one carrier for its whole life (section 9.7). A thread's own state, the allocator's lists and a C library's per-thread state included, is therefore the task's for as long as it runs.
-<<<<<<< HEAD
-- A **ticker** thread looks at every carrier each 10 ms. It flags a carrier that has run one task since its last look while another is ready there, or that has a timer due. The flag is the word that the checks at loop back edges and recursive functions' entries read (section 9.7).
-=======
-- A **ticker** thread looks at every carrier each 10 ms. It flags a carrier that has run one task since its last look while another is ready there, or that has a timer due. The flag is the thread-local word that the checks read (section 9.7).
->>>>>>> origin/main
+- A **ticker** thread looks at every carrier each 10 ms. It flags a carrier that has run one task since its last look while another is ready there, or that has a timer due. The flag is the thread-local word that the checks at loop back edges and recursive functions' entries read (section 9.7).
 
 ### 9.9 Where a task runs
 
