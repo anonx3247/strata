@@ -127,6 +127,9 @@ let HEAP_RUNS: s64 = 13
 /// The page packed blocks are bumped into (`packed_slot`), 0 before the first.
 let HEAP_PACKED: s64 = 14
 
+/// The region's flags (`REGION_FLAGS`), copied for each free to read.
+let HEAP_FLAGS: s64 = 15
+
 /// The first of the lists of pages with slots left, one for each class.
 let HEAP_AVAILABLE: s64 = 16
 
@@ -143,6 +146,9 @@ let REGION_POOLED: s64 = 2
 
 /// What to watch for: `POISON_FREED` or 0.
 let REGION_FLAGS: s64 = 3
+
+/// The class of a small block of `total` words (header included) at `REGION_CLASSES + total`, for `total` from 3 to `SMALL_LIMIT_WORDS`: `class_of`, read instead of computed at each allocation.
+let REGION_CLASSES: s64 = 256
 
 /// The shared pools: the one of `n` pages at `REGION_POOL + n` (1 to `RUN_LIMIT_PAGES`), each a tagged address (`pool_push`).
 let REGION_POOL: s64 = 8
@@ -170,9 +176,18 @@ fn put(address: s64 where it != 0, offset: s64 where it >= 0, value: s64) {
   _ := runtime_store(address, offset, value)
 }
 
-/// Writes `count` zero words from `address` (`llvm.memset`).
+/// Writes `count` zero words from `address`: a few one by one, more through `llvm.memset`.
 fn zero_words(address: s64 where it != 0, count: s64 where it >= 0) {
-  _ := runtime_store_zeros(address, offset: 0, count)
+  if count > 16 {
+    _ := runtime_store_zeros(address, offset: 0, count)
+    return
+  }
+  mut at: s64 = 0
+  while at < count
+    invariant at >= 0 {
+    put(address, offset: at, value: 0)
+    at += 1
+  }
 }
 
 /// The page a block of the region is in: its address with the low 16 bits cleared.
@@ -338,6 +353,12 @@ pub fn pages_start(
     value: mapped + REGION_BYTES + PAGE_BYTES,
   )
   put(address: region, offset: REGION_FLAGS, value: flags)
+  mut total: s64 = 3
+  while total <= SMALL_LIMIT_WORDS
+    invariant total >= 3 {
+    put(address: region, offset: REGION_CLASSES + total, value: class_of(total))
+    total += 1
+  }
   heap_made(region, outer: 0)
 }
 
@@ -350,6 +371,11 @@ fn heap_made(region: s64 where it != 0, outer: s64) -> s64 where it != 0 {
   heap := run_take(region, pages: 1)
   zero_words(address: heap, count: HEAP_WORDS)
   put(address: heap, offset: HEAP_REGION, value: region)
+  put(
+    address: heap,
+    offset: HEAP_FLAGS,
+    value: get(address: region, offset: REGION_FLAGS),
+  )
   if outer == 0 {
     put(address: heap, offset: HEAP_FAMILY, value: heap)
   } else {
@@ -573,14 +599,17 @@ fn small_slot(
   heap: s64 where it != 0,
   total: s64 where 3 <= it <= SMALL_LIMIT_WORDS,
 ) -> s64 where it != 0 {
-  class := class_of(total)
-  stride := class_stride(class)
+  class := get(
+    address: get(address: heap, offset: HEAP_REGION),
+    offset: REGION_CLASSES + total,
+  )
   loop {
     mut page := get(address: heap, offset: HEAP_AVAILABLE + class)
     if page == 0 {
-      page = page_for_class(heap, class, stride)
+      page = page_for_class(heap, class)
       list_push(heap, offset: HEAP_AVAILABLE + class, page)
     }
+    stride := get(address: page, offset: PAGE_STRIDE)
     free := get(address: page, offset: PAGE_FREE)
     if free != 0 {
       put(
@@ -637,7 +666,7 @@ fn packed_slot(
       list_remove(heap, offset: HEAP_FULL, page)
       page_emptied(heap, page)
     }
-    page = page_for_class(heap, class: PACKED_CLASS, stride: 0)
+    page = page_for_class(heap, class: PACKED_CLASS)
     list_push(heap, offset: HEAP_FULL, page)
     put(address: heap, offset: HEAP_PACKED, value: page)
   }
@@ -665,10 +694,7 @@ fn packed_freed(heap, page: s64 where it != 0) {
 }
 
 /// A page for a class, its descriptor written: one of the heap's empty pages, else one from the pool or the region.
-fn page_for_class(
-  heap: s64 where it != 0,
-  class, stride: s64,
-) -> s64 where it != 0 {
+fn page_for_class(heap: s64 where it != 0, class: s64) -> s64 where it != 0 {
   mut page := get(address: heap, offset: HEAP_EMPTY)
   if page != 0 {
     put(
@@ -690,7 +716,15 @@ fn page_for_class(
     )
   }
   put(address: page, offset: PAGE_CLASS, value: class)
-  put(address: page, offset: PAGE_STRIDE, value: stride)
+  put(
+    address: page,
+    offset: PAGE_STRIDE,
+    value: if 3 <= class < CLASS_COUNT {
+      class_stride(class)
+    } else {
+      0
+    },
+  )
   put(address: page, offset: PAGE_OWNER, value: heap)
   put(address: page, offset: PAGE_LIVE, value: 0)
   put(address: page, offset: PAGE_FREE, value: 0)
@@ -771,8 +805,7 @@ pub fn free_from(
     offset: HEAP_LIVE_WORDS,
     value: get(address: owner, offset: HEAP_LIVE_WORDS) - total,
   )
-  region := get(address: owner, offset: HEAP_REGION)
-  if get(address: region, offset: REGION_FLAGS) & POISON_FREED != 0 {
+  if get(address: owner, offset: HEAP_FLAGS) & POISON_FREED != 0 {
     put(address: slot, offset: 1, value: FREED_COUNT)
     put(address: slot, offset: HEADER_WORDS, value: 0)
     mut at := HEADER_WORDS + 1
@@ -796,7 +829,7 @@ pub fn free_from(
       value: get(address: owner, offset: HEAP_PAGE_WORDS) -
         run_pages(run: page) * PAGE_WORDS,
     )
-    run_given_back(region, run: page)
+    run_given_back(region: get(address: owner, offset: HEAP_REGION), run: page)
     return
   }
   slot_freed(heap: owner, page, slot)
