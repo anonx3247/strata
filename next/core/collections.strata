@@ -1035,13 +1035,10 @@ impl[T] []T {
     }
     made
   }
-  /// The items as an array of exactly `n` elements, or `None` when there are not `n` of them.
-  pub fn to_fixed_array[n: usize](self) -> ([n]T)? {
-    if self.len() != n {
-      return None
-    }
-    made := self.to_array()
-    Some(fixed_of(array: made))
+  /// The items as an array of exactly `n` elements, `n` from the type expected.
+  pub fn to_fixed_array[n: usize](self) -> [n]T
+    requires self.len() == n {
+    fixed_of(array: self.to_array())
   }
 }
 

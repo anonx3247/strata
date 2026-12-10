@@ -39,9 +39,10 @@ fn main(cap console: Console) {
   console.print(f"{ratios[0] + ratios[1]}")
   names: [3]String = filled_array(element: "a")
   console.print(f"{names[0]}{names[1]}{names[2]} {names.len()}")
-  given: ([3]s64)? = [4, 5, 6].to_fixed_array()
-  match given {
+  listed: [3]s64 = [4, 5, 6].to_fixed_array()
+  held: ([3]s64)? = listed
+  match held {
     Some(three) => console.print(f"{three[0] + three[1] + three[2]}"),
-    None => console.print("not three"),
+    None => console.print("none"),
   }
 }
