@@ -1,0 +1,5 @@
+main.digit_value node 4, integer in range: proven [static] (static pass)
+main.digit_value node 17, requires can be met: says something (static pass)
+main.digit_value node 21, ensures: proven [static] (static pass)
+2 proven, 0 proven if they end, 0 refuted, 0 fuzzed, 0 unknown, 0 failed proofs
+exit 0

@@ -226,7 +226,8 @@ fn byte_in(source: String, position: usize) -> u8? {
 }
 
 /// Whether the byte at a position is inside the text and has a value.
-fn byte_is(source: String, position: usize, value: u8) -> Bool {
+fn byte_is(source: String, position: usize, value: u8) -> Bool
+  ensures !it || position < source.byte_len() {
   position < source.byte_len() && source.byte_at(position) == value
 }
 
@@ -412,7 +413,8 @@ fn read_format_text(
 }
 
 /// Reads an escape from its `\`: the code point it stands for and its size.
-fn read_escape(source: String, position: usize) -> Character ! LexError {
+fn read_escape(source: String, position: usize) -> Character ! LexError
+  requires position < source.byte_len() {
   next := byte_in(source, position: position + 1) or 0
   match simple_escape(next) {
     Some(code) => return Character { code, size: 2 },
@@ -586,28 +588,30 @@ fn read_token(
   after_dot: Bool,
 ) -> Read ! LexError {
   byte := byte_in(source, position) or 0
-  next := byte_in(source, position: position + 1)
   match conflict_marker(source, position) {
     Some(marker) => return marker,
     None => (),
   }
-  if byte == 34 {
+  if byte_is(source, position, value: 34) {
     return read_string(source, start: position)
   }
-  if byte == 114 && next == Some(34) {
+  if byte_is(source, position, value: 114)
+    && byte_is(source, position: position + 1, value: 34) {
     return read_raw_string(source, start: position)
   }
-  if is_word_start(byte) {
+  if position < source.byte_len() && is_word_start(byte) {
     end := word_end(source, start: position)
     return Read { kind: word_kind(source, start: position, end), end }
   }
-  if is_decimal_digit(byte) {
+  if digit_at(source, position) {
     return read_number(source, start: position, integer_only: after_dot)
   }
-  if byte == 47 && next == Some(47) {
+  if byte_is(source, position, value: 47)
+    && byte_is(source, position: position + 1, value: 47) {
     return read_comment(source, start: position)
   }
-  if byte == 63 && starts_word_at(source, position: position + 1) {
+  if byte_is(source, position, value: 63)
+    && starts_word_at(source, position: position + 1) {
     end := word_end(source, start: position + 1)
     if word_kind(source, start: position + 1, end) is Identifier {
       return Read { kind: HoleToken, end }
@@ -659,7 +663,8 @@ fn conflict_marker(source: String, position: usize) -> Read? {
 }
 
 /// Reads a string literal from its opening quote.
-fn read_string(source: String, start: usize) -> Read ! LexError {
+fn read_string(source: String, start: usize) -> Read ! LexError
+  requires start < source.byte_len() {
   mut value := ""
   mut position := start + 1
   mut run := position
@@ -694,7 +699,8 @@ fn read_string(source: String, start: usize) -> Read ! LexError {
 }
 
 /// Reads a raw string from its `r`.
-fn read_raw_string(source: String, start: usize) -> Read ! LexError {
+fn read_raw_string(source: String, start: usize) -> Read ! LexError
+  requires start.to_int() + 1 < source.byte_len().to_int() {
   mut position := start + 2
   while position < source.byte_len() {
     if byte_is(source, position, value: 34) {
@@ -770,18 +776,16 @@ fn is_decimal_digit(_byte: u8) -> Bool {
 }
 
 /// Whether a decimal digit is at a position.
-fn digit_at(source: String, position: usize) -> Bool {
-  match byte_in(source, position) {
-    Some(byte) => is_decimal_digit(byte),
-    None => false,
-  }
+fn digit_at(source: String, position: usize) -> Bool
+  ensures !it || position < source.byte_len() {
+  position < source.byte_len() && is_decimal_digit(source.byte_at(position))
 }
 
 /// The token the word from `start` up to `end` is: the wildcard, a keyword
 /// or an identifier.
 fn word_kind(source: String, start, end: usize) -> TokenKind
   requires end >= start {
-  if end == start + 1 && source.byte_at(start) == 95 {
+  if end - start == 1 && source.byte_at(start) == 95 {
     WildcardToken
   } else {
     match keyword_of(source, start, end) {
@@ -802,7 +806,8 @@ fn read_number(
   source: String,
   start: usize,
   integer_only: Bool,
-) -> Read ! LexError {
+) -> Read ! LexError
+  requires start < source.byte_len() {
   malformed := LexError { position: start, message: "a malformed number" }
   second := byte_in(source, position: start + 1)
   if byte_is(source, position: start, value: 48)
@@ -1001,7 +1006,8 @@ fn exponent_limit() -> Int {
 }
 
 /// Reads a comment of any kind from its `//`, up to the end of its line.
-fn read_comment(source: String, start: usize) -> Read ! LexError {
+fn read_comment(source: String, start: usize) -> Read ! LexError
+  requires start.to_int() + 1 < source.byte_len().to_int() {
   is_module_doc := byte_is(source, position: start + 2, value: 33)
   is_doc := byte_is(source, position: start + 2, value: 47)
     && !byte_is(source, position: start + 3, value: 47)
