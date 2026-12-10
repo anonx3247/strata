@@ -1084,17 +1084,15 @@ fn open_module(
         if (module == runtime_module() || module == pages_module())
           && package != "core"
           && package != "std" {
-          mut problems.push(
-            Problem {
-              module: path,
-              position: written.position,
-              message: if module == pages_module() {
-                "only core and std import `core.pages`"
-              } else {
-                "only core and std import `core.runtime`"
-              },
+          mut problems.push(Problem {
+            module: path,
+            position: written.position,
+            message: if module == pages_module() {
+              "only core and std import `core.pages`"
+            } else {
+              "only core and std import `core.runtime`"
             },
-          )
+          })
         }
         whole_path := module_for(known, package, parts: written.path) is Some(_)
         mut wanted: [](String, String?, usize) = []

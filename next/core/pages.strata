@@ -6,6 +6,7 @@ use runtime.{
   word_of,
   runtime_load,
   runtime_store,
+  runtime_store_zeros,
   runtime_atomic_load,
   runtime_atomic_exchange,
   runtime_atomic_compare_exchange,
@@ -44,8 +45,11 @@ let POOL_KEPT_PAGES: s64 = 256
 /// The empty pages a heap keeps before it gives them to the shared pool.
 let HEAP_KEPT_PAGES: s64 = 16
 
-/// A page's descriptor, its first 16 words: the size class (-1 a run of pages, -2 a run mapped on its own).
+/// A page's descriptor, its first 16 words: the size class (-1 a run of pages, -2 a run mapped on its own, `PACKED_CLASS` a page of packed blocks).
 let PAGE_CLASS: s64 = 0
+
+/// The class of a page whose blocks of any size are bumped one after the other and never reused: it goes back once none is live.
+let PACKED_CLASS: s64 = -3
 
 /// The words of each slot.
 let PAGE_STRIDE: s64 = 1
@@ -94,7 +98,7 @@ pub let HEAP_FAMILY: s64 = 1
 /// How many arenas deep it is: 0 for a task's heap.
 pub let HEAP_DEPTH: s64 = 2
 
-/// Its tallies, which the C runtime reads: blocks live, words live (headers included), blocks allocated, the most words live at once, words of pages held.
+/// Its tallies, which the C runtime reads: blocks live, words live (headers included), blocks allocated and the most words live at once (kept only when the region is `TALLIED`), words of pages held.
 pub let HEAP_LIVE_BLOCKS: s64 = 3
 
 pub let HEAP_LIVE_WORDS: s64 = 4
@@ -120,6 +124,12 @@ let HEAP_FULL: s64 = 12
 
 let HEAP_RUNS: s64 = 13
 
+/// The page packed blocks are bumped into (`packed_slot`), 0 before the first.
+let HEAP_PACKED: s64 = 14
+
+/// The region's flags (`REGION_FLAGS`), copied for each free to read.
+let HEAP_FLAGS: s64 = 15
+
 /// The first of the lists of pages with slots left, one for each class.
 let HEAP_AVAILABLE: s64 = 16
 
@@ -137,11 +147,17 @@ let REGION_POOLED: s64 = 2
 /// What to watch for: `POISON_FREED` or 0.
 let REGION_FLAGS: s64 = 3
 
+/// The class of a small block of `total` words (header included) at `REGION_CLASSES + total`, for `total` from 3 to `SMALL_LIMIT_WORDS`: `class_of`, read instead of computed at each allocation.
+let REGION_CLASSES: s64 = 256
+
 /// The shared pools: the one of `n` pages at `REGION_POOL + n` (1 to `RUN_LIMIT_PAGES`), each a tagged address (`pool_push`).
 let REGION_POOL: s64 = 8
 
 /// A flag of the region: a freed block is kept, its count `FREED_COUNT`, its words `POISON`, never used again.
 pub let POISON_FREED: s64 = 1
+
+/// A flag of the region: allocations are tallied (`HEAP_ALLOCATED`, `HEAP_PEAK_WORDS`), for the C runtime's reports.
+pub let TALLIED: s64 = 2
 
 let FREED_COUNT: s64 = -2
 
@@ -163,8 +179,12 @@ fn put(address: s64 where it != 0, offset: s64 where it >= 0, value: s64) {
   _ := runtime_store(address, offset, value)
 }
 
-/// Writes `count` zero words from `address`.
-fn zero_words(address: s64 where it != 0, count: s64) {
+/// Writes `count` zero words from `address`: a few one by one, more through `llvm.memset`.
+fn zero_words(address: s64 where it != 0, count: s64 where it >= 0) {
+  if count > 16 {
+    _ := runtime_store_zeros(address, offset: 0, count)
+    return
+  }
   mut at: s64 = 0
   while at < count
     invariant at >= 0 {
@@ -225,9 +245,9 @@ law page_holds_block(block: s64)
   holds page_of(block) <= block < page_of(block) + PAGE_BYTES
 
 /// Pushes the run of `pages` pages at `page` onto its pool: the pool's word is the address of its first run with a tag in the low 16 bits, changed at each push and pop, so a pop that read a run since taken and given back fails its compare-and-exchange.
-// ---- the shared pools ----
 fn pool_push(
-  region, page: s64 where it != 0,
+  region: s64 where it != 0, // ---- the shared pools ----
+  page: s64 where it != 0,
   pages: s64 where 1 <= it <= RUN_LIMIT_PAGES,
 ) {
   pooled := runtime_atomic_add(
@@ -320,9 +340,10 @@ fn run_take(
   page
 }
 
-/// Reserves the region and makes the program's first heap: its address. `flags` is `POISON_FREED` or 0.
-// ---- the region and heaps ----
-pub fn pages_start(flags: s64) -> s64 {
+/// Reserves the region and makes the program's first heap: its address. `flags` holds `POISON_FREED` and `TALLIED` or not.
+pub fn pages_start(
+  flags: s64, // ---- the region and heaps ----
+) -> s64 {
   mapped := runtime_map_pages(bytes: REGION_BYTES + PAGE_BYTES)
   if mapped == 0 {
     _ := runtime_panic(word_of("out of memory: no region"))
@@ -335,6 +356,12 @@ pub fn pages_start(flags: s64) -> s64 {
     value: mapped + REGION_BYTES + PAGE_BYTES,
   )
   put(address: region, offset: REGION_FLAGS, value: flags)
+  mut total: s64 = 3
+  while total <= SMALL_LIMIT_WORDS
+    invariant total >= 3 {
+    put(address: region, offset: REGION_CLASSES + total, value: class_of(total))
+    total += 1
+  }
   heap_made(region, outer: 0)
 }
 
@@ -347,6 +374,11 @@ fn heap_made(region: s64 where it != 0, outer: s64) -> s64 where it != 0 {
   heap := run_take(region, pages: 1)
   zero_words(address: heap, count: HEAP_WORDS)
   put(address: heap, offset: HEAP_REGION, value: region)
+  put(
+    address: heap,
+    offset: HEAP_FLAGS,
+    value: get(address: region, offset: REGION_FLAGS),
+  )
   if outer == 0 {
     put(address: heap, offset: HEAP_FAMILY, value: heap)
   } else {
@@ -414,7 +446,7 @@ fn run_given_back(region, run: s64 where it != 0) {
   }
 }
 
-/// The heap `taker` takes in every page of `giver`, and its tallies; `giver`'s own page goes back. A block of `giver` is from then on `taker`'s: freed into `taker`'s lists. O(pages), no work per block.
+/// The heap `taker` takes in every page of `giver` that holds a live block, and its tallies; `giver`'s empty pages and its own go to the shared pool. A block of `giver` is from then on `taker`'s: freed into `taker`'s lists. O(pages), no work per block.
 pub fn heap_adopt(taker, giver: s64 where it != 0) {
   mut class: s64 = 3
   while class < CLASS_COUNT
@@ -424,23 +456,20 @@ pub fn heap_adopt(taker, giver: s64 where it != 0) {
   }
   list_joined(taker, giver, offset: HEAP_FULL)
   list_joined(taker, giver, offset: HEAP_RUNS)
-  list_joined(taker, giver, offset: HEAP_EMPTY)
+  region := get(address: giver, offset: HEAP_REGION)
+  pages_dropped(region, first: get(address: giver, offset: HEAP_EMPTY))
   put(
-    address: taker,
-    offset: HEAP_EMPTY_COUNT,
-    value: get(address: taker, offset: HEAP_EMPTY_COUNT)
-      + get(address: giver, offset: HEAP_EMPTY_COUNT),
+    address: giver,
+    offset: HEAP_PAGE_WORDS,
+    value: get(address: giver, offset: HEAP_PAGE_WORDS) -
+      get(address: giver, offset: HEAP_EMPTY_COUNT) * PAGE_WORDS,
   )
   tally_add(taker, giver, offset: HEAP_LIVE_BLOCKS)
   tally_add(taker, giver, offset: HEAP_LIVE_WORDS)
   tally_add(taker, giver, offset: HEAP_ALLOCATED)
   tally_add(taker, giver, offset: HEAP_PAGE_WORDS)
   peak_noted(heap: taker)
-  pool_push(
-    region: get(address: giver, offset: HEAP_REGION),
-    page: giver,
-    pages: 1,
-  )
+  pool_push(region, page: giver, pages: 1)
 }
 
 fn tally_add(taker, giver: s64 where it != 0, offset: s64 where it >= 0) {
@@ -512,10 +541,10 @@ fn list_remove(
 }
 
 /// `words` zeroed words in `heap` (at least one), with a header and a count of 1 (an arena's: never counted): the block's address.
-// ---- allocating ----
 pub fn allocate_in(
-  heap: s64 where it != 0,
+  heap: s64 where it != 0, // ---- allocating ----
   words: s64 where it >= 0,
+  packed: Bool,
 ) -> s64 where it != 0 && it < MEMORY_BOUND {
   size: s64 = if words < 1 {
     1
@@ -531,7 +560,9 @@ pub fn allocate_in(
       _ := runtime_panic(word_of("an arena allocated past its size"))
     }
   }
-  slot := if total <= SMALL_LIMIT_WORDS {
+  slot := if total <= SMALL_LIMIT_WORDS && packed {
+    packed_slot(heap, total)
+  } else if total <= SMALL_LIMIT_WORDS {
     small_slot(heap, total)
   } else {
     run_slot(heap, total)
@@ -554,31 +585,73 @@ pub fn allocate_in(
   )
   put(
     address: heap,
-    offset: HEAP_ALLOCATED,
-    value: get(address: heap, offset: HEAP_ALLOCATED) + 1,
-  )
-  put(
-    address: heap,
     offset: HEAP_LIVE_WORDS,
     value: get(address: heap, offset: HEAP_LIVE_WORDS) + total,
   )
-  peak_noted(heap)
+  if get(address: heap, offset: HEAP_FLAGS) & TALLIED != 0 {
+    put(
+      address: heap,
+      offset: HEAP_ALLOCATED,
+      value: get(address: heap, offset: HEAP_ALLOCATED) + 1,
+    )
+    peak_noted(heap)
+  }
   slot + HEADER_WORDS * 8
 }
 
-/// A zeroed slot of the class of `total` words: from the first page of the class with one free, a page found full moved to the full list.
+/// A zeroed slot of the class of `total` words: from the first page of the class, its free list then its never used slots; else `slot_refilled`.
 fn small_slot(
   heap: s64 where it != 0,
   total: s64 where 3 <= it <= SMALL_LIMIT_WORDS,
 ) -> s64 where it != 0 {
-  class := class_of(total)
-  stride := class_stride(class)
+  class := get(
+    address: get(address: heap, offset: HEAP_REGION),
+    offset: REGION_CLASSES + total,
+  )
+  page := get(address: heap, offset: HEAP_AVAILABLE + class)
+  if page != 0 {
+    stride := get(address: page, offset: PAGE_STRIDE)
+    free := get(address: page, offset: PAGE_FREE)
+    if free != 0 {
+      put(
+        address: page,
+        offset: PAGE_FREE,
+        value: get(address: free, offset: HEADER_WORDS),
+      )
+      zero_words(address: free, count: stride)
+      put(
+        address: page,
+        offset: PAGE_LIVE,
+        value: get(address: page, offset: PAGE_LIVE) + 1,
+      )
+      return free
+    }
+    bump := get(address: page, offset: PAGE_BUMP)
+    if bump + stride * 8 <= page + PAGE_BYTES {
+      put(address: page, offset: PAGE_BUMP, value: bump + stride * 8)
+      if get(address: page, offset: PAGE_FRESH) == 0 {
+        zero_words(address: bump, count: stride)
+      }
+      put(
+        address: page,
+        offset: PAGE_LIVE,
+        value: get(address: page, offset: PAGE_LIVE) + 1,
+      )
+      return bump
+    }
+  }
+  slot_refilled(heap, class)
+}
+
+/// A zeroed slot of `class` when its first page has none left: the page's slots freed by other tasks taken in, or the page moved to the full list, until a page of the class has one; a new page when none has.
+fn slot_refilled(heap: s64 where it != 0, class: s64) -> s64 where it != 0 {
   loop {
     mut page := get(address: heap, offset: HEAP_AVAILABLE + class)
     if page == 0 {
-      page = page_for_class(heap, class, stride)
+      page = page_for_class(heap, class)
       list_push(heap, offset: HEAP_AVAILABLE + class, page)
     }
+    stride := get(address: page, offset: PAGE_STRIDE)
     free := get(address: page, offset: PAGE_FREE)
     if free != 0 {
       put(
@@ -623,11 +696,47 @@ fn small_slot(
   0
 }
 
-/// A page for a class, its descriptor written: one of the heap's empty pages, else one from the pool or the region.
-fn page_for_class(
+/// A zeroed slot of `total` words bumped in the heap's packed page; when it has no room, a new one, the old one given back if none of its blocks is live.
+fn packed_slot(
   heap: s64 where it != 0,
-  class, stride: s64,
+  total: s64 where 3 <= it <= SMALL_LIMIT_WORDS,
 ) -> s64 where it != 0 {
+  mut page := get(address: heap, offset: HEAP_PACKED)
+  if page == 0
+    || get(address: page, offset: PAGE_BUMP) + total * 8 > page + PAGE_BYTES {
+    if page != 0 && get(address: page, offset: PAGE_LIVE) == 0 {
+      list_remove(heap, offset: HEAP_FULL, page)
+      page_emptied(heap, page)
+    }
+    page = page_for_class(heap, class: PACKED_CLASS)
+    list_push(heap, offset: HEAP_FULL, page)
+    put(address: heap, offset: HEAP_PACKED, value: page)
+  }
+  bump := get(address: page, offset: PAGE_BUMP)
+  put(address: page, offset: PAGE_BUMP, value: bump + total * 8)
+  if get(address: page, offset: PAGE_FRESH) == 0 {
+    zero_words(address: bump, count: total)
+  }
+  put(
+    address: page,
+    offset: PAGE_LIVE,
+    value: get(address: page, offset: PAGE_LIVE) + 1,
+  )
+  bump
+}
+
+/// A packed block freed: its page goes back once none of its blocks is live and the heap bumps in another.
+fn packed_freed(heap, page: s64 where it != 0) {
+  live := get(address: page, offset: PAGE_LIVE) - 1
+  put(address: page, offset: PAGE_LIVE, value: live)
+  if live == 0 && get(address: heap, offset: HEAP_PACKED) != page {
+    list_remove(heap, offset: HEAP_FULL, page)
+    page_emptied(heap, page)
+  }
+}
+
+/// A page for a class, its descriptor written: one of the heap's empty pages, else one from the pool or the region.
+fn page_for_class(heap: s64 where it != 0, class: s64) -> s64 where it != 0 {
   mut page := get(address: heap, offset: HEAP_EMPTY)
   if page != 0 {
     put(
@@ -649,7 +758,15 @@ fn page_for_class(
     )
   }
   put(address: page, offset: PAGE_CLASS, value: class)
-  put(address: page, offset: PAGE_STRIDE, value: stride)
+  put(
+    address: page,
+    offset: PAGE_STRIDE,
+    value: if 3 <= class < CLASS_COUNT {
+      class_stride(class)
+    } else {
+      0
+    },
+  )
   put(address: page, offset: PAGE_OWNER, value: heap)
   put(address: page, offset: PAGE_LIVE, value: 0)
   put(address: page, offset: PAGE_FREE, value: 0)
@@ -707,8 +824,10 @@ fn run_slot(
 }
 
 /// Gives back a block nothing holds, made by `allocate_in`. `running` is the running task's heap: a block of another task's heap goes on its page's remote list, which its owner takes in.
-// ---- freeing ----
-pub fn free_from(running: s64 where it != 0, block: s64 where it > 16) {
+pub fn free_from(
+  running: s64 where it != 0, // ---- freeing ----
+  block: s64 where it > 16,
+) {
   slot := block - HEADER_WORDS * 8
   page := page_of(block)
   owner := get(address: page, offset: PAGE_OWNER)
@@ -728,19 +847,16 @@ pub fn free_from(running: s64 where it != 0, block: s64 where it > 16) {
     offset: HEAP_LIVE_WORDS,
     value: get(address: owner, offset: HEAP_LIVE_WORDS) - total,
   )
-  region := get(address: owner, offset: HEAP_REGION)
-  if get(address: region, offset: REGION_FLAGS) & POISON_FREED != 0 {
-    put(address: slot, offset: 1, value: FREED_COUNT)
-    put(address: slot, offset: HEADER_WORDS, value: 0)
-    mut at := HEADER_WORDS + 1
-    while at < total
-      invariant at >= 0 {
-      put(address: slot, offset: at, value: POISON)
-      at += 1
-    }
+  if get(address: owner, offset: HEAP_FLAGS) & POISON_FREED != 0 {
+    poisoned(slot, total)
     return
   }
-  if get(address: page, offset: PAGE_CLASS) < 0 {
+  class := get(address: page, offset: PAGE_CLASS)
+  if class == PACKED_CLASS {
+    packed_freed(heap: owner, page)
+    return
+  }
+  if class < 0 {
     list_remove(heap: owner, offset: HEAP_RUNS, page)
     put(
       address: owner,
@@ -748,10 +864,22 @@ pub fn free_from(running: s64 where it != 0, block: s64 where it > 16) {
       value: get(address: owner, offset: HEAP_PAGE_WORDS) -
         run_pages(run: page) * PAGE_WORDS,
     )
-    run_given_back(region, run: page)
+    run_given_back(region: get(address: owner, offset: HEAP_REGION), run: page)
     return
   }
   slot_freed(heap: owner, page, slot)
+}
+
+/// A freed slot of `total` words kept, never used again: its count `FREED_COUNT`, its words `POISON`.
+fn poisoned(slot: s64 where it != 0, total: s64) {
+  put(address: slot, offset: 1, value: FREED_COUNT)
+  put(address: slot, offset: HEADER_WORDS, value: 0)
+  mut at := HEADER_WORDS + 1
+  while at < total
+    invariant at >= 0 {
+    put(address: slot, offset: at, value: POISON)
+    at += 1
+  }
 }
 
 /// The pages a run spans.
@@ -773,6 +901,13 @@ fn slot_freed(heap, page, slot: s64 where it != 0) {
   put(address: page, offset: PAGE_FREE, value: slot)
   live := get(address: page, offset: PAGE_LIVE) - 1
   put(address: page, offset: PAGE_LIVE, value: live)
+  if get(address: page, offset: PAGE_FULL) != 0 || live == 0 {
+    page_moved(heap, page, live)
+  }
+}
+
+/// A page of `heap` a slot was freed in, full or left with no live block (`live`): a full one back to the available pages of its class, and one left empty to the heap's empty pages or the shared pool.
+fn page_moved(heap, page: s64 where it != 0, live: s64) {
   class := get(address: page, offset: PAGE_CLASS)
   if get(address: page, offset: PAGE_FULL) != 0 {
     list_remove(heap, offset: HEAP_FULL, page)
@@ -852,4 +987,85 @@ fn remote_taken(heap, page: s64 where it != 0, first: s64) {
     )
     slot = next
   }
+}
+
+// ---- the C runtime's entries (the backend gives each its C name: `strata_…`) ----
+extern c fn strata_heap_now() -> s64
+
+/// The running task's heap: the thread-local word `strata_heap`, which the backend defines and the C runtime sets at each task switch.
+fn running_heap() -> s64 {
+  strata_heap_now()
+}
+
+/// `words` zeroed words, held once, in the running task's heap.
+pub fn strata_allocate(words: s64) -> s64 {
+  heap := running_heap()
+  if heap == 0 || words < 0 {
+    _ := runtime_panic(word_of("allocating with no heap"))
+  }
+  allocate_in(heap, words, packed: false)
+}
+
+/// `words` zeroed words, held once, in `heap`, packed after the last ones: a copy for a message.
+pub fn strata_allocate_in(heap, words: s64) -> s64 {
+  if heap == 0 || words < 0 {
+    _ := runtime_panic(word_of("allocating with no heap"))
+  }
+  allocate_in(heap, words, packed: true)
+}
+
+/// Gives back a block nothing holds.
+pub fn strata_free(block: s64) -> s64 {
+  heap := running_heap()
+  if heap == 0 || block <= 16 {
+    _ := runtime_panic(word_of("freeing with no heap"))
+  }
+  free_from(running: heap, block)
+  0
+}
+
+/// Gives back a block nothing holds; `heap` is a heap of the running task (its own or an arena's).
+pub fn strata_free_in(heap, block: s64) -> s64 {
+  if heap == 0 || block <= 16 {
+    _ := runtime_panic(word_of("freeing with no heap"))
+  }
+  free_from(running: heap, block)
+  0
+}
+
+/// The region and the program's first heap (`pages_start`).
+pub fn strata_pages_start(flags: s64) -> s64 {
+  pages_start(flags)
+}
+
+/// A new heap (`heap_start`).
+pub fn strata_heap_start(near, outer: s64) -> s64 {
+  if near == 0 {
+    _ := runtime_panic(word_of("a heap with no region"))
+  }
+  heap_start(near, outer)
+}
+
+/// Gives back every page of a heap (`heap_end`).
+pub fn strata_heap_end(heap: s64) -> s64 {
+  if heap != 0 {
+    heap_end(heap)
+  }
+  0
+}
+
+/// `taker` takes in `giver`'s pages (`heap_adopt`).
+pub fn strata_heap_adopt(taker, giver: s64) -> s64 {
+  if taker != 0 && giver != 0 {
+    heap_adopt(taker, giver)
+  }
+  0
+}
+
+/// Sets an arena's size in words (`heap_limit`).
+pub fn strata_heap_limit(heap, words: s64) -> s64 {
+  if heap != 0 {
+    heap_limit(heap, words)
+  }
+  0
 }

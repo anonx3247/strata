@@ -7261,6 +7261,23 @@ fn without_leaf_polls(
   kept
 }
 
+/// Asks for the routines of core's page allocator that the C runtime calls by their C names (the backend's `exported_symbol`), which no Strata code calls.
+fn allocator_requested(mut l: Lowering) {
+  for name in [
+    "strata_allocate",
+    "strata_allocate_in",
+    "strata_free",
+    "strata_free_in",
+    "strata_pages_start",
+    "strata_heap_start",
+    "strata_heap_end",
+    "strata_heap_adopt",
+    "strata_heap_limit",
+  ] {
+    _ := core_routine(mut l, module: "pages", name, arguments: [])
+  }
+}
+
 /// Whether a routine runs with no check at all (SPEC.md 9.7): core's page allocator (`core.pages`), which the C runtime calls in places where the running task must not yield or stop, and whose every call does bounded work. A table, while one module needs it.
 fn never_polls(_name: String) -> Bool {
   _name.starts_with("core:pages.")
@@ -13076,6 +13093,7 @@ fn lower_indexed(
   }
   entry := request_function(mut l, key, home, arguments: [])
   _ := core_routine(mut l, module: "numbers", name: "int_word", arguments: [])
+  allocator_requested(mut l)
   lower_pending(mut l)
   lower_entry(mut l, main: entry, home)
   if l.confused.difference(boxed).len() > 0
@@ -13277,6 +13295,7 @@ fn lower_tests_indexed(
     }
     place += 1
   }
+  allocator_requested(mut l)
   lower_pending(mut l)
   l.instance = "strata$entry"
   mut f := new_frame(name: "strata$entry", parameters: 0)
