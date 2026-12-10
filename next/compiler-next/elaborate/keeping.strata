@@ -1,0 +1,406 @@
+//! Which parameters a function keeps (SPEC.md 10.7): it stores, sends, returns or moves the value, or gives it to a call that keeps it, on some path. Worked out over the stored bodies, on demand, for the calls that lend an `Owned`.
+
+use syntax.tree.{
+  Id,
+  Definition,
+  Expression,
+  Function,
+  Extern,
+  Contract,
+  Impl,
+  Static,
+  Target,
+  Local,
+  Call,
+  Lambda,
+  Construct,
+  RecordLiteral,
+  Tuple,
+  ListLiteral,
+  FieldAccess,
+  TupleElement,
+  Block,
+  If,
+  Match,
+  Return,
+  Scope,
+  Spawn,
+  Move,
+  Bind,
+  Assign,
+  Binding,
+}
+use syntax.program.Package
+use syntax.walk.{
+  Node,
+  DefinitionNode,
+  ExpressionNode,
+  PatternNode,
+  StatementNode,
+  children,
+  size,
+}
+use syntax.number.{nodes, parents, parameter_indices}
+use elaborate.world.{
+  World,
+  Type,
+  TypeNamed,
+  TypeRecord,
+  TypeTuple,
+  TypeSum,
+  TypeFunction,
+  TypeRefined,
+  TypeGeneric,
+}
+
+/// The functions of a package and its dependencies, by key, each with the top-level definition it is in; and what is found so far.
+pub type Keeping = {
+  pub world: World,
+  pub homes: Dict[Id, Definition],
+  pub numbered: Dict[Id, []Node],
+  pub owners: Dict[Id, []usize?],
+  pub found: Dict[Id, Bool],
+  pub judging: Set[Id],
+  pub retaining: Set[
+    Id,
+  ], // core's `runtime.retain`: a holder of its argument, written by hand
+}
+
+/// The functions these packages define, none judged yet.
+pub fn keeping_of(world: World, packages: []Package) -> Keeping {
+  mut homes: Dict[Id, Definition] = Dict {}
+  mut retaining: Set[Id] = Set {}
+  for package in packages {
+    for module in package.modules {
+      for definition in module.module.definitions {
+        if module.path.package == "core"
+          && module.path.path == ["runtime"]
+          && module.module.names.get(definition.id) == Some("retain") {
+          mut retaining.insert(definition.id)
+        }
+        match definition.form {
+          Function { .. } => mut homes.insert(
+            key: definition.id,
+            value: definition,
+          ),
+          Extern { .. } => mut homes.insert(
+            key: definition.id,
+            value: definition,
+          ),
+          Contract { methods, .. } => {
+            for method in methods {
+              mut homes.insert(key: method.id, value: definition)
+            }
+          },
+          Impl { methods, .. } => {
+            for method in methods {
+              mut homes.insert(key: method.id, value: definition)
+            }
+          },
+          _ => (),
+        }
+      }
+    }
+  }
+  Keeping {
+    world,
+    homes,
+    numbered: Dict {},
+    owners: Dict {},
+    found: Dict {},
+    judging: Set {},
+    retaining,
+  }
+}
+
+/// Whether `function` keeps its parameter `parameter`. A function with no stored definition counts as keeping it; an extern keeps nothing; a built-in with no body keeps a parameter other than its receiver whose type mentions a type parameter (it stores it). A function judged while it is being judged (a recursive call) is taken to keep nothing there: the least answer.
+pub fn keeps(mut keeping: Keeping, function, parameter: Id) -> Bool {
+  match keeping.found.get(parameter) {
+    Some(known) => return known,
+    None => (),
+  }
+  if keeping.retaining.contains(function) {
+    return true
+  }
+  if keeping.judging.contains(function) {
+    return false
+  }
+  home := keeping.homes.get(function) or { return true }
+  ordered := numbered(mut keeping, home)
+  mut own: usize? = None
+  mut place: usize = 0
+  for node in ordered {
+    match node {
+      DefinitionNode(found) => if found.id == function {
+        own = Some(place)
+      },
+      _ => (),
+    }
+    place += 1
+  }
+  at := own or { return true }
+  answer := match ordered.get(at) {
+    Some(DefinitionNode(found)) => match found.form {
+      Extern { .. } => false,
+      Function { body, .. } => match body {
+        Some(_) => {
+          mut keeping.judging.insert(function)
+          judged := body_keeps(mut keeping, home, ordered, owner: at, parameter)
+          mut keeping.judging.remove(function)
+          judged
+        },
+        None => built_in_keeps(keeping, function, parameter),
+      },
+      _ => true,
+    },
+    _ => true,
+  }
+  mut keeping.found.insert(key: parameter, value: answer)
+  answer
+}
+
+/// The nodes of a top-level definition, numbered once.
+fn numbered(mut keeping: Keeping, home: Definition) -> []Node {
+  match keeping.numbered.get(home.id) {
+    Some(known) => return known,
+    None => (),
+  }
+  ordered := nodes(home)
+  mut keeping.numbered.insert(key: home.id, value: ordered)
+  mut keeping.owners.insert(key: home.id, value: parents(home))
+  ordered
+}
+
+/// A body-less function's answer: a parameter other than the receiver whose type mentions a type parameter is kept.
+fn built_in_keeps(keeping: Keeping, function, parameter: Id) -> Bool {
+  info := keeping.world.functions.get(function) or { return true }
+  mut place: usize = 0
+  for each in info.parameters {
+    if each.key == parameter {
+      return !(place == 0 && info.has_self) && mentions_generic(each.type_)
+    }
+    place += 1
+  }
+  true
+}
+
+fn mentions_generic(_declared: Type) -> Bool {
+  match _declared {
+    TypeNamed { arguments, .. } => arguments.any(
+      argument -> mentions_generic(argument),
+    ),
+    TypeRecord { fields, .. } => fields.any(
+      field -> mentions_generic(field.type_),
+    ),
+    TypeTuple { elements } => elements.any(
+      element -> mentions_generic(element),
+    ),
+    TypeSum { members } => members.any(member -> mentions_generic(member)),
+    TypeFunction { parameters, result } => parameters.any(
+      each -> mentions_generic(each.type_),
+    )
+      || mentions_generic(result),
+    TypeRefined { base, .. } => mentions_generic(base),
+    TypeGeneric { .. } => true,
+    _ => false,
+  }
+}
+
+/// The nodes of the body of the function whose own node is at `owner`, as the first and last index: None when it has none.
+fn body_range(
+  keeping: Keeping,
+  home: Definition,
+  ordered: []Node,
+  owner: usize,
+) -> (usize, usize)? {
+  owners := keeping.owners.get(home.id) or { return None }
+  mut place: usize = 0
+  for node in ordered {
+    if place > owner && owners.get(place) == Some(Some(owner)) {
+      match node {
+        ExpressionNode(_) => return (place + 1 - size(node), place),
+        _ => (),
+      }
+    }
+    place += 1
+  }
+  None
+}
+
+/// Whether the body keeps the parameter: the names given its value (`carriers`) found first, to a fixed point, then each place that keeps a carrier.
+fn body_keeps(
+  mut keeping: Keeping,
+  home: Definition,
+  ordered: []Node,
+  owner: usize,
+  parameter: Id,
+) -> Bool {
+  (first, last) := body_range(keeping, home, ordered, owner) or { return true }
+  binder := parameter_indices(ordered).get(parameter) or { return true }
+  mut carriers: Set[usize] = Set {}
+  mut carriers.insert(binder)
+  mut changed := true
+  while changed {
+    changed = false
+    for at in first..last + 1 {
+      match ordered.get(at) {
+        Some(StatementNode(Bind { pattern, value })) => if has_carrier(
+          carriers,
+          value,
+        ) {
+          statement_start := at
+            + 1 -
+            size(StatementNode(Bind { pattern, value }))
+          pattern_end := statement_start + size(PatternNode(pattern))
+          for inside in statement_start..pattern_end {
+            match ordered.get(inside) {
+              Some(PatternNode(bound)) => match bound.form {
+                Binding { .. } => if !carriers.contains(inside) {
+                  mut carriers.insert(inside)
+                  changed = true
+                },
+                _ => (),
+              },
+              _ => (),
+            }
+          }
+        },
+        Some(StatementNode(Assign { place, value })) => if has_carrier(
+          carriers,
+          value,
+        ) {
+          match root(place) {
+            Some(rooted) => if rooted >= first
+              && rooted <= last
+              && !carriers.contains(rooted) {
+              mut carriers.insert(rooted)
+              changed = true
+            },
+            None => (),
+          }
+        },
+        _ => (),
+      }
+    }
+  }
+  match ordered.get(last) {
+    Some(ExpressionNode(body)) => if has_carrier(carriers, value: body) {
+      return true
+    },
+    _ => (),
+  }
+  for at in first..last + 1 {
+    match ordered.get(at) {
+      Some(ExpressionNode(expression)) => match expression.form {
+        Return { value } => if has_carrier(carriers, value) {
+          return true
+        },
+        Move { value } => if has_carrier(carriers, value) {
+          return true
+        },
+        Spawn { task, .. } => if has_carrier(carriers, value: task) {
+          return true
+        },
+        Call { target, arguments } => {
+          mut place: usize = 0
+          for argument in arguments {
+            if has_carrier(carriers, value: argument.value)
+              && call_keeps(
+                mut keeping,
+                target,
+                place,
+                parameter: argument.parameter,
+              ) {
+              return true
+            }
+            place += 1
+          }
+        },
+        _ => (),
+      },
+      Some(StatementNode(Assign { place, value })) => if has_carrier(
+        carriers,
+        value,
+      ) {
+        match root(place) {
+          Some(rooted) => if rooted < first || rooted > last {
+            return true
+          },
+          None => return true,
+        }
+      },
+      _ => (),
+    }
+  }
+  false
+}
+
+/// Whether a call keeps the argument at `place`: a static callee by its body; any other is not known and keeps it, but for its receiver.
+fn call_keeps(
+  mut keeping: Keeping,
+  target: Target,
+  place: usize,
+  parameter: Id,
+) -> Bool {
+  match target {
+    Static { definition, .. } => keeps(
+      mut keeping,
+      function: definition,
+      parameter,
+    ),
+    _ => place > 0,
+  }
+}
+
+/// The variable a place written to is part of: None for any other place.
+fn root(place: Expression) -> usize? {
+  match place.form {
+    Local { binder } => binder,
+    FieldAccess { record, .. } => root(place: record),
+    TupleElement { tuple, .. } => root(place: tuple),
+    _ => None,
+  }
+}
+
+/// Whether a value is, or holds, one of the carriers as a whole.
+fn has_carrier(carriers: Set[usize], value: Expression) -> Bool {
+  match value.form {
+    Local { binder } => carriers.contains(binder),
+    Move { value: inner } => has_carrier(carriers, value: inner),
+    Construct { value: inner, .. } => has_carrier(carriers, value: inner),
+    RecordLiteral { base, fields } => match base {
+      Some(given) => has_carrier(carriers, value: given),
+      None => false,
+    }
+      || fields.any(field -> has_carrier(carriers, value: field.value)),
+    Tuple { elements } => elements.any(
+      element -> has_carrier(carriers, value: element),
+    ),
+    ListLiteral { elements } => elements.any(
+      element -> has_carrier(carriers, value: element),
+    ),
+    Block { result, .. } => has_carrier(carriers, value: result),
+    If { then, otherwise, .. } => has_carrier(carriers, value: then)
+      || has_carrier(carriers, value: otherwise),
+    Match { arms, .. } => arms.any(
+      arm -> has_carrier(carriers, value: arm.body),
+    ),
+    Scope { body } => has_carrier(carriers, value: body),
+    Lambda { body, .. } => mentions(carriers, node: ExpressionNode(body)),
+    _ => false,
+  }
+}
+
+/// Whether a carrier is read anywhere below a node.
+fn mentions(carriers: Set[usize], node: Node) -> Bool {
+  match node {
+    ExpressionNode(expression) => match expression.form {
+      Local { binder } => if carriers.contains(binder) {
+        return true
+      },
+      _ => (),
+    },
+    _ => (),
+  }
+  children(node).any(child -> mentions(carriers, node: child))
+}

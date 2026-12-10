@@ -1,0 +1,5 @@
+// expect: a function value is called: whether it keeps `_numbers` is not known, so it counts as kept: write `move buffer` to give `buffer` away
+fn f(apply: (_numbers: List[Int]) -> Int) -> Int {
+  buffer := owned([1, 2])
+  apply(buffer)
+}

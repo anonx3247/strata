@@ -72,6 +72,7 @@ pub type State = {
   pub loops_around_task: usize, // the loops open around the innermost task's body, where it was spawned
   pub arenas: []OpenArena, // the arenas open around the code at hand, the outermost first
   pub frozen_names: []FrozenName, // the names `frozen … as name` binds, each with the scopes open where it was bound
+  pub owned_lends: []OwnedLend, // the calls given an `Owned` variable with no `move`: each is refused once the callee is known to keep that parameter (SPEC.md 10.7)
   pub linear: []Linear, // the values that are closed or moved once: what each path does with them is followed
   pub lambda_scopes: Int, // the scopes open where the innermost lambda starts, whether a task was spawned in its body into a scope around it, and whether the lambda at hand is an argument of a call
   pub lambda_spawns: Bool,
@@ -95,6 +96,16 @@ pub type FrozenName = { pub binder: usize, pub scopes: Int }
 pub type Lent = { pub binder: usize, pub task: Int, pub scopes: Int }
 
 /// A variable whose value is given up once (SPEC.md 9.3, 10.7): one with the duty to close it, or an `Owned` one. `gone` is the byte offset where it was closed, moved or given to a task.
+/// A call given an `Owned` variable, with no `move`, for a parameter of a function known by its key: refused when that function keeps the parameter (SPEC.md 10.7).
+pub type OwnedLend = {
+  pub callee: Id,
+  pub parameter: Id,
+  pub position: usize,
+  pub callee_name: String,
+  pub parameter_name: String,
+  pub argument: String,
+}
+
 pub type Linear = {
   pub binder: usize,
   pub name: String,
@@ -249,6 +260,7 @@ pub fn new_state(
     loops_around_task: 0,
     arenas: [],
     frozen_names: [],
+    owned_lends: [],
     linear: [],
     lambda_scopes: 0,
     lambda_spawns: false,

@@ -1,0 +1,5 @@
+// expect: `buffer` is `Owned`: write `move buffer` to give it away
+fn f() -> Owned[List[Int]] {
+  buffer := owned([1, 2])
+  return buffer
+}

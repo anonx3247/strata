@@ -2597,7 +2597,7 @@ Counting stays the default. `Owned[T]` is ownership asked for on the few values 
 ```strata
 buf: Owned[[..]u8] = Owned(read_file(path)!)
 alias := buf                  // error: `buf` is `Owned`: write `move buf`
-total := checksum(buf)        // borrowed: buf is still yours
+total := checksum(buf)        // lent to a `[..]u8` parameter: buf is still yours
 compress(mut buf)             // changed in place
 tx.send(move buf)             // the receiving task owns it now, with no copy
 console.print(f"{buf.len()}")  // error: `buf` was moved to `tx.send` on line 5
@@ -2605,7 +2605,22 @@ console.print(f"{buf.len()}")  // error: `buf` was moved to `tx.send` on line 5
 
 - An `Owned[T]` has one owner and no count word. It is never copied, only moved, and it is freed at its owner's last use: there is no `free` to write.
 - **How it is built.** An `Owned[T]` is never counted: the counting pass gives it no second holder (no `Dup`), so its block is held once for its whole life and the count word it still carries stays 1 (law `owned_never_counted`). `move x` takes the value out of `x`'s slot, which holds nothing after it: the value is handed on with no count operation, and `x` is not let go of again. A value no `move` gave away is freed at the end of the last block of its owner that can still read it, on each path apart: an `Owned` moved on one branch and kept on the other is freed on the other branch, with no flag at run time. So on every path it is freed exactly once, or given away once (law `owned_freed_once`).
-- **What can be moved:** a variable the body made with `:=`. A parameter is borrowed, and so is a name a pattern binds: their owner is elsewhere, so `move` of one is an error at edit. A `move` inside a loop of a variable made outside that loop is an error too: the next round would use it after its move.
+- **Lent where a `T` is expected.** An `Owned[T]` is passed to a parameter of type `T` with no mark and nothing about `Owned` in the callee's signature: the callee borrows the value, and the caller still owns it.
+- **A callee that keeps its parameter is given the value with `move`.** A function keeps a parameter when, on some path, it stores it (in a value it builds, a `mut` parameter or a place outside its body), sends it, returns it, moves it, captures it in a task, or gives it to a call that keeps it; a name given the parameter's value with `:=` counts as the parameter. Lending an `Owned` variable to a kept parameter is an error at edit that names the callee and the parameter, and the fix is `move` at the call, which gives the value away: a use after it is the error of a use after a move. Which parameters are kept is worked out over the bodies of the package and its dependencies. A call through a contract, a type parameter or a function value has no body to read: it counts as keeping each argument but its receiver, and the error says so.
+
+```strata
+fn shown(numbers: []Int) -> String { copy := numbers; f"{copy.len()}" }   // keeps nothing
+fn remembered(numbers: []Int, mut seen: [][]Int) { mut seen.push(numbers) }  // keeps `numbers`
+
+held := owned(read_numbers())
+console.print(shown(held))         // lent: `held` is still yours
+remembered(held, mut seen)         // error: `remembered` keeps its parameter `numbers`: write `move held`
+remembered(move held, mut seen)    // given away; `held` is not used after
+```
+
+- **No `move` parameter mode.** Whether a callee keeps its parameter is read from its body, never written in its signature.
+- **An `Owned` put into a value is moved:** `Some(x)`, `[x]`, `(x, y)`, `T { f: x }` and `return x` with an `Owned` variable `x` are errors at edit ("`x` is `Owned`: write `move x` to give it away"), as `y := x` is.
+- **What can be moved:** a variable the body made with `:=`, and a parameter of type `Owned[T]`: moving a parameter makes the function keep it, so its callers give it with `move`. A name a pattern or a lambda binds is borrowed: its owner is elsewhere, so `move` of one is an error at edit. A `move` inside a loop of a variable made outside that loop is an error too: the next round would use it after its move.
 - **Every move is written** `move x`: `y := move x`, `return move x`, `T { f: move x }`, `y = move x`, `tx.send(move x)`. `y := x` is an error at edit ("`x` is `Owned`: write `move x` to give it to `y`"). A use after a move is an error naming the line of the move. So the marks at a use are one family: plain borrows, `mut x` changes in place, `cap x` passes a capability, `move x` gives the value away.
 - "Moved, then used" is checked by the same path analysis as section 9.3's duty to close. Freeing in a set order stays `Resource`'s; there is no unchecked `free`.
 - **Between tasks:** a value moved into a `send` or a `spawn` changes owner with no copy and no `frozen`, and no two threads ever count it (section 9.6). The `Owned` block itself is copied into the message (two words). The value it holds moves with no copy when one holder has it: its block leaves the sender's heap for the message, and the sender's `Owned` is left holding nothing.
