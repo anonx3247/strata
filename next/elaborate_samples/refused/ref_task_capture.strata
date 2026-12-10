@@ -1,0 +1,8 @@
+// expect: a task can't capture `counter`, which holds a `Ref` or a `Weak`
+fn f() -> Int {
+  counter := ref(1)
+  scope {
+    task := spawn counter.snapshot()
+    await task
+  }
+}

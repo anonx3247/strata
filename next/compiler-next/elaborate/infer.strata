@@ -736,7 +736,8 @@ fn meets(
         }
         if (implemented == state.core.equal.contract_
           || implemented == state.core.hash.contract_)
-          && !holds_function(state, solver, declared: subject, seen: []) {
+          && !holds_function(state, solver, declared: subject, seen: [])
+          && !holds_identity(state, declared: subject) {
           return true
         }
         match subject {
@@ -2038,6 +2039,9 @@ fn named_type(
         ) {
           message_2 := f"a `{state.world.names.get(entry.key) or "?"}`'s keys are hashed, and `{show(state, declared: key_type)}` holds a function, which has no `Hash`"
           report(mut state, position, message: message_2)
+        } else if holds_identity(state, declared: key_type) {
+          message_3 := f"a `{state.world.names.get(entry.key) or "?"}`'s keys are hashed, and `{show(state, declared: key_type)}` holds a `Ref` or a `Weak`, which has no hash"
+          report(mut state, position, message: message_3)
         }
       },
       None => (),
@@ -5837,6 +5841,9 @@ fn method_call(
   if is_never(state, declared: receiver.type_) {
     return failed(mut state, position)
   }
+  if name == "send" {
+    sent_identity(mut state, position, receiver: receiver.type_)
+  }
   if name == "get" && is_field(state, declared: receiver.type_) {
     return field_get(mut state, position, receiver, only, call_mark, arguments)
   }
@@ -6249,6 +6256,11 @@ fn operator_call(
       ) {
       message_4 := f"`==` compares no functions, and `{show(state, declared: first)}` holds one"
       return refuse(mut state, position, message: message_4)
+    }
+    if holds_identity(state, declared: first)
+      || holds_identity(state, declared: second) {
+      message_5 := f"`{show(state, declared: first)}` holds a `Ref` or a `Weak`, which has no `==`: `same(a, b)` says whether two handles share one value"
+      return refuse(mut state, position, message: message_5)
     }
     value_2 := state.world
     value_3 := state.core
@@ -9161,6 +9173,14 @@ fn generated_member_pattern(
   if !is_type {
     return constant_pattern(mut state, position, value: written_name, expected)
   }
+  if !tested_by_member(state, subject: expected) {
+    shown := show(state, declared: expected)
+    report(
+      mut state,
+      position,
+      message: f"`{name}` is a `Type`: a match tests a member only over a `Type`, a sum or a type parameter, and this subject is `{shown}`",
+    )
+  }
   read := infer(mut state, written: written_name, expected: None)
   mut index: usize = 0
   mut found: usize? = None
@@ -9198,6 +9218,17 @@ fn bound_member(state: State, member, parameter: Type) -> Bool {
       }),
       None => false,
     },
+    _ => false,
+  }
+}
+
+/// Whether a match subject of a type can be tested for a member given as a `Type` (SPEC.md 2.5): a `Type`, a sum, or a type parameter.
+fn tested_by_member(state: State, subject: Type) -> Bool {
+  match top(state, declared: subject) {
+    TypeNamed { key, .. } => key == state.core.type_of_types
+      || flattened_members(world: state.world, declared: subject) is Some(_),
+    TypeGeneric { .. } => true,
+    TypeSum { .. } => true,
     _ => false,
   }
 }
@@ -9399,6 +9430,13 @@ fn captured_by_task(mut state: State, position: usize, binding: LocalBinding) {
       message: f"a task's handle can't be captured by another task: `{binding.name}` holds a `Task`",
     )
   }
+  if holds_identity(state, declared: binding.type_) {
+    report(
+      mut state,
+      position,
+      message: f"a task can't capture `{binding.name}`, which holds a `Ref` or a `Weak`: they are one task's (SPEC.md 10.6); state several tasks change is an actor's, a `Mutex`'s or an `Atomic`'s",
+    )
+  }
   for name in state.frozen_names {
     if name.binder == binding.binder && name.scopes >= state.scopes {
       report(
@@ -9449,6 +9487,10 @@ fn spawned(
     None => None,
   }
   body := task_body(mut state, task)
+  if holds_identity(state, declared: body.type_) {
+    message_7 := f"a task's value can't hold a `Ref` or a `Weak`, and this one is a `{show(state, declared: body.type_)}`: they are one task's (SPEC.md 10.6)"
+    report(mut state, position, message: message_7)
+  }
   result: Type = if is_supervised {
     TypeNamed {
       key: state.core.result,
@@ -9779,6 +9821,25 @@ fn arena_block(
       form: tree.Arena { inputs: read, size: checked_size, body: value },
     ),
     type_: declared,
+  }
+}
+
+/// Whether a type holds a `Ref` or a `Weak` (SPEC.md 10.6): no `==`, no hash, and it doesn't cross tasks.
+fn holds_identity(state: State, declared: Type) -> Bool {
+  type_holds(state, declared, key: state.core.reference)
+    || type_holds(state, declared, key: state.core.weak)
+}
+
+/// A `send` on a channel's end or a `Reply` whose values hold a `Ref` or a `Weak` is refused: they are one task's (SPEC.md 10.6).
+fn sent_identity(mut state: State, position: usize, receiver: Type) {
+  match top(state, declared: receiver) {
+    TypeNamed { key, arguments } => if (key == state.core.sender
+      || key == state.core.reply)
+      && arguments.any(argument -> holds_identity(state, declared: argument)) {
+      message_8 := f"a `{show(state, declared: receiver)}` sends values holding a `Ref` or a `Weak`, which can't cross tasks (SPEC.md 10.6)"
+      report(mut state, position, message: message_8)
+    },
+    _ => (),
   }
 }
 

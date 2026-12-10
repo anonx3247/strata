@@ -1,0 +1,4 @@
+// expect: holds a `Ref` or a `Weak`, which has no hash
+fn kept(items: Set[Weak[Int]]) -> Int {
+  0
+}

@@ -1,0 +1,12 @@
+// expect: a match tests a member only over a `Type`, a sum or a type parameter
+type Shape =
+  | Circle { radius: s64 }
+  | Square { side: s64 }
+
+fn fields_of_square() -> usize {
+  t: Type = Shape
+  s := Square
+  match s {
+    m => m.fields.len() for m in t.members,
+  }
+}

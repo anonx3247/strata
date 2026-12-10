@@ -91,6 +91,9 @@ pub type CoreKeys = {
   pub no_receiver: Key,
   pub resource_close: OperatorMethod, // `Resource.close`: what a value with a duty is closed by
   pub owned: Key, // `Owned`: a value moved, never copied
+  /// `Ref` and `Weak` (SPEC.md 10.6): handles with identity, with no `==` or hash, that don't cross tasks.
+  pub reference: Key,
+  pub weak: Key,
   pub add: OperatorMethod,
   pub subtract: OperatorMethod,
   pub multiply: OperatorMethod,
@@ -248,6 +251,8 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
     mut missing,
   )
   owned := lookup(world: _world, module: "memory", name: "Owned", mut missing)
+  reference := lookup(world: _world, module: "memory", name: "Ref", mut missing)
+  weak := lookup(world: _world, module: "memory", name: "Weak", mut missing)
   type_of_types := lookup(
     world: _world,
     module: "types",
@@ -546,6 +551,8 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
     no_receiver,
     resource_close,
     owned,
+    reference,
+    weak,
     add,
     subtract,
     multiply,
