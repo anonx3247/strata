@@ -1,0 +1,6 @@
+// expect: sends values holding a `Ref` or a `Weak`
+fn f() {
+  (sender, receiver) := channel(capacity: 1)
+  _ := sender.send(ref(1))
+  sender.close()
+}

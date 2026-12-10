@@ -302,6 +302,7 @@ use elaborate.state.{
   LocalBinding,
   Fact,
   PendingLiteral,
+  PendingSend,
   DeferredOperator,
   SettledTarget,
   Obligation,
@@ -383,7 +384,8 @@ type Conditioned = {
 type PatternResult = { pattern: Pattern, shape: Shape, matched: Type }
 
 /// Ends the inference of what was elaborated since the last call: checks each
-/// integer literal left for later against the type found for it, finds the
+/// integer literal left for later against the type found for it, checks each
+/// `send` against its channel's values, finds the
 /// impl of each operator left for later (into `state.targets`), and reports a
 /// type that was never found. Gives each slot's type.
 pub fn finish_types(mut _state: State) -> []Type {
@@ -456,6 +458,11 @@ pub fn finish_types(mut _state: State) -> []Type {
   }
   _state.obligations = []
   _state.literals = []
+  for pending in _state.sends {
+    receiver := settled(solver: _state.solver, declared: pending.receiver)
+    sent_identity(state: mut _state, position: pending.position, receiver)
+  }
+  _state.sends = []
   mut place: usize = 0
   for deferred in _state.deferred {
     if place >= _state.targets.len() {
@@ -5876,7 +5883,7 @@ fn method_call(
     return failed(mut state, position)
   }
   if name == "send" {
-    sent_identity(mut state, position, receiver: receiver.type_)
+    mut state.sends.push(PendingSend { position, receiver: receiver.type_ })
   }
   if name == "get" && is_field(state, declared: receiver.type_) {
     return field_get(mut state, position, receiver, only, call_mark, arguments)
