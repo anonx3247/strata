@@ -23,6 +23,7 @@ use syntax.tree.{
   Capability,
   Integer,
   Small,
+  Refinement,
 }
 use elaborate.world.{
   module_of,
@@ -1276,7 +1277,16 @@ pub fn type_expression(
         },
       )
     },
-    TypeRefined { source, .. } => source,
+    TypeRefined { base, source } => match source.form {
+      Refinement { predicate, .. } => Expression {
+        type_: source.type_,
+        form: Refinement {
+          base: type_expression(core, binders, self_generic, declared: base),
+          predicate,
+        },
+      },
+      _ => source,
+    },
     TypeValue { value } => Expression {
       type_: as_type(core, form: Global { key: core.int }),
       form: Integer { value: Small(value) },

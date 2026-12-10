@@ -1,0 +1,25 @@
+//! `[n]T.filled(element)`: an array of a fixed length with every element the same, its length from the type written before the call.
+
+use std.io.Console
+
+/// A row of four cells, its cells held inside the record.
+type Row = { cells: [4]s64, label: s64 }
+
+/// An array of `n` copies of `element`, `n` from the caller's type.
+fn copies[T, n: usize](element: T) -> [n]T {
+  [n]T.filled(element)
+}
+
+fn main(cap console: Console) {
+  zeros := [4]s64.filled(element: 0)
+  console.print(f"{zeros[0]} {zeros[3]} {zeros.len()}")
+  names := [3]String.filled(element: "ab")
+  console.print(f"{names[0]}{names[1]}{names[2]} {names.len()}")
+  halves: [2]f64 = copies(element: 0.5)
+  console.print(f"{halves[0] + halves[1]}")
+  mut row := Row { cells: [4]s64.filled(element: 1), label: 7 }
+  row.cells[2] = 9
+  console.print(f"{row.cells[0]} {row.cells[2]} {row.label}")
+  bytes := [8]u8.filled(element: 255)
+  console.print(f"{bytes[7]} {bytes.to_list().len()}")
+}

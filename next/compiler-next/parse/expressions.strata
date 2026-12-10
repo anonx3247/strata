@@ -48,6 +48,7 @@ use syntax.written.{
   WrittenExpression,
   WrittenName,
   WrittenCore,
+  CoreArray,
   WrittenSelfType,
   WrittenIt,
   WrittenRefinement,
@@ -1320,7 +1321,64 @@ fn parse_list(mut _p: Parser) -> WrittenExpression ! ParseError {
   }
   pass_punctuation(p: mut _p, mark: MarkCloseBracket)!
   _p.head = was
+  if elements.len() == 1 && touching(_p) && type_starts(_p) {
+    for size in elements {
+      inner := parse_list_type(mut _p)!
+      return match member_after_type(inner) {
+        Some((element, member)) => expression(
+          position,
+          form: WrittenMember {
+            base: fixed_array_type(position, inner: element, size),
+            name: member,
+          },
+        ),
+        None => fixed_array_type(position, inner, size),
+      }
+    }
+  }
   expression(position, form: WrittenList { elements })
+}
+
+/// Whether a type starts at the token touching a `[n]` before it, which makes
+/// `[n]` the prefix of the type `[n]T`, not a list: a name, after any
+/// brackets each touching the next (`[4]s64`, `[3][4]s64`, not `[7][0]`).
+fn type_starts(_p: Parser) -> Bool {
+  mut ahead := _p
+  while at_punctuation(p: ahead, mark: MarkOpenBracket) {
+    ahead.at = matching_close(p: ahead, open: ahead.at) + 1
+    if !touching(ahead) {
+      return false
+    }
+  }
+  identifier_ahead(p: ahead, offset: 0)
+}
+
+/// The type and the member named after it, where a type read after `[n]`
+/// ends in a lowercase name: `s64.filled` is `s64` and `filled`, and
+/// `[4]s64.filled` is `[4]s64` and `filled`. Types are capitalized or core's,
+/// so a lowercase last name is never one.
+fn member_after_type(
+  _written: WrittenExpression,
+) -> (WrittenExpression, String)? {
+  match _written.form {
+    WrittenMember { base, name: member } => if is_lowercase(member) {
+      (base, member)
+    } else {
+      None
+    },
+    WrittenBracket { base: generic, items } => match (
+      generic.form,
+      items.get(0),
+      items.get(1),
+    ) {
+      (WrittenCore { item: CoreArray }, Some(element), Some(size)) => {
+        (inner, member) := member_after_type(element)?
+        (fixed_array_type(position: _written.position, inner, size), member)
+      },
+      _ => None,
+    },
+    _ => None,
+  }
 }
 
 /// A block, or the structural record `{ x: 1, y: 2 }`: a record when its

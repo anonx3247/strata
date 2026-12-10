@@ -3930,7 +3930,7 @@ fn apply(
             None => (),
           }
         },
-        WrittenBracket { .. } => match spelled_integer_type(
+        WrittenBracket { base: applied, .. } => match spelled_integer_type(
           state,
           written: base,
         ) {
@@ -3942,7 +3942,17 @@ fn apply(
             call_mark,
             arguments,
           ),
-          None => (),
+          None => if applied.form is (WrittenCore { item: CoreArray }) {
+            denoted := annotation_type(mut state, written: base)
+            return static_call(
+              mut state,
+              position,
+              declared: denoted,
+              name,
+              call_mark,
+              arguments,
+            )
+          },
         },
         _ => (),
       }
