@@ -216,7 +216,7 @@ fn whole_program_object(
   ""
 }
 
-/// `llc_options` with code generation optimizing (`-O2`), for the part that holds core's page allocator alone: every block of a program goes through it.
+/// `llc_options` with code generation optimizing (`-O2`), for the part that holds core's page allocator alone (which `opt` also runs through its `default<O2>` passes): every block of a program goes through it.
 fn optimized_llc_options() -> []String {
   ["-O2", "--frame-pointer=all", "--relocation-model=pic", "-filetype=obj"]
 }
@@ -233,7 +233,7 @@ fn llc_options() -> []String {
   ]
 }
 
-/// The LLVM module at `llvm_path` through `always_on_passes` with `opt`, as `llvm_path.bc`, then compiled by the `llc` beside `opt` to the object `llvm_path.o`, with no pass of its own (`-O0`); a problem, or "".
+/// The LLVM module at `llvm_path` through `always_on_passes` with `opt` (`default<O2>` when `optimized`), as `llvm_path.bc`, then compiled by the `llc` beside `opt` to the object `llvm_path.o`, with no pass of its own (`-O0`; `optimized_llc_options` when `optimized`); a problem, or "".
 fn object_of(
   opt, llvm_path: String,
   optimized: Bool = false,
@@ -243,7 +243,11 @@ fn object_of(
   match process.run(
     program: opt,
     arguments: [
-      "-passes=" + always_on_passes(),
+      "-passes=" + if optimized {
+        "default<O2>"
+      } else {
+        always_on_passes()
+      },
       f"-inline-threshold={inline_limit()}",
       "-o",
       passed,
