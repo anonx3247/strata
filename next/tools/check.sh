@@ -37,7 +37,9 @@
 #                changed on both sides left with git's markers
 #   reproducible an example built twice, from copies in two folders of
 #                other names, to executables of other names: the same bytes
-#                (SPEC.md 8.8); and once with `--release`
+#                (SPEC.md 8.8); and once with `--release`; an example
+#                with a foreign library built before its binding is
+#                generated and after: the same LLVM text
 #   release      `build --release`: an unused member of a sum refused (a
 #                plain build warns); verify runs first, its verdicts kept
 #                and its proven checks left out; with `--json` the output is
@@ -225,6 +227,25 @@ reproducible() {
   run 4000 300 "$next" build "$first" --core "$core" --std "$std" --runtime "$runtime" "${@:2}" -o "$scratch/one/program" || return 1
   run 4000 300 "$next" build "$second" --core "$core" --std "$std" --runtime "$runtime" "${@:2}" -o "$scratch/two/other" || return 1
   if ! cmp "$scratch/one/program" "$scratch/two/other"; then
+    rm -rf "$scratch"
+    return 1
+  fi
+  rm -rf "$scratch"
+}
+
+# first_build EXAMPLE: the example copied with no generated binding, built
+# twice in the same folder: the first build generates its foreign libraries'
+# bindings, the second reads them; the two LLVM texts are the same bytes, the
+# bindings' modules numbered alike whether or not they were there (SPEC.md 3.1).
+first_build() {
+  local scratch
+  scratch=$(mktemp -d) || return 1
+  cp -R "$1" "$scratch/example" || return 1
+  rm -rf "$scratch/example/.next" "$scratch/example/.strata"
+  run 4000 300 "$next" build "$scratch/example" --core "$core" --std "$std" --runtime "$runtime" -o "$scratch/first" || { rm -rf "$scratch"; return 1; }
+  run 4000 300 "$next" build "$scratch/example" --core "$core" --std "$std" --runtime "$runtime" -o "$scratch/second" || { rm -rf "$scratch"; return 1; }
+  if ! cmp "$scratch/first.ll" "$scratch/second.ll"; then
+    diff "$scratch/first.ll" "$scratch/second.ll" | head -20
     rm -rf "$scratch"
     return 1
   fi
@@ -706,6 +727,7 @@ for part in $parts; do
       for example in hello collections foreign_library; do
         step "the example $example built twice is the same bytes" reproducible "$root/next/examples/run/$example"
       done
+      step "the example text_lengths built before and after its binding is generated is the same LLVM text" first_build "$root/next/examples/run/text_lengths"
       step "the example collections built twice with --release is the same bytes" reproducible "$root/next/examples/run/collections" --release --no-verify ;;
     release)
       step "build --release refuses an unused member" release_unused

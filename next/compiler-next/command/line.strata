@@ -19,7 +19,7 @@ use syntax.program.{Package, Problem, Report, Unplaced}
 use package.current.{load_package, load_current}
 use print.settings.{Settings, default_settings}
 use storage.store.{PackageFiles, module_paths, name_of}
-use syntax.tree.{Modules, ModulePath, numbered_modules}
+use syntax.tree.{Modules, ModulePath, numbered_modules, numbered_path}
 
 /// A command line: `next COMMAND FOLDER [FILTER] [-o OUTPUT] [--core FOLDER]
 /// [--std FOLDER] [-- ARGUMENTS]`.
@@ -485,7 +485,7 @@ fn numbering_for(
   )
 }
 
-/// Adds the paths of the modules of each package the package in `folder` lists, and of those they list, each folder once.
+/// Adds the paths of the modules of each package the package in `folder` lists, and of those they list, each folder once; a foreign library's binding adds its root module's path whether or not it was generated yet, so its number is the same on the run that generates it.
 fn listed_paths(
   folder: String,
   mut seen: []String,
@@ -499,6 +499,7 @@ fn listed_paths(
     mut listed.push(
       Dependency { name: library.name, path: ".strata/foreign/" + library.name },
     )
+    mut paths.push(numbered_path(package: library.name, path: []))
   }
   for dependency in listed {
     folder_ := normal_path(folder + "/" + dependency.path)
