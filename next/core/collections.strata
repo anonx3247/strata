@@ -183,6 +183,11 @@ pub fn set[T](_items: []T) -> Set[T] {
   made
 }
 
+/// One more holder of `item`, an item of a list like `_like`, whose type gives the item's.
+fn retain_item[T](_like: []T, item: T) {
+  retain(item)
+}
+
 /// A list of the first `count` items of `list` in a buffer of its own with room for `room`.
 fn copied[T](
   list: []T,
@@ -202,8 +207,10 @@ fn copied[T](
   mut at: s64 = 0
   while at < count
     invariant at >= 0 {
-    item: T = value_of(runtime_load(address: buffer, offset: at + HEADER_WORDS))
-    retain(item)
+    retain_item(
+      list,
+      item: value_of(runtime_load(address: buffer, offset: at + HEADER_WORDS)),
+    )
     at += 1
   }
   List { buffer: owned_of(buffer), length: count }
