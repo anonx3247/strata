@@ -617,4 +617,4 @@ A one-off runner, written in Strata against the compiler's libraries, that reads
 
 ## A pipeline per module (user, 2026-12-10)
 
-Each module goes through every stage (parse, elaborate, lower, count, LLVM text) as soon as the modules it imports are ready, the import graph read from the `use` lines; generics are instantiated when a module asks for them. Steps toward it: modules parsed apart (done), each module numbering its own ids (done), `Key` as `Id { module_id: u32, id: u32 }` in one word, then elaboration spread over the modules once task results are moved rather than copied back.
+Each module goes through every stage (parse, elaborate, lower, count, LLVM text) as soon as the modules it imports are ready, the import graph read from the `use` lines; generics are instantiated when a module asks for them. Steps toward it: modules parsed apart (done), each module numbering its own ids (done), `Key` as `Id { module_id: u32, id: u32 }` in one word (done), then elaboration spread over the modules once task results are moved rather than copied back.
