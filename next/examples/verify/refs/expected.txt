@@ -1,0 +1,8 @@
+main.twice node 10, ensures says something: says something (full query)
+main.twice node 24, ensures: proven [static] (static pass)
+main.bounded node 12, ensures: proven [static] (static pass)
+main.changed node 34, ensures: unknown: not encoded (no counterexample: it rests on a `mut` argument after a call; a parameter with refined or sized parts, known only where the code reads them) (full query)
+main.looped node 27, termination: proven [static] (static pass)
+main.looped node 32, ensures: unknown: not encoded (no counterexample: it rests on a parameter with refined or sized parts, known only where the code reads them; the state of a loop: an invariant is missing) (full query)
+3 proven, 0 proven if they end, 0 refuted, 0 fuzzed, 2 unknown, 0 failed proofs
+exit 0
