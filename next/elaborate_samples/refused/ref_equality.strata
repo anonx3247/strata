@@ -1,0 +1,6 @@
+// expect: holds a `Ref` or a `Weak`, which has no `==`
+type Node = { name: String, next: Ref[Int] }
+
+fn equal(left: Node, right: Node) -> Bool {
+  left == right
+}

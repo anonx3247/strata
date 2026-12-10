@@ -1,0 +1,7 @@
+// expect: a task's value can't hold a `Ref` or a `Weak`
+fn f() -> Int {
+  scope {
+    task := spawn ref(1)
+    (await task).snapshot()
+  }
+}
