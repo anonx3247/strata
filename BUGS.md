@@ -165,6 +165,8 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Code generation
 
+- [ ] **next: an array of arrays of a fixed length leaks.** `row: [4]s64 = filled_array(element: 1); g: [3][4]s64 = filled_array(element: row); console.print(f"{g[0][1]}")` ends with 2 blocks live (`STRATA_MEMORY=1`), with the shared seed and origin/main's core as with this branch.
+  Where: next backend, counts of a `[n]T` whose elements are `[m]U` (an inline array inside a boxed one). Source: next-fixed-array-filled PR. Confidence: sure.
 - [ ] **next: indexing a `[n]Bool` held in place gives LLVM text that does not compile.** `flags: [2]Bool = filled_array(element: true); console.print(f"{flags[0]}")` lowers `core:collections.at#…<core:numbers#1,core:types#9,2>` as taking an `i64` while passing the `[2 x i64]` aggregate (opt: "'%v' defined with type 'i64' but expected '[2 x i64]'"). `[2]s64`, `[2]f64`, `[3]u8` work (`inline_arrays`, `filled_arrays`).
   Where: next backend lowering of `Index` on an inline `[n]T` whose element is `Bool`. Source: next-fixed-array-filled PR. Confidence: sure (reproduced on main's build).
 - [ ] **next: a list of bare `s128` and a lambda that captures an `s128` lower with `i64`.** `mut xs: []s128 = []; mut xs.push(v)` gives `call i64 @"core:collections.push…<class p>"(…, i64 %v)` with `%v` an `i128` (opt: "defined with type 'i128' but expected 'i64'"); `[Slot { coefficient: slot.coefficient * times } for slot in form.slots]` with `times: s128` loads the capture as `i64` and multiplies it as `i128`. A record holding the `s128` works in a list (rung 1 keeps its bounds as `Limit { most: s128 }` and scales forms with a loop until this is fixed).

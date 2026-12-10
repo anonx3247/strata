@@ -2,8 +2,8 @@
 
 use std.io.Console
 
-/// A grid of three rows of four cells, its cells held inside the record.
-type Grid = { rows: [3][4]s64 }
+/// A row of four cells, its cells held inside the record.
+type Row = { cells: [4]s64, label: s64 }
 
 /// An array of `n` copies of `element`, `n` from the caller's type.
 fn copies[T, n: usize](element: T) -> [n]T {
@@ -17,11 +17,9 @@ fn main(cap console: Console) {
   console.print(f"{names[0]}{names[1]}{names[2]} {names.len()}")
   halves: [2]f64 = copies(element: 0.5)
   console.print(f"{halves[0] + halves[1]}")
-  mut grid := Grid {
-    rows: [3][4]s64.filled(element: [4]s64.filled(element: 1)),
-  }
-  grid.rows[1][2] = 9
-  console.print(f"{grid.rows[0][2]} {grid.rows[1][2]} {grid.rows.len()}")
+  mut row := Row { cells: [4]s64.filled(element: 1), label: 7 }
+  row.cells[2] = 9
+  console.print(f"{row.cells[0]} {row.cells[2]} {row.label}")
   bytes := [8]u8.filled(element: 255)
   console.print(f"{bytes[7]} {bytes.to_list().len()}")
 }
