@@ -18,7 +18,8 @@ use foreign.binding.cached_binding
 use syntax.program.{Package, Problem, Report, Unplaced}
 use package.current.{load_package, load_current}
 use print.settings.{Settings, default_settings}
-use storage.store.PackageFiles
+use storage.store.{PackageFiles, module_paths, name_of}
+use syntax.tree.{Modules, ModulePath, numbered_modules}
 
 /// A command line: `next COMMAND FOLDER [FILTER] [-o OUTPUT] [--core FOLDER]
 /// [--std FOLDER] [-- ARGUMENTS]`.
@@ -378,6 +379,8 @@ pub type Dependencies = {
   pub packages: []Package,
   pub direct: []Package,
   pub files: []PackageFiles,
+  /// The numbers of every module the command reads, its own package's included.
+  pub modules: Modules,
 }
 
 /// A dependency loaded: its folder, its name and its package.
@@ -394,33 +397,36 @@ pub fn load_dependencies(
   core_folder := options.core or {
     process.variable("NEXT_CORE") or "next/core"
   }
+  std_folder := options.std or {
+    process.variable("NEXT_STD") or beside(path: core_folder, name: "std")
+  }
+  modules := numbering_for(options, core_folder, std_folder, cap disk)
   core := load_package(
     folder: core_folder,
     name: "core",
     dependencies: [],
+    numbering: modules,
     cap disk,
   )!
   mut sources := [core.source]
   mut packages := [core.package]
   mut files := [core.files]
   if same_folder(left: options.folder, right: core_folder) {
-    return Dependencies { sources, packages, direct: packages, files }
-  }
-  std_folder := options.std or {
-    process.variable("NEXT_STD") or beside(path: core_folder, name: "std")
+    return Dependencies { sources, packages, direct: packages, files, modules }
   }
   if disk.is_folder(std_folder) {
     std_package := load_package(
       folder: std_folder,
       name: "std",
       dependencies: packages,
+      numbering: modules,
       cap disk,
     )!
     mut sources.push(std_package.source)
     mut packages.push(std_package.package)
     mut files.push(std_package.files)
     if same_folder(left: options.folder, right: std_folder) {
-      return Dependencies { sources, packages, direct: packages, files }
+      return Dependencies { sources, packages, direct: packages, files, modules }
     }
   }
   given := packages
@@ -429,6 +435,7 @@ pub fn load_dependencies(
     folder: normal_path(options.folder),
     given,
     chain: [],
+    numbering: modules,
     mut known,
     mut sources,
     mut packages,
@@ -436,7 +443,62 @@ pub fn load_dependencies(
     cap disk,
     cap process,
   )!
-  Dependencies { sources, packages, direct: given + direct, files }
+  Dependencies { sources, packages, direct: given + direct, files, modules }
+}
+
+/// The numbers of the modules a command in `options.folder` reads (SPEC.md 3.1): core's, std's when its folder is there, those of each package listed from the command's package down, and the package's own, its `main` 0.
+fn numbering_for(
+  options: Options,
+  core_folder, std_folder: String,
+  cap disk: Files,
+) -> Modules {
+  mut paths: []ModulePath = []
+  mut seen: []String = [normal_path(core_folder)]
+  paths = paths + (module_paths(folder: core_folder, name: "core", cap disk) except [])
+  if same_folder(left: options.folder, right: core_folder) {
+    return numbered_modules(paths, main_package: "core")
+  }
+  if disk.is_folder(std_folder) {
+    mut seen.push(normal_path(std_folder))
+    paths = paths + (module_paths(folder: std_folder, name: "std", cap disk) except [])
+    if same_folder(left: options.folder, right: std_folder) {
+      return numbered_modules(paths, main_package: "std")
+    }
+  }
+  own := normal_path(options.folder)
+  mut seen.push(own)
+  listed_paths(folder: own, mut seen, mut paths, cap disk)
+  paths = paths + (module_paths(folder: options.folder, name: None, cap disk) except [])
+  numbered_modules(
+    paths,
+    main_package: name_of(folder: options.folder, name: None, cap disk) except "",
+  )
+}
+
+/// Adds the paths of the modules of each package the package in `folder` lists, and of those they list, each folder once.
+fn listed_paths(
+  folder: String,
+  mut seen: []String,
+  mut paths: []ModulePath,
+  cap disk: Files,
+) {
+  toml := disk.read(folder + "/strata.toml") except { return }
+  mut listed := package_dependencies(toml) except []
+  libraries := package_foreign_libraries(toml) except []
+  for library in libraries {
+    mut listed.push(
+      Dependency { name: library.name, path: ".strata/foreign/" + library.name },
+    )
+  }
+  for dependency in listed {
+    folder_ := normal_path(folder + "/" + dependency.path)
+    if seen.contains(folder_) || !disk.is_folder(folder_) {
+      continue
+    }
+    mut seen.push(folder_)
+    listed_paths(folder: folder_, mut seen, mut paths, cap disk)
+    paths = paths + (module_paths(folder: folder_, name: None, cap disk) except [])
+  }
 }
 
 /// Loads the packages the package in `folder` lists, those not loaded yet,
@@ -446,6 +508,7 @@ fn load_listed(
   folder: String,
   given: []Package,
   chain: []String,
+  numbering: Modules,
   mut known: []Known,
   mut sources: []SourcePackage,
   mut packages: []Package,
@@ -581,6 +644,7 @@ fn load_listed(
           folder: folder_,
           given,
           chain: chain_,
+          numbering,
           mut known,
           mut sources,
           mut packages,
@@ -592,6 +656,7 @@ fn load_listed(
           folder: folder_,
           name: None,
           dependencies: given + theirs,
+          numbering,
           cap disk,
         )!
         if made.package.name != dependency.name {
@@ -736,6 +801,7 @@ pub fn load(
     folder: options.folder,
     name: None,
     dependencies: dependencies.direct,
+    numbering: dependencies.modules,
     cap disk,
   )!
   LoadedProgram {

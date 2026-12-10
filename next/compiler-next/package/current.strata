@@ -2,6 +2,7 @@
 //! its text and elaborated, the trees kept in memory only. Nothing here
 //! prints a module: canonical form is `fmt`'s (package.format).
 
+use syntax.tree.Modules
 use std.fs.Files
 use syntax.program.{Package, Report, Unplaced}
 use storage.files.SourceModule
@@ -17,12 +18,13 @@ pub fn load_current(
   folder: String,
   name: String?,
   dependencies: []Package,
+  numbering: Modules? = None,
   cap disk: Files,
 ) -> Current ! []Report {
   files := read_files(folder, name, cap disk) except problem {
     return Err([Unplaced { message: problem }])
   }
-  loaded := load_files(files, dependencies)!
+  loaded := load_files(files, dependencies, numbering)!
   Current { loaded, conflicts: loaded.conflicts }
 }
 
@@ -31,9 +33,10 @@ pub fn load_package(
   folder: String,
   name: String?,
   dependencies: []Package,
+  numbering: Modules? = None,
   cap disk: Files,
 ) -> Loaded ! []Report {
-  current := load_current(folder, name, dependencies, cap disk)!
+  current := load_current(folder, name, dependencies, numbering, cap disk)!
   current.loaded
 }
 
