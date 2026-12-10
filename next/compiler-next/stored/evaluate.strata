@@ -1991,17 +1991,17 @@ law same_reflexive(value: Value)
 
 /// A field of `TypeView` read on a type (SPEC.md 6.7): its `name`, `parameters`, `kind`, or `fields`.
 fn type_read(e: Evaluation, read: Expression, field: Key) -> Flow {
+  if declared_name_of(e, key: field) == "key" {
+    return match type_key_value(e, type_: read) {
+      Ok(given) => Gave(given),
+      Err(reason) => Stopped(reason),
+    }
+  }
   key := match read.form {
     Global { key } => key,
     _ => return Stopped(
       NotYet { what: "a read of a type applied to arguments" },
     ),
-  }
-  if declared_name_of(e, key: field) == "key" {
-    return match key_value(e, key) {
-      Ok(given) => Gave(given),
-      Err(reason) => Stopped(reason),
-    }
   }
   value := match entry_of(index: e.index, key) {
     Some(entry) => match entry {
@@ -2617,12 +2617,123 @@ fn key_value(e: Evaluation, key: Key) -> Value ! Unevaluated {
     },
     None => return NotYet { what: "core's `Id`" },
   }
-  core_record_in(
+  core_member_in(
     e,
     module: "keys",
-    name: "Key",
+    sum: "Key",
+    member: "Defined",
     values: [module, Value { type_: id_type, form: IntegerValue(key.id) }],
   )
+}
+
+/// The key of a type written as an expression (SPEC.md 6.7, 12.10): a definition's `Defined`, and a type function applied to arguments `Made` of the function's key and its arguments', a value parameter's argument by its value.
+fn type_key_value(e: Evaluation, type_: Expression) -> Value ! Unevaluated {
+  match type_.form {
+    Global { key } => key_value(e, key),
+    TypeApplication { generic, arguments } => {
+      function := type_key_value(e, type_: generic)!
+      mut values: []Value = []
+      for argument in arguments {
+        mut values.push(argument_value(e, argument)!)
+      }
+      argument_type := core_type_in(e, module: "keys", name: "Argument")!
+      list_type := match core_key(
+        index: e.index,
+        module: "collections",
+        name: "List",
+      ) {
+        Some(found) => Expression {
+          type_: type_of_types(e),
+          form: TypeApplication {
+            generic: Expression {
+              type_: type_of_types(e),
+              form: Global { key: found },
+            },
+            arguments: [argument_type],
+          },
+        },
+        None => return NotYet { what: "core's `List`" },
+      }
+      core_member_in(
+        e,
+        module: "keys",
+        sum: "Key",
+        member: "Made",
+        values: [function, Value { type_: list_type, form: ListValue(values) }],
+      )
+    },
+    _ => NotYet { what: "the key of a type that is not named" },
+  }
+}
+
+/// An argument of a made type as core's `Argument`: a value parameter's integer as `ValueArgument`, a type as `TypeArgument` of its key.
+fn argument_value(e: Evaluation, argument: Expression) -> Value ! Unevaluated {
+  match argument.form {
+    Integer { value } => match value {
+      Small(number) => core_member_in(
+        e,
+        module: "keys",
+        sum: "Argument",
+        member: "ValueArgument",
+        values: [
+          Value {
+            type_: argument.type_ or argument,
+            form: IntegerValue(number),
+          },
+        ],
+      ),
+      Large(_) => NotYet { what: "a made type's large integer argument" },
+    },
+    _ => core_member_in(
+      e,
+      module: "keys",
+      sum: "Argument",
+      member: "TypeArgument",
+      values: [type_key_value(e, type_: argument)!],
+    ),
+  }
+}
+
+/// A type core's module `module` declares as `name`.
+fn core_type_in(
+  e: Evaluation,
+  module, name: String,
+) -> Expression ! Unevaluated {
+  match core_key(index: e.index, module, name) {
+    Some(key) => Expression { type_: type_of_types(e), form: Global { key } },
+    None => NotYet { what: f"core's `{name}`" },
+  }
+}
+
+/// A member of a sum core's module `module` declares, holding `values`: a record member's fields in order, or a wrapper's one value.
+fn core_member_in(
+  e: Evaluation,
+  module, sum, member: String,
+  values: []Value,
+) -> Value ! Unevaluated {
+  sum_type := core_type_in(e, module, name: sum)!
+  named := core_key(index: e.index, module, name: member) or {
+    return NotYet { what: f"core's `{member}`" }
+  }
+  inner := match entry_of(index: e.index, key: named) {
+    Some(entry) => match entry {
+      MemberEntry { inner, .. } => inner,
+      _ => return NotYet { what: f"core's `{member}`" },
+    },
+    None => return NotYet { what: f"core's `{member}`" },
+  }
+  payload := match inner.form {
+    RecordType { .. } => Value {
+      type_: inner,
+      form: RecordValue {
+        fields: zipped_fields(module: named.module, declared: inner, values)!,
+      },
+    },
+    _ => values.get(0) or {
+      return NotYet { what: f"core's `{member}` with no value" }
+    },
+  }
+  Value { type_: sum_type, form: MemberValue { named, payload } }
 }
 
 /// The key of `TypeView`'s field `key`: a `Field` read from a type holds its key under it, which `f.key` reads (SPEC.md 12.10).
