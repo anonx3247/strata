@@ -10,6 +10,7 @@ use syntax.tree.{
   Argument,
   FieldValue,
   Arm,
+  ArmGenerator,
   Target,
   Static,
   Function,
@@ -62,6 +63,7 @@ use syntax.tree.{
   ListPattern,
   TuplePattern,
   Alternatives,
+  TypeTest,
   LiteralNumber,
   Small,
   Large,
@@ -611,9 +613,16 @@ fn evaluate(mut e: Evaluation, expression: Expression, start: usize) -> Flow {
         },
         None => {},
       }
+      written_members := members_written(arms)
       for arm in arms {
         arm_start := starts.get(position) or start
-        match run_arm(mut e, arm, start: arm_start, value: given) {
+        match run_arm(
+          mut e,
+          arm,
+          start: arm_start,
+          value: given,
+          written_members,
+        ) {
           Some(flow) => return flow,
           None => {},
         }
@@ -931,33 +940,131 @@ fn global(mut e: Evaluation, expression: Expression, key: Key) -> Flow {
   }
 }
 
-fn run_arm(mut e: Evaluation, arm: Arm, start: usize, value: Value) -> Flow? {
-  if arm.generator is Some(_) {
-    return Stopped(NotYet { what: "an arm comprehension" })
+/// The members a `match`'s hand-written arms name with no condition: an arm comprehension leaves them to those arms (SPEC.md 2.5).
+pub fn members_written(arms: []Arm) -> []Key {
+  mut found: []Key = []
+  for arm in arms {
+    if arm.generator is None && arm.condition is None {
+      match arm.pattern.form {
+        NamedPattern { named, .. } => mut found.push(named),
+        LiteralPattern { value } => match value.form {
+          Global { key } => mut found.push(key),
+          _ => {},
+        },
+        TypeTest { tested, .. } => match head_key(tested) {
+          Some(key) => mut found.push(key),
+          None => {},
+        },
+        _ => {},
+      }
+    }
   }
-  node := ArmNode(arm)
-  starts := child_starts(node, start)
-  match matches(
+  found
+}
+
+fn run_arm(
+  mut e: Evaluation,
+  arm: Arm,
+  start: usize,
+  value: Value,
+  written_members: []Key,
+) -> Flow? {
+  starts := child_starts(node: ArmNode(arm), start)
+  match arm.generator {
+    Some(generator) => run_generated_arm(
+      mut e,
+      arm,
+      generator,
+      starts,
+      value,
+      written_members,
+    ),
+    None => run_arm_from(mut e, arm, starts, first: 0, value),
+  }
+}
+
+/// An arm comprehension (SPEC.md 2.5): the arm tried once for each item of its list, in order, the item bound by the comprehension's pattern; a member a hand-written arm names is left to that arm.
+fn run_generated_arm(
+  mut e: Evaluation,
+  arm: Arm,
+  generator: ArmGenerator,
+  starts: []usize,
+  value: Value,
+  written_members: []Key,
+) -> Flow? {
+  start := starts.get(0) or 0
+  listed := match evaluate(
     mut e,
-    pattern: arm.pattern,
-    start: starts.get(0) or start,
-    value,
+    expression: generator.iterable,
+    start: starts.get(1) or start,
   ) {
+    Gave(found) => found,
+    other => return other,
+  }
+  items := match items_of(e, iterable: listed) {
+    Ok(found) => found,
+    Err(reason) => return Stopped(reason),
+  }
+  saved := e.locals
+  for item in items {
+    left_to_written := match item.form {
+      TypeValue(named) => match head_key(named) {
+        Some(key) => written_members.contains(key),
+        None => false,
+      },
+      _ => false,
+    }
+    if left_to_written {
+      continue
+    }
+    match matches(mut e, pattern: generator.pattern, start, value: item) {
+      Ok(taken) => if !taken {
+        return Stopped(
+          NotYet {
+            what: "an arm comprehension's pattern that does not take an item",
+          },
+        )
+      },
+      Err(reason) => return Stopped(reason),
+    }
+    match run_arm_from(mut e, arm, starts, first: 2, value) {
+      Some(flow) => return flow,
+      None => {},
+    }
+    e.locals = saved
+  }
+  None
+}
+
+/// An arm's pattern, condition and body, the first of them at `starts[first]`.
+fn run_arm_from(
+  mut e: Evaluation,
+  arm: Arm,
+  starts: []usize,
+  first: usize,
+  value: Value,
+) -> Flow? {
+  start := starts.get(first) or 0
+  match matches(mut e, pattern: arm.pattern, start, value) {
     Ok(true_) => if !true_ {
       return None
     },
     Err(reason) => return Stopped(reason),
   }
-  mut position: usize = 1
+  mut position := first + 1
   match arm.condition {
     Some(condition) => {
-      match condition_of(mut e, condition, start: starts.get(1) or start) {
+      match condition_of(
+        mut e,
+        condition,
+        start: starts.get(position) or start,
+      ) {
         Ok(true_) => if !true_ {
           return None
         },
         Err(flow) => return flow,
       }
-      position = 2
+      position += 1
     },
     None => {},
   }
@@ -1083,6 +1190,36 @@ fn matches(
       },
       _ => NotYet { what: "a list pattern on a value that is not a list" },
     },
+    TypeTest { tested, binding } => {
+      wanted := match evaluate(mut e, expression: tested, start: first) {
+        Gave(found) => match found.form {
+          TypeValue(named) => head_key(named),
+          _ => return NotYet {
+            what: "a member test on a value that is not a type",
+          },
+        },
+        Stopped(reason) => return reason,
+        _ => return NotYet { what: "a member test whose type leaves" },
+      }
+      held := match value.form {
+        MemberValue { named, .. } => Some(named),
+        AtomValue(named) => Some(named),
+        TypeValue(named) => head_key(named),
+        _ => head_key(value.type_),
+      }
+      if wanted is None || held != wanted {
+        return false
+      }
+      match binding {
+        Some(bound) => matches(
+          mut e,
+          pattern: bound,
+          start: starts.get(1) or start,
+          value,
+        ),
+        None => true,
+      }
+    },
     Alternatives { patterns } => {
       mut position: usize = 0
       for alternative in patterns {
@@ -1098,7 +1235,6 @@ fn matches(
       }
       false
     },
-    _ => NotYet { what: "this kind of pattern" },
   }
 }
 

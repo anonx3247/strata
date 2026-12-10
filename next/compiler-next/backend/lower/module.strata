@@ -252,6 +252,7 @@ use stored.evaluate.{
   Known,
   evaluate_known,
   matched_known,
+  members_written,
   truth_known,
   items_known,
   is_compile_time_type,
@@ -5018,69 +5019,90 @@ fn lower_known_match(
   ) except { return None }
   skip(mut l, node: ExpressionNode(subject))
   saved := l.known
+  saved_bindings := l.bindings
+  written_members := members_written(arms)
   mut chosen: ValueIndex? = None
   for arm in arms {
-    pattern_start := l.next
-    skip(mut l, node: PatternNode(arm.pattern))
-    mut taking: Dict[usize, KnownValue]? = None
-    if chosen is None {
-      match matched_known(
-        index: l.index,
-        known: known_now(l),
-        pattern: arm.pattern,
-        start: pattern_start,
-        value,
-      ) {
-        Ok(found) => {
-          taking = found
-        },
-        Err(reason) => report(
+    match arm.generator {
+      Some(generator) => {
+        generator_start := l.next
+        skip(mut l, node: PatternNode(generator.pattern))
+        listed := known_value(
           mut l,
-          message: f"a `match` over a value known while compiling: {unevaluated_text(reason)}",
-        ),
-      }
-    }
-    match arm.condition {
-      Some(condition) => {
-        condition_start := l.next
-        skip(mut l, node: ExpressionNode(condition))
-        match taking {
-          Some(locals) => {
-            kept_arm := match evaluate_known(
-              index: l.index,
-              known: Known { locals, types: l.bindings },
-              expression: condition,
-              start: condition_start,
-            ) {
-              Ok(tested) => truth_known(index: l.index, value: tested),
-              Err(_) => None,
-            }
-            match kept_arm {
-              Some(true) => {},
-              Some(false) => {
-                taking = None
-              },
-              None => {
-                report(
-                  mut l,
-                  message: "a `match` over a value known while compiling has a condition that is not known while compiling",
-                )
-                taking = None
-              },
-            }
+          expression: generator.iterable,
+          what: "the list of an arm comprehension",
+        )
+        arm_start := l.next
+        items: []KnownValue = match listed {
+          Some(found) => match items_known(index: l.index, value: found) {
+            Ok(held) => held,
+            Err(reason) => {
+              report(
+                mut l,
+                message: f"an arm comprehension: {unevaluated_text(reason)}",
+              )
+              []
+            },
           },
+          None => [],
+        }
+        for item in items {
+          if chosen is Some(_) {
+            break
+          }
+          member := match item.form {
+            TypeValue(named) => Some(concrete(l, type_: named)),
+            _ => None,
+          }
+          left_to_written := match member {
+            Some(named) => match head_key(named) {
+              Some(key) => written_members.contains(key),
+              None => false,
+            },
+            None => false,
+          }
+          if left_to_written {
+            continue
+          }
+          match matched_known(
+            index: l.index,
+            known: known_now(l),
+            pattern: generator.pattern,
+            start: generator_start,
+            value: item,
+          ) {
+            Ok(Some(locals)) => {
+              l.known = locals
+              match member {
+                Some(named) => {
+                  for binder in locals.keys() {
+                    mut l.bindings.insert(key: binder, value: named)
+                  }
+                },
+                None => {},
+              }
+              l.next = arm_start
+              chosen = known_arm(mut l, mut f, arm, value, chosen)
+              l.known = saved
+              l.bindings = saved_bindings
+            },
+            _ => report(
+              mut l,
+              message: "an arm comprehension's pattern does not take an item",
+            ),
+          }
+        }
+        l.next = arm_start
+        skip(mut l, node: PatternNode(arm.pattern))
+        match arm.condition {
+          Some(condition) => skip(mut l, node: ExpressionNode(condition)),
           None => {},
         }
+        skip(mut l, node: ExpressionNode(arm.body))
       },
-      None => {},
-    }
-    match taking {
-      Some(locals) => {
-        l.known = locals
-        chosen = Some(lower_expression(mut l, mut f, expression: arm.body))
-        l.known = saved
+      None => {
+        chosen = known_arm(mut l, mut f, arm, value, chosen)
       },
-      None => skip(mut l, node: ExpressionNode(arm.body)),
     }
     _ := take(mut l)
   }
@@ -5094,6 +5116,81 @@ fn lower_known_match(
       constant(b: mut f.builder, value: 0)
     },
   }
+}
+
+/// One arm of a `match` over a value known while compiling: its body lowered when no arm before it was `chosen` and it takes the value, skipped otherwise. Gives the arm chosen so far.
+fn known_arm(
+  mut l: Lowering,
+  mut f: Frame,
+  arm: Arm,
+  value: KnownValue,
+  chosen: ValueIndex?,
+) -> ValueIndex? {
+  saved := l.known
+  mut picked := chosen
+  pattern_start := l.next
+  skip(mut l, node: PatternNode(arm.pattern))
+  mut taking: Dict[usize, KnownValue]? = None
+  if picked is None {
+    match matched_known(
+      index: l.index,
+      known: known_now(l),
+      pattern: arm.pattern,
+      start: pattern_start,
+      value,
+    ) {
+      Ok(found) => {
+        taking = found
+      },
+      Err(reason) => report(
+        mut l,
+        message: f"a `match` over a value known while compiling: {unevaluated_text(reason)}",
+      ),
+    }
+  }
+  match arm.condition {
+    Some(condition) => {
+      condition_start := l.next
+      skip(mut l, node: ExpressionNode(condition))
+      match taking {
+        Some(locals) => {
+          kept_arm := match evaluate_known(
+            index: l.index,
+            known: Known { locals, types: l.bindings },
+            expression: condition,
+            start: condition_start,
+          ) {
+            Ok(tested) => truth_known(index: l.index, value: tested),
+            Err(_) => None,
+          }
+          match kept_arm {
+            Some(true) => {},
+            Some(false) => {
+              taking = None
+            },
+            None => {
+              report(
+                mut l,
+                message: "a `match` over a value known while compiling has a condition that is not known while compiling",
+              )
+              taking = None
+            },
+          }
+        },
+        None => {},
+      }
+    },
+    None => {},
+  }
+  match taking {
+    Some(locals) => {
+      l.known = locals
+      picked = Some(lower_expression(mut l, mut f, expression: arm.body))
+      l.known = saved
+    },
+    None => skip(mut l, node: ExpressionNode(arm.body)),
+  }
+  picked
 }
 
 /// The type a `Field` value known while compiling names, which `f.get(record)` gives in a `derived impl` (SPEC.md 6.6): a field of core's `Field` read in each unrolled pass is bound to it, as its variable's binder stands for that type.
@@ -8851,28 +8948,6 @@ fn lower_arm(
   end_block(b: mut f.builder, end: Jump(done), next: next_arm)
 }
 
-/// The members the hand-written arms of a match name with no condition: an arm comprehension leaves them to those arms (SPEC.md 2.5).
-fn members_written(arms: []Arm) -> []Key {
-  mut found: []Key = []
-  for arm in arms {
-    if arm.generator is None && arm.condition is None {
-      match arm.pattern.form {
-        NamedPattern { named, .. } => mut found.push(named),
-        LiteralPattern { value } => match value.form {
-          Global { key } => mut found.push(key),
-          _ => {},
-        },
-        TypeTest { tested, .. } => match head_key(tested) {
-          Some(key) => mut found.push(key),
-          None => {},
-        },
-        _ => {},
-      }
-    }
-  }
-  found
-}
-
 /// An arm comprehension (SPEC.md 2.5): its list evaluated while compiling, and the arm compiled once per item, the item known while compiling and, when it is a type, bound for the arm's member test. A member a hand-written arm names is left to it.
 fn lower_generated_arms(
   mut l: Lowering,
@@ -8976,7 +9051,24 @@ fn lower_member_match(
   }
   wanted := type_key(concrete(l, type_: given))
   mut chosen: ValueIndex? = None
+  written_members := members_written(arms)
   for arm in arms {
+    match arm.generator {
+      Some(generator) => {
+        chosen = member_generated_arm(
+          mut l,
+          mut f,
+          arm,
+          generator,
+          wanted,
+          written_members,
+          chosen,
+        )
+        _ := take(mut l)
+        continue
+      },
+      None => {},
+    }
     taken := chosen is None
       && match arm.pattern.form {
         TypeTest { tested, .. } => type_key(concrete(l, type_: tested))
@@ -9006,6 +9098,97 @@ fn lower_member_match(
       constant(b: mut f.builder, value: 0)
     },
   }
+}
+
+/// An arm comprehension in a `match` over a type parameter bound by a sum (SPEC.md 2.5, 6.7), in a function compiled for one member: the arm compiled for the item that is that member, unless an arm before it was `chosen` or a hand-written arm names it. Gives the arm chosen so far.
+fn member_generated_arm(
+  mut l: Lowering,
+  mut f: Frame,
+  arm: Arm,
+  generator: ArmGenerator,
+  wanted: String,
+  written_members: []Key,
+  chosen: ValueIndex?,
+) -> ValueIndex? {
+  mut picked := chosen
+  generator_start := l.next
+  skip(mut l, node: PatternNode(generator.pattern))
+  listed := known_value(
+    mut l,
+    expression: generator.iterable,
+    what: "the list of an arm comprehension",
+  )
+  arm_start := l.next
+  items: []KnownValue = match listed {
+    Some(found) => match items_known(index: l.index, value: found) {
+      Ok(held) => held,
+      Err(reason) => {
+        report(
+          mut l,
+          message: f"an arm comprehension: {unevaluated_text(reason)}",
+        )
+        []
+      },
+    },
+    None => [],
+  }
+  saved := l.known
+  saved_bindings := l.bindings
+  for item in items {
+    if picked is Some(_) {
+      break
+    }
+    found_member := match item.form {
+      TypeValue(named) => Some(concrete(l, type_: named)),
+      _ => None,
+    }
+    if found_member is None {
+      continue
+    }
+    member := found_member or item.type_
+    left_to_written := match head_key(member) {
+      Some(key) => written_members.contains(key),
+      None => false,
+    }
+    if left_to_written || type_key(member) != wanted {
+      continue
+    }
+    match matched_known(
+      index: l.index,
+      known: known_now(l),
+      pattern: generator.pattern,
+      start: generator_start,
+      value: item,
+    ) {
+      Ok(Some(locals)) => {
+        l.known = locals
+        for binder in locals.keys() {
+          mut l.bindings.insert(key: binder, value: member)
+        }
+        l.next = arm_start
+        skip(mut l, node: PatternNode(arm.pattern))
+        match arm.condition {
+          Some(condition) => skip(mut l, node: ExpressionNode(condition)),
+          None => {},
+        }
+        picked = Some(lower_expression(mut l, mut f, expression: arm.body))
+        l.known = saved
+        l.bindings = saved_bindings
+      },
+      _ => report(
+        mut l,
+        message: "an arm comprehension's pattern does not take an item",
+      ),
+    }
+  }
+  l.next = arm_start
+  skip(mut l, node: PatternNode(arm.pattern))
+  match arm.condition {
+    Some(condition) => skip(mut l, node: ExpressionNode(condition)),
+    None => {},
+  }
+  skip(mut l, node: ExpressionNode(arm.body))
+  picked
 }
 
 /// Tests the value in `slot` against a pattern and binds its variables: goes on in the open block when it matches, and to `fail` when it doesn't.
