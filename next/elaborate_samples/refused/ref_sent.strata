@@ -1,0 +1,4 @@
+// expect: sends values holding a `Ref` or a `Weak`
+fn f(sender: Sender[Ref[Int]]) {
+  _ := sender.send(ref(1))
+}
