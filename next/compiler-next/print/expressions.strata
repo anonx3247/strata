@@ -425,6 +425,7 @@ fn written_form(
       ],
     ),
     Called { callee, receiver, marked, arguments } => {
+      mut given := arguments
       mut parts: []Document = []
       if marked {
         mut parts.push(Words("mut "))
@@ -438,13 +439,33 @@ fn written_form(
           }
         },
         None => match callee {
-          NamedCallee(name) => mut parts.push(Words(name)),
+          NamedCallee(name) => match fixed_array_called(
+            site,
+            name,
+            called: part.written.type_,
+          ) {
+            Some(owner) => {
+              mut parts.push(
+                type_document(
+                  site,
+                  part: Placed { written: owner, start: part.start },
+                  place,
+                ),
+              )
+              mut parts.push(Words(name.slice(from: 5, to: name.byte_len())))
+              given = [NamedArgument {
+                ...argument,
+                open: false,
+              } for argument in arguments]
+            },
+            None => mut parts.push(Words(name)),
+          },
           ValueCallee(function) => mut parts.push(
             postfix_base(site, part: function, place),
           ),
         },
       }
-      mut parts.push(arguments_form(site, arguments, place))
+      mut parts.push(arguments_form(site, arguments: given, place))
       Sequence(parts)
     },
     Propagated { subject, sign, .. } => Sequence(
@@ -3047,6 +3068,12 @@ pub fn synthesizes(site: Site, written: Expression) -> Bool {
     Call { target, arguments } => {
       key := named_key(target) or { return false }
       signature := signature_of(site, key) or { return false }
+      if signature.target == Some("Array")
+        && !signature.parameters.any(parameter -> parameter.name == "self")
+        && fixed_array_called(site, name: "Array.", called: written.type_)
+          != None {
+        return true
+      }
       if signature.generic {
         if arguments.len() == 0
           || signature.settled_by_context
@@ -3136,6 +3163,32 @@ pub fn synthesizes(site: Site, written: Expression) -> Bool {
     Old { value } => synthesizes(site, written: value),
     Mock { .. } => true,
     _ => false,
+  }
+}
+
+/// The type `[n]T` a call `Array.name(…)` with no receiver is written on,
+/// from the call's type `called`: `[4]s64.filled(element: 0)`.
+fn fixed_array_called(
+  site: Site,
+  name: String,
+  called: Expression?,
+) -> Expression? {
+  if !name.starts_with("Array.") {
+    return None
+  }
+  whole := called?
+  applied := match whole.form {
+    Refinement { base, .. } => base,
+    _ => whole,
+  }
+  match applied.form {
+    TypeApplication { generic, arguments } => if arguments.len() == 2
+      && is_core_global(site, written: generic, name: "Array") {
+      applied
+    } else {
+      None
+    },
+    _ => None,
   }
 }
 

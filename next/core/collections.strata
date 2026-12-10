@@ -939,6 +939,11 @@ impl[T] [..]T {
   }
 }
 
+/// Each element of `[n]T.filled(element)` and of `filled_array(element)` is `element`.
+law filled_elements[T: Eq, n: usize](element: T, array: [n]T, at: usize)
+  requires array == filled_array(element) && at < n
+  holds array[at] == element
+
 /// The element at an index inside an array of `n` elements. The backend gives its own code where the array's elements are held in place.
 fn fixed_load[T, n: usize](array: [n]T, index: s64) -> T {
   element_at(array, index)
@@ -954,7 +959,7 @@ fn fixed_of[T, n: usize](array: [..]T) -> [n]T {
   Array { buffer: array.buffer, start: array.start, length: array.length }
 }
 
-/// An array of `n` elements, each `element`, `n` from the type expected. The backend gives its own code where the array's elements are held in place.
+/// An array of `n` elements, each `element`, `n` and `T` from the type expected: where that type is written already (a field, a parameter, an annotated binding), `[n]T.filled` without writing it again. The backend gives its own code where the array's elements are held in place.
 pub fn filled_array[T, n: usize](element: T) -> [n]T {
   made: [..]T = blank_array(count: word_of(n))
   mut at: s64 = 0
@@ -968,6 +973,10 @@ pub fn filled_array[T, n: usize](element: T) -> [n]T {
 }
 
 impl[T, n: usize] [n]T {
+  /// An array of `n` elements, each `element` (`filled_elements`), `n` from the type: `[4]s64.filled(element: 0)`.
+  pub fn filled(element: T) -> ([n]T) where it.len() == n {
+    filled_array(element)
+  }
   /// The element at an index inside the array.
   pub fn element(self, _index: usize where it < n) -> T {
     fixed_load(array: self, index: word_of(_index))
