@@ -902,6 +902,10 @@ fn find_kind(mut l: Lowering, type_: Expression) -> Kind {
               if inline_record(l, type_) {
                 held_record_kind(mut l, type_)
               } else if is_core(l, type_, module: "collections", name: "Buffer")
+                && !inline_record(
+                  l,
+                  type_: type_arguments(type_).get(0) or unknown_type(),
+                )
                 && !(kind_of(
                   mut l,
                   given: type_arguments(type_).get(0) or unknown_type(),
@@ -1869,10 +1873,14 @@ fn inline_array_length(
   0
 }
 
-/// The words a list takes when it is held in place, its buffer then its length (SPEC.md 10.2): 2, unless a sum, a generic type, a tuple, a function or C holds lists of its item type (`boxed`); 0 for any other type.
+/// The words a list takes when it is held in place, its buffer then its length (SPEC.md 10.2): 2, unless a sum, a generic type, a tuple, a function or C holds lists of its item type (`boxed`), or the item type is not known (an instance whose type argument was left a hole holds its list as one word); 0 for any other type.
 fn inline_list_words(l: Lowering, type_: Expression) -> usize where it <= inline_limit() {
-  if !is_core(l, type_, module: "collections", name: "List")
-    || l.boxed.contains(type_key(type_, table: l.index.table)) {
+  if !is_core(l, type_, module: "collections", name: "List") {
+    return 0
+  }
+  plain := without_names(index: l.index, type_: type_)
+  if (type_arguments(plain).get(0) or unknown_type()).form is Hole
+    || l.boxed.contains(type_key(plain, table: l.index.table)) {
     return 0
   }
   2
