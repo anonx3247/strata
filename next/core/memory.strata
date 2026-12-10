@@ -102,7 +102,7 @@ pub fn arena_inputs_start() -> s64 {
 }
 
 /// Takes a block of an arena's input out of counting until the arena's end, its count kept in `saved`: 1 when its words are to be walked; 0 for a word that is no block and a block counted nowhere (static, frozen, shared, an arena's, or taken already).
-pub fn arena_input_block(value, saved: s64 where it != 0) -> s64 {
+pub fn arena_input_block(value: s64, saved: s64 where it != 0) -> s64 {
   if value % 2 != 0 || value < 1048576 {
     return 0
   }
