@@ -3280,6 +3280,18 @@ pub fn function_type(info: FunctionInfo, arguments: []Type) -> Type {
   }
 }
 
+/// Whether an expression is the name of a type or of a sum's member, no local: read as a `Type` where a type is read (SPEC.md 6.7).
+fn names_type_or_member(mut state: State, written: WrittenExpression) -> Bool {
+  match written.form {
+    WrittenName { name } => !(find_local(state, name) is Some(_))
+      && match find_global(mut state, name) {
+        Some(entry) => entry.kind == TypeEntry || entry.kind == MemberEntry,
+        None => false,
+      },
+    _ => false,
+  }
+}
+
 /// Whether `name` after a type's name reads the type itself, a field of core's `TypeView` (SPEC.md 6.7).
 fn is_type_read(name: String) -> Bool {
   ["name", "parameters", "kind", "fields", "members", "key"].any(
@@ -3344,17 +3356,9 @@ fn member_value(
     _ => (),
   }
   used_before := state.used_capabilities
-  read_type := match base.form {
-    WrittenName { name: base_name } => is_type_read(name)
-      && !(find_local(state, name: base_name) is Some(_))
-      && match find_global(mut state, name: base_name) {
-        Some(entry) => entry.kind == TypeEntry || entry.kind == MemberEntry,
-        None => false,
-      },
-    _ => false,
-  }
-  base_expected: Type? = if read_type {
-    TypeNamed { key: state.core.type_of_types, arguments: [] }
+  base_expected: Type? = if is_type_read(name)
+    && names_type_or_member(mut state, written: base) {
+    type_of_types(state)
   } else {
     None
   }
@@ -8911,7 +8915,17 @@ fn matching(
   arms: []WrittenArm,
   expected: Type?,
 ) -> Typed {
-  subject := infer(mut state, written: subject_written, expected: None)
+  subject_expected: Type? = if arms.any(arm -> arm.generator is Some(_))
+    && names_type_or_member(mut state, written: subject_written) {
+    type_of_types(state)
+  } else {
+    None
+  }
+  subject := infer(
+    mut state,
+    written: subject_written,
+    expected: subject_expected,
+  )
   mark := state.locals.len()
   binder := local_binder(state, written: subject_written)
   stored_name := match name {

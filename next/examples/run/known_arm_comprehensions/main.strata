@@ -15,8 +15,7 @@ let SIZE: String = match 2 {
 
 /// A `match` over a `Type` known while compiling: one arm kept.
 fn fields_of_square() -> usize {
-  s: Type = Square
-  match s {
+  match Square {
     m => m.fields.len() for m in Shape.members,
   }
 }
