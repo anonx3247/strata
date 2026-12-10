@@ -560,6 +560,7 @@ fn type_parameters(
         message: f"`{parameter.name}` is already a type parameter here",
       )
     }
+    start := state.next_node
     declared_value := kind_type(state)
     form_2 := Global { key: state.core.type_of_types }
     declared := make(
@@ -662,6 +663,17 @@ fn type_parameters(
       },
       None => None,
     }
+    mut stored_size := walk.size(walk.ExpressionNode(declared))
+    for bound in stored_bounds {
+      stored_size += walk.size(walk.ExpressionNode(bound))
+    }
+    match default {
+      Some(expression) => {
+        stored_size += walk.size(walk.ExpressionNode(expression))
+      },
+      None => (),
+    }
+    state.next_node = start + stored_size
     index := count_node(mut state)
     mut state.generics.push(
       GenericBinder {
