@@ -737,6 +737,7 @@ fn always_inlined(_name: String) -> Bool {
     "core:runtime.runtime_store_zeros",
     "core:runtime.runtime_load_byte",
     "core:runtime.runtime_store_byte",
+    "core:runtime.runtime_heap_now",
     "core:pages.get",
     "core:pages.put",
     "core:pages.zero_words",
@@ -751,6 +752,9 @@ fn always_inlined(_name: String) -> Bool {
     "core:pages.allocate_in",
     "core:pages.free_from",
     "core:pages.slot_freed",
+    "core:pages.slot_words",
+    "core:pages.slot_of",
+    "core:pages.words_taken",
   ].contains(routine)
 }
 

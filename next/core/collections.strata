@@ -12,7 +12,6 @@ use runtime.{
   retain,
   release,
   held_once,
-  owned_here,
   runtime_allocate,
   runtime_fail,
   runtime_load,
@@ -23,6 +22,7 @@ use runtime.{
   MEMORY_BOUND,
 }
 use numbers.int_word
+use pages.in_arena
 
 /// The block a list keeps its items in: the count of items written, its room, then the items. A table of a dict is one of plain words: its room, the count of slots filled, then the slots. A buffer is made and read through the runtime, never as a record; the word 0 is no buffer.
 pub type Buffer[T] = { first: T }
@@ -294,6 +294,12 @@ fn place_of[T](keys: []T, slots: Buffer[s64], key: T) -> s64 {
     held = runtime_load(address: table, offset: at + HEADER_WORDS)
   }
   -1
+}
+
+/// Whether the running task may change the block at `_block` where it is: a block it counts (its count word, before it, is positive) or one of an arena of its own (never counted, `in_arena`). A block a scope shares with its tasks (SPEC.md 10.5), a frozen block and a static one are copied before a change.
+fn owned_here(_block: s64 where it > 8) -> Bool {
+  count := runtime_load(address: _block - 8, offset: 0)
+  count > 0 || count == -1 && in_arena(_block)
 }
 
 /// A table with a free slot for one more key than `keys`: `table` when under half of it is filled, else a new one of twice the room.

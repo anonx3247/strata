@@ -396,16 +396,16 @@ static void list_sites(void) {
 }
 
 // Memory (SPEC.md 10.1): every block is counted. A block is a word holding
-// its size in words and its marks, a word holding the count of the places that
-// hold it, then its words; a value is the address of the first of those.
+// the count of the places that hold it, then its words; a value is the address
+// of the first of those. Its size and depth are its page's (below).
 // Compiled code adds to a count where a place takes a value (`strata_dup`) and
 // takes from it where a place lets one go; the block is freed when its count
 // reaches 0. One task counts a block, so a count is a plain word. A count of
 // -1 is a block that is never counted: the program's own texts, and the blocks
 // of a frozen value (10.4).
 // Each task has a heap of its own (9.12): pages of core.pages, whose blocks
-// go back to the page they came from. The mark `depth` of a block is how many
-// arenas were open in its task when it was made.
+// go back to the page they came from. The depth of a block is how many
+// arenas were open in its task when its page's heap was made.
 // STRATA_MEMORY=1 says, when the program ends, how many blocks were never
 // freed;
 // STRATA_POISON=1 fills each freed block with a word that is no value, never
@@ -418,14 +418,20 @@ static void list_sites(void) {
 #define IS_SHARED(count) ((count) <= SHARED)
 #define POISON ((word)0xDEADBEEFDEADBEE0ull)
 #define BLOCK_LIMIT ((uint64_t)1 << 20)
-#define SIZE_MASK (((word)1 << 40) - 1)
-// A block of a frozen region (its count is IMMORTAL, as a static block's is).
-#define FROZEN ((word)1 << 61)
-// A block a survey went into (`heap_is_value`, tasks.c), marked only while the survey runs; or one a compacting copy
-// went into, whose heap is given back once the copy is made (`heap_compacted`).
-#define SURVEYED ((word)((uint64_t)1 << 63))
-#define DEPTH_SHIFT 48
-#define DEPTH_OF(header) (((header) >> DEPTH_SHIFT) & 0xFF)
+// A block's only header is its count (block[-1]). Its size and arena depth are in its page's descriptor (core.pages):
+// the page is the block's address with the low 16 bits cleared; its word PAGE_STRIDE is the words of each slot, count
+// included (0 in a packed page, whose blocks have their size before their count), its word PAGE_OWNER its heap, whose
+// word HEAP_DEPTH is the depth. Read only for a heap block, never a static one.
+#define PAGE_OF(value) ((word *)((value) & ~(word)0xFFFF))
+#define PAGE_STRIDE 1
+#define PAGE_OWNER 2
+#define HEAP_DEPTH 2
+#define DEPTH_OF(value) (((word *)PAGE_OF(value)[PAGE_OWNER])[HEAP_DEPTH])
+#define SLOT_WORDS(value) (PAGE_OF(value)[PAGE_STRIDE] ? PAGE_OF(value)[PAGE_STRIDE] : ((word *)(value))[-2] + 2)
+#define SIZE_OF(value) (PAGE_OF(value)[PAGE_STRIDE] ? PAGE_OF(value)[PAGE_STRIDE] - 1 : ((word *)(value))[-2])
+// The bit of a count a survey went into (`heap_is_value`, tasks.c), set only while the survey runs (a count is never
+// as large); or, with the address of its copy in place of the count, a block a compacting copy went into (`heap_compacted`).
+#define SURVEYED ((word)1 << 62)
 
 #include <pthread.h>
 
@@ -627,7 +633,7 @@ static void drop_by(word value, word release) {
 // A block of its own with the words of another, held once.
 word strata_copy_block(word value) {
   word *block = (word *)value;
-  size_t size = (size_t)(block[-2] & SIZE_MASK);
+  size_t size = (size_t)SIZE_OF(value);
   word copy = strata_allocate((word)size);
   memcpy((word *)copy, block, size * 8);
   return copy;
