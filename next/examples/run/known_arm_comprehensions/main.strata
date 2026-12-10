@@ -1,0 +1,28 @@
+//! Arm comprehensions where the subject is known while compiling (SPEC.md 2.5): in a constant and in a `match` over a `Type`.
+
+use std.io.Console
+
+type Shape =
+  | Circle { radius: s64 }
+  | Square { side: s64 }
+  | Empty
+
+/// Evaluated while compiling: the comprehension's arm for 2.
+let SIZE: String = match 2 {
+  k => f"size {k}" for k in [1, 2, 3],
+  _ => "none",
+}
+
+/// A `match` over a `Type` known while compiling: one arm kept.
+fn fields_of_square() -> usize {
+  t: Type = Shape
+  s := Square
+  match s {
+    m => m.fields.len() for m in t.members,
+  }
+}
+
+fn main(cap console: Console) {
+  console.print(SIZE)
+  console.print(f"{fields_of_square()}")
+}
