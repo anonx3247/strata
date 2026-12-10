@@ -3045,6 +3045,14 @@ fn tuple_types(state: State, declared: Type) -> ([]Type)? {
   }
 }
 
+/// Whether the type expected is core's `Type`, so a sum's member written there is read as a type (SPEC.md 6.7).
+fn expects_type(state: State, expected: Type?) -> Bool {
+  match expected {
+    Some(TypeNamed { key, .. }) => key == state.core.type_of_types,
+    _ => false,
+  }
+}
+
 /// A use of a definition as a value: an atom, a constant, a function, or a
 /// member's constructor as a function (SPEC.md 6.4).
 fn global_value(
@@ -3055,57 +3063,74 @@ fn global_value(
 ) -> Typed {
   key := entry.key
   match entry.kind {
-    MemberEntry => match state.world.members.get(key) {
-      Some(member) => {
-        arguments := member_arguments(mut state, member, expected)
-        own := TypeNamed { key, arguments }
-        declared: Type = match member.payload {
-          AtomPayload => own,
-          WrapperPayload { inner } => TypeFunction {
-            parameters: [
-              FunctionParameter {
-                id: structural_id("_0"),
-                name: "_0",
-                type_: substitute(declared: inner, arguments),
-                mode: Plain,
-              },
-            ],
-            result: own,
-          },
-          TuplePayload { elements } => {
-            mut parameters: []FunctionParameter = []
-            for element in elements {
-              value := FunctionParameter {
-                id: structural_id(f"_{parameters.len()}"),
-                name: f"_{parameters.len()}",
-                type_: substitute(declared: element, arguments),
-                mode: Plain,
-              }
-              mut parameters.push(value)
-            }
-            TypeFunction { parameters, result: own }
-          },
-          RecordPayload { fields } => {
-            mut parameters: []FunctionParameter = []
-            for field in fields {
-              mut parameters.push(
+    MemberEntry => if expects_type(state, expected) {
+      declared := type_of_types(state)
+      Typed {
+        expression: make(mut state, position, declared, form: Global { key }),
+        type_: declared,
+      }
+    } else {
+      match state.world.members.get(key) {
+        Some(member) => {
+          arguments := member_arguments(mut state, member, expected)
+          own := TypeNamed { key, arguments }
+          declared: Type = match member.payload {
+            AtomPayload => own,
+            WrapperPayload { inner } => TypeFunction {
+              parameters: [
                 FunctionParameter {
-                  id: structural_id(field.name),
-                  name: field.name,
-                  type_: substitute(declared: field.type_, arguments),
+                  id: structural_id("_0"),
+                  name: "_0",
+                  type_: substitute(declared: inner, arguments),
                   mode: Plain,
                 },
-              )
-            }
-            TypeFunction { parameters, result: own }
-          },
-        }
-        Typed {
-          expression: make(mut state, position, declared, form: Global { key }),
-          type_: declared,
-        }
-      },
-      None => refuse(mut state, position, message: "this member is not known"),
+              ],
+              result: own,
+            },
+            TuplePayload { elements } => {
+              mut parameters: []FunctionParameter = []
+              for element in elements {
+                value := FunctionParameter {
+                  id: structural_id(f"_{parameters.len()}"),
+                  name: f"_{parameters.len()}",
+                  type_: substitute(declared: element, arguments),
+                  mode: Plain,
+                }
+                mut parameters.push(value)
+              }
+              TypeFunction { parameters, result: own }
+            },
+            RecordPayload { fields } => {
+              mut parameters: []FunctionParameter = []
+              for field in fields {
+                mut parameters.push(
+                  FunctionParameter {
+                    id: structural_id(field.name),
+                    name: field.name,
+                    type_: substitute(declared: field.type_, arguments),
+                    mode: Plain,
+                  },
+                )
+              }
+              TypeFunction { parameters, result: own }
+            },
+          }
+          Typed {
+            expression: make(
+              mut state,
+              position,
+              declared,
+              form: Global { key },
+            ),
+            type_: declared,
+          }
+        },
+        None => refuse(
+          mut state,
+          position,
+          message: "this member is not known",
+        ),
+      }
     },
     FunctionEntry => match state.world.functions.get(key) {
       Some(info) => {

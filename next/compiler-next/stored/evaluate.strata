@@ -881,6 +881,9 @@ fn with_field(
 
 /// A use of a definition as a value: an atom, a member with no payload, or a constant's value.
 fn global(mut e: Evaluation, expression: Expression, key: Key) -> Flow {
+  if read_as_type(e, expression) {
+    return Gave(Value { type_: type_of_types(e), form: TypeValue(expression) })
+  }
   match entry_of(index: e.index, key) {
     Some(entry) => match entry {
       AtomEntry { .. } => Gave(
@@ -2008,9 +2011,11 @@ fn type_read(e: Evaluation, read: Expression, field: Key) -> Flow {
           NotYet { what: "a type whose definition was not found" },
         ),
       },
-      _ => return Stopped(
-        NotYet { what: "a read of a sum's member as a type" },
-      ),
+      _ => return if declared_name_of(e, key: field) == "name" {
+        Gave(core_text(e, text_: declared_name_of(e, key)))
+      } else {
+        Stopped(NotYet { what: "a read of a sum's member as a type" })
+      },
     },
     None => return Stopped(NotYet { what: "a type the program does not hold" }),
   }
@@ -2119,6 +2124,20 @@ fn type_of_types(e: Evaluation) -> Expression {
   match core_key(index: e.index, module: "types", name: "Type") {
     Some(key) => Expression { type_: None, form: Global { key } },
     None => Expression { type_: None, form: Tuple { elements: [] } },
+  }
+}
+
+/// Whether a definition written as a value is typed core's `Type`: a sum's member read as a type (SPEC.md 6.7).
+fn read_as_type(e: Evaluation, expression: Expression) -> Bool {
+  match (
+    expression.type_,
+    core_key(index: e.index, module: "types", name: "Type"),
+  ) {
+    (Some(declared), Some(types_type)) => match declared.form {
+      Global { key } => key == types_type,
+      _ => false,
+    },
+    _ => false,
   }
 }
 
