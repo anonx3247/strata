@@ -121,7 +121,31 @@ fn type_text(_type: ValueType) -> String {
 
 /// A function's or an extern's name as LLVM writes it. The names lowering makes hold no `"` and no `\`.
 fn global_name(_name: String) -> String {
-  "@\"" + _name + "\""
+  match exported_symbol(_name) {
+    Some(symbol) => "@" + symbol,
+    None => "@\"" + _name + "\"",
+  }
+}
+
+/// The C name of a routine of core's page allocator that the C runtime calls (`core.pages.strata_allocate` is `strata_allocate`): a routine of `core.pages` named `strata_…`.
+fn exported_symbol(_name: String) -> String? {
+  prefix := "core:pages.strata_"
+  if !_name.starts_with(prefix) {
+    return None
+  }
+  match _name.slice(from: 11, to: _name.byte_len()).split("#").first() {
+    Some(symbol) => symbol,
+    None => None,
+  }
+}
+
+/// The thread-local word that holds the running task's heap (`core.pages`): defined with the program's entry, set by the C runtime at each task switch.
+fn running_heap_line(defined: Bool) -> String {
+  if defined {
+    "@strata_heap = thread_local global i64 0\n"
+  } else {
+    "@strata_heap = external thread_local global i64\n"
+  }
 }
 
 fn value_name(_index: ValueIndex) -> String {
@@ -692,6 +716,44 @@ fn end_line(names: []String, end: Terminator, result: ValueType) -> String {
   }
 }
 
+/// The attribute that makes LLVM inline every call of a routine of the fast paths of core's page allocator and of the word loads and stores they make, whatever their size (`always_inlined`); "" for any other routine.
+fn inline_mark(_name: String) -> String {
+  if always_inlined(_name) {
+    " alwaysinline"
+  } else {
+    ""
+  }
+}
+
+/// The routines inlined at every call: core's word loads and stores, and the steps of core.pages that each allocation and free runs. A table, while one module needs it.
+fn always_inlined(_name: String) -> Bool {
+  routine := match _name.split("#").first() {
+    Some(head) => head,
+    None => _name,
+  }
+  [
+    "core:runtime.runtime_load",
+    "core:runtime.runtime_store",
+    "core:runtime.runtime_store_zeros",
+    "core:runtime.runtime_load_byte",
+    "core:runtime.runtime_store_byte",
+    "core:pages.get",
+    "core:pages.put",
+    "core:pages.zero_words",
+    "core:pages.page_of",
+    "core:pages.class_of",
+    "core:pages.class_stride",
+    "core:pages.peak_noted",
+    "core:pages.running_heap",
+    "core:pages.list_push",
+    "core:pages.list_remove",
+    "core:pages.small_slot",
+    "core:pages.allocate_in",
+    "core:pages.free_from",
+    "core:pages.slot_freed",
+  ].contains(routine)
+}
+
 /// The LLVM lines of a function: its slots, then each block. A function that calls another keeps a frame record, so that a panic and the deadlock report can name the calls that led to a place.
 fn function_lines(
   signatures: Dict[String, Signature],
@@ -706,7 +768,7 @@ fn function_lines(
   }
   put_line(
     mut out,
-    line: f"define {type_text(function.result)} {global_name(function.name)}({join(parts: parameters, separator: ", ")}) \"frame-pointer\"=\"non-leaf\" \{",
+    line: f"define {type_text(function.result)} {global_name(function.name)}({join(parts: parameters, separator: ", ")}) \"frame-pointer\"=\"non-leaf\"{inline_mark(function.name)} \{",
   )
   put_line(mut out, line: "entry:")
   for slot in 0..function.slots {
@@ -844,11 +906,21 @@ fn fixed_symbols() -> []String {
   ["strata_start", "strata_dup", "strata_attend"]
 }
 
-/// The runtime's word and byte loads and stores (`strata_load`, `strata_store`, `strata_load_byte`, `strata_store_byte`) as LLVM definitions of the module's own, always inlined, in place of calls of the runtime's C functions of the same meaning; and core's atomic word operations (`strata_atomic_…`), which have no C function: each is one LLVM instruction, sequentially consistent.
+/// The runtime's word and byte loads and stores (`strata_load`, `strata_store`, `strata_load_byte`, `strata_store_byte`) and `strata_store_zeros` (zero words, `llvm.memset`) as LLVM definitions of the module's own, always inlined, in place of calls of the runtime's C functions of the same meaning; and core's atomic word operations (`strata_atomic_…`), which have no C function: each is one LLVM instruction, sequentially consistent.
 fn memory_access_lines(_name: String) -> ([]String)? {
   head := f"define internal i64 {global_name(_name)}"
   pointer := "  %a = inttoptr i64 %address to ptr"
   word_place := "  %p = getelementptr i64, ptr %a, i64 %offset"
+  if _name == "strata_heap_now" {
+    return Some(
+      [
+        head + "() alwaysinline {",
+        "  %v = load i64, ptr @strata_heap, align 8",
+        "  ret i64 %v",
+        "}",
+      ],
+    )
+  }
   if _name == "strata_atomic_load" {
     return Some(
       [
@@ -907,6 +979,19 @@ fn memory_access_lines(_name: String) -> ([]String)? {
         "  %r = cmpxchg ptr %p, i64 %expected, i64 %replacement seq_cst seq_cst",
         "  %v = extractvalue { i64, i1 } %r, 0",
         "  ret i64 %v",
+        "}",
+      ],
+    )
+  }
+  if _name == "strata_store_zeros" {
+    return Some(
+      [
+        head + "(i64 %address, i64 %offset, i64 %count) alwaysinline {",
+        pointer,
+        word_place,
+        "  %n = shl i64 %count, 3",
+        "  call void @llvm.memset.p0.i64(ptr %p, i8 0, i64 %n, i1 false)",
+        "  ret i64 0",
         "}",
       ],
     )
@@ -1428,18 +1513,52 @@ fn crossing_lines(name: String, crossing: Crossing, mut lines: []String) {
 }
 
 /// A program's LLVM IR: the whole module, and the same functions cut into modules that are compiled apart and linked into the same program.
-pub type LlvmModules = { pub whole: String, pub parts: []String }
+/// `allocator_last`: the last part holds the routines of core's page allocator alone (`allocator_first`), which the link compiles with LLVM's code generation optimizing.
+pub type LlvmModules = {
+  pub whole: String,
+  pub parts: []String,
+  pub allocator_last: Bool,
+}
+
+/// The routines of core's page allocator (`core:pages.…`) first, the others after them, each group in its order.
+fn allocator_ahead(functions: []Routine) -> []Routine {
+  mut ahead: []Routine = []
+  mut behind: []Routine = []
+  for function in functions {
+    if function.name.starts_with("core:pages.") {
+      mut ahead.push(function)
+    } else {
+      mut behind.push(function)
+    }
+  }
+  ahead + behind
+}
+
+/// How many routines of core's page allocator `allocator_ahead` put first.
+fn allocator_first(functions: []Routine) -> usize {
+  mut count: usize = 0
+  for function in functions {
+    if function.name.starts_with("core:pages.") {
+      count += 1
+    }
+  }
+  count
+}
 
 /// The LLVM module of a well-formed program, with a C `main` that starts the runtime and runs the program's entry, and its functions cut into `parts` runs of neighbours, each a module of its own (none when `parts` is under 2). A part holds the text and integer constants and declares the functions its functions use; the part of the entry holds `main`, so that the entry may be inlined into it as in the whole module. The functions' and the text constants' lines are written spread over the carriers (`spread`), and joined in the program's order.
 pub fn llvm_modules(_program: Program, parts: usize = 0) -> LlvmModules {
+  program := Program {
+    ..._program,
+    functions: allocator_ahead(functions: _program.functions),
+  }
   constants: []HashedText = spread(
     context: (),
-    items: _program.texts,
+    items: program.texts,
     work: text_constant_line,
   )
   mut integer_lines: []HashedText = []
   mut integer_index := 0
-  for integer in _program.integers {
+  for integer in program.integers {
     mut integer_lines.push(
       hashed(integer_constant(index: integer_index, value: integer) + "\n"),
     )
@@ -1472,7 +1591,17 @@ pub fn llvm_modules(_program: Program, parts: usize = 0) -> LlvmModules {
     put_line(out: mut declarations, line)
   }
   mut declared_symbols := set(fixed_symbols())
-  for declared in _program.externs {
+  mut exported: []String = []
+  for function in program.functions {
+    match exported_symbol(function.name) {
+      Some(symbol) => {
+        mut exported.push(function.name)
+        mut declared_symbols.insert(symbol)
+      },
+      None => {},
+    }
+  }
+  for declared in program.externs {
     match declared.crossing {
       Some(crossing) => {
         mut crossed: []String = []
@@ -1520,16 +1649,17 @@ pub fn llvm_modules(_program: Program, parts: usize = 0) -> LlvmModules {
   )
   put_line(
     out: mut tail,
-    line: f"  %code = call i64 {global_name(_program.entry)}()",
+    line: f"  %code = call i64 {global_name(program.entry)}()",
   )
   put_line(out: mut tail, line: "  %status = trunc i64 %code to i32")
   put_line(out: mut tail, line: "  ret i32 %status")
   put_line(out: mut tail, line: "}")
+  mut tail.append(running_heap_line(defined: true))
   entry := tail.finished()
   signatures := signatures_of(_program)
   functions: []FunctionPiece = spread(
     context: signatures,
-    items: _program.functions,
+    items: program.functions,
     work: function_piece,
   )
   mut out: TextBuilder = TextBuilder.empty()
@@ -1552,22 +1682,33 @@ pub fn llvm_modules(_program: Program, parts: usize = 0) -> LlvmModules {
   identity = followed_by(before: identity, piece: hashed(entry))
   identity_line := f"@strata_program_identity_value = constant i64 {Int(identity.hash / 4)}\n"
   mut out.append(identity_line)
-  if parts < 2 || _program.functions.len() < 2 {
-    return LlvmModules { whole: out.finished(), parts: [] }
+  if parts < 2 || program.functions.len() < 2 {
+    return LlvmModules {
+      whole: out.finished(),
+      parts: [],
+      allocator_last: false,
+    }
   }
   mut runs: []PartRun = []
-  count := _program.functions.len()
+  count := program.functions.len()
+  rest := allocator_first(functions: program.functions)
   for part in 0..parts {
     mut runs.push(
-      PartRun { from: count * part / parts, to: count * (part + 1) / parts },
+      PartRun {
+        from: rest + (count - rest) * part / parts,
+        to: rest + (count - rest) * (part + 1) / parts,
+      },
     )
+  }
+  if rest > 0 {
+    mut runs.push(PartRun { from: 0, to: rest })
   }
   mut owners: Dict[String, usize] = Dict {}
   mut positions: Dict[String, usize] = Dict {}
   mut owner: usize = 0
   for run in runs {
     for at in run.from..run.to {
-      match _program.functions.get(at) {
+      match program.functions.get(at) {
         Some(function) => {
           mut owners.insert(key: function.name, value: owner)
           mut positions.insert(key: function.name, value: at)
@@ -1578,7 +1719,7 @@ pub fn llvm_modules(_program: Program, parts: usize = 0) -> LlvmModules {
     owner += 1
   }
   pieces := Pieces {
-    entry_name: _program.entry,
+    entry_name: program.entry,
     signatures,
     constants,
     integers: integer_lines,
@@ -1587,10 +1728,12 @@ pub fn llvm_modules(_program: Program, parts: usize = 0) -> LlvmModules {
     owners,
     positions,
     entry: entry + identity_line,
+    exported,
   }
   LlvmModules {
     whole: out.finished(),
     parts: spread(context: pieces, items: runs, work: part_text),
+    allocator_last: rest > 0,
   }
 }
 
@@ -1608,13 +1751,15 @@ type Pieces = {
   owners: Dict[String, usize],
   positions: Dict[String, usize],
   entry: String,
+  /// The routines the C runtime calls by their C names (`exported_symbol`): every part that doesn't define one declares it.
+  exported: []String,
 }
 
 /// The module of the part `run`, the `position`th: the text and integer constants its functions use, the declarations, a declaration of each function of another part they use, its functions, and `main` in the entry's part.
 fn part_text(pieces: Pieces, position: usize, run: PartRun) -> String {
   mut texts: Set[usize] = Set {}
   mut integers: Set[usize] = Set {}
-  mut called: Set[String] = Set {}
+  mut called := set(pieces.exported)
   for at in run.from..run.to {
     match pieces.functions.get(at) {
       Some(function) => {
@@ -1675,6 +1820,9 @@ fn part_text(pieces: Pieces, position: usize, run: PartRun) -> String {
     }
   }
   mut out.append(pieces.declared)
+  if !holds_main {
+    mut out.append(running_heap_line(defined: false))
+  }
   for name in called.to_list().sorted() {
     shared_here := match pieces.positions.get(name) {
       Some(at) => shared.contains(at),

@@ -141,6 +141,155 @@ law in_place_only_when_held_once(program: Program, routine: Routine)
     ),
   )
 
+/// The pass counts no word that is never a block: a constant, a slot only ever written with such words, and a value seen as another type from one (`plain_words`) get no `Dup` or `Drop`.
+law counts_only_blocks(program: Program, routine: Routine)
+  requires program.functions.contains(routine)
+  holds counts_no_plain_word(
+    counted(
+      results: result_kinds(program),
+      keeping: kept_parameters(program),
+      routine,
+    ),
+  )
+
+/// An `Owned` value is never counted (SPEC.md 10.7): the pass gives it no second holder, no `Dup` and no `TakeOut`; a `move` takes it out of its slot, which holds nothing after it, so the source is not let go of again.
+law owned_never_counted(program: Program, routine: Routine)
+  requires program.functions.contains(routine)
+  holds holds_no_owned_twice(
+    owned: program.owned_releases,
+    routine: counted(
+      results: result_kinds(program),
+      keeping: kept_parameters(program),
+      routine,
+    ),
+  )
+
+/// An `Owned` value is freed exactly once, at its owner's last use on every path: it has one holder (`holds_no_owned_twice`), which on every path to a return is given to one place (a `move`) or dropped once (`counts_balance`), and that `Drop` frees it.
+law owned_freed_once(program: Program, routine: Routine)
+  requires program.functions.contains(routine)
+  holds holds_no_owned_twice(
+    owned: program.owned_releases,
+    routine: counted(
+      results: result_kinds(program),
+      keeping: kept_parameters(program),
+      routine,
+    ),
+  )
+    && counts_balance(
+      owning: owning_routines(counted_program(program)),
+      keeping: kept_parameters(program),
+      routine: counted(
+        results: result_kinds(program),
+        keeping: kept_parameters(program),
+        routine,
+      ),
+    )
+
+/// Whether no `Dup` or `TakeOut` of a routine is of a value whose kind is released by one of `owned`.
+pub fn holds_no_owned_twice(owned: Set[String], routine: Routine) -> Bool {
+  for block in routine.blocks {
+    for instruction in block.instructions {
+      given := match instruction.operation {
+        Dup(value) => Some(value),
+        TakeOut { value, .. } => Some(value),
+        _ => None,
+      }
+      match given {
+        Some(value) => match routine.value_kinds.get(value.value) {
+          Some(Counted { release }) => if owned.contains(release) {
+            return false
+          },
+          _ => {},
+        },
+        None => {},
+      }
+    }
+  }
+  true
+}
+
+/// Whether no `Dup` or `Drop` of a routine is of one of its `plain_words`.
+pub fn counts_no_plain_word(_routine: Routine) -> Bool {
+  plain := plain_words(_routine)
+  for block in _routine.blocks {
+    for instruction in block.instructions {
+      match instruction.operation {
+        Dup(value) => {
+          if flagged(plain, value) {
+            return false
+          }
+        },
+        Drop { value, .. } => {
+          if flagged(plain, value) {
+            return false
+          }
+        },
+        _ => {},
+      }
+    }
+  }
+  true
+}
+
+/// The values of a routine that are never a block's address, flagged by index: those `never_counted` makes but an aggregate's words, then, in one more walk, the reads of a slot whose address is not taken and that is written only with such values (a slot starts holding 0), and a value seen as another type from one before it.
+fn plain_words(_routine: Routine) -> []Bool {
+  mut never: []Bool = []
+  for _ in 0.._routine.values {
+    mut never.push(false)
+  }
+  mut mixed: []Bool = []
+  for _ in 0.._routine.slots {
+    mut mixed.push(false)
+  }
+  for block in _routine.blocks {
+    for instruction in block.instructions {
+      if never_counted(instruction.operation)
+        && !is_aggregate_part(instruction.operation)
+        && instruction.defines.value < never.len() {
+        mut never.put(index: instruction.defines.value, item: true)
+      }
+    }
+  }
+  for block in _routine.blocks {
+    for instruction in block.instructions {
+      match instruction.operation {
+        SlotAddress(slot) => mut mixed.put(index: slot.value, item: true),
+        WriteSlot { slot, value } => {
+          if !flagged(never, value) {
+            mut mixed.put(index: slot.value, item: true)
+          }
+        },
+        SwapSlot { slot, value } => {
+          if !flagged(never, value) {
+            mut mixed.put(index: slot.value, item: true)
+          }
+        },
+        _ => {},
+      }
+    }
+  }
+  for block in _routine.blocks {
+    for instruction in block.instructions {
+      own := instruction.defines
+      is_plain := match instruction.operation {
+        ReadSlot(slot) => !mixed.item(slot.value),
+        SwapSlot { slot, .. } => !mixed.item(slot.value),
+        Same(value) => flagged(never, value),
+        _ => false,
+      }
+      if is_plain && own.value < never.len() {
+        mut never.put(index: own.value, item: true)
+      }
+    }
+  }
+  never
+}
+
+/// Whether a value's flag is set: false past the flags' end.
+fn flagged(_flags: []Bool, _value: ValueIndex) -> Bool {
+  _value.value < _flags.len() && _flags.item(_value.value)
+}
+
 /// Whether no instruction of a block follows a `Drop` of it but another `Drop`.
 pub fn drops_last(_routine: Routine) -> Bool {
   for block in _routine.blocks {
@@ -332,6 +481,7 @@ fn counted_with(_program: Program, results: Dict[String, Kind]) -> Program {
     integers: _program.integers,
     entry: _program.entry,
     aggregate_parts: _program.aggregate_parts,
+    owned_releases: _program.owned_releases,
   }
 }
 
@@ -857,18 +1007,10 @@ fn complete_kinds(
   routine: Routine,
 ) -> Facts {
   mut values: KindTable[ValueIndex] = kind_table(count: routine.values)
-  mut never: Set[ValueIndex] = Set {}
-  for block in routine.blocks {
-    for instruction in block.instructions {
-      if never_counted(instruction.operation)
-        && !is_aggregate_part(instruction.operation) {
-        mut never.insert(instruction.defines)
-      }
-    }
-  }
+  never := plain_words(routine)
   mut index: usize = 0
   for kind in routine.value_kinds {
-    if kind is Counted && !never.contains(ValueIndex(index)) {
+    if kind is Counted && !flagged(never, index) {
       mut values.insert(key: ValueIndex(index), value: kind)
     }
     index += 1
@@ -918,7 +1060,7 @@ fn complete_kinds(
             }
             if slots.contains(slot)
               && !values.contains(value)
-              && !never.contains(value) {
+              && !flagged(never, value) {
               kind := slots.kind(slot)
               mut values.insert(key: value, value: kind)
               changed = true
@@ -937,7 +1079,7 @@ fn complete_kinds(
             }
             if slots.contains(slot)
               && !values.contains(value)
-              && !never.contains(value) {
+              && !flagged(never, value) {
               kind := slots.kind(slot)
               mut values.insert(key: value, value: kind)
               changed = true
@@ -956,7 +1098,7 @@ fn complete_kinds(
             }
             if values.contains(own)
               && !values.contains(value)
-              && !never.contains(value) {
+              && !flagged(never, value) {
               kind := values.kind(own)
               mut values.insert(key: value, value: kind)
               changed = true
@@ -970,7 +1112,7 @@ fn complete_kinds(
             }
             if values.contains(own)
               && !values.contains(value)
-              && !never.contains(value) {
+              && !flagged(never, value) {
               kind := values.kind(own)
               mut values.insert(key: value, value: kind)
               changed = true
@@ -981,50 +1123,14 @@ fn complete_kinds(
       }
     }
   }
+  mut lent := lent_slots(kept, results, values, slots, never, routine)
   mut pinned: Set[SlotIndex] = Set {}
-  mut unlent: Set[SlotIndex] = Set {}
-  mut first: Set[SlotIndex] = Set {}
-  mut loaded: Set[ValueIndex] = Set {}
-  mut at := 0
   for block in routine.blocks {
     for instruction in block.instructions {
       match instruction.operation {
-        SlotAddress(slot) => {
-          mut pinned.insert(slot)
-        },
-        SwapSlot { slot, .. } => {
-          mut unlent.insert(slot)
-        },
-        Load { address, .. } => {
-          if at == 0
-            && address.value < routine.parameters.len()
-            && values.contains(address) {
-            mut loaded.insert(instruction.defines)
-          }
-        },
-        WriteSlot { slot, value } => {
-          if slots.contains(slot) {
-            if at == 0
-              && !first.contains(slot)
-              && !unlent.contains(slot)
-              && (value.value < routine.parameters.len()
-                && !kept.contains(value)
-                || loaded.contains(value)) {
-              mut first.insert(slot)
-            } else {
-              mut unlent.insert(slot)
-            }
-          }
-        },
+        SlotAddress(slot) => mut pinned.insert(slot),
         _ => {},
       }
-    }
-    at += 1
-  }
-  mut lent: Set[SlotIndex] = Set {}
-  for slot in first.to_list() {
-    if !unlent.contains(slot) && !pinned.contains(slot) {
-      mut lent.insert(slot)
     }
   }
   if routine.lends {
@@ -1047,6 +1153,99 @@ fn complete_kinds(
     }
   }
   Facts { kept, results, values, slots, lent, pinned }
+}
+
+/// The counted slots only lent a word the caller holds for the whole routine (`lasting`): no address of theirs is taken, no `SwapSlot` writes them, and every value written to them is lasting. They hold no count. A routine that lets a value go by hand (a `Release`) has none.
+/// A value is lasting when it is a counted parameter the routine does not keep, a read of a lent slot, a value seen as another type from a lasting one, a word loaded from a lasting block or one of a lasting aggregate, or a call's result the callee lends (`results` gives it no counted kind) or of no counted kind (a plain word) when each argument is lasting or a plain word. Nothing lets such a block go while the routine runs: the caller holds it, the routine gives away no holder of it that it did not first get, and a callee changes a block in place only through a place, which the language keeps apart from every value the routine borrows.
+/// The greatest such set of slots: every slot first taken as lent, and a slot written with a value not lasting dropped, until none is; each value written to a slot left is then lasting, the slot's first word (0) too.
+fn lent_slots(
+  kept: Set[ValueIndex],
+  results: Dict[String, Kind],
+  values: KindTable[ValueIndex],
+  slots: KindTable[SlotIndex],
+  never: []Bool,
+  routine: Routine,
+) -> Set[SlotIndex] {
+  mut refused: []Bool = []
+  for slot in 0..routine.slots {
+    mut refused.push(!slots.contains(SlotIndex(slot)))
+  }
+  for block in routine.blocks {
+    for instruction in block.instructions {
+      match instruction.operation {
+        SlotAddress(slot) => mut refused.put(index: slot.value, item: true),
+        SwapSlot { slot, .. } => mut refused.put(index: slot.value, item: true),
+        _ => {},
+      }
+    }
+  }
+  mut lent: []Bool = []
+  for slot in 0..routine.slots {
+    mut lent.push(!refused.item(slot))
+  }
+  for block in routine.blocks {
+    for instruction in block.instructions {
+      if instruction.operation is Release {
+        return Set {}
+      }
+    }
+  }
+  mut changed := true
+  while changed {
+    changed = false
+    mut lasting: []Bool = []
+    for value in 0..routine.values {
+      mut lasting.push(
+        value < routine.parameters.len()
+          && !kept.contains(ValueIndex(value))
+          && values.contains(ValueIndex(value)),
+      )
+    }
+    for block in routine.blocks {
+      for instruction in block.instructions {
+        own := instruction.defines
+        grows: Bool = match instruction.operation {
+          ReadSlot(slot) => lent.item(slot.value),
+          Same(value) => flagged(lasting, value),
+          Load { address, .. } => flagged(lasting, address),
+          ExtractWord { aggregate, .. } => flagged(lasting, aggregate),
+          CallNamed { function, arguments } => (results.get(
+            function,
+          ) is Some(Plain)
+            || !values.contains(own))
+            && all_lasting(arguments, lasting, never),
+          WriteSlot { slot, value } => {
+            if lent.item(slot.value) && !flagged(lasting, value) {
+              mut lent.put(index: slot.value, item: false)
+              changed = true
+            }
+            false
+          },
+          _ => false,
+        }
+        if grows && own.value < lasting.len() {
+          mut lasting.put(index: own.value, item: true)
+        }
+      }
+    }
+  }
+  mut chosen: Set[SlotIndex] = Set {}
+  for slot in 0..routine.slots {
+    if lent.item(slot) {
+      mut chosen.insert(SlotIndex(slot))
+    }
+  }
+  chosen
+}
+
+/// Whether each argument is lasting or a plain word.
+fn all_lasting(_arguments: []ValueIndex, lasting, never: []Bool) -> Bool {
+  for argument in _arguments {
+    if !flagged(lasting, argument) && !flagged(never, argument) {
+      return false
+    }
+  }
+  true
 }
 
 /// A routine without its copies of a block's own: a counted slot written once, with a word read from another slot that only this routine writes or with a parameter, and read only after that in the same block, is left out, and each read of it is the word itself; one written with a word the caller holds for the whole routine (a parameter the routine does not keep, or a read of a slot only lent one) may be read in any block, each read then the parameter or a read of that slot. So is one written with a lent result (an item read out of a list, or a plain word seen as a counted value, `value_of` of a word read out of memory) when no call that may be given a place (a `mut` argument, `may_give_a_place`) or through a function value, or a `release` written by hand, comes before its last read: only a callee given the list's place could let the item go, and the checker keeps a place apart from the other arguments of its call. The word stays good to the block's end: the slot it was read from is let go of no earlier, and no callee can change a block that slot holds.

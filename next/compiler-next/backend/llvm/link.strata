@@ -70,6 +70,7 @@ fn inline_limit() -> Int {
 /// Compiles the LLVM modules at `llvm_paths` with the runtime's C source at `runtime_path` into the executable `output`, with frame pointers kept: the runtime reads a parked task's calls from them. Each module goes through `always_on_passes` with LLVM's `opt` (`$NEXT_OPT`, else Homebrew's), as bitcode to the `llc` beside that `opt`, which compiles it to an object with no pass of its own (`-O0`), the modules at the same time (`object_of`): the IR `opt` writes is of its LLVM, which the system's `clang` may not read; `clang` compiles the runtime (`runtime_object`) and links, under `linked_name` in `linking_folder`, then renamed to `output`. With `release`, the modules and the runtime are one object (`whole_program_object`) and the linker drops what nothing reaches. `task_stack` is the size in bytes of a task's stack that the program's strata.toml gives, or 0: the runtime is compiled with it as its own (SPEC.md 9.10). `libraries` are linked too, each as `-l` (SPEC.md 11.2).
 pub fn link(
   llvm_paths: []String,
+  optimized_last: Bool = false,
   runtime_path, output: String,
   task_stack: Int = 0,
   libraries: []String = [],
@@ -112,8 +113,13 @@ pub fn link(
     }
     problems: []String = scope {
       mut handles: []Task[String] = []
+      mut at: usize = 0
       for path in llvm_paths {
-        mut handles.push(spawn object_of(opt, llvm_path: path, cap process))
+        optimized := optimized_last && at + 1 == llvm_paths.len()
+        mut handles.push(
+          spawn object_of(opt, llvm_path: path, optimized, cap process),
+        )
+        at += 1
       }
       await handles
     }
@@ -210,7 +216,12 @@ fn whole_program_object(
   ""
 }
 
-/// What `llc` is given for every object: no pass of its own, LLVM's fast instruction selector, frame pointers kept, position-independent code, an object file.
+/// `llc_options` with code generation optimizing (`-O2`), for the part that holds core's page allocator alone (which `opt` also runs through its `default<O2>` passes): every block of a program goes through it.
+fn optimized_llc_options() -> []String {
+  ["-O2", "--frame-pointer=all", "--relocation-model=pic", "-filetype=obj"]
+}
+
+/// What `llc` is given for every object but the allocator's (`optimized_llc_options`): no pass of its own, LLVM's fast instruction selector, frame pointers kept, position-independent code, an object file.
 fn llc_options() -> []String {
   [
     "-O0",
@@ -222,13 +233,22 @@ fn llc_options() -> []String {
   ]
 }
 
-/// The LLVM module at `llvm_path` through `always_on_passes` with `opt`, as `llvm_path.bc`, then compiled by the `llc` beside `opt` to the object `llvm_path.o`, with no pass of its own (`-O0`); a problem, or "".
-fn object_of(opt, llvm_path: String, cap process: Process) -> String {
+/// The LLVM module at `llvm_path` through `always_on_passes` with `opt` (`default<O2>` when `optimized`), as `llvm_path.bc`, then compiled by the `llc` beside `opt` to the object `llvm_path.o`, with no pass of its own (`-O0`; `optimized_llc_options` when `optimized`); a problem, or "".
+fn object_of(
+  opt, llvm_path: String,
+  optimized: Bool = false,
+  cap process: Process,
+) -> String {
   passed := llvm_path + ".bc"
   match process.run(
     program: opt,
     arguments: [
-      "-passes=" + always_on_passes(),
+      "-passes="
+        + if optimized {
+          "default<O2>"
+        } else {
+          always_on_passes()
+        },
       f"-inline-threshold={inline_limit()}",
       "-o",
       passed,
@@ -243,7 +263,12 @@ fn object_of(opt, llvm_path: String, cap process: Process) -> String {
   }
   match process.run(
     program: beside(program: opt, name: "llc"),
-    arguments: llc_options() + ["-o", llvm_path + ".o", passed],
+    arguments: if optimized {
+      optimized_llc_options()
+    } else {
+      llc_options()
+    }
+      + ["-o", llvm_path + ".o", passed],
     input: "",
   ) {
     Ok(finished) => if finished.code != 0 {

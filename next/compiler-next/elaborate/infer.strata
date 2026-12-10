@@ -296,6 +296,7 @@ use elaborate.state.{
   GenericBinder,
   OpenArena,
   Linear,
+  OwnedLend,
   Lent,
   require_no_leading_underscore,
   require_not_built_in,
@@ -2640,6 +2641,7 @@ fn infer_form(
       mut nodes: []Expression = []
       mut declared: []Type = []
       for element in elements {
+        owned_copied(mut state, value: element)
         match wanted.get(nodes.len()) {
           Some(element_type) => {
             mut nodes.push(
@@ -2679,6 +2681,9 @@ fn infer_form(
         None => (),
       }
       mut nodes: []Expression = []
+      for element in elements {
+        owned_copied(mut state, value: element)
+      }
       item := match element_type {
         Some(known) => {
           for element in elements {
@@ -2806,6 +2811,10 @@ fn infer_form(
         None => (),
       }
       duties_at_return(mut state, position, value)
+      match value {
+        Some(given) => owned_copied(mut state, value: given),
+        None => (),
+      }
       returned := match value {
         Some(given) => check(mut state, written: given, expected: wanted),
         None => {
@@ -4231,25 +4240,57 @@ fn call_function(
           }
           state.argument_lambda = argument.value.form is WrittenLambda { .. }
           state.argument_name = argument.value.form is WrittenName { .. }
-          checked := check(
+          typed_argument := infer(
             mut state,
             written: argument.value,
             expected: declared,
           )
+          lent := lent_inner(
+            mut state,
+            actual: typed_argument.type_,
+            expected: declared,
+          )
           state.argument_lambda = false
           state.argument_name = false
-          if argument.mark == MarkedMove {
+          given := argument.mark == MarkedMove
+          if given {
             moved(mut state, position: argument.position, value: argument.value)
-          }
-          given_value := if argument.mark == MarkedMove {
-            make(
-              mut state,
-              position: argument.position,
-              declared,
-              form: tree.Move { value: checked },
-            )
           } else {
-            checked
+            owned_lent(
+              mut state,
+              info,
+              target,
+              parameter,
+              value: argument.value,
+            )
+          }
+          given_value := match lent {
+            Some(inner) => owned_lent_value(
+              mut state,
+              position: argument.value.position,
+              typed: typed_argument,
+              inner,
+              expected: declared,
+              given,
+            ),
+            None => {
+              checked := coerce(
+                mut state,
+                typed: typed_argument,
+                expected: declared,
+                position: argument.value.position,
+              )
+              if given {
+                make(
+                  mut state,
+                  position: argument.position,
+                  declared,
+                  form: tree.Move { value: checked },
+                )
+              } else {
+                checked
+              }
+            },
           }
           mut values.push(
             Argument { parameter: parameter.key, value: given_value },
@@ -4924,6 +4965,7 @@ fn record(
           annotation: None,
           form: WrittenName { name },
         }
+        owned_copied(mut state, value: written_value)
         if structural {
           typed := infer(mut state, written: written_value, expected: None)
           for earlier in structural_fields {
@@ -5165,6 +5207,7 @@ fn construct_member(
       }
       mut value: Expression? = None
       for argument in arguments {
+        owned_copied(mut state, value: argument.value)
         value = Some(
           check(
             mut state,
@@ -5222,6 +5265,7 @@ fn tuple_of(
   mut nodes: []Expression = []
   for argument in arguments {
     declared := elements.get(nodes.len()) or unit()
+    owned_copied(mut state, value: argument.value)
     mut nodes.push(
       check(mut state, written: argument.value, expected: declared),
     )
@@ -5321,6 +5365,7 @@ fn type_call(
       }
       mut value: Expression? = None
       for argument in arguments {
+        owned_copied(mut state, value: argument.value)
         value = Some(
           check(
             mut state,
@@ -10318,7 +10363,18 @@ fn hold_task_copies(mut state: State) {
 pub fn hold_parameters(mut state: State) {
   mut place: usize = 0
   for binding in state.locals {
-    if has_duty(state, declared: binding.type_) {
+    if is_owned(state, declared: binding.type_) {
+      mut state.linear.push(
+        Linear {
+          binder: binding.binder,
+          name: binding.name,
+          duty: false,
+          gone: None,
+          loops: state.loops,
+          local: place,
+        },
+      )
+    } else if has_duty(state, declared: binding.type_) {
       mut state.linear.push(
         Linear {
           binder: binding.binder,
@@ -10354,7 +10410,22 @@ fn moved(mut state: State, position: usize, value: WrittenExpression) {
     WrittenName { name } => match find_local(state, name) {
       Some(binding) => {
         if is_owned(state, declared: binding.type_) {
-          give_up(mut state, binder: binding.binder, position)
+          match owned_entry(state, binder: binding.binder) {
+            None => report(
+              mut state,
+              position,
+              message: f"`{name}` is borrowed (a name a pattern or a lambda binds): only a variable a body made with `:=`, or a parameter, can be moved",
+            ),
+            Some(entry) => if entry.loops < state.loops {
+              report(
+                mut state,
+                position,
+                message: f"`{name}` is moved inside a loop it was made outside of: the next round would use it after its `move`",
+              )
+            } else {
+              give_up(mut state, binder: binding.binder, position)
+            },
+          }
         } else {
           shown := show(state, declared: binding.type_)
           report(
@@ -10370,6 +10441,133 @@ fn moved(mut state: State, position: usize, value: WrittenExpression) {
       mut state,
       position,
       message: "`move` is written before a variable",
+    ),
+  }
+}
+
+/// The followed entry of an `Owned` variable a body made with `:=`, or of an `Owned` parameter: none for a borrowed one (a name a pattern or a lambda binds).
+fn owned_entry(state: State, binder: usize) -> Linear? {
+  for entry in state.linear {
+    if entry.binder == binder && entry.copy_in == 0 {
+      return entry
+    }
+  }
+  None
+}
+
+/// The `T` an `Owned[T]` argument is lent as, where the parameter expects a `T` and no `Owned` (SPEC.md 10.7): None when the argument is no `Owned`, or fits as it is.
+fn lent_inner(mut state: State, actual, expected: Type) -> Type? {
+  if !is_owned(state, declared: actual) {
+    return None
+  }
+  mut whole := state.solver
+  if types.fits(
+    solver: mut whole,
+    world: state.world,
+    core: state.core,
+    actual,
+    expected,
+  ) {
+    return None
+  }
+  inner := match top(state, declared: actual) {
+    TypeNamed { arguments, .. } => arguments.get(0)?,
+    _ => return None,
+  }
+  mut trial := state.solver
+  if types.fits(
+    solver: mut trial,
+    world: state.world,
+    core: state.core,
+    actual: inner,
+    expected,
+  ) {
+    inner
+  } else {
+    None
+  }
+}
+
+/// An `Owned[T]` argument lent as its `T`: the field that holds the value, read from the variable, or from the `move` of it when `given`.
+fn owned_lent_value(
+  mut state: State,
+  position: usize,
+  typed: Typed,
+  inner, expected: Type,
+  given: Bool,
+) -> Expression {
+  record := if given {
+    make(
+      mut state,
+      position,
+      declared: typed.type_,
+      form: tree.Move { value: typed.expression },
+    )
+  } else {
+    typed.expression
+  }
+  mut field_key: Id? = None
+  for field in fields_of(
+    world: state.world,
+    declared: top(state, declared: typed.type_),
+  ) or [] {
+    if field.name == "value" {
+      field_key = Some(field.key)
+    }
+  }
+  read := match field_key {
+    Some(field) => make(
+      mut state,
+      position,
+      declared: inner,
+      form: FieldAccess { record, field },
+    ),
+    None => record,
+  }
+  coerce(
+    mut state,
+    typed: Typed { expression: read, type_: inner },
+    expected,
+    position,
+  )
+}
+
+/// An `Owned` variable given with no `move`: lent, which is refused where the callee keeps the parameter (SPEC.md 10.7). A static callee is judged once the package's functions are known (`OwnedLend`); any other is not known, and counts as keeping it.
+fn owned_lent(
+  mut state: State,
+  info: FunctionInfo,
+  target: Target,
+  parameter: ParameterInfo,
+  value: WrittenExpression,
+) {
+  name := match value.form {
+    WrittenName { name } => name,
+    _ => return,
+  }
+  binding := find_local(state, name) or return
+  if !is_owned(state, declared: binding.type_) {
+    return
+  }
+  match target {
+    Static { definition, .. } => mut state.owned_lends.push(
+      OwnedLend {
+        callee: definition,
+        parameter: parameter.key,
+        position: value.position,
+        callee_name: info.name,
+        parameter_name: parameter.name,
+        argument: name,
+      },
+    ),
+    Value { .. } => report(
+      mut state,
+      position: value.position,
+      message: f"a function value is called: whether it keeps `{parameter.name}` is not known, so it counts as kept: write `move {name}` to give `{name}` away",
+    ),
+    _ => report(
+      mut state,
+      position: value.position,
+      message: f"`{info.name}` is called through a contract or a type parameter: whether it keeps `{parameter.name}` is not known, so it counts as kept: write `move {name}` to give `{name}` away",
     ),
   }
 }

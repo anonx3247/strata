@@ -50,14 +50,15 @@ step() {
 # for older seeds, which built through the lab by default.
 build() {
   run "$cap" 900 "$1" build "$source" --core "$root/next/core" --std "$root/next/std" \
-    --backend llvm --runtime "$root/next/runtime/runtime.c" -o "$2/next"
+    --backend llvm --runtime "${3:-$root/next/runtime/runtime.c}" -o "$2/next"
 }
 
 if [ ! -x "$seed" ]; then
   echo "no seed: set NEXT_SEED to a \`next\` binary, or make one from the tag next-lab-front-end (next/README.md)"
   exit 1
 fi
-step "the seed builds stage 1" build "$seed" "$target/stage1"
+# a seed older than core.pages' C names (strata_allocate in Strata) links stage 1 with the runtime of its time: NEXT_SEED_RUNTIME, its runtime.c
+step "the seed builds stage 1" build "$seed" "$target/stage1" "${NEXT_SEED_RUNTIME:-}"
 step "stage 1 builds stage 2" build "$target/stage1/next" "$target"
 if cmp -s "$target/stage1/next.ll" "$target/next.ll"; then
   echo "the fixed point holds: stages 1 and 2 give the same LLVM text ($(wc -c < "$target/next.ll" | tr -d ' ') bytes)"

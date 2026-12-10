@@ -127,6 +127,7 @@ use elaborate.state.{
   to_upper_camel,
 }
 use elaborate.declare.{Declared, interface, whole, bodies}
+use elaborate.keeping.{keeping_of, keeps}
 use elaborate.constants.constant_problems
 use stored.index.build_index
 use parallel.spread.{spread, shared_across}
@@ -308,6 +309,14 @@ pub fn elaborate_package(
       mut problems.push(found)
     }
   }
+  for found in kept_lends(
+    world: varied_world,
+    dependencies,
+    package_name: written.name,
+    works: finished,
+  ) {
+    mut problems.push(found)
+  }
   for found in package_problems(
     world: varied_world,
     core,
@@ -346,6 +355,47 @@ pub fn elaborate_package(
     return refused
   }
   Package { name: written.name, modules }
+}
+
+/// The calls that lend an `Owned` variable, with no `move`, to a parameter its callee keeps (SPEC.md 10.7), each as a problem.
+fn kept_lends(
+  world: World,
+  dependencies: []Package,
+  package_name: String,
+  works: []Work,
+) -> []Problem {
+  if works.all(work -> work.state.owned_lends.len() == 0) {
+    return []
+  }
+  mut own: []PackageModule = []
+  for work in works {
+    mut own.push(
+      PackageModule {
+        path: work.path,
+        module_id: work.module_id,
+        module: work.module,
+      },
+    )
+  }
+  mut keeping := keeping_of(
+    world,
+    packages: dependencies + [Package { name: package_name, modules: own }],
+  )
+  mut problems: []Problem = []
+  for work in works {
+    for lend in work.state.owned_lends {
+      if keeps(mut keeping, function: lend.callee, parameter: lend.parameter) {
+        mut problems.push(
+          Problem {
+            module: work.path,
+            position: lend.position,
+            message: f"`{lend.callee_name}` keeps its parameter `{lend.parameter_name}` (it stores, sends, returns or moves it): write `move {lend.argument}` to give `{lend.argument}` away",
+          },
+        )
+      }
+    }
+  }
+  problems
 }
 
 /// What the passes over a package's modules start from (`passes`).
@@ -1081,14 +1131,18 @@ fn open_module(
         },
       ),
       Some(module) => {
-        if module == runtime_module() && package != "core" && package != "std" {
-          mut problems.push(
-            Problem {
-              module: path,
-              position: written.position,
-              message: "only core and std import `core.runtime`",
+        if (module == runtime_module() || module == pages_module())
+          && package != "core"
+          && package != "std" {
+          mut problems.push(Problem {
+            module: path,
+            position: written.position,
+            message: if module == pages_module() {
+              "only core and std import `core.pages`"
+            } else {
+              "only core and std import `core.runtime`"
             },
-          )
+          })
         }
         whole_path := module_for(known, package, parts: written.path) is Some(_)
         mut wanted: [](String, String?, usize) = []
@@ -1333,6 +1387,11 @@ fn runtime_module() -> ModulePath {
   numbered_path(package: "core", path: ["runtime"])
 }
 
+/// core's page allocator, which only core and std import, like `core.runtime`.
+fn pages_module() -> ModulePath {
+  numbered_path(package: "core", path: ["pages"])
+}
+
 /// Elaborates every interface of a module against the world. With
 /// `expressions` false, only the types are read and the problems found are
 /// dropped: the second reading finds them again.
@@ -1416,7 +1475,8 @@ fn prelude_of(
   for module in world.modules {
     if module.package == "core"
       && module != path
-      && module.path != ["runtime"] {
+      && module.path != ["runtime"]
+      && module.path != ["pages"] {
       for (name, entry) in (world.module_names.get(module) or {
         Dict {}
       }).items() {

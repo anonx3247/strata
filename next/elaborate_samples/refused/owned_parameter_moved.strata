@@ -1,0 +1,9 @@
+// expect: `buffer` is borrowed (a name a pattern or a lambda binds): only a variable a body made with `:=`, or a parameter, can be moved
+fn f(results: Sender[Owned[List[Int]]], maybe: Option[Owned[List[Int]]]) {
+  match maybe {
+    Some(buffer) => {
+      _ := results.send(move buffer)
+    },
+    None => (),
+  }
+}

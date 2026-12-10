@@ -76,15 +76,6 @@ fn checksum(_buffer: Owned[List[Int]]) -> Int {
   _buffer.held().len().to_int()
 }
 
-fn handed_on(
-  buffer: Owned[List[Int]],
-  results: Sender[Owned[List[Int]]],
-) -> Int {
-  total := checksum(buffer)
-  _ := results.send(move buffer)
-  total
-}
-
 fn kept() -> Int {
   buffer := owned([1, 2, 3])
   other: Owned[List[Int]] = move buffer

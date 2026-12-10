@@ -1,0 +1,11 @@
+// expect: `kept` keeps its parameter `_numbers` (it stores, sends, returns or moves it): write `move buffer` to give `buffer` away
+fn kept(_numbers: List[Int], mut all: List[List[Int]]) {
+  mut all.push(_numbers)
+}
+
+fn f() -> usize {
+  mut all: List[List[Int]] = []
+  buffer := owned([1, 2])
+  kept(buffer, mut all)
+  all.len()
+}

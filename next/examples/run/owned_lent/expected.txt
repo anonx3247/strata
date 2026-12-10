@@ -1,0 +1,4 @@
+3 numbers, the last 4
+5 numbers, the last 16
+8 numbers, the last 49
+3 lists kept, 16 numbers

@@ -342,6 +342,8 @@ pub type Program = {
   pub entry: String,
   /// The counted words of the aggregates of each counted kind, by the `release` the kind names: one holder of such an aggregate is one holder of each of those words.
   pub aggregate_parts: Dict[String, []CountedWord] = Dict {},
+  /// The release routines of the kinds of `Owned` values (SPEC.md 10.7): such a value has one holder, is never given a second one, and is let go of once on every path.
+  pub owned_releases: Set[String] = Set {},
 }
 
 /// A counted word of an aggregate: its position among the aggregate's words, and the routine that releases it.
