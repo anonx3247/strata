@@ -1831,8 +1831,7 @@ fn inline_array_length(
   l: Lowering,
   type_: Expression,
 ) -> usize where it <= inline_limit() {
-  if !is_core(l, type_, module: "collections", name: "Array")
-    || l.boxed.contains(type_key(type_)) {
+  if !is_core(l, type_, module: "collections", name: "Array") {
     return 0
   }
   arguments := type_arguments(type_)
@@ -1848,6 +1847,11 @@ fn inline_array_length(
     None => return 0,
   }
   if !plain_element(l, type_: element) {
+    return 0
+  }
+  if length < 2
+    || length > inline_limit().to_int()
+    || l.boxed.contains(type_key(type_)) {
     return 0
   }
   for candidate in 2..inline_limit() + 1 {
@@ -2074,7 +2078,11 @@ fn atoms_only(l: Lowering, type_: Expression) -> Bool {
 /// Notes a record held inline whose tag a sum or a contract value reads: lowering runs again with it in a block (`tagged`).
 fn note_tagged(mut l: Lowering, type_: Expression) {
   plain := without_names(index: l.index, type_: concrete(l, type_: type_))
-  if inline_array_length(l, type_: plain) > 0 {
+  if match head_key(plain) {
+    Some(key) => in_core_module(key, module: "collections"),
+    None => false,
+  }
+    && inline_array_length(l, type_: plain) > 0 {
     mut l.confused.insert(type_key(plain))
     return
   }
@@ -4544,11 +4552,12 @@ fn equal_values(
 /// The definition a named refinement is, when a type names one: `Natural`, a record declared with a `where`.
 fn refinement_home(l: Lowering, declared: Expression) -> Home? {
   key := head_key(declared)?
-  if inline_array_length(
-    l,
-    type_: without_names(index: l.index, type_: concrete(l, type_: declared)),
-  )
-    > 0 {
+  if in_core_module(key, module: "collections")
+    && inline_array_length(
+      l,
+      type_: without_names(index: l.index, type_: concrete(l, type_: declared)),
+    )
+      > 0 {
     return None
   }
   match entry_of(index: l.index, key)? {
