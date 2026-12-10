@@ -67,7 +67,7 @@ fn inline_limit() -> Int {
   25
 }
 
-/// Compiles the LLVM modules at `llvm_paths` with the runtime's C source at `runtime_path` into the executable `output`, with frame pointers kept: the runtime reads a parked task's calls from them. Each module goes through `always_on_passes` with LLVM's `opt` (`$NEXT_OPT`, else Homebrew's), as bitcode to the `llc` beside that `opt`, which compiles it to an object with no pass of its own (`-O0`), the modules at the same time (`object_of`): the IR `opt` writes is of its LLVM, which the system's `clang` may not read; `clang` compiles the runtime (`runtime_object`) and links, under `linked_name` in `linking_folder`, then renamed to `output`. With `release`, the modules and the runtime are one object (`whole_program_object`) and the linker drops what nothing reaches. `task_stack` is the size in bytes of a task's stack that the program's strata.toml gives, or 0: the runtime is compiled with it as its own (SPEC.md 9.10). `libraries` are linked too, each as `-l` (SPEC.md 11.2).
+/// Compiles the LLVM modules at `llvm_paths` with the runtime's C source at `runtime_path` into the executable `output`, with frame pointers kept: the runtime reads a parked task's calls from them. Each module goes through `always_on_passes` with LLVM's `opt` (`$NEXT_OPT`, else Homebrew's), as bitcode to the `llc` beside that `opt`, which compiles it to an object (`llc_options`), the modules at the same time (`object_of`): the IR `opt` writes is of its LLVM, which the system's `clang` may not read; `clang` compiles the runtime (`runtime_object`) and links, under `linked_name` in `linking_folder`, then renamed to `output`. With `release`, the modules and the runtime are one object (`whole_program_object`) and the linker drops what nothing reaches. `task_stack` is the size in bytes of a task's stack that the program's strata.toml gives, or 0: the runtime is compiled with it as its own (SPEC.md 9.10). `libraries` are linked too, each as `-l` (SPEC.md 11.2).
 pub fn link(
   llvm_paths: []String,
   optimized_last: Bool = false,
@@ -221,10 +221,10 @@ fn optimized_llc_options() -> []String {
   ["-O2", "--frame-pointer=all", "--relocation-model=pic", "-filetype=obj"]
 }
 
-/// What `llc` is given for every object but the allocator's (`optimized_llc_options`): no pass of its own, LLVM's fast instruction selector, frame pointers kept, position-independent code, an object file.
+/// What `llc` is given for every object but the allocator's (`optimized_llc_options`): code generation at `-O1` (its register allocator and machine passes) with LLVM's fast instruction selector, frame pointers kept, position-independent code, an object file.
 fn llc_options() -> []String {
   [
-    "-O0",
+    "-O1",
     "-global-isel=0",
     "-fast-isel",
     "--frame-pointer=all",
@@ -233,7 +233,7 @@ fn llc_options() -> []String {
   ]
 }
 
-/// The LLVM module at `llvm_path` through `always_on_passes` with `opt` (`default<O2>` when `optimized`), as `llvm_path.bc`, then compiled by the `llc` beside `opt` to the object `llvm_path.o`, with no pass of its own (`-O0`; `optimized_llc_options` when `optimized`); a problem, or "".
+/// The LLVM module at `llvm_path` through `always_on_passes` with `opt` (`default<O2>` when `optimized`), as `llvm_path.bc`, then compiled by the `llc` beside `opt` to the object `llvm_path.o` with `llc_options` (`optimized_llc_options` when `optimized`); a problem, or "".
 fn object_of(
   opt, llvm_path: String,
   optimized: Bool = false,
