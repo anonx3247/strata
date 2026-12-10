@@ -2308,13 +2308,17 @@ scope {
 ### 9.7 Scheduling and deadlocks
 
 - Tasks are scheduled by the runtime (sections 9.8 to 9.14), not the operating system. The runtime runs one carrier thread per core. A task runs on one carrier for its whole life and never moves to another; which carrier is the runtime's choice. So no object is counted by two threads, and counts stay plain.
-- **Time slices.** The back edge of every loop, and the entry of every recursive function (one that lies on a cycle of calls, a call through a function value counting as a call of any function whose value is taken), check whether the task has used up its time slice while other tasks on its carrier are ready; if so, it yields. Other function entries have no check. Code between two checks runs for a bounded time: a function body without its loops' back edges runs once through, and the functions with no check at their entry call each other without a cycle, so to a bounded depth. A program that starts no task (no `spawn` or `race` reachable from `main`, a function being reachable when reachable code calls it or takes its value) has no checks at all: its one task has nothing to yield to and nothing can cancel it. Nothing about the order of tasks is promised beyond what channels, `await` and `scope` give.
+- **Time slices.** The back edge of every loop, and the entry of every recursive function (one that lies on a cycle of calls, a call through a function value counting as a call of any function whose value is taken), check whether the task has used up its time slice while other tasks on its carrier are ready; if so, it yields. Other function entries have no check. The check is a test of a thread-local flag. Code between two checks runs for a bounded time: a function body without its loops' back edges runs once through, and the functions with no check at their entry call each other without a cycle, so to a bounded depth. A program that starts no task (no `spawn` or `race` reachable from `main`, a function being reachable when reachable code calls it or takes its value) has no checks at all: its one task has nothing to yield to and nothing can cancel it (user, 2026-12-10). Preemption by signals, as Go does, may come later; it is not planned. Nothing about the order of tasks is promised beyond what channels, `await` and `scope` give.
 - **Foreign calls.** A call of an `extern c` function runs in place, on the task's carrier, at the cost of a plain call. A C library that keeps state per thread keeps it, since a task's carrier never changes.
 - A function declared `extern c blocking fn` may wait (I/O, a sleep, a lock). Its calls run on a helper thread while the task is parked, so the carrier's other tasks go on. Such a call costs microseconds, can't be cancelled midway (a cancelled task stops when it returns), copies a `String` result back, and may run on a different helper thread each time.
 - A call that waits but isn't marked `blocking` holds its carrier: the carrier's other tasks wait until it returns.
 - Core's own `extern c` declarations, the runtime's (section 11.1), are not `blocking`.
 - A C library that both waits and keeps state per thread is served by a task spawned `on: OwnThread`, which has a thread to itself (section 9.9).
+<<<<<<< HEAD
 - Under `strata test`, tasks run on a scheduler seeded per test, whose time slice is a fixed number of checks (back edges and recursive functions' entries), not a time, so a busy task still yields and the order depends only on the seed. A failing order is reported with its seed, and the seed replays it.
+=======
+- Under `strata test`, tasks run on a scheduler seeded per test, whose time slice is a fixed number of checks (back edges and recursive entries), not a time, so a busy task still yields and the order depends only on the seed. A failing order is reported with its seed, and the seed replays it.
+>>>>>>> origin/main
 - **A deadlock is a panic.** When every task is waiting and no wait can end on its own, the program stops and reports what each task waits on and where, with the number of sender copies each waited-on channel has left (and, in a test, the seed). A wait on a real timer, a socket, a file or a foreign call ends on its own; a wait on a channel, a task or a `VirtualClock` doesn't.
 - Time comes from a `Clock` capability (section 6). With `VirtualClock`, sleeps and `after` arms end in deadline order, each once everything else is waiting, so a test of timers takes no real time.
 
@@ -2327,7 +2331,11 @@ The runtime is the part of a program that runs tasks and waits. It is C (`runtim
 - A **carrier** is an OS thread that runs tasks. The runtime starts one per core. Each carrier has a ready list, a run-next slot (a task woken by the running one goes next), a timer heap and a readiness poller (kqueue on macOS, epoll on Linux).
 - A **run** is a program, or one test under `strata test`. It holds its tasks, scopes, waiters and, under a `VirtualClock`, its virtual time.
 - A task stays on one carrier for its whole life (section 9.7). A thread's own state, the allocator's lists and a C library's per-thread state included, is therefore the task's for as long as it runs.
+<<<<<<< HEAD
 - A **ticker** thread looks at every carrier each 10 ms. It flags a carrier that has run one task since its last look while another is ready there, or that has a timer due. The flag is the word that the checks at loop back edges and recursive functions' entries read (section 9.7).
+=======
+- A **ticker** thread looks at every carrier each 10 ms. It flags a carrier that has run one task since its last look while another is ready there, or that has a timer due. The flag is the thread-local word that the checks read (section 9.7).
+>>>>>>> origin/main
 
 ### 9.9 Where a task runs
 
@@ -2524,7 +2532,8 @@ How values are held in memory. None of it changes what a program computes (secti
 
 ### 10.1 Counting
 
-- A value too large for a register lives in a block on the heap. Each block holds a count of the places holding it, and is freed when the count reaches zero.
+- A value is held in place, at its own size (section 10.2). A value goes to a block on the heap only when it is of a recursive type, above a size limit, a `Ref` or `Shared` value, sent to another task, or captured by a closure that outlives its frame. Each block holds a count of the places holding it, and is freed when the count reaches zero.
+- A block's header is its count only. Its size and flags are in its page's descriptor. A block that is never counted (an `Owned` value, a frozen value, a block in an arena, a static block) has no header: its page's kind says so. Counts move to a 1-byte side array only if measured to be faster (user, 2026-12-10).
 - No block is counted by two threads (section 9): counts are plain, never atomic.
 - A parameter is borrowed by default: a function that only reads it doesn't change its count. The compiler infers which parameters a function keeps.
 - A block held in one place only is changed in place by an update (`mut xs.push(x)`, `p.x = 1`), not copied. The compiler proves "held once" where it can, and tests the count where it can't.
@@ -2533,7 +2542,8 @@ How values are held in memory. None of it changes what a program computes (secti
 ### 10.2 Layout
 
 - Machine integers and floats are held in registers, and in records and lists at their own size: a field of type `u3` takes 3 bits, packed with the fields next to it. `Int` is a word when small, a block when large.
-- A record small enough is held in registers or inline, with no block of its own. An `Option` of a block is a pointer that may be null.
+- Records, `Option`, tuples, a list's header and `[n]T` are held in place, at their own size: in registers, in their frame, or inline in what holds them, with no block of their own (user, 2026-12-10). A recursive type is broken by a buffer: the recursive field is the one held in a block. An `Option` of a block is a pointer that may be null.
+- In the dev profile (section 14.5) a generic body is shared by every type of the same shape, so a value it holds may be boxed where its exact layout isn't known. The release profile compiles one copy per exact layout, so values sit in place everywhere.
 - A value of a sum's member carries its member's tag, whatever type it is seen as: a `Circle` is a `Shape` with no conversion, so `List[Circle]` is a `List[Shape]` as it is. A sum with a member that has no tag of its own (`s64 | Missing`) stores a tag beside the value, so a `List[s64]` given as a `List[s64 | Missing]` is converted, a copy `--copies` shows. Only a contract used as a type pairs a value with a method table (section 6.2).
 - A `List` holds its elements one after another. A `String` holds its UTF-8 bytes.
 - A task's stack is reserved with a guard page and committed only as deep as the task goes (section 9.10). Values on it are freed when their frame ends.
@@ -3290,8 +3300,12 @@ A rewrite is offered only when expanding the generic or compile-time code gives 
 
 **`build`** compiles the program to an executable, through LLVM. It runs the static rung and the kernel on what changed, which are fast, and leaves out every check they or a cached `verify` proved; every other check stays in the program, run while it runs, but a loop's `invariant`: by default it serves the proofs only, and `--check-invariants` (for development builds) checks each one not proven at run time (user, 2026-12-07). Z3 runs only under `verify` and `build --release` (section 8). Goal (user, 2026-12-06): the compiler built cold without Z3 in under 1 s at the least, 100 ms as the target, 10 ms ideally. `--release` adds Z3, link-time optimisation and dead stripping; `--certify` writes the certificate beside it (section 8.8).
 
+**Profiles** (user, 2026-12-10). `build` makes the dev profile, `build --release` the release profile. A program means the same in both: only its speed and memory differ, and its tests run in both.
+- Dev: one generic body shared by every instantiation of the same shape.
+- Release: one compiled copy of each generic per exact layout, so values sit in place everywhere (section 10.2); larger binaries.
+
 **Optimisations are suggested, not applied** (user, 2026-12-07). The compiler turns the code written into machine code and leaves its algorithm as written, so the binary shipped is the code read.
-- Always on, in `build` and `--release`: locals in registers (`mem2reg`, SROA), instruction selection, register allocation and scheduling, one peephole pass, inlining of tiny and compiler-made functions (`Dup`, `Drop`, wrappers) under a size limit, non-`mut` values marked constant, and no code at all for a proven check. There are no `-O` levels.
+- The passes come from the profile, with no other `-O` setting. Dev: `opt`'s normal passes and `llc -O1 -fast-isel`; `core.pages` keeps its own `-O2` part. Release: `-O2` and more inlining. In both, inlining of compiler-made functions (`Dup`, `Drop`, wrappers), non-`mut` values marked constant, and no code at all for a proven check.
 - Suggested instead: moving loop-invariant code out of loops, constant branches and dead code, specialising for particular values, unrolling, vectorising (as `Vector` code), inlining larger functions.
 - A suggestion is a typed rewrite of the tree, with the definition's key, the edit, and the facts that make it valid. It is made only when the static rung or the kernel proves those facts (the expression is pure, from capabilities; it can't fail, or the loop runs at least once, from proven preconditions), never Z3; otherwise it names the fact missing ("this moves out if `xs` is non-empty").
 - `build` prints how many suggestions there are, on one line. `strata optimise` lists them, ranked by measured time under `--profile`; `strata fix --optimise` applies those chosen.
