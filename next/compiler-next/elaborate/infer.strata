@@ -2671,6 +2671,8 @@ fn infer_form(
         Some(whole) => match top(state, declared: whole) {
           TypeNamed { key, arguments } => if key == state.core.list {
             element_type = arguments.get(0)
+          } else if key == state.core.array {
+            return array_literal(mut state, position, elements, arguments)
           },
           _ => (),
         },
@@ -11135,6 +11137,58 @@ fn ending_in_a_statement(body: WrittenExpression) -> WrittenExpression {
     },
     _ => body,
   }
+}
+
+/// A list literal where an array is expected (SPEC.md 6.7): the list of its
+/// elements made a `[..]T` by `to_array`, or a `[n]T` by `to_fixed_array`,
+/// refused when it has other than `n` elements.
+fn array_literal(
+  mut state: State,
+  position: usize,
+  elements: []WrittenExpression,
+  arguments: []Type,
+) -> Typed {
+  list_type := TypeNamed {
+    key: state.core.list,
+    arguments: [arguments.get(0) or variable(mut state)],
+  }
+  listed := infer(
+    mut state,
+    written: WrittenExpression {
+      position,
+      annotation: None,
+      form: WrittenList { elements },
+    },
+    expected: list_type,
+  )
+  mut name := "to_array"
+  match arguments.get(1) {
+    Some(size) => match top(state, declared: size) {
+      TypeValue { value } => {
+        name = "to_fixed_array"
+        if value != elements.len().to_int() {
+          report(
+            mut state,
+            position,
+            message: f"an array of {value} elements is expected, found a literal of {elements.len()}",
+          )
+        }
+      },
+      _ => {
+        name = "to_fixed_array"
+      },
+    },
+    None => (),
+  }
+  method_call(
+    mut state,
+    position,
+    receiver: listed,
+    name,
+    only: None,
+    call_mark: Unmarked,
+    arguments: [],
+  )
 }
 
 fn spawns(written: WrittenExpression) -> Bool {
