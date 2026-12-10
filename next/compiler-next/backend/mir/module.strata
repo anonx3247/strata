@@ -891,11 +891,12 @@ fn credit(
   }
 }
 
-/// Whether one block's counts balance, from the slots that may hold a value where it starts. `owning` names the routines whose result the caller holds, `keeping` gives the parameters each routine keeps, and `first` says the block is the routine's first. Each counted value has a number of holders the block owes: one for a kept parameter in the first block, one for the result of a call of such a routine or of a function value, of a `Take`, of a `Unique`, of a `Move`, and for the word a `Replace` or a `SwapSlot` took out; one more for each `Dup` and `TakeOut`; one fewer for each place the value is given to (a counted slot, a word of a block, a place, a `Unique`, a `Move`, a parameter its callee keeps, the caller) and for each `Drop`. The block balances when every such number is 0 where it ends, no `Drop` comes before another instruction, a `WriteSlot` is only to a slot that holds nothing, a `Replace` or a `PartAddress` inside a block is on a `Unique` of this block, a counted value is returned only by a routine whose result is counted, and a return leaves every slot holding nothing. A block that ends unreachable stops the program: it owes nothing.
+/// Whether one block's counts balance, from the slots that may hold a value where it starts. `owning` names the routines whose result the caller holds, `keeping` gives the parameters each routine keeps, and `first` says the block is the routine's first. Each counted value has a number of holders the block owes: one for a kept parameter in the first block, one for the result of a call of such a routine or of a function value, of a `Take`, of a `Unique`, of a `Move`, and for the word a `Replace` or a `SwapSlot` took out; one more for each `Dup` and `TakeOut`; one fewer for each place the value is given to (a counted slot, a word of a block, a place, a `Unique`, a `Move`, a parameter its callee keeps, the caller) and for each `Drop`. The block balances when every such number is 0 where it ends, no `Drop` comes before another instruction, a `WriteSlot` is only to a slot that holds nothing, a `Replace` or a `PartAddress` inside a block is on a `Unique` of this block (a `PartAddress` may also be on a parameter's place, `parameter_places`), a counted value is returned only by a routine whose result is counted, and a return leaves every slot holding nothing. A block that ends unreachable stops the program: it owes nothing.
 fn block_balances(
   owning: Set[String],
   keeping: Dict[String, Set[ValueIndex]],
   routine: Routine,
+  places: Set[SlotIndex],
   block: BasicBlock,
   start: Dict[SlotIndex, Bool],
   first: Bool,
@@ -926,6 +927,11 @@ fn block_balances(
       PartAddress { block: block_, .. } => {
         if !unique.contains(block_) {
           return false
+        }
+      },
+      ReadSlot(slot) => {
+        if places.contains(slot) {
+          mut unique.insert(own)
         }
       },
       WriteSlot { slot, value } => {
@@ -1111,6 +1117,23 @@ pub fn owning_routines(_program: Program) -> Set[String] {
   names
 }
 
+/// The slots a routine writes with one of its parameters: a read of one is a parameter's word, the address of a `mut` parameter's place, whose inline fields may be changed where they are.
+pub fn parameter_places(_routine: Routine) -> Set[SlotIndex] {
+  mut places: Set[SlotIndex] = Set {}
+  for block in _routine.blocks {
+    for instruction in block.instructions {
+      match instruction.operation {
+        WriteSlot { slot, value } => if value.value
+          < _routine.parameters.len() {
+          mut places.insert(slot)
+        },
+        _ => {},
+      }
+    }
+  }
+  places
+}
+
 /// Whether a routine's counts balance along every path of its blocks (`block_balances`, with the slots that may hold a value where each block starts). A routine whose counts are written by hand is taken as it is.
 pub fn counts_balance(
   owning: Set[String],
@@ -1121,6 +1144,7 @@ pub fn counts_balance(
     return true
   }
   starts := held_at_starts(routine)
+  places := parameter_places(routine)
   mut index: usize = 0
   for block in routine.blocks {
     if !routine.uncounted.contains(index)
@@ -1128,6 +1152,7 @@ pub fn counts_balance(
         owning,
         keeping,
         routine,
+        places,
         block,
         start: starts.get(index) or { Dict {} },
         first: index == 0,
