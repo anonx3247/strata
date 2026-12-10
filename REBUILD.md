@@ -116,6 +116,14 @@ Each layer lists what it adds, by SPEC.md section; nothing else exists yet.
   6. numbers converted in `elaborate`, the lexer keeping the window;
   7. later: an arena for the tokens, SIMD to skip spaces and comments.
 
+- **Profiles, polls, layout and headers** (user, 2026-12-10; SPEC sections 9.7, 10.1, 10.2, 14.5):
+  1. Two build profiles: dev (the default) and release (`--release`). Same meaning; only speed and memory differ; tests run in both. Dev shares generic bodies by shape, runs LLVM's normal passes and `llc -O1 -fast-isel` (#1237). Release compiles one copy of each generic per exact layout, with `-O2` and more inlining.
+  2. Order: as much as possible in the dev profile first, since release gains from it too. Per-layout generics are a separate, later item.
+  3. Polls: none in a program where no `spawn` is reachable from `main`; otherwise only at loop back edges and recursive function entries, never at every entry. The poll stays a test of a thread-local flag. Signal preemption, as Go does, is a possible later option, not planned.
+  4. Layout: in place by default. Records, `Option`, tuples, list headers and `[n]T` are stored at their own size. The heap holds only recursive types (broken by a buffer), values above a size limit, `Ref` and shared values, values crossing tasks, and closure captures that outlive their frame. In dev's shared generic bodies, as far as they allow.
+  5. Headers: the count only, with size and flags in the page descriptor (#1231's bit 63 moves there). Then no header at all for blocks never counted (`Owned`, frozen, arena, static), known by the page's kind. Counts in a 1-byte side array only if measured to win.
+  6. Lessons: lists in place (#1238) and `Some` in place lost or stalled, because shared generic bodies force a boxed form (84% of list uses). A malloc heap (#1229) lost: 35% more instructions.
+
 ### After L7: tools
 
 Built only once L7's speed and memory work is done (user, 2026-12-09): until then code is written as text and the compiler's own commands (`check`, `build`, `run`, `test`, `verify`, profiling) are what's needed.
