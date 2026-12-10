@@ -9172,6 +9172,14 @@ fn generated_member_pattern(
   if !is_type {
     return constant_pattern(mut state, position, value: written_name, expected)
   }
+  if !tested_by_member(state, subject: expected) {
+    shown := show(state, declared: expected)
+    report(
+      mut state,
+      position,
+      message: f"`{name}` is a `Type`: a match tests a member only over a `Type`, a sum or a type parameter, and this subject is `{shown}`",
+    )
+  }
   read := infer(mut state, written: written_name, expected: None)
   mut index: usize = 0
   mut found: usize? = None
@@ -9195,6 +9203,17 @@ fn generated_member_pattern(
     form: TypeTest { tested: read.expression, binding: None },
   ).pattern
   PatternResult { pattern, shape: ShapeAny, matched }
+}
+
+/// Whether a match subject of a type can be tested for a member given as a `Type` (SPEC.md 2.5): a `Type`, a sum, or a type parameter.
+fn tested_by_member(state: State, subject: Type) -> Bool {
+  match top(state, declared: subject) {
+    TypeNamed { key, .. } => key == state.core.type_of_types
+      || flattened_members(world: state.world, declared: subject) is Some(_),
+    TypeGeneric { .. } => true,
+    TypeSum { .. } => true,
+    _ => false,
+  }
 }
 
 /// Whether a type holds a value of the type with a key: itself, a type argument, a field, an element or a member's contents.
