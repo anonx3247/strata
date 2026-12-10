@@ -1,0 +1,52 @@
+//! Words read out of a borrowed list or record and kept across blocks need no count (SPEC.md 10.1), yet stay counted where they leave: an item kept in a new list outlives the call, an item compared after a call changes another list, and an item of a list the routine changes is counted.
+
+use std.io.Console
+
+type Named = { name: String, tags: []String }
+
+fn longest(names: []String) -> String {
+  mut best := ""
+  for name in names {
+    if name.byte_len() > best.byte_len() {
+      best = name
+    }
+  }
+  best
+}
+
+fn kept(names: []String, mut into: []String) {
+  for name in names {
+    if name.byte_len() > 1 {
+      mut into.push(name)
+    }
+  }
+}
+
+fn same(first, second: Named) -> Bool {
+  tags := first.tags
+  if tags.len() == second.tags.len() {
+    first.name == second.name && tags == second.tags
+  } else {
+    false
+  }
+}
+
+fn changed(names: []String) -> []String {
+  mut own := names
+  mut first := own.get(0) or ""
+  mut own.push(f"{first}!")
+  first = f"{first}?"
+  mut own.push(first)
+  own
+}
+
+fn main(cap console: Console) {
+  names := ["a", "bb", "ccc"]
+  mut into: []String = []
+  kept(names, mut into)
+  best := longest(names)
+  console.print(f"{best} {into}")
+  first := Named { name: "x", tags: ["t"] }
+  second := Named { name: "x", tags: ["t"] }
+  console.print(f"{same(first, second)} {changed(names)} {names}")
+}
