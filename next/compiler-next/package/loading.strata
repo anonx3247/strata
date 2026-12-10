@@ -1,5 +1,5 @@
 //! A package loaded from its folder: its modules read from their text and
-//! elaborated, every id settled by its name (SPEC.md 3.1).
+//! elaborated, each module numbering its own ids (SPEC.md 3.1).
 
 use syntax.tree.numbered_path
 use syntax.tree.{Module, ModulePath, Key}
@@ -38,14 +38,12 @@ pub type Loaded = {
 /// A package's texts parsed, with the conflicts git left in them.
 pub type ReadPackage = { pub written: WrittenPackage, pub conflicts: []Report }
 
-/// A package from its files read.
-/// With `settle`, every id is settled by its name (`settled_package`), as
-/// ids kept across runs need (verify's proof cache); without, the ids are
-/// elaboration's, consistent within the run.
+/// A package from its files read: each module's ids are elaboration's,
+/// numbered within the module in the order its definitions and the names
+/// inside them are met (SPEC.md 3.1).
 pub fn load_files(
   files: PackageFiles,
   dependencies: []Package,
-  settle: Bool = false,
 ) -> Loaded ! []Report {
   source := SourcePackage { name: files.name, modules: files.texts }
   read := written_package(source)!
@@ -60,26 +58,7 @@ pub fn load_files(
     }
     return messages
   }
-  if !settle {
-    return Loaded {
-      files,
-      package: elaborated,
-      source,
-      conflicts: read.conflicts,
-    }
-  }
-  settled := settled_package(
-    fresh: elaborated,
-    around: dependencies,
-    stored: None,
-    seed: "",
-  )
-  Loaded {
-    files,
-    package: Package { name: files.name, modules: settled.modules },
-    source,
-    conflicts: read.conflicts,
-  }
+  Loaded { files, package: elaborated, source, conflicts: read.conflicts }
 }
 
 /// The folder a module's file sits in, among the modules of its package: its
