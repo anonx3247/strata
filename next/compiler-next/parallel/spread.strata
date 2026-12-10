@@ -34,11 +34,10 @@ pub fn spread_fold[C, T, R, A](
 
 /// How many items a run of the queue holds: about `runs_a_worker` runs for each worker, so that a carrier that comes free finds another while the slowest run ends.
 fn run_length(count, workers: usize) -> usize {
-  runs := workers * runs_a_worker()
-  if runs == 0 || count <= runs {
+  if workers == 0 || workers > count / runs_a_worker() {
     1
   } else {
-    (count + runs - 1) / runs
+    (count - 1) / (workers * runs_a_worker()) + 1
   }
 }
 

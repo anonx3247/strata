@@ -1044,7 +1044,7 @@ fn scalar_size(_scalar: CScalar) -> usize where it >= 1 {
 
 /// `_offset` rounded up to a multiple of `alignment`.
 fn rounded_up(_offset: usize, alignment: usize where it >= 1) -> usize
-  requires _offset.to_int() + alignment.to_int() <= 18446744073709551616 {
+  requires _offset.to_int() + alignment.to_int() <= 18446744073709551615 {
   (_offset + alignment - 1) / alignment * alignment
 }
 

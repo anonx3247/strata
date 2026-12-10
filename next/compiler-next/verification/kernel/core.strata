@@ -73,6 +73,7 @@ pub type KernelError =
   }
   | NotAType { pub statement: Term }
   | OutOfFuel
+  | TooManyCases { pub first: usize }
 
 /// One constructor of a new inductive type: its fields' types, each in the context of the group's parameters and the fields before it.
 pub type ConstructorDeclaration = { pub fields: []Term }
@@ -296,12 +297,13 @@ pub fn lambdas(domains: []Term, body: Term) -> Term {
 }
 
 /// `head` applied to the `count` variables `offset + count - 1` down to `offset`.
-fn applied_to_variables(head: Term, count, offset: usize) -> Term {
+fn applied_to_variables(head: Term, count, offset: usize) -> Term
+  requires offset.to_int() + count.to_int() <= 18446744073709551616 {
   mut result := head
   for position in 0..count {
     result = Apply {
       function: result,
-      argument: Variable(offset + count - 1 - position),
+      argument: Variable(offset + (count - 1 - position)),
     }
   }
   result
@@ -700,10 +702,14 @@ fn recursor_statement(
 fn case_position(
   environment: Environment,
   first, member, index: usize,
-) -> usize ! KernelError {
+) -> usize ! KernelError
+  requires first.to_int() + member.to_int() <= 18446744073709551616 {
   mut position := index
   for earlier in 0..member {
     entry := inductive_entry(environment, id: first + earlier)!
+    if entry.constructors.len() > 18446744073709551615 - position {
+      return TooManyCases { first }
+    }
     position += entry.constructors.len()
   }
   position
@@ -713,7 +719,8 @@ fn case_position(
 fn case_count(
   environment: Environment,
   first, size: usize,
-) -> usize ! KernelError {
+) -> usize ! KernelError
+  requires first.to_int() + size.to_int() <= 18446744073709551616 {
   case_position(environment, first, member: size, index: 0)
 }
 

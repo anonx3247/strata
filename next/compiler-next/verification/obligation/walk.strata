@@ -1236,6 +1236,12 @@ fn type_claims(
       claims = type_claims(mut walk, mut frame, type_: base, start, value)
       if start is Some {
         kept := frame.subject
+        kept_facts := frame.facts
+        for claim in claims {
+          stamp := frame.stamp
+          take_fact(mut walk, mut frame, origin: claim.0, stamp, term: claim.1)
+        }
+        taken := frame.facts.len()
         frame.subject = value
         term := eval(
           mut walk,
@@ -1244,6 +1250,13 @@ fn type_claims(
           start: past(start, count: size(ExpressionNode(base))),
         )
         frame.subject = kept
+        mut restored := kept_facts
+        mut index_ := taken
+        while index_ < frame.facts.len() {
+          mut restored.push(frame.facts[index_])
+          index_ += 1
+        }
+        frame.facts = restored
         mut claims.push(
           (
             origin_at(frame, node: node_at(expression: type_, start)),

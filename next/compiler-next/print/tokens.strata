@@ -109,7 +109,7 @@ fn forces_space(source: String, tokens: []Token, index: usize) -> Bool {
 /// a space before it. After a `.` a number is digits only, so the integer
 /// that follows one (`t.0.1`) starts no decimal.
 fn reads_as_fraction(tokens: []Token, index: usize) -> Bool {
-  if index < 1 || index + 1 >= tokens.len() {
+  if index < 1 || index >= tokens.len() || index + 1 >= tokens.len() {
     return false
   }
   if tokens[index].kind != Punctuation(MarkDot) {

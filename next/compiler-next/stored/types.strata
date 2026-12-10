@@ -757,7 +757,7 @@ pub fn structural_id(
 
 /// The word the 4 bytes at an offset of a digest spell, the first the
 /// highest.
-fn four_bytes(_digest: []u8, offset: usize) -> u32 {
+fn four_bytes(_digest: []u8, offset: usize where it <= 4) -> u32 {
   mut value: u32 = 0
   for index in offset..offset + 4 {
     byte := _digest.get(index) or 0

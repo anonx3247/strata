@@ -1,0 +1,10 @@
+/// Whether a byte is an ASCII decimal digit.
+fn is_digit(_byte: u8) -> Bool {
+  _byte >= 48 && _byte <= 57
+}
+
+/// The value of an ASCII decimal digit: its refinement calls `is_digit`, whose `u8` parameter the refined byte must fit.
+pub fn digit_value(_byte: u8 where is_digit(it)) -> Int
+  ensures it >= 0 && it < 10 {
+  Int(_byte) - 48
+}

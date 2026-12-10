@@ -58,6 +58,7 @@ use verification.kernel.core.{
   FieldTooLarge,
   NotAType,
   OutOfFuel,
+  TooManyCases,
   Environment,
   InductiveGroup,
   InductiveDeclaration,
@@ -381,6 +382,7 @@ pub fn explain(library: Library, error: KernelError) -> String {
     FieldTooLarge { member, constructor, field } => f"field {field} of constructor {constructor} of type {member} is in a larger universe than its type",
     NotAType { statement } => f"`{show(library, scope_: [], term: statement)}` is not a type or a family of types",
     OutOfFuel => "the check ran out of steps",
+    TooManyCases { first } => f"the recursors of the group starting at {first} take more cases than a `usize` counts",
   }
 }
 
