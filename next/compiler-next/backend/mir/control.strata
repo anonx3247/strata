@@ -1,0 +1,364 @@
+//! Control flow made simpler, in the mid-level IR, after counting: a branch on a constant becomes a jump, a jump to a block that only jumps goes to that block's target, a block jumped to from one block alone joins it, and a block nothing reaches is left out. What LLVM's `simplifycfg` would do, done before the text is written.
+
+use backend.mir.{
+  Program,
+  Routine,
+  BasicBlock,
+  Terminator,
+  ValueIndex,
+  BlockIndex,
+  Comparison,
+  Jump,
+  Branch,
+  Drop,
+  Unreachable,
+  IntegerConstant,
+  Compare,
+  Equal,
+  NotEqual,
+  LessSigned,
+  LessOrEqualSigned,
+  LessUnsigned,
+  LessOrEqualUnsigned,
+  successors,
+  well_formed,
+}
+use backend.mir.stages.{Stage, at_stage}
+use backend.mir.model.{World, Counts, run, agree}
+
+/// A program with the control flow of each routine made simpler (`simplified_routine`).
+pub fn simplified_control(program: Program) -> Program {
+  mut simplified := program
+  simplified.functions = [simplified_routine(
+    routine,
+  ) for routine in program.functions]
+  simplified
+}
+
+/// A routine with its constant branches folded, its jumps taken past blocks that only jump, the blocks jumped to from one block alone joined to it, and no block nothing reaches. The first block stays the first.
+pub fn simplified_routine(routine: Routine) -> Routine {
+  unreached_removed(
+    routine: single_jumps_joined(
+      routine: unreached_removed(
+        routine: jumps_past_empty(routine: constant_branches_folded(routine)),
+      ),
+    ),
+  )
+}
+
+/// A routine whose branches on a condition its block computes from two constants are jumps to the side the condition takes, and whose branches to one block on both sides are jumps to it.
+pub fn constant_branches_folded(routine: Routine) -> Routine {
+  mut folded := routine
+  folded.blocks = [BasicBlock {
+    instructions: block.instructions,
+    end: folded_end(block),
+  } for block in routine.blocks]
+  folded
+}
+
+/// The comparison of two integer constants, when it does not depend on the width of a word: both fit a signed word, and an unsigned comparison is of two that are not negative.
+pub fn compared_constants(comparison: Comparison, left, right: Int) -> Bool? {
+  smallest := -9223372036854775808
+  largest := 9223372036854775807
+  if left < smallest || left > largest || right < smallest || right > largest {
+    return None
+  }
+  match comparison {
+    Equal => left == right,
+    NotEqual => left != right,
+    LessSigned => left < right,
+    LessOrEqualSigned => left <= right,
+    LessUnsigned => if left >= 0 && right >= 0 {
+      left < right
+    } else {
+      None
+    },
+    LessOrEqualUnsigned => if left >= 0 && right >= 0 {
+      left <= right
+    } else {
+      None
+    },
+    _ => None,
+  }
+}
+
+/// A routine whose jumps and branches go past the blocks that hold no instruction and only jump: to the block where such a chain ends (a chain that comes back to itself is left as it is).
+pub fn jumps_past_empty(routine: Routine) -> Routine {
+  mut past := routine
+  past.blocks = [BasicBlock {
+    instructions: block.instructions,
+    end: end_past_empty(routine, end: block.end),
+  } for block in routine.blocks]
+  past
+}
+
+/// A routine with each block jumped to from one other block alone, not the first, joined to the end of that block: when both are counted or both uncounted, and the first ends with no `Drop` before an instruction of the second that is no `Drop`. The joined blocks are left unreached.
+pub fn single_jumps_joined(routine: Routine) -> Routine {
+  arriving := arrivals(routine)
+  mut blocks := routine.blocks
+  mut joined: Set[usize] = Set {}
+  mut index: usize = 0
+  while index < blocks.len() {
+    if !joined.contains(index) {
+      mut going := true
+      while going {
+        going = false
+        first := blocks.get(index) or BasicBlock {
+          instructions: [],
+          end: Unreachable,
+        }
+        match first.end {
+          Jump(target) => {
+            next := target.value
+            second := blocks.get(next) or BasicBlock {
+              instructions: [],
+              end: Unreachable,
+            }
+            if next != 0
+              && next != index
+              && !joined.contains(next)
+              && (arriving.get(next) or 0) == 1
+              && routine.uncounted.contains(index)
+                == routine.uncounted.contains(next)
+              && (!holds_drop(block: first) || only_drops(block: second)) {
+              blocks[index] = BasicBlock {
+                instructions: first.instructions + second.instructions,
+                end: second.end,
+              }
+              mut joined.insert(next)
+              going = true
+            }
+          },
+          _ => {},
+        }
+      }
+    }
+    index += 1
+  }
+  mut result := routine
+  result.blocks = blocks
+  result
+}
+
+/// A routine without the blocks no path from its first block reaches, the others in their order, its jumps and its uncounted blocks renumbered.
+pub fn unreached_removed(routine: Routine) -> Routine {
+  reached := reached_blocks(routine)
+  mut renumbered: Dict[usize, usize] = Dict {}
+  mut count: usize = 0
+  mut index: usize = 0
+  for _ in routine.blocks {
+    if reached.contains(index) {
+      mut renumbered.insert(key: index, value: count)
+      count += 1
+    }
+    index += 1
+  }
+  if count == routine.blocks.len() {
+    return routine
+  }
+  mut blocks: []BasicBlock = []
+  mut uncounted: Set[usize] = Set {}
+  index = 0
+  for block in routine.blocks {
+    if reached.contains(index) {
+      if routine.uncounted.contains(index) {
+        mut uncounted.insert(renumbered.get(index) or 0)
+      }
+      mut blocks.push(
+        BasicBlock {
+          instructions: block.instructions,
+          end: renumbered_end(renumbered, end: block.end),
+        },
+      )
+    }
+    index += 1
+  }
+  mut result := routine
+  result.blocks = blocks
+  result.uncounted = uncounted
+  result
+}
+
+/// Whether every block of a routine is reached from its first.
+pub fn all_reached(routine: Routine) -> Bool {
+  reached_blocks(routine).len() == routine.blocks.len()
+}
+
+/// A block's end with a branch on a condition the block computes from two constants made the jump it takes, and a branch with both sides one block made a jump to it.
+fn folded_end(block: BasicBlock) -> Terminator {
+  match block.end {
+    Branch { condition, then, otherwise } => {
+      if then == otherwise {
+        return Jump(then)
+      }
+      match constant_condition(block, condition) {
+        Some(true) => Jump(then),
+        Some(false) => Jump(otherwise),
+        None => block.end,
+      }
+    },
+    _ => block.end,
+  }
+}
+
+/// The bit a block's instruction defining `condition` gives when it compares two constants the block defines.
+fn constant_condition(block: BasicBlock, condition: ValueIndex) -> Bool? {
+  mut constants: Dict[ValueIndex, Int] = Dict {}
+  for instruction in block.instructions {
+    match instruction.operation {
+      IntegerConstant(number) => {
+        mut constants.insert(key: instruction.defines, value: number)
+      },
+      Compare { comparison, left, right } => if instruction.defines
+        == condition {
+        match (constants.get(left), constants.get(right)) {
+          (Some(first), Some(second)) => return compared_constants(
+            comparison,
+            left: first,
+            right: second,
+          ),
+          _ => return None,
+        }
+      },
+      _ => {},
+    }
+  }
+  None
+}
+
+/// The block where a chain of blocks that hold no instruction and only jump, from `block`, ends; `block` when the chain comes back to a block it passed.
+fn past_empty(routine: Routine, block: BlockIndex) -> BlockIndex {
+  mut at := block
+  mut passed: Set[usize] = Set {}
+  loop {
+    mut passed.insert(at.value)
+    match routine.blocks.get(at.value) {
+      Some(found) => if found.instructions.len() == 0 {
+        match found.end {
+          Jump(next) => {
+            if passed.contains(next.value) {
+              return block
+            }
+            at = next
+          },
+          _ => return at,
+        }
+      } else {
+        return at
+      },
+      None => return at,
+    }
+  }
+  at
+}
+
+/// A block's end with each block it goes to taken past the blocks that only jump, a branch to one block on both sides made a jump.
+fn end_past_empty(routine: Routine, end: Terminator) -> Terminator {
+  match end {
+    Jump(target) => Jump(past_empty(routine, block: target)),
+    Branch { condition, then, otherwise } => {
+      first := past_empty(routine, block: then)
+      second := past_empty(routine, block: otherwise)
+      if first == second {
+        Jump(first)
+      } else {
+        Branch { condition, then: first, otherwise: second }
+      }
+    },
+    _ => end,
+  }
+}
+
+/// How many block ends go to each block (a branch to one block on both sides counted twice), by the block's index; the first block also counted once for the routine's start.
+fn arrivals(routine: Routine) -> Dict[usize, Int] {
+  mut arriving: Dict[usize, Int] = Dict {}
+  mut arriving.insert(key: 0, value: 1)
+  for block in routine.blocks {
+    for target in successors(block.end) {
+      now := (arriving.get(target.value) or 0) + 1
+      mut arriving.insert(key: target.value, value: now)
+    }
+  }
+  arriving
+}
+
+/// Whether a block holds a `Drop`.
+fn holds_drop(block: BasicBlock) -> Bool {
+  block.instructions.any(instruction -> instruction.operation is Drop)
+}
+
+/// Whether every instruction of a block is a `Drop`.
+fn only_drops(block: BasicBlock) -> Bool {
+  block.instructions.all(instruction -> instruction.operation is Drop)
+}
+
+/// The indexes of the blocks a path from a routine's first block reaches.
+fn reached_blocks(routine: Routine) -> Set[usize] {
+  mut reached: Set[usize] = Set {}
+  if routine.blocks.len() == 0 {
+    return reached
+  }
+  mut waiting: []usize = [0]
+  mut reached.insert(0)
+  while waiting.len() > 0 {
+    at := mut waiting.pop() or 0
+    match routine.blocks.get(at) {
+      Some(block) => {
+        for target in successors(block.end) {
+          if !reached.contains(target.value) {
+            mut reached.insert(target.value)
+            mut waiting.push(target.value)
+          }
+        }
+      },
+      None => {},
+    }
+  }
+  reached
+}
+
+/// A block's end with the blocks it goes to renumbered.
+fn renumbered_end(
+  renumbered: Dict[usize, usize],
+  end: Terminator,
+) -> Terminator {
+  match end {
+    Jump(target) => Jump(BlockIndex(renumbered.get(target.value) or 0)),
+    Branch { condition, then, otherwise } => Branch {
+      condition,
+      then: BlockIndex(renumbered.get(then.value) or 0),
+      otherwise: BlockIndex(renumbered.get(otherwise.value) or 0),
+    },
+    _ => end,
+  }
+}
+
+/// Simplifying the control flow changes no result: a run of the simplified program and a run of the program agree, counts followed or not.
+law simplifying_keeps_results(
+  program: Program,
+  world: World,
+  counts: Counts,
+  steps: Int where it >= 0,
+)
+  holds agree(
+    first: run(program: simplified_control(program), world, counts, steps),
+    second: run(program, world, counts, steps),
+  )
+  by ?proof_of_simplifying_keeps_results
+
+/// Simplifying keeps a program well formed.
+law simplifying_keeps_well_formed(program: Program)
+  requires well_formed(program)
+  holds well_formed(simplified_control(program))
+  by ?proof_of_simplifying_keeps_well_formed
+
+/// Simplifying adds no instruction, so it keeps a program at its stage.
+law simplifying_keeps_stage(program: Program, stage: Stage)
+  requires at_stage(program, stage)
+  holds at_stage(program: simplified_control(program), stage)
+  by ?proof_of_simplifying_keeps_stage
+
+/// A simplified routine has no block nothing reaches.
+law simplified_all_reached(routine: Routine)
+  holds all_reached(routine: simplified_routine(routine))
+  by ?proof_of_simplified_all_reached
