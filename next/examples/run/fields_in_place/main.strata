@@ -1,0 +1,44 @@
+//! A field of a record a `mut` parameter holds is changed where it is (SPEC.md 10.1): a record held twice keeps its other holder's lists unchanged, in a list, in an arena's result and in a loop.
+
+use std.io.Console
+
+type Table = { items: []s64, names: []String }
+
+fn grow(mut _table: Table, value: s64) {
+  mut _table.items.push(value)
+  mut _table.names.push(f"n{value}")
+}
+
+fn grown(_table: Table, rounds: s64) -> Table {
+  mut made := _table
+  mut at: s64 = 0
+  while at < rounds {
+    grow(mut made, value: at)
+    at += 1
+  }
+  made
+}
+
+fn main(cap console: Console) {
+  first := Table { items: [1, 2], names: ["a"] }
+  mut second := first
+  grow(mut second, value: 3)
+  console.print(f"{first.items} {first.names} {second.items} {second.names}")
+  mut tables := [first, second]
+  mut kept := tables
+  match tables.get(0) {
+    Some(table) => {
+      mut changed := table
+      grow(mut changed, value: 9)
+      console.print(f"{changed.items} {table.items}")
+    },
+    None => {},
+  }
+  mut kept.push(first)
+  console.print(f"{tables.len()} {kept.len()}")
+  result := arena (first) {
+    grown(first, rounds: 3)
+  }
+  console.print(f"{result.items} {first.items}")
+  console.print(f"{grown(second, rounds: 2).items} {second.items}")
+}

@@ -4770,6 +4770,10 @@ fn place_word(mut l: Lowering, mut f: Frame, place: Expression) -> PlaceWord {
     FieldAccess { record, field } => {
       slot := field_place(mut l, record, field)
       if slot.inline {
+        match field_of_lent_record(mut f, record, slot) {
+          Some(address) => return AtAddress { address, offset: 0 },
+          None => {},
+        }
         return InRecordValue { record, slot }
       }
       match unique_block(mut l, mut f, place: record) {
@@ -4796,6 +4800,34 @@ fn place_word(mut l: Lowering, mut f: Frame, place: Expression) -> PlaceWord {
       )
       NoPlace
     },
+  }
+}
+
+/// The address of a whole-word field of a record held inline in a `mut` parameter's place: the field is changed where it is, so its value is never held twice while a callee changes it.
+fn field_of_lent_record(
+  mut f: Frame,
+  record: Expression,
+  slot: FieldSlot,
+) -> ValueIndex? {
+  if slot.width < 64 || slot.aggregate {
+    return None
+  }
+  match record.form {
+    Local { binder } => match f.variables.get(binder) {
+      Some(AddressVariable { slot: place }) => {
+        address := word(b: mut f.builder, operation: ReadSlot(place))
+        if slot.word == 1 {
+          address
+        } else {
+          word(
+            b: mut f.builder,
+            operation: PartAddress { block: address, offset: slot.word - 1 },
+          )
+        }
+      },
+      _ => None,
+    },
+    _ => None,
   }
 }
 
