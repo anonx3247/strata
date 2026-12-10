@@ -164,7 +164,7 @@ fn put(address: s64 where it != 0, offset: s64 where it >= 0, value: s64) {
 }
 
 /// Writes `count` zero words from `address`.
-fn zero_words(address: s64 where it != 0, count: s64) {
+fn zero_words(address: s64 where it != 0, count: s64 where it >= 0) {
   mut at: s64 = 0
   while at < count
     invariant at >= 0 {

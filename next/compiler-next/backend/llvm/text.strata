@@ -716,6 +716,43 @@ fn end_line(names: []String, end: Terminator, result: ValueType) -> String {
   }
 }
 
+/// The attribute that makes LLVM inline every call of a routine of the fast paths of core's page allocator and of the word loads and stores they make, whatever their size (`always_inlined`); "" for any other routine.
+fn inline_mark(_name: String) -> String {
+  if always_inlined(_name) {
+    " alwaysinline"
+  } else {
+    ""
+  }
+}
+
+/// The routines inlined at every call: core's word loads and stores, and the steps of core.pages that each allocation and free runs. A table, while one module needs it.
+fn always_inlined(_name: String) -> Bool {
+  routine := match _name.split("#").first() {
+    Some(head) => head,
+    None => _name,
+  }
+  [
+    "core:runtime.runtime_load",
+    "core:runtime.runtime_store",
+    "core:runtime.runtime_load_byte",
+    "core:runtime.runtime_store_byte",
+    "core:pages.get",
+    "core:pages.put",
+    "core:pages.zero_words",
+    "core:pages.page_of",
+    "core:pages.class_of",
+    "core:pages.class_stride",
+    "core:pages.peak_noted",
+    "core:pages.running_heap",
+    "core:pages.list_push",
+    "core:pages.list_remove",
+    "core:pages.small_slot",
+    "core:pages.allocate_in",
+    "core:pages.free_from",
+    "core:pages.slot_freed",
+  ].contains(routine)
+}
+
 /// The LLVM lines of a function: its slots, then each block. A function that calls another keeps a frame record, so that a panic and the deadlock report can name the calls that led to a place.
 fn function_lines(
   signatures: Dict[String, Signature],
@@ -730,7 +767,7 @@ fn function_lines(
   }
   put_line(
     mut out,
-    line: f"define {type_text(function.result)} {global_name(function.name)}({join(parts: parameters, separator: ", ")}) \"frame-pointer\"=\"non-leaf\" \{",
+    line: f"define {type_text(function.result)} {global_name(function.name)}({join(parts: parameters, separator: ", ")}) \"frame-pointer\"=\"non-leaf\"{inline_mark(function.name)} \{",
   )
   put_line(mut out, line: "entry:")
   for slot in 0..function.slots {
@@ -868,7 +905,7 @@ fn fixed_symbols() -> []String {
   ["strata_start", "strata_dup", "strata_attend"]
 }
 
-/// The runtime's word and byte loads and stores (`strata_load`, `strata_store`, `strata_load_byte`, `strata_store_byte`) as LLVM definitions of the module's own, always inlined, in place of calls of the runtime's C functions of the same meaning; and core's atomic word operations (`strata_atomic_…`), which have no C function: each is one LLVM instruction, sequentially consistent.
+/// The runtime's word and byte loads and stores (`strata_load`, `strata_store`, `strata_load_byte`, `strata_store_byte`) and `strata_store_zeros` (zero words, `llvm.memset`) as LLVM definitions of the module's own, always inlined, in place of calls of the runtime's C functions of the same meaning; and core's atomic word operations (`strata_atomic_…`), which have no C function: each is one LLVM instruction, sequentially consistent.
 fn memory_access_lines(_name: String) -> ([]String)? {
   head := f"define internal i64 {global_name(_name)}"
   pointer := "  %a = inttoptr i64 %address to ptr"
@@ -941,6 +978,19 @@ fn memory_access_lines(_name: String) -> ([]String)? {
         "  %r = cmpxchg ptr %p, i64 %expected, i64 %replacement seq_cst seq_cst",
         "  %v = extractvalue { i64, i1 } %r, 0",
         "  ret i64 %v",
+        "}",
+      ],
+    )
+  }
+  if _name == "strata_store_zeros" {
+    return Some(
+      [
+        head + "(i64 %address, i64 %offset, i64 %count) alwaysinline {",
+        pointer,
+        word_place,
+        "  %n = shl i64 %count, 3",
+        "  call void @llvm.memset.p0.i64(ptr %p, i8 0, i64 %n, i1 false)",
+        "  ret i64 0",
         "}",
       ],
     )
