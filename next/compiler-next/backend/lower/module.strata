@@ -1895,12 +1895,16 @@ fn inline_array_length(
 }
 
 /// The words a list takes when it is held in place, its buffer then its length (SPEC.md 10.2): 2, unless a sum, a generic type, a tuple, a function or C holds lists of its item type (`boxed`); 0 for any other type.
-fn inline_list_words(l: Lowering, type_: Expression) -> usize where it <= inline_limit() {
+fn inline_list_words(
+  l: Lowering,
+  type_: Expression,
+) -> usize where it <= inline_limit() {
   if !is_core(l, type_, module: "collections", name: "List") {
     return 0
   }
-  item := type_arguments(without_names(index: l.index, type_: type_)).get(0)
-    or unknown_type()
+  item := type_arguments(without_names(index: l.index, type_)).get(
+    0,
+  ) or unknown_type()
   if l.boxed.contains(list_key(l, item)) {
     return 0
   }
@@ -1922,7 +1926,8 @@ fn list_key(l: Lowering, item: Expression) -> String {
         _ => false,
       }
       if a_sum {
-        return "list of a sum of " + module_text(key_module(index: l.index, key))
+        return "list of a sum of "
+          + module_text(key_module(index: l.index, key))
       }
     },
     None => {},
@@ -2152,13 +2157,16 @@ fn note_tagged(mut l: Lowering, type_: Expression) {
   }
     && inline_array_length(l, type_: plain) + inline_list_words(l, type_: plain)
       > 0 {
-    mut l.confused.insert(
-      if is_core(l, type_: plain, module: "collections", name: "List") {
-        list_key(l, item: type_arguments(plain).get(0) or unknown_type())
-      } else {
-        type_key(plain, table: l.index.table)
-      },
-    )
+    mut l.confused.insert(if is_core(
+      l,
+      type_: plain,
+      module: "collections",
+      name: "List",
+    ) {
+      list_key(l, item: type_arguments(plain).get(0) or unknown_type())
+    } else {
+      type_key(plain, table: l.index.table)
+    })
     return
   }
   if inline_record(l, type_) {
@@ -2657,7 +2665,7 @@ fn shared_class(
       "b"
     }
   }
-  Some(class)
+  class
 }
 
 /// Calls the C function `symbol` with the words `values`; through a helper thread when it `waits` (SPEC.md 9.13), the arguments in a block the caller holds meanwhile.

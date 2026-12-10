@@ -1,0 +1,33 @@
+//! Lists held in place as two words (buffer, length) where no generic holder needs them, and boxed where one does: a record of lists, lists returned and grown, a list of records holding lists, and an optional list.
+
+use std.io.Console
+
+type Row = { name: String, cells: []s64 }
+
+fn grown(cells: []s64, extra: s64) -> []s64 {
+  mut made := cells
+  mut made.push(extra)
+  made
+}
+
+fn total(rows: []Row) -> s64 {
+  mut sum: s64 = 0
+  for row in rows {
+    for cell in row.cells {
+      sum += cell
+    }
+  }
+  sum
+}
+
+fn main(cap console: Console) {
+  first := Row { name: "a", cells: [1, 2] }
+  second := Row { name: "b", cells: grown(cells: first.cells, extra: 3) }
+  rows := [first, second]
+  maybe: ([][]u8)? = Some([[1], [2, 3]])
+  depth := match maybe {
+    Some(lists) => lists.len(),
+    None => 0,
+  }
+  console.print(f"{rows.len()} {second.cells} {total(rows)} {depth}")
+}
