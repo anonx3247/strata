@@ -8,7 +8,7 @@ use std.fs.Files
 use std.process.Process
 use syntax.tree.{
   Module,
-  Key,
+  Id,
   Definition,
   Function,
   Extern,
@@ -150,7 +150,7 @@ pub fn run_view(
 /// method of that name (`Shape.Circle`, `Money.add`).
 pub fn selected_in(
   member: PackageModule,
-  world: Dict[Key, String],
+  world: Dict[Id, String],
   selector, prefix: String,
 ) -> []Definition {
   wanted := if selector.starts_with(prefix) {
@@ -264,7 +264,7 @@ fn show_module(
   kinds: []String,
   settings: Settings,
   json, indented: Bool,
-  pure_keys: []Key,
+  pure_keys: []Id,
   cap console: Console,
 ) {
   if level >= 2 && kinds.len() == 0 && !json {
@@ -301,12 +301,12 @@ fn show_module(
 fn show_definition(
   program: []Package,
   member: PackageModule,
-  world: Dict[Key, String],
+  world: Dict[Id, String],
   definition: Definition,
   level: Int,
   settings: Settings,
   json, indented: Bool,
-  pure_keys: []Key,
+  pure_keys: []Id,
   cap console: Console,
 ) {
   name := definition_place(
@@ -316,8 +316,7 @@ fn show_definition(
     definition,
   )
   kind := kind_of(definition)
-  is_pure := kind == "fn"
-    && pure_keys.contains(Key { module: member.path, id: definition.id })
+  is_pure := kind == "fn" && pure_keys.contains(definition.id)
   text := if level <= 0 {
     ""
   } else if level == 1 {

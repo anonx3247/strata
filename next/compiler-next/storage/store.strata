@@ -29,8 +29,20 @@ pub fn read_files(
   package := name_of(folder, name, cap disk)!
   settle_journal(folder, cap disk)!
   mut files := PackageFiles { name: package, folder, texts: [] }
-  read_folder(folder, inside: [], depth: 16, mut files, cap disk)!
+  read_folder(folder, inside: [], depth: 16, texts: true, mut files, cap disk)!
   files
+}
+
+/// The paths of the modules of the package in `folder`, its files listed and not read.
+pub fn module_paths(
+  folder: String,
+  name: String?,
+  cap disk: Files,
+) -> []ModulePath ! String {
+  package := name_of(folder, name, cap disk)!
+  mut files := PackageFiles { name: package, folder, texts: [] }
+  read_folder(folder, inside: [], depth: 16, texts: false, mut files, cap disk)!
+  [text.path for text in files.texts]
 }
 
 /// Whether the package in `folder` names foreign libraries (`[foreign]` in its strata.toml): its folder `c_bindings` then holds their C bindings, each compiled into its library's binding and not on its own (SPEC.md 11.2).
@@ -40,11 +52,12 @@ fn holds_c_bindings(folder: String, cap disk: Files) -> Bool {
 }
 
 /// Adds the modules of the files under `folder`, whose path in the package
-/// is `inside`. `depth` bounds how deep folders are read.
+/// is `inside`, each file's text read when `texts`. `depth` bounds how deep folders are read.
 fn read_folder(
   folder: String,
   inside: []String,
   depth: Int,
+  texts: Bool,
   mut files: PackageFiles,
   cap disk: Files,
 ) -> () ! String {
@@ -70,6 +83,7 @@ fn read_folder(
           folder: file,
           inside: inside + [name],
           depth: depth - 1,
+          texts,
           mut files,
           cap disk,
         )!
@@ -82,6 +96,12 @@ fn read_folder(
           stem: name.slice(from: 0, to: name.byte_len() - 7),
         ),
       )
+      if !texts {
+        mut files.texts.push(
+          SourceModule { path, folder: inside, file, text: "" },
+        )
+        continue
+      }
       match disk.read(file) {
         Ok(text) => mut files.texts.push(
           SourceModule { path, folder: inside, file, text },

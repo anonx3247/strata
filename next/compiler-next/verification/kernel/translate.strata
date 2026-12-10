@@ -1,12 +1,12 @@
 //! The translation from the stored tree to the kernel (SPEC.md section 8.5): type definitions to inductive types, terminating functions to definitions through recursors, laws to statements, written proofs to the kernel's steps. Untrusted: every type, definition and proof it makes is checked by `kernel_core` as it is added, and a law is proven only when `kernel_core.prove` gives its theorem.
 
 use syntax.tree.{
+  Modules,
   SelfValue,
   node_index,
   Move,
   Module,
   ModulePath,
-  Key,
   Id,
   NodeKey,
   Definition,
@@ -106,6 +106,7 @@ use syntax.walk.{
   size,
 }
 use stored.index.{
+  key_module,
   Index,
   FunctionEntry,
   ImplEntry,
@@ -202,9 +203,9 @@ pub type Translator = {
   /// The library names of the types whose `==` is not the kernel's equality: a type with its own `Eq`, a type taken with no definition (a float, a dict), and every type that holds one.
   unequal: []String,
   /// The definitions read for what is being translated now.
-  reading: []Key,
+  reading: []Id,
   /// For each function, law and type translated, by `function:KEY`, `law:NAME` or `type:KEY`: the definitions read for it, those of everything it uses among them.
-  read_for: Dict[String, []Key],
+  read_for: Dict[String, []Id],
   /// The laws whose proof calls the law itself at a value that is no field of a matched parameter: proven by strong induction over one of their integer parameters.
   integer_recursive: []String,
 }
@@ -258,7 +259,7 @@ pub fn translator_for(_packages: []Package) -> Translator ! ProofError {
   match core_key(index, module: "types", name: "Bool") {
     Some(key) => {
       mut types.insert(
-        key: key_text(key),
+        key: key_text(key, table: index.table),
         value: TypeInfo {
           name: "Bool",
           constructors: [
@@ -280,8 +281,11 @@ pub fn translator_for(_packages: []Package) -> Translator ! ProofError {
       match core_key(index, module: "types", name: "True") {
         Some(member) => {
           mut members.insert(
-            key: key_text(member),
-            value: MemberInfo { owner: key_text(key), position: 0 },
+            key: key_text(member, table: index.table),
+            value: MemberInfo {
+              owner: key_text(key, table: index.table),
+              position: 0,
+            },
           )
         },
         None => {},
@@ -289,8 +293,11 @@ pub fn translator_for(_packages: []Package) -> Translator ! ProofError {
       match core_key(index, module: "types", name: "False") {
         Some(member) => {
           mut members.insert(
-            key: key_text(member),
-            value: MemberInfo { owner: key_text(key), position: 1 },
+            key: key_text(member, table: index.table),
+            value: MemberInfo {
+              owner: key_text(key, table: index.table),
+              position: 1,
+            },
           )
         },
         None => {},
@@ -301,7 +308,7 @@ pub fn translator_for(_packages: []Package) -> Translator ! ProofError {
   match core_key(index, module: "collections", name: "List") {
     Some(key) => {
       mut types.insert(
-        key: key_text(key),
+        key: key_text(key, table: index.table),
         value: TypeInfo {
           name: "List",
           constructors: [
@@ -344,12 +351,14 @@ pub fn translator_for(_packages: []Package) -> Translator ! ProofError {
   }
 }
 
-fn qualified(t: Translator, key: Key) -> String {
-  module_text(key.module) + "." + name_of(index: t.index, key)
+fn qualified(t: Translator, key: Id) -> String {
+  module_text(key_module(index: t.index, key))
+    + "."
+    + name_of(index: t.index, key)
 }
 
 /// Whether a type outside core has a written impl of core's `Eq`: its `==` is that impl, not the structural one.
-fn has_own_equality(t: Translator, key: Key) -> Bool {
+fn has_own_equality(t: Translator, key: Id) -> Bool {
   contract_ := core_key(index: t.index, module: "ops", name: "Eq") or {
     return false
   }
@@ -371,7 +380,7 @@ fn equality_differs(t: Translator, term: NamedTerm) -> Bool {
 fn note_equality(
   mut t: Translator,
   names: []String,
-  keys: []Key,
+  keys: []Id,
   fields: []NamedTerm,
 ) {
   own := keys.any(key -> has_own_equality(t, key))
@@ -385,21 +394,21 @@ fn note_equality(
 }
 
 /// Records that the definition `key` is read for what is being translated now.
-fn note_read(mut t: Translator, key: Key) {
+fn note_read(mut t: Translator, key: Id) {
   if !t.reading.contains(key) {
     mut t.reading.push(key)
   }
 }
 
 /// Starts reading for one function, law or type: what was read so far, to give back to `end_reading`.
-fn begin_reading(mut t: Translator) -> []Key {
+fn begin_reading(mut t: Translator) -> []Id {
   outer := t.reading
   t.reading = []
   outer
 }
 
 /// Ends reading for `item`: what was read since `begin_reading` is kept as what `item` reads when it was made here (`made`), and what the item reads joins what was read before (`outer`). A type made with others of its group reads what they read.
-fn end_reading(mut t: Translator, item: String, outer: []Key, made: Bool) {
+fn end_reading(mut t: Translator, item: String, outer: []Id, made: Bool) {
   mine := t.reading
   if made && !t.read_for.contains(item) {
     mut t.read_for.insert(key: item, value: mine)
@@ -421,14 +430,14 @@ fn end_reading(mut t: Translator, item: String, outer: []Key, made: Bool) {
 }
 
 /// The definitions the kernel read to prove the law `key`: the law, and every function, type, contract, impl and law its statement and proof reach. Empty for a law not proven here.
-pub fn read_for_law(t: Translator, key: Key) -> []Key {
-  t.read_for.get("law:" + key_text(key)) or []
+pub fn read_for_law(t: Translator, key: Id) -> []Id {
+  t.read_for.get("law:" + key_text(key, table: t.index.table)) or []
 }
 
-fn top_definition(t: Translator, key: Key) -> (Module, Definition)? {
-  module := t.index.modules.get(module_text(key.module))?
+fn top_definition(t: Translator, key: Id) -> (Module, Definition)? {
+  module := t.index.modules.get(module_text(key_module(index: t.index, key)))?
   for definition in module.definitions {
-    if definition.id == key.id {
+    if definition.id == key {
       return (module, definition)
     }
   }
@@ -436,9 +445,11 @@ fn top_definition(t: Translator, key: Key) -> (Module, Definition)? {
 }
 
 /// The name a field was declared with.
-fn field_name(t: Translator, field: Key) -> String {
-  match t.index.modules.get(module_text(field.module)) {
-    Some(module) => module.names.get(field.id) or name_of(
+fn field_name(t: Translator, field: Id) -> String {
+  match t.index.modules.get(
+    module_text(key_module(index: t.index, key: field)),
+  ) {
+    Some(module) => module.names.get(field) or name_of(
       index: t.index,
       key: field,
     ),
@@ -486,15 +497,21 @@ fn machine_range(_name: String) -> (Int, Int)? {
 }
 
 /// The kernel type a named type stands for, made on the way when it is new. A type that can't be made is a type about which nothing is known.
-fn named_type(mut t: Translator, key: Key) -> NamedTerm ! ProofError {
+fn named_type(mut t: Translator, key: Id) -> NamedTerm ! ProofError {
   outer := begin_reading(mut t)
   note_read(mut t, key)
   result := named_type_read(mut t, key)
-  end_reading(mut t, item: "type:" + key_text(key), outer, made: result is Ok)
+  key_table := t.index.table
+  end_reading(
+    mut t,
+    item: "type:" + key_text(key, table: key_table),
+    outer,
+    made: result is Ok,
+  )
   result
 }
 
-fn named_type_read(mut t: Translator, key: Key) -> NamedTerm ! ProofError {
+fn named_type_read(mut t: Translator, key: Id) -> NamedTerm ! ProofError {
   match named_type_made(mut t, key) {
     Ok(term) => term,
     Err(error) => {
@@ -524,7 +541,7 @@ fn named_type_read(mut t: Translator, key: Key) -> NamedTerm ! ProofError {
       library := with_declaration(library: t.library, name, statement)!
       t.library = library
       mut t.types.insert(
-        key: key_text(key),
+        key: key_text(key, table: t.index.table),
         value: TypeInfo { name, constructors: [] },
       )
       mut t.unequal.push(name)
@@ -533,7 +550,7 @@ fn named_type_read(mut t: Translator, key: Key) -> NamedTerm ! ProofError {
   }
 }
 
-fn named_type_made(mut t: Translator, key: Key) -> NamedTerm ! ProofError {
+fn named_type_made(mut t: Translator, key: Id) -> NamedTerm ! ProofError {
   name := qualified(t, key)
   if name == "core:numbers.Int"
     || name == "core:numbers.Signed"
@@ -544,7 +561,7 @@ fn named_type_made(mut t: Translator, key: Key) -> NamedTerm ! ProofError {
   if name == "core:types.Type" {
     return Name("Type")
   }
-  text := key_text(key)
+  text := key_text(key, table: t.index.table)
   for family in [("Dict", 2), ("Set", 1)] {
     if name == f"core:collections.{family.0}"
       || name == f"core:collections.{family.0}Of" {
@@ -661,11 +678,12 @@ fn named_type_made(mut t: Translator, key: Key) -> NamedTerm ! ProofError {
           if type_parameters.len() > 0 {
             return unsupported(f"the generic alias `{name}`")
           }
+          key_home := key_module(index: t.index, key)
           type_term(
             mut t,
             frame: frame_of(
               module: found.0,
-              path: key.module,
+              path: key_home,
               definition: found.1.id,
             ),
             type_: value,
@@ -684,12 +702,11 @@ fn named_type_made(mut t: Translator, key: Key) -> NamedTerm ! ProofError {
 fn added_type(
   mut t: Translator,
   module: Module,
-  key: Key,
-  definition: Id,
+  key, definition: Id,
   type_parameters: []TypeParameter,
   members: []Expression,
 ) -> () ! ProofError {
-  text := key_text(key)
+  text := key_text(key, table: t.index.table)
   mut t.types.insert(
     key: text,
     value: TypeInfo { name: qualified(t, key), constructors: [] },
@@ -713,14 +730,17 @@ fn added_type(
 fn added_type_inside(
   mut t: Translator,
   module: Module,
-  key: Key,
-  definition: Id,
+  key, definition: Id,
   type_parameters: []TypeParameter,
   members: []Expression,
 ) -> () ! ProofError {
   name := qualified(t, key)
-  text := key_text(key)
-  mut frame := frame_of(module, path: key.module, definition)
+  text := key_text(key, table: t.index.table)
+  mut frame := frame_of(
+    module,
+    path: key_module(index: t.index, key),
+    definition,
+  )
   mut parameters: [](String, NamedTerm) = []
   for type_parameter in type_parameters {
     index := frame.next + size(TypeParameterNode(type_parameter)).to_int() - 1
@@ -755,14 +775,14 @@ fn added_type_inside(
 fn constructors_of(
   mut t: Translator,
   module: Module,
-  key: Key,
+  key: Id,
   frame: Frame,
   members: []Expression,
   group: []String,
 ) -> ([](String, [](String, NamedTerm)), []ConstructorInfo) ! ProofError {
   frame_ := frame
   name := qualified(t, key)
-  text := key_text(key)
+  text := key_text(key, table: t.index.table)
   mut constructors: [](String, [](String, NamedTerm)) = []
   mut infos: []ConstructorInfo = []
   mut position: usize = 0
@@ -771,10 +791,10 @@ fn constructors_of(
     mut declared: [](String, Expression) = []
     match member.form {
       Named { id, inner } => {
-        member_key := Key { module: key.module, id }
+        member_key := id
         constructor = qualified(t, key: member_key)
         mut t.members.insert(
-          key: key_text(member_key),
+          key: key_text(member_key, table: t.index.table),
           value: MemberInfo { owner: text, position },
         )
         match inner.form {
@@ -798,10 +818,10 @@ fn constructors_of(
         }
       },
       Atom { id } => {
-        member_key := Key { module: key.module, id }
+        member_key := id
         constructor = qualified(t, key: member_key)
         mut t.members.insert(
-          key: key_text(member_key),
+          key: key_text(member_key, table: t.index.table),
           value: MemberInfo { owner: text, position },
         )
       },
@@ -830,7 +850,7 @@ fn constructors_of(
     for field in declared {
       special := match container_of(t, type_: field.1) {
         Some(usage) => t.specialized.get(
-          special_key(container: usage.0, key: usage.1),
+          special_key(container: usage.0, key: usage.1, table: t.index.table),
         ) or "",
         None => "",
       }
@@ -866,7 +886,7 @@ fn constructors_of(
 }
 
 /// Core's container a type is, at one named type: `List` or `Option`, and that type's key.
-fn container_of(t: Translator, type_: Expression) -> (String, Key)? {
+fn container_of(t: Translator, type_: Expression) -> (String, Id)? {
   given := stripped(type_)
   match given.form {
     TypeApplication { generic, arguments } => {
@@ -896,14 +916,14 @@ fn container_of(t: Translator, type_: Expression) -> (String, Key)? {
   }
 }
 
-fn special_key(container: String, key: Key) -> String {
-  f"{container}<{key_text(key)}>"
+fn special_key(container: String, key: Id, table: Modules) -> String {
+  f"{container}<{key_text(key, table)}>"
 }
 
 /// The members of a sum or record type definition with no type parameters.
 fn plain_members(
   t: Translator,
-  key: Key,
+  key: Id,
 ) -> (Module, Definition, []Expression)? {
   found := top_definition(t, key)?
   match found.1.form {
@@ -951,8 +971,8 @@ fn field_types(_members: []Expression) -> []Expression {
 fn references(
   t: Translator,
   type_: Expression,
-  mut types: []Key,
-  mut uses: [](String, Key),
+  mut types: []Id,
+  mut uses: [](String, Id),
 ) {
   given := stripped(type_)
   match container_of(t, type_: given) {
@@ -982,14 +1002,14 @@ fn references(
 }
 
 /// Every type the fields of `key`'s type reach, through any number of types.
-fn reached(t: Translator, key: Key) -> []Key {
-  mut found: []Key = []
+fn reached(t: Translator, key: Id) -> []Id {
+  mut found: []Id = []
   mut texts: []String = []
   mut waiting := [key]
   mut first := true
   while waiting.len() > 0 {
     next := mut waiting.pop() or key
-    text := key_text(next)
+    text := key_text(next, table: t.index.table)
     if first || !texts.contains(text) {
       if !first {
         mut texts.push(text)
@@ -998,7 +1018,7 @@ fn reached(t: Translator, key: Key) -> []Key {
       first = false
       match plain_members(t, key: next) {
         Some(definition) => {
-          mut uses: [](String, Key) = []
+          mut uses: [](String, Id) = []
           for field in field_types(definition.2) {
             references(t, type_: field, types: mut waiting, mut uses)
           }
@@ -1011,31 +1031,39 @@ fn reached(t: Translator, key: Key) -> []Key {
 }
 
 /// The types that must be made together with `key`'s: those it reaches that reach it back, itself first, and the containers that hold one of them inside another. A type that only holds itself directly is alone, with no containers.
-fn group_for(t: Translator, key: Key) -> ([]Key, [](String, Key)) {
-  own := key_text(key)
+fn group_for(t: Translator, key: Id) -> ([]Id, [](String, Id)) {
+  own := key_text(key, table: t.index.table)
   mut members := [key]
   mut texts := [own]
   for candidate in reached(t, key) {
-    text := key_text(candidate)
+    text := key_text(candidate, table: t.index.table)
     if !texts.contains(text)
-      && [key_text(back) for back in reached(t, key: candidate)].contains(own) {
+      && [key_text(back, table: t.index.table) for back in reached(
+        t,
+        key: candidate,
+      )].contains(own) {
       mut members.push(candidate)
       mut texts.push(text)
     }
   }
-  mut uses: [](String, Key) = []
+  mut uses: [](String, Id) = []
   mut seen: []String = []
   for member in members {
     match plain_members(t, key: member) {
       Some(definition) => {
-        mut named: []Key = []
-        mut held: [](String, Key) = []
+        mut named: []Id = []
+        mut held: [](String, Id) = []
         for field in field_types(definition.2) {
           references(t, type_: field, types: mut named, uses: mut held)
         }
         for usage in held {
-          special := special_key(container: usage.0, key: usage.1)
-          if texts.contains(key_text(usage.1)) && !seen.contains(special) {
+          special := special_key(
+            container: usage.0,
+            key: usage.1,
+            table: t.index.table,
+          )
+          if texts.contains(key_text(usage.1, table: t.index.table))
+            && !seen.contains(special) {
             mut seen.push(special)
             mut uses.push(usage)
           }
@@ -1050,12 +1078,12 @@ fn group_for(t: Translator, key: Key) -> ([]Key, [](String, Key)) {
 /// Adds the types of a group as inductive types made together, each container at one of them as a member of its own. A group that can't be made leaves no trace.
 fn added_group(
   mut t: Translator,
-  members: []Key,
-  uses: [](String, Key),
+  members: []Id,
+  uses: [](String, Id),
 ) -> () ! ProofError {
   before := t.together
   for member in members {
-    text := key_text(member)
+    text := key_text(member, table: t.index.table)
     mut t.types.insert(
       key: text,
       value: TypeInfo { name: qualified(t, key: member), constructors: [] },
@@ -1065,7 +1093,7 @@ fn added_group(
   }
   for usage in uses {
     mut t.specialized.insert(
-      key: special_key(container: usage.0, key: usage.1),
+      key: special_key(container: usage.0, key: usage.1, table: t.index.table),
       value: f"{usage.0}<{qualified(t, key: usage.1)}>",
     )
   }
@@ -1073,13 +1101,17 @@ fn added_group(
   for member in members {
     _ := mut t.making.pop()
     if result is Err(_) {
-      mut t.types.remove(key_text(member))
+      mut t.types.remove(key_text(member, table: t.index.table))
     }
   }
   if result is Err(_) {
     for usage in uses {
-      mut t.specialized.remove(special_key(container: usage.0, key: usage.1))
-      mut t.types.remove(special_key(container: usage.0, key: usage.1))
+      mut t.specialized.remove(
+        special_key(container: usage.0, key: usage.1, table: t.index.table),
+      )
+      mut t.types.remove(
+        special_key(container: usage.0, key: usage.1, table: t.index.table),
+      )
     }
   }
   t.together = before
@@ -1088,8 +1120,8 @@ fn added_group(
 
 fn added_group_inside(
   mut t: Translator,
-  members: []Key,
-  uses: [](String, Key),
+  members: []Id,
+  uses: [](String, Id),
 ) -> () ! ProofError {
   mut names: []String = []
   for member in members {
@@ -1106,13 +1138,14 @@ fn added_group_inside(
         f"`{qualified(t, key: member)}`, a generic type that refers to itself through another type,",
       )
     }
+    key_home := key_module(index: t.index, key: member)
     made := constructors_of(
       mut t,
       module: definition.0,
       key: member,
       frame: frame_of(
         module: definition.0,
-        path: member.module,
+        path: key_home,
         definition: definition.1.id,
       ),
       members: definition.2,
@@ -1120,7 +1153,12 @@ fn added_group_inside(
     )!
     name := qualified(t, key: member)
     mut declared.push((name, made.0))
-    mut infos.push((key_text(member), TypeInfo { name, constructors: made.1 }))
+    mut infos.push(
+      (
+        key_text(member, table: t.index.table),
+        TypeInfo { name, constructors: made.1 },
+      ),
+    )
   }
   for usage in uses {
     name := f"{usage.0}<{qualified(t, key: usage.1)}>"
@@ -1137,7 +1175,7 @@ fn added_group_inside(
       )
       mut infos.push(
         (
-          special_key(container: usage.0, key: usage.1),
+          special_key(container: usage.0, key: usage.1, table: t.index.table),
           TypeInfo {
             name,
             constructors: [
@@ -1163,7 +1201,7 @@ fn added_group_inside(
       )
       mut infos.push(
         (
-          special_key(container: usage.0, key: usage.1),
+          special_key(container: usage.0, key: usage.1, table: t.index.table),
           TypeInfo {
             name,
             constructors: [
@@ -1444,7 +1482,7 @@ fn type_info(
   head := head_key(given) or {
     return unsupported("a match on a value of this type")
   }
-  text := key_text(head)
+  text := key_text(head, table: t.index.table)
   match t.members.get(text) {
     Some(member) => match t.types.get(member.owner) {
       Some(info) => info,
@@ -1525,8 +1563,8 @@ fn bind_types(declared, actual: Expression, mut found: Dict[Int, Expression]) {
 }
 
 /// The name of core's operator a call is written with, or "" when it is none.
-fn operator_of(t: Translator, key: Key) -> String {
-  if module_text(key.module) != "core:ops" {
+fn operator_of(t: Translator, key: Id) -> String {
+  if module_text(key_module(index: t.index, key)) != "core:ops" {
     return ""
   }
   name := name_of(index: t.index, key)
@@ -1566,12 +1604,12 @@ fn at_most(left, right: NamedTerm) -> NamedTerm {
 }
 
 /// Whether a function's body calls the function with the key text `key`.
-fn calls(node: Node, key: String) -> Bool {
+fn calls(node: Node, key: String, table: Modules) -> Bool {
   match node {
     ExpressionNode(expression) => match expression.form {
       Call { target, .. } => match target {
         Static { definition, .. } => {
-          if key_text(definition) == key {
+          if key_text(definition, table) == key {
             return true
           }
         },
@@ -1582,7 +1620,7 @@ fn calls(node: Node, key: String) -> Bool {
     _ => {},
   }
   for child in children(node) {
-    if calls(node: child, key) {
+    if calls(node: child, key, table) {
       return true
     }
   }
@@ -1705,7 +1743,7 @@ fn flat_match(
 }
 
 /// The name of core's list method a key is, among those the library has a model of, or "".
-fn list_method(t: Translator, key: Key) -> String {
+fn list_method(t: Translator, key: Id) -> String {
   for name in ["get", "map", "all", "any", "contains"] {
     if Some(key)
       == core_key(index: t.index, module: "collections", name: f"List.{name}") {
@@ -1892,7 +1930,7 @@ fn value_inside(
     ),
     Move { value: moved } => value_inside(mut t, mut f, e: moved),
     Global { key } => {
-      match t.members.get(key_text(key)) {
+      match t.members.get(key_text(key, table: t.index.table)) {
         Some(member) => {
           info := type_info(mut t, frame: f, type_: e.type_)!
           items := type_arguments(mut t, frame: f, type_: e.type_)!
@@ -1901,7 +1939,7 @@ fn value_inside(
         },
         None => {
           _ := type_term(mut t, frame: f, type_: e.type_ or e)!
-          match t.members.get(key_text(key)) {
+          match t.members.get(key_text(key, table: t.index.table)) {
             Some(member) => {
               info := type_info(mut t, frame: f, type_: e.type_)!
               items := type_arguments(mut t, frame: f, type_: e.type_)!
@@ -1942,7 +1980,8 @@ fn value_inside(
           return list_call(mut t, mut f, method, arguments, type_: e.type_)
         }
         subject := f.subject or arguments.len()
-        if key_text(definition) == f.own && f.subject is Some {
+        if key_text(definition, table: t.index.table) == f.own
+          && f.subject is Some {
           operands := values(mut t, mut f, arguments)!
           if subject < arguments.len() {
             match arguments[subject].value.form {
@@ -1998,7 +2037,9 @@ fn value_inside(
                   actuals,
                   with_laws: false,
                 )!
-                taken := t.taken.get(key_text(definition)) or []
+                taken := t.taken.get(
+                  key_text(definition, table: t.index.table),
+                ) or []
                 for position in 0..given.len() {
                   if position >= taken.len() || taken[position] {
                     mut items.push(given[position])
@@ -2047,7 +2088,7 @@ fn value_inside(
     },
     Construct { named, value: payload } => {
       _ := type_term(mut t, frame: f, type_: e.type_ or e)!
-      member := t.members.get(key_text(named)) or {
+      member := t.members.get(key_text(named, table: t.index.table)) or {
         return unsupported(f"making a `{qualified(t, key: named)}`")
       }
       info := type_info(mut t, frame: f, type_: e.type_)!
@@ -2370,7 +2411,7 @@ fn wrapped(entries: []Entry, inner, whole: NamedTerm) -> NamedTerm {
 type Changed = { binder: Int, name: String, domain: NamedTerm }
 
 /// Whether a key is core's `push` on a list.
-fn is_push(t: Translator, key: Key) -> Bool {
+fn is_push(t: Translator, key: Id) -> Bool {
   Some(key)
     == core_key(index: t.index, module: "collections", name: "List.push")
 }
@@ -3006,7 +3047,9 @@ fn shape_of(
   match pattern.form {
     Wildcard => {},
     LiteralPattern { value: literal } => match literal.form {
-      Global { key } => match t.members.get(key_text(key)) {
+      Global { key } => match t.members.get(
+        key_text(key, table: t.index.table),
+      ) {
         Some(member) => {
           shape = Shape { position: member.position, names: [], nodes: [] }
         },
@@ -3019,7 +3062,7 @@ fn shape_of(
       },
     },
     NamedPattern { named, inner } => {
-      member := t.members.get(key_text(named)) or {
+      member := t.members.get(key_text(named, table: t.index.table)) or {
         return unsupported("a pattern of this member")
       }
       constructor := constructor_of(info, position: member.position)!
@@ -3189,7 +3232,7 @@ fn read_pattern_inside(
     LiteralPattern { value: literal } => match literal.form {
       Global { key } => {
         _ := type_info(mut t, frame: f, type_: pattern.type_)!
-        member := t.members.get(key_text(key)) or {
+        member := t.members.get(key_text(key, table: t.index.table)) or {
           return unsupported("a pattern that is a constant")
         }
         made_of(mut t, f, pattern, position: member.position, parts: [])
@@ -3201,7 +3244,7 @@ fn read_pattern_inside(
     },
     NamedPattern { named, inner } => {
       info := type_info(mut t, frame: f, type_: pattern.type_)!
-      member := t.members.get(key_text(named)) or {
+      member := t.members.get(key_text(named, table: t.index.table)) or {
         return unsupported("a pattern of this member")
       }
       constructor := constructor_of(info, position: member.position)!
@@ -3498,12 +3541,13 @@ fn arms_of(
 }
 
 /// The library name of a function, defined in the kernel on the way when it is new: a function that doesn't call itself as its body, one that calls itself through the recursor of the parameter its body matches.
-fn function_added(mut t: Translator, key: Key) -> String ! ProofError {
+fn function_added(mut t: Translator, key: Id) -> String ! ProofError {
   outer := begin_reading(mut t)
   result := function_made(mut t, key)
+  key_table := t.index.table
   end_reading(
     mut t,
-    item: "function:" + key_text(key),
+    item: "function:" + key_text(key, table: key_table),
     outer,
     made: result is Ok,
   )
@@ -3766,11 +3810,12 @@ fn refinements(
             )
           },
           Refinement { .. } => if type_parameters.len() == 0 {
+            key_home := key_module(index: t.index, key)
             refinements(
               mut t,
               f: frame_of(
                 module: found.0,
-                path: key.module,
+                path: key_home,
                 definition: found.1.id,
               ),
               type_: value,
@@ -3865,7 +3910,7 @@ fn dictionary(
   with_laws: Bool,
 ) -> [](String, NamedTerm) ! ProofError {
   key := head_key(bound) or { return unsupported("this form of bound") }
-  if module_text(key.module) == "core:ops" {
+  if module_text(key_module(index: t.index, key)) == "core:ops" {
     return Ok([])
   }
   found := top_definition(t, key) or {
@@ -3877,7 +3922,7 @@ fn dictionary(
       mut binders: [](String, NamedTerm) = []
       mut frame := frame_of(
         module: found.0,
-        path: key.module,
+        path: key_module(index: t.index, key),
         definition: found.1.id,
       )
       frame.self_name = name
@@ -3975,7 +4020,7 @@ fn fact_inside(
     Call { target, arguments } => match target {
       Static { definition, .. } => {
         operands := values(mut t, mut f, arguments)!
-        if key_text(definition) == f.own {
+        if key_text(definition, table: t.index.table) == f.own {
           for position in 0..arguments.len() {
             match arguments[position].value.form {
               Local { binder } => match f.again.get(binder.to_int()) {
@@ -4298,16 +4343,22 @@ fn statement_inside(
 }
 
 /// The theorem of the law `key`: its statement from its parameters, their refinements, its bounds' dictionaries and its `requires`; its proof from its `by`, or `auto` with none. Laws its proof names are proven first.
-pub fn law_proven(mut t: Translator, key: Key) -> Theorem ! ProofError {
+pub fn law_proven(mut t: Translator, key: Id) -> Theorem ! ProofError {
   outer := begin_reading(mut t)
   note_read(mut t, key)
   result := law_made(mut t, key)
-  end_reading(mut t, item: "law:" + key_text(key), outer, made: result is Ok)
+  key_table := t.index.table
+  end_reading(
+    mut t,
+    item: "law:" + key_text(key, table: key_table),
+    outer,
+    made: result is Ok,
+  )
   result
 }
 
 /// The kernel's verdict on the law `key`, with the translator kept for the laws after it.
-pub fn prove_with(mut t: Translator, key: Key) -> Verdict {
+pub fn prove_with(mut t: Translator, key: Id) -> Verdict {
   match law_proven(mut t, key) {
     Ok(theorem) => Proven {
       rung: Kernel,
@@ -4362,14 +4413,15 @@ fn names_local(node: Node, from, to: Int) -> Bool {
 /// The theorem that the condition of the `assert … by proof` at the node `node` of the function `key` holds: for every value of the function's parameters within their types' refinements and its `requires`, by the written proof. Only for a function of a module that changes no parameter, and an assert that names no variable of the body.
 pub fn assert_proven(
   mut t: Translator,
-  key: Key,
+  key: Id,
   node: usize,
 ) -> Theorem ! ProofError {
   outer := begin_reading(mut t)
   result := assert_made(mut t, key, node)
+  key_table := t.index.table
   end_reading(
     mut t,
-    item: f"assert:{key_text(key)}:{node}",
+    item: f"assert:{key_text(key, table: key_table)}:{node}",
     outer,
     made: result is Ok,
   )
@@ -4377,13 +4429,13 @@ pub fn assert_proven(
 }
 
 /// The definitions the kernel read to prove the assert at `node` of the function `key`.
-pub fn read_for_assert(t: Translator, key: Key, node: usize) -> []Key {
-  t.read_for.get(f"assert:{key_text(key)}:{node}") or []
+pub fn read_for_assert(t: Translator, key: Id, node: usize) -> []Id {
+  t.read_for.get(f"assert:{key_text(key, table: t.index.table)}:{node}") or []
 }
 
 fn assert_made(
   mut t: Translator,
-  key: Key,
+  key: Id,
   node: usize,
 ) -> Theorem ! ProofError {
   name := qualified(t, key)
@@ -4396,7 +4448,7 @@ fn assert_made(
   module := t.index.modules.get(module_text(home.module)) or {
     return unsupported(f"`{name}`, whose module is not found,")
   }
-  note_read(mut t, key: Key { module: home.module, id: home.top.id })
+  note_read(mut t, key: home.top.id)
   layouts := function_layouts(home.top)
   layout := layouts.get(0) or {
     return unsupported(f"`{name}`, which has no layout,")
@@ -4526,7 +4578,7 @@ fn assert_made(
 }
 
 /// The kernel's verdict on the `assert … by proof` at `node` of the function `key`.
-pub fn prove_assert_with(mut t: Translator, key: Key, node: usize) -> Verdict {
+pub fn prove_assert_with(mut t: Translator, key: Id, node: usize) -> Verdict {
   match assert_proven(mut t, key, node) {
     Ok(theorem) => Proven {
       rung: Kernel,
@@ -4542,7 +4594,7 @@ pub fn prove_assert_with(mut t: Translator, key: Key, node: usize) -> Verdict {
 }
 
 /// The kernel's verdict on the law `key` of some stored packages, core among them.
-pub fn prove_by_kernel(packages: []Package, key: Key) -> Verdict {
+pub fn prove_by_kernel(packages: []Package, key: Id) -> Verdict {
   match translator_for(packages) {
     Ok(translator) => {
       mut started := translator
@@ -4557,17 +4609,14 @@ pub fn prove_by_kernel(packages: []Package, key: Key) -> Verdict {
 }
 
 /// The laws of a package's modules: each law's name and key, in order.
-pub fn laws_of(_package: Package) -> [](String, Key) {
-  mut found: [](String, Key) = []
+pub fn laws_of(_package: Package) -> [](String, Id) {
+  mut found: [](String, Id) = []
   for module in _package.modules {
     for definition in module.module.definitions {
       match definition.form {
         Law { .. } => {
           mut found.push(
-            (
-              module.module.names.get(definition.id) or "law",
-              Key { module: module.path, id: definition.id },
-            ),
+            (module.module.names.get(definition.id) or "law", definition.id),
           )
         },
         _ => {},
@@ -4580,7 +4629,7 @@ pub fn laws_of(_package: Package) -> [](String, Key) {
 /// The translation makes no theorem of its own: a law it proves has a proof `kernel_core` accepts for its statement, in the library the translation leaves.
 law translation_agrees_with_kernel(
   translator, after: Translator,
-  key: Key,
+  key: Id,
   theorem: Theorem,
 )
   requires {
@@ -4596,11 +4645,12 @@ law translation_agrees_with_kernel(
   ) is Ok
 
 /// A verdict is proven only when the law's theorem exists.
-law proven_only_with_a_theorem(translator: Translator, key: Key)
+law proven_only_with_a_theorem(translator: Translator, key: Id)
   holds {
     mut started := translator
     verdict := prove_with(t: mut started, key)
-    !(verdict is Proven { .. }) || started.laws.contains(key_text(key))
+    !(verdict is Proven { .. })
+      || started.laws.contains(key_text(key, table: started.index.table))
   }
 
 /// The container a constructor's field is held as inside its own type's group: its library name, or "" for a field held as itself.
@@ -4641,7 +4691,7 @@ fn local_value(f: Frame, binder: Int) -> NamedTerm {
 fn conversions_added(
   mut t: Translator,
   container: String,
-  key: Key,
+  key: Id,
 ) -> () ! ProofError {
   held := Name(qualified(t, key))
   name := f"{container}<{qualified(t, key)}>"
@@ -4700,7 +4750,7 @@ fn conversions_added(
       return unsupported("an option with no `Option` in core")
     }
     _ := named_type(mut t, key: option_key)!
-    info := t.types.get(key_text(option_key)) or {
+    info := t.types.get(key_text(option_key, table: t.index.table)) or {
       return unsupported("an option whose type is not made")
     }
     library_name = info.name
@@ -4830,7 +4880,7 @@ fn call_types(
   mut found: Dict[Int, Expression] = Dict {}
   for argument in arguments {
     for parameter in parameters {
-      if parameter.id == Some(argument.parameter.id) {
+      if parameter.id == Some(argument.parameter) {
         match argument.value.type_ {
           Some(actual) => bind_types(
             declared: parameter.type_,
@@ -4913,8 +4963,8 @@ fn substituted(
 }
 
 /// The impl of the contract `contract_` for a type, when it is an impl with no type parameters of its own.
-fn impl_of(t: Translator, contract_: Key, type_: Expression) -> ImplEntry? {
-  wanted := key_text(head_key(stripped(type_))?)
+fn impl_of(t: Translator, contract_: Id, type_: Expression) -> ImplEntry? {
+  wanted := key_text(head_key(stripped(type_))?, table: t.index.table)
   for entry in t.index.impls.get(contract_) or [] {
     generic := match entry.home.top.form {
       Impl { type_parameters, .. } => type_parameters.len() > 0,
@@ -4922,7 +4972,7 @@ fn impl_of(t: Translator, contract_: Key, type_: Expression) -> ImplEntry? {
     }
     match head_key(entry.target) {
       Some(head) => {
-        if !generic && key_text(head) == wanted {
+        if !generic && key_text(head, table: t.index.table) == wanted {
           return entry
         }
       },
@@ -4941,7 +4991,7 @@ fn instance(
   mut theorems: []String,
 ) -> []NamedTerm ! ProofError {
   key := head_key(bound) or { return unsupported("this form of bound") }
-  if module_text(key.module) == "core:ops" {
+  if module_text(key_module(index: t.index, key)) == "core:ops" {
     return Ok([])
   }
   found := top_definition(t, key) or {
@@ -4981,9 +5031,10 @@ fn instance(
     )!.len().to_int()
     arguments += more
   }
+  key_home := key_module(index: t.index, key)
   target := type_term(
     mut t,
-    frame: frame_of(module: found.0, path: key.module, definition: found.1.id),
+    frame: frame_of(module: found.0, path: key_home, definition: found.1.id),
     type_,
   )!
   target_text := term_text(target) or {
@@ -4995,10 +5046,7 @@ fn instance(
       f"`{qualified(t, key)}` for `{target_text}`: no impl without type parameters is found",
     )
   }
-  note_read(
-    mut t,
-    key: Key { module: entry.home.module, id: entry.home.top.id },
-  )
+  note_read(mut t, key: entry.home.top.id)
   whole: [](String, NamedTerm) = dictionary(
     mut t,
     name: "Self",
@@ -5097,7 +5145,7 @@ fn written_instance_proof(
   }
   for proven_ in proofs {
     written := proven_.proof or continue
-    if proven_.law_.id != wanted {
+    if proven_.law_ != wanted {
       start += size(ExpressionNode(written))
       continue
     }
@@ -5293,8 +5341,8 @@ fn mentions(_term: NamedTerm, name: String) -> Bool {
 /// Starts reading for one function, law or type: what was read so far, to give back to `end_reading`.
 /// Ends reading for `item`: what was read since `begin_reading` is kept as what `item` reads when it was made here (`made`), and what the item reads joins what was read before (`outer`). A type made with others of its group reads what they read.
 /// The definitions the kernel read to prove the law `key`: the law, and every function, type, contract, impl and law its statement and proof reach. Empty for a law not proven here.
-fn function_made(mut t: Translator, key: Key) -> String ! ProofError {
-  text := key_text(key)
+fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
+  text := key_text(key, table: t.index.table)
   match t.functions.get(text) {
     Some(name) => {
       return name
@@ -5316,7 +5364,7 @@ fn function_made(mut t: Translator, key: Key) -> String ! ProofError {
   module := t.index.modules.get(module_text(home.module)) or {
     return unsupported(f"`{name}`, whose module is not found,")
   }
-  note_read(mut t, key: Key { module: home.module, id: home.top.id })
+  note_read(mut t, key: home.top.id)
   layouts := function_layouts(home.top)
   shapes := interfaces(home.top)
   if home.method >= layouts.len() || home.method >= shapes.len() {
@@ -5402,7 +5450,11 @@ fn function_made(mut t: Translator, key: Key) -> String ! ProofError {
       result_type := type_term(mut t, frame, type_: result)!
       mut t.busy.push(text)
       frame.next = layout.body.to_int()
-      attempt := if calls(node: ExpressionNode(given), key: text) {
+      attempt := if calls(
+        node: ExpressionNode(given),
+        key: text,
+        table: t.index.table,
+      ) {
         recursive_value(
           mut t,
           f: mut frame,
@@ -5440,8 +5492,8 @@ fn function_made(mut t: Translator, key: Key) -> String ! ProofError {
   }
 }
 
-fn law_made(mut t: Translator, key: Key) -> Theorem ! ProofError {
-  text := key_text(key)
+fn law_made(mut t: Translator, key: Id) -> Theorem ! ProofError {
+  text := key_text(key, table: t.index.table)
   match t.laws.get(text) {
     Some(theorem) => {
       return theorem
@@ -5461,7 +5513,7 @@ fn law_made(mut t: Translator, key: Key) -> Theorem ! ProofError {
     Law { type_parameters, parameters, requires_: required, holds_: held, proof } => {
       mut frame := frame_of(
         module: found.0,
-        path: key.module,
+        path: key_module(index: t.index, key),
         definition: found.1.id,
       )
       mut binders: [](String, NamedTerm) = []

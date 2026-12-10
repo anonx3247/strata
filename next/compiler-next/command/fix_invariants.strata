@@ -7,7 +7,6 @@ use std.process.Process
 use syntax.tree.{
   node_index,
   Id,
-  Key,
   Definition,
   Module,
   NodeKey,
@@ -84,41 +83,38 @@ type Search = {
 }
 
 /// A method of an impl: the function, its parameters' keys in order, and the contract's method it is written as.
-type Method = { function: Key, parameters: []Key, written_as: Key? }
+type Method = { function: Id, parameters: []Id, written_as: Id? }
 
 /// The methods candidates are built from: each impl method by its target type and name, and every name.
 type Operators = {
-  methods: Dict[Key, Dict[String, Method]],
-  names: Dict[Key, String],
+  methods: Dict[Id, Dict[String, Method]],
+  names: Dict[Id, String],
 }
 
 /// The methods of every impl of a program, by target type and name.
 fn operators_of(program: []Package) -> Operators {
   names := names_world(program)
-  mut contracts: Dict[Key, Dict[String, Key]] = Dict {}
+  mut contracts: Dict[Id, Dict[String, Id]] = Dict {}
   for package in program {
     for member in package.modules {
       for definition in member.module.definitions {
         match definition.form {
           Contract { methods, .. } => {
-            mut named: Dict[String, Key] = Dict {}
+            mut named: Dict[String, Id] = Dict {}
             for method in methods {
               mut named.insert(
                 key: member.module.names.get(method.id) or "",
-                value: Key { module: member.path, id: method.id },
+                value: method.id,
               )
             }
-            mut contracts.insert(
-              key: Key { module: member.path, id: definition.id },
-              value: named,
-            )
+            mut contracts.insert(key: definition.id, value: named)
           },
           _ => (),
         }
       }
     }
   }
-  mut methods: Dict[Key, Dict[String, Method]] = Dict {}
+  mut methods: Dict[Id, Dict[String, Method]] = Dict {}
   for package in program {
     for member in package.modules {
       for definition in member.module.definitions {
@@ -128,7 +124,7 @@ fn operators_of(program: []Package) -> Operators {
               Global { key } => key,
               _ => continue,
             }
-            contract_methods: Dict[String, Key] = match contract_ {
+            contract_methods: Dict[String, Id] = match contract_ {
               Some(written) => match written.form {
                 Global { key } => contracts.get(key) or { Dict {} },
                 _ => Dict {},
@@ -142,19 +138,17 @@ fn operators_of(program: []Package) -> Operators {
               name := member.module.names.get(method.id) or ""
               match method.form {
                 Function { parameters, .. } => if !found.contains(name) {
-                  mut keys: []Key = []
+                  mut keys: []Id = []
                   for parameter in parameters {
                     match parameter.id {
-                      Some(id) => mut keys.push(
-                        Key { module: member.path, id },
-                      ),
+                      Some(id) => mut keys.push(id),
                       None => (),
                     }
                   }
                   mut found.insert(
                     key: name,
                     value: Method {
-                      function: Key { module: member.path, id: method.id },
+                      function: method.id,
                       parameters: keys,
                       written_as: contract_methods.get(name),
                     },
@@ -783,10 +777,7 @@ fn functions_of(
   mut found: []Placed = []
   for placed in provable(walk, package) {
     if placed.module == module.path && placed.top.id == top.id {
-      name := name_of(
-        index: walk.logic.index,
-        key: Key { module: placed.module, id: placed.function.id },
-      )
+      name := name_of(index: walk.logic.index, key: placed.function.id)
       if selector == "" || selector == name {
         mut found.push(placed)
       }
@@ -817,7 +808,7 @@ fn search(
   mut modules: []PackageModule = []
   for member in package.modules {
     if member.path == module.path {
-      mut modules.push(PackageModule { path: member.path, module: changed })
+      mut modules.push(PackageModule { ...member, module: changed })
     } else {
       mut modules.push(member)
     }
@@ -827,7 +818,7 @@ fn search(
     packages: dependencies + [tried_package],
     hashing: false,
   )
-  changed_module := PackageModule { path: module.path, module: changed }
+  changed_module := PackageModule { ...module, module: changed }
   mut nodes_found: [][]Int = []
   for placed in functions_of(
     walk,
@@ -1024,10 +1015,7 @@ pub fn command(
         continue
       }
       shown_name := match top.form {
-        Function { .. } => name_of(
-          index: walk.logic.index,
-          key: Key { module: module.path, id: top.id },
-        ),
+        Function { .. } => name_of(index: walk.logic.index, key: top.id),
         _ => f"impl#{top.id}",
       }
       place := f"{join(parts: module.path.path, separator: ".")}.{shown_name}"
@@ -1076,7 +1064,7 @@ pub fn command(
       ) {
         Some((changed, definition)) => if !dry {
           given := print_definition(
-            module: PackageModule { path: module.path, module: changed },
+            module: PackageModule { ...module, module: changed },
             program,
             settings: default_settings(),
             definition,

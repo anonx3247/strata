@@ -1,7 +1,8 @@
 //! What the logic means for each type (SPEC.md 8.3): the sort of a stored type, with a datatype declared for each record, sum and tuple it reaches. Machine integers and `Int` are integers (a machine type's range is a fact), `Bool` is Boolean, a `List` is a sequence, a `String` the sequence of its bytes; what the logic does not read is a sort of its own.
 
 use syntax.tree.{
-  Key,
+  Modules,
+  Id,
   Definition,
   Expression,
   TypeDefinition,
@@ -47,22 +48,22 @@ use verification.smt.terms.{
 
 /// Core's keys the logic gives a meaning of its own, found once.
 pub type LogicKeys = {
-  pub bool: Key?,
-  pub true_atom: Key?,
-  pub false_atom: Key?,
-  pub int: Key?,
-  pub string: Key?,
-  pub list: Key?,
-  pub list_len: Key?,
-  pub list_item: Key?,
-  pub list_push: Key?,
-  pub byte_len: Key?,
-  pub panic: Key?,
-  pub eq_contract: Key?,
-  pub index_contract: Key?,
+  pub bool: Id?,
+  pub true_atom: Id?,
+  pub false_atom: Id?,
+  pub int: Id?,
+  pub string: Id?,
+  pub list: Id?,
+  pub list_len: Id?,
+  pub list_item: Id?,
+  pub list_push: Id?,
+  pub byte_len: Id?,
+  pub panic: Id?,
+  pub eq_contract: Id?,
+  pub index_contract: Id?,
   /// `Ref.snapshot` and `Ref.mutate` (SPEC.md 10.6): a snapshot is the same until the next write.
-  pub ref_snapshot: Key?,
-  pub ref_mutate: Key?,
+  pub ref_snapshot: Id?,
+  pub ref_mutate: Id?,
 }
 
 /// What the encoder of types works on: the program's index, core's keys, and the terms, where it declares datatypes.
@@ -73,13 +74,16 @@ pub type Logic = {
   pub range_name: String,
   pub range_inclusive_name: String,
   /// The type definitions whose shape or refinement a sort was made from, by key text.
-  pub touched: Dict[String, Key],
+  pub touched: Dict[String, Id],
 }
 
 /// The start of the name of each datatype made from core's generic type of a name: its key and the bracket that opens its arguments. A text no name starts with when core has no such type.
 pub fn generic_name_start(index: Index, module, name: String) -> String {
   match core_key(index, module, name) {
-    Some(key) => type_key(Expression { type_: None, form: Global { key } })
+    Some(key) => type_key(
+      Expression { type_: None, form: Global { key } },
+      table: index.table,
+    )
       + "<",
     None => "no such type",
   }
@@ -145,11 +149,11 @@ pub fn whole_constructor() -> String {
 }
 
 /// The constructor of a sum's member: a declared member's id, or the key of a type declared elsewhere.
-pub fn member_constructor(_member: Expression) -> String {
+pub fn member_constructor(_member: Expression, table: Modules) -> String {
   match _member.form {
     Named { id, .. } => f"{id}",
     Atom { id } => f"{id}",
-    _ => "is " + type_key(_member),
+    _ => "is " + type_key(_member, table),
   }
 }
 
@@ -216,7 +220,10 @@ fn declare_shape(mut logic: Logic, name: String, shape: Expression) -> Sort {
           ],
         }
         mut constructors.push(
-          ConstructorDeclaration { name: member_constructor(member), fields },
+          ConstructorDeclaration {
+            name: member_constructor(member, table: logic.index.table),
+            fields,
+          },
         )
       }
     },
@@ -242,10 +249,11 @@ fn declare_shape(mut logic: Logic, name: String, shape: Expression) -> Sort {
 /// The sort of the values of a type named by a key, with its type arguments.
 fn named_sort(
   mut logic: Logic,
-  key: Key,
+  key: Id,
   arguments: []Expression,
   whole: Expression,
 ) -> Sort {
+  logic_table := logic.index.table
   if Some(key) == logic.keys.bool {
     return BooleanSort
   }
@@ -265,13 +273,18 @@ fn named_sort(
       Some(element) => SequenceSort {
         element: sort_of(mut logic, type_: element),
       },
-      None => UninterpretedSort { name: "type " + type_key(whole) },
+      None => UninterpretedSort {
+        name: "type " + type_key(whole, table: logic_table),
+      },
     }
   }
   match entry_of(index: logic.index, key) {
     Some(TypeEntry { definition, .. }) => match definition.form {
       TypeDefinition { value, .. } => {
-        mut logic.touched.insert(key: key_text(key), value: key)
+        mut logic.touched.insert(
+          key: key_text(key, table: logic_table),
+          value: key,
+        )
         mut bindings: Dict[usize, Expression] = Dict {}
         mut place: usize = 0
         for parameter in type_definition_parameters(definition) {
@@ -285,32 +298,33 @@ fn named_sort(
           place += 1
         }
         match value.form {
-          Hole { .. } => UninterpretedSort { name: "type " + type_key(whole) },
+          Hole { .. } => UninterpretedSort {
+            name: "type " + type_key(whole, table: logic_table),
+          },
           RecordType { .. } => declare_shape(
             mut logic,
-            name: type_key(whole),
+            name: type_key(whole, table: logic_table),
             shape: substituted(bindings, type_: value),
           ),
           SumType { .. } => declare_shape(
             mut logic,
-            name: type_key(whole),
+            name: type_key(whole, table: logic_table),
             shape: substituted(bindings, type_: value),
           ),
           TupleType { .. } => declare_shape(
             mut logic,
-            name: type_key(whole),
+            name: type_key(whole, table: logic_table),
             shape: substituted(bindings, type_: value),
           ),
           _ => sort_of(mut logic, type_: substituted(bindings, type_: value)),
         }
       },
-      _ => UninterpretedSort { name: "type " + type_key(whole) },
+      _ => UninterpretedSort {
+        name: "type " + type_key(whole, table: logic_table),
+      },
     },
     Some(MemberEntry { module, owner, .. }) => {
-      sum := Expression {
-        type_: None,
-        form: Global { key: Key { module, id: owner.id } },
-      }
+      sum := Expression { type_: None, form: Global { key: owner.id } }
       if arguments.len() == 0 {
         sort_of(mut logic, type_: sum)
       } else {
@@ -323,12 +337,15 @@ fn named_sort(
         )
       }
     },
-    _ => UninterpretedSort { name: "type " + type_key(whole) },
+    _ => UninterpretedSort {
+      name: "type " + type_key(whole, table: logic_table),
+    },
   }
 }
 
 /// The sort of the values of a stored type.
 pub fn sort_of(mut logic: Logic, type_: Expression) -> Sort {
+  logic_table := logic.index.table
   plain := unrefined(type_)
   found := match plain.form {
     Global { key } => named_sort(mut logic, key, arguments: [], whole: plain),
@@ -339,24 +356,32 @@ pub fn sort_of(mut logic: Logic, type_: Expression) -> Sort {
         arguments: type_arguments(plain),
         whole: plain,
       ),
-      None => UninterpretedSort { name: "type " + type_key(plain) },
+      None => UninterpretedSort {
+        name: "type " + type_key(plain, table: logic_table),
+      },
     },
     TupleType { elements } => if elements.len() == 0 {
       BooleanSort
     } else {
-      declare_shape(mut logic, name: type_key(plain), shape: plain)
+      declare_shape(
+        mut logic,
+        name: type_key(plain, table: logic_table),
+        shape: plain,
+      )
     },
     RecordType { .. } => declare_shape(
       mut logic,
-      name: type_key(plain),
+      name: type_key(plain, table: logic_table),
       shape: plain,
     ),
     SumType { .. } => declare_shape(
       mut logic,
-      name: type_key(plain),
+      name: type_key(plain, table: logic_table),
       shape: plain,
     ),
-    _ => UninterpretedSort { name: "type " + type_key(plain) },
+    _ => UninterpretedSort {
+      name: "type " + type_key(plain, table: logic_table),
+    },
   }
   match found {
     UninterpretedSort { name } => if is_symbol_text(name) {
@@ -421,7 +446,7 @@ pub fn is_integer_type(logic: Logic, type_: Expression) -> Bool {
 }
 
 /// The definition of the type a key names, when it is a type definition.
-pub fn type_definition_of(index: Index, key: Key) -> Definition? {
+pub fn type_definition_of(index: Index, key: Id) -> Definition? {
   match entry_of(index, key) {
     Some(TypeEntry { definition, .. }) => definition,
     _ => None,
@@ -429,11 +454,6 @@ pub fn type_definition_of(index: Index, key: Key) -> Definition? {
 }
 
 /// Whether a key names an atom of a sum.
-pub fn is_atom(index: Index, key: Key) -> Bool {
+pub fn is_atom(index: Index, key: Id) -> Bool {
   entry_of(index, key) is Some(AtomEntry { .. })
-}
-
-/// The key text a definition's constants have in the logic.
-pub fn logic_name(_key: Key) -> String {
-  key_text(_key)
 }

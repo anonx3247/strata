@@ -1,9 +1,10 @@
 //! Evaluation while compiling (SPEC.md 6.7, 7.7): a constant's value computed from its stored expression, then written back as a literal that lowering builds in place of the expression.
 
 use syntax.tree.{
+  Modules,
   TypeParameter,
   Lambda,
-  Key,
+  Id,
   Expression,
   Statement,
   Pattern,
@@ -81,6 +82,7 @@ use syntax.walk.{
   size,
 }
 use stored.index.{
+  key_module,
   MadeField,
   MadeType,
   MadeRecord,
@@ -128,9 +130,9 @@ pub type ValueForm =
   | IntegerValue(Int)
   | TextValue(String)
   /// An atom: `true`, `None`, a member with no payload.
-  | AtomValue(Key)
+  | AtomValue(Id)
   /// A member with a payload: `Some(3)`.
-  | MemberValue { pub named: Key, pub payload: Value }
+  | MemberValue { pub named: Id, pub payload: Value }
   | RecordValue { pub fields: []FieldOfValue }
   | TupleValue([]Value)
   | ListValue([]Value)
@@ -144,7 +146,7 @@ pub type ValueForm =
   }
 
 /// A record value's field.
-pub type FieldOfValue = { pub field: Key, pub value: Value }
+pub type FieldOfValue = { pub field: Id, pub value: Value }
 
 /// Why an expression has no value while compiling.
 pub type Unevaluated =
@@ -172,9 +174,9 @@ type Evaluation = {
   locals: Dict[usize, Value],
   steps: Int,
   depth: Int,
-  true_key: Key?,
-  false_key: Key?,
-  bool_key: Key?,
+  true_key: Id?,
+  false_key: Id?,
+  bool_key: Id?,
   /// The type arguments of the instance being lowered, by the nodes of its type parameters: a type parameter read as a value is its argument.
   types: Dict[usize, Expression] = Dict {},
 }
@@ -338,14 +340,16 @@ fn negative_literal(index: Index, value: Value) -> Expression ! Unevaluated {
 }
 
 /// A contract's method and the key of its receiver parameter.
-type MethodAndReceiver = { method: Key, receiver: Key }
+type MethodAndReceiver = { method: Id, receiver: Id }
 
 /// Core's `Neg.neg` and its `self`.
 fn neg_method(index: Index) -> MethodAndReceiver? {
   contract_key := core_key(index, module: "ops", name: "Neg")?
-  module := index.modules.get(module_text(contract_key.module))?
+  module := index.modules.get(
+    module_text(key_module(index, key: contract_key)),
+  )?
   for definition in module.definitions {
-    if definition.id == contract_key.id {
+    if definition.id == contract_key {
       match definition.form {
         Contract { methods, .. } => {
           first := methods.get(0)?
@@ -353,8 +357,8 @@ fn neg_method(index: Index) -> MethodAndReceiver? {
             Function { parameters, .. } => {
               receiver := parameters.get(0)?
               return MethodAndReceiver {
-                method: Key { module: contract_key.module, id: first.id },
-                receiver: Key { module: contract_key.module, id: receiver.id? },
+                method: first.id,
+                receiver: receiver.id?,
               }
             },
             _ => {},
@@ -806,7 +810,7 @@ fn condition_of(
   }
 }
 
-fn field_of(record: Value, field: Key) -> Value? {
+fn field_of(record: Value, field: Id) -> Value? {
   match record.form {
     RecordValue { fields } => {
       for found in fields {
@@ -870,7 +874,7 @@ fn record(
 /// The fields with `field` set to `value`, added last when it is not there.
 fn with_field(
   fields: []FieldOfValue,
-  field: Key,
+  field: Id,
   value: Value,
 ) -> []FieldOfValue {
   mut changed: []FieldOfValue = []
@@ -890,7 +894,7 @@ fn with_field(
 }
 
 /// A use of a definition as a value: an atom, a member with no payload, or a constant's value.
-fn global(mut e: Evaluation, expression: Expression, key: Key) -> Flow {
+fn global(mut e: Evaluation, expression: Expression, key: Id) -> Flow {
   if read_as_type(e, expression) {
     return Gave(Value { type_: type_of_types(e), form: TypeValue(expression) })
   }
@@ -941,8 +945,8 @@ fn global(mut e: Evaluation, expression: Expression, key: Key) -> Flow {
 }
 
 /// The members a `match`'s hand-written arms name with no condition: an arm comprehension leaves them to those arms (SPEC.md 2.5).
-pub fn members_written(arms: []Arm) -> []Key {
-  mut found: []Key = []
+pub fn members_written(arms: []Arm) -> []Id {
+  mut found: []Id = []
   for arm in arms {
     if arm.generator is None && arm.condition is None {
       match arm.pattern.form {
@@ -967,7 +971,7 @@ fn run_arm(
   arm: Arm,
   start: usize,
   value: Value,
-  written_members: []Key,
+  written_members: []Id,
 ) -> Flow? {
   starts := child_starts(node: ArmNode(arm), start)
   match arm.generator {
@@ -990,7 +994,7 @@ fn run_generated_arm(
   generator: ArmGenerator,
   starts: []usize,
   value: Value,
-  written_members: []Key,
+  written_members: []Id,
 ) -> Flow? {
   start := starts.get(0) or 0
   listed := match evaluate(
@@ -1399,9 +1403,9 @@ fn run_statement(
 }
 
 /// The name a key was declared with, read from its module's names: fields included.
-fn declared_name(index: Index, key: Key) -> String {
-  match index.modules.get(module_text(key.module)) {
-    Some(module) => module.names.get(key.id) or "",
+fn declared_name(index: Index, key: Id) -> String {
+  match index.modules.get(module_text(key_module(index, key))) {
+    Some(module) => module.names.get(key) or "",
     None => "",
   }
 }
@@ -1626,11 +1630,11 @@ fn call(
 fn core_list_method(
   mut e: Evaluation,
   expression: Expression,
-  key: Key,
+  key: Id,
   arguments: []Argument,
   values: []Value,
 ) -> Flow? {
-  if key.module.package != "core" {
+  if key_module(index: e.index, key).package != "core" {
     return None
   }
   receiver := values.get(0)?
@@ -1818,7 +1822,7 @@ fn run_function(
     mut given: Value? = None
     mut at: usize = 0
     for argument in arguments {
-      if Some(argument.parameter.id) == parameter.id {
+      if Some(argument.parameter) == parameter.id {
         given = values.get(at)
       }
       at += 1
@@ -1850,7 +1854,7 @@ fn run_function(
 fn contract_method(
   mut e: Evaluation,
   expression: Expression,
-  implemented: Key,
+  implemented: Id,
   name: String,
   home: Home,
   has_body: Bool,
@@ -1874,8 +1878,11 @@ fn contract_method(
       actual: subject,
       mut found,
     )
-    if type_key(substituted(bindings: found, type_: candidate.target))
-      == type_key(subject) {
+    if type_key(
+      substituted(bindings: found, type_: candidate.target),
+      table: e.index.table,
+    )
+      == type_key(subject, table: e.index.table) {
       match candidate.methods.get(name) {
         Some(method) => match entry_of(index: e.index, key: method) {
           Some(entry) => match entry {
@@ -1935,10 +1942,7 @@ fn aligned(arguments: []Argument, home: Home) -> []Argument {
     match interface.parameters.get(position) {
       Some(parameter) => match parameter.id {
         Some(id) => mut renamed.push(
-          Argument {
-            parameter: Key { module: home.module, id },
-            value: argument.value,
-          },
+          Argument { parameter: id, value: argument.value },
         ),
         None => mut renamed.push(argument),
       },
@@ -1950,8 +1954,8 @@ fn aligned(arguments: []Argument, home: Home) -> []Argument {
 }
 
 /// A call of one of core's functions on text values, run by the evaluator itself as `text_method`.
-fn core_text_method(e: Evaluation, key: Key, values: []Value) -> Flow? {
-  if key.module.package != "core" {
+fn core_text_method(e: Evaluation, key: Id, values: []Value) -> Flow? {
+  if key_module(index: e.index, key).package != "core" {
     return None
   }
   text_method(e, name: name_of(index: e.index, key), values)
@@ -2130,7 +2134,7 @@ law same_reflexive(value: Value)
   holds same(left: value, right: value)
 
 /// A field of `TypeView` read on a type (SPEC.md 6.7): its `name`, `parameters`, `kind`, or `fields`.
-fn type_read(e: Evaluation, read: Expression, field: Key) -> Flow {
+fn type_read(e: Evaluation, read: Expression, field: Id) -> Flow {
   if declared_name_of(e, key: field) == "key" {
     return match type_key_value(e, type_: read) {
       Ok(given) => Gave(given),
@@ -2165,17 +2169,26 @@ fn type_read(e: Evaluation, read: Expression, field: Key) -> Flow {
     },
     None => return Stopped(NotYet { what: "a type the program does not hold" }),
   }
-  fields := fields_of_type(e, module: key.module, value) except reason {
-    return Stopped(reason)
-  }
+  fields := fields_of_type(
+    e,
+    module: key_module(index: e.index, key),
+    value,
+  ) except reason { return Stopped(reason) }
   given := match declared_name_of(e, key: field) {
     "name" => core_text(e, text_: declared_name_of(e, key)),
     "parameters" => core_list(e, element: "Type", values: []),
     "fields" => fields,
-    "members" => members_of_type(e, module: key.module, value),
-    "kind" => kind_of_type(e, module: key.module, value, fields) except reason {
-      return Stopped(reason)
-    },
+    "members" => members_of_type(
+      e,
+      module: key_module(index: e.index, key),
+      value,
+    ),
+    "kind" => kind_of_type(
+      e,
+      module: key_module(index: e.index, key),
+      value,
+      fields,
+    ) except reason { return Stopped(reason) },
     other => return Stopped(NotYet { what: f"the read `{other}` of a type" }),
   }
   Gave(given)
@@ -2186,7 +2199,7 @@ fn made_type_read(
   e: Evaluation,
   generic: Expression,
   arguments: []Expression,
-  field: Key,
+  field: Id,
 ) -> Flow {
   function := match generic.form {
     Global { key } => key,
@@ -2238,10 +2251,9 @@ fn made_type_read(
           with_key(
             read,
             key_field,
-            key: key_value(
-              e,
-              key: Key { module: function.module, id: made_field.id },
-            ) except reason { return Stopped(reason) },
+            key: key_value(e, key: made_field.id) except reason {
+              return Stopped(reason)
+            },
           ),
         )
       }
@@ -2253,10 +2265,14 @@ fn made_type_read(
     "name" => core_text(e, text_: declared_name_of(e, key: function)),
     "parameters" => core_list(e, element: "Type", values: []),
     "fields" => fields,
-    "members" => members_of_type(e, module: function.module, value),
+    "members" => members_of_type(
+      e,
+      module: key_module(index: e.index, key: function),
+      value,
+    ),
     "kind" => kind_of_type(
       e,
-      module: function.module,
+      module: key_module(index: e.index, key: function),
       value,
       fields,
     ) except reason { return Stopped(reason) },
@@ -2290,11 +2306,7 @@ fn fields_of_type(
           ],
         )!
         mut values.push(
-          with_key(
-            read,
-            key_field,
-            key: key_value(e, key: Key { module, id: field.id })!,
-          ),
+          with_key(read, key_field, key: key_value(e, key: field.id)!),
         )
       }
     },
@@ -2317,11 +2329,11 @@ fn members_of_type(
         named := match member.form {
           Named { id, .. } => Expression {
             type_: type_of_types(e),
-            form: Global { key: Key { module, id } },
+            form: Global { key: id },
           },
           Atom { id } => Expression {
             type_: type_of_types(e),
-            form: Global { key: Key { module, id } },
+            form: Global { key: id },
           },
           _ => member,
         }
@@ -2355,11 +2367,11 @@ fn kind_of_type(
         named := match member.form {
           Named { id, .. } => Expression {
             type_: type_of_types(e),
-            form: Global { key: Key { module, id } },
+            form: Global { key: id },
           },
           Atom { id } => Expression {
             type_: type_of_types(e),
-            form: Global { key: Key { module, id } },
+            form: Global { key: id },
           },
           _ => member,
         }
@@ -2483,7 +2495,11 @@ fn core_record_in(
   Value {
     type_,
     form: RecordValue {
-      fields: zipped_fields(module: key.module, declared, values)!,
+      fields: zipped_fields(
+        module: key_module(index: e.index, key),
+        declared,
+        values,
+      )!,
     },
   }
 }
@@ -2509,7 +2525,7 @@ fn core_member(
     type_: inner,
     form: RecordValue {
       fields: zipped_fields(
-        module: named.module,
+        module: key_module(index: e.index, key: named),
         declared: inner,
         values: [payload],
       )!,
@@ -2534,7 +2550,7 @@ fn zipped_fields(
       for field in fields {
         match values.get(at) {
           Some(value) => mut zipped.push(
-            FieldOfValue { field: Key { module, id: field.id }, value },
+            FieldOfValue { field: field.id, value },
           ),
           None => (),
         }
@@ -2547,9 +2563,9 @@ fn zipped_fields(
 }
 
 /// The name a key's definition or field is declared with in its module.
-fn declared_name_of(e: Evaluation, key: Key) -> String {
-  match e.index.modules.get(module_text(key.module)) {
-    Some(found) => found.names.get(key.id) or "",
+fn declared_name_of(e: Evaluation, key: Id) -> String {
+  match e.index.modules.get(module_text(key_module(index: e.index, key))) {
+    Some(found) => found.names.get(key) or "",
     None => "",
   }
 }
@@ -2562,7 +2578,7 @@ pub fn is_type_function_value(value: Expression) -> Bool {
 /// The type the type function `function` makes for `arguments` (SPEC.md 6.7): its value evaluated with each type parameter bound to its argument, read as a `Record` or a `Sum`.
 pub fn made_type(
   index: Index,
-  function: Key,
+  function: Id,
   arguments: []Expression,
 ) -> MadeType ! Unevaluated {
   definition := match entry_of(index, key: function) {
@@ -2782,7 +2798,7 @@ pub fn items_known(index: Index, value: Value) -> []Value ! Unevaluated {
 /// Whether a type is one of those whose values exist only while compiling, or holds one: core's `Type`, `TypeView`, `Kind` and `Field` (SPEC.md 6.7).
 pub fn is_compile_time_type(index: Index, type_: Expression) -> Bool {
   match type_.form {
-    Global { key } => key.module.package == "core"
+    Global { key } => key_module(index, key).package == "core"
       && (["Type", "TypeView", "Kind", "Field", "Record", "Sum"].any(
         name -> core_key(index, module: "types", name) == Some(key),
       )
@@ -2802,42 +2818,42 @@ pub fn is_compile_time_type(index: Index, type_: Expression) -> Bool {
 }
 
 /// A text naming a value, the same for two values when they are `same`: an instance compiled for values known while compiling is named by them.
-pub fn value_text(value: Value) -> String {
+pub fn value_text(table: Modules, value: Value) -> String {
   match value.form {
     IntegerValue(number) => f"{number}",
     TextValue(text_) => f"{text_.byte_len()}:{text_}",
-    AtomValue(key) => key_text(key),
-    MemberValue { named, payload } => key_text(named)
+    AtomValue(key) => key_text(key, table),
+    MemberValue { named, payload } => key_text(named, table)
       + "("
-      + value_text(value: payload)
+      + value_text(table, value: payload)
       + ")",
     RecordValue { fields } => "{"
       + join(
-        parts: [key_text(field.field)
+        parts: [key_text(field.field, table)
           + "="
-          + value_text(value: field.value) for field in fields],
+          + value_text(table, value: field.value) for field in fields],
         separator: ",",
       )
       + "}",
     TupleValue(elements) => "("
       + join(
-        parts: [value_text(value: element) for element in elements],
+        parts: [value_text(table, value: element) for element in elements],
         separator: ",",
       )
       + ")",
     ListValue(elements) => "["
       + join(
-        parts: [value_text(value: element) for element in elements],
+        parts: [value_text(table, value: element) for element in elements],
         separator: ",",
       )
       + "]",
-    TypeValue(type_) => type_key(type_),
-    LambdaValue { lambda, start, .. } => f"lambda{start}:{type_key(lambda)}",
+    TypeValue(type_) => type_key(type_, table),
+    LambdaValue { lambda, start, .. } => f"lambda{start}:{type_key(lambda, table)}",
   }
 }
 
 /// A key as a value of core's `Key` (SPEC.md 3.1, 12.10): its module's package and path, and its id.
-fn key_value(e: Evaluation, key: Key) -> Value ! Unevaluated {
+fn key_value(e: Evaluation, key: Id) -> Value ! Unevaluated {
   text_type := match core_key(index: e.index, module: "text", name: "String") {
     Some(found) => Expression {
       type_: type_of_types(e),
@@ -2845,7 +2861,10 @@ fn key_value(e: Evaluation, key: Key) -> Value ! Unevaluated {
     },
     None => return NotYet { what: "core's `String`" },
   }
-  path := [core_text(e, text_: part) for part in key.module.path]
+  path := [core_text(e, text_: part) for part in key_module(
+    index: e.index,
+    key,
+  ).path]
   list_type := match core_key(
     index: e.index,
     module: "collections",
@@ -2868,7 +2887,7 @@ fn key_value(e: Evaluation, key: Key) -> Value ! Unevaluated {
     module: "keys",
     name: "ModulePath",
     values: [
-      core_text(e, text_: key.module.package),
+      core_text(e, text_: key_module(index: e.index, key).package),
       Value { type_: list_type, form: ListValue(path) },
     ],
   )!
@@ -2884,7 +2903,7 @@ fn key_value(e: Evaluation, key: Key) -> Value ! Unevaluated {
     module: "keys",
     sum: "Key",
     member: "Defined",
-    values: [module, Value { type_: id_type, form: IntegerValue(key.id) }],
+    values: [module, Value { type_: id_type, form: IntegerValue(Int(key.id)) }],
   )
 }
 
@@ -2988,7 +3007,11 @@ fn core_member_in(
     RecordType { .. } => Value {
       type_: inner,
       form: RecordValue {
-        fields: zipped_fields(module: named.module, declared: inner, values)!,
+        fields: zipped_fields(
+          module: key_module(index: e.index, key: named),
+          declared: inner,
+          values,
+        )!,
       },
     },
     _ => values.get(0) or {
@@ -2999,7 +3022,7 @@ fn core_member_in(
 }
 
 /// The key of `TypeView`'s field `key`: a `Field` read from a type holds its key under it, which `f.key` reads (SPEC.md 12.10).
-fn view_key_field(e: Evaluation) -> Key ! Unevaluated {
+fn view_key_field(e: Evaluation) -> Id ! Unevaluated {
   view := match core_key(index: e.index, module: "types", name: "TypeView") {
     Some(found) => found,
     None => return NotYet { what: "core's `TypeView`" },
@@ -3010,7 +3033,7 @@ fn view_key_field(e: Evaluation) -> Key ! Unevaluated {
         TypeDefinition { value, .. } => match value.form {
           RecordType { fields, .. } => {
             for field in fields {
-              found := Key { module: view.module, id: field.id }
+              found := field.id
               if declared_name_of(e, key: found) == "key" {
                 return found
               }
@@ -3028,7 +3051,7 @@ fn view_key_field(e: Evaluation) -> Key ! Unevaluated {
 }
 
 /// A `Field` value read from a type, holding its key.
-fn with_key(read: Value, key_field: Key, key: Value) -> Value {
+fn with_key(read: Value, key_field: Id, key: Value) -> Value {
   match read.form {
     RecordValue { fields } => Value {
       type_: read.type_,
@@ -3049,7 +3072,7 @@ fn without_key(e: Evaluation, fields: []FieldOfValue) -> []FieldOfValue {
 }
 
 /// Whether a field is `TypeView`'s `key`, read on a `Field`.
-fn is_key_field(e: Evaluation, field: Key) -> Bool {
+fn is_key_field(e: Evaluation, field: Id) -> Bool {
   match view_key_field(e) {
     Ok(found) => found == field,
     Err(_) => false,

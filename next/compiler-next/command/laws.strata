@@ -6,7 +6,7 @@ use syntax.tree.numbered_path
 use std.io.Console
 use std.fs.Files
 use std.process.Process
-use syntax.tree.{ModulePath, Id, Key, NodeKey}
+use syntax.tree.{ModulePath, Id, NodeKey}
 use syntax.number.nodes
 use storage.nodes.own_keys
 use syntax.program.{Package, PackageModule}
@@ -53,7 +53,7 @@ pub fn reference_at(
   dependencies: []Package,
   path: ModulePath,
   at: NodeKey,
-) -> []Key {
+) -> []Id {
   stored := module_at(files, dependencies, path) or { return [] }
   for definition in stored.module.definitions {
     if definition.id == at.definition {
@@ -115,7 +115,7 @@ law rename_one_entry(
 /// The verdict a package's proof cache holds for an obligation of a definition, by the definition's key.
 pub fn verdict_in(
   folder: String,
-  definition: Key,
+  definition: Id,
   node: usize,
   part: Int,
   cap disk: Files,
@@ -127,7 +127,7 @@ pub fn verdict_in(
 law rename_keeps_proofs(
   folder, selector, new: String,
   dependencies: []Package,
-  definition: Key,
+  definition: Id,
   node: usize,
   part: Int,
   before: String?,

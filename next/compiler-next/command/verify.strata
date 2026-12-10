@@ -4,7 +4,6 @@ use std.fs.Files
 use std.process.Process
 use std.io.Console
 use syntax.tree.{
-  Key,
   Definition,
   Function,
   Extern,
@@ -14,7 +13,7 @@ use syntax.tree.{
   Refinement,
   Law,
 }
-use syntax.program.Package
+use syntax.program.{Package, modules_of}
 use command.line as command_line
 use command.edit.json_text
 use stored.index.{Index, name_of, key_text}
@@ -134,7 +133,7 @@ fn milliseconds(cap process: Process) -> Int {
 
 /// The name a placed function is shown by: its module's path and its own name.
 fn shown_name(walk: Walk, placed: Placed) -> String {
-  key := Key { module: placed.module, id: placed.function.id }
+  key := placed.function.id
   owner := if placed.top.id == placed.function.id {
     ""
   } else {
@@ -205,7 +204,7 @@ fn assumed_lines(walk: Walk, package: Package) -> []String {
   mut lines: []String = []
   for item in package.modules {
     for top in item.module.definitions {
-      name := f"{join(parts: item.path.path, separator: ".")}.{name_of(index: walk.logic.index, key: Key { module: item.path, id: top.id })}"
+      name := f"{join(parts: item.path.path, separator: ".")}.{name_of(index: walk.logic.index, key: top.id)}"
       match top.form {
         Function { contracts, .. } => {
           for clause in contracts {
@@ -582,6 +581,7 @@ pub fn verify_packages(
     console.print_error("next verify: no package")
     return 1
   }
+  table := modules_of(packages)
   solver_path := find_solver(given, cap disk, cap process) except problem {
     if options.rung == Some(Static) {
       ""
@@ -654,7 +654,7 @@ pub fn verify_packages(
   mut roots: []String = []
   for placed in placed_ones {
     if wanted_by(selector, name: shown_name(walk, placed)) {
-      own_key := key_text(Key { module: placed.module, id: placed.function.id })
+      own_key := key_text(placed.function.id, table)
       for callee in calls_of(mut walk, placed).named {
         if callee != own_key {
           mut roots.push(callee)
@@ -667,7 +667,7 @@ pub fn verify_packages(
   for placed in placed_ones {
     name := shown_name(walk, placed)
     wanted := wanted_by(selector, name)
-    own_key := key_text(Key { module: placed.module, id: placed.function.id })
+    own_key := key_text(placed.function.id, table)
     if wanted && placed.top.id == placed.function.id {
       match placed.function.form {
         Function { .. } => mut targets.push(
@@ -852,7 +852,7 @@ pub fn verify_packages(
         },
         _ => None,
       }
-      own := Key { module: placed.module, id: placed.function.id }
+      own := placed.function.id
       auto_first := match placed.function.form {
         Law { proof, .. } => proof_is_auto(proof),
         _ => false,
@@ -891,7 +891,7 @@ pub fn verify_packages(
               None => read_for_law(t: prover, key: own),
             }
             for read in reads {
-              origin := "definition:" + key_text(read)
+              origin := "definition:" + key_text(read, table)
               stamp_now := current_hash(mut walk, origin)
               mut walk.depends.insert(key: origin, value: stamp_now)
             }
@@ -980,7 +980,7 @@ pub fn verify_packages(
     text := report(decided)
     for position in 0..text.len().saturating_sub(1) {
       shown := text[position].replace(
-        old_: key_text(Key { module: placed.module, id: placed.function.id }),
+        old_: key_text(placed.function.id, table),
         new: name,
       )
       if json {
@@ -1020,7 +1020,7 @@ pub fn verify_packages(
     mut open: []Target = []
     mut harmless: Set[String] = Set {}
     for key in sealed_functions(packages) {
-      mut harmless.insert(key_text(key))
+      mut harmless.insert(key_text(key, table))
     }
     for target in targets {
       mut waits := false
@@ -1303,7 +1303,7 @@ fn pure_promises(
     for definition in module.module.definitions {
       if is_pure_promise(definition)
         && !(module.path.package == "core" && module.path.path == ["runtime"]) {
-        key := Key { module: module.path, id: definition.id }
+        key := definition.id
         name := name_of(index, key)
         wanted := match selector {
           Some(text) => name == text
@@ -1314,7 +1314,7 @@ fn pure_promises(
         if wanted {
           mut found.push(
             Target {
-              key: key_text(key),
+              key: key_text(key, table: index.table),
               name,
               module: module.path,
               definition,

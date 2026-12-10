@@ -8,7 +8,6 @@ use syntax.tree.{
   Small,
   Module,
   ModulePath,
-  Key,
   Id,
   NodeKey,
   WholeModule,
@@ -37,7 +36,7 @@ use syntax.tree.{
   Local,
   NodeIndex,
 }
-use syntax.program.{Package, PackageModule}
+use syntax.program.{modules_of, Package, PackageModule}
 use syntax.walk.{
   Node,
   DefinitionNode,
@@ -48,6 +47,8 @@ use syntax.walk.{
   size,
 }
 use elaborate.world.{
+  no_key,
+  module_of,
   World,
   empty_world,
   index_methods,
@@ -82,7 +83,7 @@ pub type Site = {
   pub returns: Type?, // the type a `return` gives, inside a function whose result type is closed
   // imported names the text must use: no type, constructor or receiver
   // form that leaves one of them unwritten is chosen
-  pub kept: []Key,
+  pub kept: []Id,
   // `it` is the receiver, written `self`: in a contract's own contracts and an
   // impl's ghost values
   pub it_is_self: Bool,
@@ -134,7 +135,7 @@ pub type Signature = {
 
 /// A parameter of a callee.
 pub type SignatureParameter = {
-  pub key: Key,
+  pub key: Id,
   pub name: String,
   pub mode: ParameterMode,
   pub has_default: Bool,
@@ -177,6 +178,7 @@ pub fn module_scope(
     mut modules.push(module)
   }
   mut world := empty_world()
+  world.table = modules_of(program + [Package { name: "", modules }])
   for candidate in modules {
     read_names(mut world, path: candidate.path, module: candidate.module)
   }
@@ -189,7 +191,7 @@ pub fn module_scope(
     module,
     program,
     settings,
-    definition: 1,
+    definition: no_key(),
     parameters: Dict {},
     results: [],
     world,
@@ -515,22 +517,27 @@ pub fn is_core_global(site: Site, written: Expression, name: String) -> Bool {
   }
 }
 
+/// The path of the module a key names something of.
+pub fn key_path(site: Site, key: Id) -> ModulePath {
+  module_of(world: site.world, key)
+}
+
 /// Whether a key names core's definition of that name.
-pub fn is_core(site: Site, key: Key, name: String) -> Bool {
-  key.module.package == "core" && name_of_key(site, key) == name
+pub fn is_core(site: Site, key: Id, name: String) -> Bool {
+  key_path(site, key).package == "core" && name_of_key(site, key) == name
 }
 
 /// The name of what a key names, as its own module writes it. A structural
 /// field's or parameter's name is in the module that uses it.
-pub fn name_of_key(site: Site, key: Key) -> String {
-  match find_module(site, path: key.module) {
-    Some(module) => match module.names.get(key.id) {
+pub fn name_of_key(site: Site, key: Id) -> String {
+  match find_module(site, path: key_path(site, key)) {
+    Some(module) => match module.names.get(key) {
       Some(name) => return name,
       None => (),
     },
     None => (),
   }
-  name_of_id(site, id: key.id)
+  name_of_id(site, id: key)
 }
 
 /// The module at a path, in the packages read.
@@ -649,15 +656,15 @@ pub fn takes_self(_signature: Signature) -> Bool {
 
 /// The contract a key's method belongs to and the method's name, for a method
 /// declared in a contract; a top-level definition has no owner.
-pub fn owner_and_name(site: Site, key: Key) -> Signature? {
+pub fn owner_and_name(site: Site, key: Id) -> Signature? {
   signature_of(site, key)
 }
 
 /// The callee a key names, in any module read: a function, an extern, or a
 /// method of a contract or an impl.
-pub fn signature_of(site: Site, key: Key) -> Signature? {
-  table := find_table(site, path: key.module)?
-  place := table.callees.get(key.id)?
+pub fn signature_of(site: Site, key: Id) -> Signature? {
+  table := find_table(site, path: key_path(site, key))?
+  place := table.callees.get(key)?
   definition := table.module.definitions.get(place.definition)?
   match place.method {
     None => signature_from(
@@ -706,7 +713,7 @@ pub fn signature_of(site: Site, key: Key) -> Signature? {
 fn signature_from(
   site: Site,
   table: ModuleTable,
-  key: Key,
+  key: Id,
   definition: Definition,
   owner: String?,
   method: Bool,
@@ -714,7 +721,7 @@ fn signature_from(
 ) -> Signature? {
   match definition.form {
     Function { type_parameters, parameters, result, .. } => Signature {
-      name: name_in_table(site, table, id: key.id),
+      name: name_in_table(site, table, id: key),
       owner,
       parameters: signature_parameters(site, table, parameters),
       generic: type_parameters.len() > 0,
@@ -724,7 +731,7 @@ fn signature_from(
       target,
     },
     Extern { parameters, .. } => Signature {
-      name: name_in_table(site, table, id: key.id),
+      name: name_in_table(site, table, id: key),
       owner,
       parameters: signature_parameters(site, table, parameters),
       generic: false,
@@ -780,7 +787,7 @@ pub fn signature_parameters(
     match parameter.id {
       Some(id) => mut listed.push(
         SignatureParameter {
-          key: Key { module: table.path, id },
+          key: id,
           name: name_in_table(site, table, id),
           mode: parameter.mode,
           has_default: parameter.default != None,
@@ -839,9 +846,10 @@ fn written_global(site: Site, written: Expression) -> String? {
 /// The name of what a key names, as the module printed writes it: bare for
 /// its own names, core's and those it imports by name, after the module's
 /// name otherwise.
-pub fn written_name(site: Site, key: Key) -> String {
+pub fn written_name(site: Site, key: Id) -> String {
   name := name_of_key(site, key)
-  if key.module == site.module.path || key.module.package == "core" {
+  if key_path(site, key) == site.module.path
+    || key_path(site, key).package == "core" {
     return name
   }
   for imported in site.module.module.imports {
@@ -863,7 +871,7 @@ pub fn written_name(site: Site, key: Key) -> String {
     match imported {
       WholeModule { module, alias } => match path_below(
         outer: module,
-        inner: key.module,
+        inner: key_path(site, key),
       ) {
         Some(rest) => return (alias or last_part(module)) + rest + "." + name,
         None => (),
@@ -876,7 +884,7 @@ pub fn written_name(site: Site, key: Key) -> String {
                 package: module.package,
                 path: module.path + [below],
               ),
-              inner: key.module,
+              inner: key_path(site, key),
             ) {
               Some(rest) => return (alias or below) + rest + "." + name,
               None => (),
@@ -887,7 +895,7 @@ pub fn written_name(site: Site, key: Key) -> String {
       },
     }
   }
-  path_text(site, path: key.module) + "." + name
+  path_text(site, path: key_path(site, key)) + "." + name
 }
 
 /// When `inner` is `outer` or a module below it, the parts below it, each
@@ -929,20 +937,20 @@ pub fn path_text(site: Site, path: ModulePath) -> String {
 
 /// Whether a named type or an atom with this id is declared in a sum with no
 /// type parameter, in the module printed or any module read.
-pub fn declared_without_parameters(site: Site, key: Key) -> Bool {
-  table := find_table(site, path: key.module) or { return false }
-  table.sum_declared.get(key.id) or false
+pub fn declared_without_parameters(site: Site, key: Id) -> Bool {
+  table := find_table(site, path: key_path(site, key)) or { return false }
+  table.sum_declared.get(key) or false
 }
 
 /// Whether a key has a name, in its module or in the module printed.
-pub fn has_name(site: Site, key: Key) -> Bool {
-  match find_module(site, path: key.module) {
-    Some(module) => if module.names.get(key.id) != None {
+pub fn has_name(site: Site, key: Id) -> Bool {
+  match find_module(site, path: key_path(site, key)) {
+    Some(module) => if module.names.get(key) != None {
       return true
     },
     None => (),
   }
-  site.module.module.names.get(key.id) != None
+  site.module.module.names.get(key) != None
 }
 
 /// The type a stored type expression writes, when it names no type
@@ -1042,7 +1050,7 @@ pub fn with_returns(site: Site, returns: Type?) -> Site {
 }
 
 /// The site with imported names its text must use.
-pub fn keeping(site: Site, kept: []Key) -> Site {
+pub fn keeping(site: Site, kept: []Id) -> Site {
   Site { ...site, kept }
 }
 
@@ -1088,8 +1096,9 @@ pub fn mentions_unnamed(site: Site, written: Expression) -> Bool {
 }
 
 /// Whether the module can write a key's name.
-fn has_written_name(site: Site, key: Key) -> Bool {
-  if key.module == site.module.path || key.module.package == "core" {
+fn has_written_name(site: Site, key: Id) -> Bool {
+  if key_path(site, key) == site.module.path
+    || key_path(site, key).package == "core" {
     return true
   }
   for imported in site.module.module.imports {
@@ -1104,7 +1113,7 @@ fn has_written_name(site: Site, key: Key) -> Bool {
           }
         }
       },
-      WholeModule { module, .. } => if module == key.module {
+      WholeModule { module, .. } => if module == key_path(site, key) {
         return true
       },
     }

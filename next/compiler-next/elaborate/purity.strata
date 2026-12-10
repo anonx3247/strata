@@ -3,9 +3,8 @@
 use syntax.walk
 use syntax.tree
 use syntax.tree.{
-  Key,
-  ModulePath,
   Id,
+  ModulePath,
   Definition,
   Function,
   Extern,
@@ -24,19 +23,19 @@ use stored.index.head_key
 
 /// What is known of one function: whether it is impure by itself, and the
 /// definitions it calls.
-type Reach = { key: Key, impure: Bool, calls: []Key }
+type Reach = { key: Id, impure: Bool, calls: []Id }
 
 /// The functions of these packages that are pure: no capability parameter, no
 /// call of an extern that isn't `pure`, no `spawn` and no channel operation,
 /// by themselves or through what they call or name. A function named as a
 /// value counts as called where it is named; a call through a bound or a
 /// contract value counts as a call of every impl's method of that name.
-pub fn pure_functions(_packages: []Package) -> []Key {
+pub fn pure_functions(_packages: []Package) -> []Id {
   reaching_nothing(packages: _packages, trusting: false)
 }
 
 /// The functions a run of which stays inside the program: the pure ones, but with the runtime's declarations for memory, integers and texts (core's `runtime`) counted as pure, though they are not declared so. Fuzzing runs these and no other (SPEC.md 11.1).
-pub fn sealed_functions(_packages: []Package) -> []Key {
+pub fn sealed_functions(_packages: []Package) -> []Id {
   reaching_nothing(packages: _packages, trusting: true)
 }
 
@@ -60,7 +59,7 @@ fn stays_inside(_name: String) -> Bool {
 }
 
 /// The functions that reach nothing outside; `trusting` counts the runtime's own memory declarations as pure.
-fn reaching_nothing(packages: []Package, trusting: Bool) -> []Key {
+fn reaching_nothing(packages: []Package, trusting: Bool) -> []Id {
   known := known_reaches(packages, trusting)
   reaches := known.0
   mut impure := known.1
@@ -80,7 +79,7 @@ fn reaching_nothing(packages: []Package, trusting: Bool) -> []Key {
       }
     }
   }
-  mut pure_keys: []Key = []
+  mut pure_keys: []Id = []
   for reach in reaches {
     if !impure.contains(reach.key) && !pure_keys.contains(reach.key) {
       mut pure_keys.push(reach.key)
@@ -90,7 +89,7 @@ fn reaching_nothing(packages: []Package, trusting: Bool) -> []Key {
 }
 
 /// The functions that may write a `Ref` (SPEC.md 10.6): `mutate` itself, and those that call it, by themselves or through what they call or name. A call through a function value they are given is not among what they call: the caller of such a function counts it as a write.
-pub fn ref_writers(_packages: []Package, mutate: Key) -> []Key {
+pub fn ref_writers(_packages: []Package, mutate: Id) -> []Id {
   reaches := known_reaches(_packages, trusting: true).0
   mut writers := [mutate]
   mut changed := true
@@ -108,7 +107,7 @@ pub fn ref_writers(_packages: []Package, mutate: Key) -> []Key {
 }
 
 /// A method by its contract and its name: a contract's own, or an impl's.
-type NamedMethod = { contract_: Key, name: String, method: Key }
+type NamedMethod = { contract_: Id, name: String, method: Id }
 
 /// The methods a top-level definition gives by name: a contract's own into `declared`, an impl's of a contract into `implemented`.
 fn methods_of(
@@ -122,9 +121,9 @@ fn methods_of(
       for method in methods {
         mut declared.push(
           NamedMethod {
-            contract_: Key { module: path, id: definition.id },
+            contract_: definition.id,
             name: names.get(method.id) or "",
-            method: Key { module: path, id: method.id },
+            method: method.id,
           },
         )
       }
@@ -137,7 +136,7 @@ fn methods_of(
               NamedMethod {
                 contract_: contract_key,
                 name: names.get(method.id) or "",
-                method: Key { module: path, id: method.id },
+                method: method.id,
               },
             )
           }
@@ -156,7 +155,7 @@ fn reach_of(
   names: Dict[Id, String],
   trusting: Bool,
   mut reaches: []Reach,
-  mut externs: []Key,
+  mut externs: []Id,
 ) {
   for node in nodes(definition) {
     match node {
@@ -165,23 +164,21 @@ fn reach_of(
           mut impure := parameters.any(
             parameter -> parameter.mode == Capability,
           )
-          mut calls: []Key = []
+          mut calls: []Id = []
           match body {
             Some(expression) => {
               scan(node: ExpressionNode(expression), mut calls, mut impure)
             },
             None => (),
           }
-          mut reaches.push(
-            Reach { key: Key { module: path, id: inner.id }, impure, calls },
-          )
+          mut reaches.push(Reach { key: inner.id, impure, calls })
         },
         Extern { pure_: is_pure, .. } => if !is_pure
           && !(trusting
             && path.package == "core"
             && path.path == ["runtime"]
             && stays_inside(names.get(inner.id) or "")) {
-          mut externs.push(Key { module: path, id: inner.id })
+          mut externs.push(inner.id)
         },
         _ => (),
       },
@@ -190,7 +187,7 @@ fn reach_of(
   }
 }
 
-fn scan(node: Node, mut calls: []Key, mut impure: Bool) {
+fn scan(node: Node, mut calls: []Id, mut impure: Bool) {
   match node {
     ExpressionNode(expression) => match expression.form {
       tree.Call { target, .. } => match target {
@@ -231,9 +228,9 @@ fn scan(node: Node, mut calls: []Key, mut impure: Bool) {
 
 /// What is known of every function of these packages, and the externs that
 /// are not `pure`. A contract's method reaches each impl's method of its name.
-fn known_reaches(_packages: []Package, trusting: Bool) -> ([]Reach, []Key) {
+fn known_reaches(_packages: []Package, trusting: Bool) -> ([]Reach, []Id) {
   mut reaches: []Reach = []
-  mut externs: []Key = []
+  mut externs: []Id = []
   mut declared: []NamedMethod = []
   mut implemented: []NamedMethod = []
   for package in _packages {
@@ -258,7 +255,7 @@ fn known_reaches(_packages: []Package, trusting: Bool) -> ([]Reach, []Key) {
     }
   }
   for own in declared {
-    mut calls: []Key = []
+    mut calls: []Id = []
     for given in implemented {
       if given.contract_ == own.contract_ && given.name == own.name {
         mut calls.push(given.method)
@@ -272,14 +269,14 @@ fn known_reaches(_packages: []Package, trusting: Bool) -> ([]Reach, []Key) {
 /// Whether a function reaches the outside world by itself: it takes a
 /// capability, is an extern that isn't `pure`, or spawns, awaits, selects
 /// or races.
-pub fn impure_by_itself(packages: []Package, key: Key) -> Bool {
+pub fn impure_by_itself(packages: []Package, key: Id) -> Bool {
   known := known_reaches(packages, trusting: false)
   known.1.contains(key)
     || known.0.any(reach -> reach.key == key && reach.impure)
 }
 
 /// A function and every function it reaches through its calls.
-pub fn reached_from(packages: []Package, key: Key) -> []Key {
+pub fn reached_from(packages: []Package, key: Id) -> []Id {
   known := known_reaches(packages, trusting: false)
   mut reached := [key]
   mut next: usize = 0
@@ -300,27 +297,27 @@ pub fn reached_from(packages: []Package, key: Key) -> []Key {
 
 /// SPEC.md 6.12 `pure_is_pure`: a function shown as pure reaches no
 /// capability, no extern other than a pure one, and no spawn.
-law pure_is_pure(packages: []Package, shown, reached: Key)
+law pure_is_pure(packages: []Package, shown, reached: Id)
   requires pure_functions(packages).contains(shown)
     && reached_from(packages, key: shown).contains(reached)
   holds !impure_by_itself(packages, key: reached)
 
 /// Whether a function leaves the program by itself: as `impure_by_itself`, but the runtime's declarations for memory, integers and texts stay inside.
-pub fn leaves_the_program(packages: []Package, key: Key) -> Bool {
+pub fn leaves_the_program(packages: []Package, key: Id) -> Bool {
   known := known_reaches(packages, trusting: true)
   known.1.contains(key)
     || known.0.any(reach -> reach.key == key && reach.impure)
 }
 
 /// SPEC.md 11.4 `fuzz_only_pure`: a function `verify` runs reaches nothing that leaves the program, by its calls, by the functions it names as values, or by the methods a bound or a contract value may stand for.
-law fuzz_only_pure(packages: []Package, run, reached: Key)
+law fuzz_only_pure(packages: []Package, run, reached: Id)
   requires sealed_functions(packages).contains(run)
     && reached_from(packages, key: run).contains(reached)
   holds !leaves_the_program(packages, key: reached)
 
 /// The functions of these packages whose stored calls name `key`.
-pub fn callers_of(packages: []Package, key: Key) -> []Key {
-  mut callers: []Key = []
+pub fn callers_of(packages: []Package, key: Id) -> []Id {
+  mut callers: []Id = []
   for reach in known_reaches(packages, trusting: false).0 {
     if reach.calls.contains(key) {
       mut callers.push(reach.key)

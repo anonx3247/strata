@@ -812,16 +812,17 @@ The tree is written here as Strata types. `Option[T]`, `List[T]`, `Dict[K, V]` a
 ### 3.1 Ids, keys and node indices
 
 ```strata
-distinct type Id = u32 where it != 0
+type Id = { module_id: u32, id: u32 where it != 0 }
 distinct type NodeIndex = u32
-type Key = { module: ModulePath, id: Id }
+type Modules = { paths: List[ModulePath], numbers: Dict[ModulePath, u32] }
 type NodeKey = { definition: Id, node: NodeIndex }
 type ModulePath = { package: Name, path: List[Name] }
 type Name = String where is_identifier(it)
 ```
 
 - These have an `Id`: definitions (methods included), named types and atoms declared inside a sum (section 3.4), fields, parameters of functions, methods and function types, a contract's models, and laws (section 8). `edit` gives each its id, so a call's target, a field access and a stamp's dependency can name any of them.
-- **Ids live in one run, never in the text.** An id is unique among the ids of its module. `strata` numbers them each time it reads a module (section 4), from 1, in the order the module's definitions and the names declared inside them are met, so a module's ids follow from its text alone (not from other modules or the order modules are read in) and two readers of one text give the same ids. Nothing keeps an id between runs (user, 2026-12-09): a definition's identity across runs, commits and machines is its name in its scope. Planned (user, 2026-12-10): an `Id` carries its module's number, `Id { module_id: u32, id: u32 }` in one word, the `main` module 0 and the others numbered main first, then by package and module path; a `Key` is then an `Id`.
+- **Ids live in one run, never in the text.** An id is unique among the ids of its module. `strata` numbers them each time it reads a module (section 4), from 1, in the order the module's definitions and the names declared inside them are met, so a module's ids follow from its text alone (not from other modules or the order modules are read in) and two readers of one text give the same ids. Nothing keeps an id between runs (user, 2026-12-09): a definition's identity across runs, commits and machines is its name in its scope.
+- **An id names its module by number** (user, 2026-12-10): `module_id` is the module's number in the run, so an `Id` names something in any module and is one machine word. Before elaborating, a run lists every module it reads (core's, std's, each listed package's and the command's package's) and numbers them: the command package's `main` 0 (no module has 0 when there is none), then the others by package name, then by module path. A module a command adds later takes the next number. Numbers are not discovery or parse order, and they too live in one run: what is kept between runs (hashes, verdict keys in `strata.proofs`, symbol names) writes the module's path, from the run's `Modules` table, never its number.
 - **How a change keeps its ids.** Within one run, a change (`edit`, `rename`) is read against the package as it was read, matching names, each only within its own scope:
   - a definition written in a module keeps the id of the module's definition of that name;
   - a field keeps the id of its type's field of that name, a member its sum's, a parameter its function's, a method its contract's or impl's;
@@ -830,7 +831,6 @@ type Name = String where is_identifier(it)
   - a name is never matched outside its scope: a field `name` of one record is never matched to a field `name` of another, nor a parameter to a definition.
   - A name with no match gets a new id. A name that disappears takes its id with it: `edit` reports each definition, field or member removed.
   - `strata rename old new` rewrites the name and every use of it in the package's text, and keeps the id with the new name within its run. The next run draws the new name's id from its place: a rename is then a removal and an addition, and what was kept for the old name (verdicts of the definition and of those that depend on it) is computed again.
-- A `Key` names something in any module: the module and the id.
 - A definition's nodes are every value of the types `Definition`, `Expression`, `Pattern`, `Statement`, `Parameter`, `TypeParameter`, `Field`, `Arm`, `SelectArm`, `RaceArm` and `Clause` reachable from it, except through the `type_` field of an expression or a pattern. A type stored in that field is not a node of the definition and has no index.
 - The nodes are numbered from 0 in postorder: a node's children first, in the order of their fields in this section and of their lists, then the node. Bodies are numbered last, so the interface can be read alone (section 4):
   1. first the definition with each body left out, in postorder, which ends with the definition itself;
@@ -886,7 +886,7 @@ type Import =
   | Names { module: ModulePath, names: List[ImportedName] }
 
 type ImportedName =
-  | ImportedDefinition { key: Key, alias: Option[Name] }
+  | ImportedDefinition { key: Id, alias: Option[Name] }
   | ImportedModule { name: Name, alias: Option[Name] }
 
 distinct type Doc = List[String]
@@ -949,14 +949,14 @@ type Definition =
       target: Expression,
       models: List[ModelValue],
       laws: List[LawProof],
-      derived_: Option[Key],
+      derived_: Option[Id],
       for_derives: Bool,
       methods: List[Definition.Function],
     }
   | Test { parameters: List[Parameter], body: Expression }
   // built late (section 2.3)
   | Example {
-      target: Key,
+      target: Id,
       parameters: List[Parameter],
       call: Expression,
       expected: Expression,
@@ -973,7 +973,7 @@ with {
 type ForeignLanguage = | C
 
 type ModelDeclaration = { id: Id, type_: Expression }
-type ModelValue = { model: Key, value: Expression }
+type ModelValue = { model: Id, value: Expression }
 ```
 
 Examples:
@@ -1001,17 +1001,17 @@ type Expression =
   | Text { value: String }
   // names
   | Local { binder: NodeIndex }
-  | Global { key: Key }
+  | Global { key: Id }
   | SelfType
   // calls
   | Call { target: Target, arguments: List[Argument] }
   | Lambda { parameters: List[Parameter], body: Expression }
   // values made of parts
-  | Construct { named: Key, value: Expression }
+  | Construct { named: Id, value: Expression }
   | RecordLiteral { base: Option[Expression], fields: List[FieldValue] }
   | Tuple { elements: List[Expression] }
   | ListLiteral { elements: List[Expression] }
-  | FieldAccess { record: Expression, field: Key }
+  | FieldAccess { record: Expression, field: Id }
   | TupleElement { tuple: Expression, index: u32 }
   // control
   | Block { statements: List[Statement], result: Expression }
@@ -1069,12 +1069,12 @@ with {
 type LiteralNumber = | Small(u64) | Large([..]u8)
 
 type Target =
-  | Static { definition: Key, written_as: Option[Key] }
-  | Bound { type_parameter: NodeIndex, method: Key }
+  | Static { definition: Id, written_as: Option[Id] }
+  | Bound { type_parameter: NodeIndex, method: Id }
   | Value { function: Expression }
 
-type Argument = { parameter: Key, value: Expression }
-type FieldValue = { field: Key, value: Expression }
+type Argument = { parameter: Id, value: Expression }
+type FieldValue = { field: Id, value: Expression }
 type SelectArm = { operation: Expression, binding: Option[Pattern], body: Expression }
 type RaceArm = { supervised_: Bool, task: Expression, binding: Option[Pattern], body: Expression }
 ```
@@ -1167,7 +1167,7 @@ type Pattern =
   | Wildcard
   | Binding { mutable: Bool }
   | LiteralPattern { value: Expression }
-  | NamedPattern { named: Key, inner: Pattern }
+  | NamedPattern { named: Id, inner: Pattern }
   | RecordPattern { fields: List[FieldPattern], rest: Bool }
   | ListPattern { elements: List[Pattern], rest: Option[Pattern] }
   | TuplePattern { elements: List[Pattern] }
@@ -1177,7 +1177,7 @@ with {
   type_: Option[Expression],
 }
 
-type FieldPattern = { field: Key, pattern: Pattern }
+type FieldPattern = { field: Id, pattern: Pattern }
 
 type Arm = { pattern: Pattern, condition: Option[Expression], body: Expression, generator: Option[ArmGenerator] }
 
@@ -1487,7 +1487,7 @@ Stated above: `one_meaning`. Further laws, sketched, proven on the resolver and 
 
 ```strata
 // a name the printer writes resolves back to the key it was printed from
-law printed_names_resolve(m: Module, d: Definition, at: NodeIndex, k: Key)
+law printed_names_resolve(m: Module, d: Definition, at: NodeIndex, k: Id)
   requires refers_to(m, d, at, k)
   holds resolve(m, d, at, printed_name(m, d, at, k)) == Ok(k)
 
@@ -1501,7 +1501,7 @@ law no_cycles(p: Package, f: Folder)
   holds !reaches(folder_dependencies(p), f, f)
 
 // a reference to another module's definition is to a pub one
-law references_are_visible(m: Module, k: Key)
+law references_are_visible(m: Module, k: Id)
   requires refers_to_key(m, k) && k.module != path_of(m)
   holds is_public(k)
 
@@ -1664,7 +1664,7 @@ type Patch[T: Record] = Record {
 - **Type functions** compute types with the full language evaluated while compiling, `where` predicates over a type's fields included, so `Patch[T]` and representation types (`simd.ROA[[..]Vec3]`: a type with a column per field, section 12.13) are type functions.
 - **Keys while compiling**. There is no `key_of` (user, 2026-12-09): a key is read on a value known while compiling, as `name` and `fields` are: `T.key` after a type name or on a `Type` value (`Point.key`; a type or atom declared in a sum included), `f.key` on a `Field` read from a type. A `Field` a program builds (`Field { name, type_, public }` in a type function) has no key until its type is made: `.key` on it is refused where it is written.
   - A key refers to the same definition in the proof kernel (section 8) and in derived code, one to one. Like `Type`, a `Key` exists only while compiling (user, 2026-12-09): run-time code keeps what a key folds to (whether two keys are equal, a module's name), never the key.
-  - `Key` is a core type with `Eq` and `Hash` (section 12), a sum (user, 2026-12-10): `Defined { module, id }` names a definition, field or member; `Made { function: Key, arguments: []Argument }` a type a type function made, with `Argument = TypeArgument(Key) | ValueArgument(Int)`, so `Patch[User].key` is `Made { function: Patch's key, arguments: [TypeArgument(User's key)] }`.
+  - `Key` is a core type with `Eq` and `Hash` (section 12), a sum (user, 2026-12-10): `Defined { module, id }` names a definition, field or member; `Made { function: Id, arguments: []Argument }` a type a type function made, with `Argument = TypeArgument(Id) | ValueArgument(Int)`, so `Patch[User].key` is `Made { function: Patch's key, arguments: [TypeArgument(User's key)] }`.
   - **Hashes are not offered to programs** (user, 2026-12-09). A definition's `interface_hash`, `code_hash` and `text_hash` (section 4.1) are the compiler's own: the proof cache, stamps, certificates and breaking-change detection read them; no program does.
 
 ### 6.8 Errors
@@ -2087,20 +2087,20 @@ type Definition =
       proof: Option[Expression],
     }
 
-type LawProof = { law_: Key, proof: Option[Expression] }
+type LawProof = { law_: Id, proof: Option[Expression] }
 
 type Statement =
   …
   | Simplify { laws: List[Expression], once_: Bool }
   | Fact { law_: Expression }
-  | Unfold { functions: List[Key] }
+  | Unfold { functions: List[Id] }
   | Witness { value: Expression }
   | Assume { condition: Option[Expression] }
   | Lemma { condition: Expression, proof: Expression }
   | Calc { first: Expression, steps: List[CalcStep] }
   | Decide { procedure: Procedure }
 
-type CalcStep = { relation: Key, value: Expression, proof: Option[Expression] }
+type CalcStep = { relation: Id, value: Expression, proof: Option[Expression] }
 type Procedure = | Arithmetic | Nonlinear | Bits | Compute | Auto
 ```
 

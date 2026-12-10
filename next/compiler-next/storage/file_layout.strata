@@ -1,7 +1,7 @@
 //! What the hashes of SPEC.md section 4.1 compute from a module: the id
 //! table and each definition's texts.
 
-use syntax.tree.{Module, Definition, Expression, NodeIndex}
+use syntax.tree.{Id, Module, Definition, Expression, NodeIndex}
 use syntax.walk.{Node, DefinitionNode, ExpressionNode}
 use storage.nodes.{
   interface_children,
@@ -25,9 +25,9 @@ pub type EncodeError = { pub message: String }
 /// are held as plain numbers: the lab checks a list of refined numbers
 /// whole at every call.
 pub type IdTable = {
-  pub ids: []Int,
+  pub ids: []Id,
   pub owners: []usize,
-  pub positions: Dict[Int, usize],
+  pub positions: Dict[Id, usize],
   pub seen_types: Dict[Expression, Bool],
 }
 
@@ -67,7 +67,7 @@ pub fn id_table(_definitions: []Definition) -> IdTable {
 }
 
 /// Adds an id at its first declaration.
-fn add_id(mut table: IdTable, id: Int, owner: usize) {
+fn add_id(mut table: IdTable, id: Id, owner: usize) {
   if !table.positions.contains(id) {
     value := table.ids.len()
     mut table.positions.insert(key: id, value)
@@ -96,7 +96,7 @@ fn add_ids(mut table: IdTable, node: Node, owner: usize) {
 /// Each definition's texts, from the module's tables. An error when a table
 /// names a node no definition has, or two definitions have one id.
 pub fn module_texts(_module: Module) -> []DefinitionTexts ! EncodeError {
-  mut places: Dict[Int, usize] = Dict {}
+  mut places: Dict[Id, usize] = Dict {}
   mut counts: []usize = []
   mut texts: []DefinitionTexts = []
   for definition in _module.definitions {

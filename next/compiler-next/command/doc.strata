@@ -6,7 +6,7 @@
 use std.io.Console
 use std.fs.Files
 use std.process.Process
-use syntax.tree.{Key, NodeKey, Definition, Global, Call, Static, Law, Test}
+use syntax.tree.{Id, NodeKey, Definition, Global, Call, Static, Law, Test}
 use syntax.program.{Package, PackageModule}
 use syntax.walk.ExpressionNode
 use syntax.number.{nodes, own_index}
@@ -76,7 +76,7 @@ fn interface_text(
 pub fn definition_doc(
   program: []Package,
   member: PackageModule,
-  world: Dict[Key, String],
+  world: Dict[Id, String],
   settings: Settings,
   definition: Definition,
 ) -> DefinitionDoc {
@@ -97,7 +97,7 @@ pub fn definition_doc(
 
 /// Whether a definition's code names a key: as a value, or as the function
 /// a call runs.
-pub fn mentions(definition: Definition, key: Key) -> Bool {
+pub fn mentions(definition: Definition, key: Id) -> Bool {
   for node in nodes(definition) {
     match node {
       ExpressionNode(expression) => match expression.form {
@@ -127,9 +127,9 @@ pub fn mentions(definition: Definition, key: Key) -> Bool {
 pub fn mentions_of(
   program: []Package,
   own: Package,
-  world: Dict[Key, String],
+  world: Dict[Id, String],
   settings: Settings,
-  key: Key,
+  key: Id,
   wanted_laws: Bool,
 ) -> []Mention {
   mut found: []Mention = []
@@ -230,7 +230,7 @@ fn json_mentions(_found: []Mention) -> String {
 fn show_module(
   program: []Package,
   member: PackageModule,
-  world: Dict[Key, String],
+  world: Dict[Id, String],
   settings: Settings,
   json: Bool,
   cap console: Console,
@@ -274,14 +274,14 @@ fn show_definition(
   program: []Package,
   own: Package,
   member: PackageModule,
-  world: Dict[Key, String],
+  world: Dict[Id, String],
   settings: Settings,
   definition: Definition,
   json: Bool,
   cap console: Console,
 ) {
   found := definition_doc(program, member, world, settings, definition)
-  key := Key { module: member.path, id: definition.id }
+  key := definition.id
   laws := mentions_of(program, own, world, settings, key, wanted_laws: true)
   tests := mentions_of(program, own, world, settings, key, wanted_laws: false)
   if json {
@@ -437,7 +437,7 @@ integration test a_definitions_documentation_is_its_doc_its_interface_and_what_m
   assert found.interface.starts_with("fn double(number: Int) -> Int")
   assert found.interface.contains("ensures")
   assert !found.interface.contains("number + number\n}")
-  key := Key { module: member.path, id: double.id }
+  key := double.id
   tests := mentions_of(
     program,
     own: sample,

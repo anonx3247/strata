@@ -12,7 +12,7 @@ use syntax.tree.{
   Local,
   Refinement,
   Plain,
-  Key,
+  Id,
 }
 use syntax.number.{nodes, parameter_indices}
 use elaborate.world.{World, FieldInfo, RecordShape, RecordPayload}
@@ -128,7 +128,7 @@ fn callers_can_write(world: World, literal: Expression) -> Bool {
 }
 
 /// The fields of a named record type or of a member that is a record.
-fn fields_of(world: World, named: Key) -> []FieldInfo {
+fn fields_of(world: World, named: Id) -> []FieldInfo {
   match world.types.get(named) {
     Some(info) => match info.shape {
       RecordShape { fields } => return fields,
@@ -165,7 +165,7 @@ pub fn literal_text(world: World, literal: Expression) -> String {
   }
 }
 
-fn record_text(world: World, fields: []Key) -> String {
+fn record_text(world: World, fields: []Id) -> String {
   mut text := "{"
   mut first := true
   for field in fields {

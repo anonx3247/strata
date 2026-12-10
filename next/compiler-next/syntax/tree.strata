@@ -52,21 +52,107 @@ impl Hash for ModulePath {
 
 /// A name an import lists: a definition of the module, or a module below it.
 pub type ImportedName =
-  | ImportedDefinition { pub key: Key, pub alias: String? }
+  | ImportedDefinition { pub key: Id, pub alias: String? }
   | ImportedModule { pub name: String, pub alias: String? }
 
-/// What an id names, in any module.
-pub type Key = { pub module: ModulePath, pub id: Id }
+/// What an id names, in any module: its module's number in the build (`Modules`) and its number within the module, from 1; one word.
+pub type Id = { pub module_id: u32, pub id: u32 }
 
-impl Eq for Key {
-  fn eq(self, other: Key) -> Bool {
-    self.id == other.id && self.module == other.module
+impl Display for Id {
+  /// The id's number within its module, as messages and made names write it.
+  fn text(self) -> String {
+    f"{self.id}"
   }
 }
 
-/// The id of a definition, field, parameter, member, model or law within its
-/// module.
-pub type Id = Int where it > 0 && it < 4294967296
+/// An id's place among its module's ids: its number less 1; none for 0, which no id is.
+pub fn place_of(_id: Id) -> usize? {
+  if _id.id == 0 {
+    return None
+  }
+  usize(_id.id - 1)
+}
+
+/// The number of a module that stands for no module of the build: what `no_key` and a deferred call's target name.
+pub let NO_MODULE: u32 = 4294967295
+
+/// The number of the module standing for a call whose target is found once its definition is settled.
+pub let DEFERRED_MODULE: u32 = 4294967294
+
+/// The number of core's root module as structural keys name it: a structural field's or a function type's parameter's key is the same in every build, whatever number core's root has (SPEC.md 3.4).
+pub let STRUCTURAL_MODULE: u32 = 4294967293
+
+/// The modules of a build, each at its number (SPEC.md 3.1): the `main` module of the command's package 0 (the empty path when there is none), then the others by package and path, then any a command adds later.
+pub type Modules = {
+  pub paths: []ModulePath,
+  pub numbers: Dict[ModulePath, u32],
+}
+
+/// The numbers of these modules: `main` 0, when it is one of them and `main_package` is its package, the others after it in the order of their package and path.
+pub fn numbered_modules(paths: []ModulePath, main_package: String) -> Modules {
+  mut seen: Set[ModulePath] = Set {}
+  mut others: []ModulePath = []
+  mut main: ModulePath? = None
+  for path in paths {
+    if seen.contains(path) {
+      continue
+    }
+    mut seen.insert(path)
+    if path.package == main_package && path.path == ["main"] {
+      main = Some(path)
+    } else {
+      mut others.push(path)
+    }
+  }
+  mut modules := Modules { paths: [], numbers: Dict {} }
+  if main is Some(found) {
+    mut modules.paths.push(found)
+    mut modules.numbers.insert(key: found, value: 0)
+  } else {
+    mut modules.paths.push(numbered_path(package: "", path: []))
+  }
+  for path in others.sorted_by(path_before) {
+    add_module(mut modules, path)
+  }
+  modules
+}
+
+/// `path` given the next number, when the build has no number for it yet: a module a command adds after the build was numbered.
+pub fn add_module(mut modules: Modules, path: ModulePath) {
+  if modules.numbers.contains(path) {
+    return
+  }
+  mut modules.numbers.insert(key: path, value: wrap_u32(modules.paths.len()))
+  mut modules.paths.push(path)
+}
+
+/// Whether one module comes before another in a build's numbering: by package, then by path.
+pub fn path_before(left, right: ModulePath) -> Bool {
+  if left.package != right.package {
+    return left.package < right.package
+  }
+  mut i: usize = 0
+  while i < left.path.len() && i < right.path.len() {
+    if left.path[i] != right.path[i] {
+      return left.path[i] < right.path[i]
+    }
+    i += 1
+  }
+  left.path.len() < right.path.len()
+}
+
+/// The path of a module of the build by its number, core's root for `STRUCTURAL_MODULE`; a number of no module of it gives the empty path.
+pub fn path_of(modules: Modules, module_id: u32) -> ModulePath {
+  if module_id == STRUCTURAL_MODULE {
+    return numbered_path(package: "core", path: [])
+  }
+  modules.paths.get(usize(module_id)) or numbered_path(package: "", path: [])
+}
+
+/// The number of a module of the build; a module not of it gives `NO_MODULE`.
+pub fn number_of(modules: Modules, path: ModulePath) -> u32 {
+  modules.numbers.get(path) or NO_MODULE
+}
 
 /// A definition; `id` and `public` are the fields every form shares.
 pub type Definition = { pub id: Id, pub public: Bool, pub form: DefinitionForm }
@@ -108,7 +194,7 @@ pub type DefinitionForm =
     pub target: Expression,
     pub models: []ModelValue,
     pub laws: []LawProof,
-    pub derived_: Key?,
+    pub derived_: Id?,
     /// `derived impl`: it applies only to the types that derive its contract (`derive C for`), not to every type meeting its bounds (SPEC.md 6.6).
     pub for_derives: Bool,
     pub methods: []Definition,
@@ -144,15 +230,15 @@ pub type ExpressionForm =
   | Decimal { pub digits: LiteralNumber, pub exponent: Int }
   | Text { pub value: String }
   | Local { pub binder: NodeIndex }
-  | Global { pub key: Key }
+  | Global { pub key: Id }
   | SelfType
   | Call { pub target: Target, pub arguments: []Argument }
   | Lambda { pub parameters: []Parameter, pub body: Expression }
-  | Construct { pub named: Key, pub value: Expression }
+  | Construct { pub named: Id, pub value: Expression }
   | RecordLiteral { pub base: Expression?, pub fields: []FieldValue }
   | Tuple { pub elements: []Expression }
   | ListLiteral { pub elements: []Expression }
-  | FieldAccess { pub record: Expression, pub field: Key }
+  | FieldAccess { pub record: Expression, pub field: Id }
   | TupleElement { pub tuple: Expression, pub index: usize }
   | Block { pub statements: []Statement, pub result: Expression }
   | If {
@@ -229,12 +315,12 @@ pub fn node_index(_index: Int) -> NodeIndex {
 }
 
 pub type Target =
-  | Static { pub definition: Key, pub written_as: Key? }
-  | Bound { pub type_parameter: NodeIndex, pub method: Key }
-  | Dynamic { pub method: Key }
+  | Static { pub definition: Id, pub written_as: Id? }
+  | Bound { pub type_parameter: NodeIndex, pub method: Id }
+  | Dynamic { pub method: Id }
   | Value { pub function: Expression }
 
-pub type Argument = { pub parameter: Key, pub value: Expression }
+pub type Argument = { pub parameter: Id, pub value: Expression }
 
 pub type Parameter = {
   pub id: Id?,
@@ -248,7 +334,7 @@ pub type ParameterMode =
   | Mutable
   | Capability
 
-pub type FieldValue = { pub field: Key, pub value: Expression }
+pub type FieldValue = { pub field: Id, pub value: Expression }
 
 pub type Statement =
   | Bind { pub pattern: Pattern, pub value: Expression }
@@ -272,7 +358,7 @@ pub type Statement =
   | Evaluate { pub value: Expression }
   | Simplify { pub laws: []Expression, pub once_: Bool }
   | Fact { pub law_: Expression }
-  | Unfold { pub functions: []Key }
+  | Unfold { pub functions: []Id }
   | Witness { pub value: Expression }
   | Assume { pub condition: Expression? }
   | Lemma { pub condition: Expression, pub proof: Expression }
@@ -285,17 +371,17 @@ pub type PatternForm =
   | Wildcard
   | Binding { pub mutable: Bool }
   | LiteralPattern { pub value: Expression }
-  | NamedPattern { pub named: Key, pub inner: Pattern }
+  | NamedPattern { pub named: Id, pub inner: Pattern }
   | RecordPattern { pub fields: []FieldPattern, pub rest: Bool }
   | ListPattern { pub elements: []Pattern, pub rest: Pattern? }
   | TuplePattern { pub elements: []Pattern }
   | TypeTest { pub tested: Expression, pub binding: Pattern? }
   | Alternatives { pub patterns: []Pattern }
 
-pub type FieldPattern = { pub field: Key, pub pattern: Pattern }
+pub type FieldPattern = { pub field: Id, pub pattern: Pattern }
 
 pub type CalcStep = {
-  pub relation: Key,
+  pub relation: Id,
   pub value: Expression,
   pub proof: Expression?,
 }
@@ -358,9 +444,9 @@ pub type ForeignLanguage =
 
 pub type ModelDeclaration = { pub id: Id, pub type_: Expression }
 
-pub type ModelValue = { pub model: Key, pub value: Expression }
+pub type ModelValue = { pub model: Id, pub value: Expression }
 
-pub type LawProof = { pub law_: Key, pub proof: Expression? }
+pub type LawProof = { pub law_: Id, pub proof: Expression? }
 
 /// A node of a module: its definition's id and its index.
 pub type NodeKey = { pub definition: Id, pub node: NodeIndex }

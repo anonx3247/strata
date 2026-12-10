@@ -4,10 +4,9 @@ use elaborate.types
 use syntax.tree
 use syntax.walk
 use syntax.tree.{
-  Key,
+  Id,
   Local,
   ModulePath,
-  Id,
   Definition,
   Function,
   TypeDefinition,
@@ -79,6 +78,7 @@ use syntax.written.{
   WrittenDecreases,
 }
 use elaborate.world.{
+  module_of,
   FieldInfo,
   ModelInfo,
   DeriveBound,
@@ -113,7 +113,6 @@ use elaborate.world.{
 use elaborate.types.empty_solver
 use elaborate.builtin_keys.integer_type
 use elaborate.state.{
-  deferred_module,
   require_no_leading_underscore,
   State,
   LocalBinding,
@@ -176,7 +175,7 @@ pub type BodyJob = {
   pub generics: []GenericBinder,
   pub self_generic: Bool,
   pub self_type: Type?,
-  pub in_contract: Key?,
+  pub in_contract: Id?,
   pub locals: []LocalBinding,
   pub result: Type,
   pub is_proof: Bool, // a law's proof: its steps are stored, and it gives no value
@@ -191,7 +190,7 @@ pub type BodyJob = {
 type Signature = { definition: Definition, job: BodyJob? }
 
 /// The contract a written expression names, with the nodes of its use.
-type ContractUse = { key: Key, node: Expression, arguments: []Type }
+type ContractUse = { key: Id, node: Expression, arguments: []Type }
 
 /// A definition's interface, stored and settled: None for a test, which has
 /// no interface and is elaborated whole with the bodies.
@@ -524,7 +523,7 @@ fn function_interface(
 }
 
 /// Whether a written bound names a kind of core's, `Record` or `Sum` (SPEC.md 6.7), rather than a type of the program's own of that name.
-fn names_kind(mut state: State, written: WrittenExpression, kind: Key) -> Bool {
+fn names_kind(mut state: State, written: WrittenExpression, kind: Id) -> Bool {
   match written.form {
     WrittenName { name } => match find_global(mut state, name) {
       Some(entry) => entry.key == kind,
@@ -574,7 +573,7 @@ fn type_parameters(
     for bound in parameter.bounds {
       record_kind := state.core.record_kind
       sum_kind := state.core.sum_kind
-      named_kind: Key? = if names_kind(
+      named_kind: Id? = if names_kind(
         mut state,
         written: bound,
         kind: record_kind,
@@ -1131,7 +1130,6 @@ fn settle_context(mut _state: State) -> SettleContext {
     binders,
     self_generic: _state.self_generic,
     targets: _state.targets,
-    deferred: deferred_module(),
   }
 }
 
@@ -1247,12 +1245,7 @@ fn type_definition(
                 value_2 := TypeGeneric { index: arguments.len() }
                 mut arguments.push(value_2)
               }
-              state.it_type = Some(
-                TypeNamed {
-                  key: Key { module: state.module_scope.path, id },
-                  arguments,
-                },
-              )
+              state.it_type = Some(TypeNamed { key: id, arguments })
               mark := state.locals.len()
               expected := boolean(state)
               condition := check(mut state, written: predicate, expected)
@@ -1382,9 +1375,11 @@ fn nominal_record(
   mut place: usize = 0
   for field in shared {
     mut names.push(field.name)
-    mut stored.push(
-      field_node(mut state, field, id: shared_ids.get(place) or 1),
-    )
+    field_id := shared_ids.get(place) or Id {
+      module_id: state.module_id,
+      id: 1,
+    }
+    mut stored.push(field_node(mut state, field, id: field_id))
     place += 1
   }
   for field in fields {
@@ -1487,14 +1482,14 @@ fn sum_value(
         entry: Entry? = state.module_scope.own.get(name)
         declared_here := match entry {
           Some(found) => found.kind == MemberEntry
-            && state.member_owner.get(found.key.id) == Some(definition),
+            && state.member_owner.get(found.key) == Some(definition),
           None => false,
         }
         if declared_here {
           own_members += 1
           id := match entry {
-            Some(found) => found.key.id,
-            None => 1,
+            Some(found) => found.key,
+            None => Id { module_id: state.module_id, id: 1 },
           }
           node := match payload {
             None => if shared.len() > 0 {
@@ -1653,7 +1648,7 @@ fn member_checks(
       )
       return 0
     },
-    TypeNamed { key, .. } => if key.module != state.module_scope.path {
+    TypeNamed { key, .. } => if key.module_id != state.module_id {
       match state.world.members.get(key) {
         Some(member) => if member.payload == AtomPayload {
           report(
@@ -1676,7 +1671,7 @@ fn member_checks(
 
 fn is_own_type(state: State, declared: Type) -> Bool {
   match declared {
-    TypeNamed { key, arguments } => key.module == state.module_scope.path
+    TypeNamed { key, arguments } => key.module_id == state.module_id
       || arguments.any(argument -> is_own_type(state, declared: argument)),
     _ => false,
   }
@@ -1695,7 +1690,7 @@ fn contract_definition(
   written: WrittenDefinition,
   id: Id,
 ) -> Declared {
-  key := Key { module: state.module_scope.path, id }
+  key := id
   mut jobs: []BodyJob = []
   match written.form {
     WrittenContract { type_parameters: written_type_parameters, supercontracts, models, contracts: written_contracts, laws, methods } => {
@@ -2052,7 +2047,7 @@ fn impl_definition(
           None => false,
         }
       target_module: ModulePath? = match typed_target.type_ {
-        TypeNamed { key, .. } => key.module,
+        TypeNamed { key, .. } => module_of(world: state.world, key),
         _ => None,
       }
       here: ModulePath = state.module_scope.path
@@ -2076,13 +2071,18 @@ fn impl_definition(
         Some(used_contract) => {
           contract_key := used_contract.key
           arguments := used_contract.arguments
-          in_package := contract_key.module.package == here.package
+          in_package := module_of(world: state.world, key: contract_key).package
+            == here.package
             || match target_module {
               Some(module) => module.package == here.package,
               None => false,
             }
             || arguments.any(argument -> match argument {
-              TypeNamed { key, .. } => key.module.package == here.package,
+              TypeNamed { key, .. } => module_of(
+                world: state.world,
+                key,
+              ).package
+                == here.package,
               _ => false,
             })
           if !in_package {
@@ -2093,7 +2093,10 @@ fn impl_definition(
             )
           }
           match typed_target.type_ {
-            TypeGeneric { .. } => if contract_key.module.package
+            TypeGeneric { .. } => if module_of(
+              world: state.world,
+              key: contract_key,
+            ).package
               != here.package {
               report(
                 mut state,
@@ -2218,7 +2221,7 @@ fn impl_definition(
         }
         mut stored_methods.push(signature.definition)
       }
-      derived_: Key? = match used {
+      derived_: Id? = match used {
         Some(used_contract) => if written.derives.len() > 0 {
           used_contract.key
         } else {
@@ -2313,7 +2316,7 @@ fn impl_definition(
 fn require_fields_implement(
   mut state: State,
   position: usize,
-  contract_key: Key,
+  contract_key: Id,
   target: Type,
 ) {
   mut fields: []FieldInfo = []
@@ -2350,7 +2353,7 @@ fn require_fields_implement(
 }
 
 /// Whether a contract has a `derived impl`, which `derive` opts a type into (SPEC.md 6.6).
-fn has_derived_impl(state: State, contract_key: Key) -> Bool {
+fn has_derived_impl(state: State, contract_key: Id) -> Bool {
   state.world.impls.any(
     implementation -> implementation.for_derives
       && implementation.contract_ == Some(contract_key),
@@ -2360,7 +2363,7 @@ fn has_derived_impl(state: State, contract_key: Key) -> Bool {
 /// Whether a contract has a `derived impl` over the kind of a type: `T: Sum` for a sum, `T: Record` for any other (SPEC.md 6.6).
 fn has_derived_impl_of_kind(
   state: State,
-  contract_key: Key,
+  contract_key: Id,
   target: Type,
 ) -> Bool {
   sum := is_sum(state, declared: target)
@@ -2378,7 +2381,7 @@ fn is_sum(state: State, declared: Type) -> Bool {
 }
 
 /// Whether a contract is one of core's built in for every type whose parts have it (SPEC.md 6.6), so never derived.
-fn is_built_in(state: State, contract_key: Key) -> Bool {
+fn is_built_in(state: State, contract_key: Id) -> Bool {
   contract_key == state.core.equal.contract_
     || contract_key == state.core.hash.contract_
     || contract_key == state.core.debug_text.contract_
@@ -2391,7 +2394,7 @@ fn is_built_in(state: State, contract_key: Key) -> Bool {
 fn check_impl(
   mut state: State,
   position: usize,
-  contract_key: Key,
+  contract_key: Id,
   arguments: []Type,
   target: Type,
   impl_generics: usize,
@@ -2431,7 +2434,7 @@ fn check_impl(
   for method in methods {
     name := state.names.get(method.id) or ""
     mut given.push(name)
-    mut in_contract: Key? = None
+    mut in_contract: Id? = None
     for candidate in info.methods {
       if candidate.name == name {
         in_contract = Some(candidate.key)
@@ -2444,9 +2447,7 @@ fn check_impl(
         message: f"`{info.name}` has no method `{name}`",
       ),
       Some(contract_method) => {
-        own := state.world.functions.get(
-          Key { module: state.module_scope.path, id: method.id },
-        )
+        own := state.world.functions.get(method.id)
         wanted := state.world.functions.get(contract_method)
         match own {
           Some(mine) => match wanted {
@@ -2633,7 +2634,7 @@ fn crosses(state: State, declared: Type, is_result: Bool) -> Bool {
 }
 
 /// Whether a type is the named type `key`, before any alias of it is read through.
-fn names_key(state: State, declared: Type, key: Key) -> Bool {
+fn names_key(state: State, declared: Type, key: Id) -> Bool {
   match types.resolve(solver: state.solver, declared) {
     TypeNamed { key: named, .. } => named == key,
     _ => false,
@@ -2765,7 +2766,7 @@ pub fn bodies(mut state: State, declared: Declared) -> Definition {
 }
 
 /// An impl's proof of a law of its contract, still to elaborate, and the law it proves.
-type LawProofJob = { law_: Key, job: BodyJob }
+type LawProofJob = { law_: Id, job: BodyJob }
 
 /// The job that elaborates `law name by proof` of an impl: the proof is read as the body of a function over the law's parameters, at the impl's target type.
 fn law_proof_job(
@@ -2783,7 +2784,7 @@ fn law_proof_job(
     )
     return None
   }
-  mut stated: Key? = None
+  mut stated: Id? = None
   match state.world.contracts.get(used_contract.key) {
     Some(contract_info) => {
       for candidate in contract_info.laws {

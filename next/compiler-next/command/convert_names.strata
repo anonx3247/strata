@@ -1,6 +1,7 @@
 //! Temporary: a package's names converted to the naming rules of 2026-12-01, by changing entries of `names` in its stored modules. A leading `_` stays on a parameter only where it is meant to be positional; no field keeps one. `next rename-parameters` prints the modules back to their files; this module leaves once the sources are converted.
 
 use syntax.tree.{
+  path_of,
   ImportedDefinition,
   ImportedModule,
   Global,
@@ -28,9 +29,8 @@ use syntax.tree.{
   NodeKey,
   WholeModule,
   Names,
-  Key,
 }
-use syntax.program.{Package, PackageModule}
+use syntax.program.{modules_of, Package, PackageModule}
 use syntax.number.nodes
 use syntax.walk.{ExpressionNode, PatternNode}
 use syntax.lex.is_keyword
@@ -88,6 +88,7 @@ pub fn converted(package: Package, dependencies: []Package) -> Converted {
     mut modules.push(
       PackageModule {
         path: module.path,
+        module_id: module.module_id,
         module: Module {
           doc: module.module.doc,
           imports: module.module.imports,
@@ -319,7 +320,7 @@ fn names_written_in(
   definition: Definition,
   program: []Package,
 ) -> []String {
-  mut keys: []Key = []
+  mut keys: []Id = []
   for node in nodes(definition) {
     match node {
       ExpressionNode(written) => match written.form {
@@ -364,11 +365,13 @@ fn names_written_in(
       },
     }
   }
+  table := modules_of(program)
   for key in keys {
     mut name := key_name(program, key)
+    home := path_of(modules: table, module_id: key.module_id)
     for imported in module.imports {
       match imported {
-        WholeModule { module: module_, alias } => if module_ == key.module {
+        WholeModule { module: module_, alias } => if module_ == home {
           mut found.push(alias or { module_.path.last() or module_.package })
         },
         Names { names, .. } => {
@@ -390,13 +393,11 @@ fn names_written_in(
 }
 
 /// The name of the definition a key names.
-fn key_name(program: []Package, key: Key) -> String {
+fn key_name(program: []Package, key: Id) -> String {
   for package in program {
-    if package.name == key.module.package {
-      for module in package.modules {
-        if module.path == key.module {
-          return module.module.names.get(key.id) or ""
-        }
+    for module in package.modules {
+      if module.module_id == key.module_id {
+        return module.module.names.get(key) or ""
       }
     }
   }

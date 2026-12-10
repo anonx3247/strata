@@ -1,5 +1,6 @@
 //! Tests of `elaborate` over core (`next/core`) and the samples of `next/elaborate_samples`.
 
+use syntax.tree.path_of
 use std.fs.Files
 use syntax.failures.none_failed
 use syntax.program
@@ -9,6 +10,7 @@ use syntax.lex.{lex, line_column}
 use parse.parse_module
 use syntax.tree.numbered_path
 use syntax.program.{
+  modules_of,
   WrittenPackage,
   WrittenPackageModule,
   Package,
@@ -439,11 +441,11 @@ fn sample_types(_keys: CoreKeys) -> []Type {
   ]
 }
 
-fn plain(_key: tree.Key) -> Type {
+fn plain(_key: tree.Id) -> Type {
   TypeNamed { key: _key, arguments: [] }
 }
 
-fn member(key: tree.Key, parts: []Shape) -> Shape {
+fn member(key: tree.Id, parts: []Shape) -> Shape {
   ShapeNode { constructor: MemberConstructor { key }, parts }
 }
 
@@ -1124,7 +1126,7 @@ integration test the_checks_of_the_laws_find_a_tree_that_breaks_them(
     }
     mut modules.push(
       program.PackageModule {
-        path: module.path,
+        ...module,
         module: tree.Module { ...module.module, definitions },
       },
     )
@@ -1271,9 +1273,9 @@ integration test purity_follows_the_stored_calls_spec_md_6_9(cap disk: Files) {
   }
   mut names: []String = []
   for key in pure_functions([core, std, stored]) {
-    if key.module.package == "sample" {
-      for module in stored.modules {
-        mut names.push(module.module.names.get(key.id) or "")
+    for module in stored.modules {
+      if module.module_id == key.module_id {
+        mut names.push(module.module.names.get(key) or "")
       }
     }
   }
@@ -1304,14 +1306,14 @@ integration test only_the_loader_reads_module_text(cap disk: Files) {
     ["package", "format"],
     ["command", "laws"],
   ]
-  mut readers: []tree.Key = []
+  mut readers: []tree.Id = []
   mut outside: []String = []
   for member in compiler.package.modules {
     if member.path.path == ["storage", "store"] {
       for definition in member.module.definitions {
         name := member.module.names.get(definition.id) or ""
         if name == "read_files" {
-          mut readers.push(tree.Key { module: member.path, id: definition.id })
+          mut readers.push(definition.id)
         }
       }
     }
@@ -1320,9 +1322,11 @@ integration test only_the_loader_reads_module_text(cap disk: Files) {
     panic(f"store's readers found: {readers.len()}")
   }
   for reader in readers {
+    table := modules_of(packages)
     for caller in callers_of(packages, key: reader) {
-      if !loader.contains(caller.module.path) {
-        mut outside.push(join(parts: caller.module.path, separator: "."))
+      home := path_of(modules: table, module_id: caller.module_id)
+      if !loader.contains(home.path) {
+        mut outside.push(join(parts: home.path, separator: "."))
       }
     }
   }

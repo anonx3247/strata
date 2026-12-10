@@ -10,7 +10,6 @@ use syntax.tree.{
   Match,
   Module,
   ModulePath,
-  Key,
   Id,
   Definition,
   Function,
@@ -45,6 +44,7 @@ use syntax.tree.{
 }
 use stored.types.structural_id
 use elaborate.world.{
+  no_key,
   World,
   Type,
   TypeNamed,
@@ -118,16 +118,16 @@ type ReadContext = {
   all_binders: []usize, // every type parameter of the definition, with its node index
   all_parameters: []TypeParameter,
   /// Core's `Record`: as a bound, the kind of record types.
-  record_kind: Key?,
+  record_kind: Id?,
   /// Core's `Sum`: as a bound, the kind of sum types.
-  sum_kind: Key?,
+  sum_kind: Id?,
   /// Core's `Type` and `Option`: a value parameter is one of another type, an optional one one of an `Option` (SPEC.md 6.7).
-  type_of_types: Key?,
-  option: Key?,
+  type_of_types: Id?,
+  option: Id?,
 }
 
 /// The key of a type of core's module `types` named `name`, once the world holds its names.
-fn core_types_key(world: World, name: String) -> Key? {
+fn core_types_key(world: World, name: String) -> Id? {
   match world.module_names.get(
     numbered_path(package: "core", path: ["types"]),
   ) {
@@ -146,10 +146,7 @@ pub fn read_names(mut world: World, path: ModulePath, module: Module) {
   }
   mut world.module_names.insert(key: path, value: entries_of(path, module))
   for id in module.names.keys() {
-    mut world.names.insert(
-      key: Key { module: path, id },
-      value: module.names.get(id) or "",
-    )
+    mut world.names.insert(key: id, value: module.names.get(id) or "")
   }
 }
 
@@ -158,7 +155,7 @@ pub fn read_names(mut world: World, path: ModulePath, module: Module) {
 pub fn entries_of(path: ModulePath, module: Module) -> Dict[String, Entry] {
   mut entries: Dict[String, Entry] = Dict {}
   for definition in module.definitions {
-    key := Key { module: path, id: definition.id }
+    key := definition.id
     name := module.names.get(definition.id) or ""
     kind: EntryKind? = match definition.form {
       Function { .. } => FunctionEntry,
@@ -167,16 +164,16 @@ pub fn entries_of(path: ModulePath, module: Module) -> Dict[String, Entry] {
         match value.form {
           SumType { members } => {
             for member in members {
-              declared: Id? = match member.form {
-                Named { id, .. } => id,
-                Atom { id } => id,
+              declared := match member.form {
+                Named { id, .. } => Some(id),
+                Atom { id } => Some(id),
                 _ => None,
               }
               match declared {
                 Some(id) => mut entries.insert(
                   key: module.names.get(id) or "",
                   value: Entry {
-                    key: Key { module: path, id },
+                    key: id,
                     public: definition.public,
                     kind: MemberEntry,
                   },
@@ -241,7 +238,7 @@ fn read_definition(
   definition: Definition,
 ) -> () ! String {
   all_binders := type_parameter_indices(nodes(definition))
-  key := Key { module: path, id: definition.id }
+  key := definition.id
   name := module.names.get(definition.id) or ""
   base := ReadContext {
     module: path,
@@ -293,7 +290,7 @@ fn read_definition(
                     inner: stored_type(context: base, expression: inner)!,
                   },
                 }
-                member_key := Key { module: path, id }
+                member_key := id
                 mut world.members.insert(
                   key: member_key,
                   value: MemberInfo {
@@ -313,7 +310,7 @@ fn read_definition(
                 )
               },
               Atom { id } => {
-                member_key := Key { module: path, id }
+                member_key := id
                 mut world.members.insert(
                   key: member_key,
                   value: MemberInfo {
@@ -488,7 +485,7 @@ fn read_definition(
       }
       target_type := stored_type(context: outer, expression: target)!
       context := ReadContext { ...outer, self_type: target_type }
-      mut implemented_key: Key? = None
+      mut implemented_key: Id? = None
       mut arguments: []Type = []
       match implemented {
         Some(applied) => match applied.form {
@@ -627,7 +624,7 @@ fn function_info(
     Function { parameters, result, body, .. } => {
       mut read: []ParameterInfo = []
       for parameter in parameters {
-        id := parameter.id or 1
+        id := parameter.id or no_key()
         mut read.push(
           ParameterInfo {
             key: key_in(context, id),
@@ -672,7 +669,7 @@ fn signature_info(
 ) -> FunctionInfo ! String {
   mut read: []ParameterInfo = []
   for parameter in parameters {
-    id := parameter.id or 1
+    id := parameter.id or no_key()
     mut read.push(
       ParameterInfo {
         key: key_in(context, id),
@@ -697,8 +694,8 @@ fn signature_info(
   }
 }
 
-fn key_in(context: ReadContext, id: Id) -> Key {
-  Key { module: context.module, id }
+fn key_in(context: ReadContext, id: Id) -> Id {
+  id
 }
 
 fn name_in(context: ReadContext, id: Id) -> String {

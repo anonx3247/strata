@@ -1,11 +1,10 @@
 //! The laws of SPEC.md section 3 as checks of a stored package: what `elaborate` gives is tested against them.
 
-use syntax.tree.numbered_path
+use syntax.tree.{DEFERRED_MODULE, NO_MODULE, Modules, path_of}
 use syntax.tree
 use syntax.tree.{
   Module,
   ModulePath,
-  Key,
   Id,
   NodeKey,
   Definition,
@@ -18,7 +17,7 @@ use syntax.tree.{
   Extern,
   Law,
 }
-use syntax.program.{Package, PackageModule, WrittenPackage}
+use syntax.program.{modules_of, Package, PackageModule, WrittenPackage}
 use storage.nodes.declared_ids
 use syntax.walk.{
   Node,
@@ -34,7 +33,7 @@ use syntax.walk.{
   size,
 }
 use syntax.number.{nodes, own_index, parents}
-use elaborate.state.{deferred_module, is_snake_case, is_upper_camel}
+use elaborate.state.{is_snake_case, is_upper_camel}
 use storage.renumber.is_derived
 use storage.nodes.own_keys
 use elaborate.elaborate_package
@@ -42,9 +41,9 @@ use elaborate.elaborate_package
 /// What the checks look up in every package: the key of core's `Type`, each
 /// function's parameter ids in order, and each record's field ids in order.
 type Known = {
-  type_of_types: Key,
-  parameters: Dict[Key, []Id],
-  fields: Dict[Key, []Id],
+  type_of_types: Id,
+  parameters: Dict[Id, []Id],
+  fields: Dict[Id, []Id],
 }
 
 /// The laws of SPEC.md section 3 hold of every package `elaborate` stores.
@@ -120,7 +119,7 @@ pub fn declarations(_module: Module) -> []Declaration {
     mut index: usize = 0
     for node in nodes(definition) {
       match node {
-        FieldNode(field) => if field.id < 2147483648
+        FieldNode(field) => if !is_derived(field.id)
           && !fields_here.contains(field.id) {
           mut fields_here.push(field.id)
           mut found.push(
@@ -129,7 +128,7 @@ pub fn declarations(_module: Module) -> []Declaration {
         },
         _ => {
           for id in declared_ids(node) {
-            if id < 2147483648 {
+            if !is_derived(id) {
               mut found.push(
                 Declaration { id, definition: definition.id, node: index },
               )
@@ -268,9 +267,9 @@ law types_end(
 /// call's target or a type left for when its definition is settled.
 pub fn is_deferred(_expression: Expression) -> Bool {
   match _expression.form {
-    tree.Global { key } => key.module == deferred_module(),
+    tree.Global { key } => key.module_id == DEFERRED_MODULE,
     tree.Call { target, .. } => match target {
-      Static { definition: called, .. } => called.module == deferred_module(),
+      Static { definition: called, .. } => called.module_id == DEFERRED_MODULE,
       _ => false,
     },
     _ => false,
@@ -324,7 +323,7 @@ law arguments_in_order(
       Static { definition: called, .. } => strictly_increasing(
         [place_of(
           ids: known_of(dependencies + [stored]).parameters.get(called) or [],
-          id: argument.parameter.id,
+          id: argument.parameter,
         ) for argument in arguments],
       ),
       _ => true,
@@ -349,7 +348,7 @@ law fields_in_order(
       tree.RecordLiteral { fields, .. } => strictly_increasing(
         [place_of(
           ids: known_of(dependencies + [stored]).fields.get(named) or [],
-          id: given.field.id,
+          id: given.field,
         ) for given in fields],
       ),
       _ => true,
@@ -452,8 +451,7 @@ law ids_one_to_one(
       member: other_member,
       definition: other,
     )
-  holds (Key { module: member.path, id: definition.id }
-    == Key { module: other_member.path, id: other.id })
+  holds (definition.id == other.id)
     == (member.path == other_member.path && definition == other)
 
 /// Whether a name follows the convention of what a module declares under
@@ -504,13 +502,13 @@ law names_follow_conventions(
 /// Whether another module may refer to a key (SPEC.md 5.5): the top-level
 /// definition that declares its id is `pub`, or is an impl, whose methods
 /// are as visible as its contract and its target; a field is `pub` itself too.
-pub fn is_public(packages: []Package, key: Key) -> Bool {
+pub fn is_public(packages: []Package, key: Id) -> Bool {
   for package in packages {
     for member in package.modules {
-      if member.path == key.module {
+      if member.module_id == key.module_id {
         for definition in member.module.definitions {
           for node in nodes(definition) {
-            if declared_ids(node).contains(key.id) {
+            if declared_ids(node).contains(key) {
               return (definition.public || definition.form is Impl { .. })
                 && match node {
                   FieldNode(field) => field.public,
@@ -533,12 +531,12 @@ law references_are_visible(
   stored: Package,
   member: PackageModule,
   definition: Definition,
-  key: Key,
+  key: Id,
 )
   requires stores(written, dependencies, stored, member, definition)
     && nodes(definition).any(node -> own_keys(node).contains(key))
-    && key.module != member.path
-    && !is_derived(key.id)
+    && key.module_id != member.module_id
+    && !is_derived(key)
   holds is_public(packages: dependencies + [stored], key)
 
 /// One folder of a package depending on another: a module in `from`
@@ -557,7 +555,10 @@ fn folder_at(written: WrittenPackage, path: ModulePath) -> ([]String)? {
 
 /// The modules a stored module depends on (SPEC.md 5.7): those it imports
 /// and those whose keys it refers to.
-pub fn module_dependencies(_member: PackageModule) -> []ModulePath {
+pub fn module_dependencies(
+  _member: PackageModule,
+  table: Modules,
+) -> []ModulePath {
   mut found: []ModulePath = []
   for imported in _member.module.imports {
     match imported {
@@ -568,8 +569,9 @@ pub fn module_dependencies(_member: PackageModule) -> []ModulePath {
   for definition in _member.module.definitions {
     for node in nodes(definition) {
       for key in own_keys(node) {
-        if key.module != _member.path && !found.contains(key.module) {
-          mut found.push(key.module)
+        home := path_of(modules: table, module_id: key.module_id)
+        if key.module_id != _member.module_id && !found.contains(home) {
+          mut found.push(home)
         }
       }
     }
@@ -584,10 +586,11 @@ pub fn folder_dependencies(
   stored: Package,
 ) -> []FolderEdge {
   mut edges: []FolderEdge = []
+  table := modules_of([stored])
   for member in stored.modules {
     match folder_at(written, path: member.path) {
       Some(from) => {
-        for needed in module_dependencies(member) {
+        for needed in module_dependencies(member, table) {
           match folder_at(written, path: needed) {
             Some(to) => if to != from {
               mut edges.push(FolderEdge { from, to })
@@ -705,7 +708,7 @@ pub fn in_scope_named(
   definition: Definition,
   at: usize,
   name: String,
-) -> []Key {
+) -> []Id {
   ?in_scope_named
 }
 
@@ -780,7 +783,7 @@ pub fn resolve(
   definition: Definition,
   at: usize,
   name: String,
-) -> Key? {
+) -> Id? {
   ?resolve
 }
 
@@ -790,7 +793,7 @@ pub fn printed_name(
   member: PackageModule,
   definition: Definition,
   at: usize,
-  key: Key,
+  key: Id,
 ) -> String {
   ?printed_name
 }
@@ -803,7 +806,7 @@ law printed_names_resolve(
   member: PackageModule,
   definition: Definition,
   at: usize,
-  key: Key,
+  key: Id,
 )
   requires stores(written, dependencies, stored, member, definition)
     && match nodes(definition).get(at) {
@@ -828,10 +831,10 @@ law printed_names_resolve(
 /// The impls of these packages for a contract with its arguments and a type (SPEC.md 6.6), by their keys.
 pub fn impls_for(
   packages: []Package,
-  contract_: Key,
+  contract_: Id,
   arguments: []Expression,
   target: Expression,
-) -> []Key {
+) -> []Id {
   ?impls_for
 }
 
@@ -840,7 +843,7 @@ law one_impl(
   written: WrittenPackage,
   dependencies: []Package,
   stored: Package,
-  contract_: Key,
+  contract_: Id,
   arguments: []Expression,
   target: Expression,
 )
@@ -854,7 +857,7 @@ law one_impl(
     <= 1
 
 /// The definitions a stored call may run (SPEC.md 6.6).
-pub fn targets(packages: []Package, call: Expression) -> []Key {
+pub fn targets(packages: []Package, call: Expression) -> []Id {
   ?targets
 }
 
@@ -969,16 +972,13 @@ pub fn violations(dependencies: []Package, stored: Package) -> []String {
 }
 
 fn known_of(_packages: []Package) -> Known {
-  mut type_of_types := Key {
-    module: numbered_path(package: "", path: []),
-    id: 1,
-  }
-  mut parameters: Dict[Key, []Id] = Dict {}
-  mut fields: Dict[Key, []Id] = Dict {}
+  mut type_of_types := Id { module_id: NO_MODULE, id: 1 }
+  mut parameters: Dict[Id, []Id] = Dict {}
+  mut fields: Dict[Id, []Id] = Dict {}
   for package in _packages {
     for module in package.modules {
       for definition in module.module.definitions {
-        key := Key { module: module.path, id: definition.id }
+        key := definition.id
         if module.path.package == "core"
           && module.path.path == ["types"]
           && module.module.names.get(definition.id) == Some("Type") {
@@ -988,15 +988,15 @@ fn known_of(_packages: []Package) -> Known {
           match node {
             DefinitionNode(inner) => match inner.form {
               Function { parameters: declared, .. } => mut parameters.insert(
-                key: Key { module: module.path, id: inner.id },
+                key: inner.id,
                 value: parameter_ids(declared),
               ),
               Extern { parameters: declared, .. } => mut parameters.insert(
-                key: Key { module: module.path, id: inner.id },
+                key: inner.id,
                 value: parameter_ids(declared),
               ),
               Law { parameters: declared, .. } => mut parameters.insert(
-                key: Key { module: module.path, id: inner.id },
+                key: inner.id,
                 value: parameter_ids(declared),
               ),
               TypeDefinition { value, .. } => match value.form {
@@ -1018,7 +1018,7 @@ fn known_of(_packages: []Package) -> Known {
             ExpressionNode(expression) => match expression.form {
               tree.Named { id, inner } => match inner.form {
                 tree.RecordType { fields: declared, .. } => mut fields.insert(
-                  key: Key { module: module.path, id },
+                  key: id,
                   value: field_ids(declared),
                 ),
                 _ => (),
@@ -1037,7 +1037,7 @@ fn known_of(_packages: []Package) -> Known {
 fn parameter_ids(_declared: []tree.Parameter) -> []Id {
   mut ids: []Id = []
   for parameter in _declared {
-    mut ids.push(parameter.id or 1)
+    mut ids.push(parameter.id or Id { module_id: NO_MODULE, id: 1 })
   }
   ids
 }
@@ -1070,12 +1070,12 @@ fn id_problems(path: ModulePath, module: Module) -> []String {
           }
         },
         ParameterNode(parameter) => match parameter.id {
-          Some(id) => if id < 2147483648 {
+          Some(id) => if !is_derived(id) {
             declared = Some(id)
           },
           None => (),
         },
-        FieldNode(field) => if field.id < 2147483648
+        FieldNode(field) => if !is_derived(field.id)
           && !fields_here.contains(field.id) {
           declared = Some(field.id)
           mut fields_here.push(field.id)
@@ -1191,14 +1191,14 @@ fn definition_problems(
               )
             }
           },
-          tree.Global { key } => if key.module == deferred_module() {
+          tree.Global { key } => if key.module_id == DEFERRED_MODULE {
             mut problems.push(
               f"stored_has_no_markers: node {index} is a deferred type",
             )
           },
           tree.Call { target, arguments } => match target {
             Static { definition: called, .. } => {
-              if called.module == deferred_module() {
+              if called.module_id == DEFERRED_MODULE {
                 mut problems.push(
                   f"stored_has_no_markers: node {index} is a call with no target",
                 )
@@ -1207,7 +1207,7 @@ fn definition_problems(
                 Some(ids) => {
                   mut last: usize? = None
                   for argument in arguments {
-                    place := place_of(ids, id: argument.parameter.id)
+                    place := place_of(ids, id: argument.parameter)
                     if last != None && place <= (last or 0) {
                       mut problems.push(
                         f"arguments_in_order: node {index}'s arguments are not in parameter order",
@@ -1228,7 +1228,7 @@ fn definition_problems(
               Some(ids) => {
                 mut last: usize? = None
                 for field in fields {
-                  place := place_of(ids, id: field.field.id)
+                  place := place_of(ids, id: field.field)
                   if last != None && place <= (last or 0) {
                     mut problems.push(
                       f"fields_in_order: node {index}'s fields are not in declared order",
@@ -1376,7 +1376,7 @@ fn type_problem(known: Known, declared: Expression) -> String {
       match declared.form {
         tree.Atom { .. } => return "a slot is left where a type is",
         tree.Hole { .. } => return "a type was not found",
-        tree.Global { key } => if key.module == deferred_module() {
+        tree.Global { key } => if key.module_id == DEFERRED_MODULE {
           return "a deferred type is left"
         },
         _ => (),

@@ -2,6 +2,9 @@
 //! each node's fields, as words, go straight into a `WordHash`.
 
 use syntax.tree.{
+  path_of,
+  STRUCTURAL_MODULE,
+  Modules,
   Definition,
   Function,
   Extern,
@@ -96,7 +99,6 @@ use syntax.tree.{
   Bound,
   Dynamic,
   Value,
-  Key,
   Id,
   ModulePath,
   LiteralNumber,
@@ -152,14 +154,17 @@ use storage.nodes.interface_children
 /// hash of, for the laws of `storage.hashes`).
 pub type Writer = {
   pub hash: WordHash,
-  pub own: ModulePath,
+  pub own: Own,
   pub recording: Bool,
   pub words: []u64,
   pub problem: String?,
 }
 
+/// The module whose definitions a writer writes: its path, its number in the build, and the build's numbers, by which a key of another module is written with its module's path (SPEC.md 8.7).
+pub type Own = { pub path: ModulePath, pub module_id: u32, pub table: Modules }
+
 /// A writer of hashed forms for a module at `own`.
-pub fn hashed_writer(_own: ModulePath) -> Writer {
+pub fn hashed_writer(_own: Own) -> Writer {
   Writer {
     hash: word_hash(),
     own: _own,
@@ -170,7 +175,7 @@ pub fn hashed_writer(_own: ModulePath) -> Writer {
 }
 
 /// A writer of hashed forms for a module at `own` that keeps each word.
-pub fn recording_writer(_own: ModulePath) -> Writer {
+pub fn recording_writer(_own: Own) -> Writer {
   Writer {
     hash: word_hash(),
     own: _own,
@@ -427,7 +432,7 @@ fn put_flags(mut writer: Writer, flags: []Bool) {
 /// Writes an id the node declares: `0`, then the id.
 fn put_id(mut writer: Writer, id: Id) {
   put_word(mut writer, word: 0)
-  put(mut writer, value: id)
+  put(mut writer, value: Int(id.id))
 }
 
 /// The position of a foreign language among its type's members.
@@ -442,14 +447,18 @@ pub fn language_position(_language: ForeignLanguage) -> Int {
 
 /// Writes a key: `0` and the id for a key of this module, `1`, the module
 /// path and the id for another.
-pub fn put_key(mut writer: Writer, key: Key) {
-  if key.module == writer.own {
+pub fn put_key(mut writer: Writer, key: Id) {
+  if key.module_id == writer.own.module_id
+    || key.module_id == STRUCTURAL_MODULE
+      && writer.own.path.package == "core"
+      && writer.own.path.path.len() == 0 {
     put_word(mut writer, word: 0)
   } else {
     put_word(mut writer, word: 1)
-    put_module_path(mut writer, path: key.module)
+    path := path_of(modules: writer.own.table, module_id: key.module_id)
+    put_module_path(mut writer, path)
   }
-  put(mut writer, value: key.id)
+  put(mut writer, value: Int(key.id))
 }
 
 /// Writes a module path in full.
@@ -474,7 +483,7 @@ pub fn put_bool(mut writer: Writer, value: Bool) {
 }
 
 /// Writes a key that may be absent, as an `option`.
-fn put_optional_key(mut writer: Writer, key: Key?) {
+fn put_optional_key(mut writer: Writer, key: Id?) {
   match key {
     Some(present) => {
       put_bool(mut writer, value: true)

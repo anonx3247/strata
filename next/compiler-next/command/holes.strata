@@ -6,7 +6,7 @@ use std.io.Console
 use std.fs.Files
 use std.process.Process
 use syntax.tree.{
-  Key,
+  Id,
   NodeKey,
   Definition,
   Expression,
@@ -56,7 +56,7 @@ pub type FoundHole = {
 /// A binder met on the way to a place: its node, its type, and its name
 /// when it is a parameter's (a parameter is named by its id, a local by its
 /// node).
-type Binder = { node: usize, type_: Expression?, named: Int? }
+type Binder = { node: usize, type_: Expression?, named: Id? }
 
 /// A hole met in a body: its node, and the binders in scope there.
 type Met = { node: usize, in_scope: []Binder }
@@ -137,7 +137,7 @@ fn walk_scope(node: Node, first: usize, in_scope: []Binder, mut met: []Met) {
 }
 
 /// A type as text, or `_` where none is stored.
-fn shown_type(world: Dict[Key, String], type_: Expression?) -> String {
+fn shown_type(world: Dict[Id, String], type_: Expression?) -> String {
   match type_ {
     Some(declared) => type_text(names: world, declared),
     None => "_",
@@ -148,7 +148,7 @@ fn shown_type(world: Dict[Key, String], type_: Expression?) -> String {
 fn holes_of(
   program: []Package,
   member: PackageModule,
-  world: Dict[Key, String],
+  world: Dict[Id, String],
   settings: Settings,
   definition: Definition,
 ) -> []FoundHole {

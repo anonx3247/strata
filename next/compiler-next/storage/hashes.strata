@@ -1,8 +1,8 @@
 //! The hashes and stamps of SPEC.md section 4.1: a `WordHash` of 16 bytes,
 //! over a definition's hashed form, which holds ids and keys and no name.
 
-use syntax.tree.{Module, ModulePath, Definition}
-use syntax.program.Package
+use syntax.tree.{Id, Module, Definition}
+use syntax.program.{Package, modules_of}
 use bytes.sha256.hexadecimal
 use bytes.word_hash.{
   WordHash,
@@ -17,6 +17,7 @@ use bytes.word_hash.{
 use syntax.walk.{DefinitionNode, ExpressionNode}
 use storage.nodes.bodies
 use storage.node_writer.{
+  Own,
   Writer,
   hashed_writer,
   recording_writer,
@@ -40,10 +41,7 @@ pub fn hash_text(_hash: Hash) -> String {
 }
 
 /// The entry hashes of each definition of a module at `own`.
-pub fn module_hashes(
-  own: ModulePath,
-  definitions: []Definition,
-) -> []EntryHashes {
+pub fn module_hashes(own: Own, definitions: []Definition) -> []EntryHashes {
   mut hashes: []EntryHashes = []
   for definition in definitions {
     mut hashes.push(entry_hashes(own, definition))
@@ -54,11 +52,11 @@ pub fn module_hashes(
 /// The entry hashes of each definition of a module at `own`, taken from
 /// `known_hashes` for a definition that is one of `known`, node for node.
 pub fn module_hashes_from(
-  own: ModulePath,
+  own: Own,
   definitions, known: []Definition,
   known_hashes: []EntryHashes,
 ) -> []EntryHashes {
-  mut places: Dict[Int, usize] = Dict {}
+  mut places: Dict[Id, usize] = Dict {}
   for index in 0..known.len() {
     match known.get(index) {
       Some(definition) => {
@@ -83,7 +81,7 @@ pub fn module_hashes_from(
 }
 
 /// The two hashes a definition's entry stores.
-pub fn entry_hashes(own: ModulePath, definition: Definition) -> EntryHashes {
+pub fn entry_hashes(own: Own, definition: Definition) -> EntryHashes {
   interface := interface_hash(own, definition)
   EntryHashes {
     interface_hash: interface,
@@ -93,7 +91,7 @@ pub fn entry_hashes(own: ModulePath, definition: Definition) -> EntryHashes {
 
 /// The hash of what other code relies on: `public`, the variant's tag and
 /// the hashed interface part, for a definition of the module at `own`.
-pub fn interface_hash(own: ModulePath, definition: Definition) -> Hash {
+pub fn interface_hash(own: Own, definition: Definition) -> Hash {
   mut writer := hashed_writer(own)
   write_interface(mut writer, definition)
   finished(writer.hash)
@@ -108,11 +106,7 @@ fn write_interface(mut writer: Writer, definition: Definition) {
 }
 
 /// The code hash from an interface hash: of it and the hashed body part.
-fn code_hash_after(
-  own: ModulePath,
-  definition: Definition,
-  interface: Hash,
-) -> Hash {
+fn code_hash_after(own: Own, definition: Definition, interface: Hash) -> Hash {
   mut writer := hashed_writer(own)
   take_hash(mut writer.hash, taken: interface)
   write_bodies(mut writer, definition)
@@ -130,14 +124,14 @@ fn write_bodies(mut writer: Writer, definition: Definition) {
 }
 
 /// The words `interface_hash` takes, in order.
-pub fn interface_words(own: ModulePath, definition: Definition) -> []u64 {
+pub fn interface_words(own: Own, definition: Definition) -> []u64 {
   mut writer := recording_writer(own)
   write_interface(mut writer, definition)
   writer.words
 }
 
 /// The words `code_hash` takes after the interface hash, in order.
-pub fn body_words(own: ModulePath, definition: Definition) -> []u64 {
+pub fn body_words(own: Own, definition: Definition) -> []u64 {
   mut writer := recording_writer(own)
   write_bodies(mut writer, definition)
   writer.words
@@ -146,11 +140,7 @@ pub fn body_words(own: ModulePath, definition: Definition) -> []u64 {
 /// The hash of everything a reader of definition `index` sees: its code
 /// hash, the names of the ids it declares, in `declared` order, and its
 /// local names, docs and comments, each written out in full.
-pub fn text_hash(
-  own: ModulePath,
-  module: Module,
-  index: usize,
-) -> Hash ! EncodeError {
+pub fn text_hash(own: Own, module: Module, index: usize) -> Hash ! EncodeError {
   texts := module_texts(module)!
   if index < 0 || index >= module.definitions.len() || index >= texts.len() {
     return EncodeError { message: "no definition has this index" }
@@ -165,7 +155,7 @@ pub fn text_hash(
   while place < table.ids.len() && place < table.owners.len()
     invariant place >= 0 {
     id := table.ids[place]
-    if table.owners[place] == owner && id > 0 && id < 4294967296 {
+    if table.owners[place] == owner {
       mut named.push(module.names.get(id))
     }
     place += 1
@@ -186,7 +176,7 @@ pub fn text_hash(
 
 /// The hash of everything a definition does: of its interface hash and its
 /// hashed body part.
-pub fn code_hash(own: ModulePath, definition: Definition) -> Hash {
+pub fn code_hash(own: Own, definition: Definition) -> Hash {
   code_hash_after(own, definition, interface: interface_hash(own, definition))
 }
 
@@ -217,11 +207,13 @@ fn take_texts(mut hash: WordHash, texts: DefinitionTexts) {
 
 /// The code hash of every definition of `packages`, package by package and module by module, each in its order: the definitions a program built from them is compiled from (SPEC.md 8.8).
 pub fn definition_hashes(packages: []Package) -> []Hash {
+  table := modules_of(packages)
   mut hashes: []Hash = []
   for package in packages {
     for placed in package.modules {
+      own := Own { path: placed.path, module_id: placed.module_id, table }
       for definition in placed.module.definitions {
-        mut hashes.push(entry_hashes(own: placed.path, definition).code_hash)
+        mut hashes.push(entry_hashes(own, definition).code_hash)
       }
     }
   }
@@ -238,18 +230,18 @@ pub fn definitions_hash(packages: []Package) -> Hash {
 }
 
 /// A definition's hashes are a function of the definition and its module's
-/// path alone: no address, allocation or order of other work enters them.
-law same_definition_same_hashes(own: ModulePath, a, b: Definition)
+/// path alone (with the paths of the modules its keys name): no address, allocation or order of other work enters them.
+law same_definition_same_hashes(own: Own, a, b: Definition)
   requires a == b
   holds entry_hashes(own, definition: a) == entry_hashes(own, definition: b)
 
 /// The interface hash is the hash of the interface's words.
-law interface_hash_is_of_its_words(own: ModulePath, definition: Definition)
+law interface_hash_is_of_its_words(own: Own, definition: Definition)
   holds interface_hash(own, definition)
     == hash_words(interface_words(own, definition))
 
 /// The code hash is the hash of the interface hash's words, then the body's.
-law code_hash_is_of_its_words(own: ModulePath, definition: Definition)
+law code_hash_is_of_its_words(own: Own, definition: Definition)
   holds code_hash(own, definition)
     == hash_words(
       hash_as_words(interface_hash(own, definition))
@@ -258,7 +250,7 @@ law code_hash_is_of_its_words(own: ModulePath, definition: Definition)
 
 /// The words leave nothing of a definition out: two definitions of one
 /// module with the same interface words and body words are the same.
-law words_tell_definitions_apart(own: ModulePath, a, b: Definition)
+law words_tell_definitions_apart(own: Own, a, b: Definition)
   requires interface_words(own, definition: a)
     == interface_words(own, definition: b)
     && body_words(own, definition: a) == body_words(own, definition: b)

@@ -2,8 +2,9 @@
 //! elaborated, each module numbering its own ids (SPEC.md 3.1).
 
 use syntax.tree.numbered_path
-use syntax.tree.{Module, ModulePath, Key}
+use syntax.tree.{Modules, Module, ModulePath, Id}
 use syntax.program.{
+  modules_of,
   WrittenPackage,
   WrittenPackageModule,
   Package,
@@ -44,6 +45,7 @@ pub type ReadPackage = { pub written: WrittenPackage, pub conflicts: []Report }
 pub fn load_files(
   files: PackageFiles,
   dependencies: []Package,
+  numbering: Modules? = None,
 ) -> Loaded ! []Report {
   source := SourcePackage { name: files.name, modules: files.texts }
   read := written_package(source)!
@@ -51,6 +53,7 @@ pub fn load_files(
     written: read.written,
     stored: [],
     dependencies,
+    numbering,
   ) except problems {
     mut messages: []Report = []
     for found in problems {
@@ -159,17 +162,19 @@ pub fn elaborate_among(
   written: WrittenPackage,
   stored: []PackageModule,
   dependencies: []Package,
+  numbering: Modules? = None,
 ) -> Package ! []Problem {
   if written.modules.len() == 0 {
     return Package { name: written.name, modules: [] }
   }
   if stored.len() == 0 {
-    return elaborate_package(written, dependencies)
+    return elaborate_package(written, dependencies, numbering)
   }
   elaborate_package(
     written,
     dependencies: dependencies
       + [Package { name: written.name, modules: stored }],
+    numbering,
   )
 }
 
@@ -200,6 +205,10 @@ pub fn elaborate_into(
     written: package,
     stored: others,
     dependencies: around,
+    numbering: modules_of(
+      around
+        + [Package { name: stored.path.package, modules: others + [stored] }],
+    ),
   )!
   context := around + [Package { name: stored.path.package, modules: others }]
   settled := settled_package(
@@ -225,12 +234,12 @@ pub fn elaborate_into(
 }
 
 /// The name of every key these packages' modules name.
-pub fn names_world(_packages: []Package) -> Dict[Key, String] {
-  mut world: Dict[Key, String] = Dict {}
+pub fn names_world(_packages: []Package) -> Dict[Id, String] {
+  mut world: Dict[Id, String] = Dict {}
   for package in _packages {
     for member in package.modules {
       for (id, name) in member.module.names.items() {
-        mut world.insert(key: Key { module: member.path, id }, value: name)
+        mut world.insert(key: id, value: name)
       }
     }
   }
@@ -259,7 +268,7 @@ pub fn settled_package(
   stored_world := names_world(
     around + [Package { name: fresh.name, modules: stored or [] }],
   )
-  mut maps: Dict[ModulePath, Dict[Int, Int]] = Dict {}
+  mut maps: Dict[Id, Id] = Dict {}
   mut removed: []Removed = []
   for member in fresh.modules {
     mut earlier: Module? = None
@@ -270,13 +279,16 @@ pub fn settled_package(
     }
     kept := kept_ids(
       path: member.path,
+      module_id: member.module_id,
       fresh: member.module,
       fresh_world,
       stored: earlier,
       stored_world,
       seed,
     )
-    mut maps.insert(key: member.path, value: kept.ids)
+    for (from, to) in kept.ids.items() {
+      mut maps.insert(key: from, value: to)
+    }
     for place in kept.removed {
       mut removed.push(Removed { module: member.path, place })
     }
@@ -285,7 +297,7 @@ pub fn settled_package(
   for member in fresh.modules {
     mut modules.push(
       PackageModule {
-        path: member.path,
+        ...member,
         module: renumbered(path: member.path, module: member.module, maps),
       },
     )

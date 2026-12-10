@@ -1,11 +1,10 @@
 //! A stored definition as lines, one for each node at its index: what tests of `elaborate` read.
 
-use syntax.tree.numbered_path
 use syntax.tree
 use syntax.tree.{
   Module,
   ModulePath,
-  Key,
+  Id,
   NodeKey,
   Definition,
   Function,
@@ -75,19 +74,13 @@ pub fn lines_of(
 }
 
 /// The name of every key of some packages.
-pub fn names_of(_packages: []Package) -> Dict[Key, String] {
-  mut names: Dict[Key, String] = Dict {}
+pub fn names_of(_packages: []Package) -> Dict[Id, String] {
+  mut names: Dict[Id, String] = Dict {}
   for package in _packages {
     for module in package.modules {
       for id in module.module.names.keys() {
-        mut names.insert(
-          key: Key { module: module.path, id },
-          value: module.module.names.get(id) or "",
-        )
-        mut names.insert(
-          key: Key { module: numbered_path(package: "core", path: []), id },
-          value: module.module.names.get(id) or "",
-        )
+        mut names.insert(key: id, value: module.module.names.get(id) or "")
+        mut names.insert(key: id, value: module.module.names.get(id) or "")
       }
     }
   }
@@ -97,7 +90,7 @@ pub fn names_of(_packages: []Package) -> Dict[Key, String] {
 /// A definition's nodes as lines: `index what : type`, with ` "name"` after a
 /// node that `local_names` names.
 pub fn definition_lines(
-  names: Dict[Key, String],
+  names: Dict[Id, String],
   path: ModulePath,
   module: Module,
   definition: Definition,
@@ -115,7 +108,7 @@ pub fn definition_lines(
       PatternNode(pattern) => f"{pattern_text(names, pattern)} : {typed_text(names, typed: pattern.type_)}",
       StatementNode(statement) => statement_text(statement),
       ParameterNode(parameter) => match parameter.id {
-        Some(id) => f"Parameter {key_text(names, key: Key { module: path, id })}",
+        Some(id) => f"Parameter {key_text(names, key: id)}",
         None => "Parameter",
       },
       TypeParameterNode(parameter) => match parameter.variance {
@@ -123,7 +116,7 @@ pub fn definition_lines(
         tree.Contravariant => "TypeParameter contravariant",
         tree.Invariant => "TypeParameter invariant",
       },
-      FieldNode(field) => f"Field {key_text(names, key: Key { module: path, id: field.id })}",
+      FieldNode(field) => f"Field {key_text(names, key: field.id)}",
       ArmNode(_) => "Arm",
       SelectArmNode(_) => "SelectArm",
       RaceArmNode(_) => "RaceArm",
@@ -146,11 +139,11 @@ pub fn definition_lines(
 }
 
 fn definition_text(
-  names: Dict[Key, String],
+  names: Dict[Id, String],
   module: ModulePath,
   definition: Definition,
 ) -> String {
-  name := key_text(names, key: Key { module, id: definition.id })
+  name := key_text(names, key: definition.id)
   match definition.form {
     Function { .. } => f"Function {name}",
     Extern { .. } => f"Extern {name}",
@@ -168,11 +161,11 @@ fn definition_text(
   }
 }
 
-fn key_text(names: Dict[Key, String], key: Key) -> String {
+fn key_text(names: Dict[Id, String], key: Id) -> String {
   names.get(key) or f"?{key.id}"
 }
 
-fn expression_text(names: Dict[Key, String], expression: Expression) -> String {
+fn expression_text(names: Dict[Id, String], expression: Expression) -> String {
   match expression.form {
     tree.Integer { value } => f"Integer {number_text(value)}",
     tree.Decimal { .. } => "Decimal",
@@ -248,7 +241,7 @@ fn number_text(_value: LiteralNumber) -> String {
   }
 }
 
-fn typed_text(names: Dict[Key, String], typed: Expression?) -> String {
+fn typed_text(names: Dict[Id, String], typed: Expression?) -> String {
   match typed {
     Some(declared) => type_text(names, declared),
     None => "(none)",
@@ -256,7 +249,7 @@ fn typed_text(names: Dict[Key, String], typed: Expression?) -> String {
 }
 
 /// A type as text.
-pub fn type_text(names: Dict[Key, String], declared: Expression) -> String {
+pub fn type_text(names: Dict[Id, String], declared: Expression) -> String {
   match declared.form {
     tree.Global { key } => key_text(names, key),
     tree.TypeApplication { generic, arguments } => f"{type_text(names, declared: generic)}[{types_text(names, items: arguments)}]",
@@ -275,7 +268,7 @@ pub fn type_text(names: Dict[Key, String], declared: Expression) -> String {
       mut parts: []String = []
       for field in fields {
         mut parts.push(
-          f"{key_text(names, key: Key { module: numbered_path(package: "core", path: []), id: field.id })}: {type_text(names, declared: field.type_)}",
+          f"{key_text(names, key: field.id)}: {type_text(names, declared: field.type_)}",
         )
       }
       if open {
@@ -297,7 +290,7 @@ pub fn type_text(names: Dict[Key, String], declared: Expression) -> String {
   }
 }
 
-fn types_text(names: Dict[Key, String], items: []Expression) -> String {
+fn types_text(names: Dict[Id, String], items: []Expression) -> String {
   mut parts: []String = []
   for item in items {
     mut parts.push(type_text(names, declared: item))
@@ -305,7 +298,7 @@ fn types_text(names: Dict[Key, String], items: []Expression) -> String {
   join(parts, separator: ", ")
 }
 
-fn pattern_text(names: Dict[Key, String], pattern: Pattern) -> String {
+fn pattern_text(names: Dict[Id, String], pattern: Pattern) -> String {
   match pattern.form {
     tree.Wildcard => "Wildcard",
     tree.Binding { mutable } => if mutable {

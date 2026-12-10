@@ -1,7 +1,7 @@
 //! The interval a refinement states of `it`: the conjuncts comparing `it` with an integer literal (SPEC.md 6.4). Fuzzing generates in it; layout holds a refined integer in the smallest width it needs.
 
 use syntax.tree.{
-  Key,
+  Id,
   Expression,
   Integer,
   Small,
@@ -82,7 +82,7 @@ pub fn tighter(bounds: Bounds, operator: String, number: Int) -> Bounds {
 }
 
 /// The bounds a predicate's conjuncts state by comparing `it` with a number. A predicate with `||`, `==>`, `<=>` or a negation other than `!=` states none.
-pub fn bounds_of(name: (Key) -> String, predicate: Expression) -> Bounds {
+pub fn bounds_of(name: (Id) -> String, predicate: Expression) -> Bounds {
   open := Bounds { low: None, high: None, apart: [] }
   if has_alternatives(name, written: predicate) {
     return open
@@ -91,7 +91,7 @@ pub fn bounds_of(name: (Key) -> String, predicate: Expression) -> Bounds {
 }
 
 /// The name of a call's method, as its operator is written or else its own.
-pub fn method_name(name: (Key) -> String, written: Expression) -> String {
+pub fn method_name(name: (Id) -> String, written: Expression) -> String {
   match written.form {
     Call { target, .. } => match target {
       Static { definition, written_as } => name(written_as or definition),
@@ -110,7 +110,7 @@ pub fn operands(_call: Expression) -> []Expression {
 }
 
 /// The integer an expression is when it is a literal or a negated literal.
-pub fn number_of(name: (Key) -> String, written: Expression) -> Int? {
+pub fn number_of(name: (Id) -> String, written: Expression) -> Int? {
   match written.form {
     Integer { value } => match value {
       Small(number) => number,
@@ -132,7 +132,7 @@ pub fn number_of(name: (Key) -> String, written: Expression) -> Int? {
 }
 
 /// Whether an expression holds an `||`, an implication, an equivalence or a negation of anything but `==`.
-pub fn has_alternatives(name: (Key) -> String, written: Expression) -> Bool {
+pub fn has_alternatives(name: (Id) -> String, written: Expression) -> Bool {
   match written.form {
     Or { .. } => return true,
     Implies { .. } => return true,
@@ -154,7 +154,7 @@ pub fn has_alternatives(name: (Key) -> String, written: Expression) -> Bool {
 }
 
 /// The bounds of the conjuncts of a predicate with no alternatives.
-pub fn conjunct_bounds(name: (Key) -> String, predicate: Expression) -> Bounds {
+pub fn conjunct_bounds(name: (Id) -> String, predicate: Expression) -> Bounds {
   open := Bounds { low: None, high: None, apart: [] }
   match predicate.form {
     And { left, right } => both(
@@ -178,7 +178,7 @@ pub fn conjunct_bounds(name: (Key) -> String, predicate: Expression) -> Bounds {
 
 /// A comparison of `it` with a number, as `it OPERATOR number`.
 pub fn compared(
-  name: (Key) -> String,
+  name: (Id) -> String,
   comparison: Expression,
 ) -> (String, Int)? {
   operator := method_name(name, written: comparison)

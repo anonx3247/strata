@@ -11,7 +11,6 @@ use syntax.tree.{
   ImportedName,
   ImportedDefinition,
   ImportedModule,
-  Key,
   Id,
   NodeKey,
   Definition,
@@ -75,7 +74,7 @@ pub type Placed = { pub place: String, pub id: Id }
 /// gone.
 pub type Kept = {
   pub module: Module,
-  pub ids: Dict[Int, Int],
+  pub ids: Dict[Id, Id],
   pub removed: []String,
 }
 
@@ -84,6 +83,7 @@ pub type Kept = {
 pub fn drawn(
   seed: String,
   path: ModulePath,
+  module_id: u32,
   place: String,
   mut taken: Dict[Int, Bool],
 ) -> Id {
@@ -95,11 +95,7 @@ pub fn drawn(
     candidate = mixed(text, attempt)
   }
   mut taken.insert(key: candidate, value: true)
-  if candidate > 0 && candidate < 2147483648 {
-    candidate
-  } else {
-    1
-  }
+  Id { module_id, id: wrap_u32(candidate) }
 }
 
 /// A number below 2^31 - 1 that follows from a text and an attempt: the
@@ -120,10 +116,10 @@ fn mixed(text: String, attempt: Int) -> Int {
 pub fn placed_ids(
   path: ModulePath,
   module: Module,
-  world: Dict[Key, String],
+  world: Dict[Id, String],
 ) -> []Placed {
   mut found: []Placed = []
-  mut seen: Dict[Int, Bool] = Dict {}
+  mut seen: Dict[Id, Bool] = Dict {}
   mut places: Dict[String, Int] = Dict {}
   for definition in module.definitions {
     top := match definition.form {
@@ -166,7 +162,7 @@ pub fn placed_ids(
 pub fn definition_place(
   path: ModulePath,
   module: Module,
-  world: Dict[Key, String],
+  world: Dict[Id, String],
   definition: Definition,
 ) -> String {
   match definition.form {
@@ -196,7 +192,7 @@ fn unique_place(places: Dict[String, Int], place: String) -> String {
 /// when it is a top-level definition; any other id is named by the module.
 fn add_placed(
   mut found: []Placed,
-  mut seen: Dict[Int, Bool],
+  mut seen: Dict[Id, Bool],
   mut places: Dict[String, Int],
   module: Module,
   scope_, top: String,
@@ -256,7 +252,7 @@ fn add_placed(
 fn impl_place(
   path: ModulePath,
   module: Module,
-  world: Dict[Key, String],
+  world: Dict[Id, String],
   implemented: Expression?,
   target: Expression,
 ) -> String {
@@ -271,7 +267,7 @@ fn impl_place(
 fn key_names(
   path: ModulePath,
   module: Module,
-  world: Dict[Key, String],
+  world: Dict[Id, String],
   expression: Expression,
 ) -> String {
   mut names: []String = []
@@ -289,15 +285,11 @@ fn add_key_names(
   mut names: []String,
   path: ModulePath,
   module: Module,
-  world: Dict[Key, String],
+  world: Dict[Id, String],
   node: Node,
 ) {
   for key in own_keys(node) {
-    name := if key.module == path {
-      module.names.get(key.id) or { world.get(key) or f"#{key.id}" }
-    } else {
-      world.get(key) or f"#{key.id}"
-    }
+    name := module.names.get(key) or { world.get(key) or f"#{key.id}" }
     mut names.push(name)
   }
   for child in interface_children(node) {
@@ -309,8 +301,8 @@ fn add_key_names(
 /// record's field or of a function type's parameter (`stored.types.structural_id`
 /// gives those from 2^31 up). Such an id is the same in every module and is
 /// never drawn or changed.
-pub fn is_derived(_id: Int) -> Bool {
-  _id >= 2147483648
+pub fn is_derived(_id: Id) -> Bool {
+  _id.id >= 2147483648
 }
 
 /// For a module read from text (`fresh`, its ids just drawn) and its stored
@@ -319,13 +311,14 @@ pub fn is_derived(_id: Int) -> Bool {
 /// has, from the seed, the module and the place. Also the places of the stored form that `fresh` has no more.
 pub fn kept_ids(
   path: ModulePath,
+  module_id: u32,
   fresh: Module,
-  fresh_world: Dict[Key, String],
+  fresh_world: Dict[Id, String],
   stored: Module?,
-  stored_world: Dict[Key, String],
+  stored_world: Dict[Id, String],
   seed: String,
 ) -> Kept {
-  mut earlier: Dict[String, Int] = Dict {}
+  mut earlier: Dict[String, Id] = Dict {}
   mut taken: Dict[Int, Bool] = Dict {}
   mut old_places: []Placed = []
   match stored {
@@ -337,10 +330,10 @@ pub fn kept_ids(
       }
       for placed in old_places {
         mut earlier.insert(key: placed.place, value: placed.id)
-        mut taken.insert(key: placed.id, value: true)
+        mut taken.insert(key: Int(placed.id.id), value: true)
       }
       for (id, _) in module.names.items() {
-        mut taken.insert(key: id, value: true)
+        mut taken.insert(key: Int(id.id), value: true)
       }
     },
     None => (),
@@ -351,16 +344,16 @@ pub fn kept_ids(
       mut new_places.push(placed)
     }
   }
-  mut declared: Dict[Int, Bool] = Dict {}
+  mut declared: Dict[Id, Bool] = Dict {}
   for placed in new_places {
     mut declared.insert(key: placed.id, value: true)
   }
   for (id, _) in fresh.names.items() {
     if !declared.contains(id) {
-      mut taken.insert(key: id, value: true)
+      mut taken.insert(key: Int(id.id), value: true)
     }
   }
-  mut ids: Dict[Int, Int] = Dict {}
+  mut ids: Dict[Id, Id] = Dict {}
   mut still: Dict[String, Bool] = Dict {}
   for placed in new_places {
     mut still.insert(key: placed.place, value: true)
@@ -373,7 +366,7 @@ pub fn kept_ids(
     if !ids.contains(placed.id) {
       mut ids.insert(
         key: placed.id,
-        value: drawn(seed, path, place: placed.place, mut taken),
+        value: drawn(seed, path, module_id, place: placed.place, mut taken),
       )
     }
   }
@@ -386,14 +379,13 @@ pub fn kept_ids(
   Kept { module: fresh, ids, removed }
 }
 
-/// A module with every id and key changed as `maps` says: for a module's
-/// path, the new id of each of its ids. An id no map names stays.
+/// A module with every id and key changed as `maps` says: the new id of each id, in any module. An id `maps` doesn't name stays.
 pub fn renumbered(
   path: ModulePath,
   module: Module,
-  maps: Dict[ModulePath, Dict[Int, Int]],
+  maps: Dict[Id, Id],
 ) -> Module {
-  own: Dict[Int, Int] = maps.get(path) or { Dict {} }
+  own := maps
   mut types: Dict[Expression, Expression] = Dict {}
   for definition in module.definitions {
     gather_types(mut types, node: DefinitionNode(definition), path, maps)
@@ -469,25 +461,17 @@ pub fn renumbered(
 }
 
 /// The id an id becomes.
-fn new_id(id: Id, map: Dict[Int, Int]) -> Id {
-  changed := map.get(id) or id
-  if changed > 0 && changed < 4294967296 {
-    changed
-  } else {
-    id
-  }
+fn new_id(id: Id, map: Dict[Id, Id]) -> Id {
+  map.get(id) or id
 }
 
 /// The key a key becomes.
-fn new_key(key: Key, maps: Dict[ModulePath, Dict[Int, Int]]) -> Key {
-  match maps.get(key.module) {
-    Some(map) => Key { module: key.module, id: new_id(id: key.id, map) },
-    None => key,
-  }
+fn new_key(key: Id, maps: Dict[Id, Id]) -> Id {
+  maps.get(key) or key
 }
 
-fn new_keys(keys: []Key, maps: Dict[ModulePath, Dict[Int, Int]]) -> []Key {
-  mut changed: []Key = []
+fn new_keys(keys: []Id, maps: Dict[Id, Id]) -> []Id {
+  mut changed: []Id = []
   for key in keys {
     mut changed.push(new_key(key, maps))
   }
@@ -500,7 +484,7 @@ fn gather_types(
   mut types: Dict[Expression, Expression],
   node: Node,
   path: ModulePath,
-  maps: Dict[ModulePath, Dict[Int, Int]],
+  maps: Dict[Id, Id],
 ) {
   for child in children(node) {
     gather_types(mut types, node: child, path, maps)
@@ -532,14 +516,14 @@ fn rekeyed_type(
 fn rekeyed(
   node: Node,
   path: ModulePath,
-  maps: Dict[ModulePath, Dict[Int, Int]],
+  maps: Dict[Id, Id],
   types: Dict[Expression, Expression],
 ) -> Node {
   below := map_children(
     node,
     change: child -> rekeyed(node: child, path, maps, types),
   )
-  own: Dict[Int, Int] = maps.get(path) or { Dict {} }
+  own := maps
   match below {
     DefinitionNode(definition) => {
       form := match definition.form {
@@ -717,10 +701,7 @@ fn rekeyed(
   }
 }
 
-fn new_target(
-  target: Target,
-  maps: Dict[ModulePath, Dict[Int, Int]],
-) -> Target {
+fn new_target(target: Target, maps: Dict[Id, Id]) -> Target {
   match target {
     Static { definition, written_as } => Static {
       definition: new_key(key: definition, maps),
