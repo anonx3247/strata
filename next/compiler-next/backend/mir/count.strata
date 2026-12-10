@@ -152,6 +152,62 @@ law counts_only_blocks(program: Program, routine: Routine)
     ),
   )
 
+/// An `Owned` value is never counted (SPEC.md 10.7): the pass gives it no second holder, no `Dup` and no `TakeOut`; a `move` takes it out of its slot, which holds nothing after it, so the source is not let go of again.
+law owned_never_counted(program: Program, routine: Routine)
+  requires program.functions.contains(routine)
+  holds holds_no_owned_twice(
+    owned: program.owned_releases,
+    routine: counted(
+      results: result_kinds(program),
+      keeping: kept_parameters(program),
+      routine,
+    ),
+  )
+
+/// An `Owned` value is freed exactly once, at its owner's last use on every path: it has one holder (`holds_no_owned_twice`), which on every path to a return is given to one place (a `move`) or dropped once (`counts_balance`), and that `Drop` frees it.
+law owned_freed_once(program: Program, routine: Routine)
+  requires program.functions.contains(routine)
+  holds holds_no_owned_twice(
+    owned: program.owned_releases,
+    routine: counted(
+      results: result_kinds(program),
+      keeping: kept_parameters(program),
+      routine,
+    ),
+  )
+    && counts_balance(
+      owning: owning_routines(counted_program(program)),
+      keeping: kept_parameters(program),
+      routine: counted(
+        results: result_kinds(program),
+        keeping: kept_parameters(program),
+        routine,
+      ),
+    )
+
+/// Whether no `Dup` or `TakeOut` of a routine is of a value whose kind is released by one of `owned`.
+pub fn holds_no_owned_twice(owned: Set[String], routine: Routine) -> Bool {
+  for block in routine.blocks {
+    for instruction in block.instructions {
+      given := match instruction.operation {
+        Dup(value) => Some(value),
+        TakeOut { value, .. } => Some(value),
+        _ => None,
+      }
+      match given {
+        Some(value) => match routine.value_kinds.get(value.value) {
+          Some(Counted { release }) => if owned.contains(release) {
+            return false
+          },
+          _ => {},
+        },
+        None => {},
+      }
+    }
+  }
+  true
+}
+
 /// Whether no `Dup` or `Drop` of a routine is of one of its `plain_words`.
 pub fn counts_no_plain_word(_routine: Routine) -> Bool {
   plain := plain_words(_routine)
@@ -425,6 +481,7 @@ fn counted_with(_program: Program, results: Dict[String, Kind]) -> Program {
     integers: _program.integers,
     entry: _program.entry,
     aggregate_parts: _program.aggregate_parts,
+    owned_releases: _program.owned_releases,
   }
 }
 

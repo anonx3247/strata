@@ -1,0 +1,7 @@
+// expect: `buffer` is moved inside a loop it was made outside of: the next round would use it after its `move`
+fn f(results: Sender[Owned[List[Int]]]) {
+  buffer := owned([1, 2])
+  for _ in 0..3 {
+    _ := results.send(move buffer)
+  }
+}

@@ -1,0 +1,7 @@
+10 numbers moved, summed to 45
+100 numbers moved, summed to 4950
+1000 numbers moved, summed to 499500
+round 0: moved, 0 numbers
+round 1: kept, freed after this line
+round 2: moved, 2 numbers
+round 3: kept, freed after this line
