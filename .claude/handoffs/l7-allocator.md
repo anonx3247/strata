@@ -102,3 +102,23 @@ Decision (user, 2026-12-10): **no-poll is a lowering table** (`never_polls` in `
 - Check (`allocating_allocator` in `backend/module.strata`): every routine of `core.pages` and every routine they call, transitively, has no count operation, no call through an address and calls no foreign function but words, atomics, mmap/munmap/madvise, `strata_heap_now` and `strata_panic`. A build fails otherwise.
 - Bootstrap from a seed older than this: `NEXT_SEED_RUNTIME=<runtime.c of main before 2b>` links stage 1 with the old runtime (the seed's backend gives no C names).
 - Lost for now: `STRATA_LEAKS` (lists nothing) and `STRATA_ALLOCATIONS` (no sites noted); STRATA_POISON is kept (core.pages poisons, flag from `strata_pages_start`). Remote frees of a run block are pushed on its head page's remote list and never taken in (no case known that frees another task's run).
+
+### Measured (2026-12-10): 2b against main
+Both binaries built the same way (bootstrap, no `--release`). Each one built the same input 3 times, one after another: `build compiler-next` of main at df79cc93 with main's runtime, a cold build (there is no build cache but the runtime object). `/usr/bin/time -l`, medians.
+
+| | peak RSS | instructions | user | real |
+|---|---|---|---|---|
+| main (chunk allocator, C) | 3.23 GB | 505.5 G | 52.9 s | 15.4 s |
+| 2b (core.pages) | 3.10 GB | 1362.9 G | 130.2 s | 26.5 s |
+
+RSS is about the same (-4%). CPU is 2.6x worse: as built, the Strata allocator costs far more instructions per allocation than the C one. Causes not yet measured. Suspects, to profile first (`sample`/Instruments on a build):
+- Every `get`/`put` is a call of a core.pages routine, then of `runtime_load`/`runtime_store`, with contract checks on `address != 0`/`offset >= 0`. Not inlined: the routines have external linkage, and the build is not `--release`.
+- `zero_words` zeroes word by word, at every slot taken from a free list or a non-fresh page. C did `memset` only on free-list reuse.
+- `class_of` loops; `allocate_in` updates 4 tallies plus peak through calls; `strata_heap_now` is a TLV call on macOS.
+- `strata_allocate` → `allocate_in` → `small_slot` → …: about 6 calls deep before a slot.
+Next steps: profile; mark the hot path for inlining (or lower `get`/`put` to `strata_load`/`strata_store` directly, which are inline); a class table instead of the loop; zero with `strata_copy_…`/memset or rely on fresh pages; measure again with `--release` too. Don't measure the other agent's malloc baseline against this until the CPU gap is understood.
+
+### State and next steps (handoff)
+- PRs: #1228 (2a, base main), #1230 (2b, stacked on #1228). Neither is merged. Coordinator: an optimizer runtime.c PR on task-heap hand-over lands first. #1230 then rebases, and core.pages keeps its rule: free blocks and empty pages go back to the global pool at hand-over, not to the awaiter (in `heap_adopt`: move only pages with live blocks, and pool the giver's empty pages and free lists).
+- Worktree `/Users/neosapien/dev/strata-pages` (branch next-l7-pages-wire); main reference built at `/Users/neosapien/dev/strata-mainref` (df79cc93); raw timings in the session scratchpad only.
+- Then 2c/2d from the plan (frozen pages, message copies without per-block work), and step 3 (count word only).
