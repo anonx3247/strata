@@ -4,12 +4,14 @@
 /// The type of types. A `Type` is a value only while compiling (SPEC.md 6.7): it is read through `TypeView`'s fields, and never reaches run time.
 pub type Type = ?primitive
 
-/// What a `Type` value reads while compiling: `T.name`, `T.parameters`, `T.kind`, `T.fields`, a record's fields (none for another kind), and `T.key`, the key of its definition (SPEC.md 12.10).
+/// What a `Type` value reads while compiling: `T.name`, `T.parameters`, `T.kind`, `T.fields`, a record's fields (none for another kind), `T.members`, a sum's, and `T.key`, the key of its definition (SPEC.md 12.10).
 pub type TypeView = {
   pub name: String,
   pub parameters: []Type,
   pub kind: Kind,
   pub fields: []Field,
+  /// A sum's members, in the order it declares them; none for another kind.
+  pub members: []Type,
   pub key: Key,
 }
 

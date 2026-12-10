@@ -80,6 +80,7 @@ use syntax.tree.{
   Alternatives,
   FieldPattern,
   Arm,
+  ArmGenerator,
   Field,
   Assume,
   Calc,
@@ -204,6 +205,7 @@ use syntax.written.{
   WrittenTypeTest,
   WrittenAlternatives,
   WrittenArm,
+  WrittenArmGenerator,
   WrittenField,
 }
 use elaborate.world.{
@@ -8894,21 +8896,52 @@ fn matching(
   mut remaining := subject.type_
   linear_before := state.linear
   mut linear_ends: [][]Linear = []
+  mut generated := false
   for arm in arms {
     state.linear = linear_before
     arm_mark := state.locals.len()
+    stored_generator := match arm.generator {
+      Some(generator) => Some(arm_generator(mut state, generator)),
+      None => None,
+    }
+    generator_name := match arm.generator {
+      Some(generator) => match generator.pattern.form {
+        WrittenBinding { name: bound, .. } => Some(bound),
+        _ => None,
+      },
+      None => None,
+    }
     found := match arm.pattern {
       Some(pattern_written) => {
-        left := match pattern_written.form {
-          WrittenBinding { .. } => remaining,
-          _ => matched_against,
+        generated_pattern: PatternResult? = match pattern_written.form {
+          WrittenBinding { name: written_name, .. } => if Some(written_name)
+            == generator_name {
+            generated_member_pattern(
+              mut state,
+              position: pattern_written.position,
+              name: written_name,
+              expected: matched_against,
+            )
+          } else {
+            None
+          },
+          _ => None,
         }
-        pattern_node(
-          mut state,
-          written: pattern_written,
-          expected: left,
-          binds: false,
-        )
+        match generated_pattern {
+          Some(result) => result,
+          None => {
+            left := match pattern_written.form {
+              WrittenBinding { .. } => remaining,
+              _ => matched_against,
+            }
+            pattern_node(
+              mut state,
+              written: pattern_written,
+              expected: left,
+              binds: false,
+            )
+          },
+        }
       },
       None => {
         pattern := make_pattern(
@@ -8922,6 +8955,7 @@ fn matching(
     }
     hold_replies(mut state, locals_before: arm_mark)
     if !from_sugar
+      && stored_generator is None
       && !is_never(state, declared: subject.type_)
       && !reachable(
         world_: state.world,
@@ -8954,7 +8988,10 @@ fn matching(
         conditions = true
         tested.expression
       },
-      None => {
+      None => if stored_generator is Some(_) {
+        generated = true
+        None
+      } else {
         mut rows.push(found.shape)
         match without(state, whole: remaining, matched: found.matched) {
           Some(left) => {
@@ -8989,7 +9026,12 @@ fn matching(
       },
     }
     mut stored.push(
-      Arm { pattern: found.pattern, condition: stored_condition, body: value },
+      Arm {
+        pattern: found.pattern,
+        condition: stored_condition,
+        body: value,
+        generator: stored_generator,
+      },
     )
     index := count_node(mut state)
     comment(mut state, index, lines: arm.comments)
@@ -9000,6 +9042,9 @@ fn matching(
   }
   leave_scope(mut state, count: mark)
   state.linear = merged_linear(before: linear_before, ends: linear_ends)
+  if generated {
+    mut rows.push(ShapeAny)
+  }
   if !is_never(state, declared: subject.type_) {
     match uncovered(
       world_: state.world,
@@ -9043,6 +9088,85 @@ fn matching(
     ),
     type_: whole,
   }
+}
+
+/// The `for pattern in list` of an arm comprehension (SPEC.md 2.5): its pattern binds each item of a list known while compiling, for the arm's pattern, condition and body.
+fn arm_generator(
+  mut state: State,
+  generator: WrittenArmGenerator,
+) -> ArmGenerator {
+  size: usize = bind_size(mut state, written: generator.pattern) or {
+    report(
+      mut state,
+      position: generator.pattern.position,
+      message: "an arm comprehension's pattern can't fail: bind a name, a tuple or a record",
+    )
+    1
+  }
+  base := state.next_node
+  state.next_node = base + size
+  source := infer(mut state, written: generator.iterable, expected: None)
+  element := element_type(
+    mut state,
+    position: generator.iterable.position,
+    iterable: source.type_,
+  )
+  pattern := late_pattern(
+    mut state,
+    written: generator.pattern,
+    declared: element,
+    base,
+    size,
+  )
+  ArmGenerator { pattern, iterable: source.expression }
+}
+
+/// An arm comprehension's pattern that is its variable alone (SPEC.md 2.5): a constant pattern of each item; for an item that is a `Type`, a test for that member, the subject narrowed to it as to a type parameter whose binder is the variable's (lowering binds it to the member in each pass).
+fn generated_member_pattern(
+  mut state: State,
+  position: usize,
+  name: String,
+  expected: Type,
+) -> PatternResult {
+  written_name := WrittenExpression {
+    position,
+    annotation: None,
+    form: WrittenName { name },
+  }
+  local := find_local(state, name) or {
+    return constant_pattern(mut state, position, value: written_name, expected)
+  }
+  binder := local.binder
+  is_type := match top(state, declared: local.type_) {
+    TypeNamed { key, .. } => key == state.core.type_of_types,
+    _ => false,
+  }
+  if !is_type {
+    return constant_pattern(mut state, position, value: written_name, expected)
+  }
+  read := infer(mut state, written: written_name, expected: None)
+  mut index: usize = 0
+  mut found: usize? = None
+  for generic in state.generics {
+    if generic.binder == binder && generic.value_type is None {
+      found = Some(index)
+    }
+    index += 1
+  }
+  generic_index := found or {
+    mut state.generics.push(
+      GenericBinder { name, binder, bounds: [], value_type: None },
+    )
+    state.generics.len() - 1
+  }
+  matched := TypeGeneric { index: generic_index }
+  pattern := make_pattern(
+    mut state,
+    position,
+    declared: matched,
+    form: TypeTest { tested: read.expression, binding: None },
+  ).pattern
+  PatternResult { pattern, shape: ShapeAny, matched }
 }
 
 /// Whether a type holds a value of the type with a key: itself, a type argument, a field, an element or a member's contents.

@@ -932,6 +932,9 @@ fn global(mut e: Evaluation, expression: Expression, key: Key) -> Flow {
 }
 
 fn run_arm(mut e: Evaluation, arm: Arm, start: usize, value: Value) -> Flow? {
+  if arm.generator is Some(_) {
+    return Stopped(NotYet { what: "an arm comprehension" })
+  }
   node := ArmNode(arm)
   starts := child_starts(node, start)
   match matches(
@@ -2018,11 +2021,11 @@ fn type_read(e: Evaluation, read: Expression, field: Key) -> Flow {
           NotYet { what: "a type whose definition was not found" },
         ),
       },
-      _ => return if declared_name_of(e, key: field) == "name" {
-        Gave(core_text(e, text_: declared_name_of(e, key)))
-      } else {
-        Stopped(NotYet { what: "a read of a sum's member as a type" })
+      MemberEntry { inner, .. } => match inner.form {
+        RecordType { .. } => inner,
+        _ => Expression { type_: None, form: Tuple { elements: [] } },
       },
+      _ => Expression { type_: None, form: Tuple { elements: [] } },
     },
     None => return Stopped(NotYet { what: "a type the program does not hold" }),
   }
@@ -2033,6 +2036,7 @@ fn type_read(e: Evaluation, read: Expression, field: Key) -> Flow {
     "name" => core_text(e, text_: declared_name_of(e, key)),
     "parameters" => core_list(e, element: "Type", values: []),
     "fields" => fields,
+    "members" => members_of_type(e, module: key.module, value),
     "kind" => kind_of_type(e, module: key.module, value, fields) except reason {
       return Stopped(reason)
     },
@@ -2113,6 +2117,7 @@ fn made_type_read(
     "name" => core_text(e, text_: declared_name_of(e, key: function)),
     "parameters" => core_list(e, element: "Type", values: []),
     "fields" => fields,
+    "members" => members_of_type(e, module: function.module, value),
     "kind" => kind_of_type(
       e,
       module: function.module,
@@ -2163,6 +2168,37 @@ fn fields_of_type(
 }
 
 /// The `Kind` of a type's definition: `RecordKind` with its fields, `SumKind` with its members, or `BuiltinKind`.
+/// A sum's members as `Type` values, in the order it declares them: none for another kind.
+fn members_of_type(
+  e: Evaluation,
+  module: ModulePath,
+  value: Expression,
+) -> Value {
+  mut values: []Value = []
+  match value.form {
+    SumType { members } => {
+      for member in members {
+        named := match member.form {
+          Named { id, .. } => Expression {
+            type_: type_of_types(e),
+            form: Global { key: Key { module, id } },
+          },
+          Atom { id } => Expression {
+            type_: type_of_types(e),
+            form: Global { key: Key { module, id } },
+          },
+          _ => member,
+        }
+        mut values.push(
+          Value { type_: type_of_types(e), form: TypeValue(named) },
+        )
+      }
+    },
+    _ => (),
+  }
+  core_list(e, element: "Type", values)
+}
+
 fn kind_of_type(
   e: Evaluation,
   module: ModulePath,
