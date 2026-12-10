@@ -1,0 +1,38 @@
+//! What verification knows of a `Ref` (SPEC.md 10.6): a snapshot is a valid value of its type, the same until the next write; a `mutate`, a loop, a call through a function value and a call that may reach a `mutate` are writes.
+
+type Small = Int where 0 <= it < 10
+
+fn twice(held: Ref[Int]) -> Int
+  ensures it == 2 * held.snapshot() {
+  a := held.snapshot()
+  b := held.snapshot()
+  a + b
+}
+
+fn bounded(held: Ref[Small]) -> Int
+  ensures it < 10 {
+  held.snapshot()
+}
+
+fn main() {
+}
+
+fn changed(mut held: Ref[Int]) -> Int
+  ensures it == 0 {
+  a := held.snapshot()
+  mut held.mutate((mut value) -> {
+    value += 1
+  })
+  b := held.snapshot()
+  b - a
+}
+
+fn looped(held: Ref[Int]) -> Int
+  ensures it == 0 {
+  a := held.snapshot()
+  mut count := 0
+  while count < 3 {
+    count += 1
+  }
+  held.snapshot() - a
+}

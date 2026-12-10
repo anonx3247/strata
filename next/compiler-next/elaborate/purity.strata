@@ -89,6 +89,24 @@ fn reaching_nothing(packages: []Package, trusting: Bool) -> []Key {
   pure_keys
 }
 
+/// The functions that may write a `Ref` (SPEC.md 10.6): `mutate` itself, and those that call it, by themselves or through what they call or name. A call through a function value they are given is not among what they call: the caller of such a function counts it as a write.
+pub fn ref_writers(_packages: []Package, mutate: Key) -> []Key {
+  reaches := known_reaches(_packages, trusting: true).0
+  mut writers := [mutate]
+  mut changed := true
+  while changed {
+    changed = false
+    for reach in reaches {
+      if !writers.contains(reach.key)
+        && reach.calls.any(called -> writers.contains(called)) {
+        mut writers.push(reach.key)
+        changed = true
+      }
+    }
+  }
+  writers
+}
+
 /// A method by its contract and its name: a contract's own, or an impl's.
 type NamedMethod = { contract_: Key, name: String, method: Key }
 

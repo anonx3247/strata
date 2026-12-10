@@ -60,6 +60,9 @@ pub type LogicKeys = {
   pub panic: Key?,
   pub eq_contract: Key?,
   pub index_contract: Key?,
+  /// `Ref.snapshot` and `Ref.mutate` (SPEC.md 10.6): a snapshot is the same until the next write.
+  pub ref_snapshot: Key?,
+  pub ref_mutate: Key?,
 }
 
 /// What the encoder of types works on: the program's index, core's keys, and the terms, where it declares datatypes.
@@ -106,6 +109,12 @@ pub fn find_logic_keys(_index: Index) -> LogicKeys {
     panic: core_key(index: _index, module: "errors", name: "panic"),
     eq_contract: core_key(index: _index, module: "ops", name: "Eq"),
     index_contract: core_key(index: _index, module: "ops", name: "Index"),
+    ref_snapshot: core_key(
+      index: _index,
+      module: "memory",
+      name: "Ref.snapshot",
+    ),
+    ref_mutate: core_key(index: _index, module: "memory", name: "Ref.mutate"),
   }
 }
 

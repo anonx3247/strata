@@ -68,6 +68,7 @@ use syntax.tree.{
 }
 use syntax.tree
 use syntax.program.Package
+use elaborate.purity.ref_writers
 use syntax.walk.{
   size,
   children,
@@ -206,6 +207,10 @@ pub type Walk = {
   pub skipped: Set[Int],
   pub yes: Int,
   pub no: Int,
+  /// The functions that may write a `Ref` (`ref_writers`), by key text.
+  pub ref_writers: Set[String],
+  /// How many writes that may reach a `Ref` the walk has passed: a snapshot is the same between two of them (SPEC.md 10.6).
+  pub ref_epoch: Int,
 }
 
 /// Where the facts of a frame come from.
@@ -271,10 +276,20 @@ pub fn start_walk(packages: []Package, hashing: Bool) -> Walk {
       }
     }
   }
+  keys := find_logic_keys(index)
+  mut writers: Set[String] = Set {}
+  match keys.ref_mutate {
+    Some(mutate) => {
+      for key in ref_writers(packages, mutate) {
+        mut writers.insert(key_text(key))
+      }
+    },
+    None => (),
+  }
   Walk {
     logic: Logic {
       index,
-      keys: find_logic_keys(index),
+      keys,
       terms,
       range_name: generic_name_start(
         index,
@@ -315,6 +330,8 @@ pub fn start_walk(packages: []Package, hashing: Bool) -> Walk {
     skipped: Set {},
     yes,
     no,
+    ref_writers: writers,
+    ref_epoch: 0,
   }
 }
 
@@ -2132,6 +2149,7 @@ fn eval_call(
           None => (),
         }
       }
+      walk.ref_epoch += 1
       havoc_arguments(
         mut walk,
         mut frame,
@@ -2156,6 +2174,22 @@ fn eval_call(
   }
   name := key_text(definition)
   call_role := "call of " + name_of(index: walk.logic.index, key: definition)
+  match walk.logic.keys.ref_snapshot {
+    Some(snapshot) => if snapshot == definition {
+      return ref_snapshot(
+        mut walk,
+        mut frame,
+        expression,
+        arguments,
+        values,
+        node,
+      )
+    },
+    None => (),
+  }
+  if walk.ref_writers.contains(name) {
+    walk.ref_epoch += 1
+  }
   match entry_of(index: walk.logic.index, key: definition) {
     Some(PrimitiveEntry { name: primitive }) => {
       match integer_operator(primitive) {
@@ -2443,6 +2477,11 @@ fn eval_call(
       blocked: "the callee's contract was not found",
     )
     return unread(mut walk, frame, expression, node, role: call_role)
+  }
+  if signature.parameters.any(
+    parameter -> parameter.type_.form is tree.FunctionType { .. },
+  ) {
+    walk.ref_epoch += 1
   }
   layout := layout_of(placed)
   stamp := interface_stamp(mut walk, key: name)
@@ -2789,6 +2828,48 @@ fn eval_call(
   }
   for fact in callee.facts {
     mut frame.facts.push(fact)
+  }
+  result
+}
+
+/// A `Ref`'s snapshot (SPEC.md 10.6): a valid value of its type, the same for one `Ref` until the next write that may reach it.
+fn ref_snapshot(
+  mut walk: Walk,
+  mut frame: Frame,
+  expression: Expression,
+  arguments: []Argument,
+  values: []Int,
+  node: usize?,
+) -> Int {
+  held := match arguments.get(0) {
+    Some(argument) => match argument.value.type_ {
+      Some(handle) => type_arguments(unrefined(handle)).get(0),
+      None => None,
+    },
+    None => None,
+  }
+  value_type := match held {
+    Some(found) => Some(found),
+    None => expression.type_,
+  }
+  sort := match value_type {
+    Some(found) => sort_of(logic: mut walk.logic, type_: found),
+    None => BooleanSort,
+  }
+  callee := f"core.Ref.snapshot.{walk.ref_epoch}"
+  result := match applied(mut walk, callee, arguments: values, result: sort) {
+    Some(term) => term,
+    None => result_unknown(mut walk, frame, expression, node, role: "snapshot"),
+  }
+  match value_type {
+    Some(found) => take_type_facts(
+      mut walk,
+      mut frame,
+      type_: found,
+      start: None,
+      value: result,
+    ),
+    None => (),
   }
   result
 }
@@ -4944,6 +5025,7 @@ fn run_loop(
   for measure in measures {
     body_start = past(body_start, count: size(ExpressionNode(measure)))
   }
+  walk.ref_epoch += 1
   mut changed: []Int = []
   changed_locals(walk, node: StatementNode(statement), found: mut changed)
   mut places: Dict[Int, Expression] = Dict {}
