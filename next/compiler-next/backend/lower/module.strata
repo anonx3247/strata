@@ -4281,8 +4281,7 @@ fn default_method(
   implemented: Id,
   name: String,
   subject: Expression,
-  contract_arguments: []Expression,
-  method_arguments: []Expression,
+  contract_arguments, method_arguments: []Expression,
 ) -> String? {
   source := l.index.modules.get(
     module_text(key_module(index: l.index, key: implemented)),
@@ -4340,13 +4339,11 @@ fn with_method_arguments(
   mut made := arguments
   while made.len() < wanted {
     from_end := wanted - made.len()
-    mut made.push(
-      if method_arguments.len() >= from_end {
-        method_arguments.get(method_arguments.len() - from_end) or unknown_type()
-      } else {
-        unknown_type()
-      },
-    )
+    mut made.push(if method_arguments.len() >= from_end {
+      method_arguments.get(method_arguments.len() - from_end) or unknown_type()
+    } else {
+      unknown_type()
+    })
   }
   made
 }
@@ -4366,7 +4363,13 @@ fn call_method(
   values: []ValueIndex,
   method_arguments: []Expression,
 ) -> ValueIndex {
-  match method_target(mut l, implemented, name, given: subject, method_arguments) {
+  match method_target(
+    mut l,
+    implemented,
+    name,
+    given: subject,
+    method_arguments,
+  ) {
     RoutineTarget { name: name_ } => word(
       b: mut f.builder,
       operation: CallNamed { function: name_, arguments: values },
@@ -8608,7 +8611,15 @@ fn lower_call(
         Some(entry) => match entry {
           ContractMethodEntry { implemented, name, home, .. } => {
             values := lower_method_arguments(mut l, mut f, home, arguments)
-            call_method(mut l, mut f, implemented, name, subject, values, method_arguments: [])
+            call_method(
+              mut l,
+              mut f,
+              implemented,
+              name,
+              subject,
+              values,
+              method_arguments: [],
+            )
           },
           _ => {
             report(
