@@ -1,0 +1,96 @@
+//! Core's raw memory operations, which the page allocator is written with (SPEC.md 10, 11.1): memory mapped from the system, words read and written at an address, atomic exchange, compare-and-exchange and add, and memory given back. A program reaches them as externs of their symbols; core's own are in `core.runtime`. Four tasks on as many carriers add to one word of mapped memory at once: with an atomic add none of the additions is lost.
+
+use std.io.Console
+
+extern c fn mmap(
+  address, length: s64,
+  protection, flags, descriptor: s32,
+  offset: s64,
+) -> s64
+
+extern c fn munmap(address, length: s64) -> s32
+
+extern c fn madvise(address, length: s64, advice: s32) -> s32
+
+extern c "strata_load" fn load(address, offset: s64) -> s64
+
+extern c "strata_store" fn store(address, offset, value: s64) -> s64
+
+extern c "strata_atomic_load" fn atomic_load(address, offset: s64) -> s64
+
+extern c "strata_atomic_exchange" fn exchange(
+  address, offset, value: s64,
+) -> s64
+
+extern c "strata_atomic_compare_exchange" fn compare_exchange(
+  address, offset, expected, replacement: s64,
+) -> s64
+
+extern c "strata_atomic_add" fn atomic_add(address, offset, amount: s64) -> s64
+
+/// Adds 1 to the word at `address` `times` times, each addition atomic.
+fn add_ones(address, times: s64) -> s64 {
+  mut index: s64 = 0
+  while index < times {
+    _ := atomic_add(address, offset: 0, amount: 1)
+    index += 1
+  }
+  index
+}
+
+fn main(cap console: Console) {
+  page_bytes: s64 = 65536
+  page := mmap(
+    address: 0,
+    length: page_bytes,
+    protection: 3,
+    flags: 4098,
+    descriptor: -1,
+    offset: 0,
+  )
+  console.print(
+    f"mapped: {page != -1}, on a 16 KiB boundary: {page % 16384 == 0}",
+  )
+  console.print(f"fresh memory is zero: {load(address: page, offset: 7)}")
+  _ := store(address: page, offset: 7, value: 41)
+  console.print(f"stored and loaded: {load(address: page, offset: 7)}")
+  console.print(
+    f"exchange gives the old word: {exchange(address: page, offset: 7, value: 42)}, then {atomic_load(address: page, offset: 7)}",
+  )
+  missed := compare_exchange(
+    address: page,
+    offset: 7,
+    expected: 0,
+    replacement: 7,
+  )
+  console.print(
+    f"compare-exchange expecting 0 finds {missed} and writes nothing: {atomic_load(address: page, offset: 7)}",
+  )
+  hit := compare_exchange(
+    address: page,
+    offset: 7,
+    expected: 42,
+    replacement: 43,
+  )
+  console.print(
+    f"compare-exchange expecting 42 finds {hit} and writes: {atomic_load(address: page, offset: 7)}",
+  )
+  console.print(
+    f"add gives the old word: {atomic_add(address: page, offset: 7, amount: -3)}, then {atomic_load(address: page, offset: 7)}",
+  )
+  scope {
+    first: Task[s64] = spawn add_ones(address: page, times: 100000)
+    second: Task[s64] = spawn add_ones(address: page, times: 100000)
+    third: Task[s64] = spawn add_ones(address: page, times: 100000)
+    fourth: Task[s64] = spawn add_ones(address: page, times: 100000)
+    (a, b, c, d) := await (first, second, third, fourth)
+    added := a + b + c + d
+    console.print(
+      f"four tasks added {added}: the word holds {atomic_load(address: page, offset: 0)}",
+    )
+  }
+  console.print(
+    f"given back: {madvise(address: page, length: page_bytes, advice: 5) == 0}",
+  )
+  console.print(f"unmapped: {munmap(address: page, length: page_bytes) == 0}")
+}

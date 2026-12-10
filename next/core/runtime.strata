@@ -177,6 +177,132 @@ pub fn runtime_copy_words(to, from: s64, count: s64 where it >= 0) -> s64 {
   strata_copy_words(to, from, count)
 }
 
+extern c fn strata_atomic_load(
+  address: s64 where it != 0,
+  offset: s64 where it >= 0,
+) -> s64
+
+/// The word at `address` plus `offset` words, read at once (one sequentially consistent atomic load): no other thread's store to it is seen half done.
+pub fn runtime_atomic_load(
+  address: s64 where it != 0,
+  offset: s64 where it >= 0,
+) -> s64 {
+  strata_atomic_load(address, offset)
+}
+
+extern c fn strata_atomic_store(
+  address: s64 where it != 0,
+  offset: s64 where it >= 0,
+  value: s64,
+) -> s64 where it == 0
+
+/// Writes `value` at `address` plus `offset` words at once (one sequentially consistent atomic store).
+pub fn runtime_atomic_store(
+  address: s64 where it != 0,
+  offset: s64 where it >= 0,
+  value: s64,
+) -> s64 {
+  strata_atomic_store(address, offset, value)
+}
+
+extern c fn strata_atomic_exchange(
+  address: s64 where it != 0,
+  offset: s64 where it >= 0,
+  value: s64,
+) -> s64
+
+/// Writes `value` at `address` plus `offset` words and gives the word it replaced, both at once (LLVM's `atomicrmw xchg`, sequentially consistent).
+pub fn runtime_atomic_exchange(
+  address: s64 where it != 0,
+  offset: s64 where it >= 0,
+  value: s64,
+) -> s64 {
+  strata_atomic_exchange(address, offset, value)
+}
+
+extern c fn strata_atomic_compare_exchange(
+  address: s64 where it != 0,
+  offset: s64 where it >= 0,
+  expected, replacement: s64,
+) -> s64
+
+/// Writes `replacement` at `address` plus `offset` words if the word there is `expected`, and gives the word that was there, both at once (LLVM's `cmpxchg`, sequentially consistent): the write happened exactly when the result is `expected`.
+pub fn runtime_atomic_compare_exchange(
+  address: s64 where it != 0,
+  offset: s64 where it >= 0,
+  expected, replacement: s64,
+) -> s64 {
+  strata_atomic_compare_exchange(address, offset, expected, replacement)
+}
+
+extern c fn strata_atomic_add(
+  address: s64 where it != 0,
+  offset: s64 where it >= 0,
+  amount: s64,
+) -> s64
+
+/// Adds `amount` to the word at `address` plus `offset` words, wrapping, and gives the word before the addition, both at once (LLVM's `atomicrmw add`, sequentially consistent).
+pub fn runtime_atomic_add(
+  address: s64 where it != 0,
+  offset: s64 where it >= 0,
+  amount: s64,
+) -> s64 {
+  strata_atomic_add(address, offset, amount)
+}
+
+/// The platform layer: the only calls of the operating system the allocator makes, and nothing else of the C library (no `malloc`). macOS arm64 today; another platform replaces this section alone (on Linux, system calls without libc).
+/// The size of the system's page on macOS arm64, in bytes: what `runtime_map_pages`, `runtime_unmap_pages` and `runtime_give_back_pages` round to.
+pub let SYSTEM_PAGE_BYTES: s64 = 16384
+
+/// The C library's `mmap`, called with every argument as a word: its `int` parameters read the low 32 bits.
+extern c fn mmap(
+  address, length, protection, flags, descriptor, offset: s64,
+) -> s64
+
+/// The C library's `munmap`: its `int` result is the low 32 bits of the word.
+extern c fn munmap(address, length: s64) -> s64
+
+/// The C library's `madvise`: its `int` result is the low 32 bits of the word.
+extern c fn madvise(address, length, advice: s64) -> s64
+
+/// Maps `bytes` of fresh zeroed memory, readable and writable, private to the program: its address, a multiple of `SYSTEM_PAGE_BYTES`, or 0 when the system has none to give.
+pub fn runtime_map_pages(
+  bytes: s64 where 0 < it < MEMORY_BOUND && it % SYSTEM_PAGE_BYTES == 0,
+) -> s64 {
+  readable_writable: s64 = 3
+  private_anonymous: s64 = 4098
+  address := mmap(
+    address: 0,
+    length: bytes,
+    protection: readable_writable,
+    flags: private_anonymous,
+    descriptor: -1,
+    offset: 0,
+  )
+  if address == -1 {
+    0
+  } else {
+    address
+  }
+}
+
+/// Unmaps `bytes` at `address`, which `runtime_map_pages` gave (whole or in part): whether the system did.
+pub fn runtime_unmap_pages(
+  address: s64 where it != 0 && it % SYSTEM_PAGE_BYTES == 0,
+  bytes: s64 where 0 < it < MEMORY_BOUND && it % SYSTEM_PAGE_BYTES == 0,
+) -> Bool {
+  munmap(address, length: bytes) & 4294967295 == 0
+}
+
+/// Tells the system the `bytes` at `address` hold nothing needed (`madvise` with `MADV_FREE`): it may take their memory back, and a later read finds them zeroed or as they were. The pages stay mapped. Whether the system took the advice.
+pub fn runtime_give_back_pages(
+  address: s64 where it != 0 && it % SYSTEM_PAGE_BYTES == 0,
+  bytes: s64 where 0 < it < MEMORY_BOUND && it % SYSTEM_PAGE_BYTES == 0,
+) -> Bool {
+  advice_free: s64 = 5
+  madvise(address, length: bytes, advice: advice_free) & 4294967295 == 0
+}
+
 extern c fn strata_write(
   descriptor, address: s64,
   length: s64 where it >= 0,
