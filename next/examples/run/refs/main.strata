@@ -1,0 +1,32 @@
+//! `Ref` and `Weak` (SPEC.md 10.6): copies of a handle share one value; a `Weak` reaches it while a `Ref` is held and gives `None` once it is gone.
+
+use std.io.Console
+
+type Counter = { name: String, total: Int }
+
+fn weak_of(name: String) -> Weak[Counter] {
+  counter := ref(Counter { name, total: 3 })
+  counter.weak()
+}
+
+fn main(cap console: Console) {
+  first := ref(Counter { name: "first", total: 1 })
+  copy := first
+  other := ref(Counter { name: "first", total: 1 })
+  console.print(f"{first.snapshot().name} {first.snapshot().total}")
+  console.print(f"same as its copy: {same(left: first, right: copy)}")
+  console.print(f"same as an equal one: {same(left: first, right: other)}")
+  link := first.weak()
+  match link.ref() {
+    Some(found) => console.print(f"reached: {found.snapshot().name}"),
+    None => console.print("gone"),
+  }
+  console.print(f"one link: {same(left: first, right: copy)}")
+  dropped := weak_of(name: "second")
+  match dropped.ref() {
+    Some(found) => console.print(f"reached: {found.snapshot().name}"),
+    None => console.print("gone"),
+  }
+  numbers := ref([1, 2, 3])
+  console.print(f"{numbers.snapshot().len()}")
+}

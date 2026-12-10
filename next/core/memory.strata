@@ -1,6 +1,18 @@
 //! Ownership asked for (SPEC.md 10.7, to try; 12.9), and the laws of memory (10.8) over `run_model`: stated. The runtime keeps them by giving each task a heap of its own, a value that crosses as blocks copied for the task that takes it, and frozen blocks a count that is never changed; the examples run with every freed block poisoned and no block left at the end.
 
-use runtime.{runtime_allocate, runtime_load, runtime_store, runtime_copy_words}
+use runtime.{
+  word_of,
+  value_of,
+  owned_of,
+  lent,
+  retain,
+  release,
+  runtime_allocate,
+  runtime_load,
+  runtime_store,
+  runtime_copy_words,
+}
+use collections.{Buffer, packed_size, packed_load, packed_store}
 use run_model.{
   Run,
   Time,
@@ -39,6 +51,88 @@ impl[T] Owned[T] {
   }
 }
 
+/// One value several places of one task share and change (SPEC.md 10.6): a handle to a block of whether a `snapshot` or `mutate` of it is running (`IDLE` when none is), the address of the link block its `Weak`s share (0 until one is made), and the value, in a buffer of one element.
+pub type Ref[T] = { state: s64, link: s64, cell: Buffer[T] }
+
+/// A handle to a `Ref`'s value that does not keep it alive: a block holding the address of the `Ref`'s block, 0 once that block is freed.
+pub type Weak[T] = { target: s64 }
+
+/// The state of a `Ref` no `mutate` is running on.
+let IDLE: s64 = 0
+
+/// The word of a `Ref`'s block its `link` is in: a record's fields follow its first word, in the order it declares them.
+let LINK_WORD: s64 = 2
+
+/// The words a `Ref`'s cell holds before its element: the count of elements and the room, as an array's buffer.
+let CELL_HEADER_WORDS: s64 = 2
+
+/// A new `Ref` holding `_value`.
+pub fn ref[T](_value: T) -> Ref[T] {
+  named: Buffer[T] = value_of(0)
+  words := (packed_size(named) + 7) / 8
+  block := runtime_allocate(words + CELL_HEADER_WORDS)
+  _ := runtime_store(address: block, offset: 0, value: 1)
+  _ := runtime_store(address: block, offset: 1, value: 1)
+  cell: Buffer[T] = owned_of(block)
+  packed_store(buffer: cell, index: 0, value: _value)
+  Ref { state: IDLE, link: 0, cell }
+}
+
+/// Whether two handles share one value.
+pub fn same[T](left, right: Ref[T]) -> Bool {
+  word_of(left) == word_of(right)
+}
+
+/// Lets go of a `Ref`'s block's link to its `Weak`s, before the block is freed: each `Weak` reads 0 from then on. The backend calls it from a `Ref`'s release, with the block's address.
+pub fn ref_released(block: s64 where it != 0) -> s64 {
+  link := runtime_load(address: block, offset: LINK_WORD)
+  if link != 0 {
+    _ := runtime_store(address: link, offset: 1, value: 0)
+    held: Weak[s64] = value_of(link)
+    release(held)
+  }
+  0
+}
+
+impl[T] Ref[T] {
+  /// The value, as it is now; a panic during the `Ref`'s own `mutate`.
+  pub fn snapshot(self) -> T {
+    if self.state != IDLE {
+      panic("a `snapshot` of a `Ref` during its own `mutate`")
+    }
+    lent(packed_load(buffer: self.cell, index: 0))
+  }
+  /// A `Weak` handle to the value, which does not keep it alive.
+  pub fn weak(self) -> Weak[T] {
+    block := word_of(self)
+    link := self.link
+    if link != 0 {
+      found: Weak[T] = value_of(link)
+      return lent(found)
+    }
+    made := Weak { target: block }
+    retain(made)
+    _ := runtime_store(address: block, offset: LINK_WORD, value: word_of(made))
+    made
+  }
+}
+
+impl[T] Weak[T] {
+  /// The `Ref` this handle reaches, or `None` once its value is gone.
+  pub fn ref(self) -> Ref[T]? {
+    target := self.target
+    if target == 0 {
+      return None
+    }
+    found: Ref[T] = value_of(target)
+    Some(lent(found))
+  }
+}
+
+/// A `Weak` reaches the value of the `Ref` it was made from while that `Ref` is held.
+law weak_reaches_its_ref[T](held: Ref[T])
+  holds held.weak().ref() is Some(found) && same(left: found, right: held)
+
 /// No block is counted by two threads.
 law blocks_one_counter(run: Run, counted: Block, at, later: Time)
   holds counting_thread(run, block: counted, at)
@@ -76,7 +170,7 @@ law frozen_closed(run: Run, shared, target: Block, at: Time)
     && points_to(run, from: shared, to: target, at)
   holds is_frozen(run, block: target) || is_static(run, block: target)
 
-/// SPEC.md 10.8 `weak_never_keeps`: a `Weak` never keeps a value alive: its link reads 0 once the `Shared`'s block is freed.
+/// SPEC.md 10.8 `weak_never_keeps`: a `Weak` never keeps a value alive: its link reads 0 once the `Ref`'s block is freed.
 law weak_never_keeps(run: Run, link: WeakLink, at: Time)
   requires freed(run, block: link_target(run, link), at)
   holds link_address(run, link, at) == 0

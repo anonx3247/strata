@@ -1,0 +1,7 @@
+first 1
+same as its copy: true
+same as an equal one: false
+reached: first
+one link: true
+gone
+3

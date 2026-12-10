@@ -10791,7 +10791,7 @@ fn count_parts(
   }
 }
 
-/// The release routine of a type (SPEC.md 10.1): one holder fewer of a value; when none is left, each counted word of its block is released by its own type's routine and the block is freed. The runtime puts a block aside when the routines calling each other are too deep, and runs its routine later (`strata_release_last`). A contract value is released as the type its tag says it is of; a list's buffer releases the items written to it.
+/// The release routine of a type (SPEC.md 10.1): one holder fewer of a value; when none is left, each counted word of its block is released by its own type's routine and the block is freed. The runtime puts a block aside when the routines calling each other are too deep, and runs its routine later (`strata_release_last`). A contract value is released as the type its tag says it is of; a list's buffer releases the items written to it; a `Ref` first cuts its `Weak`s' link (`ref_released`).
 fn lower_release_instance(
   mut l: Lowering,
   instance: Instance,
@@ -10868,6 +10868,18 @@ fn lower_release_instance(
     end: Branch { condition: bit, then: last, otherwise: exit },
     next: last,
   )
+  if is_core(l, type_: subject, module: "memory", name: "Ref") {
+    cut := core_routine(
+      mut l,
+      module: "memory",
+      name: "ref_released",
+      arguments: [],
+    )
+    _ := word(
+      b: mut f.builder,
+      operation: CallNamed { function: cut, arguments: [0] },
+    )
+  }
   if is_core(l, type_: subject, module: "collections", name: "Buffer") {
     match kind_of(
       mut l,
