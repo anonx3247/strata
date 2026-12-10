@@ -137,8 +137,8 @@ impl[T] Ref[T] {
     }
     block := word_of(self)
     _ := runtime_store(address: block, offset: STATE_WORD, value: BUSY)
-    before: T = packed_load(buffer: self.cell, index: 0)
-    mut current := lent(before)
+    taken: T = packed_load(buffer: self.cell, index: 0)
+    mut current: T = owned_of(word_of(taken))
     result: R = _body(mut current)
     if reaches_word(current, block) == WALK_FOUND {
       panic(
@@ -146,7 +146,6 @@ impl[T] Ref[T] {
       )
     }
     packed_store(buffer: self.cell, index: 0, value: current)
-    release(before)
     _ := runtime_store(address: block, offset: STATE_WORD, value: IDLE)
     result
   }
