@@ -1256,7 +1256,8 @@ fn method_id(definition: Definition, place: usize) -> Id {
 /// (SPEC.md 6.3), in the world and in the stored definitions: covariant when
 /// it is used in covariant positions only, contravariant in contravariant
 /// ones only, invariant in both or in none. Core's `List`, `Dict` and `Set`,
-/// which have no fields to read, are stated covariant.
+/// which have no fields to read, are stated covariant; `Ref` and `Weak`, whose
+/// value is read and written through every copy, invariant (SPEC.md 10.6).
 fn with_variances(mut world: World, core: CoreKeys, works: []Work) -> []Work {
   mut uses: Dict[Key, []Int] = Dict {}
   mut own: []Key = []
@@ -1267,9 +1268,12 @@ fn with_variances(mut world: World, core: CoreKeys, works: []Work) -> []Work {
         Some(info) => {
           mut marks: []Int = []
           stated := key == core.list || key == core.dict || key == core.set
+          shared := key == core.reference || key == core.weak
           for _ in info.variances {
             mut marks.push(if stated {
               1
+            } else if shared {
+              3
             } else {
               0
             })
