@@ -2,8 +2,7 @@
 type Point = { x: Int }
 
 fn main() {
-  t := Point
-  mut key := t.key
-  key = t.key
+  mut key := Point.key
+  key = Point.key
   _ := key
 }

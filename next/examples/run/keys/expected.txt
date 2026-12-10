@@ -1,3 +1,4 @@
+direct: true Holder 2
 same type: true
 other type: false
 fields apart: true

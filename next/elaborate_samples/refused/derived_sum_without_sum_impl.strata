@@ -5,8 +5,7 @@ contract Described {
 
 derived impl[T: Record] Described for T {
   fn described(self) -> String {
-    t := T
-    t.name
+    T.name
   }
 }
 

@@ -2,6 +2,5 @@
 type Point = { x: Int }
 
 fn main() {
-  t := Point
-  _ := f"{t.key}"
+  _ := f"{Point.key}"
 }

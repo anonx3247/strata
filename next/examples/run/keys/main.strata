@@ -7,16 +7,22 @@ type Point = { x: Int, y: Int }
 type Other = { x: Int }
 
 /// A record whose fields are all optional.
-type Partial[T: Record] = {
-  t := T
-  Record {
-    fields: [Field { name: f.name, type_: Option[f.type_], public: f.public } for f in t.fields],
-  }
+type Partial[T: Record] = Record {
+  fields: [Field { name: f.name, type_: Option[f.type_], public: f.public } for f in T.fields],
 }
+
+/// A record with fields named as a type's reads: after the type's name, `.` still reads the type.
+type Holder = { fields: Int, name: String }
 
 type Shape =
   | Circle { radius: Int }
   | Empty
+
+let DIRECT_KEY: Bool = Point.key == Point.key && Point.key != Circle.key
+
+let HOLDER_NAME: String = Holder.name
+
+let HOLDER_FIELDS: usize = Holder.fields.len()
 
 let SAME_TYPE: Bool = same_key(a: Point, b: Point)
 
@@ -84,6 +90,7 @@ fn name_of(t: Type) -> String {
 }
 
 fn main(cap console: Console) {
+  console.print(f"direct: {DIRECT_KEY} {HOLDER_NAME} {HOLDER_FIELDS}")
   console.print(f"same type: {SAME_TYPE}")
   console.print(f"other type: {OTHER_TYPE}")
   console.print(f"fields apart: {FIELDS_APART}")

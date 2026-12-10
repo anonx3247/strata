@@ -4,6 +4,5 @@ type Point = { x: Int }
 type Holder = { key: Key }
 
 fn main() {
-  t := Point
-  _ := Holder { key: t.key }
+  _ := Holder { key: Point.key }
 }

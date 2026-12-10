@@ -5,9 +5,8 @@ contract Described {
 
 derived impl[T: Record] Described for T {
   fn described(self) -> String {
-    t := T
-    mut out := t.name
-    for f in t.fields {
+    mut out := T.name
+    for f in T.fields {
       out = out + " " + f.get(self).described()
     }
     out

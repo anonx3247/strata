@@ -9,17 +9,15 @@ type Shape =
 
 /// The name of a shape's member, one arm per member.
 fn kind(shape: Shape) -> String {
-  t: Type = Shape
   match shape {
-    m => m.name for m in t.members,
+    m => m.name for m in Shape.members,
   }
 }
 
 /// Circles by hand, every other member by the comprehension.
 fn sides(shape: Shape) -> usize {
-  t: Type = Shape
   match shape {
-    m => m.fields.len() for m in t.members,
+    m => m.fields.len() for m in Shape.members,
     Circle { .. } => 100,
   }
 }

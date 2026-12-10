@@ -9,17 +9,15 @@ type Shape =
 
 /// A member's name and its number of fields, one arm per member.
 fn described[T: Shape](value: T) -> String {
-  t: Type = Shape
   match value {
-    m => f"{m.name} {m.fields.len()}" for m in t.members,
+    m => f"{m.name} {m.fields.len()}" for m in Shape.members,
   }
 }
 
 /// Circles by hand, every other member by its name: a match over the type parameter itself.
 fn named[T: Shape](value: T) -> String {
-  t: Type = Shape
   match T {
-    m => m.name for m in t.members,
+    m => m.name for m in Shape.members,
     Circle => "a circle, by hand",
   }
 }

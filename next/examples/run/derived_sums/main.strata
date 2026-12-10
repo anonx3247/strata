@@ -9,9 +9,8 @@ contract Described {
 
 derived impl[T: Record] Described for T {
   fn described(self) -> String {
-    t := T
-    mut out := t.name
-    for f in t.fields {
+    mut out := T.name
+    for f in T.fields {
       out = out + " " + f.name + ": " + f.get(self).described()
     }
     out
@@ -20,7 +19,6 @@ derived impl[T: Record] Described for T {
 
 derived impl[T: Sum] Described for T {
   fn described(self) -> String {
-    t := T
     match self {
       m => {
         mut out := m.name
@@ -28,7 +26,7 @@ derived impl[T: Sum] Described for T {
           out = out + " " + f.name + ": " + f.get(self).described()
         }
         out
-      } for m in t.members,
+      } for m in T.members,
     }
   }
 }
