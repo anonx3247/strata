@@ -98,7 +98,7 @@ pub let HEAP_FAMILY: s64 = 1
 /// How many arenas deep it is: 0 for a task's heap.
 pub let HEAP_DEPTH: s64 = 2
 
-/// Its tallies, which the C runtime reads: blocks live, words live (headers included), blocks allocated, the most words live at once, words of pages held.
+/// Its tallies, which the C runtime reads: blocks live, words live (headers included), blocks allocated and the most words live at once (kept only when the region is `TALLIED`), words of pages held.
 pub let HEAP_LIVE_BLOCKS: s64 = 3
 
 pub let HEAP_LIVE_WORDS: s64 = 4
@@ -155,6 +155,9 @@ let REGION_POOL: s64 = 8
 
 /// A flag of the region: a freed block is kept, its count `FREED_COUNT`, its words `POISON`, never used again.
 pub let POISON_FREED: s64 = 1
+
+/// A flag of the region: allocations are tallied (`HEAP_ALLOCATED`, `HEAP_PEAK_WORDS`), for the C runtime's reports.
+pub let TALLIED: s64 = 2
 
 let FREED_COUNT: s64 = -2
 
@@ -337,7 +340,7 @@ fn run_take(
   page
 }
 
-/// Reserves the region and makes the program's first heap: its address. `flags` is `POISON_FREED` or 0.
+/// Reserves the region and makes the program's first heap: its address. `flags` holds `POISON_FREED` and `TALLIED` or not.
 pub fn pages_start(
   flags: s64, // ---- the region and heaps ----
 ) -> s64 {
@@ -582,15 +585,17 @@ pub fn allocate_in(
   )
   put(
     address: heap,
-    offset: HEAP_ALLOCATED,
-    value: get(address: heap, offset: HEAP_ALLOCATED) + 1,
-  )
-  put(
-    address: heap,
     offset: HEAP_LIVE_WORDS,
     value: get(address: heap, offset: HEAP_LIVE_WORDS) + total,
   )
-  peak_noted(heap)
+  if get(address: heap, offset: HEAP_FLAGS) & TALLIED != 0 {
+    put(
+      address: heap,
+      offset: HEAP_ALLOCATED,
+      value: get(address: heap, offset: HEAP_ALLOCATED) + 1,
+    )
+    peak_noted(heap)
+  }
   slot + HEADER_WORDS * 8
 }
 

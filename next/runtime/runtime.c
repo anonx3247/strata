@@ -60,6 +60,7 @@ extern __thread word strata_heap;
 #define PAGE_WORDS_HELD 7
 // core.pages' flag of the region: a freed block is poisoned and kept
 #define POISON_FREED 1
+#define TALLIED 2
 
 // A task's memory (SPEC.md 9.12, 10.1): a heap of core.pages (`pages`). An
 // arena (10.3) is a heap inside its task's, `outer`.
@@ -180,8 +181,9 @@ void strata_start(int argc, char **argv) {
   stack_t alternate = {.ss_sp = fault_stack, .ss_size = sizeof fault_stack, .ss_flags = 0};
   sigaltstack(&alternate, NULL);
   if (getenv("STRATA_POISON")) poisoning = 1;
-  main_heap.pages = strata_heap = strata_pages_start(poisoning ? POISON_FREED : 0);
   if (getenv("STRATA_LEAKS")) listing_leaks = 1;
+  int tallied = getenv("STRATA_MEMORY") || listing_leaks || getenv("STRATA_COUNTS");
+  main_heap.pages = strata_heap = strata_pages_start((poisoning ? POISON_FREED : 0) | (tallied ? TALLIED : 0));
   if (getenv("STRATA_MEMORY") || listing_leaks) atexit(report_memory);
   if (getenv("STRATA_COUNTS")) atexit(report_counts);
   if (getenv("STRATA_ALLOCATIONS")) {
