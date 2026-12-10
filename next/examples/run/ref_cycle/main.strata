@@ -1,0 +1,18 @@
+//! A `mutate` that leaves its `Ref` inside its own value panics (SPEC.md 10.6): a cycle of `Ref`s holds one link as a `Weak`.
+
+use std.io.Console
+
+type Node = { name: String, next: Ref[Node]?, back: Weak[Node]? }
+
+fn main(cap console: Console) {
+  mut first := ref(Node { name: "first", next: None, back: None })
+  mut second := ref(Node { name: "second", next: first, back: None })
+  mut first.mutate((mut node) -> {
+    node.back = Some(second.weak())
+  })
+  console.print("a weak link back")
+  mut first.mutate((mut node) -> {
+    node.next = Some(second)
+  })
+  console.print("never")
+}

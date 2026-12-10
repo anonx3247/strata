@@ -1,0 +1,3 @@
+a weak link back
+panic: a `mutate` left its `Ref` inside its own value, a cycle no count frees: hold one of its links as a `Weak`
+  in ref_cycle:main.main
