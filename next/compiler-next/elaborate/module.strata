@@ -1081,12 +1081,18 @@ fn open_module(
         },
       ),
       Some(module) => {
-        if module == runtime_module() && package != "core" && package != "std" {
+        if (module == runtime_module() || module == pages_module())
+          && package != "core"
+          && package != "std" {
           mut problems.push(
             Problem {
               module: path,
               position: written.position,
-              message: "only core and std import `core.runtime`",
+              message: if module == pages_module() {
+                "only core and std import `core.pages`"
+              } else {
+                "only core and std import `core.runtime`"
+              },
             },
           )
         }
@@ -1333,6 +1339,11 @@ fn runtime_module() -> ModulePath {
   numbered_path(package: "core", path: ["runtime"])
 }
 
+/// core's page allocator, which only core and std import, like `core.runtime`.
+fn pages_module() -> ModulePath {
+  numbered_path(package: "core", path: ["pages"])
+}
+
 /// Elaborates every interface of a module against the world. With
 /// `expressions` false, only the types are read and the problems found are
 /// dropped: the second reading finds them again.
@@ -1416,7 +1427,8 @@ fn prelude_of(
   for module in world.modules {
     if module.package == "core"
       && module != path
-      && module.path != ["runtime"] {
+      && module.path != ["runtime"]
+      && module.path != ["pages"] {
       for (name, entry) in (world.module_names.get(module) or {
         Dict {}
       }).items() {

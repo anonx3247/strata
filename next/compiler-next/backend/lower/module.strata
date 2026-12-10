@@ -7211,13 +7211,39 @@ fn without_leaf_polls(
 ) -> []Routine {
   mut kept: []Routine = []
   for routine in routines {
-    if is_leaf(routine, foreign) {
+    if never_polls(routine.name) {
+      mut kept.push(without_polls(routine))
+    } else if is_leaf(routine, foreign) {
       mut kept.push(without_entry_poll(routine))
     } else {
       mut kept.push(routine)
     }
   }
   kept
+}
+
+/// Whether a routine runs with no check at all (SPEC.md 9.7): core's page allocator (`core.pages`), which the C runtime calls in places where the running task must not yield or stop, and whose every call does bounded work. A table, while one module needs it.
+fn never_polls(_name: String) -> Bool {
+  _name.starts_with("core.pages.")
+}
+
+/// `routine` without any call of `strata.poll`.
+fn without_polls(routine: Routine) -> Routine {
+  mut blocks: []BasicBlock = []
+  for block in routine.blocks {
+    mut instructions: []Instruction = []
+    for instruction in block.instructions {
+      polls := match instruction.operation {
+        CallNamed { function, .. } => function == "strata.poll",
+        _ => false,
+      }
+      if !polls {
+        mut instructions.push(instruction)
+      }
+    }
+    mut blocks.push(BasicBlock { ...block, instructions })
+  }
+  Routine { ...routine, blocks }
 }
 
 /// Whether `routine` calls only foreign functions, and none through an address.
