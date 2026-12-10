@@ -671,6 +671,75 @@ static void test_value_handed(void) {
   strata_scope_end(scope);
 }
 
+// The list of `makes_list` holding the closure's capture `PLAIN(c, 0)` twice, after `PLAIN(c, 1)` blocks of garbage.
+static word makes_holding(word c) {
+  for (word at = 0; at < PLAIN(c, 1); at++) strata_drop(text_of("garbage, freed before the end", 29));
+  word list = strata_allocate(3);
+  ((word *)list)[0] = held(PLAIN(c, 0));
+  ((word *)list)[1] = text_of("three", 5);
+  ((word *)list)[2] = held(PLAIN(c, 0));
+  made_list[PLAIN(c, 1) != 0] = list;
+  return list;
+}
+
+static word drop_word(word value) { return strata_drop(value); }
+
+// A closure's copy routine whose first plain word is a capture the scope shares.
+static word sharing_copy(word c) {
+  PLAIN(c, 0) = strata_share(PLAIN(c, 0), (word)strata_copy_leaf, (word)drop_word);
+  return 0;
+}
+
+static word sharing_closure(word (*routine)(word), word shared, word garbage) {
+  word c = closure(routine, 0, 2, shared, garbage);
+  ((word *)c)[3] = (word)sharing_copy;
+  return c;
+}
+
+// A value that is all its heap holds is given with it; one whose heap is mostly free blocks is compacted into one
+// chunk first. Each holds a capture the scope shares twice, which its awaiter counts.
+static void test_value_compacted(void) {
+  word shared = text_of("shared", 6);
+  word scope = strata_scope_begin();
+  word handed_closure = sharing_closure(makes_holding, shared, 0), compacted_closure = sharing_closure(makes_holding, shared, 1000);
+  word handed = strata_task_spawn(scope, handed_closure, (word)copy_list, (word)release_list, 0, 0, ANYWHERE, 0);
+  word compacted = strata_task_spawn(scope, compacted_closure, (word)copy_list, (word)release_list, 0, 0, ANYWHERE, 0);
+  strata_drop_closure(handed_closure);
+  strata_drop_closure(compacted_closure);
+  word first = strata_task_take(handed), second = strata_task_take(compacted);
+  word *a = (word *)first, *b = (word *)second;
+  printf("given: no copy %d, holds the capture %d; compacted: copied %d, holds the capture %d, held once %d, %.*s\n", first == made_list[0], a[0] == shared && a[2] == shared, second != made_list[1], b[0] == shared && b[2] == shared, b[-1] == 1, (int)text_length(b[1]), text_bytes(b[1]));
+  printf("while shared: not counted by the tasks %d\n", IS_SHARED(((word *)shared)[-1]));
+  strata_scope_end(scope);
+  printf("after the scope: holders %lld\n", (long long)((word *)shared)[-1]);
+  release_list(first);
+  release_list(second);
+  printf("after the values: holders %lld\n", (long long)((word *)shared)[-1]);
+  strata_drop(shared);
+}
+
+static word reads_text(word c) { return text_length(PLAIN(c, 0)); }
+
+// Two scopes of one task share two values, each its own: a holder the task takes counts in the scope sharing the block.
+static void test_nested_sharing(void) {
+  word outer_text = text_of("outer", 5), inner_text = text_of("inner!", 6);
+  word outer = strata_scope_begin();
+  word one = spawn(outer, sharing_closure(reads_text, outer_text, 0));
+  word inner = strata_scope_begin();
+  word two = spawn(inner, sharing_closure(reads_text, inner_text, 0));
+  word outer_held = held(outer_text), inner_held = held(inner_text);
+  printf("two marks %d; read %lld\n", ((word *)outer_text)[-1] != ((word *)inner_text)[-1], (long long)strata_task_await(two));
+  strata_scope_end(inner);
+  printf("inner ended: inner holders %lld, outer still shared %d\n", (long long)((word *)inner_text)[-1], IS_SHARED(((word *)outer_text)[-1]));
+  printf("read %lld\n", (long long)strata_task_await(one));
+  strata_scope_end(outer);
+  printf("outer ended: outer holders %lld\n", (long long)((word *)outer_text)[-1]);
+  strata_drop(outer_held);
+  strata_drop(inner_held);
+  strata_drop(outer_text);
+  strata_drop(inner_text);
+}
+
 static void test_memory_regions(void) {
   word outside = text_of("kept", 4);
   word arena = strata_arena_begin(0);
@@ -729,6 +798,8 @@ static const Test tests[] = {
     {"stress", test_stress},
     {"memory_regions", test_memory_regions},
     {"value_handed", test_value_handed},
+    {"value_compacted", test_value_compacted},
+    {"nested_sharing", test_nested_sharing},
 };
 
 int main(int argc, char **argv) {
