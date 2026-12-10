@@ -1662,7 +1662,7 @@ type Patch[T: Record] = {
 - **Type functions** compute types with the full language evaluated while compiling, `where` predicates over a type's fields included, so `Patch[T]` and representation types (`simd.ROA[[..]Vec3]`: a type with a column per field, section 12.13) are type functions.
 - **Keys while compiling**. There is no `key_of` (user, 2026-12-09): a key is read on a value known while compiling, as `name` and `fields` are: `t.key` on a `Type` (`t := Point; t.key`; a type or atom declared in a sum included), `f.key` on a `Field` read from a type. A `Field` a program builds (`Field { name, type_, public }` in a type function) has no key until its type is made: `.key` on it is refused where it is written.
   - A key refers to the same definition in the proof kernel (section 8) and in derived code, one to one. Like `Type`, a `Key` exists only while compiling (user, 2026-12-09): run-time code keeps what a key folds to (whether two keys are equal, a module's name), never the key.
-  - `Key` is a core type with `Eq` and `Hash` (section 12).
+  - `Key` is a core type with `Eq` and `Hash` (section 12), a sum (user, 2026-12-10): `Defined { module, id }` names a definition, field or member; `Made { function: Key, arguments: []Argument }` a type a type function made, with `Argument = TypeArgument(Key) | ValueArgument(Int)`, so `Patch[User].key` is `Made { function: Patch's key, arguments: [TypeArgument(User's key)] }`.
   - **Hashes are not offered to programs** (user, 2026-12-09). A definition's `interface_hash`, `code_hash` and `text_hash` (section 4.1) are the compiler's own: the proof cache, stamps, certificates and breaking-change detection read them; no program does.
 
 ### 6.8 Errors
@@ -2908,7 +2908,7 @@ law cstrings_hold_no_nul(d: Definition, call: NodeIndex, i: u32)
 | `channel` | `channel`, `Sender`, `Receiver`, `NoReceiver`, `Reply` |
 | `resource` | `Resource`, `Capability` |
 | `memory` | `Ref`, `Weak`, `Owned`, `Atomic`, `Mutex`, `same` (section 12.9) |
-| `keys` | `Key`, `ModulePath`, `Id`, `KeyPath` (section 12.10) |
+| `keys` | `Key` (`Defined`, `Made`), `Argument`, `ModulePath`, `Id`, `KeyPath` (section 12.10) |
 | `foreign` | `Ptr`, `CString`, `Machine`, `ForeignError` (section 12.11) |
 | `simd` | `Vector`, `width`, `Chunk`, `chunks`, `Lanes`, `ROA`, and the functions across lanes (section 12.13) |
 | `runtime` | the C runtime's declarations (section 12.12); never bare |

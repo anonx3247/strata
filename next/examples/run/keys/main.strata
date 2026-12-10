@@ -1,10 +1,18 @@
-//! Keys while compiling (SPEC.md 12.10): `t.key` on a `Type` (a sum's member read as a type included) and `f.key` on a `Field` read from a type, compared and folded to what run-time code keeps.
+//! Keys while compiling (SPEC.md 12.10): `t.key` on a `Type` (a sum's member read as a type, and a made type, included) and `f.key` on a `Field` read from a type, compared and folded to what run-time code keeps.
 
 use std.io.Console
 
 type Point = { x: Int, y: Int }
 
 type Other = { x: Int }
+
+/// A record whose fields are all optional.
+type Partial[T: Record] = {
+  t := T
+  Record {
+    fields: [Field { name: f.name, type_: Option[f.type_], public: f.public } for f in t.fields],
+  }
+}
 
 type Shape =
   | Circle { radius: Int }
@@ -22,6 +30,14 @@ let MEMBERS_APART: Bool = same_key(a: Circle, b: Empty)
 
 let MEMBER_NAME: String = name_of(t: Circle)
 
+let MADE_SAME: Bool = same_key(a: Partial[Point], b: Partial[Point])
+
+let MADE_APART: Bool = same_key(a: Partial[Point], b: Partial[Other])
+
+let MADE_ARGUMENTS: usize = argument_count(t: Partial[Point])
+
+let MADE_HOME: String = home(t: Partial[Point])
+
 /// Whether two types are the same definition.
 fn same_key(a, b: Type) -> Bool {
   a.key == b.key
@@ -35,13 +51,31 @@ fn fields_apart(t: Type) -> Bool {
   }
 }
 
+/// The package and module path a key names: a made type's is its type function's.
+fn home_of(key: Key) -> String {
+  match key {
+    Defined { module, .. } => {
+      mut out := module.package
+      for part in module.path {
+        out = out + "." + part
+      }
+      out
+    },
+    Made { function, .. } => home_of(key: function),
+  }
+}
+
 /// The package and module path a type's key names.
 fn home(t: Type) -> String {
-  mut out := t.key.module.package
-  for part in t.key.module.path {
-    out = out + "." + part
+  home_of(key: t.key)
+}
+
+/// How many arguments a made type's key holds: none for a definition.
+fn argument_count(t: Type) -> usize {
+  match t.key {
+    Defined { .. } => 0,
+    Made { arguments, .. } => arguments.len(),
   }
-  out
 }
 
 /// The name of a type, a sum's member read as a type included.
@@ -56,5 +90,6 @@ fn main(cap console: Console) {
   console.print(f"home: {HOME}")
   console.print(f"members apart: {!MEMBERS_APART}")
   console.print(f"member: {MEMBER_NAME} in {home(t: Empty)}")
+  console.print(f"made: {MADE_SAME} {!MADE_APART} {MADE_ARGUMENTS} {MADE_HOME}")
   console.print(f"run time: {home(t: Other)}")
 }
