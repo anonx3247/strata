@@ -6,6 +6,7 @@ use runtime.{
   word_of,
   runtime_load,
   runtime_store,
+  runtime_store_zeros,
   runtime_atomic_load,
   runtime_atomic_exchange,
   runtime_atomic_compare_exchange,
@@ -163,14 +164,9 @@ fn put(address: s64 where it != 0, offset: s64 where it >= 0, value: s64) {
   _ := runtime_store(address, offset, value)
 }
 
-/// Writes `count` zero words from `address`.
+/// Writes `count` zero words from `address` (`llvm.memset`).
 fn zero_words(address: s64 where it != 0, count: s64 where it >= 0) {
-  mut at: s64 = 0
-  while at < count
-    invariant at >= 0 {
-    put(address, offset: at, value: 0)
-    at += 1
-  }
+  _ := runtime_store_zeros(address, offset: 0, count)
 }
 
 /// The page a block of the region is in: its address with the low 16 bits cleared.
@@ -415,7 +411,7 @@ fn run_given_back(region, run: s64 where it != 0) {
   }
 }
 
-/// The heap `taker` takes in every page of `giver`, and its tallies; `giver`'s own page goes back. A block of `giver` is from then on `taker`'s: freed into `taker`'s lists. O(pages), no work per block.
+/// The heap `taker` takes in every page of `giver` that holds a live block, and its tallies; `giver`'s empty pages and its own go to the shared pool. A block of `giver` is from then on `taker`'s: freed into `taker`'s lists. O(pages), no work per block.
 pub fn heap_adopt(taker, giver: s64 where it != 0) {
   mut class: s64 = 3
   while class < CLASS_COUNT
@@ -425,23 +421,20 @@ pub fn heap_adopt(taker, giver: s64 where it != 0) {
   }
   list_joined(taker, giver, offset: HEAP_FULL)
   list_joined(taker, giver, offset: HEAP_RUNS)
-  list_joined(taker, giver, offset: HEAP_EMPTY)
+  region := get(address: giver, offset: HEAP_REGION)
+  pages_dropped(region, first: get(address: giver, offset: HEAP_EMPTY))
   put(
-    address: taker,
-    offset: HEAP_EMPTY_COUNT,
-    value: get(address: taker, offset: HEAP_EMPTY_COUNT)
-      + get(address: giver, offset: HEAP_EMPTY_COUNT),
+    address: giver,
+    offset: HEAP_PAGE_WORDS,
+    value: get(address: giver, offset: HEAP_PAGE_WORDS)
+      - get(address: giver, offset: HEAP_EMPTY_COUNT) * PAGE_WORDS,
   )
   tally_add(taker, giver, offset: HEAP_LIVE_BLOCKS)
   tally_add(taker, giver, offset: HEAP_LIVE_WORDS)
   tally_add(taker, giver, offset: HEAP_ALLOCATED)
   tally_add(taker, giver, offset: HEAP_PAGE_WORDS)
   peak_noted(heap: taker)
-  pool_push(
-    region: get(address: giver, offset: HEAP_REGION),
-    page: giver,
-    pages: 1,
-  )
+  pool_push(region, page: giver, pages: 1)
 }
 
 fn tally_add(taker, giver: s64 where it != 0, offset: s64 where it >= 0) {

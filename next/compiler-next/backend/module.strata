@@ -160,6 +160,7 @@ fn write_and_link(
   }
   match link(
     llvm_paths,
+    optimized_last: modules.allocator_last && llvm_paths.len() > 1,
     runtime_path,
     output,
     task_stack,

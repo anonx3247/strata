@@ -138,6 +138,21 @@ pub fn runtime_store(
   strata_store(address, offset, value)
 }
 
+extern c fn strata_store_zeros(
+  address: s64 where it != 0,
+  offset: s64 where it >= 0,
+  count: s64 where it >= 0,
+) -> s64
+
+/// Writes `count` zero words from `address` plus `offset` words.
+pub fn runtime_store_zeros(
+  address: s64 where it != 0,
+  offset: s64 where it >= 0,
+  count: s64 where it >= 0,
+) -> s64 {
+  strata_store_zeros(address, offset, count)
+}
+
 extern c fn strata_load_byte(
   address: s64 where it != 0,
   offset: s64 where it >= 0,

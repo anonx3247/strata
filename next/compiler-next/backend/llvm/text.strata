@@ -734,6 +734,7 @@ fn always_inlined(_name: String) -> Bool {
   [
     "core:runtime.runtime_load",
     "core:runtime.runtime_store",
+    "core:runtime.runtime_store_zeros",
     "core:runtime.runtime_load_byte",
     "core:runtime.runtime_store_byte",
     "core:pages.get",
@@ -1512,18 +1513,48 @@ fn crossing_lines(name: String, crossing: Crossing, mut lines: []String) {
 }
 
 /// A program's LLVM IR: the whole module, and the same functions cut into modules that are compiled apart and linked into the same program.
-pub type LlvmModules = { pub whole: String, pub parts: []String }
+/// `allocator_last`: the last part holds the routines of core's page allocator alone (`allocator_first`), which the link compiles with LLVM's code generation optimizing.
+pub type LlvmModules = { pub whole: String, pub parts: []String, pub allocator_last: Bool }
+
+/// The routines of core's page allocator (`core:pages.…`) first, the others after them, each group in its order.
+fn allocator_ahead(functions: []Routine) -> []Routine {
+  mut ahead: []Routine = []
+  mut behind: []Routine = []
+  for function in functions {
+    if function.name.starts_with("core:pages.") {
+      mut ahead.push(function)
+    } else {
+      mut behind.push(function)
+    }
+  }
+  ahead + behind
+}
+
+/// How many routines of core's page allocator `allocator_ahead` put first.
+fn allocator_first(functions: []Routine) -> usize {
+  mut count: usize = 0
+  for function in functions {
+    if function.name.starts_with("core:pages.") {
+      count += 1
+    }
+  }
+  count
+}
 
 /// The LLVM module of a well-formed program, with a C `main` that starts the runtime and runs the program's entry, and its functions cut into `parts` runs of neighbours, each a module of its own (none when `parts` is under 2). A part holds the text and integer constants and declares the functions its functions use; the part of the entry holds `main`, so that the entry may be inlined into it as in the whole module. The functions' and the text constants' lines are written spread over the carriers (`spread`), and joined in the program's order.
 pub fn llvm_modules(_program: Program, parts: usize = 0) -> LlvmModules {
+  program := Program {
+    ..._program,
+    functions: allocator_ahead(functions: _program.functions),
+  }
   constants: []HashedText = spread(
     context: (),
-    items: _program.texts,
+    items: program.texts,
     work: text_constant_line,
   )
   mut integer_lines: []HashedText = []
   mut integer_index := 0
-  for integer in _program.integers {
+  for integer in program.integers {
     mut integer_lines.push(
       hashed(integer_constant(index: integer_index, value: integer) + "\n"),
     )
@@ -1557,7 +1588,7 @@ pub fn llvm_modules(_program: Program, parts: usize = 0) -> LlvmModules {
   }
   mut declared_symbols := set(fixed_symbols())
   mut exported: []String = []
-  for function in _program.functions {
+  for function in program.functions {
     match exported_symbol(function.name) {
       Some(symbol) => {
         mut exported.push(function.name)
@@ -1566,7 +1597,7 @@ pub fn llvm_modules(_program: Program, parts: usize = 0) -> LlvmModules {
       None => {},
     }
   }
-  for declared in _program.externs {
+  for declared in program.externs {
     match declared.crossing {
       Some(crossing) => {
         mut crossed: []String = []
@@ -1614,7 +1645,7 @@ pub fn llvm_modules(_program: Program, parts: usize = 0) -> LlvmModules {
   )
   put_line(
     out: mut tail,
-    line: f"  %code = call i64 {global_name(_program.entry)}()",
+    line: f"  %code = call i64 {global_name(program.entry)}()",
   )
   put_line(out: mut tail, line: "  %status = trunc i64 %code to i32")
   put_line(out: mut tail, line: "  ret i32 %status")
@@ -1624,7 +1655,7 @@ pub fn llvm_modules(_program: Program, parts: usize = 0) -> LlvmModules {
   signatures := signatures_of(_program)
   functions: []FunctionPiece = spread(
     context: signatures,
-    items: _program.functions,
+    items: program.functions,
     work: function_piece,
   )
   mut out: TextBuilder = TextBuilder.empty()
@@ -1647,22 +1678,29 @@ pub fn llvm_modules(_program: Program, parts: usize = 0) -> LlvmModules {
   identity = followed_by(before: identity, piece: hashed(entry))
   identity_line := f"@strata_program_identity_value = constant i64 {Int(identity.hash / 4)}\n"
   mut out.append(identity_line)
-  if parts < 2 || _program.functions.len() < 2 {
-    return LlvmModules { whole: out.finished(), parts: [] }
+  if parts < 2 || program.functions.len() < 2 {
+    return LlvmModules { whole: out.finished(), parts: [], allocator_last: false }
   }
   mut runs: []PartRun = []
-  count := _program.functions.len()
+  count := program.functions.len()
+  rest := allocator_first(functions: program.functions)
   for part in 0..parts {
     mut runs.push(
-      PartRun { from: count * part / parts, to: count * (part + 1) / parts },
+      PartRun {
+        from: rest + (count - rest) * part / parts,
+        to: rest + (count - rest) * (part + 1) / parts,
+      },
     )
+  }
+  if rest > 0 {
+    mut runs.push(PartRun { from: 0, to: rest })
   }
   mut owners: Dict[String, usize] = Dict {}
   mut positions: Dict[String, usize] = Dict {}
   mut owner: usize = 0
   for run in runs {
     for at in run.from..run.to {
-      match _program.functions.get(at) {
+      match program.functions.get(at) {
         Some(function) => {
           mut owners.insert(key: function.name, value: owner)
           mut positions.insert(key: function.name, value: at)
@@ -1673,7 +1711,7 @@ pub fn llvm_modules(_program: Program, parts: usize = 0) -> LlvmModules {
     owner += 1
   }
   pieces := Pieces {
-    entry_name: _program.entry,
+    entry_name: program.entry,
     signatures,
     constants,
     integers: integer_lines,
@@ -1687,6 +1725,7 @@ pub fn llvm_modules(_program: Program, parts: usize = 0) -> LlvmModules {
   LlvmModules {
     whole: out.finished(),
     parts: spread(context: pieces, items: runs, work: part_text),
+    allocator_last: rest > 0,
   }
 }
 
