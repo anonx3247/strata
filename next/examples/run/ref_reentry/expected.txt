@@ -1,0 +1,4 @@
+before
+panic: a `snapshot` of a `Ref` during its own `mutate`
+  in ref_reentry:main.main$lambda1
+  in ref_reentry:main.main

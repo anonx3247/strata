@@ -1,0 +1,13 @@
+//! A `snapshot` of a `Ref` during its own `mutate` panics (SPEC.md 10.6).
+
+use std.io.Console
+
+fn main(cap console: Console) {
+  mut total := ref(1)
+  seen := total
+  console.print("before")
+  mut total.mutate((mut value) -> {
+    value = seen.snapshot() + 1
+  })
+  console.print("never")
+}

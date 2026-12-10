@@ -504,10 +504,12 @@ fn parse_binary(mut p: Parser, level: Int) -> WrittenExpression ! ParseError {
   left
 }
 
-/// Prefix `-`, `!`, `mut` and `move`, over `**`.
+/// Prefix `-`, `!`, `mut` and `move`, over `**`; `mut x -> e` is a lambda.
 fn parse_prefix(mut _p: Parser) -> WrittenExpression ! ParseError {
   position := here(_p)
-  if accept_punctuation(p: mut _p, mark: MarkMinus) {
+  if mutable_lambda_ahead(_p) {
+    parse_lambda(mut _p)
+  } else if accept_punctuation(p: mut _p, mark: MarkMinus) {
     operand := parse_prefix(mut _p)!
     negated(position, value: operand)
   } else if accept_punctuation(p: mut _p, mark: MarkNot) {
@@ -529,6 +531,13 @@ fn parse_prefix(mut _p: Parser) -> WrittenExpression ! ParseError {
   } else {
     parse_power(p: mut _p, mark: Unmarked)
   }
+}
+
+/// Whether a lambda of one `mut` parameter, `mut x -> e`, starts here.
+fn mutable_lambda_ahead(_p: Parser) -> Bool {
+  at_keyword(p: _p, word: KeywordMut)
+    && identifier_ahead(p: _p, offset: 1)
+    && punctuation_ahead(p: _p, offset: 2, mark: MarkArrow)
 }
 
 /// The mark a keyword before an expression or an argument writes.
@@ -734,7 +743,7 @@ fn parse_interpolation(
   value
 }
 
-/// `x -> e`, `(a, b) -> e`. A lambda's body holds no `_` of a pipe.
+/// `x -> e`, `mut x -> e`, `(a, b) -> e`. A lambda's body holds no `_` of a pipe.
 fn parse_lambda(mut _p: Parser) -> WrittenExpression ! ParseError {
   position := here(_p)
   mut parameters: []WrittenParameter = []
@@ -1389,7 +1398,11 @@ fn parse_arguments(mut _p: Parser) -> []WrittenArgument ! ParseError {
         given = Some(expect_identifier(p: mut _p, what: "an argument's name")!)
         advance(mut _p)
       }
-      mark := mark_at(_p)
+      mark := if mutable_lambda_ahead(_p) {
+        Unmarked
+      } else {
+        mark_at(_p)
+      }
       if mark != Unmarked {
         advance(mut _p)
       }

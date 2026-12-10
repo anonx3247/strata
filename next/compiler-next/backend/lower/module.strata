@@ -10,6 +10,7 @@ use syntax.tree.{
   Definition,
   Expression,
   Parameter,
+  ParameterMode,
   Argument,
   Field,
   FieldValue,
@@ -6356,9 +6357,15 @@ fn lower_closure(
       None => {},
     }
     node := take(mut l)
-    set_kind(b: mut inner.builder, value: position, kind)
-    slot := kept(f: mut inner, value: position)
-    mut inner.variables.insert(key: node, value: SlotVariable { slot })
+    if parameter.mode is Mutable {
+      slot := kept(f: mut inner, value: position)
+      mut inner.variables.insert(key: node, value: AddressVariable { slot })
+      mut inner.changeable.push(node)
+    } else {
+      set_kind(b: mut inner.builder, value: position, kind)
+      slot := kept(f: mut inner, value: position)
+      mut inner.variables.insert(key: node, value: SlotVariable { slot })
+    }
     mut inner.kinds.insert(key: node, value: kind)
     position += 1
   }
@@ -7866,11 +7873,7 @@ fn lower_call(
       },
     },
     Value { function } => {
-      mut expressions := [function]
-      for argument in arguments {
-        mut expressions.push(argument.value)
-      }
-      values := lower_operands(mut l, mut f, expressions)
+      values := lower_value_call_operands(mut l, mut f, function, arguments)
       closure := values.get(0) or ValueIndex(0)
       address := word(
         b: mut f.builder,
@@ -12635,6 +12638,72 @@ fn lower_method_arguments(
     position += 1
   }
   values
+}
+
+/// The function value and the arguments of a call of a function value: a place given for a `mut` parameter of the function's type is passed as its address, read where the call is; the others as `lower_operands` keeps them.
+fn lower_value_call_operands(
+  mut l: Lowering,
+  mut f: Frame,
+  function: Expression,
+  arguments: []Argument,
+) -> []ValueIndex {
+  modes := function_parameter_modes(l, function)
+  mut places: []Bool = []
+  mut any := false
+  mut position: usize = 0
+  for argument in arguments {
+    by_address := modes.get(position) is Some(Mutable)
+      && is_place(argument.value)
+    mut places.push(by_address)
+    any = any || by_address
+    position += 1
+  }
+  if !any {
+    mut expressions := [function]
+    for argument in arguments {
+      mut expressions.push(argument.value)
+    }
+    return lower_operands(mut l, mut f, expressions)
+  }
+  closure := lower_expression(mut l, mut f, expression: function)
+  mut slots: []SlotIndex? = [kept(mut f, value: closure)]
+  position = 0
+  for argument in arguments {
+    if places.get(position) or false {
+      skip(mut l, node: ExpressionNode(argument.value))
+      mut slots.push(None)
+    } else {
+      value := lower_expression(mut l, mut f, expression: argument.value)
+      mut slots.push(Some(kept(mut f, value)))
+    }
+    position += 1
+  }
+  mut values: []ValueIndex = []
+  position = 0
+  for late_slot in slots {
+    match late_slot {
+      Some(slot) => mut values.push(read_slot(mut f, slot)),
+      None => match arguments.get(position - 1) {
+        Some(argument) => {
+          mut values.push(place_address(mut l, mut f, place: argument.value))
+        },
+        None => {},
+      },
+    }
+    position += 1
+  }
+  values
+}
+
+/// The modes of the parameters of a function value's type: none when its type is not a function type.
+fn function_parameter_modes(
+  l: Lowering,
+  function: Expression,
+) -> []ParameterMode {
+  match unrefined(concrete(l, type_: function.type_)).form {
+    FunctionType { parameters, .. } => [parameter.mode for parameter in parameters],
+    _ => [],
+  }
 }
 
 /// Whether a function has a `mut` parameter: a call of it can change a place of its caller. One whose interface is not found is taken to.

@@ -60,6 +60,12 @@ pub type Weak[T] = { target: s64 }
 /// The state of a `Ref` no `mutate` is running on.
 let IDLE: s64 = 0
 
+/// The state of a `Ref` a `mutate` is running on.
+let BUSY: s64 = 1
+
+/// The word of a `Ref`'s block its `state` is in: a record's fields follow its first word, in the order it declares them.
+let STATE_WORD: s64 = 1
+
 /// The word of a `Ref`'s block its `link` is in: a record's fields follow its first word, in the order it declares them.
 let LINK_WORD: s64 = 2
 
@@ -102,6 +108,21 @@ impl[T] Ref[T] {
     }
     lent(packed_load(buffer: self.cell, index: 0))
   }
+  /// Changes the value in place: `_body` runs on it, and what it leaves is the value from then on; gives `_body`'s value. A panic during the `Ref`'s own `mutate`.
+  pub fn mutate[R](mut self, _body: (mut T) -> R) -> R {
+    if self.state != IDLE {
+      panic("a `mutate` of a `Ref` during its own `mutate`")
+    }
+    block := word_of(self)
+    _ := runtime_store(address: block, offset: STATE_WORD, value: BUSY)
+    before: T = packed_load(buffer: self.cell, index: 0)
+    mut current := lent(before)
+    result: R = _body(mut current)
+    packed_store(buffer: self.cell, index: 0, value: current)
+    release(before)
+    _ := runtime_store(address: block, offset: STATE_WORD, value: IDLE)
+    result
+  }
   /// A `Weak` handle to the value, which does not keep it alive.
   pub fn weak(self) -> Weak[T] {
     block := word_of(self)
@@ -128,6 +149,16 @@ impl[T] Weak[T] {
     Some(lent(found))
   }
 }
+
+/// A `snapshot` after a `mutate` gives the value the body left.
+law snapshot_after_mutate[T: Eq](held: Ref[T], replacement: T)
+  holds {
+    mut changed := held
+    _ := mut changed.mutate((mut value) -> {
+      value = replacement
+    })
+    changed.snapshot() == replacement
+  }
 
 /// A `Weak` reaches the value of the `Ref` it was made from while that `Ref` is held.
 law weak_reaches_its_ref[T](held: Ref[T])
