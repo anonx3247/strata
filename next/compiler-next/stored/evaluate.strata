@@ -25,6 +25,7 @@ use syntax.tree.{
   Tuple,
   ListLiteral,
   FieldAccess,
+  Field,
   TupleElement,
   Block,
   If,
@@ -1999,6 +2000,12 @@ fn type_read(e: Evaluation, read: Expression, field: Key) -> Flow {
   }
   key := match read.form {
     Global { key } => key,
+    TypeApplication { generic, arguments } => return made_type_read(
+      e,
+      generic,
+      arguments,
+      field,
+    ),
     _ => return Stopped(
       NotYet { what: "a read of a type applied to arguments" },
     ),
@@ -2029,6 +2036,89 @@ fn type_read(e: Evaluation, read: Expression, field: Key) -> Flow {
     "kind" => kind_of_type(e, module: key.module, value, fields) except reason {
       return Stopped(reason)
     },
+    other => return Stopped(NotYet { what: f"the read `{other}` of a type" }),
+  }
+  Gave(given)
+}
+
+/// A read of a type a type function makes for `arguments` (`Patch[T]` in generic code, `T` known, SPEC.md 6.7): its `name`, `fields` and `kind`, as of the record or sum it makes.
+fn made_type_read(
+  e: Evaluation,
+  generic: Expression,
+  arguments: []Expression,
+  field: Key,
+) -> Flow {
+  function := match generic.form {
+    Global { key } => key,
+    _ => return Stopped(
+      NotYet { what: "a read of a type applied to arguments" },
+    ),
+  }
+  value := match made_type(index: e.index, function, arguments) {
+    Ok(MadeRecord(made)) => Expression {
+      type_: None,
+      form: RecordType {
+        fields: [Field {
+          id: made_field.id,
+          public: made_field.public,
+          type_: made_field.type_,
+          default: None,
+        } for made_field in made],
+        open: false,
+      },
+    },
+    Ok(MadeSum(members)) => Expression {
+      type_: None,
+      form: SumType { members },
+    },
+    Err(_) => return Stopped(
+      NotYet {
+        what: "a read of a type applied to arguments that are not types a type function takes",
+      },
+    ),
+  }
+  key_field := view_key_field(e) except reason { return Stopped(reason) }
+  mut field_values: []Value = []
+  match made_type(index: e.index, function, arguments) {
+    Ok(MadeRecord(made)) => {
+      for made_field in made {
+        read := core_record(
+          e,
+          name: "Field",
+          values: [
+            core_text(e, text_: made_field.name),
+            Value {
+              type_: type_of_types(e),
+              form: TypeValue(made_field.type_),
+            },
+            truth_value_of(e, true_: made_field.public),
+          ],
+        ) except reason { return Stopped(reason) }
+        mut field_values.push(
+          with_key(
+            read,
+            key_field,
+            key: key_value(
+              e,
+              key: Key { module: function.module, id: made_field.id },
+            ) except reason { return Stopped(reason) },
+          ),
+        )
+      }
+    },
+    _ => (),
+  }
+  fields := core_list(e, element: "Field", values: field_values)
+  given := match declared_name_of(e, key: field) {
+    "name" => core_text(e, text_: declared_name_of(e, key: function)),
+    "parameters" => core_list(e, element: "Type", values: []),
+    "fields" => fields,
+    "kind" => kind_of_type(
+      e,
+      module: function.module,
+      value,
+      fields,
+    ) except reason { return Stopped(reason) },
     other => return Stopped(NotYet { what: f"the read `{other}` of a type" }),
   }
   Gave(given)

@@ -1,0 +1,47 @@
+//! Type functions applied in generic code (SPEC.md 6.7): `Patch[T]` with `T: Record` checks once, and each instance makes its type and reads it while compiling.
+
+use std.io.Console
+
+/// A change to one value: kept, or replaced.
+type Change[T] =
+  | Keep
+  | Replace(T)
+
+/// A change to each field of a record.
+type Patch[T: Record] = {
+  t := T
+  Record {
+    fields: [Field {
+      name: f.name,
+      type_: Change[f.type_],
+      public: f.public,
+    } for f in t.fields],
+  }
+}
+
+type User = { pub name: String, pub age: Int }
+
+/// The first patch of a list, whatever record it patches.
+fn first_patch[T: Record](patches: []Patch[T]) -> Patch[T]? {
+  patches.get(0)
+}
+
+/// How many fields a patch of `T` has, read from the type `Patch[T]` makes.
+fn patch_size[T: Record](value: T) -> usize {
+  _ := value
+  p: Type = Patch[T]
+  p.fields.len()
+}
+
+fn main(cap console: Console) {
+  user := User { name: "a", age: 3 }
+  patch: Patch[User] = Patch { name: Keep, age: Replace(4) }
+  match first_patch(patches: [patch]) {
+    Some(found) => match found.age {
+      Keep => console.print("keep"),
+      Replace(age) => console.print(f"{age}"),
+    },
+    None => console.print("none"),
+  }
+  console.print(f"{patch_size(value: user)}")
+}
