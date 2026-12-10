@@ -1409,7 +1409,10 @@ word strata_copy_start(word value) {
   if (memo && memo->room) {
     size_t slot = memo_slot(memo, value);
     if (memo->from[slot]) {
-      n->copy_answer = memo->to[slot];
+      // a block reached again is held once more by its copy
+      word *found = (word *)memo->to[slot];
+      if (found[-1] > 0) found[-1]++;
+      n->copy_answer = (word)found;
       return 0;
     }
   }
