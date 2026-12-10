@@ -1,3 +1,3 @@
 5
-panic: a value is outside its refined type: an argument of `extern_requires:main.labs#1076515927`
+panic: a value is outside its refined type: an argument of `extern_requires:main.labs#1`
   in extern_requires:main.main
