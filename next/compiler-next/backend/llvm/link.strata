@@ -218,12 +218,7 @@ fn whole_program_object(
 
 /// `llc_options` with code generation optimizing (`-O2`), for the part that holds core's page allocator alone: every block of a program goes through it.
 fn optimized_llc_options() -> []String {
-  [
-    "-O2",
-    "--frame-pointer=all",
-    "--relocation-model=pic",
-    "-filetype=obj",
-  ]
+  ["-O2", "--frame-pointer=all", "--relocation-model=pic", "-filetype=obj"]
 }
 
 /// What `llc` is given for every object but the allocator's (`optimized_llc_options`): no pass of its own, LLVM's fast instruction selector, frame pointers kept, position-independent code, an object file.
@@ -267,7 +262,8 @@ fn object_of(
       optimized_llc_options()
     } else {
       llc_options()
-    } + ["-o", llvm_path + ".o", passed],
+    }
+      + ["-o", llvm_path + ".o", passed],
     input: "",
   ) {
     Ok(finished) => if finished.code != 0 {

@@ -1514,7 +1514,11 @@ fn crossing_lines(name: String, crossing: Crossing, mut lines: []String) {
 
 /// A program's LLVM IR: the whole module, and the same functions cut into modules that are compiled apart and linked into the same program.
 /// `allocator_last`: the last part holds the routines of core's page allocator alone (`allocator_first`), which the link compiles with LLVM's code generation optimizing.
-pub type LlvmModules = { pub whole: String, pub parts: []String, pub allocator_last: Bool }
+pub type LlvmModules = {
+  pub whole: String,
+  pub parts: []String,
+  pub allocator_last: Bool,
+}
 
 /// The routines of core's page allocator (`core:pages.…`) first, the others after them, each group in its order.
 fn allocator_ahead(functions: []Routine) -> []Routine {
@@ -1679,7 +1683,11 @@ pub fn llvm_modules(_program: Program, parts: usize = 0) -> LlvmModules {
   identity_line := f"@strata_program_identity_value = constant i64 {Int(identity.hash / 4)}\n"
   mut out.append(identity_line)
   if parts < 2 || program.functions.len() < 2 {
-    return LlvmModules { whole: out.finished(), parts: [], allocator_last: false }
+    return LlvmModules {
+      whole: out.finished(),
+      parts: [],
+      allocator_last: false,
+    }
   }
   mut runs: []PartRun = []
   count := program.functions.len()

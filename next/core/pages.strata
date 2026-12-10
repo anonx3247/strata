@@ -426,8 +426,8 @@ pub fn heap_adopt(taker, giver: s64 where it != 0) {
   put(
     address: giver,
     offset: HEAP_PAGE_WORDS,
-    value: get(address: giver, offset: HEAP_PAGE_WORDS)
-      - get(address: giver, offset: HEAP_EMPTY_COUNT) * PAGE_WORDS,
+    value: get(address: giver, offset: HEAP_PAGE_WORDS) -
+      get(address: giver, offset: HEAP_EMPTY_COUNT) * PAGE_WORDS,
   )
   tally_add(taker, giver, offset: HEAP_LIVE_BLOCKS)
   tally_add(taker, giver, offset: HEAP_LIVE_WORDS)
