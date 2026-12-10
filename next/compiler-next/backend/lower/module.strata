@@ -17,6 +17,7 @@ use syntax.tree.{
   Pattern,
   FieldPattern,
   Arm,
+  ArmGenerator,
   Target,
   TypeDefinition,
   Constant,
@@ -8741,37 +8742,172 @@ fn lower_match(
   }
   result := new_slot(mut f.builder)
   done := new_block(mut f.builder)
+  written_members := members_written(arms)
   for arm in arms {
-    next_arm := new_block(mut f.builder)
-    lower_pattern(
-      mut l,
-      mut f,
-      slot: subject_,
-      pattern: arm.pattern,
-      fail: next_arm,
-    )
-    match arm.condition {
-      Some(condition) => {
-        outer := f.it_slot
-        outer_kind := f.it_kind
-        f.it_slot = Some(subject_)
-        f.it_kind = kind_read(mut l, type_: subject.type_)
-        tested := lower_expression(mut l, mut f, expression: condition)
-        f.it_slot = outer
-        f.it_kind = outer_kind
-        bit := truth(b: mut f.builder, word: tested)
-        branch_or_fail(mut f, bit, fail: next_arm)
-      },
-      None => {},
+    match arm.generator {
+      Some(generator) => lower_generated_arms(
+        mut l,
+        mut f,
+        subject,
+        subject_,
+        result,
+        done,
+        arm,
+        generator,
+        written_members,
+      ),
+      None => lower_arm(mut l, mut f, subject, subject_, result, done, arm),
     }
-    body := lower_expression(mut l, mut f, expression: arm.body)
-    effect(b: mut f.builder, operation: WriteSlot { slot: result, value: body })
     _ := take(mut l)
-    end_block(b: mut f.builder, end: Jump(done), next: next_arm)
   }
   panic(mut l, mut f, message: "no arm of a match takes the value")
   end_block(b: mut f.builder, end: Unreachable, next: done)
   read_slot(mut f, slot: result)
+}
+
+/// One arm of a `match`: its pattern, condition and body, going on to the next arm's test when it doesn't take the value.
+fn lower_arm(
+  mut l: Lowering,
+  mut f: Frame,
+  subject: Expression,
+  subject_, result: SlotIndex,
+  done: BlockIndex,
+  arm: Arm,
+) {
+  next_arm := new_block(mut f.builder)
+  lower_pattern(
+    mut l,
+    mut f,
+    slot: subject_,
+    pattern: arm.pattern,
+    fail: next_arm,
+  )
+  match arm.condition {
+    Some(condition) => {
+      outer := f.it_slot
+      outer_kind := f.it_kind
+      f.it_slot = Some(subject_)
+      f.it_kind = kind_read(mut l, type_: subject.type_)
+      tested := lower_expression(mut l, mut f, expression: condition)
+      f.it_slot = outer
+      f.it_kind = outer_kind
+      bit := truth(b: mut f.builder, word: tested)
+      branch_or_fail(mut f, bit, fail: next_arm)
+    },
+    None => {},
+  }
+  body := lower_expression(mut l, mut f, expression: arm.body)
+  effect(b: mut f.builder, operation: WriteSlot { slot: result, value: body })
+  end_block(b: mut f.builder, end: Jump(done), next: next_arm)
+}
+
+/// The members the hand-written arms of a match name with no condition: an arm comprehension leaves them to those arms (SPEC.md 2.5).
+fn members_written(arms: []Arm) -> []Key {
+  mut found: []Key = []
+  for arm in arms {
+    if arm.generator is None && arm.condition is None {
+      match arm.pattern.form {
+        NamedPattern { named, .. } => mut found.push(named),
+        LiteralPattern { value } => match value.form {
+          Global { key } => mut found.push(key),
+          _ => {},
+        },
+        TypeTest { tested, .. } => match head_key(tested) {
+          Some(key) => mut found.push(key),
+          None => {},
+        },
+        _ => {},
+      }
+    }
+  }
+  found
+}
+
+/// An arm comprehension (SPEC.md 2.5): its list evaluated while compiling, and the arm compiled once per item, the item known while compiling and, when it is a type, bound for the arm's member test. A member a hand-written arm names is left to it.
+fn lower_generated_arms(
+  mut l: Lowering,
+  mut f: Frame,
+  subject: Expression,
+  subject_, result: SlotIndex,
+  done: BlockIndex,
+  arm: Arm,
+  generator: ArmGenerator,
+  written_members: []Key,
+) {
+  start := l.next
+  skip(mut l, node: PatternNode(generator.pattern))
+  listed := known_value(
+    mut l,
+    expression: generator.iterable,
+    what: "the list of an arm comprehension",
+  )
+  arm_start := l.next
+  arm_end: usize = arm_start
+    + size(PatternNode(arm.pattern))
+    + match arm.condition {
+      Some(condition) => size(ExpressionNode(condition)),
+      None => 0,
+    }
+    + size(ExpressionNode(arm.body))
+  items: []KnownValue = match listed {
+    Some(value) => match items_known(index: l.index, value) {
+      Ok(found) => found,
+      Err(reason) => {
+        report(
+          mut l,
+          message: f"an arm comprehension: {unevaluated_text(reason)}",
+        )
+        []
+      },
+    },
+    None => [],
+  }
+  saved := l.known
+  saved_bindings := l.bindings
+  for item in items {
+    member := match item.form {
+      TypeValue(named) => Some(concrete(l, type_: named)),
+      _ => None,
+    }
+    left_to_written := match member {
+      Some(named) => match head_key(named) {
+        Some(key) => written_members.contains(key),
+        None => false,
+      },
+      None => false,
+    }
+    if left_to_written {
+      continue
+    }
+    match matched_known(
+      index: l.index,
+      known: known_now(l),
+      pattern: generator.pattern,
+      start,
+      value: item,
+    ) {
+      Ok(Some(locals)) => {
+        l.known = locals
+        match member {
+          Some(named) => {
+            for binder in locals.keys() {
+              mut l.bindings.insert(key: binder, value: named)
+            }
+          },
+          None => {},
+        }
+      },
+      _ => report(
+        mut l,
+        message: "an arm comprehension's pattern does not take an item",
+      ),
+    }
+    l.next = arm_start
+    lower_arm(mut l, mut f, subject, subject_, result, done, arm)
+    l.known = saved
+    l.bindings = saved_bindings
+  }
+  l.next = arm_end
 }
 
 /// A `match` over a type parameter bound by a sum (SPEC.md 6.7), in a function compiled for one member `given`: only the arm that names that member is compiled, and the others are skipped.

@@ -333,6 +333,13 @@ pub type WrittenArm = {
   pub pattern: WrittenPattern?,
   pub condition: WrittenExpression?,
   pub body: WrittenExpression,
+  pub generator: WrittenArmGenerator? = None,
+}
+
+/// The `for pattern in iterable` of an arm comprehension.
+pub type WrittenArmGenerator = {
+  pub pattern: WrittenPattern,
+  pub iterable: WrittenExpression,
 }
 
 pub type WrittenSelectArm = {

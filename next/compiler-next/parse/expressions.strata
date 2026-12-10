@@ -114,6 +114,7 @@ use syntax.written.{
   WrittenFieldGiven,
   WrittenFieldSpread,
   WrittenArm,
+  WrittenArmGenerator,
   WrittenSelectArm,
   WrittenRaceArm,
   WrittenPattern,
@@ -1037,9 +1038,23 @@ pub fn parse_arms(mut _p: Parser) -> []WrittenArm ! ParseError {
     }
     pass_punctuation(p: mut _p, mark: MarkFatArrow)!
     body := parse_expression_here(mut _p)!
+    mut generator: WrittenArmGenerator? = None
+    if accept_keyword(p: mut _p, word: KeywordFor) {
+      taken := parse_pattern(mut _p)!
+      pass_keyword(p: mut _p, word: KeywordIn)!
+      iterable := parse_expression_here(mut _p)!
+      generator = Some(WrittenArmGenerator { pattern: taken, iterable })
+    }
     comments := above + comments_within(mut _p)
     mut arms.push(
-      WrittenArm { position, comments, pattern: matched, condition, body },
+      WrittenArm {
+        position,
+        comments,
+        pattern: matched,
+        condition,
+        body,
+        generator,
+      },
     )
     if !accept_punctuation(p: mut _p, mark: MarkComma)
       && !at_punctuation(p: _p, mark: MarkCloseBrace)

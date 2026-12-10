@@ -311,7 +311,12 @@ pub type Arm = {
   pub pattern: Pattern,
   pub condition: Expression?,
   pub body: Expression,
+  /// `for x in list` after the body: the arm stands for one arm per item of a list known while compiling (SPEC.md 2.5).
+  pub generator: ArmGenerator? = None,
 }
+
+/// The `for pattern in iterable` of an arm comprehension.
+pub type ArmGenerator = { pub pattern: Pattern, pub iterable: Expression }
 
 pub type SelectArm = {
   pub operation: Expression,

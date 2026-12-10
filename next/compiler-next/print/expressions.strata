@@ -3953,7 +3953,14 @@ fn branch_form(site: Site, part: Placed, place: Place) -> Document {
 /// A match arm: its comments above, then `pattern where condition => body,`.
 pub fn arm_form(site: Site, arm: PlacedArm, place: Place) -> Document {
   mut parts := comment_lines(comments_of(site, index: arm.index))
-  mut body_start := arm.start + pattern_size(arm.arm.pattern)
+  generator_start := arm.start
+  pattern_start := match arm.arm.generator {
+    Some(generator) => arm.start
+      + pattern_size(generator.pattern)
+      + expression_size(generator.iterable),
+    None => arm.start,
+  }
+  mut body_start := pattern_start + pattern_size(arm.arm.pattern)
   match arm.arm.condition {
     Some(condition) => {
       match arm.arm.pattern.form {
@@ -3963,7 +3970,7 @@ pub fn arm_form(site: Site, arm: PlacedArm, place: Place) -> Document {
             pattern_form(
               site,
               pattern: arm.arm.pattern,
-              start: arm.start,
+              start: pattern_start,
               head: false,
             ),
           )
@@ -3985,7 +3992,7 @@ pub fn arm_form(site: Site, arm: PlacedArm, place: Place) -> Document {
       pattern_form(
         site,
         pattern: arm.arm.pattern,
-        start: arm.start,
+        start: pattern_start,
         head: false,
       ),
     ),
@@ -3996,6 +4003,32 @@ pub fn arm_form(site: Site, arm: PlacedArm, place: Place) -> Document {
     mut parts.push(proof_form(site, part: body, place))
   } else {
     mut parts.push(expression(site, part: body, place))
+  }
+  match arm.arm.generator {
+    Some(generator) => {
+      mut parts.push(Words(" for "))
+      mut parts.push(
+        pattern_form(
+          site,
+          pattern: generator.pattern,
+          start: generator_start,
+          head: false,
+        ),
+      )
+      mut parts.push(Words(" in "))
+      mut parts.push(
+        operand(
+          site,
+          part: placed(
+            written: generator.iterable,
+            start: generator_start + pattern_size(generator.pattern),
+          ),
+          place: Place { ...place, chained: false, expected: None },
+          limit: 17,
+        ),
+      )
+    },
+    None => (),
   }
   mut parts.push(Words(","))
   Sequence(parts)

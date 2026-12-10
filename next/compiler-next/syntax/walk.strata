@@ -9,6 +9,7 @@ use syntax.tree.{
   TypeParameter,
   Field,
   Arm,
+  ArmGenerator,
   SelectArm,
   RaceArm,
   Clause,
@@ -295,6 +296,13 @@ pub fn map_children(node: Node, change: (Node) -> Node) -> Node {
         pattern: through(change, item: arm.pattern),
         condition: through_optional(change, item: arm.condition),
         body: through(change, item: arm.body),
+        generator: match arm.generator {
+          Some(generator) => ArmGenerator {
+            pattern: through(change, item: generator.pattern),
+            iterable: through(change, item: generator.iterable),
+          },
+          None => None,
+        },
       },
     ),
     SelectArmNode(arm) => SelectArmNode(
@@ -823,7 +831,8 @@ pub fn children(_node: Node) -> []Node {
       + optional_node(type_parameter.default),
     FieldNode(field) => [ExpressionNode(field.type_)]
       + optional_node(field.default),
-    ArmNode(arm) => [PatternNode(arm.pattern)]
+    ArmNode(arm) => generator_nodes(generator: arm.generator)
+      + [PatternNode(arm.pattern)]
       + optional_node(arm.condition)
       + [ExpressionNode(arm.body)],
     SelectArmNode(arm) => [ExpressionNode(arm.operation)]
@@ -1133,6 +1142,14 @@ impl Child for Field {
       FieldNode(found) => found,
       _ => self,
     }
+  }
+}
+
+/// An arm comprehension's pattern and list, before the arm's own children: the arm's pattern reads the variable they bind.
+fn generator_nodes(generator: ArmGenerator?) -> []Node {
+  match generator {
+    Some(found) => [PatternNode(found.pattern), ExpressionNode(found.iterable)],
+    None => [],
   }
 }
 

@@ -280,7 +280,10 @@ fn write_own(mut writer: Writer, node: Node) {
     },
     ArmNode(arm) => {
       put(mut writer, value: node_tag(node))
-      put_flags(mut writer, flags: [arm.condition is Some(_)])
+      put_flags(
+        mut writer,
+        flags: [arm.condition is Some(_), arm.generator is Some(_)],
+      )
     },
     ClauseNode(clause) => match clause.form {
       Requires { .. } => {
