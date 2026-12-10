@@ -7228,6 +7228,7 @@ fn allocator_requested(mut l: Lowering) {
     "strata_allocate",
     "strata_allocate_in",
     "strata_free",
+    "strata_free_in",
     "strata_pages_start",
     "strata_heap_start",
     "strata_heap_end",

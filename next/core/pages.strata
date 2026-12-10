@@ -1024,6 +1024,15 @@ pub fn strata_free(block: s64) -> s64 {
   0
 }
 
+/// Gives back a block nothing holds; `heap` is a heap of the running task (its own or an arena's).
+pub fn strata_free_in(heap, block: s64) -> s64 {
+  if heap == 0 || block <= 16 {
+    _ := runtime_panic(word_of("freeing with no heap"))
+  }
+  free_from(running: heap, block)
+  0
+}
+
 /// The region and the program's first heap (`pages_start`).
 pub fn strata_pages_start(flags: s64) -> s64 {
   pages_start(flags)

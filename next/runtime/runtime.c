@@ -43,6 +43,7 @@ typedef struct {
 word strata_allocate(word words);
 word strata_allocate_in(word heap, word words);
 word strata_free(word block);
+word strata_free_in(word heap, word block);
 word strata_pages_start(word flags);
 word strata_heap_start(word near, word outer);
 word strata_heap_end(word heap);
@@ -591,8 +592,8 @@ word strata_release_last(word value, word routine) {
 
 // Frees the block a release routine is done with, then releases the blocks put aside when no routine is under way.
 word strata_free_last(word value) {
-  strata_free(value);
   Heap *heap = now()->heap;
+  strata_free_in(heap->pages, value);
   if (--heap->release_depth > 0 || heap->releasing_aside) return 0;
   heap->releasing_aside = 1;
   while (heap->aside_count > 0) {
