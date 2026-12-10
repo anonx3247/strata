@@ -380,8 +380,9 @@ static void list_sites(void) {
 // reaches 0. One task counts a block, so a count is a plain word. A count of
 // -1 is a block that is never counted: the program's own texts, and the blocks
 // of a frozen value (10.4).
-// Each task has a heap of its own (9.12). Small blocks come from the heap's
-// chunks and go back to its list of free blocks of their size. A large block,
+// Each task has a heap of its own (9.12). Its blocks come from the C library's
+// malloc. An arena's small blocks come from the arena's chunks and go back to
+// its list of free blocks of their size. A large block in an arena,
 // and a block copied for another task, has memory of its own (`APART`): two
 // more words before it link it into its heap's list, so that a task's end
 // gives all of them back. The mark `depth` of a block is how many arenas were
@@ -610,7 +611,12 @@ word strata_allocate(word words) {
     if (heap->taken_words > heap->limit_words) fail("an arena allocated past its size");
   }
   word *block;
-  if (size < SIZE_CLASSES) {
+  if (heap->depth == 0) {
+    word *whole = calloc(size + 2, 8);
+    if (!whole) out_of_memory();
+    block = whole + 2;
+    block[-2] = (word)size;
+  } else if (size < SIZE_CLASSES) {
     block = heap->free_lists[size];
     if (block) {
       heap->free_lists[size] = (word *)block[0];
@@ -695,6 +701,8 @@ word strata_free(word value) {
     links->before->after = links->after;
     links->after->before = links->before;
     free(links);
+  } else if (DEPTH_OF(header) == 0) {
+    free(block - 2);
   } else {
     block[0] = (word)heap->free_lists[size];
     heap->free_lists[size] = block;
