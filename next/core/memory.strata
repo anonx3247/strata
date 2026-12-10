@@ -84,6 +84,28 @@ pub fn ref[T](_value: T) -> Ref[T] {
   Ref { state: IDLE, link: 0, cell }
 }
 
+/// What a walk's step gives to walk into a block's words (the backend's generated walks).
+pub let WALK_INTO: s64 = 1
+
+/// What a walk's step gives to end the walk at a block (the backend's generated walks).
+pub let WALK_FOUND: s64 = 2
+
+/// The step of a walk looking for the block `target`: `WALK_FOUND` at it, `WALK_INTO` at another block, 0 for a word that is no block.
+pub fn reaches_step(value, target: s64) -> s64 {
+  if value == target {
+    return WALK_FOUND
+  }
+  if value % 2 != 0 || value < 1048576 {
+    return 0
+  }
+  WALK_INTO
+}
+
+/// `WALK_FOUND` when `block` is among the blocks `_value` holds strongly: the walk goes into each block's counted words and each `Ref`'s value, not into a `Weak`'s target, a closure or a resource. The backend gives its code, a routine generated for `T`.
+pub fn reaches_word[T](_value: T, block: s64) -> s64 {
+  ?primitive
+}
+
 /// Whether two handles share one value.
 pub fn same[T](left, right: Ref[T]) -> Bool {
   word_of(left) == word_of(right)
@@ -118,6 +140,11 @@ impl[T] Ref[T] {
     before: T = packed_load(buffer: self.cell, index: 0)
     mut current := lent(before)
     result: R = _body(mut current)
+    if reaches_word(current, block) == WALK_FOUND {
+      panic(
+        "a `mutate` left its `Ref` inside its own value, a cycle no count frees: hold one of its links as a `Weak`",
+      )
+    }
     packed_store(buffer: self.cell, index: 0, value: current)
     release(before)
     _ := runtime_store(address: block, offset: STATE_WORD, value: IDLE)
