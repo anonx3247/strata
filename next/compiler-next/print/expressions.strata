@@ -756,16 +756,24 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
       ) for element in placed_in_order(items: elements, start: part.start)],
       closing: "]",
     ),
-    FieldAccess { record, field } => Sequence(
-      [
-        postfix_base(
-          site,
-          part: placed(written: record, start: part.start),
-          place,
-        ),
-        Words("." + field_name(site, field)),
-      ],
-    ),
+    FieldAccess { record, field } => if lends_owned(site, field) {
+      postfix_base(
+        site,
+        part: placed(written: record, start: part.start),
+        place,
+      )
+    } else {
+      Sequence(
+        [
+          postfix_base(
+            site,
+            part: placed(written: record, start: part.start),
+            place,
+          ),
+          Words("." + field_name(site, field)),
+        ],
+      )
+    },
     TupleElement { tuple, index } => {
       match tuple.form {
         It => if !place.refined {
@@ -2239,7 +2247,8 @@ fn typed_form(site: Site, part: Placed, place: Place) -> Document?
   written_type := part.written.type_?
   if is_core_global(site, written: written_type, name: "Type")
     || is_type_form(part.written)
-    || is_logic(part.written) {
+    || is_logic(part.written)
+    || is_owned_lent(site, written: part.written) {
     return None
   }
   if place.untyped {
@@ -2357,6 +2366,23 @@ fn operand_unchecked(
 
 /// A field's name; `value`, a distinct type's, for a field of core that
 /// no module names.
+/// Whether an expression is an `Owned` lent as its value (`lends_owned`): its text is the `Owned` itself, whose type is the one to write.
+fn is_owned_lent(site: Site, written: Expression) -> Bool {
+  match written.form {
+    FieldAccess { field, .. } => lends_owned(site, field),
+    _ => false,
+  }
+}
+
+/// Whether a read of a field is an `Owned` lent as its value (SPEC.md 10.7): the field `value` of core's `memory`, read outside that module, where no text can name it.
+fn lends_owned(site: Site, field: Id) -> Bool {
+  path := key_path(site, key: field)
+  path.package == "core"
+    && path.path == ["memory"]
+    && site.module.path != path
+    && name_of_key(site, key: field) == "value"
+}
+
 fn field_name(site: Site, field: Id) -> String {
   if key_path(site, key: field).package == "core"
     && !has_name(site, key: field) {
