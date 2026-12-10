@@ -112,12 +112,12 @@ fn queued_fold[C, T, R, A](
 }
 
 /// The queue of runs: each run's number, then one past the last for each worker, which stops it.
-fn run_queue(capacity: Natural) -> (Sender[usize], Receiver[usize]) {
+pub fn run_queue(capacity: Natural) -> (Sender[usize], Receiver[usize]) {
   channel(capacity)
 }
 
 /// The channel the workers send each run's results back on.
-fn runs_done[R](
+pub fn runs_done[R](
   capacity: Natural,
 ) -> (Sender[RunDone[R]], Receiver[RunDone[R]]) {
   channel(capacity)
@@ -137,7 +137,33 @@ pub fn shared_across[S, C, R](shared: S, context: C, body: (S, C) -> R) -> R {
 fn held[S](_value: S) {}
 
 /// A run's results, as a worker sends them back.
-type RunDone[R] = { run: usize, results: []R }
+pub type RunDone[R] = { pub run: usize, pub results: []R }
+
+/// The results of runs `0` up to `runs` as they arrive on `done`, joined in the runs' order: a run's results come before the next run's, whichever ended first.
+pub fn results_in_order[R](done: Receiver[RunDone[R]], runs: usize) -> []R {
+  mut waiting: Dict[usize, []R] = Dict {}
+  mut joined: []R = []
+  mut next: usize = 0
+  while next < runs {
+    match waiting.get(next) {
+      Some(results) => {
+        mut waiting.remove(next)
+        joined += results
+        next += 1
+      },
+      None => match done.recv() {
+        Some(arrived) => mut waiting.insert(
+          key: arrived.run,
+          value: arrived.results,
+        ),
+        None => {
+          next = runs
+        },
+      },
+    }
+  }
+  joined
+}
 
 /// A worker: takes runs from `taken` until one past the last, and sends each run's results to `finished`.
 fn worked[C, T, R](
