@@ -118,19 +118,17 @@ fn run_queue(capacity: Natural) -> (Sender[usize], Receiver[usize]) {
 }
 
 /// The channel the workers send each run's results back on.
-fn runs_done[R](capacity: Natural) -> (Sender[RunDone[R]], Receiver[RunDone[R]]) {
+fn runs_done[R](
+  capacity: Natural,
+) -> (Sender[RunDone[R]], Receiver[RunDone[R]]) {
   channel(capacity)
 }
 
 /// `body` given `shared` and `context`, inside a scope that shares `shared` with a task of its own (SPEC.md 10.5): each `spread` in `body` finds `shared` shared already and walks it no more, where each would walk it again in a scope of its own. Nothing changes `shared` where it is while `body` runs.
-pub fn shared_across[S, C, R](
-  shared: S,
-  context: C,
-  body: (S, C) -> R,
-) -> R {
+pub fn shared_across[S, C, R](shared: S, context: C, body: (S, C) -> R) -> R {
   scope {
-    holder := spawn held(shared)
-    result := body(shared, context)
+    holder: Task[()] = spawn held(shared)
+    result: R = body(shared, context)
     await holder
     result
   }

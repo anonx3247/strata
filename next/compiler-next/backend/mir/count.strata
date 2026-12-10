@@ -312,10 +312,7 @@ pub fn counted_program(_program: Program) -> Program {
 
 /// `counted_program`, given the program's result kinds, with the program shared by the scope around it: both spreads over its routines read it without walking it.
 fn counted_with(_program: Program, results: Dict[String, Kind]) -> Program {
-  counting := Counting {
-    results,
-    keeping: keeping_of(_program, results),
-  }
+  counting := Counting { results, keeping: keeping_of(_program, results) }
   Program {
     functions: spread(
       context: counting,
@@ -620,10 +617,7 @@ fn keeping_of(
   _program: Program,
   results: Dict[String, Kind],
 ) -> Dict[String, Set[ValueIndex]] {
-  preparing := Preparing {
-    results,
-    borrowing: always_borrowing(_program),
-  }
+  preparing := Preparing { results, borrowing: always_borrowing(_program) }
   prepared_all: []Prepared = spread(
     context: preparing,
     items: _program.functions,
