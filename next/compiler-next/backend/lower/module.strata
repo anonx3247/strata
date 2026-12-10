@@ -477,8 +477,10 @@ type Lowering = {
   tagged: Set[Key],
   /// The record definitions found so far held inline (`inline_record`) where a sum or a contract value reads their tag: lowering runs again with them `tagged`.
   needs_tag: Set[Key],
-  /// The layouts of the functions of each top-level definition asked so far, by the definition's key.
+  /// The layouts of the functions of each top-level definition, by the definition's key: made for the whole index before the waves (`fill_tables`), then only read.
   layouts: Dict[Key, []FunctionLayout] = Dict {},
+  /// `held_words` of each type definition written bare, by depth then by key: made before the waves (`fill_tables`) for the attempt's `tagged`, then only read.
+  held: []Dict[Key, usize] = [],
   /// The kinds and release routines the instances lowered before this one found, read along `kinds` and `released`, which hold this instance's own.
   earlier: Earlier = Earlier { kinds: Dict {}, released: Dict {} },
   /// The names of the routines instances lowered apart gave: one made by two instances of a wave, as a function value's (`strata$value:`), is kept from the first.
@@ -1538,6 +1540,18 @@ fn held_words(
   if depth > inline_depth() {
     return 0
   }
+  match type_.form {
+    Global { key } => match l.held.get(depth) {
+      Some(table) => match table.get(key) {
+        Some(words) => if words <= inline_limit() {
+          return words
+        },
+        None => {},
+      },
+      None => {},
+    },
+    _ => {},
+  }
   key := match head_key(type_) {
     Some(found) => found,
     None => {
@@ -1593,6 +1607,42 @@ fn held_words(
     return 0
   }
   words
+}
+
+/// Fills the tables lowering reads for the whole program before its waves: `held_words` of each type definition written bare at each depth, deepest first so that each depth reads the one below it, and the layouts of each top-level definition with functions.
+fn fill_tables(mut l: Lowering) {
+  mut types: []Key = []
+  for (key, entry) in l.index.entries.items() {
+    match entry {
+      TypeEntry { .. } => {
+        mut types.push(key)
+      },
+      FunctionEntry { home } | ContractMethodEntry { home, .. } | ConstantEntry { home } | ForeignEntry { home, .. } => {
+        top := Key { module: home.module, id: home.top.id }
+        if l.layouts.get(top) is None {
+          mut l.layouts.insert(key: top, value: function_layouts(home.top))
+        }
+      },
+      _ => {},
+    }
+  }
+  l.held = [Dict {} for _ in 0..inline_depth() + 1]
+  mut depth := inline_depth() + 1
+  while depth > 0 {
+    depth -= 1
+    mut table: Dict[Key, usize] = Dict {}
+    for key in types {
+      mut table.insert(
+        key,
+        value: held_words(
+          l,
+          type_: Expression { type_: None, form: Global { key } },
+          depth,
+        ),
+      )
+    }
+    mut l.held.put(index: depth, item: table)
+  }
 }
 
 /// The most words a record held in place takes; a larger record is a block.
@@ -11595,7 +11645,6 @@ fn lower_pending(mut _l: Lowering) {
       released: Dict {},
       confused: Set {},
       needs_tag: Set {},
-      layouts: Dict {},
       made: Set {},
     }
     _l = spread_fold(
@@ -11857,6 +11906,7 @@ fn lower_indexed(
     tagged,
     needs_tag: Set {},
   }
+  fill_tables(mut l)
   for name in ["retain", "release", "held_once", "owned_of", "lent"] {
     match core_key(index: l.index, module: "runtime", name) {
       Some(found) => {
@@ -12043,6 +12093,7 @@ fn lower_tests_indexed(
     tagged,
     needs_tag: Set {},
   }
+  fill_tables(mut l)
   for name in ["retain", "release", "held_once", "owned_of"] {
     match core_key(index: l.index, module: "runtime", name) {
       Some(found) => {
