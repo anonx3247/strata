@@ -92,6 +92,8 @@ pub type ImplEntry = {
   pub contract_: Expression,
   pub target: Expression,
   pub methods: Dict[String, Key],
+  /// A `derived impl`: it is for a type only when the type derives its contract (`derives`, SPEC.md 6.6).
+  pub for_derives: Bool = false,
 }
 
 pub type Index = {
@@ -107,6 +109,19 @@ pub type Index = {
   pub giving: Set[String] = Set {},
   /// The type each type function applied in the program makes, by the applied type's key (`type_key`, SPEC.md 6.7).
   pub made: Dict[String, MadeType] = Dict {},
+  /// Each `derive C for T` of the program, as `derive_text(contract, type)` (SPEC.md 6.6).
+  pub derives: Set[String] = Set {},
+}
+
+/// How `derives` names a type deriving a contract: the contract's key and the type's key, as text.
+pub fn derive_text(contract_, type_: Key) -> String {
+  module_text(contract_.module)
+    + "#"
+    + f"{contract_.id}"
+    + " "
+    + module_text(type_.module)
+    + "#"
+    + f"{type_.id}"
 }
 
 pub fn module_text(_path: ModulePath) -> String {
@@ -298,6 +313,7 @@ fn add_impl(
   path: ModulePath,
   source: Module,
   definition: Definition,
+  for_derives: Bool,
 ) {
   mut by_name: Dict[String, Key] = Dict {}
   target_name := type_name(index, type_: target)
@@ -368,6 +384,7 @@ fn add_impl(
             contract_: implemented,
             target,
             methods: by_name,
+            for_derives,
           },
         )
         mut index.impls.insert(key: contract_key, value: known)
@@ -455,15 +472,26 @@ fn add_definition(
         }
       }
     },
-    Impl { contract_, target, methods, .. } => add_impl(
-      mut index,
-      contract_,
-      target,
-      methods,
-      path,
-      source,
-      definition,
-    ),
+    Impl { contract_, target, methods, derived_, for_derives, .. } => match (
+      derived_,
+      head_key(target),
+    ) {
+      (Some(derived_contract), Some(deriving)) => {
+        mut index.derives.insert(
+          derive_text(contract_: derived_contract, type_: deriving),
+        )
+      },
+      _ => add_impl(
+        mut index,
+        contract_,
+        target,
+        methods,
+        path,
+        source,
+        definition,
+        for_derives,
+      ),
+    },
     Constant { .. } => {
       mut index.named.insert(key: qualified, value: key)
       mut index.entries.insert(

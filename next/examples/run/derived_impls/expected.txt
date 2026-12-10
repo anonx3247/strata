@@ -1,3 +1,4 @@
-Point x y
-Account owner balance open
+Point x: 1 y: 2
+Account owner: ada balance: 3 open: yes
+Segment from: Point x: 0 y: 0 to: Point x: 5 y: 6
 4

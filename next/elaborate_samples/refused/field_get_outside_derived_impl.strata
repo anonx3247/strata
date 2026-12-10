@@ -1,0 +1,14 @@
+// expect: only in a `derived impl`
+type Point = { x: s64 }
+
+fn first(point: Point) -> s64 {
+  t := Point
+  for f in t.fields {
+    _ := f.get(point)
+  }
+  0
+}
+
+fn main() {
+  _ := first(point: Point { x: 1 })
+}

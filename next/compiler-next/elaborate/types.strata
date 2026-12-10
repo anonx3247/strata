@@ -848,6 +848,13 @@ pub fn implements(
             given: implementation.arguments,
             instantiation: wide_instantiation,
             wanted: wanted_arguments,
+          )
+          && instance_allowed(
+            solver: wide,
+            world,
+            core,
+            bounds: implementation.bounds,
+            arguments: wide_instantiation,
           ) {
           solver = wide
           return true

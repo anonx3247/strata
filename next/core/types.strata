@@ -23,6 +23,13 @@ pub type Kind =
 /// A field of a record type, as a value while compiling (SPEC.md 12). A field read from a type also reads `f.key`, its key (SPEC.md 12.10); one a program builds has no key until its type is made. Its default waits for core's `Expression` (next/compiler-next/GAPS.md).
 pub type Field = { pub name: String, pub type_: Type, pub public: Bool }
 
+impl Field {
+  /// The value of this field in `record`, a value of the type it was read from. Read in a `derived impl` over a field of its type parameter, where its result's type is the field's own, bound by the derived contract (SPEC.md 6.6); compiled once per field.
+  pub fn get[R, F](self, _record: R) -> F {
+    ?primitive
+  }
+}
+
 /// A record type made while compiling by a type function (SPEC.md 6.7): `Record { fields }` is the type with those fields. As a bound, `T: Record` takes any record type.
 pub type Record = { pub fields: []Field }
 
