@@ -159,12 +159,12 @@ pub fn counts_no_plain_word(_routine: Routine) -> Bool {
     for instruction in block.instructions {
       match instruction.operation {
         Dup(value) => {
-          if plain.contains(value) {
+          if flagged(plain, value) {
             return false
           }
         },
         Drop { value, .. } => {
-          if plain.contains(value) {
+          if flagged(plain, value) {
             return false
           }
         },
@@ -175,62 +175,63 @@ pub fn counts_no_plain_word(_routine: Routine) -> Bool {
   true
 }
 
-/// The values of a routine that are never a block's address: those `never_counted` makes but an aggregate's words, the reads of a slot whose address is not taken and that is written only with such values (a slot starts holding 0), and a value seen as another type from one. The least such set, found by revisiting the routine until it grows no more.
-fn plain_words(_routine: Routine) -> Set[ValueIndex] {
-  mut plain: Set[ValueIndex] = Set {}
-  mut pinned: Set[SlotIndex] = Set {}
+/// The values of a routine that are never a block's address, flagged by index: those `never_counted` makes but an aggregate's words, then, in one more walk, the reads of a slot whose address is not taken and that is written only with such values (a slot starts holding 0), and a value seen as another type from one before it.
+fn plain_words(_routine: Routine) -> []Bool {
+  mut never: []Bool = []
+  for _ in 0.._routine.values {
+    mut never.push(false)
+  }
+  mut mixed: []Bool = []
+  for _ in 0.._routine.slots {
+    mut mixed.push(false)
+  }
   for block in _routine.blocks {
     for instruction in block.instructions {
       if never_counted(instruction.operation)
-        && !is_aggregate_part(instruction.operation) {
-        mut plain.insert(instruction.defines)
+        && !is_aggregate_part(instruction.operation)
+        && instruction.defines.value < never.len() {
+        mut never.put(index: instruction.defines.value, item: true)
       }
+    }
+  }
+  for block in _routine.blocks {
+    for instruction in block.instructions {
       match instruction.operation {
-        SlotAddress(slot) => mut pinned.insert(slot),
+        SlotAddress(slot) => mut mixed.put(index: slot.value, item: true),
+        WriteSlot { slot, value } => {
+          if !flagged(never, value) {
+            mut mixed.put(index: slot.value, item: true)
+          }
+        },
+        SwapSlot { slot, value } => {
+          if !flagged(never, value) {
+            mut mixed.put(index: slot.value, item: true)
+          }
+        },
         _ => {},
       }
     }
   }
-  mut changed := true
-  while changed {
-    changed = false
-    mut mixed: Set[SlotIndex] = pinned
-    for block in _routine.blocks {
-      for instruction in block.instructions {
-        match instruction.operation {
-          WriteSlot { slot, value } => {
-            if !plain.contains(value) {
-              mut mixed.insert(slot)
-            }
-          },
-          SwapSlot { slot, value } => {
-            if !plain.contains(value) {
-              mut mixed.insert(slot)
-            }
-          },
-          _ => {},
-        }
+  for block in _routine.blocks {
+    for instruction in block.instructions {
+      own := instruction.defines
+      is_plain := match instruction.operation {
+        ReadSlot(slot) => !mixed.item(slot.value),
+        SwapSlot { slot, .. } => !mixed.item(slot.value),
+        Same(value) => flagged(never, value),
+        _ => false,
       }
-    }
-    for block in _routine.blocks {
-      for instruction in block.instructions {
-        own := instruction.defines
-        if !plain.contains(own) {
-          grows := match instruction.operation {
-            ReadSlot(slot) => !mixed.contains(slot),
-            SwapSlot { slot, .. } => !mixed.contains(slot),
-            Same(value) => plain.contains(value),
-            _ => false,
-          }
-          if grows {
-            mut plain.insert(own)
-            changed = true
-          }
-        }
+      if is_plain && own.value < never.len() {
+        mut never.put(index: own.value, item: true)
       }
     }
   }
-  plain
+  never
+}
+
+/// Whether a value's flag is set: false past the flags' end.
+fn flagged(_flags: []Bool, _value: ValueIndex) -> Bool {
+  _value.value < _flags.len() && _flags.item(_value.value)
 }
 
 /// Whether no instruction of a block follows a `Drop` of it but another `Drop`.
@@ -952,7 +953,7 @@ fn complete_kinds(
   never := plain_words(routine)
   mut index: usize = 0
   for kind in routine.value_kinds {
-    if kind is Counted && !never.contains(ValueIndex(index)) {
+    if kind is Counted && !flagged(never, index) {
       mut values.insert(key: ValueIndex(index), value: kind)
     }
     index += 1
@@ -1002,7 +1003,7 @@ fn complete_kinds(
             }
             if slots.contains(slot)
               && !values.contains(value)
-              && !never.contains(value) {
+              && !flagged(never, value) {
               kind := slots.kind(slot)
               mut values.insert(key: value, value: kind)
               changed = true
@@ -1021,7 +1022,7 @@ fn complete_kinds(
             }
             if slots.contains(slot)
               && !values.contains(value)
-              && !never.contains(value) {
+              && !flagged(never, value) {
               kind := slots.kind(slot)
               mut values.insert(key: value, value: kind)
               changed = true
@@ -1040,7 +1041,7 @@ fn complete_kinds(
             }
             if values.contains(own)
               && !values.contains(value)
-              && !never.contains(value) {
+              && !flagged(never, value) {
               kind := values.kind(own)
               mut values.insert(key: value, value: kind)
               changed = true
@@ -1054,7 +1055,7 @@ fn complete_kinds(
             }
             if values.contains(own)
               && !values.contains(value)
-              && !never.contains(value) {
+              && !flagged(never, value) {
               kind := values.kind(own)
               mut values.insert(key: value, value: kind)
               changed = true
