@@ -274,7 +274,35 @@ pub fn program_path(_output: String) -> String {
   }
 }
 
-/// The runtime compiled to an object by `clang`, or to bitcode by the clang `bitcode_with` names (a release build's, with the SDK `xcrun` names), from the cache folder `$HOME/.cache/strata-next/runtime` when it holds one for the same source bytes and flags, else compiled there (or beside `output` with no `HOME`). An object is written under a name of its own, then renamed into place, so that builds at the same time never read one half written.
+/// The bytes the runtime is compiled from: the file `runtime_path`, then every other `.c` and `.h` file of its folder (those it includes), in the order of their names.
+fn runtime_sources(runtime_path: String, cap disk: Files) -> []u8 ! String {
+  mut source := disk.read_bytes(runtime_path) except problem {
+    return "clang: " + problem.message
+  }
+  parts := runtime_path.split("/")
+  mut folder_parts: []String = []
+  for at in 0..parts.len() {
+    if at + 1 < parts.len() {
+      mut folder_parts.push(parts.get(at) or "")
+    }
+  }
+  folder := if folder_parts.len() == 0 {
+    "."
+  } else {
+    join(parts: folder_parts, separator: "/")
+  }
+  for name in (disk.list(folder) except []).sorted() {
+    path := folder + "/" + name
+    if (name.ends_with(".c") || name.ends_with(".h")) && path != runtime_path {
+      source += disk.read_bytes(path) except problem {
+        return "clang: " + problem.message
+      }
+    }
+  }
+  source
+}
+
+/// The runtime compiled to an object by `clang`, or to bitcode by the clang `bitcode_with` names (a release build's, with the SDK `xcrun` names), from the cache folder `$HOME/.cache/strata-next/runtime` when it holds one for the same sources (`runtime_sources`) and flags, else compiled there (or beside `output` with no `HOME`). An object is written under a name of its own, then renamed into place, so that builds at the same time never read one half written.
 fn runtime_object(
   runtime_path, output: String,
   task_stack: Int,
@@ -305,10 +333,7 @@ fn runtime_object(
   } else {
     ".o"
   }
-  source := match disk.read_bytes(runtime_path) {
-    Ok(bytes) => bytes,
-    Err(problem) => return Err("clang: " + problem.message),
-  }
+  source := runtime_sources(runtime_path, cap disk)!
   folder := match process.variable("HOME") {
     Some(home) => home + "/.cache/strata-next/runtime",
     None => "",
