@@ -16,7 +16,8 @@ use storage.files.{
 }
 use foreign.binding.cached_binding
 use syntax.program.{Package, Problem, Report, Unplaced}
-use package.current.{load_package, load_current}
+use package.current.{load_package, load_current, load_read, read_current}
+use package.loading.Parsed
 use print.settings.{Settings, default_settings}
 use storage.store.{PackageFiles, module_paths, name_of}
 use syntax.tree.{Modules, ModulePath, numbered_modules}
@@ -745,16 +746,14 @@ pub fn load_around(
   cap disk: Files,
   cap process: Process,
 ) -> Around ! []Report {
-  core_folder := options.core or {
-    process.variable("NEXT_CORE") or "next/core"
-  }
+  core_folder := core_folder_of(options, cap process)
   if same_folder(left: options.folder, right: core_folder) {
     return Around { name: "core", packages: [], dependencies: None }
   }
-  std_folder := options.std or {
-    process.variable("NEXT_STD") or beside(path: core_folder, name: "std")
-  }
-  if same_folder(left: options.folder, right: std_folder) {
+  if same_folder(
+    left: options.folder,
+    right: std_folder_of(options, cap process),
+  ) {
     core := load_package(
       folder: core_folder,
       name: "core",
@@ -771,6 +770,50 @@ pub fn load_around(
   }
 }
 
+/// The folder of core a command reads.
+fn core_folder_of(options: Options, cap process: Process) -> String {
+  options.core or { process.variable("NEXT_CORE") or "next/core" }
+}
+
+/// The folder of std a command reads.
+fn std_folder_of(options: Options, cap process: Process) -> String {
+  options.std or {
+    process.variable("NEXT_STD") or beside(
+      path: core_folder_of(options, cap process),
+      name: "std",
+    )
+  }
+}
+
+/// Whether the command's folder is core's or std's, which `load_around`
+/// loads with no other package.
+pub fn reads_core_or_std(options: Options, cap process: Process) -> Bool {
+  same_folder(left: options.folder, right: core_folder_of(options, cap process))
+    || same_folder(
+      left: options.folder,
+      right: std_folder_of(options, cap process),
+    )
+}
+
+/// `load_around`, and the package in the command's folder read and parsed
+/// at the same time, in a task of its own: its parse needs no dependency.
+/// The command's folder is neither core's nor std's.
+pub fn around_and_read(
+  options: Options,
+  cap disk: Files,
+  cap process: Process,
+) -> (Around ! []Report, Parsed ! []Report) {
+  scope {
+    reading: Task[Parsed ! []Report] = spawn read_current(
+      folder: options.folder,
+      name: None,
+      cap disk,
+    )
+    around := load_around(options, cap disk, cap process)
+    (around, await reading)
+  }
+}
+
 /// Whether two paths name one folder, a `/` at the end apart.
 pub fn same_folder(left, right: String) -> Bool {
   without_slash(left) == without_slash(right)
@@ -784,14 +827,15 @@ pub fn without_slash(_path: String) -> String {
   }
 }
 
-/// Core and std, then the program's package against them.
+/// Core and std, then the program's package against them: the program's
+/// package is read and parsed while they load.
 pub fn load(
   options: Options,
   cap disk: Files,
   cap process: Process,
 ) -> LoadedProgram ! []Report {
-  around := load_around(options, cap disk, cap process)!
-  if around.name is Some(_) {
+  if reads_core_or_std(options, cap process) {
+    around := load_around(options, cap disk, cap process)!
     program := load_current(
       folder: options.folder,
       name: around.name,
@@ -804,15 +848,15 @@ pub fn load(
       files: [program.loaded.files],
     }
   }
+  (around_now, read_now) := around_and_read(options, cap disk, cap process)
+  around := around_now!
   dependencies := around.dependencies or {
     load_dependencies(options, cap disk, cap process)!
   }
-  program := load_current(
-    folder: options.folder,
-    name: None,
+  program := load_read(
+    parsed: read_now!,
     dependencies: dependencies.direct,
     numbering: dependencies.modules,
-    cap disk,
   )!
   LoadedProgram {
     sources: dependencies.sources + [program.loaded.source],

@@ -4,11 +4,17 @@
 use std.io.Console
 use std.fs.Files
 use std.process.Process
-use syntax.program.Package
-use package.current.load_current
+use syntax.program.{Package, Report}
+use package.current.{Current, load_current, load_read}
 use command.edit.{say_problems, json_text}
 use elaborate.unused_members
-use command.line.{Options, load_around, report_problems}
+use command.line.{
+  Options,
+  load_around,
+  report_problems,
+  reads_core_or_std,
+  around_and_read,
+}
 
 /// `next check FOLDER`: prints each problem at its place; the exit code is
 /// 1 when there is one.
@@ -20,20 +26,31 @@ pub fn run_check(
   cap console: Console,
   cap disk: Files,
 ) -> Int {
-  current := load_current(
-    folder,
-    name,
-    dependencies,
-    cap disk,
-  ) except problems {
-    say_problems(messages: problems, json, cap console)
+  checked(
+    current: load_current(folder, name, dependencies, cap disk),
+    json,
+    cap console,
+  )
+}
+
+/// `run_check` from the package loaded, or the problems found loading it.
+fn checked(
+  current: Current ! []Report,
+  json: Bool,
+  cap console: Console,
+) -> Int {
+  loaded := match current {
+    Ok(now) => now,
+    Err(problems) => {
+      say_problems(messages: problems, json, cap console)
+      return 1
+    },
+  }
+  if loaded.conflicts.len() > 0 {
+    say_problems(messages: loaded.conflicts, json, cap console)
     return 1
   }
-  if current.conflicts.len() > 0 {
-    say_problems(messages: current.conflicts, json, cap console)
-    return 1
-  }
-  files := current.loaded.files
+  files := loaded.loaded.files
   if json {
     console.print(
       "{\"package\": "
@@ -42,7 +59,7 @@ pub fn run_check(
         + "}",
     )
   } else {
-    for line in unused_members(stored: current.loaded.package) {
+    for line in unused_members(stored: loaded.loaded.package) {
       console.print(f"warning: {line}")
     }
     console.print(f"ok: {files.texts.len()} modules")
@@ -57,15 +74,30 @@ pub fn command(
   cap disk: Files,
   cap process: Process,
 ) -> Int {
-  around := load_around(options, cap disk, cap process) except messages {
+  json := options.flags.contains("--json")
+  if reads_core_or_std(options, cap process) {
+    around := load_around(options, cap disk, cap process) except messages {
+      return report_problems(problems: messages, cap console)
+    }
+    return run_check(
+      folder: options.folder,
+      name: around.name,
+      dependencies: around.packages,
+      json,
+      cap console,
+      cap disk,
+    )
+  }
+  (around_now, read_now) := around_and_read(options, cap disk, cap process)
+  around := around_now except messages {
     return report_problems(problems: messages, cap console)
   }
-  run_check(
-    folder: options.folder,
-    name: around.name,
-    dependencies: around.packages,
-    json: options.flags.contains("--json"),
+  checked(
+    current: match read_now {
+      Ok(parsed) => load_read(parsed, dependencies: around.packages),
+      Err(problems) => problems,
+    },
+    json,
     cap console,
-    cap disk,
   )
 }
