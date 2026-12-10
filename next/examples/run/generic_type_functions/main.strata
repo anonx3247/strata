@@ -8,15 +8,12 @@ type Change[T] =
   | Replace(T)
 
 /// A change to each field of a record.
-type Patch[T: Record] = {
-  t := T
-  Record {
-    fields: [Field {
-      name: f.name,
-      type_: Change[f.type_],
-      public: f.public,
-    } for f in t.fields],
-  }
+type Patch[T: Record] = Record {
+  fields: [Field {
+    name: f.name,
+    type_: Change[f.type_],
+    public: f.public,
+  } for f in T.fields],
 }
 
 type User = { pub name: String, pub age: Int }
@@ -29,8 +26,7 @@ fn first_patch[T: Record](patches: []Patch[T]) -> Patch[T]? {
 /// How many fields a patch of `T` has, read from the type `Patch[T]` makes.
 fn patch_size[T: Record](value: T) -> usize {
   _ := value
-  p: Type = Patch[T]
-  p.fields.len()
+  Patch[T].fields.len()
 }
 
 fn main(cap console: Console) {

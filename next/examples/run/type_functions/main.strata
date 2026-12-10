@@ -3,15 +3,12 @@
 use std.io.Console
 
 /// The same record type, its fields public.
-type Opened[T: Record] = {
-  t := T
-  Record {
-    fields: [Field {
-      name: f.name,
-      type_: f.type_,
-      public: true,
-    } for f in t.fields],
-  }
+type Opened[T: Record] = Record {
+  fields: [Field {
+    name: f.name,
+    type_: f.type_,
+    public: true,
+  } for f in T.fields],
 }
 
 /// A sum of two types.
@@ -23,15 +20,12 @@ type Change[T] =
   | Replace(T)
 
 /// A change to each field of a record.
-type Patch[T: Record] = {
-  t := T
-  Record {
-    fields: [Field {
-      name: f.name,
-      type_: Change[f.type_],
-      public: f.public,
-    } for f in t.fields],
-  }
+type Patch[T: Record] = Record {
+  fields: [Field {
+    name: f.name,
+    type_: Change[f.type_],
+    public: f.public,
+  } for f in T.fields],
 }
 
 type User = { pub name: String, pub age: Int }
@@ -39,8 +33,7 @@ type User = { pub name: String, pub age: Int }
 /// How many fields a record type has.
 fn count[T: Record](value: T) -> usize {
   _ := value
-  t := T
-  t.fields.len()
+  T.fields.len()
 }
 
 /// The user with the patch's changes.

@@ -5,7 +5,6 @@ contract Described {
 
 derived impl[T: Sum] Described for T {
   fn described(self) -> String {
-    t := T
     match self {
       m => {
         mut out := m.name
@@ -13,7 +12,7 @@ derived impl[T: Sum] Described for T {
           out = out + " " + f.get(self).described()
         }
         out
-      } for m in t.members,
+      } for m in T.members,
     }
   }
 }

@@ -3280,7 +3280,14 @@ pub fn function_type(info: FunctionInfo, arguments: []Type) -> Type {
   }
 }
 
-/// `base.name` as a value: a definition of a module, or a field.
+/// Whether `name` after a type's name reads the type itself, a field of core's `TypeView` (SPEC.md 6.7).
+fn is_type_read(name: String) -> Bool {
+  ["name", "parameters", "kind", "fields", "members", "key"].any(
+    read -> read == name,
+  )
+}
+
+/// `base.name` as a value: a definition of a module, a read of a type, or a field.
 fn member_value(
   mut state: State,
   position: usize,
@@ -3316,11 +3323,20 @@ fn member_value(
             Some(stated) => return law_value(mut state, position, stated),
             None => (),
           }
-          return unbuilt(
-            mut state,
-            position,
-            what: f"`{base_name}.{name}` as a value (key paths and methods as values)",
-          )
+          if !(entry.kind == TypeEntry && is_type_read(name)) {
+            if entry.kind == TypeEntry {
+              return refuse(
+                mut state,
+                position,
+                message: f"`{base_name}.{name}`: after a type's name `.` reads the type (`name`, `parameters`, `kind`, `fields`, `members`, `key`) or calls a method; a field is read on a value, and passed as a lambda (`(x) -> x.{name}`)",
+              )
+            }
+            return unbuilt(
+              mut state,
+              position,
+              what: f"`{base_name}.{name}` as a value (methods as values)",
+            )
+          }
         },
         None => (),
       }
@@ -3328,7 +3344,21 @@ fn member_value(
     _ => (),
   }
   used_before := state.used_capabilities
-  subject := infer(mut state, written: base, expected: None)
+  read_type := match base.form {
+    WrittenName { name: base_name } => is_type_read(name)
+      && !(find_local(state, name: base_name) is Some(_))
+      && match find_global(mut state, name: base_name) {
+        Some(entry) => entry.kind == TypeEntry || entry.kind == MemberEntry,
+        None => false,
+      },
+    _ => false,
+  }
+  base_expected: Type? = if read_type {
+    TypeNamed { key: state.core.type_of_types, arguments: [] }
+  } else {
+    None
+  }
+  subject := infer(mut state, written: base, expected: base_expected)
   match base.form {
     WrittenName { name: base_name } => match find_local(
       state,

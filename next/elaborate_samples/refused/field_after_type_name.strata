@@ -1,0 +1,6 @@
+// expect: a field is read on a value, and passed as a lambda
+type Todo = { title: String }
+
+fn main() {
+  _ := Todo.title
+}

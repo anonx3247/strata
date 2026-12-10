@@ -2,8 +2,7 @@
 type Point = { x: s64 }
 
 fn first(point: Point) -> s64 {
-  t := Point
-  for f in t.fields {
+  for f in Point.fields {
     _ := f.get(point)
   }
   0
