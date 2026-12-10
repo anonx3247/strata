@@ -1873,14 +1873,14 @@ fn inline_array_length(
   0
 }
 
-/// The words a list takes when it is held in place, its buffer then its length (SPEC.md 10.2): 2, unless a sum, a generic type, a tuple, a function or C holds lists of its item type (`boxed`), or the item type is not known (an instance whose type argument was left a hole holds its list as one word); 0 for any other type.
+/// The words a list takes when it is held in place, its buffer then its length (SPEC.md 10.2): 2, unless a sum, a generic type, a tuple, a function or C holds lists of its item type (`boxed`); 0 for any other type.
 fn inline_list_words(l: Lowering, type_: Expression) -> usize where it <= inline_limit() {
   if !is_core(l, type_, module: "collections", name: "List") {
     return 0
   }
   item := type_arguments(without_names(index: l.index, type_: type_)).get(0)
     or unknown_type()
-  if item.form is Hole || l.boxed.contains(list_key(l, item)) {
+  if l.boxed.contains(list_key(l, item)) {
     return 0
   }
   2
@@ -3435,6 +3435,7 @@ fn hash_value(
       name: "hash",
       subject: type_,
       values: [value],
+      method_arguments: [],
     ),
     None => {
       routine := request_generated(
@@ -3798,6 +3799,7 @@ fn lower_dynamic_instance(
         name: method,
         subject,
         values: arguments,
+        method_arguments: [],
       )
       slot := f.result_slot
       exit := f.exit_block
@@ -3991,6 +3993,7 @@ fn lower_less_instance(
       name: "lt",
       subject,
       values: [1, 2],
+      method_arguments: [],
     ),
     None => {
       report(mut l, message: "core declares no contract `ops.Ord`")
@@ -4068,6 +4071,7 @@ fn add_word_text(
       name: method,
       subject: type_,
       values: [held],
+      method_arguments: [],
     ),
     None => held,
   }
@@ -4152,6 +4156,7 @@ fn lower_show_instance(
       name: "debug",
       subject,
       values: [1],
+      method_arguments: [],
     ),
     None => {
       report(mut l, message: "core declares no contract `text.Debug`")
@@ -4338,6 +4343,7 @@ fn default_method(
   name: String,
   subject: Expression,
   contract_arguments: []Expression,
+  method_arguments: []Expression,
 ) -> String? {
   source := l.index.modules.get(
     module_text(key_module(index: l.index, key: implemented)),
@@ -4356,9 +4362,11 @@ fn default_method(
                       mut arguments := [subject] + contract_arguments
                       match layout_at(mut l, home) {
                         Some(layout) => {
-                          while arguments.len() < layout.type_parameters.len() {
-                            mut arguments.push(unknown_type())
-                          }
+                          arguments = with_method_arguments(
+                            arguments,
+                            wanted: layout.type_parameters.len(),
+                            method_arguments,
+                          )
                         },
                         None => {},
                       }
@@ -4384,6 +4392,26 @@ fn default_method(
   None
 }
 
+/// `arguments`, the type arguments of a method's impl or contract, followed by the method's own up to `wanted` in all: the last ones of `method_arguments` (the type arguments a call binds, in the contract method's order, whose own parameters come last), or unknown where the call binds none.
+fn with_method_arguments(
+  arguments: []Expression,
+  wanted: usize,
+  method_arguments: []Expression,
+) -> []Expression {
+  mut made := arguments
+  while made.len() < wanted {
+    from_end := wanted - made.len()
+    mut made.push(
+      if method_arguments.len() >= from_end {
+        method_arguments.get(method_arguments.len() - from_end) or unknown_type()
+      } else {
+        unknown_type()
+      },
+    )
+  }
+  made
+}
+
 /// What a call of a contract's method runs: a routine, or a primitive of core by its name.
 type MethodTarget =
   | RoutineTarget { name: String }
@@ -4397,8 +4425,9 @@ fn call_method(
   name: String,
   subject: Expression,
   values: []ValueIndex,
+  method_arguments: []Expression,
 ) -> ValueIndex {
-  match method_target(mut l, implemented, name, given: subject) {
+  match method_target(mut l, implemented, name, given: subject, method_arguments) {
     RoutineTarget { name: name_ } => word(
       b: mut f.builder,
       operation: CallNamed { function: name_, arguments: values },
@@ -4461,6 +4490,7 @@ fn method_target(
   implemented: Id,
   name: String,
   given: Expression,
+  method_arguments: []Expression,
 ) -> MethodTarget {
   subject := without_names(index: l.index, type_: given)
   for candidate in l.index.impls.get(implemented) or [] {
@@ -4488,9 +4518,11 @@ fn method_target(
               mut arguments := arguments_in_order(nodes, found)
               match layout_at(mut l, home) {
                 Some(layout) => {
-                  while arguments.len() < layout.type_parameters.len() {
-                    mut arguments.push(unknown_type())
-                  }
+                  arguments = with_method_arguments(
+                    arguments,
+                    wanted: layout.type_parameters.len(),
+                    method_arguments,
+                  )
                 },
                 None => {},
               }
@@ -4519,6 +4551,7 @@ fn method_target(
           contract_arguments: type_arguments(
             substituted(bindings: found, type_: candidate.contract_),
           ),
+          method_arguments,
         ) {
           Some(routine) => {
             return RoutineTarget { name: routine }
@@ -4534,6 +4567,7 @@ fn method_target(
     name,
     subject,
     contract_arguments: [],
+    method_arguments,
   ) {
     Some(routine) => {
       return RoutineTarget { name: routine }
@@ -4571,6 +4605,7 @@ fn method_target(
             implemented: display,
             name: "text",
             given: subject,
+            method_arguments: [],
           )
         }
       },
@@ -4620,6 +4655,7 @@ fn equal_values(
         name: "eq",
         subject: type_,
         values: [left, right],
+        method_arguments: [],
       )
     },
     None => {
@@ -8340,6 +8376,18 @@ fn call_type_arguments(
   arguments_in_order(nodes: layout.type_parameters, found)
 }
 
+/// The type arguments a call of a contract's method binds, in the order of the method's layout, from its arguments' types and its result's type: [] when the method has no layout.
+fn bound_method_arguments(
+  mut l: Lowering,
+  home: Home,
+  arguments: []Argument,
+  result: Expression?,
+) -> []Expression {
+  interface := interface_at(home) or { return [] }
+  layout := layout_at(mut l, home) or { return [] }
+  call_type_arguments(l, home, layout, interface, arguments, result)
+}
+
 /// Whether an expression is a place that can be changed where it is: a variable, or a field or an element of one.
 fn is_place(_expression: Expression) -> Bool {
   match _expression.form {
@@ -8572,7 +8620,21 @@ fn lower_call(
         ContractMethodEntry { implemented, name, home, .. } => {
           subject := method_subject(l, home, expression, arguments)
           values := lower_method_arguments(mut l, mut f, home, arguments)
-          call_method(mut l, mut f, implemented, name, subject, values)
+          method_arguments := bound_method_arguments(
+            mut l,
+            home,
+            arguments,
+            result: expression.type_,
+          )
+          call_method(
+            mut l,
+            mut f,
+            implemented,
+            name,
+            subject,
+            values,
+            method_arguments,
+          )
         },
         _ => {
           name := name_of(index: l.index, key: definition)
@@ -8607,7 +8669,7 @@ fn lower_call(
         Some(entry) => match entry {
           ContractMethodEntry { implemented, name, home, .. } => {
             values := lower_method_arguments(mut l, mut f, home, arguments)
-            call_method(mut l, mut f, implemented, name, subject, values)
+            call_method(mut l, mut f, implemented, name, subject, values, method_arguments: [])
           },
           _ => {
             report(
@@ -10458,6 +10520,7 @@ fn close_routine(mut l: Lowering, type_: Expression?, kind: Kind) -> String? {
     implemented: resource,
     name: "close",
     given: subject,
+    method_arguments: [],
   ) {
     RoutineTarget { name } => name,
     PrimitiveTarget { .. } => None,
@@ -12650,6 +12713,7 @@ fn lower_entry(mut l: Lowering, main: String, home: Home) {
         name: "text",
         subject: type_arguments(result).get(1) or unknown_type(),
         values: [payload],
+        method_arguments: [],
       ),
       None => payload,
     }
