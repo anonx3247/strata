@@ -141,6 +141,99 @@ law in_place_only_when_held_once(program: Program, routine: Routine)
     ),
   )
 
+/// The pass counts no word that is never a block: a constant, a slot only ever written with such words, and a value seen as another type from one (`plain_words`) get no `Dup` or `Drop`.
+law counts_only_blocks(program: Program, routine: Routine)
+  requires program.functions.contains(routine)
+  holds counts_no_plain_word(
+    counted(
+      results: result_kinds(program),
+      keeping: kept_parameters(program),
+      routine,
+    ),
+  )
+
+/// Whether no `Dup` or `Drop` of a routine is of one of its `plain_words`.
+pub fn counts_no_plain_word(_routine: Routine) -> Bool {
+  plain := plain_words(_routine)
+  for block in _routine.blocks {
+    for instruction in block.instructions {
+      match instruction.operation {
+        Dup(value) => {
+          if flagged(plain, value) {
+            return false
+          }
+        },
+        Drop { value, .. } => {
+          if flagged(plain, value) {
+            return false
+          }
+        },
+        _ => {},
+      }
+    }
+  }
+  true
+}
+
+/// The values of a routine that are never a block's address, flagged by index: those `never_counted` makes but an aggregate's words, then, in one more walk, the reads of a slot whose address is not taken and that is written only with such values (a slot starts holding 0), and a value seen as another type from one before it.
+fn plain_words(_routine: Routine) -> []Bool {
+  mut never: []Bool = []
+  for _ in 0.._routine.values {
+    mut never.push(false)
+  }
+  mut mixed: []Bool = []
+  for _ in 0.._routine.slots {
+    mut mixed.push(false)
+  }
+  for block in _routine.blocks {
+    for instruction in block.instructions {
+      if never_counted(instruction.operation)
+        && !is_aggregate_part(instruction.operation)
+        && instruction.defines.value < never.len() {
+        mut never.put(index: instruction.defines.value, item: true)
+      }
+    }
+  }
+  for block in _routine.blocks {
+    for instruction in block.instructions {
+      match instruction.operation {
+        SlotAddress(slot) => mut mixed.put(index: slot.value, item: true),
+        WriteSlot { slot, value } => {
+          if !flagged(never, value) {
+            mut mixed.put(index: slot.value, item: true)
+          }
+        },
+        SwapSlot { slot, value } => {
+          if !flagged(never, value) {
+            mut mixed.put(index: slot.value, item: true)
+          }
+        },
+        _ => {},
+      }
+    }
+  }
+  for block in _routine.blocks {
+    for instruction in block.instructions {
+      own := instruction.defines
+      is_plain := match instruction.operation {
+        ReadSlot(slot) => !mixed.item(slot.value),
+        SwapSlot { slot, .. } => !mixed.item(slot.value),
+        Same(value) => flagged(never, value),
+        _ => false,
+      }
+      if is_plain && own.value < never.len() {
+        mut never.put(index: own.value, item: true)
+      }
+    }
+  }
+  never
+}
+
+/// Whether a value's flag is set: false past the flags' end.
+fn flagged(_flags: []Bool, _value: ValueIndex) -> Bool {
+  _value.value < _flags.len() && _flags.item(_value.value)
+}
+
 /// Whether no instruction of a block follows a `Drop` of it but another `Drop`.
 pub fn drops_last(_routine: Routine) -> Bool {
   for block in _routine.blocks {
@@ -857,18 +950,10 @@ fn complete_kinds(
   routine: Routine,
 ) -> Facts {
   mut values: KindTable[ValueIndex] = kind_table(count: routine.values)
-  mut never: Set[ValueIndex] = Set {}
-  for block in routine.blocks {
-    for instruction in block.instructions {
-      if never_counted(instruction.operation)
-        && !is_aggregate_part(instruction.operation) {
-        mut never.insert(instruction.defines)
-      }
-    }
-  }
+  never := plain_words(routine)
   mut index: usize = 0
   for kind in routine.value_kinds {
-    if kind is Counted && !never.contains(ValueIndex(index)) {
+    if kind is Counted && !flagged(never, index) {
       mut values.insert(key: ValueIndex(index), value: kind)
     }
     index += 1
@@ -918,7 +1003,7 @@ fn complete_kinds(
             }
             if slots.contains(slot)
               && !values.contains(value)
-              && !never.contains(value) {
+              && !flagged(never, value) {
               kind := slots.kind(slot)
               mut values.insert(key: value, value: kind)
               changed = true
@@ -937,7 +1022,7 @@ fn complete_kinds(
             }
             if slots.contains(slot)
               && !values.contains(value)
-              && !never.contains(value) {
+              && !flagged(never, value) {
               kind := slots.kind(slot)
               mut values.insert(key: value, value: kind)
               changed = true
@@ -956,7 +1041,7 @@ fn complete_kinds(
             }
             if values.contains(own)
               && !values.contains(value)
-              && !never.contains(value) {
+              && !flagged(never, value) {
               kind := values.kind(own)
               mut values.insert(key: value, value: kind)
               changed = true
@@ -970,7 +1055,7 @@ fn complete_kinds(
             }
             if values.contains(own)
               && !values.contains(value)
-              && !never.contains(value) {
+              && !flagged(never, value) {
               kind := values.kind(own)
               mut values.insert(key: value, value: kind)
               changed = true

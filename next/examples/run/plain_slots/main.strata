@@ -1,0 +1,34 @@
+//! A slot written only with constants is never counted, and one written with a constant on one path and a list on another still is (SPEC.md 10.1): empty lists, a list chosen at run time, and an empty list grown in a loop.
+
+use std.io.Console
+
+fn chosen(full: Bool) -> []s64 {
+  mut made: []s64 = []
+  if full {
+    made = [1, 2, 3]
+  }
+  made
+}
+
+fn grown(rounds: s64) -> [][]s64 {
+  mut made: [][]s64 = []
+  mut at: s64 = 0
+  while at < rounds {
+    mut row: []s64 = []
+    mut row.push(at)
+    mut made.push(row)
+    at += 1
+  }
+  made
+}
+
+fn main(cap console: Console) {
+  empty: []String = []
+  full := chosen(full: true)
+  none := chosen(full: false)
+  kept := full
+  console.print(f"{empty.len()} {full} {none} {kept}")
+  rows := grown(rounds: 3)
+  again := rows
+  console.print(f"{rows} {again.len()}")
+}
