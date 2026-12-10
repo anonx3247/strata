@@ -71,6 +71,8 @@ pub type TypeInfo = {
 pub type Bound =
   | ContractBound { pub contract_: Key, pub arguments: []Type }
   | RecordBound { pub type_: Type }
+  /// The kind `Sum` (SPEC.md 6.7): the parameter is a sum type, the whole sum rather than one of its members.
+  | SumBound
   /// A sum as a bound: the parameter is one of `members`, never the sum. A written sum's members are read one level deep (`A | (B | C)` has the members `A` and `B | C`), a named sum's are its flattened ones.
   | MemberBound { pub members: []Type }
   /// A `where` on value parameters (SPEC.md 6.7): `condition` holds for the values the definition's type parameters take, `binders[i]` being the binder of the type parameter at index `i`.

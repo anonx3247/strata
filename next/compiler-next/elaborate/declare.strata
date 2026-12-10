@@ -79,6 +79,7 @@ use syntax.written.{
   WrittenDecreases,
 }
 use elaborate.world.{
+  FieldInfo,
   ModelInfo,
   DeriveBound,
   fields_of,
@@ -106,6 +107,7 @@ use elaborate.world.{
   Bound,
   ContractBound,
   RecordBound,
+  SumBound,
   MemberBound,
 }
 use elaborate.types.empty_solver
@@ -521,11 +523,11 @@ fn function_interface(
   }
 }
 
-/// Whether a written bound names core's `Record`, the kind of record types (SPEC.md 6.7), rather than a type of the program's own of that name.
-fn names_record_kind(mut state: State, written: WrittenExpression) -> Bool {
+/// Whether a written bound names a kind of core's, `Record` or `Sum` (SPEC.md 6.7), rather than a type of the program's own of that name.
+fn names_kind(mut state: State, written: WrittenExpression, kind: Key) -> Bool {
   match written.form {
     WrittenName { name } => match find_global(mut state, name) {
-      Some(entry) => entry.key == state.core.record_kind,
+      Some(entry) => entry.key == kind,
       None => false,
     },
     _ => false,
@@ -569,20 +571,37 @@ fn type_parameters(
     mut stored_bounds: []Expression = []
     mut bounds: []Bound = []
     for bound in parameter.bounds {
-      if names_record_kind(mut state, written: bound) {
-        kind_bound := kind_type(state)
-        record_kind := state.core.record_kind
-        kind_node := make(
-          mut state,
-          position: bound.position,
-          declared: kind_bound,
-          form: Global { key: record_kind },
-        )
-        mut stored_bounds.push(kind_node)
-        mut bounds.push(
-          RecordBound { type_: TypeRecord { fields: [], open: true } },
-        )
-        continue
+      record_kind := state.core.record_kind
+      sum_kind := state.core.sum_kind
+      named_kind: Key? = if names_kind(
+        mut state,
+        written: bound,
+        kind: record_kind,
+      ) {
+        record_kind
+      } else if names_kind(mut state, written: bound, kind: sum_kind) {
+        sum_kind
+      } else {
+        None
+      }
+      match named_kind {
+        Some(kind) => {
+          kind_bound := kind_type(state)
+          kind_node := make(
+            mut state,
+            position: bound.position,
+            declared: kind_bound,
+            form: Global { key: kind },
+          )
+          mut stored_bounds.push(kind_node)
+          mut bounds.push(if kind == record_kind {
+            RecordBound { type_: TypeRecord { fields: [], open: true } }
+          } else {
+            SumBound
+          })
+          continue
+        },
+        None => (),
       }
       match bound.form {
         WrittenRecordType { open, .. } => {
@@ -2208,6 +2227,21 @@ fn impl_definition(
             position: written.position,
             message: "this contract has no `derived impl` to derive it with (SPEC.md 6.6)",
           )
+        } else if !has_derived_impl_of_kind(
+          state,
+          contract_key: derived_key,
+          target: typed_target.type_,
+        ) {
+          kind_name := if is_sum(state, declared: typed_target.type_) {
+            "Sum"
+          } else {
+            "Record"
+          }
+          report(
+            mut state,
+            position: written.position,
+            message: f"this contract has no `derived impl` over `T: {kind_name}`, the kind of this type (SPEC.md 6.6)",
+          )
         } else if state.expressions {
           require_fields_implement(
             mut state,
@@ -2263,15 +2297,26 @@ fn impl_definition(
   }
 }
 
-/// Whether a contract has a `derived impl`, which `derive` opts a type into (SPEC.md 6.6).
-/// A derived type's fields each implement the derived contract: a `derived impl` reads a field's value as a value bound by it (`f.get(self)`, SPEC.md 6.6).
+/// A derived type's fields each implement the derived contract: a `derived impl` reads a field's value as a value bound by it (`f.get(self)`, SPEC.md 6.6); a sum's, each record member's fields, read in the arm for that member.
 fn require_fields_implement(
   mut state: State,
   position: usize,
   contract_key: Key,
   target: Type,
 ) {
-  fields := fields_of(world: state.world, declared: target) or return
+  mut fields: []FieldInfo = []
+  match flattened_members(world: state.world, declared: target) {
+    Some(members) => {
+      for member in members {
+        for field in fields_of(world: state.world, declared: member) or [] {
+          mut fields.push(field)
+        }
+      }
+    },
+    None => {
+      fields = fields_of(world: state.world, declared: target) or return
+    },
+  }
   contract_name := state.world.names.get(contract_key) or "?"
   for field in fields {
     mut solver := state.solver
@@ -2292,11 +2337,32 @@ fn require_fields_implement(
   }
 }
 
+/// Whether a contract has a `derived impl`, which `derive` opts a type into (SPEC.md 6.6).
 fn has_derived_impl(state: State, contract_key: Key) -> Bool {
   state.world.impls.any(
     implementation -> implementation.for_derives
       && implementation.contract_ == Some(contract_key),
   )
+}
+
+/// Whether a contract has a `derived impl` over the kind of a type: `T: Sum` for a sum, `T: Record` for any other (SPEC.md 6.6).
+fn has_derived_impl_of_kind(
+  state: State,
+  contract_key: Key,
+  target: Type,
+) -> Bool {
+  sum := is_sum(state, declared: target)
+  state.world.impls.any(implementation -> implementation.for_derives
+    && implementation.contract_ == Some(contract_key)
+    && (implementation.bounds.get(0) or []).any(bound -> if sum {
+      bound is SumBound
+    } else {
+      bound is RecordBound { .. }
+    }))
+}
+
+fn is_sum(state: State, declared: Type) -> Bool {
+  flattened_members(world: state.world, declared) is Some(_)
 }
 
 /// Whether a contract is one of core's built in for every type whose parts have it (SPEC.md 6.6), so never derived.

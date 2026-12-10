@@ -440,6 +440,7 @@ pub fn finish_types(mut _state: State) -> []Type {
         } else {
           show(state: _state, declared)
         },
+        world.SumBound => "Sum",
         world.MemberBound { members } => members_shown(state: _state, members),
         world.ConditionBound { .. } => "its `where`",
         world.PresentBound => "a value given",
@@ -701,6 +702,11 @@ fn meets(
       subject,
       members,
     ),
+    world.SumBound => match subject {
+      TypeGeneric { index } => generic_is_sum(state, index),
+      TypeVariable { .. } => true,
+      _ => flattened_members(world: state.world, declared: subject) is Some(_),
+    },
     world.RecordBound { type_: wanted } => {
       match subject {
         TypeGeneric { index } => if is_record_kind(declared: wanted) {
@@ -860,6 +866,7 @@ fn bound_contracts(state: State, index: usize) -> []BoundContract {
             }
           },
           world.RecordBound { .. } => (),
+          world.SumBound => (),
           world.ConditionBound { .. } => (),
           world.PresentBound => (),
           world.DeriveBound { .. } => (),
@@ -2140,6 +2147,14 @@ fn generic_is_record(state: State, index: usize) -> Bool {
   }
 }
 
+/// Whether a type parameter is bound by the kind `Sum` (SPEC.md 6.7).
+fn generic_is_sum(state: State, index: usize) -> Bool {
+  match state.generics.get(index) {
+    Some(generic) => generic.bounds.any(bound -> bound is world.SumBound),
+    None => false,
+  }
+}
+
 fn is_record_kind(declared: Type) -> Bool {
   match declared {
     TypeRecord { fields, open } => open && fields.len() == 0,
@@ -3357,6 +3372,7 @@ fn field_access(
                 bounded = declared
               },
               world.ContractBound { .. } => (),
+              world.SumBound => (),
               world.MemberBound { .. } => (),
               world.ConditionBound { .. } => (),
               world.PresentBound => (),

@@ -1,0 +1,29 @@
+// expect: the field `radius` has no impl of `Described`
+contract Described {
+  fn described(self) -> String
+}
+
+derived impl[T: Sum] Described for T {
+  fn described(self) -> String {
+    t := T
+    match self {
+      m => {
+        mut out := m.name
+        for f in m.fields {
+          out = out + " " + f.get(self).described()
+        }
+        out
+      } for m in t.members,
+    }
+  }
+}
+
+derive Described for
+type Shape =
+  | Circle { radius: s64 }
+  | Empty
+
+fn main() {
+  shape: Shape = Empty
+  _ := shape.described()
+}

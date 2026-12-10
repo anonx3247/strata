@@ -61,6 +61,7 @@ use elaborate.world.{
   World,
   empty_world,
   MemberBound,
+  SumBound,
   ConditionBound,
   Entry,
   EntryKind,
@@ -1647,6 +1648,7 @@ fn package_problems(
       if second > first
         && left.contract_ is Some(_)
         && left.contract_ == right.contract_
+        && !derived_kinds_differ(left, right)
         && works_hold(works, path: right.module) {
         mut solver := types.empty_solver()
         left_instances := member_instances(mut solver, implementation: left)
@@ -2312,6 +2314,17 @@ fn targets_unify(world: World, core: CoreKeys, left, right: ImplInfo) -> Bool {
 
 fn works_hold(works: []Work, path: ModulePath) -> Bool {
   works.any(work -> work.path == path)
+}
+
+/// Whether two `derived impl`s take different kinds, one `T: Sum` and the other `T: Record`, so no type takes both (SPEC.md 6.6).
+fn derived_kinds_differ(left, right: ImplInfo) -> Bool {
+  left.for_derives
+    && right.for_derives
+    && over_sums(implementation: left) != over_sums(implementation: right)
+}
+
+fn over_sums(implementation: ImplInfo) -> Bool {
+  (implementation.bounds.get(0) or []).any(bound -> bound is SumBound)
 }
 
 fn implemented_name(world: World, implementation: ImplInfo) -> String {
