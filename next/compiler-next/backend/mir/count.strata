@@ -1044,7 +1044,7 @@ fn complete_kinds(
   Facts { kept, results, values, slots, lent, pinned }
 }
 
-/// A routine without its copies of a block's own: a counted slot written once, with a word read from another slot that only this routine writes or with a parameter, and read only after that in the same block, is left out, and each read of it is the word itself; one written with a word the caller holds for the whole routine (a parameter the routine does not keep, or a read of a slot only lent one) may be read in any block, each read then the parameter or a read of that slot. So is one written with a lent result (an item read out of a list) when no call that may be given a place (a `mut` argument, `may_give_a_place`) or through a function value comes before its last read: only a callee given the list's place could let the item go, and the checker keeps a place apart from the other arguments of its call. The word stays good to the block's end: the slot it was read from is let go of no earlier, and no callee can change a block that slot holds.
+/// A routine without its copies of a block's own: a counted slot written once, with a word read from another slot that only this routine writes or with a parameter, and read only after that in the same block, is left out, and each read of it is the word itself; one written with a word the caller holds for the whole routine (a parameter the routine does not keep, or a read of a slot only lent one) may be read in any block, each read then the parameter or a read of that slot. So is one written with a lent result (an item read out of a list, or a plain word seen as a counted value, `value_of` of a word read out of memory) when no call that may be given a place (a `mut` argument, `may_give_a_place`) or through a function value, or a `release` written by hand, comes before its last read: only a callee given the list's place could let the item go, and the checker keeps a place apart from the other arguments of its call. The word stays good to the block's end: the slot it was read from is let go of no earlier, and no callee can change a block that slot holds.
 fn without_copies(facts: Facts, routine: Routine) -> Routine {
   mut written: Dict[SlotIndex, Int] = Dict {}
   mut source: Dict[SlotIndex, ValueIndex] = Dict {}
@@ -1073,6 +1073,15 @@ fn without_copies(facts: Facts, routine: Routine) -> Routine {
         },
         CallAddress { .. } => {
           calls += 1
+        },
+        Release { .. } => {
+          calls += 1
+        },
+        Same(value) => {
+          if facts.values.contains(instruction.defines)
+            && !facts.values.contains(value) {
+            mut lent_results.insert(instruction.defines)
+          }
         },
         ReadSlot(slot) => {
           if (calls_before.get(slot) or calls) != calls {
