@@ -465,6 +465,7 @@ pub fn named_arguments(
     _ => start,
   }
   mut named: []NamedArgument = []
+  mut position: usize = 0
   mut in_result: []usize = []
   match callee_of(site, target) {
     Some(info) => generics_in(declared: info.result, found: mut in_result),
@@ -493,20 +494,39 @@ pub fn named_arguments(
       target,
       parameter: argument.parameter,
     )
-    mut named.push(
-      NamedArgument {
-        name,
-        mode: mode_of(signature, name),
-        value: placed(written: argument.value, start: next),
-        expected: parameter_type(site, target, parameter: argument.parameter),
-        open: open.len() > 0,
-        settled_by_result: open.all(index -> in_result.contains(index)),
-        open_in_parameters: open.any(index -> in_parameters.contains(index)),
+    mut named.push(NamedArgument {
+      name,
+      mode: match target {
+        Value { function } => value_parameter_mode(function, position),
+        _ => mode_of(signature, name),
       },
-    )
+      value: placed(written: argument.value, start: next),
+      expected: parameter_type(site, target, parameter: argument.parameter),
+      open: open.len() > 0,
+      settled_by_result: open.all(index -> in_result.contains(index)),
+      open_in_parameters: open.any(index -> in_parameters.contains(index)),
+    })
     next += expression_size(argument.value)
+    position += 1
   }
   named
+}
+
+/// The mode of the parameter at `position` of a function value's type; plain when its type is not a function type.
+fn value_parameter_mode(
+  function: Expression,
+  position: usize,
+) -> ParameterMode {
+  match function.type_ {
+    Some(type_) => match type_.form {
+      FunctionType { parameters, .. } => match parameters.get(position) {
+        Some(parameter) => parameter.mode,
+        None => Plain,
+      },
+      _ => Plain,
+    },
+    None => Plain,
+  }
 }
 
 /// The mode of a callee's parameter of that name; plain when the callee is

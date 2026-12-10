@@ -10,7 +10,7 @@ fn weak_of(name: String) -> Weak[Counter] {
 }
 
 fn main(cap console: Console) {
-  first := ref(Counter { name: "first", total: 1 })
+  mut first := ref(Counter { name: "first", total: 1 })
   copy := first
   other := ref(Counter { name: "first", total: 1 })
   console.print(f"{first.snapshot().name} {first.snapshot().total}")
@@ -27,6 +27,18 @@ fn main(cap console: Console) {
     Some(found) => console.print(f"reached: {found.snapshot().name}"),
     None => console.print("gone"),
   }
-  numbers := ref([1, 2, 3])
+  mut numbers := ref([1, 2, 3])
   console.print(f"{numbers.snapshot().len()}")
+  shared := numbers
+  pushed := mut numbers.mutate((mut items) -> {
+    mut items.push(4)
+    items.len()
+  })
+  console.print(
+    f"pushed to {pushed}, seen through the copy: {shared.snapshot().len()}",
+  )
+  mut first.mutate((mut counter) -> {
+    counter.total += 10
+  })
+  console.print(f"through the copy: {copy.snapshot().total}")
 }
