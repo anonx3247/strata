@@ -474,9 +474,9 @@ type Lowering = {
   /// The locals of the routine being lowered whose values are known while compiling, by their binders: its parameters of types that exist only while compiling, and what is bound from them.
   known: Dict[usize, KnownValue] = Dict {},
   /// The record definitions, by `key_text`, whose values are blocks that hold their tag: a sum or a contract value of the program holds them, and reads the tag.
-  tagged: Set[String],
+  tagged: Set[Key],
   /// The record definitions found so far held inline (`inline_record`) where a sum or a contract value reads their tag: lowering runs again with them `tagged`.
-  needs_tag: Set[String],
+  needs_tag: Set[Key],
   /// The layouts of the functions of each top-level definition asked so far, by the definition's key.
   layouts: Dict[Key, []FunctionLayout] = Dict {},
   /// The kinds and release routines the instances lowered before this one found, read along `kinds` and `released`, which hold this instance's own.
@@ -501,7 +501,7 @@ type InstanceLowered = {
   kinds: Dict[String, Kind],
   released: Dict[String, Expression],
   confused: Set[String],
-  needs_tag: Set[String],
+  needs_tag: Set[Key],
 }
 
 fn report(mut l: Lowering, message: String) {
@@ -1544,7 +1544,7 @@ fn held_words(
       return 0
     },
   }
-  if l.tagged.contains(key_text(key)) || key.module.package == "core" {
+  if l.tagged.contains(key) || key.module.package == "core" {
     return 0
   }
   match entry_of(index: l.index, key) {
@@ -1660,7 +1660,7 @@ fn note_tagged(mut l: Lowering, type_: Expression) {
       without_names(index: l.index, type_: concrete(l, type_: type_)),
     ) {
       Some(key) => {
-        mut l.needs_tag.insert(key_text(key))
+        mut l.needs_tag.insert(key)
       },
       None => {},
     }
@@ -4037,7 +4037,7 @@ fn method_target(
     // a type with no `Debug` of its own is shown by its `Display` when it has one (numbers, `Bool`), else by its structure, its parts by their `Debug`
     match core_key(index: l.index, module: "text", name: "Display") {
       Some(display) => {
-        if key_text(display) != key_text(implemented)
+        if display != implemented
           && has_impl(l, implemented: display, subject) {
           return method_target(
             mut l,
@@ -9583,7 +9583,7 @@ fn lower_statement(mut l: Lowering, mut f: Frame, statement: Statement) {
 fn same_key(left, right: Key?) -> Bool {
   match left {
     Some(first) => match right {
-      Some(second) => key_text(first) == key_text(second),
+      Some(second) => first == second,
       None => false,
     },
     None => false,
@@ -11712,7 +11712,7 @@ pub fn lower_program(
   checks_invariants: Bool = false,
   release: Bool = false,
   boxed: Set[String] = Set {},
-  tagged: Set[String] = Set {},
+  tagged: Set[Key] = Set {},
 ) -> Program ! []Problem {
   index := with_made_types(index: build_index(packages))
   packages_hash := if release {
@@ -11745,7 +11745,8 @@ fn lower_indexed(
   packages_hash: String,
   left_out: Set[String],
   checks_invariants: Bool,
-  boxed, tagged: Set[String],
+  boxed: Set[String],
+  tagged: Set[Key],
 ) -> Program ! []Problem {
   nowhere := numbered_path(package: "", path: [])
   key := match main_key(index, packages) {
@@ -11895,7 +11896,7 @@ pub fn lower_tests(
   integration_: Bool,
   located: Bool = false,
   boxed: Set[String] = Set {},
-  tagged: Set[String] = Set {},
+  tagged: Set[Key] = Set {},
 ) -> TestProgram ! []Problem {
   index := with_made_types(index: build_index(packages))
   frozen (index) {
@@ -11917,7 +11918,8 @@ fn lower_tests_indexed(
   packages: []Package,
   filter: String,
   integration_, located: Bool,
-  boxed, tagged: Set[String],
+  boxed: Set[String],
+  tagged: Set[Key],
 ) -> TestProgram ! []Problem {
   nowhere := numbered_path(package: "", path: [])
   mut own: []Package = []
