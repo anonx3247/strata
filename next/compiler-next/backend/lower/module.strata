@@ -7224,7 +7224,7 @@ fn without_leaf_polls(
 
 /// Whether a routine runs with no check at all (SPEC.md 9.7): core's page allocator (`core.pages`), which the C runtime calls in places where the running task must not yield or stop, and whose every call does bounded work. A table, while one module needs it.
 fn never_polls(_name: String) -> Bool {
-  _name.starts_with("core.pages.")
+  _name.starts_with("core:pages.")
 }
 
 /// `routine` without any call of `strata.poll`.
