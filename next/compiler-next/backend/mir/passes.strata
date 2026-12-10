@@ -11,10 +11,11 @@ use backend.mir.stages.{
 use backend.mir.model.{World, Ignored, run, agree}
 use backend.mir.count.counted_program
 use backend.mir.parts.spread_aggregate_counts
+use backend.mir.control.simplified_control
 
 /// The names of the passes, in the order they run. `translate` is the first: the stored tree to a program.
 pub fn pass_names() -> []String {
-  ["translate", "insert_counts", "spread_aggregate_counts"]
+  ["translate", "insert_counts", "spread_aggregate_counts", "simplify_control"]
 }
 
 /// The stage of a program after the pass named `pass`.
@@ -35,7 +36,11 @@ pub fn program_after(translated: TranslatedProgram, pass: String) -> Program {
   if pass == "insert_counts" {
     return counted
   }
-  spread_aggregate_counts(program: counted)
+  spread := spread_aggregate_counts(program: counted)
+  if pass == "spread_aggregate_counts" {
+    return spread
+  }
+  simplified_control(program: spread)
 }
 
 /// No pass changes a result: the program after any pass and the translated program agree.
