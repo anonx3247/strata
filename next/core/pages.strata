@@ -917,11 +917,11 @@ fn slot_freed(heap, page, slot: s64 where it != 0) {
   put(address: page, offset: PAGE_LIVE, value: live)
   if get(address: page, offset: PAGE_FULL) != 0
     || live == 0
-    && get(
-      address: heap,
-      offset: HEAP_AVAILABLE + get(address: page, offset: PAGE_CLASS),
-    )
-      != page {
+      && get(
+        address: heap,
+        offset: HEAP_AVAILABLE + get(address: page, offset: PAGE_CLASS),
+      )
+        != page {
     page_moved(heap, page, live)
   }
 }
