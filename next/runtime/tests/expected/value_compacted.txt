@@ -1,0 +1,4 @@
+given: no copy 1, holds the capture 1; compacted: copied 1, holds the capture 1, held once 1, three
+while shared: not counted by the tasks 1
+after the scope: holders 5
+after the values: holders 1

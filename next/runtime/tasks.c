@@ -102,6 +102,8 @@
 //   - A task gives its heap back (`heap_end`) before it is marked done under the run's lock (`task_end`).
 //   - A task's value is copied at its end, unless the value is all its heap holds (`heap_is_value`): then the
 //     heap's memory is the message (`heap_handed`), with no copy, and the awaiter's heap takes it in (`handed_join`).
+//     A heap whose chunks are mostly free blocks is compacted instead: the value is copied into one chunk as it is
+//     surveyed (`heap_compacted`), and the heap's memory goes back at the task's end.
 //   - A helper thread marks its call done and unparks the task under the task's carrier's lock.
 // ---------------------------------------------------------------------------
 
@@ -385,9 +387,11 @@ struct Scope {
   Heap *heap;  // the heap its task allocated in when it began: where its tasks' values go
   int race, arms, winner, deadline_arm;
   int64_t deadline;
-  // the blocks it shares with its tasks (10.5), each with the count it had and has: only the scope's own task reads or changes these
-  struct SharedBlock *shared;
-  size_t shared_room, shared_count;
+  // the count word of the blocks it shares with its tasks (10.5), its own (0 until it shares one); those blocks, each with
+  // the count it had; and the holders its task took or let go of since, by block: only the scope's own task reads or changes these
+  word share_mark;
+  struct SharedBlock *shared, *changes;
+  size_t shared_room, shared_count, changes_room, changes_count;
   // the values a `spawn` gave to be shared: the scope holds each once more while it is open
   struct SharedRoot *roots;
   size_t root_room, root_count;
@@ -1292,50 +1296,66 @@ static void memo_add(Memo *memo, word from, word to) {
 // ---- captures shared by the scope (10.5) ----
 // A value a `spawn` captures is not copied when its type holds no channel's
 // end and no function: the scope shares its blocks with its tasks. A shared
-// block's count word is SHARED: a task that is not the scope's own counts
-// nothing on it, so no two threads count it; the scope's task keeps the count
-// in the scope's table. Nothing changes a shared block where it is (it is not
-// held once), and the scope holds each shared value once more, so none is
-// freed while a task may read it. The scope's end puts the counts back.
+// block's count word is the scope's mark, SHARED or below, its own: a task with
+// no open scope of that mark counts nothing on it, so no two threads count it;
+// the scope's task keeps the count it had in a list, and the holders it takes or
+// lets go of since in a table. The count word is written when the block is
+// marked, before any task can reach it, and when the scope ends, after its tasks
+// have. Nothing changes a shared block where it is (it is not held once), and
+// the scope holds each shared value once more, so none is freed while a task may
+// read it. The scope's end puts the counts back.
 
-static size_t shared_slot(Scope *scope, word block) {
-  size_t at = ((uintptr_t)block >> 3) * 0x9E3779B97F4A7C15ull >> 20 & (scope->shared_room - 1);
-  while (scope->shared[at].block && scope->shared[at].block != block) at = (at + 1) & (scope->shared_room - 1);
-  return at;
-}
+// The count words the scopes' shared blocks were given, each scope its own.
+static word share_marks_given;
 
-static void shared_add(Scope *scope, word block, word count) {
-  if (scope->shared_count * 2 >= scope->shared_room) {
-    SharedBlock *old = scope->shared;
-    size_t old_room = scope->shared_room;
-    scope->shared_room = old_room ? old_room * 2 : 16;
-    scope->shared = calloc(scope->shared_room, sizeof *scope->shared);
-    for (size_t at = 0; at < old_room; at++) {
-      if (old[at].block) scope->shared[shared_slot(scope, old[at].block)] = old[at];
-    }
-    free(old);
+// Marks a block shared by the scope, which keeps the count it had.
+static void shared_add(Scope *scope, word block) {
+  if (scope->shared_count == scope->shared_room) {
+    scope->shared_room = scope->shared_room ? scope->shared_room * 2 : 256;
+    scope->shared = realloc(scope->shared, scope->shared_room * sizeof *scope->shared);
+    if (!scope->shared) out_of_memory();
   }
-  size_t at = shared_slot(scope, block);
-  scope->shared[at].block = block;
-  scope->shared[at].count = count;
-  scope->shared_count++;
+  scope->shared[scope->shared_count++] = (SharedBlock){block, ((word *)block)[-1]};
+  ((word *)block)[-1] = scope->share_mark;
 }
 
-// The entry of a shared block in a scope the running task has open, or NULL: the task is not the one that counts it.
-static SharedBlock *shared_entry(word block) {
+// The open scope of the running task that shares a block, or NULL: the task is not the one that counts it.
+static Scope *sharing_scope(word block) {
   Task *me = me_now();
+  word mark = ((word *)block)[-1];
   for (Scope *scope = me ? me->scopes : NULL; scope; scope = scope->outer) {
-    if (!scope->shared_room) continue;
-    size_t at = shared_slot(scope, block);
-    if (scope->shared[at].block) return &scope->shared[at];
+    if (scope->share_mark == mark) return scope;
   }
   return NULL;
 }
 
+static size_t change_slot(Scope *scope, word block) {
+  size_t at = ((uintptr_t)block >> 3) * 0x9E3779B97F4A7C15ull >> 20 & (scope->changes_room - 1);
+  while (scope->changes[at].block && scope->changes[at].block != block) at = (at + 1) & (scope->changes_room - 1);
+  return at;
+}
+
 // One holder more or fewer of a shared block: counted when the running task is the scope's own, nothing otherwise.
 static void shared_count(word value, word change) {
-  SharedBlock *entry = shared_entry(value);
-  if (entry && entry->count + change > 0) entry->count += change;
+  Scope *scope = sharing_scope(value);
+  if (!scope) return;
+  if (scope->changes_count * 2 >= scope->changes_room) {
+    SharedBlock *old = scope->changes;
+    size_t old_room = scope->changes_room;
+    scope->changes_room = old_room ? old_room * 2 : 64;
+    scope->changes = calloc(scope->changes_room, sizeof *scope->changes);
+    if (!scope->changes) out_of_memory();
+    for (size_t at = 0; at < old_room; at++) {
+      if (old[at].block) scope->changes[change_slot(scope, old[at].block)] = old[at];
+    }
+    free(old);
+  }
+  size_t at = change_slot(scope, value);
+  if (!scope->changes[at].block) {
+    scope->changes[at].block = value;
+    scope->changes_count++;
+  }
+  scope->changes[at].count += change;
 }
 
 // The copy routine `routine` of a capture's type run on the capture, whose release routine is `release`: inside a
@@ -1347,13 +1367,16 @@ word strata_share(word value, word routine, word release) {
     ((word (*)(word))routine)(value);
     return value;
   }
-  int was_shared = !is_block(value) || ((word *)value)[-1] == SHARED || ((word *)value)[-1] == IMMORTAL;
+  int was_shared = !is_block(value) || IS_SHARED(((word *)value)[-1]) || ((word *)value)[-1] == IMMORTAL;
+  Scope *scope = n->share_scope;
+  if (!scope->share_mark) scope->share_mark = SHARED - (word)__atomic_fetch_add(&share_marks_given, 1, __ATOMIC_RELAXED);
+  size_t first = scope->shared_count;
   n->sharing = 1;
   ((word (*)(word))routine)(value);
   n->sharing = 0;
-  if (!was_shared && ((word *)value)[-1] == SHARED) {
-    Scope *scope = n->share_scope;
-    scope->shared[shared_slot(scope, value)].count++;
+  if (!was_shared && scope->shared_count > first) {
+    // the first block marked is the value's own
+    scope->shared[first].count++;
     if (scope->root_count == scope->root_room) {
       scope->root_room = scope->root_room ? scope->root_room * 2 : 8;
       scope->roots = realloc(scope->roots, scope->root_room * sizeof *scope->roots);
@@ -1366,16 +1389,21 @@ word strata_share(word value, word routine, word release) {
 // A scope's end: its shared blocks get their counts back, and the scope lets go of each value it held for its tasks.
 static void shared_restore(Scope *scope, int let_go) {
   if (let_go) {
-    for (size_t at = 0; at < scope->shared_room; at++) {
-      if (scope->shared[at].block) ((word *)scope->shared[at].block)[-1] = scope->shared[at].count;
+    for (size_t at = 0; at < scope->shared_count; at++) ((word *)scope->shared[at].block)[-1] = scope->shared[at].count;
+    for (size_t at = 0; at < scope->changes_room; at++) {
+      word *block = (word *)scope->changes[at].block;
+      // the scope held each value it shared, and a block it shares holds what it reaches: none was let go of by all
+      if (block) block[-1] = block[-1] + scope->changes[at].count > 0 ? block[-1] + scope->changes[at].count : 1;
     }
     for (size_t at = 0; at < scope->root_count; at++) drop_by(scope->roots[at].value, scope->roots[at].release);
   }
   free(scope->shared);
+  free(scope->changes);
   free(scope->roots);
-  scope->shared = NULL;
+  scope->shared = scope->changes = NULL;
   scope->roots = NULL;
-  scope->shared_room = scope->shared_count = scope->root_room = scope->root_count = 0;
+  scope->shared_room = scope->shared_count = scope->changes_room = scope->changes_count = scope->root_room = scope->root_count = 0;
+  scope->share_mark = 0;
 }
 
 // Whether an address lies in the program's own file as loaded: a static block's, never one a heap made.
@@ -1395,27 +1423,36 @@ static int in_program_image(word value) {
 }
 #endif
 
+// Notes a block a scope shares, which a word of a surveyed value holds: the awaiter counts that holder (`handed_join`).
+static void survey_shared_note(Now *n, word value) {
+  if (n->survey_shared_count == n->survey_shared_room) {
+    n->survey_shared_room = n->survey_shared_room ? n->survey_shared_room * 2 : 64;
+    n->survey_shared = realloc(n->survey_shared, n->survey_shared_room * sizeof *n->survey_shared);
+    if (!n->survey_shared) out_of_memory();
+  }
+  n->survey_shared[n->survey_shared_count++] = value;
+}
+
 // A step of a survey: a block the value holds is counted once, and gone into; it must be counted by the running task, at the depth 0. A static or frozen block is left as it is, as a copy leaves it. A block a scope shares is noted for each word that holds it: the awaiter counts those holders (`handed_join`).
 static word survey_step(Now *n, word value) {
   word *block = (word *)value;
   if (block[-1] == IMMORTAL && (in_program_image(value) || DEPTH_OF(block[-2]) == 0)) return 0;
-  if (block[-1] == SHARED) {
-    if (n->survey_shared_count == n->survey_shared_room) {
-      n->survey_shared_room = n->survey_shared_room ? n->survey_shared_room * 2 : 64;
-      n->survey_shared = realloc(n->survey_shared, n->survey_shared_room * sizeof *n->survey_shared);
-      if (!n->survey_shared) out_of_memory();
-    }
-    n->survey_shared[n->survey_shared_count++] = value;
+  if (IS_SHARED(block[-1])) {
+    survey_shared_note(n, value);
     return 0;
   }
   if (block[-1] <= 0 || DEPTH_OF(block[-2]) != 0) {
     n->survey_failed = 1;
     return 0;
   }
-  Memo *memo = n->copy_memo;
-  if (memo->room && memo->from[memo_slot(memo, value)]) return 0;
-  memo_add(memo, value, value);
-  n->survey_blocks++;
+  if (block[-2] & SURVEYED) return 0;
+  block[-2] |= SURVEYED;
+  if (n->survey_blocks == n->survey_reached_room) {
+    n->survey_reached_room = n->survey_reached_room ? n->survey_reached_room * 2 : 1024;
+    n->survey_reached = realloc(n->survey_reached, n->survey_reached_room * sizeof *n->survey_reached);
+    if (!n->survey_reached) out_of_memory();
+  }
+  n->survey_reached[n->survey_blocks++] = value;
   n->survey_words += (size_t)(block[-2] & SIZE_MASK) + 2;
   n->survey_last = value;
   return value;
@@ -1432,23 +1469,89 @@ static void survey_owned(Now *n, word held) {
   n->survey_owned[n->survey_owned_count++] = held;
 }
 
+// A heap's memory, given away: its chunks, its blocks apart, its free blocks of each size.
+typedef struct Handed {
+  word *chunks, *last_chunk;
+  Links *first, *last;
+  word *free_first[SIZE_CLASSES], *free_last[SIZE_CLASSES];
+  size_t heap_words;
+  word *shared;  // the scope-shared blocks the value holds, once for each holder
+  size_t shared_count;
+} Handed;
+
+// A step of a compacting copy, which surveys as it goes (as `survey_step`): a block of the heap at the depth 0 is
+// copied once, a small one into the chunk, a large one with memory of its own, and gone into; a block reached again is
+// held once more by its copy. A static or frozen block is left as it is; a block a scope shares is left as it is and
+// noted for each word that holds it.
+static word compact_step(Now *n, word value) {
+  word *block = (word *)value;
+  if (block[-1] == IMMORTAL && (in_program_image(value) || DEPTH_OF(block[-2]) == 0)) return 0;
+  if (IS_SHARED(block[-1])) {
+    survey_shared_note(n, value);
+    return 0;
+  }
+  if (block[-2] & SURVEYED) {
+    word *found = (word *)block[-1];
+    found[-1]++;
+    n->copy_answer = (word)found;
+    return 0;
+  }
+  size_t size = (size_t)(block[-2] & SIZE_MASK);
+  if (block[-1] <= 0 || DEPTH_OF(block[-2]) != 0 || (size < SIZE_CLASSES && (size_t)(n->compact_end - n->compact_at) < size + 2)) {
+    n->survey_failed = 1;
+    return 0;
+  }
+  Handed *handed = n->compact_to;
+  word *copy;
+  if (size < SIZE_CLASSES) {
+    copy = n->compact_at + 2;
+    n->compact_at += size + 2;
+    copy[-2] = (word)size;
+  } else {
+    word *whole = calloc(size + 4, 8);
+    if (!whole) out_of_memory();
+    Links *links = (Links *)whole;
+    links->before = handed->last;
+    links->after = NULL;
+    if (handed->last) handed->last->after = links;
+    else handed->first = links;
+    handed->last = links;
+    copy = whole + 4;
+    copy[-2] = (word)size | APART;
+  }
+  if (2 * n->survey_blocks + 2 > n->survey_reached_room) {
+    n->survey_reached_room = n->survey_reached_room ? n->survey_reached_room * 2 : 1024;
+    n->survey_reached = realloc(n->survey_reached, n->survey_reached_room * sizeof *n->survey_reached);
+    if (!n->survey_reached) out_of_memory();
+  }
+  n->survey_reached[2 * n->survey_blocks] = value;
+  n->survey_reached[2 * n->survey_blocks + 1] = block[-1];
+  n->survey_blocks++;
+  n->survey_words += size + 2;
+  copy[-1] = 1;
+  memcpy(copy, block, size * 8);
+  block[-2] |= SURVEYED;
+  block[-1] = (word)copy;
+  return (word)copy;
+}
+
 word strata_copy_start(word value) {
   Now *n = now();
   n->copy_answer = value;
   if (!is_block(value)) return 0;
   if (n->surveying) return survey_step(n, value);
+  if (n->compact_to) return compact_step(n, value);
   word *block = (word *)value;
   // a never-counted block is static or frozen, and not copied, or an arena's (its depth not 0), and copied
   if (block[-1] == IMMORTAL && (in_program_image(value) || (DEPTH_OF(block[-2]) == 0 && !(n->copy_thaw && (block[-2] & FROZEN))))) return 0;
   if (n->sharing) {
     // a capture shared by its scope is not copied: its blocks are marked, and counted in the scope's table from here
-    if (block[-1] == SHARED) return 0;
+    if (IS_SHARED(block[-1])) return 0;
     if (block[-1] <= 0) freed_block_used(value);
-    shared_add(n->share_scope, value, block[-1]);
-    block[-1] = SHARED;
+    shared_add(n->share_scope, value);
     return value;
   }
-  if (block[-1] <= 0 && block[-1] != SHARED && block[-1] != IMMORTAL) freed_block_used(value);
+  if (block[-1] <= 0 && !IS_SHARED(block[-1]) && block[-1] != IMMORTAL) freed_block_used(value);
   Memo *memo = n->copy_memo;
   if (memo && memo->room) {
     size_t slot = memo_slot(memo, value);
@@ -1498,6 +1601,10 @@ word strata_move_leaf(word value) {
     survey_owned(n, value);
     return value;
   }
+  if (n->compact_to) {
+    n->survey_failed = 1;
+    return value;
+  }
   if (!is_block(value) || n->copy_frozen || poisoning || listing_leaks) return strata_copy_leaf(value);
   word *block = (word *)value;
   if (!(block[-2] & APART) || block[-1] != 1) return strata_copy_leaf(value);
@@ -1538,9 +1645,6 @@ word strata_copy_closure(word value) {
 static int heap_is_value(Heap *heap, word value, word copy) {
   if (heap->aside_count || heap->depth != 0) return 0;
   Now *n = now();
-  Memo memo = {0};
-  Memo *outer_memo = n->copy_memo;
-  n->copy_memo = &memo;
   n->surveying = 1;
   n->survey_failed = 0;
   n->survey_blocks = n->survey_words = 0;
@@ -1548,22 +1652,10 @@ static int heap_is_value(Heap *heap, word value, word copy) {
   n->survey_shared_count = 0;
   ((word (*)(word))copy)(value);
   n->surveying = 0;
-  n->copy_memo = outer_memo;
-  free(memo.from);
-  free(memo.to);
+  for (size_t at = 0; at < n->survey_blocks; at++) ((word *)n->survey_reached[at])[-2] &= ~SURVEYED;
   for (size_t at = 0; at < n->survey_owned_count; at += 2) ((word *)n->survey_owned[at])[1] = n->survey_owned[at + 1];
   return !n->survey_failed && n->survey_blocks == heap->live_blocks && n->survey_words == heap->live_words;
 }
-
-// A heap's memory, given away: its chunks, its blocks apart, its free blocks of each size.
-typedef struct Handed {
-  word *chunks, *last_chunk;
-  Links *first, *last;
-  word *free_first[SIZE_CLASSES], *free_last[SIZE_CLASSES];
-  size_t heap_words;
-  word *shared;  // the scope-shared blocks the value holds, once for each holder
-  size_t shared_count;
-} Handed;
 
 // Takes a heap's memory into a message, which its live blocks and words are counted in; the heap is left empty.
 static Handed *heap_handed(Heap *heap, Message *message) {
@@ -1602,7 +1694,7 @@ static Handed *heap_handed(Heap *heap, Message *message) {
 static int handed_joinable(Heap *heap, Handed *handed) {
   if (heap->depth != 0) return 0;
   for (size_t at = 0; at < handed->shared_count; at++) {
-    if (!shared_entry(handed->shared[at])) return 0;
+    if (!sharing_scope(handed->shared[at])) return 0;
   }
   return 1;
 }
@@ -1662,11 +1754,70 @@ static void handed_free(Handed *handed) {
 
 static Message message_of(word value, word copy, const char *what);
 
+// Whether `value` is all `heap` holds, as `heap_is_value` says, found by copying it with its type's routine `copy`
+// into one chunk with no free block between its blocks: then the copy is the message, given away as a heap's memory
+// is, and the heap holds nothing live from here (its memory goes back when it ends). Else the heap is as it was.
+static int heap_compacted(Heap *heap, word value, word copy, Message *message) {
+  if (heap->aside_count || heap->depth != 0) return 0;
+  Now *n = now();
+  Handed *handed = calloc(1, sizeof *handed);
+  if (!handed) out_of_memory();
+  // the live words hold every block's; the large ones take memory of their own and leave the chunk's end unused
+  word *chunk = calloc(heap->live_words + 1, 8);
+  if (!chunk) out_of_memory();
+  handed->chunks = handed->last_chunk = chunk;
+  handed->heap_words = heap->live_words + 1;
+  n->compact_to = handed;
+  n->compact_at = chunk + 1;
+  n->compact_end = chunk + 1 + heap->live_words;
+  n->survey_failed = 0;
+  n->survey_blocks = n->survey_words = 0;
+  n->survey_shared_count = 0;
+  word root = ((word (*)(word))copy)(value);
+  n->compact_to = NULL;
+  if (n->survey_failed || n->survey_blocks != heap->live_blocks || n->survey_words != heap->live_words) {
+    for (size_t at = 0; at < n->survey_blocks; at++) {
+      word *block = (word *)n->survey_reached[2 * at];
+      block[-1] = n->survey_reached[2 * at + 1];
+      block[-2] &= ~SURVEYED;
+    }
+    handed_free(handed);
+    return 0;
+  }
+  if (n->survey_shared_count) {
+    handed->shared = malloc(n->survey_shared_count * sizeof *handed->shared);
+    if (!handed->shared) out_of_memory();
+    memcpy(handed->shared, n->survey_shared, n->survey_shared_count * sizeof *handed->shared);
+    handed->shared_count = n->survey_shared_count;
+  }
+  *message = (Message){0};
+  message->root = root;
+  message->handed = handed;
+  message->blocks = heap->live_blocks;
+  message->words = heap->live_words;
+  heap->live_blocks = heap->live_words = 0;
+  return 1;
+}
+
+// Whether a task's heap is worth compacting before it is given away with its value: the words its chunks used are
+// more than half as many again as the live ones, and the free blocks among them would stay with the awaiter's heap.
+static int heap_worth_compacting(Heap *heap) {
+  size_t used = heap->heap_words - (size_t)(heap->chunk_end - heap->chunk_at);
+  return 2 * used > 3 * heap->live_words;
+}
+
 // The value a task ends with, as the message its awaiter takes, the task holding it no more: the task's heap itself
-// when the value is all the heap holds, else a copy.
+// when the value is all the heap holds (compacted first when the heap is mostly free blocks), else a copy.
 static Message task_value_message(Task *me, word value) {
   Now *n = now();
-  if (me->result_copy && n->heap == me->heap && !listing_leaks && heap_is_value(me->heap, value, me->result_copy)) {
+  int movable = me->result_copy && n->heap == me->heap && !listing_leaks;
+  if (movable && !poisoning && heap_worth_compacting(me->heap)) {
+    Message message;
+    if (heap_compacted(me->heap, value, me->result_copy, &message)) {
+      if (copies_on) copy_note("the end of a task", me->result_copy, message.words * 8, 0);
+      return message;
+    }
+  } else if (movable && heap_is_value(me->heap, value, me->result_copy)) {
     Message message = {0};
     message.root = value;
     message.handed = heap_handed(me->heap, &message);
@@ -1924,7 +2075,7 @@ word strata_resource_drop(word value) {
 
 // The copy routine of an end: the copy is another holder, which the task that takes the message gets.
 word strata_resource_copy(word value) {
-  if (now()->surveying) {
+  if (now()->surveying || now()->compact_to) {
     // a channel's end is closed at its task's end: it never goes with a heap
     now()->survey_failed = 1;
     return value;

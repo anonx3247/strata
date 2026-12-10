@@ -94,6 +94,13 @@ typedef struct {
   // a survey of a value by its copy routine (`heap_is_value`, tasks.c): it copies nothing
   int surveying, survey_failed;
   size_t survey_blocks, survey_words;
+  word *survey_reached;  // the blocks the survey went into, marked `SURVEYED` until it ends
+  size_t survey_reached_room;
+  // a copy of a value that is all its heap holds into one chunk (`heap_compacted`, tasks.c), which surveys it as it
+  // goes: each block it went into is marked `SURVEYED`, its count word the address of its copy, and its count kept
+  // in `survey_reached` beside it, to put back when the copy is given up
+  struct Handed *compact_to;
+  word *compact_at, *compact_end;
   word survey_last;  // the block the survey went into last
   word *survey_owned;  // pairs of a block and its word 1, to put back
   size_t survey_owned_count, survey_owned_room;
@@ -394,14 +401,19 @@ static void list_sites(void) {
 #define CHUNK_WORDS ((size_t)1 << 20)
 #define IMMORTAL ((word)-1)
 #define FREED ((word)-2)
-// The count of a block a scope shares with its tasks (10.5): the tasks read it and count nothing; its own task counts it in the scope's table (tasks.c).
+// The count words of blocks a scope shares with its tasks (10.5) are SHARED and below, one for each scope: the tasks
+// read such a block and count nothing; the scope's own task counts it in the scope's table (tasks.c).
 #define SHARED ((word)-3)
+#define IS_SHARED(count) ((count) <= SHARED)
 #define POISON ((word)0xDEADBEEFDEADBEE0ull)
 #define BLOCK_LIMIT ((uint64_t)1 << 20)
 #define SIZE_MASK (((word)1 << 40) - 1)
 #define APART ((word)1 << 62)
 // A block of a frozen region (its count is IMMORTAL, as a static block's is).
 #define FROZEN ((word)1 << 61)
+// A block a survey went into (`heap_is_value`, tasks.c), marked only while the survey runs; or one a compacting copy
+// went into, whose heap is given back once the copy is made (`heap_compacted`).
+#define SURVEYED ((word)((uint64_t)1 << 63))
 #define DEPTH_SHIFT 48
 #define DEPTH_OF(header) (((header) >> DEPTH_SHIFT) & 0xFF)
 
@@ -738,7 +750,7 @@ void strata_dup(word value) {
   if (!is_block(value)) return;
   word *count = (word *)value - 1;
   if (*count > 0) ++*count;
-  else if (*count == SHARED) shared_count(value, 1);
+  else if (IS_SHARED(*count)) shared_count(value, 1);
   else if (*count != IMMORTAL) freed_block_used(value);
 }
 
@@ -751,7 +763,7 @@ word strata_release(word value) {
     return 0;
   }
   if (*count == 1) return 1;
-  if (*count == SHARED) shared_count(value, -1);
+  if (IS_SHARED(*count)) shared_count(value, -1);
   else if (*count != IMMORTAL) freed_block_used(value);
   return 0;
 }
