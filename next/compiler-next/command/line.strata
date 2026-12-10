@@ -390,7 +390,6 @@ pub fn load_dependencies(
   options: Options,
   cap disk: Files,
   cap process: Process,
-  settle: Bool = false,
 ) -> Dependencies ! []Report {
   core_folder := options.core or {
     process.variable("NEXT_CORE") or "next/core"
@@ -400,7 +399,6 @@ pub fn load_dependencies(
     name: "core",
     dependencies: [],
     cap disk,
-    settle,
   )!
   mut sources := [core.source]
   mut packages := [core.package]
@@ -417,7 +415,6 @@ pub fn load_dependencies(
       name: "std",
       dependencies: packages,
       cap disk,
-      settle,
     )!
     mut sources.push(std_package.source)
     mut packages.push(std_package.package)
@@ -438,7 +435,6 @@ pub fn load_dependencies(
     mut files,
     cap disk,
     cap process,
-    settle,
   )!
   Dependencies { sources, packages, direct: given + direct, files }
 }
@@ -456,7 +452,6 @@ fn load_listed(
   mut files: []PackageFiles,
   cap disk: Files,
   cap process: Process,
-  settle: Bool = false,
 ) -> []Package ! []Report {
   file := folder + "/strata.toml"
   toml := match disk.read(file) {
@@ -592,14 +587,12 @@ fn load_listed(
           mut files,
           cap disk,
           cap process,
-          settle,
         )!
         made := load_package(
           folder: folder_,
           name: None,
           dependencies: given + theirs,
           cap disk,
-          settle,
         )!
         if made.package.name != dependency.name {
           return Err(
@@ -676,7 +669,6 @@ pub fn load_around(
   options: Options,
   cap disk: Files,
   cap process: Process,
-  settle: Bool = false,
 ) -> Around ! []Report {
   core_folder := options.core or {
     process.variable("NEXT_CORE") or "next/core"
@@ -693,11 +685,10 @@ pub fn load_around(
       name: "core",
       dependencies: [],
       cap disk,
-      settle,
     )!
     return Around { name: "std", packages: [core.package], dependencies: None }
   }
-  dependencies := load_dependencies(options, cap disk, cap process, settle)!
+  dependencies := load_dependencies(options, cap disk, cap process)!
   Around {
     name: None,
     packages: dependencies.direct,
@@ -718,23 +709,19 @@ pub fn without_slash(_path: String) -> String {
   }
 }
 
-/// Core and std, then the program's package against them. With `settle`
-/// (the default) every id is settled by its name, as the proof cache that
-/// `verify` writes and `build`, `run` and `test` read needs.
+/// Core and std, then the program's package against them.
 pub fn load(
   options: Options,
   cap disk: Files,
   cap process: Process,
-  settle: Bool = true,
 ) -> LoadedProgram ! []Report {
-  around := load_around(options, cap disk, cap process, settle)!
+  around := load_around(options, cap disk, cap process)!
   if around.name is Some(_) {
     program := load_current(
       folder: options.folder,
       name: around.name,
       dependencies: around.packages,
       cap disk,
-      settle,
     )!
     return LoadedProgram {
       sources: [program.loaded.source],
@@ -743,14 +730,13 @@ pub fn load(
     }
   }
   dependencies := around.dependencies or {
-    load_dependencies(options, cap disk, cap process, settle)!
+    load_dependencies(options, cap disk, cap process)!
   }
   program := load_current(
     folder: options.folder,
     name: None,
     dependencies: dependencies.direct,
     cap disk,
-    settle,
   )!
   LoadedProgram {
     sources: dependencies.sources + [program.loaded.source],
