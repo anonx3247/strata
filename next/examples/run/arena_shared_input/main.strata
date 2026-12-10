@@ -1,0 +1,25 @@
+//! An arena whose result holds one block of its input twice (SPEC.md 10.3): the result is copied out deep, a block reached twice copied once and held by both places.
+
+use std.io.Console
+
+type Node = { name: String, parts: []Node }
+
+fn kept(context: []Node, at: usize) -> []Node {
+  arena (context, at) {
+    mut kept: []Node = []
+    for node in context {
+      mut kept.push(node)
+    }
+    kept
+  }
+}
+
+fn main(cap console: Console) {
+  leaf := Node { name: "l" + "eaf", parts: [] }
+  context := [Node { name: "a" + "b", parts: [leaf, leaf] }, leaf]
+  mut total: usize = 0
+  for at in 0..5 {
+    total += kept(context, at).len()
+  }
+  console.print(f"{total} {context.len()}")
+}
