@@ -1,0 +1,67 @@
+//! Records held in place whose fields hold blocks (SPEC.md 10.2): a record of at most four words whose fields are texts, lists, records in blocks or plain scalars has no block of its own. Each holder of it holds each block its fields hold: copied, changed in place, kept in a field of a block, read in a pattern, and boxed where a list or a function holds it.
+
+use std.io.Console
+
+type Person = { name: String, age: u8, tags: []String }
+
+type Team = { lead: Person, size: s64 }
+
+type Pair = ([]u8) where it.len() == 2
+
+type Hashes = { first: Pair, second: Pair }
+
+fn hashes(n: u8) -> Hashes {
+  first: Pair = [n, n]
+  Hashes { first, second: [first[0] + 1, n] }
+}
+
+type Pet = { name: String, legs: s64 }
+
+type Box = {
+  label: String,
+  team: Team,
+  notes: []String,
+  more: []Int,
+  extra: []Int,
+}
+
+fn renamed(_person: Person, name: String) -> Person {
+  Person { ..._person, name }
+}
+
+fn grow(mut _person: Person, tag: String) {
+  mut _person.tags.push(tag)
+}
+
+fn main(cap console: Console) {
+  mut ada := Person { name: "Ada", age: 36, tags: ["math"] }
+  copy := ada
+  grow(mut ada, tag: "engines")
+  ada.name += " Lovelace"
+  console.print(f"{ada} {copy}")
+  other := renamed(ada, name: "Grace")
+  console.print(f"{other.name} {other.tags.len()} {ada == other}")
+  mut team := Team { lead: ada, size: 2 }
+  mut team.lead.tags.push("poetry")
+  team.lead = copy
+  console.print(f"{team} {ada.tags}")
+  box := Box { label: "b", team, notes: ["x"], more: [1], extra: [] }
+  console.print(f"{box.team.lead.name} {box.notes}")
+  pets := [Pet { name: "cat", legs: 4 }, Pet { name: "bird", legs: 2 }]
+  console.print(f"{pets.len()} {pets[1].name}")
+  match team {
+    { lead: { name, .. }, size } => console.print(f"{name} {size}"),
+  }
+  pet := Pet { name: "dog", legs: 4 }
+  shout := () -> pet.name + "!"
+  console.print(shout())
+  mut kept := Person { name: "", age: 0, tags: [] }
+  for step in 0..3 {
+    mut tags := kept.tags
+    mut tags.push(f"{step}")
+    kept = Person { name: kept.name + f"{step}", age: kept.age + 1, tags }
+  }
+  console.print(f"{kept}")
+  found := hashes(n: 3)
+  console.print(f"{found.first} {found.second}")
+}

@@ -1,0 +1,327 @@
+//! Counts of aggregates spread over their words: after counting, a count operation on a counted aggregate becomes the same operation on each counted word it holds (the program's `aggregate_parts`), and the values the counting pass took for words take the types of what they stand for.
+
+use backend.mir.{
+  Program,
+  Routine,
+  BasicBlock,
+  Instruction,
+  Operation,
+  ValueIndex,
+  ValueType,
+  CountedWord,
+  Kind,
+  Counted,
+  Plain,
+  Word,
+  Nothing,
+  Assemble,
+  ExtractWord,
+  SwapSlot,
+  ReadSlot,
+  Move,
+  Same,
+  Dup,
+  TakeOut,
+  Drop,
+  Retain,
+  Release,
+  value_kind,
+  slot_type,
+  is_aggregate,
+  words_held,
+}
+
+/// A program whose count operations on aggregates are spread over their counted words: no count operation is left on an aggregate.
+pub fn spread_aggregate_counts(program: Program) -> Program {
+  if program.aggregate_parts.len() == 0 {
+    return program
+  }
+  mut spread := program
+  spread.functions = [spread_routine(
+    parts: program.aggregate_parts,
+    routine,
+    spreads: true,
+  ) for routine in program.functions]
+  spread
+}
+
+/// A counted program whose values the counting pass took for words have the types of what they stand for: a `Same`, a `Move`, a slot's value read or swapped, and the empty value a slot holding an aggregate is left with. Its counts are unchanged.
+pub fn typed_after_counting(program: Program) -> Program {
+  if program.aggregate_parts.len() == 0 {
+    return program
+  }
+  mut typed := program
+  typed.functions = [spread_routine(
+    parts: program.aggregate_parts,
+    routine,
+    spreads: false,
+  ) for routine in program.functions]
+  typed
+}
+
+/// The words of the aggregates of a routine's values whose kind or release names them.
+fn words_of_kind(
+  _kind: Kind,
+  parts: Dict[String, []CountedWord],
+) -> []CountedWord {
+  match _kind {
+    Counted { release } => parts.get(release) or [],
+    Plain => [],
+  }
+}
+
+/// The types of a routine's values: its parameters', then what each instruction gives.
+fn value_types(routine: Routine) -> Dict[ValueIndex, ValueType] {
+  mut types: Dict[ValueIndex, ValueType] = Dict {}
+  mut position: usize = 0
+  for parameter in routine.parameters {
+    mut types.insert(key: ValueIndex(position), value: parameter)
+    position += 1
+  }
+  for block in routine.blocks {
+    for instruction in block.instructions {
+      mut types.insert(key: instruction.defines, value: instruction.gives)
+    }
+  }
+  types
+}
+
+/// Whether an operation changes counts: the operations spreading turns into one per counted word.
+fn is_count_operation(_operation: Operation) -> Bool {
+  match _operation {
+    Dup(_) | Retain(_) | Drop { .. } | Release { .. } | TakeOut { .. } => true,
+    _ => false,
+  }
+}
+
+/// The type of a value by `types`; a word when absent.
+fn type_in(types: Dict[ValueIndex, ValueType], value: ValueIndex) -> ValueType {
+  types.get(value) or Word
+}
+
+/// One routine with its values typed (`typed_after_counting`) and, when `spreads`, its aggregates' counts spread over their words.
+fn spread_routine(
+  parts: Dict[String, []CountedWord],
+  routine: Routine,
+  spreads: Bool,
+) -> Routine {
+  mut types := value_types(routine)
+  mut values := routine.values
+  mut blocks: []BasicBlock = []
+  for block in routine.blocks {
+    mut instructions: []Instruction = []
+    for instruction in block.instructions {
+      spread_instruction(
+        parts,
+        routine,
+        instruction,
+        spreads,
+        mut types,
+        mut values,
+        mut instructions,
+      )
+    }
+    mut blocks.push(BasicBlock { instructions, end: block.end })
+  }
+  mut spread := routine
+  spread.blocks = blocks
+  spread.values = values
+  spread.value_kinds = word_kinds(parts, routine, spread)
+  spread
+}
+
+/// The kinds of a spread routine's values: the routine's own, and for each word read out of a counted aggregate by the spreading, the kind its release gives.
+fn word_kinds(
+  parts: Dict[String, []CountedWord],
+  routine, spread: Routine,
+) -> []Kind {
+  mut kinds: Dict[ValueIndex, Kind] = Dict {}
+  for block in spread.blocks {
+    for instruction in block.instructions {
+      if instruction.defines.value >= routine.values {
+        match instruction.operation {
+          ExtractWord { aggregate, word } => {
+            for part in words_of_kind(
+              value_kind(routine, value: aggregate),
+              parts,
+            ) {
+              if part.word == word {
+                mut kinds.insert(
+                  key: instruction.defines,
+                  value: Counted { release: part.release },
+                )
+              }
+            }
+          },
+          _ => {},
+        }
+      }
+    }
+  }
+  [kinds.get(ValueIndex(value)) or value_kind(
+    routine,
+    value: value,
+  ) for value in 0..spread.values]
+}
+
+/// Adds an instruction defining a new value; the value.
+fn added(
+  mut values: usize,
+  mut instructions: []Instruction,
+  gives: ValueType,
+  operation: Operation,
+) -> ValueIndex {
+  defines := ValueIndex(values)
+  values += 1
+  mut instructions.push(Instruction { defines, gives, operation })
+  defines
+}
+
+/// Adds `instruction` to `instructions`, or what stands for it once spread: for each counted word of an aggregate, the word read out and the count operation on it.
+fn spread_instruction(
+  parts: Dict[String, []CountedWord],
+  routine: Routine,
+  instruction: Instruction,
+  spreads: Bool,
+  mut types: Dict[ValueIndex, ValueType],
+  mut values: usize,
+  mut instructions: []Instruction,
+) {
+  if !spreads && is_count_operation(instruction.operation) {
+    mut instructions.push(instruction)
+    return
+  }
+  match instruction.operation {
+    Dup(value) => if is_aggregate(type_in(types, value)) {
+      for part in words_of_kind(value_kind(routine, value), parts) {
+        word := added(
+          mut values,
+          mut instructions,
+          gives: Word,
+          operation: ExtractWord { aggregate: value, word: part.word },
+        )
+        _ := added(
+          mut values,
+          mut instructions,
+          gives: Nothing,
+          operation: Dup(word),
+        )
+      }
+      return
+    },
+    Retain(value) => if is_aggregate(type_in(types, value)) {
+      for part in words_of_kind(value_kind(routine, value), parts) {
+        word := added(
+          mut values,
+          mut instructions,
+          gives: Word,
+          operation: ExtractWord { aggregate: value, word: part.word },
+        )
+        _ := added(
+          mut values,
+          mut instructions,
+          gives: Nothing,
+          operation: Retain(word),
+        )
+      }
+      return
+    },
+    Drop { value, release } => if is_aggregate(type_in(types, value)) {
+      for part in parts.get(release) or [] {
+        word := added(
+          mut values,
+          mut instructions,
+          gives: Word,
+          operation: ExtractWord { aggregate: value, word: part.word },
+        )
+        _ := added(
+          mut values,
+          mut instructions,
+          gives: Nothing,
+          operation: Drop { value: word, release: part.release },
+        )
+      }
+      return
+    },
+    Release { value, release } => if is_aggregate(type_in(types, value)) {
+      for part in parts.get(release) or [] {
+        word := added(
+          mut values,
+          mut instructions,
+          gives: Word,
+          operation: ExtractWord { aggregate: value, word: part.word },
+        )
+        _ := added(
+          mut values,
+          mut instructions,
+          gives: Nothing,
+          operation: Release { value: word, release: part.release },
+        )
+      }
+      return
+    },
+    TakeOut { value, block, offset } => if is_aggregate(type_in(types, value)) {
+      for part in words_of_kind(value_kind(routine, value), parts) {
+        word := added(
+          mut values,
+          mut instructions,
+          gives: Word,
+          operation: ExtractWord { aggregate: value, word: part.word },
+        )
+        _ := added(
+          mut values,
+          mut instructions,
+          gives: Nothing,
+          operation: TakeOut { value: word, block, offset: offset + part.word },
+        )
+      }
+      return
+    },
+    Move(value) | Same(value) => {
+      mut moved := instruction
+      moved.gives = type_in(types, value)
+      mut types.insert(key: instruction.defines, value: moved.gives)
+      mut instructions.push(moved)
+      return
+    },
+    ReadSlot(slot) => {
+      held := slot_type(routine, slot)
+      if is_aggregate(held) {
+        mut read := instruction
+        read.gives = held
+        mut types.insert(key: instruction.defines, value: held)
+        mut instructions.push(read)
+        return
+      }
+    },
+    SwapSlot { slot, value } => {
+      held := slot_type(routine, slot)
+      if is_aggregate(held) && type_in(types, value) == Word {
+        zeros := added(
+          mut values,
+          mut instructions,
+          gives: held,
+          operation: Assemble([value for _ in 0..words_held(held)]),
+        )
+        mut instructions.push(
+          Instruction {
+            defines: instruction.defines,
+            gives: held,
+            operation: SwapSlot { slot, value: zeros },
+          },
+        )
+        mut types.insert(key: instruction.defines, value: held)
+        return
+      }
+      if is_aggregate(held) {
+        mut swapped := instruction
+        swapped.gives = held
+        mut types.insert(key: instruction.defines, value: held)
+        mut instructions.push(swapped)
+        return
+      }
+    },
+    _ => {},
+  }
+  mut instructions.push(instruction)
+}

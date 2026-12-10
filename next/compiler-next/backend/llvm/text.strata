@@ -604,7 +604,12 @@ fn instruction_lines(
     Take(value) => {
       put_line(mut out, line: f"  {name} = add i64 {named(value, names)}, 0")
     },
-    Move(value) => {
+    Move(value) => if is_aggregate(instruction.gives) {
+      put_line(
+        mut out,
+        line: f"  {name} = select i1 true, {given} {named(value, names)}, {given} poison",
+      )
+    } else {
       put_line(mut out, line: f"  {name} = add i64 {named(value, names)}, 0")
     },
     Unique { value, copy } => {
@@ -713,7 +718,7 @@ fn function_lines(
     }
     put_line(mut out, line: f"  %s{slot} = alloca {held}, align {alignment}")
     if is_counted(slot_kind(routine: function, slot: slot)) {
-      put_line(mut out, line: f"  store i64 0, ptr %s{slot}")
+      put_line(mut out, line: f"  store {held} zeroinitializer, ptr %s{slot}")
     }
   }
   put_line(mut out, line: "  br label %b0")

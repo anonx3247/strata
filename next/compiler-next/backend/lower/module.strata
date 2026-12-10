@@ -153,6 +153,7 @@ use backend.mir.{
   Assemble,
   ExtractWord,
   InsertWord,
+  CountedWord,
   is_aggregate,
   words_held,
   Bit,
@@ -698,6 +699,13 @@ fn sum_kind(mut l: Lowering, type_: Expression) -> Kind {
       Some(member) => note_tagged(mut l, type_: member),
       None => {},
     }
+    for field in shape.fields {
+      note_several_words(mut l, type_: field.declared, depth: 0)
+    }
+    match shape.payload {
+      Some(payload) => note_several_words(mut l, type_: payload, depth: 0),
+      None => {},
+    }
   }
   match pointer_member(mut l, shapes) {
     Some(shape) => {
@@ -889,7 +897,7 @@ fn find_kind(mut l: Lowering, type_: Expression) -> Kind {
             },
             RecordType { .. } => {
               if inline_record(l, type_) {
-                Plain
+                held_record_kind(mut l, type_)
               } else if is_core(l, type_, module: "collections", name: "Buffer")
                 && !(kind_of(
                   mut l,
@@ -1594,7 +1602,8 @@ fn held_words(
   }
   mut kinds: []IntegerKind? = []
   for field in fields {
-    if !plain_scalar(l, type_: field.declared, depth) {
+    if !plain_scalar(l, type_: field.declared, depth)
+      && !counted_word(l, type_: field.declared) {
       return 0
     }
     plain := without_names(index: l.index, type_: field.declared)
@@ -1613,7 +1622,9 @@ fn held_words(
     }
   }
   words := slot_words(pack_slots(kinds))
-  if fields.len() == 0 || words > inline_limit() {
+  if fields.len() == 0
+    || words > inline_limit()
+    || counted_held(l, type_, depth) > counted_limit() {
     return 0
   }
   words
@@ -1655,9 +1666,155 @@ fn fill_tables(mut l: Lowering) {
   }
 }
 
+/// How many counted words a record held in place holds, its records held in place included, looking at most `inline_depth` records deep.
+fn counted_held(l: Lowering, type_: Expression, depth: usize) -> usize {
+  if depth > inline_depth() {
+    return 0
+  }
+  fields := record_fields(index: l.index, source: l.source, type_) or []
+  mut counted: usize = 0
+  for field in fields {
+    plain := without_names(index: l.index, type_: field.declared)
+    if held_words(l, type_: plain, depth: depth + 1) > 0 {
+      counted += counted_held(l, type_: plain, depth: depth + 1)
+    } else if !plain_scalar(l, type_: field.declared, depth)
+      && counted_word(l, type_: field.declared) {
+      counted += 1
+    }
+  }
+  counted
+}
+
+/// The most counted words a record held in place holds: each copy of it counts each of them, where a block is counted once.
+fn counted_limit() -> usize {
+  4
+}
+
+/// Whether a value of a type is one word that may be the address of a counted block, which a record held in place can hold: a text, an `Int`, a list, a record or tuple held in a block, a sum, a function. Not a channel's end, whose count is the runtime's, nor a type parameter.
+fn counted_word(l: Lowering, type_: Expression) -> Bool {
+  plain := without_names(index: l.index, type_)
+  match plain.form {
+    FunctionType { .. } => {
+      return true
+    },
+    TupleType { elements } => {
+      return elements.len() > 0
+    },
+    _ => {},
+  }
+  key := match head_key(plain) {
+    Some(found) => found,
+    None => {
+      return false
+    },
+  }
+  if integer_name(index: l.index, type_: plain) is Some(_) {
+    return false
+  }
+  if key.module.package == "core" {
+    name := name_of(index: l.index, key)
+    return !["Sender", "Receiver", "Reply", "Owned", "Ptr", "CString"].contains(
+      name,
+    )
+  }
+  match entry_of(index: l.index, key) {
+    Some(TypeEntry { definition, .. }) => match definition.form {
+      TypeDefinition { distinct_: is_distinct, .. } => !is_distinct,
+      _ => false,
+    },
+    Some(MemberEntry { .. }) => true,
+    _ => false,
+  }
+}
+
+/// The prefix of the name a counted aggregate's kind gives in place of a release routine: the program's `aggregate_parts` says which of its words are counted.
+fn aggregate_prefix() -> String {
+  "strata$words:"
+}
+
+/// The kind of the values of a record held in place: plain when it holds no counted word; the kind of its one word when it is one word; else counted as an aggregate, by its words (`aggregate_words`).
+fn held_record_kind(mut l: Lowering, type_: Expression) -> Kind {
+  words := aggregate_words(mut l, type_)
+  if words.len() == 0 {
+    return Plain
+  }
+  if inline_words(l, type_) < 2 {
+    return match words.get(0) {
+      Some(part) => Counted { release: part.release },
+      None => Plain,
+    }
+  }
+  release := aggregate_prefix() + type_key(type_)
+  if released_type(l, release) is None {
+    mut l.released.insert(key: release, value: type_)
+  }
+  Counted { release }
+}
+
+/// The counted words of a record held in place, by their positions among its words, and the release routine of each.
+fn aggregate_words(mut l: Lowering, type_: Expression) -> []CountedWord {
+  fields := record_fields(index: l.index, source: l.source, type_) or []
+  slots := slots_of_fields(l, fields)
+  mut words: []CountedWord = []
+  mut position: usize = 0
+  for field in fields {
+    slot := slots.get(position) or whole_slot(position + 1)
+    if slot.aggregate {
+      inner_type := without_names(index: l.index, type_: field.declared)
+      for inner in aggregate_words(mut l, type_: inner_type) {
+        mut words.push(
+          CountedWord {
+            word: slot.word - 1 + inner.word,
+            release: inner.release,
+          },
+        )
+      }
+    } else {
+      match kind_of(mut l, given: field.declared) {
+        Counted { release } => {
+          mut words.push(CountedWord { word: slot.word - 1, release })
+        },
+        Plain => {},
+      }
+    }
+    position += 1
+  }
+  words
+}
+
+/// The counted words of each counted aggregate the program's kinds name, by the name its kind gives.
+fn aggregate_parts(mut l: Lowering) -> Dict[String, []CountedWord] {
+  mut parts: Dict[String, []CountedWord] = Dict {}
+  mut named: Dict[String, Expression] = Dict {}
+  for (release, type_) in l.earlier.released.items() {
+    mut named.insert(key: release, value: type_)
+  }
+  for (release, type_) in l.released.items() {
+    mut named.insert(key: release, value: type_)
+  }
+  for (release, type_) in named.items() {
+    if release.starts_with(aggregate_prefix()) {
+      mut parts.insert(key: release, value: aggregate_words(mut l, type_))
+    }
+  }
+  parts
+}
+
+/// Whether `release` names a counted aggregate's words rather than a routine: such a record is noted to be held in a block (`note_tagged`) where its value must be one word, as for a copy for another task, an arena's input or a capture.
+fn boxes_aggregate(mut l: Lowering, release: String) -> Bool {
+  if !release.starts_with(aggregate_prefix()) {
+    return false
+  }
+  match released_type(l, release) {
+    Some(type_) => note_tagged(mut l, type_),
+    None => {},
+  }
+  true
+}
+
 /// The most words a record held in place takes; a larger record is a block.
 fn inline_limit() -> usize {
-  4
+  8
 }
 
 /// `own_size_kind` of a field's type as its record gives it, its type parameters already replaced: the bindings of the definition being walked don't apply to it.
@@ -1976,12 +2133,16 @@ fn unwrap(mut f: Frame, whole: ValueIndex, held: Wrapper) -> ValueIndex {
   }
 }
 
-fn read_variable(mut f: Frame, variable: Variable) -> ValueIndex {
+fn read_variable(
+  mut f: Frame,
+  variable: Variable,
+  gives: ValueType = Word,
+) -> ValueIndex {
   match variable {
     SlotVariable { slot } => word(b: mut f.builder, operation: ReadSlot(slot)),
     AddressVariable { slot } => {
       address := word(b: mut f.builder, operation: ReadSlot(slot))
-      word(b: mut f.builder, operation: Load { address, offset: 0 })
+      emit(b: mut f.builder, gives, operation: Load { address, offset: 0 })
     },
   }
 }
@@ -1994,8 +2155,10 @@ fn write_variable(mut f: Frame, variable: Variable, value: ValueIndex) {
     ),
     AddressVariable { slot } => {
       address := word(b: mut f.builder, operation: ReadSlot(slot))
-      _ := word(
+      held := value_type(b: f.builder, value)
+      _ := emit(
         b: mut f.builder,
+        gives: held,
         operation: Replace { address, offset: 0, value },
       )
     },
@@ -4333,6 +4496,28 @@ fn lower_refinement_instance(mut l: Lowering, instance: Instance) {
   match instance.home.top.form {
     TypeDefinition { value, .. } => {
       set_kind(b: mut f.builder, value: 0, kind: kind_read(mut l, type_: value))
+      named := Expression {
+        type_: None,
+        form: Global {
+          key: Key { module: instance.home.module, id: instance.home.top.id },
+        },
+      }
+      subject := if instance.arguments.len() == 0 {
+        named
+      } else {
+        Expression {
+          type_: None,
+          form: TypeApplication {
+            generic: named,
+            arguments: instance.arguments,
+          },
+        }
+      }
+      set_parameter_type(
+        b: mut f.builder,
+        position: 0,
+        type_: machine_type(l, type_: subject),
+      )
     },
     _ => {},
   }
@@ -4427,7 +4612,11 @@ fn conditions_allow(
 fn read_place(mut l: Lowering, mut f: Frame, place: Expression) -> ValueIndex {
   read := match place.form {
     Local { binder } => match f.variables.get(binder) {
-      Some(variable) => read_variable(mut f, variable),
+      Some(variable) => read_variable(
+        mut f,
+        variable,
+        gives: machine_type(l, type_: concrete(l, type_: place.type_)),
+      ),
       None => match bound_integer(l, binder) {
         Some(number) => constant(b: mut f.builder, value: number),
         _ => {
@@ -4655,9 +4844,29 @@ fn unique_block(
       report(mut l, message: "a narrow field holds no block")
       None
     },
-    InRecordValue { .. } => {
-      report(mut l, message: "a field of a record held inline holds no block")
-      None
+    InRecordValue { record, slot } => {
+      whole := read_place(mut l, mut f, place: record)
+      read := load_slot(mut f, address: whole, slot)
+      part := typed(mut l, mut f, value: read, type_: subject)
+      part_slot := kept(mut f, value: part)
+      emptied := with_field(mut f, whole, value: zero, slot)
+      cleared := typed_read(mut l, mut f, value: emptied, type_: record.type_)
+      cleared_slot := kept(mut f, value: cleared)
+      store_place(mut l, mut f, place: record, slot: cleared_slot)
+      nothing := constant(b: mut f.builder, value: 0)
+      former := word(
+        b: mut f.builder,
+        operation: SwapSlot { slot: part_slot, value: nothing },
+      )
+      set_kind(b: mut f.builder, value: former, kind)
+      made := word(b: mut f.builder, operation: Unique { value: former, copy })
+      set_kind(b: mut f.builder, value: made, kind)
+      again := read_place(mut l, mut f, place: record)
+      filled := with_field(mut f, whole: again, value: made, slot)
+      put := typed_read(mut l, mut f, value: filled, type_: record.type_)
+      put_slot := kept(mut f, value: put)
+      store_place(mut l, mut f, place: record, slot: put_slot)
+      made
     },
     NoPlace => None,
   }
@@ -4677,25 +4886,43 @@ fn store_place(
     },
     AtAddress { address, offset } => {
       value := read_slot(mut f, slot)
-      former := word(
+      held := value_type(b: f.builder, value)
+      former := emit(
         b: mut f.builder,
+        gives: held,
         operation: Replace { address, offset, value },
       )
       _ := typed_read(mut l, mut f, value: former, type_: place.type_)
     },
     InPackedWord { address, slot: field } => {
       value := read_slot(mut f, slot)
-      store_packed(mut f, address, slot: field, value)
+      kind := kind_read(mut l, type_: place.type_)
+      store_packed(mut f, address, slot: field, value, kind)
     },
     InRecordValue { record, slot: field } => {
       value := read_slot(mut f, slot)
       whole := read_place(mut l, mut f, place: record)
-      changed := with_field(mut f, whole, value, slot: field)
+      made := with_field(mut f, whole, value, slot: field)
+      changed := typed_read(mut l, mut f, value: made, type_: record.type_)
       changed_slot := kept(mut f, value: changed)
       store_place(mut l, mut f, place: record, slot: changed_slot)
     },
     NoPlace => {},
   }
+}
+
+/// The value that holds nothing in a field's slot: the word 0, or an aggregate of zero words.
+fn empty_slot_value(mut f: Frame, slot: FieldSlot) -> ValueIndex {
+  zero := constant(b: mut f.builder, value: 0)
+  if !slot.aggregate {
+    return zero
+  }
+  words := slot.width / 64
+  emit(
+    b: mut f.builder,
+    gives: Aggregate { words },
+    operation: Assemble([zero for _ in 0..words]),
+  )
 }
 
 /// The value of a record held in place, `whole`, with `value` written in the field at `slot`.
@@ -4752,18 +4979,22 @@ fn with_field(
   )
 }
 
-/// Writes `value` in a narrow slot of the block at `address`, held once, or in the words of a record held in place there.
+/// Writes `value` in a narrow slot of the block at `address`, held once, or in the words of a record held in place there; the record it replaces, of `kind`, is let go of.
 fn store_packed(
   mut f: Frame,
   address: ValueIndex,
   slot: FieldSlot,
   value: ValueIndex,
+  kind: Kind = Plain,
 ) {
   if slot.aggregate {
-    effect(
+    held := value_type(b: f.builder, value)
+    former := emit(
       b: mut f.builder,
-      operation: Store { address, offset: slot.word, value },
+      gives: held,
+      operation: Replace { address, offset: slot.word, value },
     )
+    set_kind(b: mut f.builder, value: former, kind)
     return
   }
   former := word(
@@ -4822,8 +5053,16 @@ fn place_address(
     },
     InRecordValue { record, slot } => {
       whole := read_place(mut l, mut f, place: record)
-      loaded := load_slot(mut f, address: whole, slot)
+      read := load_slot(mut f, address: whole, slot)
+      loaded := typed_read(mut l, mut f, value: read, type_: place.type_)
       lent := kept(mut f, value: loaded)
+      if kind_read(mut l, type_: place.type_) is Counted {
+        zero := empty_slot_value(mut f, slot)
+        made := with_field(mut f, whole, value: zero, slot)
+        cleared := typed_read(mut l, mut f, value: made, type_: record.type_)
+        cleared_slot := kept(mut f, value: cleared)
+        store_place(mut l, mut f, place: record, slot: cleared_slot)
+      }
       mut f.lent_back.push(LentField { place, slot: lent })
       word(b: mut f.builder, operation: SlotAddress(lent))
     },
@@ -6311,6 +6550,12 @@ fn lower_closure(
   mut offset: usize = 4
   for binder in captured {
     kind := f.kinds.get(binder) or Plain
+    match kind {
+      Counted { release } => {
+        _ := boxes_aggregate(mut l, release)
+      },
+      Plain => {},
+    }
     mut kinds.push(kind)
     mut shared.push(match outside {
       Some(mark) => bound_before(f, binder, mark),
@@ -6430,6 +6675,10 @@ fn lower_closure(
 
 /// The name of the routine that copies a value for another task, from its type's release routine: the runtime's for a block that holds no other value, a closure and a channel's end; a generated one for the type the release routine is of.
 fn copy_routine(mut l: Lowering, release: String) -> String {
+  if boxes_aggregate(mut l, release) {
+    declare_foreign(mut l, symbol: "strata_copy_leaf", parameters: 1)
+    return "strata_copy_leaf"
+  }
   if release == "strata_drop" {
     declare_foreign(mut l, symbol: "strata_copy_leaf", parameters: 1)
     return "strata_copy_leaf"
@@ -6478,7 +6727,8 @@ fn walk_routine(mut l: Lowering, release: String, walk: Walk) -> String {
   leaf := walk_step(mut l, walk)
   if release == "strata_drop"
     || release == "strata_drop_closure"
-    || release == "strata_resource_drop" {
+    || release == "strata_resource_drop"
+    || boxes_aggregate(mut l, release) {
     return leaf
   }
   if walk is ReachesWalk {
@@ -6603,10 +6853,11 @@ fn copy_address(mut l: Lowering, mut f: Frame, kind: Kind) -> ValueIndex {
 /// The address of the release routine of the values of a kind, or the word 0 for plain ones.
 fn release_address(mut l: Lowering, mut f: Frame, kind: Kind) -> ValueIndex {
   match kind {
-    Counted { release } => word(
-      b: mut f.builder,
-      operation: FunctionAddress(release),
-    ),
+    Counted { release } => if boxes_aggregate(mut l, release) {
+      constant(b: mut f.builder, value: 0)
+    } else {
+      word(b: mut f.builder, operation: FunctionAddress(release))
+    },
     Plain => constant(b: mut f.builder, value: 0),
   }
 }
@@ -11113,8 +11364,21 @@ fn add_part(
   offset: usize,
 ) {
   kind := kind_of(mut l, given: type_)
-  if kind is Counted {
-    mut parts.push(Part { offset, kind })
+  match kind {
+    Counted { release } => if release.starts_with(aggregate_prefix()) {
+      plain := without_names(index: l.index, type_)
+      for part in aggregate_words(mut l, type_: plain) {
+        mut parts.push(
+          Part {
+            offset: offset + part.word,
+            kind: Counted { release: part.release },
+          },
+        )
+      }
+    } else {
+      mut parts.push(Part { offset, kind })
+    },
+    Plain => {},
   }
 }
 
@@ -12412,6 +12676,7 @@ fn lower_indexed(
   if l.problems.len() > 0 {
     return l.problems
   }
+  parts := aggregate_parts(mut l)
   settle_types(
     program: Program {
       functions: without_leaf_polls(routines: l.routines, foreign: l.foreign),
@@ -12419,6 +12684,7 @@ fn lower_indexed(
       texts: l.texts,
       integers: l.integers,
       entry: "strata$entry",
+      aggregate_parts: parts,
     },
   )
 }
@@ -12650,6 +12916,7 @@ fn lower_tests_indexed(
   if l.problems.len() > 0 {
     return l.problems
   }
+  parts := aggregate_parts(mut l)
   TestProgram {
     program: settle_types(
       program: Program {
@@ -12658,6 +12925,7 @@ fn lower_tests_indexed(
         texts: l.texts,
         integers: l.integers,
         entry: "strata$entry",
+        aggregate_parts: parts,
       },
     ),
     tests,

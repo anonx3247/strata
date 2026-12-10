@@ -6,6 +6,7 @@ use syntax.program.{Package, Report, Unplaced, without_place}
 use backend.mir.{Program, well_formed, first_misfit}
 use backend.lower.{lower_program, lower_tests, LoweredTest}
 use backend.mir.count.counted_program
+use backend.mir.parts.spread_aggregate_counts
 use backend.llvm.text.llvm_modules
 use backend.llvm.link.link
 
@@ -113,7 +114,7 @@ fn write_and_link(
     Ok(count) => count,
     Err(_) => 1,
   }
-  modules := llvm_modules(lowered, parts)
+  modules := llvm_modules(spread_aggregate_counts(program: lowered), parts)
   match disk.write(path: output + ".ll", text: modules.whole) {
     Ok(_) => {},
     Err(problem) => {

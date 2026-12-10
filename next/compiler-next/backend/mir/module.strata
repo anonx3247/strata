@@ -4,7 +4,7 @@
 pub type ValueType =
   | Word
   | Wide
-  /// `words` words, at least 2, that hold no counted word.
+  /// `words` words, at least 2. A counted aggregate's kind names the counted words it holds in the program's `aggregate_parts`.
   | Aggregate { pub words: usize }
   | Bit
   | Nothing
@@ -174,7 +174,7 @@ pub type Operation =
     pub value: ValueIndex,
     pub width: MemoryWidth = Whole,
   }
-  /// Writes the word `value` at `address` plus `offset` words, and gives the word that was there, which the routine now holds. With an offset other than 0 the address is a block held once (the result of a `Unique`).
+  /// Writes `value` (a word, a wide integer or an aggregate) at `address` plus `offset` words, and gives the value that was there, which the routine now holds. With an offset other than 0 the address is a block held once (the result of a `Unique`).
   | Replace {
     pub address: ValueIndex,
     pub offset: usize,
@@ -340,7 +340,12 @@ pub type Program = {
   /// The non-negative integers literals write that a word can't hold, each made once, before the program runs.
   pub integers: []Int,
   pub entry: String,
+  /// The counted words of the aggregates of each counted kind, by the `release` the kind names: one holder of such an aggregate is one holder of each of those words.
+  pub aggregate_parts: Dict[String, []CountedWord] = Dict {},
 }
+
+/// A counted word of an aggregate: its position among the aggregate's words, and the routine that releases it.
+pub type CountedWord = { pub word: usize, pub release: String }
 
 /// What a callee takes and gives.
 pub type Signature = {
@@ -572,7 +577,7 @@ fn instruction_fits(
       && (is_integer_type(type_of_value(function, defined, index: value))
         || is_aggregate(type_of_value(function, defined, index: value))
           && width == Whole),
-    Replace { address, value, .. } => is_integer_type(instruction.gives)
+    Replace { address, value, .. } => is_held_type(instruction.gives)
       && usable(function, defined, index: address, wanted: Word)
       && usable(function, defined, index: value, wanted: instruction.gives),
     PartAddress { block, .. } => instruction.gives == Word
@@ -597,8 +602,8 @@ fn instruction_fits(
       && usable(function, defined, index: value, wanted: instruction.gives),
     Take(value) => instruction.gives == Word
       && usable(function, defined, index: value, wanted: Word),
-    Move(value) => instruction.gives == Word
-      && usable(function, defined, index: value, wanted: Word),
+    Move(value) => is_held_type(instruction.gives)
+      && usable(function, defined, index: value, wanted: instruction.gives),
     Unique { value, copy } => instruction.gives == Word
       && usable(function, defined, index: value, wanted: Word)
       && takes_one_word(signatures, name: copy),
@@ -622,21 +627,23 @@ fn instruction_fits(
       && usable(function, defined, index: address, wanted: Word)
       && all_values(function, defined, indices: arguments),
     Dup(value) => instruction.gives == Nothing
-      && usable(function, defined, index: value, wanted: Word)
+      && countable(function, defined, value)
       && is_counted(value_kind(routine: function, value)),
     TakeOut { value, block, .. } => instruction.gives == Nothing
-      && usable(function, defined, index: value, wanted: Word)
+      && countable(function, defined, value)
       && usable(function, defined, index: block, wanted: Word)
       && is_counted(value_kind(routine: function, value)),
     Drop { value, release } => instruction.gives == Nothing
-      && usable(function, defined, index: value, wanted: Word)
+      && countable(function, defined, value)
       && is_counted(value_kind(routine: function, value))
-      && takes_one_word(signatures, name: release),
+      && (takes_one_word(signatures, name: release)
+        || program.aggregate_parts.contains(release)),
     Retain(value) => instruction.gives == Nothing
-      && usable(function, defined, index: value, wanted: Word),
+      && countable(function, defined, value),
     Release { value, release } => instruction.gives == Nothing
-      && usable(function, defined, index: value, wanted: Word)
-      && takes_one_word(signatures, name: release),
+      && countable(function, defined, value)
+      && (takes_one_word(signatures, name: release)
+        || program.aggregate_parts.contains(release)),
   }
 }
 
@@ -704,8 +711,8 @@ pub fn signatures_of(_program: Program) -> Dict[String, Signature] {
   signatures
 }
 
-/// An aggregate holds no counted word: a well-formed routine's aggregates are plain.
-law aggregates_are_plain(
+/// A counted aggregate's kind names its counted words: the program's `aggregate_parts` has an entry for its `release`, each word of which is inside the aggregate.
+law counted_aggregates_have_parts(
   program: Program where well_formed(it),
   routine: Routine,
   instruction: Instruction,
@@ -713,7 +720,37 @@ law aggregates_are_plain(
   requires program.functions.contains(routine)
     && routine.blocks.any(block -> block.instructions.contains(instruction))
     && is_aggregate(instruction.gives)
-  holds !is_counted(value_kind(routine, value: instruction.defines))
+    && is_counted(value_kind(routine, value: instruction.defines))
+  holds match value_kind(routine, value: instruction.defines) {
+    Counted { release } => match program.aggregate_parts.get(release) {
+      Some(words) => words.all(
+        part -> part.word < words_held(instruction.gives),
+      ),
+      None => false,
+    },
+    Plain => true,
+  }
+
+/// Whether a value can be counted: a word, or an aggregate whose counted words are counted.
+fn countable(
+  function: Routine,
+  defined: Dict[ValueIndex, ValueType],
+  value: ValueIndex,
+) -> Bool {
+  usable(function, defined, index: value, wanted: Word)
+    || is_aggregate(type_of_value(function, defined, index: value))
+}
+
+/// Whether an aggregate's kind is plain, or names counted words the program knows.
+fn aggregate_kind_known(
+  parts: Dict[String, []CountedWord],
+  kind: Kind,
+) -> Bool {
+  match kind {
+    Counted { release } => parts.contains(release),
+    Plain => true,
+  }
+}
 
 /// `function_fits`, with the program's signatures already by name.
 fn fits_among(
@@ -739,7 +776,10 @@ fn fits_among(
       }
       own := instruction.defines
       if is_aggregate(instruction.gives)
-        && is_counted(value_kind(routine: function, value: own)) {
+        && !aggregate_kind_known(
+          parts: program.aggregate_parts,
+          kind: value_kind(routine: function, value: own),
+        ) {
         return false
       }
       if own.value < function.parameters.len()
