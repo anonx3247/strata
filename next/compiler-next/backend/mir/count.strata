@@ -3,6 +3,7 @@
 //! Counting frees everything because no block reaches itself: a word of a block is written when the block is made, or later, in place, when the block is held once; the value written was made before that write and was not reached from the block's place, which the language's `mut` rule keeps apart from every other argument.
 
 use parallel.spread.{spread, shared_across}
+use backend.mir.parts.typed_after_counting
 use backend.mir.{
   Whole,
   BlockIndex,
@@ -303,10 +304,12 @@ pub fn result_kinds(_program: Program) -> Dict[String, Kind] {
 
 /// A program with every routine counted: the routines counted spread over the carriers (`spread`), once the parameters each keeps are known.
 pub fn counted_program(_program: Program) -> Program {
-  shared_across(
-    shared: _program,
-    context: result_kinds(_program),
-    body: counted_with,
+  typed_after_counting(
+    program: shared_across(
+      shared: _program,
+      context: result_kinds(_program),
+      body: counted_with,
+    ),
   )
 }
 
@@ -323,6 +326,7 @@ fn counted_with(_program: Program, results: Dict[String, Kind]) -> Program {
     texts: _program.texts,
     integers: _program.integers,
     entry: _program.entry,
+    aggregate_parts: _program.aggregate_parts,
   }
 }
 
@@ -833,6 +837,14 @@ fn never_counted(_operation: Operation) -> Bool {
   }
 }
 
+/// Whether an operation makes an aggregate or reads a word of one: its value is counted when lowering says so or a counted slot takes it, as a word read out of a block is.
+fn is_aggregate_part(_operation: Operation) -> Bool {
+  match _operation {
+    Assemble(_) | ExtractWord { .. } | InsertWord { .. } => true,
+    _ => false,
+  }
+}
+
 /// The kinds of a routine's values and slots, completed: lowering gave the kind of each value it knew the type of; a call's result has the kind its callee gives; a slot has the kind of a value written to it or read from it, and so do the other values written to it and read from it.
 fn complete_kinds(
   results: Dict[String, Kind],
@@ -843,7 +855,8 @@ fn complete_kinds(
   mut never: Set[ValueIndex] = Set {}
   for block in routine.blocks {
     for instruction in block.instructions {
-      if never_counted(instruction.operation) {
+      if never_counted(instruction.operation)
+        && !is_aggregate_part(instruction.operation) {
         mut never.insert(instruction.defines)
       }
     }

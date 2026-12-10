@@ -1,0 +1,9 @@
+Person { name: Ada Lovelace, age: 36, tags: ["math", "engines"] } Person { name: Ada, age: 36, tags: ["math"] }
+Grace 2 false
+Team { lead: Person { name: Ada, age: 36, tags: ["math"] }, size: 2 } ["math", "engines"]
+Ada ["x"]
+2 bird
+Ada 2
+dog!
+Person { name: 012, age: 3, tags: ["0", "1", "2"] }
+[3, 3] [4, 3]
