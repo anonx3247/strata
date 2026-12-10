@@ -426,7 +426,13 @@ pub fn load_dependencies(
     mut packages.push(std_package.package)
     mut files.push(std_package.files)
     if same_folder(left: options.folder, right: std_folder) {
-      return Dependencies { sources, packages, direct: packages, files, modules }
+      return Dependencies {
+        sources,
+        packages,
+        direct: packages,
+        files,
+        modules,
+      }
     }
   }
   given := packages
@@ -453,14 +459,14 @@ fn numbering_for(
   cap disk: Files,
 ) -> Modules {
   mut paths: []ModulePath = []
-  mut seen: []String = [normal_path(core_folder)]
-  paths = paths + (module_paths(folder: core_folder, name: "core", cap disk) except [])
+  mut seen := [normal_path(core_folder)]
+  paths += module_paths(folder: core_folder, name: "core", cap disk) except []
   if same_folder(left: options.folder, right: core_folder) {
     return numbered_modules(paths, main_package: "core")
   }
   if disk.is_folder(std_folder) {
     mut seen.push(normal_path(std_folder))
-    paths = paths + (module_paths(folder: std_folder, name: "std", cap disk) except [])
+    paths += module_paths(folder: std_folder, name: "std", cap disk) except []
     if same_folder(left: options.folder, right: std_folder) {
       return numbered_modules(paths, main_package: "std")
     }
@@ -468,10 +474,14 @@ fn numbering_for(
   own := normal_path(options.folder)
   mut seen.push(own)
   listed_paths(folder: own, mut seen, mut paths, cap disk)
-  paths = paths + (module_paths(folder: options.folder, name: None, cap disk) except [])
+  paths += module_paths(folder: options.folder, name: None, cap disk) except []
   numbered_modules(
     paths,
-    main_package: name_of(folder: options.folder, name: None, cap disk) except "",
+    main_package: name_of(
+      folder: options.folder,
+      name: None,
+      cap disk,
+    ) except "",
   )
 }
 
@@ -482,7 +492,7 @@ fn listed_paths(
   mut paths: []ModulePath,
   cap disk: Files,
 ) {
-  toml := disk.read(folder + "/strata.toml") except { return }
+  toml := disk.read(folder + "/strata.toml") except return
   mut listed := package_dependencies(toml) except []
   libraries := package_foreign_libraries(toml) except []
   for library in libraries {
@@ -497,7 +507,7 @@ fn listed_paths(
     }
     mut seen.push(folder_)
     listed_paths(folder: folder_, mut seen, mut paths, cap disk)
-    paths = paths + (module_paths(folder: folder_, name: None, cap disk) except [])
+    paths += module_paths(folder: folder_, name: None, cap disk) except []
   }
 }
 
@@ -656,7 +666,7 @@ fn load_listed(
           folder: folder_,
           name: None,
           dependencies: given + theirs,
-          numbering,
+          numbering: numbering,
           cap disk,
         )!
         if made.package.name != dependency.name {

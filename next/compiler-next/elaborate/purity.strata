@@ -171,9 +171,7 @@ fn reach_of(
             },
             None => (),
           }
-          mut reaches.push(
-            Reach { key: inner.id, impure, calls },
-          )
+          mut reaches.push(Reach { key: inner.id, impure, calls })
         },
         Extern { pure_: is_pure, .. } => if !is_pure
           && !(trusting

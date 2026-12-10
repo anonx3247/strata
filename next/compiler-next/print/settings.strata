@@ -46,7 +46,9 @@ use syntax.walk.{
   children,
   size,
 }
-use elaborate.world.{no_key, module_of, 
+use elaborate.world.{
+  no_key,
+  module_of,
   World,
   empty_world,
   index_methods,
@@ -846,7 +848,8 @@ fn written_global(site: Site, written: Expression) -> String? {
 /// name otherwise.
 pub fn written_name(site: Site, key: Id) -> String {
   name := name_of_key(site, key)
-  if key_path(site, key) == site.module.path || key_path(site, key).package == "core" {
+  if key_path(site, key) == site.module.path
+    || key_path(site, key).package == "core" {
     return name
   }
   for imported in site.module.module.imports {
@@ -1094,7 +1097,8 @@ pub fn mentions_unnamed(site: Site, written: Expression) -> Bool {
 
 /// Whether the module can write a key's name.
 fn has_written_name(site: Site, key: Id) -> Bool {
-  if key_path(site, key) == site.module.path || key_path(site, key).package == "core" {
+  if key_path(site, key) == site.module.path
+    || key_path(site, key).package == "core" {
     return true
   }
   for imported in site.module.module.imports {

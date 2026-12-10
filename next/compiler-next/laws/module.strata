@@ -451,8 +451,7 @@ law ids_one_to_one(
       member: other_member,
       definition: other,
     )
-  holds (definition.id
-    == other.id)
+  holds (definition.id == other.id)
     == (member.path == other_member.path && definition == other)
 
 /// Whether a name follows the convention of what a module declares under
@@ -556,7 +555,10 @@ fn folder_at(written: WrittenPackage, path: ModulePath) -> ([]String)? {
 
 /// The modules a stored module depends on (SPEC.md 5.7): those it imports
 /// and those whose keys it refers to.
-pub fn module_dependencies(_member: PackageModule, table: Modules) -> []ModulePath {
+pub fn module_dependencies(
+  _member: PackageModule,
+  table: Modules,
+) -> []ModulePath {
   mut found: []ModulePath = []
   for imported in _member.module.imports {
     match imported {

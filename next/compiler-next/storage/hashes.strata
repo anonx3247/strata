@@ -16,7 +16,8 @@ use bytes.word_hash.{
 }
 use syntax.walk.{DefinitionNode, ExpressionNode}
 use storage.nodes.bodies
-use storage.node_writer.{Own, 
+use storage.node_writer.{
+  Own,
   Writer,
   hashed_writer,
   recording_writer,
@@ -40,10 +41,7 @@ pub fn hash_text(_hash: Hash) -> String {
 }
 
 /// The entry hashes of each definition of a module at `own`.
-pub fn module_hashes(
-  own: Own,
-  definitions: []Definition,
-) -> []EntryHashes {
+pub fn module_hashes(own: Own, definitions: []Definition) -> []EntryHashes {
   mut hashes: []EntryHashes = []
   for definition in definitions {
     mut hashes.push(entry_hashes(own, definition))
@@ -108,11 +106,7 @@ fn write_interface(mut writer: Writer, definition: Definition) {
 }
 
 /// The code hash from an interface hash: of it and the hashed body part.
-fn code_hash_after(
-  own: Own,
-  definition: Definition,
-  interface: Hash,
-) -> Hash {
+fn code_hash_after(own: Own, definition: Definition, interface: Hash) -> Hash {
   mut writer := hashed_writer(own)
   take_hash(mut writer.hash, taken: interface)
   write_bodies(mut writer, definition)
@@ -146,11 +140,7 @@ pub fn body_words(own: Own, definition: Definition) -> []u64 {
 /// The hash of everything a reader of definition `index` sees: its code
 /// hash, the names of the ids it declares, in `declared` order, and its
 /// local names, docs and comments, each written out in full.
-pub fn text_hash(
-  own: Own,
-  module: Module,
-  index: usize,
-) -> Hash ! EncodeError {
+pub fn text_hash(own: Own, module: Module, index: usize) -> Hash ! EncodeError {
   texts := module_texts(module)!
   if index < 0 || index >= module.definitions.len() || index >= texts.len() {
     return EncodeError { message: "no definition has this index" }

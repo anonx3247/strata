@@ -3,7 +3,8 @@
 
 use syntax.tree.numbered_path
 use syntax.tree.{Modules, Module, ModulePath, Id}
-use syntax.program.{modules_of, 
+use syntax.program.{
+  modules_of,
   WrittenPackage,
   WrittenPackageModule,
   Package,
@@ -205,7 +206,8 @@ pub fn elaborate_into(
     stored: others,
     dependencies: around,
     numbering: modules_of(
-      around + [Package { name: stored.path.package, modules: others + [stored] }],
+      around
+        + [Package { name: stored.path.package, modules: others + [stored] }],
     ),
   )!
   context := around + [Package { name: stored.path.package, modules: others }]

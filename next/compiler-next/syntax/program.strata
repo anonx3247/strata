@@ -1,6 +1,14 @@
 //! Packages of modules, written and stored, and the problems a pass reports.
 
-use syntax.tree.{Module, ModulePath, Id, Modules, numbered_path, path_before, add_module}
+use syntax.tree.{
+  Module,
+  ModulePath,
+  Id,
+  Modules,
+  numbered_path,
+  path_before,
+  add_module,
+}
 use syntax.written.WrittenModule
 
 /// A package as read from text: each module at its path.
@@ -95,7 +103,10 @@ pub fn without_place(_problem: Problem) -> Report {
 
 /// The numbers of these packages' modules, as each module holds its own (SPEC.md 3.1): a number none holds gives the empty path.
 pub fn modules_of(_packages: []Package) -> Modules {
-  mut modules := Modules { paths: [numbered_path(package: "", path: [])], numbers: Dict {} }
+  mut modules := Modules {
+    paths: [numbered_path(package: "", path: [])],
+    numbers: Dict {},
+  }
   for package in _packages {
     for member in package.modules {
       place := usize(member.module_id)
@@ -121,7 +132,8 @@ pub fn numbers_for(
     if modules.numbers.contains(member.path) {
       continue
     }
-    if member.path.path == ["main"] && modules.paths.len() > 0
+    if member.path.path == ["main"]
+      && modules.paths.len() > 0
       && modules.paths[0].package == "" {
       modules.paths[0] = member.path
       mut modules.numbers.insert(key: member.path, value: 0)
@@ -130,7 +142,7 @@ pub fn numbers_for(
     }
   }
   for path in missing.sorted_by(path_before) {
-    add_module(modules: mut modules, path)
+    add_module(mut modules, path)
   }
   modules
 }

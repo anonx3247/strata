@@ -116,7 +116,8 @@ use print.layout.{
 }
 use print.tokens.{render_number, render_decimal, render_string}
 use syntax.sugar.{IntegerSpelling, integer_spelled}
-use print.settings.{key_path, 
+use print.settings.{
+  key_path,
   mentions_kept,
   mentions_unnamed,
   writing_as,
@@ -1989,10 +1990,7 @@ fn function_type_parameter(
   place: Place,
 ) -> Document {
   name := match item.parameter.id {
-    Some(id) => name_of_key(
-      site,
-      key: id,
-    ),
+    Some(id) => name_of_key(site, key: id),
     None => binder_name(site, index: parameter_index(item)),
   }
   written_type := type_document(
@@ -2339,7 +2337,8 @@ fn operand_unchecked(
 /// A field's name; `value`, a distinct type's, for a field of core that
 /// no module names.
 fn field_name(site: Site, field: Id) -> String {
-  if key_path(site, key: field).package == "core" && !has_name(site, key: field) {
+  if key_path(site, key: field).package == "core"
+    && !has_name(site, key: field) {
     "value"
   } else {
     name_of_key(site, key: field)

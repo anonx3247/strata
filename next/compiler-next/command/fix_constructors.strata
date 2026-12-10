@@ -1,7 +1,9 @@
 //! `fix` for the functions `check` refuses because they only build a value from their parameters (SPEC.md 6.4). The package is elaborated with such functions let through; on its tree, each call of one becomes the literal its body is, and the function is taken out; the printer writes each module changed. A call from another package, a method, and a use of the function as a value are left for `check` to name.
 
 use std.fs.Files
-use syntax.tree.{numbered_path, path_of, 
+use syntax.tree.{
+  numbered_path,
+  path_of,
   Module,
   node_index,
   ModulePath,
@@ -130,7 +132,9 @@ pub fn fix(
       }
     }
     modules = next
-    mut taken.push(TakenOut { file: file_of(texts, path: home), name: name_, calls })
+    mut taken.push(
+      TakenOut { file: file_of(texts, path: home), name: name_, calls },
+    )
   }
   program := dependencies + [Package { name: package_name, modules }]
   for member in modules {
@@ -280,7 +284,10 @@ fn without_builder(
           module,
           path: member.path,
           key: named,
-          home: path_of(modules: modules_of(program), module_id: named.module_id),
+          home: path_of(
+            modules: modules_of(program),
+            module_id: named.module_id,
+          ),
           name: name_in(program, key: named),
         )
       },
@@ -386,11 +393,7 @@ fn literal_of(made: Builder, call: Expression) -> Expression? {
 }
 
 /// A node of the literal with each of the builder's parameters replaced by its argument.
-fn substituted(
-  node: Node,
-  made: Builder,
-  given: Dict[Id, Expression],
-) -> Node {
+fn substituted(node: Node, made: Builder, given: Dict[Id, Expression]) -> Node {
   match node {
     ExpressionNode(expression) => match expression.form {
       Local { binder } => match made.binders.get(binder) {
@@ -574,7 +577,12 @@ fn name_in(program: []Package, key: Id) -> String {
 }
 
 /// Whether a module can write a key: its own, core's, imported by name, or of a module it imports.
-fn names_key(module: Module, path: ModulePath, key: Id, home: ModulePath) -> Bool {
+fn names_key(
+  module: Module,
+  path: ModulePath,
+  key: Id,
+  home: ModulePath,
+) -> Bool {
   if home == path || home.package == "core" {
     return true
   }
@@ -616,8 +624,7 @@ fn with_name(
   if taken {
     return Module {
       ...module,
-      imports: module.imports
-        + [WholeModule { module: home, alias: None }],
+      imports: module.imports + [WholeModule { module: home, alias: None }],
     }
   }
   mut imports: []Import = []
@@ -640,10 +647,7 @@ fn with_name(
   }
   if !added {
     mut imports.push(
-      Names {
-        module: home,
-        names: [ImportedDefinition { key, alias: None }],
-      },
+      Names { module: home, names: [ImportedDefinition { key, alias: None }] },
     )
   }
   Module { ...module, imports }

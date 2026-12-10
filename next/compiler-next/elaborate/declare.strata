@@ -77,7 +77,8 @@ use syntax.written.{
   WrittenEnsures,
   WrittenDecreases,
 }
-use elaborate.world.{module_of, 
+use elaborate.world.{
+  module_of,
   FieldInfo,
   ModelInfo,
   DeriveBound,
@@ -1244,12 +1245,7 @@ fn type_definition(
                 value_2 := TypeGeneric { index: arguments.len() }
                 mut arguments.push(value_2)
               }
-              state.it_type = Some(
-                TypeNamed {
-                  key: id,
-                  arguments,
-                },
-              )
+              state.it_type = Some(TypeNamed { key: id, arguments })
               mark := state.locals.len()
               expected := boolean(state)
               condition := check(mut state, written: predicate, expected)
@@ -1379,7 +1375,10 @@ fn nominal_record(
   mut place: usize = 0
   for field in shared {
     mut names.push(field.name)
-    field_id := shared_ids.get(place) or Id { module_id: state.module_id, id: 1 }
+    field_id := shared_ids.get(place) or Id {
+      module_id: state.module_id,
+      id: 1,
+    }
     mut stored.push(field_node(mut state, field, id: field_id))
     place += 1
   }
@@ -2079,7 +2078,10 @@ fn impl_definition(
               None => false,
             }
             || arguments.any(argument -> match argument {
-              TypeNamed { key, .. } => module_of(world: state.world, key).package
+              TypeNamed { key, .. } => module_of(
+                world: state.world,
+                key,
+              ).package
                 == here.package,
               _ => false,
             })
@@ -2091,7 +2093,10 @@ fn impl_definition(
             )
           }
           match typed_target.type_ {
-            TypeGeneric { .. } => if module_of(world: state.world, key: contract_key).package
+            TypeGeneric { .. } => if module_of(
+              world: state.world,
+              key: contract_key,
+            ).package
               != here.package {
               report(
                 mut state,
@@ -2442,9 +2447,7 @@ fn check_impl(
         message: f"`{info.name}` has no method `{name}`",
       ),
       Some(contract_method) => {
-        own := state.world.functions.get(
-          method.id,
-        )
+        own := state.world.functions.get(method.id)
         wanted := state.world.functions.get(contract_method)
         match own {
           Some(mine) => match wanted {

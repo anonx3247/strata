@@ -2,7 +2,9 @@
 
 use syntax.sugar.integer_spelling
 use syntax.bounds.{Bounds, both, bounds_of}
-use syntax.tree.{path_of, Modules, 
+use syntax.tree.{
+  path_of,
+  Modules,
   Module,
   node_index,
   Id,
@@ -313,12 +315,7 @@ fn made(
           place: part_place(home: place.home, depth: deeper),
           mut state,
         )!
-        mut values.push(
-          FieldValue {
-            field: field.id,
-            value: value.value,
-          },
-        )
+        mut values.push(FieldValue { field: field.id, value: value.value })
         guards += value.guards
       }
       Made {
@@ -386,10 +383,7 @@ fn made(
       }
     },
     Atom { id } => Made {
-      value: Expression {
-        type_: type_,
-        form: Global { key: id },
-      },
+      value: Expression { type_: type_, form: Global { key: id } },
       guards: [],
     },
     Global { key } => named_value(context, key, type_, place, mut state),
@@ -481,12 +475,10 @@ pub fn driver(
   )
   mut names: []String = []
   for parameter in head.parameters {
-    mut names.push(
-      match parameter.id {
-        Some(id) => module.module.names.get(id) or "_",
-        None => "_",
-      },
-    )
+    mut names.push(match parameter.id {
+      Some(id) => module.module.names.get(id) or "_",
+      None => "_",
+    })
   }
   prefix := "fuzzed_" + name
   key := definition.id
@@ -1063,7 +1055,10 @@ fn kept_text(
   mut names := module.module.names
   mut names.insert(key: id, value: name)
   print_definition(
-    module: PackageModule { ...module, module: Module { ...module.module, names } },
+    module: PackageModule {
+      ...module,
+      module: Module { ...module.module, names },
+    },
     program,
     settings,
     definition: wrapper,
@@ -1098,7 +1093,10 @@ fn meets_text(
   mut names := module.module.names
   mut names.insert(key: id, value: name)
   print_definition(
-    module: PackageModule { ...module, module: Module { ...module.module, names } },
+    module: PackageModule {
+      ...module,
+      module: Module { ...module.module, names },
+    },
     program,
     settings,
     definition: Definition {

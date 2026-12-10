@@ -1,6 +1,7 @@
 //! Temporary: a package's names converted to the naming rules of 2026-12-01, by changing entries of `names` in its stored modules. A leading `_` stays on a parameter only where it is meant to be positional; no field keeps one. `next rename-parameters` prints the modules back to their files; this module leaves once the sources are converted.
 
-use syntax.tree.{path_of, 
+use syntax.tree.{
+  path_of,
   ImportedDefinition,
   ImportedModule,
   Global,

@@ -57,7 +57,8 @@ use syntax.tree.{
   Arm,
 }
 use syntax.walk.{PatternNode, StatementNode, ArmNode, size}
-use print.settings.{key_path, 
+use print.settings.{
+  key_path,
   Site,
   Signature,
   signature_of,

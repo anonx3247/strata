@@ -316,8 +316,7 @@ fn show_definition(
     definition,
   )
   kind := kind_of(definition)
-  is_pure := kind == "fn"
-    && pure_keys.contains(definition.id)
+  is_pure := kind == "fn" && pure_keys.contains(definition.id)
   text := if level <= 0 {
     ""
   } else if level == 1 {

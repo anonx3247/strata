@@ -83,7 +83,10 @@ pub let DEFERRED_MODULE: u32 = 4294967294
 pub let STRUCTURAL_MODULE: u32 = 4294967293
 
 /// The modules of a build, each at its number (SPEC.md 3.1): the `main` module of the command's package 0 (the empty path when there is none), then the others by package and path, then any a command adds later.
-pub type Modules = { pub paths: []ModulePath, pub numbers: Dict[ModulePath, u32] }
+pub type Modules = {
+  pub paths: []ModulePath,
+  pub numbers: Dict[ModulePath, u32],
+}
 
 /// The numbers of these modules: `main` 0, when it is one of them and `main_package` is its package, the others after it in the order of their package and path.
 pub fn numbered_modules(paths: []ModulePath, main_package: String) -> Modules {
@@ -109,7 +112,7 @@ pub fn numbered_modules(paths: []ModulePath, main_package: String) -> Modules {
     mut modules.paths.push(numbered_path(package: "", path: []))
   }
   for path in others.sorted_by(path_before) {
-    add_module(modules: mut modules, path)
+    add_module(mut modules, path)
   }
   modules
 }

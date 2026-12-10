@@ -1,6 +1,7 @@
 //! Where the parts of a definition sit among its nodes (SPEC.md sections 3.1 and 4.4): the indices lowering needs before it walks a body.
 
-use syntax.tree.{Id, 
+use syntax.tree.{
+  Id,
   Definition,
   Extern,
   Expression,

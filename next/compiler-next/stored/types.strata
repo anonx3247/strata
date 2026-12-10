@@ -1,7 +1,8 @@
 //! Types as lowering reads them: a type with its parameters put in, a type's text in a function's name, the fields of a record's block, the tags a type's values hold, and the type arguments a call gives.
 
 use syntax.tree.STRUCTURAL_MODULE
-use syntax.tree.{Modules, 
+use syntax.tree.{
+  Modules,
   Module,
   ModulePath,
   Id,
@@ -741,8 +742,9 @@ law slots_of_prefix_stay(kinds, more: []IntegerKind?, position: usize)
 /// The id derived from a structural field's or a function type's parameter's
 /// name: the first 4 bytes of the name's SHA-256, the next 4 when those are
 /// 0, with the top bit set, which no id drawn by counting has; in `STRUCTURAL_MODULE`.
-pub fn structural_id(_name: String) -> Id
-  ensures it.module_id == STRUCTURAL_MODULE && it.id >= 2147483648 {
+pub fn structural_id(_name: String) -> Id where it.module_id
+  == STRUCTURAL_MODULE
+  && it.id >= 2147483648 {
   mut bytes: []u8 = []
   mut index: usize = 0
   while index < _name.byte_len() {

@@ -234,7 +234,7 @@ fn value_text(
   result: Expression,
   local_names: Dict[NodeKey, String],
 ) -> String {
-  names: Dict[Id, String] = Dict {
+  names := Dict {
     own(100): "f",
     own(101): "x",
     own(102): "y",
@@ -645,7 +645,7 @@ fn statement_body(_statements: []Statement) -> Definition {
 
 /// a function with grouped parameters, contracts and a chained comparison
 test a_function_with_grouped_parameters_contracts_and_a_chained_comparison {
-  names: Dict[Id, String] = Dict {
+  names := Dict {
     own(100): "clamp",
     own(101): "_x",
     own(102): "lo",
@@ -957,7 +957,7 @@ test types_records_sums_with_shared_fields_refinements {
       ),
     },
   }
-  names: Dict[Id, String] = Dict {
+  names := Dict {
     own(101): "x",
     own(102): "y",
     own(103): "Point",
@@ -1022,7 +1022,7 @@ test statements_bindings_compound_assignment_loop {
     NodeKey { definition: own(100), node: 2 }: "total",
     NodeKey { definition: own(100), node: 5 }: "n",
   }
-  names: Dict[Id, String] = Dict { own(100): "f" }
+  names := Dict { own(100): "f" }
   text := printed(
     demo(
       definitions: [statement_body([bind, inferred, compound, endless])],
@@ -1130,7 +1130,7 @@ test contracts_impls_tests_constants_and_externs {
       contracts: [],
     },
   }
-  names: Dict[Id, String] = Dict {
+  names := Dict {
     own(200): "Area",
     own(201): "area",
     own(202): "self",

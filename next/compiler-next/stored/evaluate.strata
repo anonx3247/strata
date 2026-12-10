@@ -1,6 +1,7 @@
 //! Evaluation while compiling (SPEC.md 6.7, 7.7): a constant's value computed from its stored expression, then written back as a literal that lowering builds in place of the expression.
 
-use syntax.tree.{Modules, 
+use syntax.tree.{
+  Modules,
   TypeParameter,
   Lambda,
   Id,
@@ -80,7 +81,8 @@ use syntax.walk.{
   children,
   size,
 }
-use stored.index.{key_module, 
+use stored.index.{
+  key_module,
   MadeField,
   MadeType,
   MadeRecord,
@@ -343,7 +345,9 @@ type MethodAndReceiver = { method: Id, receiver: Id }
 /// Core's `Neg.neg` and its `self`.
 fn neg_method(index: Index) -> MethodAndReceiver? {
   contract_key := core_key(index, module: "ops", name: "Neg")?
-  module := index.modules.get(module_text(key_module(index: index, key: contract_key)))?
+  module := index.modules.get(
+    module_text(key_module(index, key: contract_key)),
+  )?
   for definition in module.definitions {
     if definition.id == contract_key {
       match definition.form {
@@ -1400,7 +1404,7 @@ fn run_statement(
 
 /// The name a key was declared with, read from its module's names: fields included.
 fn declared_name(index: Index, key: Id) -> String {
-  match index.modules.get(module_text(key_module(index: index, key))) {
+  match index.modules.get(module_text(key_module(index, key))) {
     Some(module) => module.names.get(key) or "",
     None => "",
   }
@@ -1874,7 +1878,10 @@ fn contract_method(
       actual: subject,
       mut found,
     )
-    if type_key(substituted(bindings: found, type_: candidate.target), table: e.index.table)
+    if type_key(
+      substituted(bindings: found, type_: candidate.target),
+      table: e.index.table,
+    )
       == type_key(subject, table: e.index.table) {
       match candidate.methods.get(name) {
         Some(method) => match entry_of(index: e.index, key: method) {
@@ -1935,10 +1942,7 @@ fn aligned(arguments: []Argument, home: Home) -> []Argument {
     match interface.parameters.get(position) {
       Some(parameter) => match parameter.id {
         Some(id) => mut renamed.push(
-          Argument {
-            parameter: id,
-            value: argument.value,
-          },
+          Argument { parameter: id, value: argument.value },
         ),
         None => mut renamed.push(argument),
       },
@@ -2165,17 +2169,26 @@ fn type_read(e: Evaluation, read: Expression, field: Id) -> Flow {
     },
     None => return Stopped(NotYet { what: "a type the program does not hold" }),
   }
-  fields := fields_of_type(e, module: key_module(index: e.index, key), value) except reason {
-    return Stopped(reason)
-  }
+  fields := fields_of_type(
+    e,
+    module: key_module(index: e.index, key),
+    value,
+  ) except reason { return Stopped(reason) }
   given := match declared_name_of(e, key: field) {
     "name" => core_text(e, text_: declared_name_of(e, key)),
     "parameters" => core_list(e, element: "Type", values: []),
     "fields" => fields,
-    "members" => members_of_type(e, module: key_module(index: e.index, key), value),
-    "kind" => kind_of_type(e, module: key_module(index: e.index, key), value, fields) except reason {
-      return Stopped(reason)
-    },
+    "members" => members_of_type(
+      e,
+      module: key_module(index: e.index, key),
+      value,
+    ),
+    "kind" => kind_of_type(
+      e,
+      module: key_module(index: e.index, key),
+      value,
+      fields,
+    ) except reason { return Stopped(reason) },
     other => return Stopped(NotYet { what: f"the read `{other}` of a type" }),
   }
   Gave(given)
@@ -2238,10 +2251,9 @@ fn made_type_read(
           with_key(
             read,
             key_field,
-            key: key_value(
-              e,
-              key: made_field.id,
-            ) except reason { return Stopped(reason) },
+            key: key_value(e, key: made_field.id) except reason {
+              return Stopped(reason)
+            },
           ),
         )
       }
@@ -2253,7 +2265,11 @@ fn made_type_read(
     "name" => core_text(e, text_: declared_name_of(e, key: function)),
     "parameters" => core_list(e, element: "Type", values: []),
     "fields" => fields,
-    "members" => members_of_type(e, module: key_module(index: e.index, key: function), value),
+    "members" => members_of_type(
+      e,
+      module: key_module(index: e.index, key: function),
+      value,
+    ),
     "kind" => kind_of_type(
       e,
       module: key_module(index: e.index, key: function),
@@ -2290,11 +2306,7 @@ fn fields_of_type(
           ],
         )!
         mut values.push(
-          with_key(
-            read,
-            key_field,
-            key: key_value(e, key: field.id)!,
-          ),
+          with_key(read, key_field, key: key_value(e, key: field.id)!),
         )
       }
     },
@@ -2483,7 +2495,11 @@ fn core_record_in(
   Value {
     type_,
     form: RecordValue {
-      fields: zipped_fields(module: key_module(index: e.index, key), declared, values)!,
+      fields: zipped_fields(
+        module: key_module(index: e.index, key),
+        declared,
+        values,
+      )!,
     },
   }
 }
@@ -2782,7 +2798,7 @@ pub fn items_known(index: Index, value: Value) -> []Value ! Unevaluated {
 /// Whether a type is one of those whose values exist only while compiling, or holds one: core's `Type`, `TypeView`, `Kind` and `Field` (SPEC.md 6.7).
 pub fn is_compile_time_type(index: Index, type_: Expression) -> Bool {
   match type_.form {
-    Global { key } => key_module(index: index, key).package == "core"
+    Global { key } => key_module(index, key).package == "core"
       && (["Type", "TypeView", "Kind", "Field", "Record", "Sum"].any(
         name -> core_key(index, module: "types", name) == Some(key),
       )
@@ -2845,7 +2861,10 @@ fn key_value(e: Evaluation, key: Id) -> Value ! Unevaluated {
     },
     None => return NotYet { what: "core's `String`" },
   }
-  path := [core_text(e, text_: part) for part in key_module(index: e.index, key).path]
+  path := [core_text(e, text_: part) for part in key_module(
+    index: e.index,
+    key,
+  ).path]
   list_type := match core_key(
     index: e.index,
     module: "collections",
@@ -2988,7 +3007,11 @@ fn core_member_in(
     RecordType { .. } => Value {
       type_: inner,
       form: RecordValue {
-        fields: zipped_fields(module: key_module(index: e.index, key: named), declared: inner, values)!,
+        fields: zipped_fields(
+          module: key_module(index: e.index, key: named),
+          declared: inner,
+          values,
+        )!,
       },
     },
     _ => values.get(0) or {

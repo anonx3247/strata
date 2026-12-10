@@ -256,11 +256,7 @@ pub fn empty_world() -> World {
 }
 
 /// Whether a type's values hold a function: a function type, or a type with one in a field, an element, a member or a type argument. A type parameter holds none. `seen` holds the named types being looked into: a type that holds itself is looked into once.
-pub fn holds_function_within(
-  world: World,
-  declared: Type,
-  seen: []Id,
-) -> Bool {
+pub fn holds_function_within(world: World, declared: Type, seen: []Id) -> Bool {
   match unrefined(world, declared) {
     TypeFunction { .. } => true,
     TypeTuple { elements } => elements.any(
@@ -537,7 +533,10 @@ pub fn record_capability_types(mut _world: World, capability: Id) {
 /// Whether a type's shape is a handle's, `distinct type H = Ptr` over core's `Ptr` (SPEC.md 11.2): a foreign object's handle is a capability.
 pub fn is_handle_shape(world: World, shape: TypeShape) -> Bool {
   match shape {
-    DistinctShape { underlying: TypeNamed { key, .. } } => module_of(world, key).package
+    DistinctShape { underlying: TypeNamed { key, .. } } => module_of(
+      world,
+      key,
+    ).package
       == "core"
       && match world.types.get(key) {
         Some(info) => info.name == "Ptr",

@@ -347,7 +347,12 @@ pub fn elaborate_package(
   ) {
     mut problems.push(found)
   }
-  for found in folder_cycles(written, known, works: finished, table: base.table) {
+  for found in folder_cycles(
+    written,
+    known,
+    works: finished,
+    table: base.table,
+  ) {
     mut problems.push(found)
   }
   if problems.len() == 0 {
@@ -839,11 +844,7 @@ fn open_module(
       } else {
         mut own.insert(
           key: definition.name,
-          value: Entry {
-            key: id,
-            public: definition.public,
-            kind,
-          },
+          value: Entry { key: id, public: definition.public, kind },
         )
         mut names.insert(key: id, value: definition.name)
       },
@@ -1155,7 +1156,10 @@ fn declare_module(
     found := interface(
       mut state,
       written: definition,
-      id: work.definition_ids.get(ordinal) or Id { module_id: work.module_id, id: 1 },
+      id: work.definition_ids.get(ordinal) or Id {
+        module_id: work.module_id,
+        id: 1,
+      },
     )
     match found {
       Some(known) => mut definitions.push(known.definition),
@@ -1591,7 +1595,10 @@ fn finish_module(work: Work, seen: World, core: CoreKeys) -> Work {
   mut definitions: []Definition = []
   mut ordinal: usize = 0
   for written in work.written.definitions {
-    id := work.definition_ids.get(ordinal) or Id { module_id: work.module_id, id: 1 }
+    id := work.definition_ids.get(ordinal) or Id {
+      module_id: work.module_id,
+      id: 1,
+    }
     finished := match work.type_.get(ordinal) {
       Some(Some(declared)) => Some(bodies(mut state, declared)),
       _ => whole(mut state, written, id),
@@ -1698,11 +1705,7 @@ fn package_problems(
           mut problems.push(
             Problem {
               module: right.module,
-              position: position_of(
-                works,
-                path: right.module,
-                id: right.key,
-              ),
+              position: position_of(works, path: right.module, id: right.key),
               message: f"two impls of `{contract_name}` apply to one type: this one, and one in `{module_text(left.module)}`",
             },
           )
@@ -1721,9 +1724,7 @@ fn package_problems(
       for function in callable_functions(definition) {
         match only_builds(world, top: definition, function) {
           Some(literal) => {
-            name := world.names.get(
-              function.id,
-            ) or "?"
+            name := world.names.get(function.id) or "?"
             mut problems.push(
               Problem {
                 module: work.path,
@@ -1733,9 +1734,7 @@ fn package_problems(
                   id: definition.id,
                 ),
                 message: f"`{name}` only builds a value from its parameters, passed as they are: write `{literal_text(world, literal)}` where it is called (`fix` does it)",
-                kind: OnlyBuildsValue {
-                  function: function.id,
-                },
+                kind: OnlyBuildsValue { function: function.id },
               },
             )
           },
@@ -2483,15 +2482,13 @@ pub fn unused_members(stored: Package) -> []String {
             tree.SumType { members } => {
               sum := module.module.names.get(definition.id) or "?"
               for member in members {
-                declared: Id? = match member.form {
-                  tree.Named { id, .. } => id,
-                  tree.Atom { id } => id,
+                declared := match member.form {
+                  tree.Named { id, .. } => Some(id),
+                  tree.Atom { id } => Some(id),
                   _ => None,
                 }
                 match declared {
-                  Some(id) => if !used.contains(
-                    id,
-                  ) {
+                  Some(id) => if !used.contains(id) {
                     name := module.module.names.get(id) or "?"
                     mut lines.push(
                       f"{place}: `{name}`, a member of `{sum}`, is used nowhere (R4, SPEC.md 6.1)",

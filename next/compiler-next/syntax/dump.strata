@@ -79,14 +79,8 @@ pub fn names_of(_packages: []Package) -> Dict[Id, String] {
   for package in _packages {
     for module in package.modules {
       for id in module.module.names.keys() {
-        mut names.insert(
-          key: id,
-          value: module.module.names.get(id) or "",
-        )
-        mut names.insert(
-          key: id,
-          value: module.module.names.get(id) or "",
-        )
+        mut names.insert(key: id, value: module.module.names.get(id) or "")
+        mut names.insert(key: id, value: module.module.names.get(id) or "")
       }
     }
   }

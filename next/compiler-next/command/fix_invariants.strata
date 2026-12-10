@@ -107,10 +107,7 @@ fn operators_of(program: []Package) -> Operators {
                 value: method.id,
               )
             }
-            mut contracts.insert(
-              key: definition.id,
-              value: named,
-            )
+            mut contracts.insert(key: definition.id, value: named)
           },
           _ => (),
         }
@@ -144,9 +141,7 @@ fn operators_of(program: []Package) -> Operators {
                   mut keys: []Id = []
                   for parameter in parameters {
                     match parameter.id {
-                      Some(id) => mut keys.push(
-                        id,
-                      ),
+                      Some(id) => mut keys.push(id),
                       None => (),
                     }
                   }
@@ -782,10 +777,7 @@ fn functions_of(
   mut found: []Placed = []
   for placed in provable(walk, package) {
     if placed.module == module.path && placed.top.id == top.id {
-      name := name_of(
-        index: walk.logic.index,
-        key: placed.function.id,
-      )
+      name := name_of(index: walk.logic.index, key: placed.function.id)
       if selector == "" || selector == name {
         mut found.push(placed)
       }
@@ -1023,10 +1015,7 @@ pub fn command(
         continue
       }
       shown_name := match top.form {
-        Function { .. } => name_of(
-          index: walk.logic.index,
-          key: top.id,
-        ),
+        Function { .. } => name_of(index: walk.logic.index, key: top.id),
         _ => f"impl#{top.id}",
       }
       place := f"{join(parts: module.path.path, separator: ".")}.{shown_name}"

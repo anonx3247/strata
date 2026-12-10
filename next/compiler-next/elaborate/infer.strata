@@ -3445,7 +3445,9 @@ fn field_access(
         if field.name == name {
           name_made_field(mut state, position, field)
           if !field.public && field.key.module_id != state.module_id {
-            home := world.module_text(world.module_of(world: state.world, key: field.key))
+            home := world.module_text(
+              world.module_of(world: state.world, key: field.key),
+            )
             report(
               mut state,
               position,
@@ -4927,12 +4929,7 @@ fn record(
           mut structural_fields.push(
             RecordField { id, name, type_: typed.type_ },
           )
-          mut values.push(
-            FieldValue {
-              field: id,
-              value: typed.expression,
-            },
-          )
+          mut values.push(FieldValue { field: id, value: typed.expression })
         } else {
           mut place := 0
           mut found := false
@@ -4948,7 +4945,9 @@ fn record(
               }
               last_place = place
               if !field.public && field.key.module_id != state.module_id {
-                home := world.module_text(world.module_of(world: state.world, key: field.key))
+                home := world.module_text(
+                  world.module_of(world: state.world, key: field.key),
+                )
                 report(
                   mut state,
                   position: field_position,
@@ -6217,10 +6216,12 @@ fn operator_call(
     mut arguments: []Argument = []
     mut place := 1
     for operand in operands {
-      mut arguments.push(Argument {
-        parameter: Id { module_id: DEFERRED_MODULE, id: wrap_u32(place) },
-        value: operand.expression,
-      })
+      mut arguments.push(
+        Argument {
+          parameter: Id { module_id: DEFERRED_MODULE, id: wrap_u32(place) },
+          value: operand.expression,
+        },
+      )
       place += 1
     }
     id := Id { module_id: DEFERRED_MODULE, id: wrap_u32(number) }
@@ -6230,10 +6231,7 @@ fn operator_call(
         position,
         declared: result,
         form: Call {
-          target: Static {
-            definition: id,
-            written_as: method.method,
-          },
+          target: Static { definition: id, written_as: method.method },
           arguments,
         },
       ),
@@ -7740,7 +7738,9 @@ fn pattern_node(
           if field.name == field_pattern.name && !found {
             found = true
             if !field.public && field.key.module_id != state.module_id {
-              home := world.module_text(world.module_of(world: state.world, key: field.key))
+              home := world.module_text(
+                world.module_of(world: state.world, key: field.key),
+              )
               report(
                 mut state,
                 position: field_pattern.position,

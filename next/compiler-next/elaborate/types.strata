@@ -24,7 +24,8 @@ use syntax.tree.{
   Integer,
   Small,
 }
-use elaborate.world.{module_of, 
+use elaborate.world.{
+  module_of,
   World,
   Type,
   TypeNamed,

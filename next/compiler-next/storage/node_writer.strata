@@ -1,7 +1,10 @@
 //! Hashes the nodes of a definition in the hashed form of SPEC.md 4.1:
 //! each node's fields, as words, go straight into a `WordHash`.
 
-use syntax.tree.{path_of, STRUCTURAL_MODULE, Modules, 
+use syntax.tree.{
+  path_of,
+  STRUCTURAL_MODULE,
+  Modules,
   Definition,
   Function,
   Extern,

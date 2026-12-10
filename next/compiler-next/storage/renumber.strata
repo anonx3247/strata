@@ -701,10 +701,7 @@ fn rekeyed(
   }
 }
 
-fn new_target(
-  target: Target,
-  maps: Dict[Id, Id],
-) -> Target {
+fn new_target(target: Target, maps: Dict[Id, Id]) -> Target {
   match target {
     Static { definition, written_as } => Static {
       definition: new_key(key: definition, maps),

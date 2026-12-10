@@ -155,7 +155,12 @@ pub fn rename(
       PackageModule {
         path: member.path,
         module_id: member.module_id,
-        module: with_name(module: member.module, own: member.module_id, key, new),
+        module: with_name(
+          module: member.module,
+          own: member.module_id,
+          key,
+          new,
+        ),
       },
     )
   }

@@ -9,7 +9,8 @@ use syntax.tree
 use syntax.lex.{lex, line_column}
 use parse.parse_module
 use syntax.tree.numbered_path
-use syntax.program.{modules_of, 
+use syntax.program.{
+  modules_of,
   WrittenPackage,
   WrittenPackageModule,
   Package,

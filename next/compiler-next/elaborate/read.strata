@@ -43,7 +43,8 @@ use syntax.tree.{
   TypeParameter,
 }
 use stored.types.structural_id
-use elaborate.world.{no_key, 
+use elaborate.world.{
+  no_key,
   World,
   Type,
   TypeNamed,
@@ -145,10 +146,7 @@ pub fn read_names(mut world: World, path: ModulePath, module: Module) {
   }
   mut world.module_names.insert(key: path, value: entries_of(path, module))
   for id in module.names.keys() {
-    mut world.names.insert(
-      key: id,
-      value: module.names.get(id) or "",
-    )
+    mut world.names.insert(key: id, value: module.names.get(id) or "")
   }
 }
 
@@ -166,9 +164,9 @@ pub fn entries_of(path: ModulePath, module: Module) -> Dict[String, Entry] {
         match value.form {
           SumType { members } => {
             for member in members {
-              declared: Id? = match member.form {
-                Named { id, .. } => id,
-                Atom { id } => id,
+              declared := match member.form {
+                Named { id, .. } => Some(id),
+                Atom { id } => Some(id),
                 _ => None,
               }
               match declared {
