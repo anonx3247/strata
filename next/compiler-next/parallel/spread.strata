@@ -74,9 +74,7 @@ fn queued_fold[C, T, R, A](
     (finished, done) := runs_ended(capacity: Int(runs))
     mut handles: []Task[[]R] = []
     for run in 0..tasks {
-      mut handles.push(
-        spawn ran(context, items, work, finished, run, step),
-      )
+      mut handles.push(spawn ran(context, items, work, finished, run, step))
     }
     mut waiting: Dict[usize, []R] = Dict {}
     mut next: usize = 0
