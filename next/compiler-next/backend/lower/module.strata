@@ -1169,6 +1169,60 @@ fn lower_packed(
   }
 }
 
+/// How many words a list's buffer holds an item of a type in (core's `item_words`): two for an option held in place as a pair (`pair_option`), else one.
+fn item_words_of(l: Lowering, item: Expression) -> usize
+  ensures it == 1 || it == 2 {
+  if pair_option(l, type_: item) is Some(_) {
+    2
+  } else {
+    1
+  }
+}
+
+/// The code of core's `item_words`, `item_load` and `item_store` for items of `item`: an item `index` lies `index` times `item_words_of` words past the buffer's two header words.
+fn lower_item(
+  mut l: Lowering,
+  mut f: Frame,
+  name: String,
+  item: Expression,
+  values: []ValueIndex,
+) -> ValueIndex {
+  words := item_words_of(l, item)
+  if name == "item_words" {
+    return constant(b: mut f.builder, value: words)
+  }
+  buffer := values.get(0) or ValueIndex(0)
+  index := values.get(1) or ValueIndex(0)
+  item_bytes := constant(b: mut f.builder, value: words * 8)
+  scaled := operate(
+    mut f,
+    operator: WrappingMultiply,
+    left: index,
+    right: item_bytes,
+  )
+  header := constant(b: mut f.builder, value: 16)
+  start := operate(mut f, operator: WrappingAdd, left: buffer, right: header)
+  address := operate(mut f, operator: WrappingAdd, left: start, right: scaled)
+  if name == "item_load" {
+    emit(
+      b: mut f.builder,
+      gives: machine_type(l, type_: item),
+      operation: Load { address, offset: 0, width: Whole },
+    )
+  } else {
+    effect(
+      b: mut f.builder,
+      operation: Store {
+        address,
+        offset: 0,
+        value: values.get(2) or ValueIndex(0),
+        width: Whole,
+      },
+    )
+    constant(b: mut f.builder, value: 0)
+  }
+}
+
 /// A machine integer type a record holds at its own size (SPEC.md 10.2): narrower than a word, packed with others, or wider, in two words.
 fn own_size_kind(l: Lowering, type_: Expression) -> IntegerKind? {
   words := inline_words(l, type_)
@@ -2224,8 +2278,22 @@ fn note_held_in_types(mut l: Lowering, type_: Expression) {
     return
   }
   mut l.types_seen.insert(text)
-  for part in type_parts(type_: concrete_type) {
-    note_several_words(mut l, type_: part, depth: 0)
+  note_parts(mut l, type_: concrete_type, depth: 0)
+}
+
+/// `note_several_words` for each part of a type, but an option a list, a dict or a set holds as an item in place (`item_words_of`), whose own parts alone are looked into.
+fn note_parts(mut l: Lowering, type_: Expression, depth: usize) {
+  items_in_place := ["List", "Dict", "Set"].any(
+    name -> is_core(l, type_, module: "collections", name),
+  )
+  for part in type_parts(type_) {
+    if items_in_place && pair_option(l, type_: part) is Some(_) {
+      if depth < inline_depth() {
+        note_parts(mut l, type_: part, depth: depth + 1)
+      }
+    } else {
+      note_several_words(mut l, type_: part, depth)
+    }
   }
 }
 
@@ -2237,9 +2305,7 @@ fn note_several_words(mut l: Lowering, type_: Expression, depth: usize) {
   if in_several_words(l, type_) {
     note_tagged(mut l, type_)
   }
-  for part in type_parts(type_) {
-    note_several_words(mut l, type_: part, depth: depth + 1)
-  }
+  note_parts(mut l, type_, depth: depth + 1)
 }
 
 /// The types a type is made of: a generic type's arguments, a tuple's elements, a function's parameters and result, a sum's members, a refinement's base.
@@ -2677,7 +2743,7 @@ fn moves_items_only(l: Lowering, key: Id, home: Home) -> Bool {
   }
 }
 
-/// How a list of types have their values counted, as one name: for each, whether its values are counted, and with `by_release` the routine that releases them.
+/// How a list of types have their values counted and held, as one name: for each, whether its values are counted, with `by_release` the routine that releases them, and the words a list holds it in when more than one (`item_words_of`).
 fn counting_class(
   mut l: Lowering,
   types: []Expression,
@@ -2693,11 +2759,14 @@ fn counting_class(
       },
       Plain => "p",
     }
+    if item_words_of(l, item: type_) > 1 {
+      class += f"{item_words_of(l, item: type_)}w"
+    }
   }
   class
 }
 
-/// The class an instance is made for in place of its type arguments, when there are some. An operation that ignores its type arguments (`ignores_type_arguments`) is made once per counting class of them (`counting_class`), and one that moves items only (`moves_items_only`) once per release routine of its item type, for the arguments of the first request of that class.
+/// The class an instance is made for in place of its type arguments, when there are some. An operation that ignores its type arguments (`ignores_type_arguments`) is made once per counting class and item width of them (`counting_class`), and one that moves items only (`moves_items_only`) once per release routine of its item type, for the arguments of the first request of that class.
 fn shared_class(
   mut l: Lowering,
   key: Id,
@@ -4496,6 +4565,33 @@ type MethodTarget =
   | PrimitiveTarget { name: String }
 
 /// A call of a contract's method for the type `subject`, with the arguments' values.
+/// The operands of a comparison of options held in place as pairs (`pair_option`): an operand met as a word, such as `None`, becomes the pair {word, 0}.
+fn paired_operands(
+  l: Lowering,
+  mut f: Frame,
+  name: String,
+  subject: Expression,
+  values: []ValueIndex,
+) -> []ValueIndex {
+  if !["eq", "ne", "cmp", "lt", "le", "gt", "ge"].contains(name)
+    || pair_option(l, type_: subject) is None {
+    return values
+  }
+  held := machine_type(l, type_: subject)
+  mut paired: []ValueIndex = []
+  for value in values {
+    if value_type(b: f.builder, value) == Word {
+      zero := constant(b: mut f.builder, value: 0)
+      mut paired.push(
+        emit(b: mut f.builder, gives: held, operation: Assemble([value, zero])),
+      )
+    } else {
+      mut paired.push(value)
+    }
+  }
+  paired
+}
+
 fn call_method(
   mut l: Lowering,
   mut f: Frame,
@@ -4505,6 +4601,7 @@ fn call_method(
   values: []ValueIndex,
   method_arguments: []Expression,
 ) -> ValueIndex {
+  operands := paired_operands(l, mut f, name, subject, values)
   match method_target(
     mut l,
     implemented,
@@ -4514,13 +4611,13 @@ fn call_method(
   ) {
     RoutineTarget { name: name_ } => word(
       b: mut f.builder,
-      operation: CallNamed { function: name_, arguments: values },
+      operation: CallNamed { function: name_, arguments: operands },
     ),
     PrimitiveTarget { name: name_ } => lower_primitive(
       mut l,
       mut f,
       name: name_,
-      values,
+      values: operands,
     ),
   }
 }
@@ -6250,7 +6347,8 @@ fn lower_form(
           name: "list_of_block",
           arguments: element,
         )
-        block := allocate(mut l, mut f, words: values.len() + 2)
+        stride := item_words_of(l, item: element.get(0) or unknown_type())
+        block := allocate(mut l, mut f, words: values.len() * stride + 2)
         count := constant(b: mut f.builder, value: values.len())
         effect(
           b: mut f.builder,
@@ -6266,7 +6364,7 @@ fn lower_form(
             b: mut f.builder,
             operation: Store { address: block, offset, value },
           )
-          offset += 1
+          offset += stride
         }
         taken := word(b: mut f.builder, operation: Take(block))
         buffers := buffer_type(l, element)
@@ -8908,6 +9006,16 @@ fn lower_call(
                 function: sorted,
                 arguments: [values.get(0) or ValueIndex(0), closure],
               },
+            )
+          } else if name == "item_words"
+            || name == "item_load"
+            || name == "item_store" {
+            lower_item(
+              mut l,
+              mut f,
+              name,
+              item: type_arguments(subject).get(0) or unknown_type(),
+              values,
             )
           } else if name == "packed_size"
             || name == "packed_load"

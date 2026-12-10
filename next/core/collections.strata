@@ -85,6 +85,21 @@ pub fn packed_size[T](_buffer: Buffer[T]) -> s64 {
   ?primitive
 }
 
+/// How many words a list's buffer holds each item in: two for a value the backend holds in place as two words (SPEC.md 10.2), else one. The backend gives its code.
+pub fn item_words[T](_buffer: Buffer[T]) -> s64 {
+  ?primitive
+}
+
+/// The item at `index` of a list's buffer, `item_words` words each from the header on, with no holder of its own. The backend gives its code.
+pub fn item_load[T](buffer: Buffer[T], index: s64) -> T {
+  ?primitive
+}
+
+/// Writes `value` as the item at `index` of a list's buffer, which keeps the holder the call is given. The backend gives its code.
+pub fn item_store[T](buffer: Buffer[T], index: s64, value: T) {
+  ?primitive
+}
+
 /// The element at `index` of the elements packed in an array's buffer, with no holder of its own. The backend gives its code.
 pub fn packed_load[T](buffer: Buffer[T], index: s64) -> T {
   ?primitive
@@ -194,12 +209,13 @@ fn copied[T](
   count: s64,
   room: s64 where it >= 0 && it <= 9223372036854775805,
 ) -> []T {
-  buffer := runtime_allocate(room + HEADER_WORDS)
+  words := item_words(list.buffer)
+  buffer := runtime_allocate(room * words + HEADER_WORDS)
   if count > 0 {
     _ := runtime_copy_words(
       to: buffer + HEADER_WORDS * 8,
       from: word_of(list.buffer) + HEADER_WORDS * 8,
-      count,
+      count: count * words,
     )
   }
   _ := runtime_store(address: buffer, offset: 0, value: count)
@@ -207,10 +223,7 @@ fn copied[T](
   mut at: s64 = 0
   while at < count
     invariant at >= 0 {
-    retain_item(
-      list,
-      item: value_of(runtime_load(address: buffer, offset: at + HEADER_WORDS)),
-    )
+    retain_item(list, item: item_load(buffer: list.buffer, index: at))
     at += 1
   }
   List { buffer: owned_of(buffer), length: count }
@@ -222,11 +235,12 @@ fn grown[T](
   count: s64,
   room: s64 where it >= 0 && it <= 9223372036854775805,
 ) -> []T {
-  buffer := runtime_allocate(room + HEADER_WORDS)
+  words := item_words(list.buffer)
+  buffer := runtime_allocate(room * words + HEADER_WORDS)
   _ := runtime_copy_words(
     to: buffer + HEADER_WORDS * 8,
     from: word_of(list.buffer) + HEADER_WORDS * 8,
-    count,
+    count: count * words,
   )
   _ := runtime_store(address: buffer, offset: 0, value: count)
   _ := runtime_store(address: buffer, offset: 1, value: room)
@@ -265,9 +279,7 @@ fn table_of[T](
   mut at: s64 = 0
   while at < keys.length
     invariant at >= 0 {
-    key: T = value_of(
-      runtime_load(address: word_of(keys.buffer), offset: at + HEADER_WORDS),
-    )
+    key: T = item_load(buffer: keys.buffer, index: at)
     fill_slot(slots: table, hash: hash_of(key), index: at)
     at += 1
   }
@@ -324,9 +336,7 @@ impl[T] []T {
   pub fn item(self, _index: usize) -> T
     requires _index < self.len() {
     index_ := word_of(_index)
-    runtime_load(address: word_of(self.buffer), offset: index_ + HEADER_WORDS)
-      |> value_of
-      |> lent
+    item_load(buffer: self.buffer, index: index_) |> lent
   }
   /// A copy with an item added at the end.
   pub fn pushed(self, _item: T) -> []T {
@@ -355,12 +365,7 @@ impl[T] []T {
         self = copied(list: self, count, room)
       }
     }
-    retain(_item)
-    _ := runtime_store(
-      address: word_of(self.buffer),
-      offset: count + HEADER_WORDS,
-      value: word_of(_item),
-    )
+    item_store(buffer: self.buffer, index: count, value: _item)
     _ := runtime_store(
       address: word_of(self.buffer),
       offset: 0,
@@ -377,16 +382,14 @@ impl[T] []T {
     if held_once(self)
       && held_once(self.buffer)
       && runtime_load(address: word_of(self.buffer), offset: 0) == self.length {
-      taken: T = owned_of(
-        runtime_load(address: word_of(self.buffer), offset: at + HEADER_WORDS),
-      )
+      taken: T = item_load(buffer: self.buffer, index: at)
+      result := Some(taken)
+      release(taken)
       _ := runtime_store(address: word_of(self.buffer), offset: 0, value: at)
       self.length = at
-      return Some(taken)
+      return result
     }
-    last: T = value_of(
-      runtime_load(address: word_of(self.buffer), offset: at + HEADER_WORDS),
-    )
+    last: T = item_load(buffer: self.buffer, index: at)
     self.length = at
     Some(last)
   }
@@ -395,18 +398,8 @@ impl[T] []T {
     requires index < self.len() {
     index_ := word_of(index)
     if held_once(self) && held_once(self.buffer) {
-      before: T = value_of(
-        runtime_load(
-          address: word_of(self.buffer),
-          offset: index_ + HEADER_WORDS,
-        ),
-      )
-      retain(item)
-      _ := runtime_store(
-        address: word_of(self.buffer),
-        offset: index_ + HEADER_WORDS,
-        value: word_of(item),
-      )
+      before: T = item_load(buffer: self.buffer, index: index_)
+      item_store(buffer: self.buffer, index: index_, value: item)
       release(before)
     } else {
       self = self.with_item(index, item)
@@ -426,9 +419,7 @@ impl[T] []T {
         mut made.push(item)
       }
       mut made.push(
-        value_of(
-          runtime_load(address: word_of(self.buffer), offset: at + HEADER_WORDS),
-        ),
+        item_load(buffer: self.buffer, index: at),
       )
       at += 1
     }
@@ -449,12 +440,7 @@ impl[T] []T {
       invariant at >= 0 {
       if at != index_ {
         mut made.push(
-          value_of(
-            runtime_load(
-              address: word_of(self.buffer),
-              offset: at + HEADER_WORDS,
-            ),
-          ),
+          item_load(buffer: self.buffer, index: at),
         )
       }
       at += 1
@@ -468,12 +454,7 @@ impl[T] []T {
     }
     index_ := word_of(_index)
     Some(
-      value_of(
-        runtime_load(
-          address: word_of(self.buffer),
-          offset: index_ + HEADER_WORDS,
-        ),
-      ),
+      item_load(buffer: self.buffer, index: index_),
     )
   }
   /// The list with one item set, in a buffer of its own.
@@ -481,15 +462,8 @@ impl[T] []T {
     requires index < self.len() {
     index_ := word_of(index)
     made := copied(list: self, count: self.length, room: self.length)
-    before: T = value_of(
-      runtime_load(address: word_of(made.buffer), offset: index_ + HEADER_WORDS),
-    )
-    retain(item)
-    _ := runtime_store(
-      address: word_of(made.buffer),
-      offset: index_ + HEADER_WORDS,
-      value: word_of(item),
-    )
+    before: T = item_load(buffer: made.buffer, index: index_)
+    item_store(buffer: made.buffer, index: index_, value: item)
     release(before)
     made
   }
@@ -589,9 +563,7 @@ impl[T] []T {
       return None
     }
     Some(
-      value_of(
-        runtime_load(address: word_of(self.buffer), offset: self.length + 1),
-      ),
+      item_load(buffer: self.buffer, index: self.length - 1),
     )
   }
   pub fn reversed(self) -> []T {
@@ -600,9 +572,7 @@ impl[T] []T {
     while at > 0 {
       at -= 1
       mut made.push(
-        value_of(
-          runtime_load(address: word_of(self.buffer), offset: at + HEADER_WORDS),
-        ),
+        item_load(buffer: self.buffer, index: at),
       )
     }
     made
@@ -629,12 +599,7 @@ impl[T] []T {
     while from_ < to_
       invariant from_ >= 0 {
       mut made.push(
-        value_of(
-          runtime_load(
-            address: word_of(self.buffer),
-            offset: from_ + HEADER_WORDS,
-          ),
-        ),
+        item_load(buffer: self.buffer, index: from_),
       )
       from_ += 1
     }
