@@ -883,7 +883,7 @@ fn count_lines() -> []String {
   ]
 }
 
-/// The check at a function's entry and a loop's back edge (SPEC.md 9.7): the runtime's word `strata_attention` is not 0 when a task is asked to yield or to stop, and the runtime then sees to it.
+/// The check at a recursive function's entry and a loop's back edge (SPEC.md 9.7): the runtime's word `strata_attention` is not 0 when a task is asked to yield or to stop, and the runtime then sees to it.
 fn poll_lines() -> []String {
   [
     "@strata_attention = external global i64",

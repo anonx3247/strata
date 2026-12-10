@@ -2735,9 +2735,22 @@ static void *helper(void *given) {
 static void outside_call(void (*work)(void *), void *argument) {
   Task *me = me_now();
   // before the first carrier starts the program is one thread and one task: no carrier runs to be freed
-  if (!me || me->own_thread || !several_threads) {
+  if (!me || me->own_thread) {
     work(argument);
     return;
+  }
+  if (!several_threads) {
+    // the program's one task runs the call in place; with other tasks the call leaves the carrier to them (9.7), so from here each thread has its own state
+    if (__atomic_load_n(&run.tasks, __ATOMIC_RELAXED) <= 1) {
+      work(argument);
+      return;
+    }
+    pthread_mutex_lock(&run.lock);
+    if (!several_threads) {
+      now_mine = now_one;
+      several_threads = 1;
+    }
+    pthread_mutex_unlock(&run.lock);
   }
   Call call = {.work = work, .argument = argument, .task = me};
   if (seeded) {

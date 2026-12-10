@@ -117,6 +117,7 @@ use syntax.walk.{
   ParameterNode,
 }
 use backend.mir.{
+  called_names,
   ValueIndex,
   SlotIndex,
   BlockIndex,
@@ -7285,22 +7286,185 @@ fn closure_copy(
   word(b: mut f.builder, operation: FunctionAddress(name))
 }
 
-/// The routines with the check at the entry of each leaf left out: a leaf calls no routine of the program, directly or through an address, so it runs for a bounded time between the checks of its caller and of its own loops' back edges (SPEC.md 9.7).
-fn without_leaf_polls(
-  routines: []Routine,
-  foreign: Dict[String, ForeignFunction],
-) -> []Routine {
+/// The routines with the checks the program needs (SPEC.md 9.7): none at all in a program that may start no task (`may_start_tasks`); else a check at each loop's back edge, and at the entry of a routine only when it lies on a cycle of calls (`on_call_cycles`). Between two checks a task then runs a bounded time: each routine's body without its back edges runs once through, and the routines with no check at their entry call each other without a cycle, so to a bounded depth.
+fn placed_polls(routines: []Routine, releases: Set[String]) -> []Routine {
+  starts_tasks := may_start_tasks(routines, releases)
+  cyclic: Set[String] = if starts_tasks {
+    on_call_cycles(routines, releases)
+  } else {
+    Set {}
+  }
   mut kept: []Routine = []
   for routine in routines {
-    if never_polls(routine.name) {
+    if !starts_tasks || never_polls(routine.name) {
       mut kept.push(without_polls(routine))
-    } else if is_leaf(routine, foreign) {
-      mut kept.push(without_entry_poll(routine))
-    } else {
+    } else if cyclic.contains(routine.name) {
       mut kept.push(routine)
+    } else {
+      mut kept.push(without_entry_poll(routine))
     }
   }
   kept
+}
+
+/// Whether a routine reached from the program's entry, or from a release of an `Owned` (which the runtime calls), calls the runtime's `strata_task_spawn`. A routine is reached when a reached routine names it: calls it, takes its address (a function value can only be called after its address was taken) or releases with it. So a call through an address reaches no routine whose address no reached routine took.
+fn may_start_tasks(routines: []Routine, releases: Set[String]) -> Bool {
+  mut by_name: Dict[String, Routine] = Dict {}
+  mut spawns := false
+  for routine in routines {
+    mut by_name.insert(key: routine.name, value: routine)
+    if spawns_task(routine) {
+      spawns = true
+    }
+  }
+  if !spawns {
+    return false
+  }
+  mut waiting := ["strata$entry"]
+  for name in releases {
+    mut waiting.push(name)
+  }
+  mut seen := set(waiting)
+  while waiting.len() > 0 {
+    name := mut waiting.pop() or break
+    routine := by_name.get(name) or continue
+    if spawns_task(routine) {
+      return true
+    }
+    for callee in called_names(routine) {
+      if !seen.contains(callee) {
+        mut seen.insert(callee)
+        mut waiting.push(callee)
+      }
+    }
+  }
+  false
+}
+
+/// Whether `routine` calls the runtime's `strata_task_spawn` (a `spawn`, or a `race`'s arms).
+fn spawns_task(routine: Routine) -> Bool {
+  for block in routine.blocks {
+    for instruction in block.instructions {
+      match instruction.operation {
+        CallNamed { function, .. } => if function == "strata_task_spawn" {
+          return true
+        },
+        _ => {},
+      }
+    }
+  }
+  false
+}
+
+/// The routines that lie on a cycle of the call graph: a strongly connected component of more than one node, or a node that calls itself (Tarjan's algorithm, iterative). Two stand-in nodes make it conservative: `@address`, which every routine that calls through an address calls, and which calls every routine whose address is taken; and `@release`, which every routine may call (a drop added later may run a release of an `Owned`), and which calls each such release.
+fn on_call_cycles(routines: []Routine, releases: Set[String]) -> Set[String] {
+  mut successors: Dict[String, []String] = Dict {}
+  for routine in routines {
+    mut successors.insert(key: routine.name, value: [])
+  }
+  mut addressed: []String = []
+  mut taken: Set[String] = Set {}
+  for routine in routines {
+    mut next: []String = []
+    for block in routine.blocks {
+      for instruction in block.instructions {
+        match instruction.operation {
+          CallNamed { function, .. } => if successors.contains(function) {
+            mut next.push(function)
+          },
+          CallAddress { .. } => mut next.push("@address"),
+          FunctionAddress(function) => if successors.contains(function)
+            && !taken.contains(function) {
+            mut taken.insert(function)
+            mut addressed.push(function)
+          },
+          _ => {},
+        }
+      }
+    }
+    if releases.len() > 0 {
+      mut next.push("@release")
+    }
+    mut successors.insert(key: routine.name, value: next)
+  }
+  mut released: []String = []
+  for name in releases {
+    if successors.contains(name) {
+      mut released.push(name)
+    }
+  }
+  mut successors.insert(key: "@address", value: addressed)
+  mut successors.insert(key: "@release", value: released)
+  mut order: Dict[String, usize] = Dict {}
+  mut low: Dict[String, usize] = Dict {}
+  mut stack: []String = []
+  mut on_stack: Set[String] = Set {}
+  mut cyclic: Set[String] = Set {}
+  mut counter: usize = 0
+  for start in successors.keys() {
+    if order.contains(start) {
+      continue
+    }
+    mut path := [start]
+    mut positions: []usize = [0]
+    mut order.insert(key: start, value: counter)
+    mut low.insert(key: start, value: counter)
+    counter += 1
+    mut stack.push(start)
+    mut on_stack.insert(start)
+    while path.len() > 0 {
+      node := mut path.pop() or break
+      position := mut positions.pop() or break
+      next := successors.get(node) or []
+      if position < next.len() {
+        callee := next[position]
+        mut path.push(node)
+        mut positions.push(position + 1)
+        if callee == node {
+          mut cyclic.insert(node)
+        }
+        if !order.contains(callee) {
+          mut order.insert(key: callee, value: counter)
+          mut low.insert(key: callee, value: counter)
+          counter += 1
+          mut stack.push(callee)
+          mut on_stack.insert(callee)
+          mut path.push(callee)
+          mut positions.push(0)
+        } else if on_stack.contains(callee) {
+          reached := order.get(callee) or 0
+          if reached < (low.get(node) or 0) {
+            mut low.insert(key: node, value: reached)
+          }
+        }
+      } else {
+        node_low := low.get(node) or 0
+        match path.last() {
+          Some(parent) => if node_low < (low.get(parent) or 0) {
+            mut low.insert(key: parent, value: node_low)
+          },
+          None => {},
+        }
+        if node_low == (order.get(node) or 0) {
+          mut component: []String = []
+          loop {
+            member := mut stack.pop() or break
+            mut on_stack.remove(member)
+            mut component.push(member)
+            if member == node {
+              break
+            }
+          }
+          if component.len() > 1 {
+            for member in component {
+              mut cyclic.insert(member)
+            }
+          }
+        }
+      }
+    }
+  }
+  cyclic
 }
 
 /// Asks for the routines of core's page allocator that the C runtime calls by their C names (the backend's `exported_symbol`), which no Strata code calls.
@@ -7344,22 +7508,6 @@ fn without_polls(routine: Routine) -> Routine {
   Routine { ...routine, blocks }
 }
 
-/// Whether `routine` calls only foreign functions, and none through an address.
-fn is_leaf(routine: Routine, foreign: Dict[String, ForeignFunction]) -> Bool {
-  for block in routine.blocks {
-    for instruction in block.instructions {
-      match instruction.operation {
-        CallNamed { function, .. } => if !foreign.contains(function) {
-          return false
-        },
-        CallAddress { .. } => return false,
-        _ => {},
-      }
-    }
-  }
-  true
-}
-
 /// `routine` without the first call of `strata.poll` in its first block: the check at its entry.
 fn without_entry_poll(routine: Routine) -> Routine {
   mut blocks: []BasicBlock = []
@@ -7388,7 +7536,7 @@ fn without_entry_poll(routine: Routine) -> Routine {
   Routine { ...routine, blocks }
 }
 
-/// The check at a function's entry and at a loop's back edge (SPEC.md 9.5, 9.7): when the runtime asks, the task yields, or stops if it was cancelled.
+/// The check at a function's entry and at a loop's back edge, before `placed_polls` keeps the ones the program needs (SPEC.md 9.5, 9.7): when the runtime asks, the task yields, or stops if it was cancelled.
 fn poll(mut l: Lowering, mut f: Frame) {
   declare_foreign(mut l, symbol: "strata.poll", parameters: 0)
   _ := word(
@@ -13156,7 +13304,10 @@ fn lower_indexed(
   parts := aggregate_parts(mut l)
   settle_types(
     program: Program {
-      functions: without_leaf_polls(routines: l.routines, foreign: l.foreign),
+      functions: placed_polls(
+        routines: l.routines,
+        releases: owned_releases(l),
+      ),
       externs: l.foreign.values(),
       texts: l.texts,
       integers: l.integers,
@@ -13402,7 +13553,10 @@ fn lower_tests_indexed(
   TestProgram {
     program: settle_types(
       program: Program {
-        functions: without_leaf_polls(routines: l.routines, foreign: l.foreign),
+        functions: placed_polls(
+          routines: l.routines,
+          releases: owned_releases(l),
+        ),
         externs: l.foreign.values(),
         texts: l.texts,
         integers: l.integers,

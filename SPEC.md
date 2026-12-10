@@ -2272,7 +2272,7 @@ race {
 
 - `race` starts each arm's operation as a task. The first to end wins. Every other arm is cancelled, the `race` waits until each has stopped, then runs the winner's body with its `as` binding.
 - A `supervised` arm's binding is a `Result[T, Panic]`, and its panic is its result: an arm that panics first wins the race.
-- **Cancellation.** A cancelled task stops at its next cancellation point: any wait (`recv`, `send`, `await`, `select`, `race`, a sleep, the end of a `scope`, an I/O wait), the entry of a recursive function, and the back edge of every loop, so a deep recursion is cancelled too (section 9.7). It then unwinds as `return` would: what it holds is dropped, its copies of senders close, and the tasks it started are cancelled. Code between two cancellation points always runs to its end.
+- **Cancellation.** A cancelled task stops at its next cancellation point: any wait (`recv`, `send`, `await`, `select`, `race`, a sleep, the end of a `scope`, an I/O wait), the entry of every recursive function (section 9.7), and the back edge of every loop, so a deep recursion is cancelled too. It then unwinds as `return` would: what it holds is dropped, its copies of senders close, and the tasks it started are cancelled. Code between two cancellation points always runs to its end.
 - **Deadlines.** A deadline is a `race` against `clock.after(d)`. Cancellation reaches every task below the cancelled one, so every call made inside a raced arm is under its deadline, with nothing passed down.
 
 ### 9.6 Values across tasks
@@ -2308,13 +2308,13 @@ scope {
 ### 9.7 Scheduling and deadlocks
 
 - Tasks are scheduled by the runtime (sections 9.8 to 9.14), not the operating system. The runtime runs one carrier thread per core. A task runs on one carrier for its whole life and never moves to another; which carrier is the runtime's choice. So no object is counted by two threads, and counts stay plain.
-- **Time slices.** Every loop back edge and the entry of every recursive function checks whether the task has used up its time slice while other tasks on its carrier are ready; if so, it yields. Other function entries have no check: without loops or recursion they run for a bounded time. The check is a test of a thread-local flag. A program where no `spawn` is reachable from `main` has no checks at all (user, 2026-12-10). Code between two checks runs without interruption. Preemption by signals, as Go does, may come later; it is not planned. Nothing about the order of tasks is promised beyond what channels, `await` and `scope` give.
+- **Time slices.** The back edge of every loop, and the entry of every recursive function (one that lies on a cycle of calls, a call through a function value counting as a call of any function whose value is taken), check whether the task has used up its time slice while other tasks on its carrier are ready; if so, it yields. Other function entries have no check. The check is a test of a thread-local flag. Code between two checks runs for a bounded time: a function body without its loops' back edges runs once through, and the functions with no check at their entry call each other without a cycle, so to a bounded depth. A program that starts no task (no `spawn` or `race` reachable from `main`, a function being reachable when reachable code calls it or takes its value) has no checks at all: its one task has nothing to yield to and nothing can cancel it (user, 2026-12-10). Preemption by signals, as Go does, may come later; it is not planned. Nothing about the order of tasks is promised beyond what channels, `await` and `scope` give.
 - **Foreign calls.** A call of an `extern c` function runs in place, on the task's carrier, at the cost of a plain call. A C library that keeps state per thread keeps it, since a task's carrier never changes.
 - A function declared `extern c blocking fn` may wait (I/O, a sleep, a lock). Its calls run on a helper thread while the task is parked, so the carrier's other tasks go on. Such a call costs microseconds, can't be cancelled midway (a cancelled task stops when it returns), copies a `String` result back, and may run on a different helper thread each time.
 - A call that waits but isn't marked `blocking` holds its carrier: the carrier's other tasks wait until it returns.
 - Core's own `extern c` declarations, the runtime's (section 11.1), are not `blocking`.
 - A C library that both waits and keeps state per thread is served by a task spawned `on: OwnThread`, which has a thread to itself (section 9.9).
-- Under `strata test`, tasks run on a scheduler seeded per test, whose time slice is a fixed number of checks (back edges and recursive entries), not a time, so a busy task still yields and the order depends only on the seed. A failing order is reported with its seed, and the seed replays it.
+- Under `strata test`, tasks run on a scheduler seeded per test, whose time slice is a fixed number of checks (back edges and recursive functions' entries), not a time, so a busy task still yields and the order depends only on the seed. A failing order is reported with its seed, and the seed replays it.
 - **A deadlock is a panic.** When every task is waiting and no wait can end on its own, the program stops and reports what each task waits on and where, with the number of sender copies each waited-on channel has left (and, in a test, the seed). A wait on a real timer, a socket, a file or a foreign call ends on its own; a wait on a channel, a task or a `VirtualClock` doesn't.
 - Time comes from a `Clock` capability (section 6). With `VirtualClock`, sleeps and `after` arms end in deadline order, each once everything else is waiting, so a test of timers takes no real time.
 
@@ -2327,7 +2327,7 @@ The runtime is the part of a program that runs tasks and waits. It is C (`runtim
 - A **carrier** is an OS thread that runs tasks. The runtime starts one per core. Each carrier has a ready list, a run-next slot (a task woken by the running one goes next), a timer heap and a readiness poller (kqueue on macOS, epoll on Linux).
 - A **run** is a program, or one test under `strata test`. It holds its tasks, scopes, waiters and, under a `VirtualClock`, its virtual time.
 - A task stays on one carrier for its whole life (section 9.7). A thread's own state, the allocator's lists and a C library's per-thread state included, is therefore the task's for as long as it runs.
-- A **ticker** thread looks at every carrier each 10 ms. It flags a carrier that has run one task since its last look while another is ready there, or that has a timer due. The flag is the thread-local word that the checks read (section 9.7).
+- A **ticker** thread looks at every carrier each 10 ms. It flags a carrier that has run one task since its last look while another is ready there, or that has a timer due. The flag is the thread-local word that the checks at loop back edges and recursive functions' entries read (section 9.7).
 
 ### 9.9 Where a task runs
 
@@ -2421,6 +2421,16 @@ law handles_stay_in_scope(d: Definition, h: NodeIndex)
 law close_duty_met(d: Definition, block: NodeIndex, path: Path)
   requires holds_sender(d, block) && exits(path, block)
   holds closes(path) || returns_it(path) || gives_to_task(path)
+
+// between two checks of a task that may yield, it runs a bounded number of steps: no cycle of calls and no loop avoids a check
+law checks_bound_slices(run: Run, t: TaskId, i: Int)
+  requires starts_tasks(program_of(run))
+  holds steps_to_next_check(run, t, i) <= unchecked_bound(program_of(run))
+
+// a program that starts no task has one task, which never yields to another and is never cancelled
+law lone_task_unchecked(run: Run)
+  requires !starts_tasks(program_of(run))
+  holds tasks_of_run(run).len() == 1
 
 // a scope ends only after every task spawned in it has ended
 law scope_waits(run: Run, s: ScopeId)
