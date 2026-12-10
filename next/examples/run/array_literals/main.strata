@@ -1,0 +1,26 @@
+//! List literals take the type their place expects (SPEC.md 6.7): a list, an array whose length is known while running, or one whose length its type fixes.
+
+use std.io.Console
+
+/// A point in three dimensions, its coordinates held inside the record.
+type Point = { coordinates: [3]s64 }
+
+/// The sum of the elements of an array of any length.
+fn total(values: [..]s64) -> s64 {
+  mut sum: s64 = 0
+  for at in 0..values.len() {
+    sum += values[at]
+  }
+  sum
+}
+
+fn main(cap console: Console) {
+  listed := [1, 2, 3]
+  counted: [..]s64 = [4, 5, 6, 7]
+  fixed: [3]s64 = [8, 9, 10]
+  names: [2]String = ["left", "right"]
+  point := Point { coordinates: [1, -2, 3] }
+  console.print(f"{listed.len()} {total(values: counted)} {total(values: [1, 2])}")
+  console.print(f"{fixed[0] + fixed[2]} {fixed.len()} {names[1]}")
+  console.print(f"{point.coordinates[1]}")
+}

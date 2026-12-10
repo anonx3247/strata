@@ -1,0 +1,4 @@
+// expect: an array of 3 elements is expected, found a literal of 2
+fn main() -> [3]s64 {
+  [1, 2]
+}
