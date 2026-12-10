@@ -1,0 +1,2 @@
+all its heap held: no copy 1, held once 1, one block 1, three
+a block beside it: copied 1

@@ -23,6 +23,8 @@
 //                                     stack is in bytes (0: the program's); placement is -1 anywhere, -2 here,
 //                                     -3 a thread of its own, else a carrier's number
 //   word strata_task_await(task)      waits for the task: its value, lent (the task's record holds it)
+//   word strata_task_take(task)       waits for the task: its value, held by the caller; the record holds it no more,
+//                                     and the task is never awaited again (a panic)
 //   word strata_task_cancel(task)     asks a task to stop at its next cancellation point
 //   word strata_task_carriers(void)   how many carriers the program has
 //
@@ -98,6 +100,8 @@
 //   - A run counts its tasks that are not in a counted wait (`Run.busy`), under its lock, at a park and
 //     an unpark only. At 0 the virtual clock moves, or the deadlock is reported.
 //   - A task gives its heap back (`heap_end`) before it is marked done under the run's lock (`task_end`).
+//   - A task's value is copied at its end, unless the value is all its heap holds (`heap_is_value`): then the
+//     heap's memory is the message (`heap_handed`), with no copy, and the awaiter's heap takes it in (`handed_join`).
 //   - A helper thread marks its call done and unparks the task under the task's carrier's lock.
 // ---------------------------------------------------------------------------
 
@@ -263,6 +267,7 @@ typedef struct Message {
   Links *first_end, *last_end;
   size_t blocks, words;
   size_t moved;  // the words among them that came with no copy
+  struct Handed *handed;  // a task's heap given with its value (`heap_handed`): its memory, no copy
 } Message;
 
 enum { SENDER = 1, RECEIVER = 2, REPLY = 3, RESOURCE = 4 };
@@ -354,6 +359,7 @@ struct Task {
   Message captures, result;
   word value;
   int taken;
+  int given;  // its value went to a `strata_task_take`
   word result_copy, result_release, on_panic;
   char *panic_text, *panic_trace;
   Links ends;
@@ -1389,10 +1395,48 @@ static int in_program_image(word value) {
 }
 #endif
 
+// A step of a survey: a block the value holds is counted once, and gone into; it must be counted by the running task, at the depth 0. A static or frozen block is left as it is, as a copy leaves it. A block a scope shares is noted for each word that holds it: the awaiter counts those holders (`handed_join`).
+static word survey_step(Now *n, word value) {
+  word *block = (word *)value;
+  if (block[-1] == IMMORTAL && (in_program_image(value) || DEPTH_OF(block[-2]) == 0)) return 0;
+  if (block[-1] == SHARED) {
+    if (n->survey_shared_count == n->survey_shared_room) {
+      n->survey_shared_room = n->survey_shared_room ? n->survey_shared_room * 2 : 64;
+      n->survey_shared = realloc(n->survey_shared, n->survey_shared_room * sizeof *n->survey_shared);
+      if (!n->survey_shared) out_of_memory();
+    }
+    n->survey_shared[n->survey_shared_count++] = value;
+    return 0;
+  }
+  if (block[-1] <= 0 || DEPTH_OF(block[-2]) != 0) {
+    n->survey_failed = 1;
+    return 0;
+  }
+  Memo *memo = n->copy_memo;
+  if (memo->room && memo->from[memo_slot(memo, value)]) return 0;
+  memo_add(memo, value, value);
+  n->survey_blocks++;
+  n->survey_words += (size_t)(block[-2] & SIZE_MASK) + 2;
+  n->survey_last = value;
+  return value;
+}
+
+// Notes that the survey went into an `Owned` (the block last gone into), whose copy routine writes over its word 1.
+static void survey_owned(Now *n, word held) {
+  if (n->survey_owned_count + 2 > n->survey_owned_room) {
+    n->survey_owned_room = n->survey_owned_room ? n->survey_owned_room * 2 : 16;
+    n->survey_owned = realloc(n->survey_owned, n->survey_owned_room * sizeof *n->survey_owned);
+    if (!n->survey_owned) out_of_memory();
+  }
+  n->survey_owned[n->survey_owned_count++] = n->survey_last;
+  n->survey_owned[n->survey_owned_count++] = held;
+}
+
 word strata_copy_start(word value) {
   Now *n = now();
   n->copy_answer = value;
   if (!is_block(value)) return 0;
+  if (n->surveying) return survey_step(n, value);
   word *block = (word *)value;
   // a never-counted block is static or frozen, and not copied, or an arena's (its depth not 0), and copied
   if (block[-1] == IMMORTAL && (in_program_image(value) || (DEPTH_OF(block[-2]) == 0 && !(n->copy_thaw && (block[-2] & FROZEN))))) return 0;
@@ -1448,6 +1492,12 @@ word strata_copy_leaf(word value) {
 // leaves its heap for the message with no copy, when it has memory of its own and one holder; else a copy.
 word strata_move_leaf(word value) {
   Now *n = now();
+  if (n->surveying) {
+    // the routine that called it writes nothing into this block from here on but its word 1: put back after the survey
+    n->survey_failed = 1;
+    survey_owned(n, value);
+    return value;
+  }
   if (!is_block(value) || n->copy_frozen || poisoning || listing_leaks) return strata_copy_leaf(value);
   word *block = (word *)value;
   if (!(block[-2] & APART) || block[-1] != 1) return strata_copy_leaf(value);
@@ -1480,6 +1530,161 @@ word strata_copy_closure(word value) {
   return copy;
 }
 
+// ---- a task's value given with its heap (SPEC.md 10.5) ----
+
+// Whether `value` is all `heap` holds: its copy routine `copy`, run to copy nothing, reaches only blocks this heap
+// counts at the depth 0 (or static, frozen and scope-shared ones), no channel's end and no `Owned`, and as many blocks and words
+// as the heap has live. Then nothing but the value holds a block of the heap, and the heap may go with it.
+static int heap_is_value(Heap *heap, word value, word copy) {
+  if (heap->aside_count || heap->depth != 0) return 0;
+  Now *n = now();
+  Memo memo = {0};
+  Memo *outer_memo = n->copy_memo;
+  n->copy_memo = &memo;
+  n->surveying = 1;
+  n->survey_failed = 0;
+  n->survey_blocks = n->survey_words = 0;
+  n->survey_owned_count = 0;
+  n->survey_shared_count = 0;
+  ((word (*)(word))copy)(value);
+  n->surveying = 0;
+  n->copy_memo = outer_memo;
+  free(memo.from);
+  free(memo.to);
+  for (size_t at = 0; at < n->survey_owned_count; at += 2) ((word *)n->survey_owned[at])[1] = n->survey_owned[at + 1];
+  return !n->survey_failed && n->survey_blocks == heap->live_blocks && n->survey_words == heap->live_words;
+}
+
+// A heap's memory, given away: its chunks, its blocks apart, its free blocks of each size.
+typedef struct Handed {
+  word *chunks, *last_chunk;
+  Links *first, *last;
+  word *free_first[SIZE_CLASSES], *free_last[SIZE_CLASSES];
+  size_t heap_words;
+  word *shared;  // the scope-shared blocks the value holds, once for each holder
+  size_t shared_count;
+} Handed;
+
+// Takes a heap's memory into a message, which its live blocks and words are counted in; the heap is left empty.
+static Handed *heap_handed(Heap *heap, Message *message) {
+  Handed *handed = calloc(1, sizeof *handed);
+  if (!handed) out_of_memory();
+  handed->chunks = heap->chunks;
+  for (word *chunk = heap->chunks; chunk; chunk = (word *)chunk[0]) handed->last_chunk = chunk;
+  if (heap->apart.after != &heap->apart) {
+    handed->first = heap->apart.after;
+    handed->last = heap->apart.before;
+    handed->first->before = NULL;
+    handed->last->after = NULL;
+  }
+  for (int size = 0; size < SIZE_CLASSES; size++) {
+    handed->free_first[size] = heap->free_lists[size];
+    for (word *block = heap->free_lists[size]; block; block = (word *)block[0]) handed->free_last[size] = block;
+    heap->free_lists[size] = NULL;
+  }
+  handed->heap_words = heap->heap_words;
+  Now *n = now();
+  if (n->survey_shared_count) {
+    handed->shared = malloc(n->survey_shared_count * sizeof *handed->shared);
+    if (!handed->shared) out_of_memory();
+    memcpy(handed->shared, n->survey_shared, n->survey_shared_count * sizeof *handed->shared);
+    handed->shared_count = n->survey_shared_count;
+  }
+  message->blocks = heap->live_blocks;
+  message->words = message->moved = heap->live_words;
+  heap->chunks = heap->chunk_at = heap->chunk_end = NULL;
+  heap->apart.before = heap->apart.after = &heap->apart;
+  heap->live_blocks = heap->live_words = heap->heap_words = 0;
+  return handed;
+}
+
+// Whether the running task may take in a heap's memory into `heap`: at the depth 0, and the task counts each scope-shared block the value holds (it owns the scope sharing it).
+static int handed_joinable(Heap *heap, Handed *handed) {
+  if (heap->depth != 0) return 0;
+  for (size_t at = 0; at < handed->shared_count; at++) {
+    if (!shared_entry(handed->shared[at])) return 0;
+  }
+  return 1;
+}
+
+// The heap at the depth 0 of the running task takes in a heap's memory that came with a message.
+static void handed_join(Heap *heap, Message *message) {
+  Handed *handed = message->handed;
+  if (handed->chunks) {
+    if (heap->chunks) {
+      handed->last_chunk[0] = heap->chunks[0];
+      heap->chunks[0] = (word)handed->chunks;
+    } else {
+      heap->chunks = handed->chunks;
+    }
+  }
+  if (handed->first) {
+    Links *list = &heap->apart;
+    handed->first->before = list->before;
+    list->before->after = handed->first;
+    handed->last->after = list;
+    list->before = handed->last;
+  }
+  for (int size = 0; size < SIZE_CLASSES; size++) {
+    if (!handed->free_first[size]) continue;
+    handed->free_last[size][0] = (word)heap->free_lists[size];
+    heap->free_lists[size] = handed->free_first[size];
+  }
+  heap->heap_words += handed->heap_words;
+  heap->live_blocks += message->blocks;
+  heap->allocated_blocks += message->blocks;
+  heap->live_words += message->words;
+  if (heap->live_words > heap->peak_words) heap->peak_words = heap->live_words;
+  for (size_t at = 0; at < handed->shared_count; at++) shared_count(handed->shared[at], 1);
+  free(handed->shared);
+  free(handed);
+  message->handed = NULL;
+}
+
+// Frees a heap's memory that came with a message nobody took.
+static void handed_free(Handed *handed) {
+  if (!poisoning) {
+    for (Links *links = handed->first; links;) {
+      Links *next = links->after;
+      if (listing_leaks) leak_forget((word)((word *)links + 4));
+      free(links);
+      links = next;
+    }
+    for (word *chunk = handed->chunks; chunk;) {
+      word *next = (word *)chunk[0];
+      free(chunk);
+      chunk = next;
+    }
+  }
+  free(handed->shared);
+  free(handed);
+}
+
+static Message message_of(word value, word copy, const char *what);
+
+// The value a task ends with, as the message its awaiter takes, the task holding it no more: the task's heap itself
+// when the value is all the heap holds, else a copy.
+static Message task_value_message(Task *me, word value) {
+  Now *n = now();
+  if (me->result_copy && n->heap == me->heap && !listing_leaks && heap_is_value(me->heap, value, me->result_copy)) {
+    Message message = {0};
+    message.root = value;
+    message.handed = heap_handed(me->heap, &message);
+    if (copies_on) copy_note("the end of a task", me->result_copy, 0, message.words * 8);
+    return message;
+  }
+  // a block the value reaches twice is copied once
+  Memo memo = {0};
+  Memo *outer_memo = n->copy_memo;
+  n->copy_memo = &memo;
+  Message message = message_of(value, me->result_copy, "the end of a task");
+  n->copy_memo = outer_memo;
+  free(memo.from);
+  free(memo.to);
+  drop_by(value, me->result_release);
+  return message;
+}
+
 // The value as a message: copied by its type's routine `copy`, or the word itself when its type is plain.
 static Message message_of(word value, word copy, const char *what) {
   Message message = {0};
@@ -1503,6 +1708,7 @@ static void channel_let_go(Channel *channel);
 static word adopt(Message *message) {
   Now *n = now();
   Heap *heap = n->heap;
+  if (message->handed) handed_join(heap, message);
   if (message->first) {
     for (Links *links = message->first; links; links = links->after) {
       word *block = (word *)links + 4;
@@ -1532,6 +1738,7 @@ static word adopt(Message *message) {
 
 // Lets go of a message nobody took: its channel ends close, its blocks are freed.
 static void message_drop(Message *message) {
+  if (message->handed) handed_free(message->handed);
   for (Links *links = message->first_end; links;) {
     Links *next = links->after;
     End *end = (End *)((char *)links - offsetof(End, links));
@@ -1717,6 +1924,11 @@ word strata_resource_drop(word value) {
 
 // The copy routine of an end: the copy is another holder, which the task that takes the message gets.
 word strata_resource_copy(word value) {
+  if (now()->surveying) {
+    // a channel's end is closed at its task's end: it never goes with a heap
+    now()->survey_failed = 1;
+    return value;
+  }
   word copy = strata_copy_start(value);
   if (!copy) return now()->copy_answer;
   End *end = (End *)copy;
@@ -2190,9 +2402,8 @@ static void task_main(void *given) {
   if (cancelled(me)) task_stop(me);
   word closure = adopt(&me->captures);
   word result = ((word (*)(word))((word *)closure)[1])(closure);
-  me->result = message_of(result, me->result_copy, "the end of a task");
-  drop_by(result, me->result_release);
   drop_by(closure, (word)strata_drop_closure);
+  me->result = task_value_message(me, result);
   task_end(me, ENDED_WELL);
 }
 
@@ -2332,12 +2543,19 @@ word strata_task_await(word given) {
     }
   }
   pthread_mutex_unlock(&run.lock);
+  if (task->given) fail("`await` of a task whose value was taken");
   if (task->taken) return task->value;
   // the task's record holds the value until its scope ends: it goes to the scope's heap, not to an arena opened since
   Now *n = now();
   Heap *running = n->heap;
   if (task->scope && task->scope->owner == me && task->scope->heap) n->heap = task->scope->heap;
   if (task->outcome == ENDED_WELL) {
+    if (task->result.handed && !handed_joinable(n->heap, task->result.handed)) {
+      // a heap at the depth 0 joins no arena's, and a task that does not own the scope sharing a block counts no holder of it: the value is copied out of the heap
+      Message handed = task->result;
+      task->result = message_of(handed.root, task->result_copy, "`await`");
+      handed_free(handed.handed);
+    }
     task->value = adopt(&task->result);
   } else if (task->outcome == PANICKED && task->on_panic) {
     const char *message = task->panic_text ? task->panic_text : "";
@@ -2355,6 +2573,15 @@ word strata_task_await(word given) {
   n->heap = running;
   task->taken = 1;
   return task->value;
+}
+
+word strata_task_take(word given) {
+  Task *task = (Task *)given;
+  word value = strata_task_await(given);
+  task->taken = 0;
+  task->value = 0;
+  task->given = 1;
+  return value;
 }
 
 // ---- panics (9.2) ----
