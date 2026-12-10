@@ -1,39 +1,178 @@
-//! Work spread over the carriers (SPEC.md 9): a list's items in runs of neighbours, one task a run, the results joined in the items' order.
+//! Work spread over the carriers (SPEC.md 9): a list's items cut into many short runs of neighbours, which the carriers take from a queue as they come free; the results joined in the items' order.
 
-/// `work` given `context`, and each of `items` with its position, in the items' order: the items cut into one run of neighbours a carrier, each run a task. `context` and `items` are shared with the tasks, not copied (SPEC.md 10.5); each run's results are copied back at its `await`.
+/// `work` given `context`, and each of `items` with its position, in the items' order (`spread_fold` keeping each result).
 pub fn spread[C, T, R](
   context: C,
   items: []T,
   work: (C, usize, T) -> R,
 ) -> []R {
-  count := items.len()
-  carriers := match usize(carrier_count()) {
+  spread_fold(context, items, work, start: [], combine: pushed)
+}
+
+/// The results of `spread`, each given to `combine` in the items' order as soon as it and every result before it are in: the root task combines while the carriers still work. `context` and `items` are shared with the tasks, not copied (SPEC.md 10.5); each run's results are copied to the root task as the run ends.
+pub fn spread_fold[C, T, R, A](
+  context: C,
+  items: []T,
+  work: (C, usize, T) -> R,
+  start: A,
+  combine: (A, R) -> A,
+) -> A {
+  workers := match usize(carrier_count()) {
     Ok(carried) => carried,
     Err(_) => 1,
   }
-  parts := if count < carriers {
-    count
+  queued_fold(
+    context,
+    items,
+    work,
+    start,
+    combine,
+    workers,
+    length: run_length(count: items.len(), workers),
+  )
+}
+
+/// How many items a run of the queue holds: about `runs_a_worker` runs for each worker, so that a carrier that comes free finds another while the slowest run ends.
+fn run_length(count, workers: usize) -> usize {
+  runs := workers * runs_a_worker()
+  if runs == 0 || count <= runs {
+    1
   } else {
-    carriers
+    (count + runs - 1) / runs
   }
-  if parts < 2 {
-    return run_of(context, items, from: 0, to: count, work)
+}
+
+/// The runs of the queue for each worker.
+fn runs_a_worker() -> usize {
+  16
+}
+
+/// `spread_fold` with `workers` tasks taking runs of `length` items.
+fn queued_fold[C, T, R, A](
+  context: C,
+  items: []T,
+  work: (C, usize, T) -> R,
+  start: A,
+  combine: (A, R) -> A,
+  workers, length: usize,
+) -> A {
+  count := items.len()
+  step := if length == 0 {
+    1
+  } else {
+    length
+  }
+  runs := (count + step - 1) / step
+  tasks := if runs < workers {
+    runs
+  } else {
+    workers
+  }
+  if tasks < 2 {
+    return folded_run(context, items, from: 0, to: count, work, start, combine)
   }
   scope {
-    mut handles: []Task[[]R] = []
-    for part in 0..parts {
-      from := count * part / parts
-      to := count * (part + 1) / parts
-      mut handles.push(spawn run_of(context, items, from, to, work))
+    (queue, taken) := run_queue(capacity: Int(runs + tasks))
+    (finished, done) := runs_done(capacity: Int(runs))
+    for run in 0..runs {
+      _ := queue.send(run)
     }
-    mut results: []R = []
-    for done in await handles {
-      for result in done {
-        mut results.push(result)
+    for _ in 0..tasks {
+      _ := queue.send(runs)
+    }
+    queue.close()
+    for _ in 0..tasks {
+      spawn worked(context, items, work, taken, finished, step, runs)
+    }
+    finished.close()
+    mut waiting: Dict[usize, []R] = Dict {}
+    mut next: usize = 0
+    mut folded := start
+    while next < runs {
+      match waiting.get(next) {
+        Some(results) => {
+          mut waiting.remove(next)
+          for result in results {
+            folded = combine(folded, result)
+          }
+          next += 1
+        },
+        None => match done.recv() {
+          Some(arrived) => mut waiting.insert(
+            key: arrived.run,
+            value: arrived.results,
+          ),
+          None => {
+            next = runs
+          },
+        },
       }
     }
-    results
+    folded
   }
+}
+
+/// The queue of runs: each run's number, then one past the last for each worker, which stops it.
+fn run_queue(capacity: Natural) -> (Sender[usize], Receiver[usize]) {
+  channel(capacity)
+}
+
+/// The channel the workers send each run's results back on.
+fn runs_done[R](capacity: Natural) -> (Sender[RunDone[R]], Receiver[RunDone[R]]) {
+  channel(capacity)
+}
+
+/// `body` given `shared` and `context`, inside a scope that shares `shared` with a task of its own (SPEC.md 10.5): each `spread` in `body` finds `shared` shared already and walks it no more, where each would walk it again in a scope of its own. Nothing changes `shared` where it is while `body` runs.
+pub fn shared_across[S, C, R](
+  shared: S,
+  context: C,
+  body: (S, C) -> R,
+) -> R {
+  scope {
+    holder := spawn held(shared)
+    result := body(shared, context)
+    await holder
+    result
+  }
+}
+
+/// A task that holds a value and does nothing with it: while it may run, its scope shares the value.
+fn held[S](_value: S) {}
+
+/// A run's results, as a worker sends them back.
+type RunDone[R] = { run: usize, results: []R }
+
+/// A worker: takes runs from `taken` until one past the last, and sends each run's results to `finished`.
+fn worked[C, T, R](
+  context: C,
+  items: []T,
+  work: (C, usize, T) -> R,
+  taken: Receiver[usize],
+  finished: Sender[RunDone[R]],
+  step, runs: usize,
+) {
+  mut going := true
+  while going {
+    match taken.recv() {
+      Some(run) => if run < runs {
+        from := run * step
+        to := if from + step < items.len() {
+          from + step
+        } else {
+          items.len()
+        }
+        _ := finished.send(
+          RunDone { run, results: run_of(context, items, from, to, work) },
+        )
+      } else {
+        going = false
+      },
+      None => {
+        going = false
+      },
+    }
+  }
+  finished.close()
 }
 
 /// `work` given `context` and each item, with its position, from position `from` up to `to`.
@@ -53,6 +192,34 @@ fn run_of[C, T, R](
   results
 }
 
+/// `combine` over `work`'s results from position `from` up to `to`, in order, from `start`.
+fn folded_run[C, T, R, A](
+  context: C,
+  items: []T,
+  from, to: usize,
+  work: (C, usize, T) -> R,
+  start: A,
+  combine: (A, R) -> A,
+) -> A {
+  mut folded := start
+  for at in from..to {
+    match items.get(at) {
+      Some(item) => {
+        folded = combine(folded, work(context, at, item))
+      },
+      None => {},
+    }
+  }
+  folded
+}
+
+/// The list with one more item at its end.
+fn pushed[R](before: []R, result: R) -> []R {
+  mut after := before
+  mut after.push(result)
+  after
+}
+
 /// Spreading changes nothing but where the work runs: its results are the items' results, in their order.
 law spread_is_in_order[C, T, R](
   context: C,
@@ -66,6 +233,26 @@ law spread_is_in_order[C, T, R](
       Some(item) => Some(work(context, at, item)),
       None => None,
     }
+
+/// How many workers take the queue and how long its runs are change nothing: the fold is the one over the items in their order on one task.
+law queued_fold_is_sequential[C, T, R, A: Eq](
+  context: C,
+  items: []T,
+  work: (C, usize, T) -> R,
+  start: A,
+  combine: (A, R) -> A,
+  workers, length: usize,
+)
+  holds queued_fold(context, items, work, start, combine, workers, length)
+    == folded_run(
+      context,
+      items,
+      from: 0,
+      to: items.len(),
+      work,
+      start,
+      combine,
+    )
 
 /// Every `step`-th item from position `first` on, in their order.
 pub fn strided[T](items: []T, first, step: usize) -> []T {

@@ -2,7 +2,7 @@
 //! A counted slot holds one count of its word. A value a routine came to hold (a call's result, a word taken out of a place) is given to the first place that takes it, or dropped where its block ends; seen as another type (a `Same`) before any place took it, it is held as that value from there on (a `Move`). A word read out of a block the basic block holds, and given to a slot only this routine reaches, gets its holder where the basic block ends: the block's own holder of the word, taken out, when one place holds the block (a `TakeOut`). Any other value is borrowed: a parameter, a word read from a slot or from a block; a place that takes it is first given a holder of its own. Arguments are borrowed by the callee, but for the parameters it keeps (`kept_parameters`): the callee holds those from its first block on, and a caller hands over its own holder where the call is the value's one use in its block. A slot is let go of at the end of the last block that can still reach a read of it. Every `Drop` of a block comes after its other instructions, so nothing of a block reads a value a `Drop` of the block freed.
 //! Counting frees everything because no block reaches itself: a word of a block is written when the block is made, or later, in place, when the block is held once; the value written was made before that write and was not reached from the block's place, which the language's `mut` rule keeps apart from every other argument.
 
-use parallel.spread.spread
+use parallel.spread.{spread, shared_across}
 use backend.mir.{
   Whole,
   BlockIndex,
@@ -303,9 +303,18 @@ pub fn result_kinds(_program: Program) -> Dict[String, Kind] {
 
 /// A program with every routine counted: the routines counted spread over the carriers (`spread`), once the parameters each keeps are known.
 pub fn counted_program(_program: Program) -> Program {
+  shared_across(
+    shared: _program,
+    context: result_kinds(_program),
+    body: counted_with,
+  )
+}
+
+/// `counted_program`, given the program's result kinds, with the program shared by the scope around it: both spreads over its routines read it without walking it.
+fn counted_with(_program: Program, results: Dict[String, Kind]) -> Program {
   counting := Counting {
-    results: result_kinds(_program),
-    keeping: keeping_of(_program),
+    results,
+    keeping: keeping_of(_program, results),
   }
   Program {
     functions: spread(
@@ -603,13 +612,16 @@ fn unknown_arguments(
 
 /// The parameters each routine of a program keeps (SPEC.md 10.1): a counted parameter the routine gives to a place on every path to a return, so that a caller's holder is handed over where the routine would take one of its own. A routine that hands a parameter to a keeping callee keeps it too: the least such sets, found with a worklist that revisits a routine's callers when the routine keeps more.
 pub fn kept_parameters(_program: Program) -> Dict[String, Set[ValueIndex]] {
-  keeping_of(_program)
+  keeping_of(_program, results: result_kinds(_program))
 }
 
 /// `kept_parameters`: the routines prepared spread over the carriers (`prepared`), then the worklist.
-fn keeping_of(_program: Program) -> Dict[String, Set[ValueIndex]] {
+fn keeping_of(
+  _program: Program,
+  results: Dict[String, Kind],
+) -> Dict[String, Set[ValueIndex]] {
   preparing := Preparing {
-    results: result_kinds(_program),
+    results,
     borrowing: always_borrowing(_program),
   }
   prepared_all: []Prepared = spread(
