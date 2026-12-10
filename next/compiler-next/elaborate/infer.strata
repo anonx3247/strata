@@ -7665,7 +7665,8 @@ fn pattern_node(
               }
             },
           }
-          if !fits(mut state, actual: own, expected) {
+          if !fits(mut state, actual: own, expected)
+            && !bound_member(state, member: own, parameter: expected) {
             message_2 := f"`{show(state, declared: own)}` is not a `{show(state, declared: expected)}`"
             return refuse_pattern(
               mut state,
@@ -9183,6 +9184,22 @@ fn generated_member_pattern(
     form: TypeTest { tested: read.expression, binding: None },
   ).pattern
   PatternResult { pattern, shape: ShapeAny, matched }
+}
+
+/// Whether a type is a member of the sum bounding a type parameter (`T: Shape`, SPEC.md 6.7): a pattern naming it tests that `T` is that member.
+fn bound_member(state: State, member, parameter: Type) -> Bool {
+  match parameter {
+    TypeGeneric { index } => match state.generics.get(index) {
+      Some(generic) => generic.bounds.any(bound -> match bound {
+        world.MemberBound { members } => members.any(
+          candidate -> candidate == member,
+        ),
+        _ => false,
+      }),
+      None => false,
+    },
+    _ => false,
+  }
 }
 
 /// Whether a type holds a value of the type with a key: itself, a type argument, a field, an element or a member's contents.

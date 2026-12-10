@@ -9047,6 +9047,7 @@ fn lower_member_match(
   given: Expression,
   arms: []Arm,
 ) -> ValueIndex {
+  subject_start := l.next
   skip(mut l, node: ExpressionNode(subject))
   match name {
     Some(pattern) => skip(mut l, node: PatternNode(pattern)),
@@ -9072,14 +9073,30 @@ fn lower_member_match(
       },
       None => {},
     }
+    named_member := match arm.pattern.form {
+      NamedPattern { .. } => type_key(concrete(l, type_: arm.pattern.type_))
+        == wanted,
+      _ => false,
+    }
     taken := chosen is None
-      && match arm.pattern.form {
-        TypeTest { tested, .. } => type_key(concrete(l, type_: tested))
-          == wanted,
-        Wildcard => true,
-        _ => false,
-      }
-    skip(mut l, node: PatternNode(arm.pattern))
+      && (named_member
+        || match arm.pattern.form {
+          TypeTest { tested, .. } => type_key(concrete(l, type_: tested))
+            == wanted,
+          Wildcard => true,
+          _ => false,
+        })
+    if taken && named_member {
+      pattern_start := l.next
+      l.next = subject_start
+      value := lower_expression(mut l, mut f, expression: subject)
+      slot := kept(mut f, value)
+      l.next = pattern_start
+      never := new_block(mut f.builder)
+      lower_pattern(mut l, mut f, slot, pattern: arm.pattern, fail: never)
+    } else {
+      skip(mut l, node: PatternNode(arm.pattern))
+    }
     match arm.condition {
       Some(condition) => skip(mut l, node: ExpressionNode(condition)),
       None => {},

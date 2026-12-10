@@ -3,3 +3,5 @@ Square 1
 Empty 0
 a circle, by hand
 Empty
+a circle of radius 3
+Square
