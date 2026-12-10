@@ -1,0 +1,60 @@
+//! A derived impl over sums (SPEC.md 6.6): `derived impl[T: Sum]` matches `self` with one arm per member, written once as an arm comprehension, and reads the member's fields there with `f.get(self)`.
+
+use std.io.Console
+
+/// A value described by its type's name and fields.
+contract Described {
+  fn described(self) -> String
+}
+
+derived impl[T: Record] Described for T {
+  fn described(self) -> String {
+    t := T
+    mut out := t.name
+    for f in t.fields {
+      out = out + " " + f.name + ": " + f.get(self).described()
+    }
+    out
+  }
+}
+
+derived impl[T: Sum] Described for T {
+  fn described(self) -> String {
+    t := T
+    match self {
+      m => {
+        mut out := m.name
+        for f in m.fields {
+          out = out + " " + f.name + ": " + f.get(self).described()
+        }
+        out
+      } for m in t.members,
+    }
+  }
+}
+
+impl Described for s64 {
+  fn described(self) -> String {
+    f"{self}"
+  }
+}
+
+derive Described for
+type Point = { x: s64, y: s64 }
+
+derive Described for
+type Shape =
+  | Circle { center: Point, radius: s64 }
+  | Square { side: s64 }
+  | Empty
+
+fn main(cap console: Console) {
+  shapes: []Shape = [
+    Circle { center: Point { x: 1, y: 2 }, radius: 3 },
+    Square { side: 4 },
+    Empty,
+  ]
+  for shape in shapes {
+    console.print(shape.described())
+  }
+}

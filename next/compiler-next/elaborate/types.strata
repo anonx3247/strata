@@ -47,6 +47,8 @@ use elaborate.world.{
   Bound,
   PresentBound,
   DeriveBound,
+  RecordBound,
+  SumBound,
 }
 use elaborate.builtin_keys.{CoreKeys, integer_type}
 use elaborate.value_arguments.{left_out, is_left_out}
@@ -560,6 +562,16 @@ pub fn instance_allowed(
             ) {
               return false
             },
+            RecordBound { .. } => if !of_kind(
+              world,
+              declared: argument_head,
+              sum: false,
+            ) {
+              return false
+            },
+            SumBound => if !of_kind(world, declared: argument_head, sum: true) {
+              return false
+            },
             _ => (),
           }
         }
@@ -569,6 +581,18 @@ pub fn instance_allowed(
     index += 1
   }
   true
+}
+
+/// Whether a named type is of the kind a `Record` or `Sum` bound takes (SPEC.md 6.7): a sum when `sum`, else a record. Any other type is left to unification.
+fn of_kind(world: World, declared: Type, sum: Bool) -> Bool {
+  match declared {
+    TypeNamed { .. } => if sum {
+      flattened_members(world, declared) is Some(_)
+    } else {
+      fields_of(world, declared) is Some(_)
+    },
+    _ => true,
+  }
 }
 
 /// Whether a type derives a contract (`derive C for`, SPEC.md 6.6): a named type that does, or a type not known yet.
