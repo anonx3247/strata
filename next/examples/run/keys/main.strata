@@ -1,10 +1,14 @@
-//! Keys while compiling (SPEC.md 12.10): `t.key` on a `Type` and `f.key` on a `Field` read from a type, compared and folded to what run-time code keeps.
+//! Keys while compiling (SPEC.md 12.10): `t.key` on a `Type` (a sum's member read as a type included) and `f.key` on a `Field` read from a type, compared and folded to what run-time code keeps.
 
 use std.io.Console
 
 type Point = { x: Int, y: Int }
 
 type Other = { x: Int }
+
+type Shape =
+  | Circle { radius: Int }
+  | Empty
 
 let SAME_TYPE: Bool = same_key(a: Point, b: Point)
 
@@ -13,6 +17,10 @@ let OTHER_TYPE: Bool = same_key(a: Point, b: Other)
 let FIELDS_APART: Bool = fields_apart(t: Point)
 
 let HOME: String = home(t: Point)
+
+let MEMBERS_APART: Bool = same_key(a: Circle, b: Empty)
+
+let MEMBER_NAME: String = name_of(t: Circle)
 
 /// Whether two types are the same definition.
 fn same_key(a, b: Type) -> Bool {
@@ -36,10 +44,17 @@ fn home(t: Type) -> String {
   out
 }
 
+/// The name of a type, a sum's member read as a type included.
+fn name_of(t: Type) -> String {
+  t.name
+}
+
 fn main(cap console: Console) {
   console.print(f"same type: {SAME_TYPE}")
   console.print(f"other type: {OTHER_TYPE}")
   console.print(f"fields apart: {FIELDS_APART}")
   console.print(f"home: {HOME}")
+  console.print(f"members apart: {!MEMBERS_APART}")
+  console.print(f"member: {MEMBER_NAME} in {home(t: Empty)}")
   console.print(f"run time: {home(t: Other)}")
 }
