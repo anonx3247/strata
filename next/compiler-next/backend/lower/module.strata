@@ -1878,12 +1878,28 @@ fn inline_list_words(l: Lowering, type_: Expression) -> usize where it <= inline
   if !is_core(l, type_, module: "collections", name: "List") {
     return 0
   }
-  plain := without_names(index: l.index, type_: type_)
-  if (type_arguments(plain).get(0) or unknown_type()).form is Hole
-    || l.boxed.contains(type_key(plain, table: l.index.table)) {
+  item := type_arguments(without_names(index: l.index, type_: type_)).get(0)
+    or unknown_type()
+  if item.form is Hole || l.boxed.contains(list_key(l, item)) {
     return 0
   }
   2
+}
+
+/// The key lists of `item` are boxed under (`boxed`): one for every way of writing the item type, and a member of a sum written alone is its sum (a list of the member is used as a list of the sum).
+fn list_key(l: Lowering, item: Expression) -> String {
+  plain := without_names(index: l.index, type_: item)
+  held := match plain.form {
+    Global { key } => match entry_of(index: l.index, key) {
+      Some(MemberEntry { owner, .. }) => Expression {
+        type_: None,
+        form: Global { key: owner.id },
+      },
+      _ => plain,
+    },
+    _ => plain,
+  }
+  "list of " + type_key(held, table: l.index.table)
 }
 
 /// Whether a value of a type is one word that holds no block and no record: a machine integer of at most 64 bits, a float, or a sum of atoms.
@@ -2108,7 +2124,13 @@ fn note_tagged(mut l: Lowering, type_: Expression) {
   }
     && inline_array_length(l, type_: plain) + inline_list_words(l, type_: plain)
       > 0 {
-    mut l.confused.insert(type_key(plain, table: l.index.table))
+    mut l.confused.insert(
+      if is_core(l, type_: plain, module: "collections", name: "List") {
+        list_key(l, item: type_arguments(plain).get(0) or unknown_type())
+      } else {
+        type_key(plain, table: l.index.table)
+      },
+    )
     return
   }
   if inline_record(l, type_) {
