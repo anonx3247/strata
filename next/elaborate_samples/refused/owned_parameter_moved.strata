@@ -1,0 +1,4 @@
+// expect: `buffer` is borrowed (a parameter, or a name a pattern binds): only a variable a body made with `:=` can be moved
+fn f(results: Sender[Owned[List[Int]]], buffer: Owned[List[Int]]) {
+  _ := results.send(move buffer)
+}

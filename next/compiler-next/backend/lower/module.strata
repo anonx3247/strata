@@ -1795,6 +1795,27 @@ fn aggregate_words(mut l: Lowering, type_: Expression) -> []CountedWord {
   words
 }
 
+/// The release routines of the `Owned` types the program holds (SPEC.md 10.7).
+fn owned_releases(l: Lowering) -> Set[String] {
+  mut found: Set[String] = Set {}
+  for released in [l.released, l.earlier.released] {
+    for name in released.keys() {
+      match released.get(name) {
+        Some(subject) => if is_core(
+          l,
+          type_: subject,
+          module: "memory",
+          name: "Owned",
+        ) {
+          mut found.insert(name)
+        },
+        None => {},
+      }
+    }
+  }
+  found
+}
+
 /// The counted words of each counted aggregate the program's kinds name, by the name its kind gives.
 fn aggregate_parts(mut l: Lowering) -> Dict[String, []CountedWord] {
   mut parts: Dict[String, []CountedWord] = Dict {}
@@ -5111,6 +5132,27 @@ fn field_of_lent_record(
   }
 }
 
+/// `move x` (SPEC.md 10.7): the counted word of a local's slot taken out, the slot holding nothing after it; the routine holds the word and gives it to what takes the move, with no second holder.
+fn moved_out(mut l: Lowering, mut f: Frame, value: Expression) -> ValueIndex {
+  binder := match value.form {
+    Local { binder } => binder,
+    _ => return lower_expression(mut l, mut f, expression: value),
+  }
+  slot := match f.variables.get(binder) {
+    Some(SlotVariable { slot }) => slot,
+    _ => return lower_expression(mut l, mut f, expression: value),
+  }
+  kind := f.kinds.get(binder) or Plain
+  if kind is Plain {
+    return lower_expression(mut l, mut f, expression: value)
+  }
+  skip(mut l, node: ExpressionNode(value))
+  zero := constant(b: mut f.builder, value: 0)
+  former := word(b: mut f.builder, operation: SwapSlot { slot, value: zero })
+  set_kind(b: mut f.builder, value: former, kind)
+  former
+}
+
 /// The block a place holds, made held once: the value is taken out of the place, copied when another place holds it too, and put back. Its words can then be changed where they are.
 fn unique_block(
   mut l: Lowering,
@@ -6291,7 +6333,7 @@ fn lower_form(
         },
       }
     },
-    Move { value } => lower_expression(mut l, mut f, expression: value),
+    Move { value } => moved_out(mut l, mut f, value),
     Scope { body } => {
       made := foreign_call(
         mut l,
@@ -13076,6 +13118,7 @@ fn lower_indexed(
       integers: l.integers,
       entry: "strata$entry",
       aggregate_parts: parts,
+      owned_releases: owned_releases(l),
     },
   )
 }
@@ -13320,6 +13363,7 @@ fn lower_tests_indexed(
         integers: l.integers,
         entry: "strata$entry",
         aggregate_parts: parts,
+        owned_releases: owned_releases(l),
       },
     ),
     tests,

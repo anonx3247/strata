@@ -1,0 +1,46 @@
+//! `Owned` values (SPEC.md 10.7): a `move` takes the value out of its variable with no second holder, a send hands it to the receiving task, and a value kept on a path is freed at its owner's last use there.
+
+use std.io.Console
+
+fn summed(inbox: Receiver[Owned[[]Int]], outbox: Sender[Int]) {
+  for numbers in inbox {
+    mut total := 0
+    for number in numbers.held() {
+      total += number
+    }
+    outbox.send(total) except return
+  }
+}
+
+fn made(size: Int) -> Owned[[]Int] {
+  mut numbers: []Int = []
+  for number in 0..size {
+    mut numbers.push(number)
+  }
+  kept := owned(numbers)
+  return move kept
+}
+
+fn main(cap console: Console) {
+  scope {
+    (numbers_tx, numbers_rx) := channel()
+    (sums_tx, sums_rx) := channel()
+    spawn summed(inbox: numbers_rx, outbox: sums_tx)
+    for size in [10, 100, 1000] {
+      one := made(size)
+      given := move one
+      numbers_tx.send(move given) except break
+      console.print(f"{size} numbers moved, summed to {sums_rx.recv() or 0}")
+    }
+    numbers_tx.close()
+  }
+  for round in 0..4 {
+    kept := made(size: round)
+    if round % 2 == 0 {
+      other := move kept
+      console.print(f"round {round}: moved, {other.held().len()} numbers")
+    } else {
+      console.print(f"round {round}: kept, freed after this line")
+    }
+  }
+}

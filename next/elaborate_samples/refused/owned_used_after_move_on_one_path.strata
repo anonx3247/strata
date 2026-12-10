@@ -1,0 +1,8 @@
+// expect: `buffer` was moved: it can't be used after its `move`
+fn f(results: Sender[Owned[List[Int]]], go: Bool) -> usize {
+  buffer := owned([1, 2])
+  if go {
+    _ := results.send(move buffer)
+  }
+  buffer.held().len()
+}

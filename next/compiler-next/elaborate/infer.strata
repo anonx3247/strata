@@ -10354,7 +10354,22 @@ fn moved(mut state: State, position: usize, value: WrittenExpression) {
     WrittenName { name } => match find_local(state, name) {
       Some(binding) => {
         if is_owned(state, declared: binding.type_) {
-          give_up(mut state, binder: binding.binder, position)
+          match owned_entry(state, binder: binding.binder) {
+            None => report(
+              mut state,
+              position,
+              message: f"`{name}` is borrowed (a parameter, or a name a pattern binds): only a variable a body made with `:=` can be moved",
+            ),
+            Some(entry) => if entry.loops < state.loops {
+              report(
+                mut state,
+                position,
+                message: f"`{name}` is moved inside a loop it was made outside of: the next round would use it after its `move`",
+              )
+            } else {
+              give_up(mut state, binder: binding.binder, position)
+            },
+          }
         } else {
           shown := show(state, declared: binding.type_)
           report(
@@ -10372,6 +10387,16 @@ fn moved(mut state: State, position: usize, value: WrittenExpression) {
       message: "`move` is written before a variable",
     ),
   }
+}
+
+/// The followed entry of an `Owned` variable a body made with `:=`: none for a borrowed one (a parameter, a name a pattern binds).
+fn owned_entry(state: State, binder: usize) -> Linear? {
+  for entry in state.linear {
+    if entry.binder == binder && entry.copy_in == 0 {
+      return entry
+    }
+  }
+  None
 }
 
 /// Refuses an `Owned` variable given to a new name with no `move` (SPEC.md 10.7).
