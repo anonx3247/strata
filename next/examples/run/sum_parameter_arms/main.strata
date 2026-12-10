@@ -1,0 +1,33 @@
+//! Arm comprehensions in a match over a value of a type parameter bound by a sum (SPEC.md 2.5, 6.7): the function is compiled once per member, and each instance keeps the one arm made for its member.
+
+use std.io.Console
+
+type Shape =
+  | Circle { radius: s64 }
+  | Square { side: s64 }
+  | Empty
+
+/// A member's name and its number of fields, one arm per member.
+fn described[T: Shape](value: T) -> String {
+  t: Type = Shape
+  match value {
+    m => f"{m.name} {m.fields.len()}" for m in t.members,
+  }
+}
+
+/// Circles by hand, every other member by its name: a match over the type parameter itself.
+fn named[T: Shape](value: T) -> String {
+  t: Type = Shape
+  match T {
+    m => m.name for m in t.members,
+    Circle => "a circle, by hand",
+  }
+}
+
+fn main(cap console: Console) {
+  console.print(described(value: Circle { radius: 1 }))
+  console.print(described(value: Square { side: 4 }))
+  console.print(described(value: Empty))
+  console.print(named(value: Circle { radius: 2 }))
+  console.print(named(value: Empty))
+}
