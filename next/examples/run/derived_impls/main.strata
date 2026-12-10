@@ -1,4 +1,4 @@
-//! Derives as generic impls (SPEC.md 6.6): a `derived impl` is written and checked once over `T: Record`, and applies only to the types that derive its contract.
+//! Derives as generic impls (SPEC.md 6.6): a `derived impl` is written and checked once over `T: Record`, reads each field's value with `f.get(self)` in a `for` unrolled per field, and applies only to the types that derive its contract.
 
 use std.io.Console
 
@@ -9,13 +9,34 @@ contract Described {
 
 derived impl[T: Record] Described for T {
   fn described(self) -> String {
-    _ := self
     t := T
     mut out := t.name
     for f in t.fields {
-      out = out + " " + f.name
+      out = out + " " + f.name + ": " + f.get(self).described()
     }
     out
+  }
+}
+
+impl Described for s64 {
+  fn described(self) -> String {
+    f"{self}"
+  }
+}
+
+impl Described for String {
+  fn described(self) -> String {
+    self
+  }
+}
+
+impl Described for Bool {
+  fn described(self) -> String {
+    if self {
+      "yes"
+    } else {
+      "no"
+    }
   }
 }
 
@@ -25,12 +46,18 @@ type Point = { x: s64, y: s64 }
 derive Described for
 type Account = { owner: String, balance: s64, open: Bool }
 
+derive Described for
+type Segment = { from: Point, to: Point }
+
 /// Not derived: `Described` does not apply to it.
 type Plain = { value: s64 }
 
 fn main(cap console: Console) {
   console.print(Point { x: 1, y: 2 }.described())
   console.print(Account { owner: "ada", balance: 3, open: true }.described())
+  console.print(
+    Segment { from: Point { x: 0, y: 0 }, to: Point { x: 5, y: 6 } }.described(),
+  )
   plain := Plain { value: 4 }
   console.print(f"{plain.value}")
 }

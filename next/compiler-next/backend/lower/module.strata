@@ -244,6 +244,9 @@ use stored.evaluate.{
   is_refused,
   unevaluated_text,
   Value as KnownValue,
+  RecordValue,
+  TextValue,
+  TypeValue,
   optional_value,
   Known,
   evaluate_known,
@@ -258,6 +261,8 @@ use syntax.bounds.Bounds
 use stored.made.with_made_types
 use stored.index.{
   Index,
+  ImplEntry,
+  derive_text,
   Home,
   FunctionEntry,
   PrimitiveEntry,
@@ -3886,9 +3891,30 @@ fn call_method(
   }
 }
 
+/// Whether an impl may be taken for `subject`: a `derived impl` only when the type derives its contract (SPEC.md 6.6).
+fn impl_applies(
+  l: Lowering,
+  implemented: Key,
+  candidate: ImplEntry,
+  subject: Expression,
+) -> Bool {
+  if !candidate.for_derives {
+    return true
+  }
+  match head_key(subject) {
+    Some(deriving) => l.index.derives.contains(
+      derive_text(contract_: implemented, type_: deriving),
+    ),
+    None => false,
+  }
+}
+
 /// Whether an impl of the contract is for the type `subject`.
 fn has_impl(l: Lowering, implemented: Key, subject: Expression) -> Bool {
   for candidate in l.index.impls.get(implemented) or [] {
+    if !impl_applies(l, implemented, candidate, subject) {
+      continue
+    }
     nodes := impl_type_parameters(candidate.home.top)
     mut found: Dict[usize, Expression] = Dict {}
     bind_type_parameters(
@@ -3914,6 +3940,9 @@ fn method_target(
 ) -> MethodTarget {
   subject := without_names(index: l.index, type_: given)
   for candidate in l.index.impls.get(implemented) or [] {
+    if !impl_applies(l, implemented, candidate, subject) {
+      continue
+    }
     nodes := impl_type_parameters(candidate.home.top)
     mut found: Dict[usize, Expression] = Dict {}
     bind_type_parameters(
@@ -5005,6 +5034,85 @@ fn lower_known_match(
   }
 }
 
+/// The type a `Field` value known while compiling names, which `f.get(record)` gives in a `derived impl` (SPEC.md 6.6): a field of core's `Field` read in each unrolled pass is bound to it, as its variable's binder stands for that type.
+fn field_type_of(l: Lowering, value: KnownValue) -> Expression? {
+  if !is_core(l, type_: value.type_, module: "types", name: "Field") {
+    return None
+  }
+  match value.form {
+    RecordValue { fields } => match fields.get(1) {
+      Some(read) => match read.value.form {
+        TypeValue(named) => named,
+        _ => None,
+      },
+      None => None,
+    },
+    _ => None,
+  }
+}
+
+/// `f.get(record)` in a `derived impl`, `f` a field known while compiling (SPEC.md 6.6): the record's field of `f`'s name, read as `record.name` is.
+fn lower_field_get(
+  mut l: Lowering,
+  mut f: Frame,
+  arguments: []Argument,
+) -> ValueIndex {
+  field_argument := match arguments.get(0) {
+    Some(found) => found.value,
+    None => return constant(b: mut f.builder, value: 0),
+  }
+  record := match arguments.get(1) {
+    Some(found) => found.value,
+    None => return constant(b: mut f.builder, value: 0),
+  }
+  known := known_value(
+    mut l,
+    expression: field_argument,
+    what: "the field `get` reads",
+  )
+  name := match known {
+    Some(value) => match value.form {
+      RecordValue { fields } => match fields.get(0) {
+        Some(read) => match read.value.form {
+          TextValue(text_) => text_,
+          _ => "",
+        },
+        None => "",
+      },
+      _ => "",
+    },
+    None => "",
+  }
+  subject := concrete(l, type_: record.type_)
+  base := lower_expression(mut l, mut f, expression: record)
+  match record_fields(index: l.index, source: l.source, type_: subject) {
+    Some(fields) => {
+      for field_ in fields {
+        if field_.name == name {
+          key := Key {
+            module: match head_key(subject) {
+              Some(home) => home.module,
+              None => return base,
+            },
+            id: field_.id,
+          }
+          return load_slot(
+            mut f,
+            address: base,
+            slot: field_place(mut l, record, field: key),
+          )
+        }
+      }
+    },
+    None => (),
+  }
+  report(
+    mut l,
+    message: f"`get` reads no field `{name}` of {type_key(subject)}",
+  )
+  base
+}
+
 /// A `for` over a list known while compiling (`For.unrolled`): its body compiled once per item, the pattern's bindings known while compiling in each (SPEC.md 6.7).
 fn lower_unrolled_for(
   mut l: Lowering,
@@ -5036,6 +5144,7 @@ fn lower_unrolled_for(
     None => [],
   }
   saved := l.known
+  saved_bindings := l.bindings
   after := new_block(mut f.builder)
   for item in items {
     match matched_known(
@@ -5047,6 +5156,15 @@ fn lower_unrolled_for(
     ) {
       Ok(Some(locals)) => {
         l.known = locals
+        for binder in locals.keys() {
+          match locals.get(binder) {
+            Some(value) => match field_type_of(l, value) {
+              Some(named) => mut l.bindings.insert(key: binder, value: named),
+              None => (),
+            },
+            None => (),
+          }
+        }
       },
       _ => report(
         mut l,
@@ -5062,6 +5180,7 @@ fn lower_unrolled_for(
     _ := mut f.loops.pop()
     end_block(b: mut f.builder, end: Jump(again), next: again)
     l.known = saved
+    l.bindings = saved_bindings
   }
   end_block(b: mut f.builder, end: Jump(after), next: after)
   l.next = body_start + size(ExpressionNode(body))
@@ -7447,6 +7566,18 @@ fn lower_call(
           call_foreign(mut l, mut f, symbol, waits, values)
         },
         PrimitiveEntry { name: written } => {
+          if written.ends_with("get")
+            && match arguments.get(0) {
+              Some(first) => is_core(
+                l,
+                type_: concrete(l, type_: first.value.type_),
+                module: "types",
+                name: "Field",
+              ),
+              None => false,
+            } {
+            return lower_field_get(mut l, mut f, arguments)
+          }
           mut subject := unknown_type()
           match arguments.get(0) {
             Some(first) => {

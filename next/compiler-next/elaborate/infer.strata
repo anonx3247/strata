@@ -290,6 +290,7 @@ use elaborate.patterns.{
 }
 use elaborate.state.{
   FrozenName,
+  GenericBinder,
   OpenArena,
   Linear,
   Lent,
@@ -5702,6 +5703,93 @@ fn structural_methods(
 
 /// A method called on a receiver already elaborated. With no such method, a
 /// field holding a function is called.
+/// Whether a type is core's `Field`.
+fn is_field(state: State, declared: Type) -> Bool {
+  match top(state, declared) {
+    TypeNamed { key, .. } => key == state.core.type_field,
+    _ => false,
+  }
+}
+
+/// `f.get(record)` in a `derived impl` (SPEC.md 6.6): `f` a variable holding a field of the impl's type parameter, its result of the type `f` names, bound by the derived contract. That type is a type parameter of the body whose binder is `f`'s, so lowering, which knows `f` in each unrolled pass, takes the field's type for it.
+fn field_get(
+  mut state: State,
+  position: usize,
+  receiver: Typed,
+  only: Key?,
+  call_mark: ArgumentMark,
+  arguments: []WrittenArgument,
+) -> Typed {
+  mut derived_contract: Key? = None
+  for generic in state.generics {
+    for bound in generic.bounds {
+      match bound {
+        world.DeriveBound { contract_ } => {
+          derived_contract = Some(contract_)
+        },
+        _ => (),
+      }
+    }
+  }
+  contract_key := derived_contract or {
+    return refuse(
+      mut state,
+      position,
+      message: "a field's value is read with `f.get(record)` only in a `derived impl` (SPEC.md 6.6)",
+    )
+  }
+  field_binder := match receiver.expression.form {
+    Local { binder } => binder,
+    _ => return refuse(
+      mut state,
+      position,
+      message: "`get` reads a field held in a variable, `for f in t.fields { f.get(self) }` (SPEC.md 6.6)",
+    ),
+  }
+  mut index: usize = 0
+  mut found: usize? = None
+  for generic in state.generics {
+    if generic.binder == field_binder && generic.value_type is None {
+      found = Some(index)
+    }
+    index += 1
+  }
+  generic_index := found or {
+    mut state.generics.push(
+      GenericBinder {
+        name: "the field's type",
+        binder: field_binder,
+        bounds: [
+          world.ContractBound { contract_: contract_key, arguments: [] },
+        ],
+        value_type: None,
+      },
+    )
+    state.generics.len() - 1
+  }
+  choices := methods_of(mut state, receiver: receiver.type_, name: "get", only)
+  for choice in choices {
+    state.solver = choice.solver
+    called := call_function(
+      mut state,
+      position,
+      info: choice.info,
+      instantiation: choice.instantiation,
+      target: choice.target,
+      receiver: receiver,
+      call_mark,
+      arguments,
+    )
+    _ := unify(
+      mut state,
+      left: called.type_,
+      right: TypeGeneric { index: generic_index },
+    )
+    return called
+  }
+  refuse(mut state, position, message: "core's `Field.get` is not known")
+}
+
 fn method_call(
   mut state: State,
   position: usize,
@@ -5713,6 +5801,9 @@ fn method_call(
 ) -> Typed {
   if is_never(state, declared: receiver.type_) {
     return failed(mut state, position)
+  }
+  if name == "get" && is_field(state, declared: receiver.type_) {
+    return field_get(mut state, position, receiver, only, call_mark, arguments)
   }
   if is_open_literal(state, declared: receiver.type_) {
     mut taken: []MethodChoice = []

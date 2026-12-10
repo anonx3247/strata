@@ -80,6 +80,8 @@ use syntax.written.{
 }
 use elaborate.world.{
   ModelInfo,
+  DeriveBound,
+  fields_of,
   Type,
   TypeNamed,
   TypeTuple,
@@ -2023,6 +2025,22 @@ fn impl_definition(
         _ => None,
       }
       here: ModulePath = state.module_scope.path
+      match (used, typed_target.type_) {
+        (Some(used_contract), TypeGeneric { index }) => if for_derives {
+          match state.generics.get(index) {
+            Some(generic) => {
+              mut with_derive := generic
+              mut with_derive.bounds.push(
+                DeriveBound { contract_: used_contract.key },
+              )
+              state.generics[index] = with_derive
+              ()
+            },
+            None => (),
+          }
+        },
+        _ => (),
+      }
       match used {
         Some(used_contract) => {
           contract_key := used_contract.key
@@ -2190,6 +2208,13 @@ fn impl_definition(
             position: written.position,
             message: "this contract has no `derived impl` to derive it with (SPEC.md 6.6)",
           )
+        } else if state.expressions {
+          require_fields_implement(
+            mut state,
+            position: written.position,
+            contract_key: derived_key,
+            target: typed_target.type_,
+          )
         },
         None => (),
       }
@@ -2239,6 +2264,34 @@ fn impl_definition(
 }
 
 /// Whether a contract has a `derived impl`, which `derive` opts a type into (SPEC.md 6.6).
+/// A derived type's fields each implement the derived contract: a `derived impl` reads a field's value as a value bound by it (`f.get(self)`, SPEC.md 6.6).
+fn require_fields_implement(
+  mut state: State,
+  position: usize,
+  contract_key: Key,
+  target: Type,
+) {
+  fields := fields_of(world: state.world, declared: target) or return
+  contract_name := state.world.names.get(contract_key) or "?"
+  for field in fields {
+    mut solver := state.solver
+    if !types.implements(
+      mut solver,
+      world: state.world,
+      core: state.core,
+      given: field.type_,
+      wanted: contract_key,
+      wanted_arguments: [],
+    ) {
+      report(
+        mut state,
+        position,
+        message: f"the field `{field.name}` has no impl of `{contract_name}`: a derived type's fields each implement the contract it derives, since its `derived impl` reads them as such (SPEC.md 6.6)",
+      )
+    }
+  }
+}
+
 fn has_derived_impl(state: State, contract_key: Key) -> Bool {
   state.world.impls.any(
     implementation -> implementation.for_derives
