@@ -599,7 +599,7 @@ pub fn allocate_in(
   slot + HEADER_WORDS * 8
 }
 
-/// A zeroed slot of the class of `total` words: from the first page of the class with one free, a page found full moved to the full list.
+/// A zeroed slot of the class of `total` words: from the first page of the class, its free list then its never used slots; else `slot_refilled`.
 fn small_slot(
   heap: s64 where it != 0,
   total: s64 where 3 <= it <= SMALL_LIMIT_WORDS,
@@ -608,6 +608,43 @@ fn small_slot(
     address: get(address: heap, offset: HEAP_REGION),
     offset: REGION_CLASSES + total,
   )
+  page := get(address: heap, offset: HEAP_AVAILABLE + class)
+  if page != 0 {
+    stride := get(address: page, offset: PAGE_STRIDE)
+    free := get(address: page, offset: PAGE_FREE)
+    if free != 0 {
+      put(
+        address: page,
+        offset: PAGE_FREE,
+        value: get(address: free, offset: HEADER_WORDS),
+      )
+      zero_words(address: free, count: stride)
+      put(
+        address: page,
+        offset: PAGE_LIVE,
+        value: get(address: page, offset: PAGE_LIVE) + 1,
+      )
+      return free
+    }
+    bump := get(address: page, offset: PAGE_BUMP)
+    if bump + stride * 8 <= page + PAGE_BYTES {
+      put(address: page, offset: PAGE_BUMP, value: bump + stride * 8)
+      if get(address: page, offset: PAGE_FRESH) == 0 {
+        zero_words(address: bump, count: stride)
+      }
+      put(
+        address: page,
+        offset: PAGE_LIVE,
+        value: get(address: page, offset: PAGE_LIVE) + 1,
+      )
+      return bump
+    }
+  }
+  slot_refilled(heap, class)
+}
+
+/// A zeroed slot of `class` when its first page has none left: the page's slots freed by other tasks taken in, or the page moved to the full list, until a page of the class has one; a new page when none has.
+fn slot_refilled(heap: s64 where it != 0, class: s64) -> s64 where it != 0 {
   loop {
     mut page := get(address: heap, offset: HEAP_AVAILABLE + class)
     if page == 0 {
@@ -811,14 +848,7 @@ pub fn free_from(
     value: get(address: owner, offset: HEAP_LIVE_WORDS) - total,
   )
   if get(address: owner, offset: HEAP_FLAGS) & POISON_FREED != 0 {
-    put(address: slot, offset: 1, value: FREED_COUNT)
-    put(address: slot, offset: HEADER_WORDS, value: 0)
-    mut at := HEADER_WORDS + 1
-    while at < total
-      invariant at >= 0 {
-      put(address: slot, offset: at, value: POISON)
-      at += 1
-    }
+    poisoned(slot, total)
     return
   }
   class := get(address: page, offset: PAGE_CLASS)
@@ -840,6 +870,18 @@ pub fn free_from(
   slot_freed(heap: owner, page, slot)
 }
 
+/// A freed slot of `total` words kept, never used again: its count `FREED_COUNT`, its words `POISON`.
+fn poisoned(slot: s64 where it != 0, total: s64) {
+  put(address: slot, offset: 1, value: FREED_COUNT)
+  put(address: slot, offset: HEADER_WORDS, value: 0)
+  mut at := HEADER_WORDS + 1
+  while at < total
+    invariant at >= 0 {
+    put(address: slot, offset: at, value: POISON)
+    at += 1
+  }
+}
+
 /// The pages a run spans.
 fn run_pages(run: s64 where it != 0) -> s64 {
   if get(address: run, offset: PAGE_CLASS) == -2 {
@@ -859,6 +901,13 @@ fn slot_freed(heap, page, slot: s64 where it != 0) {
   put(address: page, offset: PAGE_FREE, value: slot)
   live := get(address: page, offset: PAGE_LIVE) - 1
   put(address: page, offset: PAGE_LIVE, value: live)
+  if get(address: page, offset: PAGE_FULL) != 0 || live == 0 {
+    page_moved(heap, page, live)
+  }
+}
+
+/// A page of `heap` a slot was freed in, full or left with no live block (`live`): a full one back to the available pages of its class, and one left empty to the heap's empty pages or the shared pool.
+fn page_moved(heap, page: s64 where it != 0, live: s64) {
   class := get(address: page, offset: PAGE_CLASS)
   if get(address: page, offset: PAGE_FULL) != 0 {
     list_remove(heap, offset: HEAP_FULL, page)
