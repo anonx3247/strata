@@ -468,7 +468,7 @@ type Lowering = {
   confused: Set[String],
   /// The locals of the routine being lowered whose values are known while compiling, by their binders: its parameters of types that exist only while compiling, and what is bound from them.
   known: Dict[usize, KnownValue] = Dict {},
-  /// The record definitions, by `key_text`, whose values are blocks that hold their tag: a sum or a contract value of the program holds them, and reads the tag.
+  /// The record definitions, by key, whose values are blocks that hold their tag: a sum or a contract value of the program holds them, and reads the tag.
   tagged: Set[Key],
   /// The record definitions found so far held inline (`inline_record`) where a sum or a contract value reads their tag: lowering runs again with them `tagged`.
   needs_tag: Set[Key],
