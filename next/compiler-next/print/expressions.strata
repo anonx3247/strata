@@ -1,12 +1,11 @@
 //! The printed form of every expression, type, pattern and statement of the stored tree (SPEC.md sections 2.4 to 2.9, read from core form to text).
 
-use syntax.tree.numbered_path
 use print.sugar_readers
 use syntax.tree.{
   Small,
   Target,
   Static,
-  Key,
+  Id,
   Expression,
   Integer,
   Decimal,
@@ -117,7 +116,7 @@ use print.layout.{
 }
 use print.tokens.{render_number, render_decimal, render_string}
 use syntax.sugar.{IntegerSpelling, integer_spelled}
-use print.settings.{
+use print.settings.{key_path, 
   mentions_kept,
   mentions_unnamed,
   writing_as,
@@ -1234,7 +1233,7 @@ fn can_be_raw(_value: String) -> Bool {
 
 /// A use of a definition by its name; core's atoms `True` and `False` are
 /// written `true` and `false`.
-fn global_text(site: Site, key: Key) -> String {
+fn global_text(site: Site, key: Id) -> String {
   if is_core(site, key, name: "True") {
     "true"
   } else if is_core(site, key, name: "False") {
@@ -1938,7 +1937,7 @@ pub fn shared_fields(_members: []Expression) -> usize {
   if _members.len() < 2 {
     return 0
   }
-  mut shared: ([]Int)? = None
+  mut shared: ([]Id)? = None
   for member in _members {
     ids := match member.form {
       Named { inner, .. } => match inner.form {
@@ -1992,7 +1991,7 @@ fn function_type_parameter(
   name := match item.parameter.id {
     Some(id) => name_of_key(
       site,
-      key: Key { module: numbered_path(package: "core", path: []), id },
+      key: id,
     ),
     None => binder_name(site, index: parameter_index(item)),
   }
@@ -2053,7 +2052,7 @@ fn record_literal_form(
   place: Place,
   base: Expression?,
   fields: []FieldValue,
-  named: Key?,
+  named: Id?,
 ) -> Document {
   puns := named != None
   declared := match named {
@@ -2120,7 +2119,7 @@ fn record_literal_form(
 }
 
 /// A field's declared type among a type's fields, when it is closed.
-fn field_type(declared: []FieldInfo, field: Key) -> Type? {
+fn field_type(declared: []FieldInfo, field: Id) -> Type? {
   for candidate in declared {
     if candidate.key == field {
       return if is_closed(candidate.type_) {
@@ -2135,7 +2134,7 @@ fn field_type(declared: []FieldInfo, field: Key) -> Type? {
 
 /// Whether a named type holds a tuple of its own, `Pair(a, b)`; a wrapper
 /// over one type that is a tuple is written `Ok((a, b))`.
-fn holds_tuple(site: Site, named: Key) -> Bool {
+fn holds_tuple(site: Site, named: Id) -> Bool {
   match site.world.members.get(named) {
     Some(member) => match member.payload {
       TuplePayload { .. } => true,
@@ -2339,8 +2338,8 @@ fn operand_unchecked(
 
 /// A field's name; `value`, a distinct type's, for a field of core that
 /// no module names.
-fn field_name(site: Site, field: Key) -> String {
-  if field.module.package == "core" && !has_name(site, key: field) {
+fn field_name(site: Site, field: Id) -> String {
+  if key_path(site, key: field).package == "core" && !has_name(site, key: field) {
     "value"
   } else {
     name_of_key(site, key: field)
@@ -3013,7 +3012,7 @@ fn without_refinement(_written: Expression) -> Expression {
 }
 
 /// Whether a type has value parameters (SPEC.md 6.7), which no field of a literal settles.
-fn has_value_parameters(site: Site, key: Key) -> Bool {
+fn has_value_parameters(site: Site, key: Id) -> Bool {
   match site.world.types.get(key) {
     Some(info) => info.parameter_types.any(
       declared -> is_value_type(core: site.core, declared),
@@ -3184,7 +3183,7 @@ fn is_literal(_written: Expression) -> Bool {
 
 /// Whether an expression's stored type is the type of that key, with
 /// arguments or without.
-fn has_head(written: Expression, key: Key) -> Bool {
+fn has_head(written: Expression, key: Id) -> Bool {
   match written.type_ {
     Some(stored) => match stored.form {
       Global { key: head } => head == key,
@@ -4520,7 +4519,7 @@ fn entry_form(site: Site, entry: Placed, place: Place) -> Document {
 pub fn constructor_left_out(
   site: Site,
   expected: Type,
-  named: Key,
+  named: Id,
   value: Expression,
 ) -> Bool {
   if site.settings.core || site.settings.types || site.kept.contains(named) {

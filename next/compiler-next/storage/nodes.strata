@@ -33,7 +33,6 @@ use syntax.tree.{
   Value,
   Parameter,
   TypeParameter,
-  Key,
   Id,
 }
 use syntax.walk.{
@@ -77,8 +76,8 @@ pub fn declared_ids(_node: Node) -> []Id {
 }
 
 /// The keys a node's own fields hold, in the order of its fields.
-pub fn own_keys(_node: Node) -> []Key {
-  mut keys: []Key = []
+pub fn own_keys(_node: Node) -> []Id {
+  mut keys: []Id = []
   match _node {
     DefinitionNode(definition) => match definition.form {
       Impl { models, laws, derived_, .. } => {

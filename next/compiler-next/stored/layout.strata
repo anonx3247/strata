@@ -1,6 +1,6 @@
 //! Where the parts of a definition sit among its nodes (SPEC.md sections 3.1 and 4.4): the indices lowering needs before it walks a body.
 
-use syntax.tree.{
+use syntax.tree.{Id, 
   Definition,
   Extern,
   Expression,
@@ -348,7 +348,7 @@ pub fn type_value_start(_top: Definition) -> usize {
 fn place_fields(
   type_: Expression,
   start: usize,
-  mut found: Dict[Int, PlacedType],
+  mut found: Dict[Id, PlacedType],
 ) {
   match type_.form {
     RecordType { fields, .. } => {
@@ -379,8 +379,8 @@ fn place_fields(
 }
 
 /// The type each field of a type definition is declared with, by the field's id, as written in the definition.
-pub fn field_types(_top: Definition) -> Dict[Int, PlacedType] {
-  mut found: Dict[Int, PlacedType] = Dict {}
+pub fn field_types(_top: Definition) -> Dict[Id, PlacedType] {
+  mut found: Dict[Id, PlacedType] = Dict {}
   match _top.form {
     TypeDefinition { value, .. } => place_fields(
       type_: value,

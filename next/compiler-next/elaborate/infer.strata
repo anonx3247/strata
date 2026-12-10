@@ -1,6 +1,7 @@
 //! Types for expressions (SPEC.md 6.4 to 6.11): each written expression, statement, pattern and type becomes its stored node, checked against the type its place expects or inferred from its parts.
 
 use syntax.tree.numbered_path
+use syntax.tree.{DEFERRED_MODULE, place_of}
 use syntax.sugar.{integer_spelling, name_or_integer}
 use syntax.tree
 use elaborate.types
@@ -8,7 +9,7 @@ use stored.types.structural_id
 use elaborate.world
 use syntax.walk
 use syntax.tree.{
-  Key,
+  Id,
   ModulePath,
   Expression,
   Integer,
@@ -327,7 +328,6 @@ use elaborate.state.{
   find_in_module,
   show,
   require_snake_case,
-  deferred_module,
   deferred_type,
 }
 
@@ -337,11 +337,11 @@ pub type Typed = { pub expression: Expression, pub type_: Type }
 /// The members of a generic sum whose one field is a type parameter, each
 /// with the type that field has in `wanted`.
 /// A member that wraps one value, and the type of that value.
-type Wrapping = { key: Key, inner: Type, through_distinct: Bool }
+type Wrapping = { key: Id, inner: Type, through_distinct: Bool }
 
 /// The underlying type of a `distinct` type, with its key.
 /// A `distinct` type's key and what it is over.
-type Underlying = { key: Key, underlying: Type }
+type Underlying = { key: Id, underlying: Type }
 
 /// A method found for a call: what it is, its type arguments, what the call
 /// runs, and the solver after the receiver's type was matched.
@@ -354,14 +354,14 @@ type MethodChoice = {
 
 /// A contract a type is known to implement, with its type arguments after
 /// `Self`: one a bound names, or one above such a contract.
-type BoundContract = { contract_: Key, arguments: []Type }
+type BoundContract = { contract_: Id, arguments: []Type }
 
 /// An impl chosen for an operator, a conversion or `Display.text`: the method
 /// that runs, its parameters' keys, its result's type, and the solver after
 /// the operands were matched.
 type ImplChoice = {
-  definition: Key,
-  parameters: []Key,
+  definition: Id,
+  parameters: []Id,
   result: Type,
   solver: Solver,
 }
@@ -596,7 +596,7 @@ fn unify(mut state: State, left, right: Type) -> Bool {
   }
 }
 
-fn named(_key: Key) -> Type {
+fn named(_key: Id) -> Type {
   TypeNamed { key: _key, arguments: [] }
 }
 
@@ -923,7 +923,7 @@ fn contracts_of_every_member(state: State, members: []Type) -> []BoundContract {
 /// and for a contract above another those the lower contract writes for it.
 fn contract_chain(
   state: State,
-  start: Key,
+  start: Id,
   subject: Type,
   arguments: []Type,
 ) -> []BoundContract {
@@ -1110,7 +1110,7 @@ fn impls_taking(
               ),
             )
               && info.parameters.len() == operands.len()
-            mut keys: []Key = []
+            mut keys: []Id = []
             mut index: usize = 0
             for parameter in info.parameters {
               mut keys.push(parameter.key)
@@ -1237,7 +1237,7 @@ fn named_apart(known: world.World, receiver, target: Type) -> Bool {
   }
 }
 
-fn method_named(methods: []world.MethodName, name: String) -> Key? {
+fn method_named(methods: []world.MethodName, name: String) -> Id? {
   for method in methods {
     if method.name == name {
       return method.key
@@ -1246,8 +1246,8 @@ fn method_named(methods: []world.MethodName, name: String) -> Key? {
   None
 }
 
-fn parameter_keys(state: State, method: Key) -> []Key {
-  mut keys: []Key = []
+fn parameter_keys(state: State, method: Id) -> []Id {
+  mut keys: []Id = []
   match state.world.functions.get(method) {
     Some(info) => {
       for parameter in info.parameters {
@@ -1597,7 +1597,7 @@ fn core_entry(state: State, item: CoreItem) -> Entry {
   }
 }
 
-fn generics_of(state: State, key: Key) -> usize {
+fn generics_of(state: State, key: Id) -> usize {
   match state.world.types.get(key) {
     Some(info) => info.generics,
     None => match state.world.members.get(key) {
@@ -2092,7 +2092,7 @@ fn named_type(
 }
 
 /// Whether a type takes `count` arguments: all its parameters, or all but some of its trailing optional value parameters (SPEC.md 6.7).
-fn written_arity(state: State, key: Key, count: usize) -> Bool {
+fn written_arity(state: State, key: Id, count: usize) -> Bool {
   generics := generics_of(state, key)
   required := match state.world.types.get(key) {
     Some(info) => if info.parameter_types.len() == generics {
@@ -2112,7 +2112,7 @@ fn written_arity(state: State, key: Key, count: usize) -> Bool {
 fn apply_type_function(
   mut state: State,
   position: usize,
-  function: Key,
+  function: Id,
   arguments: []Type,
 ) {
   is_function := match state.world.types.get(function) {
@@ -2176,7 +2176,7 @@ fn is_record_kind(declared: Type) -> Bool {
 /// Puts the name of a field a type function made (its id derived from its name, SPEC.md 6.7) in the module's names, as a structural record's field's is.
 fn name_made_field(mut state: State, position: usize, field: FieldInfo) {
   if field.key.id >= 2147483648 {
-    remember_derived(mut state, position, id: field.key.id, name: field.name)
+    remember_derived(mut state, position, id: field.key, name: field.name)
   }
 }
 
@@ -2311,7 +2311,7 @@ fn value_argument(
 /// Why a contract can't be used as a type: one of its methods has type
 /// parameters of its own, or mentions `Self` other than as its receiver
 /// (SPEC.md 6.6). None when it can.
-fn contract_value_problem(state: State, key: Key) -> String? {
+fn contract_value_problem(state: State, key: Id) -> String? {
   info := state.world.contracts.get(key)?
   for method in info.methods {
     match state.world.functions.get(method.key) {
@@ -3444,11 +3444,12 @@ fn field_access(
       for field in fields {
         if field.name == name {
           name_made_field(mut state, position, field)
-          if !field.public && field.key.module != state.module_scope.path {
+          if !field.public && field.key.module_id != state.module_id {
+            home := world.module_text(world.module_of(world: state.world, key: field.key))
             report(
               mut state,
               position,
-              message: f"the field `{name}` is private to module `{world.module_text(field.key.module)}`",
+              message: f"the field `{name}` is private to module `{home}`",
             )
           }
           return Typed {
@@ -3576,7 +3577,7 @@ fn ghost_of(
   name: String,
 ) -> world.ModelInfo? {
   subject := top(state, declared)
-  mut candidates: []Key = []
+  mut candidates: []Id = []
   match subject {
     TypeGeneric { index } => {
       for through in bound_contracts(state, index) {
@@ -4545,7 +4546,7 @@ pub fn is_capability(state: State, declared: Type) -> Bool {
 }
 
 /// Whether a contract is core's `Capability` or under it.
-pub fn under_capability(state: State, key: Key) -> Bool {
+pub fn under_capability(state: State, key: Id) -> Bool {
   contract_under_capability(
     world: state.world,
     capability: state.core.capability,
@@ -4778,7 +4779,7 @@ fn record(
   fields: []WrittenFieldValue,
   expected: Type?,
 ) -> Typed {
-  mut named_key: Key? = None
+  mut named_key: Id? = None
   mut own := unit()
   mut declared_fields: []FieldInfo = []
   match record_name {
@@ -4928,7 +4929,7 @@ fn record(
           )
           mut values.push(
             FieldValue {
-              field: Key { module: structural_key(name).module, id },
+              field: id,
               value: typed.expression,
             },
           )
@@ -4946,11 +4947,12 @@ fn record(
                 )
               }
               last_place = place
-              if !field.public && field.key.module != state.module_scope.path {
+              if !field.public && field.key.module_id != state.module_id {
+                home := world.module_text(world.module_of(world: state.world, key: field.key))
                 report(
                   mut state,
                   position: field_position,
-                  message: f"the field `{name}` is private to module `{world.module_text(field.key.module)}`",
+                  message: f"the field `{name}` is private to module `{home}`",
                 )
               }
               name_made_field(mut state, position: field_position, field)
@@ -4991,7 +4993,7 @@ fn record(
     if named_key is Some(_) {
       for field in declared_fields {
         if !field.public
-          && field.key.module != state.module_scope.path
+          && field.key.module_id != state.module_id
           && !given.contains(field.name) {
           message_4 := f"`{show(state, declared: own)}` has the private field `{field.name}`: only its module builds it"
           report(mut state, position, message: message_4)
@@ -5229,7 +5231,7 @@ fn tuple_of(
 fn type_call(
   mut state: State,
   position: usize,
-  key: Key,
+  key: Id,
   arguments: []WrittenArgument,
   expected: Type?,
 ) -> Typed {
@@ -5366,8 +5368,8 @@ fn type_call(
 fn call_of(
   mut state: State,
   position: usize,
-  definition, written_as: Key,
-  parameters: []Key,
+  definition, written_as: Id,
+  parameters: []Id,
   operands: []Typed,
   result: Type,
 ) -> Typed {
@@ -5402,7 +5404,7 @@ fn method_as_function(
   mut state: State,
   position: usize,
   name: String,
-  only: Key?,
+  only: Id?,
   call_mark: ArgumentMark,
   arguments: []WrittenArgument,
 ) -> Typed {
@@ -5449,7 +5451,7 @@ fn methods_of(
   mut state: State,
   receiver: Type,
   name: String,
-  only: Key?,
+  only: Id?,
 ) -> []MethodChoice {
   mut found: []MethodChoice = []
   subject := top(state, declared: receiver)
@@ -5749,7 +5751,7 @@ fn structural_methods(
   state: State,
   subject: Type,
   name: String,
-  only: Key?,
+  only: Id?,
 ) -> []MethodChoice {
   mut found: []MethodChoice = []
   for method in [
@@ -5798,11 +5800,11 @@ fn field_get(
   mut state: State,
   position: usize,
   receiver: Typed,
-  only: Key?,
+  only: Id?,
   call_mark: ArgumentMark,
   arguments: []WrittenArgument,
 ) -> Typed {
-  mut derived_contract: Key? = None
+  mut derived_contract: Id? = None
   for generic in state.generics {
     for bound in generic.bounds {
       match bound {
@@ -5877,7 +5879,7 @@ fn method_call(
   position: usize,
   receiver: Typed,
   name: String,
-  only: Key?,
+  only: Id?,
   call_mark: ArgumentMark,
   arguments: []WrittenArgument,
 ) -> Typed {
@@ -6216,23 +6218,12 @@ fn operator_call(
     mut place := 1
     for operand in operands {
       mut arguments.push(Argument {
-        parameter: Key {
-          module: deferred_module(),
-          id: if place > 0 && place < 100 {
-            place
-          } else {
-            1
-          },
-        },
+        parameter: Id { module_id: DEFERRED_MODULE, id: wrap_u32(place) },
         value: operand.expression,
       })
       place += 1
     }
-    id := if number > 0 && number < 4294967296 {
-      number.to_int()
-    } else {
-      1
-    }
+    id := Id { module_id: DEFERRED_MODULE, id: wrap_u32(number) }
     return Typed {
       expression: make(
         mut state,
@@ -6240,7 +6231,7 @@ fn operator_call(
         declared: result,
         form: Call {
           target: Static {
-            definition: Key { module: deferred_module(), id },
+            definition: id,
             written_as: method.method,
           },
           arguments,
@@ -6345,7 +6336,7 @@ fn holds_function(
   state: State,
   solver: Solver,
   declared: Type,
-  seen: []Key,
+  seen: []Id,
 ) -> Bool {
   match head(solver, world: state.world, declared) {
     TypeFunction { .. } => true,
@@ -7255,7 +7246,7 @@ fn statement_node(mut state: State, written: WrittenStatement) -> Statement {
       },
     },
     WrittenUnfold { functions } => {
-      mut keys: []Key = []
+      mut keys: []Id = []
       for function in functions {
         entry := match function.form {
           WrittenName { name } => find_global(mut state, name),
@@ -7689,7 +7680,7 @@ fn pattern_node(
     },
     WrittenRecordPattern { named: record_name, fields, rest } => {
       mut own := expected
-      mut member_key: Key? = None
+      mut member_key: Id? = None
       match record_name {
         Some(written_name) => {
           entry := type_entry(mut state, written: written_name) or {
@@ -7748,11 +7739,12 @@ fn pattern_node(
         for field in declared_fields {
           if field.name == field_pattern.name && !found {
             found = true
-            if !field.public && field.key.module != state.module_scope.path {
+            if !field.public && field.key.module_id != state.module_id {
+              home := world.module_text(world.module_of(world: state.world, key: field.key))
               report(
                 mut state,
                 position: field_pattern.position,
-                message: f"the field `{field.name}` is private to module `{world.module_text(field.key.module)}`",
+                message: f"the field `{field.name}` is private to module `{home}`",
               )
             }
             inner := match field_pattern.pattern {
@@ -8661,7 +8653,7 @@ fn without(state: State, whole, matched: Type) -> Type? {
     world: state.world,
     declared: top(state, declared: matched),
   ) or [top(state, declared: matched)]
-  mut taken_keys: []Key = []
+  mut taken_keys: []Id = []
   for member in taken {
     match top(state, declared: member) {
       TypeNamed { key, .. } => mut taken_keys.push(key),
@@ -9287,13 +9279,13 @@ fn tested_by_member(state: State, subject: Type) -> Bool {
 }
 
 /// Whether a type holds a value of the type with a key: itself, a type argument, a field, an element or a member's contents.
-pub fn type_holds(state: State, declared: Type, key: Key) -> Bool {
-  mut seen: []Key = []
+pub fn type_holds(state: State, declared: Type, key: Id) -> Bool {
+  mut seen: []Id = []
   holds_key(state, declared, key, mut seen)
 }
 
 /// `type_holds`, with the named types already looked into: each is looked into once.
-fn holds_key(state: State, declared: Type, key: Key, mut seen: []Key) -> Bool {
+fn holds_key(state: State, declared: Type, key: Id, mut seen: []Id) -> Bool {
   whole := top(state, declared)
   match whole {
     TypeNamed { key: key_, arguments } => {
@@ -10607,8 +10599,8 @@ fn duties_at_return(
 }
 
 /// The law named `name` of a contract: of the one given, or of a contract some type parameter in scope is bound by (SPEC.md 8.4: a generic law follows from its bounds' laws).
-fn bound_law(state: State, name: String, only: Key?) -> Key? {
-  mut contracts: []Key = []
+fn bound_law(state: State, name: String, only: Id?) -> Id? {
+  mut contracts: []Id = []
   match only {
     Some(key) => mut contracts.push(key),
     None => {
@@ -10751,7 +10743,7 @@ fn mock_has_zeros(mut state: State, position: usize, declared: Type) {
 }
 
 /// A contract's law named as a value in a proof (`simplify by combine_associative`): the law for the type parameter in scope that the contract bounds, when there is one.
-fn law_value(mut state: State, position: usize, stated: Key) -> Typed {
+fn law_value(mut state: State, position: usize, stated: Id) -> Typed {
   info := state.world.functions.get(stated) or {
     return refuse(mut state, position, message: "this law is not known")
   }
@@ -10853,7 +10845,7 @@ law no_sender_in_messages(
   position: usize,
   info: FunctionInfo,
   instantiation: []Type,
-  definition: Key,
+  definition: Id,
   receiver: Typed,
   values: []Argument,
 )
@@ -11082,10 +11074,7 @@ fn widen(mut state: State, branch: Expression, declared: Type) {
   match branch.type_ {
     Some(placeholder) => match placeholder.form {
       tree.Atom { id } => {
-        place := match usize(id - 1) {
-          Ok(place) => place,
-          Err(_) => return,
-        }
+        place := place_of(id) or return
         own := state.slots.get(place) or return
         if is_never(state, declared: own) {
           return
@@ -11240,7 +11229,7 @@ fn refuse_made_capability(mut state: State, typed: Typed, position: usize) {
 /// a capability and the code is neither a method of a capability's own type
 /// nor std's module that declares the type: std makes the values the runtime
 /// gives (SPEC.md 6.9, 13.1).
-fn refuse_literal_of_capability(mut state: State, named: Key, position: usize) {
+fn refuse_literal_of_capability(mut state: State, named: Id, position: usize) {
   owner := match state.world.members.get(named) {
     Some(member) => member.sum,
     None => named,
@@ -11252,8 +11241,8 @@ fn refuse_literal_of_capability(mut state: State, named: Key, position: usize) {
     Some(own) => is_capability(state, declared: own),
     None => false,
   }
-  given_by_std := owner.module.package == "std"
-    && owner.module == state.module_scope.path
+  given_by_std := state.module_scope.path.package == "std"
+    && owner.module_id == state.module_id
   if !inside && !given_by_std {
     name := state.world.names.get(owner) or "this type"
     report(
@@ -11292,7 +11281,7 @@ fn frozen_stored_outside(
 }
 
 /// Whether a type is the named type of a key, with any arguments.
-fn is_named(subject: Type, key: Key) -> Bool {
+fn is_named(subject: Type, key: Id) -> Bool {
   match subject {
     TypeNamed { key: named, .. } => named == key,
     _ => false,

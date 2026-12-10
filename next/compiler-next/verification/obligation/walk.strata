@@ -1,8 +1,9 @@
 //! The obligations of a stored definition (SPEC.md 8.1), each keyed by its node, with the encoder that states them: the definition is run on terms, each value a term, each fact named by its origin, each unknown by the node it stands for. A form the encoder does not read is an unknown of its node: nothing is assumed of it.
 //! Call targets are read from the tree. Core's operations with a meaning of their own in the logic are found by the name core declares them with, as the backend finds them.
 
-use syntax.tree.{
-  Key,
+use storage.node_writer.Own
+use syntax.tree.{Modules, 
+  Id,
   ModulePath,
   Definition,
   Expression,
@@ -81,7 +82,7 @@ use syntax.walk.{
   ClauseNode,
   ArmNode,
 }
-use stored.index.{
+use stored.index.{key_module, 
   PrimitiveEntry,
   ContractMethodEntry,
   entry_of,
@@ -268,9 +269,9 @@ pub fn start_walk(packages: []Package, hashing: Bool) -> Walk {
   for package in packages {
     for item in package.modules {
       for top in item.module.definitions {
-        place_functions(mut places, module: item.path, top)
+        place_functions(mut places, module: item.path, top, table: index.table)
         mut tops.insert(
-          key: key_text(Key { module: item.path, id: top.id }),
+          key: key_text(top.id, table: index.table),
           value: Placed { module: item.path, top, function: top, start: 0 },
         )
       }
@@ -281,7 +282,7 @@ pub fn start_walk(packages: []Package, hashing: Bool) -> Walk {
   match keys.ref_mutate {
     Some(mutate) => {
       for key in ref_writers(packages, mutate) {
-        mut writers.insert(key_text(key))
+        mut writers.insert(key_text(key, table: index.table))
       }
     },
     None => (),
@@ -339,19 +340,19 @@ pub fn start_walk(packages: []Package, hashing: Bool) -> Walk {
 fn place_functions(
   mut places: Dict[String, Placed],
   module: ModulePath,
-  top: Definition,
+  top: Definition, table: Modules,
 ) {
   match top.form {
     Function { .. } => mut places.insert(
-      key: key_text(Key { module, id: top.id }),
+      key: key_text(top.id, table: table),
       value: Placed { module, top, function: top, start: 0 },
     ),
     Extern { .. } => mut places.insert(
-      key: key_text(Key { module, id: top.id }),
+      key: key_text(top.id, table: table),
       value: Placed { module, top, function: top, start: 0 },
     ),
     Law { .. } => mut places.insert(
-      key: key_text(Key { module, id: top.id }),
+      key: key_text(top.id, table: table),
       value: Placed { module, top, function: top, start: 0 },
     ),
     Impl { type_parameters, contract_: implemented, target, models, methods, .. } => {
@@ -372,7 +373,7 @@ fn place_functions(
       mut bodies := 0
       for method in methods {
         mut places.insert(
-          key: key_text(Key { module, id: method.id }),
+          key: key_text(method.id, table: table),
           value: Placed { module, top, function: method, start: next },
         )
         next += interface_size(method)
@@ -443,7 +444,7 @@ fn holds_refined_parts(walk: Walk, node: Node, mut seen: []String) -> Bool {
     ExpressionNode(expression) => match expression.form {
       Refinement { .. } => return true,
       Global { key } => {
-        name := key_text(key)
+        name := key_text(key, table: walk.logic.index.table)
         if !seen.contains(name) {
           mut seen.push(name)
           match type_definition_of(index: walk.logic.index, key) {
@@ -1074,11 +1075,18 @@ fn hashes_of(
   module: ModulePath,
   top: Definition,
 ) -> (String, String) {
-  key := key_text(Key { module, id: top.id })
+  key := key_text(top.id, table: walk.logic.index.table)
   match (walk.interface_hashes.get(key), walk.code_hashes.get(key)) {
     (Some(interface), Some(code)) => (interface, code),
     _ => {
-      found := entry_hashes(own: module, definition: top)
+      found := entry_hashes(
+        own: Own {
+          path: module,
+          module_id: top.id.module_id,
+          table: walk.logic.index.table,
+        },
+        definition: top,
+      )
       interface := hexadecimal(found.interface_hash)
       code := hexadecimal(found.code_hash)
       mut walk.interface_hashes.insert(key, value: interface)
@@ -1116,6 +1124,7 @@ pub fn current_hash(mut walk: Walk, origin: String) -> String {
   } else if origin.starts_with("type:") {
     match lower_index.key_of_text(
       origin.slice(from: 5, to: origin.byte_len()),
+      table: walk.logic.index.table,
     ) {
       Some(key) => match walk.logic.index.entries.get(key) {
         Some(lower_index.TypeEntry { module, definition, .. }) => hashes_of(
@@ -1313,7 +1322,7 @@ fn type_claims(
 fn named_refinement_claims(
   mut walk: Walk,
   mut frame: Frame,
-  key: Key,
+  key: Id,
   value: Int,
 ) -> [](Origin, Int, Bool) {
   mut claims: [](Origin, Int, Bool) = []
@@ -1325,11 +1334,11 @@ fn named_refinement_claims(
           for type_parameter in type_parameters {
             start_ += size(TypeParameterNode(type_parameter))
           }
-          name := key_text(key)
+          name := key_text(key, table: walk.logic.index.table)
           stamp := interface_stamp(mut walk, key: name)
           mut inner := frame_for(
             caller: frame,
-            module: key.module,
+            module: key_module(index: walk.logic.index, key),
             name,
             origin: TypeFrame { refined: name },
             stamp,
@@ -1420,11 +1429,11 @@ fn has_constructor(walk: Walk, datatype, constructor: String) -> Bool {
 }
 
 /// The constructor a key names among a datatype's: a member declared in the sum, or a type declared elsewhere that the sum lists.
-fn constructor_of(walk: Walk, datatype: String, named: Key) -> String? {
+fn constructor_of(walk: Walk, datatype: String, named: Id) -> String? {
   if has_constructor(walk, datatype, constructor: f"{named.id}") {
     return f"{named.id}"
   }
-  elsewhere := "is " + key_text(named)
+  elsewhere := "is " + key_text(named, table: walk.logic.index.table)
   if has_constructor(walk, datatype, constructor: elsewhere) {
     return elsewhere
   }
@@ -1668,12 +1677,12 @@ fn root_local(_place: Expression) -> Int? {
 }
 
 /// The mode of a callee's parameter.
-fn takes_mutably(walk: Walk, target: Target, parameter: Key) -> Bool {
+fn takes_mutably(walk: Walk, target: Target, parameter: Id) -> Bool {
   match target {
-    Static { definition, .. } => match walk.places.get(key_text(definition)) {
+    Static { definition, .. } => match walk.places.get(key_text(definition, table: walk.logic.index.table)) {
       Some(placed) => match signature_of(placed.function) {
         Some(signature) => signature.parameters.any(
-          parameter_ -> parameter_.id == Some(parameter.id)
+          parameter_ -> parameter_.id == Some(parameter)
             && parameter_.mode == Mutable,
         ),
         None => true,
@@ -1735,31 +1744,31 @@ fn breaks(_node: Node) -> Bool {
 }
 
 /// Whether the nodes at and below `node` hold a loop or a call of `key`.
-fn loops_or_calls(node: Node, key: String) -> Bool {
+fn loops_or_calls(node: Node, key: String, table: Modules) -> Bool {
   match node {
     StatementNode(statement) => match statement {
       While { .. } => true,
-      _ => children(node).any(child -> loops_or_calls(node: child, key)),
+      _ => children(node).any(child -> loops_or_calls(node: child, key, table)),
     },
     ExpressionNode(expression) => match expression.form {
       Call { target, .. } => match target {
-        Static { definition, .. } => key_text(definition) == key
-          || children(node).any(child -> loops_or_calls(node: child, key)),
-        _ => children(node).any(child -> loops_or_calls(node: child, key)),
+        Static { definition, .. } => key_text(definition, table: table) == key
+          || children(node).any(child -> loops_or_calls(node: child, key, table)),
+        _ => children(node).any(child -> loops_or_calls(node: child, key, table)),
       },
-      _ => children(node).any(child -> loops_or_calls(node: child, key)),
+      _ => children(node).any(child -> loops_or_calls(node: child, key, table)),
     },
-    _ => children(node).any(child -> loops_or_calls(node: child, key)),
+    _ => children(node).any(child -> loops_or_calls(node: child, key, table)),
   }
 }
 
 /// Adds the functions the nodes at and below `node` call.
-fn called(node: Node, mut found: []String) {
+fn called(node: Node, mut found: []String, table: Modules) {
   match node {
     ExpressionNode(expression) => match expression.form {
       Call { target, .. } => match target {
-        Static { definition, .. } => if !found.contains(key_text(definition)) {
-          mut found.push(key_text(definition))
+        Static { definition, .. } => if !found.contains(key_text(definition, table: table)) {
+          mut found.push(key_text(definition, table: table))
         },
         _ => (),
       },
@@ -1768,16 +1777,16 @@ fn called(node: Node, mut found: []String) {
     _ => (),
   }
   for child in children(node) {
-    called(node: child, mut found)
+    called(node: child, mut found, table)
   }
 }
 
 /// The functions a placed function's body calls by name, each once: none for a function with no body.
-pub fn static_callees(_placed: Placed) -> []String {
+pub fn static_callees(_placed: Placed, table: Modules) -> []String {
   mut found: []String = []
   match signature_of(_placed.function) {
     Some(signature) => match signature.body {
-      Some(body) => called(node: ExpressionNode(body), mut found),
+      Some(body) => called(node: ExpressionNode(body), mut found, table),
       None => (),
     },
     None => (),
@@ -1809,12 +1818,14 @@ pub fn calls_of(mut walk: Walk, placed: Placed) -> Calls {
 
 /// What a trait method of a key stands for in a call through a bound or a trait value: each impl's method of its name, and what its default body calls. None for a key that names no trait method.
 pub fn trait_method_calls(mut walk: Walk, key: String) -> Calls? {
-  match walk.logic.index.entries.get(lower_index.key_of_text(key)?) {
+  match walk.logic.index.entries.get(
+    lower_index.key_of_text(key, table: walk.logic.index.table)?,
+  ) {
     Some(ContractMethodEntry { implemented, name: method_name, home, .. }) => {
       list_impl_methods(mut walk)
       mut calls := Calls {
         named: walk.impl_methods.get(
-          f"{key_text(implemented)}.{method_name}",
+          f"{key_text(implemented, table: walk.logic.index.table)}.{method_name}",
         ) or [],
         unknown: None,
       }
@@ -1861,7 +1872,7 @@ fn list_impl_methods(mut walk: Walk) {
               Some(module) => module.names.get(placed.function.id) or "",
               None => "",
             }
-            listed := f"{key_text(contract_key)}.{name}"
+            listed := f"{key_text(contract_key, table: walk.logic.index.table)}.{name}"
             longer := (walk.impl_methods.get(listed) or []) + [method_key]
             mut walk.impl_methods.insert(key: listed, value: longer)
           },
@@ -1906,19 +1917,19 @@ fn scan_calls(
       Call { target, arguments } => {
         match target {
           Static { definition, .. } => if !calls.named.contains(
-            key_text(definition),
+            key_text(definition, table: walk.logic.index.table),
           ) {
-            mut calls.named.push(key_text(definition))
+            mut calls.named.push(key_text(definition, table: walk.logic.index.table))
           },
           tree.Bound { method, .. } => if !calls.named.contains(
-            key_text(method),
+            key_text(method, table: walk.logic.index.table),
           ) {
-            mut calls.named.push(key_text(method))
+            mut calls.named.push(key_text(method, table: walk.logic.index.table))
           },
           tree.Dynamic { method } => if !calls.named.contains(
-            key_text(method),
+            key_text(method, table: walk.logic.index.table),
           ) {
-            mut calls.named.push(key_text(method))
+            mut calls.named.push(key_text(method, table: walk.logic.index.table))
           },
           Value { function } => if !is_known_function(function, own)
             && calls.unknown is None {
@@ -1943,8 +1954,8 @@ fn scan_calls(
           }
         }
       },
-      Global { key } => if !calls.named.contains(key_text(key)) {
-        mut calls.named.push(key_text(key))
+      Global { key } => if !calls.named.contains(key_text(key, table: walk.logic.index.table)) {
+        mut calls.named.push(key_text(key, table: walk.logic.index.table))
       },
       tree.Lambda { .. } => {
         below_lambda = true
@@ -1970,7 +1981,7 @@ fn leads_to(mut walk: Walk, from, to: String) -> Bool {
     mut seen.insert(key)
     match walk.places.get(key) {
       Some(placed) => {
-        for callee in static_callees(placed) {
+        for callee in static_callees(placed, table: walk.logic.index.table) {
           if callee == to {
             return true
           }
@@ -1998,10 +2009,10 @@ fn ends_plainly(mut walk: Walk, key: String, mut asking: []String) -> Bool {
     None => return true,
   }
   mut asking.push(key)
-  mut ends := !loops_or_calls(node: ExpressionNode(body), key)
+  mut ends := !loops_or_calls(node: ExpressionNode(body), key, table: walk.logic.index.table)
   if ends {
     mut callees: []String = []
-    called(node: ExpressionNode(body), found: mut callees)
+    called(node: ExpressionNode(body), found: mut callees, table: walk.logic.index.table)
     for callee in callees {
       if ends && !ends_plainly(mut walk, key: callee, mut asking) {
         ends = false
@@ -2099,7 +2110,8 @@ fn power_operator(
 fn written_as_equal(walk: Walk, target: Target) -> Bool {
   match target {
     Static { definition, written_as } => {
-      in_core := definition.module.package == "core"
+      in_core := key_module(index: walk.logic.index, key: definition).package
+        == "core"
       match written_as {
         Some(method) => match entry_of(index: walk.logic.index, key: method) {
           Some(ContractMethodEntry { implemented, name, .. }) => in_core
@@ -2185,7 +2197,7 @@ fn eval_call(
       return result
     },
   }
-  name := key_text(definition)
+  name := key_text(definition, table: walk.logic.index.table)
   call_role := "call of " + name_of(index: walk.logic.index, key: definition)
   match walk.logic.keys.ref_snapshot {
     Some(snapshot) => if snapshot == definition {
@@ -2439,7 +2451,8 @@ fn eval_call(
     },
     _ => false,
   }
-  sequence_read := (indexed && definition.module.package == "core"
+  sequence_read := (indexed
+    && key_module(index: walk.logic.index, key: definition).package == "core"
     || Some(definition) == walk.logic.keys.list_item)
     && values.len() == 2
     && sort_at(walk, term: values[1]) == IntegerSort
@@ -2514,7 +2527,7 @@ fn eval_call(
         mut given: Int? = None
         mut at: usize = 0
         for argument in arguments {
-          if argument.parameter.id == id && at < values.len() {
+          if argument.parameter == id && at < values.len() {
             given = Some(values[at])
           }
           at += 1
@@ -2626,9 +2639,9 @@ fn eval_call(
     return item
   }
   if frame.emit {
+    own_table := walk.logic.index.table
     match frame.own {
-      Some(own) => if key_text(Key { module: own.module, id: own.function.id })
-        == name {
+      Some(own) => if key_text(own.function.id, table: own_table) == name {
         if in_group(mut walk, key: name) {
           state_group_self_decrease(
             mut walk,
@@ -2646,7 +2659,7 @@ fn eval_call(
         && leads_to(
           mut walk,
           from: name,
-          to: key_text(Key { module: own.module, id: own.function.id }),
+          to: key_text(own.function.id, table: own_table),
         ) {
         state_group_decrease(
           mut walk,
@@ -2769,7 +2782,7 @@ fn eval_call(
         Some(id) => {
           mut at := 0
           for argument in arguments {
-            if argument.parameter.id == id {
+            if argument.parameter == id {
               match root_local(argument.value) {
                 Some(binder) => match frame.env.get(binder) {
                   Some(after) => if at < values.len().to_int()
@@ -3342,7 +3355,7 @@ fn measured_parameters(mut walk: Walk, signature: Signature) -> []usize {
 
 /// Whether a type reaches a type that holds itself (a tree), through the types its definition names: a parameter of such a type carries the parts a group's recursion goes down.
 fn bears_tree(mut walk: Walk, type_: Expression) -> Bool {
-  mut named: []Key = []
+  mut named: []Id = []
   keys_named(node: ExpressionNode(type_), found: mut named)
   for key in named {
     if reaches_tree(mut walk, key) {
@@ -3353,7 +3366,7 @@ fn bears_tree(mut walk: Walk, type_: Expression) -> Bool {
 }
 
 /// Adds the keys of the types named at and below `node`.
-fn keys_named(node: Node, mut found: []Key) {
+fn keys_named(node: Node, mut found: []Id) {
   match node {
     ExpressionNode(expression) => match expression.form {
       Global { key } => if !found.contains(key) {
@@ -3369,8 +3382,8 @@ fn keys_named(node: Node, mut found: []Key) {
 }
 
 /// The keys of the types a type definition's value names: its fields', its cases' and its arguments' types. For a case of a sum, its sum.
-fn keys_of_definition(walk: Walk, key: Key) -> []Key {
-  mut found: []Key = []
+fn keys_of_definition(walk: Walk, key: Id) -> []Id {
+  mut found: []Id = []
   match entry_of(index: walk.logic.index, key) {
     Some(lower_index.TypeEntry { definition, .. }) => match definition.form {
       TypeDefinition { value, .. } => keys_named(
@@ -3380,7 +3393,7 @@ fn keys_of_definition(walk: Walk, key: Key) -> []Key {
       _ => (),
     },
     Some(lower_index.MemberEntry { module, owner, .. }) => mut found.push(
-      Key { module, id: owner.id },
+      owner.id,
     ),
     _ => (),
   }
@@ -3388,8 +3401,8 @@ fn keys_of_definition(walk: Walk, key: Key) -> []Key {
 }
 
 /// Whether a type, by its key, reaches a type that reaches itself.
-fn reaches_tree(mut walk: Walk, key: Key) -> Bool {
-  text := key_text(key)
+fn reaches_tree(mut walk: Walk, key: Id) -> Bool {
+  text := key_text(key, table: walk.logic.index.table)
   match walk.bears_tree.get(text) {
     Some(known) => return known,
     None => (),
@@ -3406,8 +3419,8 @@ fn reaches_tree(mut walk: Walk, key: Key) -> Bool {
 }
 
 /// The types reached from a type's key through the types each definition names, the type itself among them only when it reaches itself.
-fn types_reached(walk: Walk, from: Key) -> []Key {
-  mut reached: []Key = []
+fn types_reached(walk: Walk, from: Id) -> []Id {
+  mut reached: []Id = []
   mut waiting := keys_of_definition(walk, key: from)
   while waiting.len() > 0 {
     next := mut waiting.pop() or break
@@ -3531,7 +3544,7 @@ fn in_group(mut walk: Walk, key: String) -> Bool {
   mut found := false
   match walk.places.get(key) {
     Some(placed) => {
-      for callee in static_callees(placed) {
+      for callee in static_callees(placed, table: walk.logic.index.table) {
         if !found
           && callee != key
           && leads_to(mut walk, from: callee, to: key) {
@@ -3546,12 +3559,12 @@ fn in_group(mut walk: Walk, key: String) -> Bool {
 }
 
 /// Adds each call by name at and below `node`, with its callee's key text and its arguments.
-fn static_calls(node: Node, mut found: [](String, []Argument)) {
+fn static_calls(node: Node, mut found: [](String, []Argument), table: Modules) {
   match node {
     ExpressionNode(expression) => match expression.form {
       Call { target, arguments } => match target {
         Static { definition, .. } => mut found.push(
-          (key_text(definition), arguments),
+          (key_text(definition, table: table), arguments),
         ),
         _ => (),
       },
@@ -3560,7 +3573,7 @@ fn static_calls(node: Node, mut found: [](String, []Argument)) {
     _ => (),
   }
   for child in children(node) {
-    static_calls(node: child, mut found)
+    static_calls(node: child, mut found, table)
   }
 }
 
@@ -3585,7 +3598,7 @@ fn same_size_callees(mut walk: Walk, key: String) -> []String {
         match signature.body {
           Some(body) => static_calls(
             node: ExpressionNode(body),
-            found: mut calls,
+            found: mut calls, table: walk.logic.index.table,
           ),
           None => (),
         }
@@ -3625,7 +3638,7 @@ fn passes_unchanged(
     id := signature.parameters[place].id or { return false }
     mut passed: Int? = None
     for argument in arguments {
-      if argument.parameter.id == id {
+      if argument.parameter == id {
         match argument.value.form {
           Local { binder } => {
             passed = Some(binder.to_int())
@@ -3710,7 +3723,7 @@ fn state_group_decrease(
 ) {
   callee_name := name_of(
     index: walk.logic.index,
-    key: Key { module: placed.module, id: placed.function.id },
+    key: placed.function.id,
   )
   own_signature := signature_of(own.function) or {
     oblige_constant(
@@ -3724,14 +3737,10 @@ fn state_group_decrease(
     return
   }
   own_layout := layout_of(own)
-  lower := group_rank(
-    mut walk,
-    key: key_text(Key { module: placed.module, id: placed.function.id }),
-  )
-    < group_rank(
-      mut walk,
-      key: key_text(Key { module: own.module, id: own.function.id }),
-    )
+  placed_text := key_text(placed.function.id, table: walk.logic.index.table)
+  own_text := key_text(own.function.id, table: walk.logic.index.table)
+  lower := group_rank(mut walk, key: placed_text)
+    < group_rank(mut walk, key: own_text)
   own_by_integer := measures_by_integer(mut walk, signature: own_signature)
   if own_by_integer || measures_by_integer(mut walk, signature) {
     own_integer := integer_measure(mut walk, signature: own_signature)
@@ -4035,7 +4044,7 @@ fn eval(
         _ => (),
       }
       standing := Standing {
-        definition: key_text(key),
+        definition: key_text(key, table: walk.logic.index.table),
         node: 0,
         role: "constant",
       }
@@ -4541,7 +4550,7 @@ fn list_field_set(
   mut walk: Walk,
   mut frame: Frame,
   record: Expression,
-  field: Key,
+  field: Id,
   assigned: Expression,
   before, after, value: Int,
   node: usize?,
@@ -4736,7 +4745,7 @@ fn list_field(
   mut walk: Walk,
   mut frame: Frame,
   record: Expression,
-  field: Key,
+  field: Id,
   whole: Int,
   expression: Expression,
   node: usize?,
@@ -5590,7 +5599,7 @@ pub fn walk_function(mut walk: Walk, placed: Placed) {
     return
   }
   layout := layout_of(placed)
-  name := key_text(Key { module: placed.module, id: placed.function.id })
+  name := key_text(placed.function.id, table: walk.logic.index.table)
   mut fresh_terms := empty_terms()
   walk.yes = boolean(terms: mut fresh_terms, value: true)
   walk.no = boolean(terms: mut fresh_terms, value: false)
@@ -5761,11 +5770,8 @@ pub fn walk_function(mut walk: Walk, placed: Placed) {
       (type_name, type_key) := entry
       match type_definition_of(index: walk.logic.index, key: type_key) {
         Some(definition) => {
-          hash := hashes_of(
-            mut walk,
-            module: type_key.module,
-            top: definition,
-          ).1
+          type_module := key_module(index: walk.logic.index, key: type_key)
+          hash := hashes_of(mut walk, module: type_module, top: definition).1
           mut walk.depends.insert(key: "type:" + type_name, value: hash)
         },
         None => (),
@@ -5812,13 +5818,13 @@ pub fn provable(walk: Walk, package: Package) -> []Placed {
     for top in item.module.definitions {
       match top.form {
         Function { .. } => match walk.places.get(
-          key_text(Key { module: item.path, id: top.id }),
+          key_text(top.id, table: walk.logic.index.table),
         ) {
           Some(placed) => mut found.push(placed),
           None => (),
         },
         Law { .. } => match walk.places.get(
-          key_text(Key { module: item.path, id: top.id }),
+          key_text(top.id, table: walk.logic.index.table),
         ) {
           Some(placed) => mut found.push(placed),
           None => (),
@@ -5826,7 +5832,7 @@ pub fn provable(walk: Walk, package: Package) -> []Placed {
         Impl { methods, .. } => {
           for method in methods {
             match walk.places.get(
-              key_text(Key { module: item.path, id: method.id }),
+              key_text(method.id, table: walk.logic.index.table),
             ) {
               Some(placed) => mut found.push(placed),
               None => (),
@@ -5923,7 +5929,7 @@ fn is_to_int(walk: Walk, target: Target) -> Bool {
     ) {
       Some(ContractMethodEntry { implemented, name: method_name, .. }) => method_name
         == "to_int"
-        && implemented.module.package == "core"
+        && key_module(index: walk.logic.index, key: implemented).package == "core"
         && name_of(index: walk.logic.index, key: implemented) == "Integer",
       _ => false,
     },

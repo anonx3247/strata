@@ -1,14 +1,13 @@
 //! What elaboration carries while it works on a module: the world, the module's names (SPEC.md 5.3), the tables it fills, and for the definition at hand its locals, its type variables and its node count. Every node of the stored tree is made here, so each gets its index as it is made.
 
-use syntax.tree.numbered_path
+use syntax.tree.{NO_MODULE, DEFERRED_MODULE}
 use elaborate.types
 use elaborate.builtin_keys
 use syntax.tree
 use elaborate.world
 use syntax.tree.{
-  Key,
-  ModulePath,
   Id,
+  ModulePath,
   NodeKey,
   Expression,
   ExpressionForm,
@@ -31,6 +30,7 @@ pub type State = {
   pub problems: []Problem,
   pub expressions: Bool, // false while the interfaces are read a first time, for their types alone
   pub scratch: Bool, // true while a type is elaborated only for its meaning: no name or comment is recorded
+  pub module_id: u32, // the number of the module at hand in the build (SPEC.md 3.1)
   pub next_id: Int,
   pub names: Dict[Id, String],
   pub local_names: Dict[NodeKey, String],
@@ -44,7 +44,7 @@ pub type State = {
   pub generics: []GenericBinder,
   pub self_generic: Bool,
   pub self_type: Type?,
-  pub in_contract: Key?,
+  pub in_contract: Id?,
   pub locals: []LocalBinding,
   pub lambda_depth: Int,
   pub loops: usize,
@@ -181,7 +181,7 @@ pub type DeferredOperator = {
 pub type Fact = { pub binder: usize, pub narrowed: Type }
 
 /// What an operator left for later turned out to call.
-pub type SettledTarget = { pub definition: Key, pub parameters: []Key }
+pub type SettledTarget = { pub definition: Id, pub parameters: []Id }
 
 /// A type argument of a call and a bound of its type parameter.
 pub type Obligation = {
@@ -199,6 +199,7 @@ pub fn new_state(
   world_: World,
   core: CoreKeys,
   module_scope: ModuleScope,
+  module_id: u32,
 ) -> State {
   State {
     world: world_,
@@ -207,12 +208,13 @@ pub fn new_state(
     problems: [],
     expressions: true,
     scratch: false,
+    module_id,
     next_id: 1,
     names: Dict {},
     local_names: Dict {},
     docs: Dict {},
     comments: Dict {},
-    definition: 1,
+    definition: Id { module_id, id: 1 },
     next_node: 0,
     slots: [],
     slot_positions: [],
@@ -353,11 +355,7 @@ pub fn remember_derived(
 pub fn draw_id(mut state: State, name: String) -> Id {
   drawn := state.next_id
   state.next_id = drawn + 1
-  id := if drawn > 0 && drawn < 2147483648 {
-    drawn
-  } else {
-    1
-  }
+  id := Id { module_id: state.module_id, id: wrap_u32(drawn) }
   if name != "" {
     mut state.names.insert(key: id, value: name)
   }
@@ -392,12 +390,10 @@ fn slot(mut state: State, position: usize, declared: Type) -> Expression? {
   number := state.slots.len() + 1
   mut state.slots.push(declared)
   mut state.slot_positions.push(position)
-  id := if number > 0 && number < 4294967296 {
-    number.to_int()
-  } else {
-    1
+  Expression {
+    type_: None,
+    form: Atom { id: Id { module_id: NO_MODULE, id: wrap_u32(number) } },
   }
-  Expression { type_: None, form: Atom { id } }
 }
 
 /// Records the name of the node at `index`: a binder with no id, or a hole.
@@ -843,16 +839,13 @@ pub fn deferred_type(
   mut state.slots.push(declared)
   mut state.slot_positions.push(position)
   number := state.slots.len()
-  id := if number > 0 && number < 4294967296 {
-    number.to_int()
-  } else {
-    1
-  }
   make(
     mut state,
     position,
     declared: kind,
-    form: Global { key: Key { module: deferred_module(), id } },
+    form: Global {
+      key: Id { module_id: DEFERRED_MODULE, id: wrap_u32(number) },
+    },
   )
 }
 
@@ -865,12 +858,6 @@ pub fn make(
 ) -> Expression {
   state.next_node += 1
   Expression { type_: slot(mut state, position, declared), form }
-}
-
-/// The module that stands for a call whose target is found when the
-/// definition is settled.
-pub fn deferred_module() -> ModulePath {
-  numbered_path(package: "", path: ["deferred"])
 }
 
 /// Reports a field or a local variable named with a leading `_`. A trailing `_` escapes a keyword and means nothing else.

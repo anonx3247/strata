@@ -25,7 +25,7 @@ pub fn with_made_types(index: Index) -> Index {
   mut made := index
   while pending.len() > 0 {
     applied := mut pending.pop() or { return made }
-    known := type_key(applied)
+    known := type_key(applied, table: index.table)
     if made.made.contains(known) {
       continue
     }

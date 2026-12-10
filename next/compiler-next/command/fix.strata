@@ -10,7 +10,7 @@ use package.current.load_current
 use command.line.{Options, load_around, report_problems}
 use command.fix_invariants
 use command.fix_constructors
-use syntax.tree.Key
+use syntax.tree.Id
 use syntax.program.{Located, Unplaced, OnlyBuildsValue, Other}
 
 /// `next fix FOLDER`: writes the functions that only build a value as their
@@ -31,7 +31,7 @@ pub fn command(
     dependencies: around.packages,
     cap disk,
   ) except messages {
-    mut builders: []Key = []
+    mut builders: []Id = []
     for message in messages {
       match message {
         Located { kind, .. } => match kind {

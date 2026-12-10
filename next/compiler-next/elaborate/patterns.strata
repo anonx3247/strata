@@ -2,7 +2,7 @@
 
 use stored.types.structural_id
 use elaborate.world
-use syntax.tree.Key
+use syntax.tree.Id
 use elaborate.world.{
   World,
   Type,
@@ -35,7 +35,7 @@ pub type Shape =
 
 pub type Constructor =
   // a type or atom declared in a sum, or any other type that is a member of a sum, by its key
-  | MemberConstructor { pub key: Key }
+  | MemberConstructor { pub key: Id }
   | TupleConstructor
   | RecordConstructor
   // one value of a type with too many to list, by its text
@@ -427,7 +427,7 @@ fn part_types(
 
 /// The member of `subject` with this key: `subject` itself when it is that
 /// type, else the one among its sum's members.
-fn member_with_key(world_: World, subject: Type, key: Key) -> Type? {
+fn member_with_key(world_: World, subject: Type, key: Id) -> Type? {
   plain := unrefined(world: world_, declared: subject)
   if head_key(plain) == Some(key) {
     return plain
@@ -445,7 +445,7 @@ fn member_with_key(world_: World, subject: Type, key: Key) -> Type? {
   }
 }
 
-fn head_key(_declared: Type) -> Key? {
+fn head_key(_declared: Type) -> Id? {
   match _declared {
     TypeNamed { key, .. } => key,
     _ => None,

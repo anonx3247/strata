@@ -3,7 +3,7 @@
 use syntax.sugar.{IntegerSpelling, integer_spelled}
 use syntax.tree
 use syntax.tree.{
-  Key,
+  Id,
   Expression,
   ExpressionForm,
   Global,
@@ -24,7 +24,7 @@ use syntax.tree.{
   Integer,
   Small,
 }
-use elaborate.world.{
+use elaborate.world.{module_of, 
   World,
   Type,
   TypeNamed,
@@ -347,7 +347,7 @@ fn fits_arguments(
   mut solver: Solver,
   world: World,
   core: CoreKeys,
-  key: Key,
+  key: Id,
   given, wanted: []Type,
 ) -> Bool {
   given_all := padded(core, items: given, length: wanted.len())
@@ -392,7 +392,7 @@ fn fits_arguments(
 
 /// The variance of each type parameter of a type, or of the sum a member was
 /// declared in.
-fn variances_of(world: World, key: Key) -> []tree.Variance {
+fn variances_of(world: World, key: Id) -> []tree.Variance {
   match world.types.get(key) {
     Some(info) => info.variances,
     None => match world.members.get(key) {
@@ -596,7 +596,7 @@ fn of_kind(world: World, declared: Type, sum: Bool) -> Bool {
 }
 
 /// Whether a type derives a contract (`derive C for`, SPEC.md 6.6): a named type that does, or a type not known yet.
-pub fn derives(world: World, declared: Type, contract_key: Key) -> Bool {
+pub fn derives(world: World, declared: Type, contract_key: Id) -> Bool {
   match declared {
     TypeNamed { key, .. } => (world.derives.get(key) or []).contains(
       contract_key,
@@ -784,7 +784,7 @@ pub fn implements(
   world: World,
   core: CoreKeys,
   given: Type,
-  wanted: Key,
+  wanted: Id,
   wanted_arguments: []Type,
 ) -> Bool {
   match given {
@@ -1035,7 +1035,7 @@ law variance_safe(
   solver: Solver,
   world: World,
   core: CoreKeys,
-  generic: Key,
+  generic: Id,
   low, high: Type,
 )
   requires variances_of(world, key: generic) == [tree.Covariant]
@@ -1321,7 +1321,7 @@ pub fn type_text(world: World, generics: []String, declared: Type) -> String {
   match declared {
     TypeNamed { key, arguments } => {
       name := world.names.get(key) or "?"
-      spelled := key.module.package == "core"
+      spelled := module_of(world, key).package == "core"
         && (name == "Signed" || name == "Unsigned")
       match (spelled, arguments.get(0)) {
         (true, Some(TypeValue { value })) => if value >= 1 && value <= 128 {

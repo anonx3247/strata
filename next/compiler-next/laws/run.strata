@@ -1,6 +1,6 @@
 //! The spec's laws about runs of a program (SPEC.md 6.12, 7.8, 8.11, 10.8, 11.4), and the prover's soundness, stated over a model of evaluation that is still to write: each function of the model is a hole, which `holes` lists.
 
-use syntax.tree.{Definition, Expression, Key}
+use syntax.tree.{Definition, Expression, Id}
 use syntax.program.Package
 use syntax.number.nodes
 use storage.nodes.stored_type
@@ -76,14 +76,14 @@ law narrowing_holds(run: Run, definition: Definition, binder, at: usize)
   )
 
 /// What a call of a function gives for its arguments.
-pub fn call(packages: []Package, function: Key, arguments: []Value) -> Value {
+pub fn call(packages: []Package, function: Id, arguments: []Value) -> Value {
   ?call
 }
 
 /// SPEC.md 7.8 `pure_is_deterministic`: equal arguments give equal results to a function shown as pure.
 law pure_is_deterministic(
   packages: []Package,
-  function: Key,
+  function: Id,
   first, second: []Value,
 )
   requires pure_functions(packages).contains(function) && first == second

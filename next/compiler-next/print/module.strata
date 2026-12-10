@@ -3,7 +3,6 @@
 use syntax.tree
 use syntax.tree.{
   Module,
-  Key,
   Id,
   Import,
   WholeModule,
@@ -249,7 +248,7 @@ fn target_definition(module: Module, target: Expression) -> Id? {
   }
   for definition in module.definitions {
     match definition.form {
-      TypeDefinition { .. } => if definition.id == key.id {
+      TypeDefinition { .. } => if definition.id == key {
         return definition.id
       },
       _ => (),
@@ -1200,8 +1199,8 @@ fn derived_for(site: Site, id: Id) -> []String {
 /// The imported names a module's text never writes after its imports. A
 /// type, a constructor or a function's name left out may be the one use of
 /// an import, and an import used nowhere is refused (SPEC.md section 5.2).
-fn unwritten_imports(site: Site, text: String) -> []Key {
-  mut unused: []Key = []
+fn unwritten_imports(site: Site, text: String) -> []Id {
+  mut unused: []Id = []
   mut body := ""
   mut in_import := false
   for line in text.split("\n") {

@@ -1,5 +1,6 @@
 //! Settles a definition once its types are found: every node's type goes from its slot into the tree as a stored expression, and each call left for later gets its target. Done through `map_children`.
 
+use syntax.tree.{DEFERRED_MODULE, place_of}
 use syntax.tree.{
   Expression,
   ExpressionForm,
@@ -10,7 +11,6 @@ use syntax.tree.{
   Argument,
   Pattern,
   Definition,
-  ModulePath,
 }
 use syntax.walk.{
   Node,
@@ -47,8 +47,6 @@ pub type SettleContext = {
   pub binders: []usize,
   pub self_generic: Bool,
   pub targets: []SettledTarget?,
-  /// `deferred_module()`, made once.
-  pub deferred: ModulePath,
 }
 
 pub fn settle_definition(
@@ -90,12 +88,12 @@ pub fn settle_node(context: SettleContext, node: Node) -> Node {
 fn settle_form(context: SettleContext, form: ExpressionForm) -> ExpressionForm {
   match form {
     Global { key } => {
-      if key.module != context.deferred {
+      if key.module_id != DEFERRED_MODULE {
         return form
       }
-      match match usize(key.id - 1) {
-        Ok(place) => context.slots.get(place),
-        Err(_) => None,
+      match match place_of(key) {
+        Some(place) => context.slots.get(place),
+        None => None,
       } {
         Some(declared) => type_expression(
           core: context.core,
@@ -108,20 +106,20 @@ fn settle_form(context: SettleContext, form: ExpressionForm) -> ExpressionForm {
     },
     Call { target, arguments } => match target {
       Static { definition, written_as } => {
-        if definition.module != context.deferred {
+        if definition.module_id != DEFERRED_MODULE {
           return form
         }
-        match match usize(definition.id - 1) {
-          Ok(place) => context.targets.get(place),
-          Err(_) => None,
+        match match place_of(definition) {
+          Some(place) => context.targets.get(place),
+          None => None,
         } {
           Some(Some(found)) => {
             mut settled_arguments: []Argument = []
             for argument in arguments {
               mut settled_arguments.push(Argument {
-                parameter: match usize(argument.parameter.id - 1) {
-                  Ok(place) => found.parameters.get(place),
-                  Err(_) => None,
+                parameter: match place_of(argument.parameter) {
+                  Some(place) => found.parameters.get(place),
+                  None => None,
                 } or argument.parameter,
                 value: argument.value,
               })
@@ -149,9 +147,9 @@ fn settle_typed(context: SettleContext, typed: Expression?) -> Expression? {
         if marker.type_ is Some(_) {
           return typed
         }
-        match match usize(id - 1) {
-          Ok(place) => context.slots.get(place),
-          Err(_) => None,
+        match match place_of(id) {
+          Some(place) => context.slots.get(place),
+          None => None,
         } {
           Some(declared) => settle_expression(
             context,

@@ -2,7 +2,7 @@
 
 use syntax.tree.{
   Expression,
-  Key,
+  Id,
   Integer,
   Small,
   It,
@@ -22,7 +22,7 @@ pub fn computed_by(
   expression: Expression,
   it_value: Int,
   value_of: (usize) -> Int?,
-  atom_value: (Key) -> Int?,
+  atom_value: (Id) -> Int?,
   method_of: (Target) -> String?,
 ) -> Int? {
   match expression.form {

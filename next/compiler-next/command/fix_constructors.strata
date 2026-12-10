@@ -1,7 +1,7 @@
 //! `fix` for the functions `check` refuses because they only build a value from their parameters (SPEC.md 6.4). The package is elaborated with such functions let through; on its tree, each call of one becomes the literal its body is, and the function is taken out; the printer writes each module changed. A call from another package, a method, and a use of the function as a value are left for `check` to name.
 
 use std.fs.Files
-use syntax.tree.{
+use syntax.tree.{numbered_path, path_of, 
   Module,
   node_index,
   ModulePath,
@@ -11,7 +11,6 @@ use syntax.tree.{
   ImportedName,
   ImportedDefinition,
   ImportedModule,
-  Key,
   Id,
   Definition,
   Function,
@@ -28,7 +27,7 @@ use syntax.tree.{
 }
 use syntax.walk.{Node, ExpressionNode, DefinitionNode, map_children, size}
 use syntax.number.{nodes, parameter_indices}
-use syntax.program.{Package, PackageModule}
+use syntax.program.{modules_of, Package, PackageModule}
 use storage.files.{SourcePackage, SourceModule}
 use package.current.package_texts
 use package.loading.written_package
@@ -48,10 +47,10 @@ impl Display for TakenOut {
 
 /// A function to take out: its key, the literal its body is, the id of the parameter each binder of the literal is, by the binder's index, the parameters' ids in the order the literal holds them, and whether it has type parameters.
 type Builder = {
-  key: Key,
+  key: Id,
   literal: Expression,
-  binders: Dict[usize, Int],
-  order: []Int,
+  binders: Dict[usize, Id],
+  order: []Id,
   generic: Bool,
 }
 
@@ -73,7 +72,7 @@ type RewrittenDefinition = {
 
 /// Takes out each function of `functions` from the package in `folder`, writes its calls as its literal, and writes the modules changed.
 pub fn fix(
-  functions: []Key,
+  functions: []Id,
   folder: String,
   name: String?,
   dependencies: []Package,
@@ -120,18 +119,18 @@ pub fn fix(
       if result.module != member.module && !changed.contains(member.path) {
         mut changed.push(member.path)
       }
-      mut next.push(PackageModule { path: member.path, module: result.module })
+      mut next.push(PackageModule { ...member, module: result.module })
     }
     mut name_ := "?"
+    mut home := numbered_path(package: "", path: [])
     for member in modules {
-      if member.path == key.module {
-        name_ = member.module.names.get(key.id) or "?"
+      if member.module_id == key.module_id {
+        name_ = member.module.names.get(key) or "?"
+        home = member.path
       }
     }
     modules = next
-    mut taken.push(
-      TakenOut { file: file_of(texts, path: key.module), name: name_, calls },
-    )
+    mut taken.push(TakenOut { file: file_of(texts, path: home), name: name_, calls })
   }
   program := dependencies + [Package { name: package_name, modules }]
   for member in modules {
@@ -161,11 +160,11 @@ fn file_of(texts: []SourceModule, path: ModulePath) -> String {
 }
 
 /// The function at a key, when it is a top-level function whose body is a literal of its parameters.
-fn builder_in(modules: []PackageModule, key: Key) -> Builder? {
+fn builder_in(modules: []PackageModule, key: Id) -> Builder? {
   for member in modules {
-    if member.path == key.module {
+    if member.module_id == key.module_id {
       for definition in member.module.definitions {
-        if definition.id == key.id {
+        if definition.id == key {
           return builder_of(key, definition)
         }
       }
@@ -174,17 +173,17 @@ fn builder_in(modules: []PackageModule, key: Key) -> Builder? {
   None
 }
 
-fn builder_of(key: Key, definition: Definition) -> Builder? {
+fn builder_of(key: Id, definition: Definition) -> Builder? {
   match definition.form {
     Function { type_parameters, parameters, body, .. } => {
       literal := body_value(body: body?)
       indices := parameter_indices(nodes(definition))
-      mut binders: Dict[usize, Int] = Dict {}
+      mut binders: Dict[usize, Id] = Dict {}
       for parameter in parameters {
         id := parameter.id?
         mut binders.insert(key: indices.get(id)?, value: id)
       }
-      mut order: []Int = []
+      mut order: []Id = []
       for part in parts(literal)? {
         match part.form {
           Local { binder } => mut order.push(binders.get(binder)?),
@@ -246,7 +245,7 @@ fn without_builder(
   mut definitions: []Definition = []
   mut calls: usize = 0
   for definition in member.module.definitions {
-    if member.path == made.key.module && definition.id == made.key.id {
+    if definition.id == made.key {
       continue
     }
     result := rewritten(definition, made)
@@ -281,6 +280,7 @@ fn without_builder(
           module,
           path: member.path,
           key: named,
+          home: path_of(modules: modules_of(program), module_id: named.module_id),
           name: name_in(program, key: named),
         )
       },
@@ -337,7 +337,7 @@ fn innermost(ordered: []Node, made: Builder) -> Expression? {
   None
 }
 
-fn is_call_of(expression: Expression, key: Key) -> Bool {
+fn is_call_of(expression: Expression, key: Id) -> Bool {
   match expression.form {
     Call { target, .. } => match target {
       Static { definition, .. } => definition == key,
@@ -360,9 +360,9 @@ fn literal_of(made: Builder, call: Expression) -> Expression? {
     Call { arguments, .. } => arguments,
     _ => return None,
   }
-  mut given: Dict[Int, Expression] = Dict {}
+  mut given: Dict[Id, Expression] = Dict {}
   for argument in arguments {
-    mut given.insert(key: argument.parameter.id, value: argument.value)
+    mut given.insert(key: argument.parameter, value: argument.value)
   }
   if made.order.any(id -> !given.contains(id)) {
     return None
@@ -389,7 +389,7 @@ fn literal_of(made: Builder, call: Expression) -> Expression? {
 fn substituted(
   node: Node,
   made: Builder,
-  given: Dict[Int, Expression],
+  given: Dict[Id, Expression],
 ) -> Node {
   match node {
     ExpressionNode(expression) => match expression.form {
@@ -428,20 +428,20 @@ fn steps_of(
     Call { arguments, .. } => arguments,
     _ => [],
   }
-  mut counts: Dict[Int, usize] = Dict {}
+  mut counts: Dict[Id, usize] = Dict {}
   for argument in arguments {
     mut counts.insert(
-      key: argument.parameter.id,
+      key: argument.parameter,
       value: size(ExpressionNode(argument.value)),
     )
   }
   mut moves: []Move = []
   mut from: usize = 0
   for argument in arguments {
-    count := counts.get(argument.parameter.id) or 0
+    count := counts.get(argument.parameter) or 0
     mut to: usize = 0
     for id in made.order {
-      if id == argument.parameter.id {
+      if id == argument.parameter {
         break
       }
       to += counts.get(id) or 0
@@ -537,7 +537,7 @@ fn moved_keys[T](
 }
 
 /// Imports without the name of the function at `key`; an import left with no name is dropped.
-fn without_import(imports: []Import, key: Key) -> []Import {
+fn without_import(imports: []Import, key: Id) -> []Import {
   mut kept: []Import = []
   for imported in imports {
     match imported {
@@ -562,11 +562,11 @@ fn without_import(imports: []Import, key: Key) -> []Import {
 }
 
 /// The name of a key, from its module's names.
-fn name_in(program: []Package, key: Key) -> String {
+fn name_in(program: []Package, key: Id) -> String {
   for package in program {
     for member in package.modules {
-      if member.path == key.module {
-        return member.module.names.get(key.id) or ""
+      if member.module_id == key.module_id {
+        return member.module.names.get(key) or ""
       }
     }
   }
@@ -574,13 +574,13 @@ fn name_in(program: []Package, key: Key) -> String {
 }
 
 /// Whether a module can write a key: its own, core's, imported by name, or of a module it imports.
-fn names_key(module: Module, path: ModulePath, key: Key) -> Bool {
-  if key.module == path || key.module.package == "core" {
+fn names_key(module: Module, path: ModulePath, key: Id, home: ModulePath) -> Bool {
+  if home == path || home.package == "core" {
     return true
   }
   for imported in module.imports {
     match imported {
-      WholeModule { module: whole, .. } => if whole == key.module {
+      WholeModule { module: whole, .. } => if whole == home {
         return true
       },
       Names { module: from, names } => {
@@ -589,8 +589,8 @@ fn names_key(module: Module, path: ModulePath, key: Key) -> Bool {
             ImportedDefinition { key: listed, .. } => if listed == key {
               return true
             },
-            ImportedModule { name, .. } => if key.module.package == from.package
-              && key.module.path == from.path + [name] {
+            ImportedModule { name, .. } => if home.package == from.package
+              && home.path == from.path + [name] {
               return true
             },
           }
@@ -605,10 +605,11 @@ fn names_key(module: Module, path: ModulePath, key: Key) -> Bool {
 fn with_name(
   module: Module,
   path: ModulePath,
-  key: Key,
+  key: Id,
+  home: ModulePath,
   name: String,
 ) -> Module {
-  if names_key(module, path, key) {
+  if names_key(module, path, key, home) {
     return module
   }
   taken := module.names.keys().any(id -> (module.names.get(id) or "") == name)
@@ -616,14 +617,14 @@ fn with_name(
     return Module {
       ...module,
       imports: module.imports
-        + [WholeModule { module: key.module, alias: None }],
+        + [WholeModule { module: home, alias: None }],
     }
   }
   mut imports: []Import = []
   mut added := false
   for imported in module.imports {
     match imported {
-      Names { module: from, names } => if from == key.module && !added {
+      Names { module: from, names } => if from == home && !added {
         added = true
         mut imports.push(
           Names {
@@ -640,7 +641,7 @@ fn with_name(
   if !added {
     mut imports.push(
       Names {
-        module: key.module,
+        module: home,
         names: [ImportedDefinition { key, alias: None }],
       },
     )

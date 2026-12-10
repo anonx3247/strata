@@ -2,10 +2,9 @@
 
 use syntax.sugar.integer_spelling
 use syntax.bounds.{Bounds, both, bounds_of}
-use syntax.tree.{
+use syntax.tree.{path_of, Modules, 
   Module,
   node_index,
-  Key,
   Id,
   ModulePath,
   Definition,
@@ -47,7 +46,7 @@ use syntax.tree.{
 }
 use syntax.walk.{Node, ExpressionNode, map_children}
 use syntax.number.{nodes, parameter_indices}
-use syntax.program.{Package, PackageModule}
+use syntax.program.{modules_of, Package, PackageModule}
 use package.loading.names_world
 use print.print_definition
 use print.settings.{Settings, Site, module_scope, definition_scope}
@@ -68,7 +67,7 @@ pub type Driver = { pub name: String, pub text: String, pub cases: []String }
 type Head = { parameters: []Parameter, result: Expression, contracts: []Clause }
 
 /// Where a type is generated: the record or member a record type builds, its module, the bounds an integer takes, and how deep in named types.
-type Place = { named: Key?, home: ModulePath, bounds: Bounds, depth: Int }
+type Place = { named: Id?, home: ModulePath, bounds: Bounds, depth: Int }
 
 /// The state after `_state`.
 pub fn stepped(_state: State) -> State {
@@ -316,7 +315,7 @@ fn made(
         )!
         mut values.push(
           FieldValue {
-            field: Key { module: place.home, id: field.id },
+            field: field.id,
             value: value.value,
           },
         )
@@ -337,7 +336,7 @@ fn made(
       }
     },
     Named { id, inner } => {
-      key := Key { module: place.home, id }
+      key := id
       match inner.form {
         RecordType { .. } => made(
           context,
@@ -389,7 +388,7 @@ fn made(
     Atom { id } => Made {
       value: Expression {
         type_: type_,
-        form: Global { key: Key { module: place.home, id } },
+        form: Global { key: id },
       },
       guards: [],
     },
@@ -482,10 +481,15 @@ pub fn driver(
   )
   mut names: []String = []
   for parameter in head.parameters {
-    mut names.push(module.module.names.get(parameter.id or 0) or "_")
+    mut names.push(
+      match parameter.id {
+        Some(id) => module.module.names.get(id) or "_",
+        None => "_",
+      },
+    )
   }
   prefix := "fuzzed_" + name
-  key := Key { module: module.path, id: definition.id }
+  key := definition.id
   mut code := ""
   callee := if foreign {
     code = kept_text(
@@ -582,29 +586,30 @@ fn kept_apart(number: Int, bounds: Bounds) -> Int {
 }
 
 /// A call a literal is written with: the function, its one parameter, and the operator it is written as.
-type Callee = { function: Key, parameter: Key, written_as: Key? }
+type Callee = { function: Id, parameter: Id, written_as: Id? }
 
 /// What generated literals are built from: core's members and functions, the negation of each integer type, every name, and each type definition by its key.
 type Context = {
-  names: Dict[Key, String],
-  types: Dict[Key, Definition],
-  members: Dict[String, Key],
+  table: Modules,
+  names: Dict[Id, String],
+  types: Dict[Id, Definition],
+  members: Dict[String, Id],
   functions: Dict[String, Callee],
-  negations: Dict[Key, Callee],
+  negations: Dict[Id, Callee],
 }
 
 /// The context of a program's literals: core's `Bool`, `Option` and `Result` members, its `set` and `dict`, and the `Neg` method of each type that has one.
 fn context_of(program: []Package) -> Context {
   names := names_world(program)
-  mut types: Dict[Key, Definition] = Dict {}
-  mut members: Dict[String, Key] = Dict {}
+  mut types: Dict[Id, Definition] = Dict {}
+  mut members: Dict[String, Id] = Dict {}
   mut functions: Dict[String, Callee] = Dict {}
-  mut negations: Dict[Key, Callee] = Dict {}
-  mut negate: Key? = None
+  mut negations: Dict[Id, Callee] = Dict {}
+  mut negate: Id? = None
   for package in program {
     for member in package.modules {
       for definition in member.module.definitions {
-        key := Key { module: member.path, id: definition.id }
+        key := definition.id
         name := names.get(key) or ""
         match definition.form {
           TypeDefinition { value, .. } => {
@@ -613,7 +618,7 @@ fn context_of(program: []Package) -> Context {
               for id in member_ids(value) {
                 mut members.insert(
                   key: member.module.names.get(id) or "",
-                  value: Key { module: member.path, id },
+                  value: id,
                 )
               }
             }
@@ -626,7 +631,7 @@ fn context_of(program: []Package) -> Context {
                   key: name,
                   value: Callee {
                     function: key,
-                    parameter: Key { module: member.path, id },
+                    parameter: id,
                     written_as: None,
                   },
                 ),
@@ -639,7 +644,7 @@ fn context_of(program: []Package) -> Context {
             && name == "Neg" {
             for method in methods {
               if member.module.names.get(method.id) == Some("neg") {
-                negate = Some(Key { module: member.path, id: method.id })
+                negate = Some(method.id)
               }
             }
           },
@@ -670,11 +675,8 @@ fn context_of(program: []Package) -> Context {
                         Some(id) => mut negations.insert(
                           key: numeric,
                           value: Callee {
-                            function: Key {
-                              module: member.path,
-                              id: method.id,
-                            },
-                            parameter: Key { module: member.path, id },
+                            function: method.id,
+                            parameter: id,
                             written_as: negate,
                           },
                         ),
@@ -694,14 +696,21 @@ fn context_of(program: []Package) -> Context {
       }
     }
   }
-  Context { names, types, members, functions, negations }
+  Context {
+    table: modules_of(program),
+    names,
+    types,
+    members,
+    functions,
+    negations,
+  }
 }
 
 /// The ids of a sum type's members.
-fn member_ids(_value: Expression) -> []Int {
+fn member_ids(_value: Expression) -> []Id {
   match _value.form {
     SumType { members } => {
-      mut ids: []Int = []
+      mut ids: []Id = []
       for member in members {
         match member.form {
           Atom { id } => mut ids.push(id),
@@ -717,14 +726,14 @@ fn member_ids(_value: Expression) -> []Int {
 
 /// The key an expression names, when it is a name.
 /// The key of the type a type names, through a type application: `Signed` for `Signed[8]`.
-fn applied_key(_written: Expression) -> Key? {
+fn applied_key(_written: Expression) -> Id? {
   match _written.form {
     TypeApplication { generic, .. } => applied_key(generic),
     _ => global_key(_written),
   }
 }
 
-fn global_key(_written: Expression) -> Key? {
+fn global_key(_written: Expression) -> Id? {
   match _written.form {
     Global { key } => key,
     _ => None,
@@ -809,7 +818,7 @@ fn collection(
 /// A value of a type a name gives: a number, a truth, a text, or a type definition's value.
 fn named_value(
   context: Context,
-  key: Key,
+  key: Id,
   type_: Expression,
   place: Place,
   mut state: State,
@@ -860,7 +869,7 @@ fn named_value(
         type_: value,
         place: Place {
           named: key,
-          home: key.module,
+          home: path_of(modules: context.table, module_id: key.module_id),
           bounds: place.bounds,
           depth: place.depth + 1,
         },
@@ -874,7 +883,7 @@ fn named_value(
 /// A value of a generic type of core applied to its arguments: a list, a set, a dictionary, an option or a result.
 fn applied(
   context: Context,
-  key: Key,
+  key: Id,
   arguments: []Expression,
   type_: Expression,
   place: Place,
@@ -986,17 +995,13 @@ fn shown(site: Site, value: Expression) -> String {
 
 /// An id no name of the module has.
 fn unused_id(module: PackageModule) -> Id {
-  mut id := 1
+  mut id: u32 = 1
   for taken in module.module.names.keys() {
-    if taken >= id {
-      id = taken + 1
+    if taken.module_id == module.module_id && taken.id >= id {
+      id = taken.id + 1
     }
   }
-  if id < 4294967296 {
-    id
-  } else {
-    1
-  }
+  Id { module_id: module.module_id, id }
 }
 
 /// An extern's wrapper that states its `ensures` and calls it, as text: what checks a foreign function's promise.
@@ -1004,7 +1009,7 @@ fn kept_text(
   module: PackageModule,
   program: []Package,
   settings: Settings,
-  key: Key,
+  key: Id,
   head: Head,
   name: String,
 ) -> String {
@@ -1026,7 +1031,7 @@ fn kept_text(
     match parameter.id {
       Some(parameter_id) => mut arguments.push(
         Argument {
-          parameter: Key { module: module.path, id: parameter_id },
+          parameter: parameter_id,
           value: Expression {
             type_: parameter.type_,
             form: Local {
@@ -1058,10 +1063,7 @@ fn kept_text(
   mut names := module.module.names
   mut names.insert(key: id, value: name)
   print_definition(
-    module: PackageModule {
-      path: module.path,
-      module: Module { ...module.module, names },
-    },
+    module: PackageModule { ...module, module: Module { ...module.module, names } },
     program,
     settings,
     definition: wrapper,
@@ -1096,10 +1098,7 @@ fn meets_text(
   mut names := module.module.names
   mut names.insert(key: id, value: name)
   print_definition(
-    module: PackageModule {
-      path: module.path,
-      module: Module { ...module.module, names },
-    },
+    module: PackageModule { ...module, module: Module { ...module.module, names } },
     program,
     settings,
     definition: Definition {

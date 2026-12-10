@@ -1,7 +1,7 @@
 //! The keys of core's definitions that the compiler itself needs. This is the one module that knows them by name: it looks each up once, and every other module uses the record.
 
 use syntax.tree.numbered_path
-use syntax.tree.{Key, ModulePath}
+use syntax.tree.{Id, ModulePath}
 use syntax.written.{
   Operator,
   OperatorAdd,
@@ -34,66 +34,66 @@ use syntax.written.{
 use elaborate.world.{World, Type, TypeNamed, TypeValue, no_key}
 
 pub type CoreKeys = {
-  pub type_of_types: Key,
+  pub type_of_types: Id,
   /// `TypeView`: the fields a `Type` value reads while compiling (SPEC.md 6.7).
-  pub type_view: Key,
+  pub type_view: Id,
   /// `Kind` and `Field`: what a `TypeView` holds, values only while compiling as `Type` is.
-  pub type_kind: Key,
-  pub type_field: Key,
+  pub type_kind: Id,
+  pub type_field: Id,
   /// `Record` and `Sum`: what a type function's value makes; `Record` is also the kind bound `T: Record`.
-  pub record_kind: Key,
-  pub sum_kind: Key,
+  pub record_kind: Id,
+  pub sum_kind: Id,
   /// `Key`: what `t.key` and `f.key` read (SPEC.md 12.10), a value only while compiling as `Type` is.
-  pub key_type: Key,
-  pub never: Key,
-  pub bool: Key,
-  pub true_atom: Key,
-  pub false_atom: Key,
-  pub option: Key,
-  pub some: Key,
-  pub none: Key,
-  pub result: Key,
-  pub ok: Key,
-  pub err: Key,
-  pub string: Key,
+  pub key_type: Id,
+  pub never: Id,
+  pub bool: Id,
+  pub true_atom: Id,
+  pub false_atom: Id,
+  pub option: Id,
+  pub some: Id,
+  pub none: Id,
+  pub result: Id,
+  pub ok: Id,
+  pub err: Id,
+  pub string: Id,
   /// `CString`, a text C reads NUL-terminated (SPEC.md 12.11).
-  pub c_string: Key,
+  pub c_string: Id,
   /// `ForeignError`, the error of an extern returning a `Result` (SPEC.md 12.11).
-  pub foreign_error: Key,
-  pub list: Key,
+  pub foreign_error: Id,
+  pub list: Id,
   /// `Array[T]`, written `[..]T` (SPEC.md 12.6).
-  pub array: Key,
-  pub dict: Key,
-  pub set: Key,
-  pub range_type: Key,
-  pub signed_integer: Key, // `Signed[n]`: the signed machine integers of width `n`
-  pub unsigned_integer: Key, // `Unsigned[n]`
-  pub usize: Key, // `usize`: distinct from `Unsigned[64]`
-  pub int: Key, // `Int`: an integer of any size
-  pub real: Key, // `Real`: an exact rational
-  pub floats: []Key,
-  pub range_inclusive_type: Key,
-  pub range_to_type: Key,
-  pub range_from_type: Key,
+  pub array: Id,
+  pub dict: Id,
+  pub set: Id,
+  pub range_type: Id,
+  pub signed_integer: Id, // `Signed[n]`: the signed machine integers of width `n`
+  pub unsigned_integer: Id, // `Unsigned[n]`
+  pub usize: Id, // `usize`: distinct from `Unsigned[64]`
+  pub int: Id, // `Int`: an integer of any size
+  pub real: Id, // `Real`: an exact rational
+  pub floats: []Id,
+  pub range_inclusive_type: Id,
+  pub range_to_type: Id,
+  pub range_from_type: Id,
   pub debug_text: OperatorMethod,
-  pub capability: Key, // the contract every capability contract is under
-  pub iterable: Key, // `Iterable` and `Iterator`: what `for` goes through
-  pub iterator: Key,
+  pub capability: Id, // the contract every capability contract is under
+  pub iterable: Id, // `Iterable` and `Iterator`: what `for` goes through
+  pub iterator: Id,
   pub hash: OperatorMethod,
-  pub task: Key, // tasks and channels (SPEC.md 12.8)
-  pub panic_type: Key,
-  pub placement: Key,
-  pub bytes: Key, // a size of memory: a spawn's stack
-  pub sender: Key,
-  pub receiver: Key,
-  pub reply: Key,
-  pub deadline: Key,
-  pub no_receiver: Key,
+  pub task: Id, // tasks and channels (SPEC.md 12.8)
+  pub panic_type: Id,
+  pub placement: Id,
+  pub bytes: Id, // a size of memory: a spawn's stack
+  pub sender: Id,
+  pub receiver: Id,
+  pub reply: Id,
+  pub deadline: Id,
+  pub no_receiver: Id,
   pub resource_close: OperatorMethod, // `Resource.close`: what a value with a duty is closed by
-  pub owned: Key, // `Owned`: a value moved, never copied
+  pub owned: Id, // `Owned`: a value moved, never copied
   /// `Ref` and `Weak` (SPEC.md 10.6): handles with identity, with no `==` or hash, that don't cross tasks.
-  pub reference: Key,
-  pub weak: Key,
+  pub reference: Id,
+  pub weak: Id,
   pub add: OperatorMethod,
   pub subtract: OperatorMethod,
   pub multiply: OperatorMethod,
@@ -115,11 +115,11 @@ pub type CoreKeys = {
   pub index_set: OperatorMethod,
   pub display_text: OperatorMethod,
   pub convert: OperatorMethod,
-  pub concat: Key,
-  pub dict_function: Key,
-  pub set_function: Key,
-  pub panic: Key,
-  pub out_of_range: Key,
+  pub concat: Id,
+  pub dict_function: Id,
+  pub set_function: Id,
+  pub panic: Id,
+  pub out_of_range: Id,
   pub missing: []String,
 }
 
@@ -127,7 +127,7 @@ pub type CoreKeys = {
 pub type IntegerType = { pub signed: Bool, pub width: Int }
 
 /// A contract of core and the method an operator is a call of.
-pub type OperatorMethod = { pub contract_: Key, pub method: Key }
+pub type OperatorMethod = { pub contract_: Id, pub method: Id }
 
 /// The keys of core, read from a world that holds core's modules. `missing`
 /// lists what core lacks.
@@ -583,7 +583,7 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
   }
 }
 
-fn lookup(world: World, module, name: String, mut missing: []String) -> Key {
+fn lookup(world: World, module, name: String, mut missing: []String) -> Id {
   match world.module_names.get(core_module(module)) {
     Some(names) => match names.get(name) {
       Some(entry) => entry.key,

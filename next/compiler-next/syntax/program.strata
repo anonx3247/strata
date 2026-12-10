@@ -1,6 +1,6 @@
 //! Packages of modules, written and stored, and the problems a pass reports.
 
-use syntax.tree.{Module, ModulePath, Key}
+use syntax.tree.{Module, ModulePath, Id, Modules, numbered_path, path_before, add_module}
 use syntax.written.WrittenModule
 
 /// A package as read from text: each module at its path.
@@ -23,7 +23,12 @@ pub type Package = {
   pub binding: Bool = false,
 }
 
-pub type PackageModule = { pub path: ModulePath, pub module: Module }
+/// A stored module, its path and its number in the build (SPEC.md 3.1), which every id it declares carries.
+pub type PackageModule = {
+  pub path: ModulePath,
+  pub module_id: u32,
+  pub module: Module,
+}
 
 /// Something wrong at a byte offset of a module's text.
 pub type Problem = {
@@ -35,7 +40,7 @@ pub type Problem = {
 
 /// What a command can act on in a problem: a function `check` refuses because it only builds a value from its parameters (SPEC.md 6.4), or any other.
 pub type ProblemKind =
-  | OnlyBuildsValue { pub function: Key }
+  | OnlyBuildsValue { pub function: Id }
   | Other
 
 /// Where a file is among its package's modules (SPEC.md 5.1): its module's path and its folder. `module` is a folder's own module, whose path is the folder's.
@@ -86,4 +91,46 @@ pub fn without_place(_problem: Problem) -> Report {
     }
   }
   Unplaced { message: path + ": " + _problem.message }
+}
+
+/// The numbers of these packages' modules, as each module holds its own (SPEC.md 3.1): a number none holds gives the empty path.
+pub fn modules_of(_packages: []Package) -> Modules {
+  mut modules := Modules { paths: [numbered_path(package: "", path: [])], numbers: Dict {} }
+  for package in _packages {
+    for member in package.modules {
+      place := usize(member.module_id)
+      while modules.paths.len() <= place {
+        mut modules.paths.push(numbered_path(package: "", path: []))
+      }
+      modules.paths[place] = member.path
+      mut modules.numbers.insert(key: member.path, value: member.module_id)
+    }
+  }
+  modules
+}
+
+/// The numbers of a build that elaborates `written` against `dependencies`: `given` when there is one, else the dependencies' own; a written module with none gets one, `main` 0 when it is free, the others after every number taken, by path.
+pub fn numbers_for(
+  written: WrittenPackage,
+  dependencies: []Package,
+  given: Modules?,
+) -> Modules {
+  mut modules := given or modules_of(dependencies)
+  mut missing: []ModulePath = []
+  for member in written.modules {
+    if modules.numbers.contains(member.path) {
+      continue
+    }
+    if member.path.path == ["main"] && modules.paths.len() > 0
+      && modules.paths[0].package == "" {
+      modules.paths[0] = member.path
+      mut modules.numbers.insert(key: member.path, value: 0)
+    } else {
+      mut missing.push(member.path)
+    }
+  }
+  for path in missing.sorted_by(path_before) {
+    add_module(modules: mut modules, path)
+  }
+  modules
 }

@@ -1,7 +1,7 @@
 //! The readers of sugar: one per sugar form of SPEC.md section 2, each recognising the core form its table states in a stored tree and giving back the parts the sugar is written from; and the level of each written form (section 2.5).
 
 use syntax.tree.{
-  Key,
+  Id,
   Expression,
   Integer,
   Decimal,
@@ -57,7 +57,7 @@ use syntax.tree.{
   Arm,
 }
 use syntax.walk.{PatternNode, StatementNode, ArmNode, size}
-use print.settings.{
+use print.settings.{key_path, 
   Site,
   Signature,
   signature_of,
@@ -230,7 +230,7 @@ pub fn read_index_set(site: Site, part: Placed) -> IndexSet? {
 
 /// The method or function a call names in the source: the contract method it
 /// was written as, else the definition it runs.
-pub fn named_key(_target: Target) -> Key? {
+pub fn named_key(_target: Target) -> Id? {
   match _target {
     Static { definition, written_as } => Some(written_as or definition),
     Bound { method, .. } => method,
@@ -240,8 +240,8 @@ pub fn named_key(_target: Target) -> Key? {
 }
 
 /// The sign of core's operator method or range function a key names.
-pub fn operator_sign(site: Site, key: Key) -> OperatorSign? {
-  if key.module.package != "core" {
+pub fn operator_sign(site: Site, key: Id) -> OperatorSign? {
+  if key_path(site, key).package != "core" {
     return None
   }
   signature := signature_of(site, key)?
@@ -547,7 +547,7 @@ fn mode_of(signature: Signature?, name: String) -> ParameterMode {
 
 /// The declared type of a parameter of the definition a call runs, when it
 /// names no type parameter.
-fn parameter_type(site: Site, target: Target, parameter: Key) -> Type? {
+fn parameter_type(site: Site, target: Target, parameter: Id) -> Type? {
   match target {
     Static { definition, .. } => {
       info := site.world.functions.get(definition)?
@@ -575,7 +575,7 @@ fn callee_of(site: Site, target: Target) -> FunctionInfo? {
 }
 
 /// The type parameters of its callee that a parameter's declared type names.
-fn open_generics(site: Site, target: Target, parameter: Key) -> []usize {
+fn open_generics(site: Site, target: Target, parameter: Id) -> []usize {
   mut found: []usize = []
   match callee_of(site, target) {
     Some(info) => {
@@ -591,7 +591,7 @@ fn open_generics(site: Site, target: Target, parameter: Key) -> []usize {
 }
 
 /// The type parameters of the callee that the parameter types of a parameter's function type name.
-fn lambda_generics(site: Site, target: Target, parameter: Key) -> []usize {
+fn lambda_generics(site: Site, target: Target, parameter: Id) -> []usize {
   mut found: []usize = []
   match callee_of(site, target) {
     Some(info) => {
@@ -635,7 +635,7 @@ fn without_first(_arguments: []NamedArgument) -> []NamedArgument {
 fn function_name(
   site: Site,
   target: Target,
-  key: Key,
+  key: Id,
   called: Expression?,
 ) -> String {
   match target {
@@ -655,7 +655,7 @@ fn function_name(
           },
           None => if signature.method
             && !takes_self(signature)
-            && definition.module.package == "core" {
+            && key_path(site, key: definition).package == "core" {
             match integer_within(site, called) {
               Some(spelled) => return spelled + "." + signature.name,
               None => (),
@@ -710,9 +710,9 @@ fn integer_within(site: Site, called: Expression?) -> String? {
 }
 
 /// Whether a call was written as core's `Conversion.convert`.
-fn is_conversion(site: Site, written_as: Key?) -> Bool {
+fn is_conversion(site: Site, written_as: Id?) -> Bool {
   key := written_as or { return false }
-  if key.module.package != "core" {
+  if key_path(site, key).package != "core" {
     return false
   }
   match signature_of(site, key) {
@@ -833,7 +833,7 @@ pub fn read_formatted(site: Site, part: Placed) -> Reading? {
           Call { target, arguments } => {
             key := named_key(target)?
             signature := signature_of(site, key)?
-            if key.module.package != "core"
+            if key_path(site, key).package != "core"
               || signature.owner != Some("Display")
               || signature.name != "text"
               || arguments.len() != 1 {

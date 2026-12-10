@@ -2,10 +2,13 @@
 
 use syntax.tree.{
   Id,
+  Modules,
+  NO_MODULE,
+  path_of,
+  number_of,
   numbered_path,
   Module,
   ModulePath,
-  Key,
   Definition,
   Expression,
   Parameter,
@@ -27,7 +30,7 @@ use syntax.tree.{
   Integer,
   Small,
 }
-use syntax.program.Package
+use syntax.program.{Package, modules_of}
 
 /// Where a function is: its module, the top-level definition holding it, and its place among an impl's methods (0 for a function of its own).
 pub type Home = {
@@ -52,7 +55,7 @@ pub type Entry =
   }
   /// A contract's own method: a call of it is settled by the receiver's type when the function is compiled for its types.
   | ContractMethodEntry {
-    pub implemented: Key,
+    pub implemented: Id,
     pub name: String,
     pub home: Home,
     pub has_body: Bool,
@@ -91,20 +94,22 @@ pub type ImplEntry = {
   pub home: Home,
   pub contract_: Expression,
   pub target: Expression,
-  pub methods: Dict[String, Key],
+  pub methods: Dict[String, Id],
   /// A `derived impl`: it is for a type only when the type derives its contract (`derives`, SPEC.md 6.6).
   pub for_derives: Bool = false,
 }
 
 pub type Index = {
-  pub entries: Dict[Key, Entry],
+  /// The build's module numbers (SPEC.md 3.1): the path of a key's module.
+  pub table: Modules,
+  pub entries: Dict[Id, Entry],
   pub modules: Dict[String, Module],
   /// The impls of each contract, by the contract's key.
-  pub impls: Dict[Key, []ImplEntry],
+  pub impls: Dict[Id, []ImplEntry],
   /// The key of each named definition, member and method: `core:types.True`, `core:collections.List.push`; a method of a contract's impl under its target's name where the type has no own method of that name (`core:collections.List.len`).
-  pub named: Dict[String, Key],
+  pub named: Dict[String, Id],
   /// The name each key was declared with.
-  pub names: Dict[Key, String],
+  pub names: Dict[Id, String],
   /// The packages whose capabilities the runtime gives `main`: std, and each foreign library's binding (SPEC.md 6.9, 11.2).
   pub giving: Set[String] = Set {},
   /// The type each type function applied in the program makes, by the applied type's key (`type_key`, SPEC.md 6.7).
@@ -114,33 +119,29 @@ pub type Index = {
 }
 
 /// How `derives` names a type deriving a contract: the contract's key and the type's key, as text.
-pub fn derive_text(contract_, type_: Key) -> String {
-  module_text(contract_.module)
-    + "#"
-    + f"{contract_.id}"
-    + " "
-    + module_text(type_.module)
-    + "#"
-    + f"{type_.id}"
+pub fn derive_text(contract_, type_: Id) -> String {
+  f"{contract_.module_id}#{contract_.id} {type_.module_id}#{type_.id}"
 }
 
 pub fn module_text(_path: ModulePath) -> String {
   _path.package + ":" + join(parts: _path.path, separator: ".")
 }
 
-pub fn key_text(_key: Key) -> String {
-  f"{module_text(_key.module)}#{_key.id}"
+/// A key as text, its module by path: what `strata.proofs` keeps, so it names the same definition in any build.
+pub fn key_text(_key: Id, table: Modules) -> String {
+  f"{module_text(path_of(modules: table, module_id: _key.module_id))}#{_key.id}"
 }
 
 /// The key `key_text` wrote: `core:collections#12`.
-pub fn key_of_text(_text: String) -> Key? {
+pub fn key_of_text(_text: String, table: Modules) -> Id? {
   parts := _text.split("#")
   module_parts := (parts.get(0) or "").split(":")
   if parts.len() != 2 || module_parts.len() != 2 {
     return None
   }
-  id := (parts.get(1) or "").parse_int()?
-  if id <= 0 || id >= 4294967296 {
+  number := (parts.get(1) or "").parse_int()?
+  id := u32(number) except { return None }
+  if id == 0 {
     return None
   }
   package := module_parts.get(0) or ""
@@ -150,7 +151,11 @@ pub fn key_of_text(_text: String) -> Key? {
   } else {
     path_text.split(".")
   }
-  Key { module: numbered_path(package, path), id }
+  module_id := number_of(modules: table, path: numbered_path(package, path))
+  if module_id == NO_MODULE {
+    return None
+  }
+  Id { module_id, id }
 }
 
 /// Tags below this are atoms held as the tag itself; a value at or above it is the address of a block whose first word is its tag.
@@ -159,7 +164,7 @@ pub fn tag_limit() -> Int where it == 1048576 {
 }
 
 /// The key of the type or contract an expression starts with: `List` for `List[T]`.
-pub fn head_key(_type: Expression) -> Key? {
+pub fn head_key(_type: Expression) -> Id? {
   match _type.form {
     Global { key } => key,
     TypeApplication { generic, .. } => head_key(generic),
@@ -203,7 +208,7 @@ fn member_tag(mut tags: Tags, core: Bool, name: String) -> Int {
 fn add_function(
   mut index: Index,
   path: ModulePath,
-  key: Key,
+  key: Id,
   name: String,
   parameters: []Parameter,
   body: Expression?,
@@ -246,7 +251,7 @@ fn add_type(
   mut tags: Tags,
   path: ModulePath,
   source: Module,
-  key: Key,
+  key: Id,
   definition: Definition,
   type_: Expression,
 ) {
@@ -265,7 +270,7 @@ fn add_type(
         match member.form {
           Named { id, inner } => {
             member_name := source.names.get(id) or ""
-            member_key := Key { module: path, id }
+            member_key := id
             mut index.named.insert(
               key: module_text(path) + "." + member_name,
               value: member_key,
@@ -283,7 +288,7 @@ fn add_type(
           },
           Atom { id } => {
             member_name := source.names.get(id) or ""
-            member_key := Key { module: path, id }
+            member_key := id
             mut index.named.insert(
               key: module_text(path) + "." + member_name,
               value: member_key,
@@ -315,7 +320,7 @@ fn add_impl(
   definition: Definition,
   for_derives: Bool,
 ) {
-  mut by_name: Dict[String, Key] = Dict {}
+  mut by_name: Dict[String, Id] = Dict {}
   target_name := type_name(index, type_: target)
   mut prefix := "." + target_name + "."
   match contract_ {
@@ -353,7 +358,7 @@ fn add_impl(
     match method.form {
       Function { parameters, body, .. } => {
         method_name := source.names.get(method.id) or ""
-        method_key := Key { module: path, id: method.id }
+        method_key := method.id
         mut by_name.insert(key: method_name, value: method_key)
         mut index.names.insert(key: method_key, value: method_name)
         method_path := module_text(path) + "." + target_name + "." + method_name
@@ -404,7 +409,7 @@ fn add_definition(
   definition: Definition,
 ) {
   name := source.names.get(definition.id) or ""
-  key := Key { module: path, id: definition.id }
+  key := definition.id
   qualified := module_text(path) + "." + name
   mut index.names.insert(key, value: name)
   match definition.form {
@@ -453,7 +458,7 @@ fn add_definition(
       mut position: usize = 0
       for method in methods {
         method_name := source.names.get(method.id) or ""
-        method_key := Key { module: path, id: method.id }
+        method_key := method.id
         mut index.names.insert(key: method_key, value: method_name)
         match method.form {
           Function { body, .. } => {
@@ -508,6 +513,7 @@ fn add_definition(
 /// The index of a program's packages.
 pub fn build_index(_packages: []Package) -> Index {
   mut index := Index {
+    table: modules_of(_packages),
     entries: Dict {},
     modules: Dict {},
     impls: Dict {},
@@ -561,18 +567,23 @@ pub fn build_index(_packages: []Package) -> Index {
 }
 
 /// The key core declares `name` with in its module `module`: `core_key(index, "collections", "List.push")`.
-pub fn core_key(index: Index, module, name: String) -> Key? {
+pub fn core_key(index: Index, module, name: String) -> Id? {
   index.named.get("core:" + module + "." + name)
 }
 
-pub fn entry_of(index: Index, key: Key) -> Entry? {
+/// The path of the module a key names something of.
+pub fn key_module(index: Index, key: Id) -> ModulePath {
+  path_of(modules: index.table, module_id: key.module_id)
+}
+
+pub fn entry_of(index: Index, key: Id) -> Entry? {
   index.entries.get(key)
 }
 
 /// The name `sN`, `uN` or `usize` of the machine integer type of core a type is: `Signed[N]` or `Unsigned[N]` with its width written, or `usize`, refined or not.
 pub fn integer_name(index: Index, type_: Expression) -> String? {
   match type_.form {
-    Global { key } => if key.module.package == "core"
+    Global { key } => if key_module(index, key).package == "core"
       && name_of(index, key) == "usize" {
       "usize"
     } else {
@@ -580,7 +591,7 @@ pub fn integer_name(index: Index, type_: Expression) -> String? {
     },
     TypeApplication { generic, arguments } => {
       key := head_key(generic)?
-      if key.module.package != "core" {
+      if key_module(index, key).package != "core" {
         return None
       }
       name := name_of(index, key)
@@ -685,6 +696,6 @@ pub fn conversion_for(
   join(parts: named, separator: ".")
 }
 
-pub fn name_of(index: Index, key: Key) -> String {
-  index.names.get(key) or key_text(key)
+pub fn name_of(index: Index, key: Id) -> String {
+  index.names.get(key) or key_text(key, table: index.table)
 }

@@ -4,7 +4,6 @@ use syntax.tree.numbered_path
 use syntax.tree.{
   Module,
   ModulePath,
-  Key,
   Id,
   NodeKey,
   WholeModule,
@@ -79,8 +78,8 @@ use print.{print_module, print_definition}
 use syntax.lex.lex
 use parse.parse_module
 
-fn own(_id: Id) -> Key {
-  Key { module: here(), id: _id }
+fn own(_id: Int) -> Id {
+  Id { module_id: 0, id: wrap_u32(_id) }
 }
 
 fn here() -> ModulePath {
@@ -92,7 +91,7 @@ fn add(left, right: Expression) -> Expression {
 }
 
 /// A call of a method of core as its operator is stored.
-fn operator_call(method: Id, values: []Expression) -> Expression {
+fn operator_call(method: Int, values: []Expression) -> Expression {
   mut arguments: []Argument = []
   mut parameter_id := method + 1
   for value in values {
@@ -111,7 +110,8 @@ fn operator_call(method: Id, values: []Expression) -> Expression {
 }
 
 fn method(
-  id, self_id: Id,
+  id: Id,
+  self_id: Int,
   result: Expression,
   body: Expression?,
 ) -> Definition {
@@ -128,8 +128,8 @@ fn method(
   }
 }
 
-fn self_parameter(_id: Id) -> Parameter {
-  parameter(id: _id, declared: node(SelfType))
+fn self_parameter(_id: Int) -> Parameter {
+  parameter(id: own(_id), declared: node(SelfType))
 }
 
 fn parameter(id: Id, declared: Expression) -> Parameter {
@@ -140,8 +140,8 @@ fn node(_form: ExpressionForm) -> Expression {
   Expression { type_: None, form: _form }
 }
 
-fn core_key(_id: Id) -> Key {
-  Key { module: core_path(), id: _id }
+fn core_key(_id: Int) -> Id {
+  Id { module_id: 1, id: wrap_u32(_id) }
 }
 
 fn core_path() -> ModulePath {
@@ -171,14 +171,14 @@ fn clamp() -> Definition {
     ),
   )
   Definition {
-    id: 100,
+    id: own(100),
     public: true,
     form: Function {
       type_parameters: [],
       parameters: [
-        parameter(id: 101, declared: machine_integer),
-        parameter(id: 102, declared: machine_integer),
-        parameter(id: 103, declared: machine_integer),
+        parameter(id: own(101), declared: machine_integer),
+        parameter(id: own(102), declared: machine_integer),
+        parameter(id: own(103), declared: machine_integer),
       ],
       result: machine_integer,
       contracts: [
@@ -205,7 +205,7 @@ fn clamp() -> Definition {
   }
 }
 
-fn core_type(_id: Id) -> Expression {
+fn core_type(_id: Int) -> Expression {
   node(Global { key: core_key(_id) })
 }
 
@@ -235,17 +235,17 @@ fn value_text(
   local_names: Dict[NodeKey, String],
 ) -> String {
   names: Dict[Id, String] = Dict {
-    100: "f",
-    101: "x",
-    102: "y",
-    103: "Point",
-    104: "Shape",
-    105: "Circle",
-    106: "Square",
-    107: "Empty",
-    108: "id",
-    109: "r",
-    110: "side",
+    own(100): "f",
+    own(101): "x",
+    own(102): "y",
+    own(103): "Point",
+    own(104): "Shape",
+    own(105): "Circle",
+    own(106): "Square",
+    own(107): "Empty",
+    own(108): "id",
+    own(109): "r",
+    own(110): "side",
   }
   printed(demo(definitions: [giving(result)], names, local_names))
 }
@@ -288,7 +288,7 @@ fn small_core() -> Package {
     "List",
   ] {
     if id > 0 && id < 1000 {
-      mut names.insert(key: id, value: name)
+      mut names.insert(key: core_key(id), value: name)
       mut definitions.push(core_type_definition(id))
     }
     id += 1
@@ -313,11 +313,11 @@ fn small_core() -> Package {
     first := words.get(1) or ""
     second := words.get(2) or ""
     if base > 0 && base < 1000 {
-      mut names.insert(key: base, value: owner)
-      mut names.insert(key: base + 1, value: first)
-      mut names.insert(key: base + 2, value: "self")
-      mut names.insert(key: base + 3, value: "_other")
-      mut names.insert(key: base + 4, value: "_value")
+      mut names.insert(key: core_key(base), value: owner)
+      mut names.insert(key: core_key(base + 1), value: first)
+      mut names.insert(key: core_key(base + 2), value: "self")
+      mut names.insert(key: core_key(base + 3), value: "_other")
+      mut names.insert(key: core_key(base + 4), value: "_value")
       mut methods: []Definition = []
       one := first == "neg" || first == "text"
       mut methods.push(core_method(
@@ -330,10 +330,10 @@ fn small_core() -> Package {
         self_mode: Plain,
       ))
       if second != "" {
-        mut names.insert(key: base + 5, value: second)
-        mut names.insert(key: base + 6, value: "self")
-        mut names.insert(key: base + 7, value: "_other")
-        mut names.insert(key: base + 8, value: "_value")
+        mut names.insert(key: core_key(base + 5), value: second)
+        mut names.insert(key: core_key(base + 6), value: "self")
+        mut names.insert(key: core_key(base + 7), value: "_other")
+        mut names.insert(key: core_key(base + 8), value: "_value")
         mut methods.push(core_method(
           id: base + 5,
           parameters: if second == "set" {
@@ -355,9 +355,9 @@ fn small_core() -> Package {
   mut function := 200
   for name in ["concat", "dict", "set", "Range", "sqrt", "sum", "max"] {
     if function > 0 && function < 1000 {
-      mut names.insert(key: function, value: name)
-      mut names.insert(key: function + 1, value: "_first")
-      mut names.insert(key: function + 2, value: "_second")
+      mut names.insert(key: core_key(function), value: name)
+      mut names.insert(key: core_key(function + 1), value: "_first")
+      mut names.insert(key: core_key(function + 2), value: "_second")
       mut definitions.push(core_function(
         id: function,
         parameters: if name == "Range" || name == "max" {
@@ -370,12 +370,13 @@ fn small_core() -> Package {
     function += 10
   }
   // `Ord` is the owner of all four comparisons
-  mut names.insert(key: 80, value: "Ord")
+  mut names.insert(key: core_key(80), value: "Ord")
   Package {
     name: "core",
     modules: [
       PackageModule {
         path: core_path(),
+        module_id: 1,
         module: Module {
           doc: [],
           imports: [],
@@ -390,9 +391,9 @@ fn small_core() -> Package {
   }
 }
 
-fn core_type_definition(_id: Id) -> Definition {
+fn core_type_definition(_id: Int) -> Definition {
   Definition {
-    id: _id,
+    id: core_key(_id),
     public: true,
     form: TypeDefinition {
       distinct_: false,
@@ -405,13 +406,13 @@ fn core_type_definition(_id: Id) -> Definition {
 /// A method of a contract of core: `self` and the parameters after it take the
 /// ids that follow the method's.
 fn core_method(
-  id: Id,
+  id: Int,
   parameters: usize,
   self_mode: ParameterMode,
 ) -> Definition {
   mut listed := [
     Parameter {
-      id: id + 1,
+      id: core_key(id + 1),
       type_: node(SelfType),
       mode: self_mode,
       default: None,
@@ -419,11 +420,11 @@ fn core_method(
   ]
   mut next := id + 2
   while listed.len() < parameters {
-    mut listed.push(parameter(id: next, declared: node(SelfType)))
+    mut listed.push(parameter(id: core_key(next), declared: node(SelfType)))
     next += 1
   }
   Definition {
-    id,
+    id: core_key(id),
     public: true,
     form: Function {
       type_parameters: [],
@@ -435,9 +436,9 @@ fn core_method(
   }
 }
 
-fn core_contract(id: Id, methods: []Definition) -> Definition {
+fn core_contract(id: Int, methods: []Definition) -> Definition {
   Definition {
-    id,
+    id: core_key(id),
     public: true,
     form: Contract {
       type_parameters: [],
@@ -450,15 +451,15 @@ fn core_contract(id: Id, methods: []Definition) -> Definition {
   }
 }
 
-fn core_function(id: Id, parameters: usize) -> Definition {
+fn core_function(id: Int, parameters: usize) -> Definition {
   mut listed: []Parameter = []
   mut next := id + 1
   while listed.len() < parameters {
-    mut listed.push(parameter(id: next, declared: node(SelfType)))
+    mut listed.push(parameter(id: core_key(next), declared: node(SelfType)))
     next += 1
   }
   Definition {
-    id,
+    id: core_key(id),
     public: true,
     form: Function {
       type_parameters: [],
@@ -497,6 +498,7 @@ fn demo(
 ) -> PackageModule {
   PackageModule {
     path: here(),
+    module_id: 0,
     module: Module {
       doc: [],
       imports: [],
@@ -513,7 +515,7 @@ fn demo(
 /// nodes start at index 2.
 fn giving(_result: Expression) -> Definition {
   Definition {
-    id: 100,
+    id: own(100),
     public: false,
     form: Function {
       type_parameters: [],
@@ -559,7 +561,7 @@ fn propagated() -> Expression {
 }
 
 /// A call of a function of core.
-fn core_call(function: Id, values: []Expression) -> Expression {
+fn core_call(function: Int, values: []Expression) -> Expression {
   mut arguments: []Argument = []
   mut parameter_id := function + 1
   for value in values {
@@ -582,7 +584,7 @@ fn arm(matched: Pattern, body: Expression) -> Arm {
   Arm { pattern: matched, condition: None, body }
 }
 
-fn constructor_pattern(_id: Id) -> Pattern {
+fn constructor_pattern(_id: Int) -> Pattern {
   pattern(
     NamedPattern {
       named: core_key(_id),
@@ -623,13 +625,13 @@ fn lambda(_body: Expression) -> Expression {
   )
 }
 
-fn field(id: Id, declared: Expression) -> Field {
-  Field { id, public: false, type_: declared, default: None }
+fn field(id: Int, declared: Expression) -> Field {
+  Field { id: own(id), public: false, type_: declared, default: None }
 }
 
 fn statement_body(_statements: []Statement) -> Definition {
   Definition {
-    id: 100,
+    id: own(100),
     public: false,
     form: Function {
       type_parameters: [],
@@ -644,10 +646,10 @@ fn statement_body(_statements: []Statement) -> Definition {
 /// a function with grouped parameters, contracts and a chained comparison
 test a_function_with_grouped_parameters_contracts_and_a_chained_comparison {
   names: Dict[Id, String] = Dict {
-    100: "clamp",
-    101: "_x",
-    102: "lo",
-    103: "hi",
+    own(100): "clamp",
+    own(101): "_x",
+    own(102): "lo",
+    own(103): "hi",
   }
   text := printed(demo(definitions: [clamp()], names, local_names: Dict {}))
   assert text
@@ -723,7 +725,7 @@ test handlers_are_read_back_from_their_core_forms {
     local_names: Dict {},
   )
     == in_body("sqrt(1) or { 1 + 2 }")
-  named := Dict { NodeKey { definition: 100, node: 4 }: "v" }
+  named := Dict { NodeKey { definition: own(100), node: 4 }: "v" }
   assert value_text(result: or_else(value_block(number(0))), local_names: named)
     == "fn f() {\n  match sqrt(1) {\n    Some(v) => v,\n    None => {\n      0\n    },\n  }\n}\n"
 }
@@ -808,7 +810,7 @@ fn range_of(first, second: Expression) -> Expression {
 
 /// method calls, indexing and comprehensions
 test method_calls_indexing_and_comprehensions {
-  named := Dict { NodeKey { definition: 100, node: 4 }: "x" }
+  named := Dict { NodeKey { definition: own(100), node: 4 }: "x" }
   // nodes: 2 the list's 1, 3 the list, 4 the lambda's type, 5 its parameter
   mapped := operator_call(
     method: 111,
@@ -817,7 +819,7 @@ test method_calls_indexing_and_comprehensions {
       lambda(multiply(left: local(5), right: local(5))),
     ],
   )
-  lambda_named := Dict { NodeKey { definition: 100, node: 5 }: "x" }
+  lambda_named := Dict { NodeKey { definition: own(100), node: 5 }: "x" }
   assert value_text(result: mapped, local_names: lambda_named)
     == in_body("[x * x for x in [1]]")
   pushed := operator_call(method: 125, values: [list_of([]), number(3)])
@@ -855,7 +857,7 @@ test method_calls_indexing_and_comprehensions {
 test types_records_sums_with_shared_fields_refinements {
   machine_integer := core_type(4)
   point := Definition {
-    id: 103,
+    id: own(103),
     public: true,
     form: TypeDefinition {
       distinct_: false,
@@ -864,13 +866,13 @@ test types_records_sums_with_shared_fields_refinements {
         RecordType {
           fields: [
             Field {
-              id: 101,
+              id: own(101),
               public: false,
               type_: machine_integer,
               default: number(0),
             },
             Field {
-              id: 102,
+              id: own(102),
               public: true,
               type_: machine_integer,
               default: None,
@@ -882,7 +884,7 @@ test types_records_sums_with_shared_fields_refinements {
     },
   }
   shape := Definition {
-    id: 104,
+    id: own(104),
     public: false,
     form: TypeDefinition {
       distinct_: false,
@@ -892,7 +894,7 @@ test types_records_sums_with_shared_fields_refinements {
           members: [
             node(
               Named {
-                id: 105,
+                id: own(105),
                 inner: node(
                   RecordType {
                     fields: [
@@ -906,7 +908,7 @@ test types_records_sums_with_shared_fields_refinements {
             ),
             node(
               Named {
-                id: 106,
+                id: own(106),
                 inner: node(
                   RecordType {
                     fields: [field(id: 108, declared: machine_integer)],
@@ -921,7 +923,7 @@ test types_records_sums_with_shared_fields_refinements {
     },
   }
   positive := Definition {
-    id: 110,
+    id: own(110),
     public: false,
     form: TypeDefinition {
       distinct_: true,
@@ -935,7 +937,7 @@ test types_records_sums_with_shared_fields_refinements {
     },
   }
   optional := Definition {
-    id: 107,
+    id: own(107),
     public: false,
     form: TypeDefinition {
       distinct_: false,
@@ -956,16 +958,16 @@ test types_records_sums_with_shared_fields_refinements {
     },
   }
   names: Dict[Id, String] = Dict {
-    101: "x",
-    102: "y",
-    103: "Point",
-    104: "Shape",
-    105: "Circle",
-    106: "Square",
-    107: "Maybe",
-    108: "id",
-    109: "r",
-    110: "Positive",
+    own(101): "x",
+    own(102): "y",
+    own(103): "Point",
+    own(104): "Shape",
+    own(105): "Circle",
+    own(106): "Square",
+    own(107): "Maybe",
+    own(108): "id",
+    own(109): "r",
+    own(110): "Positive",
   }
   module := demo(
     definitions: [point, shape, positive, optional],
@@ -1017,10 +1019,10 @@ test statements_bindings_compound_assignment_loop {
     ),
   }
   local_names := Dict {
-    NodeKey { definition: 100, node: 2 }: "total",
-    NodeKey { definition: 100, node: 5 }: "n",
+    NodeKey { definition: own(100), node: 2 }: "total",
+    NodeKey { definition: own(100), node: 5 }: "n",
   }
-  names: Dict[Id, String] = Dict { 100: "f" }
+  names: Dict[Id, String] = Dict { own(100): "f" }
   text := printed(
     demo(
       definitions: [statement_body([bind, inferred, compound, endless])],
@@ -1047,7 +1049,7 @@ test a_line_too_long_breaks_one_item_per_line_an_operator_first {
 test contracts_impls_tests_constants_and_externs {
   machine_integer := core_type(4)
   area := Definition {
-    id: 200,
+    id: own(200),
     public: false,
     form: Contract {
       type_parameters: [
@@ -1063,9 +1065,9 @@ test contracts_impls_tests_constants_and_externs {
       contracts: [],
       laws: [],
       methods: [
-        method(id: 201, self_id: 202, result: machine_integer, body: None),
+        method(id: own(201), self_id: 202, result: machine_integer, body: None),
         method(
-          id: 203,
+          id: own(203),
           self_id: 204,
           result: core_type(3),
           body: value_block(text("x")),
@@ -1075,7 +1077,7 @@ test contracts_impls_tests_constants_and_externs {
   }
   // the impl's method: its `self` is node 3, its body starts at 7
   circle_area := Definition {
-    id: 210,
+    id: own(210),
     public: false,
     form: Impl {
       type_parameters: [],
@@ -1087,7 +1089,7 @@ test contracts_impls_tests_constants_and_externs {
       for_derives: false,
       methods: [
         method(
-          id: 211,
+          id: own(211),
           self_id: 212,
           result: machine_integer,
           body: value_block(
@@ -1098,7 +1100,7 @@ test contracts_impls_tests_constants_and_externs {
     },
   }
   checked := Definition {
-    id: 220,
+    id: own(220),
     public: false,
     form: Test {
       integration_: false,
@@ -1112,40 +1114,41 @@ test contracts_impls_tests_constants_and_externs {
     },
   }
   limit := Definition {
-    id: 230,
+    id: own(230),
     public: true,
     form: Constant { type_: machine_integer, value: number(3) },
   }
   step := Definition {
-    id: 240,
+    id: own(240),
     public: false,
     form: Extern {
       language: C,
       blocking_: true,
       pure_: false,
-      parameters: [parameter(id: 241, declared: machine_integer)],
+      parameters: [parameter(id: own(241), declared: machine_integer)],
       result: machine_integer,
       contracts: [],
     },
   }
   names: Dict[Id, String] = Dict {
-    200: "Area",
-    201: "area",
-    202: "self",
-    203: "describe",
-    204: "self",
-    105: "Circle",
-    109: "r",
-    210: "",
-    211: "area",
-    212: "self",
-    220: "clamps_high",
-    230: "limit",
-    240: "step",
-    241: "statement",
+    own(200): "Area",
+    own(201): "area",
+    own(202): "self",
+    own(203): "describe",
+    own(204): "self",
+    own(105): "Circle",
+    own(109): "r",
+    own(210): "",
+    own(211): "area",
+    own(212): "self",
+    own(220): "clamps_high",
+    own(230): "limit",
+    own(240): "step",
+    own(241): "statement",
   }
   module := PackageModule {
     path: here(),
+    module_id: 0,
     module: Module {
       doc: ["Shapes."],
       imports: [
@@ -1157,8 +1160,8 @@ test contracts_impls_tests_constants_and_externs {
       definitions: [area, circle_area, checked, limit, step],
       names,
       local_names: Dict {},
-      docs: Dict { NodeKey { definition: 200, node: 5 }: ["The area."] },
-      comments: Dict { NodeKey { definition: 220, node: 2 }: ["always"] },
+      docs: Dict { NodeKey { definition: own(200), node: 5 }: ["The area."] },
+      comments: Dict { NodeKey { definition: own(220), node: 2 }: ["always"] },
     },
   }
   assert printed(module)

@@ -8,12 +8,12 @@ use syntax.tree.numbered_path
 use std.io.Console
 use std.fs.Files
 use std.process.Process
-use syntax.tree.{ModulePath, Key, Id, Module, WholeModule, Names}
+use syntax.tree.{path_of, ModulePath, Id, Module, WholeModule, Names}
 use syntax.number.nodes
 use storage.nodes.own_keys
 use syntax.token.{Identifier, End}
 use syntax.lex.lex
-use syntax.program.{Package, PackageModule, Report, Unplaced}
+use syntax.program.{modules_of, Package, PackageModule, Report, Unplaced}
 use print.print_module
 use print.settings.default_settings
 use storage.files.SourceModule
@@ -148,17 +148,19 @@ pub fn rename(
       ],
     )
   }
-  key := Key { module: path, id }
+  key := id
   mut modules: []PackageModule = []
   for member in current.loaded.package.modules {
     mut modules.push(
       PackageModule {
         path: member.path,
-        module: with_name(module: member.module, own: member.path, key, new),
+        module_id: member.module_id,
+        module: with_name(module: member.module, own: member.module_id, key, new),
       },
     )
   }
   whole := dependencies + [Package { name: files.name, modules }]
+  home := path_of(modules: modules_of(whole), module_id: key.module_id)
   mut renamed: []Renamed = []
   mut changes: []Change = []
   mut texts: []SourceModule = []
@@ -166,7 +168,7 @@ pub fn rename(
     mut text := source.text
     for member in modules {
       if member.path == source.path
-        && (member.path == path || uses(module: member.module, key)) {
+        && (member.path == path || uses(module: member.module, key, home)) {
         text = print_module(
           module: member,
           program: whole,
@@ -223,13 +225,13 @@ pub fn rename(
 
 /// Whether a module names `key`: it is the key's module, imports it, or
 /// one of its nodes refers to the key.
-fn uses(module: Module, key: Key) -> Bool {
+fn uses(module: Module, key: Id, home: ModulePath) -> Bool {
   for imported in module.imports {
     used := match imported {
       WholeModule { module: whole, .. } => whole,
       Names { module: named, .. } => named,
     }
-    if used == key.module {
+    if used == home {
       return true
     }
   }
@@ -255,12 +257,12 @@ fn plain(_place: String) -> String {
 }
 
 /// A module with `new` as the name of `key`, when the key is its own.
-fn with_name(module: Module, own: ModulePath, key: Key, new: String) -> Module {
-  if own != key.module {
+fn with_name(module: Module, own: u32, key: Id, new: String) -> Module {
+  if own != key.module_id {
     return module
   }
   mut names := module.names
-  names[key.id] = new
+  names[key] = new
   Module { ...module, names }
 }
 
