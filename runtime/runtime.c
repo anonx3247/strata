@@ -417,16 +417,17 @@ static void list_sites(void) {
 }
 
 // Memory (SPEC.md 10.1): every block is counted. A block is a word holding
-// its size in words and its marks, a word holding the count of the places that
-// hold it, then its words; a value is the address of the first of those.
+// the count of the places that hold it, then its words; a value is the address
+// of the first of those. Its size is its page's (below).
 // Compiled code adds to a count where a place takes a value (`strata_dup`) and
 // takes from it where a place lets one go; the block is freed when its count
 // reaches 0. One task counts a block, so a count is a plain word. A count of
 // -1 is a block that is never counted: the program's own texts, and the blocks
-// of a frozen value (10.4).
+// of a frozen value (10.4); a never-counted block of an arena, or one an arena
+// placed, has marks cleared in that -1 (NEVER_MARKS).
 // Each task has a heap of its own (9.12): pages of core.pages, whose blocks
-// go back to the page they came from. The mark `depth` of a block is how many
-// arenas were open in its task when it was made.
+// go back to the page they came from. The depth of an arena's block, how many
+// arenas were open in its task when its heap was made, is its page's heap's.
 // STRATA_MEMORY=1 says, when the program ends, how many blocks were never
 // freed;
 // STRATA_POISON=1 fills each freed block with a word that is no value, never
@@ -436,7 +437,7 @@ static void list_sites(void) {
 // The count words of blocks a scope shares with its tasks (10.5) are SHARED and below, one for each scope: the tasks
 // read such a block and count nothing; the scope's own task counts it in the scope's table (tasks.c).
 #define SHARED ((word)-3)
-#define IS_SHARED(count) ((count) <= SHARED && (count) != CELL)
+#define IS_SHARED(count) ((count) <= SHARED && (count) != CELL && !IS_NEVER_COUNTED(count))
 // The count word of an `Atomic`'s or a `Mutex`'s cell (SPEC.md 10.8; core.memory's `CELL_COUNT`): its holders are
 // counted at its word CELL_HOLDERS with atomic adds, by any thread, and it is never copied. Cells are allocated in
 // the region's cell heap (core.pages), which outlives every task; the region's word REGION_CELLS_LIVE counts them.
@@ -445,18 +446,31 @@ static void list_sites(void) {
 #define REGION_CELLS_LIVE 6
 #define POISON ((word)0xDEADBEEFDEADBEE0ull)
 #define BLOCK_LIMIT ((uint64_t)1 << 20)
-#define SIZE_MASK (((word)1 << 40) - 1)
-// A block of a frozen region (its count is IMMORTAL, as a static block's is).
-#define FROZEN ((word)1 << 61)
-// A block a survey went into (`heap_is_value`, tasks.c), marked only while the survey runs; or one a compacting copy
-// went into, whose heap is given back once the copy is made (`heap_compacted`).
-#define SURVEYED ((word)((uint64_t)1 << 63))
-#define DEPTH_SHIFT 48
-// A block of an arena that a second place took (10.3): never changed where it is again. Set by a dup of the block.
+// The marks of a never-counted block, each a bit cleared in its count IMMORTAL (core.pages' NEVER_COUNTED_MARKS):
+// a block of an arena's heap (ARENA_MARK); one of an arena that a second place took (10.3), never changed where it is
+// again, cleared by a dup of the block (HELD_TWICE); one an arena placed where its value goes, never counted until the
+// arena's end counts it (PLACED, core.pages' PLACED_BIT). A static or frozen block's count is IMMORTAL itself.
+#define ARENA_MARK ((word)1 << 55)
 #define HELD_TWICE ((word)1 << 56)
-// A block an arena placed where its value goes (core.pages' PLACED_BIT): never counted until the arena's end counts it.
 #define PLACED ((word)1 << 57)
-#define DEPTH_OF(header) (((header) >> DEPTH_SHIFT) & 0xFF)
+#define NEVER_MARKS (ARENA_MARK | HELD_TWICE | PLACED)
+#define IS_NEVER_COUNTED(count) (((count) | NEVER_MARKS) == IMMORTAL)
+#define MARKED(count, mark) (IS_NEVER_COUNTED(count) && !((count) & (mark)))
+// A block's only header is its count (block[-1]). Its size is in its page's descriptor (core.pages): the page is the
+// block's address with the low 16 bits cleared; its word PAGE_STRIDE is the words of each slot, count included (0 in
+// a packed page, whose blocks have their size before their count), its word PAGE_OWNER its heap, whose word
+// HEAP_DEPTH is the depth of an arena's block. Read only for a heap block, never a static one.
+#define PAGE_OF(value) ((word *)((value) & ~(word)0xFFFF))
+#define PAGE_STRIDE 1
+#define PAGE_OWNER 2
+#define HEAP_DEPTH 2
+#define DEPTH_OF(value) (MARKED(((word *)(value))[-1], ARENA_MARK) ? ((word *)PAGE_OF(value)[PAGE_OWNER])[HEAP_DEPTH] : 0)
+#define SLOT_WORDS(value) (PAGE_OF(value)[PAGE_STRIDE] ? PAGE_OF(value)[PAGE_STRIDE] : ((word *)(value))[-2] + 2)
+#define SIZE_OF(value) (PAGE_OF(value)[PAGE_STRIDE] ? PAGE_OF(value)[PAGE_STRIDE] - 1 : ((word *)(value))[-2])
+// The bit of a count a survey went into (`heap_is_value`, tasks.c), set only while the survey runs (a count is never
+// as large); or, with the address of its copy in place of the count, a block a compacting copy went into
+// (`heap_compacted`).
+#define SURVEYED ((word)1 << 62)
 
 #include <pthread.h>
 
@@ -583,8 +597,8 @@ void strata_dup(word value) {
   if (*count > 0) ++*count;
   else if (*count == CELL) __atomic_add_fetch(&((word *)value)[CELL_HOLDERS], 1, __ATOMIC_SEQ_CST);
   else if (IS_SHARED(*count)) shared_count(value, 1);
-  else if (*count != IMMORTAL) freed_block_used(value);
-  else if (DEPTH_OF(count[-1]) != 0 || (count[-1] & PLACED)) count[-1] |= HELD_TWICE;
+  else if (!IS_NEVER_COUNTED(*count)) freed_block_used(value);
+  else if (*count != IMMORTAL) *count &= ~HELD_TWICE;
 }
 
 // One place fewer holds a value: 1 when none is left, and the caller lets go of what the block holds and frees it.
@@ -602,7 +616,7 @@ word strata_release(word value) {
     return 1;
   }
   if (IS_SHARED(*count)) shared_count(value, -1);
-  else if (*count != IMMORTAL) freed_block_used(value);
+  else if (!IS_NEVER_COUNTED(*count)) freed_block_used(value);
   return 0;
 }
 
@@ -667,7 +681,7 @@ static void drop_by(word value, word release) {
 // A block of its own with the words of another, held once.
 word strata_copy_block(word value) {
   word *block = (word *)value;
-  size_t size = (size_t)(block[-2] & SIZE_MASK);
+  size_t size = (size_t)SIZE_OF(value);
   word copy = strata_allocate((word)size);
   memcpy((word *)copy, block, size * 8);
   return copy;
@@ -680,10 +694,8 @@ word strata_held_once(word value) {
   word count = ((word *)value)[-1];
   if (count == FREED) freed_block_used(value);
   if (count == 1) return 1;
-  if (count != IMMORTAL) return 0;
-  word header = ((word *)value)[-2];
-  if (header & HELD_TWICE) return 0;
-  return (header & PLACED) || (DEPTH_OF(header) != 0 && DEPTH_OF(header) == now()->heap->depth);
+  if (!IS_NEVER_COUNTED(count) || !(count & HELD_TWICE)) return 0;
+  return MARKED(count, PLACED) || (DEPTH_OF(value) != 0 && DEPTH_OF(value) == now()->heap->depth);
 }
 
 static word text_length(word text) { return ((word *)text)[1]; }

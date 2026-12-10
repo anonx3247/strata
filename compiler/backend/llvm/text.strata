@@ -129,10 +129,14 @@ pub fn always_inlined(_name: String) -> Bool {
     "core:pages.allocate_in",
     "core:pages.free_from",
     "core:pages.slot_freed",
+    "core:pages.slot_words",
+    "core:pages.slot_of",
+    "core:pages.words_taken",
+    "core:pages.block_words",
   ].contains(routine)
 }
 
-/// The count operations, in the program's own module so that a call of one is cheap (in line they would make the module half as large again for clang): a word that is no block's address (odd, or below the first block's) is left alone; a count above 0 gets one more holder, and a count above 1 one fewer, there and then; a word read out of a block held once is taken out of it, and gets a holder otherwise; a block never counted (count -1: static, frozen, an arena's) is left alone, but for an arena's or a block an arena placed (bit 57), marked held twice (bit 56 of its header, beside its depth in bits 48 to 55) so that it is never changed in place again; anything else (the last holder, a shared block, a freed block) is the runtime's or the type's release routine's.
+/// The count operations, in the program's own module so that a call of one is cheap (in line they would make the module half as large again for clang): a word that is no block's address (odd, or below the first block's) is left alone; a count above 0 gets one more holder, and a count above 1 one fewer, there and then; a word read out of a block held once is taken out of it, and gets a holder otherwise; a block never counted (count -1, some of the bits 55 to 57 cleared: an arena's, held twice, placed; core.pages' `NEVER_COUNTED_MARKS`) is left alone, but for an arena's or a placed one (count not -1), marked held twice (bit 56 cleared) so that it is never changed in place again; anything else (the last holder, a shared block, a freed block) is the runtime's or the type's release routine's.
 fn count_lines() -> []String {
   [
     "define internal void @strata.dup(i64 %v) noinline {",
@@ -152,17 +156,15 @@ fn count_lines() -> []String {
     "  store i64 %next, ptr %p",
     "  br label %done",
     "other:",
-    "  %never = icmp eq i64 %count, -1",
+    "  %all = or i64 %count, 252201579132747776",
+    "  %never = icmp eq i64 %all, -1",
     "  br i1 %never, label %uncounted, label %runtime",
     "uncounted:",
-    "  %h = getelementptr i64, ptr %a, i64 -2",
-    "  %header = load i64, ptr %h",
-    "  %depth = and i64 %header, 215891307137073152",
-    "  %static = icmp eq i64 %depth, 0",
+    "  %static = icmp eq i64 %count, -1",
     "  br i1 %static, label %done, label %twice",
     "twice:",
-    "  %marked = or i64 %header, 72057594037927936",
-    "  store i64 %marked, ptr %h",
+    "  %marked = and i64 %count, -72057594037927937",
+    "  store i64 %marked, ptr %p",
     "  br label %done",
     "runtime:",
     "  call void @strata_dup(i64 %v)",
@@ -209,7 +211,8 @@ fn count_lines() -> []String {
     "  store i64 %next, ptr %p",
     "  br label %done",
     "other:",
-    "  %never = icmp eq i64 %count, -1",
+    "  %all = or i64 %count, 252201579132747776",
+    "  %never = icmp eq i64 %all, -1",
     "  br i1 %never, label %done, label %last",
     "last:",
     "  %ignored = call i64 %release(i64 %v)",

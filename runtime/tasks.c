@@ -1379,7 +1379,7 @@ word strata_share(word value, word routine, word release) {
     ((word (*)(word))routine)(value);
     return value;
   }
-  int was_shared = !is_block(value) || IS_SHARED(((word *)value)[-1]) || ((word *)value)[-1] == IMMORTAL;
+  int was_shared = !is_block(value) || IS_SHARED(((word *)value)[-1]) || IS_NEVER_COUNTED(((word *)value)[-1]);
   Scope *scope = n->share_scope;
   if (!scope->share_mark) scope->share_mark = SHARED - (word)__atomic_fetch_add(&share_marks_given, 1, __ATOMIC_RELAXED);
   size_t first = scope->shared_count;
@@ -1450,24 +1450,24 @@ static word survey_step(Now *n, word value) {
   word *block = (word *)value;
   // a cell is in the cell heap, not the task's: its holders go with the value
   if (block[-1] == CELL) return 0;
-  if (block[-1] == IMMORTAL && (in_program_image(value) || DEPTH_OF(block[-2]) == 0)) return 0;
+  if (IS_NEVER_COUNTED(block[-1]) && DEPTH_OF(value) == 0) return 0;
   if (IS_SHARED(block[-1])) {
     survey_shared_note(n, value);
     return 0;
   }
-  if (block[-1] <= 0 || DEPTH_OF(block[-2]) != 0) {
+  if (block[-1] <= 0) {
     n->survey_failed = 1;
     return 0;
   }
-  if (block[-2] & SURVEYED) return 0;
-  block[-2] |= SURVEYED;
+  if (block[-1] & SURVEYED) return 0;
+  block[-1] |= SURVEYED;
   if (n->survey_blocks == n->survey_reached_room) {
     n->survey_reached_room = n->survey_reached_room ? n->survey_reached_room * 2 : 1024;
     n->survey_reached = realloc(n->survey_reached, n->survey_reached_room * sizeof *n->survey_reached);
     if (!n->survey_reached) out_of_memory();
   }
   n->survey_reached[n->survey_blocks++] = value;
-  n->survey_words += (size_t)(block[-2] & SIZE_MASK) + 2;
+  n->survey_words += (size_t)SLOT_WORDS(value);
   n->survey_last = value;
   return value;
 }
@@ -1491,24 +1491,23 @@ static word compact_step(Now *n, word value) {
   word *block = (word *)value;
   // a cell is in the cell heap, not the task's: its holders go with the value
   if (block[-1] == CELL) return 0;
-  if (block[-1] == IMMORTAL && (in_program_image(value) || DEPTH_OF(block[-2]) == 0)) return 0;
+  if (IS_NEVER_COUNTED(block[-1]) && DEPTH_OF(value) == 0) return 0;
   if (IS_SHARED(block[-1])) {
     survey_shared_note(n, value);
     return 0;
   }
-  if (block[-2] & SURVEYED) {
-    word *found = (word *)block[-1];
+  if (block[-1] <= 0) {
+    n->survey_failed = 1;
+    return 0;
+  }
+  if (block[-1] & SURVEYED) {
+    word *found = (word *)(block[-1] & ~SURVEYED);
     found[-1]++;
     n->copy_answer = (word)found;
     return 0;
   }
-  size_t size = (size_t)(block[-2] & SIZE_MASK);
-  if (block[-1] <= 0 || DEPTH_OF(block[-2]) != 0) {
-    n->survey_failed = 1;
-    return 0;
-  }
+  size_t size = (size_t)SIZE_OF(value);
   word *copy = (word *)strata_allocate_in(n->compact_pages, (word)size);
-  copy[-2] = (word)size;
   if (2 * n->survey_blocks + 2 > n->survey_reached_room) {
     n->survey_reached_room = n->survey_reached_room ? n->survey_reached_room * 2 : 1024;
     n->survey_reached = realloc(n->survey_reached, n->survey_reached_room * sizeof *n->survey_reached);
@@ -1517,11 +1516,9 @@ static word compact_step(Now *n, word value) {
   n->survey_reached[2 * n->survey_blocks] = value;
   n->survey_reached[2 * n->survey_blocks + 1] = block[-1];
   n->survey_blocks++;
-  n->survey_words += size + 2;
-  copy[-1] = 1;
+  n->survey_words += (size_t)SLOT_WORDS(value);
   memcpy(copy, block, size * 8);
-  block[-2] |= SURVEYED;
-  block[-1] = (word)copy;
+  block[-1] = (word)copy | SURVEYED;
   return (word)copy;
 }
 
@@ -1538,9 +1535,8 @@ word strata_copy_start(word value) {
     return 0;
   }
   // a block the arena placed in its outer heap, reached the first time, is already where the value goes: walked in place and counted from here (its holders within the value; a later reach is the memo's)
-  if (n->copy_placed && block[-1] == IMMORTAL && (block[-2] & PLACED) && strata_block_heap(value) == n->copy_placed) {
+  if (n->copy_placed && MARKED(block[-1], PLACED) && strata_block_heap(value) == n->copy_placed) {
     block[-1] = 1;
-    block[-2] &= ~(PLACED | HELD_TWICE);
     if (n->copy_memo) memo_add(n->copy_memo, value, value);
     return value;
   }
@@ -1555,16 +1551,16 @@ word strata_copy_start(word value) {
     return 0;
   }
   // a never-counted block is static or frozen, and not copied, or an arena's (its depth not 0) or one an arena placed, and copied
-  if (block[-1] == IMMORTAL && (in_program_image(value) || (DEPTH_OF(block[-2]) == 0 && !(block[-2] & PLACED) && !(n->copy_thaw && (block[-2] & FROZEN))))) return 0;
+  if (IS_NEVER_COUNTED(block[-1]) && (in_program_image(value) || (DEPTH_OF(value) == 0 && !MARKED(block[-1], PLACED) && !n->copy_thaw))) return 0;
   if (n->sharing) {
     // a capture shared by its scope is not copied: its blocks are marked, and counted in the scope's table from here
     if (IS_SHARED(block[-1])) return 0;
     // a block of an arena the scope began in outlives the scope's tasks: shared where it is, never changed in place again, and walked once for the counted blocks it holds
-    if (block[-1] == IMMORTAL && (DEPTH_OF(block[-2]) != 0 || (block[-2] & PLACED))) {
-      if (DEPTH_OF(block[-2]) > n->share_scope->heap->depth) fail("a task of a scope begun outside an arena captures a block the arena made (SPEC.md 10.3)");
+    if (IS_NEVER_COUNTED(block[-1]) && block[-1] != IMMORTAL) {
+      if (DEPTH_OF(value) > n->share_scope->heap->depth) fail("a task of a scope begun outside an arena captures a block the arena made (SPEC.md 10.3)");
       Memo *seen = n->copy_memo;
       if (seen->room && seen->from[memo_slot(seen, value)]) return 0;
-      block[-2] |= HELD_TWICE;
+      block[-1] &= ~HELD_TWICE;
       memo_add(seen, value, value);
       return value;
     }
@@ -1572,7 +1568,7 @@ word strata_copy_start(word value) {
     shared_add(n->share_scope, value);
     return value;
   }
-  if (block[-1] <= 0 && !IS_SHARED(block[-1]) && block[-1] != IMMORTAL) freed_block_used(value);
+  if (block[-1] <= 0 && !IS_SHARED(block[-1]) && !IS_NEVER_COUNTED(block[-1])) freed_block_used(value);
   Memo *memo = n->copy_memo;
   if (memo && memo->room) {
     size_t slot = memo_slot(memo, value);
@@ -1585,14 +1581,13 @@ word strata_copy_start(word value) {
     }
   }
   Message *message = n->copy_to;
-  size_t size = (size_t)(block[-2] & SIZE_MASK);
+  size_t size = (size_t)SIZE_OF(value);
   if (!message->pages) message->pages = strata_heap_start(strata_heap, 0);
   word *copy = (word *)strata_allocate_in(message->pages, (word)size);
-  copy[-2] = (word)size | (n->copy_frozen ? FROZEN : 0);
   copy[-1] = n->copy_frozen ? IMMORTAL : 1;
   memcpy(copy, block, size * 8);
   message->blocks++;
-  message->words += size + 2;
+  message->words += (size_t)SLOT_WORDS((word)copy);
   if (memo) memo_add(memo, value, (word)copy);
   return (word)copy;
 }
@@ -1646,7 +1641,7 @@ static int heap_is_value(Heap *heap, word value, word copy) {
   n->survey_shared_count = 0;
   ((word (*)(word))copy)(value);
   n->surveying = 0;
-  for (size_t at = 0; at < n->survey_blocks; at++) ((word *)n->survey_reached[at])[-2] &= ~SURVEYED;
+  for (size_t at = 0; at < n->survey_blocks; at++) ((word *)n->survey_reached[at])[-1] &= ~SURVEYED;
   for (size_t at = 0; at < n->survey_owned_count; at += 2) ((word *)n->survey_owned[at])[1] = n->survey_owned[at + 1];
   return !n->survey_failed && n->survey_blocks == (size_t)TALLY(heap, LIVE_BLOCKS) && n->survey_words == (size_t)TALLY(heap, LIVE_WORDS);
 }
@@ -1722,7 +1717,6 @@ static int heap_compacted(Heap *heap, word value, word copy, Message *message) {
     for (size_t at = 0; at < n->survey_blocks; at++) {
       word *block = (word *)n->survey_reached[2 * at];
       block[-1] = n->survey_reached[2 * at + 1];
-      block[-2] &= ~SURVEYED;
     }
     handed_free(handed);
     strata_heap_end(pages);

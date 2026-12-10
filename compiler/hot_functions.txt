@@ -102,7 +102,7 @@ core:pages.page_moved
 core:pages.pool_pop
 core:pages.pool_push
 core:pages.slot_refilled
-core:runtime.owned_here
+core:collections.owned_here
 core:runtime.runtime_allocate
 core:runtime.runtime_copy_bytes
 core:runtime.runtime_copy_words
