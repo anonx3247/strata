@@ -99,7 +99,7 @@ use syntax.tree.{
   Old,
   Mock,
 }
-use parallel.spread.spread
+use parallel.spread.spread_fold
 use syntax.program.{Package, Problem}
 use storage.hashes.definitions_hash
 use bytes.sha256.hexadecimal
@@ -11575,7 +11575,7 @@ fn lower_instance(mut _l: Lowering, instance: Instance) {
   }
 }
 
-/// Lowers the instances asked for, in waves: each wave's instances lowered apart from what the waves before found, spread over the carriers (`spread`), then merged in their order, which asks for the next wave's in the order lowering them one by one would.
+/// Lowers the instances asked for, in waves: each wave's instances lowered apart from what the waves before found, spread over the carriers (`spread_fold`), then merged in their order as they come in, which asks for the next wave's in the order lowering them one by one would.
 fn lower_pending(mut _l: Lowering) {
   mut position: usize = 0
   while position < _l.pending.len() {
@@ -11598,9 +11598,13 @@ fn lower_pending(mut _l: Lowering) {
       layouts: Dict {},
       made: Set {},
     }
-    for lowered in spread(context, items: wave, work: lower_apart) {
-      merge_lowered(l: mut _l, lowered)
-    }
+    _l = spread_fold(
+      context,
+      items: wave,
+      work: lower_apart,
+      start: _l,
+      combine: merged,
+    )
   }
   fold_found(mut _l)
 }
@@ -11641,6 +11645,13 @@ fn lower_apart(
     confused: l.confused,
     needs_tag: l.needs_tag,
   }
+}
+
+/// `l` with what an instance lowered apart gives merged in (`merge_lowered`): the root task merges each instance while the carriers lower the ones after it.
+fn merged(l: Lowering, lowered: InstanceLowered) -> Lowering {
+  mut merging := l
+  merge_lowered(l: mut merging, lowered)
+  merging
 }
 
 /// Adds what an instance lowered apart gives to the program: its routines with their texts and integers numbered after the program's, the C functions and instances not yet there, in its order.
