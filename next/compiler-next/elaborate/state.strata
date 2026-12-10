@@ -53,6 +53,7 @@ pub type State = {
   pub result_names: []String,
   pub literals: []PendingLiteral,
   pub deferred: []DeferredOperator,
+  pub sends: []PendingSend,
   pub exit_facts: []Fact,
   pub capability_type: Bool, // true while a `cap` parameter's type is read: a contract may be named there
   pub targets: []SettledTarget?,
@@ -163,6 +164,10 @@ pub type PendingLiteral = {
   pub negative: Bool,
 }
 
+/// A `send` whose receiver's type is checked once the types are found: its
+/// values may not hold a `Ref` or a `Weak` (SPEC.md 10.6).
+pub type PendingSend = { pub position: usize, pub receiver: Type }
+
 /// An operator whose operands were all integer literals of a type not known
 /// yet: its impl is found once it is.
 pub type DeferredOperator = {
@@ -224,6 +229,7 @@ pub fn new_state(
     result_names: [],
     literals: [],
     deferred: [],
+    sends: [],
     exit_facts: [],
     capability_type: false,
     targets: [],
@@ -270,6 +276,7 @@ pub fn begin_definition(mut state: State, id: Id) {
   state.result_names = []
   state.literals = []
   state.deferred = []
+  state.sends = []
   state.exit_facts = []
   state.capability_type = false
   state.targets = []
