@@ -740,6 +740,7 @@ fn always_inlined(_name: String) -> Bool {
     "core:pages.get",
     "core:pages.put",
     "core:pages.zero_words",
+    "core:pages.body_zeroed",
     "core:pages.page_of",
     "core:pages.class_of",
     "core:pages.class_stride",

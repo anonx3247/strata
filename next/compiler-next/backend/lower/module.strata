@@ -12179,6 +12179,35 @@ fn lower_release_instance(
     return_frame(mut l, mut f)
     return
   }
+  if holds_nothing_counted(mut l, subject) {
+    minus_one := constant(b: mut f.builder, value: -1)
+    count := foreign_call(
+      mut l,
+      mut f,
+      symbol: "strata_load",
+      arguments: [0, minus_one],
+    )
+    one := constant(b: mut f.builder, value: 1)
+    held_once := emit(
+      b: mut f.builder,
+      gives: Bit,
+      operation: Compare { comparison: Equal, left: count, right: one },
+    )
+    freed := new_block(mut f.builder)
+    other := new_block(mut f.builder)
+    end_block(
+      b: mut f.builder,
+      end: Branch { condition: held_once, then: freed, otherwise: other },
+      next: freed,
+    )
+    _ := foreign_call(mut l, mut f, symbol: "strata_free", arguments: [0])
+    end_block(b: mut f.builder, end: Jump(exit), next: other)
+    _ := foreign_call(mut l, mut f, symbol: "strata_drop", arguments: [0])
+    nothing := constant(b: mut f.builder, value: 0)
+    finish_frame(mut l, mut f, value: nothing)
+    return_frame(mut l, mut f)
+    return
+  }
   own := word(b: mut f.builder, operation: FunctionAddress(instance.name))
   reached := foreign_call(
     mut l,
@@ -12290,6 +12319,31 @@ fn lower_release_instance(
   done := constant(b: mut f.builder, value: 0)
   finish_frame(mut l, mut f, value: done)
   return_frame(mut l, mut f)
+}
+
+/// Whether a type's blocks hold no counted word and need nothing done when freed (not a `Ref`): its release routine frees a block held once (`strata_free`) and leaves the rest to `strata_drop`, with no depth kept, since it calls no other routine.
+fn holds_nothing_counted(mut l: Lowering, subject: Expression) -> Bool {
+  if is_core(l, type_: subject, module: "memory", name: "Ref") {
+    return false
+  }
+  if is_core(l, type_: subject, module: "collections", name: "Buffer") {
+    element := kind_of(
+      mut l,
+      given: type_arguments(subject).get(0) or unknown_type(),
+    )
+    return element is Plain
+  }
+  match parts_of(mut l, subject) {
+    Some(groups) => {
+      for group in groups {
+        if group.parts.len() > 0 {
+          return false
+        }
+      }
+      true
+    },
+    None => false,
+  }
 }
 
 fn release_name(_kind: Kind) -> String {

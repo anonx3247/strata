@@ -193,6 +193,20 @@ fn zero_words(address: s64 where it != 0, count: s64 where it >= 0) {
   }
 }
 
+/// Zeroes the words of a small slot of `stride` words (at least 3) after its header, which `allocate_in` writes: the first two one by one (a block of one or two words needs no more), the rest through `zero_words`.
+fn body_zeroed(slot: s64 where it != 0, stride: s64) {
+  put(address: slot, offset: HEADER_WORDS, value: 0)
+  if stride > HEADER_WORDS + 1 {
+    put(address: slot, offset: HEADER_WORDS + 1, value: 0)
+    if stride > HEADER_WORDS + 2 {
+      zero_words(
+        address: slot + (HEADER_WORDS + 2) * 8,
+        count: stride - HEADER_WORDS - 2,
+      )
+    }
+  }
+}
+
 /// The page a block of the region is in: its address with the low 16 bits cleared.
 pub fn page_of(block: s64 where it > 0) -> s64 where it % PAGE_BYTES == 0
   ensures it <= block && block - it < PAGE_BYTES {
@@ -618,7 +632,7 @@ fn small_slot(
         offset: PAGE_FREE,
         value: get(address: free, offset: HEADER_WORDS),
       )
-      zero_words(address: free, count: stride)
+      body_zeroed(slot: free, stride)
       put(
         address: page,
         offset: PAGE_LIVE,
@@ -630,7 +644,7 @@ fn small_slot(
     if bump + stride * 8 <= page + PAGE_BYTES {
       put(address: page, offset: PAGE_BUMP, value: bump + stride * 8)
       if get(address: page, offset: PAGE_FRESH) == 0 {
-        zero_words(address: bump, count: stride)
+        body_zeroed(slot: bump, stride)
       }
       put(
         address: page,
@@ -901,7 +915,13 @@ fn slot_freed(heap, page, slot: s64 where it != 0) {
   put(address: page, offset: PAGE_FREE, value: slot)
   live := get(address: page, offset: PAGE_LIVE) - 1
   put(address: page, offset: PAGE_LIVE, value: live)
-  if get(address: page, offset: PAGE_FULL) != 0 || live == 0 {
+  if get(address: page, offset: PAGE_FULL) != 0
+    || live == 0
+    && get(
+      address: heap,
+      offset: HEAP_AVAILABLE + get(address: page, offset: PAGE_CLASS),
+    )
+      != page {
     page_moved(heap, page, live)
   }
 }
