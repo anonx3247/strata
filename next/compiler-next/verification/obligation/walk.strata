@@ -2478,9 +2478,10 @@ fn eval_call(
     )
     return unread(mut walk, frame, expression, node, role: call_role)
   }
-  if signature.parameters.any(
-    parameter -> parameter.type_.form is tree.FunctionType { .. },
-  ) {
+  if signature.type_parameters.len() > 0
+    || signature.parameters.any(
+      parameter -> parameter.type_.form is tree.FunctionType { .. },
+    ) {
     walk.ref_epoch += 1
   }
   layout := layout_of(placed)

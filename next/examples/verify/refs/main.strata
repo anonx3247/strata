@@ -1,4 +1,4 @@
-//! What verification knows of a `Ref` (SPEC.md 10.6): a snapshot is a valid value of its type, the same until the next write; a `mutate`, a loop, a call through a function value and a call that may reach a `mutate` are writes.
+//! What verification knows of a `Ref` (SPEC.md 10.6): a snapshot is a valid value of its type, the same until the next write; a `mutate`, a loop, a call through a function value, a call of a generic function or one taking a function, and a call that may reach a `mutate` are writes.
 
 type Small = Int where 0 <= it < 10
 
@@ -35,4 +35,15 @@ fn looped(held: Ref[Int]) -> Int
     count += 1
   }
   held.snapshot() - a
+}
+
+fn keep[T](value: T) -> T {
+  value
+}
+
+fn generic(held: Ref[Int]) -> Int
+  ensures it == 0 {
+  a := held.snapshot()
+  copy := keep(value: held)
+  copy.snapshot() - a
 }
