@@ -226,6 +226,7 @@ use backend.mir.{
   Unreachable,
 }
 use backend.mir.builder.{
+  is_word_constant,
   Builder,
   new_builder,
   emit,
@@ -1061,9 +1062,13 @@ fn whole_slot(_index: usize) -> FieldSlot {
 fn machine_type(l: Lowering, type_: Expression?) -> ValueType {
   match type_ {
     Some(given) => {
-      words := inline_words(l, type_: given)
+      plain := without_names(index: l.index, type_: concrete(l, type_: given))
+      words := held_words(l, type_: plain, depth: 0)
       if words >= 2 {
         return Aggregate { words }
+      }
+      if pair_of_plain(l, plain) is Some(_) {
+        return Aggregate { words: 2 }
       }
     },
     None => {},
@@ -1169,6 +1174,9 @@ fn own_size_kind(l: Lowering, type_: Expression) -> IntegerKind? {
   words := inline_words(l, type_)
   if words >= 2 {
     return IntegerKind { width: 64 * words, signed: 0 }
+  }
+  if pair_option(l, type_) is Some(_) {
+    return IntegerKind { width: 128, signed: 0 }
   }
   name := integer_name(index: l.index, type_: concrete(l, type_: type_))?
   kind := integer_kind(name)?
@@ -1403,8 +1411,20 @@ fn make_record_block(
   make_block(mut l, mut f, tag, values: ordered)
 }
 
+/// The word an atom of a sum is compared with: the value, or its first word in an option held in place.
+fn head_word(mut f: Frame, value: ValueIndex) -> ValueIndex {
+  if is_aggregate(value_type(b: f.builder, value)) {
+    word(b: mut f.builder, operation: ExtractWord { aggregate: value, word: 0 })
+  } else {
+    value
+  }
+}
+
 /// The tag of a value of a sum: an atom's word, or the first word of a block.
 fn tag_of(mut f: Frame, value: ValueIndex) -> ValueIndex {
+  if is_aggregate(value_type(b: f.builder, value)) {
+    return head_word(mut f, value)
+  }
   word(
     b: mut f.builder,
     operation: CallNamed { function: "strata$tag", arguments: [value] },
@@ -1472,9 +1492,61 @@ type Wrapper =
   | InWord { signed: Bool }
   /// As the payload itself, a pointer to its block: `Some` of a type whose values are always blocks. `None`, an atom, is below the tag limit, where no block is.
   | AsPointer
+  /// In place, in two words: the tag, then the value. `Some` of one plain word that no member word holds (`pair_payload`); `None` is its tag and a zero word.
+  | InPair
 
 /// How the values of `member` that wrap a value of the type `payload` are held: for a sum's member, an integer whose values fit 32 bits in the member's own word (a machine integer of at most 32 bits, or one whose refinement bounds it: the range left out is the niche); anything else in a block, and so is a `distinct` type, whose word is a field's place. Building a member, matching it, and its equality, hash and text all ask here.
 fn wrapper_of(l: Lowering, member: Id, payload: Expression) -> Wrapper {
+  held := word_wrapper_of(l, member, payload)
+  if held is InBlock
+    && same_key(
+      left: member,
+      right: core_key(index: l.index, module: "types", name: "Some"),
+    )
+    && pair_payload(l, payload) {
+    return InPair
+  }
+  held
+}
+
+/// Whether `Some` of a payload is held in place in two words (SPEC.md 10.2): one plain word (`plain_scalar`), not wide, not a sum of atoms (whose `Some` of one atom is typed by the atom), that no generic type, tuple, function or sum of the program holds an option of (`boxed`).
+fn pair_payload(l: Lowering, payload: Expression) -> Bool {
+  plain := without_names(index: l.index, type_: concrete(l, type_: payload))
+  plain_scalar(l, type_: plain, depth: 0)
+    && !atoms_only(l, type_: plain)
+    && machine_type(l, type_: plain) is Word
+    && !l.boxed.contains(type_key(plain, table: l.index.table))
+}
+
+/// The payload of an option held in place in two words (`pair_payload`), when `type_` is one, or its member `Some`.
+fn pair_option(l: Lowering, type_: Expression) -> Expression? {
+  pair_of_plain(
+    l,
+    plain: without_names(index: l.index, type_: concrete(l, type_: type_)),
+  )
+}
+
+/// `pair_option` for a type already concrete and without names.
+fn pair_of_plain(l: Lowering, plain: Expression) -> Expression? {
+  key := head_key(plain)?
+  if !in_core_module(index: l.index, key, module: "types") {
+    return None
+  }
+  name := name_of(index: l.index, key)
+  if name != "Option" && name != "Some" {
+    return None
+  }
+  payload := type_arguments(plain).get(0)?
+  some := core_key(index: l.index, module: "types", name: "Some")?
+  if wrapper_of(l, member: some, payload) is InPair {
+    payload
+  } else {
+    None
+  }
+}
+
+/// `wrapper_of` before options in place: in a word, as a pointer, or in a block.
+fn word_wrapper_of(l: Lowering, member: Id, payload: Expression) -> Wrapper {
   if !(entry_of(index: l.index, key: member) is Some(MemberEntry { .. })) {
     return InBlock
   }
@@ -1545,7 +1617,9 @@ fn inline_words(l: Lowering, type_: Expression) -> usize {
 
 /// Whether a type is a record held in place in more than one word: its values are aggregates.
 fn in_several_words(l: Lowering, type_: Expression) -> Bool {
-  inline_words(l, type_) >= 2
+  plain := without_names(index: l.index, type_: concrete(l, type_: type_))
+  held_words(l, type_: plain, depth: 0) >= 2
+    || pair_of_plain(l, plain) is Some(_)
 }
 
 /// `inline_record` for a type as lowering sees it, looking at most `inline_depth` records deep.
@@ -2104,6 +2178,18 @@ fn atoms_only(l: Lowering, type_: Expression) -> Bool {
 /// Notes a record held inline whose tag a sum or a contract value reads: lowering runs again with it in a block (`tagged`).
 fn note_tagged(mut l: Lowering, type_: Expression) {
   plain := without_names(index: l.index, type_: concrete(l, type_: type_))
+  match pair_option(l, type_: plain) {
+    Some(payload) => {
+      mut l.confused.insert(
+        type_key(
+          without_names(index: l.index, type_: concrete(l, type_: payload)),
+          table: l.index.table,
+        ),
+      )
+      return
+    },
+    None => {},
+  }
   if match head_key(plain) {
     Some(key) => in_core_module(index: l.index, key, module: "collections"),
     None => false,
@@ -2289,6 +2375,28 @@ law in_word_keeps_contents(tag, contents: Int)
     && contents < contents_limit()
   holds in_word(tag, contents) / contents_step() % contents_limit() == contents
 
+/// The value of an atom of a sum of `type_`: its tag, beside a zero word in an option held in place (`pair_option`).
+fn atom_of(
+  mut l: Lowering,
+  mut f: Frame,
+  tag: Int,
+  type_: Expression?,
+) -> ValueIndex {
+  tag_word := constant(b: mut f.builder, value: tag)
+  match type_ {
+    Some(given) => if pair_option(l, type_: given) is Some(_) {
+      zero := constant(b: mut f.builder, value: 0)
+      return emit(
+        b: mut f.builder,
+        gives: Aggregate { words: 2 },
+        operation: Assemble([tag_word, zero]),
+      )
+    },
+    None => {},
+  }
+  tag_word
+}
+
 /// The member of a tag that wraps `value`, held as `held` says.
 fn wrap(
   mut l: Lowering,
@@ -2299,6 +2407,14 @@ fn wrap(
 ) -> ValueIndex {
   match held {
     AsPointer => value,
+    InPair => {
+      tag_word := constant(b: mut f.builder, value: tag)
+      emit(
+        b: mut f.builder,
+        gives: Aggregate { words: 2 },
+        operation: Assemble([tag_word, value]),
+      )
+    },
     InBlock => make_block(mut l, mut f, tag, values: [value]),
     InWideBlock => make_block(mut l, mut f, tag, values: [value]),
     InWord { .. } => {
@@ -2337,6 +2453,10 @@ fn wrap(
 fn unwrap(mut f: Frame, whole: ValueIndex, held: Wrapper) -> ValueIndex {
   match held {
     AsPointer => whole,
+    InPair => word(
+      b: mut f.builder,
+      operation: ExtractWord { aggregate: whole, word: 1 },
+    ),
     InBlock => word(
       b: mut f.builder,
       operation: Load { address: whole, offset: 1 },
@@ -3819,7 +3939,7 @@ fn zero_value(mut l: Lowering, mut f: Frame, type_: Expression) -> ValueIndex? {
   }
   if is_core(l, type_, module: "types", name: "Option") {
     tag := core_tag(mut l, module: "types", name: "None")
-    return constant(b: mut f.builder, value: tag)
+    return atom_of(mut l, mut f, tag, type_: type_)
   }
   if is_core(l, type_, module: "types", name: "Bool") {
     return constant(b: mut f.builder, value: 0)
@@ -5445,6 +5565,17 @@ fn lower_expression(
     Some(given) => {
       note_held_in_types(mut l, type_: given)
       held := machine_type(l, type_: expression.type_)
+      if held != Word
+        && is_word_constant(b: f.builder, value)
+        && pair_option(l, type_: given) is Some(_) {
+        zero := constant(b: mut f.builder, value: 0)
+        paired := emit(
+          b: mut f.builder,
+          gives: held,
+          operation: Assemble([value, zero]),
+        )
+        return typed_read(mut l, mut f, value: paired, type_: expression.type_)
+      }
       if held != Word {
         retype(b: mut f.builder, value, type_: held)
       }
@@ -6615,7 +6746,7 @@ fn lower_global(
 ) -> ValueIndex {
   match entry_of(index: l.index, key) {
     Some(entry) => match entry {
-      AtomEntry { tag } => constant(b: mut f.builder, value: tag),
+      AtomEntry { tag } => atom_of(mut l, mut f, tag, type_: expression.type_),
       ConstantEntry { home } => {
         name := routine_name(l, key, arguments: [])
         routine := request(
@@ -10230,7 +10361,8 @@ fn lower_pattern(
       }
       if tag >= 0 {
         skip(mut l, node: ExpressionNode(value))
-        subject := read_slot(mut f, slot)
+        whole := read_slot(mut f, slot)
+        subject := head_word(mut f, value: whole)
         wanted := constant(b: mut f.builder, value: tag)
         bit := emit(
           b: mut f.builder,
@@ -10283,7 +10415,7 @@ fn lower_pattern(
           index: l.index,
           key: named,
         ) is Some(AtomEntry { .. }) {
-          subject
+          head_word(mut f, value: subject)
         } else {
           member_type := subject_type(l, f, slot, pattern)
           tag_in(mut l, mut f, value: subject, type_: member_type)

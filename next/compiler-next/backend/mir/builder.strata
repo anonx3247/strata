@@ -28,6 +28,9 @@ use backend.mir.{
   Unreachable,
   successors,
   IntegerConstant,
+  Assemble,
+  is_aggregate,
+  words_held,
   Compare,
   NotEqual,
 }
@@ -137,6 +140,17 @@ pub fn emit(
 }
 
 /// Says a value the open block defines is of the type `type_`, where it was taken for a word: a call's result, a slot's value or a load whose type the caller knows. A slot read gets the type too, and a word seen as a wide integer (`Same`) is extended by its sign.
+/// Whether a value is a word constant.
+pub fn is_word_constant(b: Builder, value: ValueIndex) -> Bool {
+  for instruction in b.instructions {
+    if instruction.defines == value {
+      return instruction.gives == Word
+        && instruction.operation is IntegerConstant(_)
+    }
+  }
+  false
+}
+
 pub fn retype(mut b: Builder, value: ValueIndex, type_: ValueType) {
   if value_type(b, value) == type_ {
     return
@@ -244,7 +258,22 @@ pub fn finish(_builder: Builder) -> Routine {
       )
     }
   }
-  blocks := without_unreached(blocks: opened)
+  mut values := _builder.values
+  mut blocks := without_unreached(blocks: opened)
+  if _builder.slot_types.len() > 0 {
+    mut written: []BasicBlock = []
+    for block in blocks {
+      mut written.push(
+        with_slot_words(
+          block,
+          slot_types: _builder.slot_types,
+          types: _builder.types,
+          mut values,
+        ),
+      )
+    }
+    blocks = written
+  }
   mut parameters: []ValueType = []
   for position in 0.._builder.parameters {
     mut parameters.push(value_type(b: _builder, value: position))
@@ -268,7 +297,7 @@ pub fn finish(_builder: Builder) -> Routine {
     name: _builder.name,
     parameters,
     result,
-    values: _builder.values,
+    values,
     slots: _builder.slots,
     blocks,
     value_kinds,
@@ -315,4 +344,53 @@ fn without_unreached(blocks: []BasicBlock) -> []BasicBlock
     index += 1
   }
   kept
+}
+
+/// A block whose writes of a word to a slot holding an aggregate (an atom of an option held in place) write the aggregate of that word then zeros; `values` counts the routine's values, the new ones included.
+fn with_slot_words(
+  block: BasicBlock,
+  slot_types: Dict[SlotIndex, ValueType],
+  types: Dict[ValueIndex, ValueType],
+  mut values: usize,
+) -> BasicBlock {
+  mut instructions: []Instruction = []
+  for instruction in block.instructions {
+    match instruction.operation {
+      WriteSlot { slot, value } => {
+        held := slot_types.get(slot) or Word
+        if is_aggregate(held) && (types.get(value) or Word) == Word {
+          zero := ValueIndex(values)
+          whole := ValueIndex(values + 1)
+          values += 2
+          mut instructions.push(
+            Instruction {
+              defines: zero,
+              gives: Word,
+              operation: IntegerConstant(0),
+            },
+          )
+          mut instructions.push(
+            Instruction {
+              defines: whole,
+              gives: held,
+              operation: Assemble([value] + [zero for _ in 1..words_held(held)]),
+            },
+          )
+          mut instructions.push(
+            Instruction {
+              defines: instruction.defines,
+              gives: Nothing,
+              operation: WriteSlot { slot, value: whole },
+            },
+          )
+        } else {
+          mut instructions.push(instruction)
+        }
+      },
+      _ => {
+        mut instructions.push(instruction)
+      },
+    }
+  }
+  BasicBlock { instructions, end: block.end }
 }
