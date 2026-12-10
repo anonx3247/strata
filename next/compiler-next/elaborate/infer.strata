@@ -700,6 +700,12 @@ fn meets(
       members,
     ),
     world.RecordBound { type_: wanted } => {
+      match subject {
+        TypeGeneric { index } => if is_record_kind(declared: wanted) {
+          return generic_is_record(state, index)
+        },
+        _ => (),
+      }
       mut trial := solver
       types.fits(
         solver: mut trial,
@@ -2121,6 +2127,17 @@ fn apply_type_function(
 }
 
 /// Whether a record bound is the kind `Record` (SPEC.md 6.7), held as the open record with no field.
+/// Whether a type parameter is bound by the kind `Record` (SPEC.md 6.7), so it meets that bound wherever it is passed, as `Patch[T]` in generic code.
+fn generic_is_record(state: State, index: usize) -> Bool {
+  match state.generics.get(index) {
+    Some(generic) => generic.bounds.any(bound -> match bound {
+      world.RecordBound { type_: declared } => is_record_kind(declared),
+      _ => false,
+    }),
+    None => false,
+  }
+}
+
 fn is_record_kind(declared: Type) -> Bool {
   match declared {
     TypeRecord { fields, open } => open && fields.len() == 0,
@@ -3327,7 +3344,7 @@ fn field_access(
   if is_never(state, declared: subject.type_) {
     return failed(mut state, position)
   }
-  whole: Type = match top(state, declared: subject.type_) {
+  whole := match top(state, declared: subject.type_) {
     TypeGeneric { index } => {
       mut bounded := top(state, declared: subject.type_)
       match state.generics.get(index) {
@@ -3353,7 +3370,7 @@ fn field_access(
       || key == state.core.type_field && name == "key" {
       named(state.core.type_view)
     } else {
-      TypeNamed { key, arguments }
+      settled(solver: state.solver, declared: TypeNamed { key, arguments })
     },
     other => other,
   }
