@@ -419,8 +419,15 @@ type InstanceKind =
   | UniqueInstance { subject: Expression }
   /// The routine that copies a value of the type `subject` for another task: each block copied by the runtime, each counted word of it by its own type's routine.
   | CopyInstance { subject: Expression }
-  /// The routine that takes a value of the type `subject`, an arena's input, out of counting until the arena's end (SPEC.md 10.3): core's `arena_input_block` on each block, then each counted word of it by its own type's routine.
-  | InputWalkInstance { subject: Expression }
+  /// The routine that walks the blocks a value of the type `subject` holds strongly: `walk`'s step on each block, then each counted word of it by its own type's routine.
+  | WalkInstance { subject: Expression, walk: Walk }
+
+/// What a generated walk over the blocks a value holds does at each block (`lower_walk_instance`).
+type Walk =
+  /// Takes an arena's input out of counting until the arena's end (SPEC.md 10.3), by core's `arena_input_block`.
+  | InputWalk
+  /// Looks for one block, a `Ref`'s, among those a value holds strongly (SPEC.md 10.6), by core's `reaches_step`.
+  | ReachesWalk
 
 /// A routine to make: a function for type arguments, a constant, or a generated function.
 type Instance = {
@@ -5815,7 +5822,7 @@ fn lower_form(
         read := lower_expression(mut l, mut f, expression: input)
         match kind_read(mut l, type_: input.type_) {
           Counted { release } => {
-            routine := input_walk_routine(mut l, release)
+            routine := walk_routine(mut l, release, walk: InputWalk)
             saved_counts := read_slot(mut f, slot: inputs_slot)
             _ := word(
               b: mut f.builder,
@@ -6457,38 +6464,129 @@ fn copy_routine(mut l: Lowering, release: String) -> String {
   }
 }
 
-/// The name of the routine that takes a value of an arena's input out of counting, from its type's release routine: core's `arena_input_block` for a block that holds no other value, a closure and a resource; a generated one for the type the release routine is of.
-fn input_walk_routine(mut l: Lowering, release: String) -> String {
-  leaf := core_routine(
-    mut l,
-    module: "memory",
-    name: "arena_input_block",
-    arguments: [],
-  )
+/// The step of a walk on one block: core's `arena_input_block` or `reaches_step`. It gives `memory.WALK_INTO` when the walk goes on into the block's words, `memory.WALK_FOUND` when it ends there, anything else when it leaves the block.
+fn walk_step(mut l: Lowering, walk: Walk) -> String {
+  name := match walk {
+    InputWalk => "arena_input_block",
+    ReachesWalk => "reaches_step",
+  }
+  core_routine(mut l, module: "memory", name, arguments: [])
+}
+
+/// The name of the routine that walks the values released by `release`: the step alone for a block that holds no other value, a closure, a resource, and in a `ReachesWalk` a type whose values hold no `Ref`; a generated one for the type the release routine is of.
+fn walk_routine(mut l: Lowering, release: String, walk: Walk) -> String {
+  leaf := walk_step(mut l, walk)
   if release == "strata_drop"
     || release == "strata_drop_closure"
     || release == "strata_resource_drop" {
     return leaf
   }
+  if walk is ReachesWalk {
+    mut seen: []String = []
+    if !may_hold_ref(mut l, release, mut seen) {
+      return leaf
+    }
+  }
   match released_type(l, release) {
     Some(subject) => {
       index := l.index
+      stem := match walk {
+        InputWalk => "strata$input_walk",
+        ReachesWalk => "strata$reaches",
+      }
       request_generated(
         mut l,
-        stem: "strata$input_walk",
+        stem,
         subject,
-        kind: InputWalkInstance { subject },
+        kind: WalkInstance { subject, walk },
         key_name: key -> f"{module_text(key.module)}.{name_of(index, key)}#{key.id}",
       )
     },
     None => {
       report(
         mut l,
-        message: f"an arena's input released by `{release}`, whose type is not known",
+        message: f"a walk of the blocks of a value released by `{release}`, whose type is not known",
       )
       leaf
     },
   }
+}
+
+/// Whether the values released by `release` may hold a `Ref` that a walk reaches: a closure's and a resource's blocks are not walked into; a contract value may be of any type. `seen` holds the routines being asked about: a type that holds itself is asked once.
+fn may_hold_ref(mut l: Lowering, release: String, mut seen: []String) -> Bool {
+  if release == "strata_drop"
+    || release == "strata_drop_closure"
+    || release == "strata_resource_drop" {
+    return false
+  }
+  if seen.contains(release) {
+    return false
+  }
+  mut seen.push(release)
+  subject := match released_type(l, release) {
+    Some(found) => found,
+    None => return true,
+  }
+  if is_core(l, type_: subject, module: "memory", name: "Ref") {
+    return true
+  }
+  if is_core(l, type_: subject, module: "collections", name: "Buffer") {
+    return match kind_of(
+      mut l,
+      given: type_arguments(subject).get(0) or unknown_type(),
+    ) {
+      Counted { release: item } => may_hold_ref(mut l, release: item, mut seen),
+      Plain => false,
+    }
+  }
+  match head_key(subject) {
+    Some(key) => {
+      if entry_of(index: l.index, key) is None && l.index.impls.contains(key) {
+        return true
+      }
+    },
+    None => {},
+  }
+  match parts_of(mut l, subject) {
+    Some(groups) => {
+      for group in groups {
+        for part in group.parts {
+          match part.kind {
+            Counted { release: inner } => {
+              if may_hold_ref(mut l, release: inner, mut seen) {
+                return true
+              }
+            },
+            Plain => {},
+          }
+        }
+      }
+      false
+    },
+    None => true,
+  }
+}
+
+/// Ends a walk's routine, giving `memory.WALK_FOUND`, when `found` is it; otherwise goes on in a block of its own.
+fn stop_when_found(mut f: Frame, found: ValueIndex) {
+  wanted := constant(b: mut f.builder, value: 2)
+  same := emit(
+    b: mut f.builder,
+    gives: Bit,
+    operation: Compare { comparison: Equal, left: found, right: wanted },
+  )
+  stopped := new_block(mut f.builder)
+  going := new_block(mut f.builder)
+  end_block(
+    b: mut f.builder,
+    end: Branch { condition: same, then: stopped, otherwise: going },
+    next: stopped,
+  )
+  given := constant(b: mut f.builder, value: 2)
+  slot := f.result_slot
+  exit := f.exit_block
+  effect(b: mut f.builder, operation: WriteSlot { slot, value: given })
+  end_block(b: mut f.builder, end: Jump(exit), next: going)
 }
 
 /// The address of the copy routine of the values of a kind, or the word 0 for plain ones.
@@ -7782,6 +7880,23 @@ fn lower_call(
           if name == "copy_routine_of" {
             kind := kind_of(mut l, given: subject)
             copy_address(mut l, mut f, kind)
+          } else if name == "reaches_word" {
+            match kind_of(mut l, given: subject) {
+              Counted { release } => {
+                routine := walk_routine(mut l, release, walk: ReachesWalk)
+                word(
+                  b: mut f.builder,
+                  operation: CallNamed {
+                    function: routine,
+                    arguments: [
+                      values.get(0) or ValueIndex(0),
+                      values.get(1) or ValueIndex(0),
+                    ],
+                  },
+                )
+              },
+              Plain => constant(b: mut f.builder, value: 0),
+            }
           } else if name == "hash_of" {
             hash_value(
               mut l,
@@ -9047,6 +9162,7 @@ fn lower_member_match(
   given: Expression,
   arms: []Arm,
 ) -> ValueIndex {
+  subject_start := l.next
   skip(mut l, node: ExpressionNode(subject))
   match name {
     Some(pattern) => skip(mut l, node: PatternNode(pattern)),
@@ -9072,14 +9188,30 @@ fn lower_member_match(
       },
       None => {},
     }
+    named_member := match arm.pattern.form {
+      NamedPattern { .. } => type_key(concrete(l, type_: arm.pattern.type_))
+        == wanted,
+      _ => false,
+    }
     taken := chosen is None
-      && match arm.pattern.form {
-        TypeTest { tested, .. } => type_key(concrete(l, type_: tested))
-          == wanted,
-        Wildcard => true,
-        _ => false,
-      }
-    skip(mut l, node: PatternNode(arm.pattern))
+      && (named_member
+        || match arm.pattern.form {
+          TypeTest { tested, .. } => type_key(concrete(l, type_: tested))
+            == wanted,
+          Wildcard => true,
+          _ => false,
+        })
+    if taken && named_member {
+      pattern_start := l.next
+      l.next = subject_start
+      value := lower_expression(mut l, mut f, expression: subject)
+      slot := kept(mut f, value)
+      l.next = pattern_start
+      never := new_block(mut f.builder)
+      lower_pattern(mut l, mut f, slot, pattern: arm.pattern, fail: never)
+    } else {
+      skip(mut l, node: PatternNode(arm.pattern))
+    }
     match arm.condition {
       Some(condition) => skip(mut l, node: ExpressionNode(condition)),
       None => {},
@@ -11607,11 +11739,12 @@ fn lower_copy_instance(
   return_frame(mut l, mut f)
 }
 
-/// The walk of an arena's input of a type (SPEC.md 10.3): core's `arena_input_block` takes the value's block out of counting, or says it is to be left (a word that is no block, a block never counted, one already taken); each counted word of it is then walked by its own type's routine. A contract value is walked as the type its tag says it is of; a list's buffer walks the items written to it.
-fn lower_input_walk_instance(
+/// The walk of the blocks a value of a type holds strongly: `walk`'s step on the value's block says whether to walk into its words, leave it, or end the walk there; each counted word of it is then walked by its own type's routine, and the walk ends when one of those ends it. A contract value is walked as the type its tag says it is of; a list's buffer walks the items written to it. It gives `memory.WALK_FOUND` when a step ended it, else 0.
+fn lower_walk_instance(
   mut l: Lowering,
   instance: Instance,
   subject: Expression,
+  walk: Walk,
 ) {
   enter(mut l, instance)
   mut f := new_frame(name: instance.name, parameters: 2)
@@ -11631,7 +11764,7 @@ fn lower_input_walk_instance(
           target := substituted(bindings: Dict {}, type_: candidate.target)
           match kind_of(mut l, given: target) {
             Counted { release } => {
-              routine := input_walk_routine(mut l, release)
+              routine := walk_routine(mut l, release, walk)
               for tag in tags_of(index: l.index, type_: target) {
                 own := tag_of(mut f, value: 0)
                 wanted := constant(b: mut f.builder, value: tag)
@@ -11651,9 +11784,13 @@ fn lower_input_walk_instance(
                   end: Branch { condition: bit, then: here, otherwise: other },
                   next: here,
                 )
-                _ := word(
+                found := word(
                   b: mut f.builder,
                   operation: CallNamed { function: routine, arguments: [0, 1] },
+                )
+                effect(
+                  b: mut f.builder,
+                  operation: WriteSlot { slot, value: found },
                 )
                 end_block(b: mut f.builder, end: Jump(exit), next: other)
               }
@@ -11668,30 +11805,33 @@ fn lower_input_walk_instance(
     return_frame(mut l, mut f)
     return
   }
-  step := core_routine(
-    mut l,
-    module: "memory",
-    name: "arena_input_block",
-    arguments: [],
-  )
+  step := walk_step(mut l, walk)
   taken := word(
     b: mut f.builder,
     operation: CallNamed { function: step, arguments: [0, 1] },
   )
-  bit := truth(b: mut f.builder, word: taken)
+  effect(b: mut f.builder, operation: WriteSlot { slot, value: taken })
+  into := constant(b: mut f.builder, value: 1)
+  walking := emit(
+    b: mut f.builder,
+    gives: Bit,
+    operation: Compare { comparison: Equal, left: taken, right: into },
+  )
   work := new_block(mut f.builder)
   end_block(
     b: mut f.builder,
-    end: Branch { condition: bit, then: work, otherwise: exit },
+    end: Branch { condition: walking, then: work, otherwise: exit },
     next: work,
   )
+  none_found := constant(b: mut f.builder, value: 0)
+  effect(b: mut f.builder, operation: WriteSlot { slot, value: none_found })
   if is_core(l, type_: subject, module: "collections", name: "Buffer") {
     match kind_of(
       mut l,
       given: type_arguments(subject).get(0) or unknown_type(),
     ) {
       Counted { release } => {
-        routine := input_walk_routine(mut l, release)
+        routine := walk_routine(mut l, release, walk)
         used := word(
           b: mut f.builder,
           operation: Load { address: 0, offset: 0 },
@@ -11731,10 +11871,6 @@ fn lower_input_walk_instance(
           symbol: "strata_load",
           arguments: [0, at],
         )
-        _ := word(
-          b: mut f.builder,
-          operation: CallNamed { function: routine, arguments: [item, 1] },
-        )
         one := constant(b: mut f.builder, value: 1)
         next := word(
           b: mut f.builder,
@@ -11748,6 +11884,11 @@ fn lower_input_walk_instance(
           b: mut f.builder,
           operation: WriteSlot { slot: counter, value: next },
         )
+        found := word(
+          b: mut f.builder,
+          operation: CallNamed { function: routine, arguments: [item, 1] },
+        )
+        stop_when_found(mut f, found)
         end_block(b: mut f.builder, end: Jump(head), next: after)
       },
       Plain => {},
@@ -11778,18 +11919,20 @@ fn lower_input_walk_instance(
               )
             }
             for part in group.parts {
-              routine := input_walk_routine(
+              routine := walk_routine(
                 mut l,
                 release: release_name(part.kind),
+                walk,
               )
               held := word(
                 b: mut f.builder,
                 operation: Load { address: 0, offset: part.offset },
               )
-              _ := word(
+              found := word(
                 b: mut f.builder,
                 operation: CallNamed { function: routine, arguments: [held, 1] },
               )
+              stop_when_found(mut f, found)
             }
             end_block(b: mut f.builder, end: Jump(after), next: after)
           }
@@ -11797,12 +11940,12 @@ fn lower_input_walk_instance(
       },
       None => report(
         mut l,
-        message: f"an arena's input of the type {type_key(subject)}, whose blocks the backend does not know the words of",
+        message: f"a walk of the blocks of a value of the type {type_key(subject)}, whose blocks the backend does not know the words of",
       ),
     }
   }
-  nothing_given := constant(b: mut f.builder, value: 0)
-  finish_frame(mut l, mut f, value: nothing_given)
+  nothing_found := constant(b: mut f.builder, value: 0)
+  finish_frame(mut l, mut f, value: nothing_found)
   return_frame(mut l, mut f)
 }
 
@@ -11951,10 +12094,11 @@ fn lower_instance(mut _l: Lowering, instance: Instance) {
       instance,
       subject,
     ),
-    InputWalkInstance { subject } => lower_input_walk_instance(
+    WalkInstance { subject, walk } => lower_walk_instance(
       l: mut _l,
       instance,
       subject,
+      walk,
     ),
   }
 }

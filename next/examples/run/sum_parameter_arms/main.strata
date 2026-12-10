@@ -22,10 +22,21 @@ fn named[T: Shape](value: T) -> String {
   }
 }
 
+/// Circles by their radius, read from the pattern, every other member by its name.
+fn sides[T: Shape](value: T) -> String {
+  t: Type = Shape
+  match value {
+    m => m.name for m in t.members,
+    Circle { radius } => f"a circle of radius {radius}",
+  }
+}
+
 fn main(cap console: Console) {
   console.print(described(value: Circle { radius: 1 }))
   console.print(described(value: Square { side: 4 }))
   console.print(described(value: Empty))
   console.print(named(value: Circle { radius: 2 }))
   console.print(named(value: Empty))
+  console.print(sides(value: Circle { radius: 3 }))
+  console.print(sides(value: Square { side: 1 }))
 }
