@@ -329,10 +329,11 @@ static word noted_site;
 word strata_site_show(word site);
 
 // With STRATA_ALLOCATIONS set, the bytes allocated by each calling routine are
-// counted and the largest are listed on standard error when the program ends.
+// counted and the largest are listed on standard error when the program ends,
+// then the routines that allocated most blocks of one or two words.
 #define SITES 65536
 static void *site_address[SITES];
-static uint64_t site_bytes[SITES], site_count[SITES];
+static uint64_t site_bytes[SITES], site_count[SITES], site_small[SITES][2];
 
 static void note_site(void *address, size_t bytes) {
   void *key = address;
@@ -341,6 +342,7 @@ static void note_site(void *address, size_t bytes) {
   site_address[at] = key;
   site_bytes[at] += bytes;
   site_count[at]++;
+  if (bytes <= 16) site_small[at][bytes / 8 - 1]++;
 }
 
 static void list_sites(void) {
@@ -355,7 +357,10 @@ static void list_sites(void) {
       if (site_bytes[other] && routine_at(site_address[other], &first) && first.dli_saddr == info.dli_saddr) {
         site_bytes[other] += site_bytes[at];
         site_count[other] += site_count[at];
+        site_small[other][0] += site_small[at][0];
+        site_small[other][1] += site_small[at][1];
         site_bytes[at] = 0;
+        site_small[at][0] = site_small[at][1] = 0;
         break;
       }
     }
@@ -369,6 +374,21 @@ static void list_sites(void) {
     const char *name = routine_at(site_address[best], &info) && info.dli_sname ? info.dli_sname : "?";
     fprintf(stderr, "%8llu MB %10llu blocks  %s\n", (unsigned long long)(site_bytes[best] >> 20), (unsigned long long)site_count[best], name);
     site_bytes[best] = 0;
+  }
+  uint64_t small[2] = {0, 0};
+  for (size_t at = 0; at < SITES; at++) small[0] += site_small[at][0], small[1] += site_small[at][1];
+  fprintf(stderr, "blocks of 1 word: %llu, of 2 words: %llu; the routines that allocated most of them:\n",
+          (unsigned long long)small[0], (unsigned long long)small[1]);
+  for (int rank = 0; rank < 30; rank++) {
+    size_t best = 0;
+    for (size_t at = 0; at < SITES; at++)
+      if (site_small[at][0] + site_small[at][1] > site_small[best][0] + site_small[best][1]) best = at;
+    if (!(site_small[best][0] + site_small[best][1])) break;
+    Dl_info info;
+    const char *name = routine_at(site_address[best], &info) && info.dli_sname ? info.dli_sname : "?";
+    fprintf(stderr, "%10llu of 1 word %10llu of 2 words  %s\n", (unsigned long long)site_small[best][0],
+            (unsigned long long)site_small[best][1], name);
+    site_small[best][0] = site_small[best][1] = 0;
   }
 }
 

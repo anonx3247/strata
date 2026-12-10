@@ -1581,6 +1581,9 @@ fn held_words(
   }
   in_core := key_module(index: l.index, key).package == "core"
   if in_core && !l.tagged.contains(key) {
+    if is_core(l, type_, module: "collections", name: "List") {
+      return inline_list_words(l, type_)
+    }
     return inline_array_length(l, type_)
   }
   if l.tagged.contains(key) || in_core {
@@ -1866,6 +1869,15 @@ fn inline_array_length(
   0
 }
 
+/// The words a list takes when it is held in place, its buffer then its length (SPEC.md 10.2): 2, unless a sum, a generic type, a tuple, a function or C holds lists of its item type (`boxed`); 0 for any other type.
+fn inline_list_words(l: Lowering, type_: Expression) -> usize where it <= inline_limit() {
+  if !is_core(l, type_, module: "collections", name: "List")
+    || l.boxed.contains(type_key(type_, table: l.index.table)) {
+    return 0
+  }
+  2
+}
+
 /// Whether a value of a type is one word that holds no block and no record: a machine integer of at most 64 bits, a float, or a sum of atoms.
 fn plain_element(l: Lowering, type_: Expression) -> Bool {
   match integer_kind(integer_name(index: l.index, type_) or "") {
@@ -2086,7 +2098,8 @@ fn note_tagged(mut l: Lowering, type_: Expression) {
     Some(key) => in_core_module(index: l.index, key, module: "collections"),
     None => false,
   }
-    && inline_array_length(l, type_: plain) > 0 {
+    && inline_array_length(l, type_: plain) + inline_list_words(l, type_: plain)
+      > 0 {
     mut l.confused.insert(type_key(plain, table: l.index.table))
     return
   }
@@ -2555,7 +2568,7 @@ fn counting_class(
   class
 }
 
-/// The class an instance is made for in place of its type arguments, when there are some. An operation that ignores its type arguments (`ignores_type_arguments`) is made once per counting class of them (`counting_class`), and one that moves items only (`moves_items_only`) once per release routine of its item type, for the arguments of the first request of that class.
+/// The class an instance is made for in place of its type arguments, when there are some. An operation that ignores its type arguments (`ignores_type_arguments`) is made once per counting class of them (`counting_class`), and one that moves items only (`moves_items_only`) once per release routine of its item type, for the arguments of the first request of that class; the class also says whether lists of each argument are held in place (`inline_list_words`).
 fn shared_class(
   mut l: Lowering,
   key: Id,
@@ -2572,7 +2585,21 @@ fn shared_class(
   } else {
     return None
   }
-  counting_class(mut l, types: arguments, by_release)
+  mut class := counting_class(mut l, types: arguments, by_release)
+  for argument in arguments {
+    list := core_type(
+      l,
+      module: "collections",
+      name: "List",
+      arguments: [argument],
+    )
+    class += if inline_list_words(l, type_: list) > 0 {
+      "i"
+    } else {
+      "b"
+    }
+  }
+  Some(class)
 }
 
 /// Calls the C function `symbol` with the words `values`; through a helper thread when it `waits` (SPEC.md 9.13), the arguments in a block the caller holds meanwhile.
@@ -3633,7 +3660,7 @@ fn lower_hash_instance(
   return_frame(mut l, mut f)
 }
 
-/// A contract's method on a contract value: the value's tag says which type it is of, and that type's impl runs. A `mut self` comes as the address of its place: the tag is read through it, and the impl is given the same address. A value that holds no tag (an integer, a text) can't be a contract value yet.
+/// A contract's method on a contract value: the value's tag says which type it is of, and that type's impl runs. A `mut self` comes as the address of its place: the tag is read through it, and the impl is given the same address. A value that holds no tag (an integer, a text) can't be a contract value yet. Its parameters and result are words: a record or list held in several words among them is held in a block (`note_several_words`).
 fn lower_dynamic_instance(
   mut l: Lowering,
   instance: Instance,
@@ -3649,6 +3676,10 @@ fn lower_dynamic_instance(
   match interface_at(instance.home) {
     Some(interface) => {
       f.builder.result_kind = kind_read(mut l, type_: interface.result)
+      for parameter in interface.parameters {
+        note_several_words(mut l, type_: parameter.type_, depth: 0)
+      }
+      note_several_words(mut l, type_: interface.result, depth: 0)
     },
     None => {},
   }
@@ -9211,7 +9242,7 @@ fn double_primitive(
   word(b: mut f.builder, operation: FloatRounded { value: left, format })
 }
 
-/// A call of one of core's count operations: `retain` and `release` change a count by hand, `held_once` reads one, `owned_of` says a word came with a count, `lent` that the routine's result is lent by an argument. The argument is lowered where it is used, with no slot of its own, so that it is not held once more while its count is read.
+/// A call of one of core's count operations: `retain` and `release` change a count by hand, `held_once` reads one (a value held in place, in several words, is held once), `owned_of` says a word came with a count, `lent` that the routine's result is lent by an argument. The argument is lowered where it is used, with no slot of its own, so that it is not held once more while its count is read.
 fn lower_count_operation(
   mut l: Lowering,
   mut f: Frame,
@@ -9236,6 +9267,12 @@ fn lower_count_operation(
     f.builder.lends = true
     word(b: mut f.builder, operation: Same(value))
   } else if name == "held_once" {
+    match value_type(b: f.builder, value) {
+      Aggregate { .. } => {
+        return constant(b: mut f.builder, value: 1)
+      },
+      _ => {},
+    }
     foreign_call(mut l, mut f, symbol: "strata_held_once", arguments: [value])
   } else {
     word(b: mut f.builder, operation: Take(value))
