@@ -241,6 +241,29 @@ print(buf.len())              // error: `buf` was moved to `tx.send` on line 5
 
 The trial measures first: how many count operations are left in std.http's server and the compiler's hot paths after Perceus and in-place updates, and what handing a large buffer to another task costs as `Owned`, `frozen` and a copy. If counting barely shows, only task handoff and foreign memory justify the type.
 
+### Allocators as values, sticky placement (user, 2026-12-10)
+One form for every allocator: arenas, frozen regions, pools, atomic counting. Each allocator decides how its blocks are counted. A value stays in the allocator it was made in. Discussion and measurements: PR body, and `.claude/handoffs/memory-rethink.md`.
+
+- **Kinds.** The default heap has no name: values go there when nothing says otherwise. `pool` is a counted allocator with its own pages, so its values stay together and its memory goes back as a whole. `arena` is a region: uncounted inside, freed at once. `frozen` is a region that any task reads uncounted. `arc` counts with atomics, for values several tasks hold and release.
+- **Counting belongs to the allocator.** Each page records its allocator, and a dup or drop does what the target block's allocator says: count normally, count atomically, or nothing (arena, frozen).
+- **Forms.** `A { body }` runs the body with allocator `A` and has the body's value: `mut world := world_memory { World.new() }`. `A (inputs) { body }` names its inputs, with their modes (`req`, `frozen routes`, `mut tree`, `move buf`). The parentheses are optional when the kind allows captures. Inputs stay explicit and are never inferred. `arena (inputs)` with no braces is an allocator value: it holds its inputs for its whole life, and can be passed, stored, or put in a `global`.
+- **Sticky.** Updates in place (`mut world.add(e)`, `push`, field writes) grow a value where it is. A new block stored into a value goes to that value's allocator. A value made elsewhere is stored by pointer and stays where it is.
+- **Destinations.** `mut world.add(arena { enemies() })`: the arena's temporaries are freed at its end, and its result is built directly in `world`'s allocator (the destination is passed down). Where the compiler can't tell the destination, the result is copied once at the end. The same mechanism places what a `mut tree` input receives in `tree`'s allocator.
+- **No marker on signatures.** Placement never changes a result (`memory_invisible`), so allocators are used by name anywhere, including global ones, with no `alloc` parameter. Closing is a change to the allocator, checked like a channel's duty to close.
+- **Closed while still held.** An allocator counts what is held from outside it, one count for the whole region. Closing it while something is still held panics in development builds (naming the allocator and the held value's type), and leaks in release builds. Where the duty-to-close analysis proves nothing is held, there is no check.
+- **Open.** Parsing `name { … }` against record literals and `if`/`while`/`for` heads (resolve by what the name is; no allocator blocks in conditions without parentheses). A frozen value (`snapshot := frozen (routes)`) as the answer to SPEC §10.4's republished snapshots. `arc` against §10.5's captures shared by the scope. Whether an arena's inputs may still be changed in place while the arena lives.
+- **First trial.** The compiler: `frozen` for the index, an arena for lowering each function, the results kept where they are made. Comes after the page allocator.
+
+### Modules as single-instance objects (user, 2026-12-10)
+A module's `global mut`s are the fields of its one instance, its functions are its methods, and its laws are invariants of that instance. Global state then always carries the name of the module it belongs to. Model: browse's `Session` singleton (static instance, static methods) becomes the module `session`.
+
+- **Within the module**, globals are used freely, with no threading.
+- **From outside**, a call that changes the module's state is marked: `mut session.go(tab, url)`. Only the module whose state changes directly is marked. The mark doesn't spread: `server.handle()`, which calls `mut session.go`, isn't marked at its own callers, as `mut x` marks only that `x` changes. The full set of state a function changes is inferred and shown by `view` and the editor. `pure`, and laws that need purity, are checked against it.
+- **Prefixes.** A function that reads or writes global state is always called with its module's name or alias (`session.tabs_open()`, `mut s.go(…)`, after `use wbd.session as s`). A function that touches no global state can be imported bare. So a bare call is a helper, and a prefixed call touches a module's state. Types and helpers can be imported bare, or reached through an alias without listing them.
+- **Module laws** must hold at every entry to and exit from a `pub` function, as class invariants do in Eiffel and Dafny. Internal functions may break them in between. A caller that knows nothing about a function's body still knows what it can't do to the module's state.
+- **Tasks.** As in SPEC §10.8: a `global mut` is reached only by `main`'s task, unless it is an `Atomic` or a `Mutex`.
+- **Related languages.** SPARK's `Global` aspects (inferred, checked when written), Koka's inferred effects, Dafny's `modifies` (mandatory, heavier).
+
 ### Self-compile in under a second
 `check` after a one-function edit is under a second; `build` after one is about 4 s. Left: keep resolver errors, lint and unused-definition results per definition; decode lazily or hold the trees in a long-running process; keep each definition's expanded and typed tree by its key; make `unique` and `kept_by` incremental over the call graph; reuse each function's IR; link packages with C through lld; compile std's library in parts. (user, 2026-11-24)
 
