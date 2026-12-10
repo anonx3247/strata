@@ -1886,20 +1886,27 @@ fn inline_list_words(l: Lowering, type_: Expression) -> usize where it <= inline
   2
 }
 
-/// The key lists of `item` are boxed under (`boxed`): one for every way of writing the item type, and a member of a sum written alone is its sum (a list of the member is used as a list of the sum).
+/// The key lists of `item` are boxed under (`boxed`): one for every way of writing the item type. Lists of a module's sums, their members and atoms share one key, since a list of a member or an atom is used as a list of its sum.
 fn list_key(l: Lowering, item: Expression) -> String {
   plain := without_names(index: l.index, type_: item)
-  held := match plain.form {
-    Global { key } => match entry_of(index: l.index, key) {
-      Some(MemberEntry { owner, .. }) => Expression {
-        type_: None,
-        form: Global { key: owner.id },
-      },
-      _ => plain,
+  match head_key(plain) {
+    Some(key) => {
+      a_sum := match entry_of(index: l.index, key) {
+        Some(MemberEntry { .. }) => true,
+        Some(AtomEntry { .. }) => true,
+        Some(TypeEntry { definition, .. }) => match definition.form {
+          TypeDefinition { value, .. } => unrefined(value).form is SumType,
+          _ => false,
+        },
+        _ => false,
+      }
+      if a_sum {
+        return "list of a sum of " + module_text(key_module(index: l.index, key))
+      }
     },
-    _ => plain,
+    None => {},
   }
-  "list of " + type_key(held, table: l.index.table)
+  "list of " + type_key(plain, table: l.index.table)
 }
 
 /// Whether a value of a type is one word that holds no block and no record: a machine integer of at most 64 bits, a float, or a sum of atoms.
