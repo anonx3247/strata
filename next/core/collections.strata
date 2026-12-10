@@ -932,22 +932,66 @@ impl[T] [..]T {
   }
 }
 
+/// The element at an index inside an array of `n` elements. The backend gives its own code where the array's elements are held in place.
+fn fixed_load[T, n: usize](array: [n]T, index: s64) -> T {
+  element_at(array, index)
+}
+
+/// Sets the element at an index inside an array of `n` elements, as `put_at` does. The backend gives its own code where the array's elements are held in place.
+fn fixed_store[T, n: usize](mut array: [n]T, index: s64, element: T) {
+  put_at(mut array, index, element)
+}
+
+/// An array of `n` elements of a `[..]T` of `n` elements, sharing its buffer. The backend gives its own code where the array's elements are held in place: a copy of them.
+fn fixed_of[T, n: usize](array: [..]T) -> [n]T {
+  Array { buffer: array.buffer, start: array.start, length: array.length }
+}
+
+/// An array of `n` elements, each `element`, `n` from the type expected. The backend gives its own code where the array's elements are held in place.
+pub fn filled_array[T, n: usize](element: T) -> [n]T {
+  made: [..]T = blank_array(count: word_of(n))
+  mut at: s64 = 0
+  while at < word_of(n)
+    invariant at >= 0 {
+    retain(element)
+    packed_store(buffer: made.buffer, index: at, value: element)
+    at += 1
+  }
+  fixed_of(array: made)
+}
+
 impl[T, n: usize] [n]T {
   /// The element at an index inside the array.
   pub fn element(self, _index: usize where it < n) -> T {
-    element_at(array: self, index: word_of(_index))
+    fixed_load(array: self, index: word_of(_index))
   }
   /// Sets the element at an index inside the array, as `[..]T`'s `put` does.
   pub fn put(mut self, index: usize where it < n, element: T) {
-    put_at(array: mut self, index: word_of(index), element)
+    fixed_store(array: mut self, index: word_of(index), element)
   }
   /// The elements, in order, as a list.
   pub fn to_list(self) -> []T {
-    listed(array: self)
+    mut made: []T = []
+    mut at: s64 = 0
+    while at < word_of(n)
+      invariant at >= 0 {
+      mut made.push(fixed_load(array: self, index: at))
+      at += 1
+    }
+    made
   }
-  /// The same elements as an array whose length is known while running, sharing the buffer.
+  /// The same elements as an array whose length is known while running, in a buffer of its own.
   pub fn to_array(self) -> [..]T {
-    Array { buffer: self.buffer, start: self.start, length: self.length }
+    made: [..]T = blank_array(count: word_of(n))
+    mut at: s64 = 0
+    while at < word_of(n)
+      invariant at >= 0 {
+      element := fixed_load(array: self, index: at)
+      retain(element)
+      packed_store(buffer: made.buffer, index: at, value: element)
+      at += 1
+    }
+    made
   }
 }
 
@@ -964,7 +1008,18 @@ impl[I: Integer, T, n: usize] Index[I, T] for [n]T {
 
 impl[T, n: usize] Eq for [n]T {
   fn eq(self, other: [n]T) -> Bool {
-    same_elements(left: self, right: other)
+    mut at: s64 = 0
+    while at < word_of(n)
+      invariant at >= 0 {
+      if !same_value(
+        left: fixed_load(array: self, index: at),
+        right: fixed_load(array: other, index: at),
+      ) {
+        return false
+      }
+      at += 1
+    }
+    true
   }
 }
 
@@ -980,13 +1035,10 @@ impl[T] []T {
     }
     made
   }
-  /// The items as an array of exactly `n` elements, or `None` when there are not `n` of them.
-  pub fn to_fixed_array[n: usize](self) -> ([n]T)? {
-    if self.len() != n {
-      return None
-    }
-    made := self.to_array()
-    Some(Array { buffer: made.buffer, start: made.start, length: made.length })
+  /// The items as an array of exactly `n` elements, `n` from the type expected.
+  pub fn to_fixed_array[n: usize](self) -> [n]T
+    requires self.len() == n {
+    fixed_of(array: self.to_array())
   }
 }
 

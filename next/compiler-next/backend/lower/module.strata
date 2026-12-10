@@ -1576,6 +1576,9 @@ fn held_words(
       return 0
     },
   }
+  if key.module.package == "core" && !l.tagged.contains(key) {
+    return inline_array_length(l, type_)
+  }
   if l.tagged.contains(key) || key.module.package == "core" {
     return 0
   }
@@ -1671,6 +1674,9 @@ fn counted_held(l: Lowering, type_: Expression, depth: usize) -> usize {
   if depth > inline_depth() {
     return 0
   }
+  if inline_array_length(l, type_) > 0 {
+    return 0
+  }
   fields := record_fields(index: l.index, source: l.source, type_) or []
   mut counted: usize = 0
   for field in fields {
@@ -1753,6 +1759,9 @@ fn held_record_kind(mut l: Lowering, type_: Expression) -> Kind {
 
 /// The counted words of a record held in place, by their positions among its words, and the release routine of each.
 fn aggregate_words(mut l: Lowering, type_: Expression) -> []CountedWord {
+  if inline_array_length(l, type_) > 0 {
+    return []
+  }
   fields := record_fields(index: l.index, source: l.source, type_) or []
   slots := slots_of_fields(l, fields)
   mut words: []CountedWord = []
@@ -1817,6 +1826,202 @@ fn inline_limit() -> usize {
   8
 }
 
+/// How many elements a `[n]T` holds in place, one word each (SPEC.md 12.6): `n` when `T` is one plain word (`plain_element`), `n` is from 2 to `inline_limit`, and no generic type, tuple, function or sum of the program holds the array (`boxed`); 0 for any other type, whose values are records in blocks.
+fn inline_array_length(
+  l: Lowering,
+  type_: Expression,
+) -> usize where it <= inline_limit() {
+  if !is_core(l, type_, module: "collections", name: "Array") {
+    return 0
+  }
+  arguments := type_arguments(type_)
+  element := without_names(
+    index: l.index,
+    type_: arguments.get(0) or unknown_type(),
+  )
+  length := match arguments.get(1) {
+    Some(given) => match given.form {
+      Integer { value: Small(number) } => number,
+      _ => return 0,
+    },
+    None => return 0,
+  }
+  if !plain_element(l, type_: element) {
+    return 0
+  }
+  if length < 2
+    || length > inline_limit().to_int()
+    || l.boxed.contains(type_key(type_)) {
+    return 0
+  }
+  for candidate in 2..inline_limit() + 1 {
+    if candidate.to_int() == length {
+      return candidate
+    }
+  }
+  0
+}
+
+/// Whether a value of a type is one word that holds no block and no record: a machine integer of at most 64 bits, a float, or a sum of atoms.
+fn plain_element(l: Lowering, type_: Expression) -> Bool {
+  match integer_kind(integer_name(index: l.index, type_) or "") {
+    Some(kind) => {
+      return kind.width <= 64
+    },
+    None => {},
+  }
+  for name in ["f16", "f32", "f64", "bf16"] {
+    if is_core(l, type_, module: "numbers", name) {
+      return true
+    }
+  }
+  atoms_only(l, type_)
+}
+
+/// The word at a position not known while compiling of an aggregate of `words` words: each word masked by whether it is at that position, the masks' results joined.
+fn word_at(
+  mut f: Frame,
+  aggregate: ValueIndex,
+  words: usize,
+  position: ValueIndex,
+) -> ValueIndex {
+  mut chosen := constant(b: mut f.builder, value: 0)
+  for at in 0..words {
+    part := word(
+      b: mut f.builder,
+      operation: ExtractWord { aggregate, word: at },
+    )
+    mask := position_mask(mut f, position, at)
+    kept_part := operate(mut f, operator: AndBits, left: part, right: mask)
+    chosen = operate(mut f, operator: OrBits, left: chosen, right: kept_part)
+  }
+  chosen
+}
+
+/// All ones when `position` is `at`, else 0.
+fn position_mask(mut f: Frame, position: ValueIndex, at: usize) -> ValueIndex {
+  expected := constant(b: mut f.builder, value: at)
+  same := emit(
+    b: mut f.builder,
+    gives: Bit,
+    operation: Compare { comparison: Equal, left: position, right: expected },
+  )
+  one_if_same := word(b: mut f.builder, operation: BitWord(same))
+  zero := constant(b: mut f.builder, value: 0)
+  operate(mut f, operator: WrappingSubtract, left: zero, right: one_if_same)
+}
+
+/// An aggregate of `words` words with the word at `position` (not known while compiling) replaced by `value`.
+fn with_word_at(
+  mut f: Frame,
+  aggregate: ValueIndex,
+  words: usize,
+  position, value: ValueIndex,
+) -> ValueIndex {
+  all_ones := constant(b: mut f.builder, value: -1)
+  mut parts: []ValueIndex = []
+  for at in 0..words {
+    part := word(
+      b: mut f.builder,
+      operation: ExtractWord { aggregate, word: at },
+    )
+    mask := position_mask(mut f, position, at)
+    other := operate(mut f, operator: XorBits, left: mask, right: all_ones)
+    kept_part := operate(mut f, operator: AndBits, left: part, right: other)
+    new_part := operate(mut f, operator: AndBits, left: value, right: mask)
+    mut parts.push(
+      operate(mut f, operator: OrBits, left: kept_part, right: new_part),
+    )
+  }
+  emit(b: mut f.builder, gives: Aggregate { words }, operation: Assemble(parts))
+}
+
+/// The code of core's `fixed_load`, `fixed_store`, `fixed_of` and `filled_array` for an array whose elements are held in place (`inline_array_length`): what the routine gives, or nothing for any other function or array.
+fn lower_inline_array_function(
+  mut l: Lowering,
+  mut f: Frame,
+  home: Home,
+  interface: Interface,
+) -> ValueIndex? {
+  key := function_key(home)
+  if !in_core_module(key, module: "collections") {
+    return None
+  }
+  name := name_of(index: l.index, key)
+  if !["fixed_load", "fixed_store", "fixed_of", "filled_array"].contains(name) {
+    return None
+  }
+  first := interface.parameters.get(0)?
+  array_type := without_names(
+    index: l.index,
+    type_: concrete(
+      l,
+      type_: if name == "fixed_of" || name == "filled_array" {
+        interface.result
+      } else {
+        first.type_
+      },
+    ),
+  )
+  words := inline_array_length(l, type_: array_type)
+  if words == 0 {
+    return None
+  }
+  if name == "fixed_load" {
+    return word_at(mut f, aggregate: 0, words, position: 1)
+  }
+  if name == "fixed_store" {
+    before := emit(
+      b: mut f.builder,
+      gives: Aggregate { words },
+      operation: Load { address: 0, offset: 0 },
+    )
+    after := with_word_at(
+      mut f,
+      aggregate: before,
+      words,
+      position: 1,
+      value: 2,
+    )
+    effect(
+      b: mut f.builder,
+      operation: Store { address: 0, offset: 0, value: after },
+    )
+    return constant(b: mut f.builder, value: 0)
+  }
+  if name == "filled_array" {
+    return emit(
+      b: mut f.builder,
+      gives: Aggregate { words },
+      operation: Assemble([ValueIndex(0) for _ in 0..words]),
+    )
+  }
+  source_type := without_names(
+    index: l.index,
+    type_: concrete(l, type_: first.type_),
+  )
+  fields := record_fields(index: l.index, source: l.source, type_: source_type)?
+  slots := slots_of_fields(l, fields)
+  buffer := load_slot(mut f, address: 0, slot: slots.get(0)?)
+  start := load_slot(mut f, address: 0, slot: slots.get(1)?)
+  element := type_arguments(array_type).get(0) or unknown_type()
+  mut parts: []ValueIndex = []
+  for at in 0..words {
+    offset := constant(b: mut f.builder, value: at)
+    place := operate(mut f, operator: WrappingAdd, left: start, right: offset)
+    mut parts.push(
+      lower_packed(
+        mut l,
+        mut f,
+        name: "packed_load",
+        element,
+        values: [buffer, place],
+      ),
+    )
+  }
+  emit(b: mut f.builder, gives: Aggregate { words }, operation: Assemble(parts))
+}
+
 /// `own_size_kind` of a field's type as its record gives it, its type parameters already replaced: the bindings of the definition being walked don't apply to it.
 fn declared_size_kind(l: Lowering, type_: Expression) -> IntegerKind? {
   name := integer_name(
@@ -1872,6 +2077,15 @@ fn atoms_only(l: Lowering, type_: Expression) -> Bool {
 
 /// Notes a record held inline whose tag a sum or a contract value reads: lowering runs again with it in a block (`tagged`).
 fn note_tagged(mut l: Lowering, type_: Expression) {
+  plain := without_names(index: l.index, type_: concrete(l, type_: type_))
+  if match head_key(plain) {
+    Some(key) => in_core_module(key, module: "collections"),
+    None => false,
+  }
+    && inline_array_length(l, type_: plain) > 0 {
+    mut l.confused.insert(type_key(plain))
+    return
+  }
   if inline_record(l, type_) {
     match head_key(
       without_names(index: l.index, type_: concrete(l, type_: type_)),
@@ -4338,6 +4552,14 @@ fn equal_values(
 /// The definition a named refinement is, when a type names one: `Natural`, a record declared with a `where`.
 fn refinement_home(l: Lowering, declared: Expression) -> Home? {
   key := head_key(declared)?
+  if in_core_module(key, module: "collections")
+    && inline_array_length(
+      l,
+      type_: without_names(index: l.index, type_: concrete(l, type_: declared)),
+    )
+      > 0 {
+    return None
+  }
   match entry_of(index: l.index, key)? {
     TypeEntry { module, definition, .. } => match definition.form {
       TypeDefinition { value, .. } => if value.form is Refinement {
@@ -10873,40 +11095,48 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
     }
     position += 1
   }
-  match interface.body {
-    Some(body) => {
-      l.next = layout.body
-      result := lower_expression(mut l, mut f, expression: body)
-      finish_frame(mut l, mut f, value: result)
-    },
-    None => match instance.home.top.form {
-      Extern { blocking_, parameters, result: declared, symbol: given, .. } => {
-        symbol := given or name_of(
-          index: l.index,
-          key: Key { module: instance.home.module, id: instance.home.top.id },
-        )
-        result := if instance.home.module.package == "core" {
-          mut values: []ValueIndex = []
-          for index in 0..parameters.len() {
-            mut values.push(ValueIndex(index))
-          }
-          call_foreign(mut l, mut f, symbol, waits: blocking_, values)
-        } else {
-          call_extern(
-            mut l,
-            mut f,
-            symbol,
-            waits: blocking_,
-            parameters,
-            declared,
-          )
-        }
+  match lower_inline_array_function(
+    mut l,
+    mut f,
+    home: instance.home,
+    interface,
+  ) {
+    Some(result) => finish_frame(mut l, mut f, value: result),
+    None => match interface.body {
+      Some(body) => {
+        l.next = layout.body
+        result := lower_expression(mut l, mut f, expression: body)
         finish_frame(mut l, mut f, value: result)
       },
-      _ => {
-        report(mut l, message: "a function with no body")
-        zero := constant(b: mut f.builder, value: 0)
-        finish_frame(mut l, mut f, value: zero)
+      None => match instance.home.top.form {
+        Extern { blocking_, parameters, result: declared, symbol: given, .. } => {
+          symbol := given or name_of(
+            index: l.index,
+            key: Key { module: instance.home.module, id: instance.home.top.id },
+          )
+          result := if instance.home.module.package == "core" {
+            mut values: []ValueIndex = []
+            for index in 0..parameters.len() {
+              mut values.push(ValueIndex(index))
+            }
+            call_foreign(mut l, mut f, symbol, waits: blocking_, values)
+          } else {
+            call_extern(
+              mut l,
+              mut f,
+              symbol,
+              waits: blocking_,
+              parameters,
+              declared,
+            )
+          }
+          finish_frame(mut l, mut f, value: result)
+        },
+        _ => {
+          report(mut l, message: "a function with no body")
+          zero := constant(b: mut f.builder, value: 0)
+          finish_frame(mut l, mut f, value: zero)
+        },
       },
     },
   }

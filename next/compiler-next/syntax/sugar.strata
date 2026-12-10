@@ -752,7 +752,8 @@ pub fn grouped_parameters(
 }
 
 /// The home of a `requires` part that mentions these names: the one plain
-/// parameter it is about, unless the function is a contract's method.
+/// parameter it is about, unless the function is a contract's method or the
+/// parameter is `self`, whose type is not written.
 pub fn requires_home(
   mentions: []String,
   parameters: []WrittenParameter,
@@ -768,7 +769,8 @@ pub fn requires_home(
     StaysContract
   } else {
     match parameters.get(last) {
-      Some(parameter) => if parameter.mode == Mutable {
+      Some(parameter) => if parameter.mode == Mutable
+        || parameter.name == "self" {
         StaysContract
       } else {
         RefinesParameter(last)

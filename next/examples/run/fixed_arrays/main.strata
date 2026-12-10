@@ -1,4 +1,4 @@
-//! Arrays of a length fixed by their type, `[n]T` (SPEC.md 12.6): heap first, their length the type's `n`.
+//! Arrays of a length fixed by their type, `[n]T` (SPEC.md 12.6): their length the type's `n`.
 
 use std.io.Console
 
@@ -8,18 +8,13 @@ fn total(values: [3]s64) -> s64 {
 }
 
 fn main(cap console: Console) {
-  given: ([3]s64)? = [4, 5, 6].to_fixed_array()
-  match given {
-    Some(three) => {
-      mut changed := three
-      changed[1] = 10
-      console.print(
-        f"{three.len()} {total(values: three)} {total(values: changed)}",
-      )
-      console.print(f"{three == changed} {three.to_array().len()}")
-    },
-    None => console.print("not three"),
-  }
-  missing: ([2]s64)? = [1, 2, 3].to_fixed_array()
-  console.print(f"{missing is None}")
+  three: [3]s64 = [4, 5, 6].to_fixed_array()
+  mut changed := three
+  changed[1] = 10
+  console.print(
+    f"{three.len()} {total(values: three)} {total(values: changed)}",
+  )
+  console.print(f"{three == changed} {three.to_array().len()}")
+  given: ([2]s64)? = Some([1, 2].to_fixed_array())
+  console.print(f"{given is Some(_)}")
 }

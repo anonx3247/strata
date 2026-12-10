@@ -1,0 +1,48 @@
+//! Arrays of a length fixed by their type whose elements are held in place (SPEC.md 12.6): on the stack and inside records, with no buffer.
+
+use std.io.Console
+
+/// A point in four dimensions, its coordinates held inside the record.
+type Point = { coordinates: [4]s64, label: s64 }
+
+/// The sum of the elements of an array of four, read at indexes known only while running.
+fn total(values: [4]s64) -> s64 {
+  mut sum: s64 = 0
+  for at in 0..values.len() {
+    sum += values[at]
+  }
+  sum
+}
+
+/// The array with each element doubled, changed in place.
+fn doubled(values: [4]s64) -> [4]s64 {
+  mut changed := values
+  for at in 0..changed.len() {
+    changed[at] = changed[at] * 2
+    ()
+  }
+  changed
+}
+
+fn main(cap console: Console) {
+  mut values: [4]s64 = filled_array(element: 1)
+  values[2] = 5
+  twice := doubled(values)
+  console.print(f"{total(values)} {total(values: twice)} {values == twice}")
+  point := Point { coordinates: twice, label: 7 }
+  console.print(
+    f"{point.coordinates[2]} {total(values: point.coordinates)} {point.label}",
+  )
+  bytes: [3]u8 = filled_array(element: 250)
+  console.print(f"{bytes[1]} {bytes.to_list().len()} {bytes.to_array().len()}")
+  ratios: [2]f64 = filled_array(element: 0.5)
+  console.print(f"{ratios[0] + ratios[1]}")
+  names: [3]String = filled_array(element: "a")
+  console.print(f"{names[0]}{names[1]}{names[2]} {names.len()}")
+  listed: [3]s64 = [4, 5, 6].to_fixed_array()
+  held: ([3]s64)? = listed
+  match held {
+    Some(three) => console.print(f"{three[0] + three[1] + three[2]}"),
+    None => console.print("none"),
+  }
+}
