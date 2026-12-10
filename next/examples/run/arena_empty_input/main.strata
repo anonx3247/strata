@@ -1,0 +1,23 @@
+//! An arena whose input holds empty collections (SPEC.md 10.3): an empty set's list has no buffer yet, a word that is no block, which the walk of the input leaves alone.
+
+use std.io.Console
+
+type Box = { names: []String, made: Set[String], seen: Dict[String, Int] }
+
+fn grown(context: Box, at: usize) -> usize {
+  arena (context, at) {
+    mut box := context
+    mut box.made.insert(f"made {at}")
+    mut box.seen.insert(key: f"seen {at}", value: 1)
+    box.names.len() + box.made.len() + box.seen.len()
+  }
+}
+
+fn main(cap console: Console) {
+  context := Box { names: [], made: Set {}, seen: Dict {} }
+  mut total: usize = 0
+  for at in 0..5 {
+    total += grown(context, at)
+  }
+  console.print(f"{total} {context.made.len()}")
+}
