@@ -141,6 +141,98 @@ law in_place_only_when_held_once(program: Program, routine: Routine)
     ),
   )
 
+/// The pass counts no word that is never a block: a constant, a slot only ever written with such words, and a value seen as another type from one (`plain_words`) get no `Dup` or `Drop`.
+law counts_only_blocks(program: Program, routine: Routine)
+  requires program.functions.contains(routine)
+  holds counts_no_plain_word(
+    counted(
+      results: result_kinds(program),
+      keeping: kept_parameters(program),
+      routine,
+    ),
+  )
+
+/// Whether no `Dup` or `Drop` of a routine is of one of its `plain_words`.
+pub fn counts_no_plain_word(_routine: Routine) -> Bool {
+  plain := plain_words(_routine)
+  for block in _routine.blocks {
+    for instruction in block.instructions {
+      match instruction.operation {
+        Dup(value) => {
+          if plain.contains(value) {
+            return false
+          }
+        },
+        Drop { value, .. } => {
+          if plain.contains(value) {
+            return false
+          }
+        },
+        _ => {},
+      }
+    }
+  }
+  true
+}
+
+/// The values of a routine that are never a block's address: those `never_counted` makes but an aggregate's words, the reads of a slot whose address is not taken and that is written only with such values (a slot starts holding 0), and a value seen as another type from one. The least such set, found by revisiting the routine until it grows no more.
+fn plain_words(_routine: Routine) -> Set[ValueIndex] {
+  mut plain: Set[ValueIndex] = Set {}
+  mut pinned: Set[SlotIndex] = Set {}
+  for block in _routine.blocks {
+    for instruction in block.instructions {
+      if never_counted(instruction.operation)
+        && !is_aggregate_part(instruction.operation) {
+        mut plain.insert(instruction.defines)
+      }
+      match instruction.operation {
+        SlotAddress(slot) => mut pinned.insert(slot),
+        _ => {},
+      }
+    }
+  }
+  mut changed := true
+  while changed {
+    changed = false
+    mut mixed: Set[SlotIndex] = pinned
+    for block in _routine.blocks {
+      for instruction in block.instructions {
+        match instruction.operation {
+          WriteSlot { slot, value } => {
+            if !plain.contains(value) {
+              mut mixed.insert(slot)
+            }
+          },
+          SwapSlot { slot, value } => {
+            if !plain.contains(value) {
+              mut mixed.insert(slot)
+            }
+          },
+          _ => {},
+        }
+      }
+    }
+    for block in _routine.blocks {
+      for instruction in block.instructions {
+        own := instruction.defines
+        if !plain.contains(own) {
+          grows := match instruction.operation {
+            ReadSlot(slot) => !mixed.contains(slot),
+            SwapSlot { slot, .. } => !mixed.contains(slot),
+            Same(value) => plain.contains(value),
+            _ => false,
+          }
+          if grows {
+            mut plain.insert(own)
+            changed = true
+          }
+        }
+      }
+    }
+  }
+  plain
+}
+
 /// Whether no instruction of a block follows a `Drop` of it but another `Drop`.
 pub fn drops_last(_routine: Routine) -> Bool {
   for block in _routine.blocks {
@@ -857,15 +949,7 @@ fn complete_kinds(
   routine: Routine,
 ) -> Facts {
   mut values: KindTable[ValueIndex] = kind_table(count: routine.values)
-  mut never: Set[ValueIndex] = Set {}
-  for block in routine.blocks {
-    for instruction in block.instructions {
-      if never_counted(instruction.operation)
-        && !is_aggregate_part(instruction.operation) {
-        mut never.insert(instruction.defines)
-      }
-    }
-  }
+  never := plain_words(routine)
   mut index: usize = 0
   for kind in routine.value_kinds {
     if kind is Counted && !never.contains(ValueIndex(index)) {
