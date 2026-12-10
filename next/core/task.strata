@@ -1,6 +1,6 @@
 //! Tasks (SPEC.md 9.1, 9.2, 9.9, 12.8), over the runtime's tasks, and the laws of tasks (9.16) over `run_model`: stated, and tested on the C runtime by next/runtime/tests, plain, under the sanitizers and under the seeded scheduler.
 
-use runtime.{word_of, value_of, runtime_task_carriers, runtime_task_await}
+use runtime.{word_of, value_of, owned_of, runtime_task_carriers, runtime_task_await, runtime_task_take}
 use numbers.{int_word, int_of}
 use run_model.{
   Run,
@@ -89,6 +89,11 @@ pub fn placement_word(_placement: Placement) -> s64 {
 /// A task's value, once it has ended: what `await` of one handle is.
 pub fn awaited[T](_task: Task[T]) -> T {
   word_of(_task) |> runtime_task_await |> value_of
+}
+
+/// A task's value, once it has ended, given to the caller to keep and change in place: the handle is not awaited again (SPEC.md 9.1). A value that is all its task's heap held comes with that heap, with no copy (10.5).
+pub fn taken_value[T](_task: Task[T]) -> T {
+  word_of(_task) |> runtime_task_take |> owned_of
 }
 
 /// The values of a list of tasks, in the list's order: what `await` of a list of handles is.

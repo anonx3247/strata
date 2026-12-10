@@ -626,6 +626,51 @@ static word copy_list(word value) {
   return copy;
 }
 
+static word release_list(word value) {
+  if (!strata_release(value)) return 0;
+  for (int at = 0; at < 3; at++) strata_drop(((word *)value)[at]);
+  strata_free(value);
+  return 0;
+}
+
+// One more holder of a value: the value.
+static word held(word value) {
+  strata_dup(value);
+  return value;
+}
+
+// ---- a task's value given with its heap ----
+
+static word made_list[2];
+
+// [one, three, one], the first and third one block; with `PLAIN(c, 0)` a block left live beside it.
+static word makes_list(word c) {
+  word one = text_of("one", 3);
+  word list = strata_allocate(3);
+  ((word *)list)[0] = held(one);
+  ((word *)list)[1] = text_of("three", 5);
+  ((word *)list)[2] = one;
+  if (PLAIN(c, 0)) strata_allocate(1);
+  made_list[PLAIN(c, 0)] = list;
+  return list;
+}
+
+static void test_value_handed(void) {
+  word scope = strata_scope_begin();
+  word alone_closure = closure(makes_list, 0, 1, (word)0), beside_closure = closure(makes_list, 0, 1, (word)1);
+  word alone = strata_task_spawn(scope, alone_closure, (word)copy_list, (word)release_list, 0, 0, ANYWHERE, 0);
+  word beside = strata_task_spawn(scope, beside_closure, (word)copy_list, (word)release_list, 0, 0, ANYWHERE, 0);
+  strata_drop_closure(alone_closure);
+  strata_drop_closure(beside_closure);
+  word taken = strata_task_take(alone);
+  word awaited = strata_task_await(beside);
+  word *list = (word *)taken;
+  printf("all its heap held: no copy %d, held once %d, one block %d, %.*s\n", taken == made_list[0], list[-1] == 1, list[0] == list[2], (int)text_length(list[1]), text_bytes(list[1]));
+  printf("a block beside it: copied %d\n", awaited != made_list[1]);
+  strata_drop(taken);
+  strata_scope_end(scope);
+}
+
 static void test_memory_regions(void) {
   word outside = text_of("kept", 4);
   word arena = strata_arena_begin(0);
@@ -683,6 +728,7 @@ static const Test tests[] = {
     {"spawn_cost", test_spawn_cost},
     {"stress", test_stress},
     {"memory_regions", test_memory_regions},
+    {"value_handed", test_value_handed},
 };
 
 int main(int argc, char **argv) {

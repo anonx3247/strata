@@ -91,6 +91,14 @@ typedef struct {
   int copy_thaw;  // the copy under way takes a frozen region's blocks too: the value leaves its `frozen` block
   int sharing;
   struct Scope *share_scope;
+  // a survey of a value by its copy routine (`heap_is_value`, tasks.c): it copies nothing
+  int surveying, survey_failed;
+  size_t survey_blocks, survey_words;
+  word survey_last;  // the block the survey went into last
+  word *survey_owned;  // pairs of a block and its word 1, to put back
+  size_t survey_owned_count, survey_owned_room;
+  word *survey_shared;  // the blocks shared by a scope the value holds, once for each word that holds one
+  size_t survey_shared_count, survey_shared_room;
 } Now;
 
 static Heap main_heap;
