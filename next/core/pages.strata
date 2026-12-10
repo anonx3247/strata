@@ -225,9 +225,9 @@ law page_holds_block(block: s64)
   holds page_of(block) <= block < page_of(block) + PAGE_BYTES
 
 /// Pushes the run of `pages` pages at `page` onto its pool: the pool's word is the address of its first run with a tag in the low 16 bits, changed at each push and pop, so a pop that read a run since taken and given back fails its compare-and-exchange.
-// ---- the shared pools ----
 fn pool_push(
-  region, page: s64 where it != 0,
+  region: s64 where it != 0, // ---- the shared pools ----
+  page: s64 where it != 0,
   pages: s64 where 1 <= it <= RUN_LIMIT_PAGES,
 ) {
   pooled := runtime_atomic_add(
@@ -321,8 +321,9 @@ fn run_take(
 }
 
 /// Reserves the region and makes the program's first heap: its address. `flags` is `POISON_FREED` or 0.
-// ---- the region and heaps ----
-pub fn pages_start(flags: s64) -> s64 {
+pub fn pages_start(
+  flags: s64, // ---- the region and heaps ----
+) -> s64 {
   mapped := runtime_map_pages(bytes: REGION_BYTES + PAGE_BYTES)
   if mapped == 0 {
     _ := runtime_panic(word_of("out of memory: no region"))
@@ -512,9 +513,8 @@ fn list_remove(
 }
 
 /// `words` zeroed words in `heap` (at least one), with a header and a count of 1 (an arena's: never counted): the block's address.
-// ---- allocating ----
 pub fn allocate_in(
-  heap: s64 where it != 0,
+  heap: s64 where it != 0, // ---- allocating ----
   words: s64 where it >= 0,
 ) -> s64 where it != 0 && it < MEMORY_BOUND {
   size: s64 = if words < 1 {
@@ -707,8 +707,10 @@ fn run_slot(
 }
 
 /// Gives back a block nothing holds, made by `allocate_in`. `running` is the running task's heap: a block of another task's heap goes on its page's remote list, which its owner takes in.
-// ---- freeing ----
-pub fn free_from(running: s64 where it != 0, block: s64 where it > 16) {
+pub fn free_from(
+  running: s64 where it != 0, // ---- freeing ----
+  block: s64 where it > 16,
+) {
   slot := block - HEADER_WORDS * 8
   page := page_of(block)
   owner := get(address: page, offset: PAGE_OWNER)
@@ -852,4 +854,76 @@ fn remote_taken(heap, page: s64 where it != 0, first: s64) {
     )
     slot = next
   }
+}
+
+// ---- the C runtime's entries (the backend gives each its C name: `strata_…`) ----
+extern c fn strata_heap_now() -> s64
+
+/// The running task's heap: the thread-local word `strata_heap`, which the backend defines and the C runtime sets at each task switch.
+fn running_heap() -> s64 {
+  strata_heap_now()
+}
+
+/// `words` zeroed words, held once, in the running task's heap.
+pub fn strata_allocate(words: s64) -> s64 {
+  heap := running_heap()
+  if heap == 0 || words < 0 {
+    _ := runtime_panic(word_of("allocating with no heap"))
+  }
+  allocate_in(heap, words)
+}
+
+/// `words` zeroed words, held once, in `heap`: a copy for a message.
+pub fn strata_allocate_in(heap, words: s64) -> s64 {
+  if heap == 0 || words < 0 {
+    _ := runtime_panic(word_of("allocating with no heap"))
+  }
+  allocate_in(heap, words)
+}
+
+/// Gives back a block nothing holds.
+pub fn strata_free(block: s64) -> s64 {
+  heap := running_heap()
+  if heap == 0 || block <= 16 {
+    _ := runtime_panic(word_of("freeing with no heap"))
+  }
+  free_from(running: heap, block)
+  0
+}
+
+/// The region and the program's first heap (`pages_start`).
+pub fn strata_pages_start(flags: s64) -> s64 {
+  pages_start(flags)
+}
+
+/// A new heap (`heap_start`).
+pub fn strata_heap_start(near, outer: s64) -> s64 {
+  if near == 0 {
+    _ := runtime_panic(word_of("a heap with no region"))
+  }
+  heap_start(near, outer)
+}
+
+/// Gives back every page of a heap (`heap_end`).
+pub fn strata_heap_end(heap: s64) -> s64 {
+  if heap != 0 {
+    heap_end(heap)
+  }
+  0
+}
+
+/// `taker` takes in `giver`'s pages (`heap_adopt`).
+pub fn strata_heap_adopt(taker, giver: s64) -> s64 {
+  if taker != 0 && giver != 0 {
+    heap_adopt(taker, giver)
+  }
+  0
+}
+
+/// Sets an arena's size in words (`heap_limit`).
+pub fn strata_heap_limit(heap, words: s64) -> s64 {
+  if heap != 0 {
+    heap_limit(heap, words)
+  }
+  0
 }

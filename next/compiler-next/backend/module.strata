@@ -3,7 +3,20 @@
 use std.fs.Files
 use std.process.Process
 use syntax.program.{Package, Report, Unplaced, without_place}
-use backend.mir.{Program, well_formed, first_misfit}
+use backend.mir.{
+  Program,
+  Routine,
+  CallNamed,
+  CallAddress,
+  Dup,
+  Drop,
+  TakeOut,
+  Retain,
+  Release,
+  Unique,
+  well_formed,
+  first_misfit,
+}
 use backend.lower.{lower_program, lower_tests, LoweredTest}
 use backend.mir.count.counted_program
 use backend.mir.parts.spread_aggregate_counts
@@ -110,6 +123,10 @@ fn write_and_link(
       ],
     )
   }
+  match allocating_allocator(program: lowered) {
+    Some(message) => return Err([Unplaced { message }]),
+    None => {},
+  }
   parts := match usize(carrier_count()) {
     Ok(count) => count,
     Err(_) => 1,
@@ -167,4 +184,55 @@ fn write_and_link(
     },
     Err(problem) => Err([Unplaced { message: problem }]),
   }
+}
+
+/// The routines of core's page allocator, and every routine they call, run with no allocation: no count operation, no call through an address, and no call of a foreign function but the words-only ones of `allocator_foreign`. A problem's message, or `None`.
+fn allocating_allocator(program: Program) -> String? {
+  mut routines: Dict[String, Routine] = Dict {}
+  for routine in program.functions {
+    mut routines.insert(key: routine.name, value: routine)
+  }
+  mut waiting: []String = []
+  for routine in program.functions {
+    if routine.name.starts_with("core:pages.") {
+      mut waiting.push(routine.name)
+    }
+  }
+  mut seen := set(waiting)
+  while waiting.len() > 0 {
+    name := mut waiting.pop() or break
+    routine := routines.get(name) or continue
+    for block in routine.blocks {
+      for instruction in block.instructions {
+        match instruction.operation {
+          CallNamed { function, .. } => if routines.contains(function) {
+            if !seen.contains(function) {
+              mut seen.insert(function)
+              mut waiting.push(function)
+            }
+          } else if !allocator_foreign(function) {
+            return f"backend: `{name}`, which core's page allocator runs, calls `{function}`, which may allocate"
+          },
+          CallAddress { .. } => return f"backend: `{name}`, which core's page allocator runs, calls through an address",
+          Dup(_) | Drop { .. } | TakeOut { .. } | Retain(_) | Release { .. } | Unique { .. } => return f"backend: `{name}`, which core's page allocator runs, counts a value: it may allocate or free",
+          _ => {},
+        }
+      }
+    }
+  }
+  None
+}
+
+/// The foreign functions core's page allocator may call: memory words, atomics, the platform's page calls, the running heap, a panic (which stops the program), and the call sites a located build notes.
+fn allocator_foreign(_name: String) -> Bool {
+  _name.starts_with("strata_load")
+    || _name.starts_with("strata_store")
+    || _name.starts_with("strata_atomic_")
+    || _name == "strata_heap_now"
+    || _name == "strata_panic"
+    || _name.starts_with("strata_site_")
+    || _name == "strata.poll"
+    || _name == "mmap"
+    || _name == "munmap"
+    || _name == "madvise"
 }

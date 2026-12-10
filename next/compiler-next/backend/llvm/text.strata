@@ -121,7 +121,31 @@ fn type_text(_type: ValueType) -> String {
 
 /// A function's or an extern's name as LLVM writes it. The names lowering makes hold no `"` and no `\`.
 fn global_name(_name: String) -> String {
-  "@\"" + _name + "\""
+  match exported_symbol(_name) {
+    Some(symbol) => "@" + symbol,
+    None => "@\"" + _name + "\"",
+  }
+}
+
+/// The C name of a routine of core's page allocator that the C runtime calls (`core.pages.strata_allocate` is `strata_allocate`): a routine of `core.pages` named `strata_…`.
+fn exported_symbol(_name: String) -> String? {
+  prefix := "core:pages.strata_"
+  if !_name.starts_with(prefix) {
+    return None
+  }
+  match _name.slice(from: 11, to: _name.byte_len()).split("#").first() {
+    Some(symbol) => symbol,
+    None => None,
+  }
+}
+
+/// The thread-local word that holds the running task's heap (`core.pages`): defined with the program's entry, set by the C runtime at each task switch.
+fn running_heap_line(defined: Bool) -> String {
+  if defined {
+    "@strata_heap = thread_local global i64 0\n"
+  } else {
+    "@strata_heap = external thread_local global i64\n"
+  }
 }
 
 fn value_name(_index: ValueIndex) -> String {
@@ -849,6 +873,16 @@ fn memory_access_lines(_name: String) -> ([]String)? {
   head := f"define internal i64 {global_name(_name)}"
   pointer := "  %a = inttoptr i64 %address to ptr"
   word_place := "  %p = getelementptr i64, ptr %a, i64 %offset"
+  if _name == "strata_heap_now" {
+    return Some(
+      [
+        head + "() alwaysinline {",
+        "  %v = load i64, ptr @strata_heap, align 8",
+        "  ret i64 %v",
+        "}",
+      ],
+    )
+  }
   if _name == "strata_atomic_load" {
     return Some(
       [
@@ -1472,6 +1506,16 @@ pub fn llvm_modules(_program: Program, parts: usize = 0) -> LlvmModules {
     put_line(out: mut declarations, line)
   }
   mut declared_symbols := set(fixed_symbols())
+  mut exported: []String = []
+  for function in _program.functions {
+    match exported_symbol(function.name) {
+      Some(symbol) => {
+        mut exported.push(function.name)
+        mut declared_symbols.insert(symbol)
+      },
+      None => {},
+    }
+  }
   for declared in _program.externs {
     match declared.crossing {
       Some(crossing) => {
@@ -1525,6 +1569,7 @@ pub fn llvm_modules(_program: Program, parts: usize = 0) -> LlvmModules {
   put_line(out: mut tail, line: "  %status = trunc i64 %code to i32")
   put_line(out: mut tail, line: "  ret i32 %status")
   put_line(out: mut tail, line: "}")
+  mut tail.append(running_heap_line(defined: true))
   entry := tail.finished()
   signatures := signatures_of(_program)
   functions: []FunctionPiece = spread(
@@ -1587,6 +1632,7 @@ pub fn llvm_modules(_program: Program, parts: usize = 0) -> LlvmModules {
     owners,
     positions,
     entry: entry + identity_line,
+    exported,
   }
   LlvmModules {
     whole: out.finished(),
@@ -1608,13 +1654,15 @@ type Pieces = {
   owners: Dict[String, usize],
   positions: Dict[String, usize],
   entry: String,
+  /// The routines the C runtime calls by their C names (`exported_symbol`): every part that doesn't define one declares it.
+  exported: []String,
 }
 
 /// The module of the part `run`, the `position`th: the text and integer constants its functions use, the declarations, a declaration of each function of another part they use, its functions, and `main` in the entry's part.
 fn part_text(pieces: Pieces, position: usize, run: PartRun) -> String {
   mut texts: Set[usize] = Set {}
   mut integers: Set[usize] = Set {}
-  mut called: Set[String] = Set {}
+  mut called := set(pieces.exported)
   for at in run.from..run.to {
     match pieces.functions.get(at) {
       Some(function) => {
@@ -1675,6 +1723,9 @@ fn part_text(pieces: Pieces, position: usize, run: PartRun) -> String {
     }
   }
   mut out.append(pieces.declared)
+  if !holds_main {
+    mut out.append(running_heap_line(defined: false))
+  }
   for name in called.to_list().sorted() {
     shared_here := match pieces.positions.get(name) {
       Some(at) => shared.contains(at),

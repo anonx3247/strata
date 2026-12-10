@@ -102,7 +102,7 @@
 //   - A task gives its heap back (`heap_end`) before it is marked done under the run's lock (`task_end`).
 //   - A task's value is copied at its end, unless the value is all its heap holds (`heap_is_value`): then the
 //     heap's memory is the message (`heap_handed`), with no copy, and the awaiter's heap takes it in (`handed_join`).
-//     A heap whose chunks are mostly free blocks is compacted instead: the value is copied into one chunk as it is
+//     A heap whose pages are mostly free is compacted instead: the value is copied into fresh pages as it is
 //     surveyed (`heap_compacted`), and the heap's memory goes back at the task's end.
 //   - A helper thread marks its call done and unparks the task under the task's carrier's lock.
 // ---------------------------------------------------------------------------
@@ -265,7 +265,7 @@ typedef struct Scope Scope;
 // which no heap has yet, and the channel ends among them.
 typedef struct Message {
   word root;
-  Links *first, *last;
+  word pages;  // the heap of core.pages its copied blocks are in, which no task has yet: 0 when none was copied
   Links *first_end, *last_end;
   size_t blocks, words;
   size_t moved;  // the words among them that came with no copy
@@ -809,6 +809,7 @@ static void carrier_loop(void *given) {
     Now *n = now();
     n->task = task;
     n->heap = task->heap_now;
+    strata_heap = n->heap->pages;
     n->outside = task->outside;
     __atomic_store_n(&c->current, task, __ATOMIC_RELAXED);
     __atomic_add_fetch(&c->switches, 1, __ATOMIC_RELAXED);
@@ -1469,18 +1470,8 @@ static void survey_owned(Now *n, word held) {
   n->survey_owned[n->survey_owned_count++] = held;
 }
 
-// A heap's memory, given away: its chunks, its blocks apart, its free blocks of each size.
-typedef struct Handed {
-  word *chunks, *last_chunk;
-  Links *first, *last;
-  word *free_first[SIZE_CLASSES], *free_last[SIZE_CLASSES];
-  size_t heap_words;
-  word *shared;  // the scope-shared blocks the value holds, once for each holder
-  size_t shared_count;
-} Handed;
-
 // A step of a compacting copy, which surveys as it goes (as `survey_step`): a block of the heap at the depth 0 is
-// copied once, a small one into the chunk, a large one with memory of its own, and gone into; a block reached again is
+// copied once, into the fresh heap of pages `compact_pages`, and gone into; a block reached again is
 // held once more by its copy. A static or frozen block is left as it is; a block a scope shares is left as it is and
 // noted for each word that holds it.
 static word compact_step(Now *n, word value) {
@@ -1497,28 +1488,12 @@ static word compact_step(Now *n, word value) {
     return 0;
   }
   size_t size = (size_t)(block[-2] & SIZE_MASK);
-  if (block[-1] <= 0 || DEPTH_OF(block[-2]) != 0 || (size < SIZE_CLASSES && (size_t)(n->compact_end - n->compact_at) < size + 2)) {
+  if (block[-1] <= 0 || DEPTH_OF(block[-2]) != 0) {
     n->survey_failed = 1;
     return 0;
   }
-  Handed *handed = n->compact_to;
-  word *copy;
-  if (size < SIZE_CLASSES) {
-    copy = n->compact_at + 2;
-    n->compact_at += size + 2;
-    copy[-2] = (word)size;
-  } else {
-    word *whole = calloc(size + 4, 8);
-    if (!whole) out_of_memory();
-    Links *links = (Links *)whole;
-    links->before = handed->last;
-    links->after = NULL;
-    if (handed->last) handed->last->after = links;
-    else handed->first = links;
-    handed->last = links;
-    copy = whole + 4;
-    copy[-2] = (word)size | APART;
-  }
+  word *copy = (word *)strata_allocate_in(n->compact_pages, (word)size);
+  copy[-2] = (word)size;
   if (2 * n->survey_blocks + 2 > n->survey_reached_room) {
     n->survey_reached_room = n->survey_reached_room ? n->survey_reached_room * 2 : 1024;
     n->survey_reached = realloc(n->survey_reached, n->survey_reached_room * sizeof *n->survey_reached);
@@ -1565,17 +1540,9 @@ word strata_copy_start(word value) {
   }
   Message *message = n->copy_to;
   size_t size = (size_t)(block[-2] & SIZE_MASK);
-  // the chain of a message ends in nothing at both ends
-  word *whole = calloc(size + 4, 8);
-  if (!whole) out_of_memory();
-  Links *links = (Links *)whole;
-  links->before = message->last;
-  links->after = NULL;
-  if (message->last) message->last->after = links;
-  else message->first = links;
-  message->last = links;
-  word *copy = whole + 4;
-  copy[-2] = (word)size | APART | (n->copy_frozen ? FROZEN : 0);
+  if (!message->pages) message->pages = strata_heap_start(strata_heap, 0);
+  word *copy = (word *)strata_allocate_in(message->pages, (word)size);
+  copy[-2] = (word)size | (n->copy_frozen ? FROZEN : 0);
   copy[-1] = n->copy_frozen ? IMMORTAL : 1;
   memcpy(copy, block, size * 8);
   message->blocks++;
@@ -1592,7 +1559,7 @@ word strata_copy_leaf(word value) {
 }
 
 // A block that holds no other value, given away by its one owner (an `Owned`, SPEC.md 10.7): the block itself, which
-// leaves its heap for the message with no copy, when it has memory of its own and one holder; else a copy.
+// is copied into the message (its page stays its heap's).
 word strata_move_leaf(word value) {
   Now *n = now();
   if (n->surveying) {
@@ -1605,27 +1572,8 @@ word strata_move_leaf(word value) {
     n->survey_failed = 1;
     return value;
   }
-  if (!is_block(value) || n->copy_frozen || poisoning || listing_leaks) return strata_copy_leaf(value);
-  word *block = (word *)value;
-  if (!(block[-2] & APART) || block[-1] != 1) return strata_copy_leaf(value);
-  Heap *heap = heap_of(block[-2]);
-  if (!heap || heap->live_blocks == 0) return strata_copy_leaf(value);
-  size_t size = (size_t)(block[-2] & SIZE_MASK);
-  Links *links = (Links *)(block - 4);
-  links->before->after = links->after;
-  links->after->before = links->before;
-  heap->live_blocks--;
-  heap->live_words -= size + 2;
-  Message *message = n->copy_to;
-  links->before = message->last;
-  links->after = NULL;
-  if (message->last) message->last->after = links;
-  else message->first = links;
-  message->last = links;
-  message->blocks++;
-  message->words += size + 2;
-  message->moved += size + 2;
-  return value;
+  // a block keeps its page: it goes to the message as a copy
+  return strata_copy_leaf(value);
 }
 
 // A closure is [0, routine, release routine, copy routine, what it captured…]: its copy routine copies the counted words of what it captured, in the copy.
@@ -1654,27 +1602,19 @@ static int heap_is_value(Heap *heap, word value, word copy) {
   n->surveying = 0;
   for (size_t at = 0; at < n->survey_blocks; at++) ((word *)n->survey_reached[at])[-2] &= ~SURVEYED;
   for (size_t at = 0; at < n->survey_owned_count; at += 2) ((word *)n->survey_owned[at])[1] = n->survey_owned[at + 1];
-  return !n->survey_failed && n->survey_blocks == heap->live_blocks && n->survey_words == heap->live_words;
+  return !n->survey_failed && n->survey_blocks == (size_t)TALLY(heap, LIVE_BLOCKS) && n->survey_words == (size_t)TALLY(heap, LIVE_WORDS);
 }
 
-// Takes a heap's memory into a message, which its live blocks and words are counted in; the heap is left empty.
+// What comes with a heap given away besides its pages (which go in the message's `pages`): the scope-shared blocks the value holds, once for each holder.
+typedef struct Handed {
+  word *shared;
+  size_t shared_count;
+} Handed;
+
+// Takes a heap's pages into a message, which its live blocks and words are counted in; the heap is left with new, empty pages.
 static Handed *heap_handed(Heap *heap, Message *message) {
   Handed *handed = calloc(1, sizeof *handed);
   if (!handed) out_of_memory();
-  handed->chunks = heap->chunks;
-  for (word *chunk = heap->chunks; chunk; chunk = (word *)chunk[0]) handed->last_chunk = chunk;
-  if (heap->apart.after != &heap->apart) {
-    handed->first = heap->apart.after;
-    handed->last = heap->apart.before;
-    handed->first->before = NULL;
-    handed->last->after = NULL;
-  }
-  for (int size = 0; size < SIZE_CLASSES; size++) {
-    handed->free_first[size] = heap->free_lists[size];
-    for (word *block = heap->free_lists[size]; block; block = (word *)block[0]) handed->free_last[size] = block;
-    heap->free_lists[size] = NULL;
-  }
-  handed->heap_words = heap->heap_words;
   Now *n = now();
   if (n->survey_shared_count) {
     handed->shared = malloc(n->survey_shared_count * sizeof *handed->shared);
@@ -1682,15 +1622,15 @@ static Handed *heap_handed(Heap *heap, Message *message) {
     memcpy(handed->shared, n->survey_shared, n->survey_shared_count * sizeof *handed->shared);
     handed->shared_count = n->survey_shared_count;
   }
-  message->blocks = heap->live_blocks;
-  message->words = message->moved = heap->live_words;
-  heap->chunks = heap->chunk_at = heap->chunk_end = NULL;
-  heap->apart.before = heap->apart.after = &heap->apart;
-  heap->live_blocks = heap->live_words = heap->heap_words = 0;
+  message->blocks = (size_t)TALLY(heap, LIVE_BLOCKS);
+  message->words = message->moved = (size_t)TALLY(heap, LIVE_WORDS);
+  message->pages = heap->pages;
+  heap->pages = strata_heap_start(heap->pages, 0);
+  if (n->heap == heap) strata_heap = heap->pages;
   return handed;
 }
 
-// Whether the running task may take in a heap's memory into `heap`: at the depth 0, and the task counts each scope-shared block the value holds (it owns the scope sharing it).
+// Whether the running task may take in a heap's pages into `heap`: at the depth 0, and the task counts each scope-shared block the value holds (it owns the scope sharing it).
 static int handed_joinable(Heap *heap, Handed *handed) {
   if (heap->depth != 0) return 0;
   for (size_t at = 0; at < handed->shared_count; at++) {
@@ -1699,55 +1639,16 @@ static int handed_joinable(Heap *heap, Handed *handed) {
   return 1;
 }
 
-// The heap at the depth 0 of the running task takes in a heap's memory that came with a message.
-static void handed_join(Heap *heap, Message *message) {
+// The scope-shared blocks a heap given with a message holds, counted by the running task that takes it in.
+static void handed_join(Message *message) {
   Handed *handed = message->handed;
-  if (handed->chunks) {
-    if (heap->chunks) {
-      handed->last_chunk[0] = heap->chunks[0];
-      heap->chunks[0] = (word)handed->chunks;
-    } else {
-      heap->chunks = handed->chunks;
-    }
-  }
-  if (handed->first) {
-    Links *list = &heap->apart;
-    handed->first->before = list->before;
-    list->before->after = handed->first;
-    handed->last->after = list;
-    list->before = handed->last;
-  }
-  for (int size = 0; size < SIZE_CLASSES; size++) {
-    if (!handed->free_first[size]) continue;
-    handed->free_last[size][0] = (word)heap->free_lists[size];
-    heap->free_lists[size] = handed->free_first[size];
-  }
-  heap->heap_words += handed->heap_words;
-  heap->live_blocks += message->blocks;
-  heap->allocated_blocks += message->blocks;
-  heap->live_words += message->words;
-  if (heap->live_words > heap->peak_words) heap->peak_words = heap->live_words;
   for (size_t at = 0; at < handed->shared_count; at++) shared_count(handed->shared[at], 1);
   free(handed->shared);
   free(handed);
   message->handed = NULL;
 }
 
-// Frees a heap's memory that came with a message nobody took.
 static void handed_free(Handed *handed) {
-  if (!poisoning) {
-    for (Links *links = handed->first; links;) {
-      Links *next = links->after;
-      if (listing_leaks) leak_forget((word)((word *)links + 4));
-      free(links);
-      links = next;
-    }
-    for (word *chunk = handed->chunks; chunk;) {
-      word *next = (word *)chunk[0];
-      free(chunk);
-      chunk = next;
-    }
-  }
   free(handed->shared);
   free(handed);
 }
@@ -1755,33 +1656,30 @@ static void handed_free(Handed *handed) {
 static Message message_of(word value, word copy, const char *what);
 
 // Whether `value` is all `heap` holds, as `heap_is_value` says, found by copying it with its type's routine `copy`
-// into one chunk with no free block between its blocks: then the copy is the message, given away as a heap's memory
-// is, and the heap holds nothing live from here (its memory goes back when it ends). Else the heap is as it was.
+// into a fresh heap of pages, with no free slot between its blocks: then the copy is the message, its pages given away
+// as a heap's are, and the heap holds nothing live from here (its pages go back to the pool when it ends). Else the heap is as it was.
 static int heap_compacted(Heap *heap, word value, word copy, Message *message) {
   if (heap->aside_count || heap->depth != 0) return 0;
   Now *n = now();
   Handed *handed = calloc(1, sizeof *handed);
   if (!handed) out_of_memory();
-  // the live words hold every block's; the large ones take memory of their own and leave the chunk's end unused
-  word *chunk = calloc(heap->live_words + 1, 8);
-  if (!chunk) out_of_memory();
-  handed->chunks = handed->last_chunk = chunk;
-  handed->heap_words = heap->live_words + 1;
+  word pages = strata_heap_start(heap->pages, 0);
   n->compact_to = handed;
-  n->compact_at = chunk + 1;
-  n->compact_end = chunk + 1 + heap->live_words;
+  n->compact_pages = pages;
   n->survey_failed = 0;
   n->survey_blocks = n->survey_words = 0;
   n->survey_shared_count = 0;
   word root = ((word (*)(word))copy)(value);
   n->compact_to = NULL;
-  if (n->survey_failed || n->survey_blocks != heap->live_blocks || n->survey_words != heap->live_words) {
+  n->compact_pages = 0;
+  if (n->survey_failed || n->survey_blocks != (size_t)TALLY(heap, LIVE_BLOCKS) || n->survey_words != (size_t)TALLY(heap, LIVE_WORDS)) {
     for (size_t at = 0; at < n->survey_blocks; at++) {
       word *block = (word *)n->survey_reached[2 * at];
       block[-1] = n->survey_reached[2 * at + 1];
       block[-2] &= ~SURVEYED;
     }
     handed_free(handed);
+    strata_heap_end(pages);
     return 0;
   }
   if (n->survey_shared_count) {
@@ -1793,17 +1691,17 @@ static int heap_compacted(Heap *heap, word value, word copy, Message *message) {
   *message = (Message){0};
   message->root = root;
   message->handed = handed;
-  message->blocks = heap->live_blocks;
-  message->words = heap->live_words;
-  heap->live_blocks = heap->live_words = 0;
+  message->pages = pages;
+  message->blocks = (size_t)TALLY(heap, LIVE_BLOCKS);
+  message->words = (size_t)TALLY(heap, LIVE_WORDS);
+  TALLY(heap, LIVE_BLOCKS) = TALLY(heap, LIVE_WORDS) = 0;
   return 1;
 }
 
-// Whether a task's heap is worth compacting before it is given away with its value: the words its chunks used are
+// Whether a task's heap is worth compacting before it is given away with its value: the words of its pages are
 // more than half as many again as the live ones, and the free blocks among them would stay with the awaiter's heap.
 static int heap_worth_compacting(Heap *heap) {
-  size_t used = heap->heap_words - (size_t)(heap->chunk_end - heap->chunk_at);
-  return 2 * used > 3 * heap->live_words;
+  return 2 * TALLY(heap, PAGE_WORDS_HELD) > 3 * TALLY(heap, LIVE_WORDS);
 }
 
 // The value a task ends with, as the message its awaiter takes, the task holding it no more: the task's heap itself
@@ -1859,22 +1757,8 @@ static void channel_let_go(Channel *channel);
 static word adopt(Message *message) {
   Now *n = now();
   Heap *heap = n->heap;
-  if (message->handed) handed_join(heap, message);
-  if (message->first) {
-    for (Links *links = message->first; links; links = links->after) {
-      word *block = (word *)links + 4;
-      block[-2] = (block[-2] & ~((word)0xFF << DEPTH_SHIFT)) | ((word)heap->depth << DEPTH_SHIFT);
-    }
-    Links *list = &heap->apart;
-    message->first->before = list->before;
-    list->before->after = message->first;
-    message->last->after = list;
-    list->before = message->last;
-    heap->live_blocks += message->blocks;
-    heap->allocated_blocks += message->blocks;
-    heap->live_words += message->words;
-    if (heap->live_words > heap->peak_words) heap->peak_words = heap->live_words;
-  }
+  if (message->handed) handed_join(message);
+  if (message->pages) strata_heap_adopt(heap->pages, message->pages);
   if (message->first_end) {
     Links *list = &n->task->ends;
     message->first_end->before = list->before;
@@ -1890,16 +1774,13 @@ static word adopt(Message *message) {
 // Lets go of a message nobody took: its channel ends close, its blocks are freed.
 static void message_drop(Message *message) {
   if (message->handed) handed_free(message->handed);
+  // poisoned blocks stay where they are, to be found if they are used
+  if (message->pages && !poisoning) strata_heap_end(message->pages);
   for (Links *links = message->first_end; links;) {
     Links *next = links->after;
     End *end = (End *)((char *)links - offsetof(End, links));
     end_close(end);
     channel_let_go(end->channel);
-    links = next;
-  }
-  for (Links *links = message->first; links;) {
-    Links *next = links->after;
-    free(links);
     links = next;
   }
   memset(message, 0, sizeof *message);
@@ -2486,6 +2367,7 @@ static void task_end(Task *me, int outcome) {
   while (n->heap != me->heap) {
     Heap *arena = n->heap;
     n->heap = arena->outer;
+    strata_heap = n->heap->pages;
     heap_end(arena, 0);
     free(arena);
   }
@@ -2585,7 +2467,7 @@ word strata_task_spawn(word given, word closure, word result_copy, word result_r
   Task *task = calloc(1, sizeof *task + sizeof(Heap) + sizeof(Outside));
   task->heap = (Heap *)(task + 1);
   task->outside = (Outside *)(task->heap + 1);
-  heap_start(task->heap, NULL, 256);
+  heap_start(task->heap, NULL);
   task->heap_now = task->heap;
   task->ends.before = task->ends.after = &task->ends;
   Now *sharer = now();
@@ -2699,7 +2581,10 @@ word strata_task_await(word given) {
   // the task's record holds the value until its scope ends: it goes to the scope's heap, not to an arena opened since
   Now *n = now();
   Heap *running = n->heap;
-  if (task->scope && task->scope->owner == me && task->scope->heap) n->heap = task->scope->heap;
+  if (task->scope && task->scope->owner == me && task->scope->heap) {
+    n->heap = task->scope->heap;
+    strata_heap = n->heap->pages;
+  }
   if (task->outcome == ENDED_WELL) {
     if (task->result.handed && !handed_joinable(n->heap, task->result.handed)) {
       // a heap at the depth 0 joins no arena's, and a task that does not own the scope sharing a block counts no holder of it: the value is copied out of the heap
@@ -2717,11 +2602,13 @@ word strata_task_await(word given) {
     strata_drop(trace_text);
   } else {
     n->heap = running;
+    strata_heap = n->heap->pages;
     // a task that was stopped has no value: the task that waited for it is being stopped too
     if (cancelled(me)) task_stop(me);
     fail("`await` of a task that was cancelled");
   }
   n->heap = running;
+  strata_heap = n->heap->pages;
   task->taken = 1;
   return task->value;
 }
@@ -2949,15 +2836,16 @@ word strata_descriptor_wait(word descriptor, word writing, word until) {
 
 // ---- arenas (10.3) and frozen values (10.4) ----
 
-// `size` bytes, or 0 for an arena with no size: one chunk of that size taken at the start, and an allocation past it panics (10.3).
+// `size` bytes, or 0 for an arena with no size: an allocation past it panics (10.3).
 word strata_arena_begin(word size) {
   Now *n = now();
   if (n->heap->depth >= 250) fail("arenas inside each other too deep");
   Heap *arena = malloc(sizeof *arena);
   size_t words = (size_t)size / 8;
-  heap_start(arena, n->heap, words > 256 ? words + 1 : 256);
-  arena->limit_words = words;
+  heap_start(arena, n->heap);
+  strata_heap_limit(arena->pages, (word)words);
   n->heap = arena;
+  strata_heap = n->heap->pages;
   return (word)arena;
 }
 
@@ -2974,8 +2862,10 @@ word strata_arena_copy(word given, word value, word copy) {
   free(memo.to);
   Heap *inside = n->heap;
   n->heap = arena->outer;
+  strata_heap = n->heap->pages;
   word copied = adopt(&message);
   n->heap = inside;
+  strata_heap = n->heap->pages;
   return copied;
 }
 
@@ -2983,6 +2873,7 @@ word strata_arena_end(word given) {
   Heap *arena = (Heap *)given;
   Now *n = now();
   n->heap = arena->outer;
+  strata_heap = n->heap->pages;
   // nothing outside points into a sealed arena: its blocks, never counted, go all at once
   heap_end(arena, 0);
   free(arena);
