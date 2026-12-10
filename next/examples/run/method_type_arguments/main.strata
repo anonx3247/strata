@@ -1,0 +1,10 @@
+//! A contract's method with type parameters of its own (`Gathered.map[U]`, what a comprehension over a range calls): each call gets the routine for the `U` it binds, from its arguments and its result.
+
+use std.io.Console
+
+fn main(cap console: Console) {
+  words := [f"word {n}" for n in 0..3]
+  numbers := [n * 2 for n in 0..3]
+  tables: []Dict[usize, usize] = [Dict {} for _ in 0..2]
+  console.print(f"{words} {numbers} {tables.len()}")
+}
