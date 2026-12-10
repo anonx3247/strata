@@ -1,7 +1,9 @@
 //! Lowering: a program of stored packages to the mid-level IR. Each function is compiled for the types it is used with; every value is a word; a record, a tuple and a member with contents are blocks whose first word is a tag; an atom is its tag.
 
 use syntax.tree.numbered_path
-use syntax.tree.{Modules, NO_MODULE, 
+use syntax.tree.{
+  Modules,
+  NO_MODULE,
   Extern,
   Module,
   ModulePath,
@@ -262,7 +264,8 @@ use stored.evaluate.{
 }
 use syntax.bounds.Bounds
 use stored.made.with_made_types
-use stored.index.{key_module, 
+use stored.index.{
+  key_module,
   Index,
   ImplEntry,
   derive_text,
@@ -744,7 +747,7 @@ fn pointer_member(mut l: Lowering, shapes: []MemberShape) -> MemberShape? {
       mut l.confused.insert(
         type_key(
           without_names(index: l.index, type_: shape.payload or unknown_type()),
-table: l.index.table,
+          table: l.index.table,
         ),
       )
       None
@@ -3852,7 +3855,9 @@ fn capability_value(
       for candidate in l.index.impls.get(key) or [] {
         match head_key(candidate.target) {
           Some(target) => {
-            if l.index.giving.contains(key_module(index: l.index, key: target).package) {
+            if l.index.giving.contains(
+              key_module(index: l.index, key: target).package,
+            ) {
               for tag in tags_of(index: l.index, type_: candidate.target) {
                 return constant(b: mut f.builder, value: tag)
               }
@@ -4378,7 +4383,10 @@ fn has_impl(l: Lowering, implemented: Id, subject: Expression) -> Bool {
       actual: subject,
       mut found,
     )
-    if type_key(substituted(bindings: found, type_: candidate.target), table: l.index.table)
+    if type_key(
+      substituted(bindings: found, type_: candidate.target),
+      table: l.index.table,
+    )
       == type_key(subject, table: l.index.table) {
       return true
     }
@@ -4406,7 +4414,10 @@ fn method_target(
       actual: subject,
       mut found,
     )
-    if type_key(substituted(bindings: found, type_: candidate.target), table: l.index.table)
+    if type_key(
+      substituted(bindings: found, type_: candidate.target),
+      table: l.index.table,
+    )
       == type_key(subject, table: l.index.table)
       && conditions_allow(l, top: candidate.home.top, values: found) {
       match candidate.methods.get(name) {
@@ -4729,9 +4740,7 @@ fn lower_refinement_instance(mut l: Lowering, instance: Instance) {
       set_kind(b: mut f.builder, value: 0, kind: kind_read(mut l, type_: value))
       named := Expression {
         type_: None,
-        form: Global {
-          key: instance.home.top.id,
-        },
+        form: Global { key: instance.home.top.id },
       }
       subject := if instance.arguments.len() == 0 {
         named
@@ -6526,7 +6535,10 @@ fn lower_global(
     },
     None => {
       key_table := l.index.table
-      report(mut l, message: f"nothing defines {key_text(key, table: key_table)}")
+      report(
+        mut l,
+        message: f"nothing defines {key_text(key, table: key_table)}",
+      )
       constant(b: mut f.builder, value: 0)
     },
   }
@@ -6933,7 +6945,9 @@ fn copy_routine(mut l: Lowering, release: String) -> String {
         stem: "strata$copy",
         subject,
         kind: CopyInstance { subject },
-        key_name: Some((key: Id) -> f"{module_text(key_module(index, key))}.{name_of(index, key)}#{key.id}"),
+        key_name: Some(
+          key -> f"{module_text(key_module(index, key))}.{name_of(index, key)}#{key.id}",
+        ),
       )
     },
     None => {
@@ -6983,7 +6997,9 @@ fn walk_routine(mut l: Lowering, release: String, walk: Walk) -> String {
         stem,
         subject,
         kind: WalkInstance { subject, walk },
-        key_name: Some((key: Id) -> f"{module_text(key_module(index, key))}.{name_of(index, key)}#{key.id}"),
+        key_name: Some(
+          key -> f"{module_text(key_module(index, key))}.{name_of(index, key)}#{key.id}",
+        ),
       )
     },
     None => {
@@ -8102,7 +8118,10 @@ fn build_construct(
     },
     None => {
       key_table := l.index.table
-      report(mut l, message: f"nothing defines {key_text(named, table: key_table)}")
+      report(
+        mut l,
+        message: f"nothing defines {key_text(named, table: key_table)}",
+      )
     },
   }
   payload := payload_type(
@@ -8519,7 +8538,9 @@ fn lower_call(
           routine := request(
             mut l,
             instance: Instance {
-              name: "strata$dynamic<" + key_text(method, table: key_table) + ">",
+              name: "strata$dynamic<"
+                + key_text(method, table: key_table)
+                + ">",
               home,
               arguments: [],
               kind: DynamicInstance { implemented, method: name },
@@ -9680,14 +9701,20 @@ fn lower_member_match(
       None => {},
     }
     named_member := match arm.pattern.form {
-      NamedPattern { .. } => type_key(concrete(l, type_: arm.pattern.type_), table: l.index.table)
+      NamedPattern { .. } => type_key(
+        concrete(l, type_: arm.pattern.type_),
+        table: l.index.table,
+      )
         == wanted,
       _ => false,
     }
     taken := chosen is None
       && (named_member
         || match arm.pattern.form {
-          TypeTest { tested, .. } => type_key(concrete(l, type_: tested), table: l.index.table)
+          TypeTest { tested, .. } => type_key(
+            concrete(l, type_: tested),
+            table: l.index.table,
+          )
             == wanted,
           Wildcard => true,
           _ => false,
@@ -10037,7 +10064,10 @@ fn lower_pattern(
     TypeTest { tested, binding } => {
       tags := tags_of(index: l.index, type_: concrete(l, type_: tested))
       if tags.len() == 0 {
-        tested_type := type_key(concrete(l, type_: tested), table: l.index.table)
+        tested_type := type_key(
+          concrete(l, type_: tested),
+          table: l.index.table,
+        )
         report(
           mut l,
           message: f"a test for the type {tested_type}, whose values hold no tag",
@@ -11126,10 +11156,7 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
       },
       None => match instance.home.top.form {
         Extern { blocking_, parameters, result: declared, symbol: given, .. } => {
-          symbol := given or name_of(
-            index: l.index,
-            key: instance.home.top.id,
-          )
+          symbol := given or name_of(index: l.index, key: instance.home.top.id)
           result := if instance.home.module.package == "core" {
             mut values: []ValueIndex = []
             for index in 0..parameters.len() {
@@ -11453,10 +11480,7 @@ fn member_shapes(l: Lowering, type_: Expression, mut found: []MemberShape) {
                         }
                       },
                       Atom { id } => {
-                        match entry_of(
-                          index: l.index,
-                          key: id,
-                        ) {
+                        match entry_of(index: l.index, key: id) {
                           Some(found_) => match found_ {
                             AtomEntry { tag: member_tag } => {
                               mut found.push(
@@ -11465,10 +11489,7 @@ fn member_shapes(l: Lowering, type_: Expression, mut found: []MemberShape) {
                                   tag: member_tag,
                                   payload: None,
                                   held: InBlock,
-                                  name: name_of(
-                                    index: l.index,
-                                    key: id,
-                                  ),
+                                  name: name_of(index: l.index, key: id),
                                   fields: [],
                                 },
                               )
@@ -12912,7 +12933,10 @@ fn lower_indexed(
   for name in ["retain", "release", "held_once", "owned_of", "lent"] {
     match core_key(index: l.index, module: "runtime", name) {
       Some(found) => {
-        mut l.count_operations.insert(key: key_text(found, table: l.index.table), value: name)
+        mut l.count_operations.insert(
+          key: key_text(found, table: l.index.table),
+          value: name,
+        )
       },
       None => {},
     }
@@ -13101,7 +13125,10 @@ fn lower_tests_indexed(
   for name in ["retain", "release", "held_once", "owned_of"] {
     match core_key(index: l.index, module: "runtime", name) {
       Some(found) => {
-        mut l.count_operations.insert(key: key_text(found, table: l.index.table), value: name)
+        mut l.count_operations.insert(
+          key: key_text(found, table: l.index.table),
+          value: name,
+        )
       },
       None => {},
     }
