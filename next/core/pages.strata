@@ -45,8 +45,11 @@ let POOL_KEPT_PAGES: s64 = 256
 /// The empty pages a heap keeps before it gives them to the shared pool.
 let HEAP_KEPT_PAGES: s64 = 16
 
-/// A page's descriptor, its first 16 words: the size class (-1 a run of pages, -2 a run mapped on its own).
+/// A page's descriptor, its first 16 words: the size class (-1 a run of pages, -2 a run mapped on its own, `PACKED_CLASS` a page of packed blocks).
 let PAGE_CLASS: s64 = 0
+
+/// The class of a page whose blocks of any size are bumped one after the other and never reused: it goes back once none is live.
+let PACKED_CLASS: s64 = -3
 
 /// The words of each slot.
 let PAGE_STRIDE: s64 = 1
@@ -120,6 +123,9 @@ let HEAP_EMPTY_COUNT: s64 = 11
 let HEAP_FULL: s64 = 12
 
 let HEAP_RUNS: s64 = 13
+
+/// The page packed blocks are bumped into (`packed_slot`), 0 before the first.
+let HEAP_PACKED: s64 = 14
 
 /// The first of the lists of pages with slots left, one for each class.
 let HEAP_AVAILABLE: s64 = 16
@@ -509,6 +515,7 @@ fn list_remove(
 pub fn allocate_in(
   heap: s64 where it != 0, // ---- allocating ----
   words: s64 where it >= 0,
+  packed: Bool,
 ) -> s64 where it != 0 && it < MEMORY_BOUND {
   size: s64 = if words < 1 {
     1
@@ -524,7 +531,9 @@ pub fn allocate_in(
       _ := runtime_panic(word_of("an arena allocated past its size"))
     }
   }
-  slot := if total <= SMALL_LIMIT_WORDS {
+  slot := if total <= SMALL_LIMIT_WORDS && packed {
+    packed_slot(heap, total)
+  } else if total <= SMALL_LIMIT_WORDS {
     small_slot(heap, total)
   } else {
     run_slot(heap, total)
@@ -614,6 +623,45 @@ fn small_slot(
     }
   }
   0
+}
+
+/// A zeroed slot of `total` words bumped in the heap's packed page; when it has no room, a new one, the old one given back if none of its blocks is live.
+fn packed_slot(
+  heap: s64 where it != 0,
+  total: s64 where 3 <= it <= SMALL_LIMIT_WORDS,
+) -> s64 where it != 0 {
+  mut page := get(address: heap, offset: HEAP_PACKED)
+  if page == 0
+    || get(address: page, offset: PAGE_BUMP) + total * 8 > page + PAGE_BYTES {
+    if page != 0 && get(address: page, offset: PAGE_LIVE) == 0 {
+      list_remove(heap, offset: HEAP_FULL, page)
+      page_emptied(heap, page)
+    }
+    page = page_for_class(heap, class: PACKED_CLASS, stride: 0)
+    list_push(heap, offset: HEAP_FULL, page)
+    put(address: heap, offset: HEAP_PACKED, value: page)
+  }
+  bump := get(address: page, offset: PAGE_BUMP)
+  put(address: page, offset: PAGE_BUMP, value: bump + total * 8)
+  if get(address: page, offset: PAGE_FRESH) == 0 {
+    zero_words(address: bump, count: total)
+  }
+  put(
+    address: page,
+    offset: PAGE_LIVE,
+    value: get(address: page, offset: PAGE_LIVE) + 1,
+  )
+  bump
+}
+
+/// A packed block freed: its page goes back once none of its blocks is live and the heap bumps in another.
+fn packed_freed(heap, page: s64 where it != 0) {
+  live := get(address: page, offset: PAGE_LIVE) - 1
+  put(address: page, offset: PAGE_LIVE, value: live)
+  if live == 0 && get(address: heap, offset: HEAP_PACKED) != page {
+    list_remove(heap, offset: HEAP_FULL, page)
+    page_emptied(heap, page)
+  }
 }
 
 /// A page for a class, its descriptor written: one of the heap's empty pages, else one from the pool or the region.
@@ -735,7 +783,12 @@ pub fn free_from(
     }
     return
   }
-  if get(address: page, offset: PAGE_CLASS) < 0 {
+  class := get(address: page, offset: PAGE_CLASS)
+  if class == PACKED_CLASS {
+    packed_freed(heap: owner, page)
+    return
+  }
+  if class < 0 {
     list_remove(heap: owner, offset: HEAP_RUNS, page)
     put(
       address: owner,
@@ -863,15 +916,15 @@ pub fn strata_allocate(words: s64) -> s64 {
   if heap == 0 || words < 0 {
     _ := runtime_panic(word_of("allocating with no heap"))
   }
-  allocate_in(heap, words)
+  allocate_in(heap, words, packed: false)
 }
 
-/// `words` zeroed words, held once, in `heap`: a copy for a message.
+/// `words` zeroed words, held once, in `heap`, packed after the last ones: a copy for a message.
 pub fn strata_allocate_in(heap, words: s64) -> s64 {
   if heap == 0 || words < 0 {
     _ := runtime_panic(word_of("allocating with no heap"))
   }
-  allocate_in(heap, words)
+  allocate_in(heap, words, packed: true)
 }
 
 /// Gives back a block nothing holds.
