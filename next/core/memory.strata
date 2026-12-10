@@ -180,7 +180,7 @@ impl[T] Weak[T] {
 law snapshot_after_mutate[T: Eq](held: Ref[T], replacement: T)
   holds {
     mut changed := held
-    _ := mut changed.mutate((mut value) -> {
+    _ := mut changed.mutate(mut value -> {
       value = replacement
     })
     changed.snapshot() == replacement

@@ -1276,7 +1276,7 @@ fn lambda_form(
         ),
       )
     }
-    if item.parameter.mode != Plain {
+    if item.parameter.mode == Capability {
       bare = false
     }
     body_start = item.start + size(ParameterNode(item.parameter))
