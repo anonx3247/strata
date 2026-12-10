@@ -243,11 +243,12 @@ fn object_of(
   match process.run(
     program: opt,
     arguments: [
-      "-passes=" + if optimized {
-        "default<O2>"
-      } else {
-        always_on_passes()
-      },
+      "-passes="
+        + if optimized {
+          "default<O2>"
+        } else {
+          always_on_passes()
+        },
       f"-inline-threshold={inline_limit()}",
       "-o",
       passed,
