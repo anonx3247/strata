@@ -7,7 +7,7 @@ use std.fs.Files
 use syntax.program.{Package, Report, Unplaced}
 use storage.files.SourceModule
 use storage.store.read_files
-use package.loading.{Loaded, load_files}
+use package.loading.{Loaded, Parsed, load_parsed, parsed_files}
 
 /// A package loaded from its text as it is now, and each conflict git left
 /// in a module's text, as `check` lists it.
@@ -21,10 +21,33 @@ pub fn load_current(
   numbering: Modules? = None,
   cap disk: Files,
 ) -> Current ! []Report {
+  load_read(
+    parsed: read_current(folder, name, cap disk)!,
+    dependencies,
+    numbering,
+  )
+}
+
+/// The package in `folder` read and parsed: what `load_current` does before
+/// it needs the dependencies.
+pub fn read_current(
+  folder: String,
+  name: String?,
+  cap disk: Files,
+) -> Parsed ! []Report {
   files := read_files(folder, name, cap disk) except problem {
     return Err([Unplaced { message: problem }])
   }
-  loaded := load_files(files, dependencies, numbering)!
+  parsed_files(files)
+}
+
+/// `load_current` from the package read already (`read_current`).
+pub fn load_read(
+  parsed: Parsed,
+  dependencies: []Package,
+  numbering: Modules? = None,
+) -> Current ! []Report {
+  loaded := load_parsed(parsed, dependencies, numbering)!
   Current { loaded, conflicts: loaded.conflicts }
 }
 

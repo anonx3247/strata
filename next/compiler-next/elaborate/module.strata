@@ -120,6 +120,7 @@ use elaborate.state.{
   ImportedEntry,
   ModuleAlias,
   new_state,
+  begin_definition,
   is_snake_case,
   is_upper_camel,
   to_snake_case,
@@ -128,6 +129,7 @@ use elaborate.state.{
 use elaborate.declare.{Declared, interface, whole, bodies}
 use elaborate.constants.constant_problems
 use stored.index.build_index
+use parallel.spread.{spread, shared_across}
 
 /// A module being elaborated: its text's tree, its state, the id of each of
 /// its definitions, and what its interfaces gave.
@@ -143,6 +145,10 @@ type Work = {
   imports: []Import,
   type_: []Declared?,
   module: Module,
+  /// Once finished: the modules it refers to by key (`referenced_modules`).
+  referenced: []ModulePath,
+  /// Once finished: its functions that only build a value (`builders_of`).
+  builders: []Problem,
 }
 
 /// Elaborates core, then a package against it: core's stored modules and the
@@ -267,70 +273,33 @@ pub fn elaborate_package(
       )
     }
   }
-  mut first: []Work = []
+  mut writtens: []WrittenModule = []
+  mut bare: []Work = []
   for work in works {
-    mut first.push(
-      declare_module(work, seen: opening, core, expressions: false),
-    )
+    mut writtens.push(work.written)
+    mut bare.push(Work { ...work, written: no_module() })
   }
-  mut unread: []Problem = []
-  mut first_world := read_works(base, works: first, problems: mut unread)
-  first_keys := first_world.types.keys()
-  record_held_types(mut first_world, keys: first_keys)
-  if is_core {
-    core = find_builtin_keys(first_world)
-  }
-  record_capability_types(mut first_world, capability: core.capability)
-  mut second := declare_all(works: first, seen: first_world, core)
-  if defines_type_function(world: first_world, package: written.name) {
-    mut unread_early: []Problem = []
-    early_world := read_works(base, works: second, problems: mut unread_early)
-    mut early: []PackageModule = []
-    for work in second {
-      finished_early := finish_module(work, seen: early_world, core)
-      mut early.push(
-        PackageModule {
-          path: work.path,
-          module_id: work.module_id,
-          module: finished_early.module,
-        },
-      )
-    }
-    first_world.index = Some(
-      build_index(
-        dependencies + [Package { name: written.name, modules: early }],
-      ),
-    )
-    second = declare_all(works: first, seen: first_world, core)
-  } else if applies_type_functions(world: first_world) {
-    first_world.index = Some(build_index(dependencies))
-  }
-  mut unread_second: []Problem = []
-  mut second_world := read_works(
-    base,
-    works: second,
-    problems: mut unread_second,
+  passed: Passed = shared_across(
+    shared: writtens,
+    context: Passes {
+      works: bare,
+      opening,
+      base,
+      core,
+      is_core,
+      dependencies,
+      package_name: written.name,
+    },
+    body: passes,
   )
-  if is_core {
-    core = find_builtin_keys(second_world)
-    for missing in core.missing {
-      mut problems.push(
-        Problem {
-          module: numbered_path(package: "core", path: []),
-          position: 0,
-          message: f"core has no `{missing}`, which the compiler needs",
-        },
-      )
-    }
+  for found in passed.problems {
+    mut problems.push(found)
   }
-  record_capability_types(mut second_world, capability: core.capability)
-  second_world.index = first_world.index
-  mut varied_world := second_world
-  with_variance := with_variances(world: mut varied_world, core, works: second)
-  mut finished: []Work = []
-  for work in with_variance {
-    mut finished.push(finish_module(work, seen: varied_world, core))
-  }
+  core = passed.core
+  unread := passed.unread
+  unread_second := passed.unread_second
+  varied_world := passed.world
+  finished := rejoined(carried: passed.finished, writtens)
   for work in finished {
     for found in work.opened_problems {
       mut problems.push(found)
@@ -347,12 +316,7 @@ pub fn elaborate_package(
   ) {
     mut problems.push(found)
   }
-  for found in folder_cycles(
-    written,
-    known,
-    works: finished,
-    table: base.table,
-  ) {
+  for found in folder_cycles(written, known, works: finished) {
     mut problems.push(found)
   }
   if problems.len() == 0 {
@@ -384,13 +348,266 @@ pub fn elaborate_package(
   Package { name: written.name, modules }
 }
 
-/// Each module's interfaces declared against `seen`, their expressions elaborated.
-fn declare_all(works: []Work, seen: World, core: CoreKeys) -> []Work {
-  mut declared: []Work = []
-  for work in works {
-    mut declared.push(declare_module(work, seen, core, expressions: true))
+/// What the passes over a package's modules start from (`passes`).
+type Passes = {
+  works: []Work,
+  opening: World,
+  base: World,
+  core: CoreKeys,
+  is_core: Bool,
+  dependencies: []Package,
+  package_name: String,
+}
+
+/// What the passes give: each module finished, the world they were finished
+/// against, core's keys, the problems found reading the works at each pass,
+/// and those found on the way.
+type Passed = {
+  finished: []Work,
+  world: World,
+  core: CoreKeys,
+  unread: []Problem,
+  unread_second: []Problem,
+  problems: []Problem,
+}
+
+/// The passes over a package's modules, each spread over them: interfaces
+/// declared, their expressions elaborated, then their bodies; `writtens`
+/// holds each module's written tree at its position, shared once with the
+/// tasks of every pass.
+fn passes(writtens: []WrittenModule, given: Passes) -> Passed {
+  base := given.base
+  is_core := given.is_core
+  dependencies := given.dependencies
+  package_name := given.package_name
+  mut core := given.core
+  mut found_problems: []Problem = []
+  first := declare_all(
+    works: given.works,
+    writtens,
+    seen: given.opening,
+    core,
+    expressions: false,
+  )
+  mut unread: []Problem = []
+  mut first_world := read_works(base, works: first, problems: mut unread)
+  first_keys := first_world.types.keys()
+  record_held_types(mut first_world, keys: first_keys)
+  if is_core {
+    core = find_builtin_keys(first_world)
   }
-  declared
+  record_capability_types(mut first_world, capability: core.capability)
+  mut second := declare_all(
+    works: first,
+    writtens,
+    seen: first_world,
+    core,
+    expressions: true,
+  )
+  if defines_type_function(world: first_world, package: package_name) {
+    mut unread_early: []Problem = []
+    early_world := read_works(base, works: second, problems: mut unread_early)
+    mut early: []PackageModule = []
+    for finished_early in finish_all(
+      works: second,
+      writtens,
+      seen: early_world,
+      core,
+    ) {
+      mut early.push(
+        PackageModule {
+          path: finished_early.path,
+          module_id: finished_early.module_id,
+          module: finished_early.module,
+        },
+      )
+    }
+    first_world.index = Some(
+      build_index(
+        dependencies + [Package { name: package_name, modules: early }],
+      ),
+    )
+    second = declare_all(
+      works: first,
+      writtens,
+      seen: first_world,
+      core,
+      expressions: true,
+    )
+  } else if applies_type_functions(world: first_world) {
+    first_world.index = Some(build_index(dependencies))
+  }
+  mut unread_second: []Problem = []
+  mut second_world := read_works(
+    base,
+    works: second,
+    problems: mut unread_second,
+  )
+  if is_core {
+    core = find_builtin_keys(second_world)
+    for missing in core.missing {
+      mut found_problems.push(
+        Problem {
+          module: numbered_path(package: "core", path: []),
+          position: 0,
+          message: f"core has no `{missing}`, which the compiler needs",
+        },
+      )
+    }
+  }
+  record_capability_types(mut second_world, capability: core.capability)
+  second_world.index = first_world.index
+  mut varied_world := second_world
+  with_variance := with_variances(world: mut varied_world, core, works: second)
+  finished := finish_all(
+    works: with_variance,
+    writtens,
+    seen: varied_world,
+    core,
+  )
+  Passed {
+    finished,
+    world: varied_world,
+    core,
+    unread,
+    unread_second,
+    problems: found_problems,
+  }
+}
+
+/// Each module's interfaces declared against `seen`, their expressions
+/// elaborated when `expressions`: the modules apart, spread over the
+/// carriers, in their order, each with its written tree from `writtens`.
+fn declare_all(
+  works: []Work,
+  writtens: []WrittenModule,
+  seen: World,
+  core: CoreKeys,
+  expressions: Bool,
+) -> []Work {
+  spread(
+    context: Against { writtens, seen, core, expressions },
+    items: works,
+    work: declared_apart,
+  )
+}
+
+/// Each module's bodies elaborated against `seen`: the modules apart,
+/// spread over the carriers, in their order, each with its written tree from
+/// `writtens`.
+fn finish_all(
+  works: []Work,
+  writtens: []WrittenModule,
+  seen: World,
+  core: CoreKeys,
+) -> []Work {
+  spread(
+    context: Against { writtens, seen, core, expressions: true },
+    items: works,
+    work: finished_apart,
+  )
+}
+
+/// What a module elaborated apart reads besides its own work: each module's
+/// written tree by position, the world, core's keys, and whether interfaces'
+/// expressions are elaborated.
+type Against = {
+  writtens: []WrittenModule,
+  seen: World,
+  core: CoreKeys,
+  expressions: Bool,
+}
+
+/// `declare_module` as a task of `declare_all` runs it.
+fn declared_apart(against: Against, at: usize, work: Work) -> Work {
+  carried(
+    declare_module(
+      work: Work { ...work, written: written_at(against, at) },
+      seen: against.seen,
+      core: against.core,
+      expressions: against.expressions,
+    ),
+  )
+}
+
+/// `finish_module` as a task of `finish_all` runs it.
+fn finished_apart(against: Against, at: usize, work: Work) -> Work {
+  mut state := work.state
+  (prelude, _) := prelude_of(world: against.seen, path: work.path)
+  state.module_scope.prelude = prelude
+  finished := finish_module(
+    work: Work { ...work, written: written_at(against, at), state },
+    seen: against.seen,
+    core: against.core,
+  )
+  carried(
+    Work {
+      ...finished,
+      referenced: referenced_modules(
+        finished.module,
+        table: against.seen.table,
+      ),
+      builders: builders_of(world: against.seen, work: finished),
+    },
+  )
+}
+
+/// The problems of a finished module's functions that only build a value
+/// from their parameters (SPEC.md 6.4), in its definitions' order.
+fn builders_of(world: World, work: Work) -> []Problem {
+  works := [work]
+  mut problems: []Problem = []
+  for definition in work.module.definitions {
+    for function in callable_functions(definition) {
+      match only_builds(world, top: definition, function) {
+        Some(literal) => {
+          name := world.names.get(function.id) or "?"
+          mut problems.push(
+            Problem {
+              module: work.path,
+              position: position_of(works, path: work.path, id: definition.id),
+              message: f"`{name}` only builds a value from its parameters, passed as they are: write `{literal_text(world, literal)}` where it is called (`fix` does it)",
+              kind: OnlyBuildsValue { function: function.id },
+            },
+          )
+        },
+        None => (),
+      }
+    }
+  }
+  problems
+}
+
+/// The written tree of the module at position `at`.
+fn written_at(against: Against, at: usize) -> WrittenModule {
+  against.writtens.get(at) or no_module()
+}
+
+/// A written module with nothing in it.
+fn no_module() -> WrittenModule {
+  WrittenModule { doc: [], imports: [], definitions: [] }
+}
+
+/// A work as a task gives it back: without the world it was elaborated
+/// against and its written module, which the root task holds already.
+fn carried(_work: Work) -> Work {
+  mut state := _work.state
+  definition := state.definition
+  begin_definition(mut state, id: definition)
+  state.world = empty_world()
+  state.module_scope.prelude = Dict {}
+  Work { ..._work, written: no_module(), state }
+}
+
+/// Works given back by tasks (`carried`), each with the written tree at its
+/// position again.
+fn rejoined(carried: []Work, writtens: []WrittenModule) -> []Work
+  requires carried.len() == writtens.len() {
+  mut joined: []Work = []
+  for (back, written) in carried.zip(writtens) {
+    mut joined.push(Work { ...back, written })
+  }
+  joined
 }
 
 /// Whether the package defines a type function (SPEC.md 6.7): its uses are applied once its definition, and the functions it calls, are elaborated.
@@ -474,7 +691,6 @@ fn folder_cycles(
   written: WrittenPackage,
   known: []ModulePath,
   works: []Work,
-  table: Modules,
 ) -> []Problem {
   mut edges: []FolderEdge = []
   for work in works {
@@ -500,7 +716,7 @@ fn folder_cycles(
     for reached in work.state.module_scope.reached {
       mut targets.push(reached)
     }
-    for referenced in referenced_modules(work.module, table) {
+    for referenced in work.referenced {
       mut targets.push((referenced, 0))
     }
     for (target, position) in targets {
@@ -1095,6 +1311,8 @@ fn open_module(
       docs: Dict {},
       comments: Dict {},
     },
+    referenced: [],
+    builders: [],
   }
 }
 
@@ -1720,28 +1938,7 @@ fn package_problems(
     return problems
   }
   for work in works {
-    for definition in work.module.definitions {
-      for function in callable_functions(definition) {
-        match only_builds(world, top: definition, function) {
-          Some(literal) => {
-            name := world.names.get(function.id) or "?"
-            mut problems.push(
-              Problem {
-                module: work.path,
-                position: position_of(
-                  works,
-                  path: work.path,
-                  id: definition.id,
-                ),
-                message: f"`{name}` only builds a value from its parameters, passed as they are: write `{literal_text(world, literal)}` where it is called (`fix` does it)",
-                kind: OnlyBuildsValue { function: function.id },
-              },
-            )
-          },
-          None => (),
-        }
-      }
-    }
+    problems += work.builders
   }
   for work in works {
     for name in (world.module_names.get(work.path) or { Dict {} }).keys() {
@@ -2507,3 +2704,46 @@ pub fn unused_members(stored: Package) -> []String {
   }
   lines
 }
+
+/// How the modules are spread over the carriers changes nothing: each module's bodies are those `finished_apart` gives it alone.
+law finish_all_is_per_module(
+  works: []Work,
+  writtens: []WrittenModule,
+  seen: World,
+  core: CoreKeys,
+  at: usize,
+)
+  requires at < works.len()
+  holds finish_all(works, writtens, seen, core).get(at)
+    == match works.get(at) {
+      Some(work) => Some(
+        finished_apart(
+          against: Against { writtens, seen, core, expressions: true },
+          at,
+          work,
+        ),
+      ),
+      None => None,
+    }
+
+/// How the modules are spread over the carriers changes nothing: each module's interfaces are those `declared_apart` gives it alone.
+law declare_all_is_per_module(
+  works: []Work,
+  writtens: []WrittenModule,
+  seen: World,
+  core: CoreKeys,
+  expressions: Bool,
+  at: usize,
+)
+  requires at < works.len()
+  holds declare_all(works, writtens, seen, core, expressions).get(at)
+    == match works.get(at) {
+      Some(work) => Some(
+        declared_apart(
+          against: Against { writtens, seen, core, expressions },
+          at,
+          work,
+        ),
+      ),
+      None => None,
+    }

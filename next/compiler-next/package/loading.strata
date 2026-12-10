@@ -25,6 +25,7 @@ use syntax.written.WrittenModule
 use elaborate.elaborate_package
 use storage.renumber.{kept_ids, renumbered}
 use storage.store.PackageFiles
+use parallel.spread.spread
 
 /// A package as its commands use it: its files, every module as elaborated,
 /// the text modules for the places of their problems, and the conflicts git
@@ -39,6 +40,13 @@ pub type Loaded = {
 /// A package's texts parsed, with the conflicts git left in them.
 pub type ReadPackage = { pub written: WrittenPackage, pub conflicts: []Report }
 
+/// A package's files and their texts parsed, before it is elaborated.
+pub type Parsed = {
+  pub files: PackageFiles,
+  pub source: SourcePackage,
+  pub read: ReadPackage,
+}
+
 /// A package from its files read: each module's ids are elaboration's,
 /// numbered within the module in the order its definitions and the names
 /// inside them are met (SPEC.md 3.1).
@@ -47,10 +55,25 @@ pub fn load_files(
   dependencies: []Package,
   numbering: Modules? = None,
 ) -> Loaded ! []Report {
+  load_parsed(parsed: parsed_files(files)!, dependencies, numbering)
+}
+
+/// A package's files with their texts parsed, or the problems found.
+pub fn parsed_files(files: PackageFiles) -> Parsed ! []Report {
   source := SourcePackage { name: files.name, modules: files.texts }
   read := written_package(source)!
+  Parsed { files, source, read }
+}
+
+/// `load_files` from a package parsed already (`parsed_files`).
+pub fn load_parsed(
+  parsed: Parsed,
+  dependencies: []Package,
+  numbering: Modules? = None,
+) -> Loaded ! []Report {
+  source := parsed.source
   elaborated := elaborate_among(
-    written: read.written,
+    written: parsed.read.written,
     stored: [],
     dependencies,
     numbering,
@@ -61,7 +84,12 @@ pub fn load_files(
     }
     return messages
   }
-  Loaded { files, package: elaborated, source, conflicts: read.conflicts }
+  Loaded {
+    files: parsed.files,
+    package: elaborated,
+    source,
+    conflicts: parsed.read.conflicts,
+  }
 }
 
 /// The folder a module's file sits in, among the modules of its package: its
@@ -90,33 +118,26 @@ pub fn paths_of(_modules: []PackageModule) -> []ModulePath {
 }
 
 /// A package's texts lexed, each once, and parsed, or the problems found,
-/// each at its place.
+/// each at its place. The modules are read apart, spread over the carriers;
+/// problems and conflicts come in the modules' order.
 pub fn written_package(_source: SourcePackage) -> ReadPackage ! []Report {
+  read: []ReadModule = spread(
+    context: (),
+    items: _source.modules,
+    work: read_module_text,
+  )
   mut messages: []Report = []
   mut modules: []WrittenPackageModule = []
   mut conflicts: []Report = []
-  for module in _source.modules {
-    tokens := lex(module.text) except found {
-      mut messages.push(
-        located(module, position: found.position, message: found.message),
-      )
-      continue
+  for (one, source) in read.zip(_source.modules) {
+    for found in one.conflicts {
+      mut conflicts.push(found)
     }
-    for place in conflicts_of(tokens, source: module.text) {
-      mut conflicts.push(conflict_lines(file: module.file, place))
-    }
-    match parsed_module(tokens, source: module.text) {
+    match one.outcome {
       Ok(written) => mut modules.push(
-        WrittenPackageModule {
-          path: module.path,
-          folder: module.folder,
-          text: module.text,
-          module: written,
-        },
+        WrittenPackageModule { ...written, text: source.text },
       ),
-      Err(found) => mut messages.push(
-        located(module, position: found.position, message: found.message),
-      ),
+      Err(found) => mut messages.push(found),
     }
   }
   if messages.len() > 0 {
@@ -126,6 +147,46 @@ pub fn written_package(_source: SourcePackage) -> ReadPackage ! []Report {
     written: WrittenPackage { name: _source.name, modules },
     conflicts,
   }
+}
+
+/// A module's text read alone: the conflicts git left in it, and the module
+/// parsed or the problem at its place.
+pub type ReadModule = {
+  pub conflicts: []Report,
+  pub outcome: WrittenPackageModule ! Report,
+}
+
+/// One module's text lexed once and parsed (`written_package`'s work); its
+/// text is left out, which `written_package` holds already.
+fn read_module_text(
+  nothing: (),
+  at: usize,
+  module: SourceModule,
+) -> ReadModule {
+  tokens := lex(module.text) except found {
+    return ReadModule {
+      conflicts: [],
+      outcome: located(module, position: found.position, message: found.message),
+    }
+  }
+  mut conflicts: []Report = []
+  for place in conflicts_of(tokens, source: module.text) {
+    mut conflicts.push(conflict_lines(file: module.file, place))
+  }
+  outcome := match parsed_module(tokens, source: module.text) {
+    Ok(written) => Ok(
+      WrittenPackageModule {
+        path: module.path,
+        folder: module.folder,
+        text: "",
+        module: written,
+      },
+    ),
+    Err(found) => Err(
+      located(module, position: found.position, message: found.message),
+    ),
+  }
+  ReadModule { conflicts, outcome }
 }
 
 /// A module's text lexed and parsed, or the first problem, at its offset.
