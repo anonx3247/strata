@@ -1,0 +1,30 @@
+//! An `Owned` lent where its value is expected (SPEC.md 10.7): `shown` borrows it and keeps nothing, so it takes it with no mark; `remembered` keeps its parameter, so it is given the value with `move`.
+
+use std.io.Console
+
+fn shown(_numbers: []Int) -> String {
+  copy := _numbers
+  f"{copy.len()} numbers, the last {copy.last() or 0}"
+}
+
+fn remembered(_numbers: []Int, mut seen: [][]Int) {
+  mut seen.push(_numbers)
+}
+
+fn main(cap console: Console) {
+  mut seen: [][]Int = []
+  for size in [3, 5, 8] {
+    mut numbers: []Int = []
+    for number in 0..size {
+      mut numbers.push(number * number)
+    }
+    held := owned(numbers)
+    console.print(shown(held))
+    remembered(move held, mut seen)
+  }
+  mut total: usize = 0
+  for each in seen {
+    total += each.len()
+  }
+  console.print(f"{seen.len()} lists kept, {total} numbers")
+}

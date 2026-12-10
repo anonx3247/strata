@@ -1,0 +1,9 @@
+// expect: `forward` keeps its parameter `buffer` (it stores, sends, returns or moves it): write `move buffer` to give `buffer` away
+fn forward(results: Sender[Owned[List[Int]]], buffer: Owned[List[Int]]) {
+  _ := results.send(move buffer)
+}
+
+fn f(results: Sender[Owned[List[Int]]]) {
+  buffer := owned([1, 2])
+  forward(results, buffer)
+}

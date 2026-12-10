@@ -1,0 +1,15 @@
+// expect: `buffer` was moved: it can't be used after its `move`
+fn kept(_numbers: List[Int], mut all: List[List[Int]]) {
+  mut all.push(_numbers)
+}
+
+fn total(_numbers: List[Int]) -> usize {
+  _numbers.len()
+}
+
+fn f() -> usize {
+  mut all: List[List[Int]] = []
+  buffer := owned([1, 2])
+  kept(move buffer, mut all)
+  total(buffer)
+}

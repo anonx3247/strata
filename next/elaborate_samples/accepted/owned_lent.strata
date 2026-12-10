@@ -1,0 +1,21 @@
+//! An `Owned` lent where its value is expected, to a function that keeps nothing (SPEC.md 10.7); given with `move` to one that keeps it.
+
+fn total(_numbers: List[Int]) -> Int {
+  all := _numbers
+  mut sum := 0
+  for number in all {
+    sum += number
+  }
+  sum
+}
+
+fn forward(results: Sender[Owned[List[Int]]], buffer: Owned[List[Int]]) {
+  _ := results.send(move buffer)
+}
+
+fn sent(results: Sender[Owned[List[Int]]]) -> Int {
+  buffer := owned([1, 2, 3])
+  sum := total(buffer)
+  forward(results, move buffer)
+  sum
+}
