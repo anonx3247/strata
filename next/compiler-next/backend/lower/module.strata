@@ -1170,8 +1170,10 @@ fn lower_packed(
 }
 
 /// How many words a list's buffer holds an item of a type in (core's `item_words`): two for an option held in place as a pair (`pair_option`), else one.
-fn item_words_of(l: Lowering, item: Expression) -> usize
-  ensures it == 1 || it == 2 {
+fn item_words_of(
+  l: Lowering,
+  item: Expression,
+) -> usize where it == 1 || it == 2 {
   if pair_option(l, type_: item) is Some(_) {
     2
   } else {

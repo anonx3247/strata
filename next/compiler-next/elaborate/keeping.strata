@@ -63,7 +63,7 @@ pub type Keeping = {
   pub judging: Set[Id],
   pub retaining: Set[
     Id,
-  ], // core's `runtime.retain`: a holder of its argument, written by hand
+  ], // core's `runtime.retain` and `collections.item_store`: holders of their arguments, written by hand
 }
 
 /// The functions these packages define, none judged yet.
@@ -73,9 +73,11 @@ pub fn keeping_of(world: World, packages: []Package) -> Keeping {
   for package in packages {
     for module in package.modules {
       for definition in module.module.definitions {
+        name := module.module.names.get(definition.id)
         if module.path.package == "core"
-          && module.path.path == ["runtime"]
-          && module.module.names.get(definition.id) == Some("retain") {
+          && (module.path.path == ["runtime"] && name == Some("retain")
+            || module.path.path == ["collections"]
+              && name == Some("item_store")) {
           mut retaining.insert(definition.id)
         }
         match definition.form {
