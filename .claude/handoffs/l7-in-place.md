@@ -29,3 +29,12 @@ Findings:
 - Examples after step 2 before the retain fix: 7 FAIL of 33 run (arena_size, capabilities, counted_words, counting, fields_in_place: leaks; collections: MIR misfit, fixed; c_structs: the built compiler itself faults in strata_allocate while building that example, i.e. a miscompile in the stage-2 compiler, probably c_struct#141 returning [2 x i64]). extern_requires took 2341 s (machine loaded).
 Next: rebuild stage 2, rerun examples (check leaks gone), chase c_structs (does stage 1 build it fine? then diff stage 2's c_struct lowering), measure instructions/peak RSS vs main (seed vs stage 2 building compiler-next, alternated, /usr/bin/time -l), then closures/sums holding the pair, then PR. PR #1245 (printer Owned lent fix) is separate.
 Measured (2026-12-10, after the retain fix and paired_operands; stage 2 vs the seed = main, both building the branch's compiler-next cold, 3 alternated, /usr/bin/time -l): instructions median 329.54 G (main) -> 330.98 G (branch), +0.44 %; peak footprint 2.259 GB -> 2.242 GB (-0.8 %, within noise); wall about the same. Still a small loss: lists in place cost item_words multiplies and wider copies, and few compiler options are pair options. Examples not rerun after the fixes yet; c_structs fault not chased yet.
+
+## Step 3 (2026-12-11): finished for merge (user's decision)
+- c_structs: stage 2 faulted because `CStruct?` (a one-word inline record holding a list) was a pair with an uncounted payload. `pair_payload` now requires `counted_held == 0`.
+- Functions/closures hold the pair: `note_parts` treats a FunctionType like a list (no boxing), `lower_lambda` types its parameters by `machine_type`. Tuples and sums still box it.
+- Elaborate: `collections.item_store` counts as keeping its arguments, as `runtime.retain` does (owned_lent_to_keeper).
+- Rebase had dropped #1245's print/expressions change; restored from main.
+- Examples 111/111, fixed point holds (seeded by the branch's own stage 2), full check.sh passes.
+- Measured (branch binary vs shared seed = main 81678cde, both building main's compiler-next cold, 3 alternated, medians): instructions 328.07 G -> 330.28 G (+0.7 %), peak footprint 2.270 GB -> 2.188 GB (-3.6 %), wall 9.82 s both.
+- Separate main bug (not this branch): a lambda argument to a generic whose body is `if … { Some(s) } else { None }` gives "internal: `main` was given N node indices and has N+2 nodes" (repro: scratchpad inplace-bug.strata.txt, also with the seed).
