@@ -2282,11 +2282,12 @@ fn note_held_in_types(mut l: Lowering, type_: Expression) {
   note_parts(mut l, type_: concrete_type, depth: 0)
 }
 
-/// `note_several_words` for each part of a type, but an option a list, a dict or a set holds as an item in place (`item_words_of`), whose own parts alone are looked into.
+/// `note_several_words` for each part of a type, but an option held in place as a pair by a list, a dict or a set (as an item, `item_words_of`) or by a function (as a parameter or its result, in two words), whose own parts alone are looked into.
 fn note_parts(mut l: Lowering, type_: Expression, depth: usize) {
-  items_in_place := ["List", "Dict", "Set"].any(
-    name -> is_core(l, type_, module: "collections", name),
-  )
+  items_in_place := type_.form is FunctionType { .. }
+    || ["List", "Dict", "Set"].any(
+      name -> is_core(l, type_, module: "collections", name),
+    )
   for part in type_parts(type_) {
     if items_in_place && pair_option(l, type_: part) is Some(_) {
       if depth < inline_depth() {
@@ -7205,6 +7206,11 @@ fn lower_closure(
       mut inner.changeable.push(node)
     } else {
       set_kind(b: mut inner.builder, value: position, kind)
+      set_parameter_type(
+        b: mut inner.builder,
+        position,
+        type_: machine_type(l, type_: parameter.type_),
+      )
       slot := kept(f: mut inner, value: position)
       mut inner.variables.insert(key: node, value: SlotVariable { slot })
     }
