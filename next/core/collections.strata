@@ -279,7 +279,7 @@ fn table_of[T](
   mut at: s64 = 0
   while at < keys.length
     invariant at >= 0 {
-    key: T = item_load(buffer: keys.buffer, index: at)
+    key := item_load(buffer: keys.buffer, index: at)
     fill_slot(slots: table, hash: hash_of(key), index: at)
     at += 1
   }
@@ -336,7 +336,7 @@ impl[T] []T {
   pub fn item(self, _index: usize) -> T
     requires _index < self.len() {
     index_ := word_of(_index)
-    item_load(buffer: self.buffer, index: index_) |> lent
+    lent(item_load(buffer: self.buffer, index: index_))
   }
   /// A copy with an item added at the end.
   pub fn pushed(self, _item: T) -> []T {
@@ -382,14 +382,14 @@ impl[T] []T {
     if held_once(self)
       && held_once(self.buffer)
       && runtime_load(address: word_of(self.buffer), offset: 0) == self.length {
-      taken: T = item_load(buffer: self.buffer, index: at)
+      taken := item_load(buffer: self.buffer, index: at)
       result := Some(taken)
       release(taken)
       _ := runtime_store(address: word_of(self.buffer), offset: 0, value: at)
       self.length = at
       return result
     }
-    last: T = item_load(buffer: self.buffer, index: at)
+    last := item_load(buffer: self.buffer, index: at)
     self.length = at
     Some(last)
   }
@@ -398,7 +398,7 @@ impl[T] []T {
     requires index < self.len() {
     index_ := word_of(index)
     if held_once(self) && held_once(self.buffer) {
-      before: T = item_load(buffer: self.buffer, index: index_)
+      before := item_load(buffer: self.buffer, index: index_)
       item_store(buffer: self.buffer, index: index_, value: item)
       release(before)
     } else {
@@ -418,9 +418,7 @@ impl[T] []T {
       if at == index_ {
         mut made.push(item)
       }
-      mut made.push(
-        item_load(buffer: self.buffer, index: at),
-      )
+      mut made.push(item_load(buffer: self.buffer, index: at))
       at += 1
     }
     if index_ == self.length {
@@ -439,9 +437,7 @@ impl[T] []T {
     while at < self.length
       invariant at >= 0 {
       if at != index_ {
-        mut made.push(
-          item_load(buffer: self.buffer, index: at),
-        )
+        mut made.push(item_load(buffer: self.buffer, index: at))
       }
       at += 1
     }
@@ -453,16 +449,14 @@ impl[T] []T {
       return None
     }
     index_ := word_of(_index)
-    Some(
-      item_load(buffer: self.buffer, index: index_),
-    )
+    Some(item_load(buffer: self.buffer, index: index_))
   }
   /// The list with one item set, in a buffer of its own.
   pub fn with_item(self, index: usize, item: T) -> []T
     requires index < self.len() {
     index_ := word_of(index)
     made := copied(list: self, count: self.length, room: self.length)
-    before: T = item_load(buffer: made.buffer, index: index_)
+    before := item_load(buffer: made.buffer, index: index_)
     item_store(buffer: made.buffer, index: index_, value: item)
     release(before)
     made
@@ -562,18 +556,14 @@ impl[T] []T {
     if self.length == 0 {
       return None
     }
-    Some(
-      item_load(buffer: self.buffer, index: self.length - 1),
-    )
+    Some(item_load(buffer: self.buffer, index: self.length - 1))
   }
   pub fn reversed(self) -> []T {
     mut made: []T = empty_list()
     mut at := self.length
     while at > 0 {
       at -= 1
-      mut made.push(
-        item_load(buffer: self.buffer, index: at),
-      )
+      mut made.push(item_load(buffer: self.buffer, index: at))
     }
     made
   }
@@ -598,9 +588,7 @@ impl[T] []T {
     mut made: []T = empty_list()
     while from_ < to_
       invariant from_ >= 0 {
-      mut made.push(
-        item_load(buffer: self.buffer, index: from_),
-      )
+      mut made.push(item_load(buffer: self.buffer, index: from_))
       from_ += 1
     }
     made
