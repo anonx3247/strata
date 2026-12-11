@@ -1563,12 +1563,13 @@ fn wrapper_of(l: Lowering, member: Id, payload: Expression) -> Wrapper {
   held
 }
 
-/// Whether `Some` of a payload is held in place in two words (SPEC.md 10.2): one plain word (`plain_scalar`), not wide, not a sum of atoms (whose `Some` of one atom is typed by the atom), that no generic type, tuple, function or sum of the program holds an option of (`boxed`).
+/// Whether `Some` of a payload is held in place in two words (SPEC.md 10.2): one plain word (`plain_scalar`) holding no counted word (`counted_held`), not wide, not a sum of atoms (whose `Some` of one atom is typed by the atom), that no generic type, tuple, function or sum of the program holds an option of (`boxed`).
 fn pair_payload(l: Lowering, payload: Expression) -> Bool {
   plain := without_names(index: l.index, type_: concrete(l, type_: payload))
   plain_scalar(l, type_: plain, depth: 0)
     && !atoms_only(l, type_: plain)
     && machine_type(l, type_: plain) is Word
+    && counted_held(l, type_: plain, depth: 0) == 0
     && !l.boxed.contains(type_key(plain, table: l.index.table))
 }
 
