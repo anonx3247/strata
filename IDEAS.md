@@ -241,6 +241,21 @@ print(buf.len())              // error: `buf` was moved to `tx.send` on line 5
 
 The trial measures first: how many count operations are left in std.http's server and the compiler's hot paths after Perceus and in-place updates, and what handing a large buffer to another task costs as `Owned`, `frozen` and a copy. If counting barely shows, only task handoff and foreign memory justify the type.
 
+### Uniqueness inferred at compile time (user, 2026-12-11: the chosen direction)
+Counting stays the language's model, with no annotations. The compiler finds the values that are never shared and treats them as owned: no count operations on them, freed at their last use, changed in place without a check. One analysis replaces three things done separately today: the in-place check (`count == 1` before a write), dup/drop removal in the count pass, and the moves of `Owned`.
+- **Unique**, for a value made at an allocation site: it is only moved or lent, never kept twice, and stored only into a unique holder, by move. Lent means the callee does not keep it (`elaborate/keeping.strata` already tells kept from lent).
+- **Across calls** through summaries: per parameter, kept or lent; per result, fresh (made in the callee and given back unshared) or not.
+- **Generic bodies** made once for many types (`shared_class` in lowering) see no type, so they need a summary per instance or a unique variant of the instance.
+- **Measure first** (step 1, `.claude/handoffs/l7-uniqueness.md`): how many allocation sites a simple analysis proves unique, and how many of the remaining count calls fall on them.
+- `Owned[T]` stays for what must be unique by type (task handoff, foreign memory); inference covers the rest.
+
+### Single owner by default (set aside, 2026-12-11)
+The alternative to inference: every value has one owner, as in Rust. Moves are implicit, `clone()` is written, and `Shared[T]` is a counted value asked for where sharing is wanted. Set aside for its costs:
+- **Deep clones for shared trees.** A tree read from two places (an index, a syntax tree kept by several passes) is either cloned whole or wrapped in `Shared` at every node.
+- **Field reads.** Reading a field out of a borrowed record either moves it (not allowed from a borrow) or clones it, so `x.name` needs a borrow type or a clone.
+- **Container noise.** Lists and dicts of shared values become `[]Shared[T]`, and every `get` returns a borrow or a clone.
+- What it gives in exchange: no counts at all unless asked, and costs visible in the text. Inference gives the same where it can prove uniqueness, without the noise.
+
 ### Allocators as values, sticky placement (user, 2026-12-10)
 One form for every allocator: arenas, frozen regions, pools, atomic counting. Each allocator decides how its blocks are counted. A value stays in the allocator it was made in. Discussion and measurements: PR body, and `.claude/handoffs/memory-rethink.md`.
 
@@ -445,6 +460,12 @@ Benchmarks of agents writing verified code (vericoding, arXiv 2509.22908; "Verif
 - **Measuring it:** once the rebuild compiles, run a vericoding-style set (a slice of arXiv 2509.22908's Dafny and Verus tasks, translated) with agents in Strata, Dafny and Verus: success, proven fraction, vacuous-spec rate, cost.
 
 ## Tools
+
+### A content-addressed store derived from the text files (user, 2026-12-11)
+Text files stay the source and the default. Beside them, a store of definitions keyed by the hash of their content, built from the text as an index and a cache, and shared across worktrees (one store per machine, not per checkout).
+- **Partial work.** `view`, `edit` and `check` of one definition read only it and what it depends on, from the store, not whole modules.
+- **Structural diffs.** Two versions compare definition by definition: renamed, moved, changed, with the unchanged ones skipped by hash.
+- **Derived, never authoritative.** It can be deleted and rebuilt from the text at any time; a worktree that changes a file updates its entries, and the others keep theirs by hash.
 
 ### Structure-aware views and automatic generalization (user, 2026-12-01)
 
