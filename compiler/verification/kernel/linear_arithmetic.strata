@@ -3,6 +3,7 @@
 use verification.kernel.core.{
   Term,
   Variable,
+  Apply,
   Reflexive,
   Integer,
   IntegerLiteral,
@@ -1281,6 +1282,39 @@ fn bounded(
   }
 }
 
+/// `0 <= List.count(item, xs)` for each count applied in `terms` outside a binder, by `List.count_natural` (none before the library has it).
+fn natural_counts(library: Library, terms: []Term) -> []Bound {
+  count := library.table.get("List.count") or { return [] }
+  natural := library.table.get("List.count_natural") or { return [] }
+  mut counted: []Term = []
+  for term in terms {
+    counts_in(term, count, mut counted)
+  }
+  [Bound {
+    proof: apply(function: natural, arguments: spine(one).1),
+    left: IntegerLiteral(0),
+    right: one,
+  } for one in counted]
+}
+
+/// Each application of `count` to two arguments in `term` outside a binder, added to `counted` once.
+fn counts_in(term, count: Term, mut counted: []Term) {
+  (head, arguments) := spine(term)
+  if head == count && arguments.len() == 2 {
+    if !counted.contains(term) {
+      mut counted.push(term)
+    }
+    return
+  }
+  match term {
+    Apply { function, argument } => {
+      counts_in(term: function, count, mut counted)
+      counts_in(term: argument, count, mut counted)
+    },
+    _ => {},
+  }
+}
+
 /// The proof of `goal`, a linear equality or inequality over the integers that follows from the goal's linear hypotheses.
 pub fn linear(library: Library, goal: Goal) -> Term ! ProofError {
   environment := library.environment
@@ -1294,6 +1328,7 @@ pub fn linear(library: Library, goal: Goal) -> Term ! ProofError {
   }
   size := goal.context.len()
   mut bounds: []Bound = []
+  mut seen_terms := [statement]
   for index in 0..size {
     hypothesis := normalize(
       environment,
@@ -1303,6 +1338,7 @@ pub fn linear(library: Library, goal: Goal) -> Term ! ProofError {
       return refused_goal(library, step: "arithmetic", goal, error)
     }
     proof := Variable(size - 1 - index)
+    mut seen_terms.push(hypothesis)
     (head, arguments) := spine(hypothesis)
     if head == LessEqual && arguments.len() == 2 {
       mut bounds.push(Bound { proof, left: arguments[0], right: arguments[1] })
@@ -1342,6 +1378,7 @@ pub fn linear(library: Library, goal: Goal) -> Term ! ProofError {
       None => {},
     }
   }
+  bounds += natural_counts(library, terms: seen_terms)
   mut atoms: []Term = []
   (head, arguments) := spine(statement)
   if head == LessEqual && arguments.len() == 2 {
