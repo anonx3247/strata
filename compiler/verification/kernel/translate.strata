@@ -240,8 +240,10 @@ pub type Translator = {
   loop_lemmas: []String,
   /// The variables each loop lemma is for, by the lemma's name.
   loop_lemma_variables: Dict[String, []String],
-  /// Why the kernel refused each range loop lemma it refused.
+  /// Why the kernel refused each range loop lemma or invariant it refused, in the function being made now.
   pub loop_refusals: []String,
+  /// The loop refusals of each function made, by the function's key text.
+  loop_refusals_of: Dict[String, []String],
 }
 
 /// Where the translation is in one definition: the next node's index (SPEC.md 3.1), the kernel name of each binder passed, the induction hypothesis each matched field brings, the function or law that may call itself, and what `it` and `Self` stand for.
@@ -422,6 +424,7 @@ pub fn translator_for(_packages: []Package) -> Translator ! ProofError {
     loop_lemmas: [],
     loop_lemma_variables: Dict {},
     loop_refusals: [],
+    loop_refusals_of: Dict {},
   }
 }
 
@@ -4290,8 +4293,9 @@ fn fold_of(
     before := f.next
     match proposition(mut t, mut f, e: clause) {
       Ok(term) => mut invariant_terms.push(term),
-      Err(_) => {
+      Err(error) => {
         invariants_read = false
+        mut t.loop_refusals.push(f"an invariant is not read: {error.reason}")
       },
     }
     f.next = before + size(ExpressionNode(clause)).to_int()
@@ -6692,8 +6696,17 @@ fn statement_inside(
 pub fn law_proven(mut t: Translator, key: Id) -> Theorem ! ProofError {
   outer := begin_reading(mut t)
   note_read(mut t, key)
-  result := law_made(mut t, key)
+  made := law_made(mut t, key)
   key_table := t.index.table
+  result := match made {
+    Ok(_) => made,
+    Err(error) => Err(
+      ProofError {
+        ...error,
+        reason: with_loop_refusals(t, reason: error.reason),
+      },
+    ),
+  }
   end_reading(
     mut t,
     item: "law:" + key_text(key, table: key_table),
@@ -6701,6 +6714,21 @@ pub fn law_proven(mut t: Translator, key: Id) -> Theorem ! ProofError {
     made: result is Ok,
   )
   result
+}
+
+/// `reason`, followed by why loops of the functions read so far were not read, if any were not.
+fn with_loop_refusals(t: Translator, reason: String) -> String {
+  mut refused: []String = []
+  for read in t.reading {
+    refused += t.loop_refusals_of.get(
+      key_text(read, table: t.index.table),
+    ) or []
+  }
+  if refused.len() == 0 {
+    reason
+  } else {
+    reason + "; loops not read: " + join(parts: refused, separator: "; ")
+  }
 }
 
 /// The kernel's verdict on the law `key`, with the translator kept for the laws after it.
@@ -7834,6 +7862,8 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
       mut t.busy.push(text)
       outer_lemmas := t.loop_lemmas
       t.loop_lemmas = []
+      outer_refusals := t.loop_refusals
+      t.loop_refusals = []
       frame.next = layout.body.to_int()
       frame.may_return = true
       attempt := if calls(
@@ -7856,6 +7886,10 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
       _ := mut t.busy.pop()
       lemmas := t.loop_lemmas
       t.loop_lemmas = outer_lemmas
+      if t.loop_refusals.len() > 0 {
+        mut t.loop_refusals_of.insert(key: text, value: t.loop_refusals)
+      }
+      t.loop_refusals = outer_refusals + t.loop_refusals
       translated := attempt!
       mut used: [](String, NamedTerm) = []
       mut taken: []Bool = []
