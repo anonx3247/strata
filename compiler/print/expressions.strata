@@ -19,6 +19,7 @@ use syntax.tree.{
   RecordLiteral,
   RecordComprehension,
   MemberConstruct,
+  KnownType,
   Tuple,
   ListLiteral,
   FieldAccess,
@@ -665,7 +666,7 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
     Construct { named, value } => {
       name := written_name(site, key: named)
       content := placed(written: value, start: part.start)
-      if of_known_member(site, value) && !site.settings.core {
+      if of_known_member(value) && !site.settings.core {
         return expression(site, part: content, place)
       }
       match value.form {
@@ -2205,6 +2206,7 @@ fn record_comprehension_form(
   name := match part.written.type_ {
     Some(built) => match built.form {
       Local { binder } => binder_name(site, index: binder),
+      KnownType { binder } => binder_name(site, index: binder),
       Global { key } => written_name(site, key),
       SelfType => "Self",
       _ => "?",
@@ -4687,22 +4689,10 @@ fn entry_form(site: Site, entry: Placed, place: Place) -> Document {
   }
 }
 
-/// Whether a value is of the type a member known while compiling stands for (SPEC.md 6.6): a type parameter whose binder is a variable, named in lower case. Inference wraps it in its place as it did, so its constructor is left out.
-fn of_known_member(site: Site, value: Expression) -> Bool {
+/// Whether a value's type is one known while compiling (`KnownType`, SPEC.md 6.6): inference wraps it in its place as it did, so its constructor is left out.
+fn of_known_member(value: Expression) -> Bool {
   match value.type_ {
-    Some(stored) => match stored.form {
-      Local { binder } => if site.parameters.contains(binder) {
-        false
-      } else {
-        match local_name(site, index: binder) {
-          Some(name) => name.byte_len() > 0
-            && name.byte_at(0) >= 97
-            && name.byte_at(0) <= 122,
-          None => false,
-        }
-      },
-      _ => false,
-    },
+    Some(stored) => stored.form is KnownType { .. },
     None => false,
   }
 }
@@ -4723,7 +4713,7 @@ pub fn constructor_left_out(
   if site.settings.core || site.settings.types || site.kept.contains(named) {
     return false
   }
-  if of_known_member(site, value) {
+  if of_known_member(value) {
     return true
   }
   literal := is_number_literal(site, written: value)

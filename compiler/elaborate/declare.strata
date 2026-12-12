@@ -1118,7 +1118,13 @@ fn settle_context(mut _state: State) -> SettleContext {
   }
   mut binders: []usize = []
   for generic in _state.generics {
-    mut binders.push(generic.binder)
+    mut binders.push(
+      if generic.known {
+        generic.binder + types.known_binder_mark()
+      } else {
+        generic.binder
+      },
+    )
   }
   SettleContext {
     core: _state.core,

@@ -5962,6 +5962,7 @@ fn known_type_parameter(
           generic.bounds
         },
         member_of: generic.member_of or member_of,
+        known: true,
       })
     } else {
       mut changed.push(generic)
@@ -5975,7 +5976,14 @@ fn known_type_parameter(
     },
     None => {
       mut state.generics.push(
-        GenericBinder { name, binder, bounds, value_type: None, member_of },
+        GenericBinder {
+          name,
+          binder,
+          bounds,
+          value_type: None,
+          member_of,
+          known: true,
+        },
       )
       TypeGeneric { index: state.generics.len() - 1 }
     },

@@ -83,6 +83,7 @@ use syntax.tree.{
   RecordLiteral,
   RecordComprehension,
   MemberConstruct,
+  KnownType,
   RecordPattern,
   RecordType,
   Refinement,
@@ -453,6 +454,7 @@ fn map_expression(
     Text { value } => Text { value },
     Local { binder } => Local { binder },
     Global { key } => Global { key },
+    KnownType { binder } => KnownType { binder },
     SelfType => SelfType,
     Call { target, arguments } => {
       changed_target := match target {
@@ -908,6 +910,7 @@ fn expression_children(_expression: Expression) -> []Node {
     Text { .. } => [],
     Local { .. } => [],
     Global { .. } => [],
+    KnownType { .. } => [],
     SelfType => [],
     Call { target, arguments } => match target {
       Value { function } => [ExpressionNode(function)] + all_held(arguments),

@@ -29,6 +29,7 @@ use syntax.tree.{
   RecordLiteral,
   RecordComprehension,
   MemberConstruct,
+  KnownType,
   Tuple,
   ListLiteral,
   FieldAccess,
@@ -565,6 +566,10 @@ fn write_expression(mut writer: Writer, expression: Expression) {
       put_head(mut writer, tag, typed)
       put(mut writer, value: binder)
     },
+    KnownType { binder } => {
+      put_head(mut writer, tag, typed)
+      put(mut writer, value: binder)
+    },
     Global { key } => {
       put_head(mut writer, tag, typed)
       put_key(mut writer, key)
@@ -781,6 +786,7 @@ pub fn expression_tag(_form: ExpressionForm) -> usize {
     AnyValue => 79,
     RecordComprehension { .. } => 89,
     MemberConstruct { .. } => 90,
+    KnownType { .. } => 91,
   }
 }
 

@@ -13,6 +13,7 @@ use syntax.tree.{
   Lambda,
   Construct,
   RecordLiteral,
+  KnownType,
   Tuple,
   ListLiteral,
   FieldAccess,
@@ -675,33 +676,37 @@ fn function_name(
       written_name(site, key)
     },
     Bound { type_parameter, method } => {
-      written_parameter := local_name(site, index: type_parameter)
-      parameter_name := written_parameter or "Self"
       owner := match signature_of(site, key: method) {
         Some(signature) => signature.owner,
         None => None,
       }
-      named_by_value := !site.parameters.contains(type_parameter)
-        && match written_parameter {
-          Some(written) => written.byte_len() == 0
-            || !is_capital(byte: written.byte_at(0)),
-          None => !(site.world.contracts.get(site.definition) is Some(_)),
-        }
       match owner {
-        Some(contract_name) => if named_by_value {
+        Some(contract_name) => if names_known_type(
+          declared: called,
+          binder: type_parameter,
+        ) {
           return contract_name + "." + name_of_key(site, key: method)
         },
         None => (),
       }
-      parameter_name + "." + name_of_key(site, key: method)
+      (local_name(site, index: type_parameter) or "Self")
+        + "."
+        + name_of_key(site, key: method)
     },
     _ => written_name(site, key),
   }
 }
 
-/// Whether a byte is a capital letter: a type parameter's name starts with one, a variable's never does.
-fn is_capital(byte: u8) -> Bool {
-  byte >= 65 && byte <= 90
+/// Whether a type is, or holds as an argument, the type known while compiling at `binder` (`KnownType`): a call through it was written `Contract.function(…)` (SPEC.md 6.6).
+fn names_known_type(declared: Expression?, binder: usize) -> Bool {
+  whole := declared or { return false }
+  match whole.form {
+    KnownType { binder: named } => named == binder,
+    TypeApplication { arguments, .. } => arguments.any(
+      argument -> names_known_type(declared: argument, binder),
+    ),
+    _ => false,
+  }
 }
 
 /// `sN` or `uN` for the first `Signed[N]` or `Unsigned[N]` in a call's type

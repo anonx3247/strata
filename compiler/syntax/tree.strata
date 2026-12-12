@@ -231,6 +231,8 @@ pub type ExpressionForm =
   | Text { pub value: String }
   | Local { pub binder: NodeIndex }
   | Global { pub key: Id }
+  /// The type a variable known while compiling names, as a type: a field comprehension's or an arm comprehension's `f` or `m`, or the payload at a member's node (SPEC.md 6.6). Lowering binds it in each pass; unlike a type parameter's `Local`, no caller gives it.
+  | KnownType { pub binder: NodeIndex }
   | SelfType
   | Call { pub target: Target, pub arguments: []Argument }
   | Lambda { pub parameters: []Parameter, pub body: Expression }
