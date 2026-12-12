@@ -2449,27 +2449,51 @@ test the_balance_refuses_a_leak_and_a_drop_of_a_parameter {
   assert !drops_no_parameter(taken)
 }
 
-/// A `Drop` marked held once is of a value `unique_values` finds, with the summaries of the counted program's routines: a block with one holder, this routine's, from where it was made to that drop.
-law drops_held_once_are_unique(program: Program, routine: Routine)
-  requires counted_program(program).functions.contains(routine)
-  holds held_once_only_unique(
-    routine,
-    summaries: uniqueness_of(counted_program(program)),
-  )
-
-/// A routine judged on its own gives the summary the program's fixed point holds for it: the summaries are a fixed point of `judged`.
-law summaries_are_a_fixed_point(program: Program, routine: Routine)
-  requires counted_program(program).functions.contains(routine)
+/// A `Drop` marked held once is of a value its routine's judgement finds held once, under the summaries of the counted program's routines: a block with one holder, this routine's, from where it was made to that drop.
+law drops_held_once_are_unique(program: Program, index: usize)
+  requires index < uniqueness_of(counted_program(program)).groups.len()
   holds {
-    summaries := uniqueness_of(counted_program(program))
-    judgement := judged(lent: summaries.lent, fresh: summaries.fresh, groups: groups_of(routine))
-    summaries.fresh.contains(routine.name) == judgement.fresh
-      && summaries.lent.get(routine.name) or { Set {} } == judgement.lent
+    counted := counted_program(program)
+    inference := uniqueness_of(counted)
+    routine := counted_routines(counted).item(index)
+    held_once_only_unique(
+      routine,
+      unique: values_flagged(
+        groups: inference.groups.item(index),
+        judgement: judged(
+          lent: inference.lent,
+          fresh: inference.fresh,
+          groups: inference.groups.item(index),
+        ),
+        values: routine.values,
+      ),
+    )
   }
 
-/// Whether every `Drop` of a routine marked held once is of one of its `unique_values`.
-pub fn held_once_only_unique(_routine: Routine, summaries: Uniqueness) -> Bool {
-  unique := unique_values(_routine, summaries)
+/// A routine judged on its own gives the summary the program's fixed point holds for it: the summaries are a fixed point of `judged`.
+law summaries_are_a_fixed_point(program: Program, index: usize)
+  requires index < uniqueness_of(counted_program(program)).groups.len()
+  holds {
+    inference := uniqueness_of(counted_program(program))
+    summary := summary_of(
+      lent: inference.lent,
+      fresh: inference.fresh,
+      groups: inference.groups.item(index),
+    )
+    summary.fresh == inference.fresh.item(index)
+      && summary.lent == inference.lent.item(index)
+  }
+
+/// A routine's summary, judged from its parameters' and results' groups alone, is the one its whole judgement gives.
+law summary_is_the_judgement(lent: [][]Bool, fresh: []Bool, groups: Groups)
+  holds {
+    summary := summary_of(lent, fresh, groups)
+    judgement := judged(lent, fresh, groups)
+    summary.lent == judgement.lent && summary.fresh == judgement.fresh
+  }
+
+/// Whether every `Drop` of a routine marked held once is of one of the values `unique` flags.
+fn held_once_only_unique(_routine: Routine, unique: []Bool) -> Bool {
   for block in _routine.blocks {
     for instruction in block.instructions {
       match instruction.operation {
@@ -2485,18 +2509,31 @@ pub fn held_once_only_unique(_routine: Routine, summaries: Uniqueness) -> Bool {
   true
 }
 
-/// What uniqueness inference knows of each routine of a program (SPEC.md 10.1): the parameters, by position, that it lends back unchanged in their holders (it gives them no other holder, stores them nowhere, returns none, and gives them only to calls that lend them too), and the routines whose result is a block held once, made in the routine or by a routine of fresh result.
-pub type Uniqueness = { lent: Dict[String, Set[usize]], fresh: Set[String] }
+/// The routines of a program the counting pass counts (not written by hand), in the program's order.
+fn counted_routines(_program: Program) -> []Routine {
+  mut routines: []Routine = []
+  for routine in _program.functions {
+    if !routine.by_hand {
+      mut routines.push(routine)
+    }
+  }
+  routines
+}
+
+/// What uniqueness inference knows of a program's counted routines (SPEC.md 10.1), by their place in `counted_routines`: each one's `Groups`; the parameters, flagged by position, that it lends back unchanged in their holders (it gives them no other holder, stores them nowhere, returns none, and gives them only to calls that lend them too); and whether its result is a block held once, made in the routine or by a routine of fresh result.
+type Uniqueness = { groups: []Groups, lent: [][]Bool, fresh: []Bool }
+
+/// What one routine gives the summaries: its parameters lent, flagged by position, and whether its result is fresh.
+type Summary = { lent: []Bool, fresh: Bool }
 
 /// What one routine gives the summaries, judged with the others' summaries: its parameters lent and whether its result is fresh, and the groups of its values held once.
-type Judgement = { lent: Set[usize], fresh: Bool, unique: []Bool }
+type Judgement = { lent: []Bool, fresh: Bool, unique: []Bool }
 
-/// A use of a group as the argument at `position` of a call of `callee`, or, for a call's result, the group it starts.
-type CallUse = { group: usize, callee: String, position: usize }
+/// A use of a group as the argument at `position` of a call of the counted routine `callee` (by its place in `counted_routines`; past their end, a routine of another kind), or, for a call's result, the group it starts.
+type CallUse = { group: usize, callee: usize, position: usize }
 
-/// A counted routine's values and slots, grouped by the block they carry (a `Same`, a `Move`, a `Unique`, a `Take`, a slot and its reads), with what is known of each group whatever the other routines do: `held`, a group given another holder (`Dup`, `TakeOut`, `Retain`, a `Release`, a store into a block or an aggregate, a call through an address, its slot's address taken); `other`, a group that starts with a block not new (a parameter, a word read out of memory, an operation's value); `made`, a group that starts with a new block (`strata_allocate`). `uses` lists the groups given to named calls, `results` the groups named calls start, `returned` the groups the routine returns.
+/// A counted routine's values and slots, grouped by the block they carry (a `Same`, a `Move`, a `Unique`, a `Take`, a slot and its reads), with what is known of each group whatever the other routines do: `held`, a group given another holder (`Dup`, `TakeOut`, `Retain`, a `Release`, a store into a block or an aggregate, a call through an address, its slot's address taken); `other`, a group that starts with a block not new (a parameter, a word read out of memory, an operation's value); `made`, a group that starts with a new block (`strata_allocate`). `uses` lists the groups given to calls of counted routines, `results` the groups such calls start, `returned` the groups the routine returns; `summary_roots` are the groups of its parameters and of what it returns, and `summary_uses` and `summary_results` the uses and results of those groups.
 type Groups = {
-  name: String,
   roots: []usize,
   parameters: usize,
   result_counted: Bool,
@@ -2506,62 +2543,46 @@ type Groups = {
   uses: []CallUse,
   results: []CallUse,
   returned: []usize,
+  summary_roots: []usize,
+  summary_uses: []CallUse,
+  summary_results: []CallUse,
 }
 
-/// The summaries of a program's counted routines: the greatest fixed point of `judged`, from every parameter lent and every counted result fresh.
-pub fn uniqueness_of(_program: Program) -> Uniqueness {
-  inferred(_program).summaries
-}
-
-/// The summaries of a program's counted routines with each one's `Groups` and its judgement under the summaries.
-type Inference = {
-  summaries: Uniqueness,
-  groups: []Groups,
-  judgements: []Judgement,
-}
-
-/// The greatest fixed point of `judged` over a program's counted routines (in the program's order), by a worklist: every routine judged once, then a routine judged again only when the summary of a routine it calls changed.
-fn inferred(_program: Program) -> Inference {
-  mut all: []Groups = []
-  mut lent: Dict[String, Set[usize]] = Dict {}
-  mut fresh: Set[String] = Set {}
+/// The greatest fixed point of `judged` over a program's counted routines, from every parameter lent and every counted result fresh, by a worklist: every routine judged once, then a routine judged again only when the summary of a routine it calls changed.
+fn uniqueness_of(_program: Program) -> Uniqueness {
+  routines := counted_routines(_program)
   mut index_of: Dict[String, usize] = Dict {}
-  for routine in _program.functions {
-    if !routine.by_hand {
-      groups := groups_of(routine)
-      mut positions: Set[usize] = Set {}
-      for position in 0..groups.parameters {
-        mut positions.insert(position)
-      }
-      mut lent.insert(key: routine.name, value: positions)
-      if groups.result_counted {
-        mut fresh.insert(routine.name)
-      }
-      mut index_of.insert(key: routine.name, value: all.len())
-      mut all.push(groups)
-    }
+  for routine in routines {
+    next := index_of.len()
+    mut index_of.insert(key: routine.name, value: next)
   }
-  callers := callers_of(all, index_of)
-  mut judgements: []Judgement = []
+  mut all: []Groups = []
+  mut lent: [][]Bool = []
+  mut fresh: []Bool = []
   mut waiting: []usize = []
   mut queued: []Bool = []
-  for index in 0..all.len() {
-    mut judgements.push(Judgement { lent: Set {}, fresh: false, unique: [] })
-    mut waiting.push(all.len() - 1 - index)
+  for routine in routines {
+    groups := groups_of(routine, index_of)
+    mut positions: []Bool = []
+    for _ in 0..groups.parameters {
+      mut positions.push(true)
+    }
+    mut lent.push(positions)
+    mut fresh.push(groups.result_counted)
+    last := routines.len() - 1 - all.len()
+    mut waiting.push(last)
     mut queued.push(true)
+    mut all.push(groups)
   }
+  callers := callers_of(all)
   while true {
     index := mut waiting.pop() or break
     mut queued.put(index, item: false)
-    groups := all.item(index)
-    judgement := judged(lent, fresh, groups)
-    before: Set[usize] = lent.get(groups.name) or { Set {} }
-    if before != judgement.lent
-      || fresh.contains(groups.name) != judgement.fresh {
-      mut lent.insert(key: groups.name, value: judgement.lent)
-      if !judgement.fresh {
-        mut fresh.remove(groups.name)
-      }
+    judgement := summary_of(lent, fresh, groups: all.item(index))
+    if lent.item(index) != judgement.lent
+      || fresh.item(index) != judgement.fresh {
+      mut lent.put(index, item: judgement.lent)
+      mut fresh.put(index, item: judgement.fresh)
       for caller in callers.item(index) {
         if !queued.item(caller) {
           mut queued.put(index: caller, item: true)
@@ -2569,17 +2590,12 @@ fn inferred(_program: Program) -> Inference {
         }
       }
     }
-    mut judgements.put(index, item: judgement)
   }
-  Inference {
-    summaries: Uniqueness { lent, fresh },
-    groups: all,
-    judgements,
-  }
+  Uniqueness { groups: all, lent, fresh }
 }
 
-/// For each routine of `all`, by index, the routines of `all` that call it by name.
-fn callers_of(_all: []Groups, _index_of: Dict[String, usize]) -> [][]usize {
+/// For each routine of `all`, by index, the routines of `all` that call it.
+fn callers_of(_all: []Groups) -> [][]usize {
   mut callers: [][]usize = []
   for _ in 0.._all.len() {
     mut callers.push([])
@@ -2587,36 +2603,36 @@ fn callers_of(_all: []Groups, _index_of: Dict[String, usize]) -> [][]usize {
   for caller in 0.._all.len() {
     groups := _all.item(caller)
     for call_use in groups.uses {
-      called(mut callers, _index_of, callee: call_use.callee, caller)
+      called(mut callers, callee: call_use.callee, caller)
     }
     for result in groups.results {
-      called(mut callers, _index_of, callee: result.callee, caller)
+      called(mut callers, callee: result.callee, caller)
     }
   }
   callers
 }
 
-/// Notes that `caller` calls `callee`, when `callee` is one of the routines `index_of` numbers and the note is not the last one there.
-fn called(
-  mut _callers: [][]usize,
-  _index_of: Dict[String, usize],
-  callee: String,
-  caller: usize,
-) {
-  index := _index_of.get(callee) or { return }
-  if index < _callers.len() {
-    mut list := _callers.item(index)
-    mut _callers.put(index, item: [])
+/// Notes that `caller` calls `callee`, unless `callee` is past the routines' end or the note is the last one there.
+fn called(mut _callers: [][]usize, callee, caller: usize) {
+  if callee < _callers.len() {
+    mut list := _callers.item(callee)
+    mut _callers.put(index: callee, item: [])
     if list.last() != Some(caller) {
       mut list.push(caller)
     }
-    mut _callers.put(index, item: list)
+    mut _callers.put(index: callee, item: list)
   }
 }
 
-/// A counted program with each `Drop` of one of its routines' `unique_values` marked held once.
+/// A counted program with each `Drop` of a value held once marked so, and each `Unique` of one a `Move` (`routine_with_unique_drops`).
 pub fn with_unique_drops(_program: Program) -> Program {
-  inference := inferred(_program)
+  inference := uniqueness_of(_program)
+  mut frees := false
+  for routine in _program.functions {
+    if routine.name == "strata_free" {
+      frees = true
+    }
+  }
   mut functions: []Routine = []
   mut index: usize = 0
   for routine in _program.functions {
@@ -2625,10 +2641,14 @@ pub fn with_unique_drops(_program: Program) -> Program {
     } else {
       unique := values_flagged(
         groups: inference.groups.item(index),
-        judgement: inference.judgements.item(index),
+        judgement: judged(
+          lent: inference.lent,
+          fresh: inference.fresh,
+          groups: inference.groups.item(index),
+        ),
         values: routine.values,
       )
-      mut functions.push(routine_with_unique_drops(unique, routine))
+      mut functions.push(routine_with_unique_drops(unique, routine, frees))
       index += 1
     }
   }
@@ -2643,8 +2663,12 @@ pub fn with_unique_drops(_program: Program) -> Program {
   }
 }
 
-/// A counted routine with each `Drop` of a value `unique` flags marked held once.
-fn routine_with_unique_drops(unique: []Bool, routine: Routine) -> Routine {
+/// A counted routine with each `Drop` of a value `unique` flags marked held once (one of a block that holds no counted word freed by `strata_free` when `frees`), and each `Unique` of one a `Move`: the block is held once, so its copy routine would give it back.
+fn routine_with_unique_drops(
+  unique: []Bool,
+  routine: Routine,
+  frees: Bool,
+) -> Routine {
   if !drops_any(unique, routine) {
     return routine
   }
@@ -2653,10 +2677,23 @@ fn routine_with_unique_drops(unique: []Bool, routine: Routine) -> Routine {
     mut instructions: []Instruction = []
     for instruction in block.instructions {
       operation := match instruction.operation {
-        Drop { value, release, .. } => Drop {
-          value,
-          release,
-          held_once: flagged(unique, value),
+        Drop { value, release, .. } => if flagged(unique, value) {
+          Drop {
+            value,
+            release: if frees && release == "strata_drop" {
+              "strata_free"
+            } else {
+              release
+            },
+            held_once: true,
+          }
+        } else {
+          Drop { value, release, held_once: false }
+        },
+        Unique { value, copy } => if flagged(unique, value) {
+          Move(value)
+        } else {
+          Unique { value, copy }
         },
         other => other,
       }
@@ -2688,16 +2725,6 @@ fn routine_with_unique_drops(unique: []Bool, routine: Routine) -> Routine {
   }
 }
 
-/// The values of a counted routine whose block has one holder, flagged by index (uniqueness inference, SPEC.md 10.1): its group starts only with new blocks, made here or by a routine of fresh result, and is given no other holder, nor to a call that does not lend that argument.
-fn unique_values(_routine: Routine, summaries: Uniqueness) -> []Bool {
-  groups := groups_of(_routine)
-  values_flagged(
-    groups,
-    judgement: judged(lent: summaries.lent, fresh: summaries.fresh, groups),
-    values: _routine.values,
-  )
-}
-
 /// The first `values` nodes of a routine's groups, flagged when the judgement finds their group held once.
 fn values_flagged(groups: Groups, judgement: Judgement, values: usize) -> []Bool {
   mut unique: []Bool = []
@@ -2710,23 +2737,77 @@ fn values_flagged(groups: Groups, judgement: Judgement, values: usize) -> []Bool
   unique
 }
 
+/// A routine's summary judged with the summaries of the others, from the groups of its parameters and of what it returns (`judged` for those groups alone).
+fn summary_of(lent: [][]Bool, fresh: []Bool, groups: Groups) -> Summary {
+  mut held: []Bool = []
+  mut other: []Bool = []
+  mut made: []Bool = []
+  for root in groups.summary_roots {
+    mut held.push(flagged_at(groups.held, root))
+    mut other.push(flagged_at(groups.other, root))
+    mut made.push(flagged_at(groups.made, root))
+  }
+  for call_use in groups.summary_uses {
+    if call_use.callee >= lent.len()
+      || !flagged_at(lent.item(call_use.callee), call_use.position) {
+      marked(mut held, place_in(groups.summary_roots, call_use.group))
+    }
+  }
+  for result in groups.summary_results {
+    at := place_in(groups.summary_roots, result.group)
+    if flagged_at(fresh, result.callee) {
+      marked(mut made, at)
+    } else {
+      marked(mut other, at)
+    }
+  }
+  mut lent_here: []Bool = []
+  for position in 0..groups.parameters {
+    if position < groups.roots.len() {
+      root := groups.roots.item(position)
+      mut lent_here.push(
+        !flagged_at(held, place_in(groups.summary_roots, root))
+          && !groups.returned.contains(root),
+      )
+    } else {
+      mut lent_here.push(false)
+    }
+  }
+  mut fresh_here := groups.result_counted
+  for root in groups.returned {
+    at := place_in(groups.summary_roots, root)
+    if !flagged_at(made, at) || flagged_at(other, at) || flagged_at(held, at) {
+      fresh_here = false
+    }
+  }
+  Summary { lent: lent_here, fresh: fresh_here }
+}
+
+/// The place of `item` in `items`: their count when it is not there.
+fn place_in(_items: []usize, _item: usize) -> usize {
+  mut place: usize = 0
+  for item in _items {
+    if item == _item {
+      return place
+    }
+    place += 1
+  }
+  place
+}
+
 /// A routine's groups judged with the summaries of the others: a group given to a call that does not lend it is held, and one a call of fresh result starts is new.
-fn judged(
-  lent: Dict[String, Set[usize]],
-  fresh: Set[String],
-  groups: Groups,
-) -> Judgement {
+fn judged(lent: [][]Bool, fresh: []Bool, groups: Groups) -> Judgement {
   mut held := groups.held
   mut other := groups.other
   mut made := groups.made
   for call_use in groups.uses {
-    lends: Set[usize] = lent.get(call_use.callee) or { Set {} }
-    if !lends.contains(call_use.position) {
+    if call_use.callee >= lent.len()
+      || !flagged_at(lent.item(call_use.callee), call_use.position) {
       marked(mut held, call_use.group)
     }
   }
   for result in groups.results {
-    if fresh.contains(result.callee) {
+    if flagged_at(fresh, result.callee) {
       marked(mut made, result.group)
     } else {
       marked(mut other, result.group)
@@ -2740,7 +2821,7 @@ fn judged(
         && !flagged_at(held, root),
     )
   }
-  mut lent_here: Set[usize] = Set {}
+  mut lent_here: []Bool = []
   mut returned: []Bool = []
   for _ in 0..held.len() {
     mut returned.push(false)
@@ -2751,9 +2832,9 @@ fn judged(
   for position in 0..groups.parameters {
     if position < groups.roots.len() {
       root := groups.roots.item(position)
-      if !flagged_at(held, root) && !flagged_at(returned, root) {
-        mut lent_here.insert(position)
-      }
+      mut lent_here.push(!flagged_at(held, root) && !flagged_at(returned, root))
+    } else {
+      mut lent_here.push(false)
     }
   }
   mut fresh_here := groups.result_counted
@@ -2765,8 +2846,8 @@ fn judged(
   Judgement { lent: lent_here, fresh: fresh_here, unique }
 }
 
-/// A counted routine's `Groups`.
-fn groups_of(_routine: Routine) -> Groups {
+/// A counted routine's `Groups`, with the counted routines numbered by `index_of`.
+fn groups_of(_routine: Routine, index_of: Dict[String, usize]) -> Groups {
   mut plain: []Bool = []
   for _ in 0.._routine.values {
     mut plain.push(false)
@@ -2833,21 +2914,16 @@ fn groups_of(_routine: Routine) -> Groups {
       match instruction.operation {
         Same(_) | Move(_) | Unique { .. } | Take(_) | ReadSlot(_) | SwapSlot { .. } => {},
         CallNamed { function, arguments } => {
+          callee := index_of.get(function) or { index_of.len() }
           if function == "strata_allocate" {
             marked(mut made, own)
           } else {
-            mut results.push(
-              CallUse { group: own, callee: function, position: 0 },
-            )
+            mut results.push(CallUse { group: own, callee, position: 0 })
           }
           mut position: usize = 0
           for argument in arguments {
             mut uses.push(
-              CallUse {
-                group: root_at(roots, argument.value),
-                callee: function,
-                position,
-              },
+              CallUse { group: root_at(roots, argument.value), callee, position },
             )
             position += 1
           }
@@ -2889,8 +2965,31 @@ fn groups_of(_routine: Routine) -> Groups {
       _ => {},
     }
   }
+  mut summary_roots: []usize = []
+  for parameter in 0.._routine.parameters.len() {
+    root := root_at(roots, parameter)
+    if !summary_roots.contains(root) {
+      mut summary_roots.push(root)
+    }
+  }
+  for root in returned {
+    if !summary_roots.contains(root) {
+      mut summary_roots.push(root)
+    }
+  }
+  mut summary_uses: []CallUse = []
+  for call_use in uses {
+    if summary_roots.contains(call_use.group) {
+      mut summary_uses.push(call_use)
+    }
+  }
+  mut summary_results: []CallUse = []
+  for result in results {
+    if summary_roots.contains(result.group) {
+      mut summary_results.push(result)
+    }
+  }
   Groups {
-    name: _routine.name,
     roots,
     parameters: _routine.parameters.len(),
     result_counted: is_counted(_routine.result_kind) && !_routine.lends,
@@ -2900,6 +2999,9 @@ fn groups_of(_routine: Routine) -> Groups {
     uses,
     results,
     returned,
+    summary_roots,
+    summary_uses,
+    summary_results,
   }
 }
 
@@ -2912,12 +3014,12 @@ fn root_at(_roots: []usize, _node: usize) -> usize {
   }
 }
 
-/// Whether a routine drops one of the values `unique` flags.
+/// Whether a routine drops or makes unique one of the values `unique` flags.
 fn drops_any(_unique: []Bool, routine: Routine) -> Bool {
   for block in routine.blocks {
     for instruction in block.instructions {
       match instruction.operation {
-        Drop { value, .. } => if flagged(_unique, value) {
+        Drop { value, .. } | Unique { value, .. } => if flagged(_unique, value) {
           return true
         },
         _ => {},
