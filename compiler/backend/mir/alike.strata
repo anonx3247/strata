@@ -1,0 +1,272 @@
+//! Routines that are alike merged into one, after counting: two routines are alike when their code is the same once each routine they name is read as its class, the coarsest such classes found by refining (partition refinement from "all alike"). Instances of a generic, and release, copy and unique routines of types whose blocks have the same layout, lower to alike routines; each class keeps its first routine, and every name of the others becomes its name.
+
+use backend.mir.{
+  Program,
+  Routine,
+  BasicBlock,
+  Instruction,
+  Operation,
+  Kind,
+  Counted,
+  Plain,
+  CountedWord,
+  FunctionAddress,
+  Unique,
+  CallNamed,
+  Drop,
+  Release,
+}
+use backend.mir.text.routine_lines
+use backend.mir.model.{World, Ignored, run, agree}
+
+/// A program with each class of alike routines (`alike_classes`) kept once, as its first routine, and every name of the others replaced by its name.
+pub fn alike_merged(program: Program) -> Program {
+  classes := alike_classes(program)
+  mut first: Dict[usize, String] = Dict {}
+  mut kept: []Routine = []
+  for routine in program.functions {
+    class := classes.get(routine.name) or 0
+    if first.get(class) is None {
+      mut first.insert(key: class, value: routine.name)
+      mut kept.push(routine)
+    }
+  }
+  mut merged: Dict[String, String] = Dict {}
+  for routine in program.functions {
+    representative := first.get(classes.get(routine.name) or 0) or routine.name
+    if representative != routine.name {
+      mut merged.insert(key: routine.name, value: representative)
+    }
+  }
+  if merged.len() == 0 {
+    return program
+  }
+  rename := (name: String) -> merged.get(name) or name
+  mut functions: []Routine = []
+  for routine in kept {
+    mut functions.push(renamed(routine, rename))
+  }
+  mut parts: Dict[String, []CountedWord] = Dict {}
+  for (release, words) in program.aggregate_parts.items() {
+    mut renamed_words: []CountedWord = []
+    for counted in words {
+      mut renamed_words.push(
+        CountedWord {
+          word: counted.word,
+          release: rename(name: counted.release),
+        },
+      )
+    }
+    if parts.get(rename(name: release)) is None {
+      mut parts.insert(key: rename(name: release), value: renamed_words)
+    }
+  }
+  mut owned: Set[String] = Set {}
+  for release in program.owned_releases {
+    mut owned.insert(rename(name: release))
+  }
+  Program {
+    ...program,
+    functions,
+    entry: rename(name: program.entry),
+    aggregate_parts: parts,
+    owned_releases: owned,
+  }
+}
+
+/// The class of each routine of a program, by its name: routines of one class are alike. Starts from the classes of `shape_of` and splits a class while two of its routines name routines of different classes at the same place, until no class splits.
+pub fn alike_classes(program: Program) -> Dict[String, usize] {
+  mut routines: Set[String] = Set {}
+  for routine in program.functions {
+    mut routines.insert(routine.name)
+  }
+  mut shapes: Dict[String, usize] = Dict {}
+  mut shape_of_routine: []usize = []
+  mut references_of: [][]String = []
+  for routine in program.functions {
+    shape := shape_of(routine, routines)
+    number := match shapes.get(shape) {
+      Some(found) => found,
+      None => {
+        made := shapes.len()
+        mut shapes.insert(key: shape, value: made)
+        made
+      },
+    }
+    mut shape_of_routine.push(number)
+    mut references_of.push(references(routine, routines))
+  }
+  mut classes: Dict[String, usize] = Dict {}
+  for routine in program.functions {
+    mut classes.insert(key: routine.name, value: 0)
+  }
+  mut count: usize = 1
+  mut settled := false
+  while !settled {
+    mut keys: Dict[String, usize] = Dict {}
+    mut next: Dict[String, usize] = Dict {}
+    mut position: usize = 0
+    for routine in program.functions {
+      mut key := f"{shape_of_routine.get(position) or 0}"
+      for name in references_of.get(position) or [] {
+        key += if name == routine.name {
+          " self"
+        } else {
+          f" {classes.get(name) or 0}"
+        }
+      }
+      number := match keys.get(key) {
+        Some(found) => found,
+        None => {
+          made := keys.len()
+          mut keys.insert(key, value: made)
+          made
+        },
+      }
+      mut next.insert(key: routine.name, value: number)
+      position += 1
+    }
+    classes = next
+    settled = keys.len() == count
+    count = keys.len()
+  }
+  classes
+}
+
+/// A routine's code with each routine of the program it names written `@`: two routines of one shape name routines at the same places of their code (`references`), and are alike when those are alike.
+fn shape_of(routine: Routine, routines: Set[String]) -> String {
+  hidden := renamed(
+    routine: Routine {
+      ...routine,
+      name: "",
+      value_kinds: [unnamed_kind(kind) for kind in routine.value_kinds],
+      slot_kinds: [unnamed_kind(kind) for kind in routine.slot_kinds],
+      result_kind: unnamed_kind(kind: routine.result_kind),
+    },
+    rename: name -> if routines.contains(name) {
+      "@"
+    } else {
+      name
+    },
+  )
+  mut lines: []String = []
+  routine_lines(hidden, mut lines)
+  mut uncounted: []String = []
+  for block in routine.uncounted {
+    mut uncounted.push(f"{block}")
+  }
+  mut kept: []String = []
+  for value in routine.kept {
+    mut kept.push(f"{value.value}")
+  }
+  mut lines.push(f"uncounted {uncounted.sorted()} kept {kept.sorted()}")
+  join(parts: lines, separator: "\n")
+}
+
+/// The routines of the program a routine names, each time it names one, in the order `renamed` meets them.
+fn references(routine: Routine, routines: Set[String]) -> []String {
+  mut found: []String = []
+  for name in names_in(routine) {
+    if routines.contains(name) {
+      mut found.push(name)
+    }
+  }
+  found
+}
+
+/// Each routine or C function a routine's instructions name, in order.
+fn names_in(routine: Routine) -> []String {
+  mut found: []String = []
+  for block in routine.blocks {
+    for instruction in block.instructions {
+      match instruction.operation {
+        FunctionAddress(function) => {
+          mut found.push(function)
+        },
+        Unique { copy, .. } => {
+          mut found.push(copy)
+        },
+        CallNamed { function, .. } => {
+          mut found.push(function)
+        },
+        Drop { release, .. } => {
+          mut found.push(release)
+        },
+        Release { release, .. } => {
+          mut found.push(release)
+        },
+        _ => {},
+      }
+    }
+  }
+  found
+}
+
+/// A routine with each name it holds of a routine or a C function (`names_in`) changed by `rename`.
+pub fn renamed(routine: Routine, rename: (String) -> String) -> Routine {
+  mut blocks: []BasicBlock = []
+  for block in routine.blocks {
+    mut instructions: []Instruction = []
+    for instruction in block.instructions {
+      mut instructions.push(
+        Instruction {
+          ...instruction,
+          operation: renamed_operation(operation: instruction.operation, rename),
+        },
+      )
+    }
+    mut blocks.push(BasicBlock { ...block, instructions })
+  }
+  Routine {
+    ...routine,
+    name: rename(routine.name),
+    blocks,
+    value_kinds: [renamed_kind(kind, rename) for kind in routine.value_kinds],
+    slot_kinds: [renamed_kind(kind, rename) for kind in routine.slot_kinds],
+    result_kind: renamed_kind(kind: routine.result_kind, rename),
+  }
+}
+
+/// A kind with no routine named: after counting, a routine's code depends only on whether its words are counted.
+fn unnamed_kind(kind: Kind) -> Kind {
+  match kind {
+    Counted { .. } => Counted { release: "" },
+    Plain => Plain,
+  }
+}
+
+fn renamed_kind(kind: Kind, rename: (String) -> String) -> Kind {
+  match kind {
+    Counted { release } => Counted { release: rename(release) },
+    Plain => Plain,
+  }
+}
+
+fn renamed_operation(
+  operation: Operation,
+  rename: (String) -> String,
+) -> Operation {
+  match operation {
+    FunctionAddress(function) => FunctionAddress(rename(function)),
+    Unique { value, copy } => Unique { value, copy: rename(copy) },
+    CallNamed { function, arguments } => CallNamed {
+      function: rename(function),
+      arguments,
+    },
+    Drop { value, release } => Drop { value, release: rename(release) },
+    Release { value, release } => Release { value, release: rename(release) },
+    _ => operation,
+  }
+}
+
+/// Merging alike routines changes no result: a call of a routine runs code alike to the code of the routine it calls instead.
+law merging_keeps_results(
+  program: Program,
+  world: World,
+  steps: Int where it >= 0,
+)
+  holds agree(
+    first: run(program: alike_merged(program), world, counts: Ignored, steps),
+    second: run(program, world, counts: Ignored, steps),
+  )
+  by ?proof_of_merging_keeps_results
