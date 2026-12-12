@@ -1,0 +1,1160 @@
+//! `strata fix FOLDER --invariants [NAME] [--dry-run]` (SPEC.md 8.3, 14.4): searches the `while` loops of the functions whose checks the code alone does not prove for invariants that prove more, and writes those it finds into the function as `invariant` clauses, through an edit. `verify` and `build` never search.
+//! The candidates are built on the loop's tree: its condition's comparisons made non-strict, and each variable its body assigns compared with 0, with what it was bound to before the loop, and with the other variables assigned of its type. All are put into a copy of the definition. Those not proven on entry and after a pass are left out, again until each one left is proven with the others as facts. Then each one left is dropped while the function proves as much without it. The printer writes the clauses kept.
+
+use std.io.Console
+use std.fs.Files
+use std.process.Process
+use syntax.tree.{
+  node_index,
+  Id,
+  Definition,
+  Module,
+  NodeKey,
+  Function,
+  Impl,
+  Contract,
+  While,
+  Bind,
+  Assign,
+  Statement,
+  Expression,
+  Integer,
+  Small,
+  Local,
+  Global,
+  Call,
+  Static,
+  Bound,
+  Argument,
+  And,
+  Not,
+}
+use syntax.program.{Package, PackageModule, Unplaced}
+use print.print_definition
+use print.settings.{Site, default_settings, module_scope, definition_scope}
+use print.expressions
+use print.sugar_readers.{Placed as PrintPlaced}
+use print.layout.render
+use syntax.walk.{
+  Node,
+  StatementNode,
+  PatternNode,
+  ExpressionNode,
+  DefinitionNode,
+  children,
+  map_children,
+  size,
+}
+use syntax.number.nodes
+use command.line.{Options, load_around, failed, report_problems}
+use package.planning.Change
+use package.loading.names_world
+use command.edit.{edit_under_lock, seed_of}
+use package.current.load_package
+use verification.smt.solver.{find_solver, default_budget}
+use verification.proof_cache.{prover_version, empty_cache}
+use verification.ladder.Settings
+use verification.smt.verdict.Proven
+use verification.obligation.{
+  InvariantOnEntry,
+  InvariantAfterPass,
+  is_vacuity_check,
+}
+use verification.run.{Line, verify_stated}
+use verification.obligation.walk.{
+  Walk,
+  Placed,
+  start_walk,
+  walk_function,
+  provable,
+  body_start,
+}
+use stored.index.name_of
+
+/// A `while` loop of a definition: the index its nodes start at in the definition, the statement, and the candidates to try. A `loop` has none.
+type Loop = { start: usize, statement: Statement, candidates: []Expression }
+
+/// What a search found for one definition: the clauses to write, by loop.
+type Search = {
+  kept: [][]Expression,
+  proven_before: Int,
+  proven_after: Int,
+  note: String?,
+}
+
+/// A method of an impl: the function, its parameters' keys in order, and the contract's method it is written as.
+type Method = { function: Id, parameters: []Id, written_as: Id? }
+
+/// The methods candidates are built from: each impl method by its target type and name, and every name.
+type Operators = {
+  methods: Dict[Id, Dict[String, Method]],
+  names: Dict[Id, String],
+}
+
+/// The methods of every impl of a program, by target type and name.
+fn operators_of(program: []Package) -> Operators {
+  names := names_world(program)
+  mut contracts: Dict[Id, Dict[String, Id]] = Dict {}
+  for package in program {
+    for member in package.modules {
+      for definition in member.module.definitions {
+        match definition.form {
+          Contract { methods, .. } => {
+            mut named: Dict[String, Id] = Dict {}
+            for method in methods {
+              mut named.insert(
+                key: member.module.names.get(method.id) or "",
+                value: method.id,
+              )
+            }
+            mut contracts.insert(key: definition.id, value: named)
+          },
+          _ => (),
+        }
+      }
+    }
+  }
+  mut methods: Dict[Id, Dict[String, Method]] = Dict {}
+  for package in program {
+    for member in package.modules {
+      for definition in member.module.definitions {
+        match definition.form {
+          Impl { contract_, target, methods: own, .. } => {
+            target_key := match target.form {
+              Global { key } => key,
+              _ => continue,
+            }
+            contract_methods: Dict[String, Id] = match contract_ {
+              Some(written) => match written.form {
+                Global { key } => contracts.get(key) or { Dict {} },
+                _ => Dict {},
+              },
+              None => Dict {},
+            }
+            mut found: Dict[String, Method] = methods.get(target_key) or {
+              Dict {}
+            }
+            for method in own {
+              name := member.module.names.get(method.id) or ""
+              match method.form {
+                Function { parameters, .. } => if !found.contains(name) {
+                  mut keys: []Id = []
+                  for parameter in parameters {
+                    match parameter.id {
+                      Some(id) => mut keys.push(id),
+                      None => (),
+                    }
+                  }
+                  mut found.insert(
+                    key: name,
+                    value: Method {
+                      function: method.id,
+                      parameters: keys,
+                      written_as: contract_methods.get(name),
+                    },
+                  )
+                },
+                _ => (),
+              }
+            }
+            mut methods.insert(key: target_key, value: found)
+          },
+          _ => (),
+        }
+      }
+    }
+  }
+  Operators { methods, names }
+}
+
+/// A call of the method of that name of the left operand's type on two operands, of the given type; None when the type has no such method.
+fn operation(
+  operators: Operators,
+  name: String,
+  left, right: Expression,
+  result: Expression?,
+) -> Expression? {
+  operand_type := left.type_?
+  type_key := match operand_type.form {
+    Global { key } => key,
+    _ => return None,
+  }
+  method := operators.methods.get(type_key)?.get(name)?
+  first := method.parameters.get(0)?
+  second := method.parameters.get(1)?
+  Expression {
+    type_: result,
+    form: Call {
+      target: Static {
+        definition: method.function,
+        written_as: method.written_as,
+      },
+      arguments: [
+        Argument { parameter: first, value: left },
+        Argument { parameter: second, value: right },
+      ],
+    },
+  }
+}
+
+/// An integer literal of an operand's type.
+fn number_like(operand: Expression, number: Int) -> Expression {
+  Expression { type_: operand.type_, form: Integer { value: Small(number) } }
+}
+
+/// The name of a call's method, as its operator is written or else its own.
+fn method_name(operators: Operators, call: Expression) -> String {
+  match call.form {
+    Call { target, .. } => match target {
+      Static { definition, written_as } => operators.names.get(
+        written_as or definition,
+      ) or "",
+      _ => "",
+    },
+    _ => "",
+  }
+}
+
+/// The two operands of a call.
+fn operands_of(_call: Expression) -> (Expression, Expression)? {
+  match _call.form {
+    Call { arguments, .. } => {
+      first := arguments.get(0)?
+      second := arguments.get(1)?
+      (first.value, second.value)
+    },
+    _ => None,
+  }
+}
+
+fn add_candidate(mut found: []Expression, candidate: Expression?) {
+  match candidate {
+    Some(made) => if !found.contains(made) && found.len() < 16 {
+      mut found.push(made)
+    },
+    None => (),
+  }
+}
+
+/// The candidates a condition gives: for each part joined by `&&` that is one comparison, the comparison made non-strict, which still holds when the loop ends.
+fn condition_candidates(
+  operators: Operators,
+  condition: Expression,
+  mut found: []Expression,
+) {
+  truth := condition.type_
+  match condition.form {
+    And { left, right } => {
+      condition_candidates(operators, condition: left, mut found)
+      condition_candidates(operators, condition: right, mut found)
+    },
+    Not { value } => if method_name(operators, call: value) == "eq" {
+      match operands_of(value) {
+        Some((left, right)) => {
+          add_candidate(
+            mut found,
+            candidate: operation(
+              operators,
+              name: "le",
+              left,
+              right,
+              result: truth,
+            ),
+          )
+          add_candidate(
+            mut found,
+            candidate: operation(
+              operators,
+              name: "ge",
+              left,
+              right,
+              result: truth,
+            ),
+          )
+        },
+        None => (),
+      }
+    },
+    _ => {
+      operator := method_name(operators, call: condition)
+      (left, right) := operands_of(condition) or return
+      if operator == "lt" {
+        add_candidate(
+          mut found,
+          candidate: operation(
+            operators,
+            name: "le",
+            left,
+            right,
+            result: truth,
+          ),
+        )
+      } else if operator == "le" {
+        add_candidate(
+          mut found,
+          candidate: operation(
+            operators,
+            name: "le",
+            left,
+            right: operation(
+              operators,
+              name: "add",
+              left: right,
+              right: number_like(operand: right, number: 1),
+              result: right.type_,
+            ) or return,
+            result: truth,
+          ),
+        )
+      } else if operator == "gt" {
+        add_candidate(
+          mut found,
+          candidate: operation(
+            operators,
+            name: "ge",
+            left,
+            right,
+            result: truth,
+          ),
+        )
+      } else if operator == "ge" {
+        add_candidate(
+          mut found,
+          candidate: operation(
+            operators,
+            name: "ge",
+            left,
+            right: operation(
+              operators,
+              name: "sub",
+              left: right,
+              right: number_like(operand: right, number: 1),
+              result: right.type_,
+            ) or return,
+            result: truth,
+          ),
+        )
+      }
+    },
+  }
+}
+
+/// The variables a node assigns whole, in the order met, each as the local it assigns.
+fn assigned_in(node: Node, mut found: []Expression) {
+  match node {
+    StatementNode(statement) => match statement {
+      Assign { place, .. } => if place.form is Local {
+        if !found.any(each -> each.form == place.form) {
+          mut found.push(place)
+        }
+      },
+      _ => (),
+    },
+    _ => (),
+  }
+  for child in children(node) {
+    assigned_in(node: child, mut found)
+  }
+}
+
+/// What the binder at an index is bound to by its `mut name := value`, when the value is a few nodes at most.
+fn bound_value(ordered: []Node, binder: usize) -> Expression? {
+  for index in 0..ordered.len() {
+    match ordered[index] {
+      StatementNode(statement) => match statement {
+        Bind { pattern, value } => {
+          start := index - size(ordered[index]) + 1
+          own := start + size(PatternNode(pattern)) - 1
+          if own == binder && size(ExpressionNode(value)) <= 3 {
+            return value
+          }
+        },
+        _ => (),
+      },
+      _ => (),
+    }
+  }
+  None
+}
+
+/// The candidates of a loop: from its condition, then for each variable its body assigns.
+fn loop_candidates(
+  operators: Operators,
+  ordered: []Node,
+  statement: Statement,
+) -> []Expression {
+  mut found: []Expression = []
+  (condition, body) := match statement {
+    While { condition, body, .. } => (condition, body),
+    _ => return found,
+  }
+  if condition.form is Global {
+    return found
+  }
+  truth := condition.type_
+  condition_candidates(operators, condition, mut found)
+  mut variables: []Expression = []
+  assigned_in(node: ExpressionNode(body), found: mut variables)
+  for variable in variables {
+    add_candidate(
+      mut found,
+      candidate: operation(
+        operators,
+        name: "ge",
+        left: variable,
+        right: number_like(operand: variable, number: 0),
+        result: truth,
+      ),
+    )
+    binder := match variable.form {
+      Local { binder } => binder,
+      _ => continue,
+    }
+    match bound_value(ordered, binder) {
+      Some(bound) => if bound.form != (Integer { value: Small(0) }) {
+        add_candidate(
+          mut found,
+          candidate: operation(
+            operators,
+            name: "ge",
+            left: variable,
+            right: bound,
+            result: truth,
+          ),
+        )
+        add_candidate(
+          mut found,
+          candidate: operation(
+            operators,
+            name: "le",
+            left: variable,
+            right: bound,
+            result: truth,
+          ),
+        )
+      },
+      None => (),
+    }
+  }
+  for name in variables.take(3) {
+    for other in variables.take(3) {
+      if name.form != other.form && name.type_ == other.type_ {
+        add_candidate(
+          mut found,
+          candidate: operation(
+            operators,
+            name: "le",
+            left: name,
+            right: other,
+            result: truth,
+          ),
+        )
+      }
+    }
+  }
+  found
+}
+
+/// The `while` statements under a node whose first node is `start`, in the order `invariant_nodes` gives, each with where it starts.
+fn loops_under(node: Node, start: usize, mut found: []Loop) {
+  match node {
+    StatementNode(statement) => match statement {
+      While { .. } => mut found.push(Loop { start, statement, candidates: [] }),
+      _ => (),
+    },
+    _ => (),
+  }
+  mut next := start
+  for child in children(node) {
+    loops_under(node: child, start: next, mut found)
+    next += size(child)
+  }
+}
+
+/// The loops of a top-level definition's functions, each with its candidates.
+fn loops_of(
+  operators: Operators,
+  functions: []Placed,
+  top: Definition,
+) -> []Loop {
+  ordered := nodes(top)
+  mut found: []Loop = []
+  for placed in functions {
+    match placed.function.form {
+      Function { body, .. } => match body {
+        Some(code) => loops_under(
+          node: ExpressionNode(code),
+          start: body_start(placed) or 0,
+          mut found,
+        ),
+        None => (),
+      },
+      _ => (),
+    }
+  }
+  [Loop {
+    ...each,
+    candidates: loop_candidates(operators, ordered, statement: each.statement),
+  } for each in found]
+}
+
+/// A node with each binder index at or past `from` moved by `shift`.
+fn shifted(node: Node, from, shift: usize) -> Node {
+  moved := map_children(
+    node,
+    change: child -> shifted(node: child, from, shift),
+  )
+  match moved {
+    ExpressionNode(expression) => match expression.form {
+      Local { binder } => if binder >= from {
+        ExpressionNode(
+          Expression {
+            type_: expression.type_,
+            form: Local { binder: node_index((binder + shift).to_int()) },
+          },
+        )
+      } else {
+        moved
+      },
+      Call { target, arguments } => match target {
+        Bound { type_parameter, method } => if type_parameter >= from {
+          ExpressionNode(
+            Expression {
+              type_: expression.type_,
+              form: Call {
+                target: Bound {
+                  type_parameter: node_index((type_parameter + shift).to_int()),
+                  method,
+                },
+                arguments,
+              },
+            },
+          )
+        } else {
+          moved
+        },
+        _ => moved,
+      },
+      _ => moved,
+    },
+    _ => moved,
+  }
+}
+
+/// A table by node with the nodes of one definition at or past `from` moved by `shift`.
+fn shifted_keys[T](
+  table: Dict[NodeKey, T],
+  definition: Id,
+  from, shift: usize,
+) -> Dict[NodeKey, T] {
+  mut kept: Dict[NodeKey, T] = Dict {}
+  for key in table.keys() {
+    value := table.get(key) or continue
+    if key.definition == definition && key.node >= from {
+      mut kept.insert(
+        key: NodeKey {
+          definition: key.definition,
+          node: node_index((key.node + shift).to_int()),
+        },
+        value,
+      )
+    } else {
+      mut kept.insert(key, value)
+    }
+  }
+  kept
+}
+
+/// A node with the statement replaced.
+fn replaced(node: Node, before_change, after_change: Statement) -> Node {
+  match node {
+    StatementNode(statement) => if statement == before_change {
+      return StatementNode(after_change)
+    },
+    _ => (),
+  }
+  map_children(
+    node,
+    change: child -> replaced(node: child, before_change, after_change),
+  )
+}
+
+/// A module whose definition `top` has each loop's chosen clauses added after its own, the loops taken from the last; None when a loop is not found once.
+fn with_clauses(
+  module: Module,
+  top: Definition,
+  loops: []Loop,
+  chosen: [][]Expression,
+) -> (Module, Definition)? {
+  mut current := module
+  mut definition := top
+  mut number := loops.len()
+  while number > 0 {
+    number -= 1
+    found := loops[number]
+    clauses := chosen.get(number) or []
+    if clauses.len() == 0 {
+      continue
+    }
+    ordered := nodes(definition)
+    mut matches: []Statement = []
+    for index in 0..ordered.len() {
+      match ordered[index] {
+        StatementNode(statement) => if statement is While
+          && index - size(ordered[index]) + 1 == found.start {
+          mut matches.push(statement)
+        },
+        _ => (),
+      }
+    }
+    before_change := matches.get(0)?
+    mut copies := 0
+    for node in ordered {
+      if node == StatementNode(before_change) {
+        copies += 1
+      }
+    }
+    if copies != 1 {
+      return None
+    }
+    (after_change, from) := match before_change {
+      While { condition, invariants, decreases_, body } => (
+        While { condition, invariants: invariants + clauses, decreases_, body },
+        found.start + size(ExpressionNode(condition)) + sizes(invariants),
+      ),
+      _ => return None,
+    }
+    shift := sizes(clauses)
+    definition = match shifted(
+      node: replaced(
+        node: DefinitionNode(definition),
+        before_change,
+        after_change,
+      ),
+      from,
+      shift,
+    ) {
+      DefinitionNode(changed) => changed,
+      _ => return None,
+    }
+    current = Module {
+      ...current,
+      local_names: shifted_keys(
+        table: current.local_names,
+        definition: top.id,
+        from,
+        shift,
+      ),
+      docs: shifted_keys(table: current.docs, definition: top.id, from, shift),
+      comments: shifted_keys(
+        table: current.comments,
+        definition: top.id,
+        from,
+        shift,
+      ),
+    }
+  }
+  definitions := [if each.id == top.id {
+    definition
+  } else {
+    each
+  } for each in current.definitions]
+  (Module { ...current, definitions }, definition)
+}
+
+/// The number of nodes of expressions together.
+fn sizes(_expressions: []Expression) -> usize {
+  mut total: usize = 0
+  for each in _expressions {
+    total += size(ExpressionNode(each))
+  }
+  total
+}
+
+/// An expression of a definition as the printer writes it on one line.
+fn shown(site: Site, value: Expression) -> String {
+  render(
+    document: expressions.expression(
+      site,
+      part: PrintPlaced { written: value, start: 0 },
+      place: expressions.anywhere(),
+    ),
+    width: 1000000,
+    indentation: site.settings.indentation,
+  )
+}
+
+/// The nodes of each loop's `invariant` clauses under a node whose first node is `start`, the loops in the order written.
+fn invariant_nodes(node: Node, start: usize, mut found: [][]Int) {
+  match node {
+    StatementNode(statement) => match statement {
+      While { condition, invariants, .. } => {
+        mut at := start + size(ExpressionNode(condition))
+        mut clause_nodes: []Int = []
+        for clause in invariants {
+          at += size(ExpressionNode(clause))
+          mut clause_nodes.push((at - 1).to_int())
+        }
+        mut found.push(clause_nodes)
+      },
+      _ => (),
+    },
+    _ => (),
+  }
+  mut next := start
+  for child in children(node) {
+    invariant_nodes(node: child, start: next, mut found)
+    next += size(child)
+  }
+}
+
+/// Whether a line's obligation is proven.
+fn is_proven(_line: Line) -> Bool {
+  _line.outcome.verdict is Proven { .. }
+}
+
+/// Whether a line is an invariant's: on entry or after a pass.
+fn is_invariant(_line: Line) -> Bool {
+  _line.kind is InvariantOnEntry || _line.kind is InvariantAfterPass
+}
+
+/// Each obligation of a function up the ladder, with no cache.
+fn decided(
+  settings: Settings,
+  mut walk: Walk,
+  placed: Placed,
+  cap process: Process,
+) -> []Line {
+  walk_function(mut walk, placed)
+  mut cache := empty_cache(prover_version())
+  stated := walk.stated
+  verify_stated(
+    settings,
+    terms: mut walk.logic.terms,
+    mut cache,
+    stated,
+    callees_end: true,
+    cap process,
+  )
+}
+
+/// The functions tried with some invariant clauses left out: how many of their other obligations are proven, and the nodes among `candidates` whose invariant is not.
+fn tried(
+  settings: Settings,
+  mut walk: Walk,
+  functions: []Placed,
+  skipped: Set[Int],
+  candidates: []Int,
+  cap process: Process,
+) -> (Int, []Int) {
+  walk.skipped = skipped
+  mut proven := 0
+  mut failing: []Int = []
+  for placed in functions {
+    for line in decided(settings, mut walk, placed, cap process) {
+      if is_invariant(line) {
+        if !is_proven(line)
+          && candidates.contains(line.node.to_int())
+          && !failing.contains(line.node.to_int()) {
+          mut failing.push(line.node.to_int())
+        }
+      } else if is_proven(line) && !is_vacuity_check(line.kind) {
+        proven += 1
+      }
+    }
+  }
+  (proven, failing)
+}
+
+/// The functions of a top-level definition among those with something to prove: the one `selector` names, or all of them.
+fn functions_of(
+  walk: Walk,
+  package: Package,
+  module: PackageModule,
+  top: Definition,
+  selector: String,
+) -> []Placed {
+  mut found: []Placed = []
+  for placed in provable(walk, package) {
+    if placed.module == module.path && placed.top.id == top.id {
+      name := name_of(index: walk.logic.index, key: placed.function.id)
+      if selector == "" || selector == name {
+        mut found.push(placed)
+      }
+    }
+  }
+  found
+}
+
+/// Searches one top-level definition's loops.
+fn search(
+  settings: Settings,
+  dependencies: []Package,
+  package: Package,
+  module: PackageModule,
+  top: Definition,
+  selector: String,
+  loops: []Loop,
+  cap process: Process,
+) -> Search {
+  chosen := [found.candidates for found in loops]
+  nothing := Search { kept: [], proven_before: 0, proven_after: 0, note: None }
+  (changed, with_candidates) := with_clauses(
+    module: module.module,
+    top,
+    loops,
+    chosen,
+  ) or { return Search { ...nothing, note: "its loops were not found again" } }
+  mut modules: []PackageModule = []
+  for member in package.modules {
+    if member.path == module.path {
+      mut modules.push(PackageModule { ...member, module: changed })
+    } else {
+      mut modules.push(member)
+    }
+  }
+  tried_package := Package { name: package.name, modules }
+  mut walk := start_walk(
+    packages: dependencies + [tried_package],
+    hashing: false,
+  )
+  changed_module := PackageModule { ...module, module: changed }
+  mut nodes_found: [][]Int = []
+  for placed in functions_of(
+    walk,
+    package: tried_package,
+    module: changed_module,
+    top: with_candidates,
+    selector: "",
+  ) {
+    match placed.function.form {
+      Function { body, .. } => match body {
+        Some(code) => invariant_nodes(
+          node: ExpressionNode(code),
+          start: body_start(placed) or 0,
+          found: mut nodes_found,
+        ),
+        None => (),
+      },
+      _ => (),
+    }
+  }
+  if nodes_found.len() != loops.len() {
+    return Search { ...nothing, note: "its loops were not found again" }
+  }
+  mut candidates: []Int = []
+  mut number: usize = 0
+  for found in loops {
+    clauses := chosen.get(number) or []
+    held := nodes_found.get(number) or []
+    written := match found.statement {
+      While { invariants, .. } => invariants.len(),
+      _ => 0,
+    }
+    if held.len() != written + clauses.len() {
+      return Search { ...nothing, note: "its clauses were not found again" }
+    }
+    for node in held.drop(written) {
+      mut candidates.push(node)
+    }
+    number += 1
+  }
+  functions := looping(
+    functions_of(
+      walk,
+      package: tried_package,
+      module: changed_module,
+      top: with_candidates,
+      selector,
+    ),
+  )
+  mut every: Set[Int] = Set {}
+  for node in candidates {
+    mut every.insert(node)
+  }
+  (before, _) := tried(
+    settings,
+    mut walk,
+    functions,
+    skipped: every,
+    candidates,
+    cap process,
+  )
+  mut skipped: Set[Int] = Set {}
+  mut settled := false
+  mut after := before
+  while !settled {
+    (proven, failing) := tried(
+      settings,
+      mut walk,
+      functions,
+      skipped,
+      candidates,
+      cap process,
+    )
+    after = proven
+    settled = failing.len() == 0
+    for node in failing {
+      mut skipped.insert(node)
+    }
+  }
+  if after <= before {
+    return Search { ...nothing, proven_before: before, proven_after: before }
+  }
+  for node in candidates {
+    if !skipped.contains(node) {
+      mut without := skipped
+      mut without.insert(node)
+      (proven, failing) := tried(
+        settings,
+        mut walk,
+        functions,
+        skipped: without,
+        candidates,
+        cap process,
+      )
+      if proven >= after && failing.len() == 0 {
+        skipped = without
+      }
+    }
+  }
+  mut kept: [][]Expression = []
+  number = 0
+  for found in loops {
+    clauses := chosen.get(number) or []
+    written := match found.statement {
+      While { invariants, .. } => invariants.len(),
+      _ => 0,
+    }
+    held: []Int = (nodes_found.get(number) or []).drop(written)
+    mut left: []Expression = []
+    mut place: usize = 0
+    for clause in clauses {
+      node := held.get(place) or -1
+      if node >= 0 && !skipped.contains(node) {
+        mut left.push(clause)
+      }
+      place += 1
+    }
+    mut kept.push(left)
+    number += 1
+  }
+  Search { kept, proven_before: before, proven_after: after, note: None }
+}
+
+/// `strata fix FOLDER --invariants [NAME] [--dry-run]`: the invariants found for the functions named NAME, or for every function, written into the package; with `--dry-run` they are only said. The exit code is 0 unless the package can't be read or an edit is refused.
+pub fn command(
+  options: Options,
+  cap console: Console,
+  cap disk: Files,
+  cap process: Process,
+) -> Int {
+  around := load_around(options, cap disk, cap process) except messages {
+    return report_problems(problems: messages, cap console)
+  }
+  loaded := load_package(
+    folder: options.folder,
+    name: around.name,
+    dependencies: around.packages,
+    cap disk,
+  ) except messages { return report_problems(problems: messages, cap console) }
+  solver_path := find_solver([], cap disk, cap process) except problem {
+    return failed(messages: ["strata fix: " + problem], cap console)
+  }
+  settings := Settings {
+    solver: solver_path,
+    budget: default_budget(),
+    prover: prover_version(),
+    only: None,
+    replaying: false,
+  }
+  selector := options.extras.get(0) or ""
+  seed := seed_of(given: options.values.get("--seed"), cap process)
+  dry := options.flags.contains("--dry-run")
+  trace := options.flags.contains("--trace")
+  program := around.packages + [loaded.package]
+  operators := operators_of(program)
+  mut walk := start_walk(packages: program, hashing: false)
+  mut clauses_written := 0
+  mut exit := 0
+  for module in loaded.package.modules {
+    for top in module.module.definitions {
+      functions := functions_of(
+        walk,
+        package: loaded.package,
+        module,
+        top,
+        selector,
+      )
+      if functions.len() == 0 {
+        continue
+      }
+      loops := loops_of(
+        operators,
+        functions: functions_of(
+          walk,
+          package: loaded.package,
+          module,
+          top,
+          selector: "",
+        ),
+        top,
+      )
+      if !loops.any(each -> each.candidates.len() > 0) {
+        continue
+      }
+      mut open := false
+      for placed in looping(functions) {
+        for line in decided(settings, mut walk, placed, cap process) {
+          if !is_proven(line) && !is_vacuity_check(line.kind) {
+            open = true
+          }
+        }
+      }
+      if !open {
+        continue
+      }
+      shown_name := match top.form {
+        Function { .. } => name_of(index: walk.logic.index, key: top.id),
+        _ => f"impl#{top.id}",
+      }
+      place := f"{join(parts: module.path.path, separator: ".")}.{shown_name}"
+      site := definition_scope(
+        site: module_scope(module, program, settings: default_settings()),
+        definition: top,
+      )
+      found := search(
+        settings,
+        dependencies: around.packages,
+        package: loaded.package,
+        module,
+        top,
+        selector,
+        loops,
+        cap process,
+      )
+      if trace {
+        for each in loops {
+          condition := loop_condition(site, statement: each.statement)
+          candidates := [shown(
+            site,
+            value: candidate,
+          ) for candidate in each.candidates]
+          console.print(
+            f"tried: {place}: `while {condition}`: {join(parts: candidates, separator: "; ")}",
+          )
+        }
+        console.print(
+          f"tried: {place}: {found.proven_before} checks proven without, {found.proven_after} with",
+        )
+      }
+      match found.note {
+        Some(note) => console.print(f"not searched: {place}: {note}"),
+        None => (),
+      }
+      if !found.kept.any(each -> each.len() > 0) {
+        continue
+      }
+      mut refused: String? = None
+      match with_clauses(
+        module: module.module,
+        top,
+        loops,
+        chosen: found.kept,
+      ) {
+        Some((changed, definition)) => if !dry {
+          given := print_definition(
+            module: PackageModule { ...module, module: changed },
+            program,
+            settings: default_settings(),
+            definition,
+          )
+          match edit_under_lock(
+            folder: options.folder,
+            name: around.name,
+            changes: [
+              Change { module: module.path, text: given, removals: [] },
+            ],
+            dependencies: around.packages,
+            seed,
+            cap disk,
+            cap process,
+          ) {
+            Ok(_) => (),
+            Err(messages) => {
+              refused = Some(
+                (messages.get(0) or Unplaced {
+                  message: "the edit was refused",
+                }).text(),
+              )
+            },
+          }
+        },
+        None => {
+          refused = Some("its loops were not found again")
+        },
+      }
+      match refused {
+        Some(problem) => {
+          console.print(f"not written: {place}: {problem}")
+          exit = 1
+        },
+        None => {
+          mut number: usize = 0
+          for clauses in found.kept {
+            condition := match loops.get(number) {
+              Some(loop_) => loop_condition(site, statement: loop_.statement),
+              None => "",
+            }
+            for clause in clauses {
+              console.print(
+                f"fixed: in `{place}`: added `invariant {shown(site, value: clause)}` to `while {condition}` ({found.proven_after - found.proven_before} more checks proven)",
+              )
+              clauses_written += 1
+            }
+            number += 1
+          }
+        },
+      }
+    }
+  }
+  if dry {
+    console.print(
+      f"{clauses_written} invariants found, none written (--dry-run)",
+    )
+  } else {
+    console.print(f"{clauses_written} invariants written")
+  }
+  exit
+}
+
+/// A loop's condition as the printer writes it.
+fn loop_condition(site: Site, statement: Statement) -> String {
+  match statement {
+    While { condition, .. } => shown(site, value: condition),
+    _ => "",
+  }
+}
+
+/// The functions among these whose body holds a `while` or a `loop`.
+fn looping(_functions: []Placed) -> []Placed {
+  mut found: []Placed = []
+  for placed in _functions {
+    mut clause_nodes: [][]Int = []
+    match placed.function.form {
+      Function { body, .. } => match body {
+        Some(code) => invariant_nodes(
+          node: ExpressionNode(code),
+          start: 0,
+          found: mut clause_nodes,
+        ),
+        None => (),
+      },
+      _ => (),
+    }
+    if clause_nodes.len() > 0 {
+      mut found.push(placed)
+    }
+  }
+  found
+}

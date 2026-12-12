@@ -1,0 +1,1130 @@
+// std.ffi: Strata functions called from other languages.
+// `derive C for add` or `derive Python for add` exports `add` from a library built with `strata build --lib`.
+
+from std.typing use Type, Field, compile_error
+
+from std.json use JsonValue, Null, Text, Object, Ignore, parse, stringify,
+  decode_as, encode_as
+
+/// A function C code calls. A library built with `strata build --lib` exports
+/// it under its own name and declares it in the library's header, `<name>.h`.
+/// The types that cross are `extern c`'s:
+/// - `I8` … `U64` as `int8_t` … `uint64_t`, `Float` as `double`, `Bool` as
+/// `bool`, `()` as `void`
+/// - `String` as a NUL-terminated copy: `const char *` in, and a `char *` out
+/// that the caller frees with `free`
+/// - an `extern c type` handle as `void *`, and an `Option` of one as NULL
+/// for `None`
+/// A function with another type, or with type parameters, can't be derived.
+pub derivable(Function) trait C {
+  /// The function, with its arguments and result converted as an `extern c` function's are, the other way.
+  derived fn export() -> Self {
+    Self
+  }
+  /// Its declaration in the header, after its doc.
+  derived fn h() -> String {
+    if comptime crosses(Self) {
+      comptime declaration(Self)
+    } else {
+      compile_error(comptime why_not(Self))
+    }
+  }
+}
+
+/// A function Python calls. A library built with `strata build --lib` exports
+/// it as `NAME_json`, which takes and returns JSON (`json_call`).
+/// The library's Python module, `<name>.py`, wraps it in a typed function,
+/// with a class for each record and union that crosses.
+pub derivable(Function) trait Python {
+  /// `char *NAME_json(const char *args)`. The caller frees the answer with `strata_string_free`.
+  derived fn json(args: String) -> String {
+    json_call(Self, args)
+  }
+  /// Its part of `<name>.py`: the module's head, a class for each record and union it takes or gives, and the function.
+  derived fn py() -> String {
+    comptime python(Self)
+  }
+}
+
+/// A function TypeScript (or JavaScript) calls, from a WebAssembly module
+/// built with `strata build --target wasm32`, which exports it as
+/// `NAME_json`, taking and returning JSON (`json_call`), as `derive Python`
+/// does. The module's TypeScript file, `<name>.ts`, loads `<name>.wasm`
+/// beside it with the standard WebAssembly API and wraps each function in a
+/// typed one, with a type for each record and union that crosses, so it runs
+/// in Node, Bun, Deno and browsers with no native code.
+pub derivable(Function) trait TypeScript {
+  /// `NAME_json(args)`, a pointer to a NUL-terminated string in the module's memory each way. The loader frees the answer with `strata_string_free`.
+  derived fn json(args: String) -> String {
+    json_call(Self, args)
+  }
+  /// Its part of `<name>.ts`: the loader, a type for each record and union it takes or gives, and the function.
+  derived fn ts() -> String {
+    comptime typescript(Self)
+  }
+}
+
+/// Whether every parameter of `f`, and its result, crosses to C.
+fn crosses(f: Type) -> Bool {
+  all(f.parameters, p -> c_name(p.type, false) != "")
+    && match f.result {
+      Some(r) => c_name(r, true) != "",
+      None => true,
+    }
+}
+
+/// C's name for a type that crosses (`int32_t`), or `""` for one that
+/// doesn't.
+/// With `result`, a string is the caller's to free.
+fn c_name(t: Type, result: Bool) -> String {
+  if t.kind is std.typing.Unit {
+    return "void"
+  }
+  if is_handle(t) {
+    return "void *"
+  }
+  match core_type(t) {
+    "Float" => "double",
+    "Bool" => "bool",
+    "String" => if result {
+      "char *"
+    } else {
+      "const char *"
+    },
+    // NULL for `None`
+    "Option" => match t.args {
+      [h] => if is_handle(h) {
+        "void *"
+      } else {
+        ""
+      },
+      _ => "",
+    },
+    n => sized(n),
+  }
+}
+
+/// Whether `t` is an `extern c type`. In a function with no type parameters,
+/// that is a type known only by its name that isn't a sized integer.
+fn is_handle(t: Type) -> Bool {
+  t.kind is std.typing.Param && sized(t.name or "") == ""
+}
+
+/// `int32_t` for `I32`, `""` for a name that isn't a sized integer.
+fn sized(name: String) -> String {
+  match name {
+    "I8" => "int8_t",
+    "I16" => "int16_t",
+    "I32" => "int32_t",
+    "I64" => "int64_t",
+    "U8" => "uint8_t",
+    "U16" => "uint16_t",
+    "U32" => "uint32_t",
+    "U64" => "uint64_t",
+    _ => "",
+  }
+}
+
+/// The name of the core or built-in type `t` is, by its path (`Option` for
+/// `core.types.Option`, `Int` for `Int`), or `""` for a program's own type,
+/// whatever it is called. A type made without a path is known by its name.
+fn core_type(t: Type) -> String {
+  if t.path == "" {
+    t.name or ""
+  } else if starts_with(t.path, "core.") {
+    last_name_part(t.path)
+  } else if contains(t.path, ".") {
+    ""
+  } else if t.name == Some(t.path) && builtin_type(t.path) {
+    t.path
+  } else {
+    ""
+  }
+}
+
+/// `Option` for `core.types.Option`.
+fn last_name_part(p: String) -> String {
+  parts := split(p, ".")
+  get(parts, len(parts) - 1) or p
+}
+
+/// Whether `n` names one of core's built-in types, which only core
+/// declares: in the root module they can't be defined, so their path is
+/// their name.
+fn builtin_type(n: String) -> Bool {
+  [
+    "Int",
+    "Float",
+    "Bool",
+    "String",
+    "List",
+    "Dict",
+    "Set",
+    "Tuple",
+    "I8",
+    "I16",
+    "I32",
+    "I64",
+    "U8",
+    "U16",
+    "U32",
+    "U64",
+  ].contains(
+    n,
+  )
+}
+
+/// The first parameter or result that doesn't cross.
+fn why_not(f: Type) -> String {
+  name := f.name or "the function"
+  shown := match f.parameters.find(p -> c_name(p.type, false) == "") {
+    Some(p) => f"its parameter `{p.name}` is a `{p.type.written}`",
+    None => match f.result {
+      Some(r) => f"its result is a `{r.written}`",
+      None => "",
+    },
+  }
+  f"`{name}` can't be called from C: {shown}, which doesn't cross (only the sized integers `I8` … `U64`, `Float`, `Bool`, `String`, `()` and `extern c type` handles do)"
+}
+
+/// `int32_t add(int32_t a, int32_t b);`, after the function's doc as `///`
+/// lines.
+fn declaration(f: Type) -> String {
+  doc := join(f.doc.map(l -> "/// " + l + "\n"), "")
+  ps := f.parameters.map(p -> spaced(c_name(p.type, false)) + p.name)
+  params := if ps == [] {
+    "void"
+  } else {
+    join(ps, ", ")
+  }
+  ret := match f.result {
+    Some(r) => c_name(r, true),
+    None => "void",
+  }
+  doc + spaced(ret) + f.name or "" + "(" + params + ");\n"
+}
+
+/// A C type before a name: `int32_t `, `char *`.
+fn spaced(t: String) -> String {
+  if ends_with(t, "*") {
+    t
+  } else {
+    t + " "
+  }
+}
+
+/// Calls `f` with `args`, a JSON object of its arguments by name, and returns
+/// its answer as JSON.
+/// - Each argument is read with its type's `Json`, refinements checked. An
+/// `Option` left out is `None`.
+/// - The answer is `{"ok": RESULT}` or `{"error": {"kind": K, "message":
+/// M}}`.
+/// - K is `"json"` when `args` isn't JSON, and `"arguments"` when it isn't an
+/// object or an argument is missing, unknown, of the wrong type or breaks its
+/// refinements.
+/// - K is `"result"` for a result JSON can't hold, such as an integer past
+/// 2^53.
+/// - K is `"err"` for the function's own `Err`, whose value is also in
+/// `"value"` as JSON.
+pub fn json_call(comptime f: Type, args: String) -> String {
+  fs := match parse(args) {
+    Ok(Object(fs)) => fs,
+    Ok(j) => return failure(
+      "arguments",
+      "expected an object of the arguments, got " + stringify(j),
+      None,
+    ),
+    Err(e) => return failure("json", e, None),
+  }
+  names := comptime f.parameters.map(p -> p.name)
+  match fs.find(kv -> !contains(names, kv.0)) {
+    Some(kv) => return failure(
+      "arguments",
+      "`" + f.name or "" + "` has no parameter \"" + kv.0 + "\"",
+      None,
+    ),
+    None => (),
+  }
+  match f.try_call(p -> argument(p, fs)) {
+    Ok(r) => answer(comptime f.result or f, r),
+    Err(e) => failure("arguments", e, None),
+  }
+}
+
+/// `{"error": {"kind": K, "message": M, "value": V}}`, with `"value"` when
+/// given.
+fn failure(kind: String, message: String, value: Option[JsonValue]) -> String {
+  fields := [("kind", Text(kind)), ("message", Text(message))]
+    + match value {
+      Some(v) => [("value", v)],
+      None => [],
+    }
+  stringify(Object([("error", Object(fields))]))
+}
+
+/// Reads the parameter `p` from the arguments `fs`.
+fn argument(
+  comptime p: Field,
+  fs: List[(String, JsonValue)],
+) -> Result[p.type, String] {
+  key := comptime p.name
+  match fs.find(kv -> kv.0 == key) {
+    Some(kv) => decode_as(p.type, kv.1, key, Ignore),
+    None => match comptime p.type {
+      Option[_y] => Ok(None),
+      _ => Err("missing argument \"" + key + "\""),
+    },
+  }
+}
+
+fn answer(comptime t: Type, r: t) -> String {
+  match comptime t {
+    Result[a, e] => match r {
+      Ok(v) => ok_answer(encode_as(a, v, "", "")),
+      Err(x) => match encode_as(e, x, "", "") {
+        Ok(j) => failure("err", message_of(j), j),
+        Err(m) => failure("result", m, None),
+      },
+    },
+    std.typing.Unit => "{\"ok\": null}",
+    _ => ok_answer(encode_as(t, r, "", "")),
+  }
+}
+
+/// `{"ok": RESULT}`, or the error writing it.
+fn ok_answer(j: Result[JsonValue, String]) -> String {
+  match j {
+    Ok(v) => stringify(Object([("ok", v)])),
+    Err(m) => failure("result", m, None),
+  }
+}
+
+/// An `Err`'s value as a message: a string itself, a variant its name and its
+/// `message` field if any, else its JSON.
+fn message_of(j: JsonValue) -> String {
+  match j {
+    Text(s) => s,
+    Object(fs) => match fs.find(kv -> kv.0 == "type") {
+      Some((_, Text(t))) => match fs.find(kv -> kv.0 == "message") {
+        Some((_, Text(m))) => t + ": " + m,
+        _ => t,
+      },
+      _ => stringify(j),
+    },
+    _ => stringify(j),
+  }
+}
+
+// ---- Python (`derive Python for f`): the library's `<name>.py` ----
+//
+// `strata build --lib` writes the file from the functions' parts, keeping each paragraph once.
+// So every part starts with the module's head and the classes of its types, and the file has each once, where it first comes.
+// Paragraphs hold no blank line inside.
+
+fn python(f: Type) -> String {
+  types := f.parameters
+    .map(p -> p.type)
+    .fold([], (seen, t) -> named_types(t, seen))
+  all_types := named_types(f.result or f, types)
+  join([py_head()]
+      + all_types.map(t -> py_class(t)).filter(s -> s != "")
+      + [py_function(f)], "\n\n")
+    + "\n"
+}
+
+/// The records and unions `t` is made of, `t` included, that aren't in `seen`
+/// yet, appended to `seen`. These get a class in the module.
+fn named_types(t: Type, seen: List[Type]) -> List[Type] {
+  if has_class(t) && seen.any(s -> s.name == t.name) {
+    return seen
+  }
+  here := if has_class(t) {
+    seen + [t]
+  } else {
+    seen
+  }
+  // A union's variants belong to its class. What they hold belongs to the module.
+  inner := t.args
+    + match t.base {
+      Some(b) => [b],
+      None => [],
+    }
+    + t.elements
+    + t.fields.map(x -> x.type)
+    + if is_union_class(t) {
+      t.members.fold(
+        [],
+        (ts, m) -> ts + m.elements + m.fields.map(x -> x.type),
+      )
+    } else {
+      t.members
+    }
+  inner.fold(here, (s, x) -> named_types(x, s))
+}
+
+/// Whether `t` is a named record or union, with its own class or alias in the
+/// module.
+fn has_class(t: Type) -> Bool {
+  match t.kind {
+    std.typing.Record => t.name != None && t.fields != [],
+    std.typing.Union => t.name != None
+      && core_type(t) != "Option"
+      && core_type(t) != "Result",
+    _ => false,
+  }
+}
+
+/// Whether the union `t` becomes a class with a subclass per variant. Its
+/// members are then all records, atoms or tuple-shaped.
+fn is_union_class(t: Type) -> Bool {
+  t.kind is std.typing.Union
+    && t.name != None
+    && core_type(t) != "Option"
+    && core_type(t) != "Result"
+    && !is_choice(t)
+    && all(t.members, m -> is_variant(m))
+}
+
+/// A union whose members are all atoms (`Quiet | Loud`). Python sees its
+/// values as strings.
+fn is_choice(t: Type) -> Bool {
+  t.kind is std.typing.Union
+    && t.members != []
+    && all(t.members, m -> m.kind is std.typing.Atom)
+}
+
+/// A record, an atom or tuple-shaped.
+fn is_variant(m: Type) -> Bool {
+  match m.kind {
+    std.typing.Record => true,
+    std.typing.Atom => true,
+    std.typing.Tuple => core_type(m) != "Tuple" && m.name != None,
+    _ => false,
+  }
+}
+
+/// What every function's part starts with.
+fn py_head() -> String {
+  join(
+    [
+      "# What a Strata library exports to Python (`derive Python`), made by `strata build --lib`: its",
+      "# functions, each calling the library's NAME_json with its arguments as JSON; their errors",
+      "# raised as StrataError.",
+      "from __future__ import annotations",
+      "import ctypes as _ctypes",
+      "import json as _json",
+      "from dataclasses import dataclass",
+      "from pathlib import Path as _Path",
+      "from typing import Any, Literal, TypeAlias",
+      "_here = _Path(__file__).resolve()",
+      "_lib = _ctypes.CDLL(str(_here.with_name(\"lib\" + _here.stem + \".dylib\")))",
+      "_lib.strata_string_free.argtypes = [_ctypes.c_void_p]",
+      "_lib.strata_string_free.restype = None",
+      "class StrataError(Exception):",
+      "    \"\"\"An error a function answered with: `kind` is \"json\", \"arguments\" (an argument",
+      "    missing, of the wrong type or breaking its refinements), \"result\" (a result JSON can't",
+      "    hold) or \"err\" (the function's own `Err`, its value in `value`).\"\"\"",
+      "    def __init__(self, kind: str, message: str, value: Any = None) -> None:",
+      "        super().__init__(message)",
+      "        self.kind = kind",
+      "        self.message = message",
+      "        self.value = value",
+      "def _call(symbol: str, args: dict[str, Any]) -> Any:",
+      "    f = getattr(_lib, symbol)",
+      "    f.argtypes = [_ctypes.c_char_p]",
+      "    f.restype = _ctypes.c_void_p",
+      "    p = f(_json.dumps(args).encode())",
+      "    try:",
+      "        answer = _json.loads(_ctypes.string_at(p).decode())",
+      "    finally:",
+      "        _lib.strata_string_free(p)",
+      "    if \"error\" in answer:",
+      "        e = answer[\"error\"]",
+      "        raise StrataError(e[\"kind\"], e[\"message\"], e.get(\"value\"))",
+      "    return answer[\"ok\"]",
+      "def _enc(x: Any) -> Any:",
+      "    if hasattr(x, \"_to_json\"):",
+      "        return x._to_json()",
+      "    if isinstance(x, (list, tuple)):",
+      "        return [_enc(v) for v in x]",
+      "    if isinstance(x, dict):",
+      "        return {k: _enc(v) for k, v in x.items()}",
+      "    return x",
+      "def _dec(spec: Any, v: Any) -> Any:",
+      "    if isinstance(spec, tuple):",
+      "        k = spec[0]",
+      "        if k == \"opt\":",
+      "            return None if v is None else _dec(spec[1], v)",
+      "        if k == \"list\":",
+      "            return [_dec(spec[1], x) for x in v]",
+      "        if k == \"dict\":",
+      "            return {key: _dec(spec[1], x) for key, x in v.items()}",
+      "        if k == \"tuple\":",
+      "            return tuple(_dec(s, x) for s, x in zip(spec[1:], v))",
+      "        for s in spec[1:]:",
+      "            if _fits(s, v):",
+      "                return _dec(s, v)",
+      "        return v",
+      "    if spec == \"float\":",
+      "        return float(v)",
+      "    if spec in (\"int\", \"str\", \"bool\", \"none\", \"any\"):",
+      "        return v",
+      "    return globals()[spec]._from_json(v)",
+      "def _fits(spec: Any, v: Any) -> bool:",
+      "    if isinstance(spec, tuple):",
+      "        k = spec[0]",
+      "        if k == \"opt\":",
+      "            return v is None or _fits(spec[1], v)",
+      "        if k == \"dict\":",
+      "            return isinstance(v, dict)",
+      "        if k in (\"list\", \"tuple\"):",
+      "            return isinstance(v, list)",
+      "        return any(_fits(s, v) for s in spec[1:])",
+      "    if spec == \"int\":",
+      "        return isinstance(v, int) and not isinstance(v, bool)",
+      "    if spec == \"float\":",
+      "        return isinstance(v, (int, float)) and not isinstance(v, bool)",
+      "    if spec == \"str\":",
+      "        return isinstance(v, str)",
+      "    if spec == \"bool\":",
+      "        return isinstance(v, bool)",
+      "    if spec == \"none\":",
+      "        return v is None",
+      "    if spec == \"any\":",
+      "        return True",
+      "    return globals()[spec]._fits(v)",
+    ],
+    "\n",
+  )
+}
+
+/// The class or alias of the record or union `t`.
+fn py_class(t: Type) -> String {
+  name := t.name or ""
+  if t.kind is std.typing.Record {
+    join(py_record(name, "", t.doc, t.fields), "\n")
+  } else if is_choice(t) {
+    join(t.doc.map(l -> "# " + l)
+      + [name
+        + ": TypeAlias = Literal["
+        + join(t.members.map(m -> "\"" + m.name or "" + "\""), ", ")
+        + "]"], "\n")
+  } else if is_union_class(t) {
+    tags := "("
+      + join(t.members.map(m -> "\"" + m.name or "" + "\""), ", ")
+      + ",)"
+    head := ["class " + name + ":"]
+      + py_doc(t.doc, "    ")
+      + [
+        "    @staticmethod",
+        "    def _from_json(v: Any) -> " + name + ":",
+        "        tag = v if isinstance(v, str) else v.get(\"type\")",
+        "        return globals()[tag]._from_json(v)",
+        "    @staticmethod",
+        "    def _fits(v: Any) -> bool:",
+        "        tag = v if isinstance(v, str) else v.get(\"type\") if isinstance(v, dict) else None",
+        "        return tag in " + tags,
+      ]
+    members := t.members.fold(
+      [],
+      (ls, m) -> ls
+        + py_record(
+          m.name or "",
+          name,
+          m.doc,
+          if m.kind is std.typing.Tuple {
+            // one positional field: `"value"`
+            m.elements.map(
+              e -> Field {
+                name: "value",
+                doc: [],
+                type: e,
+                default: None,
+              },
+            )
+          } else {
+            m.fields
+          },
+        ),
+    )
+    join(head + members, "\n")
+  } else if t.kind is std.typing.Union {
+    join(t.doc.map(l -> "# " + l)
+      + [name
+        + ": TypeAlias = \""
+        + join(t.members.map(m -> py_hint(m)), " | ")
+        + "\""], "\n")
+  } else {
+    ""
+  }
+}
+
+/// A dataclass for a record, or for a union's variant with `base` its union's
+/// class. It holds the fields and how it is written to JSON and read back.
+fn py_record(
+  name: String,
+  base: String,
+  doc: List[String],
+  fields: List[Field],
+) -> List[String] {
+  parent := if base == "" {
+    ""
+  } else {
+    "(" + base + ")"
+  }
+  enc := join(["\"type\": \"" + name + "\""]
+    + fields.map(
+      f -> "\"" + f.name + "\": _enc(self." + py_name(f.name) + ")",
+    ), ", ")
+  dec := join(fields.map(
+    f -> "_dec(" + py_spec(f.type) + ", v.get(\"" + f.name + "\"))",
+  ), ", ")
+  ["@dataclass", "class " + name + parent + ":"]
+    + py_doc(doc, "    ")
+    + fields.map(
+      f -> "    " + py_name(f.name) + ": " + py_hint(f.type),
+    )
+    + [
+      "    def _to_json(self) -> Any:",
+      "        return {" + enc + "}",
+      "    @staticmethod",
+      "    def _from_json(v: Any) -> " + name + ":",
+      "        return " + name + "(" + dec + ")",
+      "    @staticmethod",
+      "    def _fits(v: Any) -> bool:",
+      "        return isinstance(v, dict) and v.get(\"type\", \""
+        + name
+        + "\") == \""
+        + name
+        + "\"",
+    ]
+}
+
+/// A keyword gets a `_` after it.
+fn py_name(n: String) -> String {
+  keywords := [
+    "and",
+    "as",
+    "assert",
+    "async",
+    "await",
+    "class",
+    "def",
+    "del",
+    "elif",
+    "except",
+    "finally",
+    "from",
+    "global",
+    "import",
+    "in",
+    "is",
+    "lambda",
+    "nonlocal",
+    "not",
+    "or",
+    "pass",
+    "raise",
+    "try",
+    "while",
+    "with",
+    "yield",
+    "None",
+    "True",
+    "False",
+  ]
+  if contains(keywords, n) {
+    n + "_"
+  } else {
+    n
+  }
+}
+
+/// How the module reads `t` back from JSON, as `_dec`'s spec: `"int"`,
+/// `("list", "Point")`, a class's name.
+fn py_spec(t: Type) -> String {
+  // an alias or a `distinct` type: what it stands for
+  match t.base {
+    Some(b) => if !has_class(t) {
+      return py_spec(b)
+    },
+    None => (),
+  }
+  if t.kind is std.typing.Unit {
+    return "\"none\""
+  }
+  name := t.name or ""
+  core := core_type(t)
+  arg := match t.args {
+    [a, ..] => py_spec(a),
+    _ => "\"any\"",
+  }
+  if core == "Int" || sized(core) != "" {
+    "\"int\""
+  } else if core == "Float" {
+    "\"float\""
+  } else if core == "Bool" {
+    "\"bool\""
+  } else if core == "String" {
+    "\"str\""
+  } else if core == "Option" {
+    "(\"opt\", " + arg + ")"
+  } else if core == "Result" {
+    arg
+  } else if core == "List" {
+    "(\"list\", " + arg + ")"
+  } else if core == "Dict" {
+    match t.args {
+      [_, v] => "(\"dict\", " + py_spec(v) + ")",
+      _ => "(\"dict\", \"any\")",
+    }
+  } else if t.kind is std.typing.Tuple && (core == "Tuple" || name == "") {
+    "(\"tuple\", "
+      + join(t.elements.map(e -> py_spec(e)), ", ")
+      + ")"
+  } else if is_choice(t) {
+    "\"str\""
+  } else if t.kind is std.typing.Record && has_class(t) || is_union_class(t) {
+    "\"" + name + "\""
+  } else if t.kind is std.typing.Union {
+    "(\"union\", "
+      + join(t.members.map(m -> py_spec(m)), ", ")
+      + ")"
+  } else {
+    "\"any\""
+  }
+}
+
+/// A docstring of `doc`'s lines indented by `indent`. None when `doc` is
+/// empty.
+fn py_doc(doc: List[String], indent: String) -> List[String] {
+  if doc == [] {
+    return []
+  }
+  shown := doc.map(l -> py_doc_line(l))
+  first := indent + "\"\"\"" + shown.get(0) or ""
+  if len(shown) == 1 {
+    return [first + "\"\"\""]
+  }
+  rest := shown
+    .drop(1)
+    .map(l -> if l == "" {
+      ""
+    } else {
+      indent + l
+    })
+  [first] + rest + [indent + "\"\"\""]
+}
+
+/// A line of a docstring, each `\` and `"` escaped, so that no `"` in it
+/// closes the docstring.
+fn py_doc_line(
+  line: String,
+) -> String where ends_with(it, "\"") ==> ends_with(it, "\\\"") {
+  mut out := ""
+  for c in chars(line)
+    invariant ends_with(out, "\"") ==> ends_with(out, "\\\"") {
+    if c == "\\" {
+      out += "\\\\"
+    } else if contains(c, "\"") {
+      out += "\\\""
+    } else {
+      out += c
+    }
+  }
+  out
+}
+
+/// Python's type for `t`: `list[int]`, `Point | None`.
+fn py_hint(t: Type) -> String {
+  // an alias or a `distinct` type: what it stands for
+  match t.base {
+    Some(b) => if !has_class(t) {
+      return py_hint(b)
+    },
+    None => (),
+  }
+  if t.kind is std.typing.Unit {
+    return "None"
+  }
+  name := t.name or ""
+  core := core_type(t)
+  arg := match t.args {
+    [a, ..] => py_hint(a),
+    _ => "Any",
+  }
+  if core == "Int" || sized(core) != "" {
+    "int"
+  } else if core == "Float" {
+    "float"
+  } else if core == "Bool" {
+    "bool"
+  } else if core == "String" {
+    "str"
+  } else if core == "Option" {
+    arg + " | None"
+  } else if core == "Result" {
+    arg
+  } else if core == "List" {
+    "list[" + arg + "]"
+  } else if core == "Dict" {
+    match t.args {
+      [_, v] => "dict[str, " + py_hint(v) + "]",
+      _ => "dict[str, Any]",
+    }
+  } else if t.kind is std.typing.Tuple && (core == "Tuple" || name == "") {
+    "tuple[" + join(t.elements.map(e -> py_hint(e)), ", ") + "]"
+  } else if has_class(t) {
+    name
+  } else if t.kind is std.typing.Union {
+    join(t.members.map(m -> py_hint(m)), " | ")
+  } else {
+    "Any"
+  }
+}
+
+/// The Python function calling `f` through `NAME_json`.
+/// Its parameters are typed, and trailing `Option`s default to `None`. It
+/// reads the result back and raises an error as `StrataError`.
+fn py_function(f: Type) -> String {
+  name := f.name or ""
+  // the parameters from here on are all `Option`s: `= None`
+  last_required := f.parameters.fold(
+    (0, 0),
+    (acc, p) -> if core_type(p.type) == "Option" {
+      (acc.0 + 1, acc.1)
+    } else {
+      (acc.0 + 1, acc.0 + 1)
+    },
+  ).1
+  ps := enumerate(f.parameters).map(
+    ip -> py_name(ip.1.name)
+      + ": "
+      + py_hint(ip.1.type)
+      + if ip.0 >= last_required {
+        " = None"
+      } else {
+        ""
+      },
+  )
+  args := join(f.parameters.map(
+    p -> "\"" + p.name + "\": _enc(" + py_name(p.name) + ")",
+  ), ", ")
+  result := f.result or f
+  join(["def "
+      + py_name(name)
+      + "("
+      + join(ps, ", ")
+      + ") -> "
+      + py_hint(result)
+      + ":"]
+    + py_doc(f.doc, "    ")
+    + ["    return _dec("
+      + py_spec(result)
+      + ", _call(\""
+      + name
+      + "_json\", {"
+      + args
+      + "}))"], "\n")
+}
+
+fn typescript(f: Type) -> String {
+  types := f.parameters
+    .map(p -> p.type)
+    .fold([], (seen, t) -> named_types(t, seen))
+  all_types := named_types(f.result or f, types)
+  join([ts_head()]
+      + all_types.map(t -> ts_type(t)).filter(s -> s != "")
+      + [ts_function(f)], "\n\n")
+    + "\n"
+}
+
+/// What every function's part starts with: the loader. It reads the module
+/// (a file beside it, or fetched), gives it the host functions it imports
+/// (output, float text, the end of a faulting call: `runtime/wasm.c`;
+/// `Math`'s functions), starts it on the first call, and starts it again
+/// after a fault.
+fn ts_head() -> String {
+  join(
+    [
+      "// What a Strata module exports to TypeScript (`derive TypeScript`), made by `strata build --target wasm32`:",
+      "// its functions, each calling the module's NAME_json with its arguments as JSON; their errors thrown",
+      "// as StrataError. It loads NAME.wasm beside it with the WebAssembly API (Node, Bun, Deno, browsers).",
+      "/** An error a function answered with: `kind` is \"json\", \"arguments\" (an argument missing, of the",
+      " * wrong type or breaking its refinements), \"result\" (a result JSON can't hold), \"err\" (the function's",
+      " * own `Err`, its value in `value`) or \"fault\" (a broken contract or another fault: the module starts",
+      " * again on the next call). */",
+      "export class StrataError extends Error {",
+      "  kind: string;",
+      "  value: unknown;",
+      "  constructor(kind: string, message: string, value: unknown = null) {",
+      "    super(message);",
+      "    this.name = \"StrataError\";",
+      "    this.kind = kind;",
+      "    this.value = value;",
+      "  }",
+      "}",
+      "const _url = new URL(import.meta.url.replace(/\.[mc]?[jt]s$/, \".wasm\"));",
+      "const _module = await WebAssembly.compile(",
+      "  _url.protocol === \"file:\"",
+      "    ? await (await import(\"node:fs/promises\")).readFile(_url)",
+      "    : await (await fetch(_url)).arrayBuffer(),",
+      ");",
+      "const _text = new TextDecoder(), _bytes = new TextEncoder();",
+      "let _ex: any = null, _err = \"\";",
+      "const _at = (p: bigint | number, n: bigint | number) => new Uint8Array(_ex.memory.buffer, Number(p), Number(n));",
+      "const _host: Record<string, Function> = {",
+      "  strata_wasm_write(fd: number, p: bigint, n: bigint) {",
+      "    const s = _text.decode(_at(p, n));",
+      "    if (fd === 2) _err += s;",
+      "    else console.log(s.replace(/\\n$/, \"\"));",
+      "  },",
+      "  strata_wasm_float(x: number, conv: number, prec: number, out: bigint, cap: bigint) {",
+      "    const s = Number.isNaN(x) ? \"nan\" : !Number.isFinite(x) ? (x > 0 ? \"inf\" : \"-inf\")",
+      "      : conv === 101 ? x.toExponential(prec).replace(/e([+-])(\d)$/, \"e$10$2\") : x.toFixed(prec);",
+      "    const b = _bytes.encode(s), m = Math.min(b.length, Number(cap) - 1), to = _at(out, cap);",
+      "    to.set(b.subarray(0, m));",
+      "    to[m] = 0;",
+      "    return b.length;",
+      "  },",
+      "  strata_wasm_strtod(p: bigint, n: bigint, used: bigint) {",
+      "    const m = /^\s*[+-]?(?:infinity|inf|nan|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)/i.exec(_text.decode(_at(p, n)));",
+      "    new DataView(_ex.memory.buffer).setBigInt64(Number(used), BigInt(m ? m[0].length : 0), true);",
+      "    if (!m) return 0;",
+      "    const t = m[0].trim().toLowerCase();",
+      "    return t.endsWith(\"nan\") ? NaN : t.endsWith(\"inf\") || t.endsWith(\"infinity\") ? (t[0] === \"-\" ? -Infinity : Infinity) : Number(t);",
+      "  },",
+      "  strata_wasm_fault(kind: number, p: bigint, n: bigint) {",
+      "    _ex = null;",
+      "    throw new StrataError(\"fault\", _text.decode(_at(p, n)));",
+      "  },",
+      "  strata_wasm_exit(code: number) {",
+      "    const m = _err.trim() || \"the module ended (exit code \" + code + \")\";",
+      "    _err = \"\";",
+      "    _ex = null;",
+      "    throw new StrataError(\"fault\", m);",
+      "  },",
+      "};",
+      "function _start() {",
+      "  const imports: Record<string, Record<string, Function>> = {};",
+      "  for (const i of WebAssembly.Module.imports(_module)) {",
+      "    const f = _host[i.name] ?? (Math as any)[i.name] ?? (i.name === \"fmod\" ? (a: number, b: number) => a % b : null)",
+      "      ?? (() => { throw new StrataError(\"fault\", \"not in a WebAssembly module: \" + i.name); });",
+      "    (imports[i.module] ??= {})[i.name] = f;",
+      "  }",
+      "  const ex = new WebAssembly.Instance(_module, imports as any).exports as any;",
+      "  _ex = ex;",
+      "  ex.strata_lib_init();",
+      "  return ex;",
+      "}",
+      "function _call(symbol: string, args: Record<string, unknown>): any {",
+      "  const ex = _ex ?? _start();",
+      "  const b = _bytes.encode(JSON.stringify(args));",
+      "  const p = ex.strata_wasm_alloc(BigInt(b.length + 1));",
+      "  const to = _at(p, b.length + 1);",
+      "  to.set(b);",
+      "  to[b.length] = 0;",
+      "  let r: bigint;",
+      "  try {",
+      "    r = ex[symbol](p);",
+      "  } catch (e) {",
+      "    // (a trap: the module starts again on the next call)",
+      "    _ex = null;",
+      "    if (e instanceof StrataError) throw e;",
+      "    const m = _err.trim() || String((e as Error).message);",
+      "    _err = \"\";",
+      "    throw new StrataError(\"fault\", m);",
+      "  }",
+      "  ex.strata_wasm_free(p);",
+      "  const all = new Uint8Array(ex.memory.buffer);",
+      "  const end = all.indexOf(0, Number(r));",
+      "  const answer = JSON.parse(_text.decode(all.subarray(Number(r), end)));",
+      "  ex.strata_string_free(r);",
+      "  if (\"error\" in answer) throw new StrataError(answer.error.kind, answer.error.message, answer.error.value ?? null);",
+      "  return answer.ok;",
+      "}",
+    ],
+    "\n",
+  )
+}
+
+/// The type of a record or a union, as its JSON is: a record an object with
+/// its fields (and `"type"`, which may be left out), a union of atoms their
+/// names as strings, another union its variants, each an object tagged by
+/// `"type"` (a tuple-shaped one holding `value`, an atom nothing else).
+fn ts_type(t: Type) -> String {
+  name := t.name or ""
+  if t.kind is std.typing.Record {
+    join(ts_record(name, false, t.doc, t.fields), "\n")
+  } else if is_choice(t) {
+    join(ts_doc(t.doc, "")
+      + ["export type "
+        + name
+        + " = "
+        + join(t.members.map(m -> "\"" + m.name or "" + "\""), " | ")
+        + ";"], "\n")
+  } else if is_union_class(t) {
+    variants := t.members.fold(
+      [],
+      (ls, m) -> ls
+        + if m.kind is std.typing.Atom {
+          ts_doc(m.doc, "")
+            + [
+              "export interface " + m.name or "" + " {",
+              "  type: \"" + m.name or "" + "\";",
+              "}",
+            ]
+        } else {
+          ts_record(
+            m.name or "",
+            true,
+            m.doc,
+            if m.kind is std.typing.Tuple {
+              m.elements.map(
+                e -> Field {
+                  name: "value",
+                  doc: [],
+                  type: e,
+                  default: None,
+                },
+              )
+            } else {
+              m.fields
+            },
+          )
+        },
+    )
+    shown := t.members.map(m -> m.name or "")
+    join(ts_doc(t.doc, "")
+      + ["export type " + name + " = " + join(shown, " | ") + ";"]
+      + variants, "\n")
+  } else if t.kind is std.typing.Union {
+    join(ts_doc(t.doc, "")
+      + ["export type "
+        + name
+        + " = "
+        + join(t.members.map(m -> ts_hint(m)), " | ")
+        + ";"], "\n")
+  } else {
+    ""
+  }
+}
+
+/// An interface: a record's (`"type"` optional) or a union's variant's
+/// (`"type"` its tag).
+fn ts_record(
+  name: String,
+  tagged: Bool,
+  doc: List[String],
+  fields: List[Field],
+) -> List[String] {
+  tag := if tagged {
+    "  type: \"" + name + "\";"
+  } else {
+    "  type?: \"" + name + "\";"
+  }
+  ts_doc(doc, "")
+    + ["export interface " + name + " {", tag]
+    + fields.fold(
+      [],
+      (ls, f) -> ls
+        + ts_doc(f.doc, "  ")
+        + ["  " + f.name + ": " + ts_hint(f.type) + ";"],
+    )
+    + ["}"]
+}
+
+/// A JSDoc comment of `doc`'s lines indented by `indent`. None when `doc`
+/// is empty.
+fn ts_doc(doc: List[String], indent: String) -> List[String] {
+  if doc == [] {
+    return []
+  }
+  [indent + "/**"]
+    + doc.map(l -> indent + " * " + replace(l, "*/", "*\/"))
+    + [indent + " */"]
+}
+
+/// TypeScript's type for `t`: `number[]`, `Point | null`.
+fn ts_hint(t: Type) -> String {
+  // an alias or a `distinct` type: what it stands for
+  match t.base {
+    Some(b) => if !has_class(t) {
+      return ts_hint(b)
+    },
+    None => (),
+  }
+  if t.kind is std.typing.Unit {
+    return "null"
+  }
+  name := t.name or ""
+  core := core_type(t)
+  arg := match t.args {
+    [a, ..] => ts_hint(a),
+    _ => "unknown",
+  }
+  if core == "Int" || core == "Float" || sized(core) != "" {
+    "number"
+  } else if core == "Bool" {
+    "boolean"
+  } else if core == "String" {
+    "string"
+  } else if core == "Option" {
+    arg + " | null"
+  } else if core == "Result" {
+    arg
+  } else if core == "List" {
+    "Array<" + arg + ">"
+  } else if core == "Dict" {
+    match t.args {
+      [_, v] => "Record<string, " + ts_hint(v) + ">",
+      _ => "Record<string, unknown>",
+    }
+  } else if t.kind is std.typing.Tuple && (core == "Tuple" || name == "") {
+    "[" + join(t.elements.map(e -> ts_hint(e)), ", ") + "]"
+  } else if has_class(t) {
+    name
+  } else if t.kind is std.typing.Union {
+    join(t.members.map(m -> ts_hint(m)), " | ")
+  } else {
+    "unknown"
+  }
+}
+
+/// The TypeScript function calling `f` through `NAME_json`: its
+/// parameters typed (trailing `Option`s `= null`), its result typed, an
+/// error thrown as `StrataError`.
+fn ts_function(f: Type) -> String {
+  name := f.name or ""
+  last_required := f.parameters.fold(
+    (0, 0),
+    (acc, p) -> if core_type(p.type) == "Option" {
+      (acc.0 + 1, acc.1)
+    } else {
+      (acc.0 + 1, acc.0 + 1)
+    },
+  ).1
+  ps := enumerate(f.parameters).map(
+    ip -> ip.1.name
+      + ": "
+      + ts_hint(ip.1.type)
+      + if ip.0 >= last_required {
+        " = null"
+      } else {
+        ""
+      },
+  )
+  args := join(f.parameters.map(p -> p.name), ", ")
+  result := f.result or f
+  join(
+    ts_doc(f.doc, "")
+      + ["export function "
+        + name
+        + "("
+        + join(ps, ", ")
+        + "): "
+        + ts_hint(result)
+        + " {", "  return _call(\"" + name + "_json\", { " + args + " });", "}"],
+    "\n",
+  )
+}

@@ -1,0 +1,1880 @@
+from std.utf8 use decode
+
+from std.orm use Table, TableOf, Key, Query
+
+/// Values that cross to SQLite as an `SqlValue`, or as NULL.
+pub trait Sql {
+  /// This value as SQLite stores it: `None` for NULL.
+  fn to_sql(self) -> Option[SqlValue]
+  /// Whether SQL orders these values as Strata does (`<`, `ORDER BY`): not a
+  /// `Real`, stored as its exact text.
+  fn sql_order() -> SqlOrder[Self] {
+    SqlOrder { ordered: true }
+  }
+}
+
+/// A value crossing to SQLite or back: what SQLite stores, plus `Bool`.
+/// A `Bool` is stored as 0 or 1 and read back as an `Int`. A value that
+/// may be NULL is an `Option[SqlValue]`, `None` for NULL.
+/// Not supported: blobs. SQL's `hex` and `unhex` pass them as text.
+pub distinct type SqlValue = Int | Float | String | Bool
+
+/// Whether SQL orders values of `T` as Strata does.
+pub type SqlOrder[T] = { ordered: Bool }
+
+/// SQLite itself. Only the runtime makes one, for `main` and tests that ask
+/// for it.
+pub capability Sqlite {
+  /// The database in the file `path`, created if missing.
+  fn open(path: String) -> Result[Connection, SqlError]
+    assumed ensures match it {
+      Ok(c) => !c.in_transaction(),
+      Err(_) => true,
+    } {
+    if contains(path, chr(0)) {
+      return Err(
+        CantOpen { path, message: "the path holds a NUL character" },
+      )
+    }
+    mut handle: Option[Sqlite3] = None
+    code := sqlite3_open(path, mut handle)
+    match handle {
+      None => Err(CantOpen { path, message: sqlite3_errstr(code) }),
+      Some(db) => if code.to_int() != 0 {
+        message := sqlite3_errmsg(db)
+        _ := sqlite3_close_v2(db)
+        Err(CantOpen { path, message })
+      } else {
+        _ := sqlite3_extended_result_codes(db, 1)
+        // `REFERENCES` are enforced only on a connection that asks
+        code := sqlite3_exec(
+          db,
+          "PRAGMA foreign_keys = ON",
+          i64(0) except panic("fits in I64"),
+          i64(0) except panic("fits in I64"),
+          i64(0) except panic("fits in I64"),
+        )
+        if code.to_int() != 0 {
+          message := sqlite3_errmsg(db)
+          _ := sqlite3_close_v2(db)
+          Err(CantOpen { path, message })
+        } else {
+          Ok(Connection { handle: db, path })
+        }
+      },
+    }
+  }
+
+  /// A new, empty database in memory, gone once closed.
+  fn memory() -> Result[Connection, SqlError]
+    assumed ensures match it {
+      Ok(c) => len(c.rows()) == 0 && !c.in_transaction(),
+      Err(_) => true,
+    } {
+    self.open(":memory:")
+  }
+
+  /// The SQLite library's version, such as `3.51.0`.
+  fn version() -> String {
+    sqlite3_libversion()
+  }
+}
+
+/// A database SQLite opened with `sqlite.open(path)`. Close it when done.
+pub type Connection = { handle: Sqlite3, path: String }
+
+// std.sqlite: SQLite databases through the system's libsqlite3.
+// `main` asks for `Sqlite` and passes the `Connection` on as a `Database`, so tests can use an in-memory database or a mock.
+
+/// `sqlite3 *`.
+pub extern c type Sqlite3
+
+/// Why a database operation failed.
+pub type SqlError =
+  /// The database couldn't be opened: a missing folder, no permission.
+  | CantOpen { path: String, message: String }
+  /// A constraint refused the change: `UNIQUE`, `NOT NULL`, `CHECK`, a foreign key.
+  | Constraint { message: String }
+  /// Another connection holds the database (SQLITE_BUSY, SQLITE_LOCKED).
+  | Busy { message: String }
+  /// Column `column` holds another type than the one asked for.
+  | WrongType { column: Int, wanted: String, found: String }
+  /// There is no column `column`. The rows have `count`.
+  | NoColumn { column: Int, count: Int }
+  /// There is no parameter `index`. The statement has `count`.
+  | NoParameter { index: Int, count: Int }
+  /// `given` values for a statement with `wanted` parameters.
+  | WrongParameters { given: Int, wanted: Int }
+  /// A value SQLite can't hold or this module can't read: an integer beyond 64 bits, a NUL in text, a blob.
+  | NotRepresentable { message: String }
+  /// Any other SQLite error, with its result code and message.
+  | SqlFailed { code: Int, message: String }
+  /// A row read back that its record type refuses (`std.orm`): a value breaks a refinement.
+  | BadRow { table: String, message: String }
+
+/// A database: tables of rows, changed through typed operations or SQL.
+/// The operations' contracts say how they change the model `rows`, so
+/// code using them is proven through the contracts alone. A `Connection`
+/// is one (its contracts are trusted: SQLite keeps them); a `mock
+/// Database` with its own `rows` is another.
+pub capability trait Database {
+  /// Each row as its table and its key (`key_of`). SQL run by hand
+  /// (`execute`, `run`) doesn't say how it changes, so after it is unknown.
+  model rows: Set[(String, KeyValue)]
+  /// Whether a transaction is open (`begin`). Inside one no other
+  /// connection writes, so `rows` changes only by this program's
+  /// operations, and `insert` requires a record the database will take.
+  model in_transaction: Bool
+
+  /// Makes the table `schema` describes, if it is missing. No row changes.
+  fn create_table(mut self, schema: Schema) -> Result[(), SqlError]
+    ensures self.rows == old self.rows
+      && self.in_transaction == old self.in_transaction
+  /// Adds a row: `values` a column's each, in order, `None` for NULL (a column whose
+  /// values the database gives, `generated`, is left out). Returns its
+  /// key, which was no row's before. A row the database refuses (a key in
+  /// use, a reference to no row, a `CHECK`) is `Constraint`, and nothing
+  /// changes.
+  fn insert_row(
+    mut self,
+    schema: Schema,
+    values: List[Option[SqlValue]],
+  ) -> Result[KeyValue, SqlError]
+    ensures self.in_transaction == old self.in_transaction
+    ensures match it {
+      Ok(k) => !contains(old self.rows, (schema.table, k))
+        && self.rows == with(old self.rows, (schema.table, k)),
+      Err(_) => self.rows == old self.rows,
+    }
+  /// Writes `values` (a column's each, in order) over the row with their
+  /// key: whether there was one. No key is added or removed.
+  fn update_row(
+    mut self,
+    schema: Schema,
+    values: List[Option[SqlValue]],
+  ) -> Result[Bool, SqlError]
+    ensures self.rows == old self.rows
+      && self.in_transaction == old self.in_transaction
+  /// Deletes the row whose key's columns hold `key`: whether there was
+  /// one. A row another row references isn't deleted: `Constraint`.
+  fn delete_row(
+    mut self,
+    schema: Schema,
+    key: List[SqlValue],
+  ) -> Result[Bool, SqlError]
+    ensures self.in_transaction == old self.in_transaction
+    ensures match it {
+      Ok(true) => contains(old self.rows, (schema.table, key_value_of(key)))
+        && self.rows == without(old self.rows, (schema.table, key_value_of(key))),
+      Ok(false) => !contains(old self.rows, (schema.table, key_value_of(key)))
+        && self.rows == old self.rows,
+      Err(_) => self.rows == old self.rows,
+    }
+  /// The row whose key's columns hold `key`, its columns in the schema's
+  /// order, if there is one.
+  fn load_row(
+    self,
+    schema: Schema,
+    key: List[SqlValue],
+  ) -> Result[Option[Row], SqlError]
+    ensures match it {
+      Ok(Some(_)) => contains(self.rows, (schema.table, key_value_of(key))),
+      Ok(None) => !contains(self.rows, (schema.table, key_value_of(key))),
+      Err(_) => true,
+    }
+  /// The rows `selection` selects, their columns in the schema's order.
+  /// Comparing or ordering an `exact` column is `NotRepresentable`.
+  fn select_rows(
+    self,
+    schema: Schema,
+    selection: Selection,
+  ) -> Result[List[Row], SqlError]
+  /// How many rows meet `filter` (every row without one).
+  fn count_rows(
+    self,
+    schema: Schema,
+    filter: Option[Filter],
+  ) -> Result[Natural, SqlError]
+  /// Deletes the rows meeting `filter` (every row without one). Returns
+  /// how many.
+  fn delete_rows(
+    mut self,
+    schema: Schema,
+    filter: Option[Filter],
+  ) -> Result[Natural, SqlError]
+  /// Runs one statement with its `?` parameters in order (`None` binds
+  /// NULL). Returns how many rows it changed.
+  fn execute(
+    mut self,
+    sql: String,
+    params: List[Option[SqlValue]],
+  ) -> Result[Int, SqlError]
+  /// Runs one statement with its parameters. Returns its rows.
+  fn query(
+    self,
+    sql: String,
+    params: List[Option[SqlValue]],
+  ) -> Result[List[Row], SqlError]
+  /// Runs statements without parameters one after the other, such as a schema.
+  fn run(mut self, sql: String) -> Result[(), SqlError]
+  /// The row id of the last row inserted.
+  fn last_insert_id(self) -> Int
+  /// Starts a transaction, taking the database's write lock (SQLite's
+  /// `BEGIN IMMEDIATE`): until `commit` or `rollback` no other connection
+  /// writes. `Busy` if another holds it.
+  fn begin(mut self) -> Result[(), SqlError]
+    requires !self.in_transaction
+    ensures self.rows == old self.rows
+    ensures match it {
+      Ok(_) => self.in_transaction,
+      Err(_) => !self.in_transaction,
+    }
+  /// Keeps what the transaction changed: the rows are the transaction's.
+  /// `Busy` keeps the transaction open.
+  fn commit(mut self) -> Result[(), SqlError]
+    requires self.in_transaction
+    ensures self.rows == old self.rows
+    ensures match it {
+      Ok(_) => !self.in_transaction,
+      Err(_) => true,
+    }
+  /// Undoes what the transaction changed.
+  fn rollback(mut self) -> Result[(), SqlError]
+    requires self.in_transaction
+    ensures !self.in_transaction
+  /// Makes the table of records `R` (`Todo.table()`), if it is missing.
+  /// No row changes.
+  fn create[R: Table](mut self, table: TableOf[R]) -> Result[(), SqlError]
+    ensures self.rows == old self.rows
+      && self.in_transaction == old self.in_transaction {
+    mut self.create_table(...table)
+  }
+  /// Adds `record` as a row of its table. Returns its key: the one the
+  /// database gives (the default key `id`), else the record's own. A row
+  /// the database refuses is `Constraint`, and nothing changes. Inside a
+  /// transaction the rows its keys name must exist and its key be new.
+  fn insert[R: Table](mut self, record: R) -> Result[Key[R], SqlError]
+    requires !self.in_transaction
+      || record.references_held(self.rows)
+        && record.key_is_new(self.rows)
+    ensures self.in_transaction == old self.in_transaction
+    ensures match it {
+      Ok(k) => !contains(old self.rows, (R.table().schema.table, k.value))
+        && self.rows == with(old self.rows, (R.table().schema.table, k.value)),
+      Err(_) => self.rows == old self.rows,
+    } {
+    match record.values() {
+      Ok(values) => match mut self.insert_row(R.table().schema, values) {
+        Ok(k) => Ok(Key { value: k }),
+        Err(e) => e,
+      },
+      Err(e) => e,
+    }
+  }
+  /// Writes `record` over the row with its key: whether there was one.
+  fn update[R: Table](mut self, record: R) -> Result[Bool, SqlError]
+    ensures self.rows == old self.rows
+      && self.in_transaction == old self.in_transaction {
+    values := record.values()!
+    mut self.update_row(R.table().schema, values)
+  }
+  /// Deletes the row with the key `key`: whether there was one. A row
+  /// another row references isn't deleted: `Constraint`.
+  fn delete[R: Table](mut self, key: Key[R]) -> Result[Bool, SqlError]
+    ensures self.in_transaction == old self.in_transaction
+    ensures match it {
+      Ok(true) => contains(old self.rows, (R.table().schema.table, key.value))
+        && self.rows == without(old self.rows, (R.table().schema.table, key.value)),
+      Ok(false) => !contains(old self.rows, (R.table().schema.table, key.value))
+        && self.rows == old self.rows,
+      Err(_) => self.rows == old self.rows,
+    } {
+    mut self.delete_row(R.table().schema, key.values())
+  }
+  /// The row with the key `key`, as a record, if there is one.
+  fn load[R: Table](self, key: Key[R]) -> Result[Option[R], SqlError]
+    ensures match it {
+      Ok(Some(_)) => contains(self.rows, (R.table().schema.table, key.value)),
+      Ok(None) => !contains(self.rows, (R.table().schema.table, key.value)),
+      Err(_) => true,
+    } {
+    match self.load_row(R.table().schema, key.values())! {
+      Some(row) => Ok(Some(R.from_row(row)!)),
+      None => Ok(None),
+    }
+  }
+  /// The records `query` selects (`Todo.filter(Todo.done.eq(false))`).
+  fn select[R: Table](self, query: Query[R]) -> Result[List[R], SqlError] {
+    rows := self.select_rows(R.table().schema, query.selection())!
+    mut out: List[R] = []
+    for r in rows {
+      mut out.push(R.from_row(r)!)
+    }
+    out
+  }
+  /// The first record `query` selects, if any.
+  fn first[R: Table](self, query: Query[R]) -> Result[Option[R], SqlError] {
+    found := self.select(query.limit(1))!
+    Ok(get(found, 0))
+  }
+  /// How many records `query` selects (its order and limit aside).
+  fn count[R: Table](self, query: Query[R]) -> Result[Natural, SqlError] {
+    self.count_rows(R.table().schema, query.selection().filter)
+  }
+  /// Deletes the records `query` selects (its order and limit aside).
+  /// Returns how many.
+  fn delete_where[R: Table](
+    mut self,
+    query: Query[R],
+  ) -> Result[Natural, SqlError] {
+    mut self.delete_rows(R.table().schema, query.selection().filter)
+  }
+}
+
+/// A table as the database keeps it: its name, its columns in order, the
+/// columns of its key, and a condition on whole rows. Written by hand, or
+/// made from a record type by `std.orm` (`Todo.schema()`).
+pub type Schema = {
+  table: String,
+  columns: List[Column],
+  /// The columns of its key, in order: one (`PRIMARY KEY` on it) or
+  /// several (`PRIMARY KEY (a, b)`). With none, a row's key is its row id.
+  key: List[String] = [],
+  /// A condition on each row as Strata writes it (`it.start <= it.end`),
+  /// a `CHECK` where SQL can say it.
+  condition: Option[String] = None,
+}
+
+/// A column of a table, as `CREATE TABLE` declares it.
+pub type Column = {
+  name: String,
+  /// `INTEGER`, `REAL`, `TEXT`, or `BLOB` (JSONB).
+  sql_type: String,
+  /// Whether it may be NULL: an `Option` field.
+  nullable: Bool,
+  /// Whether it is the table's key, or one of its columns.
+  key: Bool,
+  /// The table and column its values are keys of (a `Key[T]` field):
+  /// `REFERENCES`.
+  references: Option[(String, String)],
+  /// Its field's refinement, as written (`it != ""`).
+  condition: Option[String],
+  /// Its field's default as written: `false`. It is the `DEFAULT` when it is a literal.
+  default: Option[String] = None,
+  /// Whether SQLite gives its values: the default key `id`, an integer (the
+  /// row id).
+  generated: Bool = false,
+  /// Whether it holds JSONB (a record, union, list or dict deriving
+  /// `Json`): written with `jsonb(?)`, read with `json(..)`.
+  json: Bool = false,
+  /// Whether it holds a `Real`'s exact text (`0.1`, `1/3`). SQL would
+  /// compare it as text, so no `CHECK` compares it: reading checks it.
+  exact: Bool = false,
+}
+
+/// A key as the model `Database.rows` holds it: a key of one integer
+/// column its value (a `Bool`'s 0 or 1), of one text column its text, any
+/// other (a `REAL` column, a key of several columns) its values written out
+/// (`[1, "a"]`).
+pub distinct type KeyValue = Int | String
+
+/// A result row's values, by column: `None` for NULL.
+pub type Row = { values: List[Option[SqlValue]] }
+
+/// The rows a read selects: those meeting `filter` (every row without
+/// one), in `order` (the first given first), at most `limit`.
+pub type Selection = {
+  filter: Option[Filter] = None,
+  order: List[Order] = [],
+  limit: Option[Natural] = None,
+}
+
+/// Which rows to read, count or delete: columns compared with values,
+/// combined. The values are passed as parameters, never as SQL text.
+pub type Filter =
+  /// Rows whose column `column` compares to `value` as `comparison` says
+  /// (`None`: NULL).
+  | Compared { column: String, comparison: Comparison, value: Option[SqlValue] }
+  /// Rows meeting both.
+  | Both { left: Filter, right: Filter }
+  /// Rows meeting either.
+  | Either { left: Filter, right: Filter }
+  /// Rows not meeting it, those a comparison with NULL leaves out included.
+  | Negated { filter: Filter }
+
+/// How a column is compared with a value in a `Filter`.
+pub type Comparison =
+  /// Equal, with NULL equal to NULL (SQL's `IS`).
+  | Is
+  /// Not equal, with NULL equal to NULL (SQL's `IS NOT`).
+  | IsNot
+  /// Less than (`<`). A comparison with NULL holds for no row.
+  | Below
+  /// At most (`<=`).
+  | AtMost
+  /// Greater than (`>`).
+  | Above
+  /// At least (`>=`).
+  | AtLeast
+
+/// An order of rows: by `column`, smallest first unless `descending`.
+pub type Order = { column: String, descending: Bool = false }
+
+/// A prepared statement from `db.prepare(sql)`. Bind its parameters, step
+/// through its rows, read their columns. Finalize it when done.
+pub type Statement = { handle: Sqlite3Stmt, sql: String }
+
+/// `sqlite3_stmt *`.
+pub extern c type Sqlite3Stmt
+
+/// `const unsigned char *`: text SQLite gives, its bytes not yet checked.
+extern c type Sqlite3Text
+
+extern c fn sqlite3_libversion() -> String
+
+extern c fn sqlite3_open(path: String, mut db: Option[Sqlite3]) -> I32
+  blocking
+
+extern c fn sqlite3_errstr(code: I32) -> String
+
+extern c fn sqlite3_extended_result_codes(db: Sqlite3, on: I32) -> I32
+
+/// The SQL `create_table` runs for the table `schema` describes.
+pub fn create_sql(schema: Schema) -> String {
+  schema_of(
+    schema.table,
+    schema.columns,
+    schema.condition,
+    schema.key,
+  )
+}
+
+/// `CREATE TABLE IF NOT EXISTS` for the table.
+fn schema_of(
+  table: String,
+  cols: List[Column],
+  condition: Option[String],
+  key: List[String],
+) -> String {
+  one := len(key) == 1
+  mut parts := cols.map(c -> column_sql(c, one))
+  if len(key) > 1 {
+    mut parts.push(
+      "PRIMARY KEY (" + join(key.map(k -> quoted(k)), ", ") + ")",
+    )
+  }
+  match condition {
+    Some(cond) => match check_sql(
+      cond,
+      None,
+      cols.filter(c -> c.exact).map(c -> c.name),
+    ) {
+      Some(x) => mut parts.push("CHECK (" + x + ")"),
+      None => (),
+    },
+    None => (),
+  }
+  "CREATE TABLE IF NOT EXISTS "
+    + quoted(table)
+    + " ("
+    + join(parts, ", ")
+    + ")"
+}
+
+/// A column as `CREATE TABLE` declares it (`PRIMARY KEY` on it when the key
+/// is that one column, `one`).
+fn column_sql(c: Column, one: Bool) -> String {
+  mut s := quoted(...c) + " " + c.sql_type
+  if c.key && one {
+    s += " PRIMARY KEY"
+  }
+  if !c.nullable {
+    s += " NOT NULL"
+  }
+  // (a generated key's default stands for "not given yet": never a row's)
+  match if c.generated {
+    None
+  } else {
+    c.default
+  } {
+    Some(d) => match default_sql(d) {
+      Some(x) => {
+        s += " DEFAULT " + x
+      },
+      None => (),
+    },
+    None => (),
+  }
+  match c.references {
+    Some((t, k)) => {
+      s += " REFERENCES " + quoted(t) + " (" + quoted(k) + ")"
+    },
+    None => (),
+  }
+  match if c.exact {
+    None
+  } else {
+    c.condition
+  } {
+    Some(cond) => match check_sql(cond, c.name, []) {
+      Some(x) => {
+        s += " CHECK (" + x + ")"
+      },
+      None => (),
+    },
+    None => (),
+  }
+  s
+}
+
+/// A name as SQL quotes it: `"title"`.
+fn quoted(name: String) -> String {
+  "\"" + replace(name, "\"", "\"\"") + "\""
+}
+
+/// A literal default as written (`false`, `0`, `"todo"`) as SQL, else `None`.
+fn default_sql(text: String) -> Option[String] {
+  ts := tokens(text)?
+  match ts {
+    [t] => if t == "true"
+      || t == "false"
+      || starts_with(t, "\"")
+      || is_digit(byte_at_or(t, 0)) {
+      translated(ts, None, [])
+    } else {
+      None
+    },
+    ["-", t] => if is_digit(byte_at_or(t, 0)) {
+      translated(ts, None, [])
+    } else {
+      None
+    },
+    _ => None,
+  }
+}
+
+/// The tokens of a refinement: names and numbers (`it.f`, `1.5`), strings (a
+/// `"` and their text, without escapes), operators (`<=`, `&&`, `(`).
+/// `None` for an escape or a character it doesn't know.
+fn tokens(s: String) -> Option[List[String]] {
+  mut out := []
+  mut word := ""
+  // where the string being read starts: its `"`
+  mut text: Option[Int] = None
+  for i in 0..byte_len(s) {
+    c := byte_at(s, i)
+    match text {
+      Some(start) => if c == 34 {
+        mut out.push(byte_slice(s, start, i))
+        text = None
+      } else if c == 92 {
+        return None
+      },
+      None => if is_word_byte(c) {
+        word += chr(c)
+      } else {
+        if word != "" {
+          mut out.push(word)
+          word = ""
+        }
+        if c == 34 {
+          text = i
+        } else if c == 32 {
+          ()
+        } else if contains("=!<>&|+-*(),", chr(c)) {
+          op := chr(c)
+          last := get(out, len(out) - 1) or ""
+          two := last + op
+          if two == "=="
+            || two == "!="
+            || two == "<="
+            || two == ">="
+            || two == "&&"
+            || two == "||" {
+            _ := mut out.pop()
+            mut out.push(two)
+          } else {
+            mut out.push(op)
+          }
+        } else {
+          return None
+        }
+      },
+    }
+  }
+  if text != None {
+    return None
+  }
+  if word != "" {
+    mut out.push(word)
+  }
+  out
+}
+
+/// Letters, digits, `_` and `.`.
+fn is_word_byte(c: Int) -> Bool {
+  65 <= c && c <= 90
+    || 97 <= c && c <= 122
+    || 48 <= c && c <= 57
+    || c == 95
+    || c == 46
+}
+
+fn is_digit(c: Int) -> Bool {
+  48 <= c && c <= 57
+}
+
+/// Byte `i` of `s`, or 0.
+fn byte_at_or(s: String, i: Int) -> Int {
+  if 0 <= i && i < byte_len(s) {
+    byte_at(s, i)
+  } else {
+    0
+  }
+}
+
+/// `None` unless SQL says the same.
+fn translated(
+  ts: List[String],
+  column: Option[String],
+  skipped: List[String],
+) -> Option[String] {
+  mut out := ""
+  mut skip := 0
+  for (i, t) in enumerate(ts) {
+    if skip > 0 {
+      skip -= 1
+      continue
+    }
+    c := byte_at_or(t, 0)
+    if t == "byte_len" {
+      // `byte_len(x)`: the bytes of its UTF-8
+      inner := get(ts, i + 2) or ""
+      if get(ts, i + 1) != Some("(") || get(ts, i + 3) != Some(")") {
+        return None
+      }
+      out += "length(CAST("
+        + operand(inner, column, skipped)?
+        + " AS BLOB))"
+      skip = 3
+    } else if is_word_byte(c) && !(48 <= c && c <= 57) {
+      out += operand(t, column, skipped)?
+    } else if 48 <= c && c <= 57 {
+      out += number(t)?
+    } else if c == 34 {
+      out += "'" + replace(byte_slice(t, 1, byte_len(t)), "'", "''") + "'"
+    } else {
+      out += operator(t)?
+    }
+    out += " "
+  }
+  if out == "" {
+    None
+  } else {
+    byte_slice(out, 0, byte_len(out) - 1)
+  }
+}
+
+/// A name in a refinement as SQL: `it` (a column), `it.f` (a record's field,
+/// unless `f` is one of `skipped`), `true` or `false`.
+fn operand(
+  t: String,
+  column: Option[String],
+  skipped: List[String],
+) -> Option[String] {
+  if t == "true" {
+    return "1"
+  }
+  if t == "false" {
+    return "0"
+  }
+  match column {
+    Some(c) => if t == "it" {
+      quoted(c)
+    } else {
+      None
+    },
+    None => if starts_with(t, "it.")
+      && byte_len(t) > 3
+      && !contains(byte_slice(t, 3, byte_len(t)), ".")
+      && !contains(skipped, byte_slice(t, 3, byte_len(t))) {
+      quoted(byte_slice(t, 3, byte_len(t)))
+    } else {
+      None
+    },
+  }
+}
+
+/// `1_000` as `1000`.
+fn number(t: String) -> Option[String] {
+  s := replace(t, "_", "")
+  for i in 0..byte_len(s) {
+    c := byte_at(s, i)
+    if !(48 <= c && c <= 57 || c == 46) {
+      return None
+    }
+  }
+  s
+}
+
+fn operator(t: String) -> Option[String] {
+  if t == "==" {
+    "="
+  } else if t == "!=" {
+    "<>"
+  } else if t == "&&" {
+    "AND"
+  } else if t == "||" {
+    "OR"
+  } else if t == "!" {
+    "NOT"
+  } else if t == "<"
+    || t == "<="
+    || t == ">"
+    || t == ">="
+    || t == "+"
+    || t == "-"
+    || t == "*"
+    || t == "("
+    || t == ")" {
+    t
+  } else {
+    None
+  }
+}
+
+/// A refinement as written (`1 <= it && it <= 5`) as SQL, where SQL means the
+/// same. `None` when SQL can say none of it.
+/// - `it` is the column `column`. For a record's own refinement, `column` is
+/// `None` and `it.f` is the column `f`.
+/// - SQL can say comparisons, `+`, `-`, `*`, `byte_len(..)`, numbers,
+/// strings, `true`, `false`, `&&`, `||` and `!`.
+/// - A condition on a field named in `skipped` is left out.
+/// - Of conditions joined by `&&`, those SQL can say are kept. The rest (a
+/// call, `/`, `%`, `matches`) is left to reading, which checks the whole
+/// refinement.
+fn check_sql(
+  cond: String,
+  column: Option[String],
+  skipped: List[String],
+) -> Option[String] {
+  ts := negations(tokens(cond)?)?
+  mut parts := []
+  for part in conjuncts(ts) {
+    match translated(part, column, skipped) {
+      Some(x) => mut parts.push(x),
+      None => (),
+    }
+  }
+  if parts == [] {
+    None
+  } else if len(parts) == 1 {
+    get(parts, 0)
+  } else {
+    join(parts.map(p -> "(" + p + ")"), " AND ")
+  }
+}
+
+/// The tokens with each `!` and what it applies to in parentheses (`!a ==
+/// b` as `(!a) == b`), since SQL's `NOT` binds less tightly than `=`.
+/// `None` when a `!` applies to nothing.
+fn negations(ts: List[String]) -> Option[List[String]] {
+  mut closes: List[Int] = []
+  for (i, t) in enumerate(ts) {
+    if t == "!" {
+      mut closes.push(operand_end(ts, i + 1)?)
+    }
+  }
+  mut out := []
+  for (i, t) in enumerate(ts) {
+    for e in closes {
+      if e == i {
+        mut out.push(")")
+      }
+    }
+    if t == "!" {
+      mut out.push("(")
+    }
+    mut out.push(t)
+  }
+  for e in closes {
+    if e == len(ts) {
+      mut out.push(")")
+    }
+  }
+  out
+}
+
+/// Where the operand starting at token `i` ends: a parenthesized
+/// expression, `byte_len(..)`, a `!` and its operand, or one token.
+fn operand_end(ts: List[String], i: Int) -> Option[Int] {
+  t := get(ts, i)?
+  if t == "!" {
+    return operand_end(ts, i + 1)
+  }
+  if t == "byte_len" {
+    return if i + 4 <= len(ts) {
+      i + 4
+    } else {
+      None
+    }
+  }
+  if t != "(" {
+    return i + 1
+  }
+  mut depth := 0
+  for k in i..len(ts) {
+    if get(ts, k) == Some("(") {
+      depth += 1
+    } else if get(ts, k) == Some(")") {
+      depth -= 1
+      if depth == 0 {
+        return k + 1
+      }
+    }
+  }
+  None
+}
+
+/// The conditions `&&` joins at the top of a refinement's tokens. All of them
+/// as one when an `||` is at the top too, since it binds less.
+fn conjuncts(ts: List[String]) -> List[List[String]] {
+  mut depth := 0
+  mut top_or := false
+  for t in ts {
+    if t == "(" {
+      depth += 1
+    } else if t == ")" {
+      depth -= 1
+    } else if t == "||" && depth == 0 {
+      top_or = true
+    }
+  }
+  if top_or {
+    return [ts]
+  }
+  mut out := []
+  mut part := []
+  depth = 0
+  for t in ts {
+    if t == "(" {
+      depth += 1
+    } else if t == ")" {
+      depth -= 1
+    }
+    if t == "&&" && depth == 0 {
+      mut out.push(part)
+      part = []
+    } else {
+      mut part.push(t)
+    }
+  }
+  mut out.push(part)
+  out
+}
+
+impl Sql for Int {
+  fn to_sql(self) -> Option[SqlValue] {
+    self
+  }
+}
+
+impl Sql for Float {
+  fn to_sql(self) -> Option[SqlValue] {
+    self
+  }
+}
+
+impl Sql for String {
+  fn to_sql(self) -> Option[SqlValue] {
+    self
+  }
+}
+
+impl Sql for Bool {
+  fn to_sql(self) -> Option[SqlValue] {
+    self
+  }
+}
+
+impl[T: Sql] Sql for Option[T] {
+  fn to_sql(self) -> Option[SqlValue] {
+    match self {
+      Some(x) => x.to_sql(),
+      None => None,
+    }
+  }
+
+  fn sql_order() -> SqlOrder[Option[T]] {
+    SqlOrder { ordered: T.sql_order().ordered }
+  }
+}
+
+impl Row {
+  /// The value of column `i`, from 0: `None` for NULL.
+  fn value(self, i: Int) -> Result[Option[SqlValue], SqlError] {
+    if i < 0 || i >= len(self.values) {
+      NoColumn { column: i, count: len(self.values) }
+    } else {
+      Ok(self.values[i])
+    }
+  }
+
+  /// Column `i` as an integer.
+  fn int(self, i: Int) -> Result[Int, SqlError] {
+    v := not_null(self, i, "Int")!.value
+    match v {
+      Int => v,
+      _ => WrongType { column: i, wanted: "Int", found: type_of(v) },
+    }
+  }
+
+  /// Column `i` as a float. An integer column converts (SQLite's are 64-bit; a larger `Int`, which no column holds, is `WrongType`).
+  fn float(self, i: Int) -> Result[Float, SqlError] {
+    v := not_null(self, i, "Float")!.value
+    match v {
+      Float => v,
+      Int => if abs(v) < 1 << 63 {
+        Ok(std.sqlite.float(v))
+      } else {
+        WrongType { column: i, wanted: "Float", found: "Int" }
+      },
+      _ => WrongType { column: i, wanted: "Float", found: type_of(v) },
+    }
+  }
+
+  /// Column `i` as an exact `Real`: text as `Real` writes it (`0.1`,
+  /// `1/3`, how `Real`s are stored), an integer, or a float by its
+  /// shortest digits.
+  fn real(self, i: Int) -> Result[Real, SqlError] {
+    v := not_null(self, i, "Real")!.value
+    match v {
+      String => match Real.parse(v) {
+        Some(r) => Ok(r),
+        None => Err(WrongType { column: i, wanted: "Real", found: "String" }),
+      },
+      Int => Real.from(v),
+      Float => Real.from_float(v),
+      _ => WrongType { column: i, wanted: "Real", found: type_of(v) },
+    }
+  }
+
+  /// Column `i` as text.
+  fn text(self, i: Int) -> Result[String, SqlError] {
+    v := not_null(self, i, "String")!.value
+    match v {
+      String => v,
+      _ => WrongType { column: i, wanted: "String", found: type_of(v) },
+    }
+  }
+
+  /// Column `i` as a boolean: an integer, 0 for `false`.
+  fn bool(self, i: Int) -> Result[Bool, SqlError] {
+    v := not_null(self, i, "Bool")!.value
+    match v {
+      Int => v != 0,
+      Bool => v,
+      _ => WrongType { column: i, wanted: "Bool", found: type_of(v) },
+    }
+  }
+
+  /// Whether column `i` is NULL.
+  fn is_null(self, i: Int) -> Result[Bool, SqlError] {
+    self.value(i)! == None
+  }
+}
+
+/// Column `i` of `r`, to be read as a `wanted`: NULL is `WrongType`.
+fn not_null(r: Row, i: Int, wanted: String) -> Result[SqlValue, SqlError] {
+  match r.value(i)! {
+    Some(v) => Ok(v),
+    None => Err(WrongType { column: i, wanted, found: "Null" }),
+  }
+}
+
+/// For messages.
+fn type_of(v: SqlValue) -> String {
+  match v.value {
+    Int => "Int",
+    Float => "Float",
+    String => "String",
+    Bool => "Bool",
+  }
+}
+
+impl Connection {
+  /// Compiles one statement.
+  fn prepare(self, sql: String) -> Result[Statement, SqlError] {
+    if contains(sql, chr(0)) {
+      return NotRepresentable { message: "the SQL holds a NUL character" }
+    }
+    mut handle: Option[Sqlite3Stmt] = None
+    code := sqlite3_prepare_v2(
+      self.handle,
+      sql,
+      -1.wrap_i32(),
+      mut handle,
+      i64(0) except panic("fits in I64"),
+    )
+    if code.to_int() != 0 {
+      match handle {
+        Some(s) => {
+          _ := sqlite3_finalize(s)
+        },
+        None => (),
+      }
+      return error_of(self.handle, code)
+    }
+    match handle {
+      Some(s) => Statement { handle: s, sql },
+      None => SqlFailed { code: 21, message: "no statement in the SQL" },
+    }
+  }
+
+  /// Closes the connection. What it prepared must be finalized first.
+  fn close(mut self) -> Result[(), SqlError] {
+    code := sqlite3_close_v2(self.handle)
+    if code.to_int() == 0 {
+      ()
+    } else {
+      error_of(self.handle, code)
+    }
+  }
+
+  /// Whether no transaction is open.
+  fn autocommit(self) -> Bool {
+    sqlite3_get_autocommit(self.handle).to_int() != 0
+  }
+}
+
+/// `x` as SQLite stores it: `None` for NULL (an `Option`'s `None`).
+pub fn sql[T: Sql](x: T) -> Option[SqlValue] {
+  x.to_sql()
+}
+
+/// Called with length -1, which reads up to the NUL, and a NULL tail.
+extern c fn sqlite3_prepare_v2(
+  db: Sqlite3,
+  sql: String,
+  n: I32,
+  mut stmt: Option[Sqlite3Stmt],
+  tail: I64,
+) -> I32
+  blocking
+
+extern c fn sqlite3_finalize(stmt: Sqlite3Stmt) -> I32
+
+/// By SQLite's primary result code.
+fn error_of(db: Sqlite3, code: I32) -> SqlError {
+  message := sqlite3_errmsg(db)
+  primary := code.to_int() % 256
+  if primary == 19 {
+    Constraint { message }
+  } else if primary == 5 || primary == 6 {
+    Busy { message }
+  } else {
+    SqlFailed { code: code.to_int(), message }
+  }
+}
+
+extern c fn sqlite3_errmsg(db: Sqlite3) -> String
+
+extern c fn sqlite3_close_v2(db: Sqlite3) -> I32
+  blocking
+
+extern c fn sqlite3_get_autocommit(db: Sqlite3) -> I32
+
+impl Database for Connection {
+  model rows = keys_of(self)
+  model in_transaction = !self.autocommit()
+
+  fn create_table(mut self, schema: Schema) -> Result[(), SqlError]
+    assumed ensures self.rows() == old self.rows()
+      && self.in_transaction() == old self.in_transaction() {
+    mut self.run(
+      schema_of(
+        schema.table,
+        schema.columns,
+        schema.condition,
+        schema.key,
+      ),
+    )
+  }
+
+  fn insert_row(
+    mut self,
+    schema: Schema,
+    values: List[Option[SqlValue]],
+  ) -> Result[KeyValue, SqlError]
+    assumed ensures self.in_transaction() == old self.in_transaction()
+    assumed ensures match it {
+      Ok(k) => !contains(old self.rows(), (schema.table, k))
+        && self.rows() == with(old self.rows(), (schema.table, k)),
+      Err(_) => self.rows() == old self.rows(),
+    } {
+    mut names := []
+    mut holes := []
+    mut params := []
+    for (i, c) in enumerate(schema.columns) {
+      if !c.generated {
+        mut names.push(quoted(...c))
+        mut holes.push(placeholder(c))
+        mut params.push(get(values, i) or None)
+      }
+    }
+    sql := if names == [] {
+      "INSERT INTO " + quoted(schema.table) + " DEFAULT VALUES"
+    } else {
+      "INSERT INTO "
+        + quoted(schema.table)
+        + " ("
+        + join(names, ", ")
+        + ") VALUES ("
+        + join(holes, ", ")
+        + ")"
+    }
+    _ := mut self.execute(sql, params)!
+    if schema.key == [] || schema.columns.any(c -> c.generated) {
+      self.last_insert_id()
+    } else {
+      key_of(schema, values)
+    }
+  }
+
+  fn update_row(
+    mut self,
+    schema: Schema,
+    values: List[Option[SqlValue]],
+  ) -> Result[Bool, SqlError]
+    assumed ensures self.rows() == old self.rows()
+      && self.in_transaction() == old self.in_transaction() {
+    mut sets := []
+    mut params := []
+    for (i, c) in enumerate(schema.columns) {
+      if !contains(key_columns(schema), c.name) {
+        mut sets.push(quoted(...c) + " = " + placeholder(c))
+        mut params.push(get(values, i) or None)
+      }
+    }
+    key := key_values(schema, values)
+    if sets == [] {
+      found := self.query(
+        "SELECT 1 FROM "
+          + quoted(schema.table)
+          + " WHERE "
+          + key_sql(schema),
+        key,
+      )!
+      return found != []
+    }
+    changed := mut self.execute(
+      "UPDATE "
+        + quoted(schema.table)
+        + " SET "
+        + join(sets, ", ")
+        + " WHERE "
+        + key_sql(schema),
+      params + key,
+    )!
+    changed > 0
+  }
+
+  fn delete_row(
+    mut self,
+    schema: Schema,
+    key: List[SqlValue],
+  ) -> Result[Bool, SqlError]
+    assumed ensures self.in_transaction() == old self.in_transaction()
+    assumed ensures match it {
+      Ok(true) => contains(old self.rows(), (schema.table, key_value_of(key)))
+        && self.rows() == without(old self.rows(), (schema.table, key_value_of(key))),
+      Ok(false) => !contains(old self.rows(), (schema.table, key_value_of(key)))
+        && self.rows() == old self.rows(),
+      Err(_) => self.rows() == old self.rows(),
+    } {
+    changed := mut self.execute(
+      "DELETE FROM "
+        + quoted(schema.table)
+        + " WHERE "
+        + key_sql(schema),
+      as_params(key),
+    )!
+    changed > 0
+  }
+
+  fn load_row(
+    self,
+    schema: Schema,
+    key: List[SqlValue],
+  ) -> Result[Option[Row], SqlError]
+    assumed ensures match it {
+      Ok(Some(_)) => contains(self.rows(), (schema.table, key_value_of(key))),
+      Ok(None) => !contains(self.rows(), (schema.table, key_value_of(key))),
+      Err(_) => true,
+    } {
+    rows := self.query(
+      select_sql(schema.table, schema.columns)
+        + " WHERE "
+        + key_sql(schema)
+        + " LIMIT 1",
+      as_params(key),
+    )!
+    Ok(get(rows, 0))
+  }
+
+  fn select_rows(
+    self,
+    schema: Schema,
+    selection: Selection,
+  ) -> Result[List[Row], SqlError] {
+    (sql, params) := clauses(schema, selection)!
+    self.query(select_sql(schema.table, schema.columns) + sql, params)
+  }
+
+  fn count_rows(
+    self,
+    schema: Schema,
+    filter: Option[Filter],
+  ) -> Result[Natural, SqlError] {
+    match clauses(schema, Selection { filter }) {
+      Err(e) => e,
+      Ok((sql, params)) => match self.query(
+        "SELECT count(*) FROM (SELECT 1 FROM "
+          + quoted(schema.table)
+          + sql
+          + ")",
+        params,
+      ) {
+        Err(e) => e,
+        Ok(rows) => match rows {
+          [r, ..] => match r.int(0) {
+            Ok(n) => if n < 0 {
+              0
+            } else {
+              n
+            },
+            Err(e) => e,
+          },
+          [] => 0,
+        },
+      },
+    }
+  }
+
+  fn delete_rows(
+    mut self,
+    schema: Schema,
+    filter: Option[Filter],
+  ) -> Result[Natural, SqlError] {
+    (sql, params) := clauses(schema, Selection { filter })!
+    t := quoted(schema.table)
+    n := mut self.execute(
+      "DELETE FROM "
+        + t
+        + " WHERE rowid IN (SELECT rowid FROM "
+        + t
+        + sql
+        + ")",
+      params,
+    )!
+    if n < 0 {
+      0
+    } else {
+      n
+    }
+  }
+
+  fn execute(
+    mut self,
+    sql: String,
+    params: List[Option[SqlValue]],
+  ) -> Result[Int, SqlError] {
+    mut s := self.prepare(sql)!
+    r := run_through(mut s, params)
+    _ := sqlite3_finalize(s.handle)
+    r!
+    sqlite3_changes64(self.handle).to_int()
+  }
+
+  fn query(
+    self,
+    sql: String,
+    params: List[Option[SqlValue]],
+  ) -> Result[List[Row], SqlError] {
+    mut s := self.prepare(sql)!
+    r := rows_of(mut s, params)
+    _ := sqlite3_finalize(s.handle)
+    r
+  }
+
+  fn run(mut self, sql: String) -> Result[(), SqlError] {
+    if contains(sql, chr(0)) {
+      return NotRepresentable { message: "the SQL holds a NUL character" }
+    }
+    code := sqlite3_exec(
+      self.handle,
+      sql,
+      i64(0) except panic("fits in I64"),
+      i64(0) except panic("fits in I64"),
+      i64(0) except panic("fits in I64"),
+    )
+    if code.to_int() == 0 {
+      ()
+    } else {
+      error_of(self.handle, code)
+    }
+  }
+
+  fn begin(mut self) -> Result[(), SqlError]
+    assumed ensures self.rows() == old self.rows()
+    assumed ensures match it {
+      Ok(_) => self.in_transaction(),
+      Err(_) => !self.in_transaction(),
+    } {
+    mut self.run("BEGIN IMMEDIATE")
+  }
+
+  fn commit(mut self) -> Result[(), SqlError]
+    assumed ensures self.rows() == old self.rows()
+    assumed ensures match it {
+      Ok(_) => !self.in_transaction(),
+      Err(_) => true,
+    } {
+    mut self.run("COMMIT")
+  }
+
+  fn rollback(mut self) -> Result[(), SqlError]
+    assumed ensures !self.in_transaction() {
+    mut self.run("ROLLBACK")
+  }
+
+  fn last_insert_id(self) -> Int {
+    sqlite3_last_insert_rowid(self.handle).to_int()
+  }
+}
+
+/// `?`, or `jsonb(?)` for a JSON column.
+fn placeholder(c: Column) -> String {
+  if c.json {
+    "jsonb(?)"
+  } else {
+    "?"
+  }
+}
+
+/// The key of a row of the table `schema` describes, as the model `rows`
+/// holds it: the values of its key's columns (`key_value_of`).
+pub fn key_of(schema: Schema, values: List[Option[SqlValue]]) -> KeyValue {
+  key_value_of(without_nulls(key_values(schema, values)))
+}
+
+/// The `KeyValue` of a row's key: its columns' values, in order.
+pub fn key_value_of(values: List[SqlValue]) -> KeyValue
+  ensures match values {
+    [v] => match v.value {
+      Int => match it.value {
+        Int => it.value == v.value,
+        String => false,
+      },
+      String => match it.value {
+        String => it.value == v.value,
+        Int => false,
+      },
+      _ => true,
+    },
+    _ => true,
+  } {
+  match values {
+    [v] => {
+      x := v.value
+      match x {
+        Int => x,
+        String => x,
+        Bool => if x {
+          1
+        } else {
+          0
+        },
+        _ => debug(values),
+      }
+    },
+    _ => debug(values),
+  }
+}
+
+/// The values that aren't NULL, in order.
+fn without_nulls(values: List[Option[SqlValue]]) -> List[SqlValue] {
+  mut out: List[SqlValue] = []
+  for v in values {
+    match v {
+      Some(x) => mut out.push(x),
+      None => (),
+    }
+  }
+  out
+}
+
+/// The values of the key's columns, in the key's order.
+fn key_values(
+  schema: Schema,
+  values: List[Option[SqlValue]],
+) -> List[Option[SqlValue]] {
+  mut out: List[Option[SqlValue]] = []
+  for k in schema.key {
+    for (i, c) in enumerate(schema.columns) {
+      if c.name == k {
+        mut out.push(get(values, i) or None)
+      }
+    }
+  }
+  out
+}
+
+/// The columns of the key: its row id when it names none.
+fn key_columns(schema: Schema) -> List[String] {
+  if schema.key == [] {
+    ["rowid"]
+  } else {
+    schema.key
+  }
+}
+
+/// `"a" = ? AND "b" = ?` for the key's columns.
+fn key_sql(schema: Schema) -> String {
+  join(key_columns(schema).map(c -> quoted(c) + " = ?"), " AND ")
+}
+
+/// A key's values as a statement's parameters.
+fn as_params(key: List[SqlValue]) -> List[Option[SqlValue]] {
+  mut out: List[Option[SqlValue]] = []
+  for v in key {
+    mut out.push(v)
+  }
+  out
+}
+
+/// `SELECT "a", json("b") FROM "t"`.
+fn select_sql(table: String, cols: List[Column]) -> String {
+  "SELECT "
+    + join(cols.map(
+      c -> if c.json {
+        "json(" + quoted(...c) + ")"
+      } else {
+        quoted(...c)
+      },
+    ), ", ")
+    + " FROM "
+    + quoted(table)
+}
+
+/// What follows `FROM table` for a selection: the condition, the order and
+/// the limit, with their parameters. An `exact` column (a `Real`'s text)
+/// compared or ordered is `NotRepresentable`: SQL would compare the text.
+fn clauses(
+  schema: Schema,
+  selection: Selection,
+) -> Result[(String, List[Option[SqlValue]]), SqlError] {
+  mut ordered := selection.order.map(o -> o.column)
+  mut sql := ""
+  mut params: List[Option[SqlValue]] = []
+  match selection.filter {
+    Some(f) => {
+      (s, p) := filter_sql(f)
+      sql = " WHERE " + s
+      params = p
+      ordered += ordered_columns(f)
+    },
+    None => (),
+  }
+  for c in schema.columns {
+    if c.exact && contains(ordered, c.name) {
+      return NotRepresentable {
+        message: f"`{c.name}` is a `Real` column, kept as its exact text (`1/3`): SQL would compare the text, so a query can't compare or order it",
+      }
+    }
+  }
+  if selection.order != [] {
+    sql = sql
+      + " ORDER BY "
+      + join(selection.order.map(
+        o -> quoted(o.column)
+          + if o.descending {
+            " DESC"
+          } else {
+            " ASC"
+          },
+      ), ", ")
+  }
+  match selection.limit {
+    Some(n) => {
+      sql += " LIMIT ?"
+      params += [limit_value(n)]
+    },
+    None => (),
+  }
+  (sql, params)
+}
+
+/// A filter as SQL, with its parameters in order.
+fn filter_sql(filter: Filter) -> (String, List[Option[SqlValue]]) {
+  match filter {
+    Compared { column, comparison, value } => (
+      quoted(column) + " " + comparison_sql(comparison) + " ?",
+      [value],
+    ),
+    Both { left, right } => {
+      (a, p) := filter_sql(left)
+      (b, q) := filter_sql(right)
+      ("(" + a + ") AND (" + b + ")", p + q)
+    },
+    Either { left, right } => {
+      (a, p) := filter_sql(left)
+      (b, q) := filter_sql(right)
+      ("(" + a + ") OR (" + b + ")", p + q)
+    },
+    Negated { filter } => {
+      (a, p) := filter_sql(filter)
+      ("NOT coalesce((" + a + "), 0)", p)
+    },
+  }
+}
+
+/// SQL's operator for a comparison.
+fn comparison_sql(c: Comparison) -> String {
+  match c {
+    Is => "IS",
+    IsNot => "IS NOT",
+    Below => "<",
+    AtMost => "<=",
+    Above => ">",
+    AtLeast => ">=",
+  }
+}
+
+/// The columns a filter orders (`<`, `<=`, `>`, `>=`).
+fn ordered_columns(filter: Filter) -> List[String] {
+  match filter {
+    Compared { column, comparison, value: _ } => match comparison {
+      Is => [],
+      IsNot => [],
+      _ => [column],
+    },
+    Both { left, right } => ordered_columns(left) + ordered_columns(right),
+    Either { left, right } => ordered_columns(left) + ordered_columns(right),
+    Negated { filter } => ordered_columns(filter),
+  }
+}
+
+fn limit_value(n: Int) -> Option[SqlValue] {
+  n
+}
+
+/// Binds `params` and steps `s` to its end.
+fn run_through(
+  mut s: Statement,
+  params: List[Option[SqlValue]],
+) -> Result[(), SqlError] {
+  mut s.bind_all(params)!
+  while mut s.step()! {
+    ()
+  }
+}
+
+extern c fn sqlite3_changes64(db: Sqlite3) -> I64
+
+/// Binds `params` and collects every row.
+fn rows_of(
+  mut s: Statement,
+  params: List[Option[SqlValue]],
+) -> Result[List[Row], SqlError] {
+  mut s.bind_all(params)!
+  mut rows := []
+  while mut s.step()! {
+    mut rows.push(s.row()!)
+  }
+  rows
+}
+
+/// Called without a callback: the last three arguments are NULL.
+extern c fn sqlite3_exec(
+  db: Sqlite3,
+  sql: String,
+  callback: I64,
+  arg: I64,
+  errmsg: I64,
+) -> I32
+  blocking
+
+extern c fn sqlite3_last_insert_rowid(db: Sqlite3) -> I64
+
+/// A connection's model `rows`, read from SQLite: each row of each table
+/// as the table and its key (its `PRIMARY KEY` columns, else its row id).
+/// Only contracts read it, at run time where `verify` didn't prove them.
+/// Cost: two queries per table, O(n) in the rows of every table.
+fn keys_of(c: Connection) -> Set[(String, KeyValue)] {
+  mut out: List[(String, KeyValue)] = []
+  names := c.query(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+    [],
+  ) except {
+    []
+  }
+  for n in names {
+    table := n.text(0) except ""
+    pk := c.query(
+      "SELECT name FROM pragma_table_info(?) WHERE pk > 0 ORDER BY pk",
+      [sql(table)],
+    ) except []
+    cols := if pk == [] {
+      "rowid"
+    } else {
+      join(pk.map(r -> quoted_name(r.text(0) except "")), ", ")
+    }
+    rows := c.query("SELECT " + cols + " FROM " + quoted_name(table), []) except {
+      []
+    }
+    for r in rows {
+      mut out.push((table, key_value_of(without_nulls(...r))))
+    }
+  }
+  set(out)
+}
+
+/// A name as SQL quotes it: `"title"`.
+fn quoted_name(name: String) -> String {
+  "\"" + replace(name, "\"", "\"\"") + "\""
+}
+
+impl Statement {
+  /// How many `?` parameters the statement has.
+  fn parameter_count(self) -> Int where 0 <= it && it <= 2147483647 {
+    sqlite3_bind_parameter_count(self.handle).to_int()
+  }
+
+  /// How many columns its rows have.
+  fn column_count(self) -> Int where 0 <= it && it <= 2147483647 {
+    sqlite3_column_count(self.handle).to_int()
+  }
+
+  /// The name of column `i`, from 0.
+  fn column_name(self, i: Int) -> Result[String, SqlError] {
+    n := self.column_count()
+    if i < 0 || i >= n {
+      return NoColumn { column: i, count: n }
+    }
+    sqlite3_column_name(
+      self.handle,
+      i32(i) except panic("fits in I32"),
+    )
+  }
+
+  /// Binds parameter `i` to `v` (`None`: NULL). Parameters count from 1,
+  /// as in SQLite.
+  fn bind(mut self, i: Int, v: Option[SqlValue]) -> Result[(), SqlError] {
+    n := self.parameter_count()
+    if i < 1 || i > n {
+      return NoParameter { index: i, count: n }
+    }
+    at := i32(i) except panic("fits in I32")
+    code := match v {
+      None => sqlite3_bind_null(self.handle, at),
+      Some(given) => {
+        x := given.value
+        match x {
+          Int => if -9223372036854775808 <= x && x <= 9223372036854775807 {
+            sqlite3_bind_int64(self.handle, at, x.wrap_i64())
+          } else {
+            return NotRepresentable {
+              message: f"{x} is beyond SQLite's 64-bit integers",
+            }
+          },
+          Float => sqlite3_bind_double(self.handle, at, x),
+          String => if contains(x, chr(0)) {
+            return NotRepresentable {
+              message: "a string parameter holds a NUL character",
+            }
+          } else {
+            sqlite3_bind_text(
+              self.handle,
+              at,
+              x,
+              -1.wrap_i32(),
+              -1.wrap_i64(),
+            )
+          },
+          Bool => sqlite3_bind_int64(self.handle, at, if x {
+            i64(1) except panic("fits in I64")
+          } else {
+            i64(0) except panic("fits in I64")
+          }),
+        }
+      },
+    }
+    checked(self, code)
+  }
+
+  /// Binds every parameter in order. `params` must have one value per parameter.
+  fn bind_all(mut self, params: List[Option[SqlValue]]) -> Result[(), SqlError] {
+    n := self.parameter_count()
+    if len(params) != n {
+      return WrongParameters { given: len(params), wanted: n }
+    }
+    for (i, v) in enumerate(params) {
+      mut self.bind(i + 1, v)!
+    }
+  }
+
+  /// Steps to the next row. `true` when there is one to read, `false` once done.
+  fn step(mut self) -> Result[Bool, SqlError] {
+    code := sqlite3_step(self.handle).to_int()
+    if code == 100 {
+      true
+    } else if code == 101 {
+      false
+    } else {
+      stmt_error(self, sqlite3_reset(self.handle))
+    }
+  }
+
+  /// Column `i` of the current row: `None` for NULL.
+  fn value(self, i: Int) -> Result[Option[SqlValue], SqlError] {
+    n := self.column_count()
+    if i < 0 || i >= n {
+      return NoColumn { column: i, count: n }
+    }
+    at := i32(i) except panic("fits in I32")
+    t := sqlite3_column_type(self.handle, at).to_int()
+    if t == 1 {
+      Ok(sqlite3_column_int64(self.handle, at).to_int())
+    } else if t == 2 {
+      Ok(sqlite3_column_double(self.handle, at))
+    } else if t == 3 {
+      bytes := sqlite3_column_text(self.handle, at)
+      size := sqlite3_column_bytes(self.handle, at)
+      mut status: I32 = 0
+      text := match bytes {
+        Some(b) => std_c_text(
+          b,
+          i64(size.to_int()) except panic("fits in I64"),
+          mut status,
+        ),
+        None => "",
+      }
+      if bytes == None {
+        SqlFailed {
+          code: 7,
+          message: f"out of memory reading column {i}",
+        }
+      } else if status == 1 {
+        NotRepresentable {
+          message: f"column {i} holds text with a NUL character (read it as text with SQL's `hex`)",
+        }
+      } else if status == 2 {
+        NotRepresentable {
+          message: f"column {i} holds text that isn't UTF-8 (read it as text with SQL's `hex`)",
+        }
+      } else {
+        Ok(text)
+      }
+    } else if t == 5 {
+      Ok(None)
+    } else {
+      NotRepresentable {
+        message: f"column {i} holds a blob (read it as text with SQL's `hex`)",
+      }
+    }
+  }
+
+  /// The current row, every column.
+  fn row(self) -> Result[Row, SqlError] {
+    mut values := []
+    for i in 0..self.column_count() {
+      mut values.push(self.value(i)!)
+    }
+    Row { values }
+  }
+
+  /// Goes back to before the first row, keeping the bindings.
+  fn reset(mut self) -> Result[(), SqlError] {
+    _ := sqlite3_reset(self.handle)
+  }
+
+  /// Frees the statement. It can't be used after.
+  fn finalize(mut self) {
+    _ := sqlite3_finalize(self.handle)
+  }
+}
+
+extern c fn sqlite3_bind_parameter_count(stmt: Sqlite3Stmt) -> I32
+  ensures it >= 0
+
+extern c fn sqlite3_column_count(stmt: Sqlite3Stmt) -> I32
+  ensures it >= 0
+
+extern c fn sqlite3_column_name(stmt: Sqlite3Stmt, i: I32) -> String
+
+extern c fn sqlite3_bind_null(stmt: Sqlite3Stmt, i: I32) -> I32
+
+extern c fn sqlite3_bind_int64(stmt: Sqlite3Stmt, i: I32, v: I64) -> I32
+
+extern c fn sqlite3_bind_double(stmt: Sqlite3Stmt, i: I32, v: Float) -> I32
+
+/// Called with length -1 and the destructor SQLITE_TRANSIENT (-1), so SQLite
+/// copies the text before it is freed.
+extern c fn sqlite3_bind_text(
+  stmt: Sqlite3Stmt,
+  i: I32,
+  text: String,
+  n: I32,
+  destructor: I64,
+) -> I32
+
+/// `Ok` for SQLITE_OK.
+fn checked(s: Statement, code: I32) -> Result[(), SqlError] {
+  if code.to_int() == 0 {
+    ()
+  } else {
+    stmt_error(s, code)
+  }
+}
+
+fn stmt_error(s: Statement, code: I32) -> SqlError {
+  error_of(sqlite3_db_handle(s.handle), code)
+}
+
+extern c fn sqlite3_db_handle(stmt: Sqlite3Stmt) -> Sqlite3
+
+extern c fn sqlite3_step(stmt: Sqlite3Stmt) -> I32
+  blocking
+
+extern c fn sqlite3_reset(stmt: Sqlite3Stmt) -> I32
+
+extern c fn sqlite3_column_type(stmt: Sqlite3Stmt, i: I32) -> I32
+
+extern c fn sqlite3_column_int64(stmt: Sqlite3Stmt, i: I32) -> I64
+
+extern c fn sqlite3_column_double(stmt: Sqlite3Stmt, i: I32) -> Float
+
+/// NULL only when SQLite runs out of memory (an empty text is "").
+extern c fn sqlite3_column_text(stmt: Sqlite3Stmt, i: I32) -> Option[Sqlite3Text]
+
+/// Called after `sqlite3_column_text`: the length of the text it gave, in
+/// bytes, without the NUL that ends it.
+extern c fn sqlite3_column_bytes(stmt: Sqlite3Stmt, i: I32) -> I32
+
+/// `size` bytes of `text` as a `String` when they are UTF-8
+/// with no NUL; else "" with `status` 1 (a NUL) or 2 (not UTF-8).
+extern c fn std_c_text(text: Sqlite3Text, size: I64, mut status: I32) -> String
+
+/// A `Real` is stored exactly, as text (`0.1`, `1/3`): SQLite's `REAL` is
+/// a `Float`. `Row.real` reads it back. SQL would order the text, so its
+/// `sql_order` isn't `ordered`.
+impl Sql for Real {
+  fn to_sql(self) -> Option[SqlValue] {
+    to_string(self)
+  }
+
+  fn sql_order() -> SqlOrder[Real] {
+    SqlOrder { ordered: false }
+  }
+}

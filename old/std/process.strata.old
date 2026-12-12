@@ -1,0 +1,230 @@
+// std.process: the running program's arguments, environment and exit code, and the programs it runs.
+// `main` may return `()` (exit code 0), an `ExitCode`, or a `Result` of either. An `Err` is written to standard error and exits with 1.
+
+/// A process exit code from 0 to 255. 0 is success.
+pub type ExitCode = Int
+  where 0 <= it && it <= 255
+
+/// What the program was started with: the real process or a stand-in.
+pub capability trait Environment {
+  /// The command-line arguments, without the program's own name. Bytes that aren't UTF-8 read as U+FFFD.
+  fn args(self) -> List[String]
+  /// The value of an environment variable, if it is set. Bytes that aren't UTF-8 read as U+FFFD.
+  fn var(self, name: String) -> Option[String]
+  /// The current folder, absolute.
+  fn current_dir(self) -> String {
+    "/"
+  }
+}
+
+/// The running process. Only the runtime makes one, for `main`.
+pub capability Process {}
+
+/// An environment for tests.
+pub type FakeEnvironment = {
+  arguments: List[String],
+  variables: Dict[String, String],
+}
+
+/// How the program is being run.
+/// `main` or a test may ask for it only when strata.toml sets `mode = true`
+/// under `[run]`. Otherwise a program behaves the same wherever it runs.
+pub type RunMode =
+  // `strata run`, or a built executable
+  | Running
+  // `strata test`
+  | Testing
+  // `strata run --trace`
+  | Tracing
+
+/// Starts other programs: `Launcher` for the real system, or a mock in a
+/// test.
+pub capability trait Commands {
+  /// Runs `program` with `args` in the folder `dir` and waits for it.
+  /// - `program` is looked up in `PATH` unless it holds a `/`. No shell is involved.
+  /// - `dir` is `""` for the current folder.
+  /// - Its standard input is empty.
+  /// - `Err` when it can't be started (no such program or folder, or a NUL byte in an argument), or when its output isn't UTF-8 text (`run_bytes` reads it as bytes). A program that starts and fails is `Ok` with its exit code.
+  fn run(
+    mut self,
+    program: String,
+    args: List[String],
+    dir: String,
+  ) -> Result[Finished, String]
+    ensures match it {
+      Ok(f) => 0 <= f.code,
+      Err(_) => true,
+    } {
+    mut self.run_with(program, args, dir, RunOptions {})
+  }
+  /// `run`, with standard input, environment and terminal set by `options`.
+  fn run_with(
+    mut self,
+    program: String,
+    args: List[String],
+    dir: String,
+    options: RunOptions,
+  ) -> Result[Finished, String]
+    ensures match it {
+      Ok(f) => 0 <= f.code,
+      Err(_) => true,
+    }
+  /// `run_with`, its output and error output as bytes, whether or not they
+  /// are UTF-8 text: for a program that writes binary data.
+  fn run_bytes(
+    mut self,
+    program: String,
+    args: List[String],
+    dir: String,
+    options: RunOptions,
+  ) -> Result[FinishedBytes, String]
+    ensures match it {
+      Ok(f) => 0 <= f.code,
+      Err(_) => true,
+    } {
+    match mut self.run_with(program, args, dir, options) {
+      Ok(f) => FinishedBytes {
+        code: f.code,
+        out: bytes_of(f.out, false),
+        err: bytes_of(f.err, false),
+      },
+      Err(e) => e,
+    }
+  }
+}
+
+/// A finished program's exit code and output.
+/// A program killed by a signal has code 128 + the signal.
+pub type Finished = { code: Int, out: String, err: String }
+
+/// How a program is run, besides its arguments and folder.
+pub type RunOptions = {
+  /// Its standard input. `""` is none.
+  input: String = "",
+  /// Environment variables set on top of this program's own, such as `("GIT_DIR", "x")`.
+  env: List[(String, String)] = [],
+  /// Gives it this program's terminal, for an editor or output shown as it comes. `Finished` then holds only the exit code.
+  terminal: Bool = false,
+}
+
+/// A finished program's exit code and output, as bytes (`run_bytes`), each
+/// an `Int` from 0 to 255.
+pub type FinishedBytes = { code: Int, out: List[Int], err: List[Int] }
+
+/// The real system's programs. Only the runtime makes one, for `main` or a
+/// test that names it.
+pub capability Launcher {}
+
+/// A test environment with these arguments and variables.
+pub fn fake_environment(
+  arguments: List[String],
+  variables: List[(String, String)],
+) -> FakeEnvironment {
+  FakeEnvironment { arguments, variables: dict(variables) }
+}
+
+impl Environment for Process {
+  fn args(self) -> List[String] {
+    host_args()
+  }
+
+  fn var(self, name: String) -> Option[String] {
+    host_env_var(name)
+  }
+
+  fn current_dir(self) -> String {
+    host_current_dir()
+  }
+}
+
+impl Environment for FakeEnvironment {
+  fn args(self) -> List[String] {
+    self.arguments
+  }
+
+  fn var(self, name: String) -> Option[String] {
+    get(self.variables, name)
+  }
+}
+
+impl Commands for Launcher {
+  fn run_with(
+    mut self,
+    program: String,
+    args: List[String],
+    dir: String,
+    options: RunOptions,
+  ) -> Result[Finished, String] {
+    env := options.env.map(p -> p.0 + "=" + p.1)
+    match host_run(program, args, dir, options.input, env, options.terminal) {
+      Ok(parts) => finished_of(program, parts),
+      Err((_, msg)) => Err(msg),
+    }
+  }
+
+  fn run_bytes(
+    mut self,
+    program: String,
+    args: List[String],
+    dir: String,
+    options: RunOptions,
+  ) -> Result[FinishedBytes, String] {
+    env := options.env.map(p -> p.0 + "=" + p.1)
+    match host_run(program, args, dir, options.input, env, options.terminal) {
+      Ok(parts) => match finished_of(program, parts.take(3)) {
+        Ok(f) => FinishedBytes {
+          code: f.code,
+          out: bytes_of(f.out, len(parts) == 4),
+          err: bytes_of(f.err, len(parts) == 4),
+        },
+        Err(e) => e,
+      },
+      Err((_, msg)) => Err(msg),
+    }
+  }
+}
+
+/// What the host reported for a finished program, `[code, out, err]`, as a
+/// `Finished`. An exit code that isn't a number from 0 up is an error, and
+/// so is output that isn't UTF-8 text, which the host reports as a fourth
+/// part (`run_bytes` reads it).
+fn finished_of(
+  program: String,
+  parts: List[String],
+) -> Result[Finished, String]
+  ensures match it {
+    Ok(f) => len(parts) == 3
+      && parse_int(parts[0]) == Some(f.code)
+      && 0 <= f.code,
+    Err(_) => true,
+  } {
+  match parts {
+    [code_text, out, err] => match parse_int(code_text) {
+      Some(code) => if code < 0 {
+        f"`{program}` ended with the exit code {code}, which is negative"
+      } else {
+        Finished { code, out, err }
+      },
+      None => f"`{program}` ended with the exit code `{code_text}`, which isn't a number",
+    },
+    [_, _, _, _] => f"the output of `{program}` isn't UTF-8 text",
+    _ => f"`{program}` ended, but the system reported {len(parts)} parts instead of its exit code, output and error",
+  }
+}
+
+/// The bytes of a program's output as the host reported it: its UTF-8
+/// bytes, or (`carried`) one byte per code point, each from U+0000 to
+/// U+00FF.
+fn bytes_of(text: String, carried: Bool) -> List[Int] {
+  mut out := []
+  if carried {
+    for c in text.code_points() {
+      mut out.push(c)
+    }
+  } else {
+    for b in text.bytes() {
+      mut out.push(b)
+    }
+  }
+  out
+}

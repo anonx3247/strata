@@ -1,0 +1,276 @@
+// std.fs: files and folders. `main` asks for the `Disk`. Tests pass a `MemFiles`.
+
+from std.utf8 use encode, decode
+
+/// Reads and writes files: the `Disk`, a `MemFiles`, or a mock.
+pub capability trait Files {
+  /// The whole file as UTF-8 text: an error when it isn't UTF-8, or when the path holds a NUL byte.
+  fn read(self, path: String) -> Result[String, FsError]
+  /// The whole file as bytes, each an `Int` from 0 to 255.
+  fn read_bytes(self, path: String) -> Result[List[Int], FsError] {
+    encode(self.read(path)!)
+  }
+  /// Replaces the file's contents, creating the file if needed.
+  fn write(mut self, path: String, text: String) -> Result[(), FsError]
+  /// Adds `text` at the end of the file, creating the file if needed.
+  fn append(mut self, path: String, text: String) -> Result[(), FsError]
+  /// Whether a file or folder exists at `path`.
+  fn exists(self, path: String) -> Bool
+  /// The entry names of a folder, sorted.
+  fn list(self, path: String) -> Result[List[String], FsError]
+  /// Creates a folder and any missing parents.
+  fn make_dir(mut self, path: String) -> Result[(), FsError]
+  /// Removes a file or an empty folder.
+  fn remove(mut self, path: String) -> Result[(), FsError]
+  /// Replaces the file's contents with `bytes`, each from 0 to 255, creating the file if needed.
+  fn write_bytes(
+    mut self,
+    path: String,
+    bytes: List[Int],
+  ) -> Result[(), FsError] {
+    match decode(bytes) {
+      Some(text) => mut self.write(path, text),
+      None => OtherFsError { path, message: "these files hold text only" },
+    }
+  }
+  /// Whether `path` is a folder.
+  fn is_dir(self, path: String) -> Bool {
+    self.list(path) is Ok
+  }
+  /// Moves a file to `to`, replacing what is there.
+  fn rename(mut self, path: String, to: String) -> Result[(), FsError] {
+    text := self.read(path)!
+    mut self.write(to, text)!
+    mut self.remove(path)
+  }
+  /// Removes a file, or a folder and everything in it.
+  fn remove_all(mut self, path: String) -> Result[(), FsError] {
+    if self.is_dir(path) {
+      for name in self.list(path)! {
+        mut self.remove_all(path + "/" + name)!
+      }
+    }
+    mut self.remove(path)
+  }
+  /// The path from the file system's root, with `..` and links resolved. `NotFound` if nothing is there.
+  /// A stand-in's paths are already absolute.
+  fn absolute(self, path: String) -> Result[String, FsError] {
+    if self.exists(path) {
+      path
+    } else {
+      NotFound { path }
+    }
+  }
+}
+
+/// Why a file operation failed.
+pub type FsError =
+  | NotFound { path: String }
+  | PermissionDenied { path: String }
+  | AlreadyExists { path: String }
+  | NotADirectory { path: String }
+  | IsADirectory { path: String }
+  | OtherFsError { path: String, message: String }
+
+/// The real file system. Only the runtime makes one, for `main`.
+pub capability Disk {}
+
+/// Files kept in memory for tests, by path, and the folders made with
+/// `make_dir`. A file's path also implies its folders.
+pub type MemFiles = { files: Dict[String, String], folders: Set[String] = Set {} }
+
+/// An in-memory file system holding `files` as (path, contents) pairs.
+pub fn mem_files(files: List[(String, String)]) -> MemFiles {
+  MemFiles { files: dict(files) }
+}
+
+impl Files for Disk {
+  fn read(self, path: String) -> Result[String, FsError] {
+    match host_read_file(path) {
+      Ok(text) => Ok(text),
+      Err(e) => fs_error(path, e),
+    }
+  }
+
+  fn read_bytes(self, path: String) -> Result[List[Int], FsError] {
+    match host_read_bytes(path) {
+      Ok(bytes) => Ok(bytes),
+      Err(e) => fs_error(path, e),
+    }
+  }
+
+  fn write(mut self, path: String, text: String) -> Result[(), FsError] {
+    match host_write_file(path, text, false) {
+      Ok(_) => (),
+      Err(e) => fs_error(path, e),
+    }
+  }
+
+  fn append(mut self, path: String, text: String) -> Result[(), FsError] {
+    match host_write_file(path, text, true) {
+      Ok(_) => (),
+      Err(e) => fs_error(path, e),
+    }
+  }
+
+  fn exists(self, path: String) -> Bool {
+    host_exists(path)
+  }
+
+  fn list(self, path: String) -> Result[List[String], FsError] {
+    match host_list_dir(path) {
+      Ok(names) => Ok(names),
+      Err(e) => fs_error(path, e),
+    }
+  }
+
+  fn make_dir(mut self, path: String) -> Result[(), FsError] {
+    match host_make_dir(path) {
+      Ok(_) => (),
+      Err(e) => fs_error(path, e),
+    }
+  }
+
+  fn remove(mut self, path: String) -> Result[(), FsError] {
+    match host_remove(path) {
+      Ok(_) => (),
+      Err(e) => fs_error(path, e),
+    }
+  }
+
+  fn write_bytes(
+    mut self,
+    path: String,
+    bytes: List[Int],
+  ) -> Result[(), FsError] {
+    match host_write_bytes(path, bytes) {
+      Ok(_) => (),
+      Err(e) => fs_error(path, e),
+    }
+  }
+
+  fn is_dir(self, path: String) -> Bool {
+    host_is_dir(path)
+  }
+
+  fn rename(mut self, path: String, to: String) -> Result[(), FsError] {
+    match host_rename(path, to) {
+      Ok(_) => (),
+      Err(e) => fs_error(path, e),
+    }
+  }
+
+  fn remove_all(mut self, path: String) -> Result[(), FsError] {
+    match host_remove_all(path) {
+      Ok(_) => (),
+      Err(e) => fs_error(path, e),
+    }
+  }
+
+  fn absolute(self, path: String) -> Result[String, FsError] {
+    match host_absolute(path) {
+      Ok(p) => Ok(p),
+      Err(e) => fs_error(path, e),
+    }
+  }
+}
+
+fn fs_error(path: String, failure: (String, String)) -> FsError {
+  match failure.0 {
+    "not_found" => NotFound { path },
+    "permission_denied" => PermissionDenied { path },
+    "already_exists" => AlreadyExists { path },
+    "not_a_directory" => NotADirectory { path },
+    "is_a_directory" => IsADirectory { path },
+    _ => OtherFsError { path, message: failure.1 },
+  }
+}
+
+impl Files for MemFiles {
+  fn read(self, path: String) -> Result[String, FsError] {
+    match get(self.files, path) {
+      Some(text) => Ok(text),
+      None => if self.is_dir(path) {
+        Err(IsADirectory { path })
+      } else {
+        Err(NotFound { path })
+      },
+    }
+  }
+
+  fn write(mut self, path: String, text: String) -> Result[(), FsError] {
+    if self.is_dir(path) {
+      return IsADirectory { path }
+    }
+    mut self.files.insert(path, text)
+    ()
+  }
+
+  fn append(mut self, path: String, text: String) -> Result[(), FsError] {
+    if self.is_dir(path) {
+      return IsADirectory { path }
+    }
+    before := get(self.files, path) or ""
+    mut self.files.insert(path, before + text)
+    ()
+  }
+
+  fn exists(self, path: String) -> Bool {
+    contains(self.files, path) || self.is_dir(path)
+  }
+
+  fn list(self, path: String) -> Result[List[String], FsError]
+    ensures self.is_dir(path) && !contains(self.files, path) ==> it is Ok {
+    if contains(self.files, path) {
+      return NotADirectory { path }
+    }
+    if !self.is_dir(path) {
+      return NotFound { path }
+    }
+    prefix := path + "/"
+    names := (keys(self.files) + to_list(self.folders))
+      .filter(p -> starts_with(p, prefix))
+      .map(p ->
+        split(byte_slice(p, byte_len(prefix), byte_len(p)), "/").get(
+          0,
+        ) or "")
+    Ok(to_list(set(names)))
+  }
+
+  fn make_dir(mut self, path: String) -> Result[(), FsError]
+    ensures it is Ok ==> contains(self.folders, path) {
+    if contains(self.files, path) {
+      return AlreadyExists { path }
+    }
+    if keys(self.files).any(f -> starts_with(path, f + "/")) {
+      return NotADirectory { path }
+    }
+    for i in 1..byte_len(path) {
+      if byte_at(path, i) == 47 {
+        self.folders = with(self.folders, byte_slice(path, 0, i))
+      }
+    }
+    self.folders = with(self.folders, path)
+  }
+
+  fn is_dir(self, path: String) -> Bool {
+    contains(self.folders, path)
+      || keys(self.files).any(p -> starts_with(p, path + "/"))
+      || to_list(self.folders).any(p -> starts_with(p, path + "/"))
+  }
+
+  fn remove(mut self, path: String) -> Result[(), FsError] {
+    if contains(self.files, path) {
+      mut self.files.remove(path)
+      return
+    }
+    if !self.is_dir(path) {
+      return NotFound { path }
+    }
+    if keys(self.files).any(p -> starts_with(p, path + "/"))
+      || to_list(self.folders).any(p -> starts_with(p, path + "/")) {
+      return OtherFsError { path, message: "the folder isn't empty" }
+    }
+    self.folders = without(self.folders, path)
+  }
+}

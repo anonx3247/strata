@@ -1,3 +1,0 @@
-fault (Refinement): assigning `x`: 5 does not satisfy `Int where it < 5`
-
---- exit 101

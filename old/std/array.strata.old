@@ -1,0 +1,2554 @@
+/// An n-dimensional array of 64-bit floats (`Float`), NumPy's `float64`: a
+/// view of a flat list. The arithmetic takes bounds on the elements'
+/// magnitudes (`within`), so that every float result is finite.
+/// - Element `(i0, i1, …)` is `data[offset + i0 * strides[0] + i1 *
+/// strides[1] + …]`. Shapes, strides, offsets and indices are `I64`s.
+/// - `shape` has one length per axis. A 0-axis array holds one value.
+/// - `transpose`, `slice`, `row` and `reshape` of a row-major array are
+/// views: O(number of axes), the data is shared.
+/// - Arithmetic, reductions and `matmul` read row-major data. A view that
+/// isn't row-major is copied once first (`compact`, O(n)).
+/// - The constructors (`Array.zeros`, `Array.full`, `Array.arange`,
+/// `Array.from_list`, `Array.from_rows`) keep strides and offset inside
+/// `data`.
+/// - Changing an element (`mut a.set`) copies the data first when another
+/// array shares it.
+pub type Array = {
+  data: List[Float],
+  shape: List[Length],
+  strides: List[I64],
+  offset: I64,
+}
+  where len(it.shape) == len(it.strides)
+
+// std.array: n-dimensional arrays of floats and integers, stored flat with a shape and strides.
+
+/// A length, an index or a count of elements: a 64-bit integer that isn't
+/// negative.
+pub type Length = I64
+  where it >= 0
+
+/// An n-dimensional array of 64-bit integers (`I64`), NumPy's `int64`: a view
+/// of a flat list. Arithmetic wraps modulo 2^64, as NumPy's does.
+/// - Element `(i0, i1, …)` is `data[offset + i0 * strides[0] + i1 *
+/// strides[1] + …]`. Shapes, strides, offsets and indices are `I64`s.
+/// - `shape` has one length per axis. A 0-axis array holds one value.
+/// - `transpose`, `slice`, `row` and `reshape` of a row-major array are
+/// views: O(number of axes), the data is shared.
+/// - Arithmetic, reductions and `matmul` read row-major data. A view that
+/// isn't row-major is copied once first (`compact`, O(n)).
+/// - The constructors (`ArrayI64.zeros`, `ArrayI64.full`, `ArrayI64.arange`,
+/// `ArrayI64.from_list`, `ArrayI64.from_rows`) keep strides and offset inside
+/// `data`.
+/// - Changing an element (`mut a.set`) copies the data first when another
+/// array shares it.
+pub type ArrayI64 = {
+  data: List[I64],
+  shape: List[Length],
+  strides: List[I64],
+  offset: I64,
+}
+  where len(it.shape) == len(it.strides)
+
+/// An n-dimensional array of 32-bit integers (`I32`), NumPy's `int32`: a view
+/// of a flat list. Arithmetic wraps modulo 2^32, as NumPy's does. Sums are
+/// 64-bit (`I64`, an `ArrayI64` along an axis), as NumPy's `sum` of `int32`
+/// is.
+/// - Element `(i0, i1, …)` is `data[offset + i0 * strides[0] + i1 *
+/// strides[1] + …]`. Shapes, strides, offsets and indices are `I64`s.
+/// - `shape` has one length per axis. A 0-axis array holds one value.
+/// - `transpose`, `slice`, `row` and `reshape` of a row-major array are
+/// views: O(number of axes), the data is shared.
+/// - Arithmetic, reductions and `matmul` read row-major data. A view that
+/// isn't row-major is copied once first (`compact`, O(n)).
+/// - The constructors (`ArrayI32.zeros`, `ArrayI32.full`, `ArrayI32.arange`,
+/// `ArrayI32.from_list`, `ArrayI32.from_rows`) keep strides and offset inside
+/// `data`.
+/// - Changing an element (`mut a.set`) copies the data first when another
+/// array shares it.
+pub type ArrayI32 = {
+  data: List[I32],
+  shape: List[Length],
+  strides: List[I64],
+  offset: I64,
+}
+  where len(it.shape) == len(it.strides)
+
+/// A magnitude `add` and `sub` take: at most `add_bound`.
+type AddSample = Float
+  where abs(it) <= add_bound()
+
+/// A magnitude `mul` takes, and `div`'s dividend: at most `factor_bound`.
+type Factor = Float
+  where abs(it) <= factor_bound()
+
+/// A magnitude `div` divides by: at least the inverse of `factor_bound`, so
+/// not 0.0.
+type Divisor = Float
+  where abs(it) >= 1.0 / factor_bound()
+
+/// A magnitude the sums take: at most `sum_bound`.
+type SumSample = Float
+  where abs(it) <= sum_bound()
+
+/// A magnitude `dot` and `matmul` take: at most `dot_bound`.
+type DotSample = Float
+  where abs(it) <= dot_bound()
+
+/// An array of 64-bit floats of `shape` filled with 1.0.
+/// Cost: O(n).
+pub fn ones(shape: List[Length]) -> Array
+  ensures it.shape == shape {
+  Array.full(shape, 1.0)
+}
+
+/// An array of 64-bit floats of `shape` with every element `x`.
+/// Cost: O(n).
+pub fn full(shape: List[Length], x: Float) -> Array
+  ensures it.shape == shape {
+  Array.full(shape, x)
+}
+
+/// 0.0, 1.0, …, up to `n - 1`: one axis of length `n`.
+/// Cost: O(n).
+pub fn arange(n: Length) -> Array
+  ensures it.shape == [n] {
+  Array.arange(n)
+}
+
+/// One axis holding `xs`.
+/// Cost: O(1): the array shares the list.
+pub fn from_list(xs: List[Float]) -> Array {
+  Array.from_list(xs)
+}
+
+/// Two axes, one row per list. `None` when the rows differ in length.
+/// Cost: O(n).
+pub fn from_rows(rows: List[List[Float]]) -> Option[Array] {
+  Array.from_rows(rows)
+}
+
+impl Array {
+  /// An array of `shape` with every element `x`.
+  /// Cost: O(n).
+  fn full(shape: List[Length], x: Float) -> Array
+    ensures it.shape == shape {
+    Array {
+      data: repeated(x, count(shape)),
+      shape,
+      strides: row_major(shape),
+      offset: 0,
+    }
+  }
+
+  /// An array of `shape` filled with 0.0.
+  /// Cost: O(n).
+  fn zeros(shape: List[Length]) -> Array
+    ensures it.shape == shape {
+    Array.full(shape, 0.0)
+  }
+
+  /// An array of `shape` filled with 1.0.
+  /// Cost: O(n).
+  fn ones(shape: List[Length]) -> Array
+    ensures it.shape == shape {
+    Array.full(shape, 1.0)
+  }
+
+  /// 0.0, 1.0, …, up to `n - 1`: one axis of length `n`.
+  /// Cost: O(n).
+  fn arange(n: Length) -> Array
+    ensures it.shape == [n] {
+    mut out: List[Float] = []
+    mut out.grow(n.to_int())
+    mut i: I64 = 0
+    while i >= 0 && i < n {
+      mut out.push(f64(i.to_int()) except panic("fits in Float"))
+      i += 1
+    }
+    Array.dense(out, [n])
+  }
+
+  /// One axis holding `xs`.
+  /// Cost: O(1): the array shares the list.
+  fn from_list(xs: List[Float]) -> Array {
+    Array.dense(xs, [i64(len(xs)) except panic("fits in I64")])
+  }
+
+  /// Two axes, one row per list. `None` when the rows differ in length.
+  /// Cost: O(n).
+  fn from_rows(rows: List[List[Float]]) -> Option[Array] {
+    if len(rows) == 0 {
+      return Array.dense([], [0, 0])
+    }
+    width := len(rows[0])
+    mut out: List[Float] = []
+    for r in rows {
+      if len(r) != width {
+        return None
+      }
+      for x in r {
+        mut out.push(x)
+      }
+    }
+    Array.dense(
+      out,
+      [
+        i64(len(rows)) except panic("fits in I64"),
+        i64(width) except panic("fits in I64"),
+      ],
+    )
+  }
+
+  /// A row-major array of `shape` over `data`.
+  fn dense(data: List[Float], shape: List[Length]) -> Array
+    ensures it.shape == shape {
+    Array { data, shape, strides: row_major(shape), offset: 0 }
+  }
+
+  /// The number of axes.
+  /// Cost: O(1).
+  fn ndim(self) -> Length {
+    i64(len(self.shape)) except panic("fits in I64")
+  }
+
+  /// The number of elements.
+  /// Cost: O(number of axes).
+  fn size(self) -> Length
+    ensures it == count(...self) {
+    count(...self)
+  }
+
+  /// Whether every element is at most `b` in magnitude. The float arithmetic's contracts use it, so that no result overflows.
+  /// Cost: O(n), plus the copy `to_list` makes of a view that isn't row-major.
+  fn within(self, b: Float) -> Bool
+    ensures it == all(self.to_list(), x -> abs(x) <= b) {
+    all(self.to_list(), x -> abs(x) <= b)
+  }
+
+  /// Whether every element is at least `m` in magnitude: `div`'s divisor is at least the inverse of `factor_bound`.
+  /// Cost: O(n), as `within`.
+  fn at_least(self, m: Float) -> Bool
+    ensures it == all(self.to_list(), x -> abs(x) >= m) {
+    all(self.to_list(), x -> abs(x) >= m)
+  }
+
+  /// Whether the array reads its data row-major from its start to its end, so the data is its elements in order.
+  /// Cost: O(number of axes).
+  fn is_compact(self) -> Bool {
+    self.offset == 0
+      && i64(len(self.data)) except panic("fits in I64") == count(...self)
+      && self.strides == row_major(...self)
+  }
+
+  /// The elements in row-major order.
+  /// Cost: O(1) when `is_compact`, else O(n): a copy.
+  fn to_list(self) -> List[Float] {
+    if self.is_compact() {
+      self.data
+    } else {
+      gather(self.data, self.shape, self.strides, self.offset)
+    }
+  }
+
+  /// The same elements, row-major.
+  /// Cost: O(1) when `is_compact`, else O(n): a copy.
+  fn compact(self) -> Array
+    ensures it.shape == self.shape {
+    if self.is_compact() {
+      Array.dense(...self)
+    } else {
+      Array.dense(self.to_list(), self.shape)
+    }
+  }
+
+  /// The element at `idx`, one index per axis. `None` when `idx` is out of bounds.
+  /// Cost: O(number of axes).
+  fn get(self, idx: List[I64]) -> Option[Float] {
+    if !in_bounds(self.shape, idx) {
+      return None
+    }
+    p := position(self.strides, self.offset, idx)
+    if p >= 0 && p.to_int() < len(self.data) {
+      Some(self.data[p])
+    } else {
+      None
+    }
+  }
+
+  /// Element `idx` set to `x`. Returns false, and changes nothing, when `idx` is out of bounds.
+  /// Cost: O(number of axes) when nothing else holds the data, else O(n): a copy.
+  fn set(mut self, idx: List[I64], x: Float) -> Bool {
+    if !in_bounds(self.shape, idx) {
+      return false
+    }
+    p := position(self.strides, self.offset, idx).to_int()
+    if p >= 0 && p < len(self.data) {
+      self.data[p] = x
+      true
+    } else {
+      false
+    }
+  }
+
+  /// The same elements in `shape`, which must hold as many.
+  /// Cost: O(number of axes) when `is_compact` (a view), else O(n): a copy.
+  fn reshape(self, shape: List[Length]) -> Array
+    requires count(shape) == count(...self)
+    ensures it.shape == shape {
+    Array.dense(self.to_list(), shape)
+  }
+
+  /// The axes in reverse order: element `(i, j)` of the result is element `(j, i)` of a matrix.
+  /// Cost: O(number of axes): a view.
+  fn transpose(self) -> Array
+    ensures it.shape == self.shape.reversed() {
+    Array {
+      data: self.data,
+      shape: self.shape.reversed(),
+      strides: self.strides.reversed(),
+      offset: self.offset,
+    }
+  }
+
+  /// Indices `start` to below `stop` of axis `axis`, both clamped to the axis.
+  /// Cost: O(number of axes): a view.
+  fn slice(self, axis: Length, start: Length, stop: Length) -> Array
+    requires axis.to_int() < len(self.shape)
+    ensures len(it.shape) == len(self.shape) {
+    k := axis.to_int()
+    n := self.shape[k]
+    lo := min_i64(start, n)
+    hi := max_i64(min_i64(stop, n), lo)
+    Array {
+      data: self.data,
+      shape: set_at(self.shape, k, hi - lo),
+      strides: self.strides,
+      offset: self.offset + lo * self.strides[k],
+    }
+  }
+
+  /// Index `i` of axis 0, one axis fewer: a matrix's row `i`.
+  /// Cost: O(number of axes): a view.
+  fn row(self, i: Length) -> Array
+    requires len(self.shape) > 0 && i < self.shape[0]
+    ensures len(it.shape) == len(self.shape) - 1 {
+    Array {
+      data: self.data,
+      shape: self.shape[1..],
+      strides: self.strides[1..],
+      offset: self.offset + i * self.strides[0],
+    }
+  }
+
+  /// `f` of each element.
+  /// Cost: O(n) calls of `f`.
+  fn map(self, f: (Float) -> Float) -> Array
+    ensures it.shape == self.shape {
+    Array.dense(self.to_list().map(f), self.shape)
+  }
+
+  /// The elements of `self` and `other` in row-major order of the shape they broadcast to.
+  fn pair(self, other: Array) -> (List[Float], List[Float], List[Length]) {
+    if !inside(
+        i64(len(self.data)) except panic("fits in I64"),
+        self.shape,
+        self.strides,
+        self.offset,
+        true,
+      )
+      || !inside(
+        i64(len(other.data)) except panic("fits in I64"),
+        other.shape,
+        other.strides,
+        other.offset,
+        true,
+      ) {
+      // not arrays the constructors make
+      return ([], [], self.shape)
+    }
+    if self.shape == other.shape {
+      return (self.to_list(), other.to_list(), self.shape)
+    }
+    shape := broadcast_shape(self.shape, other.shape) or self.shape
+    (gather(
+      self.data,
+      shape,
+      stretched(self.shape, self.strides, shape),
+      self.offset,
+    ), gather(
+      other.data,
+      shape,
+      stretched(other.shape, other.strides, shape),
+      other.offset,
+    ), shape)
+  }
+
+  /// `f` of each pair of elements, broadcast: the shapes must broadcast together.
+  /// Cost: O(n) calls of `f`, n the size of the broadcast shape.
+  fn zip_with(self, other: Array, f: (Float, Float) -> Float) -> Array
+    requires broadcasts(self.shape, other.shape) {
+    (xs, ys, shape) := self.pair(other)
+    n := i64(std.array.min(len(xs), len(ys))) except panic("fits in I64")
+    mut out: List[Float] = []
+    mut out.grow(n.to_int())
+    mut i: I64 = 0
+    while i >= 0 && i < n {
+      mut out.push(f(xs[i], ys[i]))
+      i += 1
+    }
+    Array.dense(out, shape)
+  }
+
+  /// Element by element, broadcast. Both `within(add_bound())`, so no sum overflows.
+  /// Cost: O(n).
+  fn add(self, other: Array) -> Array
+    requires broadcasts(self.shape, other.shape)
+    requires self.within(add_bound()) && other.within(add_bound()) {
+    add_lists(
+      self.to_list(),
+      self.shape,
+      other.to_list(),
+      other.shape,
+    )
+  }
+
+  /// Element by element, broadcast. Both `within(add_bound())`, so no difference overflows.
+  /// Cost: O(n).
+  fn sub(self, other: Array) -> Array
+    requires broadcasts(self.shape, other.shape)
+    requires self.within(add_bound()) && other.within(add_bound()) {
+    sub_lists(
+      self.to_list(),
+      self.shape,
+      other.to_list(),
+      other.shape,
+    )
+  }
+
+  /// Element by element, broadcast. Both `within(factor_bound())`, so no product overflows.
+  /// Cost: O(n).
+  fn mul(self, other: Array) -> Array
+    requires broadcasts(self.shape, other.shape)
+    requires self.within(factor_bound()) && other.within(factor_bound()) {
+    mul_lists(
+      self.to_list(),
+      self.shape,
+      other.to_list(),
+      other.shape,
+    )
+  }
+
+  /// Element by element, broadcast. `self` `within(factor_bound())` and `other` `at_least` its inverse (so no element of `other` is 0.0): no quotient overflows.
+  /// Cost: O(n).
+  fn div(self, other: Array) -> Array
+    requires broadcasts(self.shape, other.shape)
+    requires self.within(factor_bound())
+      && other.at_least(1.0 / factor_bound()) {
+    div_lists(
+      self.to_list(),
+      self.shape,
+      other.to_list(),
+      other.shape,
+    )
+  }
+
+  /// Each element negated.
+  /// Cost: O(n).
+  fn neg(self) -> Array
+    ensures it.shape == self.shape {
+    xs := self.to_list()
+    n := i64(len(xs)) except panic("fits in I64")
+    mut out: List[Float] = []
+    mut out.grow(n.to_int())
+    mut i: I64 = 0
+    while i >= 0 && i < n
+      invariant i <= n {
+      mut out.push(0.0 - xs[i])
+      i += 1
+    }
+    Array.dense(out, self.shape)
+  }
+
+  /// Each element times `k`. Every element times `abs(k)` (or 1.0, if larger) at most `product_bound` in magnitude.
+  /// Cost: O(n).
+  fn scale(self, k: Float) -> Array
+    requires self.within(
+      product_bound() / std.array.max(abs(k), f64(1) except panic("fits in Float")),
+    )
+    ensures it.shape == self.shape {
+    xs := self.to_list()
+    n := i64(len(xs)) except panic("fits in I64")
+    mut out: List[Float] = []
+    mut out.grow(n.to_int())
+    mut i: I64 = 0
+    while i >= 0 && i < n
+      invariant i <= n {
+      mut out.push(xs[i] * k)
+      i += 1
+    }
+    Array.dense(out, self.shape)
+  }
+
+  /// `k` added to each element. Every element and `k` at most `add_bound` in magnitude.
+  /// Cost: O(n).
+  fn shift(self, k: Float) -> Array
+    requires self.within(add_bound()) && abs(k) <= add_bound()
+    ensures it.shape == self.shape {
+    xs := self.to_list()
+    n := i64(len(xs)) except panic("fits in I64")
+    mut out: List[Float] = []
+    mut out.grow(n.to_int())
+    mut i: I64 = 0
+    while i >= 0 && i < n
+      invariant i <= n {
+      mut out.push(xs[i] + k)
+      i += 1
+    }
+    Array.dense(out, self.shape)
+  }
+
+  /// The sum of the elements; 0.0 when there are none. They are added in row-major order into four interleaved partial sums, then those four, so the result can differ from a left-to-right sum in the last bits. At most 2^40 elements, `within(sum_bound())`, so no partial sum overflows.
+  /// Cost: O(n).
+  fn sum(self) -> Float
+    requires self.size() < 1 << 40 && self.within(sum_bound()) {
+    sum_run_f64(self.to_list(), 0, self.size())
+  }
+
+  /// The largest element, `None` when there are none.
+  /// Cost: O(n).
+  fn max(self) -> Option[Float] {
+    xs := self.to_list()
+    n := i64(len(xs)) except panic("fits in I64")
+    if n == 0 {
+      return None
+    }
+    mut m := xs[0]
+    mut i: I64 = 1
+    while i >= 0 && i < n {
+      if xs[i] > m {
+        m = xs[i]
+      }
+      i += 1
+    }
+    m
+  }
+
+  /// The smallest element, `None` when there are none.
+  /// Cost: O(n).
+  fn min(self) -> Option[Float] {
+    xs := self.to_list()
+    n := i64(len(xs)) except panic("fits in I64")
+    if n == 0 {
+      return None
+    }
+    mut m := xs[0]
+    mut i: I64 = 1
+    while i >= 0 && i < n {
+      if xs[i] < m {
+        m = xs[i]
+      }
+      i += 1
+    }
+    m
+  }
+
+  /// Where the largest element is, in row-major order (the first, for ties); `None` when there are none.
+  /// Cost: O(n).
+  fn argmax(self) -> Option[Length] {
+    xs := self.to_list()
+    n := i64(len(xs)) except panic("fits in I64")
+    if n == 0 {
+      return None
+    }
+    mut best: Length = 0
+    mut m := xs[0]
+    mut i: I64 = 1
+    while i >= 0 && i < n {
+      if xs[i] > m {
+        m = xs[i]
+        best = i
+      }
+      i += 1
+    }
+    best
+  }
+
+  /// The sums along axis `axis`: the result has the other axes. A matrix's `sum_axis(0)` sums each column. The axis at most 2^40 long and the array `within(sum_bound())`, as `sum` requires.
+  /// Cost: O(n).
+  fn sum_axis(self, axis: Length) -> Array
+    requires axis.to_int() < len(self.shape)
+    requires self.shape[axis.to_int()] < 1 << 40 && self.within(sum_bound())
+    ensures it.shape == without_axis(self.shape, axis) {
+    n := self.shape[axis.to_int()]
+    rest := without_axis(self.shape, axis)
+    if n == 0 {
+      return Array.zeros(rest)
+    }
+    Array.dense(lane_sums(self.to_list(), self.shape, axis, n), rest)
+  }
+
+  /// The largest elements along axis `axis`, which must not be empty.
+  /// Cost: O(n).
+  fn max_axis(self, axis: Length) -> Array
+    requires axis.to_int() < len(self.shape) && self.shape[axis.to_int()] > 0
+    ensures it.shape == without_axis(self.shape, axis) {
+    n := self.shape[axis.to_int()]
+    xs := lanes(self.data, self.shape, self.strides, self.offset, axis)
+    total := i64(len(xs)) except panic("fits in I64")
+    mut out: List[Float] = []
+    mut p: I64 = 0
+    while n > 0 && p >= 0 && p < total {
+      mut m := xs[p]
+      mut j: I64 = 0
+      while j < n && p >= 0 && p < total {
+        if xs[p] > m {
+          m = xs[p]
+        }
+        p += 1
+        j += 1
+      }
+      mut out.push(m)
+    }
+    Array.dense(out, without_axis(self.shape, axis))
+  }
+
+  /// Where the largest element is along axis `axis` (the first, for ties), for each position of the other axes, in row-major order of those. The axis must not be empty.
+  /// Cost: O(n).
+  fn argmax_axis(self, axis: Length) -> ArrayI64
+    requires axis.to_int() < len(self.shape) && self.shape[axis.to_int()] > 0
+    ensures it.shape == without_axis(self.shape, axis) {
+    n := self.shape[axis.to_int()]
+    xs := lanes(self.data, self.shape, self.strides, self.offset, axis)
+    total := i64(len(xs)) except panic("fits in I64")
+    mut out: List[I64] = []
+    mut p: I64 = 0
+    while n > 0 && p >= 0 && p < total {
+      mut m := xs[p]
+      mut best: I64 = 0
+      mut j: I64 = 0
+      while j < n && p >= 0 && p < total {
+        if xs[p] > m {
+          m = xs[p]
+          best = j
+        }
+        p += 1
+        j += 1
+      }
+      mut out.push(best)
+    }
+    ArrayI64.dense(out, without_axis(self.shape, axis))
+  }
+
+  /// The dot product of two arrays of one axis and the same length, added as `sum` adds. At most 2^40 elements, both `within(dot_bound())`, so no partial sum overflows.
+  /// Cost: O(n).
+  fn dot(self, other: Array) -> Float
+    requires len(self.shape) == 1 && self.shape == other.shape
+    requires self.size() < 1 << 40
+      && self.within(dot_bound())
+      && other.within(dot_bound()) {
+    let xs: List[DotSample] = self.to_list()
+    let ys: List[DotSample] = other.to_list()
+    dot_run_packed(to_packed(xs), 0, to_packed(ys), 0, self.size())
+  }
+
+  /// The matrix product of an m×k and a k×n matrix: an m×n matrix, added as `sum` adds. At most 2^40 columns of `self`, both `within(dot_bound())`, as `dot` requires.
+  /// Cost: O(m·k·n) multiply-adds, one dot product of a row of `self` and a column of `other` per element, after a row-major copy of `other`'s transpose (O(k·n)) so both are read in order.
+  fn matmul(self, other: Array) -> Array
+    requires len(self.shape) == 2
+      && len(other.shape) == 2
+      && self.shape[1] == other.shape[0]
+    requires self.shape[1] < 1 << 40
+      && self.within(dot_bound())
+      && other.within(dot_bound())
+    ensures it.shape == [self.shape[0], other.shape[1]] {
+    m := self.shape[0]
+    k := self.shape[1]
+    n := other.shape[1]
+    let ad: List[DotSample] = self.to_list()
+    a := to_packed(ad)
+    // other's transpose, row-major: element (j, q) is other's (q, j)
+    bt := to_packed(transposed(other.to_list(), k, n))
+    let zero: Float = 0.0
+    mut c := packed(count([m, n]).to_int(), zero)
+    mut p: I64 = 0
+    mut i: I64 = 0
+    while i >= 0 && i < m {
+      mut j: I64 = 0
+      while j >= 0 && j < n && p >= 0 && p < len(c).to_i64() {
+        c[p.to_int()] = dot_run_packed(a, i * k, bt, j * k, k)
+        p += 1
+        j += 1
+      }
+      i += 1
+    }
+    Array.dense(to_list(c), [m, n])
+  }
+
+  /// The mean of the elements. The array must not be empty, and bounded as `sum` requires.
+  /// Cost: O(n).
+  fn mean(self) -> Float
+    requires count(...self) > 0
+    requires self.size() < 1 << 40 && self.within(sum_bound()) {
+    self.sum() / as_float(count(...self))
+  }
+
+  /// The means along axis `axis`, which must not be empty, and bounded as `sum_axis` requires.
+  /// Cost: O(n).
+  fn mean_axis(self, axis: Length) -> Array
+    requires axis.to_int() < len(self.shape) && self.shape[axis.to_int()] > 0
+    requires self.shape[axis.to_int()] < 1 << 40 && self.within(sum_bound())
+    ensures it.shape == without_axis(self.shape, axis) {
+    sums := self.sum_axis(axis)
+    d := as_float(self.shape[axis.to_int()])
+    xs := sums.data
+    n := i64(len(xs)) except panic("fits in I64")
+    mut out: List[Float] = []
+    mut out.grow(n.to_int())
+    mut i: I64 = 0
+    while i >= 0 && i < n
+      invariant i <= n {
+      mut out.push(xs[i] / d)
+      i += 1
+    }
+    Array.dense(out, sums.shape)
+  }
+}
+
+/// `n` copies of `x`.
+/// Cost: O(n).
+fn repeated[T](x: T, n: Length) -> List[T]
+  ensures len(it) == n.to_int() {
+  mut out: List[T] = []
+  mut out.grow(n.to_int())
+  while len(out) < n.to_int()
+    invariant len(out) <= n.to_int() {
+    mut out.push(x)
+  }
+  out
+}
+
+/// The number of elements of an array of shape `shape`: the product of its
+/// lengths, 1 for no axes. A product past 2^62 gives 2^62, more than any list
+/// holds.
+/// Cost: O(number of axes).
+pub fn count(shape: List[Length]) -> Length {
+  let cap: I64 = 4611686018427387904
+  mut p: I64 = 1
+  mut k: I64 = 0
+  n := i64(len(shape)) except panic("fits in I64")
+  while k >= 0 && k < n && p >= 0 && p <= cap
+    invariant p <= cap {
+    x := shape[k]
+    if x == 0 {
+      return 0
+    }
+    if p > cap / x {
+      p = cap
+    } else {
+      p *= x
+    }
+    k += 1
+  }
+  if p < 0 {
+    return 0
+  }
+  p
+}
+
+/// The strides of a row-major array of shape `shape`: the last axis is 1,
+/// each axis before it the product of the lengths after it.
+/// Cost: O(number of axes).
+pub fn row_major(shape: List[Length]) -> List[I64]
+  ensures len(it) == len(shape) {
+  mut out: List[I64] = []
+  mut step: I64 = 1
+  mut k := len(shape) - 1
+  while k >= 0 && k < len(shape)
+    invariant len(out) == len(shape) - 1 - k {
+    mut out.push(step)
+    step = if step > 0
+      && shape[k] > 0
+      && step <= 4611686018427387904 / shape[k] {
+      step * shape[k]
+    } else {
+      0
+    }
+    k -= 1
+  }
+  out.reversed()
+}
+
+/// The elements of `d` at `offset` and the strides of `strides` over `shape`,
+/// in row-major order.
+/// Cost: O(n), the innermost axis a plain loop.
+fn gather[T](
+  d: List[T],
+  shape: List[Length],
+  strides: List[I64],
+  offset: I64,
+) -> List[T] {
+  nd := len(shape)
+  n := count(shape)
+  mut out: List[T] = []
+  if n == 0 {
+    return out
+  }
+
+  size := i64(len(d)) except panic("fits in I64")
+  if !inside(size, shape, strides, offset, false) {
+    // a layout reaching past the data: not an array the constructors make
+    return out
+  }
+  mut out.grow(n.to_int())
+  if nd == 0 || nd != len(strides) {
+    if offset >= 0 && offset < size {
+      mut out.push(d[offset])
+    }
+    return out
+  }
+  inner := shape[nd - 1]
+  step := strides[nd - 1]
+  if inner == 0 {
+    return out
+  }
+  mut idx: List[I64] = []
+  while len(idx) < nd
+    invariant len(idx) <= nd {
+    mut idx.push(0)
+  }
+  mut base := offset
+  mut rows := n / inner
+  while rows > 0 {
+    mut p := base
+    mut j: I64 = 0
+    while j < inner && p >= 0 && p < size
+      invariant j >= 0 {
+      mut out.push(d[p])
+      p += step
+      j += 1
+    }
+    if j < inner {
+      // the data ends before the layout does: not an array the
+      // constructors make
+      return out
+    }
+    // the next row: count up the axes before the last, like an odometer
+    mut k := nd - 2
+    while k >= 0 && k < len(idx) && k < len(shape) && k < len(strides) {
+      idx[k] += 1
+      base += strides[k]
+      if idx[k] < shape[k] {
+        break
+      }
+      base -= idx[k] * strides[k]
+      idx[k] = 0
+      k -= 1
+    }
+    rows -= 1
+  }
+  out
+}
+
+/// Whether every element of the layout `shape`, `strides`, `offset` is in
+/// data of `size` elements. Each axis moves the position by up to `(length -
+/// 1) * stride`, down for a negative stride.
+/// `strict`: also no stride of 0 on an axis longer than 1, which the
+/// constructors and views never make (a broadcast makes one inside an
+/// operation).
+/// Cost: O(number of axes).
+fn inside(
+  size: I64,
+  shape: List[Length],
+  strides: List[I64],
+  offset: I64,
+  strict: Bool,
+) -> Bool {
+  mut lo := offset
+  mut hi := offset
+  mut k := 0
+  while k < len(shape) && k < len(strides) {
+    if shape[k] == 0 {
+      return true
+    }
+    if shape[k] > 1 && strides[k] == 0 && strict {
+      return false
+    }
+    reach := (shape[k] - 1) * strides[k]
+    if reach < 0 {
+      lo += reach
+    } else {
+      hi += reach
+    }
+    k += 1
+  }
+  lo >= 0 && hi < size
+}
+
+/// Whether `idx` names an element of an array of `shape`: one index per axis,
+/// each from 0 to below its length.
+pub fn in_bounds(shape: List[Length], idx: List[I64]) -> Bool {
+  if len(shape) != len(idx) {
+    return false
+  }
+  mut k := 0
+  while k < len(shape) && k < len(idx) {
+    if idx[k] < 0 || idx[k] >= shape[k] {
+      return false
+    }
+    k += 1
+  }
+  true
+}
+
+/// Where element `idx` is in the data of an array with `strides` and
+/// `offset`.
+fn position(strides: List[I64], offset: I64, idx: List[I64]) -> I64 {
+  mut p := offset
+  mut k := 0
+  while k < len(idx) && k < len(strides) {
+    p += idx[k] * strides[k]
+    k += 1
+  }
+  p
+}
+
+/// The smaller of two `I64`s.
+fn min_i64(a: I64, b: I64) -> I64
+  ensures it <= a && it <= b && (it == a || it == b) {
+  if a < b {
+    a
+  } else {
+    b
+  }
+}
+
+/// The larger of two `I64`s.
+fn max_i64(a: I64, b: I64) -> I64
+  ensures it >= a && it >= b && (it == a || it == b) {
+  if a > b {
+    a
+  } else {
+    b
+  }
+}
+
+/// The shape two arrays broadcast to, NumPy's rule: lengths are compared from
+/// the last axis, and a length of 1 stretches to the other's. `None` when two
+/// lengths differ and neither is 1.
+/// Cost: O(number of axes).
+pub fn broadcast_shape(a: List[Length], b: List[Length]) -> Option[List[Length]] {
+  n := std.array.max(len(a), len(b))
+  mut out: List[Length] = []
+  mut k := 0
+  while k < n {
+    ka := len(a) - 1 - k
+    kb := len(b) - 1 - k
+    mut x: Length = 1
+    if ka >= 0 && ka < len(a) {
+      x = a[ka]
+    }
+    mut y: Length = 1
+    if kb >= 0 && kb < len(b) {
+      y = b[kb]
+    }
+    if x == y || y == 1 {
+      mut out.push(x)
+    } else if x == 1 {
+      mut out.push(y)
+    } else {
+      return None
+    }
+    k += 1
+  }
+  Some(out.reversed())
+}
+
+/// The strides that read an array of `shape` and `strides` as one of
+/// `target`, a shape it broadcasts to: a stretched axis gets 0.
+fn stretched(
+  shape: List[Length],
+  strides: List[I64],
+  target: List[Length],
+) -> List[I64] {
+  mut out: List[I64] = []
+  extra := len(target) - len(shape)
+  mut k := 0
+  while k < len(target) {
+    s := k - extra
+    if s >= 0
+      && s < len(shape)
+      && s < len(strides)
+      && shape[s] == target[k] {
+      mut out.push(strides[s])
+    } else {
+      mut out.push(0)
+    }
+    k += 1
+  }
+  out
+}
+
+/// Whether `a` and `b` broadcast together (`broadcast_shape` is not `None`).
+pub fn broadcasts(a: List[Length], b: List[Length]) -> Bool {
+  broadcast_shape(a, b) != None
+}
+
+/// 2^1022, about 4.5e307: the largest magnitude of the operands of `add`,
+/// `sub` and `shift`, so their sums stay finite.
+pub fn add_bound() -> Float {
+  44942328371557900000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000.0
+}
+
+/// The sums of the elements of two row-major lists of shapes `xshape` and
+/// `yshape`, broadcast (`pair_rows`): their element types keep each finite.
+/// Cost: O(n).
+fn add_lists(
+  xs: List[AddSample],
+  xshape: List[Length],
+  ys: List[AddSample],
+  yshape: List[Length],
+) -> Array {
+  (a, b, shape) := pair_rows(xs, xshape, ys, yshape)
+  n := i64(std.array.min(len(a), len(b))) except panic("fits in I64")
+  mut out: List[Float] = []
+  mut out.grow(n.to_int())
+  mut i: I64 = 0
+  while i >= 0 && i < n
+    invariant i <= n {
+    mut out.push(a[i] + b[i])
+    i += 1
+  }
+  Array.dense(out, shape)
+}
+
+/// Two arrays' elements (row-major lists of shapes `xshape` and `yshape`)
+/// read at the shape they broadcast to, and that shape. Generic, so that what
+/// the element type says of `xs` (a refinement: `AddSample`) holds of the
+/// copies.
+/// Cost: O(1) for equal shapes, else O(n): two copies.
+fn pair_rows[T, U](
+  xs: List[T],
+  xshape: List[Length],
+  ys: List[U],
+  yshape: List[Length],
+) -> (List[T], List[U], List[Length]) {
+  if xshape == yshape {
+    return (xs, ys, xshape)
+  }
+  shape := broadcast_shape(xshape, yshape) or xshape
+  if len(xs) == 0 || len(ys) == 0 {
+    return ([], [], shape)
+  }
+  (
+    gather(
+      xs,
+      shape,
+      stretched(xshape, row_major(xshape), shape),
+      0,
+    ),
+    gather(
+      ys,
+      shape,
+      stretched(yshape, row_major(yshape), shape),
+      0,
+    ),
+    shape,
+  )
+}
+
+/// The differences of the elements of two row-major lists of shapes `xshape`
+/// and
+/// `yshape`, broadcast (`pair_rows`): their element types keep each finite.
+/// Cost: O(n).
+fn sub_lists(
+  xs: List[AddSample],
+  xshape: List[Length],
+  ys: List[AddSample],
+  yshape: List[Length],
+) -> Array {
+  (a, b, shape) := pair_rows(xs, xshape, ys, yshape)
+  n := i64(std.array.min(len(a), len(b))) except panic("fits in I64")
+  mut out: List[Float] = []
+  mut out.grow(n.to_int())
+  mut i: I64 = 0
+  while i >= 0 && i < n
+    invariant i <= n {
+    mut out.push(a[i] - b[i])
+    i += 1
+  }
+  Array.dense(out, shape)
+}
+
+/// 2^511, about 6.7e153: the largest magnitude of the operands of `mul`, and
+/// of `div`'s dividend; a divisor's are at least its inverse.
+pub fn factor_bound() -> Float {
+  6703903964971299000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000.0
+}
+
+/// The products of the elements of two row-major lists of shapes `xshape` and
+/// `yshape`, broadcast (`pair_rows`): their element types keep each finite.
+/// Cost: O(n).
+fn mul_lists(
+  xs: List[Factor],
+  xshape: List[Length],
+  ys: List[Factor],
+  yshape: List[Length],
+) -> Array {
+  (a, b, shape) := pair_rows(xs, xshape, ys, yshape)
+  n := i64(std.array.min(len(a), len(b))) except panic("fits in I64")
+  mut out: List[Float] = []
+  mut out.grow(n.to_int())
+  mut i: I64 = 0
+  while i >= 0 && i < n
+    invariant i <= n {
+    mut out.push(a[i] * b[i])
+    i += 1
+  }
+  Array.dense(out, shape)
+}
+
+/// The quotients of the elements of two row-major lists of shapes `xshape`
+/// and
+/// `yshape`, broadcast (`pair_rows`): their element types keep each finite.
+/// Cost: O(n).
+fn div_lists(
+  xs: List[Factor],
+  xshape: List[Length],
+  ys: List[Divisor],
+  yshape: List[Length],
+) -> Array {
+  (a, b, shape) := pair_rows(xs, xshape, ys, yshape)
+  n := i64(std.array.min(len(a), len(b))) except panic("fits in I64")
+  mut out: List[Float] = []
+  mut out.grow(n.to_int())
+  mut i: I64 = 0
+  while i >= 0 && i < n
+    invariant i <= n {
+    mut out.push(a[i] / b[i])
+    i += 1
+  }
+  Array.dense(out, shape)
+}
+
+/// 2^1023, about 9.0e307: the most `scale`'s products can reach.
+pub fn product_bound() -> Float {
+  89884656743115800000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000.0
+}
+
+/// 2^960, about 9.7e288: the largest magnitude `sum`, `mean` and the
+/// reductions along an axis take, so that 2^40 elements add up to a finite
+/// number.
+pub fn sum_bound() -> Float {
+  9745314011400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000.0
+}
+
+/// The sum of `xs[i]` to below `xs[i + n]` (fewer at the end of the list), in
+/// four interleaved partial sums as `dot_run_packed` adds. At most 2^40
+/// elements of magnitude at most `sum_bound`, so no partial sum overflows.
+/// Cost: O(n).
+fn sum_run_f64(
+  xs: List[SumSample],
+  i: I64,
+  n: I64 where it >= 0 && it < 1 << 40,
+) -> Float {
+  nx := i64(len(xs)) except panic("fits in I64")
+  a0 := clamp(i, nx)
+  mut a: I64 = a0
+  end := a + clamp(n, nx - a)
+  mut s0: Float = 0.0
+  mut s1: Float = 0.0
+  mut s2: Float = 0.0
+  mut s3: Float = 0.0
+  while a >= 0 && a < end - 3
+    invariant a >= 0
+    invariant a >= a0 && a <= end
+    invariant abs(s0) <= f64(2 * (a - a0).to_int()) except panic("fits in Float") * sum_bound()
+      && abs(s1) <= f64(2 * (a - a0).to_int()) except panic("fits in Float") * sum_bound()
+    invariant abs(s2) <= f64(2 * (a - a0).to_int()) except panic("fits in Float") * sum_bound()
+      && abs(s3) <= f64(2 * (a - a0).to_int()) except panic("fits in Float") * sum_bound() {
+    s0 += xs[a]
+    s1 += xs[a + 1]
+    s2 += xs[a + 2]
+    s3 += xs[a + 3]
+    a += 4
+  }
+  while a >= 0 && a < end
+    invariant a0 <= a && a <= end
+    invariant abs(s0) <= sum_bound() * f64(2 * (a - a0).to_int()) except panic("fits in Float") {
+    s0 += xs[a]
+    a += 1
+  }
+  s0 + s1 + (s2 + s3)
+}
+
+/// `x` clamped to 0 ..= `hi`.
+fn clamp(x: I64, hi: I64) -> I64
+  requires hi >= 0
+  ensures 0 <= it && it <= hi && (0 <= x && x <= hi ==> it == x) {
+  if x < 0 {
+    0
+  } else if x > hi {
+    hi
+  } else {
+    x
+  }
+}
+
+/// `shape` without axis `axis`.
+/// Cost: O(number of axes).
+pub fn without_axis(shape: List[Length], axis: Length) -> List[Length] {
+  k := axis.to_int()
+  shape.take(k) + shape.drop(k + 1)
+}
+
+/// An array of 64-bit floats of `shape` filled with 0.0.
+/// Cost: O(n).
+pub fn zeros(shape: List[Length]) -> Array
+  ensures it.shape == shape {
+  Array.full(shape, 0.0)
+}
+
+/// The sums of each run of `n` elements of `ys` (row-major elements of an
+/// array of `shape`) with axis `axis` moved last: one per position of the
+/// other axes. Each run at most 2^40 long.
+/// Cost: O(n).
+fn lane_sums(
+  ys: List[SumSample],
+  shape: List[Length],
+  axis: Length,
+  n: I64,
+) -> List[Float]
+  requires n > 0 && n < 1 << 40 {
+  xs := lanes(ys, shape, row_major(shape), 0, axis)
+  total := i64(len(xs)) except panic("fits in I64")
+  mut out: List[Float] = []
+  mut p: I64 = 0
+  while p >= 0 && p < total {
+    mut out.push(sum_run_f64(xs, p, n))
+    p += n
+  }
+  out
+}
+
+/// The layout with axis `axis` moved last: each run of `shape[axis]` elements
+/// of what it gathers is one reduction's input.
+fn lanes[T](
+  d: List[T],
+  shape: List[Length],
+  strides: List[I64],
+  offset: I64,
+  axis: Length,
+) -> List[T] {
+  k := axis.to_int()
+  if k >= len(shape) || k >= len(strides) {
+    return gather(d, shape, strides, offset)
+  }
+  gather(
+    d,
+    without_axis(shape, axis) + [shape[k]],
+    strides.take(k) + strides.drop(k + 1) + [strides[k]],
+    offset,
+  )
+}
+
+/// 2^480, about 3.1e144: the largest magnitude of the operands of `dot` and
+/// `matmul`, so that 2^40 products add up to a finite number.
+pub fn dot_bound() -> Float {
+  3121748550315992200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000.0
+}
+
+/// The sum of `xs[i + q] * ys[j + q]` for `q` below `n`, stopping early at
+/// the end of either list. It adds in four interleaved partial sums, so the
+/// loop's additions don't wait on each other, then adds the four. At most
+/// 2^40 products of magnitudes at most `dot_bound`, so no partial sum
+/// overflows.
+/// Cost: O(n).
+fn dot_run_packed(
+  xs: Packed[DotSample],
+  i: I64,
+  ys: Packed[DotSample],
+  j: I64,
+  n: I64 where it >= 0 && it < 1 << 40,
+) -> Float {
+  nx := i64(len(xs)) except panic("fits in I64")
+  ny := i64(len(ys)) except panic("fits in I64")
+  a0 := clamp(i, nx)
+  mut a: I64 = a0
+  mut b: I64 = clamp(j, ny)
+  mut m: I64 = clamp(n, nx - a)
+  if m > ny - b {
+    m = ny - b
+  }
+  end := a + m
+  mut s0: Float = 0.0
+  mut s1: Float = 0.0
+  mut s2: Float = 0.0
+  mut s3: Float = 0.0
+  while a >= 0 && b >= 0 && a < end - 3 && b < ny - 3
+    invariant a >= 0
+    invariant b >= 0
+    invariant a >= a0 && a <= end
+    invariant abs(s0) <= f64(4 * (a - a0).to_int()) except panic("fits in Float") * sum_bound()
+      && abs(s1) <= f64(4 * (a - a0).to_int()) except panic("fits in Float") * sum_bound()
+    invariant abs(s2) <= f64(4 * (a - a0).to_int()) except panic("fits in Float") * sum_bound()
+      && abs(s3) <= f64(4 * (a - a0).to_int()) except panic("fits in Float") * sum_bound() {
+    s0 += dot_term(xs[a], ys[b])
+    s1 += dot_term(xs[a + 1], ys[b + 1])
+    s2 += dot_term(xs[a + 2], ys[b + 2])
+    s3 += dot_term(xs[a + 3], ys[b + 3])
+    a += 4
+    b += 4
+  }
+  while a >= 0 && b >= 0 && a < end && b < ny
+    invariant a0 <= a && a <= end
+    invariant abs(s0) <= sum_bound() * f64(4 * (a - a0).to_int()) except panic("fits in Float") {
+    s0 += dot_term(xs[a], ys[b])
+    a += 1
+    b += 1
+  }
+  s0 + s1 + (s2 + s3)
+}
+
+/// `x * y` for operands within `dot_bound`: within twice `sum_bound`, its
+/// rounding included, so the four sums of a pass of `dot_run_packed` stay
+/// within their bounds.
+/// Cost: O(1).
+fn dot_term(
+  x: DotSample,
+  y: DotSample,
+) -> Float where abs(it) <= 2.0 * sum_bound() {
+  x * y
+}
+
+/// The transpose of a row-major k×n list, row-major: element (j, q) is
+/// element (q, j) of `xs`.
+/// Cost: O(k·n).
+fn transposed(xs: List[DotSample], k: Length, n: Length) -> List[DotSample] {
+  gather(xs, [n, k], [1, n], 0)
+}
+
+/// `n` as a `Float`. A length is below 2^62, so it is exact below 2^53; it is
+/// at least 1.0 for a length that isn't 0, so a mean divides by it safely.
+fn as_float(n: Length) -> Float
+  ensures n == 0 || it >= 1.0 {
+  f64(n.to_int()) except panic("fits in Float")
+}
+
+impl ArrayI64 {
+  /// An array of `shape` with every element `x`.
+  /// Cost: O(n).
+  fn full(shape: List[Length], x: I64) -> ArrayI64
+    ensures it.shape == shape {
+    ArrayI64 {
+      data: repeated(x, count(shape)),
+      shape,
+      strides: row_major(shape),
+      offset: 0,
+    }
+  }
+
+  /// An array of `shape` filled with 0.
+  /// Cost: O(n).
+  fn zeros(shape: List[Length]) -> ArrayI64
+    ensures it.shape == shape {
+    ArrayI64.full(shape, 0)
+  }
+
+  /// An array of `shape` filled with 1.
+  /// Cost: O(n).
+  fn ones(shape: List[Length]) -> ArrayI64
+    ensures it.shape == shape {
+    ArrayI64.full(shape, 1)
+  }
+
+  /// 0, 1, …, up to `n - 1`: one axis of length `n`.
+  /// Cost: O(n).
+  fn arange(n: Length) -> ArrayI64
+    ensures it.shape == [n] {
+    mut out: List[I64] = []
+    mut out.grow(n.to_int())
+    mut i: I64 = 0
+    while i >= 0 && i < n {
+      mut out.push(i)
+      i += 1
+    }
+    ArrayI64.dense(out, [n])
+  }
+
+  /// One axis holding `xs`.
+  /// Cost: O(1): the array shares the list.
+  fn from_list(xs: List[I64]) -> ArrayI64 {
+    ArrayI64.dense(xs, [i64(len(xs)) except panic("fits in I64")])
+  }
+
+  /// Two axes, one row per list. `None` when the rows differ in length.
+  /// Cost: O(n).
+  fn from_rows(rows: List[List[I64]]) -> Option[ArrayI64] {
+    if len(rows) == 0 {
+      return ArrayI64.dense([], [0, 0])
+    }
+    width := len(rows[0])
+    mut out: List[I64] = []
+    for r in rows {
+      if len(r) != width {
+        return None
+      }
+      for x in r {
+        mut out.push(x)
+      }
+    }
+    ArrayI64.dense(
+      out,
+      [
+        i64(len(rows)) except panic("fits in I64"),
+        i64(width) except panic("fits in I64"),
+      ],
+    )
+  }
+
+  /// A row-major array of `shape` over `data`.
+  fn dense(data: List[I64], shape: List[Length]) -> ArrayI64
+    ensures it.shape == shape {
+    ArrayI64 { data, shape, strides: row_major(shape), offset: 0 }
+  }
+
+  /// The number of axes.
+  /// Cost: O(1).
+  fn ndim(self) -> Length {
+    i64(len(self.shape)) except panic("fits in I64")
+  }
+
+  /// The number of elements.
+  /// Cost: O(number of axes).
+  fn size(self) -> Length {
+    count(...self)
+  }
+
+  /// Whether the array reads its data row-major from its start to its end, so the data is its elements in order.
+  /// Cost: O(number of axes).
+  fn is_compact(self) -> Bool {
+    self.offset == 0
+      && i64(len(self.data)) except panic("fits in I64") == count(...self)
+      && self.strides == row_major(...self)
+  }
+
+  /// The elements in row-major order.
+  /// Cost: O(1) when `is_compact`, else O(n): a copy.
+  fn to_list(self) -> List[I64] {
+    if self.is_compact() {
+      self.data
+    } else {
+      gather(self.data, self.shape, self.strides, self.offset)
+    }
+  }
+
+  /// The same elements, row-major.
+  /// Cost: O(1) when `is_compact`, else O(n): a copy.
+  fn compact(self) -> ArrayI64
+    ensures it.shape == self.shape {
+    if self.is_compact() {
+      ArrayI64.dense(...self)
+    } else {
+      ArrayI64.dense(self.to_list(), self.shape)
+    }
+  }
+
+  /// The element at `idx`, one index per axis. `None` when `idx` is out of bounds.
+  /// Cost: O(number of axes).
+  fn get(self, idx: List[I64]) -> Option[I64] {
+    if !in_bounds(self.shape, idx) {
+      return None
+    }
+    p := position(self.strides, self.offset, idx)
+    if p >= 0 && p.to_int() < len(self.data) {
+      Some(self.data[p])
+    } else {
+      None
+    }
+  }
+
+  /// Element `idx` set to `x`. Returns false, and changes nothing, when `idx` is out of bounds.
+  /// Cost: O(number of axes) when nothing else holds the data, else O(n): a copy.
+  fn set(mut self, idx: List[I64], x: I64) -> Bool {
+    if !in_bounds(self.shape, idx) {
+      return false
+    }
+    p := position(self.strides, self.offset, idx).to_int()
+    if p >= 0 && p < len(self.data) {
+      self.data[p] = x
+      true
+    } else {
+      false
+    }
+  }
+
+  /// The same elements in `shape`, which must hold as many.
+  /// Cost: O(number of axes) when `is_compact` (a view), else O(n): a copy.
+  fn reshape(self, shape: List[Length]) -> ArrayI64
+    requires count(shape) == count(...self)
+    ensures it.shape == shape {
+    ArrayI64.dense(self.to_list(), shape)
+  }
+
+  /// The axes in reverse order: element `(i, j)` of the result is element `(j, i)` of a matrix.
+  /// Cost: O(number of axes): a view.
+  fn transpose(self) -> ArrayI64
+    ensures it.shape == self.shape.reversed() {
+    ArrayI64 {
+      data: self.data,
+      shape: self.shape.reversed(),
+      strides: self.strides.reversed(),
+      offset: self.offset,
+    }
+  }
+
+  /// Indices `start` to below `stop` of axis `axis`, both clamped to the axis.
+  /// Cost: O(number of axes): a view.
+  fn slice(self, axis: Length, start: Length, stop: Length) -> ArrayI64
+    requires axis.to_int() < len(self.shape)
+    ensures len(it.shape) == len(self.shape) {
+    k := axis.to_int()
+    n := self.shape[k]
+    lo := min_i64(start, n)
+    hi := max_i64(min_i64(stop, n), lo)
+    ArrayI64 {
+      data: self.data,
+      shape: set_at(self.shape, k, hi - lo),
+      strides: self.strides,
+      offset: self.offset + lo * self.strides[k],
+    }
+  }
+
+  /// Index `i` of axis 0, one axis fewer: a matrix's row `i`.
+  /// Cost: O(number of axes): a view.
+  fn row(self, i: Length) -> ArrayI64
+    requires len(self.shape) > 0 && i < self.shape[0]
+    ensures len(it.shape) == len(self.shape) - 1 {
+    ArrayI64 {
+      data: self.data,
+      shape: self.shape[1..],
+      strides: self.strides[1..],
+      offset: self.offset + i * self.strides[0],
+    }
+  }
+
+  /// `f` of each element.
+  /// Cost: O(n) calls of `f`.
+  fn map(self, f: (I64) -> I64) -> ArrayI64
+    ensures it.shape == self.shape {
+    ArrayI64.dense(self.to_list().map(f), self.shape)
+  }
+
+  /// The elements of `self` and `other` in row-major order of the shape they broadcast to.
+  fn pair(self, other: ArrayI64) -> (List[I64], List[I64], List[Length]) {
+    if !inside(
+        i64(len(self.data)) except panic("fits in I64"),
+        self.shape,
+        self.strides,
+        self.offset,
+        true,
+      )
+      || !inside(
+        i64(len(other.data)) except panic("fits in I64"),
+        other.shape,
+        other.strides,
+        other.offset,
+        true,
+      ) {
+      // not arrays the constructors make
+      return ([], [], self.shape)
+    }
+    if self.shape == other.shape {
+      return (self.to_list(), other.to_list(), self.shape)
+    }
+    shape := broadcast_shape(self.shape, other.shape) or self.shape
+    (gather(
+      self.data,
+      shape,
+      stretched(self.shape, self.strides, shape),
+      self.offset,
+    ), gather(
+      other.data,
+      shape,
+      stretched(other.shape, other.strides, shape),
+      other.offset,
+    ), shape)
+  }
+
+  /// `f` of each pair of elements, broadcast: the shapes must broadcast together.
+  /// Cost: O(n) calls of `f`, n the size of the broadcast shape.
+  fn zip_with(self, other: ArrayI64, f: (I64, I64) -> I64) -> ArrayI64
+    requires broadcasts(self.shape, other.shape) {
+    (xs, ys, shape) := self.pair(other)
+    n := i64(std.array.min(len(xs), len(ys))) except panic("fits in I64")
+    mut out: List[I64] = []
+    mut out.grow(n.to_int())
+    mut i: I64 = 0
+    while i >= 0 && i < n {
+      mut out.push(f(xs[i], ys[i]))
+      i += 1
+    }
+    ArrayI64.dense(out, shape)
+  }
+
+  /// Element by element, broadcast, modulo 2^64.
+  /// Cost: O(n).
+  fn add(self, other: ArrayI64) -> ArrayI64
+    requires broadcasts(self.shape, other.shape) {
+    (xs, ys, shape) := self.pair(other)
+    n := i64(std.array.min(len(xs), len(ys))) except panic("fits in I64")
+    mut out: List[I64] = []
+    mut i: I64 = 0
+    while i >= 0 && i < n {
+      mut out.push(xs[i] + ys[i])
+      i += 1
+    }
+    ArrayI64.dense(out, shape)
+  }
+
+  /// Element by element, broadcast, modulo 2^64.
+  /// Cost: O(n).
+  fn sub(self, other: ArrayI64) -> ArrayI64
+    requires broadcasts(self.shape, other.shape) {
+    (xs, ys, shape) := self.pair(other)
+    n := i64(std.array.min(len(xs), len(ys))) except panic("fits in I64")
+    mut out: List[I64] = []
+    mut i: I64 = 0
+    while i >= 0 && i < n {
+      mut out.push(xs[i] - ys[i])
+      i += 1
+    }
+    ArrayI64.dense(out, shape)
+  }
+
+  /// Element by element, broadcast, modulo 2^64.
+  /// Cost: O(n).
+  fn mul(self, other: ArrayI64) -> ArrayI64
+    requires broadcasts(self.shape, other.shape) {
+    (xs, ys, shape) := self.pair(other)
+    n := i64(std.array.min(len(xs), len(ys))) except panic("fits in I64")
+    mut out: List[I64] = []
+    mut i: I64 = 0
+    while i >= 0 && i < n {
+      mut out.push(xs[i] * ys[i])
+      i += 1
+    }
+    ArrayI64.dense(out, shape)
+  }
+
+  /// Each element negated, modulo 2^64.
+  /// Cost: O(n).
+  fn neg(self) -> ArrayI64
+    ensures it.shape == self.shape {
+    xs := self.to_list()
+    n := i64(len(xs)) except panic("fits in I64")
+    mut out: List[I64] = []
+    mut out.grow(n.to_int())
+    mut i: I64 = 0
+    while i >= 0 && i < n {
+      mut out.push(0 - xs[i])
+      i += 1
+    }
+    ArrayI64.dense(out, self.shape)
+  }
+
+  /// Each element times `k`, modulo 2^64.
+  /// Cost: O(n).
+  fn scale(self, k: I64) -> ArrayI64
+    ensures it.shape == self.shape {
+    xs := self.to_list()
+    n := i64(len(xs)) except panic("fits in I64")
+    mut out: List[I64] = []
+    mut out.grow(n.to_int())
+    mut i: I64 = 0
+    while i >= 0 && i < n {
+      mut out.push(xs[i] * k)
+      i += 1
+    }
+    ArrayI64.dense(out, self.shape)
+  }
+
+  /// `k` added to each element, modulo 2^64.
+  /// Cost: O(n).
+  fn shift(self, k: I64) -> ArrayI64
+    ensures it.shape == self.shape {
+    xs := self.to_list()
+    n := i64(len(xs)) except panic("fits in I64")
+    mut out: List[I64] = []
+    mut out.grow(n.to_int())
+    mut i: I64 = 0
+    while i >= 0 && i < n {
+      mut out.push(xs[i] + k)
+      i += 1
+    }
+    ArrayI64.dense(out, self.shape)
+  }
+
+  /// The sum of the elements, modulo 2^64; 0 when there are none.
+  /// Cost: O(n).
+  fn sum(self) -> I64 {
+    xs := self.to_list()
+    sum_run_i64(xs, 0, i64(len(xs)) except panic("fits in I64"))
+  }
+
+  /// The largest element, `None` when there are none.
+  /// Cost: O(n).
+  fn max(self) -> Option[I64] {
+    xs := self.to_list()
+    n := i64(len(xs)) except panic("fits in I64")
+    if n == 0 {
+      return None
+    }
+    mut m := xs[0]
+    mut i: I64 = 1
+    while i >= 0 && i < n {
+      if xs[i] > m {
+        m = xs[i]
+      }
+      i += 1
+    }
+    m
+  }
+
+  /// The smallest element, `None` when there are none.
+  /// Cost: O(n).
+  fn min(self) -> Option[I64] {
+    xs := self.to_list()
+    n := i64(len(xs)) except panic("fits in I64")
+    if n == 0 {
+      return None
+    }
+    mut m := xs[0]
+    mut i: I64 = 1
+    while i >= 0 && i < n {
+      if xs[i] < m {
+        m = xs[i]
+      }
+      i += 1
+    }
+    m
+  }
+
+  /// Where the largest element is, in row-major order (the first, for ties); `None` when there are none.
+  /// Cost: O(n).
+  fn argmax(self) -> Option[Length] {
+    xs := self.to_list()
+    n := i64(len(xs)) except panic("fits in I64")
+    if n == 0 {
+      return None
+    }
+    mut best: Length = 0
+    mut m := xs[0]
+    mut i: I64 = 1
+    while i >= 0 && i < n {
+      if xs[i] > m {
+        m = xs[i]
+        best = i
+      }
+      i += 1
+    }
+    best
+  }
+
+  /// The sums along axis `axis`: the result has the other axes. A matrix's `sum_axis(0)` sums each column.
+  /// Cost: O(n).
+  fn sum_axis(self, axis: Length) -> ArrayI64
+    requires axis.to_int() < len(self.shape)
+    ensures it.shape == without_axis(self.shape, axis) {
+    n := self.shape[axis.to_int()]
+    xs := lanes(self.data, self.shape, self.strides, self.offset, axis)
+    rest := without_axis(self.shape, axis)
+    total := i64(len(xs)) except panic("fits in I64")
+    mut out: List[I64] = []
+    mut p: I64 = 0
+    while n > 0 && p >= 0 && p < total {
+      mut out.push(sum_run_i64(xs, p, n))
+      p += n
+    }
+    if n == 0 {
+      return ArrayI64.zeros(rest)
+    }
+    ArrayI64.dense(out, rest)
+  }
+
+  /// The largest elements along axis `axis`, which must not be empty.
+  /// Cost: O(n).
+  fn max_axis(self, axis: Length) -> ArrayI64
+    requires axis.to_int() < len(self.shape) && self.shape[axis.to_int()] > 0
+    ensures it.shape == without_axis(self.shape, axis) {
+    n := self.shape[axis.to_int()]
+    xs := lanes(self.data, self.shape, self.strides, self.offset, axis)
+    total := i64(len(xs)) except panic("fits in I64")
+    mut out: List[I64] = []
+    mut p: I64 = 0
+    while n > 0 && p >= 0 && p < total {
+      mut m := xs[p]
+      mut j: I64 = 0
+      while j < n && p >= 0 && p < total {
+        if xs[p] > m {
+          m = xs[p]
+        }
+        p += 1
+        j += 1
+      }
+      mut out.push(m)
+    }
+    ArrayI64.dense(out, without_axis(self.shape, axis))
+  }
+
+  /// Where the largest element is along axis `axis` (the first, for ties), for each position of the other axes, in row-major order of those. The axis must not be empty.
+  /// Cost: O(n).
+  fn argmax_axis(self, axis: Length) -> ArrayI64
+    requires axis.to_int() < len(self.shape) && self.shape[axis.to_int()] > 0
+    ensures it.shape == without_axis(self.shape, axis) {
+    n := self.shape[axis.to_int()]
+    xs := lanes(self.data, self.shape, self.strides, self.offset, axis)
+    total := i64(len(xs)) except panic("fits in I64")
+    mut out: List[I64] = []
+    mut p: I64 = 0
+    while n > 0 && p >= 0 && p < total {
+      mut m := xs[p]
+      mut best: I64 = 0
+      mut j: I64 = 0
+      while j < n && p >= 0 && p < total {
+        if xs[p] > m {
+          m = xs[p]
+          best = j
+        }
+        p += 1
+        j += 1
+      }
+      mut out.push(best)
+    }
+    ArrayI64.dense(out, without_axis(self.shape, axis))
+  }
+
+  /// The dot product of two arrays of one axis and the same length, modulo 2^64.
+  /// Cost: O(n).
+  fn dot(self, other: ArrayI64) -> I64
+    requires len(self.shape) == 1 && self.shape == other.shape {
+    xs := self.to_list()
+    dot_run_i64(
+      xs,
+      0,
+      other.to_list(),
+      0,
+      i64(len(xs)) except panic("fits in I64"),
+    )
+  }
+
+  /// The matrix product of an m×k and a k×n matrix: an m×n matrix, modulo 2^64.
+  /// Cost: O(m·k·n) multiply-adds, one dot product of a row of `self` and a column of `other` per element, after a row-major copy of `other`'s transpose (O(k·n)) so both are read in order.
+  fn matmul(self, other: ArrayI64) -> ArrayI64
+    requires len(self.shape) == 2
+      && len(other.shape) == 2
+      && self.shape[1] == other.shape[0]
+    ensures it.shape == [self.shape[0], other.shape[1]] {
+    m := self.shape[0]
+    k := self.shape[1]
+    n := other.shape[1]
+    ad := self.to_list()
+    bt := other.transpose().to_list()
+    mut c: List[I64] = []
+    mut c.grow(count([m, n]).to_int())
+    mut i: I64 = 0
+    while i >= 0 && i < m {
+      mut j: I64 = 0
+      while j >= 0 && j < n {
+        mut c.push(dot_run_i64(ad, i * k, bt, j * k, k))
+        j += 1
+      }
+      i += 1
+    }
+    ArrayI64.dense(c, [m, n])
+  }
+
+  /// The elements as floats (`Array`), each the nearest `Float`.
+  /// Cost: O(n).
+  fn to_float(self) -> Array
+    ensures it.shape == self.shape {
+    floats(self
+      .to_list()
+      .map(x -> f64(x.to_int()) except panic("fits in Float")), self.shape)
+  }
+}
+
+/// The sum of `xs[i]` to below `xs[i + n]` (fewer at the end of the list),
+/// modulo 2^64, in four interleaved partial sums as `dot_run_i64` adds.
+/// Cost: O(n).
+fn sum_run_i64(xs: List[I64], i: I64, n: I64) -> I64 {
+  nx := i64(len(xs)) except panic("fits in I64")
+  mut a: I64 = clamp(i, nx)
+  end := a + clamp(n, nx - a)
+  mut s0: I64 = 0
+  mut s1: I64 = 0
+  mut s2: I64 = 0
+  mut s3: I64 = 0
+  while a >= 0 && a < end - 3 {
+    s0 += xs[a]
+    s1 += xs[a + 1]
+    s2 += xs[a + 2]
+    s3 += xs[a + 3]
+    a += 4
+  }
+  while a >= 0 && a < end {
+    s0 += xs[a]
+    a += 1
+  }
+  s0 + s1 + (s2 + s3)
+}
+
+/// The sum of `xs[i + q] * ys[j + q]` for `q` below `n`, modulo 2^64,
+/// stopping early at the end of either list. It adds in four interleaved
+/// partial sums, so the loop's additions don't wait on each other, then adds
+/// the four.
+/// Cost: O(n).
+fn dot_run_i64(xs: List[I64], i: I64, ys: List[I64], j: I64, n: I64) -> I64 {
+  nx := i64(len(xs)) except panic("fits in I64")
+  ny := i64(len(ys)) except panic("fits in I64")
+  mut a: I64 = clamp(i, nx)
+  mut b: I64 = clamp(j, ny)
+  mut m: I64 = clamp(n, nx - a)
+  if m > ny - b {
+    m = ny - b
+  }
+  end := a + m
+  mut s0: I64 = 0
+  mut s1: I64 = 0
+  mut s2: I64 = 0
+  mut s3: I64 = 0
+  while a >= 0 && b >= 0 && a < end - 3 && b < ny - 3
+    invariant b >= 0 {
+    s0 += xs[a] * ys[b]
+    s1 += xs[a + 1] * ys[b + 1]
+    s2 += xs[a + 2] * ys[b + 2]
+    s3 += xs[a + 3] * ys[b + 3]
+    a += 4
+    b += 4
+  }
+  while a >= 0 && b >= 0 && a < end && b < ny {
+    s0 += xs[a] * ys[b]
+    a += 1
+    b += 1
+  }
+  s0 + s1 + (s2 + s3)
+}
+
+/// A float array (`Array`) of the shape and values of an integer array's
+/// data: the elements gathered in row-major order.
+fn floats(xs: List[Float], shape: List[Length]) -> Array
+  ensures it.shape == shape {
+  Array { data: xs, shape, strides: row_major(shape), offset: 0 }
+}
+
+impl ArrayI32 {
+  /// An array of `shape` with every element `x`.
+  /// Cost: O(n).
+  fn full(shape: List[Length], x: I32) -> ArrayI32
+    ensures it.shape == shape {
+    ArrayI32 {
+      data: repeated(x, count(shape)),
+      shape,
+      strides: row_major(shape),
+      offset: 0,
+    }
+  }
+
+  /// An array of `shape` filled with 0.
+  /// Cost: O(n).
+  fn zeros(shape: List[Length]) -> ArrayI32
+    ensures it.shape == shape {
+    ArrayI32.full(shape, 0)
+  }
+
+  /// An array of `shape` filled with 1.
+  /// Cost: O(n).
+  fn ones(shape: List[Length]) -> ArrayI32
+    ensures it.shape == shape {
+    ArrayI32.full(shape, 1)
+  }
+
+  /// 0, 1, …, up to `n - 1` (modulo 2^32): one axis of length `n`.
+  /// Cost: O(n).
+  fn arange(n: Length) -> ArrayI32
+    ensures it.shape == [n] {
+    mut out: List[I32] = []
+    mut out.grow(n.to_int())
+    mut i: I64 = 0
+    while i >= 0 && i < n {
+      mut out.push(i.to_int().wrap_i32())
+      i += 1
+    }
+    ArrayI32.dense(out, [n])
+  }
+
+  /// One axis holding `xs`.
+  /// Cost: O(1): the array shares the list.
+  fn from_list(xs: List[I32]) -> ArrayI32 {
+    ArrayI32.dense(xs, [i64(len(xs)) except panic("fits in I64")])
+  }
+
+  /// Two axes, one row per list. `None` when the rows differ in length.
+  /// Cost: O(n).
+  fn from_rows(rows: List[List[I32]]) -> Option[ArrayI32] {
+    if len(rows) == 0 {
+      return ArrayI32.dense([], [0, 0])
+    }
+    width := len(rows[0])
+    mut out: List[I32] = []
+    for r in rows {
+      if len(r) != width {
+        return None
+      }
+      for x in r {
+        mut out.push(x)
+      }
+    }
+    ArrayI32.dense(
+      out,
+      [
+        i64(len(rows)) except panic("fits in I64"),
+        i64(width) except panic("fits in I64"),
+      ],
+    )
+  }
+
+  /// A row-major array of `shape` over `data`.
+  fn dense(data: List[I32], shape: List[Length]) -> ArrayI32
+    ensures it.shape == shape {
+    ArrayI32 { data, shape, strides: row_major(shape), offset: 0 }
+  }
+
+  /// The number of axes.
+  /// Cost: O(1).
+  fn ndim(self) -> Length {
+    i64(len(self.shape)) except panic("fits in I64")
+  }
+
+  /// The number of elements.
+  /// Cost: O(number of axes).
+  fn size(self) -> Length {
+    count(...self)
+  }
+
+  /// Whether the array reads its data row-major from its start to its end, so the data is its elements in order.
+  /// Cost: O(number of axes).
+  fn is_compact(self) -> Bool {
+    self.offset == 0
+      && i64(len(self.data)) except panic("fits in I64") == count(...self)
+      && self.strides == row_major(...self)
+  }
+
+  /// The elements in row-major order.
+  /// Cost: O(1) when `is_compact`, else O(n): a copy.
+  fn to_list(self) -> List[I32] {
+    if self.is_compact() {
+      self.data
+    } else {
+      gather(self.data, self.shape, self.strides, self.offset)
+    }
+  }
+
+  /// The same elements, row-major.
+  /// Cost: O(1) when `is_compact`, else O(n): a copy.
+  fn compact(self) -> ArrayI32
+    ensures it.shape == self.shape {
+    if self.is_compact() {
+      ArrayI32.dense(...self)
+    } else {
+      ArrayI32.dense(self.to_list(), self.shape)
+    }
+  }
+
+  /// The element at `idx`, one index per axis. `None` when `idx` is out of bounds.
+  /// Cost: O(number of axes).
+  fn get(self, idx: List[I64]) -> Option[I32] {
+    if !in_bounds(self.shape, idx) {
+      return None
+    }
+    p := position(self.strides, self.offset, idx)
+    if p >= 0 && p.to_int() < len(self.data) {
+      Some(self.data[p])
+    } else {
+      None
+    }
+  }
+
+  /// Element `idx` set to `x`. Returns false, and changes nothing, when `idx` is out of bounds.
+  /// Cost: O(number of axes) when nothing else holds the data, else O(n): a copy.
+  fn set(mut self, idx: List[I64], x: I32) -> Bool {
+    if !in_bounds(self.shape, idx) {
+      return false
+    }
+    p := position(self.strides, self.offset, idx).to_int()
+    if p >= 0 && p < len(self.data) {
+      self.data[p] = x
+      true
+    } else {
+      false
+    }
+  }
+
+  /// The same elements in `shape`, which must hold as many.
+  /// Cost: O(number of axes) when `is_compact` (a view), else O(n): a copy.
+  fn reshape(self, shape: List[Length]) -> ArrayI32
+    requires count(shape) == count(...self)
+    ensures it.shape == shape {
+    ArrayI32.dense(self.to_list(), shape)
+  }
+
+  /// The axes in reverse order: element `(i, j)` of the result is element `(j, i)` of a matrix.
+  /// Cost: O(number of axes): a view.
+  fn transpose(self) -> ArrayI32
+    ensures it.shape == self.shape.reversed() {
+    ArrayI32 {
+      data: self.data,
+      shape: self.shape.reversed(),
+      strides: self.strides.reversed(),
+      offset: self.offset,
+    }
+  }
+
+  /// Indices `start` to below `stop` of axis `axis`, both clamped to the axis.
+  /// Cost: O(number of axes): a view.
+  fn slice(self, axis: Length, start: Length, stop: Length) -> ArrayI32
+    requires axis.to_int() < len(self.shape)
+    ensures len(it.shape) == len(self.shape) {
+    k := axis.to_int()
+    n := self.shape[k]
+    lo := min_i64(start, n)
+    hi := max_i64(min_i64(stop, n), lo)
+    ArrayI32 {
+      data: self.data,
+      shape: set_at(self.shape, k, hi - lo),
+      strides: self.strides,
+      offset: self.offset + lo * self.strides[k],
+    }
+  }
+
+  /// Index `i` of axis 0, one axis fewer: a matrix's row `i`.
+  /// Cost: O(number of axes): a view.
+  fn row(self, i: Length) -> ArrayI32
+    requires len(self.shape) > 0 && i < self.shape[0]
+    ensures len(it.shape) == len(self.shape) - 1 {
+    ArrayI32 {
+      data: self.data,
+      shape: self.shape[1..],
+      strides: self.strides[1..],
+      offset: self.offset + i * self.strides[0],
+    }
+  }
+
+  /// `f` of each element.
+  /// Cost: O(n) calls of `f`.
+  fn map(self, f: (I32) -> I32) -> ArrayI32
+    ensures it.shape == self.shape {
+    ArrayI32.dense(self.to_list().map(f), self.shape)
+  }
+
+  /// The elements of `self` and `other` in row-major order of the shape they broadcast to.
+  fn pair(self, other: ArrayI32) -> (List[I32], List[I32], List[Length]) {
+    if !inside(
+        i64(len(self.data)) except panic("fits in I64"),
+        self.shape,
+        self.strides,
+        self.offset,
+        true,
+      )
+      || !inside(
+        i64(len(other.data)) except panic("fits in I64"),
+        other.shape,
+        other.strides,
+        other.offset,
+        true,
+      ) {
+      // not arrays the constructors make
+      return ([], [], self.shape)
+    }
+    if self.shape == other.shape {
+      return (self.to_list(), other.to_list(), self.shape)
+    }
+    shape := broadcast_shape(self.shape, other.shape) or self.shape
+    (gather(
+      self.data,
+      shape,
+      stretched(self.shape, self.strides, shape),
+      self.offset,
+    ), gather(
+      other.data,
+      shape,
+      stretched(other.shape, other.strides, shape),
+      other.offset,
+    ), shape)
+  }
+
+  /// `f` of each pair of elements, broadcast: the shapes must broadcast together.
+  /// Cost: O(n) calls of `f`, n the size of the broadcast shape.
+  fn zip_with(self, other: ArrayI32, f: (I32, I32) -> I32) -> ArrayI32
+    requires broadcasts(self.shape, other.shape) {
+    (xs, ys, shape) := self.pair(other)
+    n := i64(std.array.min(len(xs), len(ys))) except panic("fits in I64")
+    mut out: List[I32] = []
+    mut out.grow(n.to_int())
+    mut i: I64 = 0
+    while i >= 0 && i < n {
+      mut out.push(f(xs[i], ys[i]))
+      i += 1
+    }
+    ArrayI32.dense(out, shape)
+  }
+
+  /// Element by element, broadcast, modulo 2^32.
+  /// Cost: O(n).
+  fn add(self, other: ArrayI32) -> ArrayI32
+    requires broadcasts(self.shape, other.shape) {
+    (xs, ys, shape) := self.pair(other)
+    n := i64(std.array.min(len(xs), len(ys))) except panic("fits in I64")
+    mut out: List[I32] = []
+    mut i: I64 = 0
+    while i >= 0 && i < n {
+      mut out.push(xs[i] + ys[i])
+      i += 1
+    }
+    ArrayI32.dense(out, shape)
+  }
+
+  /// Element by element, broadcast, modulo 2^32.
+  /// Cost: O(n).
+  fn sub(self, other: ArrayI32) -> ArrayI32
+    requires broadcasts(self.shape, other.shape) {
+    (xs, ys, shape) := self.pair(other)
+    n := i64(std.array.min(len(xs), len(ys))) except panic("fits in I64")
+    mut out: List[I32] = []
+    mut i: I64 = 0
+    while i >= 0 && i < n {
+      mut out.push(xs[i] - ys[i])
+      i += 1
+    }
+    ArrayI32.dense(out, shape)
+  }
+
+  /// Element by element, broadcast, modulo 2^32.
+  /// Cost: O(n).
+  fn mul(self, other: ArrayI32) -> ArrayI32
+    requires broadcasts(self.shape, other.shape) {
+    (xs, ys, shape) := self.pair(other)
+    n := i64(std.array.min(len(xs), len(ys))) except panic("fits in I64")
+    mut out: List[I32] = []
+    mut i: I64 = 0
+    while i >= 0 && i < n {
+      mut out.push(xs[i] * ys[i])
+      i += 1
+    }
+    ArrayI32.dense(out, shape)
+  }
+
+  /// Each element negated, modulo 2^32.
+  /// Cost: O(n).
+  fn neg(self) -> ArrayI32
+    ensures it.shape == self.shape {
+    xs := self.to_list()
+    n := i64(len(xs)) except panic("fits in I64")
+    mut out: List[I32] = []
+    mut out.grow(n.to_int())
+    mut i: I64 = 0
+    while i >= 0 && i < n {
+      mut out.push(0 - xs[i])
+      i += 1
+    }
+    ArrayI32.dense(out, self.shape)
+  }
+
+  /// Each element times `k`, modulo 2^32.
+  /// Cost: O(n).
+  fn scale(self, k: I32) -> ArrayI32
+    ensures it.shape == self.shape {
+    xs := self.to_list()
+    n := i64(len(xs)) except panic("fits in I64")
+    mut out: List[I32] = []
+    mut out.grow(n.to_int())
+    mut i: I64 = 0
+    while i >= 0 && i < n {
+      mut out.push(xs[i] * k)
+      i += 1
+    }
+    ArrayI32.dense(out, self.shape)
+  }
+
+  /// `k` added to each element, modulo 2^32.
+  /// Cost: O(n).
+  fn shift(self, k: I32) -> ArrayI32
+    ensures it.shape == self.shape {
+    xs := self.to_list()
+    n := i64(len(xs)) except panic("fits in I64")
+    mut out: List[I32] = []
+    mut out.grow(n.to_int())
+    mut i: I64 = 0
+    while i >= 0 && i < n {
+      mut out.push(xs[i] + k)
+      i += 1
+    }
+    ArrayI32.dense(out, self.shape)
+  }
+
+  /// The sum of the elements as an `I64`, modulo 2^64; 0 when there are none.
+  /// Cost: O(n).
+  fn sum(self) -> I64 {
+    xs := self.to_list()
+    sum_run_i32(xs, 0, i64(len(xs)) except panic("fits in I64"))
+  }
+
+  /// The largest element, `None` when there are none.
+  /// Cost: O(n).
+  fn max(self) -> Option[I32] {
+    xs := self.to_list()
+    n := i64(len(xs)) except panic("fits in I64")
+    if n == 0 {
+      return None
+    }
+    mut m := xs[0]
+    mut i: I64 = 1
+    while i >= 0 && i < n {
+      if xs[i] > m {
+        m = xs[i]
+      }
+      i += 1
+    }
+    m
+  }
+
+  /// The smallest element, `None` when there are none.
+  /// Cost: O(n).
+  fn min(self) -> Option[I32] {
+    xs := self.to_list()
+    n := i64(len(xs)) except panic("fits in I64")
+    if n == 0 {
+      return None
+    }
+    mut m := xs[0]
+    mut i: I64 = 1
+    while i >= 0 && i < n {
+      if xs[i] < m {
+        m = xs[i]
+      }
+      i += 1
+    }
+    m
+  }
+
+  /// Where the largest element is, in row-major order (the first, for ties); `None` when there are none.
+  /// Cost: O(n).
+  fn argmax(self) -> Option[Length] {
+    xs := self.to_list()
+    n := i64(len(xs)) except panic("fits in I64")
+    if n == 0 {
+      return None
+    }
+    mut best: Length = 0
+    mut m := xs[0]
+    mut i: I64 = 1
+    while i >= 0 && i < n {
+      if xs[i] > m {
+        m = xs[i]
+        best = i
+      }
+      i += 1
+    }
+    best
+  }
+
+  /// The sums along axis `axis`: the result has the other axes. A matrix's `sum_axis(0)` sums each column.
+  /// Cost: O(n).
+  fn sum_axis(self, axis: Length) -> ArrayI64
+    requires axis.to_int() < len(self.shape)
+    ensures it.shape == without_axis(self.shape, axis) {
+    n := self.shape[axis.to_int()]
+    xs := lanes(self.data, self.shape, self.strides, self.offset, axis)
+    rest := without_axis(self.shape, axis)
+    total := i64(len(xs)) except panic("fits in I64")
+    mut out: List[I64] = []
+    mut p: I64 = 0
+    while n > 0 && p >= 0 && p < total {
+      mut out.push(sum_run_i32(xs, p, n))
+      p += n
+    }
+    if n == 0 {
+      return ArrayI64.zeros(rest)
+    }
+    ArrayI64.dense(out, rest)
+  }
+
+  /// The largest elements along axis `axis`, which must not be empty.
+  /// Cost: O(n).
+  fn max_axis(self, axis: Length) -> ArrayI32
+    requires axis.to_int() < len(self.shape) && self.shape[axis.to_int()] > 0
+    ensures it.shape == without_axis(self.shape, axis) {
+    n := self.shape[axis.to_int()]
+    xs := lanes(self.data, self.shape, self.strides, self.offset, axis)
+    total := i64(len(xs)) except panic("fits in I64")
+    mut out: List[I32] = []
+    mut p: I64 = 0
+    while n > 0 && p >= 0 && p < total {
+      mut m := xs[p]
+      mut j: I64 = 0
+      while j < n && p >= 0 && p < total {
+        if xs[p] > m {
+          m = xs[p]
+        }
+        p += 1
+        j += 1
+      }
+      mut out.push(m)
+    }
+    ArrayI32.dense(out, without_axis(self.shape, axis))
+  }
+
+  /// Where the largest element is along axis `axis` (the first, for ties), for each position of the other axes, in row-major order of those. The axis must not be empty.
+  /// Cost: O(n).
+  fn argmax_axis(self, axis: Length) -> ArrayI64
+    requires axis.to_int() < len(self.shape) && self.shape[axis.to_int()] > 0
+    ensures it.shape == without_axis(self.shape, axis) {
+    n := self.shape[axis.to_int()]
+    xs := lanes(self.data, self.shape, self.strides, self.offset, axis)
+    total := i64(len(xs)) except panic("fits in I64")
+    mut out: List[I64] = []
+    mut p: I64 = 0
+    while n > 0 && p >= 0 && p < total {
+      mut m := xs[p]
+      mut best: I64 = 0
+      mut j: I64 = 0
+      while j < n && p >= 0 && p < total {
+        if xs[p] > m {
+          m = xs[p]
+          best = j
+        }
+        p += 1
+        j += 1
+      }
+      mut out.push(best)
+    }
+    ArrayI64.dense(out, without_axis(self.shape, axis))
+  }
+
+  /// The dot product of two arrays of one axis and the same length, modulo 2^32.
+  /// Cost: O(n).
+  fn dot(self, other: ArrayI32) -> I32
+    requires len(self.shape) == 1 && self.shape == other.shape {
+    xs := self.to_list()
+    dot_run_i32(
+      xs,
+      0,
+      other.to_list(),
+      0,
+      i64(len(xs)) except panic("fits in I64"),
+    )
+  }
+
+  /// The matrix product of an m×k and a k×n matrix: an m×n matrix, modulo 2^32.
+  /// Cost: O(m·k·n) multiply-adds, one dot product of a row of `self` and a column of `other` per element, after a row-major copy of `other`'s transpose (O(k·n)) so both are read in order.
+  fn matmul(self, other: ArrayI32) -> ArrayI32
+    requires len(self.shape) == 2
+      && len(other.shape) == 2
+      && self.shape[1] == other.shape[0]
+    ensures it.shape == [self.shape[0], other.shape[1]] {
+    m := self.shape[0]
+    k := self.shape[1]
+    n := other.shape[1]
+    ad := self.to_list()
+    bt := other.transpose().to_list()
+    mut c: List[I32] = []
+    mut c.grow(count([m, n]).to_int())
+    mut i: I64 = 0
+    while i >= 0 && i < m {
+      mut j: I64 = 0
+      while j >= 0 && j < n {
+        mut c.push(dot_run_i32(ad, i * k, bt, j * k, k))
+        j += 1
+      }
+      i += 1
+    }
+    ArrayI32.dense(c, [m, n])
+  }
+
+  /// The elements as floats (`Array`), each the nearest `Float`.
+  /// Cost: O(n).
+  fn to_float(self) -> Array
+    ensures it.shape == self.shape {
+    floats(self
+      .to_list()
+      .map(x -> f64(x.to_int()) except panic("fits in Float")), self.shape)
+  }
+
+  /// The elements as 64-bit integers (`ArrayI64`).
+  /// Cost: O(n).
+  fn to_i64(self) -> ArrayI64
+    ensures it.shape == self.shape {
+    ArrayI64.dense(
+      self.to_list().map(x -> x.to_int().wrap_i64()),
+      self.shape,
+    )
+  }
+}
+
+/// The sum of `xs[i]` to below `xs[i + n]` (fewer at the end of the list) as
+/// `I64`s, modulo 2^64, in four interleaved partial sums as `dot_run_i32`
+/// adds.
+/// Cost: O(n).
+fn sum_run_i32(xs: List[I32], i: I64, n: I64) -> I64 {
+  nx := i64(len(xs)) except panic("fits in I64")
+  mut a: I64 = clamp(i, nx)
+  end := a + clamp(n, nx - a)
+  mut s0: I64 = 0
+  mut s1: I64 = 0
+  mut s2: I64 = 0
+  mut s3: I64 = 0
+  while a >= 0 && a < end - 3 {
+    s0 += xs[a].to_int().wrap_i64()
+    s1 += xs[a + 1].to_int().wrap_i64()
+    s2 += xs[a + 2].to_int().wrap_i64()
+    s3 += xs[a + 3].to_int().wrap_i64()
+    a += 4
+  }
+  while a >= 0 && a < end {
+    s0 += xs[a].to_int().wrap_i64()
+    a += 1
+  }
+  s0 + s1 + (s2 + s3)
+}
+
+/// The sum of `xs[i + q] * ys[j + q]` for `q` below `n`, modulo 2^32,
+/// stopping early at the end of either list. It adds in four interleaved
+/// partial sums, so the loop's additions don't wait on each other, then adds
+/// the four.
+/// Cost: O(n).
+fn dot_run_i32(xs: List[I32], i: I64, ys: List[I32], j: I64, n: I64) -> I32 {
+  nx := i64(len(xs)) except panic("fits in I64")
+  ny := i64(len(ys)) except panic("fits in I64")
+  mut a: I64 = clamp(i, nx)
+  mut b: I64 = clamp(j, ny)
+  mut m: I64 = clamp(n, nx - a)
+  if m > ny - b {
+    m = ny - b
+  }
+  end := a + m
+  mut s0: I32 = 0
+  mut s1: I32 = 0
+  mut s2: I32 = 0
+  mut s3: I32 = 0
+  while a >= 0 && b >= 0 && a < end - 3 && b < ny - 3
+    invariant b >= 0 {
+    s0 += xs[a] * ys[b]
+    s1 += xs[a + 1] * ys[b + 1]
+    s2 += xs[a + 2] * ys[b + 2]
+    s3 += xs[a + 3] * ys[b + 3]
+    a += 4
+    b += 4
+  }
+  while a >= 0 && b >= 0 && a < end && b < ny {
+    s0 += xs[a] * ys[b]
+    a += 1
+    b += 1
+  }
+  s0 + s1 + (s2 + s3)
+}

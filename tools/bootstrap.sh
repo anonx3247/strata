@@ -1,89 +1,81 @@
-#!/bin/sh
-# Build strata: the `strata` command written in Strata (the compiler
-# package, compiler/), building itself.
-#
-#   tools/bootstrap.sh                    seed: $STRATA_SEED, else `strata` on
-#                                         PATH, else the latest release
-#   STRATA_SEED=EXE tools/bootstrap.sh    seed: EXE (a strata built before)
-#
-# A downloaded release is checked against its SHA-256 and unpacked into
-# target/seed. The last stage is target/strata. target/strata.identity holds
-# its SHA-256, size and modification time, which the caches read instead of
-# hashing it each run (compiler/c/cache.c).
-#
-# Needs LLVM 23, zstd and clang (Homebrew: `brew install llvm zstd`) and lld
-# built from source into target/lld (tools/build-lld.sh): compiler/strata.toml
-# links them into the compiler.
-set -e
-cd "$(dirname "$0")/.."
-root=$(pwd)
-[ -f target/lld/liblld.a ] || tools/build-lld.sh
+#!/bin/bash
+# Builds the compiler with itself: compiler through LLVM, to
+# target/strata.
+#   seed    a `strata` binary: $STRATA_SEED, else this worktree's last build,
+#           else ~/.cache/strata-next/seed. With none, the bootstrap stops:
+#           README.md says how to make one from nothing.
+#   stage 1 the seed builds compiler   -> target/stage1/strata
+#   stage 2 stage 1 builds it                    -> target/strata
+#   The LLVM texts of the two stages must be the same bytes. When the seed is
+#   an older compiler they may differ; then stage 3 (stage 2 builds it) must
+#   give stage 2's text.
+# The built compiler replaces the shared seed only with STRATA_UPDATE_SEED=1. Heavy commands run under
+# GUARD when there is one (STRATA_BUILD_MB is its cap for a build of the
+# compiler). Each step prints its time; its output is in target/logs.
+set -u
+root=$(cd "$(dirname "$0")/.." && pwd)
+guard=${GUARD:-$root/.claude/guard.sh}
+[ -x "$guard" ] || guard=/Users/neosapien/dev/strata/.claude/guard.sh
+run() { if [ -x "$guard" ]; then "$guard" "$@"; else shift 2; "$@"; fi; }
 
-if [ -n "$STRATA_SEED" ]; then
-  seed=$STRATA_SEED
-elif command -v strata >/dev/null 2>&1; then
-  seed=$(command -v strata)
-else
-  url=https://github.com/anonx3247/strata/releases/latest/download/strata-macos-arm64.tar.gz
-  echo "no strata to start from: downloading the latest release ($url)" >&2
-  rm -rf target/seed
-  mkdir -p target/seed
-  curl -fsSL "$url" -o target/seed/strata.tar.gz
-  curl -fsSL "$url.sha256" -o target/seed/strata.tar.gz.sha256
-  want=$(cut -d' ' -f1 < target/seed/strata.tar.gz.sha256)
-  got=$(shasum -a 256 target/seed/strata.tar.gz | cut -d' ' -f1)
-  [ "$want" = "$got" ] || { echo "the release's SHA-256 is $got, not $want" >&2; exit 1; }
-  tar xzf target/seed/strata.tar.gz -C target/seed
-  seed=$root/target/seed/strata/bin/strata
+shared_seed=$HOME/.cache/strata-next/seed
+seed=${STRATA_SEED:-$shared_seed}
+cap=${STRATA_BUILD_MB:-4000}
+source="$root/compiler"
+target="$root/target"
+logs="$target/logs"
+mkdir -p "$logs" "$target/stage1" "$target/stage3"
+# A worktree's own last build is its seed, before the shared one.
+if [ -z "${STRATA_SEED:-}" ] && [ -x "$target/strata" ]; then
+  cp "$target/strata" "$target/own-seed" && seed="$target/own-seed"
 fi
-echo "seed: $seed" >&2
+export STRATA_JOBS=${STRATA_JOBS:-4}
 
-# Each stage builds with this repository's core/, std/ and prelude, without
-# verifying the compiler (`strata verify` does that). Each stage is named
-# `strata`, in a folder of its own, since the linker signs an executable
-# under its file's name. Builds are unoptimized by default, hence
-# `--release`.
-#
-# The seed's home is a folder of links to core/, std/ and runtime/. Older
-# seeds look for the prelude and the C runtime in src/llvm/, so they are
-# linked there too.
-seed_home=$root/target/seed-home
-rm -rf "$seed_home"
-mkdir -p "$seed_home/src/llvm"
-ln -s "$root/core" "$seed_home/core"
-ln -s "$root/std" "$seed_home/std"
-ln -s "$root/runtime" "$seed_home/runtime"
-# (the libSystem stub programs are linked against: compiler/c/libSystem.tbd)
-ln -s "$root/compiler" "$seed_home/compiler"
-ln -s "$root/runtime/prelude.strata" "$seed_home/src/llvm/prelude.strata"
-ln -s "$root/runtime/runtime.c" "$seed_home/src/llvm/runtime.c"
-# Stage 1 is the seed's build of these sources. Each next stage is the
-# previous one's build of them, until two in a row are the same bytes (a
-# fixed point). A seed built from these sources gives 1 = 2. An older seed,
-# such as the last release, can take two more builds: stage 1 runs these
-# sources' code on the seed's runtime and code generation, so stage 2 can
-# differ from what stage 2 itself builds (3), and 3 = 4. More than four
-# builds is a failure.
-rm -rf target/stages
-mkdir -p target/stages/1
-STRATA_HOME=$seed_home "$seed" build "$root/compiler" --no-verify --release -o target/stages/1/strata
-export STRATA_HOME=$root
-n=1
-while :; do
-  next=$((n + 1))
-  mkdir -p "target/stages/$next"
-  "target/stages/$n/strata" build compiler --no-verify --release -o "target/stages/$next/strata"
-  if cmp -s "target/stages/$n/strata" "target/stages/$next/strata"; then
-    break
-  fi
-  if [ "$next" -ge 4 ]; then
-    echo "not a fixed point: stages $n and $next (target/stages/) still differ after $next builds" >&2
+# step NAME COMMAND…: runs the command, its output in the logs; prints the
+# time it took, and stops the bootstrap when it fails.
+step() {
+  local name=$1; shift
+  local start=$SECONDS
+  if "$@" > "$logs/$name.log" 2>&1; then
+    printf '%-44s %4d s\n' "$name" $((SECONDS - start))
+  else
+    printf '%-44s failed after %d s\n' "$name" $((SECONDS - start))
+    grep -v '^warning' "$logs/$name.log" | tail -30
     exit 1
   fi
-  echo "stage $next differs from stage $n (built by it): building stage $((next + 1))" >&2
-  n=$next
-done
-mv "target/stages/$next/strata" target/strata
-echo "$(shasum -a 256 target/strata | cut -d' ' -f1) $(stat -f '%z %m' target/strata)" > target/strata.identity
-rm -rf target/stages "$seed_home"
-echo "strata built by itself (target/strata, a fixed point)"
+}
+
+# build COMPILER FOLDER: the compiler builds compiler through LLVM
+# into FOLDER/strata, beside its LLVM text FOLDER/strata.ll. `--backend llvm` is
+# for older seeds, which built through the lab by default.
+build() {
+  run "$cap" 900 "$1" build "$source" --core "$root/core" --std "$root/std" \
+    --backend llvm --runtime "${3:-$root/runtime/runtime.c}" -o "$2/strata"
+}
+
+if [ ! -x "$seed" ]; then
+  echo "no seed: set STRATA_SEED to a \`strata\` binary, or make one from the tag next-lab-front-end (README.md)"
+  exit 1
+fi
+# a seed older than core.pages' C names (strata_allocate in Strata) links stage 1 with the runtime of its time: STRATA_SEED_RUNTIME, its runtime.c
+step "the seed builds stage 1" build "$seed" "$target/stage1" "${STRATA_SEED_RUNTIME:-}"
+step "stage 1 builds stage 2" build "$target/stage1/strata" "$target"
+if cmp -s "$target/stage1/strata.ll" "$target/strata.ll"; then
+  echo "the fixed point holds: stages 1 and 2 give the same LLVM text ($(wc -c < "$target/strata.ll" | tr -d ' ') bytes)"
+else
+  step "stage 2 builds stage 3" build "$target/strata" "$target/stage3"
+  if cmp -s "$target/strata.ll" "$target/stage3/strata.ll"; then
+    echo "the fixed point holds: stages 2 and 3 give the same LLVM text (the seed's differed)"
+  else
+    echo "no fixed point: the LLVM texts of stages 2 and 3 differ"
+    exit 1
+  fi
+fi
+# The shared seed serves every worktree, so a branch's build never replaces
+# it: only STRATA_UPDATE_SEED=1 does (run from main after a merge).
+if [ "${STRATA_UPDATE_SEED:-0}" = 1 ]; then
+  mkdir -p "$(dirname "$shared_seed")" && cp "$target/strata" "$shared_seed.new" && mv "$shared_seed.new" "$shared_seed"
+  echo "built $target/strata, now the shared seed too ($shared_seed)"
+else
+  echo "built $target/strata (the shared seed is unchanged; STRATA_UPDATE_SEED=1 replaces it)"
+fi

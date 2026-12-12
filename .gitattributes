@@ -1,6 +1,2 @@
-# the old packages at the root (compiler/, core/, std/) hold binary module files
-*.strata binary
-# append-only, one JSON entry per line: keep both sides' entries
-strata.log merge=union
-# next/ holds text modules: git's own text merge and diff, no custom driver
-next/**/*.strata text diff merge
+# module files are text: git's own text merge and diff, no custom driver
+*.strata text diff merge

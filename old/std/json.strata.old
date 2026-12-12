@@ -1,0 +1,1469 @@
+// std.json: JSON text, and records and sum types read from it and written to it.
+// `derive Json for T` writes the JSON a web front end sends and expects.
+
+from std.typing use Record, Union, Atom, Field, Type, compile_error, setting
+
+/// An integer a JavaScript number holds exactly: ±(2^53 - 1). JSON integers
+/// are limited to it, since a JavaScript reader would round a larger one.
+pub type SafeInt = Int
+  where -9007199254740991 <= it && it <= 9007199254740991
+
+/// A record or a sum type read from JSON and written to it. The JSON:
+/// - A record is an object with its fields and `"type"`, its type's name
+/// (an anonymous record has no `"type"`: `{"id": 1, "total": 2}`).
+/// Reading, `"type"` may be left out, a field left out takes its default, and
+/// an `Option` field left out or `null` is `None`.
+/// - `Option[T]` is the value or `null`.
+/// - A union member that is a record, an atom or tuple-shaped is an object
+/// whose `"type"` names it, with its fields: `{"type": "Circle", "r": 2}`.
+/// One positional field is `"value"`: `{"type": "Pixels", "value": 3}`.
+/// - An atom may also be the bare string `"Dot"`. A union whose members are
+/// all atoms is just the string: `"Quiet"`.
+/// - Any other member is read as the first one the JSON fits.
+/// - `Int` is a number within ±(2^53 - 1) (`SafeInt`). A larger one is an
+/// error. With `integers = "proven"` under `[json]`, `strata verify` must
+/// prove each integer field is a `SafeInt` instead.
+/// - `Float` is a number, an integer included. `List[T]` and tuples are
+/// arrays. `Dict[String, V]` is an object. A `distinct` type is its
+/// underlying value.
+/// - Keys a record doesn't have are ignored, unless `unknown_keys = "error"`
+/// is set under `[json]`. `from_json_with` chooses for one call.
+/// Errors at the `derive`:
+/// - union members whose JSON overlaps: `Int | Float`, two lists, two members
+/// named alike
+/// - a type with no JSON form: a function, `Option[Option[T]]`, a field named
+/// `type`, a member with several positional fields
+/// A field whose type is another record or named union needs `Json` derived
+/// for it too.
+pub derivable(Record | Union) trait Json {
+  /// The value as JSON.
+  fn to_json(self) -> Result[JsonValue, String] {
+    self.to_json_at("")
+  }
+  /// `path` says where the value is, for messages. `""` at the top.
+  derived fn to_json_at(self, path: String) -> Result[JsonValue, String] {
+    match comptime Self {
+      // (a `distinct` type: what it stands for)
+      Distinct[y] => encode_as(y, self.value, "", path),
+      Record => {
+        // (an anonymous record, `$rec:id:total`: no "type", it has no name)
+        mut fs: List[(String, JsonValue)] = if comptime starts_with(Self.name or "", "$rec:") {
+          []
+        } else {
+          [("type", Text(comptime Self.name or ""))]
+        }
+        comptime for f in Self.fields {
+          check_field(f, comptime Self.name)
+          mut fs.push(
+            (comptime f.name, encode_as(
+              f.type,
+              f.of(self),
+              comptime "." + f.name,
+              path,
+            )!),
+          )
+        }
+        Object(fs)
+      },
+      Choice => match self {
+        m => Text(comptime m.name or "") for m in Self.members,
+      },
+      Union => {
+        check_union(comptime Self.members, comptime Self.written)
+        match self {
+          m => match comptime m {
+            Tuple[a, b] | Tuple[a, b, c] => encode_as(m, self, "", path),
+            Record | Atom | std.typing.Tuple => {
+              mut fs := [("type", Text(comptime m.name or ""))]
+              match comptime m {
+                Record => {
+                  comptime for f in m.fields {
+                    check_field(f, comptime m.name or "")
+                    mut fs.push(
+                      (comptime f.name, encode_as(
+                        f.type,
+                        f.of(self),
+                        comptime "." + f.name,
+                        path,
+                      )!),
+                    )
+                  }
+                },
+                std.typing.Tuple => {
+                  check_elements(
+                    comptime len(m.elements),
+                    comptime m.name or "",
+                  )
+                  comptime for e in m.elements {
+                    mut fs.push(
+                      (
+                        "value",
+                        encode_as(e, self.0, ".value", path)!,
+                      ),
+                    )
+                  }
+                },
+                _ => (),
+              }
+              Object(fs)
+            },
+            _ => encode_as(m, self, "", path),
+          } for m in Self.members,
+        }
+      },
+    }
+  }
+  /// Every refinement checked. `path` says where the value is, for messages. `""` at the top.
+  derived fn from_json_at(
+    j: JsonValue,
+    path: String,
+    keys: UnknownKeys,
+  ) -> Result[Self, String] {
+    match comptime Self {
+      Distinct[y] => Ok(Self(decode_as(y, j, path, keys)!)),
+      Record => {
+        fs := object_of(j, path, comptime Self.name or "")!
+        known_keys(
+          fs,
+          comptime Self.fields.map(f -> f.name),
+          path,
+          keys,
+        )!
+        Self.try_make(f -> field_from(f, fs, path, keys))
+      },
+      Choice => {
+        name := match j {
+          Text(s) => s,
+          Object(fs) => tag_of(fs, path)!,
+          _ => return at_path(
+            path,
+            f"expected one of {comptime join(Self.members.map(m -> m.name or ""), ", ")}, got {stringify(j)}",
+          ),
+        }
+        comptime for m in Self.members {
+          if name == m.name or "" {
+            return Ok(m.make())
+          }
+        }
+        at_path(
+          path,
+          f"`{name}` is not one of {comptime join(Self.members.map(m -> m.name or ""), ", ")}",
+        )
+      },
+      Union => {
+        check_union(comptime Self.members, comptime Self.written)
+        // the name a tagged member is read by: an object's "type", or a bare string (an atom)
+        mut fs := []
+        mut name := ""
+        match j {
+          Text(s) => {
+            name = s
+          },
+          Object(o) => {
+            fs = o
+            if comptime len(untagged(Self.members)) == 0 {
+              name = tag_of(o, path)!
+            } else {
+              name = match lookup(o, "type") {
+                Some(Text(t)) => t,
+                _ => "",
+              }
+            }
+          },
+          _ => if comptime len(untagged(Self.members)) == 0 {
+            return at_path(
+              path,
+              f"expected an object with a \"type\" ({comptime join(Self.members.map(m -> m.name or ""), ", ")}), got {stringify(j)}",
+            )
+          },
+        }
+        comptime for m in Self.members {
+          match comptime m {
+            Tuple[a, b] | Tuple[a, b, c] => if fits(m, j) {
+              return Ok(decode_as(m, j, path, keys)!)
+            },
+            Atom => if name == m.name or "" {
+              known_keys(fs, [], path, keys)!
+              return Ok(m.make())
+            },
+            Record => if name == m.name or "" {
+              if j is Text {
+                return Err(at_path(
+                  path,
+                  f"`{name}` has fields: expected an object",
+                ))
+              }
+              known_keys(
+                fs,
+                comptime m.fields.map(f -> f.name),
+                path,
+                keys,
+              )!
+              return m.try_make(f -> field_from(f, fs, path, keys))
+            },
+            std.typing.Tuple => if name == m.name or "" {
+              if j is Text {
+                return Err(at_path(
+                  path,
+                  f"`{name}` has fields: expected an object",
+                ))
+              }
+              check_elements(
+                comptime len(m.elements),
+                comptime m.name or "",
+              )
+              known_keys(fs, ["value"], path, keys)!
+              return m.try_make((i, e) -> value_from(e, fs, path, keys))
+            },
+            _ => if fits(m, j) {
+              return Ok(decode_as(m, j, path, keys)!)
+            },
+          }
+        }
+        if comptime len(untagged(Self.members)) == 0 {
+          at_path(
+            path,
+            f"`{name}` is not one of {comptime join(Self.members.map(m -> m.name or ""), ", ")}",
+          )
+        } else {
+          at_path(
+            path,
+            f"expected {comptime join(Self.members.map(m -> m.written), " or ")}, got {stringify(j)}",
+          )
+        }
+      },
+    }
+  }
+  /// A value read from JSON, every refinement checked.
+  fn from_json(j: JsonValue) -> Result[Self, String] {
+    Self.from_json_at(j, "", default_keys())
+  }
+  /// `from_json`, with what to do with keys a record doesn't have.
+  fn from_json_with(j: JsonValue, keys: UnknownKeys) -> Result[Self, String] {
+    Self.from_json_at(j, "", keys)
+  }
+}
+
+/// A JSON value. A number with a fraction or an exponent is a `Real`, read
+/// exactly (`0.1` is one tenth, `1e-30` exact); a whole one is an
+/// `Integer`. `stringify` writes a `Number` with the shortest digits that
+/// are exact (`Real.number_text`); a `Number` with no terminating decimal
+/// (`1/3`, built by hand: `to_json` refuses one) as its nearest `Float`.
+pub type JsonValue =
+  | Null
+  | Boolean(Bool)
+  | Integer(Int)
+  | Number(Real)
+  | Text(String)
+  | Array(List[JsonValue])
+  | Object(List[(String, JsonValue)])
+
+/// What to do with a key a record doesn't have.
+pub type UnknownKeys =
+  | Ignore
+  | Reject
+
+/// The package's `[json] unknown_keys` setting, else `Ignore`.
+fn default_keys() -> UnknownKeys {
+  if setting("json.unknown_keys") == Some("error") {
+    Reject
+  } else {
+    Ignore
+  }
+}
+
+// The built-in types are JSON too, so `fn send[T: Json](x: T)` takes a list.
+
+impl Json for Int {
+  fn to_json_at(self, path: String) -> Result[JsonValue, String] {
+    checked_integer(self, path)
+  }
+
+  fn from_json_at(
+    j: JsonValue,
+    path: String,
+    keys: UnknownKeys,
+  ) -> Result[Self, String] {
+    match j {
+      Integer(n) => n,
+      _ => at_path(path, f"expected an integer, got {stringify(j)}"),
+    }
+  }
+}
+
+/// An error beyond `SafeInt`. This is the default, so `to_json` returns a
+/// `Result`.
+fn checked_integer(n: Int, path: String) -> Result[JsonValue, String] {
+  if -9007199254740991 <= n && n <= 9007199254740991 {
+    Integer(n)
+  } else {
+    at_path(
+      path,
+      f"{n} is beyond ±(2^53 - 1), the integers a JSON number holds exactly",
+    )
+  }
+}
+
+/// Prefixes `message` with `path`.
+fn at_path(path: String, message: String) -> String {
+  if path == "" {
+    message
+  } else if starts_with(path, ".") {
+    f"{byte_slice(path, 1, byte_len(path))}: {message}"
+  } else {
+    f"{path}: {message}"
+  }
+}
+
+// ---------------- text ----------------
+
+/// A JSON value as compact text.
+pub fn stringify(j: JsonValue) -> String {
+  match j {
+    Null => "null",
+    Boolean(b) => if b {
+      "true"
+    } else {
+      "false"
+    },
+    Integer(n) => f"{n}",
+    Number(x) => x.number_text(),
+    Text(s) => quote(s),
+    Array(xs) => "[" + join(xs.map(x -> stringify(x)), ",") + "]",
+    Object(fs) => "{"
+      + join(fs.map(p -> quote(p.0) + ":" + stringify(p.1)), ",")
+      + "}",
+  }
+}
+
+/// A string as a JSON string literal.
+pub fn quote(s: String) -> String {
+  mut out := "\""
+  for c in chars(s) {
+    code := if len(c.code_points()) == 1 {
+      ord(c)
+    } else {
+      32
+    }
+    if c == "\"" {
+      out += "\\\""
+    } else if c == "\\" {
+      out += "\\\\"
+    } else if c == "\n" {
+      out += "\\n"
+    } else if c == "\r" {
+      out += "\\r"
+    } else if c == "\t" {
+      out += "\\t"
+    } else if code < 32 {
+      out += "\\u00" + hex_digit(code / 16) + hex_digit(code % 16)
+    } else {
+      out += c
+    }
+  }
+  out + "\""
+}
+
+fn hex_digit(n: Int) -> String {
+  byte_slice("0123456789abcdef", n, n + 1)
+}
+
+impl Json for Float {
+  fn to_json_at(self, path: String) -> Result[JsonValue, String] {
+    Number(Real.from_float(self))
+  }
+
+  fn from_json_at(
+    j: JsonValue,
+    path: String,
+    keys: UnknownKeys,
+  ) -> Result[Self, String] {
+    match j {
+      Number(r) => match r.to_float() {
+        Some(x) => Ok(x),
+        None => Err(
+          at_path(path, f"{r.number_text()} is too large for a Float"),
+        ),
+      },
+      // past 1.8e308 there is no Float
+      Integer(n) => if -float_limit() < n && n < float_limit() {
+        Ok(f64(n) except panic("fits in Float"))
+      } else {
+        at_path(path, f"{n} is too large for a Float")
+      },
+      _ => at_path(path, f"expected a number, got {stringify(j)}"),
+    }
+  }
+}
+
+/// 10^308. An Int smaller than this in magnitude fits in a Float, whose
+/// largest is about 1.8 × 10^308.
+fn float_limit() -> Int where it == 100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 {
+  100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+}
+
+impl Json for Bool {
+  fn to_json_at(self, path: String) -> Result[JsonValue, String] {
+    Boolean(self)
+  }
+
+  fn from_json_at(
+    j: JsonValue,
+    path: String,
+    keys: UnknownKeys,
+  ) -> Result[Self, String] {
+    match j {
+      Boolean(b) => b,
+      _ => at_path(path, f"expected true or false, got {stringify(j)}"),
+    }
+  }
+}
+
+impl Json for String {
+  fn to_json_at(self, path: String) -> Result[JsonValue, String] {
+    Text(self)
+  }
+
+  fn from_json_at(
+    j: JsonValue,
+    path: String,
+    keys: UnknownKeys,
+  ) -> Result[Self, String] {
+    match j {
+      Text(s) => Ok(s),
+      _ => Err(at_path(path, f"expected a string, got {stringify(j)}")),
+    }
+  }
+}
+
+impl[T: Json] Json for List[T] {
+  fn to_json_at(self, path: String) -> Result[JsonValue, String] {
+    mut out := []
+    mut i := 0
+    for x in self {
+      mut out.push(x.to_json_at(f"{path}[{i}]")!)
+      i += 1
+    }
+    Array(out)
+  }
+
+  fn from_json_at(
+    j: JsonValue,
+    path: String,
+    keys: UnknownKeys,
+  ) -> Result[Self, String] {
+    match j {
+      Array(js) => {
+        mut out := []
+        mut i := 0
+        for x in js {
+          at_i := f"{path}[{i}]"
+          v := T.from_json_at(x, at_i, keys)!
+          // a refined `T` (`List[Positive]`): its refinements too
+          match T.check(v) {
+            Ok(_) => (),
+            Err(e) => return at_path(at_i, e),
+          }
+          mut out.push(v)
+          i += 1
+        }
+        // the list's own refinement (`Many[Int]`). Its elements' were checked.
+        match Self.check(out) {
+          Ok(_) => out,
+          Err(e) => at_path(path, e),
+        }
+      },
+      _ => at_path(path, f"expected an array, got {stringify(j)}"),
+    }
+  }
+}
+
+impl[T: Json] Json for Option[T] {
+  fn to_json_at(self, path: String) -> Result[JsonValue, String] {
+    match self {
+      Some(x) => {
+        j := x.to_json_at(path)!
+        // `Some(None)` is refused, since `null` would read back as `None`
+        if j == Null {
+          at_path(
+            path,
+            "`Some` of a value written as null can't be JSON: it would read back as `None`",
+          )
+        } else {
+          Ok(j)
+        }
+      },
+      None => Null,
+    }
+  }
+
+  fn from_json_at(
+    j: JsonValue,
+    path: String,
+    keys: UnknownKeys,
+  ) -> Result[Self, String] {
+    match j {
+      Null => Ok(None),
+      _ => {
+        v := T.from_json_at(j, path, keys)!
+        match T.check(v) {
+          Ok(_) => Ok(v),
+          Err(e) => at_path(path, e),
+        }
+      },
+    }
+  }
+}
+
+impl[V: Json] Json for Dict[String, V] {
+  fn to_json_at(self, path: String) -> Result[JsonValue, String] {
+    mut out := []
+    for p in items(self) {
+      mut out.push((p.0, p.1.to_json_at(f"{path}.{p.0}")!))
+    }
+    Object(out)
+  }
+
+  fn from_json_at(
+    j: JsonValue,
+    path: String,
+    keys: UnknownKeys,
+  ) -> Result[Self, String] {
+    match j {
+      Object(fs) => {
+        mut out := []
+        for p in fs {
+          at_k := f"{path}.{p.0}"
+          v := V.from_json_at(p.1, at_k, keys)!
+          match V.check(v) {
+            Ok(_) => (),
+            Err(e) => return at_path(at_k, e),
+          }
+          mut out.push((p.0, v))
+        }
+        d := dict(out)
+        match Self.check(d) {
+          Ok(_) => d,
+          Err(e) => at_path(path, e),
+        }
+      },
+      _ => at_path(path, f"expected an object, got {stringify(j)}"),
+    }
+  }
+}
+
+fn check_field(comptime f: Field, comptime owner: String) {
+  if comptime f.name == "type" {
+    compile_error(
+      f"`{owner}.type`: a field named `type` can't be written to JSON, where \"type\" names the type",
+    )
+  }
+}
+
+fn check_elements(comptime n: Int, comptime variant: String) {
+  if comptime n > 1 {
+    compile_error(
+      f"`{variant}` has several positional fields: name them (`{variant} {{ .. }}`) to write it to JSON",
+    )
+  }
+}
+
+/// The members of a union told apart by their JSON kind rather than by a
+/// `"type"`.
+comptime fn untagged(ms: List[Type]) -> List[Type] {
+  ms.filter(m -> !tagged(m))
+}
+
+/// Whether a union's member is written with its `"type"`: a record, an atom,
+/// or a tuple-shaped member, though not a tuple itself.
+comptime fn tagged(m: Type) -> Bool {
+  m.kind is Record
+    || m.kind is Atom
+    || m.kind is std.typing.Tuple && m.name != Some("Tuple")
+}
+
+/// A value of type `t` as JSON. Used by `derive Json`, and by `derive Python`
+/// (std.ffi) for answers.
+/// `step` after `outer` says where it is, for messages.
+pub fn encode_as(
+  comptime t: Type,
+  x: t,
+  step: String,
+  outer: String,
+) -> Result[JsonValue, String] {
+  path := outer + step
+  match comptime t {
+    Int => if comptime setting("json.integers") == Some("proven") {
+      proven_integer(x)
+    } else {
+      checked_integer(x, path)
+    },
+    Float => Number(Real.from_float(x)),
+    // a `Real`: as its `impl Json` writes it, or refused at compile time
+    Real => if comptime setting("json.reals") == Some("proven") {
+      compile_error(
+        f"`{comptime t.written}` can't be JSON with `reals = \"proven\"` under `[json]`: only a `Float` is. Make the field a `Float`, converting with `to_float()` where the value is built",
+      )
+    } else {
+      x.to_json_at(path)
+    },
+    Bool => Boolean(x),
+    String => Text(x),
+    Option[Option[y]] => compile_error(
+      f"`{comptime t.written}` can't be JSON: `None` and `Some(None)` would both be `null`",
+    ),
+    Option[y] => match x {
+      Some(v) => encode_as(y, v, "", path),
+      None => Null,
+    },
+    List[y] => {
+      mut out := []
+      mut i := 0
+      for v in x {
+        mut out.push(encode_as(y, v, f"[{i}]", path)!)
+        i += 1
+      }
+      Array(out)
+    },
+    Dict[String, y] => {
+      mut out := []
+      for p in items(x) {
+        mut out.push((p.0, encode_as(y, p.1, "." + p.0, path)!))
+      }
+      Object(out)
+    },
+    Tuple[a, b] => Array([
+      encode_as(a, x.0, "[0]", path)!,
+      encode_as(b, x.1, "[1]", path)!,
+    ]),
+    Tuple[a, b, c] => Array([
+      encode_as(a, x.0, "[0]", path)!,
+      encode_as(b, x.1, "[1]", path)!,
+      encode_as(c, x.2, "[2]", path)!,
+    ]),
+    Distinct[y] => encode_as(y, x.value, "", path),
+    // a union written out (`Int | String`): its member's. A named one: its own `Json`.
+    Union => if comptime t.name == None {
+      check_union(comptime t.members, comptime t.written)
+      match x {
+        m => encode_as(m, x, "", path) for m in comptime t.members,
+      }
+    } else {
+      x.to_json_at(path)
+    },
+    Record | Atom | std.typing.Tuple => x.to_json_at(path),
+    // a type parameter of a generic type (`T` of `Pair[T]`): its own `Json`
+    Param => x.to_json_at(path),
+    _ => compile_error(f"a `{comptime t.written}` can't be JSON"),
+  }
+}
+
+/// With `integers = "proven"` under `[json]`, `strata verify` proves each
+/// integer field is a `SafeInt`.
+fn proven_integer(n: SafeInt) -> JsonValue {
+  Integer(n)
+}
+
+/// A union whose members' JSON can't be told apart isn't JSON.
+fn check_union(comptime members: List[Type], comptime written: String) {
+  if comptime overlap(members.map(m -> kinds_of(m))) != "" {
+    compile_error(
+      f"`{written}` can't be JSON: {comptime overlap(members.map(m -> kinds_of(m)))}",
+    )
+  }
+  // records and sums are told apart by their "type", or a bare string for an atom. No two members may share one.
+  comptime for i in 0..len(members) {
+    comptime for k in 0..len(members) {
+      if comptime i < k {
+        check_pair(
+          comptime members[i],
+          comptime members[k],
+          written,
+        )
+      }
+    }
+  }
+}
+
+/// What two members' JSON have in common, or `""`.
+comptime fn overlap(kinds: List[List[String]]) -> String {
+  mut seen := []
+  for ks in kinds {
+    for k in ks {
+      if contains(seen, k) {
+        return if starts_with(k, "object ") {
+          f"two members are `{byte_slice(k, 7, byte_len(k))}` objects"
+        } else if k == "object" {
+          "two members are JSON objects (a dictionary is any object)"
+        } else {
+          f"two members are written as a JSON {k}"
+        }
+      }
+    }
+    seen += ks
+  }
+  ""
+}
+
+/// The JSON kinds a type is written as, to tell a union's members apart:
+/// `null` for an `Option`, a number, a string, `true` / `false`, an array, or
+/// an object named by its type. An alias or a `distinct` type is written as
+/// what it stands for.
+comptime fn kinds_of(t: Type) -> List[String] {
+  match t.base {
+    Some(b) => return kinds_of(b),
+    None => (),
+  }
+  name := t.name or ""
+  // (by its path: a program's own `Real` is an object)
+  path := t.path
+  args := t.args
+  match t.kind {
+    Union => fold(t.members.map(m -> kinds_of(m)), [], (a, b) -> a + b),
+    std.typing.Unit | std.typing.Function | std.typing.Param => ["other"],
+    _ => if number_names().contains(path) {
+      ["number"]
+    } else if path == "String" {
+      ["string"]
+    } else if path == "Bool" {
+      ["bool"]
+    } else if path == "List" || path == "Set" {
+      ["array"]
+    } else if path == "Dict" {
+      ["object"]
+    } else if path == "core.types.Option" {
+      ["null"]
+        + fold(args.map(a -> kinds_of(a)), [], (a, b) -> a + b)
+    } else if path == "Tuple" {
+      ["array"]
+    } else {
+      ["object " + name]
+    },
+  }
+}
+
+/// The built-in types JSON writes as a number, by their paths.
+comptime fn number_names() -> List[String] {
+  [
+    "Int",
+    "Float",
+    "core.real.Real",
+    "I8",
+    "I16",
+    "I32",
+    "I64",
+    "U8",
+    "U16",
+    "U32",
+    "U64",
+  ]
+}
+
+/// Checks two members whose JSON is told apart by name.
+fn check_pair(comptime a: Type, comptime b: Type, comptime written: String) {
+  match comptime a {
+    Record | Union => match comptime b {
+      Record | Union => if comptime common(tags_of(a), tags_of(b)) != "" {
+        compile_error(
+          f"`{written}` can't be JSON: two members are objects with \"type\": \"{comptime common(tags_of(a), tags_of(b))}\"",
+        )
+      },
+      String => if comptime len(bare_of(a)) > 0 {
+        compile_error(
+          f"`{written}` can't be JSON: `{comptime join(bare_of(a), "`, `")}` would be read as a String",
+        )
+      },
+      _ => (),
+    },
+    String => match comptime b {
+      Record | Union => if comptime len(bare_of(b)) > 0 {
+        compile_error(
+          f"`{written}` can't be JSON: `{comptime join(bare_of(b), "`, `")}` would be read as a String",
+        )
+      },
+      _ => (),
+    },
+    _ => (),
+  }
+}
+
+/// A name both lists have, or `""`.
+comptime fn common(a: List[String], b: List[String]) -> String {
+  a.find(x -> contains(b, x)) or ""
+}
+
+/// The names a record's or sum's JSON holds in `"type"`.
+comptime fn tags_of(d: Type) -> List[String] {
+  match d.kind {
+    Record => [d.name or ""],
+    Union => d.members.filter(m -> tagged(m)).map(m -> m.name or ""),
+    _ => [],
+  }
+}
+
+/// The atoms, written or read as a bare string.
+comptime fn bare_of(d: Type) -> List[String] {
+  match d.kind {
+    Union => d.members.filter(m -> m.kind is Atom).map(m -> m.name or ""),
+    _ => [],
+  }
+}
+
+/// A tuple-shaped variant's one element, from the object's `"value"`.
+fn value_from(
+  comptime t: Type,
+  fs: List[(String, JsonValue)],
+  path: String,
+  keys: UnknownKeys,
+) -> Result[t, String] {
+  match lookup(fs, "value") {
+    Some(j) => decode_as(t, j, f"{path}.value", keys),
+    None => Err(at_path(path, "missing field \"value\"")),
+  }
+}
+
+fn lookup(fs: List[(String, JsonValue)], key: String) -> Option[JsonValue] {
+  match fs.find(p -> p.0 == key) {
+    Some(p) => p.1,
+    None => None,
+  }
+}
+
+/// A value of type `t` read from JSON, refinements checked. Used by `derive
+/// Json`, and by `derive Python` (std.ffi) for arguments.
+/// `path` says where it is, for messages.
+pub fn decode_as(
+  comptime t: Type,
+  j: JsonValue,
+  path: String,
+  keys: UnknownKeys,
+) -> Result[t, String] {
+  match comptime t {
+    Real => if comptime setting("json.reals") == Some("proven") {
+      compile_error(
+        f"`{comptime t.written}` can't be JSON with `reals = \"proven\"` under `[json]`: only a `Float` is. Make the field a `Float`, converting with `to_float()` where the value is built",
+      )
+    } else {
+      t.from_json_at(j, path, keys)
+    },
+    Int => match j {
+      Integer(n) => match t.check(n) {
+        Ok(_) => Ok(n),
+        Err(e) => Err(at_path(path, e)),
+      },
+      _ => Err(at_path(path, f"expected an integer, got {stringify(j)}")),
+    },
+    Float => match j {
+      Number(r) => match r.to_float() {
+        Some(x) => match t.check(x) {
+          Ok(_) => Ok(x),
+          Err(e) => Err(at_path(path, e)),
+        },
+        None => Err(
+          at_path(
+            path,
+            f"{r.number_text()} is too large for a Float",
+          ),
+        ),
+      },
+      // past 1.8e308 there is no Float
+      Integer(n) => if -float_limit() < n && n < float_limit() {
+        x := f64(n) except panic("fits in Float")
+        match t.check(x) {
+          Ok(_) => Ok(x),
+          Err(e) => Err(at_path(path, e)),
+        }
+      } else {
+        Err(at_path(path, f"{n} is too large for a Float"))
+      },
+      _ => Err(at_path(path, f"expected a number, got {stringify(j)}")),
+    },
+    Bool => match j {
+      Boolean(b) => Ok(b),
+      _ => Err(
+        at_path(path, f"expected true or false, got {stringify(j)}"),
+      ),
+    },
+    String => match j {
+      Text(s) => match t.check(s) {
+        Ok(_) => Ok(s),
+        Err(e) => Err(at_path(path, e)),
+      },
+      _ => Err(at_path(path, f"expected a string, got {stringify(j)}")),
+    },
+    Option[Option[y]] => compile_error(
+      f"`{comptime t.written}` can't be JSON: `None` and `Some(None)` would both be `null`",
+    ),
+    Option[y] => match j {
+      Null => Ok(None),
+      _ => Ok(Some(decode_as(y, j, path, keys)!)),
+    },
+    List[y] => match j {
+      Array(js) => {
+        mut out := []
+        mut i := 0
+        for x in js {
+          mut out.push(decode_as(y, x, f"{path}[{i}]", keys)!)
+          i += 1
+        }
+        Ok(out)
+      },
+      _ => Err(at_path(path, f"expected an array, got {stringify(j)}")),
+    },
+    Dict[String, y] => match j {
+      Object(fs) => {
+        mut out := []
+        for p in fs {
+          mut out.push((p.0, decode_as(y, p.1, f"{path}.{p.0}", keys)!))
+        }
+        Ok(dict(out))
+      },
+      _ => Err(at_path(path, f"expected an object, got {stringify(j)}")),
+    },
+    Tuple[a, b] => match j {
+      Array([p, q]) => Ok((
+        decode_as(a, p, f"{path}[0]", keys)!,
+        decode_as(b, q, f"{path}[1]", keys)!,
+      )),
+      _ => Err(at_path(
+        path,
+        f"expected an array of 2 values, got {stringify(j)}",
+      )),
+    },
+    Tuple[a, b, c] => match j {
+      Array([p, q, r]) => Ok((
+        decode_as(a, p, f"{path}[0]", keys)!,
+        decode_as(b, q, f"{path}[1]", keys)!,
+        decode_as(c, r, f"{path}[2]", keys)!,
+      )),
+      _ => Err(at_path(
+        path,
+        f"expected an array of 3 values, got {stringify(j)}",
+      )),
+    },
+    Distinct[y] => Ok(t(decode_as(y, j, path, keys)!)),
+    Union => if comptime t.name == None {
+      check_union(comptime t.members, comptime t.written)
+      comptime for m in t.members {
+        if fits(m, j) {
+          return Ok(decode_as(m, j, path, keys)!)
+        }
+      }
+      Err(
+        at_path(
+          path,
+          f"expected {comptime join(t.members.map(m -> m.written), " or ")}, got {stringify(j)}",
+        ),
+      )
+    } else {
+      t.from_json_at(j, path, keys)
+    },
+    Record | Atom | std.typing.Tuple => t.from_json_at(j, path, keys),
+    Param => t.from_json_at(j, path, keys),
+    _ => compile_error(f"a `{comptime t.written}` can't be JSON"),
+  }
+}
+
+/// Whether `j` can be a value of `t`. For a union, which member it is.
+fn fits(comptime t: Type, j: JsonValue) -> Bool {
+  match comptime t {
+    Int => j is Integer,
+    Float => j is Integer || j is Number,
+    Real => j is Integer || j is Number,
+    Bool => j is Boolean,
+    String => j is Text,
+    Option[y] => j is Null || fits(y, j),
+    List[y] => j is Array,
+    Tuple[_, _] => j is Array,
+    Tuple[_, _, _] => j is Array,
+    Dict[String, y] => j is Object,
+    Distinct[y] => fits(y, j),
+    Choice => match j {
+      Text(s) => contains(comptime t.members.map(m -> m.name or ""), s),
+      _ => false,
+    },
+    Param => true,
+    Record | Atom | std.typing.Tuple => has_type(j, comptime [t.name or ""]),
+    Union => {
+      comptime for m in t.members {
+        if fits(m, j) {
+          return true
+        }
+      }
+      false
+    },
+    _ => false,
+  }
+}
+
+/// Whether `j` is an object whose `"type"` is one of `names`, or for an atom
+/// the bare name.
+fn has_type(j: JsonValue, names: List[String]) -> Bool {
+  match j {
+    Object(fs) => match lookup(fs, "type") {
+      Some(Text(t)) => contains(names, t),
+      _ => false,
+    },
+    Text(s) => contains(names, s),
+    _ => false,
+  }
+}
+
+/// Its default, or `None`, when the key is left out.
+fn field_from(
+  comptime f: Field,
+  fs: List[(String, JsonValue)],
+  path: String,
+  keys: UnknownKeys,
+) -> Result[f.type, String] {
+  key := comptime f.name
+  match lookup(fs, key) {
+    Some(j) => decode_as(f.type, j, f"{path}.{key}", keys),
+    None => match comptime f.type {
+      Option[_] => Ok(None),
+      _ => if comptime f.default is Some {
+        Ok(f.default_value)
+      } else {
+        Err(at_path(path, f"missing field \"{key}\""))
+      },
+    },
+  }
+}
+
+fn object_of(
+  j: JsonValue,
+  path: String,
+  name: String,
+) -> Result[List[(String, JsonValue)], String] {
+  match j {
+    Object(fs) => {
+      match lookup(fs, "type") {
+        None => (),
+        Some(Text(t)) => if t != name {
+          return at_path(path, f"expected a `{name}`, got a `{t}`")
+        },
+        Some(other) => return at_path(
+          path,
+          f"\"type\" should be a string, got {stringify(other)}",
+        ),
+      }
+      fs
+    },
+    _ => at_path(
+      path,
+      f"expected an object (a `{name}`), got {stringify(j)}",
+    ),
+  }
+}
+
+/// The variant an object names in its `"type"`.
+fn tag_of(
+  fs: List[(String, JsonValue)],
+  path: String,
+) -> Result[String, String] {
+  match lookup(fs, "type") {
+    Some(Text(t)) => Ok(t),
+    Some(other) => Err(at_path(
+      path,
+      f"\"type\" should be a string, got {stringify(other)}",
+    )),
+    None => Err(at_path(path, "missing \"type\"")),
+  }
+}
+
+/// Every key is a field's or `"type"`.
+fn known_keys(
+  fs: List[(String, JsonValue)],
+  names: List[String],
+  path: String,
+  keys: UnknownKeys,
+) -> Result[(), String] {
+  if keys == Ignore {
+    return
+  }
+  for p in fs {
+    if p.0 != "type" && !contains(names, p.0) {
+      return at_path(path, f"unknown field \"{p.0}\"")
+    }
+  }
+}
+
+/// A `Real` is a JSON number when a reader of IEEE doubles gets exactly
+/// it back (`Real.fits_double`): `0.1`, `2.5`, a whole number within
+/// -9007199254740991 to 9007199254740991 as an integer, a larger exact
+/// double. Any other (`1/3`,
+/// `1.00000000000000001`, past 1.8 × 10^308) is an error, never rounded.
+/// Read back exactly, from the digits as written.
+impl Json for Real {
+  fn to_json_at(self, path: String) -> Result[JsonValue, String] {
+    if self.den == 1
+      && -9007199254740991 <= self.num
+      && self.num <= 9007199254740991 {
+      Integer(self.num)
+    } else if self.fits_double() {
+      Number(self)
+    } else {
+      at_path(path, f"{self} can't be a JSON number exactly: "
+        + double_problem(self))
+    }
+  }
+
+  fn from_json_at(
+    j: JsonValue,
+    path: String,
+    keys: UnknownKeys,
+  ) -> Result[Self, String] {
+    match j {
+      Integer(n) => Real.from(n),
+      Number(r) => r,
+      _ => at_path(path, f"expected a number, got {stringify(j)}"),
+    }
+  }
+}
+
+/// Why a `Real` isn't one a double gives back (`Real.fits_double`).
+fn double_problem(r: Real) -> String {
+  if !r.has_decimal() {
+    "it has no terminating decimal (round it first)"
+  } else if r.to_float() is None {
+    "it is past a double's range"
+  } else {
+    "a double holds about 17 digits at its size, and this has more (round it first)"
+  }
+}
+
+/// Parses JSON text. Arrays and objects nested deeper than `depth_limit()`
+/// are an error.
+pub fn parse(text: String) -> Result[JsonValue, String] {
+  cs := chars(text)
+  mut i := 0
+  v := read_value(cs, mut i, 0)!
+  skip_space(cs, mut i)
+  if i < len(cs) {
+    return f"at {i}: unexpected `{get(cs, i) or ""}` after the value"
+  }
+  v
+}
+
+/// The value at `i`, inside `depth` arrays and objects.
+fn read_value(
+  cs: List[String],
+  mut i: Int,
+  depth: Int where 0 <= it && it <= depth_limit(),
+) -> Result[JsonValue, String] {
+  skip_space(cs, mut i)
+  c := get(cs, i) or ""
+  if c == "" {
+    return f"at {i}: expected a value, got the end of the text"
+  }
+  if (c == "{" || c == "[") && depth == depth_limit() {
+    return f"at {i}: arrays and objects nested deeper than {depth_limit()}"
+  }
+  if c == "{" {
+    i += 1
+    mut fs := []
+    skip_space(cs, mut i)
+    if get(cs, i) or "" == "}" {
+      i += 1
+      return Object(fs)
+    }
+    loop {
+      skip_space(cs, mut i)
+      if get(cs, i) or "" != "\"" {
+        return f"at {i}: expected a key (a string)"
+      }
+      k := read_string(cs, mut i)!
+      skip_space(cs, mut i)
+      if get(cs, i) or "" != ":" {
+        return f"at {i}: expected `:` after the key"
+      }
+      i += 1
+      v := read_value(cs, mut i, depth + 1)!
+      mut fs.push((k, v))
+      skip_space(cs, mut i)
+      d := get(cs, i) or ""
+      i += 1
+      if d == "}" {
+        return Object(fs)
+      }
+      if d != "," {
+        return f"at {i - 1}: expected `,` or `}}` in an object"
+      }
+    }
+  }
+  if c == "[" {
+    i += 1
+    mut xs := []
+    skip_space(cs, mut i)
+    if get(cs, i) or "" == "]" {
+      i += 1
+      return Array(xs)
+    }
+    loop {
+      mut xs.push(read_value(cs, mut i, depth + 1)!)
+      skip_space(cs, mut i)
+      d := get(cs, i) or ""
+      i += 1
+      if d == "]" {
+        return Array(xs)
+      }
+      if d != "," {
+        return f"at {i - 1}: expected `,` or `]` in an array"
+      }
+    }
+  }
+  if c == "\"" {
+    return Text(read_string(cs, mut i)!)
+  }
+  if word(cs, i, "true") {
+    i += 4
+    return Boolean(true)
+  }
+  if word(cs, i, "false") {
+    i += 5
+    return Boolean(false)
+  }
+  if word(cs, i, "null") {
+    i += 4
+    return Null
+  }
+  read_number(cs, mut i)
+}
+
+/// How deeply `parse` reads arrays and objects inside each other: 512.
+pub fn depth_limit() -> Int where it == 512 {
+  512
+}
+
+fn skip_space(cs: List[String], mut i: Int) {
+  while i < len(cs)
+    && contains([" ", "\n", chr(13), "\t"], get(cs, i) or "") {
+    i += 1
+  }
+}
+
+/// Reads a string literal from its opening quote.
+fn read_string(cs: List[String], mut i: Int) -> Result[String, String] {
+  start := i
+  i += 1
+  mut out := ""
+  while i < len(cs) {
+    c := get(cs, i) or ""
+    i += 1
+    if c == "\"" {
+      return Ok(out)
+    }
+    if c == "\\" {
+      e := get(cs, i) or ""
+      i += 1
+      if e == "n" {
+        out += "\n"
+      } else if e == "t" {
+        out += "\t"
+      } else if e == "r" {
+        out += "\r"
+      } else if e == "b" {
+        out += chr(8)
+      } else if e == "f" {
+        out += chr(12)
+      } else if e == "u" {
+        mut code := hex4(cs, i)!
+        i += 4
+        // a surrogate pair: two escapes for one character
+        if 55296 <= code
+          && code < 56320
+          && get(cs, i) or "" == "\\"
+          && get(cs, i + 1) or "" == "u" {
+          low := hex4(cs, i + 2)!
+          if 56320 <= low && low < 57344 {
+            code = 65536 + (code - 55296) * 1024 + (low - 56320)
+            i += 6
+          }
+        }
+        // `hex4` gives 0 to 65535, never past the last code point
+        if code < 0 || code > 1114111 {
+          return Err(f"at {i - 6}: `\\u` escape that is no character")
+        }
+        if 55296 <= code && code < 57344 {
+          return Err(
+            f"at {i - 6}: a lone surrogate (\\u{join(cs[i - 4..i], "")})",
+          )
+        }
+        out += chr(code)
+      } else if e == "\"" || e == "\\" || e == "/" {
+        out += e
+      } else {
+        return Err(f"at {i - 2}: unknown escape `\\{e}`")
+      }
+    } else if len(c.code_points()) == 1 && ord(c) < 32 {
+      return Err(
+        f"at {i - 1}: a control character in a string (write it as an escape)",
+      )
+    } else {
+      out += c
+    }
+  }
+  Err(f"at {start}: the string isn't closed")
+}
+
+fn hex4(cs: List[String], i: Int) -> Result[Int, String] {
+  mut n := 0
+  for k in 0..4 {
+    d := index_of("0123456789abcdef", to_lower(get(cs, i + k) or "")) or {
+      -1
+    }
+    if d < 0 || get(cs, i + k) or "" == "" {
+      return f"at {i}: `\\u` needs four hex digits"
+    }
+    n = n * 16 + d
+  }
+  n
+}
+
+fn word(cs: List[String], i: Int, w: String) -> Bool {
+  join(cs[i..i + len(w.code_points())], "") == w
+}
+
+fn read_number(cs: List[String], mut i: Int) -> Result[JsonValue, String] {
+  start := i
+  while i < len(cs)
+    && contains(chars("-+0123456789.eE"), get(cs, i) or "") {
+    i += 1
+  }
+  text := join(cs[start..i], "")
+  if text == "" {
+    return f"at {start}: unexpected `{get(cs, start) or ""}`"
+  }
+  if start < 0 || start > len(cs) || json_number_end(cs, start) != i {
+    return f"at {start}: `{text}` is not a number"
+  }
+  whole := !contains(text, ".")
+    && !contains(text, "e")
+    && !contains(text, "E")
+  if whole {
+    match parse_int(text) {
+      Some(n) => if -9007199254740991 <= n && n <= 9007199254740991 {
+        return Integer(n)
+      } else {
+        return f"at {start}: {text} is beyond ±(2^53 - 1), the integers a JSON number holds exactly"
+      },
+      None => return f"at {start}: `{text}` is not a number",
+    }
+  }
+  match Real.parse(text) {
+    Some(x) => Number(x),
+    None => f"at {start}: `{text}` is not a number",
+  }
+}
+
+/// The end of the JSON number starting at `i` (RFC 8259: an optional `-`,
+/// `0` or digits not starting with `0`, an optional `.` and digits, an
+/// optional `e` or `E`, sign and digits), or `i` when no number starts there.
+fn json_number_end(cs: List[String], i: Int where 0 <= it) -> Int
+  requires i <= len(cs)
+  ensures i <= it && it <= len(cs)
+  ensures it > i ==> cs[i] == "-" || json_digit(cs[i])
+  ensures it > i ==> json_digit(cs[it - 1]) {
+  s := if i < len(cs) && cs[i] == "-" {
+    i + 1
+  } else {
+    i
+  }
+  w := whole_end(cs, s)
+  if w == s {
+    return i
+  }
+  f := part_end(cs, w, ".")
+  if f < 0 {
+    return i
+  }
+  e := exponent_end(cs, f)
+  if e < 0 {
+    i
+  } else {
+    e
+  }
+}
+
+/// `0` to `9`.
+fn json_digit(c: String) -> Bool {
+  c == "0"
+    || c == "1"
+    || c == "2"
+    || c == "3"
+    || c == "4"
+    || c == "5"
+    || c == "6"
+    || c == "7"
+    || c == "8"
+    || c == "9"
+}
+
+/// The end of `0`, or of digits not starting with `0`, from `i`: `i` if
+/// neither.
+fn whole_end(cs: List[String], i: Int where 0 <= it) -> Int
+  requires i <= len(cs)
+  ensures i <= it && it <= len(cs)
+  ensures it > i ==> json_digit(cs[i]) && json_digit(cs[it - 1])
+  ensures it > i + 1 ==> cs[i] != "0" {
+  if i < len(cs) && cs[i] == "0" {
+    i + 1
+  } else {
+    digits_end(cs, i)
+  }
+}
+
+/// Where the digits from `i` end.
+fn digits_end(cs: List[String], i: Int where 0 <= it) -> Int
+  requires i <= len(cs)
+  ensures i <= it && it <= len(cs)
+  ensures it > i ==> json_digit(cs[it - 1]) && json_digit(cs[i]) {
+  mut k := i
+  while k < len(cs) && json_digit(cs[k])
+    invariant i <= k && k <= len(cs)
+    invariant k > i ==> json_digit(cs[k - 1]) && json_digit(cs[i]) {
+    k += 1
+  }
+  k
+}
+
+/// The end of `mark` and digits at `i`: `i` without `mark`, -1 when no digit
+/// follows it.
+fn part_end(cs: List[String], i: Int where 0 <= it, mark: String) -> Int
+  requires i <= len(cs)
+  ensures it == -1 || i <= it && it <= len(cs)
+  ensures it > i ==> json_digit(cs[it - 1]) {
+  if i < len(cs) && cs[i] == mark {
+    j := digits_end(cs, i + 1)
+    if j == i + 1 {
+      -1
+    } else {
+      j
+    }
+  } else {
+    i
+  }
+}
+
+/// The end of an exponent at `i` (`e` or `E`, a sign, digits): `i` without
+/// one, -1 when no digit follows.
+fn exponent_end(cs: List[String], i: Int where 0 <= it) -> Int
+  requires i <= len(cs)
+  ensures it == -1 || i <= it && it <= len(cs)
+  ensures it > i ==> json_digit(cs[it - 1]) {
+  if i < len(cs) && (cs[i] == "e" || cs[i] == "E") {
+    s := if i + 1 < len(cs) && (cs[i + 1] == "+" || cs[i + 1] == "-") {
+      i + 2
+    } else {
+      i + 1
+    }
+    j := digits_end(cs, s)
+    if j == s {
+      -1
+    } else {
+      j
+    }
+  } else {
+    i
+  }
+}

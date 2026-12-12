@@ -1,0 +1,517 @@
+use std.fs.Files
+use std.process.Process
+use syntax.tree.{Module, Definition, ModulePath}
+use syntax.program.{Package, PackageModule, Report, Located, Unplaced}
+use print.settings.{Settings, default_settings}
+use package.planning.{Change, plan_trees}
+use backend.llvm.link.program_path
+use storage.store.PackageFiles
+use backend.build_tests_llvm
+use backend.lower.LoweredTest
+use std.process.stopped_at_its_limit
+use verification.obligation.{
+  FailedCheck,
+  AssertFailed,
+  EnsuresFailed,
+  ResultFailed,
+  RequiresFailed,
+  ArgumentFailed,
+  DivisorFailed,
+  NotTied,
+}
+use verification.fuzz.cases.{Driver, driver}
+
+/// A function to fuzz: its key and its name in reports, where it is, and whether it is an extern.
+pub type Target = {
+  pub key: String, // // Fuzzing's runs (SPEC.md 8.2): a package's open functions built as tests on generated values, and what each run found.
+  pub name: String,
+  pub module: ModulePath,
+  pub definition: Definition,
+  pub foreign: Bool,
+}
+
+/// How a target's fuzzing ended: every case ran with no failure, a case failed, or it was not run.
+pub type Ending =
+  | RanClean
+  | CaseFailed
+  | NotFuzzed
+
+/// What fuzzing found for a target, and the line that says so; for a failed case, the call that failed and the check it stopped at.
+pub type Found = {
+  pub key: String,
+  pub ending: Ending,
+  pub line: String,
+  pub case: String,
+  pub failed: FailedCheck,
+}
+
+/// How a run of a test ended: its exit code and what it printed, or that it was stopped at its time limit.
+type Ran =
+  | Ended { code: Int, said: String }
+  | Stopped
+
+/// A finding that names no failed check.
+fn finding(key: String, ending: Ending, line: String) -> Found {
+  Found { key, ending, line, case: "", failed: NotTied }
+}
+
+/// What is between the last ` [` of a line and the `]` it ends with, and the line before it; `None` for a line that does not end so.
+fn tag_of(_line: String) -> (String, String)? {
+  if !_line.ends_with("]") {
+    return None
+  }
+  parts := _line.split(" [")
+  if parts.len() < 2 {
+    return None
+  }
+  last := parts.last() or ""
+  before := join(parts: parts.take(parts.len().to_int() - 1), separator: " [")
+  (before, last.slice(from: 0, to: last.byte_len() - 1))
+}
+
+/// The call a noted site names, when it is the site of a call that entered `routine`: the calling function's key and the call's node (`lower.call_site`).
+fn site_of(_site, routine: String) -> (String, usize)? {
+  if !_site.ends_with(" " + routine) {
+    return None
+  }
+  call := _site.slice(from: 0, to: _site.byte_len() - routine.byte_len() - 1)
+  parts := call.split(" call ")
+  if parts.len() != 2 {
+    return None
+  }
+  node := parsed_node(parts.get(1) or "")?
+  (parts.get(0) or "", node)
+}
+
+/// A node's index written in decimal.
+fn parsed_node(_text: String) -> usize? {
+  number := _text.parse_int()?
+  match usize(number) {
+    Ok(index) => index,
+    Err(_) => None,
+  }
+}
+
+/// The check a failed run stopped at, from what the run printed (the tags a build for fuzzing ends its checks' messages with, and the site a call noted): `NotTied` when no line says.
+pub fn failed_check(_said: String) -> FailedCheck {
+  mut site := ""
+  for line in _said.split("\n") {
+    if line.starts_with("site ") {
+      site = line.slice(from: 5, to: line.byte_len())
+    }
+  }
+  if _said.contains("panic: a division by zero") {
+    parts := site.split(" divisor ")
+    if parts.len() == 2 {
+      match parsed_node(parts.get(1) or "") {
+        Some(node) => {
+          return DivisorFailed { definition: parts.get(0) or "", node }
+        },
+        None => (),
+      }
+    }
+  }
+  for line in _said.split("\n") {
+    (message, tag) := tag_of(line) or continue
+    if tag.starts_with("entry ") {
+      routine := tag.slice(from: 6, to: tag.byte_len())
+      (definition, node) := site_of(site, routine) or continue
+      if message.contains("a `requires` of ") {
+        return RequiresFailed { definition, node }
+      }
+      if message.contains(
+        "a value is outside its refined type: an argument of ",
+      ) {
+        return ArgumentFailed { definition, node }
+      }
+    } else if tag.ends_with(" ensures") {
+      return EnsuresFailed {
+        definition: tag.slice(from: 0, to: tag.byte_len() - 8),
+      }
+    } else if tag.ends_with(" result") {
+      return ResultFailed {
+        definition: tag.slice(from: 0, to: tag.byte_len() - 7),
+      }
+    } else {
+      parts := tag.split(" assert ")
+      if parts.len() == 2 {
+        match parsed_node(parts.get(1) or "") {
+          Some(node) => {
+            return AssertFailed { definition: parts.get(0) or "", node }
+          },
+          None => (),
+        }
+      }
+    }
+  }
+  NotTied
+}
+
+/// A run that prints no tag is tied to no check.
+law untagged_is_not_tied(said: String)
+  requires !said.contains("]")
+  holds failed_check(said) is NotTied
+
+/// What a failed run printed, without the lines that only tie it to a check, and without the tags.
+fn shown_failure(_said: String) -> String {
+  mut lines: []String = []
+  for line in _said.trimmed().split("\n") {
+    if line.starts_with("site ") {
+      continue
+    }
+    match tag_of(line) {
+      Some((message, tag)) => if tag.starts_with("entry ")
+        || tag.ends_with(" ensures")
+        || tag.ends_with(" result")
+        || tag.contains(" assert ") {
+        mut lines.push(message)
+      } else {
+        mut lines.push(line)
+      },
+      None => mut lines.push(line),
+    }
+  }
+  join(parts: lines, separator: "\n  ")
+}
+
+/// A target with the tests made for it; `tied` when the module built with them names each definition by the key `verify` knows it by, so that a failed check's tag is a line's.
+type Prepared = { target: Target, driver: Driver, tied: Bool }
+
+/// Whether every definition of a module has its id and name in another form of it.
+fn keeps_keys(before, after: Module) -> Bool {
+  before.names.items().all(item -> after.names.get(item.0) == Some(item.1))
+}
+
+/// The line a refusal names in the text given (`<input>`); 0 for any other.
+fn refused_line(_report: Report) -> usize {
+  match _report {
+    Located { file, line, column, message, .. } => if file == "<input>" {
+      line
+    } else {
+      0
+    },
+    Unplaced { message } => 0,
+  }
+}
+
+/// The tests of each, one after another, and the line each one's start at.
+fn joined(_prepared: []Prepared) -> (String, []Int) {
+  mut text := ""
+  mut starts: []Int = []
+  mut line: usize = 1
+  for each in _prepared {
+    mut starts.push(line.to_int())
+    text = text + each.driver.text + "\n"
+    line += each.driver.text.split("\n").len()
+  }
+  (text, starts)
+}
+
+/// Which of the tests a refusal's line falls in: the last that starts at or before it, or -1.
+fn refused_at(starts: []Int, line: usize) -> Int {
+  mut found := -1
+  mut at := 0
+  for start in starts {
+    if line.to_int() >= start && line > 0 {
+      found = at
+    }
+    at += 1
+  }
+  found
+}
+
+/// A module with the tests of the targets in it, and those targets; a target whose tests the checker refuses is left out and said so.
+fn with_tests(
+  files: PackageFiles,
+  dependencies: []Package,
+  member: PackageModule,
+  prepared: []Prepared,
+  mut ready: []Prepared,
+  mut found: []Found,
+) -> PackageModule {
+  mut waiting := prepared
+  mut tries := 0
+  while waiting.len() > 0 && tries < 8 {
+    (text, starts) := joined(waiting)
+    match plan_trees(
+      files,
+      changes: [Change { module: member.path, text, removals: [] }],
+      earlier: [member],
+      dependencies,
+      seed: "",
+    ) {
+      Ok(planned) => {
+        for stored in planned.modules {
+          if stored.path == member.path {
+            tied := keeps_keys(before: member.module, after: stored.module)
+            for each in waiting {
+              mut ready.push(Prepared { ...each, tied })
+            }
+            return PackageModule { ...member, module: stored.module }
+          }
+        }
+        return member
+      },
+      Err(messages) => {
+        mut refused: Set[Int] = Set {}
+        for message in messages {
+          at := refused_at(starts, line: refused_line(message))
+          if at >= 0 {
+            mut refused.insert(at)
+          }
+        }
+        reason: String = (messages.get(0) or Unplaced { message: "" }).text()
+        mut left: []Prepared = []
+        mut at := 0
+        for each in waiting {
+          if refused.len() == 0 || refused.contains(at) {
+            mut found.push(
+              finding(
+                key: each.target.key,
+                ending: NotFuzzed,
+                line: f"{each.target.name}: not fuzzed: its cases were refused: {reason}",
+              ),
+            )
+          } else {
+            mut left.push(each)
+          }
+          at += 1
+        }
+        waiting = left
+      },
+    }
+    tries += 1
+  }
+  for each in waiting {
+    mut found.push(
+      finding(
+        key: each.target.key,
+        ending: NotFuzzed,
+        line: f"{each.target.name}: not fuzzed: its cases were refused",
+      ),
+    )
+  }
+  member
+}
+
+/// The position of the test with this name in its module, or None.
+fn position_of(tests: []LoweredTest, name: String) -> usize? {
+  mut at: usize = 0
+  for test_ in tests {
+    if test_.name == name || test_.name.ends_with("." + name) {
+      return at
+    }
+    at += 1
+  }
+  None
+}
+
+/// Runs the test at a position for at most `limit` milliseconds.
+fn ran(
+  output: String,
+  found: usize?,
+  limit: Int where it > 0,
+  cap process: Process,
+) -> Ran {
+  position := found or {
+    return Ended { code: 1, said: "the test was not built" }
+  }
+  match process.run_within(
+    program: program_path(output),
+    arguments: [position.text()],
+    input: "",
+    milliseconds: limit,
+  ) {
+    Ok(finished) => Ended {
+      code: finished.code,
+      said: finished.output + finished.errors,
+    },
+    Err(problem) => if stopped_at_its_limit(problem) {
+      Stopped
+    } else {
+      Ended { code: 1, said: problem.message }
+    },
+  }
+}
+
+/// Fuzzes the targets, which are in the last package (kept in `files`): each one's cases are generated from `seed`, added to its module as tests, built once with every check located (linking `libraries`, with `task_stack` as a program's), and run. A target is `RanClean` when its `runs` cases ran with no failure and at least one met its `requires`. The cases together, then a case alone, run for at most `limit` milliseconds: a target with a case stopped there is `NotFuzzed`.
+pub fn fuzz(
+  packages: []Package,
+  files: PackageFiles,
+  targets: []Target,
+  runs: Int where it > 0,
+  seed: Int,
+  limit: Int where it > 0,
+  runtime: String,
+  task_stack: Int = 0,
+  libraries: []String = [],
+  cap disk: Files,
+  cap process: Process,
+) -> []Found {
+  mut found: []Found = []
+  own := packages.last() or { return found }
+  dependencies: []Package = packages.take(packages.len().to_int() - 1)
+  settings := Settings {
+    ...default_settings(),
+    short_option: false,
+    short_list: false,
+    short_result: false,
+  }
+  mut prepared: []Prepared = []
+  for target in targets {
+    for module in own.modules {
+      if module.path == target.module {
+        match driver(
+          module,
+          program: packages,
+          settings,
+          definition: target.definition,
+          foreign: target.foreign,
+          runs,
+          seed,
+        ) {
+          Ok(made) => mut prepared.push(
+            Prepared { target, driver: made, tied: false },
+          ),
+          Err(reason) => mut found.push(
+            finding(
+              key: target.key,
+              ending: NotFuzzed,
+              line: f"{target.name}: not fuzzed: {reason}",
+            ),
+          ),
+        }
+      }
+    }
+  }
+  mut ready: []Prepared = []
+  mut modules: []PackageModule = []
+  for member in own.modules {
+    mut here: []Prepared = []
+    for each in prepared {
+      if each.target.module == member.path {
+        mut here.push(each)
+      }
+    }
+    if here.len() == 0 {
+      mut modules.push(member)
+    } else {
+      mut modules.push(
+        with_tests(
+          files,
+          dependencies,
+          member,
+          prepared: here,
+          mut ready,
+          mut found,
+        ),
+      )
+    }
+  }
+  if ready.len() == 0 {
+    return found
+  }
+  output := files.folder + "/.strata/fuzz"
+  built := match disk.make_folder(files.folder + "/.strata") {
+    Ok(_) => build_tests_llvm(
+      packages: dependencies + [Package { name: own.name, modules }],
+      filter: "fuzzed_",
+      integration_: false,
+      runtime_path: runtime,
+      output,
+      located: true,
+      task_stack,
+      libraries,
+      cap disk,
+      cap process,
+    ),
+    Err(problem) => Err([Unplaced { message: problem.message }]),
+  }
+  tests := built except messages {
+    reason: String = (messages.get(0) or Unplaced { message: "" }).text()
+    for each in ready {
+      mut found.push(
+        finding(
+          key: each.target.key,
+          ending: NotFuzzed,
+          line: f"{each.target.name}: not fuzzed: its cases were not built: {reason}",
+        ),
+      )
+    }
+    return found
+  }
+  for each in ready {
+    prefix := "fuzzed_" + each.driver.name
+    together := ran(
+      output,
+      found: position_of(tests, name: prefix + "_run"),
+      limit,
+      cap process,
+    )
+    clean := match together {
+      Ended { code, .. } => code == 0,
+      Stopped => false,
+    }
+    if clean {
+      mut found.push(
+        finding(
+          key: each.target.key,
+          ending: RanClean,
+          line: f"{each.target.name}: fuzzed: {runs} cases from seed {seed}, no failure",
+        ),
+      )
+      continue
+    }
+    mut settled := false
+    mut number := 0
+    for case in each.driver.cases {
+      if !settled {
+        match ran(
+          output,
+          found: position_of(tests, name: f"{prefix}_at_{number}"),
+          limit,
+          cap process,
+        ) {
+          Ended { code, said } => if code != 0 {
+            settled = true
+            mut found.push(Found {
+              key: each.target.key,
+              ending: CaseFailed,
+              line: f"{each.target.name}: failed on a generated value (case {number + 1} of {runs}, seed {seed}): {case}\n  "
+                + shown_failure(said),
+              case,
+              failed: if each.tied {
+                failed_check(said)
+              } else {
+                NotTied
+              },
+            })
+          },
+          Stopped => {
+            settled = true
+            mut found.push(
+              finding(
+                key: each.target.key,
+                ending: NotFuzzed,
+                line: f"{each.target.name}: not fuzzed: a case ran longer than {limit} ms (case {number + 1} of {runs}, seed {seed}): {case}",
+              ),
+            )
+          },
+        }
+      }
+      number += 1
+    }
+    if !settled {
+      mut found.push(finding(
+        key: each.target.key,
+        ending: NotFuzzed,
+        line: if together is Stopped {
+          f"{each.target.name}: not fuzzed: its {runs} cases together ran longer than {limit} ms"
+        } else {
+          f"{each.target.name}: not fuzzed: none of {runs} generated cases met its `requires`"
+        },
+      ))
+    }
+  }
+  found
+}

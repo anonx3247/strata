@@ -1,0 +1,747 @@
+// std.unicode: sets of code points, Unicode properties, simple case folding and grapheme clusters (Unicode 16.0.0).
+// A set of code points is a `List[(Int, Int)]` of inclusive ranges, sorted, neither overlapping nor touching.
+
+use std.unicode_tables
+
+/// A string's graphemes as an iterator: `s.graphemes()`.
+pub trait GraphemeText {
+  fn graphemes(self) -> Graphemes
+}
+
+/// An iterator over a string's extended grapheme clusters (UAX #29), each as
+/// a string, from `s.graphemes()`.
+/// `pending` is the code point that ended the last cluster and starts the
+/// next.
+pub type Graphemes = { points: CodePoints, pending: Option[Int] }
+
+/// Every code point in exactly one of `a` and `b`.
+pub fn symmetric_difference(
+  a: List[(Int, Int)],
+  b: List[(Int, Int)],
+) -> List[(Int, Int)] {
+  difference(union(a, b), intersect(a, b))
+}
+
+/// Every code point in `a` but not in `b`.
+pub fn difference(a: List[(Int, Int)], b: List[(Int, Int)]) -> List[(Int, Int)] {
+  if len(a) == 0 || len(b) == 0 {
+    return a
+  }
+  mut out := []
+  mut i := 0
+  mut j := 0
+  while i < len(a) && j < len(b) {
+    if nth(b, j).1 < nth(a, i).0 {
+      j += 1
+      continue
+    }
+    if nth(a, i).1 < nth(b, j).0 {
+      mut out.push(nth(a, i))
+      i += 1
+      continue
+    }
+    mut r := nth(a, i)
+    mut gone := false
+    while j < len(b) && max(r.0, nth(b, j).0) <= min(r.1, nth(b, j).1) {
+      old := r
+      o := nth(b, j)
+      if o.0 <= r.0 && r.1 <= o.1 {
+        gone = true
+        break
+      }
+      below := o.0 > r.0
+      above := o.1 < r.1
+      if below && above {
+        mut out.push(range_of(r.0, previous_code(o.0)))
+        r = range_of(next_code(o.1), r.1)
+      } else if below {
+        r = range_of(r.0, previous_code(o.0))
+      } else {
+        r = range_of(next_code(o.1), r.1)
+      }
+      if o.1 > old.1 {
+        break
+      }
+      j += 1
+    }
+    if !gone {
+      mut out.push(r)
+    }
+    i += 1
+  }
+  while i < len(a) {
+    mut out.push(nth(a, i))
+    i += 1
+  }
+  out
+}
+
+/// The `i`th range, or the empty `(0, -1)` past the end.
+fn nth(rs: List[(Int, Int)], i: Int) -> (Int, Int) {
+  get(rs, i) or (0, -1)
+}
+
+/// A range from two ends in either order.
+fn range_of(a: Int, b: Int) -> (Int, Int) {
+  if a <= b {
+    (a, b)
+  } else {
+    (b, a)
+  }
+}
+
+/// The code point before `c`, skipping the surrogates.
+pub fn previous_code(c: Int) -> Int {
+  if c == 57344 {
+    55295
+  } else {
+    c - 1
+  }
+}
+
+/// The code point after `c`, skipping the surrogates U+D800 to U+DFFF. So no
+/// set operation starts or ends a range on a surrogate.
+pub fn next_code(c: Int) -> Int {
+  if c == 55295 {
+    57344
+  } else {
+    c + 1
+  }
+}
+
+/// Every code point in `a` or `b`.
+pub fn union(a: List[(Int, Int)], b: List[(Int, Int)]) -> List[(Int, Int)] {
+  if len(b) == 0 || a == b {
+    return a
+  }
+  canonical(a + b)
+}
+
+/// Sorts any ranges and merges those that overlap or touch.
+pub fn canonical(rs: List[(Int, Int)]) -> List[(Int, Int)] {
+  if len(rs) < 2 {
+    return rs
+  }
+  sorted := rs.sorted()
+  mut out := []
+  mut cur := sorted[0]
+  for r in sorted[1..] {
+    if max(cur.0, r.0) <= min(cur.1, r.1) + 1 {
+      cur = (min(cur.0, r.0), max(cur.1, r.1))
+    } else {
+      mut out.push(cur)
+      cur = r
+    }
+  }
+  out + [cur]
+}
+
+/// Every code point in both `a` and `b`.
+pub fn intersect(a: List[(Int, Int)], b: List[(Int, Int)]) -> List[(Int, Int)] {
+  if len(a) == 0 || len(b) == 0 {
+    return []
+  }
+  mut out := []
+  mut i := 0
+  mut j := 0
+  while i < len(a) && j < len(b) {
+    lo := max(nth(a, i).0, nth(b, j).0)
+    hi := min(nth(a, i).1, nth(b, j).1)
+    if lo <= hi {
+      mut out.push((lo, hi))
+    }
+    if nth(a, i).1 < nth(b, j).1 {
+      i += 1
+    } else {
+      j += 1
+    }
+  }
+  out
+}
+
+/// Simple case folding: each code point that has others in its case class,
+/// with those others, in order.
+pub fn case_folding() -> List[(Int, List[Int])] {
+  zip(
+    unicode_tables.folding_keys(),
+    unicode_tables.folding_others(),
+  )
+}
+
+/// Whether the code point `c` has other characters in its case class.
+pub fn has_case_folding(c: Int) -> Bool {
+  keys := unicode_tables.folding_keys()
+  i := first_at_least(keys, c)
+  get(keys, i) or -1 == c
+}
+
+/// The index of the first of the sorted `keys` that is `c` or more.
+fn first_at_least(keys: List[Int], c: Int) -> Int {
+  mut lo := 0
+  mut hi := len(keys)
+  while lo < hi {
+    mid := (lo + hi) / 2
+    if get(keys, mid) or c < c {
+      lo = mid + 1
+    } else {
+      hi = mid
+    }
+  }
+  lo
+}
+
+/// `a` closed under simple case folding: every code point in `a`, and every
+/// other code point of the same case class.
+pub fn case_fold(a: List[(Int, Int)]) -> List[(Int, Int)] {
+  if len(a) == 0 {
+    return a
+  }
+  keys := unicode_tables.folding_keys()
+  others := unicode_tables.folding_others()
+  mut extra := []
+  for r in a {
+    mut i := first_at_least(keys, r.0)
+    while i < len(keys) && get(keys, i) or { r.1 + 1 } <= r.1 {
+      for o in get(others, i) or [] {
+        mut extra.push((o, o))
+      }
+      i += 1
+    }
+  }
+  canonical(a + extra)
+}
+
+/// `a` closed under ASCII case folding, `a`-`z` with `A`-`Z`.
+pub fn ascii_case_fold(a: List[(Int, Int)]) -> List[(Int, Int)] {
+  mut extra := []
+  for r in a {
+    lo := max(r.0, 97)
+    hi := min(r.1, 122)
+    if lo <= hi {
+      mut extra.push((lo - 32, hi - 32))
+    }
+    ulo := max(r.0, 65)
+    uhi := min(r.1, 90)
+    if ulo <= uhi {
+      mut extra.push((ulo + 32, uhi + 32))
+    }
+  }
+  canonical(a + extra)
+}
+
+/// `\w`: word characters. Alphabetic, marks, Nd, Pc and Join_Control.
+pub fn perl_word() -> List[(Int, Int)] {
+  comptime decode(unicode_tables.perl_word())
+}
+
+/// Reads a table of std.unicode_tables. Each range is two numbers: the gap
+/// since the previous range's end + 1, then its length - 1.
+pub fn decode(table: String) -> List[(Int, Int)] {
+  if table == "" {
+    return []
+  }
+  mut out := []
+  mut prev := -1
+  mut start := 0
+  mut first := true
+  for s in split(table, " ") {
+    n := parse_int(s) or 0
+    if first {
+      start = prev + 1 + n
+    } else {
+      prev = start + n
+      mut out.push((start, prev))
+    }
+    first = !first
+  }
+  out
+}
+
+/// Whether `c` is White_Space, as Rust's `char::is_whitespace`.
+pub fn is_white_space(c: Int) -> Bool {
+  if c < 128 {
+    return c == 32 || 9 <= c && c <= 13
+  }
+  contains_bound(
+    comptime flat(decode(unicode_tables.perl_space())),
+    c,
+  )
+}
+
+/// Whether the code point `c` is in the ranges `bounds` holds, written as
+/// `flat` writes them.
+pub fn contains_bound(bounds: List[Int], c: Int) -> Bool {
+  mut lo := 0
+  mut hi := len(bounds) / 2
+  start_hi := hi
+  while lo < hi
+    invariant hi <= start_hi
+    invariant lo >= 0 {
+    mid := (lo + hi) / 2
+    if c < bounds[2 * mid] {
+      hi = mid
+    } else if c > bounds[2 * mid + 1] {
+      lo = mid + 1
+    } else {
+      return true
+    }
+  }
+  false
+}
+
+/// The ranges of `a` one after the other: `[lo, hi, lo, hi, …]`, as
+/// `contains_bound` reads them.
+pub fn flat(a: List[(Int, Int)]) -> List[Int] {
+  mut out := []
+  for r in a {
+    mut out.push(r.0)
+    mut out.push(r.1)
+  }
+  out
+}
+
+/// `\s`: White_Space.
+pub fn perl_space() -> List[(Int, Int)] {
+  comptime decode(unicode_tables.perl_space())
+}
+
+/// Whether `c` is Alphabetic or a number, as Rust's `char::is_alphanumeric`.
+pub fn is_alphanumeric(c: Int) -> Bool {
+  if c < 128 {
+    return is_alphabetic(c) || 48 <= c && c <= 57
+  }
+  is_alphabetic(c)
+    || contains_bound(
+      comptime flat(decode(unicode_tables.general_category("Number") or "")),
+      c,
+    )
+}
+
+/// Whether `c` is Alphabetic, as Rust's `char::is_alphabetic`.
+pub fn is_alphabetic(c: Int) -> Bool {
+  if c < 128 {
+    return 65 <= c && c <= 90 || 97 <= c && c <= 122
+  }
+  contains_bound(
+    comptime flat(decode(unicode_tables.bool_property("Alphabetic") or "")),
+    c,
+  )
+}
+
+fn general_category(canon: String) -> Result[List[(Int, Int)], String] {
+  if canon == "Decimal_Number" {
+    return perl_digit()
+  }
+  if canon == "ASCII" {
+    return Ok([(0, 127)])
+  }
+  if canon == "Any" {
+    return Ok([(0, max_code())])
+  }
+  if canon == "Assigned" {
+    return negate(general_category("Unassigned")!)
+  }
+  match unicode_tables.general_category(canon) {
+    Some(t) => canonical(decode(t)),
+    None => f"unknown general category `{canon}`",
+  }
+}
+
+/// `\d`: decimal digits, the general category Nd.
+pub fn perl_digit() -> List[(Int, Int)] {
+  comptime decode(unicode_tables.perl_digit())
+}
+
+/// The largest code point.
+pub fn max_code() -> Int where it == 1114111 {
+  1114111
+}
+
+/// Every code point not in `a`.
+pub fn negate(a: List[(Int, Int)]) -> List[(Int, Int)] {
+  if len(a) == 0 {
+    return [(0, max_code())]
+  }
+  mut out := []
+  if a[0].0 > 0 {
+    mut out.push(range_of(0, previous_code(a[0].0)))
+  }
+  for i in 1..len(a) {
+    mut out.push(range_of(next_code(a[i - 1].1), previous_code(a[i].0)))
+  }
+  last := a[len(a) - 1].1
+  if last < max_code() {
+    mut out.push(range_of(next_code(last), max_code()))
+  }
+  out
+}
+
+/// The code points of `\p{name}`, matched loosely (`normalize`).
+/// `name` is a binary property (`Alphabetic`), a general category (`L`,
+/// `Letter`, `Lu`), a script (`Greek`), `Any`, `ASCII` or `Assigned`.
+pub fn property(name: String) -> Result[List[(Int, Int)], String] {
+  norm := normalize(name)
+  if norm != "cf" && norm != "sc" && norm != "lc" {
+    match unicode_tables.property_name(norm) {
+      Some(canon) => return binary_property(canon),
+      None => (),
+    }
+  }
+  match general_category_name(norm) {
+    Some(canon) => return general_category(canon),
+    None => (),
+  }
+  match unicode_tables.property_value("Script", norm) {
+    Some(canon) => return script(canon),
+    None => (),
+  }
+  f"unknown Unicode property `{name}`"
+}
+
+/// A property or value name for UAX #44 loose matching: lower case, without a
+/// leading `is`, spaces, `_` or `-`.
+pub fn normalize(name: String) -> String {
+  cs := chars(name)
+  has_is := len(cs) >= 2
+    && (cs[0] == "i" || cs[0] == "I")
+    && (cs[1] == "s" || cs[1] == "S")
+  start := if has_is {
+    2
+  } else {
+    0
+  }
+  mut out := ""
+  for c in cs[start..] {
+    out += loose_char(c)
+  }
+  if has_is && out == "c" {
+    "isc"
+  } else {
+    out
+  }
+}
+
+/// One character of a name matched loosely: an ASCII capital in lower case,
+/// nothing for a space, `_` or `-`, any other character itself.
+fn loose_char(c: String where len(chars(it)) == 1) -> String
+  ensures ord(c) >= 128 ==> it == c {
+  n := ord(c)
+  if n == 32 || n == 95 || n == 45 {
+    ""
+  } else if 65 <= n && n <= 90 {
+    chr(n + 32)
+  } else {
+    c
+  }
+}
+
+fn binary_property(canon: String) -> Result[List[(Int, Int)], String] {
+  if canon == "Decimal_Number" {
+    return perl_digit()
+  }
+  if canon == "White_Space" {
+    return perl_space()
+  }
+  match unicode_tables.bool_property(canon) {
+    Some(t) => canonical(decode(t)),
+    None => f"`{canon}` is not a binary Unicode property",
+  }
+}
+
+fn general_category_name(norm: String) -> Option[String] {
+  if norm == "any" {
+    "Any"
+  } else if norm == "assigned" {
+    "Assigned"
+  } else if norm == "ascii" {
+    "ASCII"
+  } else {
+    unicode_tables.property_value("General_Category", norm)
+  }
+}
+
+/// The code points of `\p{name=value}`.
+/// `name` is a general category, a script, script extensions, an age, or a
+/// grapheme cluster, word or sentence break property.
+/// An age includes every code point assigned by that version.
+pub fn property_value(
+  name: String,
+  value: String,
+) -> Result[List[(Int, Int)], String] {
+  norm := normalize(value)
+  canon := unicode_tables.property_name(normalize(name)) or {
+    return f"unknown Unicode property `{name}`"
+  }
+  unknown := f"unknown value `{value}` of the Unicode property `{name}`"
+  if canon == "General_Category" {
+    return general_category(
+      general_category_name(norm) or { return unknown },
+    )
+  }
+  if canon == "Script" {
+    return script(unicode_tables.property_value("Script", norm) or {
+      return unknown
+    })
+  }
+  v := unicode_tables.property_value(canon, norm) or { return unknown }
+  if canon == "Age" {
+    mut out := []
+    for age in ages() {
+      out = union(out, decode(unicode_tables.age(age) or ""))
+      if age == v {
+        return out
+      }
+    }
+    return unknown
+  }
+  table := if canon == "Script_Extensions" {
+    unicode_tables.script_extension(v)
+  } else if canon == "Grapheme_Cluster_Break" {
+    unicode_tables.grapheme_cluster_break(v)
+  } else if canon == "Sentence_Break" {
+    unicode_tables.sentence_break(v)
+  } else if canon == "Word_Break" {
+    unicode_tables.word_break(v)
+  } else {
+    return f"the Unicode property `{name}` has no classes"
+  }
+  match table {
+    Some(t) => canonical(decode(t)),
+    None => unknown,
+  }
+}
+
+fn script(canon: String) -> Result[List[(Int, Int)], String] {
+  match unicode_tables.script(canon) {
+    Some(t) => canonical(decode(t)),
+    None => f"unknown script `{canon}`",
+  }
+}
+
+/// Oldest first, as the age tables name them.
+fn ages() -> List[String] {
+  [
+    "V1_1",
+    "V2_0",
+    "V2_1",
+    "V3_0",
+    "V3_1",
+    "V3_2",
+    "V4_0",
+    "V4_1",
+    "V5_0",
+    "V5_1",
+    "V5_2",
+    "V6_0",
+    "V6_1",
+    "V6_2",
+    "V6_3",
+    "V7_0",
+    "V8_0",
+    "V9_0",
+    "V10_0",
+    "V11_0",
+    "V12_0",
+    "V12_1",
+    "V13_0",
+    "V14_0",
+    "V15_0",
+    "V15_1",
+    "V16_0",
+  ]
+}
+
+impl Iterator[String] for Graphemes {
+  fn next(mut self) -> Option[String] {
+    first := self.pending or { mut self.points.next()? }
+    self.pending = None
+    table := comptime grapheme_breaks()
+    pictographic := comptime decode(
+      unicode_tables.bool_property("Extended_Pictographic") or "",
+    )
+    mut out := scalar_text(first)
+    mut prev := break_kind(table, first)
+    // GB11: an Extended_Pictographic, then Extends, then the ZWJ before here
+    mut emoji := contains_code(pictographic, first)
+    mut emoji_zwj := false
+    // GB12/13: how many regional indicators in a row end here
+    mut indicators := if prev == 6 {
+      1
+    } else {
+      0
+    }
+    // GB9c: a consonant, then Extends and Linkers. 2 once a Linker was seen, 1 before.
+    consonants := comptime decode(unicode_tables.indic_conjunct_break("Consonant") or "")
+    linkers := comptime decode(unicode_tables.indic_conjunct_break("Linker") or "")
+    extends := comptime decode(unicode_tables.indic_conjunct_break("Extend") or "")
+    mut conjunct := if contains_code(consonants, first) {
+      1
+    } else {
+      0
+    }
+    loop {
+      match mut self.points.next() {
+        None => {
+          break
+        },
+        Some(c) => {
+          kind := break_kind(table, c)
+          pict := contains_code(pictographic, c)
+          consonant := contains_code(consonants, c)
+          stays := if conjunct == 2 && consonant {
+            true
+          } else if prev == 5 && pict && emoji_zwj {
+            true
+          } else if prev == 6 && kind == 6 {
+            indicators % 2 == 1
+          } else {
+            joined(prev, kind)
+          }
+          if !stays {
+            self.pending = Some(c)
+            break
+          }
+          out += scalar_text(c)
+          emoji_zwj = kind == 5 && emoji
+          emoji = pict || emoji && kind == 4
+          indicators = if kind == 6 {
+            indicators + 1
+          } else {
+            0
+          }
+          conjunct = if consonant {
+            1
+          } else if conjunct > 0 && contains_code(linkers, c) {
+            2
+          } else if conjunct > 0 && contains_code(extends, c) {
+            conjunct
+          } else {
+            0
+          }
+          prev = kind
+        },
+      }
+    }
+    out
+  }
+}
+
+/// Every range of code points whose Grapheme_Cluster_Break isn't `Other`, in
+/// order, as `(first, last, kind)`.
+pub fn grapheme_breaks() -> List[(Int, Int, Int)] {
+  mut all := []
+  for (name, kind) in break_kinds() {
+    for (a, b) in decode(unicode_tables.grapheme_cluster_break(name) or "") {
+      mut all.push((a, b, kind))
+    }
+  }
+  all.sorted_by(r -> r.0)
+}
+
+/// The Grapheme_Cluster_Break values the rules tell apart, numbered, with
+/// `Other` as 0. The kinds in `grapheme_breaks`.
+fn break_kinds() -> List[(String, Int)] {
+  [
+    ("CR", 1),
+    ("LF", 2),
+    ("Control", 3),
+    ("Extend", 4),
+    ("ZWJ", 5),
+    ("Regional_Indicator", 6),
+    ("Prepend", 7),
+    ("SpacingMark", 8),
+    ("L", 9),
+    ("V", 10),
+    ("T", 11),
+    ("LV", 12),
+    ("LVT", 13),
+  ]
+}
+
+/// The text of code point `c`, or U+FFFD for a number that isn't a Unicode
+/// scalar value. Only a `Graphemes` made by hand can hold one.
+fn scalar_text(c: Int) -> String {
+  if 0 <= c && c <= 1114111 && (c < 55296 || c > 57343) {
+    chr(c)
+  } else {
+    chr(65533)
+  }
+}
+
+/// 0 for `Other`.
+fn break_kind(table: List[(Int, Int, Int)], c: Int) -> Int {
+  mut lo := 0
+  mut hi := len(table)
+  while lo < hi {
+    mid := (lo + hi) / 2
+    (a, b, k) := get(table, mid) or (0, -1, 0)
+    if c < a {
+      hi = mid
+    } else if c > b {
+      lo = mid + 1
+    } else {
+      return k
+    }
+  }
+  0
+}
+
+/// Whether the code point `c` is in `a`.
+pub fn contains_code(a: List[(Int, Int)], c: Int) -> Bool {
+  mut lo := 0
+  mut hi := len(a)
+  while lo < hi {
+    mid := (lo + hi) / 2
+    if c < nth(a, mid).0 {
+      hi = mid
+    } else if c > nth(a, mid).1 {
+      lo = mid + 1
+    } else {
+      return true
+    }
+  }
+  false
+}
+
+/// Whether UAX #29 forbids a break between kinds `prev` and `next`: rules GB3
+/// to GB9b.
+/// GB9c, GB11 and GB12/13 look further back and are in `Graphemes.next`.
+fn joined(prev: Int, next: Int) -> Bool {
+  if prev == 1 && next == 2 {
+    return true
+  }
+  if prev == 1
+    || prev == 2
+    || prev == 3
+    || next == 1
+    || next == 2
+    || next == 3 {
+    return false
+  }
+  if prev == 9 && (next == 9 || next == 10 || next == 12 || next == 13) {
+    return true
+  }
+  if (prev == 12 || prev == 10) && (next == 10 || next == 11) {
+    return true
+  }
+  if (prev == 13 || prev == 11) && next == 11 {
+    return true
+  }
+  next == 4 || next == 5 || next == 8 || prev == 7
+}
+
+impl FiniteIterator[String] for Graphemes {
+  fn len(self) -> Natural {
+    mut n: Natural = 0
+    for _ in self {
+      n += 1
+    }
+    n
+  }
+}
+
+impl GraphemeText for String {
+  fn graphemes(self) -> Graphemes {
+    Graphemes { points: self.code_points(), pending: None }
+  }
+}

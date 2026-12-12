@@ -1,0 +1,131 @@
+// std.python: calls to Python functions declared `extern python "module" fn …`.
+// A module wraps them in a capability, so a signature shows what code can reach Python.
+
+from std.json use Json, JsonValue, Text, Array, Object, parse, stringify
+
+from std.typing use setting
+
+/// Why a call of a Python function failed.
+/// - Values cross as JSON through the derived `Json` trait. The result is
+/// read with the declared type's `from_json`, refinements checked.
+/// - A function declared to return `Result[(), PythonError]` may return
+/// anything.
+/// - Calls go to one Python worker process, started on the first call and
+/// kept for the run. It runs `python3` from `PATH`, or `[python] executable`
+/// in strata.toml.
+/// - Modules are found in the package's folder and the folders of `[python]
+/// path`, before Python's own path.
+/// - Calls from several tasks take turns on the worker.
+/// - What the Python code prints goes to standard error. Standard output
+/// holds the replies.
+/// - `verify` never runs a Python function. Its contracts are checked when it
+/// runs.
+pub type PythonError =
+  /// The function raised an exception, or couldn't be found (`ImportError`, `AttributeError`).
+  /// `exception` is the type's name, such as `ValueError`.
+  | Raised { exception: String, message: String, traceback: String }
+  /// The worker couldn't start (no `python3`) or ended while answering. The next call starts a new one.
+  | WorkerFailed { message: String }
+  /// The result isn't the declared type. `message` is std.json's.
+  | BadReply { message: String }
+  /// An argument has no JSON form, such as an integer beyond 2^53.
+  | NotEncodable { message: String }
+
+/// Called by the code `desugar` makes for an `extern python` call.
+fn argument[T: Json](x: T) -> Result[JsonValue, String] {
+  x.to_json()
+}
+
+/// `args` are the arguments as JSON, or why one has none.
+fn call(
+  module: String,
+  function: String,
+  args: List[Result[JsonValue, String]],
+) -> Result[JsonValue, PythonError] {
+  mut values := []
+  for a in args {
+    match a {
+      Ok(j) => mut values.push(j),
+      Err(m) => return NotEncodable {
+        message: "an argument of `" + function + "`: " + m,
+      },
+    }
+  }
+  request := stringify(Object([
+    ("module", Text(module)),
+    ("function", Text(function)),
+    ("args", Array(values)),
+  ]))
+  python := setting("python.executable") or "python3"
+  path := setting("python.path") or ""
+  reply_of(python_worker_call(python, path, request))
+}
+
+/// Reads the worker's reply line. One of:
+/// - `{"ok": value}`
+/// - `{"error": {"type", "message", "traceback"}}` for an exception
+/// - `{"unencodable": message}` for a result with no JSON form
+/// - `{"failed": message}` from the runtime, when the worker failed
+fn reply_of(line: String) -> Result[JsonValue, PythonError] {
+  match parse(line) {
+    Ok(Object([(k, v)])) => if k == "ok" {
+      v
+    } else {
+      match (k, v) {
+        ("error", Object(e)) => Raised {
+          exception: text_at(e, "type"),
+          message: text_at(e, "message"),
+          traceback: text_at(e, "traceback"),
+        },
+        ("unencodable", Text(m)) => BadReply { message: "the result has no JSON form: " + m },
+        ("failed", Text(m)) => WorkerFailed { message: m },
+        _ => BadReply {
+          message: "an unknown reply from the worker: " + line,
+        },
+      }
+    },
+    Ok(_) => BadReply {
+      message: "an unknown reply from the worker: " + line,
+    },
+    // An integer beyond 2^53 also fails here.
+    Err(m) => BadReply { message: "the result can't be read: " + m },
+  }
+}
+
+/// `""` if `key` is missing.
+fn text_at(fs: List[(String, JsonValue)], key: String) -> String {
+  match fs.find(p -> p.0 == key) {
+    Some((_, Text(s))) => s,
+    _ => "",
+  }
+}
+
+/// Sends one request to the worker in runtime.c, starting it if there is
+/// none.
+/// Returns its reply line, or `{"failed": message}`.
+extern c fn python_worker_call(python: String, path: String, request: String) -> String
+  blocking
+
+/// Checks refinements too, a refined alias's included (`Natural`).
+fn decoded[T: Json](
+  r: Result[JsonValue, PythonError],
+) -> Result[T, PythonError] {
+  match r {
+    Ok(j) => match T.from_json(j) {
+      Ok(v) => match T.check(v) {
+        Ok(_) => Ok(v),
+        Err(m) => BadReply { message: m },
+      },
+      Err(m) => BadReply { message: m },
+    },
+    Err(e) => e,
+  }
+}
+
+/// For a call declared to return `()`: accepts any result.
+fn finished(r: Result[JsonValue, PythonError]) -> Result[(), PythonError] {
+  match r {
+    Ok(_) => (),
+    Err(e) => e,
+  }
+}

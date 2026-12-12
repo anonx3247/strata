@@ -1,3 +1,0 @@
-fault (Ensures): postcondition of `f` violated: ensures it > x (it = 2)
-
---- exit 101

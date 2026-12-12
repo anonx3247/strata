@@ -1,0 +1,170 @@
+// std.term: text styled for a terminal with ANSI escape codes.
+// A paint from `console.paint(stream)` is on only for a terminal. Off, it returns text unchanged.
+
+/// Standard output or standard error.
+pub type Stream =
+  | Output
+  | Errors
+
+/// Styles text with ANSI escape codes when `on`.
+pub type Paint = { on: Bool }
+
+/// Where `plain` is: in shown text, after an `ESC`, in an `ESC [` sequence,
+/// in an `ESC ]` one, or after an `ESC` inside that.
+type EscapeState =
+  | Shown
+  | Escape
+  | Control
+  | Command
+  | CommandEscape
+
+/// A paint: on (escape codes) or off (text as it is).
+pub fn paint(on: Bool) -> Paint {
+  Paint { on }
+}
+
+/// Whether to color a stream. On when `FORCE_COLOR` is set.
+/// Otherwise on for a terminal with `NO_COLOR` unset and `TERM` not `dumb`.
+pub fn colors_for(
+  terminal: Bool,
+  no_color: Option[String],
+  force_color: Option[String],
+  term: Option[String],
+) -> Bool {
+  if force_color or "" != "" {
+    return true
+  }
+  terminal && no_color or "" == "" && term != Some("dumb")
+}
+
+/// `text` without its escape codes, as a terminal shows it: `ESC [` up to a
+/// final character from `@` to `~` (a colour), `ESC ]` up to a BEL or `ESC \`
+/// (a hyperlink, a title), and `ESC` with the characters from space to `/`
+/// after it and the one after those.
+pub fn plain(text: String) -> String {
+  mut out := ""
+  mut state := Shown
+  for c in chars(text) {
+    (next, kept) := escape_step(state, c)
+    state = next
+    out += kept
+  }
+  out
+}
+
+/// `plain`'s state after `c`, and what of `c` is shown.
+fn escape_step(
+  state: EscapeState,
+  c: String where len(chars(it)) == 1,
+) -> (EscapeState, String)
+  ensures state is Shown && ord(c) != 27 ==> it.0 is Shown && it.1 == c
+  ensures !(state is Shown) || ord(c) == 27 ==> it.1 == ""
+  ensures state is Command && ord(c) != 7 && ord(c) != 27 ==> it.0 is Command {
+  n := ord(c)
+  match state {
+    Shown => if n == 27 {
+      (Escape, "")
+    } else {
+      (Shown, c)
+    },
+    Escape | CommandEscape => if state is CommandEscape && n == 92 {
+      (Shown, "")
+    } else if n == 91 {
+      (Control, "")
+    } else if n == 93 {
+      (Command, "")
+    } else if 32 <= n && n <= 47 {
+      (Escape, "")
+    } else {
+      (Shown, "")
+    },
+    Control => if 64 <= n && n <= 126 {
+      (Shown, "")
+    } else {
+      (Control, "")
+    },
+    Command => if n == 7 {
+      (Shown, "")
+    } else if n == 27 {
+      (CommandEscape, "")
+    } else {
+      (Command, "")
+    },
+  }
+}
+
+impl Paint {
+  fn bold(self, text: String) -> String {
+    styled(self, "1", text)
+  }
+
+  fn dim(self, text: String) -> String {
+    styled(self, "2", text)
+  }
+
+  fn italic(self, text: String) -> String {
+    styled(self, "3", text)
+  }
+
+  fn underline(self, text: String) -> String {
+    styled(self, "4", text)
+  }
+
+  fn red(self, text: String) -> String {
+    styled(self, "31", text)
+  }
+
+  fn green(self, text: String) -> String {
+    styled(self, "32", text)
+  }
+
+  fn yellow(self, text: String) -> String {
+    styled(self, "33", text)
+  }
+
+  fn blue(self, text: String) -> String {
+    styled(self, "34", text)
+  }
+
+  fn magenta(self, text: String) -> String {
+    styled(self, "35", text)
+  }
+
+  fn cyan(self, text: String) -> String {
+    styled(self, "36", text)
+  }
+
+  fn gray(self, text: String) -> String {
+    styled(self, "90", text)
+  }
+}
+
+/// `text` wrapped in the escape code `code` (`1` bold, `31` red, …) and a
+/// reset. Unchanged when the paint is off.
+pub fn styled(p: Paint, code: String, text: String) -> String {
+  if p.on {
+    chr(27) + "[" + code + "m" + text + chr(27) + "[0m"
+  } else {
+    text
+  }
+}
+
+test "a paint that is off leaves text alone" {
+  assert paint(false).red("x") == "x"
+  assert paint(true).red("x") == chr(27) + "[31mx" + chr(27) + "[0m"
+  assert plain(paint(true).bold(paint(true).green("ok"))) == "ok"
+  assert plain(chr(27)
+    + "]8;;https://example.com/é"
+    + chr(27)
+    + "\link"
+    + chr(27)
+    + "]8;;"
+    + chr(7)
+    + "!") == "link!"
+  assert plain("é" + chr(27) + "[1;31mx" + chr(27) + "(B") == "éx"
+  assert colors_for(true, None, None, Some("xterm"))
+  assert !colors_for(true, Some("1"), None, None)
+  assert !colors_for(false, None, None, None)
+  assert colors_for(false, Some("1"), Some("1"), None)
+  assert !colors_for(true, None, None, Some("dumb"))
+}

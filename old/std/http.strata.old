@@ -1,0 +1,1288 @@
+// std.http: HTTP/1.1 requests and responses, a client (`send`, `fetch`, TLS for `https://`) and a server (`serve`, a `Router`), over any `std.net.Stream`.
+// A handler is a function `(Request) -> Response`, which tests call directly; the wire functions take a `Stream`, so tests pass a mock connection.
+
+from std.json use Json, stringify
+
+from std.net use Net, Stream, NetError, Listener, Port, TcpStream, Closed,
+  Broken
+
+from std.utf8 use decode, decode_range
+
+from std.time use Clock, Duration, ms, seconds
+
+// ---- routes ----
+
+/// A path whose segments may be names: `/users/:id`.
+pub type Pattern = String
+  where matches(it, "/[-a-zA-Z0-9_.~:/]*")
+
+/// Routes, tried in the order they were added. Dispatch is a linear scan.
+pub type Router = { routes: List[Route] }
+
+/// Only `Router.on` makes one, after checking the method and the pattern.
+pub type Route = { method: String, pattern: String, handler: (Request) -> Response }
+
+/// A request as the server read it (`read_request`), handed to a handler.
+pub type Request = {
+  method: Method,
+  /// The path without the query, as sent: percent escapes stay
+  /// (`/files/a%2Fb`), so a `/` inside a part is told apart from one
+  /// between parts. `Router` decodes each part after splitting.
+  path: String,
+  /// The decoded query parameters: `?sort=year` is `{"sort": "year"}`.
+  query: Dict[String, String],
+  /// Header names are lowercase. Read them with `header` or `header_values`.
+  headers: List[(String, String)],
+  /// The body as UTF-8 text.
+  body: String,
+  /// The path parts its route named (`:id` in `/users/:id`), decoded, set by `Router.handle`.
+  params: Dict[String, String],
+}
+
+/// An HTTP method in capitals: `GET`, `POST`, ….
+pub type Method = String
+  where matches(it, "GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS")
+
+/// A response. The server refuses header values that hold line breaks.
+pub type Response = {
+  status: Status,
+  headers: List[(String, String)],
+  body: String,
+}
+
+/// An HTTP status code.
+pub type Status = Int
+  where 100 <= it && it <= 599
+
+// ---- HTTP/1.1 on the wire ----
+
+/// Why an HTTP exchange failed: the network's error, a message that isn't
+/// the HTTP/1.1 this module reads, or a URL it can't use.
+pub type HttpError = NetError | BadMessage | BadUrl
+
+/// What arrived isn't HTTP/1.1 as this module reads it, or passes a limit.
+pub type BadMessage = { message: String }
+
+/// A URL `send` can't use.
+pub type BadUrl = { url: String, message: String }
+
+/// A URL split for a request: `https://api.example.com:8443/v1/x?y=1` is
+/// TLS to `api.example.com` on 8443, asking for `/v1/x?y=1`.
+pub type Url = { tls: Bool, host: String, port: Port, target: String }
+
+// ---- responses read as they arrive ----
+
+/// A response whose body is still arriving: its status and headers, and the
+/// body to read from the open connection. Made by `open`.
+pub type Streaming = { status: Status, headers: List[(String, String)], body: Body }
+
+/// A response's body read from its connection as it arrives, by
+/// `content-length`, by chunks, or up to the end of the stream. Close it
+/// when done (`Body.close`).
+pub type Body = {
+  conn: TcpStream,
+  chunked: Bool,
+  /// Bytes left: of the `content-length`, or of the current chunk. -1: up
+  /// to the end of the stream.
+  left: Int,
+  /// Bytes read from the connection; those before `start` were given out.
+  pending: List[Int] = [],
+  /// Where the bytes not yet given out start in `pending`.
+  start: Natural = 0,
+  /// `pending` holds no `\n` from `start` up to here.
+  scanned: Natural = 0,
+  ended: Bool = false,
+}
+
+/// How a message's body is delimited.
+type Framing =
+  | Chunked
+  | Length(Natural)
+  | ToEnd
+
+/// How long `serve` waits on a connection, and how many connections it
+/// keeps open.
+pub type ServerLimits = {
+  /// Connections open at once. More wait in the listener's backlog.
+  connections: Positive,
+  /// The longest wait for the next request on a connection, read whole.
+  read: Duration,
+  /// The longest wait to send a response.
+  write: Duration,
+}
+
+/// A `GET` request for `path` with no query, headers or body, for tests.
+pub fn get_request(path: String) -> Request {
+  Request {
+    method: "GET",
+    path,
+    query: Dict {},
+    headers: [],
+    body: "",
+    params: Dict {},
+  }
+}
+
+/// 200 with an HTML page, such as `std.web.document` makes.
+pub fn ok_html(body: String) -> Response {
+  respond(200, "text/html; charset=utf-8", body)
+}
+
+/// A response with this status, content type and body.
+pub fn respond(status: Status, content_type: String, body: String) -> Response {
+  Response {
+    status,
+    headers: [("content-type", content_type)],
+    body,
+  }
+}
+
+/// 200 with plain text.
+pub fn ok_text(body: String) -> Response {
+  respond(200, "text/plain; charset=utf-8", body)
+}
+
+/// 200 with `value` as JSON.
+/// 500 with the message when it has no JSON form, such as an integer beyond
+/// what a JSON number holds exactly.
+pub fn ok_json[T: Json](value: T) -> Response {
+  match value.to_json() {
+    Ok(j) => respond(200, "application/json", stringify(j)),
+    Err(e) => respond(500, "text/plain; charset=utf-8", e),
+  }
+}
+
+/// 303: the browser goes to `location` with a `GET`. Used after a form is
+/// posted, so reloading doesn't post it again.
+pub fn redirect(location: String) -> Response {
+  Response {
+    status: 303,
+    headers: [("location", location)],
+    body: "",
+  }
+}
+
+/// `GET url`.
+pub fn fetch(net: Net, url: String) -> Result[Response, HttpError] {
+  send(net, "GET", url, [], "")
+}
+
+/// Sends a request and reads the response, on a connection of its own
+/// (TLS for `https://`), closed after. Sends `content-length`, `host` and
+/// `connection: close` besides `headers`.
+pub fn send(
+  net: Net,
+  method: Method,
+  url: String,
+  headers: List[(String, String)],
+  body: String,
+) -> Result[Response, HttpError] {
+  u := parse_url(url)!
+  mut conn := if u.tls {
+    net.connect_tls(u.host, u.port)!
+  } else {
+    net.connect(u.host, u.port)!
+  }
+  host := if u.port == 80 || u.port == 443 {
+    u.host
+  } else {
+    f"{u.host}:{u.port}"
+  }
+  r := exchange(mut conn, method, host, u.target, headers, body)
+  mut conn.close()
+  r
+}
+
+/// `http://` or `https://`, a host, maybe `:port`, then the target (`/`
+/// when there is none). A host or target holding a space, a control
+/// character or a byte past ASCII is an error: it would break the request
+/// line or the `host` header.
+pub fn parse_url(url: String) -> Result[Url, BadUrl] {
+  (tls, rest) := if starts_with(url, "https://") {
+    (true, byte_slice(url, 8, byte_len(url)))
+  } else if starts_with(url, "http://") {
+    (false, byte_slice(url, 7, byte_len(url)))
+  } else {
+    return BadUrl {
+      url,
+      message: "it starts with neither http:// nor https://",
+    }
+  }
+  (authority, target) := match index_of(rest, "/") {
+    Some(i) => (byte_slice(rest, 0, i), byte_slice(rest, i, byte_len(rest))),
+    None => (rest, "/"),
+  }
+  default_port := if tls {
+    443
+  } else {
+    80
+  }
+  (host, port_text) := match index_of(authority, ":") {
+    Some(i) => (
+      byte_slice(authority, 0, i),
+      byte_slice(authority, i + 1, byte_len(authority)),
+    ),
+    None => (authority, f"{default_port}"),
+  }
+  port := parse_int(port_text) or 0
+  if port < 1 || port > 65535 {
+    return BadUrl {
+      url,
+      message: "the port isn't a number from 1 to 65535",
+    }
+  }
+  if host == "" {
+    return BadUrl { url, message: "it has no host" }
+  }
+  if !visible(host) || !visible(target) {
+    return BadUrl {
+      url,
+      message: "it holds a space, a control character or a byte past ASCII (percent-encode it)",
+    }
+  }
+  Url { tls, host, port, target }
+}
+
+/// Whether `s` is printable ASCII without spaces, and not empty: what a
+/// request line's target and the `host` header may hold.
+pub fn visible(s: String) -> Bool {
+  if s == "" {
+    return false
+  }
+  for i in 0..byte_len(s) {
+    c := byte_at(s, i)
+    if c < 33 || c > 126 {
+      return false
+    }
+  }
+  true
+}
+
+/// Writes a request on `conn` and reads its response: any `Stream`, so a
+/// test passes a mock. The request asks the server to close after.
+pub fn exchange(
+  mut conn: Stream,
+  method: Method,
+  host: String,
+  target: String,
+  headers: List[(String, String)],
+  body: String,
+) -> Result[Response, HttpError] {
+  send_text(
+    mut conn,
+    request_head(method, host, target, headers, body)! + body,
+  )!
+  read_response(mut conn, method)
+}
+
+fn send_text(mut conn: Stream, text: String) -> Result[(), HttpError] {
+  mut conn.write(text)
+}
+
+/// A request's line and headers, with `host`, `content-length` and
+/// `connection: close`. A host or target that isn't `visible`, or a header
+/// holding a line break, is an error.
+fn request_head(
+  method: Method,
+  host: String,
+  target: String,
+  headers: List[(String, String)],
+  body: String,
+) -> Result[String, HttpError]
+  ensures match it {
+    Ok(_) => visible(host) && visible(target),
+    Err(_) => true,
+  } {
+  if !visible(host) || !visible(target) {
+    return BadMessage {
+      message: f"a host or target holding a space, a control character or a byte past ASCII: {host} {target}",
+    }
+  }
+  mut head := f"{method} {target} HTTP/1.1{crlf()}host: {host}{crlf()}"
+  for (k, v) in headers {
+    if contains(k, "\n")
+      || contains(v, "\n")
+      || contains(k, chr(13))
+      || contains(v, chr(13)) {
+      return BadMessage { message: f"the header `{k}` holds a line break" }
+    }
+    head += f"{k}: {v}{crlf()}"
+  }
+  head
+    + f"content-length: {byte_len(body)}{crlf()}connection: close{crlf()}{crlf()}"
+}
+
+/// `\r\n`, which ends HTTP's lines.
+fn crlf() -> String {
+  chr(13) + "\n"
+}
+
+/// A response as the server sent it to a `method` request: the status
+/// line, the headers (lowercase names, each as it came), the body by
+/// `content-length`, chunks, or up to the end of the stream. A response to
+/// `HEAD`, a 1xx, 204 or 304 has no body.
+pub fn read_response(
+  mut conn: Stream,
+  method: Method,
+) -> Result[Response, HttpError] {
+  (status, headers) := read_head(mut conn)!
+  body := if !has_body(method, status) {
+    ""
+  } else {
+    read_body(mut conn, headers, true)!
+  }
+  Response { status, headers, body }
+}
+
+/// A response's status line and headers.
+fn read_head(
+  mut conn: Stream,
+) -> Result[(Status, List[(String, String)]), HttpError] {
+  line := next_line(mut conn)! or {
+    return BadMessage {
+      message: "the connection closed before a response",
+    }
+  }
+  parts := split(line, " ")
+  if len(parts) < 2 || !starts_with(parts[0], "HTTP/1.") {
+    return BadMessage { message: f"not a status line: {line}" }
+  }
+  status := parse_int(parts[1]) or 0
+  if status < 100 || status > 599 {
+    return BadMessage { message: f"not a status line: {line}" }
+  }
+  headers := read_headers(mut conn)!
+  (status, headers)
+}
+
+/// The stream's operations with HTTP's error type and limits.
+fn next_line(mut conn: Stream) -> Result[Option[String], HttpError] {
+  mut conn.read_line(line_limit())
+}
+
+/// The longest request or status line and header line read: 16 KB.
+pub fn line_limit() -> Natural {
+  16384
+}
+
+/// Header lines up to the empty line, each kept.
+fn read_headers(mut conn: Stream) -> Result[List[(String, String)], HttpError] {
+  mut headers: List[(String, String)] = []
+  loop {
+    line := next_line(mut conn)! or {
+      return BadMessage {
+        message: "the connection closed inside the headers",
+      }
+    }
+    if line == "" {
+      break
+    }
+    if len(headers) >= 200 {
+      return BadMessage { message: "more than 200 headers" }
+    }
+    headers = with_header_line(headers, line)!
+  }
+  headers
+}
+
+/// `headers`, then the field of the header line `line`: its name
+/// lowercase, its value trimmed.
+fn with_header_line(
+  headers: List[(String, String)],
+  line: String,
+) -> Result[List[(String, String)], BadMessage]
+  ensures match it {
+    Ok(hs) => len(hs) == len(headers) + 1 && hs[..len(headers)] == headers,
+    Err(_) => true,
+  } {
+  match index_of(line, ":") {
+    Some(i) => headers
+      + [(
+        to_lower(trim(byte_slice(line, 0, i))),
+        trim(byte_slice(line, i + 1, byte_len(line))),
+      )],
+    None => BadMessage { message: f"not a header: {line}" },
+  }
+}
+
+/// Whether a response with `status` to a `method` request has a body
+/// (RFC 9112 6.3).
+fn has_body(method: Method, status: Status) -> Bool {
+  method != "HEAD"
+    && status >= 200
+    && status != 204
+    && status != 304
+}
+
+/// The body the headers announce. Without `content-length` or chunks, a
+/// response's body runs to the end of the stream and a request has none.
+fn read_body(
+  mut conn: Stream,
+  headers: List[(String, String)],
+  to_end: Bool,
+) -> Result[String, HttpError] {
+  match framing(headers, to_end)! {
+    Chunked => read_chunks(mut conn),
+    Length(n) => if n > body_limit() {
+      BadMessage { message: f"a body over {body_limit()} bytes" }
+    } else {
+      Ok(exact(mut conn, n)!)
+    },
+    ToEnd => read_to_end(mut conn),
+  }
+}
+
+/// The framing the headers announce (RFC 9112 6.3).
+/// - Both `transfer-encoding` and `content-length` is an error: the two
+/// could be read as different bodies (request smuggling).
+/// - A `transfer-encoding` whose last coding isn't `chunked` runs to the
+/// end of the stream in a response, and is an error in a request.
+/// - A `content-length` given twice is an error, unless as one number.
+/// - With neither, a response runs to the end and a request has no body.
+fn framing(
+  headers: List[(String, String)],
+  to_end: Bool,
+) -> Result[Framing, BadMessage]
+  ensures match it {
+    Ok(_) => header(headers, "transfer-encoding") == None
+      || header(headers, "content-length") == None,
+    Err(_) => true,
+  } {
+  match (
+    header(headers, "transfer-encoding"),
+    header(headers, "content-length"),
+  ) {
+    (Some(_), Some(_)) => BadMessage {
+      message: "both transfer-encoding and content-length",
+    },
+    (Some(codings), None) => {
+      parts := split(codings, ",")
+      if len(parts) > 0
+        && to_lower(trim(parts[len(parts) - 1])) == "chunked" {
+        Chunked
+      } else if to_end {
+        ToEnd
+      } else {
+        BadMessage {
+          message: f"a transfer-encoding that doesn't end in chunked: {codings}",
+        }
+      }
+    },
+    (None, Some(text)) => match parse_int(text) {
+      Some(n) => if n < 0 {
+        BadMessage { message: "a negative content-length" }
+      } else {
+        Length(n)
+      },
+      None => BadMessage {
+        message: f"a content-length that isn't a number: {text}",
+      },
+    },
+    (None, None) => if to_end {
+      ToEnd
+    } else {
+      Length(0)
+    },
+  }
+}
+
+/// The header `name`, in any case: its values joined by `, ` when it is
+/// given more than once (RFC 9110 5.3). `None` when it isn't there. A
+/// `set-cookie` can't be joined so: read it with `header_values`.
+pub fn header(headers: List[(String, String)], name: String) -> Option[String] {
+  values := header_values(headers, name)
+  if values == [] {
+    None
+  } else {
+    join(values, ", ")
+  }
+}
+
+/// The values of the header `name`, in any case, in order.
+pub fn header_values(
+  headers: List[(String, String)],
+  name: String,
+) -> List[String] {
+  wanted := to_lower(name)
+  mut out := []
+  for (k, v) in headers {
+    if to_lower(k) == wanted {
+      mut out.push(v)
+    }
+  }
+  out
+}
+
+/// Chunks (`transfer-encoding: chunked`): each a hexadecimal size, then
+/// that many bytes, up to a chunk of size 0 and its trailer. A chunk may
+/// end inside a character, so the bytes are joined, then read as UTF-8.
+fn read_chunks(mut conn: Stream) -> Result[String, HttpError] {
+  mut bytes: List[Int] = []
+  loop {
+    line := next_line(mut conn)! or {
+      return BadMessage {
+        message: "the connection closed inside the chunks",
+      }
+    }
+    size_text := trim(match index_of(line, ";") {
+      Some(i) => byte_slice(line, 0, i),
+      None => line,
+    })
+    n := parse_hex(size_text) or {
+      return BadMessage { message: f"not a chunk size: {line}" }
+    }
+    if n == 0 {
+      break
+    }
+    if len(bytes) + n > body_limit() {
+      return BadMessage { message: f"a body over {body_limit()} bytes" }
+    }
+    for b in exact_bytes(mut conn, n)! {
+      mut bytes.push(b.to_int())
+    }
+    // the chunk's own line end
+    _ := next_line(mut conn)!
+  }
+  // the trailer, up to its empty line
+  _ := read_headers(mut conn)!
+  match decode(bytes) {
+    Some(text) => Ok(text),
+    None => Err(BadMessage { message: "a body that isn't UTF-8" }),
+  }
+}
+
+/// A hexadecimal number: `1a` is 26. `None` for anything else, or more
+/// than 15 digits.
+fn parse_hex(s: String) -> Option[Natural] {
+  if s == "" || byte_len(s) > 15 {
+    return None
+  }
+  mut n := 0
+  for i in 0..byte_len(s) {
+    c := byte_at(s, i)
+    d := if 48 <= c && c <= 57 {
+      c - 48
+    } else if 97 <= c && c <= 102 {
+      c - 87
+    } else if 65 <= c && c <= 70 {
+      c - 55
+    } else {
+      return None
+    }
+    n = n * 16 + d
+  }
+  if n >= 0 {
+    n
+  } else {
+    None
+  }
+}
+
+/// The largest body read: 64 MB.
+pub fn body_limit() -> Natural {
+  67108864
+}
+
+fn exact_bytes(mut conn: Stream, n: Natural) -> Result[List[U8], HttpError] {
+  mut conn.read_exact_bytes(n)
+}
+
+fn exact(mut conn: Stream, n: Natural) -> Result[String, HttpError] {
+  mut conn.read_exact(n)
+}
+
+/// What is left of the stream, as text.
+fn read_to_end(mut conn: Stream) -> Result[String, HttpError] {
+  mut body := ""
+  loop {
+    part := some_text(mut conn)!
+    if part == "" {
+      break
+    }
+    if byte_len(body) + byte_len(part) > body_limit() {
+      return BadMessage { message: f"a body over {body_limit()} bytes" }
+    }
+    body += part
+  }
+  body
+}
+
+fn some_text(mut conn: Stream) -> Result[String, HttpError] {
+  mut conn.read_text(65536)
+}
+
+/// `serve_limited` with `server_limits()`.
+pub fn serve(
+  listener: Listener,
+  handler: (Request) -> Response,
+  clock: Clock,
+) -> NetError {
+  serve_limited(listener, handler, clock, server_limits())
+}
+
+/// Accepts connections on `listener` and answers each in a task of its
+/// own (`serve_connection`), until the listener is closed or the task is
+/// cancelled. Returns why it stopped.
+/// At most `limits.connections` are open at once: the next waits in the
+/// backlog until one closes.
+/// An `accept` the system refuses (no file descriptors left, say) is
+/// skipped after a pause of 10 ms, and the connection waits in the backlog.
+pub fn serve_limited(
+  listener: Listener,
+  handler: (Request) -> Response,
+  clock: Clock,
+  limits: ServerLimits,
+) -> NetError {
+  // (a value in `places` for each open connection)
+  (taken, places) := channel(limits.connections)
+  scope {
+    mut stop: NetError = Closed
+    loop {
+      taken.send(()) except break
+      match listener.accept() {
+        Ok(conn) => {
+          _ := spawn answer(conn, handler, clock, limits, places)
+        },
+        Err(Failed { message: _ }) => {
+          _ := places.recv()
+          clock.sleep(ms(10))
+        },
+        Err(e) => {
+          stop = e
+          break
+        },
+      }
+    }
+    taken.close()
+    stop
+  }
+}
+
+/// `serve_connection` on a connection of its own, for a task; then its
+/// place in `places` is given back.
+fn answer(
+  conn: TcpStream,
+  handler: (Request) -> Response,
+  clock: Clock,
+  limits: ServerLimits,
+  places: Receiver[()],
+) -> Result[Natural, NetError] {
+  mut c: Stream = conn
+  served := serve_connection(mut c, handler, clock, limits)
+  _ := places.recv()
+  served
+}
+
+/// Answers the requests on one connection with `handler` until the client
+/// closes it or asks to (`connection: close`), then closes it. Returns how
+/// many requests were answered.
+/// - A request it can't read gets a 400 and ends the connection.
+/// - A request not read whole within `limits.read` ends the connection, as
+/// a response not sent within `limits.write` does.
+/// - Each request is handled in a supervised task, a thread of its own: a
+/// handler that panics gets the request a 500 and ends the connection.
+/// - A `HEAD` request gets the head of the response, with the
+/// `content-length` of its body.
+pub fn serve_connection(
+  mut conn: Stream,
+  handler: (Request) -> Response,
+  clock: Clock,
+  limits: ServerLimits,
+) -> Result[Natural, NetError] {
+  mut served := 0
+  loop {
+    (read, after_read) := read_within(conn, clock, limits.read)
+    conn = after_read
+    match read {
+      Ok(Some(req)) => {
+        close := to_lower(header(req.headers, "connection") or "") == "close"
+        handled := supervised_call(handler, req)
+        match handled {
+          Ok(r) => {
+            (sent, after_write) := write_within(
+              conn,
+              r,
+              req.method == "HEAD",
+              clock,
+              limits.write,
+            )
+            conn = after_write
+            sent!
+            served += 1
+            if close {
+              break
+            }
+          },
+          Err(_) => {
+            failed := respond(
+              500,
+              "text/plain; charset=utf-8",
+              "internal server error",
+            )
+            (_, after_write) := write_within(conn, failed, false, clock, limits.write)
+            conn = after_write
+            break
+          },
+        }
+      },
+      Ok(None) => {
+        break
+      },
+      Err(e) => {
+        match e {
+          // the connection ends whether the 400 is sent or not
+          BadMessage { message } => {
+            refused := respond(400, "text/plain; charset=utf-8", message)
+            (_, after_write) := write_within(conn, refused, false, clock, limits.write)
+            conn = after_write
+          },
+          _ => (),
+        }
+        break
+      },
+    }
+  }
+  mut conn.close()
+  served
+}
+
+/// The next request on `conn` (`read_request`), and the stream after it;
+/// `Ok(None)`, as when the client closed, when it isn't read within
+/// `limit`.
+fn read_within(
+  conn: Stream,
+  clock: Clock,
+  limit: Duration,
+) -> (Result[Option[Request], HttpError], Stream) {
+  race {
+    request_read(conn) as got => got,
+    clock.sleep(limit) => (Ok(None), conn),
+  }
+}
+
+/// `read_request` on `conn`, and the stream after it.
+fn request_read(conn: Stream) -> (Result[Option[Request], HttpError], Stream) {
+  mut c := conn
+  got := read_request(mut c)
+  (got, c)
+}
+
+// ---- serving ----
+
+/// The next request on `conn`: `None` if the client closed first. A path
+/// with a `.` or `..` part, as sent or once decoded, is an error.
+pub fn read_request(mut conn: Stream) -> Result[Option[Request], HttpError] {
+  line := next_line(mut conn)! or { return Ok(None) }
+  parts := split(line, " ")
+  if len(parts) != 3 || !starts_with(parts[2], "HTTP/1.") {
+    return BadMessage { message: f"not a request line: {line}" }
+  }
+  method := parts[0]
+  if !matches(method, "GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS") {
+    return BadMessage { message: f"an unknown method: {method}" }
+  }
+  headers := read_headers(mut conn)!
+  body := read_body(mut conn, headers, false)!
+  (path, query) := match index_of(parts[1], "?") {
+    Some(i) => (
+      byte_slice(parts[1], 0, i),
+      byte_slice(parts[1], i + 1, byte_len(parts[1])),
+    ),
+    None => (parts[1], ""),
+  }
+  if has_dot_segment(path) {
+    return BadMessage {
+      message: f"a path with a `.` or `..` part: {path}",
+    }
+  }
+  Ok(Request {
+    method,
+    path,
+    query: parse_query(query),
+    headers,
+    body,
+    params: Dict {},
+  })
+}
+
+/// Whether `path`, split at `/` before or after decoding, has a `.` or
+/// `..` part.
+fn has_dot_segment(path: String) -> Bool {
+  for s in split(percent_decode(path, false), "/") + split(path, "/") {
+    if s == "." || s == ".." {
+      return true
+    }
+  }
+  false
+}
+
+/// `%20` as a space, and `+` too when `plus` (a query). An escape that
+/// isn't two hexadecimal digits, or bytes that aren't UTF-8, stay as
+/// written.
+pub fn percent_decode(s: String, plus: Bool) -> String {
+  if !contains(s, "%") && !(plus && contains(s, "+")) {
+    return s
+  }
+  mut bytes: List[Int] = []
+  mut i := 0
+  n := byte_len(s)
+  while i < n {
+    c := byte_at(s, i)
+    if c == 37 && i + 2 < n {
+      match parse_hex(byte_slice(s, i + 1, i + 3)) {
+        Some(v) => {
+          mut bytes.push(v)
+          i += 3
+        },
+        None => {
+          mut bytes.push(c)
+          i += 1
+        },
+      }
+    } else if plus && c == 43 {
+      mut bytes.push(32)
+      i += 1
+    } else {
+      mut bytes.push(c)
+      i += 1
+    }
+  }
+  decode(bytes) or s
+}
+
+/// `a=1&b=x%20y` as `{"a": "1", "b": "x y"}`. A `+` is a space. A name
+/// given twice keeps its last value.
+pub fn parse_query(query: String) -> Dict[String, String] {
+  mut out: Dict[String, String] = Dict {}
+  for part in split(query, "&") {
+    if part != "" {
+      match index_of(part, "=") {
+        Some(i) => mut out.insert(
+          percent_decode(byte_slice(part, 0, i), true),
+          percent_decode(
+            byte_slice(part, i + 1, byte_len(part)),
+            true,
+          ),
+        ),
+        None => mut out.insert(percent_decode(part, true), ""),
+      }
+    }
+  }
+  out
+}
+
+/// `handler(req)` in a supervised task: a panic is `Err`.
+fn supervised_call(
+  handler: (Request) -> Response,
+  req: Request,
+) -> Result[Response, Panic] {
+  scope {
+    h := supervised spawn handler(req)
+    await h
+  }
+}
+
+/// `r` written on `conn` (its head alone when `head_only`), and the
+/// stream after it; `Broken` when it isn't sent within `limit`.
+fn write_within(
+  conn: Stream,
+  r: Response,
+  head_only: Bool,
+  clock: Clock,
+  limit: Duration,
+) -> (Result[(), NetError], Stream) {
+  text := if head_only {
+    response_head(r)
+  } else {
+    response_head(r) + r.body
+  }
+  race {
+    text_written(conn, text) as sent => sent,
+    clock.sleep(limit) => (Broken, conn),
+  }
+}
+
+/// The status line and headers of `r`, with its `content-length`, up to
+/// the empty line. A header holding a line break is left out.
+fn response_head(r: Response) -> String {
+  mut head := f"HTTP/1.1 {r.status} {reason(...r)}{crlf()}"
+  for (k, v) in r.headers {
+    if !contains(k, "\n")
+      && !contains(v, "\n")
+      && !contains(k, chr(13))
+      && !contains(v, chr(13))
+      && to_lower(k) != "content-length" {
+      head += f"{k}: {v}{crlf()}"
+    }
+  }
+  head + f"content-length: {byte_len(r.body)}{crlf()}{crlf()}"
+}
+
+/// The reason phrase of the common statuses.
+fn reason(status: Status) -> String {
+  match status {
+    200 => "OK",
+    201 => "Created",
+    204 => "No Content",
+    301 => "Moved Permanently",
+    303 => "See Other",
+    304 => "Not Modified",
+    400 => "Bad Request",
+    401 => "Unauthorized",
+    403 => "Forbidden",
+    404 => "Not Found",
+    405 => "Method Not Allowed",
+    500 => "Internal Server Error",
+    _ => "Status",
+  }
+}
+
+/// `text` written on `conn`, and the stream after it.
+fn text_written(conn: Stream, text: String) -> (Result[(), NetError], Stream) {
+  mut c := conn
+  sent := mut c.write(text)
+  (sent, c)
+}
+
+/// 256 connections, 30 seconds to read a request and 30 to send a
+/// response.
+pub fn server_limits() -> ServerLimits {
+  ServerLimits {
+    connections: 256,
+    read: seconds(30),
+    write: seconds(30),
+  }
+}
+
+/// Writes `r` with its `content-length`. A header holding a line break is
+/// left out.
+pub fn write_response(mut conn: Stream, r: Response) -> Result[(), NetError] {
+  mut conn.write(response_head(r) + r.body)
+}
+
+/// Sends a request and reads the response's status and headers, leaving
+/// its body to be read as it arrives: for server-sent events and other
+/// long responses. TLS for `https://`. The connection is the body's.
+pub fn open(
+  net: Net,
+  method: Method,
+  url: String,
+  headers: List[(String, String)],
+  body: String,
+) -> Result[Streaming, HttpError] {
+  u := parse_url(url)!
+  conn := if u.tls {
+    net.connect_tls(u.host, u.port)!
+  } else {
+    net.connect(u.host, u.port)!
+  }
+  host := if u.port == 80 || u.port == 443 {
+    u.host
+  } else {
+    f"{u.host}:{u.port}"
+  }
+  mut c := conn
+  match start(mut c, method, host, u.target, headers, body) {
+    Ok(s) => Ok(s),
+    Err(e) => {
+      mut c.close()
+      Err(e)
+    },
+  }
+}
+
+/// `open` on a connection made already.
+fn start(
+  mut conn: TcpStream,
+  method: Method,
+  host: String,
+  target: String,
+  headers: List[(String, String)],
+  body: String,
+) -> Result[Streaming, HttpError] {
+  send_text(
+    mut conn,
+    request_head(method, host, target, headers, body)! + body,
+  )!
+  (status, hs) := read_head(mut conn)!
+  (chunked, left) := if !has_body(method, status) {
+    (false, 0)
+  } else {
+    match framing(hs, true)! {
+      Chunked => (true, 0),
+      Length(n) => (false, n),
+      ToEnd => (false, -1),
+    }
+  }
+  Streaming {
+    status,
+    headers: hs,
+    body: Body { conn, chunked, left },
+  }
+}
+
+/// Writes the head of `r` alone, with the `content-length` of its body:
+/// the answer to a `HEAD` request.
+pub fn write_head(mut conn: Stream, r: Response) -> Result[(), NetError] {
+  mut conn.write(response_head(r))
+}
+
+impl Request {
+  /// The path part the route named `name`: `req.param("id")` for `/users/:id`.
+  /// `None` if the route has no such part or the request didn't come through a `Router`.
+  fn param(self, name: String) -> Option[String] {
+    std.http.get(self.params, name)
+  }
+}
+
+impl Router {
+  /// A router with no routes.
+  fn new() -> Router {
+    Router { routes: [] }
+  }
+
+  /// Sends `method` requests whose path fits `pattern` to `handler`.
+  fn on(
+    mut self,
+    method: Method,
+    pattern: Pattern,
+    handler: (Request) -> Response,
+  ) {
+    mut self.routes.push(Route { method, pattern, handler })
+  }
+
+  fn get(mut self, pattern: Pattern, handler: (Request) -> Response) {
+    mut self.on("GET", pattern, handler)
+  }
+
+  fn post(mut self, pattern: Pattern, handler: (Request) -> Response) {
+    mut self.on("POST", pattern, handler)
+  }
+
+  fn put(mut self, pattern: Pattern, handler: (Request) -> Response) {
+    mut self.on("PUT", pattern, handler)
+  }
+
+  fn patch(mut self, pattern: Pattern, handler: (Request) -> Response) {
+    mut self.on("PATCH", pattern, handler)
+  }
+
+  fn delete(mut self, pattern: Pattern, handler: (Request) -> Response) {
+    mut self.on("DELETE", pattern, handler)
+  }
+
+  /// The response of the first route that fits, with the named path parts in `req.params`.
+  /// - A `HEAD` request uses the `GET` routes.
+  /// - No route for the path gives 404. Routes for it, but not for this method, give 405.
+  fn handle(self, req: Request) -> Response {
+    method := if req.method == "HEAD" {
+      "GET"
+    } else {
+      req.method
+    }
+    mut path_known := false
+    for r in self.routes {
+      match match_path(r.pattern, req.path) {
+        Some(params) => {
+          if r.method == method {
+            h := r.handler
+            return h(Request { ..req, params })
+          }
+          path_known = true
+        },
+        None => (),
+      }
+    }
+    if path_known {
+      method_not_allowed()
+    } else {
+      not_found()
+    }
+  }
+}
+
+/// The names `pattern` gives to the parts of `path`, if it fits. `path`
+/// is split at `/`, then each part is decoded (`percent_decode`), so
+/// `/files/a%2Fb` fits `/files/:name` with `name` `a/b`.
+pub fn match_path(pattern: String, path: String) -> Option[Dict[String, String]] {
+  ps := segments(pattern)
+  xs := segments(path).map(x -> percent_decode(x, false))
+  if len(ps) != len(xs) {
+    return None
+  }
+  mut params: Dict[String, String] = Dict {}
+  for (p, x) in zip(ps, xs) {
+    if starts_with(p, ":") {
+      mut params.insert(byte_slice(p, 1, byte_len(p)), x)
+    } else if p != x {
+      return None
+    }
+  }
+  params
+}
+
+/// Drops empty segments: `/a//b/` is `["a", "b"]`.
+fn segments(path: String) -> List[String] {
+  split(path, "/").filter(s -> s != "")
+}
+
+/// 405: the path exists, but not for this method.
+pub fn method_not_allowed() -> Response {
+  respond(405, "text/plain; charset=utf-8", "method not allowed")
+}
+
+/// 404.
+pub fn not_found() -> Response {
+  respond(404, "text/plain; charset=utf-8", "not found")
+}
+
+impl Body {
+  /// The next line of the body, without its `\n` or `\r\n`: `None` at its
+  /// end. A line longer than `line_limit()` is an error.
+  fn read_line(mut self) -> Result[Option[String], HttpError] {
+    loop {
+      match newline_from(self.pending, max(self.start, self.scanned)) {
+        Some(i) => {
+          end := if i > self.start
+            && std.http.get(self.pending, i - 1) == Some(13) {
+            i - 1
+          } else {
+            i
+          }
+          line := decode_range(self.pending, self.start, end)
+          self.start = i + 1
+          self.scanned = i + 1
+          return match line {
+            Some(l) => Ok(l),
+            None => BadMessage {
+              message: "a line of the body that isn't UTF-8",
+            },
+          }
+        },
+        None => {
+          self.scanned = len(self.pending)
+        },
+      }
+      if len(self.pending) > self.start + line_limit() {
+        return BadMessage {
+          message: f"a line longer than {line_limit()} bytes",
+        }
+      }
+      if !mut self.more()! {
+        if len(self.pending) <= self.start {
+          return Ok(None)
+        }
+        last := decode_range(self.pending, self.start, len(self.pending))
+        self.pending = []
+        self.start = 0
+        self.scanned = 0
+        return match last {
+          Some(l) => Ok(l),
+          None => BadMessage {
+            message: "a line of the body that isn't UTF-8",
+          },
+        }
+      }
+    }
+    // (left only by the returns above)
+    Ok(None)
+  }
+
+  /// The rest of the body, as text.
+  fn rest(mut self) -> Result[String, HttpError] {
+    loop {
+      if !mut self.more()! {
+        break
+      }
+    }
+    all := self.pending[self.start..]
+    self.pending = []
+    self.start = 0
+    self.scanned = 0
+    match decode(all) {
+      Some(t) => Ok(t),
+      None => Err(BadMessage { message: "a body that isn't UTF-8" }),
+    }
+  }
+
+  /// Reads more of the body into `pending`: false at its end.
+  fn more(mut self) -> Result[Bool, HttpError] {
+    if self.ended {
+      return false
+    }
+    if self.chunked && self.left == 0 {
+      line := next_line(mut self.conn)! or {
+        return BadMessage {
+          message: "the connection closed inside the chunks",
+        }
+      }
+      size_text := trim(match index_of(line, ";") {
+        Some(i) => byte_slice(line, 0, i),
+        None => line,
+      })
+      n := parse_hex(size_text) or {
+        return BadMessage { message: f"not a chunk size: {line}" }
+      }
+      if n == 0 {
+        _ := read_headers(mut self.conn)!
+        self.ended = true
+        return false
+      }
+      self.left = n
+    }
+    if !self.chunked && self.left == 0 {
+      self.ended = true
+      return false
+    }
+    want := if self.left < 0 || self.left > 16384 {
+      16384
+    } else {
+      self.left
+    }
+    bytes := if self.left < 0 {
+      some_bytes(mut self.conn, want)!
+    } else {
+      exact_bytes(mut self.conn, want)!
+    }
+    if bytes == [] {
+      self.ended = true
+      return false
+    }
+    if self.start > 0 {
+      self.pending = self.pending[self.start..]
+      self.scanned = max(0, self.scanned - self.start)
+      self.start = 0
+    }
+    self.pending += bytes.map(b -> b.to_int())
+    if self.left > 0 {
+      self.left -= len(bytes)
+      if self.chunked && self.left == 0 {
+        // the chunk's own line end
+        _ := next_line(mut self.conn)!
+      }
+    }
+    true
+  }
+
+  /// Closes the connection.
+  fn close(mut self) {
+    mut self.conn.close()
+  }
+}
+
+/// Where the first `\n` (10) at or after `from` is.
+fn newline_from(bytes: List[Int], from: Natural) -> Option[Natural] {
+  mut i := from
+  while i < len(bytes) {
+    if std.http.get(bytes, i) == Some(10) {
+      return i
+    }
+    i += 1
+  }
+  None
+}
+
+/// Up to `n` bytes of what has arrived, `[]` at the end.
+fn some_bytes(mut conn: Stream, n: Positive) -> Result[List[U8], HttpError] {
+  mut conn.read_bytes(n)
+}

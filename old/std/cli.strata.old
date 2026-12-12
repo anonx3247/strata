@@ -1,0 +1,1008 @@
+// std.cli: command-line options read into a record, and commands into a union, with `derive CommandLine`.
+// `strata run` and a compiled program build `main`'s options from the arguments and answer `--help` from the doc comments.
+
+from std.typing use Record, Union, Atom, Field, Type, Choice, compile_error
+
+from std.io use Console
+
+from std.fs use Files, FsError
+
+from std.term use Paint
+
+/// One field, as the parser and `--help` see it.
+pub type OptSpec = {
+  name: String,
+  flag: String,
+  /// Its short name (`m` for `-m`), or `""`.
+  short: String,
+  kind: OptKind,
+  placeholder: String,
+  /// Its doc comment on one line, without its `-m` or `[name]`.
+  doc: String,
+  /// What `--help` says of it.
+  text: String,
+  choice: Bool,
+  /// For a command field, each command's name and doc.
+  commands: List[(String, String)],
+  /// For a flag, whether it is on unless `--no-` and its name is given.
+  on: Bool = false,
+}
+
+/// How a field is given on the command line.
+pub type OptKind =
+  | FlagOpt
+  | OptionalOpt
+  | DefaultedOpt
+  | RepeatedOpt
+  | RestOpt
+  | PositionalOpt
+  | MaybeOpt
+  | CommandOpt
+
+/// The texts the arguments gave each field, in order. A field given several
+/// times has an entry each time.
+pub type Given = { values: List[(String, List[String])] }
+
+/// A record whose fields are a program's command-line options, or a union of
+/// its commands.
+/// Each field of a record becomes:
+/// - `Bool`: a flag, `--lines`, false unless given. `--no-lines` makes it
+/// false.
+/// - `Option[T]`: an option, `--limit 3` or `--limit=3`, `None` unless given.
+/// When its doc starts with its name in brackets (`/// [module] The
+/// module.`), an optional positional argument instead, filled after the
+/// required ones from the arguments before a `--`.
+/// - `List[T]`: the remaining positional arguments, in order. Only one field
+/// can be this. When its doc starts with its flag (`/// --rm A definition.`),
+/// an option that may be repeated: `--rm a --rm b`.
+/// - a union that derives `CommandLine`: a command, named by the first
+/// positional argument, which takes all the arguments after it. The record's
+/// other fields are options given before it.
+/// - anything else: a required positional argument in field order, or an
+/// option (`--times 3`) when the field has a default.
+/// Other rules:
+/// - A field left out takes its default. A flag's default can be `true`:
+/// `--help` then shows it as `--no-lines`. A list's default is used when no
+/// arguments are left.
+/// - `T` is an `Int`, a `Float`, a `String`, a refinement of one, or a
+/// `Choice`: `type Level = Quiet | Loud` is `quiet` or `loud`.
+/// - Names are written with dashes: `dry_run` is `--dry-run`.
+/// - An option or flag whose doc starts with `-` and a letter (`/// -n Stop
+/// after…`) also has that short name: `-n 3`.
+/// - In a union of commands, each member is a record or an atom, named in
+/// kebab case (`DryRun` is `dry-run`). `--help` lists the commands, and `tool
+/// edit --help` a command's own options.
+pub derivable(Record | Union) trait CommandLine {
+  /// The options from the program's arguments, every refinement checked. `Err` holds the help when asked for, or what is wrong.
+  derived fn from_args(
+    program: String,
+    args: List[String],
+  ) -> Result[Self, CliError] {
+    match comptime Self {
+      Record => {
+        // a field that can't be an option is an error at the `derive`
+        comptime for f in Self.fields {
+          check_option(f, comptime Self.name or "")
+        }
+        check_command_fields(
+          comptime Self.fields,
+          comptime Self.name or "",
+        )
+        mut specs := []
+        comptime for f in Self.fields {
+          mut specs.push(spec(f))
+        }
+        help := help_text(program, comptime Self.doc, specs)
+        check := (name: String, text: String) -> {
+          comptime for f in Self.fields {
+            if name == f.name {
+              return validate(f, text)
+            }
+          }
+          Ok(())
+        }
+        g := parse(program, specs, args, check, help)!
+        Self.try_make(f -> field_value(f, g, program))
+      },
+      Union => {
+        comptime for m in Self.members {
+          check_command(m, comptime Self.name or "")
+        }
+        names := comptime Self.members.map(
+          m -> (kebab(m.name or ""), join(m.doc, " ")),
+        )
+        help := commands_help(program, comptime Self.doc, names)
+        hint := f"\n\nRun `{program} --help` for the commands."
+        listed := join(names.map(c -> c.0), ", ")
+        name := get(args, 0) or ""
+        if name == "--help" || name == "-h" {
+          return ShowHelp { text: help }
+        }
+        if name == "" {
+          return bad(
+            f"missing <command> (the commands are {listed})",
+            hint,
+          )
+        }
+        rest := drop(args, 1)
+        sub := f"{program} {name}"
+        comptime for m in Self.members {
+          match comptime m {
+            Atom => if name == kebab(m.name or "") {
+              usage := help_text(sub, comptime m.doc, [])
+              _ := parse(
+                sub,
+                [],
+                rest,
+                (n: String, t: String) -> Ok(()),
+                usage,
+              )!
+              return Ok(m.make())
+            },
+            _ => if name == kebab(m.name or "") {
+              comptime for f in m.fields {
+                check_option(f, comptime m.name or "")
+              }
+              check_command_fields(
+                comptime m.fields,
+                comptime m.name or "",
+              )
+              mut specs := []
+              comptime for f in m.fields {
+                mut specs.push(spec(f))
+              }
+              usage := help_text(sub, comptime m.doc, specs)
+              check := (n: String, text: String) -> {
+                comptime for f in m.fields {
+                  if n == f.name {
+                    return validate(f, text)
+                  }
+                }
+                Ok(())
+              }
+              g := parse(sub, specs, rest, check, usage)!
+              return m.try_make(f -> field_value(f, g, sub))
+            },
+          }
+        }
+        bad(
+          f"unknown command `{name}` (the commands are {listed})",
+          hint,
+        )
+      },
+    }
+  }
+}
+
+/// The help asked for with `--help`, or what is wrong with the arguments.
+pub type CliError =
+  | ShowHelp { text: String }
+  | BadArgs { message: String }
+
+fn check_option(comptime f: Field, comptime owner: String) {
+  match comptime f.type {
+    Bool => (),
+    Option[x] => check_scalar(x, f, owner),
+    List[x] => check_scalar(x, f, owner),
+    Int | Float | String | Choice => (),
+    Union => (),
+    _ => check_scalar(f.type, f, owner),
+  }
+}
+
+fn check_scalar(comptime t: Type, comptime f: Field, comptime owner: String) {
+  match comptime t {
+    Int | Float | String | Choice => (),
+    _ => compile_error(
+      f"`{owner}.{f.name}` is a `{f.type.written}`: a command-line option is a Bool, an Int, Float or String (or a refinement of one), a choice (variants without data), or an Option or List of those; a command is a union that derives CommandLine",
+    ),
+  }
+}
+
+fn spec(comptime f: Field) -> OptSpec {
+  written := join(f.doc, " ")
+  doc := plain_doc(written)
+  slot := slot_of(written)
+  kind := match comptime f.type {
+    Bool => FlagOpt,
+    Option[x] => if slot != "" {
+      MaybeOpt
+    } else {
+      OptionalOpt
+    },
+    List[x] => if short_of(written) != "" || long_of(written) == dashed(...f) {
+      RepeatedOpt
+    } else {
+      RestOpt
+    },
+    Int | Float | String | Choice => if f.default is Some {
+      DefaultedOpt
+    } else {
+      PositionalOpt
+    },
+    Union => CommandOpt,
+    _ => if f.default is Some {
+      DefaultedOpt
+    } else {
+      PositionalOpt
+    },
+  }
+  mut text := doc
+  match comptime f.type {
+    Option[x] => {
+      text = trim(text + where_of(x))
+    },
+    List[x] => {
+      text = trim(text + where_of(x))
+    },
+    Bool => (),
+    Int | Float | String | Choice => {
+      text = trim(text + where_of(f.type))
+    },
+    Union => (),
+    _ => {
+      text = trim(text + where_of(f.type))
+    },
+  }
+  if kind == DefaultedOpt {
+    match f.default {
+      Some(d) => {
+        text = trim(f"{text} (default: {d})")
+      },
+      None => (),
+    }
+  }
+  commands := match comptime f.type {
+    Bool => [],
+    Option[x] => [],
+    List[x] => [],
+    Int | Float | String | Choice => [],
+    Union => comptime f.type.members.map(m -> (kebab(m.name or ""), join(m.doc, " "))),
+    _ => [],
+  }
+  short := if kind == PositionalOpt
+    || kind == RestOpt
+    || kind == MaybeOpt
+    || kind == CommandOpt {
+    ""
+  } else {
+    short_of(written)
+  }
+  OptSpec {
+    name: f.name,
+    flag: if slot != "" {
+      slot
+    } else {
+      dashed(...f)
+    },
+    short,
+    kind,
+    placeholder: placeholder_of(f),
+    doc,
+    text,
+    choice: is_choice_field(f),
+    commands,
+    on: kind == FlagOpt && f.default == Some("true"),
+  }
+}
+
+/// The doc without the short name, flag or bracketed name it starts with.
+fn plain_doc(doc: String) -> String {
+  s := short_of(doc)
+  if s != "" {
+    return trim(byte_slice(doc, 2, byte_len(doc)))
+  }
+  l := long_of(doc)
+  if l != "" {
+    return trim(byte_slice(doc, byte_len(l) + 2, byte_len(doc)))
+  }
+  n := slot_of(doc)
+  if n != "" {
+    return trim(byte_slice(doc, byte_len(n) + 2, byte_len(doc)))
+  }
+  doc
+}
+
+/// The short name a doc starts with (`m` for `-m The message.`), or `""`.
+fn short_of(doc: String) -> String {
+  if byte_len(doc) >= 2 && byte_slice(doc, 0, 1) == "-" {
+    c := byte_slice(doc, 1, 2)
+    after := byte_slice(doc, 2, byte_len(doc))
+    if c != "-" && c != " " && (after == "" || starts_with(after, " ")) {
+      return c
+    }
+  }
+  ""
+}
+
+/// The flag a doc starts with (`rm` for `--rm A definition.`), or `""`.
+fn long_of(doc: String) -> String {
+  if !starts_with(doc, "--") {
+    return ""
+  }
+  word := split(doc, " ").get(0) or ""
+  byte_slice(word, 2, byte_len(word))
+}
+
+/// The name in brackets a doc starts with (`module` for `[module] The
+/// module.`), or `""`.
+fn slot_of(doc: String) -> String {
+  if starts_with(doc, "[") {
+    match index_of(doc, "]") {
+      Some(k) => {
+        after := byte_slice(doc, k + 1, byte_len(doc))
+        if k > 1 && (after == "" || starts_with(after, " ")) {
+          return byte_slice(doc, 1, k)
+        }
+      },
+      None => (),
+    }
+  }
+  ""
+}
+
+/// `dry_run` -> `dry-run`
+fn dashed(name: String) -> String {
+  replace(name, "_", "-")
+}
+
+/// ` (where 1 <= it)` for an inline refinement, else nothing.
+fn where_of(t: Type) -> String {
+  match t.condition {
+    // a named refinement (`Positive`) is said by its name
+    Some(c) => if t.written == t.name or "" {
+      ""
+    } else {
+      f" (where {c})"
+    },
+    None => "",
+  }
+}
+
+/// `DryRun` -> `dry-run`
+pub fn kebab(name: String) -> String {
+  mut s := ""
+  mut first := true
+  for c in chars(name) {
+    if c != to_lower(c) {
+      if !first {
+        s += "-"
+      }
+      s += to_lower(c)
+    } else {
+      s += c
+    }
+    first = false
+  }
+  s
+}
+
+fn placeholder_of(comptime f: Field) -> String {
+  match comptime f.type {
+    Bool => "",
+    Option[x] => placeholder(x),
+    List[x] => placeholder(x),
+    Int | Float | String | Choice => placeholder(f.type),
+    Union => "command",
+    _ => placeholder(f.type),
+  }
+}
+
+/// What one value looks like: `Int`, `Positive`, `quiet|loud`.
+fn placeholder(comptime t: Type) -> String {
+  match comptime t {
+    Int | Float | String | Bool => t.name or "value",
+    _ => join(t.members.map(v -> kebab(v.name or "")), "|"),
+  }
+}
+
+fn is_choice_field(comptime f: Field) -> Bool {
+  match comptime f.type {
+    Bool => false,
+    Option[x] => is_choice(x),
+    List[x] => is_choice(x),
+    Int | Float | String | Choice => is_choice(f.type),
+    Union => false,
+    _ => is_choice(f.type),
+  }
+}
+
+fn is_choice(comptime t: Type) -> Bool {
+  match comptime t {
+    Int | Float | String | Bool => false,
+    _ => true,
+  }
+}
+
+/// Checks one argument's text as a value of the field's type.
+fn validate(comptime f: Field, text: String) -> Result[(), String] {
+  match comptime f.type {
+    Bool => (),
+    Option[x] => valid(x, text),
+    List[x] => valid(x, text),
+    Int | Float | String | Choice => valid(f.type, text),
+    // a command checks its own arguments
+    Union => (),
+    _ => valid(f.type, text),
+  }
+}
+
+fn valid(comptime t: Type, text: String) -> Result[(), String] {
+  match comptime t {
+    Int => match parse_int(text) {
+      Some(n) => t.check(n),
+      None => f"`{text}` is not a whole number",
+    },
+    Float => match parse_float(text) {
+      Some(x) => t.check(x),
+      None => f"`{text}` is not a number",
+    },
+    String => t.check(text),
+    _ => {
+      comptime for v in t.members {
+        if names_variant(v.name or "", text) {
+          return Ok(())
+        }
+      }
+      choices := join(t.members.map(v -> kebab(v.name or "")), ", ")
+      f"`{text}` is not one of {choices}"
+    },
+  }
+}
+
+/// Whether `text` names the variant: `dry-run` in any case, or `DryRun`.
+fn names_variant(variant: String, text: String) -> Bool {
+  kebab(variant) == to_lower(text) || variant == text
+}
+
+/// Read the arguments with the options' descriptions; `check` checks one
+/// field's text as the parser meets it.
+pub fn parse(
+  program: String,
+  specs: List[OptSpec],
+  args: List[String],
+  check: (String, String) -> Result[(), String],
+  help: String,
+) -> Result[Given, CliError]
+  terminates {
+  hint := f"\n\nRun `{program} --help` for the options."
+  options := specs.filter(o -> is_option(o.kind))
+  command := specs.find(o -> o.kind == CommandOpt)
+  mut given := []
+  mut seen := []
+  // the positional arguments, and how many came before a `--`
+  mut positional := []
+  mut before := -1
+  mut i := 0
+  while i < len(args)
+    invariant before >= -1
+    invariant i >= 0 {
+    a := get(args, i) or ""
+    i += 1
+    if before >= 0
+      || !starts_with(a, "--") && a != "-h" && !is_short(a) {
+      match command {
+        Some(c) => {
+          // the command takes this argument and all after it
+          mut given.push((c.name, [a] + drop(args, i)))
+          i = len(args)
+        },
+        None => mut positional.push(a),
+      }
+      continue
+    }
+    if a == "--" {
+      before = len(positional)
+      continue
+    }
+    if a == "--help" || a == "-h" {
+      return ShowHelp { text: help }
+    }
+    short := is_short(a)
+    body := byte_slice(a, if short {
+      1
+    } else {
+      2
+    }, byte_len(a))
+    key := if short {
+      body
+    } else {
+      match index_of(body, "=") {
+        Some(k) => byte_slice(body, 0, k),
+        None => body,
+      }
+    }
+    inline := if short {
+      None
+    } else {
+      match index_of(body, "=") {
+        Some(k) => Some(byte_slice(body, k + 1, byte_len(body))),
+        None => None,
+      }
+    }
+    named := options.find(o -> o.flag == key || o.name == key)
+    // `--no-x` turns the flag `--x` off
+    negated := !short
+      && named == None
+      && starts_with(key, "no-")
+      && options.any(
+        o -> o.kind == FlagOpt
+          && o.flag == byte_slice(key, 3, byte_len(key)),
+      )
+    found := if short {
+      options.find(o -> o.short == key)
+    } else if negated {
+      options.find(
+        o -> o.kind == FlagOpt
+          && o.flag == byte_slice(key, 3, byte_len(key)),
+      )
+    } else {
+      named
+    }
+    shown := if short {
+      f"-{key}"
+    } else {
+      f"--{key}"
+    }
+    match found {
+      None => {
+        // a positional argument written as an option: say how it is given
+        match specs.find(
+          o -> o.kind == PositionalOpt
+            && (o.flag == key || o.name == key),
+        ) {
+          Some(o) => {
+            usage := join(specs
+              .filter(s -> s.kind == PositionalOpt)
+              .map(s -> f"<{s.flag}>"), " ")
+            return bad(
+              f"`{o.flag}` is positional, given without `{shown}`: `{program} {usage}`",
+              hint,
+            )
+          },
+          None => (),
+        }
+        known := options.map(o -> "--" + o.flag)
+        if len(known) == 0 {
+          return bad(
+            f"unknown option `{shown}` (this program takes no options)",
+            hint,
+          )
+        }
+        return bad(
+          f"unknown option `{shown}` (the options are {join(known, ", ")})",
+          hint,
+        )
+      },
+      Some(o) => {
+        if o.kind != RepeatedOpt {
+          if contains(seen, o.flag) {
+            return bad(f"`--{o.flag}` is given twice", hint)
+          }
+          mut seen.push(o.flag)
+        }
+        if o.kind == FlagOpt {
+          match inline {
+            Some(v) => return bad(
+              f"`--{o.flag}` is a flag: it takes no value (got `{v}`)",
+              hint,
+            ),
+            None => (),
+          }
+          mut given.push(
+            (o.name, [if negated {
+              "false"
+            } else {
+              "true"
+            }]),
+          )
+        } else {
+          mut text := ""
+          match inline {
+            Some(v) => {
+              text = v
+            },
+            None => if i < len(args) {
+              text = get(args, i) or ""
+              i += 1
+            } else {
+              return bad(f"`--{o.flag}` needs a value", hint)
+            },
+          }
+          match check(o.name, text) {
+            Err(e) => return bad(f"--{o.flag}: {e}", hint),
+            Ok(_) => (),
+          }
+          mut given.push((o.name, [text]))
+        }
+      },
+    }
+  }
+  match command {
+    Some(c) => if !given.any(p -> p.0 == c.name) {
+      commands := join(c.commands.map(p -> p.0), ", ")
+      return bad(f"missing <command> (the commands are {commands})", hint)
+    },
+    None => (),
+  }
+  // positional arguments: the required ones in order, then the optional ones
+  // (from those before a `--`), then the list
+  mut rest := positional
+  mut taken := 0
+  for o in specs {
+    if o.kind == PositionalOpt {
+      match rest {
+        [text, ..more] => {
+          match check(o.name, text) {
+            Err(e) => return bad(f"<{o.flag}>: {e}", hint),
+            Ok(_) => (),
+          }
+          mut given.push((o.name, [text]))
+          rest = more
+          taken += 1
+        },
+        [] => {
+          if o.doc == "" {
+            return bad(f"missing <{o.flag}>", hint)
+          }
+          return bad(f"missing <{o.flag}>: {o.doc}", hint)
+        },
+      }
+    }
+  }
+  for o in specs {
+    if o.kind == MaybeOpt && (before < 0 || taken < before) {
+      match rest {
+        [text, ..more] => {
+          match check(o.name, text) {
+            Err(e) => return bad(f"[{o.flag}]: {e}", hint),
+            Ok(_) => (),
+          }
+          mut given.push((o.name, [text]))
+          rest = more
+          taken += 1
+        },
+        [] => (),
+      }
+    }
+  }
+  match specs.find(o -> o.kind == RestOpt) {
+    Some(o) => {
+      for text in rest {
+        match check(o.name, text) {
+          Err(e) => return bad(f"[{o.flag}...]: {e}", hint),
+          Ok(_) => (),
+        }
+      }
+      mut given.push((o.name, rest))
+    },
+    None => match rest {
+      [a, ..] => return bad(f"unexpected argument `{a}`", hint),
+      [] => (),
+    },
+  }
+  Given { values: given }
+}
+
+fn is_option(k: OptKind) -> Bool {
+  k == FlagOpt
+    || k == OptionalOpt
+    || k == DefaultedOpt
+    || k == RepeatedOpt
+}
+
+/// `-m`: a dash and a letter.
+fn is_short(a: String) -> Bool {
+  if byte_len(a) != 2 || byte_slice(a, 0, 1) != "-" {
+    return false
+  }
+  c := byte_slice(a, 1, 2)
+  to_lower(c) != to_upper(c)
+}
+
+fn bad(message: String, hint: String) -> CliError {
+  BadArgs { message: message + hint }
+}
+
+/// What `--help` prints.
+pub fn help_text(
+  program: String,
+  doc: List[String],
+  specs: List[OptSpec],
+) -> String {
+  mut usage := ""
+  mut args := []
+  mut flags := []
+  mut commands := []
+  for o in specs {
+    name := if o.short != "" {
+      f"-{o.short}, --{o.flag}"
+    } else {
+      f"--{o.flag}"
+    }
+    match o.kind {
+      FlagOpt => mut flags.push(
+        (if o.on {
+          f"--no-{o.flag}"
+        } else {
+          name
+        }, o.text),
+      ),
+      OptionalOpt | DefaultedOpt => mut flags.push((f"{name} <{o.placeholder}>", o.text)),
+      RepeatedOpt => mut flags.push((f"{name} <{o.placeholder}>...", o.text)),
+      PositionalOpt => {
+        p := if o.choice {
+          f"<{o.placeholder}>"
+        } else {
+          f"<{o.flag}>"
+        }
+        usage = usage + " " + p
+        mut args.push((p, o.text))
+      },
+      MaybeOpt => {
+        p := f"[{o.flag}]"
+        usage = usage + " " + p
+        mut args.push((p, o.text))
+      },
+      RestOpt => {
+        p := f"[{o.flag}...]"
+        mut args.push((p, o.text))
+        usage = usage + " " + p
+      },
+      CommandOpt => {
+        usage += " <command> [ARGS]..."
+        commands = o.commands
+      },
+    }
+  }
+  mut flags.push(("-h, --help", "Show this help."))
+  head := if any(specs, o -> is_option(o.kind)) {
+    f"{program} [OPTIONS]"
+  } else {
+    program
+  }
+  width := fold(
+      args + flags + commands,
+      0,
+      (w, r) -> max(w, len(r.0.code_points())),
+    )
+    + 2
+  mut s := ""
+  if len(doc) > 0 {
+    s = join(doc, "\n") + "\n\n"
+  }
+  s += f"Usage: {head}{usage}\n"
+  if len(commands) > 0 {
+    s = s + "\nCommands:\n" + rows(commands, width)
+  }
+  if len(args) > 0 {
+    s = s + "\nArguments:\n" + rows(args, width)
+  }
+  s = s + "\nOptions:\n" + rows(flags, width)
+  if len(commands) > 0 {
+    s += f"\nRun `{program} <command> --help` for a command's options.\n"
+  }
+  s
+}
+
+fn rows(rs: List[(String, String)], width: Int) -> String {
+  join(rs.map(r -> row(r.0, r.1, width)), "")
+}
+
+fn row(a: String, text: String, width: Int) -> String {
+  if text == "" {
+    f"  {a}\n"
+  } else {
+    f"  {a}{repeat(" ", max(width - len(a.code_points()), 0))}{text}\n"
+  }
+}
+
+/// A file's text, or standard input's when `path` is `-`.
+pub fn read_input[C: Console, F: Files](
+  mut console: C,
+  files: F,
+  path: String,
+) -> Result[String, FsError] {
+  if path == "-" {
+    match mut console.read_all() {
+      Ok(text) => Ok(text),
+      Err(e) => Err(OtherFsError { path, message: e.message }),
+    }
+  } else {
+    files.read(path)
+  }
+}
+
+/// A union's member is a command when it is a record or an atom.
+fn check_command(comptime m: Type, comptime owner: String) {
+  match comptime m {
+    Atom => (),
+    Record => (),
+    _ => compile_error(
+      f"`{owner}.{m.name or m.written}` is a command: it can only carry named fields (its options)",
+    ),
+  }
+}
+
+/// A record with a command has no other positional arguments, and at most one
+/// command.
+fn check_command_fields(comptime fs: List[Field], comptime owner: String) {
+  comptime for f in fs {
+    match comptime f.type {
+      Union => if comptime count_commands(fs) > 1 {
+        compile_error(f"`{owner}` has more than one command field")
+      },
+      _ => (),
+    }
+  }
+}
+
+fn count_commands(comptime fs: List[Field]) -> Int {
+  mut n := 0
+  comptime for f in fs {
+    match comptime f.type {
+      Bool => (),
+      Option[_] => (),
+      List[_] => (),
+      Int | Float | String | Choice => (),
+      Union => {
+        n += 1
+      },
+      _ => (),
+    }
+  }
+  n
+}
+
+/// A field's value from its checked texts, or a command's from its arguments.
+fn field_value(
+  comptime f: Field,
+  g: Given,
+  program: String,
+) -> Result[f.type, CliError] {
+  texts := texts_of(g, f.name)
+  match comptime f.type {
+    Bool => Ok(if len(texts) > 0 {
+      get(texts, len(texts) - 1) == Some("true")
+    } else if comptime f.default is Some {
+      f.default_value
+    } else {
+      false
+    }),
+    Option[x] => Ok(match get(texts, 0) {
+      Some(t) => Some(value(x, t)),
+      None => None,
+    }),
+    List[x] => Ok(if comptime f.default is Some {
+      if len(texts) == 0 {
+        f.default_value
+      } else {
+        texts.map(t -> value(x, t))
+      }
+    } else {
+      texts.map(t -> value(x, t))
+    }),
+    Int | Float | String | Choice => match get(texts, 0) {
+      Some(t) => Ok(value(f.type, t)),
+      None => if comptime f.default is Some {
+        Ok(f.default_value)
+      } else {
+        Err(missing(f.name, program))
+      },
+    },
+    Union => f.type.from_args(program, texts),
+    _ => match get(texts, 0) {
+      Some(t) => Ok(value(f.type, t)),
+      None => if comptime f.default is Some {
+        Ok(f.default_value)
+      } else {
+        Err(missing(f.name, program))
+      },
+    },
+  }
+}
+
+/// Every text given for the field, in order.
+fn texts_of(g: Given, name: String) -> List[String] {
+  fold(g.values, [], (acc, p) -> if p.0 == name {
+    acc + p.1
+  } else {
+    acc
+  })
+}
+
+fn value(comptime t: Type, text: String) -> t {
+  match comptime t {
+    Int => parse_int(text) or 0,
+    Float => parse_float(text) or 0.0,
+    String => text,
+    _ => {
+      comptime for v in t.members {
+        if names_variant(v.name or "", text) {
+          return v.make()
+        }
+      }
+      ?unreachable
+    },
+  }
+}
+
+/// Only reached when a program builds its options from other arguments, since
+/// the parser reports a missing field first.
+fn missing(name: String, program: String) -> CliError {
+  flag := replace(name, "_", "-")
+  bad(
+    f"missing <{flag}>",
+    f"\n\nRun `{program} --help` for the options.",
+  )
+}
+
+/// What `--help` prints for a union of commands.
+pub fn commands_help(
+  program: String,
+  doc: List[String],
+  commands: List[(String, String)],
+) -> String {
+  width := fold(
+      commands,
+      len("-h, --help".code_points()),
+      (w, r) -> max(w, len(r.0.code_points())),
+    )
+    + 2
+  mut s := ""
+  if len(doc) > 0 {
+    s = join(doc, "\n") + "\n\n"
+  }
+  s += f"Usage: {program} <command> [ARGS]...\n"
+  s = s + "\nCommands:\n" + rows(commands, width)
+  s = s
+    + "\nOptions:\n"
+    + rows([("-h, --help", "Show this help.")], width)
+  s
+    + f"\nRun `{program} <command> --help` for a command's options.\n"
+}
+
+/// What `--help` prints, with its section headings (`Usage:`, `Options:`, …)
+/// in bold when the paint is on.
+pub fn styled_help(text: String, p: Paint) -> String {
+  if !p.on {
+    return text
+  }
+  join(split(text, "\n").map(l -> styled_heading(l, p)), "\n")
+}
+
+/// Bolds the heading a line starts with: a capitalized word or two, then `:`
+/// and a space or the end.
+fn styled_heading(line: String, p: Paint) -> String {
+  match index_of(line, ":") {
+    Some(k) => {
+      head := byte_slice(line, 0, k)
+      after := byte_slice(line, k + 1, byte_len(line))
+      first := byte_slice(line, 0, 1)
+      if k > 0
+        && k < 20
+        && first != to_lower(first)
+        && index_of(head, "`") is None
+        && (after == "" || starts_with(after, " ")) {
+        p.bold(head + ":") + after
+      } else {
+        line
+      }
+    },
+    None => line,
+  }
+}
+
+/// `error: message`, with `error:` in bold red when the paint is on.
+pub fn error_line(message: String, p: Paint) -> String {
+  p.bold(p.red("error:")) + " " + message
+}
+
+test "help headings and errors, styled" {
+  on := Paint { on: true }
+  off := Paint { on: false }
+  assert styled_help("Usage: x\nArguments:\nRun `x --help`: no", off) == "Usage: x\nArguments:\nRun `x --help`: no"
+  assert styled_help("Usage: x", on) == on.bold("Usage:") + " x"
+  assert styled_help("  --a  b: c", on) == "  --a  b: c"
+  assert error_line("bad", off) == "error: bad"
+}

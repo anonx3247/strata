@@ -1,0 +1,309 @@
+//! `edit` (SPEC.md 14.3): the definitions given as text replace those of the
+//! same names in a module, or are added; the whole change is elaborated in
+//! memory with the modules that use it, each id kept by its name in its
+//! scope (3.1), and each changed module's canonical text is written only if
+//! it checks.
+
+use std.io.Console
+use std.fs.Files
+use std.process.Process
+use syntax.tree.numbered_path
+use syntax.program.{Package, Report, Located, Unplaced}
+use storage.store.{
+  FileText,
+  name_of,
+  write_texts,
+  module_file,
+  lock_package,
+  unlock_package,
+}
+use command.line.{Options, load_around, mistaken, report_problems}
+use package.current.load_current
+use package.planning.{Change, Planned, plan}
+
+/// Edits the package in `folder`: plans the changes in memory, then writes
+/// every module file of the plan, all of them or none. A plan that does
+/// not check writes nothing.
+pub fn edit(
+  folder: String,
+  name: String?,
+  changes: []Change,
+  dependencies: []Package,
+  seed: String,
+  cap disk: Files,
+) -> Planned ! []Report {
+  edit_once(folder, name, changes, dependencies, seed, cap disk)
+}
+
+/// `edit` under the package's lock (SPEC.md 14.3): one runs at a time in a
+/// package, so what one reads is what its plan changes.
+pub fn edit_under_lock(
+  folder: String,
+  name: String?,
+  changes: []Change,
+  dependencies: []Package,
+  seed: String,
+  cap disk: Files,
+  cap process: Process,
+) -> Planned ! []Report {
+  lock := lock_package(folder, cap disk, cap process) except problem {
+    return Err([Unplaced { message: problem }])
+  }
+  done := edit_once(folder, name, changes, dependencies, seed, cap disk)
+  unlock_package(lock, cap disk, cap process)
+  done
+}
+
+/// One edit: the package read as its text is now, the change planned,
+/// then each changed module's canonical text written, all of them or none.
+fn edit_once(
+  folder: String,
+  name: String?,
+  changes: []Change,
+  dependencies: []Package,
+  seed: String,
+  cap disk: Files,
+) -> Planned ! []Report {
+  current := load_current(folder, name, dependencies, cap disk)!
+  files := current.loaded.files
+  planned := plan(
+    files,
+    changes,
+    earlier: current.loaded.package.modules,
+    dependencies,
+    seed,
+  )!
+  mut texts: []FileText = []
+  for printed in planned.texts {
+    mut texts.push(
+      FileText {
+        file: module_file(folder, path: printed.module, cap disk),
+        text: printed.text,
+      },
+    )
+  }
+  write_texts(folder, texts, removed: [], cap disk) except problem {
+    return Err([Unplaced { message: problem }])
+  }
+  planned
+}
+
+/// A text as a JSON string.
+pub fn json_text(_text: String) -> String {
+  mut out := "\""
+  mut index: usize = 0
+  mut start: usize = 0
+  while index < _text.byte_len() {
+    byte := Int(_text.byte_at(index))
+    escape := if byte == 34 {
+      "\\\""
+    } else if byte == 92 {
+      r"\\"
+    } else if byte == 10 {
+      r"\n"
+    } else if byte == 13 {
+      r"\r"
+    } else if byte == 9 {
+      r"\t"
+    } else {
+      ""
+    }
+    if escape != "" {
+      out = out + _text.slice(from: start, to: index) + escape
+      start = index + 1
+    }
+    index += 1
+  }
+  out + _text.slice(from: start, to: _text.byte_len()) + "\""
+}
+
+/// Texts as a JSON array of strings.
+pub fn json_list(_texts: []String) -> String {
+  mut parts: []String = []
+  for text in _texts {
+    mut parts.push(json_text(text))
+  }
+  "[" + join(parts, separator: ", ") + "]"
+}
+
+/// Prints problems: each on standard error, or with `--json` as one object
+/// on standard output, with its file, line and column when it has them.
+pub fn say_problems(messages: []Report, json: Bool, cap console: Console) {
+  for message in messages {
+    if json {
+      console.print(json_problem(message))
+    } else {
+      console.print_error(message.text())
+    }
+  }
+}
+
+/// A problem as a JSON object: its file, line, column and message, or its message alone.
+pub fn json_problem(_report: Report) -> String {
+  match _report {
+    Located { file, line, column, message, .. } => "{\"file\": "
+      + json_text(file)
+      + ", \"line\": "
+      + line.text()
+      + ", \"column\": "
+      + column.text()
+      + ", \"message\": "
+      + json_text(message)
+      + "}",
+    Unplaced { message } => "{\"message\": " + json_text(message) + "}",
+  }
+}
+
+/// Says what an edit wrote, or why it was refused; the exit code.
+pub fn report(
+  folder: String,
+  result: Planned ! []Report,
+  json: Bool,
+  cap console: Console,
+  cap disk: Files,
+) -> Int {
+  match result {
+    Ok(planned) => {
+      mut written: []String = []
+      for printed in planned.texts {
+        mut written.push(module_file(folder, path: printed.module, cap disk))
+      }
+      if json {
+        console.print(
+          "{\"written\": "
+            + json_list(written)
+            + ", \"removed\": "
+            + json_list(planned.removed)
+            + "}",
+        )
+      } else {
+        for file in written {
+          console.print("wrote " + file)
+        }
+        for place in planned.removed {
+          console.print("removed " + place)
+        }
+      }
+      0
+    },
+    Err(messages) => {
+      say_problems(messages, json, cap console)
+      1
+    },
+  }
+}
+
+/// The seed new ids are drawn from: the one given (`--seed`, for tests and
+/// for builds that must give the same ids), else one drawn at random, so
+/// that two edits on two branches don't draw the same ids.
+pub fn seed_of(given: String?, cap process: Process) -> String {
+  match given {
+    Some(given_) => given_,
+    None => match process.run(
+      program: "od",
+      arguments: ["-An", "-N8", "-tu8", "/dev/urandom"],
+      input: "",
+    ) {
+      Ok(finished) => {
+        drawn := trimmed(finished.output)
+        if finished.code == 0 && drawn != "" {
+          "random:" + drawn
+        } else {
+          "random"
+        }
+      },
+      Err(_) => "random",
+    },
+  }
+}
+
+/// A text without the spaces and newlines around it.
+fn trimmed(_text: String) -> String {
+  mut start: usize = 0
+  mut end := _text.byte_len()
+  while start < end && is_blank(Int(_text.byte_at(start))) {
+    start += 1
+  }
+  while end > start && is_blank(Int(_text.byte_at(end - 1))) {
+    end -= 1
+  }
+  _text.slice(from: start, to: end)
+}
+
+fn is_blank(_byte: Int) -> Bool {
+  _byte == 32 || _byte == 10 || _byte == 9 || _byte == 13
+}
+
+pub fn run_edit(
+  folder: String,
+  name: String?,
+  module: String,
+  removals: []String,
+  with_text: Bool,
+  seed: String,
+  dependencies: []Package,
+  json: Bool,
+  cap console: Console,
+  cap disk: Files,
+  cap process: Process,
+) -> Int {
+  package := name_of(folder, name, cap disk) except problem {
+    console.print_error(problem)
+    return 1
+  }
+  text := if removals.len() > 0 && !with_text {
+    ""
+  } else {
+    disk.read("/dev/stdin") except problem {
+      console.print_error(
+        "strata edit: the definitions are piped in: " + problem.message,
+      )
+      return 2
+    }
+  }
+  change := Change {
+    module: numbered_path(package, path: module.split(".")),
+    text,
+    removals,
+  }
+  done := edit_under_lock(
+    folder,
+    name,
+    changes: [change],
+    dependencies,
+    seed,
+    cap disk,
+    cap process,
+  )
+  report(folder, result: done, json, cap console, cap disk)
+}
+
+pub fn command(
+  options: Options,
+  cap console: Console,
+  cap disk: Files,
+  cap process: Process,
+) -> Int {
+  module := options.extras.get(0) or {
+    return mistaken(
+      messages: ["strata edit: which module? `strata edit FOLDER MODULE < text`"],
+      cap console,
+    )
+  }
+  around := load_around(options, cap disk, cap process) except messages {
+    return report_problems(problems: messages, cap console)
+  }
+  run_edit(
+    folder: options.folder,
+    name: around.name,
+    module,
+    removals: options.removals,
+    with_text: options.flags.contains("--text"),
+    seed: seed_of(given: options.values.get("--seed"), cap process),
+    dependencies: around.packages,
+    json: options.flags.contains("--json"),
+    cap console,
+    cap disk,
+    cap process,
+  )
+}

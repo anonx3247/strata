@@ -1,0 +1,103 @@
+//! `check` (SPEC.md 14.4): a package is read from its text as it is now,
+//! every module elaborated and checked.
+
+use std.io.Console
+use std.fs.Files
+use std.process.Process
+use syntax.program.{Package, Report}
+use package.current.{Current, load_current, load_read}
+use command.edit.{say_problems, json_text}
+use elaborate.unused_members
+use command.line.{
+  Options,
+  load_around,
+  report_problems,
+  reads_core_or_std,
+  around_and_read,
+}
+
+/// `strata check FOLDER`: prints each problem at its place; the exit code is
+/// 1 when there is one.
+pub fn run_check(
+  folder: String,
+  name: String?,
+  dependencies: []Package,
+  json: Bool,
+  cap console: Console,
+  cap disk: Files,
+) -> Int {
+  checked(
+    current: load_current(folder, name, dependencies, cap disk),
+    json,
+    cap console,
+  )
+}
+
+/// `run_check` from the package loaded, or the problems found loading it.
+fn checked(
+  current: Current ! []Report,
+  json: Bool,
+  cap console: Console,
+) -> Int {
+  loaded := match current {
+    Ok(now) => now,
+    Err(problems) => {
+      say_problems(messages: problems, json, cap console)
+      return 1
+    },
+  }
+  if loaded.conflicts.len() > 0 {
+    say_problems(messages: loaded.conflicts, json, cap console)
+    return 1
+  }
+  files := loaded.loaded.files
+  if json {
+    console.print(
+      "{\"package\": "
+        + json_text(files.name)
+        + f", \"modules\": {files.texts.len()}"
+        + "}",
+    )
+  } else {
+    for line in unused_members(stored: loaded.loaded.package) {
+      console.print(f"warning: {line}")
+    }
+    console.print(f"ok: {files.texts.len()} modules")
+  }
+  0
+}
+
+/// `strata check FOLDER [--json]`.
+pub fn command(
+  options: Options,
+  cap console: Console,
+  cap disk: Files,
+  cap process: Process,
+) -> Int {
+  json := options.flags.contains("--json")
+  if reads_core_or_std(options, cap process) {
+    around := load_around(options, cap disk, cap process) except messages {
+      return report_problems(problems: messages, cap console)
+    }
+    return run_check(
+      folder: options.folder,
+      name: around.name,
+      dependencies: around.packages,
+      json,
+      cap console,
+      cap disk,
+    )
+  }
+  (around_now, read_now) := around_and_read(options, cap disk, cap process)
+  around := around_now except messages {
+    return report_problems(problems: messages, cap console)
+  }
+  checked(
+    current: match read_now {
+      Ok(parsed) => load_read(parsed, dependencies: around.packages),
+      Err(problems) => problems,
+    },
+    json,
+    cap console,
+  )
+}

@@ -1,0 +1,132 @@
+// std.ts: calls to TypeScript functions declared `extern ts "module" fn …`.
+// A module wraps them in a capability, so a signature shows what code can reach TypeScript.
+
+from std.json use Json, JsonValue, Text, Array, Object, parse, stringify
+
+from std.typing use setting
+
+/// Why a call of a TypeScript function failed.
+/// - Values cross as JSON through the derived `Json` trait. The result is
+/// read with the declared type's `from_json`, refinements checked.
+/// - A function declared to return `Result[(), TsError]` may return
+/// anything. A function returning a promise is awaited.
+/// - Calls go to one worker process, started on the first call and kept
+/// for the run. It runs `node` from `PATH`, or `[ts] executable` in
+/// strata.toml (`bun` and `deno` work too). Node runs `.ts` files by
+/// stripping their types (Node 22.18 and later).
+/// - A module `"text_utils"` is `text_utils.ts` (or `.mts`, `.js`, `.mjs`)
+/// in the package's folder or the folders of `[ts] path`, else a package in
+/// their `node_modules`.
+/// - Calls from several tasks take turns on the worker.
+/// - What the code prints (`console.log`) goes to standard error. Standard
+/// output holds the replies.
+/// - `verify` never runs a TypeScript function. Its contracts are checked
+/// when it runs.
+pub type TsError =
+  /// The function threw, or couldn't be found (a module or a function missing).
+  /// `name` is the error's name, such as `RangeError`; `stack` its stack, if it has one.
+  | Thrown { name: String, message: String, stack: String }
+  /// The worker couldn't start (no `node`) or ended while answering. The next call starts a new one.
+  | WorkerFailed { message: String }
+  /// The result isn't the declared type, or has no JSON form (a `bigint`, `NaN`). `message` says why.
+  | BadReply { message: String }
+  /// An argument has no JSON form, such as an integer beyond 2^53.
+  | NotEncodable { message: String }
+
+/// Called by the code `desugar` makes for an `extern ts` call.
+fn argument[T: Json](x: T) -> Result[JsonValue, String] {
+  x.to_json()
+}
+
+/// `args` are the arguments as JSON, or why one has none.
+fn call(
+  module: String,
+  function: String,
+  args: List[Result[JsonValue, String]],
+) -> Result[JsonValue, TsError] {
+  mut values := []
+  for a in args {
+    match a {
+      Ok(j) => mut values.push(j),
+      Err(m) => return NotEncodable {
+        message: "an argument of `" + function + "`: " + m,
+      },
+    }
+  }
+  request := stringify(Object([
+    ("module", Text(module)),
+    ("function", Text(function)),
+    ("args", Array(values)),
+  ]))
+  // (a `match`: `x := setting(k) or d` with `k` unset compiles to a variable never stored)
+  node := setting("ts.executable") or "node"
+  path := setting("ts.path") or ""
+  reply_of(ts_worker_call(node, path, request))
+}
+
+/// Reads the worker's reply line. One of:
+/// - `{"ok": value}`
+/// - `{"error": {"type", "message", "traceback"}}` for a thrown value
+/// - `{"unencodable": message}` for a result with no JSON form
+/// - `{"failed": message}` from the runtime, when the worker failed
+fn reply_of(line: String) -> Result[JsonValue, TsError] {
+  match parse(line) {
+    Ok(Object([(k, v)])) => if k == "ok" {
+      v
+    } else {
+      match (k, v) {
+        ("error", Object(e)) => Thrown {
+          name: text_at(e, "type"),
+          message: text_at(e, "message"),
+          stack: text_at(e, "traceback"),
+        },
+        ("unencodable", Text(m)) => BadReply { message: "the result has no JSON form: " + m },
+        ("failed", Text(m)) => WorkerFailed { message: m },
+        _ => BadReply {
+          message: "an unknown reply from the worker: " + line,
+        },
+      }
+    },
+    Ok(_) => BadReply {
+      message: "an unknown reply from the worker: " + line,
+    },
+    // An integer beyond 2^53 also fails here.
+    Err(m) => BadReply { message: "the result can't be read: " + m },
+  }
+}
+
+/// `""` if `key` is missing.
+fn text_at(fs: List[(String, JsonValue)], key: String) -> String {
+  match fs.find(p -> p.0 == key) {
+    Some((_, Text(s))) => s,
+    _ => "",
+  }
+}
+
+/// Sends one request to the worker in runtime.c, starting it if there is
+/// none.
+/// Returns its reply line, or `{"failed": message}`.
+extern c fn ts_worker_call(node: String, path: String, request: String) -> String
+  blocking
+
+/// Checks refinements too, a refined alias's included (`Natural`).
+fn decoded[T: Json](r: Result[JsonValue, TsError]) -> Result[T, TsError] {
+  match r {
+    Ok(j) => match T.from_json(j) {
+      Ok(v) => match T.check(v) {
+        Ok(_) => Ok(v),
+        Err(m) => BadReply { message: m },
+      },
+      Err(m) => BadReply { message: m },
+    },
+    Err(e) => e,
+  }
+}
+
+/// For a call declared to return `()`: accepts any result.
+fn finished(r: Result[JsonValue, TsError]) -> Result[(), TsError] {
+  match r {
+    Ok(_) => (),
+    Err(e) => e,
+  }
+}
