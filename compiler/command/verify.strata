@@ -192,7 +192,6 @@ fn rung_one_laws() -> []String {
     "refuted_has_counterexample",
     "negated_is_negation",
     "plus_adds",
-    "scaled_scales",
     "with_fact_keeps_worlds",
     "proves_is_sound",
     "nothing_known_agrees",

@@ -16,7 +16,7 @@ cd "$root" || exit 1
 failed=0
 # `verify --assumed` names rung 1's own laws as trusted while the kernel has not proven them.
 run 3000 300 "$next" verify examples/laws-refused --core core --assumed --rung static > "$out/assumed.txt" 2>&1
-[ "$(grep -c "a law of rung 1, trusted" "$out/assumed.txt")" = 9 ] || { echo "FAIL verify --assumed does not list rung 1's nine laws"; tail -3 "$out/assumed.txt"; failed=1; }
+[ "$(grep -c "a law of rung 1, trusted" "$out/assumed.txt")" = 8 ] || { echo "FAIL verify --assumed does not list rung 1's eight unproven laws"; tail -3 "$out/assumed.txt"; failed=1; }
 run 3000 300 "$next" verify examples/laws --core core > "$out/laws.txt" 2>&1
 if grep ", law: " "$out/laws.txt" | grep -v ", law: proven"; then
   echo "FAIL a law of examples/laws is not proven"; failed=1
