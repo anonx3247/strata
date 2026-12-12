@@ -9,7 +9,9 @@ use std.process.Process
 use backend.build_llvm
 use backend.llvm.link.{program_path, toolchain}
 use verification.proven_checks.proven_checks
+use package.tree_store.keep_new
 use command.line.{
+  store_of,
   Options,
   LoadedProgram,
   load,
@@ -326,7 +328,18 @@ pub fn command(
       None => (),
     }
   }
-  build_through_llvm(options, loaded, cap console, cap disk, cap process)
+  code := build_through_llvm(
+    options,
+    loaded,
+    cap console,
+    cap disk,
+    cap process,
+  )
+  match store_of(options, cap disk, cap process) {
+    Some(store) => keep_new(store, packages: loaded.packages, cap disk),
+    None => (),
+  }
+  code
 }
 
 /// Says why the program was not built; the exit code: 4 for `run`, whose

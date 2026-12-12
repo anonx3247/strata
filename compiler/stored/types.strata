@@ -241,7 +241,8 @@ pub type RecordField = {
   pub declared: Expression,
 }
 
-fn fields_of(
+/// Each of `fields` with its name in `names` and its type with `bindings` put in, in declared order.
+pub fn fields_of(
   names: Dict[Id, String],
   bindings: Dict[usize, Expression],
   fields: []Field,
