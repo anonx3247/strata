@@ -22,6 +22,7 @@ use runtime.{
   runtime_utf8_fault,
 }
 use numbers.{int_word, int_of, int_decimal_groups}
+use collections.{list_of_bytes, store_list_bytes}
 
 pub type String = ?primitive
 
@@ -316,15 +317,7 @@ impl TextBuilder {
 pub fn text_of_bytes(_bytes: []u8) -> String ! InvalidUtf8 {
   count := word_of(_bytes.len())
   made := runtime_text_new(count)
-  mut at: s64 = 0
-  for byte in _bytes {
-    _ := runtime_store_byte(
-      address: runtime_text_address(made),
-      offset: at,
-      value: word_of(byte),
-    )
-    at += 1
-  }
+  store_list_bytes(_bytes, address: runtime_text_address(made))
   text: String = owned_of(made)
   bad := runtime_utf8_fault(made)
   if bad >= 0 {
@@ -354,17 +347,10 @@ impl String {
       runtime_load(address: bytes_of(self) + word_of(_offset), offset: 0),
     )
   }
-  pub fn bytes(self) -> []u8 {
-    mut found: []u8 = []
-    mut at: s64 = 0
-    while at < length_of(self)
-      invariant at >= 0 {
-      mut found.push(
-        value_of(runtime_load_byte(address: bytes_of(self), offset: at)),
-      )
-      at += 1
-    }
-    found
+  /// The bytes of the text, in order.
+  pub fn bytes(self) -> []u8
+    ensures it.len() == self.byte_len() {
+    list_of_bytes(address: bytes_of(self), count: length_of(self))
   }
   /// The bytes from `from` up to `to`.
   pub fn slice(self, from, to: usize) -> String {
@@ -708,3 +694,12 @@ law append_in_arena_as_outside(first, second: String)
     }
     written == first + second
   }
+
+/// A text's bytes give the text back.
+law bytes_round_trip(text: String)
+  holds text_of_bytes(text.bytes()) == Ok(text)
+
+/// Each byte of a text's bytes is the text's byte at the same offset.
+law bytes_in_order(text: String, offset: usize)
+  requires offset < text.byte_len()
+  holds text.bytes().item(offset) == text.byte_at(offset)
