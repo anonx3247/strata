@@ -332,6 +332,9 @@ use stored.types.{
   refined_bounds,
   type_key,
   type_key_naming,
+  TypeIdentity,
+  identity_of,
+  same_type,
   type_arguments,
   record_fields,
   FieldSlot,
@@ -472,9 +475,9 @@ type Lowering = {
   instance: String,
   lambdas: usize,
   /// The kind of the values of each type asked so far, by the type's key.
-  kinds: Dict[String, Kind],
+  kinds: Dict[TypeIdentity, Kind],
   /// Core's functions that are count operations, by key: `retain`, `release`, `held_once`, `owned_of`.
-  count_operations: Dict[String, String],
+  count_operations: Dict[Id, String],
   /// The key of the function being lowered, as the prover names it: a method's own, never its impl's.
   function: String,
   /// The checks left out: those whose obligations are proven (SPEC.md 7.6), as `proven_checks` names them.
@@ -507,11 +510,14 @@ type Lowering = {
   /// The names of the routines instances lowered apart gave: one made by two instances of a wave, as a function value's (`strata$value:`), is kept from the first.
   made: Set[String] = Set {},
   /// The keys of the types `note_held_in_types` looked into.
-  types_seen: Set[String] = Set {},
+  types_seen: Set[TypeIdentity] = Set {},
 }
 
 /// What the instances lowered so far found: the kind of each type asked, by its key, and the type each release routine is of.
-type Earlier = { kinds: Dict[String, Kind], released: Dict[String, Expression] }
+type Earlier = {
+  kinds: Dict[TypeIdentity, Kind],
+  released: Dict[String, Expression],
+}
 
 /// What lowering one instance on its own adds to the program, merged in the instances' order (`merge_lowered`): its routines, with its texts and integers numbered from 0; the C functions it calls and the instances it asks for, in the order it first does; what it found.
 type InstanceLowered = {
@@ -521,7 +527,7 @@ type InstanceLowered = {
   foreign: []ForeignFunction,
   pending: []Instance,
   problems: []Problem,
-  kinds: Dict[String, Kind],
+  kinds: Dict[TypeIdentity, Kind],
   released: Dict[String, Expression],
   confused: Set[String],
   needs_tag: Set[Id],
@@ -955,7 +961,7 @@ fn kind_of(mut l: Lowering, given: Expression) -> Kind {
     },
     _ => {},
   }
-  key := type_key(type_, table: l.index.table)
+  key := identity_of(type_)
   match l.kinds.get(key) {
     Some(found) => {
       return found
@@ -2282,7 +2288,7 @@ fn note_held_in_types(mut l: Lowering, type_: Expression) {
     _ => {},
   }
   concrete_type := concrete(l, type_: type_)
-  text := type_key(concrete_type, table: l.index.table)
+  text := identity_of(concrete_type)
   if l.types_seen.contains(text) {
     return
   }
@@ -3550,7 +3556,8 @@ fn request_generated(
 /// Whether a type is the one core declares with a name: `is_core(l, type, "text", "String")`.
 fn is_core(l: Lowering, type_: Expression, module, name: String) -> Bool {
   match head_key(type_) {
-    Some(key) => in_core_module(index: l.index, key, module)
+    Some(key) => (name.contains(".") || l.index.names.get(key) == Some(name))
+      && in_core_module(index: l.index, key, module)
       && Some(key) == core_key(index: l.index, module, name),
     None => false,
   }
@@ -4667,11 +4674,10 @@ fn has_impl(l: Lowering, implemented: Id, subject: Expression) -> Bool {
       actual: subject,
       mut found,
     )
-    if type_key(
-      substituted(bindings: found, type_: candidate.target),
-      table: l.index.table,
-    )
-      == type_key(subject, table: l.index.table) {
+    if same_type(
+      first: substituted(bindings: found, type_: candidate.target),
+      second: subject,
+    ) {
       return true
     }
   }
@@ -4699,11 +4705,10 @@ fn method_target(
       actual: subject,
       mut found,
     )
-    if type_key(
-      substituted(bindings: found, type_: candidate.target),
-      table: l.index.table,
+    if same_type(
+      first: substituted(bindings: found, type_: candidate.target),
+      second: subject,
     )
-      == type_key(subject, table: l.index.table)
       && conditions_allow(l, top: candidate.home.top, values: found) {
       match candidate.methods.get(name) {
         Some(method) => match entry_of(index: l.index, key: method) {
@@ -8867,9 +8872,7 @@ fn lower_call(
       key: definition,
     ) {
       Some(entry) => match entry {
-        FunctionEntry { home } => match l.count_operations.get(
-          key_text(definition, table: l.index.table),
-        ) {
+        FunctionEntry { home } => match l.count_operations.get(definition) {
           Some(operation) => lower_count_operation(
             mut l,
             mut f,
@@ -13671,10 +13674,7 @@ fn lower_indexed(
   for name in ["retain", "release", "held_once", "owned_of", "lent"] {
     match core_key(index: l.index, module: "runtime", name) {
       Some(found) => {
-        mut l.count_operations.insert(
-          key: key_text(found, table: l.index.table),
-          value: name,
-        )
+        mut l.count_operations.insert(key: found, value: name)
       },
       None => {},
     }
@@ -13869,10 +13869,7 @@ fn lower_tests_indexed(
   for name in ["retain", "release", "held_once", "owned_of"] {
     match core_key(index: l.index, module: "runtime", name) {
       Some(found) => {
-        mut l.count_operations.insert(
-          key: key_text(found, table: l.index.table),
-          value: name,
-        )
+        mut l.count_operations.insert(key: found, value: name)
       },
       None => {},
     }
