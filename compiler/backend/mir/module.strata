@@ -206,8 +206,8 @@ pub type Operation =
   | Dup(ValueIndex)
   /// One more holder of `value`, the word read at `offset` of `block`, unless one place holds the block: then the block's own holder of the word is taken, and 0 is written there. The counting pass emits it where a block ends, before the `Drop` of the block.
   | TakeOut { pub value: ValueIndex, pub block: ValueIndex, pub offset: usize }
-  /// One holder fewer, by the routine `release` of the value's type. The counting pass emits it.
-  | Drop { pub value: ValueIndex, pub release: String }
+  /// One holder fewer, by the routine `release` of the value's type. The counting pass emits it. `held_once`: the counting pass found the value's block held by this holder alone (`unique_values`), so it is let go of with no count check: its release runs unless the block is never counted.
+  | Drop { pub value: ValueIndex, pub release: String, pub held_once: Bool }
   /// One more holder, written by hand-managed code: a value stored in raw memory. Outside the balance `counts_balance` checks.
   | Retain(ValueIndex)
   /// One holder fewer, written by hand-managed code. Outside the balance `counts_balance` checks.
@@ -635,7 +635,7 @@ fn instruction_fits(
       && countable(function, defined, value)
       && usable(function, defined, index: block, wanted: Word)
       && is_counted(value_kind(routine: function, value)),
-    Drop { value, release } => instruction.gives == Nothing
+    Drop { value, release, .. } => instruction.gives == Nothing
       && countable(function, defined, value)
       && is_counted(value_kind(routine: function, value))
       && (takes_one_word(signatures, name: release)

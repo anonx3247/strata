@@ -226,7 +226,9 @@ fn spread_instruction(
       }
       return
     },
-    Drop { value, release } => if is_aggregate(type_in(types, value)) {
+    Drop { value, release, held_once } => if is_aggregate(
+      type_in(types, value),
+    ) {
       for part in parts.get(release) or [] {
         word := added(
           mut values,
@@ -238,7 +240,7 @@ fn spread_instruction(
           mut values,
           mut instructions,
           gives: Nothing,
-          operation: Drop { value: word, release: part.release },
+          operation: Drop { value: word, release: part.release, held_once },
         )
       }
       return

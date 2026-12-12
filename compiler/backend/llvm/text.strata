@@ -691,10 +691,15 @@ fn instruction_lines(
         line: f"  call void @strata.dup(i64 {named(value, names)})",
       )
     },
-    Drop { value, release } => {
+    Drop { value, release, held_once } => {
+      helper := if held_once {
+        "strata.free"
+      } else {
+        "strata.drop"
+      }
       put_line(
         mut out,
-        line: f"  call void @strata.drop(i64 {named(value, names)}, ptr {global_name(release)})",
+        line: f"  call void @{helper}(i64 {named(value, names)}, ptr {global_name(release)})",
       )
     },
     Release { value, release } => {
@@ -806,7 +811,7 @@ fn function_lines(
   put_line(mut out, line: "")
 }
 
-/// The count operations, in the program's own module so that a call of one is cheap (in line they would make the module half as large again for clang): a word that is no block's address (odd, or below the first block's) is left alone; a count above 0 gets one more holder, and a count above 1 one fewer, there and then; a word read out of a block held once is taken out of it, and gets a holder otherwise; a block never counted (count -1: static, frozen, an arena's) is left alone; anything else (the last holder, a shared block, a freed block) is the runtime's or the type's release routine's.
+/// The count operations, in the program's own module so that a call of one is cheap (in line they would make the module half as large again for clang): a word that is no block's address (odd, or below the first block's) is left alone; a count above 0 gets one more holder, and a count above 1 one fewer, there and then; a word read out of a block held once is taken out of it, and gets a holder otherwise; a block never counted (count -1: static, frozen, an arena's) is left alone; a block the counting pass found held once (`strata.free`) goes to its release with no count check unless it is no block or never counted; anything else (the last holder, a shared block, a freed block) is the runtime's or the type's release routine's.
 fn count_lines() -> []String {
   [
     "define internal void @strata.dup(i64 %v) noinline {",
@@ -852,6 +857,24 @@ fn count_lines() -> []String {
     "  br label %done",
     "more:",
     "  call void @strata.dup(i64 %v)",
+    "  br label %done",
+    "done:",
+    "  ret void",
+    "}",
+    "define internal void @strata.free(i64 %v, ptr %release) {",
+    "  %odd = and i64 %v, 1",
+    "  %even = icmp eq i64 %odd, 0",
+    "  %high = icmp uge i64 %v, 1048576",
+    "  %block = and i1 %even, %high",
+    "  br i1 %block, label %counted, label %done",
+    "counted:",
+    "  %a = inttoptr i64 %v to ptr",
+    "  %p = getelementptr i64, ptr %a, i64 -1",
+    "  %count = load i64, ptr %p",
+    "  %never = icmp eq i64 %count, -1",
+    "  br i1 %never, label %done, label %last",
+    "last:",
+    "  %ignored = call i64 %release(i64 %v)",
     "  br label %done",
     "done:",
     "  ret void",
@@ -1877,7 +1900,7 @@ fn uses_of(
         FunctionAddress(name) => mut called.insert(name),
         CallNamed { function: name, arguments: _ } => mut called.insert(name),
         Unique { value: _, copy } => mut called.insert(copy),
-        Drop { value: _, release } => mut called.insert(release),
+        Drop { value: _, release, .. } => mut called.insert(release),
         Release { value: _, release } => mut called.insert(release),
         _ => {},
       }
