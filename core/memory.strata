@@ -119,6 +119,8 @@ let CELL_VALUE: s64 = 3
 /// A new cell holding the word `value`, held once.
 fn cell_made(value: s64) -> s64 where it != 0 {
   block := cell_allocate(words: CELL_VALUE + 1)
+  _ := runtime_store(address: block, offset: 0, value: 0)
+  _ := runtime_store(address: block, offset: 1, value: 0)
   _ := runtime_store(address: block, offset: CELL_HOLDERS, value: 1)
   _ := runtime_store(address: block, offset: CELL_VALUE, value)
   _ := runtime_store(address: block - 8, offset: 0, value: CELL_COUNT)
