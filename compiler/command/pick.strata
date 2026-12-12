@@ -1,0 +1,127 @@
+//! Pickers (SPEC.md 14.1): a command given no target at a terminal lets the
+//! user choose one with `fzf`, each line's preview made by `strata` itself.
+
+use std.process.Process
+use std.term.Terminal
+use command.line.{Options, core_folder_of, std_folder_of}
+
+/// Whether a command missing its target opens a picker: standard input and
+/// output are a terminal, and `STRATA_PICKER` is not `off`.
+pub fn picks(
+  options: Options,
+  cap terminal: Terminal,
+  cap process: Process,
+) -> Bool {
+  !options.flags.contains("--json")
+    && process.variable("STRATA_PICKER") != Some("off")
+    && terminal.is_terminal()
+}
+
+/// The line chosen among `lines` in `fzf` (`--ansi`, its preview the shell
+/// command `preview` with `{1}` the line's first field); None when it is
+/// given up or fzf cannot run.
+pub fn picked_line(
+  lines: []String,
+  preview: String,
+  cap process: Process,
+) -> String? {
+  finished := process.run(
+    program: "/bin/sh",
+    arguments: [
+      "-c",
+      "fzf --ansi --delimiter '  ' --preview \"$0\" --preview-window right,60%,wrap",
+      preview,
+    ],
+    input: joined(lines),
+  ) except { return None }
+  if finished.code != 0 {
+    return None
+  }
+  chosen := finished.output.split("\n").first()?
+  if chosen == "" {
+    None
+  } else {
+    chosen
+  }
+}
+
+/// The first field of a picked line: the name it starts with, its escape
+/// codes left out.
+pub fn first_field(_line: String) -> String {
+  plain := without_escapes(_line)
+  plain.split("  ").first() or plain
+}
+
+/// The options of a command given the target picked among its package's
+/// names, previewed by `strata COMMAND`; None when it is given up.
+pub fn with_picked_target(
+  options: Options,
+  lines: []String,
+  cap process: Process,
+) -> Options? {
+  chosen := picked_line(
+    lines,
+    preview: command_preview(options, cap process),
+    cap process,
+  )?
+  Options { ...options, extras: [first_field(chosen)] }
+}
+
+/// The shell command that previews a name: this `strata` running the same
+/// command on it, coloured and unpaged.
+fn command_preview(options: Options, cap process: Process) -> String {
+  "FORCE_COLOR=1 STRATA_PAGER=cat "
+    + quoted(process.program())
+    + " "
+    + options.command
+    + " "
+    + quoted(options.folder)
+    + " {1} --core "
+    + quoted(core_folder_of(options, cap process))
+    + " --std "
+    + quoted(std_folder_of(options, cap process))
+    + " 2>&1"
+}
+
+/// The shell command that previews a `find` line: the lines around the
+/// place it ends with, `FILE:LINE`.
+pub fn place_preview() -> String {
+  "place=$(printf %s {-1}); file=${place%:*}; line=${place##*:}; start=$((line > 6 ? line - 6 : 1)); sed -n \"${start},$((line + 12))p\" \"$file\""
+}
+
+/// A text as one shell word.
+fn quoted(_text: String) -> String {
+  "'" + _text.replace(old_: "'", new: r"'\''") + "'"
+}
+
+/// Lines as one text, each ended by a newline.
+fn joined(_lines: []String) -> String {
+  mut out := ""
+  for line in _lines {
+    out += line + "\n"
+  }
+  out
+}
+
+/// A text without its `ESC [ … m` colour codes.
+fn without_escapes(_text: String) -> String {
+  mut out: []u8 = []
+  bytes := _text.bytes()
+  mut at: usize = 0
+  while at < bytes.len() {
+    if bytes[at] == 27 && at + 1 < bytes.len() && bytes[at + 1] == 91 {
+      at += 2
+      while at < bytes.len() && bytes[at] != 109 {
+        at += 1
+      }
+      at += 1
+    } else {
+      mut out.push(bytes[at])
+      at += 1
+    }
+  }
+  match text_of_bytes(out) {
+    Ok(text) => text,
+    Err(_) => _text,
+  }
+}
