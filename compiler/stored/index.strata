@@ -626,7 +626,7 @@ pub fn type_name(index: Index, type_: Expression) -> String {
   }
 }
 
-/// The name of a primitive of an impl for `Signed[n]` or `Unsigned[n]` (`Add.Signed.add`, `.Unsigned.min`) with the type `subject` of its call in its place: `Add.s8.add`. Any other name is as written.
+/// The name of a primitive of an impl for `Signed[n]`, `Unsigned[n]` or a `FixedWidth` type parameter (`Add.Signed.add`, `.Unsigned.min`, `Add..add`) with the type `subject` of its call in its place: `Add.s8.add`. Any other name is as written.
 pub fn primitive_for_subject(
   index: Index,
   written: String,
@@ -640,7 +640,7 @@ pub fn primitive_for_subject(
     return written
   }
   generic := parts.get(1) or ""
-  if generic != "Signed" && generic != "Unsigned" {
+  if generic != "Signed" && generic != "Unsigned" && generic != "" {
     return written
   }
   match integer_name(index, type_: subject) {
