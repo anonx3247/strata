@@ -12,6 +12,7 @@ use syntax.codec.{
   put_number,
   take_number,
   named_key_text,
+  put_bytes,
 }
 use storage.store.PackageFiles
 use bytes.word_hash.{
@@ -35,7 +36,7 @@ use parallel.spread.spread
 pub type Store = { pub folder: String, pub compiler: []u8 }
 
 /// The first text of an entry, naming its layout.
-let ENTRY_FORMAT: String = "strata store 1"
+let ENTRY_FORMAT: String = "strata store 2"
 
 /// The store of this machine, when `HOME` is set and the compiler's own file is found: its bytes are hashed into every key.
 pub fn machine_store(cap disk: Files, cap process: Process) -> Store? {
@@ -109,6 +110,7 @@ pub fn entry_bytes(
     own_module: 0,
     module_paths: names.module_paths,
     key_names: names.key_names,
+    types: Dict {},
   }
   put_text(mut writer, text: ENTRY_FORMAT)
   put_number(mut writer, value: u64(key.len()))
@@ -121,14 +123,11 @@ pub fn entry_bytes(
     items: package.modules,
     work: module_part,
   )
-  mut header := writer.out
   for placed in package.modules {
-    text := path_text(path: placed.path)
-    mut names_writer := TreeWriter { ...writer, out: [] }
-    put_text(writer: mut names_writer, text: placed.path.package)
-    put_number(writer: mut names_writer, value: u64(placed.path.path.len()))
+    put_text(mut writer, text: placed.path.package)
+    put_number(mut writer, value: u64(placed.path.path.len()))
     for segment in placed.path.path {
-      put_text(writer: mut names_writer, text: segment)
+      put_text(mut writer, text: segment)
     }
     mut own: [](String, u64) = []
     for packed in names.key_names.keys() {
@@ -139,21 +138,17 @@ pub fn entry_bytes(
         }
       }
     }
-    put_number(writer: mut names_writer, value: u64(own.len()))
+    put_number(mut writer, value: u64(own.len()))
     for (name, id) in own {
-      put_text(writer: mut names_writer, text: name)
-      put_number(writer: mut names_writer, value: id)
+      put_text(mut writer, text: name)
+      put_number(mut writer, value: id)
     }
-    _ := text
-    header += names_writer.out
   }
   for part in parts {
-    mut length_writer := TreeWriter { ...writer, out: [] }
-    put_number(writer: mut length_writer, value: u64(part.len()))
-    header += length_writer.out
-    header += part
+    put_number(mut writer, value: u64(part.len()))
+    put_bytes(mut writer, bytes: part)
   }
-  header
+  writer.out
 }
 
 /// One module's bytes in an entry.
@@ -179,6 +174,7 @@ pub fn stored_package(
     own_module: 0,
     module_numbers: Dict {},
     named_keys: Dict {},
+    types: [],
   }
   format := take_text(mut reader) except { return None }
   if format != ENTRY_FORMAT {

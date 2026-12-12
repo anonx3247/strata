@@ -82,6 +82,7 @@ pub fn encoded_module(names: RunNames, placed: PackageModule) -> []u8 {
     own_module: placed.module_id,
     module_paths: names.module_paths,
     key_names: names.key_names,
+    types: Dict {},
   }
   placed.module.encode(mut writer)
   writer.out
@@ -99,6 +100,7 @@ pub fn decoded_module(
     own_module: module_id,
     module_numbers: names.module_numbers,
     named_keys: names.named_keys,
+    types: [],
   }
   TreeDecode.decode(mut reader)
 }
