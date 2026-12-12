@@ -1544,13 +1544,13 @@ word strata_copy_start(word value) {
     if (n->copy_memo) memo_add(n->copy_memo, value, value);
     return value;
   }
-  // a never-counted block is static or frozen, and not copied, or an arena's (its depth not 0), and copied
-  if (block[-1] == IMMORTAL && (in_program_image(value) || (DEPTH_OF(block[-2]) == 0 && !(n->copy_thaw && (block[-2] & FROZEN))))) return 0;
+  // a never-counted block is static or frozen, and not copied, or an arena's (its depth not 0) or one an arena placed, and copied
+  if (block[-1] == IMMORTAL && (in_program_image(value) || (DEPTH_OF(block[-2]) == 0 && !(block[-2] & PLACED) && !(n->copy_thaw && (block[-2] & FROZEN))))) return 0;
   if (n->sharing) {
     // a capture shared by its scope is not copied: its blocks are marked, and counted in the scope's table from here
     if (IS_SHARED(block[-1])) return 0;
     // a block of an arena the scope began in outlives the scope's tasks: shared where it is, never changed in place again, and walked once for the counted blocks it holds
-    if (block[-1] == IMMORTAL && DEPTH_OF(block[-2]) != 0) {
+    if (block[-1] == IMMORTAL && (DEPTH_OF(block[-2]) != 0 || (block[-2] & PLACED))) {
       if (DEPTH_OF(block[-2]) > n->share_scope->heap->depth) fail("a task of a scope begun outside an arena captures a block the arena made (SPEC.md 10.3)");
       Memo *seen = n->copy_memo;
       if (seen->room && seen->from[memo_slot(seen, value)]) return 0;
