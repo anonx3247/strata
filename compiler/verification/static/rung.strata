@@ -2008,9 +2008,10 @@ law proves_is_sound(known: Known, goal: Formula, world: World)
   requires agrees(known, world) && proves(known, formula: goal)
   holds holds_in(formula: goal, world) != Some(false)
 
-/// Before any fact, every world with natural lengths is within what is known.
+/// Before any fact, every world with natural lengths where the first name (the one that stands for zero) is 0 is within what is known.
 law nothing_known_agrees(names: []String, world: World)
   requires lengths_are_natural(world)
+    && (names.len() == 0 || (world.integers.get(names[0]) or 0) == 0)
   holds agrees(known: nothing_known(names), world)
 
 /// Whether a world is within everything known: each difference bound, each known form, each flag and each variant.

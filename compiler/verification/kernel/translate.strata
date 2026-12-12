@@ -22,6 +22,7 @@ use syntax.tree.{
   Contract,
   Impl,
   Law,
+  Constant,
   Integer,
   Small,
   Local,
@@ -1309,6 +1310,9 @@ fn type_term(
     Global { key } => named_type(mut t, key),
     TypeApplication { generic, arguments } => {
       head := type_term(mut t, frame, type_: generic)!
+      if head == Name("Integer") {
+        return head
+      }
       mut resolved: []NamedTerm = []
       for argument in arguments {
         resolved_argument := type_term(mut t, frame, type_: argument)!
@@ -1468,6 +1472,101 @@ fn same_of(mut t: Translator, carrier: NamedTerm) -> NamedTerm ! ProofError {
   t.library = third
   mut t.sames.insert(key: text, value: name)
   Name(name)
+}
+
+/// `String.starts_with` defined: whether the second string's bytes begin the first's, compared with `Integer.same_value`, through `List.prefix_integers`.
+fn with_string_starts_with(library: Library) -> Library ! ProofError {
+  integers := call(function: "List", arguments: [Name("Integer")])
+  bool := Name("Bool")
+  to_bool := implies(condition: integers, conclusion: bool)
+  prepended_is := function_of(
+    binders: [
+      ("head", Name("Integer")),
+      ("tail", integers),
+      ("rest", to_bool),
+      ("xs", integers),
+    ],
+    body: call(
+      function: "List.recursor",
+      arguments: [
+        Name("Integer"),
+        function_of(binders: [("_", integers)], body: bool),
+        Name("false"),
+        function_of(
+          binders: [
+            ("other_head", Name("Integer")),
+            ("other_tail", integers),
+            ("other_rest", bool),
+          ],
+          body: call(
+            function: "Bool.and",
+            arguments: [
+              call(
+                function: "Integer.same_value",
+                arguments: [Name("other_head"), Name("head")],
+              ),
+              call(function: "rest", arguments: [Name("other_tail")]),
+            ],
+          ),
+        ),
+        Name("xs"),
+      ],
+    ),
+  )
+  lists := with_definition(
+    library,
+    name: "List.prefix_integers",
+    statement: implies(condition: integers, conclusion: to_bool),
+    value: function_of(
+      binders: [("part", integers)],
+      body: call(
+        function: "List.recursor",
+        arguments: [
+          Name("Integer"),
+          function_of(binders: [("_", integers)], body: to_bool),
+          function_of(binders: [("xs", integers)], body: Name("true")),
+          prepended_is,
+          Name("part"),
+        ],
+      ),
+    ),
+  )!
+  string_motive := function_of(binders: [("_", Name("String"))], body: bool)
+  with_definition(
+    library: lists,
+    name: "String.starts_with",
+    statement: implies(
+      condition: Name("String"),
+      conclusion: implies(condition: Name("String"), conclusion: bool),
+    ),
+    value: function_of(
+      binders: [("whole", Name("String")), ("part", Name("String"))],
+      body: call(
+        function: "String.recursor",
+        arguments: [
+          string_motive,
+          function_of(
+            binders: [("whole_bytes", integers)],
+            body: call(
+              function: "String.recursor",
+              arguments: [
+                string_motive,
+                function_of(
+                  binders: [("part_bytes", integers)],
+                  body: call(
+                    function: "List.prefix_integers",
+                    arguments: [Name("part_bytes"), Name("whole_bytes")],
+                  ),
+                ),
+                Name("part"),
+              ],
+            ),
+          ),
+          Name("whole"),
+        ],
+      ),
+    ),
+  )
 }
 
 /// `String.same` defined: the strings' bytes compared one by one with `Integer.same_value`, through `List.same_integers`.
@@ -2493,7 +2592,17 @@ fn value_inside(
               constructor := constructor_of(info, position: member.position)!
               call(function: constructor.name, arguments: items)
             },
-            None => unsupported(f"the constant `{qualified(t, key)}`"),
+            None => match top_definition(t, key) {
+              Some((module, definition)) => match definition.form {
+                Constant { value: given, .. } => {
+                  mut scratch := f
+                  scratch.module = module
+                  value(mut t, f: mut scratch, e: given)
+                },
+                _ => unsupported(f"the constant `{qualified(t, key)}`"),
+              },
+              None => unsupported(f"the constant `{qualified(t, key)}`"),
+            },
           }
         },
       }
@@ -2521,6 +2630,30 @@ fn value_inside(
           }
           operands := values(mut t, mut f, arguments)!
           return call(function: "List.count", arguments: items + operands)
+        }
+        if qualified(t, key: definition) == "core:numbers.convert"
+          && arguments.len() == 1
+          && type_term(mut t, frame: f, type_: e.type_ or e)! == Name("Integer")
+          && type_term(
+            mut t,
+            frame: f,
+            type_: arguments[0].value.type_ or arguments[0].value,
+          )!
+            == Name("Integer") {
+          return value(mut t, mut f, e: arguments[0].value)
+        }
+        if qualified(t, key: definition) == "core:text.starts_with"
+          && arguments.len() == 2 {
+          if !(t.library.table.get("String.starts_with") is Some(_)) {
+            _ := type_term(
+              mut t,
+              frame: f,
+              type_: arguments[0].value.type_ or arguments[0].value,
+            )!
+            t.library = with_string_starts_with(library: t.library)!
+          }
+          operands := values(mut t, mut f, arguments)!
+          return call(function: "String.starts_with", arguments: operands)
         }
         if qualified(t, key: definition) == "core:collections.dict"
           && arguments.len() == 1 {
