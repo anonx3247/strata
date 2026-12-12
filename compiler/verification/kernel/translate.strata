@@ -3725,7 +3725,7 @@ fn together(
   ))
 }
 
-/// The entry that gives some changed variables their new values from `term`, their values together.
+/// The entries that give some changed variables their new values from `term`, their values together: each variable its own part of the tuple, so a proposition may be stated over them.
 fn rebound(
   mut t: Translator,
   changed: []Changed,
@@ -3741,20 +3741,29 @@ fn rebound(
     )
   }
   info := tuple_info(mut t, count: changed.len().to_int())!
-  Ok(
-    [
+  domains := [one.domain for one in changed]
+  names := [one.name for one in changed]
+  mut entries := [
+    Entry { name: "loop.together", domain: state.1, term, parts: None },
+  ]
+  for one in changed {
+    mut entries.push(
       Entry {
-        name: "_",
-        domain: state.1,
-        term,
-        parts: (
-          info,
-          [one.domain for one in changed],
-          [one.name for one in changed],
-        ),
+        name: one.name,
+        domain: one.domain,
+        term: MatchOn {
+          others: [],
+          inductive: info.name,
+          parameters: domains,
+          motive: function_of(binders: [("_", state.1)], body: one.domain),
+          subject: Name("loop.together"),
+          arms: [NamedArm { names, body: Name(one.name) }],
+        },
+        parts: None,
       },
-    ],
-  )
+    )
+  }
+  entries
 }
 
 /// A block in a statement's place, run for what it changes: the values of `changed` together after it. The frame moves past the block's nodes.
@@ -4274,15 +4283,9 @@ fn fold_of(
   read_items := value(mut t, mut f, e: iterable)!
   mut invariant_terms: []NamedTerm = []
   mut invariants_read := true
-  as_propositions := changed.len() == 1
   for clause in invariants {
     before := f.next
-    read := if as_propositions {
-      proposition(mut t, mut f, e: clause)
-    } else {
-      value(mut t, mut f, e: clause)
-    }
-    match read {
+    match proposition(mut t, mut f, e: clause) {
       Ok(term) => mut invariant_terms.push(term),
       Err(_) => {
         invariants_read = false
@@ -4415,23 +4418,11 @@ fn fold_of(
       kept := !breaks && f.loop_returns is None
       holds_at := function_of(
         binders: [(item, Name("Integer")), ("fold.state", state.1)],
-        body: if as_propositions {
-          wrapped(
-            entries: taken_apart,
-            inner: all_hold(terms: invariant_terms),
-            whole: Name("Type"),
-          )
-        } else {
-          equals(
-            carrier: Name("Bool"),
-            left: wrapped(
-              entries: taken_apart,
-              inner: all_true(terms: invariant_terms),
-              whole: Name("Bool"),
-            ),
-            right: Name("true"),
-          )
-        },
+        body: wrapped(
+          entries: taken_apart,
+          inner: all_hold(terms: invariant_terms),
+          whole: Name("Type"),
+        ),
       )
       read_lemma(
         mut t,
@@ -4560,20 +4551,6 @@ fn all_hold(terms: []NamedTerm) -> NamedTerm {
   mut place := terms.len().to_int() - 2
   while place >= 0 {
     whole = call(function: "And", arguments: [terms[place], whole])
-    place -= 1
-  }
-  whole
-}
-
-/// `true` when every one of `terms` is: their `Bool.and`, `true` for none.
-fn all_true(terms: []NamedTerm) -> NamedTerm {
-  if terms.len() == 0 {
-    return Name("true")
-  }
-  mut whole := terms[terms.len() - 1]
-  mut place := terms.len().to_int() - 2
-  while place >= 0 {
-    whole = call(function: "Bool.and", arguments: [terms[place], whole])
     place -= 1
   }
   whole

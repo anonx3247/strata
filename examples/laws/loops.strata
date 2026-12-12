@@ -195,3 +195,22 @@ law last_seen_bounded(count: Int)
     unfold last_seen
     simplify
   }
+
+fn sum_and_count(_count: Int) -> Int {
+  mut total := 0
+  mut steps := 0
+  for i in 0.._count
+    invariant total == 2 * i && steps == i {
+    total += 2
+    steps += 1
+  }
+  total + steps
+}
+
+law sum_and_count_triples(count: Int)
+  requires count >= 0
+  holds sum_and_count(count) == 3 * count
+  by {
+    unfold sum_and_count
+    simplify
+  }
