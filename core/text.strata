@@ -267,18 +267,16 @@ impl TextBuilder {
       runtime_load_byte(address: bytes_of(self.block), offset: word_of(_offset)),
     )
   }
-  /// Writes `_text` after the bytes written: in place when one place holds the builder and its block and the block has room, else into a new block, of twice the room when the bytes don't fit.
+  /// Writes `_text` after the bytes written: in place when one place holds the builder and its block and the block has room, else into a new block of twice the room.
   pub fn append(mut self, _text: String)
     ensures self.byte_len() == old self.byte_len() + _text.byte_len() {
     added := length_of(_text)
     total := self.length + added
     if total > self.room || !(held_once(self) && held_once(self.block)) {
-      mut room: s64 = if self.room < 64 {
+      mut room := if self.room < 64 {
         64
-      } else if total > self.room {
-        self.room * 2
       } else {
-        self.room
+        self.room * 2
       }
       while room < total {
         room *= 2
