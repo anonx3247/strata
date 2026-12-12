@@ -11,6 +11,9 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 - [ ] **a list of bare `s128` and a lambda that captures an `s128` lower with `i64`.** `mut xs: []s128 = []; mut xs.push(v)` gives `call i64 @"core:collections.push…<class p>"(…, i64 %v)` with `%v` an `i128` (opt: "defined with type 'i128' but expected 'i64'"); `[Slot { coefficient: slot.coefficient * times } for slot in form.slots]` with `times: s128` loads the capture as `i64` and multiplies it as `i128`. A record holding the `s128` works in a list (rung 1 keeps its bounds as `Limit { most: s128 }` and scales forms with a loop until this is fixed).
   Where: compiler backend lowering of generic list routines (element class) and of lambda captures for `Signed[128]`. Source: next-rung-fast PR. Confidence: sure (reproduced in the build of the compiler).
 
+- [ ] **a call of `Process.exit` does not build.** `use std.process.Process` / `fn finish(cap process: Process) -> Int { process.exit(0) }` / `fn main(cap process: Process) -> Int { finish(cap process) }` fails `strata build` with "backend: a mock's `exit`: its result type has no zero for a do-nothing method to give, in strata$dynamic<std:process#17>". The do-nothing mock method lowered for a capability's dynamic dispatch has no value to give for `Never`.
+  Where: compiler backend lowering of a mock's do-nothing method whose result is `Never`. Source: small-wins stream (exit-teardown experiment). Confidence: sure (reproduced with the shared seed).
+
 ## Printer
 
 - [ ] **The printer drops the type of a static call on `usize`.** `strata fmt` on a package with `fn main(cap console: Console) { console.print(f"{usize.maximum()}") }` refuses to write it: the printed text gives "no `maximum` is in scope" (`examples/run/word_sizes` shows it). `usize.exact(x)` likewise becomes "no `exact` is in scope, and `Int` has no method `exact`".

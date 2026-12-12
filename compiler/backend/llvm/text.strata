@@ -907,11 +907,25 @@ fn fixed_symbols() -> []String {
   ["strata_start", "strata_dup", "strata_attend"]
 }
 
-/// The runtime's word and byte loads and stores (`strata_load`, `strata_store`, `strata_load_byte`, `strata_store_byte`) and `strata_store_zeros` (zero words, `llvm.memset`) as LLVM definitions of the module's own, always inlined, in place of calls of the runtime's C functions of the same meaning; and core's atomic word operations (`strata_atomic_…`), which have no C function: each is one LLVM instruction, sequentially consistent.
+/// The runtime's word and byte loads and stores (`strata_load`, `strata_store`, `strata_load_byte`, `strata_store_byte`) and `strata_store_zeros` (zero words, `llvm.memset`) as LLVM definitions of the module's own, always inlined, in place of calls of the runtime's C functions of the same meaning; and core's atomic word operations (`strata_atomic_…`), which have no C function: each is one LLVM instruction, sequentially consistent; and `strata_hash_mix`, the runtime's mix of a hash and a word, as the same instructions.
 fn memory_access_lines(_name: String) -> ([]String)? {
   head := f"define internal i64 {global_name(_name)}"
   pointer := "  %a = inttoptr i64 %address to ptr"
   word_place := "  %p = getelementptr i64, ptr %a, i64 %offset"
+  if _name == "strata_hash_mix" {
+    return Some(
+      [
+        head + "(i64 %hash, i64 %value) alwaysinline {",
+        "  %joined = xor i64 %hash, %value",
+        "  %multiplied = mul i64 %joined, -7046029254386353131",
+        "  %high = lshr i64 %multiplied, 29",
+        "  %mixed = xor i64 %multiplied, %high",
+        "  %v = and i64 %mixed, 9223372036854775807",
+        "  ret i64 %v",
+        "}",
+      ],
+    )
+  }
   if _name == "strata_heap_now" {
     return Some(
       [

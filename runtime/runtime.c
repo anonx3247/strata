@@ -943,9 +943,26 @@ __attribute__((weak)) const word strata_program_identity_value = 0;
 
 word strata_program_identity(void) { return strata_program_identity_value; }
 
+// A text's hash, eight bytes at a time: each word of the bytes (the last one
+// padded with zeros) mixed in by a multiply and a shift, the length last.
 word strata_text_hash(word text) {
+  const unsigned char *bytes = (const unsigned char *)text_bytes(text);
+  size_t length = (size_t)text_length(text), at = 0;
   uint64_t hash = 1469598103934665603ull;
-  for (word at = 0; at < text_length(text); at++) hash = (hash ^ (unsigned char)text_bytes(text)[at]) * 1099511628211ull;
+  for (; at + 8 <= length; at += 8) {
+    uint64_t piece;
+    memcpy(&piece, bytes + at, 8);
+    hash = (hash ^ piece) * 0x9E3779B97F4A7C15ull;
+    hash ^= hash >> 29;
+  }
+  if (at < length) {
+    uint64_t piece = 0;
+    memcpy(&piece, bytes + at, length - at);
+    hash = (hash ^ piece) * 0x9E3779B97F4A7C15ull;
+    hash ^= hash >> 29;
+  }
+  hash = (hash ^ (uint64_t)length) * 0xBF58476D1CE4E5B9ull;
+  hash ^= hash >> 31;
   return (word)(hash & 0x7FFFFFFFFFFFFFFFull);
 }
 
