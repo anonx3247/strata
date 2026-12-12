@@ -114,3 +114,25 @@ law halving_eight()
 law countdown_negative()
   holds countdown(-3) == 0
   by simplify
+
+type Limit = { most: Int }
+
+type Shape =
+  | Dot
+  | Line { length: Int }
+
+fn second_most(_limits: []Limit) -> Int {
+  _limits[1].most
+}
+
+law second_most_reads()
+  holds second_most([Limit { most: 3 }, Limit { most: 7 }]) == 7
+  by simplify
+
+fn first_shape(_shapes: []Shape) -> Shape {
+  _shapes[0]
+}
+
+law first_shape_reads()
+  holds first_shape([Line { length: 2 }]) == Line { length: 2 }
+  by simplify
