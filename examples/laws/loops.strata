@@ -136,3 +136,17 @@ fn first_shape(_shapes: []Shape) -> Shape {
 law first_shape_reads()
   holds first_shape([Line { length: 2 }]) == Line { length: 2 }
   by simplify
+
+fn counted_up(_count: Int) -> Int {
+  mut total := 0
+  for i in 0.._count
+    invariant total == i {
+    total += 1
+  }
+  total
+}
+
+law counted_up_counts(count: Int)
+  requires count >= 0
+  holds counted_up(count) == count
+  by unfold counted_up

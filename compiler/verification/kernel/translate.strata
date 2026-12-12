@@ -173,7 +173,12 @@ use verification.kernel.names.{
   with_inductive,
   with_inductive_group,
 }
-use verification.kernel.decisions.{decision_library, at_most_value}
+use verification.kernel.decisions.{
+  decision_library,
+  at_most_value,
+  LoopParts,
+  range_loop_lemma,
+}
 use verification.kernel.steps as kernel_steps
 use verification.kernel.steps.{
   Cases,
@@ -231,6 +236,10 @@ pub type Translator = {
   read_for: Dict[String, []Id],
   /// The laws whose proof calls the law itself at a value that is no field of a matched parameter: proven by strong induction over one of their integer parameters.
   integer_recursive: []String,
+  /// The lemmas of the range loops read so far in the function being made now.
+  loop_lemmas: []String,
+  /// Why the kernel refused each range loop lemma it refused.
+  pub loop_refusals: []String,
 }
 
 /// Where the translation is in one definition: the next node's index (SPEC.md 3.1), the kernel name of each binder passed, the induction hypothesis each matched field brings, the function or law that may call itself, and what `it` and `Self` stand for.
@@ -408,6 +417,8 @@ pub fn translator_for(_packages: []Package) -> Translator ! ProofError {
     reading: [],
     read_for: Dict {},
     integer_recursive: [],
+    loop_lemmas: [],
+    loop_refusals: [],
   }
 }
 
@@ -4223,7 +4234,9 @@ fn fold_of(
   mut t: Translator,
   mut f: Frame,
   pattern: Pattern,
-  iterable, body: Expression,
+  iterable: Expression,
+  invariants: []Expression,
+  body: Expression,
   start: Int,
 ) -> []Entry ! ProofError {
   match pattern.form {
@@ -4256,6 +4269,25 @@ fn fold_of(
     _ => None,
   }
   read_items := value(mut t, mut f, e: iterable)!
+  mut invariant_terms: []NamedTerm = []
+  mut invariants_read := true
+  as_propositions := changed.len() == 1
+  for clause in invariants {
+    before := f.next
+    read := if as_propositions {
+      proposition(mut t, mut f, e: clause)
+    } else {
+      value(mut t, mut f, e: clause)
+    }
+    match read {
+      Ok(term) => mut invariant_terms.push(term),
+      Err(_) => {
+        invariants_read = false
+      },
+    }
+    f.next = before + size(ExpressionNode(clause)).to_int()
+  }
+  mut bounds: (NamedTerm, NamedTerm)? = None
   mut item_type := Name("")
   mut items := read_items
   match (each, f.own_result) {
@@ -4273,6 +4305,22 @@ fn fold_of(
         }
         domain := type_term(mut t, frame: f, type_: iterable.type_ or iterable)!
         integers := call(function: "List", arguments: [Name("Integer")])
+        bounds = Some((
+          range_field(
+            inductive: from.name,
+            item_type,
+            domain,
+            range: read_items,
+            field: "range.start",
+          ),
+          range_field(
+            inductive: from.name,
+            item_type,
+            domain,
+            range: read_items,
+            field: "range.end",
+          ),
+        ))
         items = MatchOn {
           others: [],
           inductive: from.name,
@@ -4359,6 +4407,61 @@ fn fold_of(
     binders: [("fold.state", state.1), (item, item_type)],
     body: wrapped(entries: taken_apart, inner: stepped, whole: step_type),
   )
+  match bounds {
+    Some((first, last)) => if invariant_terms.len() > 0 && invariants_read {
+      kept := !breaks && f.loop_returns is None
+      holds_at := function_of(
+        binders: [(item, Name("Integer")), ("fold.state", state.1)],
+        body: if as_propositions {
+          wrapped(
+            entries: taken_apart,
+            inner: all_hold(terms: invariant_terms),
+            whole: Name("Type"),
+          )
+        } else {
+          equals(
+            carrier: Name("Bool"),
+            left: wrapped(
+              entries: taken_apart,
+              inner: all_true(terms: invariant_terms),
+              whole: Name("Bool"),
+            ),
+            right: Name("true"),
+          )
+        },
+      )
+      read_lemma(
+        mut t,
+        f,
+        nodes: [ExpressionNode(iterable)]
+          + [ExpressionNode(one) for one in invariants]
+          + [ExpressionNode(body)],
+        before: start,
+        changed,
+        parts: LoopParts {
+          state: state.1,
+          value: stopped,
+          holds_at,
+          step,
+          stopped: function_of(
+            binders: [("loop.stop", stopped)],
+            body: if kept {
+              Applied {
+                function: holds_at,
+                arguments: [last, Name("loop.stop")],
+              }
+            } else {
+              Name("True")
+            },
+          ),
+        },
+        first,
+        last,
+        kept,
+      )
+    },
+    None => {},
+  }
   ended := f"fold.ended{start}"
   mut entries := [
     Entry {
@@ -4426,6 +4529,135 @@ fn fold_of(
     ),
   )!
   entries
+}
+
+/// The start (`range.start`) or end (`range.end`) of the range `range`.
+fn range_field(
+  inductive: String,
+  item_type, domain, range: NamedTerm,
+  field: String,
+) -> NamedTerm {
+  MatchOn {
+    others: [],
+    inductive,
+    parameters: [item_type],
+    motive: function_of(binders: [("_", domain)], body: Name("Integer")),
+    subject: range,
+    arms: [NamedArm { names: ["range.start", "range.end"], body: Name(field) }],
+  }
+}
+
+/// Every one of the propositions `terms`: their `And`, `True` for none.
+fn all_hold(terms: []NamedTerm) -> NamedTerm {
+  if terms.len() == 0 {
+    return Name("True")
+  }
+  mut whole := terms[terms.len() - 1]
+  mut place := terms.len().to_int() - 2
+  while place >= 0 {
+    whole = call(function: "And", arguments: [terms[place], whole])
+    place -= 1
+  }
+  whole
+}
+
+/// `true` when every one of `terms` is: their `Bool.and`, `true` for none.
+fn all_true(terms: []NamedTerm) -> NamedTerm {
+  if terms.len() == 0 {
+    return Name("true")
+  }
+  mut whole := terms[terms.len() - 1]
+  mut place := terms.len().to_int() - 2
+  while place >= 0 {
+    whole = call(function: "Bool.and", arguments: [terms[place], whole])
+    place -= 1
+  }
+  whole
+}
+
+/// Makes the lemma of a range loop with an invariant, `parts`, from `first` to `last`, and notes it for the function being made: it holds for every value of the variables declared before the node `before` that `nodes` read and the lemma's terms use. A lemma the kernel refuses is left out: then no proof can use the invariant.
+fn read_lemma(
+  mut t: Translator,
+  f: Frame,
+  nodes: []Node,
+  before: Int,
+  changed: []Changed,
+  parts: LoopParts,
+  first, last: NamedTerm,
+  kept: Bool,
+) {
+  mut read: []Changed = []
+  for node in nodes {
+    read_before(mut t, f, node, before, found: mut read)
+  }
+  mut free: [](String, NamedTerm) = []
+  for one in read {
+    bounds_use := mentions(first, name: one.name)
+      || mentions(last, name: one.name)
+    is_state := changed.any(other -> other.name == one.name)
+    if bounds_use
+      || !is_state
+        && (mentions(parts.holds_at, name: one.name)
+          || mentions(parts.step, name: one.name)) {
+      mut free.push((one.name, one.domain))
+    }
+  }
+  name := f"loop_lemma.{t.library.constant_names.len()}"
+  match range_loop_lemma(
+    library: t.library,
+    name,
+    free,
+    parts,
+    first,
+    last,
+    kept,
+  ) {
+    Ok(library) => {
+      t.library = library
+      mut t.loop_lemmas.push(name)
+    },
+    Err(error) => mut t.loop_refusals.push(
+      f"{error.step}: {error.reason}, for {error.goal}",
+    ),
+  }
+}
+
+/// The variables declared before the node `before` that `node` reads, each once, with their types.
+fn read_before(
+  mut t: Translator,
+  f: Frame,
+  node: Node,
+  before: Int,
+  mut found: []Changed,
+) {
+  match node {
+    ExpressionNode(expression) => match expression.form {
+      Local { binder } => {
+        if binder.to_int() < before
+          && !found.any(known -> known.binder == binder.to_int()) {
+          match type_term(
+            mut t,
+            frame: f,
+            type_: expression.type_ or expression,
+          ) {
+            Ok(domain) => mut found.push(
+              Changed {
+                binder: binder.to_int(),
+                name: bound_name(frame: f, binder: binder.to_int()),
+                domain,
+              },
+            ),
+            Err(_) => {},
+          }
+        }
+      },
+      _ => {},
+    },
+    _ => {},
+  }
+  for child in children(node) {
+    read_before(mut t, f, node: child, before, mut found)
+  }
 }
 
 /// The entries that start a loop step with neither `break` nor `continue` taken, for those its body holds.
@@ -4714,10 +4946,18 @@ fn entries_of(
           entries += more
         },
         For { pattern, iterable, invariants, decreases_: measures, body, .. } => {
-          if invariants.len() > 0 || measures.len() > 0 {
-            return unsupported("a `for` with clauses")
+          if measures.len() > 0 {
+            return unsupported("a `for` with a `decreases`")
           }
-          more := fold_of(mut t, mut f, pattern, iterable, body, start)!
+          more := fold_of(
+            mut t,
+            mut f,
+            pattern,
+            iterable,
+            invariants,
+            body,
+            start,
+          )!
           entries += more
         },
         While { condition, invariants, decreases_: measures, body } => {
@@ -7570,6 +7810,8 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
         return unsupported(f"the method `{name}` of a collection")
       }
       mut t.busy.push(text)
+      outer_lemmas := t.loop_lemmas
+      t.loop_lemmas = []
       frame.next = layout.body.to_int()
       frame.may_return = true
       attempt := if calls(
@@ -7590,6 +7832,8 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
         value(mut t, f: mut frame, e: given)
       }
       _ := mut t.busy.pop()
+      lemmas := t.loop_lemmas
+      t.loop_lemmas = outer_lemmas
       translated := attempt!
       mut used: [](String, NamedTerm) = []
       mut taken: []Bool = []
@@ -7608,6 +7852,9 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
         value: function_of(binders: used + plain, body: translated),
       )!
       t.library = library
+      if lemmas.len() > 0 {
+        mut t.library.loop_lemmas.insert(key: name_, value: lemmas)
+      }
       mut t.functions.insert(key: text, value: name_)
       name_
     },

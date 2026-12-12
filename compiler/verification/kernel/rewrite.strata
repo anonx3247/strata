@@ -11,6 +11,7 @@ use verification.kernel.core.{
   Recursor,
   IntegerChoose,
   Equal,
+  Reflexive,
   EqualRecursor,
   KernelError,
   OutOfFuel,
@@ -1168,7 +1169,23 @@ pub fn hypothesis_instance(
         mut given.push(argument)
       },
       None => {
-        premise := lowered(term: domains[position], depth: position, inner: 0)?
+        partial := apply(function: proof, arguments: given)
+        partial_type := infer(
+          environment: library.environment,
+          context,
+          term: partial,
+          fuel: DEFAULT_FUEL,
+        ) except error { return None }
+        premise := match weak_head(
+          environment: library.environment,
+          term: partial_type,
+          fuel: DEFAULT_FUEL,
+        ) {
+          Ok(Pi { domain, .. }) => domain,
+          _ => {
+            return None
+          },
+        }
         normal := normalize(
           environment: library.environment,
           term: premise,
@@ -1180,11 +1197,28 @@ pub fn hypothesis_instance(
             found = Some(fact.1)
           }
         }
+        if found is None {
+          found = reflexive_proof(statement: normal)
+        }
         mut given.push(found?)
       },
     }
   }
   apply(function: proof, arguments: given)
+}
+
+/// The proof of an equality whose two sides are the same term: `Reflexive` at its carrier and side.
+fn reflexive_proof(statement: Term) -> Term? {
+  (head, arguments) := spine(statement)
+  match head {
+    Equal(level) => if arguments.len() == 3
+      && same_term(arguments[1], arguments[2]) {
+      apply(function: Reflexive(level), arguments: [arguments[0], arguments[1]])
+    } else {
+      None
+    },
+    _ => None,
+  }
 }
 
 /// `goal`'s statement in normal form, rewritten left to right with `laws` (proof terms in the goal's context) and then with the equalities among the goal's hypotheses, until none applies, or once only. Gives the statement reached and the rewrites that lead to it.

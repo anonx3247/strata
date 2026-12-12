@@ -46,6 +46,7 @@ use verification.kernel.core.{
 }
 use verification.kernel.names.{
   NamedTerm,
+  Name,
   ForAll,
   Library,
   ProofError,
@@ -392,6 +393,10 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
   rest: []Step = steps.drop(1)
   match steps[0] {
     Simplify { laws, once_only } => {
+      lemmas := loop_lemma_facts(library, goal)
+      if lemmas.len() > 0 {
+        return run(library, goal, steps: lemmas + steps)
+      }
       facts := bool_facts(library, goal)
       if facts.len() > 0 {
         inner := run(library, goal: with_facts(goal, facts), steps)!
@@ -493,6 +498,10 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
       }
     },
     Unfold { functions } => {
+      lemmas := loop_lemma_facts(library, goal)
+      if lemmas.len() > 0 {
+        return run(library, goal, steps: lemmas + steps)
+      }
       mut statement := goal.statement
       for function in functions {
         constant := library_term(library, name: function, goal)!
@@ -2010,6 +2019,38 @@ fn at_last_variables(
     return fact
   }
   (statement, proof)
+}
+
+/// The lemmas of the range loops of each function the goal reads, as facts named after themselves; none already among the goal's names.
+fn loop_lemma_facts(library: Library, goal: Goal) -> []Step {
+  mut facts: []Step = []
+  for (function, lemmas) in library.loop_lemmas.items() {
+    match library.table.get(function) {
+      Some(Constant(id)) => if uses_constant(term: goal.statement, id) {
+        for named in lemmas {
+          if !goal.names.contains(named) {
+            mut facts.push(Fact { name: named, proof: Name(named) })
+          }
+        }
+      },
+      _ => {},
+    }
+  }
+  facts
+}
+
+/// Whether `term` uses the constant `id`.
+fn uses_constant(term: Term, id: usize) -> Bool {
+  match term {
+    Constant(found) => found == id,
+    Pi { domain, body } => uses_constant(term: domain, id)
+      || uses_constant(term: body, id),
+    Lambda { domain, body } => uses_constant(term: domain, id)
+      || uses_constant(term: body, id),
+    Apply { function, argument } => uses_constant(term: function, id)
+      || uses_constant(term: argument, id),
+    _ => false,
+  }
 }
 
 /// Whether `term` uses the variable `index`, counted outside it.
