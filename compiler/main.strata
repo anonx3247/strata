@@ -10,6 +10,7 @@ use command.line.{parse_options, mistaken, usage}
 use command.{
   check,
   view,
+  find,
   holes,
   edit,
   build,
@@ -48,6 +49,13 @@ fn main(
   match options.command {
     "check" => check.command(options, cap console, cap disk, cap process),
     "view" => view.command(
+      options,
+      cap console,
+      cap disk,
+      cap process,
+      cap terminal,
+    ),
+    "find" => find.command(
       options,
       cap console,
       cap disk,

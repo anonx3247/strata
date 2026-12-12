@@ -1,0 +1,250 @@
+//! `find` (SPEC.md 14.2): the definitions whose names hold a text, in the
+//! package, core and std, read from the module files' text alone: no
+//! package is loaded, so it answers at once.
+
+use std.io.Console
+use std.fs.Files
+use std.process.Process
+use std.term.Terminal
+use std.term.style.Paint
+use storage.store.read_files
+use storage.files.SourceModule
+use package.planning.dotted
+use syntax.lex.is_word_byte
+use print.highlight.highlighted
+use command.line.{Options, failed, paint_of, core_folder_of, std_folder_of}
+
+/// A definition as its text shows it: its name, kind, first line of code,
+/// first line of doc, and where it is.
+type Found = {
+  name: String,
+  module: String,
+  kind: String,
+  signature: String,
+  doc: String,
+  file: String,
+  line: Int,
+}
+
+/// The keywords that start a definition with a name.
+let DEFINITION_KEYWORDS: []String = [
+  "fn",
+  "type",
+  "distinct",
+  "contract",
+  "trait",
+  "law",
+  "lemma",
+  "let",
+  "test",
+]
+
+pub fn command(
+  options: Options,
+  cap console: Console,
+  cap disk: Files,
+  cap process: Process,
+  cap terminal: Terminal,
+) -> Int {
+  paint := paint_of(options, cap terminal, cap process)
+  wanted := (options.extras.get(0) or "").lowercase()
+  folders: [](String, String?) = [
+    (options.folder, None),
+    (core_folder_of(options, cap process), Some("core")),
+    (std_folder_of(options, cap process), Some("std")),
+  ]
+  mut shown := 0
+  mut seen: []String = []
+  for (folder, name) in folders {
+    if !seen.contains(folder) {
+      mut seen.push(folder)
+      files := read_files(folder, name, cap disk) except problem {
+        return failed(messages: ["strata find: " + problem], cap console)
+      }
+      for source in files.texts {
+        for found in found_in(source) {
+          if found.name.lowercase().contains(wanted) {
+            console.print(found_line(found, paint))
+            shown += 1
+          }
+        }
+      }
+    }
+  }
+  if shown == 0 {
+    1
+  } else {
+    0
+  }
+}
+
+/// The named definitions of a module's text, with the members of its sums
+/// and the methods of its impls and contracts.
+fn found_in(source: SourceModule) -> []Found {
+  text := source.text
+  module := dotted(source.path)
+  mut out: []Found = []
+  mut line_at := 0
+  mut doc := ""
+  mut owner: String? = None
+  mut in_sum := false
+  for line in text.split("\n") {
+    line_at += 1
+    stripped := line.trimmed()
+    if stripped.starts_with("///") {
+      if doc == "" {
+        doc = stripped.slice(from: 3, to: stripped.byte_len()).trimmed()
+      }
+    } else if line.byte_len() > 0 && is_word_byte(line.byte_at(0)) {
+      owner = owner_of(line)
+      in_sum = line.ends_with(" =")
+      match named(line) {
+        Some((kind, name)) => mut out.push(
+          Found {
+            name,
+            module,
+            kind,
+            signature: without_opening(line),
+            doc,
+            file: source.file,
+            line: line_at,
+          },
+        ),
+        None => (),
+      }
+      doc = ""
+    } else if line.starts_with("  ") && !line.starts_with("   ") {
+      match (owner, inner_named(stripped, in_sum)) {
+        (Some(type_name), Some((kind, name))) => mut out.push(
+          Found {
+            name: type_name + "." + name,
+            module,
+            kind,
+            signature: without_opening(stripped),
+            doc,
+            file: source.file,
+            line: line_at,
+          },
+        ),
+        _ => (),
+      }
+      doc = ""
+    } else if stripped != "" && !stripped.starts_with("//") {
+      doc = ""
+    }
+  }
+  out
+}
+
+/// The type a top-level line gives its inner lines: a type's, contract's
+/// or trait's name, an impl's target.
+fn owner_of(_line: String) -> String? {
+  match named(_line) {
+    Some((kind, name)) => if kind == "type"
+      || kind == "contract"
+      || kind == "trait"
+      || kind == "distinct" {
+      return name
+    } else {
+      return None
+    },
+    None => (),
+  }
+  words := without_opening(_line).split(" ")
+  if words.first() != Some("impl") && words.first() != Some("derived") {
+    return None
+  }
+  target := words.last()?
+  mut end: usize = 0
+  while end < target.byte_len() && is_word_byte(target.byte_at(end)) {
+    end += 1
+  }
+  if end == 0 {
+    None
+  } else {
+    target.slice(from: 0, to: end)
+  }
+}
+
+/// A member `| Name` of a sum, or a method `fn name` inside a type, a
+/// contract or an impl.
+fn inner_named(_line: String, in_sum: Bool) -> (String, String)? {
+  if in_sum && _line.starts_with("| ") {
+    word := _line.slice(from: 2, to: _line.byte_len())
+    mut end: usize = 0
+    while end < word.byte_len() && is_word_byte(word.byte_at(end)) {
+      end += 1
+    }
+    return if end == 0 {
+      None
+    } else {
+      ("member", word.slice(from: 0, to: end))
+    }
+  }
+  match named(_line) {
+    Some((kind, name)) => if kind == "fn" {
+      ("method", name)
+    } else {
+      None
+    },
+    None => None,
+  }
+}
+
+/// The kind and name a definition's first line declares, after `pub`.
+fn named(_line: String) -> (String, String)? {
+  mut words := _line.split(" ")
+  if words.first() == Some("pub") {
+    words = words.drop(1)
+  }
+  kind := words.first()?
+  if !DEFINITION_KEYWORDS.contains(kind) {
+    return None
+  }
+  word := words.get(1)?
+  mut end: usize = 0
+  while end < word.byte_len() && is_word_byte(word.byte_at(end)) {
+    end += 1
+  }
+  if end == 0 {
+    None
+  } else {
+    (kind, word.slice(from: 0, to: end))
+  }
+}
+
+/// A first line without the ` {` or ` =` that opens its body.
+fn without_opening(_line: String) -> String {
+  if _line.ends_with(" {") || _line.ends_with(" =") {
+    _line.slice(from: 0, to: _line.byte_len() - 2)
+  } else {
+    _line
+  }
+}
+
+/// The number of line ends in a text between two bytes.
+fn lines_between(text: String, from, to: usize) -> Int {
+  mut count := 0
+  mut index := from
+  while index < to && index < text.byte_len() {
+    if text.byte_at(index) == 10 {
+      count += 1
+    }
+    index += 1
+  }
+  count
+}
+
+/// One result: `module.name`, the signature highlighted, the doc's first
+/// line, and the place.
+fn found_line(found: Found, paint: Paint) -> String {
+  doc := if found.doc == "" {
+    ""
+  } else {
+    "  — " + found.doc
+  }
+  f"{found.module}.{found.name}  "
+    + highlighted(found.signature, paint)
+    + doc
+    + f"  {found.file}:{found.line}"
+}
