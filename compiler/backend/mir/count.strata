@@ -3,8 +3,9 @@
 //! Counting frees everything because no block reaches itself: a word of a block is written when the block is made, or later, in place, when the block is held once; the value written was made before that write and was not reached from the block's place, which the language's `mut` rule keeps apart from every other argument.
 
 use parallel.spread.{spread, shared_across}
-use backend.mir.parts.typed_after_counting
+use backend.mir.parts.routine_typed_after_counting
 use backend.mir.{
+  CountedWord,
   Whole,
   BlockIndex,
   ValueIndex,
@@ -456,20 +457,22 @@ pub fn result_kinds(_program: Program) -> Dict[String, Kind] {
   kinds
 }
 
-/// A program with every routine counted: the routines counted spread over the carriers (`spread`), once the parameters each keeps are known.
+/// A program with every routine counted and typed after counting (`typed_after_counting`): the routines counted spread over the carriers (`spread`), once the parameters each keeps are known.
 pub fn counted_program(_program: Program) -> Program {
-  typed_after_counting(
-    program: shared_across(
-      shared: _program,
-      context: result_kinds(_program),
-      body: counted_with,
-    ),
+  shared_across(
+    shared: _program,
+    context: result_kinds(_program),
+    body: counted_with,
   )
 }
 
 /// `counted_program`, given the program's result kinds, with the program shared by the scope around it: both spreads over its routines read it without walking it.
 fn counted_with(_program: Program, results: Dict[String, Kind]) -> Program {
-  counting := Counting { results, keeping: keeping_of(_program, results) }
+  counting := Counting {
+    results,
+    keeping: keeping_of(_program, results),
+    parts: _program.aggregate_parts,
+  }
   Program {
     functions: spread(
       context: counting,
@@ -489,29 +492,36 @@ fn counted_with(_program: Program, results: Dict[String, Kind]) -> Program {
 type Counting = {
   results: Dict[String, Kind],
   keeping: Dict[String, Set[ValueIndex]],
+  parts: Dict[String, []CountedWord],
 }
 
-/// The program's routine `function`, at `position`, counted.
+/// The program's routine `function`, at `position`, counted and typed after counting (`typed_after_counting`).
 fn counted_at(
   counting: Counting,
   position: usize,
   function: Routine,
 ) -> Routine {
-  counted(
-    results: counting.results,
-    keeping: counting.keeping,
-    routine: function,
+  routine_typed_after_counting(
+    parts: counting.parts,
+    routine: counted(
+      results: counting.results,
+      keeping: counting.keeping,
+      routine: function,
+    ),
   )
 }
 
-/// Counting a program counts each of its routines as `counted` does on its own.
+/// Counting a program counts each of its routines as `counted` does on its own, then types it (`typed_after_counting`).
 law counted_program_counts_each(program: Program, routine: Routine)
   requires program.functions.contains(routine)
   holds counted_program(program).functions.contains(
-    counted(
-      results: result_kinds(program),
-      keeping: kept_parameters(program),
-      routine,
+    routine_typed_after_counting(
+      parts: program.aggregate_parts,
+      routine: counted(
+        results: result_kinds(program),
+        keeping: kept_parameters(program),
+        routine,
+      ),
     ),
   )
 
@@ -677,6 +687,11 @@ fn hand_offs(facts: Facts, direct: Routine) -> HandOffs {
   HandOffs { refused, given: given_of, calls }
 }
 
+/// How a block ends, for `gives_on_every_path`: settled whatever follows, or by the blocks it may go on to.
+type BlockEnd =
+  | Settled(Bool)
+  | Follows([]BlockIndex)
+
 /// Whether a routine gives the parameter `parameter` to a place on every path from its start to a return, as far as `keeping` says of its callees; `hand_offs` is what `hand_offs` finds of its `direct` routine.
 fn gives_on_every_path(
   direct: Routine,
@@ -701,34 +716,40 @@ fn gives_on_every_path(
     }
   }
   mut every: []Bool = []
-  for _ in direct.blocks {
+  mut ends: []BlockEnd = []
+  for block in direct.blocks {
     mut every.push(true)
+    mut ends.push(match block.end {
+      Unreachable => Settled(true),
+      ReturnValue(_) => Settled(false),
+      ReturnNothing => Settled(false),
+      _ => Follows(successors(block.end)),
+    })
   }
   mut changed := true
   while changed {
     changed = false
-    mut index: usize = 0
-    for block in direct.blocks {
+    mut index := ends.len()
+    while index > 0 {
+      index -= 1
       mut now := gives.get(index) or false
       if !now {
-        now = match block.end {
-          Unreachable => true,
-          ReturnValue(_) => false,
-          ReturnNothing => false,
-          _ => {
+        now = match ends.get(index) {
+          Some(Settled(settled)) => settled,
+          Some(Follows(nexts)) => {
             mut all := true
-            for next in successors(block.end) {
+            for next in nexts {
               all = all && (every.get(next.value) or false)
             }
             all
           },
+          None => false,
         }
       }
       if now != (every.get(index) or false) {
         every[index] = now
         changed = true
       }
-      index += 1
     }
   }
   every.get(0) or false
@@ -2156,21 +2177,21 @@ fn counted_from(
   }
 }
 
-/// A block of an arena's body with no count operation (SPEC.md 10.3): its blocks are never counted, and what it reads from outside the caller holds for the whole body.
+/// A block of an arena's body with no count operation but its `Dup`s and `TakeOut`s (SPEC.md 10.3): its blocks are never counted, and what it reads from outside the caller holds for the whole body; a `Dup` of an arena's block marks it held twice, so that it is not changed in place.
 fn without_counts(block: BasicBlock) -> BasicBlock {
   mut instructions: []Instruction = []
   for instruction in block.instructions {
-    if !is_count_operation(instruction.operation) {
+    if !is_release(instruction.operation) {
       mut instructions.push(instruction)
     }
   }
   BasicBlock { instructions, end: block.end }
 }
 
-/// Whether an operation changes a count: a `Dup`, a `TakeOut`, a `Drop`, or one written by hand.
-fn is_count_operation(_operation: Operation) -> Bool {
+/// Whether an operation lets go of a holder or adds one by hand: a `Drop`, a `Retain` or a `Release`.
+fn is_release(_operation: Operation) -> Bool {
   match _operation {
-    Dup(_) | TakeOut { .. } | Retain(_) | Drop { .. } | Release { .. } => true,
+    Retain(_) | Drop { .. } | Release { .. } => true,
     _ => false,
   }
 }

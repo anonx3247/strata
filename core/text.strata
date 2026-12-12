@@ -696,3 +696,15 @@ fn decimal_text(negative: Bool, groups: []u64) -> String {
   }
   owned_of(made)
 }
+
+/// SPEC.md 10.3: appending inside an arena, in place on the arena's own blocks, writes the text appending outside does.
+law append_in_arena_as_outside(first, second: String)
+  holds {
+    written: String = arena (first, second) {
+      mut builder: TextBuilder = TextBuilder.empty()
+      mut builder.append(first)
+      mut builder.append(second)
+      builder.finished()
+    }
+    written == first + second
+  }

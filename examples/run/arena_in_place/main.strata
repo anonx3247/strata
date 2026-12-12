@@ -1,0 +1,47 @@
+//! Lists and text built in place inside an arena, and a list held twice there that keeps its items.
+
+use std.io.Console
+
+fn grown(_count: Int) -> Int {
+  mut made: []Int = []
+  for number in 0.._count {
+    mut made.push(number)
+  }
+  made.len().to_int()
+}
+
+fn written(_count: Int) -> Int {
+  mut builder := TextBuilder.empty()
+  for _ in 0.._count {
+    mut builder.append("piece ")
+  }
+  builder.finished().byte_len().to_int()
+}
+
+fn held_twice(_first: []Int) -> ([]Int, []Int) {
+  mut changed := _first
+  kept := changed
+  mut changed.push(9)
+  (kept, changed)
+}
+
+fn main(cap console: Console) {
+  size := 200000
+  length: Int = arena (size) {
+    grown(size)
+  }
+  bytes: Int = arena (size) {
+    written(size)
+  }
+  both: ([]Int, []Int) = arena {
+    mut start: []Int = []
+    mut start.push(1)
+    kept := start
+    mut start.push(2)
+    (kept, start)
+  }
+  called: ([]Int, []Int) = arena {
+    held_twice([1, 2])
+  }
+  console.print(f"{length} {bytes} {both.0.len()} {both.1.len()} {called.0.len()} {called.1.len()}")
+}
