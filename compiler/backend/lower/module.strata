@@ -461,6 +461,8 @@ type Lowering = {
   routines: []Routine,
   foreign: Dict[String, ForeignFunction],
   texts: []String,
+  /// The number of each text of `texts`, by its text: a text is held once however many routines use it.
+  text_numbers: Dict[String, usize] = Dict {},
   integers: []Int,
   requested: Set[String],
   pending: []Instance,
@@ -1009,8 +1011,21 @@ fn typed(
 }
 
 fn text_address(mut l: Lowering, mut f: Frame, text: String) -> ValueIndex {
-  mut l.texts.push(text)
-  word(b: mut f.builder, operation: TextAddress(l.texts.len() - 1))
+  word(b: mut f.builder, operation: TextAddress(text_number(mut l, text)))
+}
+
+/// The number of `text` in the program's texts, added when it is not there yet.
+fn text_number(mut l: Lowering, text: String) -> usize
+  ensures l.texts.get(it) == Some(text) {
+  match l.text_numbers.get(text) {
+    Some(number) => number,
+    None => {
+      number := l.texts.len()
+      mut l.texts.push(text)
+      mut l.text_numbers.insert(key: text, value: number)
+      number
+    },
+  }
 }
 
 /// An `Int` a word can't hold, as the address of its block in the program's data: made once, never freed.
@@ -2718,7 +2733,7 @@ fn request_function(
   )
 }
 
-/// The operations of core whose code holds no count operation of their type parameters' values and calls no method of them: a list's `len` and `item`, `empty_list`, `list_of_block`, a dict's and a set's `len`. Their code for one type argument is their code for any other whose values are counted alike (`counting_class`), names of instances aside.
+/// The operations of core whose code holds no count operation of their type parameters' values and calls no method of them: a list's `len` and `item`, `empty_list`, `list_of_block`, `grown`, a dict's and a set's `len`. Their code for one type argument is their code for any other whose values are counted alike (`counting_class`), names of instances aside.
 fn ignores_type_arguments(l: Lowering, key: Id, home: Home) -> Bool {
   if module_text(home.module) != "core:collections" {
     return false
@@ -2737,7 +2752,7 @@ fn ignores_type_arguments(l: Lowering, key: Id, home: Home) -> Bool {
         && (is_core(l, type_: target, module: "collections", name: "Dict")
           || is_core(l, type_: target, module: "collections", name: "Set"))
     },
-    _ => ["empty_list", "list_of_block"].contains(name),
+    _ => ["empty_list", "list_of_block", "grown"].contains(name),
   }
 }
 
@@ -11755,7 +11770,7 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
         declared: parameter.type_,
         start: layout.parameter_types.get(position) or Some(0),
         slot: given,
-        what: f"an argument of `{instance.name}`{entry}",
+        what: f"an argument of `{generic_name(instance: instance.name)}`{entry}",
         site,
       )
     }
@@ -11870,7 +11885,7 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
     position += 1
   }
   result_slot := f.result_slot
-  result_text := f"the result of `{instance.name}`"
+  result_text := f"the result of `{generic_name(instance: instance.name)}`"
     + check_tag(l, check: f"{l.function} result")
   if !trusts_its_result(instance.home) {
     check_refinement(
@@ -13392,6 +13407,7 @@ fn lower_pending(mut _l: Lowering) {
       routines: [],
       foreign: Dict {},
       texts: [],
+      text_numbers: Dict {},
       integers: [],
       requested: Set {},
       pending: [],
@@ -13460,16 +13476,16 @@ fn merged(l: Lowering, lowered: InstanceLowered) -> Lowering {
 
 /// Adds what an instance lowered apart gives to the program: its routines with their texts and integers numbered after the program's, the C functions and instances not yet there, in its order.
 fn merge_lowered(mut l: Lowering, lowered: InstanceLowered) {
-  texts := l.texts.len()
+  mut texts: []usize = []
+  for text in lowered.texts {
+    mut texts.push(text_number(mut l, text))
+  }
   integers := l.integers.len()
   for routine in lowered.routines {
     if !l.made.contains(routine.name) {
       mut l.made.insert(routine.name)
       mut l.routines.push(shifted_addresses(routine, texts, integers))
     }
-  }
-  for text in lowered.texts {
-    mut l.texts.push(text)
   }
   for integer in lowered.integers {
     mut l.integers.push(integer)
@@ -13499,11 +13515,17 @@ fn merge_lowered(mut l: Lowering, lowered: InstanceLowered) {
   l.needs_tag = l.needs_tag.union(lowered.needs_tag)
 }
 
-/// A routine lowered apart, its texts numbered from `texts` and its integers from `integers`.
-fn shifted_addresses(_routine: Routine, texts, integers: usize) -> Routine {
-  if texts == 0 && integers == 0 {
-    return _routine
-  }
+/// The name of the generic function an instance is made of: its name without its type arguments, so that a message of its code is the same in every instance.
+fn generic_name(instance: String) -> String {
+  instance.split("<").get(0) or instance
+}
+
+/// A routine lowered apart, its text `at` numbered `texts[at]` and its integers from `integers`.
+fn shifted_addresses(
+  _routine: Routine,
+  texts: []usize,
+  integers: usize,
+) -> Routine {
   mut blocks: []BasicBlock = []
   for block in _routine.blocks {
     if block.instructions.any(
@@ -13515,7 +13537,7 @@ fn shifted_addresses(_routine: Routine, texts, integers: usize) -> Routine {
         mut moved.push(match instruction.operation {
           TextAddress(at) => Instruction {
             ...instruction,
-            operation: TextAddress(at + texts),
+            operation: TextAddress(texts.get(at) or at),
           },
           IntegerAddress(at) => Instruction {
             ...instruction,
