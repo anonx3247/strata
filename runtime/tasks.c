@@ -1542,11 +1542,14 @@ word strata_copy_start(word value) {
   if (n->sharing) {
     // a capture shared by its scope is not copied: its blocks are marked, and counted in the scope's table from here
     if (IS_SHARED(block[-1])) return 0;
-    // a block of an arena the scope began in outlives the scope's tasks: shared where it is, and never changed in place again
+    // a block of an arena the scope began in outlives the scope's tasks: shared where it is, never changed in place again, and walked once for the counted blocks it holds
     if (block[-1] == IMMORTAL && DEPTH_OF(block[-2]) != 0) {
       if (DEPTH_OF(block[-2]) > n->share_scope->heap->depth) fail("a task of a scope begun outside an arena captures a block the arena made (SPEC.md 10.3)");
+      Memo *seen = n->copy_memo;
+      if (seen->room && seen->from[memo_slot(seen, value)]) return 0;
       block[-2] |= HELD_TWICE;
-      return 0;
+      memo_add(seen, value, value);
+      return value;
     }
     if (block[-1] <= 0) freed_block_used(value);
     shared_add(n->share_scope, value);
@@ -1899,7 +1902,8 @@ static void end_close(End *end) {
 }
 
 static word end_new(Channel *channel, word kind) {
-  End *end = (End *)strata_allocate(sizeof(End) / 8);
+  // in the task's own heap, not an arena's: the task's list of ends outlives any arena it is in
+  End *end = (End *)strata_allocate_in(me_now()->heap->pages, sizeof(End) / 8);
   end->kind = kind;
   end->channel = channel;
   end->open = 1;
@@ -1946,7 +1950,8 @@ static End *resource_entry(word value) {
 
 word strata_resource_hold(word value, word close) {
   if (resource_entry(value)) return 0;
-  End *end = (End *)strata_allocate(sizeof(End) / 8);
+  // in the task's own heap, not an arena's: the task's list of ends outlives any arena it is in
+  End *end = (End *)strata_allocate_in(me_now()->heap->pages, sizeof(End) / 8);
   end->kind = RESOURCE;
   end->channel = (Channel *)value;
   end->open = 1;
@@ -2507,7 +2512,13 @@ word strata_task_spawn(word given, word closure, word result_copy, word result_r
   task->ends.before = task->ends.after = &task->ends;
   Now *sharer = now();
   sharer->share_scope = scope;
+  Memo captured = {0};
+  Memo *outer_memo = sharer->copy_memo;
+  sharer->copy_memo = &captured;
   task->captures = message_of(closure, (word)strata_copy_closure, "`spawn`");
+  sharer->copy_memo = outer_memo;
+  free(captured.from);
+  free(captured.to);
   sharer->share_scope = NULL;
   task->result_copy = result_copy;
   task->result_release = result_release;
