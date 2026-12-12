@@ -506,6 +506,11 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
         inner := run(library, goal: with_facts(goal, facts), steps)!
         return using_facts(facts, inner)
       }
+      looked_up := fresh_facts(goal, found: dict_facts(library, goal))
+      if looked_up.len() > 0 {
+        inner := run(library, goal: with_facts(goal, facts: looked_up), steps)!
+        return using_facts(facts: looked_up, inner)
+      }
       mut proofs: []Term = []
       for given_law in laws {
         resolved := typed(library, goal, step: "simplify", named: given_law)!
@@ -1058,6 +1063,12 @@ fn bool_facts(library: Library, goal: Goal) -> [](Term, Term) {
       depth: 8,
     )
   }
+  fresh_facts(goal, found)
+}
+
+/// The facts of `found` that no hypothesis of `goal` and no earlier fact states.
+fn fresh_facts(goal: Goal, found: [](Term, Term)) -> [](Term, Term) {
+  size := goal.context.len()
   mut fresh: [](Term, Term) = []
   for fact in found {
     mut known := false
@@ -1138,6 +1149,24 @@ fn facts_of(
         depth: depth - 1,
       )
       return found
+    }
+    if Some(head) == table.get("Bool.or") {
+      ruled := other_side(library, goal, either: arguments[0]) or { return [] }
+      right := (
+        equal(level: 0, carrier: bool, left: arguments[1], right: truth),
+        apply(
+          function: ruled.0,
+          arguments: [ruled.1, arguments[1], proof, ruled.2],
+        ),
+      )
+      return [right]
+        + facts_of(
+          library,
+          goal,
+          statement: right.0,
+          proof: right.1,
+          depth: depth - 1,
+        )
     }
     if Some(head) == table.get("Integer.same_value") {
       gives := table.get("Integer.same_value_gives") or { return [] }
@@ -1235,6 +1264,31 @@ fn facts_of(
           depth: depth - 1,
         )
       }
+      if Inductive(inductive) == bool
+        && arguments.len() == 4
+        && arguments[1] == truth
+        && sides.2 == truth {
+        match other_side(library, goal, either: arguments[3]) {
+          Some((ruling, operand, ruled_out)) => {
+            right := (
+              equal(level: 0, carrier: bool, left: arguments[2], right: truth),
+              apply(
+                function: ruling,
+                arguments: [operand, arguments[2], proof, ruled_out],
+              ),
+            )
+            mut found.push(right)
+            found += facts_of(
+              library,
+              goal,
+              statement: right.0,
+              proof: right.1,
+              depth: depth - 1,
+            )
+          },
+          None => {},
+        }
+      }
     },
     IntegerChoose => {
       if arguments.len() == 5
@@ -1272,6 +1326,243 @@ fn facts_of(
     _ => {},
   }
   found
+}
+
+/// For the left side `either` of a disjunction that holds, a hypothesis that rules it out: `Bool.or_false_left` with `either` and a hypothesis `either == false`, or `Bool.or_not_left` with `x` and a hypothesis `x == true` when `either` is `!x`.
+fn other_side(
+  library: Library,
+  goal: Goal,
+  either: Term,
+) -> (Term, Term, Term)? {
+  table := library.table
+  bool := table.get("Bool")?
+  truth := table.get("true")?
+  falsity := table.get("false")?
+  (head, arguments) := spine(either)
+  if Some(head) == table.get("Bool.not") && arguments.len() == 1 {
+    ruled_out := hypothesis_proof(
+      library,
+      goal,
+      statement: equal(
+        level: 0,
+        carrier: bool,
+        left: arguments[0],
+        right: truth,
+      ),
+    )?
+    return (table.get("Bool.or_not_left")?, arguments[0], ruled_out)
+  }
+  match head {
+    Recursor { inductive, .. } => if Inductive(inductive) == bool
+      && arguments.len() == 4
+      && arguments[1] == falsity
+      && arguments[2] == truth {
+      ruled_out := hypothesis_proof(
+        library,
+        goal,
+        statement: equal(
+          level: 0,
+          carrier: bool,
+          left: arguments[3],
+          right: truth,
+        ),
+      )?
+      return (table.get("Bool.or_not_left")?, arguments[3], ruled_out)
+    },
+    _ => {},
+  }
+  ruled_out := hypothesis_proof(
+    library,
+    goal,
+    statement: equal(level: 0, carrier: bool, left: either, right: falsity),
+  )?
+  (table.get("Bool.or_false_left")?, either, ruled_out)
+}
+
+/// The variable of a hypothesis of `goal` whose normal form is `statement`'s.
+fn hypothesis_proof(library: Library, goal: Goal, statement: Term) -> Term? {
+  wanted := normalize(
+    environment: library.environment,
+    term: statement,
+    fuel: 1000,
+  ) except error { return None }
+  size := goal.context.len()
+  for position in 0..size {
+    stated := lift(
+      term: goal.context[position],
+      amount: size - position,
+      cutoff: 0,
+    )
+    normal := normalize(
+      environment: library.environment,
+      term: stated,
+      fuel: 1000,
+    ) except error { continue }
+    if normal == wanted {
+      return Variable(size - 1 - position)
+    }
+  }
+  None
+}
+
+/// What `Dict.find_or_all` gives the goal: for each hypothesis that every entry of a list holds, and each `Dict.find` on that list that the goal, outside every binder, reads with a fallback, the key with what is found or else the fallback holds, when simplifying proves that the key with the fallback holds.
+fn dict_facts(library: Library, goal: Goal) -> [](Term, Term) {
+  table := library.table
+  every := table.get("List.all") or { return [] }
+  find := table.get("Dict.find") or { return [] }
+  every_found := table.get("Dict.find_or_all") or { return [] }
+  bool := table.get("Bool") or { return [] }
+  truth := table.get("true") or { return [] }
+  read := normalize(
+    environment: library.environment,
+    term: goal.statement,
+    fuel: 1000,
+  ) except error { return [] }
+  lookups := lookups_of(term: read, find)
+  if lookups.len() == 0 {
+    return []
+  }
+  size := goal.context.len()
+  mut found: [](Term, Term) = []
+  for position in 0..size {
+    statement := lift(
+      term: goal.context[position],
+      amount: size - position,
+      cutoff: 0,
+    )
+    sides := equality_sides(statement) or continue
+    if sides.0 != bool || sides.2 != truth {
+      continue
+    }
+    (head, arguments) := spine(opened_to(library, term: sides.1, wanted: every))
+    if head != every || arguments.len() != 3 {
+      continue
+    }
+    for lookup in lookups {
+      looked := lookup.1
+      if looked[3] != arguments[1] {
+        continue
+      }
+      gives := same_gives(library, same: looked[2]) or continue
+      partial := apply(
+        function: every_found,
+        arguments: [
+          looked[0],
+          looked[1],
+          looked[2],
+          gives,
+          arguments[1],
+          arguments[2],
+          looked[4],
+          lookup.0,
+          Variable(size - 1 - position),
+        ],
+      )
+      stated := infer(
+        environment: library.environment,
+        context: goal.context,
+        term: partial,
+        fuel: DEFAULT_FUEL,
+      ) except error { continue }
+      premise := match stated {
+        Pi { domain, .. } => domain,
+        _ => {
+          continue
+        },
+      }
+      otherwise := run(
+        library,
+        goal: Goal { ...goal, statement: premise },
+        steps: [
+          Simplify {
+            laws: [
+              Name("Bool.or_true"),
+              Name("Bool.or_false"),
+              Name("Bool.and_true"),
+              Name("Bool.and_false"),
+              Name("Bool.not_not"),
+            ],
+            once_only: false,
+          },
+        ],
+      ) except error { continue }
+      whole := apply(function: partial, arguments: [otherwise])
+      conclusion := infer(
+        environment: library.environment,
+        context: goal.context,
+        term: whole,
+        fuel: DEFAULT_FUEL,
+      ) except error { continue }
+      mut found.push((conclusion, whole))
+    }
+  }
+  found
+}
+
+/// `term` with the function it applies unfolded, a few times, until it applies `wanted`; `term` when none of those is defined.
+fn opened_to(library: Library, term, wanted: Term) -> Term {
+  mut current := term
+  for round in 0..4 {
+    (head, arguments) := spine(current)
+    if head == wanted {
+      return current
+    }
+    id := match head {
+      Constant(found) => found,
+      _ => {
+        return current
+      },
+    }
+    definition := constant_value(
+      environment: library.environment,
+      id,
+    ) except error { return current }
+    mut applied := definition or { return current }
+    for argument in arguments {
+      applied = match applied {
+        Lambda { body, .. } => instantiate(body, value: argument, depth: 0),
+        _ => Apply { function: applied, argument },
+      }
+    }
+    current = applied
+  }
+  current
+}
+
+/// Each fallback and the operands of the `Dict.find` it falls back from, for the option matches on a `Dict.find` that `term` reads outside every binder.
+fn lookups_of(term, find: Term) -> [](Term, []Term) {
+  match term {
+    Apply { function, argument } => {
+      mut found := lookups_of(term: function, find)
+        + lookups_of(term: argument, find)
+      (_, arguments) := spine(term)
+      if arguments.len() == 5 {
+        (inner, looked) := spine(arguments[4])
+        if inner == find && looked.len() == 5 {
+          mut found.push((arguments[3], looked))
+        }
+      }
+      found
+    },
+    _ => [],
+  }
+}
+
+/// The proof that `same` gives equality, for a `T.same` or a function that applies it to its two arguments.
+fn same_gives(library: Library, same: Term) -> Term? {
+  applied := match same {
+    Lambda { body: Lambda { body, .. }, .. } => body,
+    _ => same,
+  }
+  (head, _) := spine(applied)
+  match head {
+    Constant(id) => if id < library.constant_names.len() {
+      library.table.get(f"{library.constant_names[id]}_gives")
+    } else {
+      None
+    },
+    _ => None,
+  }
 }
 
 /// `goal` with `facts` as hypotheses after its own.
