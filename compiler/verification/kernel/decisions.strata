@@ -25,6 +25,8 @@ use verification.kernel.steps.{
   ProofArm,
   Decide,
   Compute,
+  Arithmetic,
+  Lemma,
   proven,
 }
 
@@ -968,7 +970,7 @@ fn with_counting(_library: Library) -> Library ! ProofError {
     ),
   )!
   put_at := implies(condition: integer(), conclusion: items)
-  with_definition(
+  library = with_definition(
     library,
     name: "List.with_at",
     statement: for_all(
@@ -1040,5 +1042,489 @@ fn with_counting(_library: Library) -> Library ! ProofError {
         ],
       ),
     ),
+  )!
+  with_range_invariant(library)
+}
+
+/// A range loop's invariant: `Integer.range_end`, where a range from a start ends, and `range_invariant`, the induction that carries a loop invariant through every pass of a `fold_until` over a range.
+fn with_range_invariant(_library: Library) -> Library ! ProofError {
+  natural := Name("Natural")
+  x := Name("x")
+  y := Name("y")
+  mut library := added(
+    library: _library,
+    name: "Bool.or_left",
+    statement: for_all(
+      binders: [("x", bool()), ("y", bool()), ("held", is_true(x))],
+      body: is_true(call(function: "Bool.or", arguments: [x, y])),
+    ),
+    steps: [
+      Match {
+        subject: "x",
+        arms: [
+          ProofArm { names: [], proof: [Decide(Compute)] },
+          ProofArm {
+            names: [],
+            proof: from_true_false(
+              left: call(function: "Bool.or", arguments: [Name("false"), y]),
+              right: Name("true"),
+            ),
+          },
+        ],
+      },
+    ],
+  )!
+  library = added(
+    library,
+    name: "Bool.or_right",
+    statement: for_all(
+      binders: [("x", bool()), ("y", bool()), ("held", is_true(y))],
+      body: is_true(call(function: "Bool.or", arguments: [x, y])),
+    ),
+    steps: [
+      Match {
+        subject: "x",
+        arms: [
+          ProofArm { names: [], proof: [Decide(Compute)] },
+          ProofArm {
+            names: [],
+            proof: [Fact { name: "known", proof: Name("held") }],
+          },
+        ],
+      },
+    ],
+  )!
+  onward := implies(condition: integer(), conclusion: integer())
+  library = with_definition(
+    library,
+    name: "Integer.range_end",
+    statement: implies(
+      condition: integer(),
+      conclusion: implies(condition: natural, conclusion: integer()),
+    ),
+    value: function_of(
+      binders: [("start", integer()), ("count", natural)],
+      body: call(
+        function: "Natural.recursor",
+        arguments: [
+          function_of(binders: [("_", natural)], body: onward),
+          function_of(binders: [("first", integer())], body: Name("first")),
+          function_of(
+            binders: [("previous", natural), ("rest", onward)],
+            body: function_of(
+              binders: [("first", integer())],
+              body: call(function: "rest", arguments: [after(Name("first"))]),
+            ),
+          ),
+          Name("count"),
+          Name("start"),
+        ],
+      ),
+    ),
+  )!
+  loop_step := match library.table.get("LoopStep") {
+    Some(Inductive(id)) => id,
+    _ => {
+      return ProofError {
+        step: "library",
+        goal: "",
+        reason: "the base library has no `LoopStep`",
+      }
+    },
+  }
+  first := Name("first")
+  previous := Name("previous")
+  library = added(
+    library,
+    name: "Integer.range_end_counted",
+    statement: for_all(
+      binders: [("count", natural), ("first", integer())],
+      body: equals(
+        carrier: integer(),
+        left: ended(first, Name("count")),
+        right: call(
+          function: "Integer.add",
+          arguments: [first, counted(first, Name("count"))],
+        ),
+      ),
+    ),
+    steps: [
+      Match {
+        subject: "count",
+        arms: [
+          ProofArm { names: [], proof: [Decide(Arithmetic)] },
+          ProofArm {
+            names: ["previous", "again"],
+            proof: [
+              Lemma {
+                name: "unfolded",
+                statement: equals(
+                  carrier: integer(),
+                  left: ended(
+                    first,
+                    call(function: "successor", arguments: [previous]),
+                  ),
+                  right: ended(after(first), previous),
+                ),
+                proof: [Decide(Compute)],
+              },
+              Lemma {
+                name: "longer",
+                statement: equals(
+                  carrier: integer(),
+                  left: counted(
+                    first,
+                    call(function: "successor", arguments: [previous]),
+                  ),
+                  right: call(
+                    function: "Integer.add",
+                    arguments: [Number(1), counted(after(first), previous)],
+                  ),
+                ),
+                proof: [Decide(Compute)],
+              },
+              Fact {
+                name: "next",
+                proof: call(function: "again", arguments: [after(first)]),
+              },
+              Decide(Arithmetic),
+            ],
+          },
+        ],
+      },
+    ],
+  )!
+  stepped := call(
+    function: "LoopStep",
+    arguments: [Name("state"), Name("value")],
   )
+  binders: [](String, NamedTerm) = [
+    ("state", Name("Type")),
+    ("value", Name("Type")),
+    (
+      "holds_at",
+      implies(
+        condition: integer(),
+        conclusion: implies(condition: Name("state"), conclusion: Name("Type")),
+      ),
+    ),
+    (
+      "step",
+      implies(
+        condition: Name("state"),
+        conclusion: implies(condition: integer(), conclusion: stepped),
+      ),
+    ),
+  ]
+  each_pass := function_of(
+    binders: [("count", natural)],
+    body: from_every_start(loop_step, Name("count")),
+  )
+  tail := ranged(after(first), previous)
+  succeeded := call(function: "successor", arguments: [previous])
+  taken := call(function: "step", arguments: [Name("start"), first])
+  after_first := function_of(
+    binders: [("taken", stepped)],
+    body: implies(
+      condition: next_holds(loop_step, first, Name("taken")),
+      conclusion: range_finished(
+        loop_step,
+        first,
+        succeeded,
+        call(
+          function: "LoopStep.recursor",
+          arguments: [
+            Name("state"),
+            Name("value"),
+            function_of(binders: [("_", stepped)], body: stepped),
+            function_of(
+              binders: [("next", Name("state"))],
+              body: range_folded(tail, Name("next")),
+            ),
+            function_of(
+              binders: [("result", Name("value"))],
+              body: call(
+                function: "Stop",
+                arguments: [Name("state"), Name("value"), Name("result")],
+              ),
+            ),
+            Name("taken"),
+          ],
+        ),
+      ),
+    ),
+  )
+  later_passes := function_of(
+    binders: [
+      ("i", integer()),
+      ("current", Name("state")),
+      ("among", among(tail, Name("i"))),
+      (
+        "now",
+        call(function: "holds_at", arguments: [Name("i"), Name("current")]),
+      ),
+    ],
+    body: call(
+      function: "passes",
+      arguments: [
+        Name("i"),
+        Name("current"),
+        call(
+          function: "Bool.or_right",
+          arguments: [
+            same_value(left: first, right: Name("i")),
+            any_same(tail, Name("i")),
+            Name("among"),
+          ],
+        ),
+        Name("now"),
+      ],
+    ),
+  )
+  successor_case := function_of(
+    binders: [
+      ("previous", natural),
+      ("again", from_every_start(loop_step, previous)),
+    ],
+    body: function_of(
+      binders: start_binders(loop_step, succeeded),
+      body: call(
+        function: "LoopStep.recursor",
+        arguments: [
+          Name("state"),
+          Name("value"),
+          after_first,
+          function_of(
+            binders: [
+              ("next", Name("state")),
+              (
+                "next_holds",
+                call(
+                  function: "holds_at",
+                  arguments: [after(first), Name("next")],
+                ),
+              ),
+            ],
+            body: call(
+              function: "again",
+              arguments: [
+                after(first),
+                later_passes,
+                Name("next"),
+                Name("next_holds"),
+              ],
+            ),
+          ),
+          function_of(
+            binders: [("result", Name("value")), ("_", Name("True"))],
+            body: Name("trivial"),
+          ),
+          taken,
+          call(
+            function: "passes",
+            arguments: [
+              first,
+              Name("start"),
+              call(
+                function: "Bool.or_left",
+                arguments: [
+                  same_value(left: first, right: first),
+                  any_same(tail, first),
+                  call(
+                    function: "Integer.same_value_reflexive",
+                    arguments: [first],
+                  ),
+                ],
+              ),
+              Name("holds"),
+            ],
+          ),
+        ],
+      ),
+    ),
+  )
+  with_definition(
+    library,
+    name: "range_invariant",
+    statement: for_all(
+      binders: binders + [("count", natural)],
+      body: from_every_start(loop_step, Name("count")),
+    ),
+    value: function_of(
+      binders: binders + [("count", natural)],
+      body: call(
+        function: "Natural.recursor",
+        arguments: [
+          each_pass,
+          function_of(
+            binders: start_binders(loop_step, Name("zero")),
+            body: Name("holds"),
+          ),
+          successor_case,
+          Name("count"),
+        ],
+      ),
+    ),
+  )
+}
+
+fn after(_value: NamedTerm) -> NamedTerm {
+  call(function: "Integer.add", arguments: [_value, Number(1)])
+}
+
+fn ranged(_start, _count: NamedTerm) -> NamedTerm {
+  call(function: "Integer.range", arguments: [_start, _count])
+}
+
+fn any_same(_range, _wanted: NamedTerm) -> NamedTerm {
+  call(
+    function: "List.any",
+    arguments: [
+      integer(),
+      _range,
+      function_of(
+        binders: [("x", integer())],
+        body: same_value(left: Name("x"), right: _wanted),
+      ),
+    ],
+  )
+}
+
+fn among(_range, _wanted: NamedTerm) -> NamedTerm {
+  is_true(any_same(_range, _wanted))
+}
+
+/// `holds_at(at + 1, next)` when `taken` goes on to `next`; `True` when it stops.
+fn next_holds(_loop_step: usize, _at, _taken: NamedTerm) -> NamedTerm {
+  Applied {
+    function: Exactly(Recursor { inductive: _loop_step, level: 1 }),
+    arguments: [
+      Name("state"),
+      Name("value"),
+      function_of(
+        binders: [
+          (
+            "_",
+            call(
+              function: "LoopStep",
+              arguments: [Name("state"), Name("value")],
+            ),
+          ),
+        ],
+        body: Name("Type"),
+      ),
+      function_of(
+        binders: [("next", Name("state"))],
+        body: call(function: "holds_at", arguments: [after(_at), Name("next")]),
+      ),
+      function_of(binders: [("_", Name("value"))], body: Name("True")),
+      _taken,
+    ],
+  }
+}
+
+/// `holds_at` at the range's end when `folded` goes on to the end; `True` when it stops.
+fn range_finished(
+  _loop_step: usize,
+  _start, _count, _folded: NamedTerm,
+) -> NamedTerm {
+  Applied {
+    function: Exactly(Recursor { inductive: _loop_step, level: 1 }),
+    arguments: [
+      Name("state"),
+      Name("value"),
+      function_of(
+        binders: [
+          (
+            "_",
+            call(
+              function: "LoopStep",
+              arguments: [Name("state"), Name("value")],
+            ),
+          ),
+        ],
+        body: Name("Type"),
+      ),
+      function_of(
+        binders: [("end", Name("state"))],
+        body: call(
+          function: "holds_at",
+          arguments: [
+            call(function: "Integer.range_end", arguments: [_start, _count]),
+            Name("end"),
+          ],
+        ),
+      ),
+      function_of(binders: [("_", Name("value"))], body: Name("True")),
+      _folded,
+    ],
+  }
+}
+
+fn range_folded(_range, _from: NamedTerm) -> NamedTerm {
+  call(
+    function: "fold_until",
+    arguments: [
+      integer(),
+      Name("state"),
+      Name("value"),
+      _range,
+      _from,
+      Name("step"),
+    ],
+  )
+}
+
+/// The parameters after a range's count: its first integer, every pass keeping the invariant, a start state and the invariant there.
+fn start_binders(
+  _loop_step: usize,
+  _count: NamedTerm,
+) -> [](String, NamedTerm) {
+  first := Name("first")
+  [
+    ("first", integer()),
+    (
+      "passes",
+      for_all(
+        binders: [("i", integer()), ("current", Name("state"))],
+        body: implies(
+          condition: among(ranged(first, _count), Name("i")),
+          conclusion: implies(
+            condition: call(
+              function: "holds_at",
+              arguments: [Name("i"), Name("current")],
+            ),
+            conclusion: next_holds(
+              _loop_step,
+              Name("i"),
+              call(function: "step", arguments: [Name("current"), Name("i")]),
+            ),
+          ),
+        ),
+      ),
+    ),
+    ("start", Name("state")),
+    ("holds", call(function: "holds_at", arguments: [first, Name("start")])),
+  ]
+}
+
+/// The invariant at the end of a range of `count` passes, for every first integer and start state.
+fn from_every_start(_loop_step: usize, _count: NamedTerm) -> NamedTerm {
+  for_all(
+    binders: start_binders(_loop_step, _count),
+    body: range_finished(
+      _loop_step,
+      Name("first"),
+      _count,
+      range_folded(ranged(Name("first"), _count), Name("start")),
+    ),
+  )
+}
+
+fn ended(_start, _count: NamedTerm) -> NamedTerm {
+  call(function: "Integer.range_end", arguments: [_start, _count])
+}
+
+fn counted(_start, _count: NamedTerm) -> NamedTerm {
+  call(function: "List.count", arguments: [integer(), ranged(_start, _count)])
 }
