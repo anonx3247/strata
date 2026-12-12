@@ -352,6 +352,8 @@ pub fn usage() -> String {
       "                          -l 0|1|2 (names, interfaces, everything), -k fn,type,contract,impl,law,test,extern,let;",
       "                          --types --as-core",
       "                          --split DIR writes every module as a text file under DIR",
+      "  find FOLDER [TEXT]      the definitions whose names hold TEXT (any case), in the package, core and std:",
+      "                          name, first line, doc's first line and place, read from the files without loading",
       "  doc FOLDER [SELECTOR]   docs as a reader of the API wants them: a module's doc and its public definitions'",
       "                          docs and interfaces; a definition's, with the laws and the tests that mention it",
       "  bind-c HEADER [-o FILE] the binding module of a C header (SPEC.md 11.2): `extern c` declarations, handle",
@@ -810,14 +812,14 @@ pub fn load_around(
 }
 
 /// The folder of core a command reads.
-fn core_folder_of(options: Options, cap process: Process) -> String {
+pub fn core_folder_of(options: Options, cap process: Process) -> String {
   options.core or {
     process.variable("STRATA_CORE") or home_path(name: "core", cap process)
   }
 }
 
 /// The folder of std a command reads.
-fn std_folder_of(options: Options, cap process: Process) -> String {
+pub fn std_folder_of(options: Options, cap process: Process) -> String {
   options.std or {
     process.variable("STRATA_STD") or beside(
       path: core_folder_of(options, cap process),
