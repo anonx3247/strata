@@ -4,11 +4,11 @@
 <header><b><a href="/">strata</a></b><nav><a href="/docs/">docs</a><a href="/prototype">prototype</a><a href="/about">about</a><a href="https://github.com/anonx3247/strata">repo</a></nav></header>
 <div class="reading"><article>
 <h1>The prototype</h1>
-<p>The compiler you install today is the prototype (0.5.x): the first Strata, built in a week, which I use as a lab. The language on this site is its rewrite, which is not on par yet. Besides the language, the prototype has tools around the code that the rewrite keeps, in a different form. This page shows them, on the prototype's <a href="https://github.com/anonx3247/strata/blob/main/examples/orders.st">orders example</a>.</p>
+<p>Strata 0.5 is the prototype, the first Strata, which I built in a week and then used as a lab. The language on this site is its rewrite. The prototype also has tools for working with code that the rewrite will keep in a different form. This page shows them on the prototype's <a href="https://github.com/anonx3247/strata/blob/main/examples/orders.st">orders example</a>.</p>
 
 <h2 id="tree">Code as a tree</h2>
-<p>In the prototype, a module file is its syntax tree, stored in a binary format. Every definition has a stable id and is identified by the hash of its content, so caches and proofs are keyed by what the code is, not where it is written.</p>
-<p><b>In the rewrite:</b> files are plain text again, the one form the printer gives, so they read on GitHub, in grep and in any editor. The tree, ids, hashes and proof results live in a cache under <code>.strata/</code>, rebuilt from the text.</p>
+<p>In the prototype, a module file is its syntax tree, stored in a binary format. Every definition has a stable id and is identified by the hash of its content, and caches and proofs are keyed by that hash.</p>
+<p><b>In the rewrite:</b> files are plain text in one canonical format, so you can read them on GitHub, grep them and open them in any editor. The tree, ids, hashes and proof results live in a cache under <code>.strata/</code>, rebuilt from the text.</p>
 
 <h2 id="view">Views by level</h2>
 <p><code>strata view</code> shows code at the level of detail you ask for: a map of the package, interfaces and contracts without bodies, or everything.</p>
@@ -61,30 +61,30 @@ fn ship(
     None =&gt; it == Err(NotFound) &amp;&amp; db.orders == old db.orders,
   }
 …</pre>
-<p><b>In the rewrite:</b> kept, from the first layer (<code>view --level</code>, <code>--kind</code>).</p>
+<p><b>In the rewrite:</b> <code>view --level</code> and <code>--kind</code> are kept.</p>
 
 <h2 id="edit">Checked edits</h2>
-<p><code>strata edit</code> checks a change against the whole package before it is written, so the code on disk always checks. A change that checks is committed, with what it changed and what had to be checked again:</p>
+<p><code>strata edit</code> checks a change against the whole package before it is written, so the code on disk always type-checks. An accepted change is committed, and the output lists what changed and what was re-checked:</p>
 <pre>$ strata edit main &lt; line_total.st
 committed to git: 5a78bc3 edit
 fn     line_total               changed  #7c70a799f078a431 → #2f755ab25abae703  (interface changed)
          re-check dependents: total, test &quot;totals&quot;
 checked 2 definitions of 22: what the edit can affect</pre>
-<p>One that doesn't is refused, and nothing changes:</p>
+<p>A change that doesn't type-check is refused, and nothing is written:</p>
 <pre>$ strata edit main &lt; line_total.st
 error in line_total: function body: expected `Int`, found `String`
 
 rejected: the codebase would not check; nothing was changed
 the text is kept in .strata/rejected/edit-1.st: fix it, then pipe it to `strata edit main` again</pre>
-<p><b>In the rewrite:</b> every command that changes code checks it in memory, then writes it. A file changed by hand is checked at the next read, and <code>check</code> and the pre-commit hook refuse it until it checks.</p>
+<p><b>In the rewrite:</b> every command that changes code checks it before writing it. Files edited by hand are checked the next time they are read, and <code>check</code> and the pre-commit hook refuse them until they type-check.</p>
 
 <h2 id="holes">Typed holes</h2>
-<p>An unfinished body is a hole, <code>?name</code>. The program still type-checks, and <code>strata holes</code> gives each hole's goal type, context and obligations: a precise task to hand to an agent or a smaller model.</p>
+<p>An unfinished body is a hole, <code>?name</code>. The program still type-checks, and <code>strata holes</code> gives each hole's goal type, context and obligations. That is enough to hand the hole to an agent or a smaller model.</p>
 <pre>$ strata holes
 ?refund_policy  in refund
   goal:    Cents  (= Int + refinement)
   context: o: Order</pre>
-<p><b>In the rewrite:</b> kept, with verification.</p>
+<p><b>In the rewrite:</b> kept.</p>
 
 <h2 id="proofs">Proof cache</h2>
 <p>Each package keeps what <code>verify</code> proved, keyed by the code's hash, so an unchanged function is never proven twice.</p>
@@ -92,7 +92,7 @@ the text is kept in .strata/rejected/edit-1.st: fix it, then pipe it to `strata 
 ✓ ship                     proven (10 checks)
 $ strata verify main.ship
 ✓ ship                     proven (10 checks) (cached)</pre>
-<p><b>In the rewrite:</b> kept: results keyed by code hash, the hashes of what the code relies on, and the prover's version.</p>
+<p><b>In the rewrite:</b> kept. Results are keyed by the code's hash, the hashes of what it depends on, and the prover's version.</p>
 
 <h2 id="later">Later</h2>
 <p>Structural diffs and merges (definition by definition, a conflict as a hole), PR tours, <code>find</code>, <code>refs</code>, <code>rename</code>, pickers and the pager come back after the rewrite's speed and memory work.</p>
