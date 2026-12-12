@@ -94,6 +94,33 @@ fn absurd(goal, value, holds_, fails: NamedTerm) -> NamedTerm {
 }
 
 /// `true` is not `false`, and what a conjunction that holds gives.
+/// The proof of `left == right` from the hypothesis `held`, which reads `false == true`.
+fn from_true_false(left, right: NamedTerm) -> []Step {
+  [
+    Fact {
+      name: "known",
+      proof: call(
+        function: "False.recursor",
+        arguments: [
+          function_of(
+            binders: [("_", Name("False"))],
+            body: equals(carrier: bool(), left, right),
+          ),
+          call(
+            function: "Bool.distinct",
+            arguments: [
+              call(
+                function: "equal_symmetric",
+                arguments: [bool(), Name("false"), Name("true"), Name("held")],
+              ),
+            ],
+          ),
+        ],
+      ),
+    },
+  ]
+}
+
 fn with_bool_lemmas(_library: Library) -> Library ! ProofError {
   bool_type := match _library.table.get("Bool") {
     Some(Inductive(id)) => id,
@@ -169,6 +196,154 @@ fn with_bool_lemmas(_library: Library) -> Library ! ProofError {
             names: [],
             proof: [Fact { name: "known", proof: Name("holds") }],
           },
+        ],
+      },
+    ],
+  )!
+  library = with_definition(
+    library,
+    name: "Bool.same",
+    statement: implies(
+      condition: bool(),
+      conclusion: implies(condition: bool(), conclusion: bool()),
+    ),
+    value: function_of(
+      binders: [("a", bool()), ("b", bool())],
+      body: call(
+        function: "Bool.recursor",
+        arguments: [
+          function_of(binders: [("_", bool())], body: bool()),
+          Name("b"),
+          call(function: "Bool.not", arguments: [Name("b")]),
+          Name("a"),
+        ],
+      ),
+    ),
+  )!
+  library = added(
+    library,
+    name: "Bool.same_reflexive",
+    statement: for_all(
+      binders: [("x", bool())],
+      body: is_true(call(function: "Bool.same", arguments: [x, x])),
+    ),
+    steps: [
+      Match {
+        subject: "x",
+        arms: [
+          ProofArm { names: [], proof: [Decide(Compute)] },
+          ProofArm { names: [], proof: [Decide(Compute)] },
+        ],
+      },
+    ],
+  )!
+  library = added(
+    library,
+    name: "Bool.same_gives",
+    statement: for_all(
+      binders: [
+        ("x", bool()),
+        ("y", bool()),
+        ("held", is_true(call(function: "Bool.same", arguments: [x, y]))),
+      ],
+      body: equals(carrier: bool(), left: x, right: y),
+    ),
+    steps: [
+      Match {
+        subject: "x",
+        arms: [
+          ProofArm {
+            names: [],
+            proof: [
+              Match {
+                subject: "y",
+                arms: [
+                  ProofArm { names: [], proof: [Decide(Compute)] },
+                  ProofArm {
+                    names: [],
+                    proof: from_true_false(
+                      left: Name("true"),
+                      right: Name("false"),
+                    ),
+                  },
+                ],
+              },
+            ],
+          },
+          ProofArm {
+            names: [],
+            proof: [
+              Match {
+                subject: "y",
+                arms: [
+                  ProofArm {
+                    names: [],
+                    proof: from_true_false(
+                      left: Name("false"),
+                      right: Name("true"),
+                    ),
+                  },
+                  ProofArm { names: [], proof: [Decide(Compute)] },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  )!
+  units: [](String, String, String, String?) = [
+    ("Bool.or_true", "Bool.or", "true", Some("true")),
+    ("Bool.or_false", "Bool.or", "false", None),
+    ("Bool.and_true", "Bool.and", "true", None),
+    ("Bool.and_false", "Bool.and", "false", Some("false")),
+  ]
+  for (name, operation, given, gives) in units {
+    library = added(
+      library,
+      name,
+      statement: for_all(
+        binders: [("x", bool())],
+        body: equals(
+          carrier: bool(),
+          left: call(function: operation, arguments: [x, Name(given)]),
+          right: match gives {
+            Some(value) => Name(value),
+            None => x,
+          },
+        ),
+      ),
+      steps: [
+        Match {
+          subject: "x",
+          arms: [
+            ProofArm { names: [], proof: [Decide(Compute)] },
+            ProofArm { names: [], proof: [Decide(Compute)] },
+          ],
+        },
+      ],
+    )!
+  }
+  library = added(
+    library,
+    name: "Bool.not_not",
+    statement: for_all(
+      binders: [("x", bool())],
+      body: equals(
+        carrier: bool(),
+        left: call(
+          function: "Bool.not",
+          arguments: [call(function: "Bool.not", arguments: [x])],
+        ),
+        right: x,
+      ),
+    ),
+    steps: [
+      Match {
+        subject: "x",
+        arms: [
+          ProofArm { names: [], proof: [Decide(Compute)] },
+          ProofArm { names: [], proof: [Decide(Compute)] },
         ],
       },
     ],

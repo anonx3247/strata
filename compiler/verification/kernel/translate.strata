@@ -1365,7 +1365,7 @@ fn tuple_info(mut t: Translator, count: Int) -> TypeInfo ! ProofError {
   info
 }
 
-/// The `Bool`-valued `==` of a type: the integers' own, or a function taken on the word of the oracle `structural equality` (SPEC.md 8.6), which decides equality and is named in the basis of every theorem that uses it. Refused for a type whose `==` is not core's structural one.
+/// The `Bool`-valued `==` of a type: the integers' and the booleans' own, or a function taken on the word of the oracle `structural equality` (SPEC.md 8.6), which decides equality and is named in the basis of every theorem that uses it. Refused for a type whose `==` is not core's structural one.
 fn same_at(
   mut t: Translator,
   frame: Frame,
@@ -1374,6 +1374,9 @@ fn same_at(
   carrier := type_term(mut t, frame, type_)!
   if carrier == Name("Integer") {
     return Name("Integer.same_value")
+  }
+  if carrier == Name("Bool") {
+    return Name("Bool.same")
   }
   text := term_text(carrier) or {
     return unsupported("`==` as a value on this type")
@@ -1484,9 +1487,17 @@ fn term_text(_term: NamedTerm) -> String? {
   }
 }
 
-/// The rewrites every `simplify` knows: each `Bool`-valued equality of a value with itself is `true`.
+/// The rewrites every `simplify` knows: each `Bool`-valued equality of a value with itself is `true`; `!!x` is `x`; `x || true`, `x || false`, `x && true` and `x && false` are what they give.
 fn known_rewrites(_t: Translator) -> []NamedTerm {
-  mut found: []NamedTerm = [Name("Integer.same_value_reflexive")]
+  mut found: []NamedTerm = [
+    Name("Integer.same_value_reflexive"),
+    Name("Bool.not_not"),
+    Name("Bool.same_reflexive"),
+    Name("Bool.or_true"),
+    Name("Bool.or_false"),
+    Name("Bool.and_true"),
+    Name("Bool.and_false"),
+  ]
   for name in _t.sames.values() {
     mut found.push(Name(f"{name}_reflexive"))
   }
