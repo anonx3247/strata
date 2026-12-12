@@ -171,7 +171,7 @@ fn linker_command(
   } else {
     []
   }
-  named := ["-l" + library for library in libraries]
+  named := [link_argument(library) for library in libraries]
   match process.variable("STRATA_LD") {
     Some(lld) => [
       lld,
@@ -193,6 +193,17 @@ fn linker_command(
       + ["-lpthread"]
       + named
       + ["-Wl," + option for option in dead_strip],
+  }
+}
+
+/// The linker's argument for a library a strata.toml names (SPEC.md 11.1): a path ending in `/` is a folder searched (`-L`), another path a library file given as is, a bare name `-l` it.
+fn link_argument(_library: String) -> String {
+  if !_library.contains("/") {
+    "-l" + _library
+  } else if _library.ends_with("/") {
+    "-L" + _library
+  } else {
+    _library
   }
 }
 
