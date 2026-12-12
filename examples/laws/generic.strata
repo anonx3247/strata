@@ -1,11 +1,11 @@
 //! Functions and laws written once over a bound, used at types that hold each other in lists: a list held inside its own type's group is the library's list, so one generic law serves every kind of item.
 
-type Expression = { form: Form, note: Option[Expression] }
+type Expression = { form: Form, note: Expression? }
 
 type Form =
   | Number { value: Int }
-  | Sum { terms: List[Expression] }
-  | Sequence { statements: List[Statement], result: Expression }
+  | Sum { terms: []Expression }
+  | Sequence { statements: []Statement, result: Expression }
 
 type Statement =
   | Evaluate { value: Expression }
@@ -54,8 +54,8 @@ fn through[T: Child](change: (Node) -> Node, item: T) -> T {
   item.or_from(change(item.node()))
 }
 
-fn through_all[T: Child](change: (Node) -> Node, items: List[T]) -> List[T] {
-  mut changed: List[T] = []
+fn through_all[T: Child](change: (Node) -> Node, items: []T) -> []T {
+  mut changed: []T = []
   for item in items {
     mut changed.push(through(change, item))
   }
@@ -79,7 +79,7 @@ law through_identity[T: Child](_item: T)
   by simplify
 
 /// Items passed through the identity are themselves: one law for every kind of item.
-law through_all_identity[T: Child](_items: List[T])
+law through_all_identity[T: Child](_items: []T)
   holds through_all(change: child -> child, items: _items) == _items
   by {
     match _items {
@@ -101,6 +101,6 @@ law map_form_identity(_form: Form)
   }
 
 /// The generic law called at a type.
-law expressions_through_identity(_items: List[Expression])
+law expressions_through_identity(_items: []Expression)
   holds through_all(change: child -> child, items: _items) == _items
   by through_all_identity(_items)
