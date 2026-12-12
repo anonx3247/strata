@@ -1,0 +1,171 @@
+//! `tree-codec` (developer command): writes every stored module of a package and its dependencies to the tree codec's bytes and reads each back, in parallel, and checks each reads back equal (the law `tree_round_trip`).
+
+use std.io.Console
+use std.fs.Files
+use std.process.Process
+use syntax.tree.{Module, ModulePath}
+use syntax.program.{Package, PackageModule}
+use syntax.codec.{
+
+  TreeDecode,
+  TreeWriter,
+  TreeReader,
+  TreeDecodeError,
+  packed_key,
+  named_key_text,
+}
+use storage.hashes.key_names
+use parallel.spread.spread
+use package.current.load_current
+use command.edit.say_problems
+use command.line.{Options, load_around, report_problems}
+
+/// The text a module's path is found by.
+pub fn path_text(path: ModulePath) -> String {
+  path.package + ":" + join(parts: path.path, separator: ".")
+}
+
+/// What names each module and top-level definition of a run, for writing and for reading.
+pub type RunNames = {
+  pub module_paths: []String,
+  pub module_numbers: Dict[String, u32],
+  pub key_names: Dict[u64, String],
+  pub named_keys: Dict[String, u64],
+}
+
+/// The names of the modules and definitions of `packages`.
+pub fn run_names(packages: []Package) -> RunNames {
+  mut module_paths: []String = []
+  mut module_numbers: Dict[String, u32] = Dict {}
+  for package in packages {
+    for placed in package.modules {
+      place := usize(placed.module_id)
+      while module_paths.len() <= place {
+        mut module_paths.push("")
+      }
+      text := path_text(path: placed.path)
+      module_paths[place] = text
+      mut module_numbers.insert(key: text, value: placed.module_id)
+    }
+  }
+  mut keyed: Dict[u64, String] = Dict {}
+  mut named: Dict[String, u64] = Dict {}
+  segments := key_names(packages)
+  for key in segments.keys() {
+    match (segments.get(key), module_paths.get(usize(key.module_id))) {
+      (Some(name_path), Some(path)) => {
+        name := join(parts: name_path, separator: "/")
+        packed := packed_key(module_id: key.module_id, id: key.id)
+        mut keyed.insert(key: packed, value: name)
+        mut named.insert(key: named_key_text(path, name), value: packed)
+      },
+      _ => (),
+    }
+  }
+  RunNames { module_paths, module_numbers, key_names: keyed, named_keys: named }
+}
+
+/// A module's bytes in the tree codec.
+pub fn encoded_module(names: RunNames, placed: PackageModule) -> []u8 {
+  mut writer := TreeWriter {
+    out: [],
+    own_module: placed.module_id,
+    module_paths: names.module_paths,
+    key_names: names.key_names,
+  }
+  placed.module.encode(mut writer)
+  writer.out
+}
+
+/// A module read back from its bytes in the tree codec, its keys renumbered into the run `names` names.
+pub fn decoded_module(
+  names: RunNames,
+  module_id: u32,
+  bytes: []u8,
+) -> Module ! TreeDecodeError {
+  mut reader := TreeReader {
+    bytes,
+    at: 0,
+    own_module: module_id,
+    module_numbers: names.module_numbers,
+    named_keys: names.named_keys,
+  }
+  TreeDecode.decode(mut reader)
+}
+
+/// A module of a run reads back from its bytes as itself.
+pub law tree_round_trip(names: RunNames, placed: PackageModule)
+  holds decoded_module(
+    names,
+    module_id: placed.module_id,
+    bytes: encoded_module(names, placed),
+  )
+    == Ok(placed.module)
+  by ?proof_of_tree_round_trip
+
+/// One module's check of `tree_round_trip`: its byte count, and whether it read back equal.
+fn round_trip(names: RunNames, position: usize, placed: PackageModule) -> (usize, Bool) {
+  bytes := encoded_module(names, placed)
+  read := decoded_module(names, module_id: placed.module_id, bytes)
+  (bytes.len(), read == Ok(placed.module))
+}
+
+/// One module's bytes only.
+fn encoded_size(names: RunNames, position: usize, placed: PackageModule) -> usize {
+  encoded_module(names, placed).len()
+}
+
+/// `strata tree-codec FOLDER [--encode-only]`: prints the modules, their bytes, and every module that does not read back equal; the exit code is 1 when there is one.
+pub fn command(
+  options: Options,
+  cap console: Console,
+  cap disk: Files,
+  cap process: Process,
+) -> Int {
+  around := load_around(options, cap disk, cap process) except messages {
+    return report_problems(problems: messages, cap console)
+  }
+  current := load_current(
+    folder: options.folder,
+    name: around.name,
+    dependencies: around.packages,
+    cap disk,
+  ) except problems {
+    say_problems(messages: problems, json: false, cap console)
+    return 1
+  }
+  packages := around.packages + [current.loaded.package]
+  names := run_names(packages)
+  mut modules: []PackageModule = []
+  for package in packages {
+    for placed in package.modules {
+      mut modules.push(placed)
+    }
+  }
+  if options.flags.contains("--load-only") {
+    console.print(f"{modules.len()} modules loaded")
+    return 0
+  }
+  if options.flags.contains("--encode-only") {
+    sizes := spread(context: names, items: modules, work: encoded_size)
+    mut total: usize = 0
+    for size in sizes {
+      total += size
+    }
+    console.print(f"{modules.len()} modules, {total} bytes")
+    return 0
+  }
+  results := spread(context: names, items: modules, work: round_trip)
+  mut total: usize = 0
+  mut failed: usize = 0
+  for index in 0..results.len() {
+    (size, equal) := results[index]
+    total += size
+    if !equal {
+      failed += 1
+      console.print("not read back equal: " + path_text(path: modules[index].path))
+    }
+  }
+  console.print(f"{modules.len()} modules, {total} bytes, {failed} not read back equal")
+  if failed > 0 { 1 } else { 0 }
+}
