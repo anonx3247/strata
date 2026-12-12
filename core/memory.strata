@@ -430,7 +430,7 @@ fn mutex_filled[T](block: s64 where it != 0, value: T) {
   packed_store(
     buffer,
     index: 0,
-    value: copied_into(value, place: block + MUTEX_HEAP * 8),
+    value: copied_into(value, place: block.wrapping_add(MUTEX_HEAP * 8)),
   )
   retain(buffer)
   _ := runtime_store(
@@ -585,7 +585,10 @@ fn mutex_unlocked(block: s64 where it != 0) {
 
 /// Runs a body on a locked `Mutex`'s value, in the `Mutex`'s heap: the body copied in (what it captures), its value copied out into the locking task's heap. Each value it makes in between is let go of before it returns, in that heap.
 fn locked_run[T, R](block: s64 where it != 0, body: (mut T) -> R) -> R {
-  copied_body := copied_into(value: body, place: block + MUTEX_HEAP * 8)
+  copied_body := copied_into(
+    value: body,
+    place: block.wrapping_add(MUTEX_HEAP * 8),
+  )
   buffer: Buffer[T] = value_of(
     runtime_load(address: block, offset: MUTEX_VALUE),
   )
@@ -593,7 +596,7 @@ fn locked_run[T, R](block: s64 where it != 0, body: (mut T) -> R) -> R {
   mut current: T = owned_of(word_of(taken))
   result: R = copied_body(mut current)
   packed_store(buffer, index: 0, value: current)
-  copied_into(value: result, place: block + MUTEX_LOCKER * 8)
+  copied_into(value: result, place: block.wrapping_add(MUTEX_LOCKER * 8))
 }
 
 /// Lets go of what a `Mutex`'s cell holds, before the cell is freed: its value and its sender, let go of in its heap, then the heap. The backend calls it from the cell's release, with the cell's address; the cell's words for them are 0 after.

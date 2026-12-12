@@ -1,0 +1,22 @@
+//! A pool (core.allocator): blocks made in pages of its own, given back one by one, then the pool closed with nothing live.
+
+use std.io.Console
+use core.allocator.pool
+
+fn main(cap console: Console) {
+  mut p := pool()
+  mut blocks: []s64 = []
+  mut index: s64 = 0
+  while index < 1000 {
+    block := mut p.allocate(words: 3 + index % 40)
+    mut blocks.push(block)
+    index += 1
+  }
+  console.print(f"live after making: {p.live()}")
+  for block in blocks {
+    mut p.free(block)
+  }
+  console.print(f"live after freeing: {p.live()}")
+  mut p.close()
+  console.print("closed")
+}

@@ -1,0 +1,3 @@
+live after making: 1000
+live after freeing: 0
+closed

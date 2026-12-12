@@ -141,11 +141,14 @@ fn write_and_link(
     alike_merged(program: finished_routines(program: lowered)),
     parts,
   )
-  match disk.write(path: output + ".ll", text: modules.whole) {
-    Ok(_) => {},
-    Err(problem) => {
-      return Err([Unplaced { message: problem.message }])
-    },
+  in_process := process.variable("STRATA_LLVM") == Some("in-process")
+  if !in_process {
+    match disk.write(path: output + ".ll", text: modules.whole) {
+      Ok(_) => {},
+      Err(problem) => {
+        return Err([Unplaced { message: problem.message }])
+      },
+    }
   }
   mut llvm_paths: []String = []
   mut position := 0
@@ -155,11 +158,13 @@ fn write_and_link(
     modules.parts
   } {
     path := f"{output}.part{position}.ll"
-    match disk.write(path, text: part) {
-      Ok(_) => {},
-      Err(problem) => {
-        return Err([Unplaced { message: problem.message }])
-      },
+    if !in_process {
+      match disk.write(path, text: part) {
+        Ok(_) => {},
+        Err(problem) => {
+          return Err([Unplaced { message: problem.message }])
+        },
+      }
     }
     mut llvm_paths.push(path)
     position += 1
@@ -169,6 +174,13 @@ fn write_and_link(
   }
   match link(
     llvm_paths,
+    texts: if !in_process {
+      []
+    } else if release || modules.parts.len() == 0 {
+      [modules.whole]
+    } else {
+      modules.parts
+    },
     optimized_last: modules.allocator_last && llvm_paths.len() > 1,
     runtime_path,
     output,
