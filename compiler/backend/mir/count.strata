@@ -1732,7 +1732,9 @@ fn let_go(facts: Facts, mut r: Rewrite, slot: SlotIndex) {
   former := add(mut r, gives: Word, operation: SwapSlot { slot, value: zero })
   kind := facts.slots.kind(slot)
   mut r.made.insert(key: former, value: kind)
-  mut r.drops.push(Drop { value: former, release: release_of(kind) })
+  mut r.drops.push(
+    Drop { value: former, release: release_of(kind), held_once: false },
+  )
 }
 
 /// One block with its count operations. `start` holds the followed slots that may hold a value where it starts, `after` those live where it ends; the next free value index goes in and out through `values`. `keeping` gives the parameters each routine keeps, and `first` says the block is the routine's first: it holds the parameters the routine keeps.
@@ -1887,7 +1889,13 @@ fn counted_block(
             )
             kind := facts.slots.kind(slot)
             mut r.made.insert(key: former, value: kind)
-            mut r.drops.push(Drop { value: former, release: release_of(kind) })
+            mut r.drops.push(
+              Drop {
+                value: former,
+                release: release_of(kind),
+                held_once: false,
+              },
+            )
           } else {
             mut r.instructions.push(instruction)
           }
@@ -2040,7 +2048,9 @@ fn counted_block(
             Some(found) => found,
             None => facts.values.kind(value),
           }
-          mut r.drops.push(Drop { value, release: release_of(kind) })
+          mut r.drops.push(
+            Drop { value, release: release_of(kind), held_once: false },
+          )
         }
       }
       mut index: usize = 0
@@ -2138,22 +2148,24 @@ fn counted_from(
       mut slot_kinds.push(facts.slots.kind(SlotIndex(slot)))
     }
   }
-  Routine {
-    name: routine.name,
-    parameters: routine.parameters,
-    result: routine.result,
-    values,
-    slots: routine.slots,
-    blocks,
-    value_kinds,
-    slot_kinds,
-    slot_types: routine.slot_types,
-    result_kind: routine.result_kind,
-    by_hand: false,
-    lends: routine.lends,
-    kept,
-    uncounted: routine.uncounted,
-  }
+  with_unique_drops(
+    routine: Routine {
+      name: routine.name,
+      parameters: routine.parameters,
+      result: routine.result,
+      values,
+      slots: routine.slots,
+      blocks,
+      value_kinds,
+      slot_kinds,
+      slot_types: routine.slot_types,
+      result_kind: routine.result_kind,
+      by_hand: false,
+      lends: routine.lends,
+      kept,
+      uncounted: routine.uncounted,
+    },
+  )
 }
 
 /// A block of an arena's body with no count operation (SPEC.md 10.3): its blocks are never counted, and what it reads from outside the caller holds for the whole body.
@@ -2424,7 +2436,7 @@ test the_balance_refuses_a_leak_and_a_drop_of_a_parameter {
           Instruction {
             defines: 2,
             gives: Nothing,
-            operation: Drop { value: 0, release: "release" },
+            operation: Drop { value: 0, release: "release", held_once: false },
           },
         ],
         end: ReturnValue(ValueIndex(1)),
@@ -2435,4 +2447,264 @@ test the_balance_refuses_a_leak_and_a_drop_of_a_parameter {
   )
   assert !counts_balance(owning, keeping: Dict {}, routine: taken)
   assert !drops_no_parameter(taken)
+}
+
+/// A `Drop` marked held once is of a value `unique_values` finds: a block with one holder, this routine's, from its allocation to that drop.
+law drops_held_once_are_unique(program: Program, routine: Routine)
+  requires program.functions.contains(routine)
+  holds held_once_only_unique(
+    counted(
+      results: result_kinds(program),
+      keeping: kept_parameters(program),
+      routine,
+    ),
+  )
+
+/// Whether every `Drop` of a routine marked held once is of one of its `unique_values`.
+pub fn held_once_only_unique(_routine: Routine) -> Bool {
+  unique := unique_values(_routine)
+  for block in _routine.blocks {
+    for instruction in block.instructions {
+      match instruction.operation {
+        Drop { value, held_once, .. } => {
+          if held_once && !flagged(unique, value) {
+            return false
+          }
+        },
+        _ => {},
+      }
+    }
+  }
+  true
+}
+
+/// A counted routine with each `Drop` of one of its `unique_values` marked held once.
+fn with_unique_drops(routine: Routine) -> Routine {
+  if !allocates(routine) {
+    return routine
+  }
+  unique := unique_values(routine)
+  if !drops_any(unique, routine) {
+    return routine
+  }
+  mut blocks: []BasicBlock = []
+  for block in routine.blocks {
+    mut instructions: []Instruction = []
+    for instruction in block.instructions {
+      operation := match instruction.operation {
+        Drop { value, release, .. } => Drop {
+          value,
+          release,
+          held_once: flagged(unique, value),
+        },
+        other => other,
+      }
+      mut instructions.push(
+        Instruction {
+          defines: instruction.defines,
+          gives: instruction.gives,
+          operation,
+        },
+      )
+    }
+    mut blocks.push(BasicBlock { instructions, end: block.end })
+  }
+  Routine {
+    name: routine.name,
+    parameters: routine.parameters,
+    result: routine.result,
+    values: routine.values,
+    slots: routine.slots,
+    blocks,
+    value_kinds: routine.value_kinds,
+    slot_kinds: routine.slot_kinds,
+    slot_types: routine.slot_types,
+    result_kind: routine.result_kind,
+    by_hand: routine.by_hand,
+    lends: routine.lends,
+    kept: routine.kept,
+    uncounted: routine.uncounted,
+  }
+}
+
+/// The values of a counted routine whose block has one holder, flagged by index (uniqueness inference within one routine, SPEC.md 10.1). Values and slots that carry the same block (a `Same`, a `Move`, a `Unique`, a `Take`, a slot written with the value and its reads) form a group; a group is unique when each value that starts one of its blocks is a new block (`strata_allocate`), no slot of it has its address taken, and none of its values gets another holder (`Dup`, `TakeOut`, `Retain`), is stored into a block or an aggregate, or is given to a call.
+fn unique_values(_routine: Routine) -> []Bool {
+  mut plain: []Bool = []
+  for _ in 0.._routine.values {
+    mut plain.push(false)
+  }
+  for block in _routine.blocks {
+    for instruction in block.instructions {
+      if never_counted(instruction.operation) {
+        marked(mut plain, instruction.defines.value)
+      }
+    }
+  }
+  nodes := _routine.values + _routine.slots
+  mut parents: []usize = []
+  for node in 0..nodes {
+    mut parents.push(node)
+  }
+  for block in _routine.blocks {
+    for instruction in block.instructions {
+      own := instruction.defines.value
+      match instruction.operation {
+        Same(value) => joined(mut parents, own, value.value),
+        Move(value) => joined(mut parents, own, value.value),
+        Unique { value, .. } => joined(mut parents, own, value.value),
+        Take(value) => joined(mut parents, own, value.value),
+        ReadSlot(slot) => joined(
+          mut parents,
+          own,
+          _routine.values + slot.value,
+        ),
+        WriteSlot { slot, value } => if !flagged(plain, value) {
+          joined(mut parents, _routine.values + slot.value, value.value)
+        },
+        SwapSlot { slot, value } => {
+          joined(mut parents, own, _routine.values + slot.value)
+          if !flagged(plain, value) {
+            joined(mut parents, _routine.values + slot.value, value.value)
+          }
+        },
+        _ => {},
+      }
+    }
+  }
+  mut fresh: []Bool = []
+  mut shared: []Bool = []
+  for _ in 0..nodes {
+    mut fresh.push(false)
+    mut shared.push(false)
+  }
+  for parameter in 0.._routine.parameters.len() {
+    marked(mut shared, root_of(parents, parameter))
+  }
+  for block in _routine.blocks {
+    for instruction in block.instructions {
+      own := instruction.defines.value
+      match instruction.operation {
+        Same(_) | Move(_) | Unique { .. } | Take(_) | ReadSlot(_) | SwapSlot { .. } => {},
+        CallNamed { function, arguments } => {
+          if function == "strata_allocate" {
+            marked(mut fresh, root_of(parents, own))
+          } else {
+            marked(mut shared, root_of(parents, own))
+          }
+          for argument in arguments {
+            marked(mut shared, root_of(parents, argument.value))
+          }
+        },
+        CallAddress { address, arguments } => {
+          marked(mut shared, root_of(parents, own))
+          marked(mut shared, root_of(parents, address.value))
+          for argument in arguments {
+            marked(mut shared, root_of(parents, argument.value))
+          }
+        },
+        Dup(value) => marked(mut shared, root_of(parents, value.value)),
+        Retain(value) => marked(mut shared, root_of(parents, value.value)),
+        TakeOut { value, .. } => marked(
+          mut shared,
+          root_of(parents, value.value),
+        ),
+        Release { value, .. } => marked(
+          mut shared,
+          root_of(parents, value.value),
+        ),
+        Store { value, .. } => marked(
+          mut shared,
+          root_of(parents, value.value),
+        ),
+        Replace { value, .. } => {
+          marked(mut shared, root_of(parents, own))
+          marked(mut shared, root_of(parents, value.value))
+        },
+        InsertWord { value, .. } => {
+          marked(mut shared, root_of(parents, own))
+          marked(mut shared, root_of(parents, value.value))
+        },
+        Assemble(values) => {
+          marked(mut shared, root_of(parents, own))
+          for value in values {
+            marked(mut shared, root_of(parents, value.value))
+          }
+        },
+        SlotAddress(slot) => {
+          marked(mut shared, root_of(parents, _routine.values + slot.value))
+        },
+        _ => marked(mut shared, root_of(parents, own)),
+      }
+    }
+  }
+  mut unique: []Bool = []
+  for value in 0.._routine.values {
+    root := root_of(parents, value)
+    mut unique.push(flagged_at(fresh, root) && !flagged_at(shared, root))
+  }
+  unique
+}
+
+/// Whether a routine makes a new block (`strata_allocate`).
+fn allocates(routine: Routine) -> Bool {
+  for block in routine.blocks {
+    for instruction in block.instructions {
+      match instruction.operation {
+        CallNamed { function, .. } => if function == "strata_allocate" {
+          return true
+        },
+        _ => {},
+      }
+    }
+  }
+  false
+}
+
+/// Whether a routine drops one of the values `unique` flags.
+fn drops_any(_unique: []Bool, routine: Routine) -> Bool {
+  for block in routine.blocks {
+    for instruction in block.instructions {
+      match instruction.operation {
+        Drop { value, .. } => if flagged(_unique, value) {
+          return true
+        },
+        _ => {},
+      }
+    }
+  }
+  false
+}
+
+/// The node a group's nodes all lead to, following `parents` from `node`.
+fn root_of(_parents: []usize, _node: usize) -> usize {
+  mut at := _node
+  mut steps: usize = 0
+  while steps <= _parents.len()
+    && at < _parents.len()
+    && _parents.item(at) != at {
+    at = _parents.item(at)
+    steps += 1
+  }
+  at
+}
+
+/// Puts the groups of `first` and `second` together.
+fn joined(mut _parents: []usize, _first, _second: usize) {
+  one := root_of(_parents, _first)
+  other := root_of(_parents, _second)
+  if one != other && one < _parents.len() {
+    mut _parents.put(index: one, item: other)
+  }
+}
+
+/// Sets the flag at `index`, when the flags reach it.
+fn marked(mut _flags: []Bool, _index: usize) {
+  if _index < _flags.len() {
+    mut _flags.put(index: _index, item: true)
+  }
+}
+
+/// Whether the flag at `index` is set: false past the flags' end.
+fn flagged_at(_flags: []Bool, _index: usize) -> Bool {
+  _index < _flags.len() && _flags.item(_index)
 }
