@@ -105,6 +105,9 @@ Each layer lists what it adds, by SPEC.md section; nothing else exists yet.
 
 ### L7: built late, speed and memory
 
+**Done (user, 2026-12-12).** Built: the counting pass, the page allocator in Strata (`core.pages`), `Owned` (move, lending, the keeping check), `Ref[T]`/`Weak[T]` (#1202 #1205), `llc -O1 -fast-isel` and the MIR control-flow cleanup, dev and release profiles, fewer polls, one-word options in place. Its small leftovers are planned fixes in `next/compiler-next/GAPS.md` ("L7: leftovers, planned fixes"). Items below not built are planned, not blocking: `example` definitions, fast lexer steps 2–7, flat and interned trees, LLVM/lld/Z3 in process, parallel passes (continuing). Not needed now: streaming HTTP bodies. std's `lemmas` move into core only where needed. std parity with the lab is not required (below, "Work streams").
+
+
 - **Built late** (sections 10.6, 13.3): `Shared[T]` and `Weak[T]`; `Random` and `SeededRandom`; streaming HTTP bodies; std's `lemmas` moved into core; `example` definitions (section 2.3), mostly in std, written once the rest is built.
 - Flat and interned trees; LLVM, lld and Z3 in process; parallel passes; content-addressed caches.
 - **A fast lexer** (text is the source now, so every command lexes; after xnacly's "Fast lexer strategies", 2025: arena 1.6×, slices 1.4×, deferred numbers 2.8×, mmap 6–35×, about 600–850 MB/s). Today's `next/compiler-next/lex.strata` is the reference specification; the fast one is proven equal to it (`law fast_agrees(b: Bytes) holds fast_lex(b) == lex(b)`), so the lexer's laws carry over. Measured on the compiler's own sources, instructions as a median of repeated runs, before and after each step:
@@ -123,6 +126,14 @@ Each layer lists what it adds, by SPEC.md section; nothing else exists yet.
   4. Layout: in place by default. Records, `Option`, tuples, list headers and `[n]T` are stored at their own size. The heap holds only recursive types (broken by a buffer), values above a size limit, `Ref` and shared values, values crossing tasks, and closure captures that outlive their frame. In dev's shared generic bodies, as far as they allow.
   5. Headers: the count only, with size and flags in the page descriptor (#1231's bit 63 moves there). Then no header at all for blocks never counted (`Owned`, frozen, arena, static), known by the page's kind. Counts in a 1-byte side array only if measured to win.
   6. Lessons: lists in place (#1238) and `Some` in place lost or stalled, because shared generic bodies force a boxed form (84% of list uses). A malloc heap (#1229) lost: 35% more instructions.
+
+### After L7, in order (user, 2026-12-12)
+
+1. Uniqueness inference (32% of count calls measured provably unique per caller).
+2. `Atomic[T]` and `Mutex[T]` (section 10.8).
+3. Rung 1's nine proofs in the kernel (integer induction, the `Dict` model, `return` in loops).
+4. Content-addressed caches (IDEAS #1247), then the view and edit tooling on them.
+5. Later: special allocators, then a real std.
 
 ### After L7: tools
 
@@ -144,7 +155,7 @@ The items SPEC.md marks to try or to measure, each in its layer:
 ## Work streams beside the layers
 
 - **Sugar** (section 2): each form a parser rule and a printer rule with the round-trip law, added as the compiler's code needs it, all by the end of L2: handlers, defaults and spreads, ranges and indexing, comprehensions, pipes, chained comparisons, notations as reader settings.
-- **std** (section 13): ported from the lab's module by module, as the layers allow: io, fs, process with L0; collections, json, toml, regex, unicode, cli (`derive CommandLine` with short options) after L2; net, http, web (live pages through `serve_app`), actor after L3; array over `Array` with BLAS after L4; sqlite, orm, agent after L5.
+- **std** (section 13; user, 2026-12-12): parity with the lab's std is not required. Built: actor, fs, http, io, net, posix, process, time. Later: json, toml, regex, unicode, sqlite, orm, agent; `derive CommandLine` soon; web and `serve_app` designed properly later. Dropped: the lab's collections, array and typing (core covers them). term and code come with the tools.
 - **Porting the lab's code**: compiler, core and std move to the new syntax by script where the change is mechanical (keyword clashes, `..r` to `...r`, `??`/`!!`, test names), checked by the round-trip law.
 
 ## Solutions to the issues
@@ -175,7 +186,7 @@ The items SPEC.md marks to try or to measure, each in its layer:
 - **The spec is complete** (2026-11-30): sections 0 to 14 on main, after sections written and reviewed six times without context (#808–#816), and the building agent's first gaps answered (2026-12-01).
 - **Phase 0 is done**: `view` in reading order (#547), fast `diff` with `--json` (#544), PR tours (#546, #550), the format trials (stable ids #559 and the stored core #562), `strata new` (#625, #641), `diff` and tours node by node (#630), the claim lint (#622), the checker's default-yes answers replaced (#628, #632, #645, #652), and the lab bugs that lose code or prove false facts. The lab's remaining bugs stay in BUGS.md; they don't block the rebuild.
 - **The lab trials are done**: trials 1–8 (2026-11-28) and 9–28 (2026-11-30), with what each kept or changed below.
-- **Next**: L0. A first test of the spec, if wanted: an agent builds the language from SPEC.md alone, and what it can't settle is a gap in the spec.
+- **L0 to L7 are done** (2026-12-12). Next: the list "After L7, in order" above.
 
 # History
 
