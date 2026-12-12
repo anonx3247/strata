@@ -261,6 +261,8 @@ type Frame = {
   dict_items: Bool,
   /// The written types of the variables bound with one, as kernel terms, by binder.
   declared: Dict[Int, NamedTerm],
+  /// The parameters read so far, in order, each with its type as a kernel term.
+  parameter_types: [](String, NamedTerm),
   own: String,
   subject: usize?,
   it_name: String,
@@ -298,6 +300,7 @@ fn frame_of(module: Module, path: ModulePath, definition: Id) -> Frame {
     loop_skips: false,
     dict_items: false,
     declared: Dict {},
+    parameter_types: [],
     own: "",
     subject: None,
     it_name: "it",
@@ -2676,7 +2679,9 @@ fn value_inside(
             type_: arguments[0].value.type_,
           )!
           operands := values(mut t, mut f, arguments)!
-          fallback := inhabitant(t, type_: items[0])!
+          fallback := inhabitant(t, type_: items[0]) except error {
+            parameter_of_type(f, type_: items[0]) or { return error }
+          }
           return call(
             function: "List.at_or",
             arguments: items + operands + [fallback],
@@ -3502,6 +3507,16 @@ fn is_list_put(
   arguments: []Argument,
 ) -> Bool {
   arguments.len() == 3 && is_list_index(mut t, f, key, arguments, method: "set")
+}
+
+/// The first parameter of a type, for an item read out of a list's range when the type has no closed value (a type parameter): such an item is unknown, so any value of the type stands for it.
+fn parameter_of_type(f: Frame, type_: NamedTerm) -> NamedTerm? {
+  for parameter in f.parameter_types {
+    if parameter.1 == type_ {
+      return Name(parameter.0)
+    }
+  }
+  None
 }
 
 /// A closed value of a type the kernel can make: 0 for the integers; else the first constructor whose fields all have such a value (to a depth of 8), at the type's parameters.
@@ -5961,6 +5976,7 @@ fn parameter_binders(
     mut f.binders.insert(key: index, value: name)
     domain := type_term(mut t, frame: f, type_: parameter.type_)!
     mut binders.push((name, domain))
+    mut f.parameter_types.push((name, domain))
     refined := conjuncts_of(
       refinements(mut t, f, type_: parameter.type_, name)!,
     )
