@@ -1313,6 +1313,83 @@ law negated_is_negation(formula: Formula, world: World)
     Some(held) => holds_in(formula: negated(formula), world) == Some(!held),
     None => holds_in(formula: negated(formula), world) == None,
   }
+  by {
+    match formula {
+      Truth { value } => simplify,
+      AtMostZero { form } => {
+        if value_in(form, world) <= 0 {
+          simplify by negated_form_value(form, world)
+        } else {
+          simplify by negated_form_value(form, world)
+        }
+      },
+      IsZero { form } => simplify,
+      NotZero { form } => simplify,
+      Flag { variable, value } => {
+        if world.flags.get(variable) or false {
+          if value {
+            simplify
+          } else {
+            simplify
+          }
+        } else {
+          if value {
+            simplify
+          } else {
+            simplify
+          }
+        }
+      },
+      MadeBy { variable, variants, among } => {
+        match world.makers.get(variable) {
+          Some(maker) => {
+            if among.contains(maker) {
+              filtered_contains(among, variants, maker)
+              simplify
+            } else {
+              simplify
+            }
+          },
+          None => simplify,
+        }
+      },
+      Both { parts } => {
+        match parts {
+          [] => simplify,
+          [head, ..rest] => {
+            match holds_in(formula: head, world) {
+              Some(held) => {
+                if held {
+                  simplify
+                } else {
+                  simplify
+                }
+              },
+              None => simplify,
+            }
+          },
+        }
+      },
+      Either { parts } => {
+        match parts {
+          [] => simplify,
+          [head, ..rest] => {
+            match holds_in(formula: head, world) {
+              Some(held) => {
+                if held {
+                  simplify
+                } else {
+                  simplify
+                }
+              },
+              None => simplify,
+            }
+          },
+        }
+      },
+      Unread => simplify,
+    }
+  }
 
 /// A name is among those of `among` not in `variants` exactly when it is in `among` and not in `variants`.
 law filtered_contains(among, variants: []String, maker: String)
@@ -2086,15 +2163,6 @@ test rung_one_laws_hold_on_generated_cases {
         assert is_counterexample(facts, goal, world: found)
       },
       _ => (),
-    }
-    // negated_is_negation
-    match holds_in(formula: goal, world) {
-      Some(held) => {
-        assert holds_in(formula: negated(goal), world) == Some(!held)
-      },
-      None => {
-        assert holds_in(formula: negated(goal), world) == None
-      },
     }
     // nothing_known_agrees
     mut names := [""]

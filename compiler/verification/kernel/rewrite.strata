@@ -1,6 +1,7 @@
 //! Rewriting a goal with equalities: full reduction, matching a law's left side inside a statement, and the proof term of each rewrite, built on the equality recursor. Untrusted: `kernel_core` checks the terms it builds.
 
 use verification.kernel.core.{
+  group_of,
   Term,
   Variable,
   Pi,
@@ -102,6 +103,21 @@ pub fn normalize(
   fuel: u64,
 ) -> Term ! KernelError {
   normalized(environment, term, fuel)
+}
+
+/// `normalize`, also writing back as calls the recursors left by the definitions `noting` names.
+pub fn normalize_noting(
+  environment: Environment,
+  term: Term,
+  fuel: u64,
+  noting: []Term,
+) -> Term ! KernelError {
+  mut foldings: []Folding = []
+  for noted_term in noting {
+    note_all(environment, term: noted_term, mut foldings)!
+  }
+  note_all(environment, term, mut foldings)!
+  settled(environment, term, fuel, mut foldings)
 }
 
 /// `normalize`, then each call outside the binders opened (written as its value) where what it waits for is one of `wanted`: a rewrite of that term may let the call compute.
@@ -378,12 +394,45 @@ fn noted(
   pattern := weak_head(environment, term: body, fuel: DEFAULT_FUEL)!
   if is_waiting(pattern) {
     mut foldings.push(Folding { constant: id, variables, pattern })
+    (head, arguments) := spine(pattern)
+    match head {
+      Recursor { inductive, .. } => if group_of(environment, id: inductive)!.1
+        > 1 {
+        mut settled_arguments: []Term = []
+        for argument in arguments {
+          mut settled_arguments.push(
+            normalize_arguments(environment, term: argument)!,
+          )
+        }
+        settled_pattern := apply(function: head, arguments: settled_arguments)
+        if settled_pattern != pattern {
+          mut foldings.push(
+            Folding { constant: id, variables, pattern: settled_pattern },
+          )
+        }
+      },
+      _ => {},
+    }
   } else {
     mut foldings.push(
       Folding { constant: id, variables: 0, pattern: Constant(id) },
     )
   }
   ()
+}
+
+/// `term`, a recursor's argument, in normal form: a lambda's body under its binders.
+fn normalize_arguments(
+  environment: Environment,
+  term: Term,
+) -> Term ! KernelError {
+  match term {
+    Lambda { domain, body } => Lambda {
+      domain: normalize(environment, term: domain, fuel: 1000)!,
+      body: normalize_arguments(environment, term: body)!,
+    },
+    _ => normalize(environment, term, fuel: 1000),
+  }
 }
 
 /// The call of a noted definition that `term`, an elimination waiting for its value, is the value of.
@@ -683,30 +732,53 @@ fn applied_to_binder(
   domains: []Term,
   bindings: []Term?,
 ) -> ([]Term?)? {
-  (index, binder) := match (function, argument) {
-    (Variable(index), Variable(binder)) => (index, binder),
+  (head, arguments) := spine(Apply { function, argument })
+  index := match head {
+    Variable(at) => at,
     _ => {
       return None
     },
   }
-  if index < inner
-    || index >= inner + variables
-    || binder >= inner
-    || domains.len() != inner {
+  if index < inner || index >= inner + variables || domains.len() != inner {
     return None
   }
-  domain := lowered(
-    term: domains[inner - 1 - binder],
-    depth: inner - 1 - binder,
-    inner: 0,
-  )?
-  opened := replaced_variable(
-    term: lift(term: subject, amount: 1, cutoff: 0),
-    index: binder + 1,
-    value: Variable(0),
-  )
-  body := lowered(term: opened, depth: inner, inner: 1)?
-  value := Lambda { domain, body }
+  count := arguments.len()
+  mut binders: []usize = []
+  for argument_ in arguments {
+    match argument_ {
+      Variable(binder) => if binder < inner && !binders.contains(binder) {
+        mut binders.push(binder)
+      } else {
+        return None
+      },
+      _ => {
+        return None
+      },
+    }
+  }
+  mut opened := lift(term: subject, amount: count, cutoff: 0)
+  for position in 0..count {
+    opened = replaced_variable(
+      term: opened,
+      index: binders[position] + count,
+      value: Variable(count - 1 - position),
+    )
+  }
+  mut value := lowered(term: opened, depth: inner, inner: count)?
+  mut position := count
+  while position > 0 {
+    position -= 1
+    binder := binders[position]
+    domain := lowered(
+      term: domains[inner - 1 - binder],
+      depth: inner - 1 - binder,
+      inner: 0,
+    )?
+    value = Lambda {
+      domain: lift(term: domain, amount: position, cutoff: 0),
+      body: value,
+    }
+  }
   match bindings[index - inner] {
     Some(bound) => if same_term(bound, value) {
       bindings
@@ -1044,6 +1116,77 @@ fn pattern_of(
   }
 }
 
+/// `proof`, a hypothesis `for all x.., P(x..)` in `context`, at the values that make `P` the normal form of `statement`; `None` when no values do.
+pub fn hypothesis_instance(
+  library: Library,
+  context: []Term,
+  proof, statement: Term,
+  known: [](Term, Term),
+) -> Term? {
+  stated := infer(
+    environment: library.environment,
+    context,
+    term: proof,
+    fuel: DEFAULT_FUEL,
+  ) except error { return None }
+  mut body := normalize(
+    environment: library.environment,
+    term: stated,
+    fuel: 1000,
+  ) except error { return None }
+  goal := normalize_noting(
+    environment: library.environment,
+    term: statement,
+    fuel: 1000,
+    noting: context,
+  ) except error { return None }
+  mut variables: usize = 0
+  mut domains: []Term = []
+  mut going := true
+  while going {
+    match body {
+      Pi { domain, body: inner } => if same_term(body, goal) {
+        going = false
+      } else {
+        body = inner
+        variables += 1
+        mut domains.push(domain)
+      },
+      _ => {
+        going = false
+      },
+    }
+  }
+  arguments := instance(
+    pattern: Pattern { proof, variables, domains, left: body },
+    subject: goal,
+  )?
+  mut given: []Term = []
+  for position in 0..arguments.len() {
+    match arguments[position] {
+      Some(argument) => {
+        mut given.push(argument)
+      },
+      None => {
+        premise := lowered(term: domains[position], depth: position, inner: 0)?
+        normal := normalize(
+          environment: library.environment,
+          term: premise,
+          fuel: 1000,
+        ) except error { return None }
+        mut found: Term? = None
+        for fact in known {
+          if found is None && same_term(fact.0, normal) {
+            found = Some(fact.1)
+          }
+        }
+        mut given.push(found?)
+      },
+    }
+  }
+  apply(function: proof, arguments: given)
+}
+
 /// `goal`'s statement in normal form, rewritten left to right with `laws` (proof terms in the goal's context) and then with the equalities among the goal's hypotheses, until none applies, or once only. Gives the statement reached and the rewrites that lead to it.
 pub fn simplified(
   library: Library,
@@ -1084,10 +1227,11 @@ pub fn simplified(
     }
   }
   wanted := Wanted { heads, patterns: general }
-  mut statement := normalize(
+  mut statement := normalize_noting(
     environment,
     term: goal.statement,
     fuel: 1000,
+    noting: goal.context,
   ) except error { return refused_goal(library, step: "simplify", goal, error) }
   level := sort_of(
     environment,
