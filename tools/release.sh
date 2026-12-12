@@ -15,8 +15,9 @@
 #     llvm/bin/                LLVM's opt, llc, llvm-link and lld (ld64.lld),
 #     llvm/lib/                with the libraries they load (libLLVM, lld's,
 #                              z3's, zstd's), found through @rpath
-#     sdk/usr/lib/             the SDK's stubs of libSystem and libsqlite3,
-#                              what executables are linked against
+#     sdk/usr/lib/             the SDK's stubs of its libraries (libSystem,
+#                              libz, libsqlite3, libc++, …), what executables
+#                              are linked against
 #     z3                       the SMT solver `verify` runs
 #
 # A machine running it needs neither the Xcode command-line tools nor
@@ -122,8 +123,9 @@ done
 
 step "the runtime, compiled; the SDK's stubs"
 SDK=$(xcrun --show-sdk-path)
-cp "$SDK/usr/lib/libSystem.B.tbd" "$HOME_DIR/sdk/usr/lib/libSystem.tbd"
-cp "$SDK/usr/lib/libsqlite3.tbd" "$HOME_DIR/sdk/usr/lib/libsqlite3.tbd"
+# every library's stub, so a `link` in a [foreign] entry (`z`, `c++`, `iconv`) is found
+cp -RP "$SDK"/usr/lib/*.tbd "$HOME_DIR/sdk/usr/lib/"
+[ -e "$HOME_DIR/sdk/usr/lib/libSystem.tbd" ] || cp "$SDK/usr/lib/libSystem.B.tbd" "$HOME_DIR/sdk/usr/lib/libSystem.tbd"
 # (the flags of compiler/backend/llvm/link.strata's runtime_object)
 clang -c -O1 -fno-omit-frame-pointer -mmacosx-version-min=13.0 \
   -o "$HOME_DIR/runtime/runtime.o" "$HOME_DIR/runtime/runtime.c"

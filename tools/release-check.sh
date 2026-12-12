@@ -37,6 +37,10 @@ for f in $(find "$R" -type f); do
 done
 clean() { env -i PATH="$T/bin" HOME="$H" TMPDIR="$H" "$@"; }
 fail() { echo "release-check: $*" >&2; exit 1; }
+# the SDK's stubs of system libraries a [foreign] entry may link, beyond libSystem
+for library in System z sqlite3 c++ iconv; do
+  [ -e "$R/lib/strata/sdk/usr/lib/lib$library.tbd" ] || fail "no stub of lib$library in sdk/usr/lib"
+done
 clean sh -c 'command -v z3' && fail "the PATH has a z3"
 clean "$R/bin/strata" --version | grep -q '^strata ' || fail "--version"
 [ "strata $(cat "$R/lib/strata/VERSION")" = "$(clean "$R/bin/strata" --version)" ] || fail "lib/strata/VERSION isn't the compiler's --version"
