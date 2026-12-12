@@ -2058,14 +2058,15 @@ fn ends_plainly(mut walk: Walk, key: String, mut asking: []String) -> Bool {
   ends
 }
 
-/// What core's primitive of a name is in the logic, for integer operands: the operator, and whether a zero divisor must be ruled out.
+/// What core's primitive of a name is in the logic, for integer operands: the operator, and whether a zero divisor must be ruled out. A name with no type (`Ord..gt`) is of an impl over `FixedWidth`.
 fn integer_operator(_name: String) -> (Operator, Bool)? {
   parts := _name.split(".")
   if parts.len() != 3 {
     return None
   }
   kind := parts[1]
-  if kind != "Int"
+  if kind != ""
+    && kind != "Int"
     && kind != "Signed"
     && kind != "Unsigned"
     && integer_kind(kind) is None {
@@ -2110,7 +2111,8 @@ fn power_operator(
     return None
   }
   kind := parts[1]
-  if kind != "Int"
+  if kind != ""
+    && kind != "Int"
     && kind != "Signed"
     && kind != "Unsigned"
     && integer_kind(kind) is None {
