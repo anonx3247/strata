@@ -462,6 +462,13 @@ pub fn heap_adopt(taker, giver: s64) {
   mut class: s64 = 3
   while class < CLASS_COUNT
     invariant class >= 3 {
+    head := get(address: taker, offset: HEAP_AVAILABLE + class)
+    if head != 0
+      && get(address: head, offset: PAGE_LIVE) == 0
+      && get(address: giver, offset: HEAP_AVAILABLE + class) != 0 {
+      list_remove(heap: taker, offset: HEAP_AVAILABLE + class, page: head)
+      page_emptied(heap: taker, page: head)
+    }
     list_joined(taker, giver, offset: HEAP_AVAILABLE + class)
     class += 1
   }
@@ -945,10 +952,24 @@ fn page_moved(heap, page, live: s64) {
     list_remove(heap, offset: HEAP_FULL, page)
     put(address: page, offset: PAGE_FULL, value: 0)
     list_push(heap, offset: HEAP_AVAILABLE + class, page)
+    head_left_emptied(heap, head: page)
   }
   if live == 0 && get(address: heap, offset: HEAP_AVAILABLE + class) != page {
     list_remove(heap, offset: HEAP_AVAILABLE + class, page)
     page_emptied(heap, page)
+  }
+}
+
+/// The page after `head` in its class's list, given back when it has no live block: it was kept only while it was the head.
+fn head_left_emptied(heap, head: s64) {
+  former := get(address: head, offset: PAGE_NEXT)
+  if former != 0 && get(address: former, offset: PAGE_LIVE) == 0 {
+    list_remove(
+      heap,
+      offset: HEAP_AVAILABLE + get(address: former, offset: PAGE_CLASS),
+      page: former,
+    )
+    page_emptied(heap, page: former)
   }
 }
 
