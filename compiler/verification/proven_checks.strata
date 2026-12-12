@@ -10,7 +10,7 @@ use verification.proof_cache.{
   prover_version,
   read_cache,
 }
-use verification.obligation.walk.{start_walk, code_hash_of, current_hash}
+use verification.obligation.walk.{Walk, start_walk, code_hash_of, current_hash}
 use storage.store.PackageFiles
 
 /// The key of an `assert`'s check: the function's key and the statement's node.
@@ -215,8 +215,17 @@ pub fn standing_verdicts(
   files: []PackageFiles,
   cap disk: Files,
 ) -> []CachedVerdict {
-  mut standing: []CachedVerdict = []
   mut walk := start_walk(packages, hashing: true)
+  standing_verdicts_in(mut walk, files, cap disk)
+}
+
+/// `standing_verdicts` with a walk of the packages made already, whose hash tables it fills.
+pub fn standing_verdicts_in(
+  mut walk: Walk,
+  files: []PackageFiles,
+  cap disk: Files,
+) -> []CachedVerdict {
+  mut standing: []CachedVerdict = []
   for package in files {
     cache := read_cache(
       folder: package.folder,
