@@ -1,34 +1,16 @@
 # std
 
-The modules of `std`, each with its types, traits and functions: their signatures, contracts and docs. Generated from the code's `///` docs by `strata docgen`.
+The standard library: the modules below, over core. Each page is `strata doc std MODULE` as markdown: a module's doc, then each public definition's doc and interface.
+
+Planned, not built: json, toml, regex, unicode, sqlite, orm, agent, and `derive CommandLine`; web pages through `serve_app` later. core covers collections and arrays.
 
 | Module | |
 |---|---|
-| [std.agent](agent.md) | An LLM agent loop: the model calls tools, the loop runs them and answers, until a reply calls none. |
-| [std.array](array.md) |  |
-| [std.cli](cli.md) | Command-line options read into a record, and commands into a union, with `derive CommandLine`. |
-| [std.code](code.md) |  |
-| [std.collections](collections.md) |  |
-| [std.ffi](ffi.md) | Strata functions called from other languages. |
-| [std.fs](fs.md) | Files and folders. |
-| [std.http](http.md) | HTTP/1.1 requests and responses, a client (`send`, `fetch`, TLS for `https://`) and a server (`serve`, a `Router`), over any `std.net.Stream`. |
-| [std.io](io.md) | The console, text in and out. |
-| [std.json](json.md) | JSON text, and records and sum types read from it and written to it. |
-| [std.lemmas](lemmas.md) | Facts about the builtin collections, proven once by `verify`, for proofs to use (`assert … by frame_with(d, k, v, done)`). |
-| [std.memory](memory.md) | Arenas, for programs that allocate much and keep little. |
-| [std.net](net.md) | TCP connections and listeners, through the `Net` capability. |
-| [std.orm](orm.md) | The mapping between record types and tables. |
-| [std.process](process.md) | The running program's arguments, environment and exit code, and the programs it runs. |
-| [std.python](python.md) | Calls to Python functions declared `extern python "module" fn …`. |
-| [std.regex](regex.md) | Regular expressions in regex-syntax's syntax, matched by a Pike VM or a DFA. |
-| [std.rust](rust.md) | Calls to Rust functions declared `extern rust "crate" fn …`. |
-| [std.sqlite](sqlite.md) |  |
-| [std.term](term.md) | Text styled for a terminal with ANSI escape codes. |
-| [std.time](time.md) |  |
-| [std.toml](toml.md) | TOML 1.1 text (https://toml.io/en/v1.1.0) read into values and written from them, and `derive Toml` for records and sum types. |
-| [std.ts](ts.md) | Calls to TypeScript functions declared `extern ts "module" fn …`. |
-| [std.typing](typing.md) |  |
-| [std.unicode](unicode.md) | Sets of code points, Unicode properties, simple case folding and grapheme clusters (Unicode 16.0.0). |
-| [std.unicode_tables](unicode_tables.md) | Unicode 16.0.0 character data for `std.unicode`. |
-| [std.utf8](utf8.md) | Text as UTF-8 bytes, and back. |
-| [std.web](web.md) | HTML pages built as values, written as markup or with one function per element, rendered by `render` or `document`. |
+| [std.actor](actor.md) | Actors (SPEC.md 9.6): one task owns a state and serves the requests that reach it on a channel, one at a time. |
+| [std.fs](fs.md) | Files and folders (SPEC.md 13.1), over the runtime. |
+| [std.http](http.md) | HTTP/1.1 over `Net` (SPEC.md 13.2): a client, and a server with a `Router` whose handlers each run in a supervised task of their own, under limits on a request's size and deadlines on its reading and writing. One request per connection; bodies are text. |
+| [std.io](io.md) | Standard input, output and error (SPEC.md 13.1), over the runtime. |
+| [std.net](net.md) | TCP connections and listeners, and name lookup (SPEC.md 13.1), over the C library's binding std.posix. A read, a write or an accept waits through the carrier's poller, and a lookup or a connect runs on a helper thread (SPEC.md 9.13), so a task waiting on the network frees its carrier. |
+| [std.posix](posix.md) | The binding of posix, generated from its header. |
+| [std.process](process.md) | The program's arguments, environment and exit, and the programs it runs (SPEC.md 13.1), over the runtime. |
+| [std.time](time.md) | Time (SPEC.md 9.7, 13.1): a clock gives the time, sleeps, and the deadline a `select`'s or a `race`'s `after` arm waits for. |

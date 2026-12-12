@@ -14,7 +14,11 @@
 <li>A parameter whose name starts with an underscore is passed by position, without its name: <code>size(t)</code>.</li>
 </ul>
 <p>Here <code>size</code> is generic: at compile time, it becomes one function for each type it's called with. Its <code>_tree</code> parameter starts with an underscore, so the call doesn't name it:</p>
-<pre class="strata">fn size[T](_tree: Tree[T]) -&gt; Int {
+<pre class="strata">type Tree[T] =
+  | Leaf
+  | Node { left: Tree[T], value: T, right: Tree[T] }
+
+fn size[T](_tree: Tree[T]) -&gt; Int {
   match _tree {
     Leaf =&gt; 0,
     Node { left, right, .. } =&gt; size(left) + 1 + size(right),
@@ -52,14 +56,18 @@ sort(mut xs) // mut at call site</pre>
 <p>So you can tell at a glance when a call changes a variable.</p>
 <h2 id="capabilities">Capabilities</h2>
 <p>Similarly, as in the <a href="/docs/hello.html#capabilities">hello world</a> example, capabilities are marked both on the parameter and at the call.</p>
-<pre class="strata">fn saved(path, text: String, cap files: Files) -&gt; Bool {
+<pre class="strata">use std.fs.Files
+
+fn saved(path, text: String, cap files: Files) -&gt; Bool {
   match files.write(path, text) {
     Ok(_) =&gt; true,
     Err(_) =&gt; false,
   }
 }
 
-saved(path: "notes.txt", text: "hi", cap files)</pre>
+fn save_notes(cap files: Files) -&gt; Bool {
+  saved(path: "notes.txt", text: "hi", cap files)
+}</pre>
 <nav class="pager"></nav>
 </article>
 <nav class="on-this-page"></nav>

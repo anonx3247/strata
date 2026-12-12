@@ -1,110 +1,54 @@
 # std.time
 
-## Types
+Time (SPEC.md 9.7, 13.1): a clock gives the time, sleeps, and the deadline a `select`'s or a `race`'s `after` arm waits for.
 
-### Instant
+A length of time, in nanoseconds.
 
-```rust
-distinct type Instant = Int
+```
+pub type Duration = { pub nanoseconds: s64 }
 ```
 
-Nanoseconds since the clock's own start. Only the difference of two
-instants means something.
+A length of time from milliseconds.
 
-### Duration
-
-```rust
-distinct type Duration = Int
+```
+pub fn ms(_count: s64) -> Duration
 ```
 
-Nanoseconds.
+A length of time from seconds.
 
-### SystemClock
-
-```rust
-capability SystemClock {}
+```
+pub fn seconds(_count: s64) -> Duration
 ```
 
-The system's monotonic clock. Only the runtime makes one, for `main` and
-tests.
+The time, sleeps and deadlines.
 
-### VirtualClock
-
-```rust
-capability VirtualClock {}
 ```
-
-A clock for tests whose time jumps instead of passing.
-Each run (the program, or each test) has its own, at 0 at the start,
-shared by its tasks.
-When every task of the run waits and one waits on this clock, its time
-jumps to the nearest deadline.
-A test asks for it by name: `test "times out" (clock: VirtualClock) { …
-}`.
-
-## Traits
-
-### Clock
-
-```rust
-capability trait Clock {
-  /// Never goes back.
-  fn now(self) -> Instant
-  /// Returns at once for a duration of 0 or less. A cancelled task stops waiting at once.
-  fn sleep(self, d: Duration)
-  /// Wall-clock time since 1970-01-01 00:00 UTC. It may go back when the system clock is set.
-  /// A clock without a calendar gives its own time.
-  fn since_epoch(self) -> Duration
+pub contract Clock: Capability {
+  /// The time now, in nanoseconds from a start the clock chooses.
+  fn now(self) -> s64
+  /// Waits for a length of time.
+  fn sleep(mut self, _length: Duration)
+  /// The time a length of time from now: what an `after` arm waits for.
+  fn after(self, _length: Duration) -> Deadline
 }
 ```
 
-A source of time: `SystemClock`, `VirtualClock` or a mock.
-In a `select`, `clock.after(d) => …` is an arm that fires once `d` has
-passed since the `select` began.
+The clock the runtime gives `main`.
 
-## Functions
-
-### nanos
-
-```rust
-fn nanos(n: Int) -> Duration
+```
+pub type SystemClock =
+  | TheSystemClock
 ```
 
-`n` nanoseconds.
+A clock that moves to its next deadline only when every task waits (SPEC.md 9.7): a test of timers takes no real time.
 
-### micros
-
-```rust
-fn micros(n: Int) -> Duration
+```
+pub type VirtualClock =
+  | TheVirtualClock
 ```
 
-`n` microseconds.
+Makes the run's clock virtual, and gives it.
 
-### ms
-
-```rust
-fn ms(n: Int) -> Duration
 ```
-
-`n` milliseconds.
-
-### seconds
-
-```rust
-fn seconds(n: Int) -> Duration
+pub fn virtual_clock() -> VirtualClock
 ```
-
-`n` seconds.
-
-### elapsed
-
-```rust
-fn elapsed(start: Instant, end: Instant) -> Duration
-```
-
-The time from `start` to `end`.
-
-## Implementations
-
-- `impl Clock for SystemClock`
-- `impl Clock for VirtualClock`

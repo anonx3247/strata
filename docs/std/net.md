@@ -1,168 +1,99 @@
 # std.net
 
-TCP connections and listeners, through the `Net` capability.
-`main` asks for `Net`; code that talks over a connection takes a `Stream`, so tests pass a mock.
+TCP connections and listeners, and name lookup (SPEC.md 13.1), over the C library's binding std.posix. A read, a write or an accept waits through the carrier's poller, and a lookup or a connect runs on a helper thread (SPEC.md 9.13), so a task waiting on the network frees its carrier.
 
-## Types
+An IPv4 address: its four bytes, the first the highest.
 
-### NetError
-
-```rust
-type NetError =
-  /// The stream ended before what was asked for arrived.
-  | Ended
-  /// The task was cancelled while it waited, by a `race` it lost or a
-  /// cancelled scope. A read gave up having consumed nothing.
-  | Cancelled
-  /// The bytes received aren't UTF-8 text (or hold a NUL). They are still
-  /// there: `read_bytes` reads them.
-  | NotText
-  /// A line longer than the limit asked for.
-  | TooLong { limit: Int }
-  /// The connection was closed, by `close`.
-  | Closed
-  /// A write or connect was cancelled half-way, so the other end may have
-  /// part of a message: the connection is unusable.
-  | Broken
-  /// The system refused: a name that doesn't resolve, a refused
-  /// connection, a port in use. The message is the system's.
-  | Failed { message: String }
+```
+pub type Address = { pub bytes: s64 where 0 <= it < 4294967296 }
 ```
 
-Why a network operation failed.
+An open TCP connection.
 
-### Net
+```
+pub type Connection = { pub descriptor: s64 where it >= 0 }
+```
 
-```rust
-capability Net {
-  /// A connection to `host` (a name, or an address such as `127.0.0.1`) on
-  /// `port`. Looking the name up waits without seeing a cancellation.
-  fn connect(host: String, port: Port) -> Result[TcpStream, NetError]
-  /// A TLS connection to `host` on `port` (`TcpStream.start_tls`).
-  fn connect_tls(host: String, port: Port) -> Result[TcpStream, NetError]
-  /// Waits for connections on `host`'s address (`""`: every address) and
-  /// `port` (0: a free one the system picks; `listener.port()` says which).
-  fn listen(host: String, port: Port) -> Result[Listener, NetError]
+A socket listening for connections, and the port it listens on.
+
+```
+pub type Listener = { pub descriptor: s64 where it >= 0, pub port: Int }
+```
+
+Why a network operation failed: the C library's errors a program tells apart, and any other by its `errno` number.
+
+```
+pub type NetError =
+  /// No host has the name.
+  | NameNotFound
+  /// The name service could not answer.
+  | NameServerFailed
+  /// Another socket has the address and port.
+  | AddressInUse
+  /// The address is not one of this machine's.
+  | AddressNotAvailable
+  /// Nothing listens on the port.
+  | ConnectionRefused
+  /// The other side reset the connection.
+  | ConnectionReset
+  /// The other side closed the connection before a write.
+  | ConnectionClosed
+  /// This machine gave up the connection.
+  | ConnectionAborted
+  /// The socket is not connected.
+  | NotConnected
+  /// The deadline passed, or the operating system's own.
+  | TimedOut
+  /// No route leads to the host.
+  | HostUnreachable
+  /// No route leads to the network.
+  | NetworkUnreachable
+  /// The network is down.
+  | NetworkDown
+  /// The program may not use the address or port.
+  | PermissionDenied
+  /// The program or the machine has as many open descriptors as it may.
+  | TooManyOpenFiles
+  /// Another error, by its `errno` number.
+  | OtherErrno { pub number: Int }
+```
+
+TCP connections and listeners.
+
+```
+pub contract Net: Capability {
+  /// The IPv4 addresses of a host name, or of an address written as text.
+  fn lookup(self, _host: String) -> []Address ! NetError
+  /// A connection to a port of a host.
+  fn connect(self, host: String, port: Int) -> Connection ! NetError
+  /// A listener on a port of a host's address; port 0 asks for any free port.
+  fn listen(self, host: String, port: Int) -> Listener ! NetError
+  /// The next connection a listener gets, waiting at most until a deadline.
+  fn accept(self, listener: Listener, until: Deadline?) -> Connection ! NetError
+  /// The next bytes a connection gets, at most `most`, waiting at most until a deadline: empty at the connection's end.
+  fn read(
+    self,
+    connection: Connection,
+    most: Int,
+    until: Deadline?,
+  ) -> String ! NetError
+  /// Sends a text whole, waiting at most until a deadline.
+  fn write(
+    self,
+    connection: Connection,
+    text: String,
+    until: Deadline?,
+  ) -> () ! NetError
+  /// Closes a connection.
+  fn close(self, _connection: Connection)
+  /// Closes a listener.
+  fn close_listener(self, _listener: Listener)
 }
 ```
 
-The system's network. Only the runtime makes one, for `main` and tests
-that ask for it.
+The network of the machine, which the runtime gives `main`.
 
-### Port
-
-```rust
-type Port = Int
-  where 0 <= it && it <= 65535
 ```
-
-A TCP port. 0 asks the system for a free one, when listening.
-
-### TcpStream
-
-```rust
-type TcpStream = { id: U64 }
+pub type SystemNet =
+  | TheSystemNet
 ```
-
-A TCP connection, made by `net.connect` or `listener.accept()`.
-Copies are the same connection. Close it when done.
-
-### Listener
-
-```rust
-type Listener = { id: U64 }
-```
-
-Waits for connections, made by `net.listen`. Close it when done.
-
-## Methods
-
-### Listener.accept
-
-```rust
-fn accept(self) -> Result[TcpStream, NetError]
-```
-
-The next connection, waiting for it.
-
-### Listener.port
-
-```rust
-fn port(self) -> Result[Port, NetError]
-```
-
-The port it listens on: the one the system picked for port 0.
-
-### Listener.close
-
-```rust
-fn close(self)
-```
-
-Stops listening.
-
-### TcpStream.peer
-
-```rust
-fn peer(self) -> Result[String, NetError]
-```
-
-The other end's address and port, such as `127.0.0.1:52144`.
-
-### TcpStream.start_tls
-
-```rust
-fn start_tls(self, host: String) -> Result[(), NetError]
-```
-
-Starts TLS on this connection, as a client of `host`: the server's
-certificate must be valid for that name and signed by a root the
-system trusts. Reads and writes then go through TLS. Built on macOS's
-Secure Transport (TLS 1.2), loaded at the first use.
-
-### TcpStream.local_port
-
-```rust
-fn local_port(self) -> Result[Port, NetError]
-```
-
-This end's port.
-
-## Traits
-
-### Stream
-
-```rust
-capability trait Stream {
-  /// The next line, without its `\n` or `\r\n`. At the end of the stream,
-  /// the last line if it has no `\n`, then `None`. A line longer than
-  /// `limit` bytes is `TooLong`.
-  fn read_line(mut self, limit: Natural) -> Result[Option[String], NetError]
-  /// What has arrived, at most `limit` bytes and at least one character,
-  /// waiting for it. `""` only at the end of the stream.
-  fn read_text(mut self, limit: Positive) -> Result[String, NetError]
-  /// Exactly `n` bytes, as text, waiting until they have all arrived.
-  fn read_exact(mut self, n: Natural) -> Result[String, NetError]
-  /// Up to `limit` bytes of what has arrived, at least one, waiting for
-  /// it. `[]` only at the end of the stream.
-  fn read_bytes(mut self, limit: Positive) -> Result[List[U8], NetError]
-  /// Exactly `n` bytes, waiting until they have all arrived.
-  fn read_exact_bytes(mut self, n: Natural) -> Result[List[U8], NetError]
-  /// Sends `text` whole.
-  fn write(mut self, text: String) -> Result[(), NetError]
-  /// Sends `bytes` whole.
-  fn write_bytes(mut self, bytes: List[U8]) -> Result[(), NetError]
-  /// Says no more will be written: the other end reads the end of the
-  /// stream. Reading still works.
-  fn finish(mut self) -> Result[(), NetError]
-  /// Closes the connection. Later operations give `Closed`.
-  fn close(mut self)
-}
-```
-
-A connection to read from and write to: a `TcpStream`, or a mock.
-Reads wait for data; a cancelled task stops waiting at once.
-
-## Implementations
-
-- `impl Stream for TcpStream`

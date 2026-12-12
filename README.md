@@ -9,6 +9,13 @@ type Tree[T] =
   | Leaf
   | Node { left: Tree[T], value: T, right: Tree[T] }
 
+fn mirror[T](_tree: Tree[T]) -> Tree[T] {
+  match _tree {
+    Leaf => Leaf,
+    Node { left, value, right } => Node { left: mirror(right), value, right: mirror(left) },
+  }
+}
+
 /// Mirroring twice gives the tree back.
 law mirror_twice[T](tree: Tree[T])
   holds mirror(mirror(tree)) == tree
@@ -68,7 +75,7 @@ hello, world
 
 # Working on Strata
 
-Everything here is written in Strata, as canonical text in `NAME.strata` module files (SPEC.md 2.10); the compiler builds itself. The folders: `compiler/` (the `strata` command), `core/`, `std/`, `runtime/` (the C runtime), `examples/`, `elaborate_samples/`, `kernel-check/`, `tools/`. `old/std/` holds the previous implementation's std as text, for porting; `docs/` and `site/` still describe the previous implementation; `editors/` holds the tree-sitter grammar, its Helix setup and the VS Code extension.
+Everything here is written in Strata, as canonical text in `NAME.strata` module files (SPEC.md 2.10); the compiler builds itself. The folders: `compiler/` (the `strata` command), `core/`, `std/`, `runtime/` (the C runtime), `examples/`, `elaborate_samples/`, `kernel-check/`, `tools/`. `old/std/` holds the previous implementation's std as text, for porting; `docs/` describes what is built, `site/` is strata-lang.dev; `editors/` holds the tree-sitter grammar, its Helix setup and the VS Code extension.
 
 ### Build and check
 

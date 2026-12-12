@@ -8,8 +8,7 @@
 <h1>Results and options</h1>
 <p>Thanks to its sum types, Strata expresses a missing value with an option, <code>T?</code>, and an error with a result, <code>T ! E</code>. Since errors are values, the signature shows whether a function can fail, and the caller has to deal with the error when it comes.</p>
 <h2 id="errors">Errors</h2>
-<p>Strata writes these with <code>!</code> for errors and <code>?</code> for options. In a type, <code>T ! E</code> is either a value of type <code>T</code> or an error of type <code>E</code>:</p>
-<pre class="strata">fn checked(_value: Int) -&gt; Int ! Failure</pre>
+<p>Strata writes these with <code>!</code> for errors and <code>?</code> for options. In a type, <code>T ! E</code> is either a value of type <code>T</code> or an error of type <code>E</code>: <code>fn checked(_value: Int) -&gt; Int ! Failure</code>.</p>
 <p>After a call, <code>!</code> returns the error early, so it passes up through each caller whose error type includes it:</p>
 <pre class="strata">type Failure =
   | Empty
@@ -41,33 +40,42 @@ fn next_after(_values: []Int) -&gt; Int? {
 }</pre>
 <h2 id="handling">Handling them</h2>
 <p>To handle these values, you can <code>match</code> on them, pass them on with <code>!</code> or <code>?</code>, or give a fallback with <code>except</code> (for errors) or <code>or</code> (for options).</p>
-<pre class="strata">// match
-message := match doubled(n) {
-  Ok(v) =&gt; f"twice is {v}",
-  Err(Empty) =&gt; "nothing to double",
-  Err(Negative { value }) =&gt; f"{value} is negative",
+<pre class="strata">fn describe(n: Int) -&gt; String {
+  match doubled(n) {
+    Ok(v) =&gt; f"twice is {v}",
+    Err(Empty) =&gt; "nothing to double",
+    Err(Negative { value }) =&gt; f"{value} is negative",
+  }
 }
 
-// except: a fallback for any error
-value := checked(n) except 0
+fn fallbacks(n: Int, settings: Dict[String, Int], lines: []String) -&gt; Int {
+  // except: a fallback for any error
+  any := checked(n) except 0
 
-// except, per error
-value := checked(n) except {
-  Empty =&gt; 0,
-  Negative { value } =&gt; -value,
-}
+  // except, per error
+  each := checked(n) except {
+    Empty =&gt; 0,
+    Negative { value } =&gt; -value,
+  }
 
-// except, binding the error
-value := checked(n) except e {
-  log(e)
-  0
-}
+  // except, binding the error
+  bound := checked(n) except failure {
+    match failure {
+      Empty =&gt; 0,
+      Negative { value } =&gt; value,
+    }
+  }
 
-// or: a fallback for None
-port := setting("port") or 8080
+  // or: a fallback for None
+  port := settings.get("port") or 8080
 
-// jumps as fallbacks
-line := next() or break</pre>
+  // jumps as fallbacks
+  mut total := 0
+  for line in lines {
+    total += first_positive([line.byte_len().to_int()]) or break
+  }
+  any + each + bound + port + total
+}</pre>
 <nav class="pager"></nav>
 </article>
 <nav class="on-this-page"></nav>
