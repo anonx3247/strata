@@ -3,6 +3,7 @@
 //! Counting frees everything because no block reaches itself: a word of a block is written when the block is made, or later, in place, when the block is held once; the value written was made before that write and was not reached from the block's place, which the language's `mut` rule keeps apart from every other argument.
 
 use parallel.spread.{spread, shared_across}
+use backend.mir.library.LibraryRoutine
 use backend.mir.parts.routine_typed_after_counting
 use backend.mir.{
   CountedWord,
@@ -458,19 +459,49 @@ pub fn result_kinds(_program: Program) -> Dict[String, Kind] {
 }
 
 /// A program with every routine counted and typed after counting (`typed_after_counting`): the routines counted spread over the carriers (`spread`), once the parameters each keeps are known.
-pub fn counted_program(_program: Program) -> Program {
+/// With a `library`, the program calls the routines it names as they are, their result kinds and kept parameters given.
+pub fn counted_program(
+  _program: Program,
+  library: Dict[String, LibraryRoutine] = Dict {},
+) -> Program {
   shared_across(
     shared: _program,
-    context: result_kinds(_program),
+    context: CountingContext {
+      results: with_library_results(results: result_kinds(_program), library),
+      library,
+    },
     body: counted_with,
   )
 }
 
-/// `counted_program`, given the program's result kinds, with the program shared by the scope around it: both spreads over its routines read it without walking it.
-fn counted_with(_program: Program, results: Dict[String, Kind]) -> Program {
+/// What counting a program takes besides the program: the result kinds of the routines it calls, and those of a library it calls.
+type CountingContext = {
+  results: Dict[String, Kind],
+  library: Dict[String, LibraryRoutine],
+}
+
+/// `results` with the result kind of each routine of `library`: `Plain` for one that lends its result.
+fn with_library_results(
+  results: Dict[String, Kind],
+  library: Dict[String, LibraryRoutine],
+) -> Dict[String, Kind] {
+  mut all := results
+  for (name, routine) in library.items() {
+    if routine.lends {
+      mut all.insert(key: name, value: Plain)
+    } else if is_counted(routine.signature.result_kind) {
+      mut all.insert(key: name, value: routine.signature.result_kind)
+    }
+  }
+  all
+}
+
+/// `counted_program`, given its context, with the program shared by the scope around it: both spreads over its routines read it without walking it.
+fn counted_with(_program: Program, context: CountingContext) -> Program {
+  results := context.results
   counting := Counting {
     results,
-    keeping: keeping_of(_program, results),
+    keeping: keeping_of(_program, results, library: context.library),
     parts: _program.aggregate_parts,
   }
   Program {
@@ -790,6 +821,36 @@ fn unknown_arguments(
   }
 }
 
+/// Why a program can't call the routines of `library` as it was counted, or None: the library's counting gave a routine a parameter it keeps, and the program gives that parameter a value of no known kind (`unknown_arguments`), takes the routine's address, or calls it from a routine counted by hand: such a caller hands over no holder.
+pub fn library_misuse(
+  _program: Program,
+  library: Dict[String, LibraryRoutine],
+) -> String? {
+  results := with_library_results(results: result_kinds(_program), library)
+  for name in always_borrowing(_program).to_list() {
+    match library.get(name) {
+      Some(routine) => if routine.kept.len() > 0 {
+        return f"the library's `{name}` keeps a parameter, and the program takes its address or calls it by hand"
+      },
+      None => {},
+    }
+  }
+  for routine in _program.functions {
+    facts := complete_kinds(results, kept: Set {}, routine)
+    mut unknown: Dict[String, Set[ValueIndex]] = Dict {}
+    unknown_arguments(facts, routine, mut unknown)
+    for (name, positions) in unknown.items() {
+      match library.get(name) {
+        Some(called) => if positions.intersection(called.kept).len() > 0 {
+          return f"the library's `{name}` keeps a parameter that `{routine.name}` gives a value of no known kind"
+        },
+        None => {},
+      }
+    }
+  }
+  None
+}
+
 /// The parameters each routine of a program keeps (SPEC.md 10.1): a counted parameter the routine gives to a place on every path to a return, so that a caller's holder is handed over where the routine would take one of its own. A routine that hands a parameter to a keeping callee keeps it too: the least such sets, found with a worklist that revisits a routine's callers when the routine keeps more.
 pub fn kept_parameters(_program: Program) -> Dict[String, Set[ValueIndex]] {
   keeping_of(_program, results: result_kinds(_program))
@@ -799,6 +860,7 @@ pub fn kept_parameters(_program: Program) -> Dict[String, Set[ValueIndex]] {
 fn keeping_of(
   _program: Program,
   results: Dict[String, Kind],
+  library: Dict[String, LibraryRoutine] = Dict {},
 ) -> Dict[String, Set[ValueIndex]] {
   preparing := Preparing { results, borrowing: always_borrowing(_program) }
   prepared_all: []Prepared = spread(
@@ -843,6 +905,11 @@ fn keeping_of(
     index += 1
   }
   mut keeping: Dict[String, Set[ValueIndex]] = Dict {}
+  for (name, routine) in library.items() {
+    if routine.kept.len() > 0 {
+      mut keeping.insert(key: name, value: routine.kept)
+    }
+  }
   mut queue: []usize = []
   mut waiting: []Bool = []
   for at in 0.._program.functions.len() {

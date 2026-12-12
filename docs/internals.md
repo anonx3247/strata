@@ -21,6 +21,18 @@ A command reads a package and its dependencies, then:
 
 `print/` writes a stored module back as canonical text (`strata fmt`, `view`, `edit`). `storage/` and `package/` read and write the files: module files are text, the source; trees are kept in memory only. `foreign/` is the C header importer (`bind-c`). `laws/` states SPEC.md's laws as checks over a stored package.
 
+## Precompiled core and std (`run --jit`)
+
+`run --jit` compiles core and std once, apart from any program, and links each program against them. `backend.lower.lower_library` lowers every function of core and std that takes no type parameter, with what they call; the library is counted, compiled at `-O0` with fast instruction selection, and joined by `ld -r` into one object. Its C functions are declared `extern_weak`, so a C function no library defines is null rather than an error. A program is then lowered with the library's layouts as given; it calls the library's routines by name and lowers only its own code and the instances the library lacks, as `linkonce_odr`. A program that needs a layout or a count of the library's that the library did not settle on (a std record it holds in a sum, a kept parameter it hands an uncounted value) is lowered whole instead; `$STRATA_PRECOMPILED_LOG` names a file that notes each such run. `$STRATA_WHOLE_JIT` lowers every program whole; so do `--debug` and `--check-invariants`. Builds (`build`, `run` without `--jit`) never use the library.
+
+The library lives in `~/.cache/strata/precompiled/KEY/`, KEY the SHA-256 of core's and std's store keys, the compiler's identity, the code generation and the checks left out of them. Nothing evicts it. The folder holds three files:
+
+- `library.o`: the relocatable object.
+- `symbols`: a first line `strata-symbols 1`, then one line per routine, its fields split by tabs: `NAME PARAMETERS RESULT RESULT-KIND LENDS KEPT`. NAME is the routine's name, which is its symbol, but for core's page allocator's `core:pages.strata_…#N`, whose symbol is `strata_…`. PARAMETERS is the parameters' types split by commas; RESULT one type. A type is `w` (a word), `W` (a wide integer), `aN` (an aggregate of N words), `b` (a bit) or `n` (nothing). RESULT-KIND is `-`, or the name of the routine that releases the result. LENDS is `1` when the result is lent. KEPT is the positions of the parameters the routine keeps, split by commas.
+- `layouts`: a first line `strata-layouts 1`, then lines split by tabs: `boxed TYPE` (a payload type whose `Some` is held in a block), `tagged MODULE#ID` (a record whose values are blocks holding their tag), `parts RELEASE WORD RELEASE …` (a counted aggregate's counted words) and `owned RELEASE` (a release routine of an `Owned` kind).
+
+`backend.mir.library` writes and reads both files; a change to either format changes its version line.
+
 ## Costs
 
 - A heap block is reference counted: an increment per copy and a decrement per drop. Lowering changes a value held once in place and drops the counting around it; `tools/count-operations.sh` counts the operations left.

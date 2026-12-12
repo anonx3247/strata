@@ -2,7 +2,7 @@
 
 use std.fs.Files
 use std.process.Process
-use syntax.program.{Package, Report, Unplaced, without_place}
+use syntax.program.{Package, Problem, Report, Unplaced, without_place}
 use backend.mir.{
   Program,
   Routine,
@@ -17,15 +17,37 @@ use backend.mir.{
   well_formed,
   first_misfit,
 }
-use backend.lower.{lower_program, lower_tests, LoweredTest}
-use backend.mir.count.counted_program
+use backend.lower.{
+  lower_program,
+  lower_tests,
+  LoweredTest,
+  lower_library,
+  library_mismatch,
+}
+use backend.mir.count.{counted_program, library_misuse}
+use backend.mir.library.{
+  LibraryFacts,
+  library_facts,
+  with_library_declared,
+  with_library_layouts,
+  symbols_text,
+  layouts_text,
+}
+use bytes.sha256.{sha256, hexadecimal}
+use storage.hashes.definitions_hash
+use std.process.program_identity
 use backend.mir.alike.alike_merged
 use backend.mir.CountedWord
 use backend.mir.parts.routine_counts_spread
 use backend.mir.control.simplified_routine
 use parallel.spread.spread
 use backend.llvm.builder.{build_plan, module_plan}
-use backend.llvm.link.{link, runtime_object, clang_runtime_archive}
+use backend.llvm.link.{
+  link,
+  runtime_object,
+  clang_runtime_archive,
+  library_object,
+}
 use backend.llvm.jit.{run_jit, JitInput}
 
 /// Builds the program of `packages` (core first, the program's own package last) as the executable `output`; with `emits_llvm`, beside its LLVM IR as built, before the passes, `output.ll` (its parts' modules one after the other). `runtime_path` is the C runtime's source; `task_stack` the size of a task's stack that the program's strata.toml gives, or 0; `checks_invariants` checks each loop invariant not proven at run time; `checks_mir` checks the lowered program is well formed (a check of the compiler, for its tests); `libraries` the C libraries to link, `sqlite3` for `-lsqlite3`; `optimizes_code` generates code at `-O1` instead of `-O0` (`code_generation = "O1"` in the package's strata.toml); `release` links it as one optimised whole (SPEC.md 14.5); `debug` keeps the `dbg` statements (SPEC.md 2.8). Else the problems, as messages.
@@ -75,7 +97,7 @@ pub fn build_llvm(
   )
 }
 
-/// Runs the program of `packages` as `build_llvm` would build it, but compiled in this process by LLVM's JIT (`run_jit`) with no executable: `arguments` are its own, `output` names its runtime object where there is no cache. `libraries` are loaded as dynamic libraries (`with_libraries`). Gives its exit code when it returns from `main` (a program that exits ends this process with its code), else the problems, as messages.
+/// Runs the program of `packages` as `build_llvm` would build it, but compiled in this process by LLVM's JIT (`run_jit`) with no executable: `arguments` are its own, `output` names its runtime object where there is no cache. Core and std come precompiled (`precompiled_library`) unless `debug` or `checks_invariants` changes their code or `$STRATA_WHOLE_JIT` is set; the program is lowered whole when it does not fit the library's layouts or counts (each such run noted in the file `$STRATA_PRECOMPILED_LOG` names, when set). `libraries` are loaded as dynamic libraries (`with_libraries`). Gives its exit code when it returns from `main` (a program that exits ends this process with its code), else the problems, as messages.
 pub fn run_llvm_jit(
   packages: []Package,
   runtime_path, output: String,
@@ -89,23 +111,65 @@ pub fn run_llvm_jit(
   cap disk: Files,
   cap process: Process,
 ) -> Int ! []Report {
-  lowered := match lower_program(
-    packages,
-    left_out,
-    checks_invariants,
-    release: false,
-    debug,
-  ) {
-    Ok(found) => counted_program(found),
-    Err(problems) => {
-      mut messages: []Report = []
-      for problem in problems {
-        mut messages.push(without_place(problem))
-      }
-      return messages
+  library: PrecompiledLibrary? = if debug
+    || checks_invariants
+    || (process.variable("STRATA_WHOLE_JIT") or "") != "" {
+    None
+  } else {
+    match precompiled_library(packages, left_out, cap disk, cap process) {
+      Ok(found) => found,
+      Err(problem) => {
+        noted_whole(reason: problem, cap disk, cap process)
+        None
+      },
+    }
+  }
+  against: (Program, String)? = match library {
+    Some(found) => match lower_program(
+      packages,
+      left_out,
+      checks_invariants,
+      release: false,
+      debug,
+      library: found.facts,
+    ) {
+      Ok(own) => {
+        lowered := with_library_layouts(program: own, library: found.facts)
+        match library_misuse(lowered, library: found.facts.routines) {
+          None => (
+            counted_program(lowered, library: found.facts.routines),
+            found.object,
+          ),
+          Some(reason) => {
+            noted_whole(reason, cap disk, cap process)
+            None
+          },
+        }
+      },
+      Err(problems) => match library_mismatch(problems) {
+        Some(reason) => {
+          noted_whole(reason, cap disk, cap process)
+          None
+        },
+        None => return reports_of(problems),
+      },
+    },
+    None => None,
+  }
+  (lowered, library_path) := match against {
+    Some(found) => found,
+    None => match lower_program(
+      packages,
+      left_out,
+      checks_invariants,
+      release: false,
+      debug,
+    ) {
+      Ok(found) => (counted_program(found), ""),
+      Err(problems) => return reports_of(problems),
     },
   }
-  if checks_mir && !well_formed(lowered) {
+  if checks_mir && library_path == "" && !well_formed(lowered) {
     return Err(
       [
         Unplaced {
@@ -123,9 +187,18 @@ pub fn run_llvm_jit(
     Ok(count) => count,
     Err(_) => 1,
   }
+  finished := alike_merged(program: finished_routines(program: lowered))
   plan := build_plan(
-    alike_merged(program: finished_routines(program: lowered)),
+    match library {
+      Some(found) => if library_path == "" {
+        finished
+      } else {
+        with_library_declared(program: finished, library: found.facts)
+      },
+      None => finished,
+    },
     parts,
+    shares_instances: library_path != "",
   )
   runtime := match runtime_object(
     runtime_path,
@@ -145,7 +218,11 @@ pub fn run_llvm_jit(
   }
   input := JitInput {
     parts: [module_plan(plan, position) for position in 0..plan.parts.max(1)],
-    runtime_object: runtime,
+    objects: if library_path == "" {
+      [runtime]
+    } else {
+      [library_path, runtime]
+    },
     support_archive: archive,
     libraries,
   }
@@ -153,6 +230,138 @@ pub fn run_llvm_jit(
     Ok(code) => code,
     Err(problem) => Err([Unplaced { message: problem }]),
   }
+}
+
+/// Lowering's problems as messages.
+fn reports_of(problems: []Problem) -> []Report {
+  [without_place(problem) for problem in problems]
+}
+
+/// Notes, in the file `$STRATA_PRECOMPILED_LOG` names when it is set, that a run lowered its program whole, and why.
+fn noted_whole(reason: String, cap disk: Files, cap process: Process) {
+  match process.variable("STRATA_PRECOMPILED_LOG") {
+    Some(path) => {
+      before := disk.read(path) except problem { "" }
+      _ := disk.write(path, text: before + "whole: " + reason + "\n")
+    },
+    None => {},
+  }
+}
+
+/// Core and std compiled once, apart from any program, for `run --jit`: the relocatable object `library.o`, and the facts a program lowered against it needs (`LibraryFacts`, read from the files `symbols` and `layouts`, whose formats `backend.mir.library` gives).
+pub type PrecompiledLibrary = { pub object: String, pub facts: LibraryFacts }
+
+/// The precompiled library of the packages core and std of `packages`, from the folder `~/.cache/strata/precompiled/KEY/` (`precompiled_key`), made there first when it is not: lowered (`lower_library`), counted, compiled at `-O0` with fast instruction selection as the JIT compiles a program, and written to a folder of its own then renamed. `left_out`'s checks of core's and std's functions are left out of it.
+pub fn precompiled_library(
+  packages: []Package,
+  left_out: Set[String],
+  cap disk: Files,
+  cap process: Process,
+) -> PrecompiledLibrary ! String {
+  library_packages := [package for package in packages where package.name
+    == "core"
+    || package.name == "std"]
+  library_left_out := set(
+    [check for check in left_out.to_list() where check.starts_with("core:")
+      || check.starts_with("std:")],
+  )
+  home := process.variable("HOME") or { return "precompiled: no HOME" }
+  folder := home
+    + "/.cache/strata/precompiled/"
+    + precompiled_key(packages: library_packages, left_out: library_left_out)
+  if !disk.exists(folder + "/library.o") {
+    made_library(
+      packages: library_packages,
+      left_out: library_left_out,
+      folder,
+      cap disk,
+      cap process,
+    )!
+  }
+  symbols := disk.read(folder + "/symbols") except problem {
+    return "precompiled: " + problem.message
+  }
+  layouts := disk.read(folder + "/layouts") except problem {
+    return "precompiled: " + problem.message
+  }
+  facts := match library_facts(symbols, layouts) {
+    Ok(found) => found,
+    Err(problem) => return "precompiled: " + folder + ": " + problem,
+  }
+  PrecompiledLibrary { object: folder + "/library.o", facts }
+}
+
+/// The key of a precompiled library: the SHA-256, in hexadecimal, of what its code depends on: core's and std's store keys (the hash of their files and their dependencies' keys; their `definitions_hash` when read from no store), the running compiler's identity, how it is compiled, and the checks left out of it.
+pub fn precompiled_key(packages: []Package, left_out: Set[String]) -> String {
+  mut sources: []String = []
+  for package in packages {
+    mut sources.push(match package.stored {
+      Some(mark) => package.name + " " + hexadecimal(mark.key),
+      None => package.name
+        + " "
+        + hexadecimal(definitions_hash(packages: [package])),
+    })
+  }
+  written := sources
+    + [f"{program_identity()}", "aarch64-apple-darwin jit -O0 fast-isel"]
+    + left_out.to_list().sorted()
+  hexadecimal(sha256(join(parts: written, separator: "\n").bytes()))
+}
+
+/// The library of `packages` made in `folder` (`precompiled_library`); a problem.
+fn made_library(
+  packages: []Package,
+  left_out: Set[String],
+  folder: String,
+  cap disk: Files,
+  cap process: Process,
+) -> () ! String {
+  lowered := match lower_library(packages, left_out) {
+    Ok(found) => found,
+    Err(problems) => {
+      messages: []String = [problem.message for problem in problems.take(5)]
+      return "precompiled: " + join(parts: messages, separator: "; ")
+    },
+  }
+  counted := counted_program(lowered.program)
+  parts := match usize(carrier_count()) {
+    Ok(count) => count.max(2),
+    Err(_) => 2,
+  }
+  plan := build_plan(
+    finished_routines(program: counted),
+    parts,
+    weak_externs: true,
+  )
+  partial := folder + ".partial"
+  _ := disk.make_folder(partial)
+  problem := library_object(
+    plan,
+    output: partial + "/library.o",
+    cap disk,
+    cap process,
+  )
+  if problem != "" {
+    return "precompiled: " + problem
+  }
+  disk.write(
+    path: partial + "/symbols",
+    text: symbols_text(program: counted),
+  ) except written { return "precompiled: " + written.message }
+  disk.write(
+    path: partial + "/layouts",
+    text: layouts_text(
+      boxed: lowered.boxed,
+      tagged: lowered.tagged,
+      program: counted,
+    ),
+  ) except written { return "precompiled: " + written.message }
+  disk.rename(from: partial, to: folder) except renamed {
+    if !disk.exists(folder + "/library.o") {
+      return "precompiled: " + renamed.message
+    }
+  }
+  ()
 }
 
 /// Builds the tests of the last package whose names hold `filter` as the executable `output`: run with a test's position, it runs that test. The integration tests are among them with `integration_`. `task_stack` and `libraries` as `build_llvm` takes them. Gives the tests, in the order of their positions.

@@ -119,6 +119,7 @@ use backend.llvm.llvm_c.{
   LlvmAttribute,
   ExternalLinkage,
   AvailableExternallyLinkage,
+  LinkOnceOdrLinkage,
   PrivateLinkage,
   integer_type,
   float_type,
@@ -219,6 +220,8 @@ pub type BuildPlan = {
   /// The last part holds the routines of core's page allocator alone, compiled with LLVM's code generation optimizing.
   pub allocator_last: Bool,
   identity: Int,
+  /// Whether the routines another program built against the same library may define too (`shared_between_programs`) are `linkonce_odr`.
+  shares_instances: Bool = false,
 }
 
 /// A function's uses, and the hash of its mid-level IR as text (`routine_lines`), a piece of the program's identity.
@@ -239,14 +242,39 @@ fn routine_piece(
   }
 }
 
-/// The plan of a well-formed program's modules: the whole module, or its functions cut into `parts` runs of neighbours as `llvm_modules` cuts them (none when `parts` is under 2). The program's identity is the hash of its texts, integers, declarations, functions as mid-level IR and entry.
-pub fn build_plan(_program: Program, parts: usize = 0) -> BuildPlan {
+/// The declarations `text` with each function but LLVM's intrinsics declared `extern_weak`: a symbol no library defines is then null rather than an error, as a library compiled apart from any program declares C functions that only some programs call.
+fn weakly_declared(text: String) -> String {
+  mut lines: []String = []
+  for line in text.split("\n") {
+    if line.starts_with("declare ") && !line.contains("@llvm.") {
+      mut lines.push(
+        "declare extern_weak " + line.slice(from: 8, to: line.byte_len()),
+      )
+    } else {
+      mut lines.push(line)
+    }
+  }
+  join(parts: lines, separator: "\n")
+}
+
+/// The plan of a well-formed program's modules: the whole module, or its functions cut into `parts` runs of neighbours as `llvm_modules` cuts them (none when `parts` is under 2); with `weak_externs`, its declarations weak (`weakly_declared`). The program's identity is the hash of its texts, integers, declarations, functions as mid-level IR and entry.
+pub fn build_plan(
+  _program: Program,
+  parts: usize = 0,
+  shares_instances: Bool = false,
+  weak_externs: Bool = false,
+) -> BuildPlan {
   program := Program {
     ..._program,
     functions: allocator_ahead(functions: _program.functions),
   }
   declarations := declarations_text(program)
-  declared := declarations.text + running_heap_lines()
+  declared := if weak_externs {
+    weakly_declared(text: declarations.text)
+  } else {
+    declarations.text
+  }
+    + running_heap_lines()
   pieces: []RoutinePiece = spread(
     context: (),
     items: program.functions,
@@ -287,6 +315,7 @@ pub fn build_plan(_program: Program, parts: usize = 0) -> BuildPlan {
     },
     allocator_last: cut && placement.allocator_last,
     identity: Int(identity.hash / 4),
+    shares_instances,
   }
 }
 
@@ -302,6 +331,7 @@ pub type ModulePlan = {
   defined_count: usize,
   entry: String?,
   identity: Int,
+  shares_instances: Bool = false,
 }
 
 /// The plan of the part `position` of `plan` (`part_contents`), or of the whole module when `plan` has no parts.
@@ -317,8 +347,13 @@ pub fn module_plan(plan: BuildPlan, position: usize) -> ModulePlan {
       declared: [],
       functions: program.functions,
       defined_count: program.functions.len(),
-      entry: program.entry,
+      entry: if program.entry == "" {
+        None
+      } else {
+        program.entry
+      },
       identity: plan.identity,
+      shares_instances: plan.shares_instances,
     }
   }
   run := plan.placement.runs.get(position) or PartRun { from: 0, to: 0 }
@@ -367,12 +402,13 @@ pub fn module_plan(plan: BuildPlan, position: usize) -> ModulePlan {
     declared,
     functions,
     defined_count: run.to - run.from,
-    entry: if contents.holds_main {
+    entry: if contents.holds_main && program.entry != "" {
       program.entry
     } else {
       None
     },
     identity: plan.identity,
+    shares_instances: plan.shares_instances,
   }
 }
 
@@ -629,6 +665,9 @@ fn built(part: ModulePlan, context: LlvmContext, module: LlvmModule) {
       Some(made) => {
         if index >= part.defined_count {
           set_linkage(global: made, linkage: AvailableExternallyLinkage)
+        } else if part.shares_instances
+          && shared_between_programs(name: function.name) {
+          set_linkage(global: made, linkage: LinkOnceOdrLinkage)
         }
         body(types, module, builder, texts, integers, function, made)
       },
@@ -651,6 +690,15 @@ fn built(part: ModulePlan, context: LlvmContext, module: LlvmModule) {
     None => {},
   }
   dispose_builder(builder)
+}
+
+/// Whether two programs built against one precompiled library may each define the routine `name` the same: an instance of a generic, a routine generated for a type (`strata$…`) but the entry, or another routine of core or std the library left out.
+fn shared_between_programs(name: String) -> Bool {
+  name != "strata$entry"
+    && (name.contains("<")
+      || name.starts_with("strata$")
+      || name.starts_with("core:")
+      || name.starts_with("std:"))
 }
 
 /// `main`, which starts the runtime and gives the entry's word as its status.

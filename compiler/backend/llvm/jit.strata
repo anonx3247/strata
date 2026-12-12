@@ -114,10 +114,10 @@ fn called_at(address: Ptr, first, second: Int) -> Int {
   )
 }
 
-/// What the JIT is given: the plans of the program's LLVM modules, the runtime's object compiled with emulated thread-locals, the archive that defines `___emutls_get_address`, and the C libraries the program links, as `[native]` writes them (`z`, a folder `/usr/lib/` to look in, or a library's path).
+/// What the JIT is given: the plans of the program's LLVM modules, the objects it is linked with (a precompiled library, then the runtime's object compiled with emulated thread-locals), the archive that defines `___emutls_get_address`, and the C libraries the program links, as `[native]` writes them (`z`, a folder `/usr/lib/` to look in, or a library's path).
 pub type JitInput = {
   pub parts: []ModulePlan,
-  pub runtime_object: String,
+  pub objects: []String,
   pub support_archive: String,
   pub libraries: []String,
 }
@@ -280,9 +280,11 @@ pub fn run_jit(input: JitInput, arguments: []String) -> Int ! String {
     }
     at += 1
   }
-  problem := added_object(jit, path: input.runtime_object)
-  if problem != "" {
-    return problem
+  for object in input.objects {
+    problem := added_object(jit, path: object)
+    if problem != "" {
+      return problem
+    }
   }
   mut address := null_pointer()
   found := taken_error(look_up(jit, mut address, name: "main"))

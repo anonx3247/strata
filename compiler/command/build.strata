@@ -6,7 +6,7 @@ use syntax.program.{Report, without_place}
 use std.io.Console
 use std.fs.Files
 use std.process.Process
-use backend.{build_llvm, run_llvm_jit}
+use backend.{build_llvm, run_llvm_jit, precompiled_library}
 use backend.llvm.link.{program_path, toolchain}
 use verification.proven_checks.proven_checks
 use package.tree_store.keep_new
@@ -310,9 +310,10 @@ fn dump_mir(
   }
 }
 
-/// `strata build|run|dump FOLDER`: the program built through LLVM (with `--release`, an unused member of a sum is an error, SPEC.md R4); `run` runs
+/// `strata build|run|dump|precompile FOLDER`: the program built through LLVM (with `--release`, an unused member of a sum is an error, SPEC.md R4); `run` runs
 /// it then, and exits with its code; `dump` writes the stored packages as
-/// debug text, or the mid-level IR with `--mir`.
+/// debug text, or the mid-level IR with `--mir`; `precompile` makes the
+/// precompiled core and std `run --jit` links against, and prints its object's path.
 pub fn command(
   options: Options,
   cap console: Console,
@@ -321,6 +322,26 @@ pub fn command(
 ) -> Int {
   loaded := load(options, cap disk, cap process) except messages {
     return not_built(options, messages, cap console)
+  }
+  if options.command == "precompile" {
+    left_out := proven_checks(
+      packages: loaded.packages,
+      files: loaded.files,
+      checks_invariants: false,
+      cap disk,
+    )
+    return match precompiled_library(
+      packages: loaded.packages,
+      left_out,
+      cap disk,
+      cap process,
+    ) {
+      Ok(library) => {
+        print_lines(output: library.object, cap console)
+        0
+      },
+      Err(problem) => failed(messages: [problem], cap console),
+    }
   }
   if options.command == "dump" {
     if options.flags.contains("--mir") {

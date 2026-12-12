@@ -249,6 +249,7 @@ use backend.mir.builder.{
   typed_constant,
 }
 use backend.mir.count.counted_program
+use backend.mir.library.{LibraryFacts, library_externs}
 use backend.lower.debug_texts.{debug_key, debug_texts}
 use stored.evaluate.{
   evaluate_constant,
@@ -289,6 +290,7 @@ use stored.index.{
   build_index,
   module_text,
   key_text,
+  key_of_text,
   tag_limit,
   head_key,
   core_key,
@@ -516,6 +518,8 @@ type Lowering = {
   made: Set[String] = Set {},
   /// The keys of the types `note_held_in_types` looked into.
   types_seen: Set[TypeIdentity] = Set {},
+  /// The routines a precompiled library defines (`lower_library`), by name: asked for, they are called, not lowered.
+  library: Set[String] = Set {},
 }
 
 /// What the instances lowered so far found: the kind of each type asked, by its key, and the type each release routine is of.
@@ -2710,7 +2714,8 @@ fn routine_name(l: Lowering, key: Id, arguments: []Expression) -> String {
 
 /// Asks for a routine; its name.
 fn request(mut l: Lowering, instance: Instance) -> String {
-  if !l.requested.contains(instance.name) {
+  if !l.requested.contains(instance.name)
+    && !l.library.contains(instance.name) {
     mut l.requested.insert(instance.name)
     mut l.pending.push(instance)
   }
@@ -13920,6 +13925,7 @@ pub fn lower_program(
   debug: Bool = false,
   boxed: Set[String] = Set {},
   tagged: Set[Id] = Set {},
+  library: LibraryFacts? = None,
 ) -> Program ! []Problem {
   index := with_made_types(index: build_index(packages))
   packages_hash := if release {
@@ -13935,10 +13941,59 @@ pub fn lower_program(
       left_out,
       checks_invariants,
       debug,
-      boxed,
-      tagged,
+      boxed: match library {
+        Some(facts) => boxed.union(facts.boxed),
+        None => boxed,
+      },
+      tagged: match library {
+        Some(facts) => tagged.union(library_tagged(index, library: facts)),
+        None => tagged,
+      },
+      library,
     )
   }
+}
+
+/// The record definitions `library` holds tagged, by their keys in `index`.
+fn library_tagged(index: Index, library: LibraryFacts) -> Set[Id] {
+  mut keys: Set[Id] = Set {}
+  for written in library.tagged.to_list() {
+    match key_of_text(written, table: index.table) {
+      Some(key) => mut keys.insert(key),
+      None => {},
+    }
+  }
+  keys
+}
+
+/// The message of the one problem lowering against a library gives when the program needs a layout or a count of the library's that differs from the library's own; the program is then lowered whole.
+fn mismatch_prefix() -> String {
+  "backend: the precompiled library does not fit: "
+}
+
+/// Why the program could not be lowered against the library, when `problems` says so (`mismatch_prefix`).
+pub fn library_mismatch(problems: []Problem) -> String? {
+  for problem in problems {
+    if problem.message.starts_with(mismatch_prefix()) {
+      return problem.message.slice(
+        from: mismatch_prefix().byte_len(),
+        to: problem.message.byte_len(),
+      )
+    }
+  }
+  None
+}
+
+/// Whether the type key `key` names only types of the library's packages, core and std: none of `packages` but those.
+fn library_type_key(key: String, packages: []Package) -> Bool {
+  for package in packages {
+    if package.name != "core"
+      && package.name != "std"
+      && key.contains(package.name + ":") {
+      return false
+    }
+  }
+  true
 }
 
 /// What `core.build.definitions_hash` gives in a build that is not a release: no hash is computed.
@@ -13955,6 +14010,7 @@ fn lower_indexed(
   checks_invariants, debug: Bool,
   boxed: Set[String],
   tagged: Set[Id],
+  library: LibraryFacts?,
 ) -> Program ! []Problem {
   nowhere := numbered_path(package: "", path: [])
   key := match main_key(index, packages) {
@@ -14013,6 +14069,290 @@ fn lower_indexed(
       )
     },
   }
+  mut l := started_lowering(
+    index,
+    packages,
+    packages_hash,
+    left_out,
+    checks_invariants,
+    debug,
+    boxed,
+    tagged,
+    module: main_module,
+    source,
+    definition: key,
+    library: match library {
+      Some(facts) => set(facts.routines.keys()),
+      None => Set {},
+    },
+  )
+  entry := request_function(mut l, key, home, arguments: [])
+  _ := core_routine(mut l, module: "numbers", name: "int_word", arguments: [])
+  allocator_requested(mut l)
+  lower_pending(mut l)
+  lower_entry(mut l, main: entry, home)
+  if library is Some(_) {
+    for payload in l.confused.difference(boxed).to_list() {
+      if library_type_key(key: payload, packages) {
+        return Err(
+          [
+            Problem {
+              module: nowhere,
+              position: 0,
+              message: mismatch_prefix()
+                + "it holds `Some` of "
+                + payload
+                + " otherwise",
+            },
+          ],
+        )
+      }
+    }
+    for record in l.needs_tag.difference(tagged).to_list() {
+      package := key_module(index, key: record).package
+      if package == "core" || package == "std" {
+        return Err(
+          [
+            Problem {
+              module: nowhere,
+              position: 0,
+              message: mismatch_prefix()
+                + "it holds the record "
+                + key_text(record, table: index.table)
+                + " without its tag",
+            },
+          ],
+        )
+      }
+    }
+  }
+  if l.confused.difference(boxed).len() > 0
+    || l.needs_tag.difference(tagged).len() > 0 {
+    return lower_indexed(
+      index,
+      packages,
+      packages_hash,
+      left_out,
+      checks_invariants,
+      debug,
+      boxed: boxed.union(l.confused),
+      tagged: tagged.union(l.needs_tag),
+      library,
+    )
+  }
+  if l.problems.len() > 0 {
+    return l.problems
+  }
+  match library {
+    Some(facts) => against_library(mut l, library: facts),
+    None => {},
+  }
+  lowered_program(mut l, entry: "strata$entry")
+}
+
+/// The program `l` lowered, its entry `entry` ("" for none), its types settled.
+fn lowered_program(mut l: Lowering, entry: String) -> Program {
+  parts := aggregate_parts(mut l)
+  settle_types(
+    program: Program {
+      functions: placed_polls(
+        routines: l.routines,
+        releases: owned_releases(l),
+      ),
+      externs: l.foreign.values(),
+      texts: l.texts,
+      integers: l.integers,
+      entry,
+      aggregate_parts: parts,
+      owned_releases: owned_releases(l),
+    },
+  )
+}
+
+/// `l` lowered against `library`: without the routines the library defines (those every program has, as `strata$tag`), with each of them it calls declared as a foreign function, and with the library's aggregate parts and owned releases.
+fn against_library(mut l: Lowering, library: LibraryFacts) {
+  mut own: []Routine = []
+  mut called: Set[String] = Set {}
+  for routine in l.routines {
+    if !library.routines.contains(routine.name) {
+      for name in called_names(routine) {
+        if library.routines.contains(name) {
+          mut called.insert(name)
+        }
+      }
+      mut own.push(routine)
+    }
+  }
+  l.routines = own
+  for function in library_externs(library, called) {
+    if !l.foreign.contains(function.name) {
+      mut l.foreign.insert(key: function.name, value: function)
+    }
+  }
+}
+
+/// A library of core and std lowered on its own (`lower_library`): its program, with no entry, and the layouts it was lowered with.
+pub type LoweredLibrary = {
+  pub program: Program,
+  pub boxed: Set[String],
+  /// The tagged record definitions, by `key_text`.
+  pub tagged: Set[String],
+}
+
+/// The library of the packages core and std (`packages`, core first): every function of theirs that takes no type parameter, lowered with what it calls, as one program with no entry, for programs to call (`lower_program` with `library`). Its layouts are its own, settled as a program's are.
+pub fn lower_library(
+  packages: []Package,
+  left_out: Set[String],
+) -> LoweredLibrary ! []Problem {
+  index := with_made_types(index: build_index(packages))
+  frozen (index) {
+    lower_library_indexed(
+      index,
+      packages,
+      left_out,
+      boxed: Set {},
+      tagged: Set {},
+      left_aside: Set {},
+    )
+  }
+}
+
+/// `lower_library` over the index of its packages, frozen; `left_aside` names the functions whose lowering gave a problem, which the library goes without.
+fn lower_library_indexed(
+  index: Index,
+  packages: []Package,
+  left_out, boxed: Set[String],
+  tagged: Set[Id],
+  left_aside: Set[String],
+) -> LoweredLibrary ! []Problem {
+  mut roots: [](Id, Home) = []
+  for (key, entry) in index.entries.items() {
+    match entry {
+      FunctionEntry { home } => {
+        package := key_module(index, key).package
+        if (package == "core" || package == "std")
+          && !(home.top.form is Contract { .. }) {
+          mut roots.push((key, home))
+        }
+      },
+      _ => {},
+    }
+  }
+  first := roots.get(0) or {
+    return Err(
+      [
+        Problem {
+          module: numbered_path(package: "", path: []),
+          position: 0,
+          message: "backend: the library has no function",
+        },
+      ],
+    )
+  }
+  module := key_module(index, key: first.0)
+  source := index.modules.get(module_text(module)) or {
+    return Err(
+      [
+        Problem {
+          module,
+          position: 0,
+          message: "backend: the library's first module was not found",
+        },
+      ],
+    )
+  }
+  mut l := started_lowering(
+    index,
+    packages,
+    packages_hash: dev_hash(),
+    left_out,
+    checks_invariants: false,
+    debug: false,
+    boxed,
+    tagged,
+    module,
+    source,
+    definition: first.0,
+    library: Set {},
+  )
+  for (key, home) in roots {
+    takes_types := match layout_at(mut l, home) {
+      Some(layout) => layout.type_parameters.len() > 0,
+      None => true,
+    }
+    if !takes_types
+      && !left_aside.contains(routine_name(l, key, arguments: [])) {
+      _ := request_function(mut l, key, home, arguments: [])
+    }
+  }
+  _ := core_routine(mut l, module: "numbers", name: "int_word", arguments: [])
+  allocator_requested(mut l)
+  lower_pending(mut l)
+  if l.confused.difference(boxed).len() > 0
+    || l.needs_tag.difference(tagged).len() > 0 {
+    return lower_library_indexed(
+      index,
+      packages,
+      left_out,
+      boxed: boxed.union(l.confused),
+      tagged: tagged.union(l.needs_tag),
+      left_aside,
+    )
+  }
+  if l.problems.len() > 0 {
+    failed := failed_roots(problems: l.problems)
+    if failed.difference(left_aside).len() > 0 {
+      return lower_library_indexed(
+        index,
+        packages,
+        left_out,
+        boxed,
+        tagged,
+        left_aside: left_aside.union(failed),
+      )
+    }
+    return l.problems
+  }
+  mut written: Set[String] = Set {}
+  for key in tagged.to_list() {
+    mut written.insert(key_text(key, table: index.table))
+  }
+  LoweredLibrary {
+    program: lowered_program(mut l, entry: ""),
+    boxed,
+    tagged: written,
+  }
+}
+
+/// The instances whose lowering gave the problems `problems`, by name (`report` ends each message with it).
+fn failed_roots(problems: []Problem) -> Set[String] {
+  mut names: Set[String] = Set {}
+  for problem in problems {
+    parts := problem.message.split(", in ")
+    match parts.last() {
+      Some(name) => if parts.len() > 1 {
+        mut names.insert(generic_name(instance: name))
+      },
+      None => {},
+    }
+  }
+  names
+}
+
+/// The state lowering starts from, its tables filled (`fill_tables`): its definition the one `definition` of the module `module`, read from `source`; the routines named in `library` are not lowered, but called as they are.
+fn started_lowering(
+  index: Index,
+  packages: []Package,
+  packages_hash: String,
+  left_out: Set[String],
+  checks_invariants, debug: Bool,
+  boxed: Set[String],
+  tagged: Set[Id],
+  module: ModulePath,
+  source: Module,
+  definition: Id,
+  library: Set[String],
+) -> Lowering {
   mut l := Lowering {
     index,
     packages_hash,
@@ -14023,9 +14363,9 @@ fn lower_indexed(
     requested: Set {},
     pending: [],
     problems: [],
-    module: main_module,
+    module,
     source,
-    definition: key,
+    definition,
     next: 0,
     bindings: Dict {},
     self_type: unknown_type(),
@@ -14048,6 +14388,7 @@ fn lower_indexed(
     confused: Set {},
     tagged,
     needs_tag: Set {},
+    library,
   }
   fill_tables(mut l)
   for name in ["retain", "release", "held_once", "owned_of", "lent"] {
@@ -14058,42 +14399,7 @@ fn lower_indexed(
       None => {},
     }
   }
-  entry := request_function(mut l, key, home, arguments: [])
-  _ := core_routine(mut l, module: "numbers", name: "int_word", arguments: [])
-  allocator_requested(mut l)
-  lower_pending(mut l)
-  lower_entry(mut l, main: entry, home)
-  if l.confused.difference(boxed).len() > 0
-    || l.needs_tag.difference(tagged).len() > 0 {
-    return lower_indexed(
-      index,
-      packages,
-      packages_hash,
-      left_out,
-      checks_invariants,
-      debug,
-      boxed: boxed.union(l.confused),
-      tagged: tagged.union(l.needs_tag),
-    )
-  }
-  if l.problems.len() > 0 {
-    return l.problems
-  }
-  parts := aggregate_parts(mut l)
-  settle_types(
-    program: Program {
-      functions: placed_polls(
-        routines: l.routines,
-        releases: owned_releases(l),
-      ),
-      externs: l.foreign.values(),
-      texts: l.texts,
-      integers: l.integers,
-      entry: "strata$entry",
-      aggregate_parts: parts,
-      owned_releases: owned_releases(l),
-    },
-  )
+  l
 }
 
 /// What lowering gives is well formed once counted: the types of the stored tree's values, all words, are the types the mid-level IR's instructions take, and every routine's counts balance.
