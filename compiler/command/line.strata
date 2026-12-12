@@ -327,6 +327,7 @@ pub fn plain_flags() -> []String {
     "--encode-only",
     "--sequential",
     "--store",
+    "--no-store",
     "--integration",
     "--text",
     "--types",
@@ -906,16 +907,17 @@ pub fn around_and_read(
   }
 }
 
-/// The store a command uses: the machine's (`tree_store.machine_store`) with `--store`, else none.
+/// The store a command uses: the machine's (`tree_store.machine_store`), unless `--no-store` or `STRATA_STORE=off`.
 pub fn store_of(
   options: Options,
   cap disk: Files,
   cap process: Process,
 ) -> Store? {
-  if options.flags.contains("--store") {
-    machine_store(cap disk, cap process)
-  } else {
+  if options.flags.contains("--no-store")
+    || process.variable("STRATA_STORE") == Some("off") {
     None
+  } else {
+    machine_store(cap disk, cap process)
   }
 }
 
