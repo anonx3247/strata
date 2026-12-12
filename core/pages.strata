@@ -141,6 +141,9 @@ pub let COUNTED_NEVER: s64 = 2
 /// The cell of the `Mutex` whose heap this is (`mutex_heap_made`), 0 in any other heap.
 pub let HEAP_MUTEX_CELL: s64 = 62
 
+/// An arena's staging heap: where what builds the arena's value is made (0: none, as outside an arena).
+pub let HEAP_DESTINATION: s64 = 63
+
 /// The words of a heap.
 let HEAP_WORDS: s64 = 64
 
@@ -1187,4 +1190,139 @@ pub fn strata_heap_limit(heap, words: s64) -> s64 {
 /// The blocks a heap holds that are not yet given back.
 pub fn heap_live_blocks(heap: s64) -> s64 {
   get(address: heap, offset: HEAP_LIVE_BLOCKS)
+}
+
+/// `words` words for a block that builds an arena's value: in the arena's outer heap, never counted until the arena's end counts what its value holds, and listed in the arena's placed list; outside an arena as `strata_allocate`.
+pub fn strata_allocate_result(words: s64) -> s64 {
+  heap := running_heap()
+  if heap == 0 || words < 0 {
+    _ := runtime_panic(word_of("allocating with no heap"))
+  }
+  destination := get(address: heap, offset: HEAP_DESTINATION)
+  if destination == 0 {
+    return allocate_in(heap, words, packed: false)
+  }
+  mut placed := destination
+  if destination < 0 {
+    placed = placed_list_made(
+      arena_heap: heap,
+      outer: (0: s64).wrapping_sub(destination),
+      capacity: PLACED_FIRST_CAPACITY,
+    )
+  }
+  outer := get(address: placed, offset: PLACED_OUTER)
+  block := allocate_in(heap: outer, words, packed: false)
+  put(address: block - 8, offset: 0, value: NEVER_COUNTED)
+  put(
+    address: block - 16,
+    offset: 0,
+    value: get(address: block - 16, offset: 0) | PLACED_BIT,
+  )
+  mut count := get(address: placed, offset: PLACED_COUNT)
+  if count == get(address: placed, offset: PLACED_CAPACITY) {
+    placed = placed_list_grown(arena_heap: heap, placed)
+  }
+  put(address: placed, offset: PLACED_ENTRIES + count, value: block)
+  put(address: placed, offset: PLACED_COUNT, value: count + 1)
+  block
+}
+
+/// A placed list's words: the outer heap, how many blocks it lists and how many it has room for, then the blocks.
+let PLACED_OUTER: s64 = 0
+
+let PLACED_COUNT: s64 = 1
+
+let PLACED_CAPACITY: s64 = 2
+
+let PLACED_ENTRIES: s64 = 3
+
+/// The largest block placed: a larger one is a run mapped on its own, outside the region, which the arena's end does not tell from a static block.
+let PLACED_LIMIT_WORDS: s64 = RUN_LIMIT_PAGES * PAGE_WORDS -
+  PAGE_DESCRIPTOR_WORDS -
+  HEADER_WORDS
+
+/// The header bit of a placed block: never counted, at depth 0, yet the arena's own to change until its end counts it (beside `HELD_TWICE`, bit 56).
+pub let PLACED_BIT: s64 = 144115188075855872
+
+/// The room of an arena's first placed list.
+let PLACED_FIRST_CAPACITY: s64 = 16
+
+/// Notes that the arena heap `arena_heap` inside `outer` places its value's blocks in `outer`: `outer` negated until its first placed block makes the list.
+pub fn strata_staging_start(arena_heap, outer: s64) -> s64 {
+  if arena_heap != 0 && outer > 0 {
+    put(
+      address: arena_heap,
+      offset: HEAP_DESTINATION,
+      value: (0: s64).wrapping_sub(outer),
+    )
+  }
+  0
+}
+
+/// A new, empty placed list with room for `capacity` blocks, in the arena heap, which records it.
+fn placed_list_made(
+  arena_heap, outer: s64,
+  capacity: s64 where it >= 0,
+) -> s64 {
+  placed := allocate_in(
+    heap: arena_heap,
+    words: PLACED_ENTRIES + capacity,
+    packed: false,
+  )
+  put(address: placed, offset: PLACED_OUTER, value: outer)
+  put(address: placed, offset: PLACED_COUNT, value: 0)
+  put(address: placed, offset: PLACED_CAPACITY, value: capacity)
+  put(address: arena_heap, offset: HEAP_DESTINATION, value: placed)
+  placed
+}
+
+/// The placed list with twice the room, its blocks kept.
+fn placed_list_grown(arena_heap, placed: s64) -> s64 {
+  count := get(address: placed, offset: PLACED_COUNT)
+  grown := placed_list_made(
+    arena_heap,
+    outer: get(address: placed, offset: PLACED_OUTER),
+    capacity: count.wrapping_mul(2).wrapping_add(1),
+  )
+  mut at: s64 = 0
+  while at < count
+    invariant at >= 0 {
+    put(
+      address: grown,
+      offset: PLACED_ENTRIES + at,
+      value: get(address: placed, offset: PLACED_ENTRIES + at),
+    )
+    at += 1
+  }
+  put(address: grown, offset: PLACED_COUNT, value: count)
+  grown
+}
+
+/// Frees the blocks of the arena heap's placed list that are still never counted (its value did not reach them, or it has none), and forgets the list.
+pub fn strata_placed_freed(arena_heap: s64) -> s64 {
+  placed := get(address: arena_heap, offset: HEAP_DESTINATION)
+  put(address: arena_heap, offset: HEAP_DESTINATION, value: 0)
+  if placed <= 0 {
+    return 0
+  }
+  outer := get(address: placed, offset: PLACED_OUTER)
+  count := get(address: placed, offset: PLACED_COUNT)
+  mut at: s64 = 0
+  while at < count
+    invariant at >= 0 {
+    block := get(address: placed, offset: PLACED_ENTRIES + at)
+    if block > 16 && get(address: block - 8, offset: 0) == NEVER_COUNTED {
+      free_from(running: outer, block)
+    }
+    at += 1
+  }
+  0
+}
+
+/// The heap whose page holds `block`.
+pub fn strata_block_heap(block: s64) -> s64 {
+  if block <= 0 {
+    return 0
+  }
+  get(address: page_of(block), offset: PAGE_OWNER)
 }

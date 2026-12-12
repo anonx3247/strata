@@ -51,6 +51,10 @@ word strata_heap_start(word near, word outer);
 word strata_heap_end(word heap);
 word strata_heap_adopt(word taker, word giver);
 word strata_heap_limit(word heap, word words);
+__attribute__((weak_import)) word strata_staging_start(word arena, word outer);
+__attribute__((weak_import)) word strata_block_heap(word block);
+__attribute__((weak_import)) word strata_placed_freed(word arena);
+#define HEAP_DESTINATION 63
 #include <pthread.h>
 word strata_heap_key;
 #define strata_heap ((word)pthread_getspecific((pthread_key_t)strata_heap_key))
@@ -108,6 +112,7 @@ typedef struct {
   struct Task *task;
   struct Message *copy_to;
   struct Memo *copy_memo;
+  word copy_placed;  // the heap an arena placed its value's blocks in, while the value is copied out: those blocks stay where they are
   word copy_answer;
   int copy_frozen;
   int copy_thaw;  // the copy under way takes a frozen region's blocks too: the value leaves its `frozen` block
@@ -448,6 +453,8 @@ static void list_sites(void) {
 #define DEPTH_SHIFT 48
 // A block of an arena that a second place took (10.3): never changed where it is again. Set by a dup of the block.
 #define HELD_TWICE ((word)1 << 56)
+// A block an arena placed where its value goes (core.pages' PLACED_BIT): never counted until the arena's end counts it.
+#define PLACED ((word)1 << 57)
 #define DEPTH_OF(header) (((header) >> DEPTH_SHIFT) & 0xFF)
 
 #include <pthread.h>
@@ -576,7 +583,7 @@ void strata_dup(word value) {
   else if (*count == CELL) __atomic_add_fetch(&((word *)value)[CELL_HOLDERS], 1, __ATOMIC_SEQ_CST);
   else if (IS_SHARED(*count)) shared_count(value, 1);
   else if (*count != IMMORTAL) freed_block_used(value);
-  else if (DEPTH_OF(count[-1]) != 0) count[-1] |= HELD_TWICE;
+  else if (DEPTH_OF(count[-1]) != 0 || (count[-1] & PLACED)) count[-1] |= HELD_TWICE;
 }
 
 // One place fewer holds a value: 1 when none is left, and the caller lets go of what the block holds and frees it.
@@ -674,7 +681,8 @@ word strata_held_once(word value) {
   if (count == 1) return 1;
   if (count != IMMORTAL) return 0;
   word header = ((word *)value)[-2];
-  return DEPTH_OF(header) != 0 && DEPTH_OF(header) == now()->heap->depth && !(header & HELD_TWICE);
+  if (header & HELD_TWICE) return 0;
+  return (header & PLACED) || (DEPTH_OF(header) != 0 && DEPTH_OF(header) == now()->heap->depth);
 }
 
 static word text_length(word text) { return ((word *)text)[1]; }

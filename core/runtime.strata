@@ -27,11 +27,12 @@ pub fn held_once[T](_value: T) -> Bool {
   word_of(_value) != word_of(_value)
 }
 
-/// Whether the running task may change the block at `_block` where it is: a block it counts (its count word, before it, is positive) or one of an arena of its own (never counted, its depth not 0). A block a scope shares with its tasks (SPEC.md 10.5), a frozen block and a static one are copied before a change.
+/// Whether the running task may change the block at `_block` where it is: a block it counts (its count word, before it, is positive) or one of an arena of its own (never counted, its depth not 0 or its placed bit set, bit 57). A block a scope shares with its tasks (SPEC.md 10.5), a frozen block and a static one are copied before a change.
 pub fn owned_here(_block: s64 where it != 0) -> Bool {
   count := strata_load(address: _block, offset: -1)
   count > 0
-    || count == -1 && strata_load(address: _block, offset: -2) >> 48 & 255 != 0
+    || count == -1
+      && strata_load(address: _block, offset: -2) & 215891307137073152 != 0
 }
 
 /// The value a word holds, with the count the word came with: what the runtime just made, or what was taken out of raw memory. The backend gives its code.
@@ -330,12 +331,11 @@ pub fn runtime_text_length(_text: s64) -> s64 {
   strata_text_length(_text)
 }
 
-extern c fn strata_text_new(_length: s64 where it >= 0) -> s64 where it != 0
-  assumed ensures 0 < it < MEMORY_BOUND
-
-/// A new text of `length` zero bytes, to fill before anything reads it.
+/// A new text of `length` bytes, to fill before anything reads it: a block of its length word and its bytes, allocated in Strata so that a text that builds a result is placed with it.
 pub fn runtime_text_new(_length: s64 where it >= 0) -> s64 {
-  strata_text_new(_length)
+  text := strata_allocate(2 + (_length + 7) / 8)
+  _ := strata_store(address: text, offset: 1, value: _length)
+  text
 }
 
 extern c fn strata_text_equal(left, right: s64) -> s64 where it == 0 || it == 1

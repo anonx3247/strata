@@ -1537,6 +1537,13 @@ word strata_copy_start(word value) {
     if (!n->sharing) __atomic_add_fetch(&block[CELL_HOLDERS], 1, __ATOMIC_SEQ_CST);
     return 0;
   }
+  // a block the arena placed in its outer heap, reached the first time, is already where the value goes: walked in place and counted from here (its holders within the value; a later reach is the memo's)
+  if (n->copy_placed && block[-1] == IMMORTAL && (block[-2] & PLACED) && strata_block_heap(value) == n->copy_placed) {
+    block[-1] = 1;
+    block[-2] &= ~(PLACED | HELD_TWICE);
+    if (n->copy_memo) memo_add(n->copy_memo, value, value);
+    return value;
+  }
   // a never-counted block is static or frozen, and not copied, or an arena's (its depth not 0), and copied
   if (block[-1] == IMMORTAL && (in_program_image(value) || (DEPTH_OF(block[-2]) == 0 && !(n->copy_thaw && (block[-2] & FROZEN))))) return 0;
   if (n->sharing) {
@@ -2904,6 +2911,7 @@ word strata_arena_begin(word size) {
   size_t words = (size_t)size / 8;
   heap_start(arena, n->heap);
   strata_heap_limit(arena->pages, (word)words);
+  if (strata_staging_start) strata_staging_start(arena->pages, n->heap->pages);
   n->heap = arena;
   strata_heap_set(n->heap->pages);
   return (word)arena;
@@ -2934,7 +2942,12 @@ word strata_arena_copy(word given, word value, word copy) {
   Memo memo = {0};
   Memo *outer_memo = n->copy_memo;
   n->copy_memo = &memo;
+  word list = ((word *)arena->pages)[HEAP_DESTINATION];
+  word placed = list > 0 ? ((word *)list)[0] : 0;
+  word outer_placed = n->copy_placed;
+  n->copy_placed = placed;
   Message message = message_of(value, copy, "the end of an arena");
+  n->copy_placed = outer_placed;
   n->copy_memo = outer_memo;
   free(memo.from);
   free(memo.to);
@@ -2942,6 +2955,8 @@ word strata_arena_copy(word given, word value, word copy) {
   n->heap = arena->outer;
   strata_heap_set(n->heap->pages);
   word copied = adopt(&message);
+  // the placed blocks the value did not reach are freed
+  if (placed) strata_placed_freed(arena->pages);
   n->heap = inside;
   strata_heap_set(n->heap->pages);
   return copied;
@@ -2952,7 +2967,8 @@ word strata_arena_end(word given) {
   Now *n = now();
   n->heap = arena->outer;
   strata_heap_set(n->heap->pages);
-  // nothing outside points into a sealed arena: its blocks, never counted, go all at once
+  // nothing outside points into a sealed arena: its blocks, never counted, go all at once; blocks it placed outside and never gave (no value copied out) are freed
+  if (((word *)arena->pages)[HEAP_DESTINATION] > 0) strata_placed_freed(arena->pages);
   heap_end(arena, 0);
   free(arena);
   return 0;

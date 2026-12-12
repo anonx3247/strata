@@ -7982,6 +7982,10 @@ fn allocator_requested(mut l: Lowering) {
     "strata_heap_end",
     "strata_heap_adopt",
     "strata_heap_limit",
+    "strata_allocate_result",
+    "strata_staging_start",
+    "strata_block_heap",
+    "strata_placed_freed",
   ] {
     _ := core_routine(mut l, module: "pages", name, arguments: [])
   }
