@@ -6,6 +6,10 @@ use std.io.Console
 use std.fs.Files
 use std.process.Process
 use std.term.Terminal
+use std.term.style.Paint
+use command.line.Options
+use command.find.found_lines
+use command.pick.{picks, with_picked_target}
 use command.line.{parse_options, mistaken, usage}
 use command.{
   check,
@@ -44,8 +48,16 @@ fn main(
     console.print("strata " + version())
     return 0
   }
-  options := parse_options(arguments) except problem {
+  given := parse_options(arguments) except problem {
     return mistaken(messages: ["strata: " + problem, usage()], cap console)
+  }
+  options := if ["view", "doc", "refs"].contains(given.command)
+    && given.extras.len() == 0
+    && given.values.len() == 0
+    && picks(options: given, cap terminal, cap process) {
+    picked_options(options: given, cap disk, cap process) or { return 130 }
+  } else {
+    given
   }
   match options.command {
     "check" => check.command(options, cap console, cap disk, cap process),
@@ -120,4 +132,22 @@ fn main(
       cap console,
     ),
   }
+}
+
+/// The options of a command given no target, with the one picked among the
+/// package's names; None when the picker is given up.
+fn picked_options(
+  options: Options,
+  cap disk: Files,
+  cap process: Process,
+) -> Options? {
+  names := found_lines(
+    options,
+    wanted: "",
+    own_only: true,
+    paint: Paint { on: true },
+    cap disk,
+    cap process,
+  ) except { return None }
+  with_picked_target(options, lines: names, cap process)
 }

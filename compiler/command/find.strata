@@ -12,6 +12,7 @@ use storage.files.SourceModule
 use package.planning.dotted
 use syntax.lex.is_word_byte
 use print.highlight.highlighted
+use command.pick.{picks, picked_line, place_preview}
 use command.line.{
   Options,
   failed,
@@ -55,19 +56,56 @@ pub fn command(
 ) -> Int {
   paint := paint_of(options, cap terminal, cap process)
   wanted := (options.extras.get(0) or "").lowercase()
-  folders: [](String, String?) = [
-    (options.folder, None),
-    (core_folder_of(options, cap process), Some("core")),
-    (std_folder_of(options, cap process), Some("std")),
-  ]
+  all := found_lines(
+    options,
+    wanted,
+    own_only: false,
+    paint,
+    cap disk,
+    cap process,
+  ) except problem {
+    return failed(messages: ["strata find: " + problem], cap console)
+  }
+  if wanted == "" && picks(options, cap terminal, cap process) {
+    chosen := picked_line(
+      lines: all,
+      preview: place_preview(),
+      cap process,
+    ) or { return 130 }
+    console.print(chosen)
+    return 0
+  }
+  if all.len() == 0 {
+    return 1
+  }
+  shown(lines: all, options, cap console, cap process, cap terminal)
+}
+
+/// The lines of the names that hold `wanted` (any case): the package's, and
+/// core's and std's unless `own_only`. Each starts with `module.name`.
+pub fn found_lines(
+  options: Options,
+  wanted: String,
+  own_only: Bool,
+  paint: Paint,
+  cap disk: Files,
+  cap process: Process,
+) -> []String ! String {
+  folders: [](String, String?) = if own_only {
+    [(options.folder, None)]
+  } else {
+    [
+      (options.folder, None),
+      (core_folder_of(options, cap process), Some("core")),
+      (std_folder_of(options, cap process), Some("std")),
+    ]
+  }
   mut lines: []String = []
   mut seen: []String = []
   for (folder, name) in folders {
     if !seen.contains(folder) {
       mut seen.push(folder)
-      files := read_files(folder, name, cap disk) except problem {
-        return failed(messages: ["strata find: " + problem], cap console)
-      }
+      files := read_files(folder, name, cap disk)!
       for source in files.texts {
         for found in found_in(source) {
           if found.name.lowercase().contains(wanted) {
@@ -77,10 +115,7 @@ pub fn command(
       }
     }
   }
-  if lines.len() == 0 {
-    return 1
-  }
-  shown(lines, options, cap console, cap process, cap terminal)
+  lines
 }
 
 /// The named definitions of a module's text, with the members of its sums
