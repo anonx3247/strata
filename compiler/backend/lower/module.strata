@@ -292,6 +292,7 @@ use stored.index.{
   name_of,
   integer_name,
   primitive_for_subject,
+  bounds_admit,
   conversion_for,
 }
 use stored.layout.{
@@ -4638,6 +4639,9 @@ fn impl_applies(
   candidate: ImplEntry,
   subject: Expression,
 ) -> Bool {
+  if !bounds_admit(index: l.index, candidate, subject) {
+    return false
+  }
   if !candidate.for_derives {
     return true
   }

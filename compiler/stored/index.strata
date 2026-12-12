@@ -626,7 +626,49 @@ pub fn type_name(index: Index, type_: Expression) -> String {
   }
 }
 
-/// The name of a primitive of an impl for `Signed[n]` or `Unsigned[n]` (`Add.Signed.add`, `.Unsigned.min`) with the type `subject` of its call in its place: `Add.s8.add`. Any other name is as written.
+/// Whether the bounds of an impl's type parameters admit `subject`: a bound naming a sum admits only its members.
+pub fn bounds_admit(
+  index: Index,
+  candidate: ImplEntry,
+  subject: Expression,
+) -> Bool {
+  match candidate.home.top.form {
+    Impl { type_parameters, .. } => type_parameters.all(parameter -> parameter.bounds.all(bound -> match bound.form {
+      Global { key } => in_named_sum(index, key, subject),
+      _ => true,
+    })),
+    _ => true,
+  }
+}
+
+/// Whether `subject` is one of the members of the sum named `key`, each member taken by its head (`Signed[_]` takes every `Signed[n]`); true when `key` names no sum (a contract's bound).
+fn in_named_sum(index: Index, key: Id, subject: Expression) -> Bool {
+  match sum_members(index, key) {
+    Some(members) => members.any(member -> head_key(member) == head_key(subject)
+      || match head_key(member) {
+        Some(inner) => sum_members(index, key: inner) is Some(_)
+          && in_named_sum(index, key: inner, subject),
+        None => false,
+      }),
+    None => true,
+  }
+}
+
+/// The members of the sum type named `key`, as written.
+fn sum_members(index: Index, key: Id) -> ([]Expression)? {
+  match entry_of(index, key) {
+    Some(TypeEntry { definition, .. }) => match definition.form {
+      TypeDefinition { value, .. } => match value.form {
+        SumType { members } => members,
+        _ => None,
+      },
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
+/// The name of a primitive of an impl for `Signed[n]`, `Unsigned[n]` or a `FixedWidth` type parameter (`Add.Signed.add`, `.Unsigned.min`, `Add..add`) with the type `subject` of its call in its place: `Add.s8.add`. Any other name is as written.
 pub fn primitive_for_subject(
   index: Index,
   written: String,
@@ -640,7 +682,7 @@ pub fn primitive_for_subject(
     return written
   }
   generic := parts.get(1) or ""
-  if generic != "Signed" && generic != "Unsigned" {
+  if generic != "Signed" && generic != "Unsigned" && generic != "" {
     return written
   }
   match integer_name(index, type_: subject) {
