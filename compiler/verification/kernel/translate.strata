@@ -124,7 +124,22 @@ use stored.index.{
   core_key,
 }
 use stored.layout.function_layouts
+use verification.kernel.core as kernel_terms
 use verification.kernel.core.{
+  Term,
+  Environment,
+  Pi,
+  Apply,
+  Inductive,
+  Constructor,
+  IntegerLiteral,
+  weak_head,
+  infer,
+  spine,
+  apply,
+  instantiate,
+  constructor_count,
+  field_count,
   Theorem,
   basis_of,
   check,
@@ -144,6 +159,8 @@ use verification.kernel.names.{
   NamedArm,
   Library,
   ProofError,
+  Exactly,
+  resolve,
   call,
   for_all,
   function_of,
@@ -2526,7 +2543,7 @@ fn value_inside(
             type_: arguments[0].value.type_,
           )!
           operands := values(mut t, mut f, arguments)!
-          fallback := inhabitant(type_: items[0])!
+          fallback := inhabitant(t, type_: items[0])!
           return call(
             function: "List.at_or",
             arguments: items + operands + [fallback],
@@ -3354,21 +3371,97 @@ fn is_list_put(
   arguments.len() == 3 && is_list_index(mut t, f, key, arguments, method: "set")
 }
 
-/// A value of a type, for an item read outside a list: integers, Booleans and lists only.
-fn inhabitant(type_: NamedTerm) -> NamedTerm ! ProofError {
-  match type_ {
-    Name(name) => if name == "Integer" {
-      return Number(0)
-    } else if name == "Bool" {
-      return Name("false")
-    },
-    Applied { function: Name(name), arguments } => if name == "List"
-      && arguments.len() == 1 {
-      return call(function: "empty", arguments)
-    },
-    _ => {},
+/// A closed value of a type the kernel can make: 0 for the integers; else the first constructor whose fields all have such a value (to a depth of 8), at the type's parameters.
+fn inhabitant(t: Translator, type_: NamedTerm) -> NamedTerm ! ProofError {
+  resolved := resolve(library: t.library, scope_: [], named: type_)!
+  made := inhabitant_term(
+    environment: t.library.environment,
+    type_: resolved,
+    depth: 8,
+  ) or {
+    return unsupported(
+      "an item of a list of a type of no value the kernel can make",
+    )
   }
-  unsupported("an item of a list of other than integers, Booleans or lists")
+  Exactly(made)
+}
+
+fn inhabitant_term(environment: Environment, type_: Term, depth: Int) -> Term? {
+  if depth <= 0 {
+    return None
+  }
+  reduced := weak_head(
+    environment,
+    term: type_,
+    fuel: DEFAULT_FUEL,
+  ) except error { return None }
+  if reduced is kernel_terms.Integer {
+    return IntegerLiteral(0)
+  }
+  (head, parameters) := spine(reduced)
+  inductive := match head {
+    Inductive(id) => id,
+    _ => {
+      return None
+    },
+  }
+  count := constructor_count(environment, id: inductive) except error {
+    return None
+  }
+  for index in 0..count {
+    fields := field_count(environment, id: inductive, index) except error {
+      return None
+    }
+    match constructed(
+      environment,
+      start: apply(
+        function: Constructor { inductive, index },
+        arguments: parameters,
+      ),
+      fields,
+      depth,
+    ) {
+      Some(made) => {
+        return made
+      },
+      None => {},
+    }
+  }
+  None
+}
+
+/// `start` applied to a value of each of its next `fields` arguments' types, when each has one.
+fn constructed(
+  environment: Environment,
+  start: Term,
+  fields: usize,
+  depth: Int,
+) -> Term? {
+  mut built := start
+  mut statement := infer(
+    environment,
+    context: [],
+    term: start,
+    fuel: DEFAULT_FUEL,
+  ) except error { return None }
+  for _ in 0..fields {
+    head_form := weak_head(
+      environment,
+      term: statement,
+      fuel: DEFAULT_FUEL,
+    ) except error { return None }
+    match head_form {
+      Pi { domain, body } => {
+        one := inhabitant_term(environment, type_: domain, depth: depth - 1)?
+        built = Apply { function: built, argument: one }
+        statement = instantiate(body, value: one, depth: 0)
+      },
+      _ => {
+        return None
+      },
+    }
+  }
+  built
 }
 
 fn note_changed(

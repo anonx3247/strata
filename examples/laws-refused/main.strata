@@ -280,3 +280,13 @@ fn dict_table() -> Dict[String, Int] {
 law dict_table_wrong()
   holds dict_table().get("a") == Some(1)
   by simplify
+
+type Limit = { most: Int }
+
+fn second_most(_limits: []Limit) -> Int {
+  _limits[1].most
+}
+
+law second_most_wrong()
+  holds second_most([Limit { most: 3 }, Limit { most: 7 }]) == 3
+  by simplify
