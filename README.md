@@ -68,7 +68,7 @@ hello, world
 
 # Working on Strata
 
-Everything here is written in Strata, as canonical text in `NAME.strata` module files (SPEC.md 2.10); the compiler builds itself. The folders: `compiler/` (the `strata` command), `core/`, `std/`, `runtime/` (the C runtime), `examples/`, `elaborate_samples/`, `kernel-check/`, `tools/`. `old/std/` holds the previous implementation's std as text, for porting; `docs/`, `site/` and `editors/` still describe the previous implementation.
+Everything here is written in Strata, as canonical text in `NAME.strata` module files (SPEC.md 2.10); the compiler builds itself. The folders: `compiler/` (the `strata` command), `core/`, `std/`, `runtime/` (the C runtime), `examples/`, `elaborate_samples/`, `kernel-check/`, `tools/`. `old/std/` holds the previous implementation's std as text, for porting; `docs/` and `site/` still describe the previous implementation; `editors/` holds the tree-sitter grammar, its Helix setup and the VS Code extension.
 
 ### Build and check
 

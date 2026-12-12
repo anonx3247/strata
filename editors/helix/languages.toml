@@ -6,7 +6,7 @@
 [[language]]
 name = "strata"
 scope = "source.strata"
-file-types = ["st"]
+file-types = ["strata"]
 comment-token = "//"
 indent = { tab-width = 2, unit = "  " }
 roots = ["strata.toml"]

@@ -2,28 +2,28 @@
 ; by where it is defined.
 
 [
-  (function_declaration)
+  (function_definition)
   (lambda_expression)
   (block)
   (match_arm)
   (for_statement)
-  (comptime_for_statement)
   (list_comprehension)
-  (law_declaration)
+  (law_definition)
+  (test_definition)
 ] @local.scope
 
 (parameter name: (identifier) @local.definition)
-(lambda_parameter name: (identifier) @local.definition)
+(lambda_parameter (identifier) @local.definition)
 (lambda_expression parameters: (identifier) @local.definition)
 (binding pattern: (identifier) @local.definition)
-(let_declaration pattern: (identifier) @local.definition)
-(variable_declaration name: (identifier) @local.definition)
+(typed_binding name: (identifier) @local.definition)
+(mutable_pattern (identifier) @local.definition)
 (tuple_pattern (identifier) @local.definition)
 (list_pattern (identifier) @local.definition)
 (rest_pattern (identifier) @local.definition)
-(field_pattern pattern: (identifier) @local.definition)
+(field_pattern (identifier) @local.definition)
 (constructor_pattern (identifier) @local.definition)
 (for_statement pattern: (identifier) @local.definition)
-(for_clause pattern: (identifier) @local.definition)
+(for_clause (identifier) @local.definition)
 
 (identifier) @local.reference

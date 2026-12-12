@@ -1,13 +1,16 @@
 ; Helix indents: one level inside brackets.
 [
   (block)
-  (record_body)
-  (record_fields)
+  (proof_block)
+  (record_type)
+  (record_expression)
   (record_pattern)
-  (trait_body)
+  (contract_body)
   (impl_body)
   (match_expression)
   (select_expression)
+  (race_expression)
+  (handler_arms)
   (arguments)
   (parameters)
   (list_expression)
@@ -16,7 +19,7 @@
   (set_expression)
   (tuple_expression)
   (type_arguments)
-  (union_body)
+  (sum_definition)
 ] @indent
 
 [

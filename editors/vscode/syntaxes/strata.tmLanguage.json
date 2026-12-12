@@ -3,7 +3,7 @@
   "name": "Strata",
   "scopeName": "source.strata",
   "fileTypes": [
-    "st"
+    "strata"
   ],
   "patterns": [
     {
@@ -44,8 +44,8 @@
           }
         },
         {
-          "comment": "type / trait / mock / capability Name",
-          "match": "\\b(type|trait|mock|capability)\\s+(\\p{Lu}[\\p{L}\\p{N}_]*)",
+          "comment": "type / contract / mock Name",
+          "match": "\\b(type|contract|mock)\\s+(\\p{Lu}[\\p{L}\\p{N}_]*)",
           "captures": {
             "1": {
               "name": "keyword.declaration.type.strata"
@@ -57,7 +57,7 @@
         },
         {
           "comment": "law name",
-          "match": "\\b(law)\\s+([\\p{Ll}_][\\p{L}\\p{N}_]*)",
+          "match": "\\b(law|lemma)\\s+([\\p{Ll}_][\\p{L}\\p{N}_]*)",
           "captures": {
             "1": {
               "name": "keyword.declaration.strata"
@@ -69,7 +69,7 @@
         },
         {
           "comment": "test \"name\"",
-          "match": "^\\s*(test)(?=\\s+\")",
+          "match": "\\b(test|example)\\b",
           "captures": {
             "1": {
               "name": "keyword.declaration.strata"
@@ -78,7 +78,7 @@
         },
         {
           "comment": "use / from ... use",
-          "match": "\\b(from|use)\\s+([\\p{L}_][\\p{L}\\p{N}_.]*)",
+          "match": "\\b(use)\\s+([\\p{L}_][\\p{L}\\p{N}_.]*)",
           "captures": {
             "1": {
               "name": "keyword.control.import.strata"
@@ -94,6 +94,9 @@
       "patterns": [
         {
           "include": "#comments"
+        },
+        {
+          "include": "#raw-strings"
         },
         {
           "include": "#fstrings"
@@ -130,23 +133,23 @@
         },
         {
           "name": "keyword.control.flow.strata",
-          "match": "\\b(return|except|or)\\b"
+          "match": "\\b(return|except|or|defer)\\b"
         },
         {
           "name": "keyword.control.task.strata",
-          "match": "\\b(spawn|await|scope|supervised\\s+spawn|select(?=\\s*\\{)|race(?=\\s*\\{))\\b"
+          "match": "\\b(spawn|await|scope|supervised|select|race|arena|frozen)\\b"
         },
         {
           "name": "keyword.other.contract.strata",
-          "match": "\\b(requires|ensures|terminates|noalloc|blocking|decreases|where|invariant|assert)\\b|\\bby\\b(?=\\s*[\\w{])|\\bcalc\\b(?=\\s*\\{)|\\blemma\\b(?=\\s+\\w)|\\bold\\b(?=\\s*[\\w(\\[\"])|\\bmodel\\b(?=\\s+\\w+\\s*[:=])|\\bassumed\\b(?=\\s+(requires|ensures|invariant)\\b)"
+          "match": "\\b(requires|ensures|holds|decreases|where|invariant|assumed|by|old|ghost|assert|dbg|assume|calc|simplify|once|unfold|witness|arithmetic|nonlinear|bits|compute|auto)\\b"
         },
         {
           "name": "storage.modifier.strata",
-          "match": "\\b(pub|mut|comptime|distinct|derived)\\b"
+          "match": "\\b(pub|mut|cap|move|distinct|derived|blocking|pure|integration)\\b"
         },
         {
           "name": "keyword.declaration.strata",
-          "match": "\\b(fn|type|trait|impl|derive|derivable|capability|extern|builtin|static|thread|mock|law|test|let|is|as|use|from)\\b|\\bshared\\b(?=\\s+trait\\b)"
+          "match": "\\b(fn|type|contract|impl|derive|extern|mock|law|lemma|test|example|prints|let|global|with|is|as|use)\\b"
         },
         {
           "name": "constant.language.boolean.strata",
@@ -197,7 +200,7 @@
       "patterns": [
         {
           "name": "support.type.builtin.strata",
-          "match": "\\b(Int|Float|Bool|String|Unit|List|Set|Dict|Option|Result|Self|[IU](8|16|32|64))\\b"
+          "match": "\\b(Int|Natural|Real|Bool|String|List|Set|Dict|Option|Result|Array|Tuple|Self|[su](?:12[0-8]|1[01][0-9]|[1-9][0-9]?)|usize|f16|f32|f64|bf16)\\b"
         },
         {
           "name": "entity.name.type.strata",
@@ -209,11 +212,11 @@
       "patterns": [
         {
           "name": "constant.numeric.float.strata",
-          "match": "\\b\\d[\\d_]*\\.\\d[\\d_]*\\b"
+          "match": "\\b\\d[\\d_]*(?:\\.\\d[\\d_]*(?:[eE][+-]?\\d+)?|[eE][+-]?\\d+)\\b"
         },
         {
           "name": "constant.numeric.integer.strata",
-          "match": "\\b\\d[\\d_]*\\b"
+          "match": "\\b(?:0x[\\da-fA-F][\\da-fA-F_]*|0b[01][01_]*|\\d[\\d_]*)\\b"
         }
       ]
     },
@@ -233,7 +236,7 @@
         },
         {
           "name": "keyword.operator.strata",
-          "match": "==|!=|<=|>=|&&|\\|\\||!!|\\.\\.=?|<<|>>|[+\\-*/%<>!?&|^]"
+          "match": "<=>|==>|\\|>|\\*\\*|\\.\\.\\.|==|!=|<=|>=|&&|\\|\\||\\.\\.=?|<<|>>|[+\\-*/%<>!?&|^]"
         }
       ]
     },
@@ -261,7 +264,7 @@
         },
         {
           "name": "constant.character.escape.strata",
-          "match": "\\{\\{|\\}\\}"
+          "match": "\\\\[{}]"
         },
         {
           "name": "meta.embedded.interpolation.strata",
@@ -279,10 +282,6 @@
           },
           "patterns": [
             {
-              "name": "storage.modifier.format.strata",
-              "match": ":[^}\"(){}\\[\\]]*(?=\\})"
-            },
-            {
               "include": "#expressions"
             }
           ]
@@ -291,12 +290,15 @@
     },
     "builtin-types": {
       "name": "support.type.builtin.strata",
-      "match": "\\b(Int|Float|Bool|String|Unit|List|Set|Dict|Option|Result|Self|[IU](8|16|32|64))\\b"
+      "match": "\\b(Int|Natural|Real|Bool|String|List|Set|Dict|Option|Result|Array|Tuple|Self|[su](?:12[0-8]|1[01][0-9]|[1-9][0-9]?)|usize|f16|f32|f64|bf16)\\b"
     },
     "expression-parts": {
       "patterns": [
         {
           "include": "#comments"
+        },
+        {
+          "include": "#raw-strings"
         },
         {
           "include": "#fstrings"
@@ -324,7 +326,7 @@
         },
         {
           "name": "variable.language.strata",
-          "match": "\\b(self|it|result)\\b"
+          "match": "\\b(self|it)\\b"
         },
         {
           "name": "variable.other.member.strata",
@@ -351,7 +353,7 @@
     },
     "named-record": {
       "comment": "a record literal or pattern with its type: `Point { x, y: 2, .. }`",
-      "begin": "(?<!->\\s)(?<!impl\\s)(?<!for\\s)(?<!trait\\s)(?<!type\\s)\\b(\\p{Lu}[\\p{L}\\p{N}_]*)\\s*(\\{)",
+      "begin": "(?<!->\\s)(?<!impl\\s)(?<!for\\s)(?<!contract\\s)(?<!type\\s)\\b(\\p{Lu}[\\p{L}\\p{N}_]*)\\s*(\\{)",
       "beginCaptures": {
         "1": {
           "name": "entity.name.function.constructor.strata"
@@ -420,6 +422,11 @@
           "include": "#expression-parts"
         }
       ]
+    },
+    "raw-strings": {
+      "name": "string.quoted.raw.strata",
+      "begin": "\\br\"",
+      "end": "\""
     }
   }
 }
