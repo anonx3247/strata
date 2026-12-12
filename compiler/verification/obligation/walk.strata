@@ -198,6 +198,8 @@ pub type Walk = {
   pub relied_on: []String,
   pub first_of_definition: Int,
   pub made_unknowns: Int,
+  /// What a read of an unknown gave, by the unknown's term and what was read of it (a field, its word): an unknown stands for one value, so a second read is the first.
+  pub read_once: Dict[String, Int],
   /// The range of each unknown of a machine integer type made in the definition being walked: a fact of every obligation, for a value of such a type is in its range.
   pub unknown_ranges: [](Int, Fact),
   /// The methods the impls give for each trait method, by the trait's key and the method's name; filled when first asked.
@@ -324,6 +326,7 @@ pub fn start_walk(packages: []Package, hashing: Bool) -> Walk {
     relied_on: [],
     first_of_definition: 0,
     made_unknowns: 0,
+    read_once: Dict {},
     unknown_ranges: [],
     impl_methods: Dict {},
     impl_methods_listed: false,
@@ -2321,6 +2324,37 @@ fn eval_call(
           return result
         },
         None => (),
+      }
+      if primitive == "word_of"
+        && values.len() == 1
+        && stands_for_one_value(walk, term: values[0]) {
+        read := f"{values[0]} word"
+        match walk.read_once.get(read) {
+          Some(word) => {
+            return word
+          },
+          None => {
+            word := result_unknown(
+              mut walk,
+              frame,
+              expression,
+              node,
+              role: "result of word_of",
+            )
+            match expression.type_ {
+              Some(declared) => take_type_facts(
+                mut walk,
+                mut frame,
+                type_: declared,
+                start: None,
+                value: word,
+              ),
+              None => (),
+            }
+            mut walk.read_once.insert(key: read, value: word)
+            return word
+          },
+        }
       }
       if (primitive == "word_of" || primitive == "value_of")
         && values.len() == 1 {
@@ -4785,7 +4819,7 @@ fn list_field(
     None => false,
   }
   if !is_list {
-    return unread(mut walk, frame, expression, node, role: "field")
+    return field_of_unread(mut walk, mut frame, field, whole, expression, node)
   }
   if machine_integer_of(walk, expression) is Some(_) {
     _ := list_buffer(mut walk, mut frame, record, whole)
@@ -4799,6 +4833,51 @@ fn list_field(
     )
   }
   list_buffer(mut walk, mut frame, record, whole)
+}
+
+/// A field of a value the logic gives no fields: an unknown, the same one at each read of one unknown value, with the facts of the field's type without its refinements (PROVER_GAPS.md 30).
+fn field_of_unread(
+  mut walk: Walk,
+  mut frame: Frame,
+  field: Id,
+  whole: Int,
+  expression: Expression,
+  node: usize?,
+) -> Int {
+  if !stands_for_one_value(walk, term: whole) {
+    return unread(mut walk, frame, expression, node, role: "field")
+  }
+  read := f"{whole} field {field.module_id}.{field.id}"
+  match walk.read_once.get(read) {
+    Some(before) => {
+      return before
+    },
+    None => (),
+  }
+  value := unread(mut walk, frame, expression, node, role: "field")
+  mut walk.read_once.insert(key: read, value)
+  match expression.type_ {
+    Some(declared) => take_type_facts(
+      mut walk,
+      mut frame,
+      type_: unrefined(declared),
+      start: None,
+      value,
+    ),
+    None => (),
+  }
+  value
+}
+
+/// Whether a term is an unknown: it stands for one value of the run, where a term made of others may be made again as another value with the same parts.
+fn stands_for_one_value(walk: Walk, term: Int) -> Bool {
+  if !smt_terms.has_term(terms: walk.logic.terms, id: term) {
+    return false
+  }
+  match walk.logic.terms.nodes[term].form {
+    smt_terms.Unknown { .. } => true,
+    _ => false,
+  }
 }
 
 /// A field every member of a sum has (SPEC.md 3.4, `with`): the field of the member the value is made by. The unknown of its node when a member lacks the field.
@@ -5634,6 +5713,7 @@ pub fn walk_function(mut walk: Walk, placed: Placed) {
   walk.yes = boolean(terms: mut fresh_terms, value: true)
   walk.no = boolean(terms: mut fresh_terms, value: false)
   walk.logic.terms = fresh_terms
+  walk.read_once = Dict {}
   walk.items = Dict {}
   walk.self_calls = []
   walk.stated = []
