@@ -116,6 +116,7 @@ fn build_through_llvm(
     libraries: linked_libraries(settings),
     release,
     debug: options.flags.contains("--debug"),
+    emits_llvm: options.flags.contains("--emit-llvm"),
     cap disk,
     cap process,
   ) {

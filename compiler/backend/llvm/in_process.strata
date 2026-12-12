@@ -11,6 +11,8 @@ extern c "LLVMInitializeAArch64TargetMC" fn initialize_target_machine_code()
 
 extern c "LLVMInitializeAArch64AsmPrinter" fn initialize_assembly_printer()
 
+extern c "LLVMInitializeAArch64AsmParser" fn initialize_assembly_parser()
+
 extern c "LLVMCreateMessage" fn created_message(_text: CString) -> Ptr
 
 extern c "LLVMParseCommandLineOptions" fn parse_command_line_options(
@@ -139,12 +141,40 @@ extern c "LLVMTargetMachineEmitToFile" fn emit_to_file(
   mut message: Ptr,
 ) -> s32
 
-/// LLVM's targets and its options as `opt` is given them (`-inline-threshold`), set once per process, before any `object_in_process`.
+extern c "LLVMGetVersion" fn get_version(mut major, minor, patch: u32)
+
+/// The version of the LLVM the compiler is linked with: `23.1.0`.
+pub fn llvm_version() -> String {
+  mut major: u32 = 0
+  mut minor: u32 = 0
+  mut patch: u32 = 0
+  get_version(mut major, mut minor, mut patch)
+  f"{major}.{minor}.{patch}"
+}
+
+extern c "LLVMPrintModuleToFile" fn print_module_to_file(
+  module: Ptr,
+  path: CString,
+  mut message: Ptr,
+) -> s32
+
+/// Writes `module` as LLVM IR text to `path`; a problem, or "".
+pub fn module_written(module: LlvmModule, path: String) -> String {
+  mut message := null_pointer()
+  if print_module_to_file(module: module.pointer, path, mut message) != 0 {
+    path + ": " + taken_message(message)
+  } else {
+    ""
+  }
+}
+
+/// LLVM's targets (with the assembly parser, for the inline assembly of the runtime's bitcode) and its options as `opt` is given them (`-inline-threshold`), set once per process, before any `object_in_process`.
 pub fn prepare_in_process(inline_limit: Int) {
   initialize_target_info()
   initialize_target()
   initialize_target_machine_code()
   initialize_assembly_printer()
+  initialize_assembly_parser()
   arguments := [
     created_message("strata"),
     created_message(f"-inline-threshold={inline_limit}"),

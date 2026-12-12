@@ -13,7 +13,7 @@
 #     runtime/                 the C runtime's source, and it compiled for
 #                              macOS 13 on: runtime.o (an object, for builds)
 #                              and runtime.bc (bitcode, for --release builds)
-#     llvm/bin/                LLVM's opt, llc, llvm-link and lld (ld64.lld),
+#     llvm/bin/                LLVM's lld (ld64.lld),
 #     llvm/lib/                with the libraries they load (libLLVM, lld's,
 #                              z3's, zstd's), found through @rpath
 #     sdk/usr/lib/             the SDK's stubs of its libraries (libSystem,
@@ -76,13 +76,17 @@ done
 cp runtime/*.c "$HOME_DIR/runtime/"
 ls runtime/*.h > /dev/null 2>&1 && cp runtime/*.h "$HOME_DIR/runtime/"
 
-step "LLVM's tools, with their libraries"
+step "LLVM's linker and library, with their libraries"
 LLVM=${LLVM:-$(brew --prefix llvm)}
 LLD=${LLD:-$(brew --prefix lld)}
-for tool in "$LLVM/bin/opt" "$LLVM/bin/llc" "$LLVM/bin/llvm-link" "$LLD/bin/lld"; do
+for tool in "$LLD/bin/lld"; do
   cp "$(readlink -f "$tool")" "$HOME_DIR/llvm/bin/$(basename "$tool")"
 done
 ln -s lld "$HOME_DIR/llvm/bin/ld64.lld"
+# the compiler's libLLVM, whose own libraries the closure below adds
+library=$(readlink -f "$LLVM/lib/libLLVM.dylib")
+cp "$library" "$HOME_DIR/llvm/lib/$(basename "$library")"
+chmod 644 "$HOME_DIR/llvm/lib/$(basename "$library")"
 # (`outside FILE`: the libraries FILE loads that a Mac doesn't have, by path)
 outside() { otool -L "$1" | tail -n +2 | awk '{print $1}' | grep -v -E '^(/usr/lib/|/System/|@rpath/)' || true; }
 # (`needs FILE`: the libraries FILE loads by @rpath)
@@ -92,7 +96,7 @@ needs() { otool -L "$1" | tail -n +2 | awk '{print $1}' | sed -n 's|^@rpath/||p'
 added=1
 while [ "$added" = 1 ]; do
   added=0
-  for file in "$HOME_DIR"/llvm/bin/opt "$HOME_DIR"/llvm/bin/llc "$HOME_DIR"/llvm/bin/llvm-link "$HOME_DIR"/llvm/bin/lld "$HOME_DIR"/llvm/lib/*.dylib; do
+  for file in "$HOME_DIR"/llvm/bin/lld "$HOME_DIR"/llvm/lib/*.dylib; do
     [ -f "$file" ] || continue
     for library in $(outside "$file") $(needs "$file" | while read -r name; do
         for folder in "$LLVM/lib" "$LLD/lib"; do [ -e "$folder/$name" ] && echo "$folder/$name" && break; done
@@ -108,7 +112,7 @@ done
 [ -e "$HOME_DIR/llvm/lib/$(basename "$(readlink -f "$LLVM/lib/libLLVM.dylib")")" ] || { echo "release: the compiler's libLLVM is not shipped" >&2; exit 1; }
 # each loads the others by @rpath: the tools from ../lib, the libraries from
 # their own folder; Homebrew's paths and rpaths removed
-for file in "$HOME_DIR"/llvm/bin/opt "$HOME_DIR"/llvm/bin/llc "$HOME_DIR"/llvm/bin/llvm-link "$HOME_DIR"/llvm/bin/lld "$HOME_DIR"/llvm/lib/*.dylib; do
+for file in "$HOME_DIR"/llvm/bin/lld "$HOME_DIR"/llvm/lib/*.dylib; do
   chmod u+w "$file"
   for library in $(outside "$file"); do
     install_name_tool -change "$library" "@rpath/$(basename "$library")" "$file" 2>/dev/null
@@ -164,10 +168,9 @@ done
 home=$(cd "$(dirname "$self")/../lib/strata" && pwd)
 STRATA_HOME=${STRATA_HOME:-$home}
 STRATA_Z3=${STRATA_Z3:-$home/z3}
-STRATA_OPT=${STRATA_OPT:-$home/llvm/bin/opt}
 STRATA_LD=${STRATA_LD:-$home/llvm/bin/ld64.lld}
 STRATA_SYSROOT=${STRATA_SYSROOT:-$home/sdk}
-export STRATA_HOME STRATA_Z3 STRATA_OPT STRATA_LD STRATA_SYSROOT
+export STRATA_HOME STRATA_Z3 STRATA_LD STRATA_SYSROOT
 exec "$home/strata" "$@"
 SCRIPT
 chmod 755 "$ROOT/bin/strata"

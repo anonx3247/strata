@@ -1,10 +1,10 @@
-//! Linking: a program's LLVM IR text run through the passes that are always on, then made an executable with the C runtime by `clang`.
+//! Linking: a program's LLVM modules built and compiled in process (`module_object`), then made an executable with the C runtime.
 
 use std.fs.Files
 use std.process.Process
 use bytes.sha256.hexadecimal
 use bytes.word_hash.{bytes_hash, text_hash}
-use backend.llvm.in_process.{prepare_in_process, CodeGeneration}
+use backend.llvm.in_process.{prepare_in_process, CodeGeneration, llvm_version}
 use backend.llvm.builder.{BuildPlan, module_plan, module_object}
 
 /// The passes every build runs (SPEC.md 14.5, no `-O` levels): locals in registers (SROA, `mem2reg`), one peephole pass (`instcombine`), and inlining of functions under a size limit. Everything else LLVM could do is left to suggestions.
@@ -12,16 +12,12 @@ fn always_on_passes() -> String {
   "function(sroa,mem2reg,instcombine<no-verify-fixpoint>),cgscc(inline)"
 }
 
-/// The tools a release build runs, by their versions: the first line of `opt --version`'s LLVM line, of `clang --version` for the `clang` beside `opt` and the system's, and the SDK's version `xcrun` gives; "?" for one that does not answer.
+/// The tools a release build runs, by their versions: the LLVM the compiler is linked with, the first line of `clang --version` for LLVM's `clang` (`llvm_clang`) and the system's, and the SDK's version `xcrun` gives; "?" for one that does not answer.
 pub fn toolchain(cap process: Process) -> String {
-  opt := process.variable("STRATA_OPT") or "/opt/homebrew/opt/llvm/bin/opt"
-  llvm := first_line_holding(
-    output: answer(program: opt, arguments: ["--version"], cap process),
-    word: "LLVM version",
-  )
+  llvm := "LLVM version " + llvm_version()
   release_clang := first_line_holding(
     output: answer(
-      program: beside(program: opt, name: "clang"),
+      program: llvm_clang(cap process),
       arguments: ["--version"],
       cap process,
     ),
@@ -37,6 +33,11 @@ pub fn toolchain(cap process: Process) -> String {
     cap process,
   ).trimmed()
   f"{llvm}; {release_clang}; {system_clang}; SDK {sdk}"
+}
+
+/// LLVM's own `clang`, which compiles the runtime to bitcode of the LLVM the compiler is linked with: `$STRATA_CLANG`, else Homebrew's.
+fn llvm_clang(cap process: Process) -> String {
+  process.variable("STRATA_CLANG") or "/opt/homebrew/opt/llvm/bin/clang"
 }
 
 /// What a program prints on standard output, or "?" when it fails.
@@ -70,25 +71,25 @@ fn inline_limit() -> Int {
   25
 }
 
-/// Compiles the LLVM modules at `llvm_paths` with the runtime's C source at `runtime_path` into the executable `output`, with frame pointers kept: the runtime reads a parked task's calls from them. Each module goes through `always_on_passes` with LLVM's `opt` (`$STRATA_OPT`, else Homebrew's), as bitcode to the `llc` beside that `opt`, which compiles it to an object (`llc_options`), the modules at the same time (`object_of`): the IR `opt` writes is of its LLVM, which the system's `clang` may not read; `clang` compiles the runtime (`runtime_object`) and links, under `linked_name` in `linking_folder`, then renamed to `output`. With `release`, the modules and the runtime are one object (`whole_program_object`) and the linker drops what nothing reaches. `task_stack` is the size in bytes of a task's stack that the program's strata.toml gives, or 0: the runtime is compiled with it as its own (SPEC.md 9.10). `libraries` are linked too, each as `-l` (SPEC.md 11.2).
+/// Builds the modules of `plan` and compiles them in process, at the same time, to the objects `llvm_paths` with `.o` (`module_object`), with frame pointers kept: the runtime reads a parked task's calls from them; `optimized_last`: the last is core's page allocator alone, compiled with LLVM's `default<O2>` passes and `-O2` code generation. `clang` compiles the runtime (`runtime_object`) and links, under `linked_name` in `linking_folder`, then renamed to `output`. With `emits_llvm`, each module is written as IR text to its path in `llvm_paths` once built, before the passes. With `release`, the module and the runtime's bitcode are one object (`whole_program_passes`) and the linker drops what nothing reaches. `task_stack` is the size in bytes of a task's stack that the program's strata.toml gives, or 0: the runtime is compiled with it as its own (SPEC.md 9.10). `libraries` are linked too, each as `-l` (SPEC.md 11.2).
 pub fn link(
   llvm_paths: []String,
-  plan: BuildPlan? = None,
+  plan: BuildPlan,
   optimized_last: Bool = false,
   runtime_path, output: String,
   task_stack: Int = 0,
   libraries: []String = [],
   release: Bool = false,
+  emits_llvm: Bool = false,
   cap disk: Files,
   cap process: Process,
 ) -> () ! String {
-  opt := process.variable("STRATA_OPT") or "/opt/homebrew/opt/llvm/bin/opt"
   runtime := match runtime_object(
     runtime_path,
     output,
     task_stack,
     bitcode_with: if release {
-      beside(program: opt, name: "clang")
+      llvm_clang(cap process)
     } else {
       None
     },
@@ -99,26 +100,20 @@ pub fn link(
     Err(problem) => return problem,
   }
   mut objects: []String = []
-  if plan is Some(_) {
-    prepare_in_process(inline_limit: inline_limit())
-  }
+  prepare_in_process(inline_limit: inline_limit())
   if release {
-    problem := match plan {
-      Some(built) => module_object(
-        part: module_plan(plan: built, position: 0),
-        bitcode_path: runtime,
-        object_path: output + ".whole.o",
-        passes: whole_program_passes(),
-        generation: CodeGeneration { level: 1, fast_selection: true },
-      ),
-      None => whole_program_object(
-        opt,
-        llvm_paths,
-        runtime,
-        output,
-        cap process,
-      ),
-    }
+    problem := module_object(
+      part: module_plan(plan, position: 0),
+      bitcode_path: runtime,
+      object_path: output + ".whole.o",
+      passes: whole_program_passes(),
+      generation: CodeGeneration { level: 1, fast_selection: true },
+      dump_path: if emits_llvm {
+        output + ".ll"
+      } else {
+        ""
+      },
+    )
     if problem != "" {
       return problem
     }
@@ -137,28 +132,26 @@ pub fn link(
         } else {
           always_on_passes()
         }
-        match plan {
-          Some(built) => {
-            part := module_plan(plan: built, position: at)
-            mut handles.push(spawn module_object(
-              part,
-              bitcode_path: "",
-              object_path: path + ".o",
-              passes,
-              generation: CodeGeneration {
-                level: if optimized {
-                  2
-                } else {
-                  1
-                },
-                fast_selection: !optimized,
-              },
-            ))
+        part := module_plan(plan, position: at)
+        mut handles.push(spawn module_object(
+          part,
+          bitcode_path: "",
+          object_path: path + ".o",
+          passes,
+          generation: CodeGeneration {
+            level: if optimized {
+              2
+            } else {
+              1
+            },
+            fast_selection: !optimized,
           },
-          None => mut handles.push(
-            spawn object_of(opt, llvm_path: path, optimized, cap process),
-          ),
-        }
+          dump_path: if emits_llvm {
+            path
+          } else {
+            ""
+          },
+        ))
         at += 1
       }
       await handles
@@ -259,109 +252,6 @@ fn linking_folder(_output: String) -> String {
 /// The passes of a release build over the whole program, the runtime in it (SPEC.md 14.5, link-time optimisation): `always_on_passes`, then the unused dropped. No symbol is made internal: the runtime names a call by its routine's symbol (`dladdr`), which sees only global ones.
 fn whole_program_passes() -> String {
   always_on_passes() + ",globaldce"
-}
-
-/// A release build's one object, `output.whole.o`: the LLVM modules at `llvm_paths` and the runtime's bitcode at `runtime` joined by the `llvm-link` beside `opt`, through `whole_program_passes`, compiled by `llc` as `object_of` does; a problem, or "".
-fn whole_program_object(
-  opt: String,
-  llvm_paths: []String,
-  runtime, output: String,
-  cap process: Process,
-) -> String {
-  joined := output + ".whole.bc"
-  passed := output + ".whole.passed.bc"
-  steps := [
-    [beside(program: opt, name: "llvm-link")]
-      + llvm_paths
-      + [runtime, "-o", joined],
-    [
-      opt,
-      "-disable-verify",
-      "-passes=" + whole_program_passes(),
-      f"-inline-threshold={inline_limit()}",
-      "-o",
-      passed,
-      joined,
-    ],
-    [beside(program: opt, name: "llc")]
-      + llc_options()
-      + ["-o", output + ".whole.o", passed],
-  ]
-  for step in steps {
-    program := step.first() or ""
-    match process.run(program, arguments: step.drop(1), input: "") {
-      Ok(finished) => if finished.code != 0 {
-        return program + ": " + finished.errors
-      } else {},
-      Err(problem) => return program + ": " + problem.message,
-    }
-  }
-  ""
-}
-
-/// `llc_options` with code generation optimizing (`-O2`), for the part that holds core's page allocator alone (which `opt` also runs through its `default<O2>` passes): every block of a program goes through it.
-fn optimized_llc_options() -> []String {
-  ["-O2", "--frame-pointer=all", "--relocation-model=pic", "-filetype=obj"]
-}
-
-/// What `llc` is given for every object but the allocator's (`optimized_llc_options`): code generation at `-O1` (its register allocator and machine passes) with LLVM's fast instruction selector, frame pointers kept, position-independent code, an object file.
-fn llc_options() -> []String {
-  [
-    "-O1",
-    "-global-isel=0",
-    "-fast-isel",
-    "--frame-pointer=all",
-    "--relocation-model=pic",
-    "-filetype=obj",
-  ]
-}
-
-/// The LLVM module at `llvm_path` through `always_on_passes` with `opt` (`default<O2>` when `optimized`), as `llvm_path.bc`, unverified (`llc` verifies the module it reads), then compiled by the `llc` beside `opt` to the object `llvm_path.o` with `llc_options` (`optimized_llc_options` when `optimized`); a problem, or "".
-fn object_of(
-  opt, llvm_path: String,
-  optimized: Bool = false,
-  cap process: Process,
-) -> String {
-  passed := llvm_path + ".bc"
-  match process.run(
-    program: opt,
-    arguments: [
-      "-disable-verify",
-      "-passes="
-        + if optimized {
-          "default<O2>"
-        } else {
-          always_on_passes()
-        },
-      f"-inline-threshold={inline_limit()}",
-      "-o",
-      passed,
-      llvm_path,
-    ],
-    input: "",
-  ) {
-    Ok(finished) => if finished.code != 0 {
-      return "opt: " + finished.errors
-    },
-    Err(problem) => return "opt: " + problem.message,
-  }
-  match process.run(
-    program: beside(program: opt, name: "llc"),
-    arguments: if optimized {
-      optimized_llc_options()
-    } else {
-      llc_options()
-    }
-      + ["-o", llvm_path + ".o", passed],
-    input: "",
-  ) {
-    Ok(finished) => if finished.code != 0 {
-      "llc: " + finished.errors
-    } else {
-      ""
-    },
-    Err(problem) => "llc: " + problem.message,
-  }
 }
 
 /// The program `name` in the folder of the program `program`, or `name` alone when `program` names no folder.

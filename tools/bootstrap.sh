@@ -45,12 +45,13 @@ step() {
   fi
 }
 
-# build COMPILER FOLDER: the compiler builds compiler through LLVM
-# into FOLDER/strata, beside its LLVM text FOLDER/strata.ll. `--backend llvm` is
-# for older seeds, which built through the lab by default.
+# build COMPILER FOLDER [RUNTIME] [FLAG]: the compiler builds compiler through
+# LLVM into FOLDER/strata, beside its LLVM text FOLDER/strata.ll (written by a
+# seed from before the builder, else asked for with FLAG `--emit-llvm`).
+# `--backend llvm` is for older seeds, which built through the lab by default.
 build() {
   run "$cap" 900 "$1" build "$source" --core "$root/core" --std "$root/std" \
-    --backend llvm --runtime "${3:-$root/runtime/runtime.c}" -o "$2/strata"
+    --backend llvm --runtime "${3:-$root/runtime/runtime.c}" ${4:+"$4"} -o "$2/strata"
 }
 
 if [ ! -x "$seed" ]; then
@@ -59,11 +60,11 @@ if [ ! -x "$seed" ]; then
 fi
 # a seed older than core.pages' C names (strata_allocate in Strata) links stage 1 with the runtime of its time: STRATA_SEED_RUNTIME, its runtime.c
 step "the seed builds stage 1" build "$seed" "$target/stage1" "${STRATA_SEED_RUNTIME:-}"
-step "stage 1 builds stage 2" build "$target/stage1/strata" "$target"
+step "stage 1 builds stage 2" build "$target/stage1/strata" "$target" "" --emit-llvm
 if cmp -s "$target/stage1/strata.ll" "$target/strata.ll"; then
   echo "the fixed point holds: stages 1 and 2 give the same LLVM text ($(wc -c < "$target/strata.ll" | tr -d ' ') bytes)"
 else
-  step "stage 2 builds stage 3" build "$target/strata" "$target/stage3"
+  step "stage 2 builds stage 3" build "$target/strata" "$target/stage3" "" --emit-llvm
   if cmp -s "$target/strata.ll" "$target/stage3/strata.ll"; then
     echo "the fixed point holds: stages 2 and 3 give the same LLVM text (the seed's differed)"
   else

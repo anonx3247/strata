@@ -24,11 +24,10 @@ use backend.mir.CountedWord
 use backend.mir.parts.routine_counts_spread
 use backend.mir.control.simplified_routine
 use parallel.spread.spread
-use backend.llvm.text.llvm_modules
 use backend.llvm.builder.build_plan
 use backend.llvm.link.link
 
-/// Builds the program of `packages` (core first, the program's own package last) as the executable `output`, beside its LLVM IR `output.ll`. `runtime_path` is the C runtime's source; `task_stack` the size of a task's stack that the program's strata.toml gives, or 0; `checks_invariants` checks each loop invariant not proven at run time; `checks_mir` checks the lowered program is well formed (a check of the compiler, for its tests); `libraries` the C libraries to link, `sqlite3` for `-lsqlite3`; `release` links it as one optimised whole (SPEC.md 14.5); `debug` keeps the `dbg` statements (SPEC.md 2.8). Else the problems, as messages.
+/// Builds the program of `packages` (core first, the program's own package last) as the executable `output`; with `emits_llvm`, beside its LLVM IR as built, before the passes, `output.ll` (its parts' modules one after the other). `runtime_path` is the C runtime's source; `task_stack` the size of a task's stack that the program's strata.toml gives, or 0; `checks_invariants` checks each loop invariant not proven at run time; `checks_mir` checks the lowered program is well formed (a check of the compiler, for its tests); `libraries` the C libraries to link, `sqlite3` for `-lsqlite3`; `release` links it as one optimised whole (SPEC.md 14.5); `debug` keeps the `dbg` statements (SPEC.md 2.8). Else the problems, as messages.
 pub fn build_llvm(
   packages: []Package,
   runtime_path, output: String,
@@ -39,6 +38,7 @@ pub fn build_llvm(
   libraries: []String = [],
   release: Bool = false,
   debug: Bool = false,
+  emits_llvm: Bool = false,
   cap disk: Files,
   cap process: Process,
 ) -> () ! []Report {
@@ -66,6 +66,7 @@ pub fn build_llvm(
     checks_mir,
     libraries,
     release,
+    emits_llvm,
     cap disk,
     cap process,
   )
@@ -109,7 +110,7 @@ pub fn build_tests_llvm(
   }
 }
 
-/// A lowered program written as `output.ll`, and as one module a carrier (`output.partN.ll`) that are compiled at the same time, linked as `output`, and removed (with `release`, `output.ll` alone, linked whole); with `checks_mir`, checked well formed first.
+/// A lowered program built as one LLVM module a carrier, compiled at the same time and linked as `output` (with `release`, one module, linked whole); with `checks_mir`, checked well formed first; with `emits_llvm`, the modules also written as `output.ll`.
 fn write_and_link(
   lowered: Program,
   runtime_path, output: String,
@@ -117,6 +118,7 @@ fn write_and_link(
   checks_mir: Bool = false,
   libraries: []String = [],
   release: Bool = false,
+  emits_llvm: Bool = false,
   cap disk: Files,
   cap process: Process,
 ) -> () ! []Report {
@@ -139,99 +141,54 @@ fn write_and_link(
     Err(_) => 1,
   }
   finished := alike_merged(program: finished_routines(program: lowered))
-  in_process := process.variable("STRATA_LLVM") == Some("in-process")
-  if in_process {
-    plan := build_plan(
-      finished,
-      parts: if release {
-        0
-      } else {
-        parts
-      },
-    )
-    mut llvm_paths: []String = []
-    for position in 0..plan.parts {
-      mut llvm_paths.push(f"{output}.part{position}.ll")
-    }
-    if llvm_paths.len() == 0 || release {
-      llvm_paths = [output + ".ll"]
-    }
-    return match link(
-      llvm_paths,
-      plan: plan,
-      optimized_last: plan.allocator_last && llvm_paths.len() > 1,
-      runtime_path,
-      output,
-      task_stack,
-      libraries,
-      release,
-      cap disk,
-      cap process,
-    ) {
-      Ok(_) => {
-        for path in llvm_paths {
-          _ := disk.remove(path + ".o")
-        }
-        _ := disk.remove(output + ".whole.o")
-        ()
-      },
-      Err(problem) => Err([Unplaced { message: problem }]),
-    }
-  }
-  modules := llvm_modules(finished, parts)
-  match disk.write(path: output + ".ll", text: modules.whole) {
-    Ok(_) => {},
-    Err(problem) => {
-      return Err([Unplaced { message: problem.message }])
+  plan := build_plan(
+    finished,
+    parts: if release {
+      0
+    } else {
+      parts
     },
-  }
+  )
   mut llvm_paths: []String = []
-  mut position := 0
-  for part in if release {
-    []
-  } else {
-    modules.parts
-  } {
-    path := f"{output}.part{position}.ll"
-    match disk.write(path, text: part) {
-      Ok(_) => {},
-      Err(problem) => {
-        return Err([Unplaced { message: problem.message }])
-      },
-    }
-    mut llvm_paths.push(path)
-    position += 1
+  for position in 0..plan.parts {
+    mut llvm_paths.push(f"{output}.part{position}.ll")
   }
   if llvm_paths.len() == 0 {
-    mut llvm_paths.push(output + ".ll")
+    llvm_paths = [output + ".ll"]
   }
   match link(
     llvm_paths,
-    optimized_last: modules.allocator_last && llvm_paths.len() > 1,
+    plan,
+    optimized_last: plan.allocator_last && llvm_paths.len() > 1,
     runtime_path,
     output,
     task_stack,
     libraries,
     release,
+    emits_llvm,
     cap disk,
     cap process,
   ) {
-    Ok(_) => {
-      if release {
-        for made in [".whole.bc", ".whole.passed.bc", ".whole.o"] {
-          _ := disk.remove(output + made)
-        }
-      } else if modules.parts.len() > 0 {
-        for path in llvm_paths {
-          for made in [path, path + ".bc", path + ".o"] {
-            _ := disk.remove(made)
-          }
-        }
-      }
-      ()
-    },
-    Err(problem) => Err([Unplaced { message: problem }]),
+    Ok(_) => {},
+    Err(problem) => return Err([Unplaced { message: problem }]),
   }
+  for path in llvm_paths {
+    _ := disk.remove(path + ".o")
+  }
+  _ := disk.remove(output + ".whole.o")
+  if emits_llvm && llvm_paths.len() > 1 {
+    mut whole := ""
+    for path in llvm_paths {
+      whole += disk.read(path) except problem {
+        return Err([Unplaced { message: problem.message }])
+      }
+      _ := disk.remove(path)
+    }
+    disk.write(path: output + ".ll", text: whole) except problem {
+      return Err([Unplaced { message: problem.message }])
+    }
+  }
+  ()
 }
 
 /// A counted program with its aggregates' counts spread over their words and its control simplified (`spread_aggregate_counts`, then `simplified_control`), its routines spread over the carriers.
