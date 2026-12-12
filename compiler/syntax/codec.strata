@@ -1,6 +1,7 @@
 //! A straight binary form of the stored tree, written and read by generic impls (SPEC.md 6.6): a record is its fields in order, a sum its member's place then the member's payload or fields, a list its length then its items. A key of another module is written by its module's path and its name, so reading renumbers it into the current run.
 
 use bytes.{write_unsigned, read_unsigned}
+use syntax.tree.Expression
 
 /// What a tree is written to: the bytes, and what names the keys of the run it was read in.
 pub type TreeWriter = {
@@ -11,6 +12,8 @@ pub type TreeWriter = {
   pub module_paths: []String,
   /// The name of each top-level definition of the run, by its packed key (`packed_key`).
   pub key_names: Dict[u64, String],
+  /// Each node type written so far, by its bytes written whole, at its place in the order written (`put_type`).
+  pub types: Dict[[]u8, u64],
 }
 
 /// What a tree is read from: the bytes, where reading is, and what finds the keys of the current run by path and name.
@@ -23,6 +26,8 @@ pub type TreeReader = {
   pub module_numbers: Dict[String, u32],
   /// Each top-level definition of the current run by `path\nname` (`named_key_text`), packed (`packed_key`).
   pub named_keys: Dict[String, u64],
+  /// Each node type read so far, in the order written (`take_type`).
+  pub types: []Expression,
 }
 
 /// Why bytes are not a tree.
@@ -32,6 +37,7 @@ pub type TreeDecodeError =
   | UnknownModule
   | UnknownName
   | InvalidText
+  | UnknownType
 
 /// A value of the tree written to bytes.
 pub contract TreeEncode {
@@ -65,6 +71,13 @@ pub fn take_number(mut reader: TreeReader) -> u64 ! TreeDecodeError {
   }
   reader.at = read.next
   read.value
+}
+
+/// Writes bytes as they are, in place at the end of the writer's bytes.
+pub fn put_bytes(mut writer: TreeWriter, bytes: []u8) {
+  for byte in bytes {
+    mut writer.out.push(byte)
+  }
 }
 
 /// Writes a text: its length, then its bytes.

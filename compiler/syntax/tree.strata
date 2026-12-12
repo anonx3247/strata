@@ -6,8 +6,12 @@ use syntax.codec.{
   TreeWriter,
   TreeReader,
   TreeDecodeError,
+  UnknownType,
   put_key,
   take_key,
+  put_number,
+  take_number,
+  put_bytes,
 }
 
 /// A module: its definitions, and the tables holding every name, doc and
@@ -250,8 +254,71 @@ type TypeParameter = {
 }
 
 /// An expression with its type; only core's `Type` itself has none.
-pub derive TreeEncode, TreeDecode for
-type Expression = { pub type_: Expression?, pub form: ExpressionForm }
+pub type Expression = { pub type_: Expression?, pub form: ExpressionForm }
+
+/// An expression is written with its type shared (`put_type`).
+impl TreeEncode for Expression {
+  fn encode(self, mut writer: TreeWriter) {
+    put_type(mut writer, type_: self.type_)
+    self.form.encode(mut writer)
+  }
+}
+
+/// An expression's form read by its derived impl.
+fn expression_form(mut reader: TreeReader) -> ExpressionForm ! TreeDecodeError {
+  TreeDecode.decode(mut reader)
+}
+
+impl TreeDecode for Expression {
+  fn decode(mut reader: TreeReader) -> Self ! TreeDecodeError {
+    type_ := take_type(mut reader)!
+    form := expression_form(mut reader)!
+    Ok(Expression { type_, form })
+  }
+}
+
+/// Writes a node's type: 0 for none, 1 and its place when a type of the same bytes was written before, else 2 and its bytes, written with a table of its own so the same type always has the same bytes.
+pub fn put_type(mut writer: TreeWriter, type_: Expression?) {
+  match type_ {
+    None => put_number(mut writer, value: 0),
+    Some(held) => {
+      mut whole := TreeWriter { ...writer, out: [], types: Dict {} }
+      held.encode(writer: mut whole)
+      match writer.types.get(whole.out) {
+        Some(place) => {
+          put_number(mut writer, value: 1)
+          put_number(mut writer, value: place)
+        },
+        None => {
+          put_number(mut writer, value: 2)
+          place := u64(writer.types.len())
+          put_bytes(mut writer, bytes: whole.out)
+          mut writer.types.insert(key: whole.out, value: place)
+        },
+      }
+    },
+  }
+}
+
+/// Reads a node's type written by `put_type`.
+pub fn take_type(mut reader: TreeReader) -> Expression? ! TreeDecodeError {
+  form := take_number(mut reader)!
+  if form == 0 {
+    return Ok(None)
+  }
+  if form == 1 {
+    place := take_number(mut reader)!
+    held := reader.types.get(usize(place)) or { return UnknownType }
+    return Ok(Some(held))
+  }
+  outer := reader.types
+  reader.types = []
+  read := Expression.decode(mut reader)
+  reader.types = outer
+  held := read!
+  mut reader.types.push(held)
+  Ok(Some(held))
+}
 
 pub derive TreeEncode, TreeDecode for
 type ExpressionForm =
@@ -407,8 +474,7 @@ type Statement =
   | Calc { pub first: Expression, pub steps: []CalcStep }
   | Decide { pub procedure: Procedure }
 
-pub derive TreeEncode, TreeDecode for
-type Pattern = { pub type_: Expression?, pub form: PatternForm }
+pub type Pattern = { pub type_: Expression?, pub form: PatternForm }
 
 pub derive TreeEncode, TreeDecode for
 type PatternForm =
@@ -423,6 +489,27 @@ type PatternForm =
   /// `m(x)` in an arm comprehension (SPEC.md 2.5): the member `member` names in each pass, its wrapper's payload matched by `payload`, whose type is known at the member's node.
   | MemberPayload { pub member: Expression, pub payload: Pattern }
   | Alternatives { pub patterns: []Pattern }
+
+/// A pattern is written with its type shared (`put_type`).
+impl TreeEncode for Pattern {
+  fn encode(self, mut writer: TreeWriter) {
+    put_type(mut writer, type_: self.type_)
+    self.form.encode(mut writer)
+  }
+}
+
+/// A pattern's form read by its derived impl.
+fn pattern_form(mut reader: TreeReader) -> PatternForm ! TreeDecodeError {
+  TreeDecode.decode(mut reader)
+}
+
+impl TreeDecode for Pattern {
+  fn decode(mut reader: TreeReader) -> Self ! TreeDecodeError {
+    type_ := take_type(mut reader)!
+    form := pattern_form(mut reader)!
+    Ok(Pattern { type_, form })
+  }
+}
 
 pub derive TreeEncode, TreeDecode for
 type FieldPattern = { pub field: Id, pub pattern: Pattern }
