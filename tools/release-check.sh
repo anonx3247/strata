@@ -1,10 +1,12 @@
 #!/bin/sh
 # Checks a release archive (tools/release.sh) as a user would run it:
 # unpacked in a fresh folder, HOME a fresh folder, no STRATA_* variables,
-# a PATH of /usr/bin and /bin (clang from the Xcode command-line tools) and
-# the folder of LLVM's opt (Homebrew's llvm), with no z3 on it. Runs
+# a PATH of /usr/bin and /bin without the developer tools (clang, cc, ld,
+# xcrun and the others the Xcode command-line tools put there) and without
+# Homebrew, no z3 on it. Checks first that nothing shipped loads a library
+# outside the system and the release (otool -L). Runs
 # `strata --version`; then, in a folder of the user's, `check`, `run` and
-# `build` (and the executable run) of hello, `test` of a package with tests,
+# `build` and `build --release` (and the executables run) of hello, `test` of a package with tests,
 # and `verify` of a package with a law (the shipped z3), none saying
 # `error`.
 #
@@ -16,14 +18,23 @@ ARCHIVE=$(cd "$(dirname "$ARCHIVE")" && pwd)/$(basename "$ARCHIVE")
 T=$(mktemp -d)
 mkdir -p "$T/inst" "$T/home" "$T/bin"
 (cd "$T/inst" && tar xzf "$ARCHIVE")
-LLVM_BIN=${LLVM_BIN:-/opt/homebrew/opt/llvm/bin}
-for f in /usr/bin/* /bin/* "$LLVM_BIN/opt" "$LLVM_BIN/llc"; do
+# (the Xcode command-line tools' programs in /usr/bin: shims that need them)
+developer_tools=" clang clang++ cc c++ gcc g++ ld as ar lipo nm otool strip libtool xcrun xcode-select xcodebuild make cpp llvm-gcc dsymutil codesign_allocate "
+for f in /usr/bin/* /bin/*; do
   n=$(basename "$f")
+  case $developer_tools in *" $n "*) continue ;; esac
   [ "$n" = z3 ] && continue
   [ -e "$T/bin/$n" ] || ln -s "$f" "$T/bin/$n"
 done
 R=$T/inst/strata
 H=$T/home
+# every Mach-O file shipped loads only the system's libraries and the release's
+for f in $(find "$R" -type f); do
+  file "$f" | grep -q Mach-O || continue
+  outside=$(otool -L "$f" | tail -n +2 | awk '{print $1}' | grep -v -E '^(/usr/lib/|/System/|@rpath/)' || true)
+  [ -z "$outside" ] || fail "$f loads $outside"
+  ! otool -l "$f" | grep -A2 LC_RPATH | grep -q /opt/homebrew || fail "$f searches Homebrew's folders"
+done
 clean() { env -i PATH="$T/bin" HOME="$H" TMPDIR="$H" "$@"; }
 fail() { echo "release-check: $*" >&2; exit 1; }
 clean sh -c 'command -v z3' && fail "the PATH has a z3"
@@ -62,8 +73,12 @@ user run hello
 grep -q '^hello, world$' "$H/u.out" || { cat "$H/u.out" >&2; fail "run hello"; }
 user build hello -o "$H/hello-built"
 clean "$H/hello-built" | grep -q '^hello, world$' || fail "hello built"
+user build hello --release -o "$H/hello-release"
+clean "$H/hello-release" | grep -q '^hello, world$' || fail "hello built --release"
+clean sh -c 'command -v clang || command -v xcrun || command -v opt' && fail "the PATH has developer tools"
+[ ! -d "$H/.cache/strata-runtime" ] || fail "the runtime was compiled on the user's machine"
 user test sums
 grep -q '1 passed' "$H/u.out" || { cat "$H/u.out" >&2; fail "test sums"; }
 user verify sums
 grep -q 'proven' "$H/u.out" || { cat "$H/u.out" >&2; fail "verify sums"; }
-echo "release-check: $ARCHIVE works ($T)"
+echo "release-check: $ARCHIVE works without developer tools or Homebrew ($T)"

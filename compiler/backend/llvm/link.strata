@@ -136,23 +136,18 @@ pub fn link(
     Err(_) => (),
   }
   linked := linking + "/" + linked_name()
-  match process.run(
-    program: "clang",
-    arguments: ["-o", linked]
-      + objects
-      + ["-lpthread"]
-      + ["-l" + library for library in libraries]
-      + if release {
-        ["-Wl,-dead_strip"]
-      } else {
-        []
-      },
-    input: "",
-  ) {
+  linker := linker_command(
+    objects: objects + ["-o", linked],
+    libraries,
+    release,
+    cap process,
+  )
+  program := linker.first() or ""
+  match process.run(program, arguments: linker.drop(1), input: "") {
     Ok(finished) => if finished.code != 0 {
-      return "clang: " + finished.errors
+      return program + ": " + finished.errors
     } else {},
-    Err(problem) => return "clang: " + problem.message,
+    Err(problem) => return program + ": " + problem.message,
   }
   match disk.rename(from: linked, to: output) {
     Ok(_) => (),
@@ -161,6 +156,42 @@ pub fn link(
   match disk.remove(linking) {
     Ok(_) => (),
     Err(_) => (),
+  }
+}
+
+/// The command that links `objects` (its output named among them) with `libraries` into an executable: LLVM's `ld64.lld` at `$STRATA_LD` against the stubs of the system root `$STRATA_SYSROOT` (a release's own, so no SDK is needed), else `clang`.
+fn linker_command(
+  objects, libraries: []String,
+  release: Bool,
+  cap process: Process,
+) -> []String {
+  dead_strip := if release {
+    ["-dead_strip"]
+  } else {
+    []
+  }
+  named := ["-l" + library for library in libraries]
+  match process.variable("STRATA_LD") {
+    Some(lld) => [
+      lld,
+      "-arch",
+      "arm64",
+      "-platform_version",
+      "macos",
+      "13.0",
+      "13.0",
+      "-syslibroot",
+      process.variable("STRATA_SYSROOT") or "/",
+    ]
+      + objects
+      + ["-lSystem"]
+      + named
+      + dead_strip,
+    None => ["clang"]
+      + objects
+      + ["-lpthread"]
+      + named
+      + ["-Wl," + option for option in dead_strip],
   }
 }
 
@@ -327,7 +358,12 @@ fn runtime_sources(runtime_path: String, cap disk: Files) -> []u8 ! String {
   source
 }
 
-/// The runtime compiled to an object by `clang`, or to bitcode by the clang `bitcode_with` names (a release build's, with the SDK `xcrun` names), from the cache folder `$HOME/.cache/strata-runtime` when it holds one for the same sources (`runtime_sources`) and flags, else compiled there (or beside `output` with no `HOME`). An object is written under a name of its own, then renamed into place, so that builds at the same time never read one half written.
+/// The runtime a release ships compiled beside its source `runtime_path`, as an object (`extension` `.o`) or bitcode (`.bc`), for programs with the default task stack: `runtime.o` or `runtime.bc` in its folder.
+fn precompiled_runtime(runtime_path, extension: String) -> String {
+  beside(program: runtime_path, name: "runtime" + extension)
+}
+
+/// The runtime as a release ships it compiled (`precompiled_runtime`) when there is one and `task_stack` is 0, else compiled to an object by `clang`, or to bitcode by the clang `bitcode_with` names (a release build's, with the SDK `xcrun` names), from the cache folder `$HOME/.cache/strata-runtime` when it holds one for the same sources (`runtime_sources`) and flags, else compiled there (or beside `output` with no `HOME`). An object is written under a name of its own, then renamed into place, so that builds at the same time never read one half written.
 fn runtime_object(
   runtime_path, output: String,
   task_stack: Int,
@@ -336,6 +372,15 @@ fn runtime_object(
   cap process: Process,
 ) -> String ! String {
   compiler := bitcode_with or "clang"
+  extension := if bitcode_with is Some(_) {
+    ".bc"
+  } else {
+    ".o"
+  }
+  precompiled := precompiled_runtime(runtime_path, extension)
+  if task_stack == 0 && disk.exists(precompiled) {
+    return Ok(precompiled)
+  }
   mut arguments := ["-c", "-O1", "-fno-omit-frame-pointer"]
   if task_stack > 0 {
     mut arguments.push(f"-DSTRATA_TASK_STACK={task_stack}")
@@ -352,11 +397,6 @@ fn runtime_object(
     mut arguments.push("-emit-llvm")
     mut arguments.push("-isysroot")
     mut arguments.push(sdk)
-  }
-  extension := if bitcode_with is Some(_) {
-    ".bc"
-  } else {
-    ".o"
   }
   source := runtime_sources(runtime_path, cap disk)!
   folder := match process.variable("HOME") {
