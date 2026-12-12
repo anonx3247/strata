@@ -16,7 +16,7 @@ use storage.files.SourceModule
 use package.loading.names_world
 use package.planning.dotted
 use print.highlight.highlighted
-use command.line.{Options, load, mistaken, report_problems, paint_of}
+use command.line.{Options, load, mistaken, report_problems, paint_of, shown}
 
 /// What a selector names: its module and its id.
 type Target = { module: ModulePath, id: Id }
@@ -51,6 +51,7 @@ pub fn command(
   word := last_word(selector)
   used_by := options.flags.contains("--used-by")
   mut count := 0
+  mut lines: []String = []
   for member in own.modules {
     for definition in member.module.definitions {
       mut uses := false
@@ -70,9 +71,9 @@ pub fn command(
           )
         count += 1
         if used_by {
-          console.print(place)
+          mut lines.push(place)
         } else {
-          console.print(place)
+          mut lines.push(place)
           for line in naming_lines(
             texts,
             module: member.path,
@@ -84,17 +85,16 @@ pub fn command(
             ),
             word,
           ) {
-            console.print(f"  {line.0}: " + highlighted(line.1, paint))
+            mut lines.push(f"  {line.0}: " + highlighted(line.1, paint))
           }
         }
       }
     }
   }
   if count == 0 {
-    1
-  } else {
-    0
+    return 1
   }
+  shown(lines, options, cap console, cap process, cap terminal)
 }
 
 /// The definition a selector names, `module.place`, in any package of the

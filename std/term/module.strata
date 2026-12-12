@@ -27,6 +27,15 @@ extern c fn tcsetattr(descriptor, action: s32, settings: Ptr) -> s32
 /// Changes a `struct termios` to raw mode: no echo, no line buffering, no signals from keys, no output processing.
 extern c fn cfmakeraw(_settings: Ptr)
 
+/// Starts a shell command reading a pipe this program writes (`mode` "w"): `NULL` when it cannot.
+extern c fn popen(command, mode: CString) -> Ptr?
+
+/// Writes a text to a C stream.
+extern c fn fputs(text: CString, stream: Ptr) -> s32
+
+/// Closes a stream `popen` gave and waits for its command to end.
+extern c fn pclose(_stream: Ptr) -> s32
+
 /// The words of a `struct termios`, rounded up.
 let SETTINGS_WORDS: s64 = 9
 
@@ -39,6 +48,8 @@ pub contract Terminal: Capability {
   fn is_terminal(self) -> Bool
   /// Whether standard output is a terminal: where a command colours and pages what it prints (SPEC.md 14.1).
   fn output_is_terminal(self) -> Bool
+  /// Shows a text through a pager, a shell command reading it on its standard input with the terminal as its output (`less -FRX`), and waits for it to end.
+  fn page(self, _text, pager: CString) -> () ! IoError
   /// Puts the terminal in raw mode until the value is closed.
   fn raw_mode(self) -> RawMode ! IoError
   /// The bytes that came on standard input, waiting until some come; none at its end.
@@ -83,6 +94,15 @@ impl Terminal for SystemTerminal {
   fn output_is_terminal(self) -> Bool {
     posix := TheLinkedPosix
     posix.isatty(1) == 1
+  }
+  fn page(self, _text, pager: CString) -> () ! IoError {
+    posix := TheLinkedPosix
+    stream := popen(command: pager, mode: "w") or {
+      return last_error(cap posix)
+    }
+    _ := fputs(text: _text, stream)
+    _ := pclose(stream)
+    ()
   }
   fn raw_mode(self) -> RawMode ! IoError {
     posix := TheLinkedPosix
