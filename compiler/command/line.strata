@@ -773,7 +773,9 @@ pub fn load_around(
 
 /// The folder of core a command reads.
 fn core_folder_of(options: Options, cap process: Process) -> String {
-  options.core or { process.variable("STRATA_CORE") or home_path(name: "core", cap process) }
+  options.core or {
+    process.variable("STRATA_CORE") or home_path(name: "core", cap process)
+  }
 }
 
 /// The folder of std a command reads.

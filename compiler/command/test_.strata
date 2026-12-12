@@ -5,7 +5,14 @@ use std.fs.Files
 use std.process.{Process, Finished}
 use std.io.IoError
 use backend.build_tests_llvm
-use command.line.{Options, LoadedProgram, load, failed, report_problems, home_path}
+use command.line.{
+  Options,
+  LoadedProgram,
+  load,
+  failed,
+  report_problems,
+  home_path,
+}
 use backend.llvm.link.program_path
 use command.edit.json_text
 use storage.files.{task_stack, linked_libraries}
@@ -27,7 +34,10 @@ fn run_tests_llvm(
   }
   output := options.output or { options.folder + "/.strata/tests" }
   runtime := options.runtime or {
-    process.variable("STRATA_RUNTIME") or home_path(name: "runtime/runtime.c", cap process)
+    process.variable("STRATA_RUNTIME") or home_path(
+      name: "runtime/runtime.c",
+      cap process,
+    )
   }
   settings := match disk.read(options.folder + "/strata.toml") {
     Ok(found) => found,

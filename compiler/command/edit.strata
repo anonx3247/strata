@@ -286,7 +286,9 @@ pub fn command(
 ) -> Int {
   module := options.extras.get(0) or {
     return mistaken(
-      messages: ["strata edit: which module? `strata edit FOLDER MODULE < text`"],
+      messages: [
+        "strata edit: which module? `strata edit FOLDER MODULE < text`",
+      ],
       cap console,
     )
   }

@@ -1265,7 +1265,10 @@ pub fn command(
     arguments: options.rest,
     seed: (options.values.get("--seed") or "0").parse_int() or 0,
     runtime: options.runtime or {
-      process.variable("STRATA_RUNTIME") or command_line.home_path(name: "runtime/runtime.c", cap process)
+      process.variable("STRATA_RUNTIME") or command_line.home_path(
+        name: "runtime/runtime.c",
+        cap process,
+      )
     },
     cap console,
     cap disk,

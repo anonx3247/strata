@@ -107,7 +107,10 @@ pub fn command(
   }
   output := options.output or { options.folder + "/.strata/certified" }
   runtime := options.runtime or {
-    process.variable("STRATA_RUNTIME") or home_path(name: "runtime/runtime.c", cap process)
+    process.variable("STRATA_RUNTIME") or home_path(
+      name: "runtime/runtime.c",
+      cap process,
+    )
   }
   settings := disk.read(options.folder + "/strata.toml") except ""
   match build_llvm(

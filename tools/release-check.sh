@@ -42,15 +42,15 @@ PROGRAM
 printf '[package]\nname = "sums"\n' > "$H/sums/strata.toml"
 cat > "$H/sums/main.strata" <<'PROGRAM'
 /// The sum of two numbers.
-pub fn add(a: Int, b: Int) -> Int {
-  a + b
+pub fn add(_a: Int, _b: Int) -> Int {
+  _a + _b
 }
 
 /// Adding is commutative.
 law add_commutes(a: Int, b: Int)
   holds add(a, b) == add(b, a)
 
-test "two and three" {
+test two_and_three {
   assert add(2, 3) == 5
 }
 PROGRAM

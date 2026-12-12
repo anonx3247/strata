@@ -118,7 +118,7 @@ A lambda's parameter with a leading `_` (5.6 allows the underscore "only on a fu
 
 # Spec laws stated over holes
 
-Every law SPEC.md names is stated in the code under its name (`grep -rw 'law NAME' next/`). These are stated over functions that are not written yet: each such function's body is a hole, and `strata holes compiler` lists them. A law here can be neither proven nor run until its holes are filled.
+Every law SPEC.md names is stated in the code under its name (`grep -rw 'law NAME' compiler core std`). These are stated over functions that are not written yet: each such function's body is a hole, and `strata holes compiler` lists them. A law here can be neither proven nor run until its holes are filled.
 
 - `round_trip.sugar_choice` (2.11): `chosen_sugar`, `reads_as_node`. The printer chooses a sugar inside each form's printing; no function gives the text chosen for one node or reads one node's text back.
 - `laws.binder_in_scope` (3.1), `laws.one_meaning` (5.3): `in_scope`, `in_scope_named`. `elaborate` keeps its scopes on the written tree, in its state.

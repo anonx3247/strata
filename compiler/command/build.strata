@@ -68,7 +68,10 @@ fn build_through_llvm(
     options.folder + "/.strata/program"
   }
   runtime := options.runtime or {
-    process.variable("STRATA_RUNTIME") or home_path(name: "runtime/runtime.c", cap process)
+    process.variable("STRATA_RUNTIME") or home_path(
+      name: "runtime/runtime.c",
+      cap process,
+    )
   }
   release := options.flags.contains("--release")
   if release && !options.flags.contains("--no-verify") {
