@@ -6,7 +6,7 @@ use std.process.Process
 use foreign.binding.{file_name, header_binding, write_binding_package}
 use command.line.{Options, mistaken}
 
-/// Writes the binding of the header `options.folder` (a file, or system headers separated by `,`): printed, to the file `-o` names, or as the package `--package` names (its strata.toml and its root module).
+/// Writes the binding of the header `options.folder` (a file, or system headers separated by `,`), of the C functions the file `--only` lists one a line when it is given: printed, to the file `-o` names, or as the package `--package` names (its strata.toml and its root module).
 pub fn command(
   options: Options,
   cap console: Console,
@@ -29,6 +29,17 @@ pub fn command(
     },
     None => "",
   }
+  only: Set[String] = match options.values.get("--only") {
+    Some(path) => set(
+      [line.trimmed() for line in (disk.read(path) except problem {
+        return mistaken(
+          messages: [f"strata: {path} can't be read: {problem.message}"],
+          cap console,
+        )
+      }).split("\n")].filter(line -> line != ""),
+    ),
+    None => Set {},
+  }
   text := header_binding(
     header: if local {
       file_name(header)
@@ -46,6 +57,7 @@ pub fn command(
     },
     library,
     c_bindings,
+    only,
     cap disk,
     cap process,
   ) except problem {

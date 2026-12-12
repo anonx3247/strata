@@ -25,6 +25,7 @@ use backend.mir.parts.routine_counts_spread
 use backend.mir.control.simplified_routine
 use parallel.spread.spread
 use backend.llvm.text.llvm_modules
+use backend.llvm.builder.build_plan
 use backend.llvm.link.link
 
 /// Builds the program of `packages` (core first, the program's own package last) as the executable `output`, beside its LLVM IR `output.ll`. `runtime_path` is the C runtime's source; `task_stack` the size of a task's stack that the program's strata.toml gives, or 0; `checks_invariants` checks each loop invariant not proven at run time; `checks_mir` checks the lowered program is well formed (a check of the compiler, for its tests); `libraries` the C libraries to link, `sqlite3` for `-lsqlite3`; `release` links it as one optimised whole (SPEC.md 14.5); `debug` keeps the `dbg` statements (SPEC.md 2.8). Else the problems, as messages.
@@ -137,18 +138,52 @@ fn write_and_link(
     Ok(count) => count,
     Err(_) => 1,
   }
-  modules := llvm_modules(
-    alike_merged(program: finished_routines(program: lowered)),
-    parts,
-  )
+  finished := alike_merged(program: finished_routines(program: lowered))
   in_process := process.variable("STRATA_LLVM") == Some("in-process")
-  if !in_process {
-    match disk.write(path: output + ".ll", text: modules.whole) {
-      Ok(_) => {},
-      Err(problem) => {
-        return Err([Unplaced { message: problem.message }])
+  if in_process {
+    plan := build_plan(
+      finished,
+      parts: if release {
+        0
+      } else {
+        parts
       },
+    )
+    mut llvm_paths: []String = []
+    for position in 0..plan.parts {
+      mut llvm_paths.push(f"{output}.part{position}.ll")
     }
+    if llvm_paths.len() == 0 || release {
+      llvm_paths = [output + ".ll"]
+    }
+    return match link(
+      llvm_paths,
+      plan: plan,
+      optimized_last: plan.allocator_last && llvm_paths.len() > 1,
+      runtime_path,
+      output,
+      task_stack,
+      libraries,
+      release,
+      cap disk,
+      cap process,
+    ) {
+      Ok(_) => {
+        for path in llvm_paths {
+          _ := disk.remove(path + ".o")
+        }
+        _ := disk.remove(output + ".whole.o")
+        ()
+      },
+      Err(problem) => Err([Unplaced { message: problem }]),
+    }
+  }
+  modules := llvm_modules(finished, parts)
+  match disk.write(path: output + ".ll", text: modules.whole) {
+    Ok(_) => {},
+    Err(problem) => {
+      return Err([Unplaced { message: problem.message }])
+    },
   }
   mut llvm_paths: []String = []
   mut position := 0
@@ -158,13 +193,11 @@ fn write_and_link(
     modules.parts
   } {
     path := f"{output}.part{position}.ll"
-    if !in_process {
-      match disk.write(path, text: part) {
-        Ok(_) => {},
-        Err(problem) => {
-          return Err([Unplaced { message: problem.message }])
-        },
-      }
+    match disk.write(path, text: part) {
+      Ok(_) => {},
+      Err(problem) => {
+        return Err([Unplaced { message: problem.message }])
+      },
     }
     mut llvm_paths.push(path)
     position += 1
@@ -174,13 +207,6 @@ fn write_and_link(
   }
   match link(
     llvm_paths,
-    texts: if !in_process {
-      []
-    } else if release || modules.parts.len() == 0 {
-      [modules.whole]
-    } else {
-      modules.parts
-    },
     optimized_last: modules.allocator_last && llvm_paths.len() > 1,
     runtime_path,
     output,
