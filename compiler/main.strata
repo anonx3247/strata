@@ -102,7 +102,7 @@ fn main(
     "edit" => edit.command(options, cap console, cap disk, cap process),
     "fix" => fix.command(options, cap console, cap disk, cap process),
     "fmt" => fmt.command(options, cap console, cap disk, cap process),
-    "build" | "run" | "dump" => build.command(
+    "build" | "run" | "dump" | "precompile" => build.command(
       options,
       cap console,
       cap disk,

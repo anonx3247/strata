@@ -409,3 +409,61 @@ pub fn runtime_object(
     Err(problem) => Err("clang: " + problem.message),
   }
 }
+
+/// The modules of `plan` compiled at the same time, as `link` compiles a build's parts, and joined by `ld -r` into the one relocatable object `output`; a problem, or "".
+pub fn library_object(
+  plan: BuildPlan,
+  output: String,
+  cap disk: Files,
+  cap process: Process,
+) -> String {
+  prepare_in_process(inline_limit: inline_limit())
+  count := plan.parts.max(1)
+  paths: []String = [f"{output}.part{at}.o" for at in 0..count]
+  problems: []String = scope {
+    mut handles: []Task[String] = []
+    for at in 0..count {
+      optimized := plan.allocator_last && at + 1 == count
+      mut handles.push(spawn module_object(
+        part: module_plan(plan, position: at),
+        bitcode_path: "",
+        object_path: paths.get(at) or "",
+        passes: if optimized {
+          "default<O2>"
+        } else {
+          always_on_passes()
+        },
+        generation: CodeGeneration {
+          level: if optimized {
+            2
+          } else {
+            0
+          },
+          fast_selection: !optimized,
+        },
+      ))
+    }
+    await handles
+  }
+  for problem in problems {
+    if problem != "" {
+      return problem
+    }
+  }
+  joined := match process.run(
+    program: "ld",
+    arguments: ["-r", "-o", output] + paths,
+    input: "",
+  ) {
+    Ok(finished) => if finished.code == 0 {
+      ""
+    } else {
+      "ld -r: " + finished.errors
+    },
+    Err(problem) => "ld -r: " + problem.message,
+  }
+  for path in paths {
+    _ := disk.remove(path)
+  }
+  joined
+}

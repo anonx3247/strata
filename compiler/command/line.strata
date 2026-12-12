@@ -438,6 +438,7 @@ pub fn usage() -> String {
       "    --seed N              run each plain test's tasks in the order the seed N gives: a failed test names",
       "                          its seed, and the seed replays its order",
       "  dump FOLDER -o OUT      write the stored packages as debug text",
+      "  precompile FOLDER       compile core and std for run --jit (once per compiler and sources), print its folder",
       "  dump FOLDER [WORDS] --mir [--after PASS] [-o OUT]",
       "                          print the mid-level IR after the pass PASS (translate, insert_counts; the last",
       "                          when none is named): the routines whose names hold WORDS",

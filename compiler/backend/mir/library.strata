@@ -1,0 +1,320 @@
+//! What a program lowered against a precompiled library (core and std, `lower_library`) takes from it, and the two text files the library's cache folder holds it in: `symbols` and `layouts`. Their formats are stable: a REPL or a program built apart reads them (docs/precompiled.md).
+//!
+//! `symbols`: a first line `strata-symbols 1`, then one line per routine the library defines, its fields split by tabs:
+//! `NAME	PARAMETERS	RESULT	RESULT-KIND	LENDS	KEPT`. NAME is the routine's name, which is its symbol in the object, but for core's page allocator's `core:pages.strata_…#N` routines, whose symbol is the C name `strata_…`; PARAMETERS the types of its parameters split by commas (none: empty); RESULT one type. A type is `w` (a word), `W` (a wide integer, two words), `aN` (an aggregate of N words), `b` (a bit) or `n` (nothing). RESULT-KIND is `-` when the caller holds no count of the result, else the name of the routine that releases it. LENDS is `1` when the result is lent (the caller takes no holder), else `0`. KEPT is the positions, from 0, of the parameters the routine keeps (the caller gives it a holder of each), split by commas.
+//!
+//! `layouts`: a first line `strata-layouts 1`, then lines split by tabs: `boxed	TYPE` for each payload type (its key, by module paths) whose `Some` is held in a block; `tagged	MODULE#ID` for each record definition whose values are blocks that hold their tag; `parts	RELEASE	WORD	RELEASE…` for each counted aggregate kind, its release name then each counted word's position and release; `owned	RELEASE` for each release routine of an `Owned` kind.
+
+use backend.mir.{
+  Program,
+  Signature,
+  ValueType,
+  ValueIndex,
+  Plain,
+  Counted,
+  CountedWord,
+  Word,
+  Wide,
+  Aggregate,
+  Bit,
+  Nothing,
+  ForeignFunction,
+  FunctionAddress,
+  Unique,
+  CallNamed,
+  Drop,
+  Release,
+}
+
+/// What calling a routine of the library takes: its signature, whether its result is lent, and the parameters it keeps.
+pub type LibraryRoutine = {
+  pub signature: Signature,
+  pub lends: Bool,
+  pub kept: Set[ValueIndex],
+}
+
+/// What a program lowered against a library takes from it: its routines by name, and the layouts it was lowered with (the `layouts` file).
+pub type LibraryFacts = {
+  pub routines: Dict[String, LibraryRoutine],
+  pub boxed: Set[String],
+  /// Record definitions by `key_text`: `core:collections#12`.
+  pub tagged: Set[String],
+  pub aggregate_parts: Dict[String, []CountedWord],
+  pub owned_releases: Set[String],
+}
+
+fn type_text(_type: ValueType) -> String {
+  match _type {
+    Word => "w",
+    Wide => "W",
+    Aggregate { words } => f"a{words}",
+    Bit => "b",
+    Nothing => "n",
+  }
+}
+
+fn type_of_text(_text: String) -> ValueType? {
+  if _text == "w" {
+    return Word
+  }
+  if _text == "W" {
+    return Wide
+  }
+  if _text == "b" {
+    return Bit
+  }
+  if _text == "n" {
+    return Nothing
+  }
+  if _text.starts_with("a") {
+    match _text.slice(from: 1, to: _text.byte_len()).parse_int() {
+      Some(words) => match usize(words) {
+        Ok(count) => return Aggregate { words: count },
+        Err(_) => return None,
+      },
+      None => return None,
+    }
+  }
+  None
+}
+
+/// Every type reads back as itself.
+law type_text_round_trip(_type: ValueType)
+  holds type_of_text(type_text(_type)) == Some(_type)
+
+fn usize_of_text(_text: String) -> usize? {
+  match _text.parse_int() {
+    Some(value) => match usize(value) {
+      Ok(count) => count,
+      Err(_) => None,
+    },
+    None => None,
+  }
+}
+
+/// The `symbols` file of a counted library program.
+pub fn symbols_text(program: Program) -> String {
+  mut lines := ["strata-symbols 1"]
+  for function in program.functions {
+    kind := match function.result_kind {
+      Plain => "-",
+      Counted { release } => release,
+    }
+    lends := if function.lends {
+      "1"
+    } else {
+      "0"
+    }
+    kept := join(
+      parts: [f"{position.value}" for position in function.kept.to_list().sorted()],
+      separator: ",",
+    )
+    parameters := join(
+      parts: [type_text(parameter) for parameter in function.parameters],
+      separator: ",",
+    )
+    mut lines.push(
+      join(
+        parts: [
+          function.name,
+          parameters,
+          type_text(function.result),
+          kind,
+          lends,
+          kept,
+        ],
+        separator: "\t",
+      ),
+    )
+  }
+  join(parts: lines, separator: "\n") + "\n"
+}
+
+/// The `layouts` file of a library lowered with the boxed payload types `boxed`, the tagged records `tagged` (by `key_text`), and the program's aggregate parts and owned releases.
+pub fn layouts_text(boxed, tagged: Set[String], program: Program) -> String {
+  mut lines := ["strata-layouts 1"]
+  for key in boxed.to_list().sorted() {
+    mut lines.push("boxed\t" + key)
+  }
+  for key in tagged.to_list().sorted() {
+    mut lines.push("tagged\t" + key)
+  }
+  for release in program.aggregate_parts.keys().sorted() {
+    mut fields := ["parts", release]
+    for part in program.aggregate_parts.get(release) or [] {
+      mut fields.push(f"{part.word}")
+      mut fields.push(part.release)
+    }
+    mut lines.push(join(parts: fields, separator: "\t"))
+  }
+  for release in program.owned_releases.to_list().sorted() {
+    mut lines.push("owned\t" + release)
+  }
+  join(parts: lines, separator: "\n") + "\n"
+}
+
+/// The facts the files `symbols` and `layouts` hold; or which line is not of their format.
+pub fn library_facts(symbols, layouts: String) -> LibraryFacts ! String {
+  mut routines: Dict[String, LibraryRoutine] = Dict {}
+  mut first := true
+  for line in symbols.split("\n") {
+    if first {
+      if line != "strata-symbols 1" {
+        return "symbols: not of format 1"
+      }
+      first = false
+      continue
+    }
+    if line == "" {
+      continue
+    }
+    fields := line.split("\t")
+    if fields.len() != 6 {
+      return "symbols: " + line
+    }
+    mut parameters: []ValueType = []
+    for written in (fields.get(1) or "").split(",") {
+      if written != "" {
+        mut parameters.push(
+          type_of_text(written) or { return "symbols: " + line },
+        )
+      }
+    }
+    result := type_of_text(fields.get(2) or "") or { return "symbols: " + line }
+    kind_text := fields.get(3) or "-"
+    result_kind := if kind_text == "-" {
+      Plain
+    } else {
+      Counted { release: kind_text }
+    }
+    mut kept: Set[ValueIndex] = Set {}
+    for written in (fields.get(5) or "").split(",") {
+      if written != "" {
+        mut kept.insert(
+          ValueIndex(usize_of_text(written) or { return "symbols: " + line }),
+        )
+      }
+    }
+    mut routines.insert(
+      key: fields.get(0) or "",
+      value: LibraryRoutine {
+        signature: Signature { parameters, result, result_kind },
+        lends: (fields.get(4) or "") == "1",
+        kept,
+      },
+    )
+  }
+  mut boxed: Set[String] = Set {}
+  mut tagged: Set[String] = Set {}
+  mut aggregate_parts: Dict[String, []CountedWord] = Dict {}
+  mut owned_releases: Set[String] = Set {}
+  first = true
+  for line in layouts.split("\n") {
+    if first {
+      if line != "strata-layouts 1" {
+        return "layouts: not of format 1"
+      }
+      first = false
+      continue
+    }
+    if line == "" {
+      continue
+    }
+    fields := line.split("\t")
+    what := fields.get(0) or ""
+    value := fields.get(1) or ""
+    if what == "boxed" {
+      mut boxed.insert(value)
+    } else if what == "tagged" {
+      mut tagged.insert(value)
+    } else if what == "owned" {
+      mut owned_releases.insert(value)
+    } else if what == "parts" && fields.len() % 2 == 0 {
+      mut words: []CountedWord = []
+      mut at: usize = 2
+      while at + 1 < fields.len() {
+        word := usize_of_text(fields.get(at) or "") or {
+          return "layouts: " + line
+        }
+        mut words.push(CountedWord { word, release: fields.get(at + 1) or "" })
+        at += 2
+      }
+      mut aggregate_parts.insert(key: value, value: words)
+    } else {
+      return "layouts: " + line
+    }
+  }
+  LibraryFacts { routines, boxed, tagged, aggregate_parts, owned_releases }
+}
+
+/// The library's routines a program calls, as the foreign functions it declares: `called` names them.
+pub fn library_externs(
+  library: LibraryFacts,
+  called: Set[String],
+) -> []ForeignFunction {
+  mut externs: []ForeignFunction = []
+  for name in called.to_list().sorted() {
+    match library.routines.get(name) {
+      Some(routine) => mut externs.push(
+        ForeignFunction {
+          name,
+          parameters: routine.signature.parameters,
+          result: routine.signature.result,
+          crossing: None,
+        },
+      ),
+      None => {},
+    }
+  }
+  externs
+}
+
+/// `program` with each routine of `library` it names (a call, an address, a copy, a release) and does not yet declare declared as a foreign function (`library_externs`).
+pub fn with_library_declared(
+  program: Program,
+  library: LibraryFacts,
+) -> Program {
+  mut named: Set[String] = Set {}
+  for function in program.functions {
+    for block in function.blocks {
+      for instruction in block.instructions {
+        name := match instruction.operation {
+          FunctionAddress(taken) => taken,
+          Unique { copy, .. } => copy,
+          CallNamed { function: called, .. } => called,
+          Drop { release, .. } => release,
+          Release { release, .. } => release,
+          _ => continue,
+        }
+        if library.routines.contains(name) {
+          mut named.insert(name)
+        }
+      }
+    }
+  }
+  for declared in program.externs {
+    mut named.remove(declared.name)
+  }
+  Program {
+    ...program,
+    externs: program.externs + library_externs(library, called: named),
+  }
+}
+
+/// `program` with the aggregate parts and owned releases of `library` it lacks.
+pub fn with_library_layouts(
+  program: Program,
+  library: LibraryFacts,
+) -> Program {
+  mut parts := program.aggregate_parts
+  for (release, words) in library.aggregate_parts.items() {
+    if !parts.contains(release) {
+      mut parts.insert(key: release, value: words)
+    }
+  }
+  Program {
+    ...program,
+    aggregate_parts: parts,
+    owned_releases: program.owned_releases.union(library.owned_releases),
+  }
+}
