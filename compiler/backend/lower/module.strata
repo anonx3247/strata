@@ -81,6 +81,7 @@ use syntax.tree.{
   Impl,
   Contract,
   Bind,
+  Debug,
   Assign,
   While,
   For,
@@ -245,6 +246,7 @@ use backend.mir.builder.{
   typed_constant,
 }
 use backend.mir.count.counted_program
+use backend.lower.debug_texts.{debug_key, debug_texts}
 use stored.evaluate.{
   evaluate_constant,
   is_refused,
@@ -480,6 +482,9 @@ type Lowering = {
   located: Bool,
   /// Whether a loop invariant that is not proven is checked at run time (`build --check-invariants`); by default none is, and an invariant serves the proofs only (SPEC.md 8.3).
   checks_invariants: Bool,
+  /// Whether `dbg` statements are kept (SPEC.md 2.8: `build --debug`), and the text of each, by `debug_key`.
+  debug: Bool = false,
+  debug_texts: Dict[String, String] = Dict {},
   /// The type each generated release routine is of, by the routine's name.
   released: Dict[String, Expression],
   /// The payload types, by `type_key`, whose `Some` is held in a block: some sum of the program holds their `Some` beside another member whose values are blocks.
@@ -11200,8 +11205,74 @@ fn lower_statement(mut l: Lowering, mut f: Frame, statement: Statement) {
       _ := lower_expression(mut l, mut f, expression: value)
       _ := take(mut l)
     },
+    Debug { value } => if l.debug {
+      shown := lower_expression(mut l, mut f, expression: value)
+      label := l.debug_texts.get(
+        debug_key(path: l.module, definition: l.definition, index: l.next),
+      ) or "dbg"
+      debug_line(mut l, mut f, label, value: shown, type_: value.type_)
+      _ := take(mut l)
+    } else {
+      skip(mut l, node: StatementNode(statement))
+    },
     _ => skip(mut l, node: StatementNode(statement)),
   }
+}
+
+/// Writes `label = ` and a value's `Debug` text to the standard error, for a kept `dbg` (SPEC.md 2.8).
+fn debug_line(
+  mut l: Lowering,
+  mut f: Frame,
+  label: String,
+  value: ValueIndex,
+  type_: Expression?,
+) {
+  subject := concrete(l, type_)
+  piece := match core_key(index: l.index, module: "text", name: "Debug") {
+    Some(key) => call_method(
+      mut l,
+      mut f,
+      implemented: key,
+      name: "debug",
+      subject,
+      values: [value],
+      method_arguments: [],
+    ),
+    None => {
+      report(mut l, message: "core declares no contract `text.Debug`")
+      constant(b: mut f.builder, value: 0)
+    },
+  }
+  text_type := core_type(l, module: "text", name: "String", arguments: [])
+  shown := typed(mut l, mut f, value: piece, type_: text_type)
+  before := text_address(mut l, mut f, text: label + " = ")
+  write_error(mut l, mut f, text: before)
+  write_error(mut l, mut f, text: shown)
+  after := text_address(mut l, mut f, text: "\n")
+  write_error(mut l, mut f, text: after)
+}
+
+/// Writes a text to the standard error through the runtime's `strata_write`, which flushes the standard output first.
+fn write_error(mut l: Lowering, mut f: Frame, text: ValueIndex) {
+  descriptor := constant(b: mut f.builder, value: 2)
+  address := foreign_call(
+    mut l,
+    mut f,
+    symbol: "strata_text_address",
+    arguments: [text],
+  )
+  length := foreign_call(
+    mut l,
+    mut f,
+    symbol: "strata_text_length",
+    arguments: [text],
+  )
+  _ := foreign_call(
+    mut l,
+    mut f,
+    symbol: "strata_write",
+    arguments: [descriptor, address, length],
+  )
 }
 
 /// Whether two keys are present and the same key, compared by their fields: the module's number first.
@@ -13448,6 +13519,7 @@ pub fn lower_program(
   left_out: Set[String],
   checks_invariants: Bool = false,
   release: Bool = false,
+  debug: Bool = false,
   boxed: Set[String] = Set {},
   tagged: Set[Id] = Set {},
 ) -> Program ! []Problem {
@@ -13464,6 +13536,7 @@ pub fn lower_program(
       packages_hash,
       left_out,
       checks_invariants,
+      debug,
       boxed,
       tagged,
     )
@@ -13481,7 +13554,7 @@ fn lower_indexed(
   packages: []Package,
   packages_hash: String,
   left_out: Set[String],
-  checks_invariants: Bool,
+  checks_invariants, debug: Bool,
   boxed: Set[String],
   tagged: Set[Id],
 ) -> Program ! []Problem {
@@ -13566,6 +13639,12 @@ fn lower_indexed(
     left_out,
     located: false,
     checks_invariants,
+    debug,
+    debug_texts: if debug {
+      debug_texts(packages)
+    } else {
+      Dict {}
+    },
     released: Dict {},
     boxed,
     confused: Set {},
@@ -13597,6 +13676,7 @@ fn lower_indexed(
       packages_hash,
       left_out,
       checks_invariants,
+      debug,
       boxed: boxed.union(l.confused),
       tagged: tagged.union(l.needs_tag),
     )

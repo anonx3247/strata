@@ -24,7 +24,7 @@ use backend.mir.control.simplified_control
 use backend.llvm.text.llvm_modules
 use backend.llvm.link.link
 
-/// Builds the program of `packages` (core first, the program's own package last) as the executable `output`, beside its LLVM IR `output.ll`. `runtime_path` is the C runtime's source; `task_stack` the size of a task's stack that the program's strata.toml gives, or 0; `checks_invariants` checks each loop invariant not proven at run time; `checks_mir` checks the lowered program is well formed (a check of the compiler, for its tests); `libraries` the C libraries to link, `sqlite3` for `-lsqlite3`; `release` links it as one optimised whole (SPEC.md 14.5). Else the problems, as messages.
+/// Builds the program of `packages` (core first, the program's own package last) as the executable `output`, beside its LLVM IR `output.ll`. `runtime_path` is the C runtime's source; `task_stack` the size of a task's stack that the program's strata.toml gives, or 0; `checks_invariants` checks each loop invariant not proven at run time; `checks_mir` checks the lowered program is well formed (a check of the compiler, for its tests); `libraries` the C libraries to link, `sqlite3` for `-lsqlite3`; `release` links it as one optimised whole (SPEC.md 14.5); `debug` keeps the `dbg` statements (SPEC.md 2.8). Else the problems, as messages.
 pub fn build_llvm(
   packages: []Package,
   runtime_path, output: String,
@@ -34,6 +34,7 @@ pub fn build_llvm(
   checks_mir: Bool = false,
   libraries: []String = [],
   release: Bool = false,
+  debug: Bool = false,
   cap disk: Files,
   cap process: Process,
 ) -> () ! []Report {
@@ -42,6 +43,7 @@ pub fn build_llvm(
     left_out,
     checks_invariants,
     release,
+    debug,
   ) {
     Ok(found) => counted_program(found),
     Err(problems) => {
