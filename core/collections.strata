@@ -1226,6 +1226,17 @@ law push_into_owned_only[T](list: []T, item: T)
   holds word_of(list.pushed(item).buffer) != word_of(list.buffer)
     && list.pushed(item).len() == list.len() + 1
 
+/// SPEC.md 10.3: a push inside an arena, in place on the arena's own blocks, gives the list a copy would.
+law push_in_arena_as_copied[T: Eq](list: []T, item: T)
+  holds {
+    pushed: []T = arena (list, item) {
+      mut made := list
+      mut made.push(item)
+      made
+    }
+    pushed == list.pushed(item)
+  }
+
 /// SPEC.md 10.5: a dict's table is filled in place only when the running task owns it (`owned_here`).
 law table_filled_only_if_owned[K, V](d: Dict[K, V], key: K, value: V)
   requires word_of(d.table) != 0 && !owned_here(word_of(d.table))
