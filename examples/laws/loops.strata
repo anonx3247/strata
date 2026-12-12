@@ -243,3 +243,37 @@ law pushing_keeps_items(xs: []Int, item: Int, place: usize)
   requires place < xs.len()
   holds (xs + [item])[place] == xs[place]
   by simplify
+
+fn all_counted(_count: Int) -> Bool {
+  for i in 0.._count {
+    if i < 0 {
+      return false
+    }
+  }
+  true
+}
+
+law all_counted_holds(count: Int)
+  holds all_counted(count)
+  by {
+    unfold all_counted
+    simplify
+  }
+
+fn pairs_ordered(_count: Int) -> Bool {
+  for high in 0.._count {
+    for low in 0.._count {
+      if high + low < 0 {
+        return false
+      }
+    }
+  }
+  true
+}
+
+law pairs_ordered_holds(count: Int)
+  holds pairs_ordered(count)
+  by {
+    unfold pairs_ordered
+    simplify
+  }
