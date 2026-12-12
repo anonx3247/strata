@@ -12,11 +12,14 @@ use syntax.tree.{
   Ensures,
   Refinement,
   Law,
+  Modules,
+  path_of,
 }
 use syntax.program.{Package, modules_of}
 use command.line as command_line
 use command.edit.json_text
-use stored.index.{Index, name_of, key_text}
+use stored.index.{Index, name_of, key_text, module_text}
+use storage.hashes.key_names
 use verification.smt.solver.{find_solver, default_budget}
 use verification.smt.terms.{Terms, script, empty_terms}
 use verification.smt.facts.assertions_of
@@ -45,6 +48,7 @@ use verification.proof_cache.{
   prover_version,
   read_cache,
   write_cache,
+  rekeyed,
 }
 use verification.ladder.{
   Settings,
@@ -582,6 +586,11 @@ pub fn verify_packages(
     return 1
   }
   table := modules_of(packages)
+  to_stable := stable_key_texts(packages, table)
+  mut from_stable: Dict[String, String] = Dict {}
+  for (run, stable) in to_stable {
+    mut from_stable.insert(key: stable, value: run)
+  }
   solver_path := find_solver(given, cap disk, cap process) except problem {
     if options.rung == Some(Static) {
       ""
@@ -614,7 +623,7 @@ pub fn verify_packages(
       definitions: [],
     }
   } else if keeps {
-    read_cache(folder, prover: prover_version(), cap disk)
+    rekeyed(read_cache(folder, prover: prover_version(), cap disk), change: from_stable)
   } else {
     empty_cache(prover_version())
   }
@@ -1222,7 +1231,10 @@ pub fn verify_packages(
     }
     match write_cache(
       folder,
-      cache: ProofCache { prover: prover_version(), verdicts, definitions },
+      cache: rekeyed(
+        ProofCache { prover: prover_version(), verdicts, definitions },
+        change: to_stable,
+      ),
       cap disk,
     ) {
       Ok(_) => (),
@@ -1431,4 +1443,19 @@ fn runs_of(_arguments: []String) -> Int {
     after = argument == "--runs"
   }
   100
+}
+
+/// Each key's text in this run (`ord:main#2`) and the text the proof cache
+/// keeps it under, by its name path (`ord:main#second`), so verdicts outlive
+/// the run's ids (SPEC.md 4.1).
+fn stable_key_texts(packages: []Package, table: Modules) -> Dict[String, String] {
+  mut texts: Dict[String, String] = Dict {}
+  for (key, path) in key_names(packages) {
+    run := key_text(key, table)
+    stable := module_text(path_of(modules: table, module_id: key.module_id))
+      + "#"
+      + join(parts: path, separator: ".")
+    mut texts.insert(key: run, value: stable)
+  }
+  texts
 }

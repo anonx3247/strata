@@ -440,6 +440,55 @@ pub fn look_up(
   Fresh { reason: "a stamp changed" }
 }
 
+/// The cache with each key's text changed by `change`: the definition of
+/// each verdict and entry, and each origin and fact name, whole or after its
+/// first `:` (`contract:KEY`).
+pub fn rekeyed(_cache: ProofCache, change: Dict[String, String]) -> ProofCache {
+  ProofCache {
+    prover: _cache.prover,
+    verdicts: [
+      CachedVerdict {
+        ...verdict,
+        definition: rekeyed_text(verdict.definition, change),
+        core: [rekeyed_text(fact, change) for fact in verdict.core],
+        origins: [rekeyed_origin(origin, change) for origin in verdict.origins],
+      }
+      for verdict in _cache.verdicts
+    ],
+    definitions: [
+      CachedDefinition {
+        ...entry,
+        definition: rekeyed_text(entry.definition, change),
+        depends: [rekeyed_origin(origin, change) for origin in entry.depends],
+      }
+      for entry in _cache.definitions
+    ],
+  }
+}
+
+/// An origin with its text rekeyed.
+fn rekeyed_origin(origin: OriginStamp, change: Dict[String, String]) -> OriginStamp {
+  OriginStamp { origin: rekeyed_text(origin.origin, change), stamp: origin.stamp }
+}
+
+/// A text changed by `change` whole, or after its first `:`; else as it is.
+fn rekeyed_text(_text: String, change: Dict[String, String]) -> String {
+  match change.get(_text) {
+    Some(found) => return found,
+    None => (),
+  }
+  parts := _text.split(":")
+  if parts.len() < 2 {
+    return _text
+  }
+  head := parts[0]
+  rest := _text.slice(from: head.byte_len() + 1, to: _text.byte_len())
+  match change.get(rest) {
+    Some(found) => head + ":" + found,
+    None => _text,
+  }
+}
+
 /// Keeps a verdict, in place of the one kept for its definition's node.
 pub fn record(mut cache: ProofCache, entry: CachedVerdict) {
   mut verdicts: []CachedVerdict = []

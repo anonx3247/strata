@@ -1,7 +1,7 @@
 //! The hashes and stamps of SPEC.md section 4.1: a `WordHash` of 16 bytes,
-//! over a definition's hashed form, which holds ids and keys and no name.
+//! over a definition's hashed form, which writes each key by its name path, never its id.
 
-use syntax.tree.{Id, Module, Definition}
+use syntax.tree.{Id, Module, Definition, STRUCTURAL_MODULE, Impl, Conflict}
 use syntax.program.{Package, modules_of}
 use bytes.sha256.hexadecimal
 use bytes.word_hash.{
@@ -18,7 +18,7 @@ use syntax.walk.{DefinitionNode, ExpressionNode}
 use storage.nodes.bodies
 use storage.node_writer.{
   Own,
-  Writer,
+    Writer,
   hashed_writer,
   recording_writer,
   write_nodes,
@@ -208,16 +208,89 @@ fn take_texts(mut hash: WordHash, texts: DefinitionTexts) {
 /// The code hash of every definition of `packages`, package by package and module by module, each in its order: the definitions a program built from them is compiled from (SPEC.md 8.8).
 pub fn definition_hashes(packages: []Package) -> []Hash {
   table := modules_of(packages)
+  names := key_names(packages)
   mut hashes: []Hash = []
   for package in packages {
     for placed in package.modules {
-      own := Own { path: placed.path, module_id: placed.module_id, table }
+      own := Own { path: placed.path, module_id: placed.module_id, table, names }
       for definition in placed.module.definitions {
         mut hashes.push(entry_hashes(own, definition).code_hash)
       }
     }
   }
   hashes
+}
+
+/// The name path of every key of `packages` (SPEC.md 4.1): a definition's
+/// name; an impl's `impl` and the hash of its contract and target; a
+/// structural id `~` and its name; any other declared id its owner's path,
+/// its place among the owner's declared ids, and its name.
+pub fn key_names(packages: []Package) -> Dict[Id, []String] {
+  table := modules_of(packages)
+  mut names: Dict[Id, []String] = Dict {}
+  for package in packages {
+    for placed in package.modules {
+      for definition in placed.module.definitions {
+        match placed.module.names.get(definition.id) {
+          Some(name) => mut names.insert(key: definition.id, value: [name]),
+          None => (),
+        }
+      }
+    }
+  }
+  for package in packages {
+    for placed in package.modules {
+      own := Own { path: placed.path, module_id: placed.module_id, table, names }
+      for definition in placed.module.definitions {
+        if !names.contains(definition.id) {
+          label := hash_text(unnamed_label(own, definition))
+          mut names.insert(key: definition.id, value: ["impl", label])
+        }
+      }
+    }
+  }
+  for package in packages {
+    for placed in package.modules {
+      ids := id_table(placed.module.definitions)
+      mut places: Dict[Id, usize] = Dict {}
+      mut i: usize = 0
+      while i < ids.ids.len() {
+        id := ids.ids[i]
+        owner := ids.ids[ids.owners[i]]
+        name := placed.module.names.get(id) or ""
+        if names.contains(id) {
+          ()
+        } else if id.module_id == STRUCTURAL_MODULE {
+          mut names.insert(key: id, value: ["~", name])
+        } else {
+          place := places.get(owner) or 0
+          mut places.insert(key: owner, value: place + 1)
+          path := (names.get(owner) or []) + [f"{place}", name]
+          mut names.insert(key: id, value: path)
+        }
+        i += 1
+      }
+    }
+  }
+  names
+}
+
+/// What names a definition with no name: an impl's contract and target, a
+/// conflict's ours; anything else its code hash.
+fn unnamed_label(own: Own, definition: Definition) -> Hash {
+  match definition.form {
+    Impl { contract_, target, .. } => {
+      mut writer := hashed_writer(own)
+      match contract_ {
+        Some(named) => write_nodes(mut writer, root: ExpressionNode(named)),
+        None => (),
+      }
+      write_nodes(mut writer, root: ExpressionNode(target))
+      finished(writer.hash)
+    },
+    Conflict { ours, .. } => unnamed_label(own, definition: ours),
+    _ => code_hash(own, definition),
+  }
 }
 
 /// The hash over `definition_hashes(packages)`, in their order: what `core.build.definitions_hash` gives a program built from `packages`.
