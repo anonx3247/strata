@@ -1322,6 +1322,56 @@ law plus_adds(left, right: Linear, world: World)
 law scaled_scales(form: Linear, times: Int, world: World)
   holds value_in(form: scaled(form, times), world)
     == times * value_in(form, world)
+  by {
+    if times == 0 {
+      simplify
+      arithmetic
+    } else {
+      calc {
+        value_in(form: scaled(form, times), world)
+        == value_in(
+          form: Linear {
+            constant: form.constant * times,
+            parts: [Part {
+              variable: part.variable,
+              coefficient: part.coefficient * times,
+            } for part in form.parts],
+          },
+          world,
+        ) by simplify
+        == form.constant * times
+          + times
+            * value_in(
+              form: Linear { constant: 0, parts: form.parts },
+              world,
+            ) by {
+          value_starts(
+            parts: [Part {
+              variable: part.variable,
+              coefficient: part.coefficient * times,
+            } for part in form.parts],
+            constant: form.constant * times,
+            world,
+          )
+          scaled_parts_scale(parts: form.parts, times, world)
+          arithmetic
+        }
+        == times
+          * value_in(
+            form: Linear { constant: form.constant, parts: form.parts },
+            world,
+          ) by {
+          simplify by value_starts(
+            parts: form.parts,
+            constant: form.constant,
+            world,
+          )
+          arithmetic
+        }
+        == times * value_in(form, world) by simplify
+      }
+    }
+  }
 
 /// A form's value takes its first part into its constant.
 law value_step(constant: Int, head: Part, rest: []Part, world: World)
@@ -1628,7 +1678,7 @@ fn drawn_world(mut state: Int) -> World {
   World { integers, flags, makers }
 }
 
-/// Rung 1's nine laws (SPEC.md 8.11) on generated facts, goals and worlds. They have no kernel proof yet (GAPS.md): until then this run is what checks them.
+/// Rung 1's laws that have no kernel proof yet (SPEC.md 8.11, GAPS.md) on generated facts, goals and worlds: until they are proven this run is what checks them.
 test rung_one_laws_hold_on_generated_cases {
   mut state := 7
   // with_fact_keeps_worlds, closed_keeps_worlds, proves_is_sound
@@ -1642,7 +1692,6 @@ test rung_one_laws_hold_on_generated_cases {
     world := drawn_world(mut state)
     left := drawn_form(mut state)
     right := drawn_form(mut state)
-    times := drawn(mut state, bound: 9) - 4
     all_hold := facts.all(fact -> holds_in(formula: fact, world) == Some(true))
     answer := static_answer(facts, goal)
     // static_sound
@@ -1665,11 +1714,9 @@ test rung_one_laws_hold_on_generated_cases {
         assert holds_in(formula: negated(goal), world) == None
       },
     }
-    // plus_adds, scaled_scales
+    // plus_adds
     assert value_in(form: plus(left, right), world)
       == value_in(form: left, world) + value_in(form: right, world)
-    assert value_in(form: scaled(form: left, times), world)
-      == times * value_in(form: left, world)
     // nothing_known_agrees
     mut names := [""]
     for fact in facts {
