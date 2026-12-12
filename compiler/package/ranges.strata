@@ -1,0 +1,239 @@
+//! Part of a module's text parsed: the imports and the top-level definitions
+//! chosen by their places among the definitions, each run of neighbours lexed
+//! and parsed alone, from the lines that start it (SPEC.md 1.10).
+
+use syntax.tree.numbered_path
+use syntax.program.Problem
+use syntax.lex.{lex_lines, is_word_start}
+use syntax.written.{WrittenModule, WrittenImport, WrittenDefinition}
+use parse.parse_module
+use package.loading.written_module
+
+/// A module's imports and some of its definitions, as the whole module's
+/// parse gives them.
+pub type WrittenPieces = {
+  pub imports: []WrittenImport,
+  pub definitions: []WrittenDefinition,
+}
+
+/// Where each top-level definition's lines start, in their order: the first
+/// line after the code before it, so the blank lines and comments above a
+/// definition are its own. A definition starts at a line whose first byte,
+/// at column 0, starts a name other than `use`, unless the code line before
+/// it is a `derive … for` that the definition finishes. Reads the bytes
+/// only: no token is made.
+pub fn definition_starts(_text: String) -> []usize {
+  mut starts: []usize = []
+  mut line: usize = 0
+  mut after_code: usize = 0
+  mut derive_open := false
+  length := _text.byte_len()
+  while line < length {
+    end := line_end(text: _text, from: line)
+    first := _text.byte_at(line)
+    if is_word_start(first)
+      && !begins_with(text: _text, at: line, word: "use ") {
+      if !derive_open {
+        mut starts.push(after_code)
+      }
+      derive_open = is_derive_line(text: _text, from: line, to: end)
+      after_code = next_line(text: _text, end)
+    } else if is_code_line(text: _text, from: line, to: end) {
+      derive_open = false
+      after_code = next_line(text: _text, end)
+    }
+    line = next_line(text: _text, end)
+  }
+  starts
+}
+
+/// The imports, and the definitions at `chosen` (places among
+/// `definition_starts`, rising, each once), each parsed with only its
+/// neighbours: a run of chosen neighbours is lexed and parsed as one text.
+/// A problem when a part does not parse alone as the definitions its lines
+/// start: then the whole module is to be parsed.
+pub fn written_pieces(
+  _text: String,
+  chosen: []usize,
+) -> WrittenPieces ! Problem {
+  starts := definition_starts(_text)
+  header_end := starts.first() or _text.byte_len()
+  header := parsed_lines(text: _text, from: 0, to: header_end)!
+  if header.definitions.len() > 0 {
+    return apart_problem(position: 0)
+  }
+  mut definitions: []WrittenDefinition = []
+  mut at: usize = 0
+  while at < chosen.len() {
+    first := chosen.get(at) or 0
+    mut last := first
+    mut next := at + 1
+    while next < chosen.len() && chosen.get(next) == Some(last + 1) {
+      last += 1
+      next += 1
+    }
+    from := starts.get(first) or {
+      return apart_problem(position: _text.byte_len())
+    }
+    to := starts.get(last + 1) or _text.byte_len()
+    run := parsed_lines(text: _text, from, to)!
+    if run.imports.len() > 0 || run.definitions.len() != last + 1 - first {
+      return apart_problem(position: from)
+    }
+    definitions += run.definitions
+    at = next
+  }
+  WrittenPieces { imports: header.imports, definitions }
+}
+
+/// The lines from `from` up to `to` lexed and parsed as a module.
+fn parsed_lines(text: String, from, to: usize) -> WrittenModule ! Problem {
+  tokens := lex_lines(text, from, to) except found {
+    return Problem {
+      module: numbered_path(package: "", path: []),
+      position: found.position,
+      message: found.message,
+    }
+  }
+  match parse_module(tokens, source: text) {
+    Ok(written) => written,
+    Err(found) => Problem {
+      module: numbered_path(package: "", path: []),
+      position: found.position,
+      message: found.message,
+    },
+  }
+}
+
+/// The problem of lines that do not parse alone.
+fn apart_problem(position: usize) -> Problem {
+  Problem {
+    module: numbered_path(package: "", path: []),
+    position,
+    message: "these definitions do not parse apart: parse the whole module",
+  }
+}
+
+/// The offset of the line break that ends the line at `from`, or the end of
+/// the text.
+fn line_end(text: String, from: usize) -> usize {
+  count := text.byte_len()
+  mut at := from
+  while at + 8 <= count && !holds_line_break(word: text.word_at(at))
+    invariant at <= count {
+    at += 8
+  }
+  while at < count && text.byte_at(at) != 10
+    invariant at <= count {
+    at += 1
+  }
+  at
+}
+
+/// Whether one of a word's eight bytes is a line break: `word` with each
+/// byte xor 10 has a zero byte (the borrow of subtracting 1 from each byte
+/// reaches the byte's high bit only from a zero byte).
+fn holds_line_break(word: u64) -> Bool {
+  ones: u64 = 72340172838076673
+  highs: u64 = 9259542123273814144
+  breaks: u64 = 723401728380766730
+  all: u64 = 18446744073709551615
+  crossed := word ^ breaks
+  crossed.wrapping_sub(ones) & (crossed ^ all) & highs != 0
+}
+
+/// The word test finds a line break where a byte does: `holds_line_break`
+/// is true exactly when one of the eight bytes is 10.
+law holds_line_break_is_a_byte_test(word: u64)
+  holds holds_line_break(word) == has_byte_ten(word)
+
+/// Whether one of a word's eight bytes is 10, a byte at a time.
+fn has_byte_ten(word: u64) -> Bool {
+  mut rest := word
+  for _ in 0..8 {
+    if rest & 255 == 10 {
+      return true
+    }
+    rest = rest >> 8
+  }
+  false
+}
+
+/// The start of the line after the one ending at `end`.
+fn next_line(text: String, end: usize) -> usize {
+  if end < text.byte_len() {
+    end + 1
+  } else {
+    end
+  }
+}
+
+/// Whether `word` is written at `at`.
+fn begins_with(text: String, at: usize, word: String) -> Bool {
+  at + word.byte_len() <= text.byte_len()
+    && text.slice(from: at, to: at + word.byte_len()) == word
+}
+
+/// Whether the line holds code: something besides blanks, and it isn't a
+/// plain or doc comment starting at column 0 (`//!` is code: the module's
+/// doc, which no definition takes).
+fn is_code_line(text: String, from, to: usize) -> Bool {
+  if begins_with(text, at: from, word: "//") {
+    return begins_with(text, at: from, word: "//!")
+  }
+  mut at := from
+  while at < to {
+    byte := text.byte_at(at)
+    if byte != 32 && byte != 9 && byte != 13 {
+      return true
+    }
+    at += 1
+  }
+  false
+}
+
+/// Whether the line is a `derive … for` whose definition is on the next line.
+fn is_derive_line(text: String, from, to: usize) -> Bool {
+  (begins_with(text, at: from, word: "derive ")
+    || begins_with(text, at: from, word: "pub derive "))
+    && to >= from + 4
+    && text.slice(from: to - 4, to) == " for"
+}
+
+/// The starts agree with the whole parse: one for each definition, each
+/// before that definition's own place and after the one before it, for a
+/// text whose only column-0 names start definitions (as `fmt` prints them).
+law definition_starts_agree(_text: String)
+  requires written_module(_text) is Ok(_)
+  holds match written_module(_text) {
+    Ok(whole) => {
+      starts := definition_starts(_text)
+      starts.len() == whole.definitions.len()
+        && (0..starts.len()).all(at -> match (
+          starts.get(at),
+          whole.definitions.get(at),
+        ) {
+          (Some(start), Some(definition)) => start <= definition.position
+            && match starts.get(at + 1) {
+              Some(next) => definition.position < next,
+              None => true,
+            },
+          _ => false,
+        })
+    },
+    Err(_) => true,
+  }
+
+/// A part parsed apart is the whole parse's: the imports, and the chosen
+/// definitions as the whole module's parse gives them.
+law pieces_are_the_whole_parse(_text: String, chosen: []usize)
+  holds match (written_pieces(_text, chosen), written_module(_text)) {
+    (Ok(pieces), Ok(whole)) => pieces.imports == whole.imports
+      && pieces.definitions.len() == chosen.len()
+      && (0..chosen.len()).all(at -> match chosen.get(at) {
+        Some(place) => pieces.definitions.get(at)
+          == whole.definitions.get(place),
+        None => false,
+      }),
+    _ => true,
+  }

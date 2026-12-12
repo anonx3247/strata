@@ -206,8 +206,52 @@ pub fn lex(_text: String) -> []Token ! LexError {
     start: text_start(_text),
     opening: None,
     laying: true,
+    stop: _text.byte_len(),
   )!.tokens
 }
+
+/// The tokens of the lines of `text` from byte `from` up to byte `to`, laid
+/// out and ending with `End` at `to`, as if those lines were the whole text;
+/// their positions count from the start of `text`. Each bound is the start of
+/// a line or the end of the text.
+pub fn lex_lines(_text: String, from, to: usize) -> []Token ! LexError
+  requires from <= to <= _text.byte_len()
+    && starts_a_line(text: _text, position: from)
+    && starts_a_line(text: _text, position: to) {
+  start := if from == 0 {
+    text_start(_text)
+  } else {
+    from
+  }
+  scan(source: _text, start, opening: None, laying: true, stop: to)!.tokens
+}
+
+/// Whether `position` is the start of a line of `text` or its end.
+pub fn starts_a_line(text: String, position: usize) -> Bool {
+  position == 0
+    || position == text.byte_len()
+    || position < text.byte_len()
+      && byte_is(source: text, position: position - 1, value: 10)
+}
+
+/// No token but a newline holds a line break: strings, raw strings,
+/// comments and interpolations each end on their line. So each line starts
+/// a lexer afresh, as `lex_lines` does.
+law no_token_spans_lines(_text: String)
+  holds match scan_text(_text) {
+    Ok(scanned) => scanned.tokens.all(
+      token -> token.kind is Newline
+        || !_text.slice(
+          from: token.position,
+          to: token.position + token.length,
+        ).contains("\n"),
+    ),
+    Err(_) => true,
+  }
+
+/// Lexing all the lines is lexing the text.
+law lex_lines_of_all_is_lex(_text: String)
+  holds lex_lines(_text, from: 0, to: _text.byte_len()) == lex(_text)
 
 /// Laying the tokens out as they are scanned gives `layout` of the scan.
 law lex_is_layout_of_scan(_text: String)
@@ -224,6 +268,7 @@ pub fn scan_text(_source: String) -> Scan ! LexError {
     start: text_start(_source),
     opening: None,
     laying: false,
+    stop: _source.byte_len(),
   )
 }
 
@@ -256,12 +301,14 @@ fn byte_is(source: String, position: usize, value: u8) -> Bool
 /// Reads tokens from `start`. With no `opening`, to the end of the
 /// text, and adds `End`. Else `opening` is the `{` of an interpolation, and
 /// the tokens end before the `}` that matches it. When `laying`, the tokens
-/// are laid out as they come (`layout`).
+/// are laid out as they come (`layout`). Tokens are read only before
+/// `stop`, a line's start or the end of the text.
 fn scan(
   source: String,
   start: usize,
   opening: usize?,
   laying: Bool,
+  stop: usize,
 ) -> Scan ! LexError
   decreases source.byte_len() - start {
   mut tokens: []Token = []
@@ -277,7 +324,7 @@ fn scan(
   mut depth := 0
   mut module_doc_allowed := true
   mut after_dot := false
-  while position < source.byte_len()
+  while position < stop
     invariant position >= start {
     byte := source.byte_at(position)
     if byte == 32 || byte == 9 {
@@ -349,6 +396,7 @@ fn scan(
           start: run.end + 1,
           opening: run.end,
           laying: false,
+          stop: source.byte_len(),
         )!
         if inner.end <= run.end {
           return LexError {
