@@ -147,6 +147,14 @@ let REGION_POOLED: s64 = 2
 /// What to watch for: `POISON_FREED` or 0.
 let REGION_FLAGS: s64 = 3
 
+/// The cell heap (`cell_allocate`), 0 before the first cell, and its lock: 1 while a task allocates in it.
+let REGION_CELLS: s64 = 4
+
+let REGION_CELLS_LOCK: s64 = 5
+
+/// The cells allocated and not freed; the C runtime takes one off at a cell's last release, and adds them to the blocks live at the end.
+let REGION_CELLS_LIVE: s64 = 6
+
 /// The class of a small block of `total` words (header included) at `REGION_CLASSES + total`, for `total` from 3 to `SMALL_LIMIT_WORDS`: `class_of`, read instead of computed at each allocation.
 let REGION_CLASSES: s64 = 256
 
@@ -1064,6 +1072,35 @@ pub fn strata_heap_start(near, outer: s64) -> s64 {
     _ := runtime_panic(word_of("a heap with no region"))
   }
   heap_start(near, outer)
+}
+
+/// `words` zeroed words for a cell (an `Atomic`'s or a `Mutex`'s, SPEC.md 10.8), held once, in the region's cell heap: a heap of no task, so a cell outlives the task that made it. Any task frees one, onto its page's remote list. Allocation takes the heap's lock.
+pub fn cell_allocate(words: s64 where it >= 0) -> s64 where it != 0 {
+  heap := running_heap()
+  if heap == 0 {
+    _ := runtime_panic(word_of("allocating with no heap"))
+  }
+  region := get(address: heap, offset: HEAP_REGION)
+  while runtime_atomic_compare_exchange(
+    address: region,
+    offset: REGION_CELLS_LOCK,
+    expected: 0,
+    replacement: 1,
+  )
+    != 0 {}
+  mut cells := get(address: region, offset: REGION_CELLS)
+  if cells == 0 {
+    cells = heap_made(region, outer: 0)
+    put(address: region, offset: REGION_CELLS, value: cells)
+  }
+  block := allocate_in(heap: cells, words, packed: false)
+  _ := runtime_atomic_add(address: region, offset: REGION_CELLS_LIVE, amount: 1)
+  _ := runtime_atomic_exchange(
+    address: region,
+    offset: REGION_CELLS_LOCK,
+    value: 0,
+  )
+  block
 }
 
 /// Gives back every page of a heap (`heap_end`).

@@ -11,6 +11,9 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 - [ ] **a list of bare `s128` and a lambda that captures an `s128` lower with `i64`.** `mut xs: []s128 = []; mut xs.push(v)` gives `call i64 @"core:collections.push…<class p>"(…, i64 %v)` with `%v` an `i128` (opt: "defined with type 'i128' but expected 'i64'"); `[Slot { coefficient: slot.coefficient * times } for slot in form.slots]` with `times: s128` loads the capture as `i64` and multiplies it as `i128`. A record holding the `s128` works in a list (rung 1 keeps its bounds as `Limit { most: s128 }` and scales forms with a loop until this is fixed).
   Where: compiler backend lowering of generic list routines (element class) and of lambda captures for `Signed[128]`. Source: next-rung-fast PR. Confidence: sure (reproduced in the build of the compiler).
 
+- [ ] **the least `s64` written as a constant overflows.** `let LOWEST: s64 = -9223372036854775807 - 1` and `console.print(f"{LOWEST}")` panics "an integer operation overflows its type": the constant is folded to -9223372036854775808 and lowered as `0 - (-9223372036854775808)`. `core.numbers` writes the same expression (line 1834). `core.memory`'s cell mark uses -2^62 instead.
+  Where: compiler, constant folding or lowering of a negated literal. Source: atomic-type PR. Confidence: sure (reproduced with the shared seed).
+
 ## Elaborate
 
 - [ ] **a law over `(0..8).any(at -> …)` with shifts gets the wrong node count.** `law l(word: u64) holds f(word) == (0..8).any(at -> (word >> (at * 8)) & 255 == 10)` stops `build` with "internal: `l` was given 25 node indices and has 27 nodes". A helper function with a loop in its place works (`compiler/package/ranges.strata`, `has_byte_ten`).
