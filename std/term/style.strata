@@ -52,6 +52,8 @@ pub type Command =
   /// Asks the terminal where the cursor is: it answers with a `CursorReport` key.
   | RequestCursor
   | BracketedPaste { pub on: Bool }
+  /// Asks the terminal to report keys with their modifiers (kitty's protocol), so Shift-Enter differs from Enter; a terminal without it ignores this.
+  | KeyReports { pub on: Bool }
 
 /// Whether escape codes are written: on for a terminal that shows colors, off for a pipe or a file.
 pub type Paint = { pub on: Bool }
@@ -132,6 +134,11 @@ fn command_code(_command: Command) -> String {
       "\u{1b}[?2004h"
     } else {
       "\u{1b}[?2004l"
+    },
+    KeyReports { on } => if on {
+      "\u{1b}[>1u"
+    } else {
+      "\u{1b}[<u"
     },
   }
 }

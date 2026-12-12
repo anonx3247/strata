@@ -1,4 +1,4 @@
-//! A line reader in the style of a REPL, on std.term: numbered prompts, Strata highlighting, brackets matched, a completion menu of made-up names, history, Ctrl-J for a new line. Run it in a terminal: `strata run examples/term_line`.
+//! A line reader in the style of a REPL, on std.term: numbered prompts, Strata highlighting, brackets matched, a completion menu of made-up names, history, Shift-Enter for a new line. Run it in a terminal: `strata run examples/term_line`.
 
 use std.io.{Console, IoError}
 use std.term.{Terminal, NEW_READER, next_key, write_commands}
@@ -10,6 +10,7 @@ use std.term.style.{
   NewLine,
   ClearScreen,
   BracketedPaste,
+  KeyReports,
   Basic,
   Command,
 }
@@ -84,7 +85,7 @@ fn header() -> []Span {
   [
     Span { text: "term_line", style: Style { ...PLAIN, bold: true } },
     Span {
-      text: " · Tab complete · Ctrl-J new line · ↑↓ history · Ctrl-D quit",
+      text: " · Tab complete · Shift-Enter new line · ↑↓ history · Ctrl-D quit",
       style: Style { ...PLAIN, dim: true },
     },
   ]
@@ -96,7 +97,7 @@ fn read_lines(cap terminal: Terminal) -> () ! IoError {
   mut editor := empty_editor([])
   mut entry: usize = 1
   mut previous := NOT_DRAWN
-  opening: []Command = [BracketedPaste { on: true }]
+  opening: []Command = [BracketedPaste { on: true }, KeyReports { on: true }]
   write_commands(
     opening + [Write { span } for span in header()] + [NewLine],
     cap terminal,
@@ -145,7 +146,10 @@ fn read_lines(cap terminal: Terminal) -> () ! IoError {
       Continue => {},
     }
   }
-  write_commands([BracketedPaste { on: false }], cap terminal)
+  write_commands(
+    [BracketedPaste { on: false }, KeyReports { on: false }],
+    cap terminal,
+  )
 }
 
 fn main(cap console: Console, cap terminal: Terminal) {

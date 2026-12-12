@@ -5,6 +5,8 @@ pub type Key =
   /// A character typed: one code point, not a control character.
   | Character { pub text: String }
   | Enter
+  /// Shift-Enter: sent as `ESC [ 13 ; 2 u` when key reports are on, or `ESC CR`.
+  | ShiftEnter
   | Tab
   /// Shift-Tab.
   | BackTab
@@ -19,7 +21,7 @@ pub type Key =
   | End
   | PageUp
   | PageDown
-  /// Ctrl with a letter, the letter's lowercase byte (`106` for Ctrl-J).
+  /// Ctrl with a letter, the letter's lowercase byte (`99` for Ctrl-C).
   | Control { pub letter: u8 }
   /// Text pasted while bracketed paste is on.
   | Paste { pub text: String }
@@ -107,6 +109,9 @@ fn escape_decoded(bytes: ([]u8) where it.len() > 0) -> Decoded {
     return Complete { key: Escape, used: 1 }
   }
   second := bytes[1]
+  if second == 13 {
+    return Complete { key: ShiftEnter, used: 2 }
+  }
   if second == 91 {
     return control_sequence_decoded(bytes)
   }
@@ -198,6 +203,24 @@ fn sequence_key(
   if final == 126 && numbers[0] == 200 {
     return pasted(bytes, from: used)
   }
+  if final == 117 {
+    return match reported_key(numbers) {
+      Some(key) => Complete { key, used },
+      None => Complete {
+        key: Unknown { bytes: bytes.slice(from: 0, to: used) },
+        used,
+      },
+    }
+  }
+  if final == 126 && numbers.len() == 3 && numbers[0] == 27 {
+    return match reported_key(numbers: [numbers[2], numbers[1]]) {
+      Some(key) => Complete { key, used },
+      None => Complete {
+        key: Unknown { bytes: bytes.slice(from: 0, to: used) },
+        used,
+      },
+    }
+  }
   if final == 82 && numbers.len() == 2 {
     return Complete {
       key: CursorReport { row: numbers[0], column: numbers[1] },
@@ -215,6 +238,47 @@ fn sequence_key(
       key: Unknown { bytes: bytes.slice(from: 0, to: used) },
       used,
     },
+  }
+}
+
+/// The key of a key report `ESC [ code ; modifiers u` (kitty's protocol; xterm's `ESC [ 27 ; modifiers ; code ~` in the same order): the modifiers are one more than a mask, 1 Shift, 4 Ctrl.
+fn reported_key(numbers: []Int) -> Key? {
+  if numbers.len() == 0 {
+    return None
+  }
+  code := numbers[0]
+  mask := if numbers.len() > 1 && numbers[1] > 0 {
+    numbers[1] - 1
+  } else {
+    0
+  }
+  shift := mask % 2 == 1
+  control := mask / 4 % 2 == 1
+  if code == 13 {
+    if shift {
+      ShiftEnter
+    } else {
+      Enter
+    }
+  } else if code == 9 {
+    if shift {
+      BackTab
+    } else {
+      Tab
+    }
+  } else if code == 27 {
+    Escape
+  } else if code == 127 || code == 8 {
+    Backspace
+  } else if control && code >= 97 && code <= 122 {
+    Control { letter: wrap_u8(code) }
+  } else if !control && code >= 32 && code < 127 {
+    match String.from_code_point(code) {
+      Some(text) => Character { text },
+      None => None,
+    }
+  } else {
+    None
   }
 }
 
@@ -242,6 +306,7 @@ pub fn encoded(_key: Key) -> []u8 {
   match _key {
     Character { text } => text.bytes(),
     Enter => [13],
+    ShiftEnter => "\u{1b}[13;2u".bytes(),
     Tab => [9],
     BackTab => "\u{1b}[Z".bytes(),
     Backspace => [127],

@@ -4,6 +4,7 @@ use term.keys.{
   Key,
   Character,
   Enter,
+  ShiftEnter,
   Tab,
   BackTab,
   Backspace,
@@ -450,6 +451,7 @@ fn plain_step(editor: Editor, key: Key) -> (Editor, Action) {
     Character { text } => (inserted(editor, text), Continue),
     Paste { text } => (inserted(editor, text), Continue),
     Enter => (submitted(editor), Submit { text: text_of(editor) }),
+    ShiftEnter => (inserted(editor, text: "\n"), Continue),
     Tab => (editor, Complete { word: word_at_cursor(editor) }),
     Backspace => (backspaced(editor), Continue),
     Delete => (deleted(editor), Continue),
@@ -464,7 +466,7 @@ fn plain_step(editor: Editor, key: Key) -> (Editor, Action) {
   }
 }
 
-/// Ctrl with a letter: emacs's bindings, Ctrl-J a new line.
+/// Ctrl with a letter: emacs's bindings, Ctrl-J a new line (for terminals that send Shift-Enter as Enter).
 fn control_step(editor: Editor, letter: u8) -> (Editor, Action) {
   if letter == 106 {
     (inserted(editor, text: "\n"), Continue)
