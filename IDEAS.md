@@ -662,3 +662,10 @@ A one-off runner, written in Strata against the compiler's libraries, that reads
 ## A pipeline per module (user, 2026-12-10)
 
 Each module goes through every stage (parse, elaborate, lower, count, LLVM text) as soon as the modules it imports are ready, the import graph read from the `use` lines; generics are instantiated when a module asks for them. Steps toward it: modules parsed apart (done), each module numbering its own ids (done), `Key` as `Id { module_id: u32, id: u32 }` in one word (done), then elaboration spread over the modules once task results are moved rather than copied back.
+
+## A REPL and debugger (user, 2026-12-12)
+
+- A REPL on the JIT whose interaction looks like PureScript's "iris": a header line naming the tool, its version and the project, with key hints (Tab complete, Ctrl-J new line, Ctrl-R history, `:?` help); numbered input lines `01 › …`; each definition entered answered under it by its inferred type as a branch, `└ greet :: String -> String`; a completion menu inline under the cursor (the selected item highlighted, the others beside it, a line describing the selected one with its type); `:`-commands offered as a menu while `:` is typed; brackets matched; syntax highlighting everywhere; full line editing (delete, move, history).
+- A debugger in the same interface: the REPL attaches to a running program; at a breakpoint the user runs code, prints values, reads globals, changes code (hot swap), then continues.
+- The same highlighting across the tooling: the REPL, the debugger, `strata` output, the site.
+- Built so far: std.term (terminal capability, key decoder, styled commands, line editor, drawing, Strata highlighter) and examples/term_line. Left for the REPL: the JIT session, types under entries, Ctrl-R search, `:`-commands, wide characters and wrapping of long lines.

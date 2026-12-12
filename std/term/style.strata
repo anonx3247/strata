@@ -1,0 +1,271 @@
+//! Styled text and cursor commands for a terminal, built as values and rendered to ANSI escape sequences by one function, and the plain text a terminal shows of them.
+
+/// A color: the terminal's own, one of its 16, one of the 256 of its palette, or red, green and blue.
+pub type Color =
+  | DefaultColor
+  /// 0 … 7 the normal colors, 8 … 15 the bright ones.
+  | Basic { pub index: u8 where it < 16 }
+  | Indexed { pub index: u8 }
+  | Rgb { pub red: u8, pub green: u8, pub blue: u8 }
+
+/// How a piece of text looks.
+pub type Style = {
+  pub foreground: Color,
+  pub background: Color,
+  pub bold: Bool,
+  pub dim: Bool,
+  pub italic: Bool,
+  pub underline: Bool,
+  pub reverse: Bool,
+}
+
+/// Text as the terminal shows it by default.
+pub let PLAIN: Style = Style {
+  foreground: DefaultColor,
+  background: DefaultColor,
+  bold: false,
+  dim: false,
+  italic: false,
+  underline: false,
+  reverse: false,
+}
+
+/// A piece of text in one style.
+pub type Span = { pub text: String, pub style: Style }
+
+/// What to draw on a terminal: text, a line break, a cursor move or a clearing. Rows and columns count from 0.
+pub type Command =
+  | Write { pub span: Span }
+  /// Back to the first column of the next line (`\r\n`: raw mode does not add the `\r`).
+  | NewLine
+  | MoveUp { pub count: usize }
+  | MoveDown { pub count: usize }
+  | ToColumn { pub column: usize }
+  | MoveTo { pub row: usize, pub column: usize }
+  /// Clears from the cursor to the end of its line.
+  | ClearLineEnd
+  /// Clears from the cursor to the end of the screen.
+  | ClearBelow
+  | ClearScreen
+  | HideCursor
+  | ShowCursor
+  /// Asks the terminal where the cursor is: it answers with a `CursorReport` key.
+  | RequestCursor
+  | BracketedPaste { pub on: Bool }
+
+/// Whether escape codes are written: on for a terminal that shows colors, off for a pipe or a file.
+pub type Paint = { pub on: Bool }
+
+/// Whether to color a stream: on when `FORCE_COLOR` is set, else for a terminal with `NO_COLOR` unset and `TERM` not `dumb`.
+pub fn colors_for(
+  terminal: Bool,
+  no_color, force_color, term: String?,
+) -> Bool {
+  if (force_color or "") != "" {
+    return true
+  }
+  terminal && (no_color or "") == "" && term != Some("dumb")
+}
+
+/// The escape sequences of commands. With the paint off, only their text and line breaks.
+pub fn rendered(_commands: []Command, paint: Paint) -> String {
+  mut out := ""
+  for command in _commands {
+    out += if paint.on {
+      command_code(command)
+    } else {
+      match command {
+        Write { span } => span.text,
+        NewLine => "\r\n",
+        _ => "",
+      }
+    }
+  }
+  out
+}
+
+/// The text a terminal shows of commands: their spans' text and line breaks.
+pub fn shown_text(_commands: []Command) -> String {
+  mut out := ""
+  for command in _commands {
+    match command {
+      Write { span } => {
+        out += span.text
+      },
+      NewLine => {
+        out += "\r\n"
+      },
+      _ => {},
+    }
+  }
+  out
+}
+
+/// The escape sequence of one command.
+fn command_code(_command: Command) -> String {
+  match _command {
+    Write { span } => if span.style == PLAIN {
+      span.text
+    } else {
+      "\u{1b}[" + style_code(span.style) + "m" + span.text + "\u{1b}[0m"
+    },
+    NewLine => "\r\n",
+    MoveUp { count } => if count == 0 {
+      ""
+    } else {
+      f"\u{1b}[{count}A"
+    },
+    MoveDown { count } => if count == 0 {
+      ""
+    } else {
+      f"\u{1b}[{count}B"
+    },
+    ToColumn { column } => f"\u{1b}[{column + 1}G",
+    MoveTo { row, column } => f"\u{1b}[{row + 1};{column + 1}H",
+    ClearLineEnd => "\u{1b}[K",
+    ClearBelow => "\u{1b}[J",
+    ClearScreen => "\u{1b}[2J\u{1b}[H",
+    HideCursor => "\u{1b}[?25l",
+    ShowCursor => "\u{1b}[?25h",
+    RequestCursor => "\u{1b}[6n",
+    BracketedPaste { on } => if on {
+      "\u{1b}[?2004h"
+    } else {
+      "\u{1b}[?2004l"
+    },
+  }
+}
+
+/// The parameters of the SGR sequence of a style, after a reset: `0;1;38;5;n`.
+fn style_code(_style: Style) -> String {
+  mut code := "0"
+  if _style.bold {
+    code += ";1"
+  }
+  if _style.dim {
+    code += ";2"
+  }
+  if _style.italic {
+    code += ";3"
+  }
+  if _style.underline {
+    code += ";4"
+  }
+  if _style.reverse {
+    code += ";7"
+  }
+  code
+    + color_code(color: _style.foreground, base: 30)
+    + color_code(color: _style.background, base: 40)
+}
+
+/// A color's parameters, `base` 30 for the foreground and 40 for the background.
+fn color_code(color: Color, base: Int) -> String {
+  match color {
+    DefaultColor => "",
+    Basic { index } => if index < 8 {
+      f";{base + index.to_int()}"
+    } else {
+      f";{base + 60 + index.to_int() - 8}"
+    },
+    Indexed { index } => f";{base + 8};5;{index}",
+    Rgb { red, green, blue } => f";{base + 8};2;{red};{green};{blue}",
+  }
+}
+
+/// Where `plain` is: in shown text, after an `ESC`, in an `ESC [` sequence, in an `ESC ]` one, or after an `ESC` inside that.
+type EscapeState =
+  | Shown
+  | AfterEscape
+  | InControl
+  | InCommand
+  | CommandEscape
+
+/// `text` without its escape codes, as a terminal shows it: `ESC [` up to a final byte from `@` to `~` (a color, a move), `ESC ]` up to a BEL or `ESC \` (a hyperlink, a title), and `ESC` with the bytes from space to `/` after it and the one after those.
+pub fn plain(_text: String) -> String {
+  mut out := ""
+  mut state := Shown
+  mut run_start: usize = 0
+  mut at: usize = 0
+  while at < _text.byte_len() {
+    byte := _text.byte_at(at)
+    before := state
+    if before == Shown && byte == 27 {
+      out += _text.slice(from: run_start, to: at)
+    }
+    state = escape_step(byte, state: before)
+    if before != Shown || byte == 27 {
+      run_start = at + 1
+    }
+    at += 1
+  }
+  if state == Shown {
+    out += _text.slice(from: run_start, to: _text.byte_len())
+  }
+  out
+}
+
+/// `plain`'s state after a byte.
+fn escape_step(_byte: u8, state: EscapeState) -> EscapeState {
+  match state {
+    Shown => if _byte == 27 {
+      AfterEscape
+    } else {
+      Shown
+    },
+    AfterEscape => if _byte == 91 {
+      InControl
+    } else if _byte == 93 {
+      InCommand
+    } else if _byte >= 32 && _byte <= 47 {
+      AfterEscape
+    } else {
+      Shown
+    },
+    CommandEscape => if _byte == 92 {
+      Shown
+    } else if _byte == 91 {
+      InControl
+    } else if _byte == 93 {
+      InCommand
+    } else if _byte >= 32 && _byte <= 47 {
+      AfterEscape
+    } else {
+      Shown
+    },
+    InControl => if _byte >= 64 && _byte <= 126 {
+      Shown
+    } else {
+      InControl
+    },
+    InCommand => if _byte == 7 {
+      Shown
+    } else if _byte == 27 {
+      CommandEscape
+    } else {
+      InCommand
+    },
+  }
+}
+
+/// Whether no span of the commands holds an escape byte.
+pub fn escape_free(_commands: []Command) -> Bool {
+  _commands.all(command -> match command {
+    Write { span } => !span.text.contains("\u{1b}"),
+    _ => true,
+  })
+}
+
+/// Rendering then stripping the escape codes gives the text the commands show.
+law plain_of_rendered(commands: []Command, paint: Paint)
+  requires escape_free(commands)
+  holds plain(rendered(commands, paint)) == shown_text(commands)
+
+/// With the paint off, rendering gives the shown text itself.
+law rendered_off_is_shown(commands: []Command)
+  holds rendered(commands, paint: Paint { on: false }) == shown_text(commands)
+
+/// Text without escapes is its own plain text.
+law plain_keeps_plain_text(_text: String)
+  requires !_text.contains("\u{1b}")
+  holds plain(_text) == _text

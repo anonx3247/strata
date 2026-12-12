@@ -1,0 +1,547 @@
+//! A line editor as a pure state machine: a buffer of characters, a cursor, a history and a completion menu, changed by keys.
+
+use term.keys.{
+  Key,
+  Character,
+  Enter,
+  Tab,
+  BackTab,
+  Backspace,
+  Delete,
+  Escape,
+  Up,
+  Down,
+  Left,
+  Right,
+  Home,
+  End,
+  Control,
+  Paste,
+  sequence_length,
+}
+
+/// A choice of the completion menu: the text it puts in place of the word at the cursor, and a line about it (its type).
+pub type Completion = { pub text: String, pub description: String }
+
+/// The completion menu shown under the buffer: its choices, the one selected, and where the word it replaces starts.
+pub type Menu = {
+  pub items: []Completion,
+  pub selected: usize,
+  pub word_start: usize,
+}
+
+/// What a line editor holds. `cursor` is an index into `characters`, each one code point; `history_at` is `history.len()` while the buffer is not one of the history's, and `draft` the buffer put aside to walk the history.
+pub type Editor = {
+  pub characters: []String,
+  pub cursor: usize,
+  pub history: []String,
+  pub history_at: usize,
+  pub draft: []String,
+  pub menu: Menu?,
+}
+
+/// What the program reading lines does after a key.
+pub type Action =
+  /// Draw the editor again.
+  | Continue
+  /// The buffer's text is entered (Enter).
+  | Submit { pub text: String }
+  /// Ctrl-C.
+  | Interrupt
+  /// Ctrl-D on an empty buffer.
+  | EndOfInput
+  /// Tab: the program offers completions of the word at the cursor, through `with_menu`.
+  | Complete { pub word: String }
+  /// Ctrl-L.
+  | ClearScreenAsked
+
+/// An empty editor over a history, oldest first.
+pub fn empty_editor(_history: []String) -> Editor {
+  Editor {
+    characters: [],
+    cursor: 0,
+    history: _history,
+    history_at: _history.len(),
+    draft: [],
+    menu: None,
+  }
+}
+
+/// The code points of a text, each as a text.
+pub fn characters_of(_text: String) -> []String {
+  mut out: []String = []
+  mut at: usize = 0
+  while at < _text.byte_len() {
+    length := sequence_length(_text.byte_at(at))
+    end := if length == 0 || at + length > _text.byte_len() {
+      at + 1
+    } else {
+      at + length
+    }
+    mut out.push(_text.slice(from: at, to: end))
+    at = end
+  }
+  out
+}
+
+/// The text of the buffer.
+pub fn text_of(_editor: Editor) -> String {
+  concat(_editor.characters)
+}
+
+/// Whether the cursor is in the buffer: the invariant every operation keeps.
+pub fn well_formed(_editor: Editor) -> Bool {
+  _editor.cursor <= _editor.characters.len()
+}
+
+/// A text put in at the cursor, the cursor after it.
+pub fn inserted(editor: Editor, text: String) -> Editor {
+  added := characters_of(text)
+  if editor.cursor > editor.characters.len() {
+    return editor
+  }
+  Editor {
+    ...editor,
+    characters: editor.characters.slice(from: 0, to: editor.cursor)
+      + added
+      + editor.characters.slice(
+        from: editor.cursor,
+        to: editor.characters.len(),
+      ),
+    cursor: editor.cursor + added.len(),
+    menu: None,
+  }
+}
+
+/// The character before the cursor taken out.
+pub fn backspaced(_editor: Editor) -> Editor {
+  editor := _editor
+  if editor.cursor == 0 || editor.cursor > editor.characters.len() {
+    return Editor { ...editor, menu: None }
+  }
+  Editor {
+    ...editor,
+    characters: editor.characters.slice(from: 0, to: editor.cursor - 1)
+      + editor.characters.slice(
+        from: editor.cursor,
+        to: editor.characters.len(),
+      ),
+    cursor: editor.cursor - 1,
+    menu: None,
+  }
+}
+
+/// The character at the cursor taken out.
+pub fn deleted(_editor: Editor) -> Editor {
+  editor := _editor
+  if editor.cursor >= editor.characters.len() {
+    return Editor { ...editor, menu: None }
+  }
+  Editor {
+    ...editor,
+    characters: editor.characters.slice(from: 0, to: editor.cursor)
+      + editor.characters.slice(
+        from: editor.cursor + 1,
+        to: editor.characters.len(),
+      ),
+    menu: None,
+  }
+}
+
+/// The cursor one character back.
+pub fn moved_left(_editor: Editor) -> Editor {
+  if _editor.cursor == 0 {
+    _editor
+  } else {
+    Editor { ..._editor, cursor: _editor.cursor - 1 }
+  }
+}
+
+/// The cursor one character on.
+pub fn moved_right(_editor: Editor) -> Editor {
+  if _editor.cursor >= _editor.characters.len() {
+    _editor
+  } else {
+    Editor { ..._editor, cursor: _editor.cursor + 1 }
+  }
+}
+
+/// Where the line holding an index starts: just after the line break before it.
+pub fn line_start(characters: []String, at: usize) -> usize where it <= at {
+  mut start := at
+  while start > 0 && characters[start - 1] != "\n" {
+    start -= 1
+  }
+  start
+}
+
+/// Where the line holding an index ends: at its line break, or the end.
+pub fn line_end(characters: []String, at: usize) -> usize {
+  mut end := at
+  while end < characters.len() && characters[end] != "\n" {
+    end += 1
+  }
+  end
+}
+
+/// The cursor at the start of its line.
+pub fn moved_home(_editor: Editor) -> Editor {
+  Editor {
+    ..._editor,
+    cursor: line_start(characters: _editor.characters, at: _editor.cursor),
+  }
+}
+
+/// The cursor at the end of its line.
+pub fn moved_end(_editor: Editor) -> Editor {
+  Editor {
+    ..._editor,
+    cursor: line_end(characters: _editor.characters, at: _editor.cursor),
+  }
+}
+
+/// The cursor on the line above, at the same column or its end; the history's previous entry on the first line.
+pub fn moved_up(_editor: Editor) -> Editor {
+  editor := _editor
+  start := line_start(characters: editor.characters, at: editor.cursor)
+  if start == 0 {
+    return history_previous(editor)
+  }
+  column := editor.cursor - start
+  above := line_start(characters: editor.characters, at: start - 1)
+  Editor { ...editor, cursor: (above + column).min(start - 1) }
+}
+
+/// The cursor on the line below, at the same column or its end; the history's next entry on the last line.
+pub fn moved_down(_editor: Editor) -> Editor {
+  editor := _editor
+  end := line_end(characters: editor.characters, at: editor.cursor)
+  if end >= editor.characters.len() {
+    return history_next(editor)
+  }
+  column := editor.cursor -
+    line_start(characters: editor.characters, at: editor.cursor)
+  below_end := line_end(characters: editor.characters, at: end + 1)
+  Editor { ...editor, cursor: (end + 1 + column).min(below_end) }
+}
+
+/// The history's entry before the one shown, the buffer kept as the draft when leaving it.
+pub fn history_previous(_editor: Editor) -> Editor {
+  editor := _editor
+  if editor.history_at == 0 || editor.history_at > editor.history.len() {
+    return editor
+  }
+  draft := if editor.history_at == editor.history.len() {
+    editor.characters
+  } else {
+    editor.draft
+  }
+  shown := characters_of(editor.history[editor.history_at - 1])
+  Editor {
+    ...editor,
+    characters: shown,
+    cursor: shown.len(),
+    history_at: editor.history_at - 1,
+    draft,
+    menu: None,
+  }
+}
+
+/// The history's entry after the one shown, or the draft after the last.
+pub fn history_next(_editor: Editor) -> Editor {
+  editor := _editor
+  if editor.history_at >= editor.history.len() {
+    return editor
+  }
+  shown := if editor.history_at + 1 == editor.history.len() {
+    editor.draft
+  } else {
+    characters_of(editor.history[editor.history_at + 1])
+  }
+  Editor {
+    ...editor,
+    characters: shown,
+    cursor: shown.len(),
+    history_at: editor.history_at + 1,
+    menu: None,
+  }
+}
+
+/// Whether a character belongs to a word completion replaces: a letter, a digit, `_`, `.` or `:`.
+pub fn is_word_character(_character: String) -> Bool {
+  if _character.byte_len() != 1 {
+    return _character.byte_len() > 1
+  }
+  byte := _character.byte_at(0)
+  byte >= 97 && byte <= 122
+    || byte >= 65 && byte <= 90
+    || byte >= 48 && byte <= 57
+    || byte == 95
+    || byte == 46
+    || byte == 58
+}
+
+/// Where the word that ends at the cursor starts.
+pub fn word_start(_editor: Editor) -> usize {
+  mut start := _editor.cursor.min(_editor.characters.len())
+  while start > 0 && is_word_character(_editor.characters[start - 1]) {
+    start -= 1
+  }
+  start
+}
+
+/// The word that ends at the cursor.
+pub fn word_at_cursor(_editor: Editor) -> String {
+  concat(
+    _editor.characters.slice(
+      from: word_start(_editor),
+      to: _editor.cursor.min(_editor.characters.len()),
+    ),
+  )
+}
+
+/// The characters from the start of the cursor's line to it taken out (Ctrl-U).
+pub fn killed_line_start(_editor: Editor) -> Editor {
+  editor := _editor
+  if editor.cursor > editor.characters.len() {
+    return editor
+  }
+  start := line_start(characters: editor.characters, at: editor.cursor)
+  Editor {
+    ...editor,
+    characters: editor.characters.slice(from: 0, to: start)
+      + editor.characters.slice(
+        from: editor.cursor,
+        to: editor.characters.len(),
+      ),
+    cursor: start,
+    menu: None,
+  }
+}
+
+/// The characters from the cursor to the end of its line taken out (Ctrl-K).
+pub fn killed_line_end(_editor: Editor) -> Editor {
+  editor := _editor
+  if editor.cursor > editor.characters.len() {
+    return editor
+  }
+  end := line_end(characters: editor.characters, at: editor.cursor)
+  Editor {
+    ...editor,
+    characters: editor.characters.slice(from: 0, to: editor.cursor)
+      + editor.characters.slice(from: end, to: editor.characters.len()),
+    menu: None,
+  }
+}
+
+/// The word before the cursor taken out (Ctrl-W).
+pub fn killed_word(_editor: Editor) -> Editor {
+  editor := _editor
+  if editor.cursor > editor.characters.len() {
+    return editor
+  }
+  mut start := editor.cursor
+  while start > 0 && editor.characters[start - 1] == " " {
+    start -= 1
+  }
+  while start > 0 && is_word_character(editor.characters[start - 1]) {
+    start -= 1
+  }
+  Editor {
+    ...editor,
+    characters: editor.characters.slice(from: 0, to: start)
+      + editor.characters.slice(
+        from: editor.cursor,
+        to: editor.characters.len(),
+      ),
+    cursor: start,
+    menu: None,
+  }
+}
+
+/// The editor with a completion menu of the word at the cursor; no menu for no choices, and the choice put in at once when there is one.
+pub fn with_menu(editor: Editor, items: []Completion) -> Editor {
+  if items.len() == 0 {
+    return Editor { ...editor, menu: None }
+  }
+  menu := Menu { items, selected: 0, word_start: word_start(editor) }
+  if items.len() == 1 {
+    return accepted(editor, menu)
+  }
+  Editor { ...editor, menu: menu }
+}
+
+/// The selected choice put in place of the word, the menu closed.
+pub fn accepted(editor: Editor, menu: Menu) -> Editor {
+  if menu.selected >= menu.items.len()
+    || menu.word_start > editor.cursor
+    || editor.cursor > editor.characters.len() {
+    return Editor { ...editor, menu: None }
+  }
+  added := characters_of(menu.items[menu.selected].text)
+  Editor {
+    ...editor,
+    characters: editor.characters.slice(from: 0, to: menu.word_start)
+      + added
+      + editor.characters.slice(
+        from: editor.cursor,
+        to: editor.characters.len(),
+      ),
+    cursor: menu.word_start + added.len(),
+    menu: None,
+  }
+}
+
+/// The menu with the choice `by` places on selected, around the ends.
+pub fn menu_moved(menu: Menu, forward: Bool) -> Menu {
+  count := menu.items.len()
+  if count == 0 {
+    return menu
+  }
+  selected := if forward {
+    (menu.selected + 1) % count
+  } else if menu.selected == 0 {
+    count - 1
+  } else {
+    menu.selected - 1
+  }
+  Menu { ...menu, selected }
+}
+
+/// The buffer entered: the editor emptied, its text added to the history unless empty or the same as the last entry.
+pub fn submitted(_editor: Editor) -> Editor {
+  text := text_of(_editor)
+  history := if text == "" || _editor.history.last() == Some(text) {
+    _editor.history
+  } else {
+    _editor.history.pushed(text)
+  }
+  empty_editor(history)
+}
+
+/// The editor after a key, and what the program does next.
+pub fn step(editor: Editor, key: Key) -> (Editor, Action) {
+  match editor.menu {
+    Some(menu) => menu_step(editor, menu, key),
+    None => plain_step(editor, key),
+  }
+}
+
+/// A key while the completion menu is open: Tab, arrows move in it, Enter takes the selected choice, Escape closes it, any other key closes it and acts as without it.
+fn menu_step(editor: Editor, menu: Menu, key: Key) -> (Editor, Action) {
+  match key {
+    Tab | Right | Down => (
+      Editor { ...editor, menu: menu_moved(menu, forward: true) },
+      Continue,
+    ),
+    BackTab | Left | Up => (
+      Editor { ...editor, menu: menu_moved(menu, forward: false) },
+      Continue,
+    ),
+    Enter => (accepted(editor, menu), Continue),
+    Escape => (Editor { ...editor, menu: None }, Continue),
+    _ => plain_step(editor: Editor { ...editor, menu: None }, key),
+  }
+}
+
+/// A key with no menu open.
+fn plain_step(editor: Editor, key: Key) -> (Editor, Action) {
+  match key {
+    Character { text } => (inserted(editor, text), Continue),
+    Paste { text } => (inserted(editor, text), Continue),
+    Enter => (submitted(editor), Submit { text: text_of(editor) }),
+    Tab => (editor, Complete { word: word_at_cursor(editor) }),
+    Backspace => (backspaced(editor), Continue),
+    Delete => (deleted(editor), Continue),
+    Left => (moved_left(editor), Continue),
+    Right => (moved_right(editor), Continue),
+    Up => (moved_up(editor), Continue),
+    Down => (moved_down(editor), Continue),
+    Home => (moved_home(editor), Continue),
+    End => (moved_end(editor), Continue),
+    Control { letter } => control_step(editor, letter),
+    _ => (editor, Continue),
+  }
+}
+
+/// Ctrl with a letter: emacs's bindings, Ctrl-J a new line.
+fn control_step(editor: Editor, letter: u8) -> (Editor, Action) {
+  if letter == 106 {
+    (inserted(editor, text: "\n"), Continue)
+  } else if letter == 99 {
+    (empty_editor(editor.history), Interrupt)
+  } else if letter == 100 {
+    if editor.characters.len() == 0 {
+      (editor, EndOfInput)
+    } else {
+      (deleted(editor), Continue)
+    }
+  } else if letter == 97 {
+    (moved_home(editor), Continue)
+  } else if letter == 101 {
+    (moved_end(editor), Continue)
+  } else if letter == 98 {
+    (moved_left(editor), Continue)
+  } else if letter == 102 {
+    (moved_right(editor), Continue)
+  } else if letter == 104 {
+    (backspaced(editor), Continue)
+  } else if letter == 117 {
+    (killed_line_start(editor), Continue)
+  } else if letter == 107 {
+    (killed_line_end(editor), Continue)
+  } else if letter == 119 {
+    (killed_word(editor), Continue)
+  } else if letter == 112 {
+    (history_previous(editor), Continue)
+  } else if letter == 110 {
+    (history_next(editor), Continue)
+  } else if letter == 108 {
+    (editor, ClearScreenAsked)
+  } else {
+    (editor, Continue)
+  }
+}
+
+/// Every key keeps the cursor in the buffer.
+law step_keeps_cursor_in_range(editor: Editor, key: Key)
+  requires well_formed(editor)
+  holds well_formed(step(editor, key).0)
+
+/// Backspace after typing a character gives the buffer and the cursor back.
+law backspace_undoes_insert(editor: Editor, text: String)
+  requires well_formed(editor) && characters_of(text).len() == 1
+  holds backspaced(inserted(editor, text)).characters == editor.characters
+    && backspaced(inserted(editor, text)).cursor == editor.cursor
+
+/// A text put in lands at the cursor.
+law inserted_at_cursor(editor: Editor, text: String)
+  requires well_formed(editor)
+  holds text_of(inserted(editor, text))
+    == concat(editor.characters.slice(from: 0, to: editor.cursor))
+      + concat(characters_of(text))
+      + concat(
+        editor.characters.slice(
+          from: editor.cursor,
+          to: editor.characters.len(),
+        ),
+      )
+
+/// Moving left then right comes back, away from the start.
+law left_then_right(editor: Editor)
+  requires editor.cursor > 0 && well_formed(editor)
+  holds moved_right(moved_left(editor)) == editor
+
+/// Splitting a text into characters keeps its bytes.
+law characters_keep_text(_text: String)
+  holds concat(characters_of(_text)) == _text
+
+/// Going back in the history and forth again gives the buffer back.
+law history_round_trip(editor: Editor)
+  requires editor.history_at == editor.history.len() && editor.history.len() > 0
+  holds history_next(history_previous(editor)).characters == editor.characters
+
+/// Moving through the menu stays inside it.
+law menu_selection_in_range(menu: Menu, forward: Bool)
+  requires menu.selected < menu.items.len()
+  holds menu_moved(menu, forward).selected < menu.items.len()

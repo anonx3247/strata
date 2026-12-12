@@ -1,0 +1,219 @@
+//! The terminal as a capability: raw mode (termios, through `extern c`), whether standard input and output are a terminal, reading keys, writing commands, and the window's size.
+
+use core.runtime.{
+  word_of,
+  value_of,
+  owned_of,
+  runtime_allocate,
+  runtime_free,
+  runtime_load_byte,
+  runtime_text_new,
+  runtime_text_address,
+  runtime_text_length,
+  runtime_copy_bytes,
+  runtime_descriptor_wait,
+}
+use io.IoError
+use posix.{LinkedPosix, TheLinkedPosix}
+use term.keys.{Key, CursorReport, decoded, Complete}
+use term.style.{Command, Paint, rendered}
+
+/// Reads the settings of the terminal at a descriptor into a `struct termios` (72 bytes on macOS).
+extern c fn tcgetattr(descriptor: s32, settings: Ptr) -> s32
+
+/// Sets the terminal at a descriptor to a `struct termios`; `action` 2 (`TCSAFLUSH`) after the output is written, dropping input not read.
+extern c fn tcsetattr(descriptor, action: s32, settings: Ptr) -> s32
+
+/// Changes a `struct termios` to raw mode: no echo, no line buffering, no signals from keys, no output processing.
+extern c fn cfmakeraw(_settings: Ptr)
+
+/// The words of a `struct termios`, rounded up.
+let SETTINGS_WORDS: s64 = 9
+
+/// `TCSAFLUSH`.
+let AFTER_OUTPUT: s32 = 2
+
+/// A terminal: standard input and standard output.
+pub contract Terminal: Capability {
+  /// Whether standard input and standard output are both a terminal.
+  fn is_terminal(self) -> Bool
+  /// Puts the terminal in raw mode until the value is closed.
+  fn raw_mode(self) -> RawMode ! IoError
+  /// The bytes that came on standard input, waiting until some come; none at its end.
+  fn read_bytes(self) -> []u8 ! IoError
+  /// Writes a text to standard output, all of it.
+  fn write(self, _text: String) -> () ! IoError
+}
+
+/// Raw mode, on while this is held: closing it puts the settings it replaced back. A task's resources close when it ends, by a panic or a cancellation too (SPEC.md 9.3), so the terminal is given back on every path.
+pub type RawMode = { saved: s64 }
+
+impl Resource for RawMode {
+  fn close(self) {
+    if self.saved != 0 {
+      _ := tcsetattr(
+        descriptor: 0,
+        action: AFTER_OUTPUT,
+        settings: value_of(self.saved),
+      )
+      _ := runtime_free(self.saved)
+    }
+  }
+}
+
+/// The terminal the program runs in.
+pub type SystemTerminal =
+  | TheSystemTerminal
+
+/// The error `errno` holds.
+fn last_error(cap posix: LinkedPosix) -> IoError {
+  place := word_of(posix.error_number_place())
+  code := runtime_load_byte(address: place, offset: 0)
+    + runtime_load_byte(address: place, offset: 1) * 256
+  IoError { code: code.to_int(), message: f"terminal error {code}" }
+}
+
+impl Terminal for SystemTerminal {
+  fn is_terminal(self) -> Bool {
+    posix := TheLinkedPosix
+    posix.isatty(0) == 1 && posix.isatty(1) == 1
+  }
+  fn raw_mode(self) -> RawMode ! IoError {
+    posix := TheLinkedPosix
+    saved := runtime_allocate(SETTINGS_WORDS)
+    if tcgetattr(descriptor: 0, settings: value_of(saved)) != 0 {
+      _ := runtime_free(saved)
+      return last_error(cap posix)
+    }
+    raw := runtime_allocate(SETTINGS_WORDS)
+    _ := runtime_copy_bytes(to: raw, from: saved, count: SETTINGS_WORDS * 8)
+    cfmakeraw(value_of(raw))
+    code := tcsetattr(
+      descriptor: 0,
+      action: AFTER_OUTPUT,
+      settings: value_of(raw),
+    )
+    _ := runtime_free(raw)
+    if code != 0 {
+      _ := runtime_free(saved)
+      return last_error(cap posix)
+    }
+    RawMode { saved }
+  }
+  fn read_bytes(self) -> []u8 ! IoError {
+    posix := TheLinkedPosix
+    room: s64 = 256
+    buffer := runtime_allocate(room / 8)
+    mut count: s64 = -1
+    while count < 0 {
+      _ := runtime_descriptor_wait(descriptor: 0, writing: 0, until: -1)
+      count = posix.read(
+        argument_0: 0,
+        argument_1: value_of(buffer),
+        nbyte: 256,
+      )
+      if count < 0 {
+        failure := last_error(cap posix)
+        if failure.code != 4 && failure.code != 35 {
+          _ := runtime_free(buffer)
+          return failure
+        }
+      }
+    }
+    made := runtime_text_new(count)
+    _ := runtime_copy_bytes(to: runtime_text_address(made), from: buffer, count)
+    _ := runtime_free(buffer)
+    text_: String = owned_of(made)
+    text_.bytes()
+  }
+  fn write(self, _text: String) -> () ! IoError {
+    posix := TheLinkedPosix
+    length := runtime_text_length(word_of(_text))
+    mut sent: s64 = 0
+    while sent < length {
+      count: s64 = posix.write(
+        fd: 1,
+        buf: value_of(runtime_text_address(word_of(_text)) + sent),
+        nbyte: match u64(length - sent) {
+          Ok(size) => size,
+          Err(_) => 0,
+        },
+      )
+      if count >= 0 {
+        sent += count
+      } else {
+        failure := last_error(cap posix)
+        if failure.code != 4 && failure.code != 35 {
+          return failure
+        }
+        _ := runtime_descriptor_wait(descriptor: 1, writing: 1, until: -1)
+      }
+    }
+    ()
+  }
+}
+
+/// Writes commands to a terminal, with their escape codes.
+pub fn write_commands(
+  _commands: []Command,
+  cap terminal: Terminal,
+) -> () ! IoError {
+  terminal.write(rendered(_commands, paint: Paint { on: true }))
+}
+
+/// The bytes read and not yet decoded into keys.
+pub type KeyReader = { pub pending: []u8 }
+
+/// A reader with nothing pending.
+pub let NEW_READER: KeyReader = KeyReader { pending: [] }
+
+/// The next key from a terminal in raw mode, `None` at the end of its input.
+pub fn next_key(
+  mut reader: KeyReader,
+  cap terminal: Terminal,
+) -> Key? ! IoError {
+  loop {
+    match decoded(reader.pending) {
+      Complete { key, used } => {
+        reader.pending = reader.pending.slice(
+          from: used,
+          to: reader.pending.len(),
+        )
+        return Ok(Some(key))
+      },
+      _ => {
+        more := terminal.read_bytes()!
+        if more.len() == 0 {
+          return Ok(None)
+        }
+        reader.pending += more
+      },
+    }
+  }
+  Ok(None)
+}
+
+/// A terminal's size in rows and columns.
+pub type Size = { pub rows: Int, pub columns: Int }
+
+/// The size of a terminal in raw mode, measured: the cursor sent to the far corner, its position asked for, and put back. Keys read meanwhile are dropped.
+pub fn measured_size(
+  mut reader: KeyReader,
+  cap terminal: Terminal,
+) -> Size ! IoError {
+  terminal.write("\u{1b}7\u{1b}[999;999H\u{1b}[6n\u{1b}8")!
+  loop {
+    match next_key(mut reader, cap terminal)! {
+      Some(CursorReport { row, column }) => return Size {
+        rows: row,
+        columns: column,
+      },
+      Some(_) => {},
+      None => return IoError {
+        code: 0,
+        message: "the terminal did not report its size",
+      },
+    }
+  }
+  Size { rows: 24, columns: 80 }
+}

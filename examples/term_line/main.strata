@@ -1,0 +1,180 @@
+//! A line reader in the style of a REPL, on std.term: numbered prompts, Strata highlighting, brackets matched, a completion menu of made-up names, history, Ctrl-J for a new line. Run it in a terminal: `strata run examples/term_line`.
+
+use std.io.{Console, IoError}
+use std.term.{Terminal, NEW_READER, next_key, write_commands}
+use std.term.style.{
+  Span,
+  Style,
+  PLAIN,
+  Write,
+  NewLine,
+  ClearScreen,
+  BracketedPaste,
+  Basic,
+  Command,
+}
+use std.term.editor.{
+  Completion,
+  Continue,
+  Submit,
+  Interrupt,
+  EndOfInput,
+  Complete,
+  ClearScreenAsked,
+  empty_editor,
+  step,
+  with_menu,
+}
+use std.term.draw.{View, NOT_DRAWN, drawn, finished}
+use std.term.highlight.strata_spans
+
+/// The names the menu offers, each with a made-up type.
+let NAMES: []Completion = [
+  Completion { text: "greet", description: "String -> String" },
+  Completion { text: "greeting", description: "String" },
+  Completion { text: "map", description: "([]T, (T) -> U) -> []U" },
+  Completion { text: "match", description: "keyword" },
+  Completion { text: "mut", description: "keyword" },
+  Completion { text: ":help", description: "list the commands" },
+  Completion { text: ":history", description: "show the lines entered" },
+  Completion { text: ":quit", description: "leave" },
+]
+
+/// A number written with two digits at least: `01`.
+fn two_digits(_number: usize) -> String {
+  if _number < 10 {
+    f"0{_number}"
+  } else {
+    f"{_number}"
+  }
+}
+
+/// The prompt of the line `line` of the input numbered `entry`: `01 › `, the number dim, then `·· › ` on the lines after the first.
+fn prompt_of(entry, line: usize) -> []Span {
+  number := if line == 0 {
+    two_digits(entry)
+  } else {
+    "··"
+  }
+  [
+    Span { text: number, style: Style { ...PLAIN, dim: true } },
+    Span {
+      text: " › ",
+      style: Style { ...PLAIN, foreground: Basic { index: 6 } },
+    },
+  ]
+}
+
+/// The names that start with a word, all of them for no word.
+fn completions_of(_word: String) -> []Completion {
+  NAMES.filter(item -> item.text.starts_with(_word))
+}
+
+/// The branch printed under an entered line: what the REPL would say of it.
+fn answer_of(_text: String) -> []Span {
+  shown := match NAMES.find(item -> item.text == _text) {
+    Some(item) => item.text + " :: " + item.description,
+    None => "it :: String (" + f"{_text.byte_len()}" + " bytes)",
+  }
+  [Span { text: "└ " + shown, style: Style { ...PLAIN, dim: true } }]
+}
+
+/// The header line: the tool, and the keys.
+fn header() -> []Span {
+  [
+    Span { text: "term_line", style: Style { ...PLAIN, bold: true } },
+    Span {
+      text: " · Tab complete · Ctrl-J new line · ↑↓ history · Ctrl-D quit",
+      style: Style { ...PLAIN, dim: true },
+    },
+  ]
+}
+
+/// The loop of a terminal in raw mode: read keys, draw, answer entered lines.
+fn read_lines(cap terminal: Terminal) -> () ! IoError {
+  mut reader := NEW_READER
+  mut editor := empty_editor([])
+  mut entry: usize = 1
+  mut previous := NOT_DRAWN
+  opening: []Command = [BracketedPaste { on: true }]
+  write_commands(
+    opening + [Write { span } for span in header()] + [NewLine],
+    cap terminal,
+  )!
+  loop {
+    current := entry
+    view := View {
+      prompt: line -> prompt_of(entry: current, line),
+      highlight: strata_spans,
+    }
+    (commands, now) := drawn(editor, view, previous)
+    write_commands(commands, cap terminal)!
+    previous = now
+    key := match next_key(mut reader, cap terminal)! {
+      Some(found) => found,
+      None => break,
+    }
+    before := editor
+    (next, action) := step(editor, key)
+    editor = next
+    match action {
+      Submit { text } => {
+        write_commands(
+          finished(editor: before, previous)
+            + [Write { span } for span in answer_of(text)]
+            + [NewLine],
+          cap terminal,
+        )!
+        previous = NOT_DRAWN
+        entry += 1
+        if text == ":quit" {
+          break
+        }
+      },
+      Complete { word } => {
+        editor = with_menu(editor, items: completions_of(word))
+      },
+      Interrupt | EndOfInput => {
+        write_commands(finished(editor: before, previous), cap terminal)!
+        break
+      },
+      ClearScreenAsked => {
+        write_commands([ClearScreen], cap terminal)!
+        previous = NOT_DRAWN
+      },
+      Continue => {},
+    }
+  }
+  write_commands([BracketedPaste { on: false }], cap terminal)
+}
+
+fn main(cap console: Console, cap terminal: Terminal) {
+  if !terminal.is_terminal() {
+    console.print("term_line reads keys from a terminal: run it in one")
+    return
+  }
+  match terminal.raw_mode() {
+    Ok(raw) => {
+      match read_lines(cap terminal) {
+        Ok(_) => {},
+        Err(problem) => console.print_error(problem.message),
+      }
+      raw.close()
+    },
+    Err(problem) => console.print_error(f"no raw mode: {problem.message}"),
+  }
+}
+
+/// A prompt is the number, then ` › `.
+law prompt_shows_number(entry: usize)
+  requires entry >= 10
+  holds concat([span.text for span in prompt_of(entry, line: 0)])
+    == f"{entry} › "
+
+/// Every name offered starts with the word.
+law completions_start_with_word(_word: String)
+  holds completions_of(_word).all(item -> item.text.starts_with(_word))
+
+/// The empty word is offered every name.
+law empty_word_offers_all()
+  holds completions_of("").len() == NAMES.len()

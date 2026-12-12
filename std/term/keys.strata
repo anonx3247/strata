@@ -1,0 +1,300 @@
+//! Keys a terminal sends, decoded from its bytes and encoded back: a pure decoder for raw mode's input.
+
+/// A key or an event read from a terminal in raw mode.
+pub type Key =
+  /// A character typed: one code point, not a control character.
+  | Character { pub text: String }
+  | Enter
+  | Tab
+  /// Shift-Tab.
+  | BackTab
+  | Backspace
+  | Delete
+  | Escape
+  | Up
+  | Down
+  | Left
+  | Right
+  | Home
+  | End
+  | PageUp
+  | PageDown
+  /// Ctrl with a letter, the letter's lowercase byte (`106` for Ctrl-J).
+  | Control { pub letter: u8 }
+  /// Text pasted while bracketed paste is on.
+  | Paste { pub text: String }
+  /// The answer to a cursor position request: row and column from 1.
+  | CursorReport { pub row: Int, pub column: Int }
+  /// Bytes no other key decodes.
+  | Unknown { pub bytes: []u8 }
+
+/// What the start of some bytes decodes to.
+pub type Decoded =
+  /// A key, from the first `used` bytes.
+  | Complete { pub key: Key, pub used: usize }
+  /// The start of a key whose rest has not come yet.
+  | Incomplete
+  /// No bytes.
+  | Empty
+
+/// The escape byte.
+let ESCAPE: u8 = 27
+
+/// The bytes that end a bracketed paste.
+let PASTE_END: String = "\u{1b}[201~"
+
+/// The first key in `bytes`. A lone escape at the end is the Escape key: a terminal sends a key's sequence whole.
+pub fn decoded(_bytes: []u8) -> Decoded {
+  bytes := _bytes
+  if bytes.len() == 0 {
+    return Empty
+  }
+  first := bytes[0]
+  if first == ESCAPE {
+    return escape_decoded(bytes)
+  }
+  if first == 13 {
+    return Complete { key: Enter, used: 1 }
+  }
+  if first == 9 {
+    return Complete { key: Tab, used: 1 }
+  }
+  if first == 127 {
+    return Complete { key: Backspace, used: 1 }
+  }
+  if first >= 1 && first <= 26 {
+    return Complete { key: Control { letter: first + 96 }, used: 1 }
+  }
+  if first < 32 {
+    return Complete { key: Unknown { bytes: [first] }, used: 1 }
+  }
+  character_decoded(bytes)
+}
+
+/// The number of bytes of the UTF-8 sequence a byte starts, 0 when it starts none.
+pub fn sequence_length(_lead: u8) -> usize where it <= 4 {
+  if _lead < 128 {
+    1
+  } else if _lead >= 194 && _lead <= 223 {
+    2
+  } else if _lead >= 224 && _lead <= 239 {
+    3
+  } else if _lead >= 240 && _lead <= 244 {
+    4
+  } else {
+    0
+  }
+}
+
+/// A character from the first bytes, given `bytes` is not empty and does not start with a control byte.
+fn character_decoded(bytes: ([]u8) where it.len() > 0) -> Decoded {
+  length := sequence_length(bytes[0])
+  if length == 0 {
+    return Complete { key: Unknown { bytes: [bytes[0]] }, used: 1 }
+  }
+  if length > bytes.len() {
+    return Incomplete
+  }
+  match text_of_bytes(bytes.slice(from: 0, to: length)) {
+    Ok(text) => Complete { key: Character { text }, used: length },
+    Err(_) => Complete { key: Unknown { bytes: [bytes[0]] }, used: 1 },
+  }
+}
+
+/// The key of bytes that start with an escape.
+fn escape_decoded(bytes: ([]u8) where it.len() > 0) -> Decoded {
+  if bytes.len() == 1 {
+    return Complete { key: Escape, used: 1 }
+  }
+  second := bytes[1]
+  if second == 91 {
+    return control_sequence_decoded(bytes)
+  }
+  if second == 79 {
+    if bytes.len() < 3 {
+      return Incomplete
+    }
+    return match final_key(bytes[2]) {
+      Some(key) => Complete { key, used: 3 },
+      None => Complete {
+        key: Unknown { bytes: bytes.slice(from: 0, to: 3) },
+        used: 3,
+      },
+    }
+  }
+  Complete { key: Escape, used: 1 }
+}
+
+/// The key a control sequence's final byte names alone (`ESC [ A`, `ESC O A`).
+fn final_key(_final: u8) -> Key? {
+  if _final == 65 {
+    Up
+  } else if _final == 66 {
+    Down
+  } else if _final == 67 {
+    Right
+  } else if _final == 68 {
+    Left
+  } else if _final == 72 {
+    Home
+  } else if _final == 70 {
+    End
+  } else if _final == 90 {
+    BackTab
+  } else {
+    None
+  }
+}
+
+/// The key a `ESC [ number ~` sequence names.
+fn tilde_key(_number: Int) -> Key? {
+  if _number == 1 || _number == 7 {
+    Home
+  } else if _number == 4 || _number == 8 {
+    End
+  } else if _number == 3 {
+    Delete
+  } else if _number == 5 {
+    PageUp
+  } else if _number == 6 {
+    PageDown
+  } else {
+    None
+  }
+}
+
+/// A control sequence `ESC [ parameters final`: its numbers separated by `;`, then its final byte.
+fn control_sequence_decoded(bytes: []u8) -> Decoded {
+  mut numbers := [0]
+  mut at: usize = 2
+  while at < bytes.len() {
+    byte := bytes[at]
+    if byte >= 48 && byte <= 57 {
+      last := numbers.len() - 1
+      grown := numbers[last] * 10 + byte.to_int() - 48
+      mut numbers.put(index: last, item: grown)
+    } else if byte == 59 {
+      mut numbers.push(0)
+    } else if byte >= 64 && byte <= 126 {
+      return sequence_key(bytes, numbers, final: byte, used: at + 1)
+    } else {
+      return Complete {
+        key: Unknown { bytes: bytes.slice(from: 0, to: at + 1) },
+        used: at + 1,
+      }
+    }
+    at += 1
+  }
+  Incomplete
+}
+
+/// The key of a whole control sequence: its numbers, its final byte, and its length.
+fn sequence_key(
+  bytes: []u8,
+  numbers: []Int,
+  final: u8,
+  used: usize,
+) -> Decoded {
+  if final == 126 && numbers[0] == 200 {
+    return pasted(bytes, from: used)
+  }
+  if final == 82 && numbers.len() == 2 {
+    return Complete {
+      key: CursorReport { row: numbers[0], column: numbers[1] },
+      used,
+    }
+  }
+  found := if final == 126 {
+    tilde_key(numbers[0])
+  } else {
+    final_key(final)
+  }
+  match found {
+    Some(key) => Complete { key, used },
+    None => Complete {
+      key: Unknown { bytes: bytes.slice(from: 0, to: used) },
+      used,
+    },
+  }
+}
+
+/// A bracketed paste whose text starts at `from`: up to `ESC [ 201 ~`.
+fn pasted(bytes: []u8, from: usize) -> Decoded {
+  end := PASTE_END.bytes()
+  mut at := from
+  while at + end.len() <= bytes.len() {
+    if bytes.slice(from: at, to: at + end.len()) == end {
+      return match text_of_bytes(bytes.slice(from, to: at)) {
+        Ok(text) => Complete { key: Paste { text }, used: at + end.len() },
+        Err(_) => Complete {
+          key: Unknown { bytes: bytes.slice(from: 0, to: at + end.len()) },
+          used: at + end.len(),
+        },
+      }
+    }
+    at += 1
+  }
+  Incomplete
+}
+
+/// The bytes a terminal sends for a key.
+pub fn encoded(_key: Key) -> []u8 {
+  match _key {
+    Character { text } => text.bytes(),
+    Enter => [13],
+    Tab => [9],
+    BackTab => "\u{1b}[Z".bytes(),
+    Backspace => [127],
+    Delete => "\u{1b}[3~".bytes(),
+    Escape => [ESCAPE],
+    Up => "\u{1b}[A".bytes(),
+    Down => "\u{1b}[B".bytes(),
+    Left => "\u{1b}[D".bytes(),
+    Right => "\u{1b}[C".bytes(),
+    Home => "\u{1b}[H".bytes(),
+    End => "\u{1b}[F".bytes(),
+    PageUp => "\u{1b}[5~".bytes(),
+    PageDown => "\u{1b}[6~".bytes(),
+    Control { letter } => [letter - 96],
+    Paste { text } => ("\u{1b}[200~" + text + PASTE_END).bytes(),
+    CursorReport { row, column } => f"\u{1b}[{row};{column}R".bytes(),
+    Unknown { bytes } => bytes,
+  }
+}
+
+/// Whether a key is one `decoded` gives back from its encoding: a character is one code point and no control character, a Ctrl letter is not Ctrl-I (Tab) or Ctrl-M (Enter), a paste holds no paste end, a report's numbers are positive.
+pub fn round_trips(_key: Key) -> Bool {
+  match _key {
+    Character { text } => text.byte_len() > 0
+      && sequence_length(text.byte_at(0)) == text.byte_len()
+      && text.byte_at(0) >= 32
+      && text.byte_at(0) != 127,
+    Control { letter } => letter >= 97
+      && letter <= 122
+      && letter != 105
+      && letter != 109,
+    Paste { text } => !text.contains(PASTE_END),
+    CursorReport { row, column } => row >= 0 && column >= 0,
+    Unknown { .. } => false,
+    _ => true,
+  }
+}
+
+/// Decoding a key's encoding gives the key, from all of its bytes.
+law decoded_encoded(_key: Key)
+  requires round_trips(_key)
+  holds decoded(encoded(_key))
+    == Complete { key: _key, used: encoded(_key).len() }
+
+/// What follows a key's bytes does not change it, but after an Escape, which a terminal sends alone.
+law decoded_ignores_the_rest(key: Key, rest: []u8)
+  requires round_trips(key) && key != Escape
+  holds decoded(encoded(key) + rest)
+    == Complete { key, used: encoded(key).len() }
+
+/// A key decoded uses some bytes, and no more than there are.
+law decoded_uses_bytes(bytes: []u8)
+  holds match decoded(bytes) {
+    Complete { used, .. } => used >= 1 && used <= bytes.len(),
+    _ => true,
+  }
