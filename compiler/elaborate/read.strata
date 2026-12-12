@@ -23,6 +23,7 @@ use syntax.tree.{
   Law,
   Expression,
   Global,
+  KnownType,
   Local,
   SelfType,
   Integer,
@@ -712,6 +713,16 @@ fn stored_type(context: ReadContext, expression: Expression) -> Type ! String {
         arguments: stored_types(context, expressions: arguments)!,
       },
       _ => "a type application of something other than a named type",
+    },
+    KnownType { binder } => {
+      mut index: usize = 0
+      for candidate in context.binders {
+        if candidate == binder {
+          return TypeGeneric { index }
+        }
+        index += 1
+      }
+      "a type known while compiling outside the body that binds it"
     },
     Local { binder } => {
       mut index: usize = 0

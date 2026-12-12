@@ -206,7 +206,7 @@ SPEC.md 8.6: rung 1 "is not trusted on its own word": its laws are proven by the
 
 What the proofs wait for, in this order:
 
-1. Integer induction in the kernel's translation, and `while … decreases` read as a recursion over its measure: `static_rung` loops over places of a flat matrix.
+1. `while … decreases` read as `repeat_until` (the library has it, with its lemmas; the translation does not yet make it), `for` over a range, and `break`/`continue`: `static_rung` loops over places of a flat matrix. A `for` over a list is `fold_until` (SPEC 8.5); a proof cannot yet generalize its state (`negated_is_negation`'s `Both`/`Either`).
 2. A model of `Dict` in the kernel (a world's `integers`, `flags` and `makers` are dicts; the translation takes `Dict` as a type with no definition, and `==` on it is refused).
 3. `return` inside a loop, and assignment to an element (`mut bound[i] = v`), read by the translation.
 4. The nine proofs, the three about values first (`plus_adds`, `scaled_scales`, `negated_is_negation`), then `nothing_known_agrees`, `with_fact_keeps_worlds`, `closed_keeps_worlds`, `proves_is_sound`, and `static_sound` and `refuted_has_counterexample` from those.

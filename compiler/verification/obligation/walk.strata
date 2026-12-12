@@ -98,7 +98,7 @@ use stored.types.{unrefined, type_arguments}
 use stored.index as lower_index
 use stored.numbers.{IntegerKind, integer_kind}
 use storage.interim_hashes.interim_stamp
-use storage.hashes.entry_hashes
+use storage.hashes.{entry_hashes, key_names}
 use storage.file_layout.Hash
 use bytes.sha256.hexadecimal
 use verification.smt.terms.{
@@ -176,6 +176,8 @@ pub type Walk = {
   /// Every top-level definition, by its key's text.
   pub tops: Dict[String, Placed],
   pub stated: []Stated,
+  /// Each key's name path, by which hashes write keys (SPEC.md 4.1).
+  pub key_names: Dict[Id, []String],
   pub interface_hashes: Dict[String, String],
   pub code_hashes: Dict[String, String],
   /// What the definition being walked read of others, each with its hash: `contract:KEY`, `body:KEY`, `type:KEY`, and `definition:KEY` for what the kernel read.
@@ -312,6 +314,7 @@ pub fn start_walk(packages: []Package, hashing: Bool) -> Walk {
     places,
     tops,
     stated: [],
+    key_names: key_names(packages),
     interface_hashes: Dict {},
     code_hashes: Dict {},
     depends: Dict {},
@@ -1096,6 +1099,7 @@ fn hashes_of(
           path: module,
           module_id: top.id.module_id,
           table: walk.logic.index.table,
+          names: walk.key_names,
         },
         definition: top,
       )
@@ -1120,6 +1124,7 @@ pub fn walk_with_hashes(packages: []Package) -> (Walk, []Hash) {
             path: item.path,
             module_id: top.id.module_id,
             table: walk.logic.index.table,
+            names: walk.key_names,
           },
           definition: top,
         )

@@ -1,0 +1,173 @@
+//! `tree-codec` (developer command): writes every stored module of a package and its dependencies to the tree codec's bytes and reads each back, in parallel, and checks each reads back equal (the law `tree_round_trip`).
+
+use std.io.Console
+use std.fs.Files
+use std.process.Process
+use syntax.tree.Id
+use syntax.dump.definition_lines
+use syntax.program.PackageModule
+use storage.codec_run.{
+  RunNames,
+  run_names,
+  encoded_module,
+  decoded_module,
+  path_text,
+}
+use parallel.spread.spread
+use package.current.load_current
+use command.edit.say_problems
+use command.line.{Options, load_around, report_problems}
+
+/// One module's check of `tree_round_trip`: its byte count, and whether it read back equal.
+fn round_trip(
+  names: RunNames,
+  position: usize,
+  placed: PackageModule,
+) -> (usize, Bool) {
+  bytes := encoded_module(names, placed)
+  read := decoded_module(names, module_id: placed.module_id, bytes)
+  (bytes.len(), read == Ok(placed.module))
+}
+
+/// Where a module read back differs from it: the first table or definition that differs.
+pub fn difference(names: RunNames, placed: PackageModule) -> String {
+  bytes := encoded_module(names, placed)
+  read := decoded_module(names, module_id: placed.module_id, bytes) except {
+    return "not read"
+  }
+  before := placed.module
+  if read.imports != before.imports {
+    return "imports"
+  }
+  for index in 0..before.definitions.len() {
+    if read.definitions.get(index) != before.definitions.get(index) {
+      name := match before.definitions.get(index) {
+        Some(definition) => before.names.get(definition.id) or "?",
+        None => "?",
+      }
+      match (before.definitions.get(index), read.definitions.get(index)) {
+        (Some(written), Some(back)) => {
+          dump_names: Dict[Id, String] = Dict {}
+          lines := definition_lines(
+            names: dump_names,
+            path: placed.path,
+            module: before,
+            definition: written,
+          )
+          lines_back := definition_lines(
+            names: dump_names,
+            path: placed.path,
+            module: before,
+            definition: back,
+          )
+          for line in 0..lines.len() {
+            if lines.get(line) != lines_back.get(line) {
+              first := lines.get(line) or ""
+              second := lines_back.get(line) or ""
+              return f"definition {index} {name}: {first} / {second}"
+            }
+          }
+          return f"definition {index} {name}: same lines, {written.form == back.form} {written.public == back.public} {written.id == back.id}"
+        },
+        _ => (),
+      }
+      return f"definition {index} {name}"
+    }
+  }
+  if read.names != before.names {
+    return "names"
+  }
+  if read.local_names != before.local_names {
+    return "local names"
+  }
+  if read.docs != before.docs {
+    return "docs"
+  }
+  if read.comments != before.comments {
+    return "comments"
+  }
+  "doc"
+}
+
+/// One module's bytes only.
+fn encoded_size(
+  names: RunNames,
+  position: usize,
+  placed: PackageModule,
+) -> usize {
+  encoded_module(names, placed).len()
+}
+
+/// `strata tree-codec FOLDER [--encode-only]`: prints the modules, their bytes, and every module that does not read back equal; the exit code is 1 when there is one.
+pub fn command(
+  options: Options,
+  cap console: Console,
+  cap disk: Files,
+  cap process: Process,
+) -> Int {
+  around := load_around(options, cap disk, cap process) except messages {
+    return report_problems(problems: messages, cap console)
+  }
+  current := load_current(
+    folder: options.folder,
+    name: around.name,
+    dependencies: around.packages,
+    cap disk,
+  ) except problems {
+    say_problems(messages: problems, json: false, cap console)
+    return 1
+  }
+  packages := around.packages + [current.loaded.package]
+  names := run_names(packages)
+  mut modules: []PackageModule = []
+  for package in packages {
+    for placed in package.modules {
+      mut modules.push(placed)
+    }
+  }
+  if options.flags.contains("--load-only") {
+    console.print(f"{modules.len()} modules loaded")
+    return 0
+  }
+  if options.flags.contains("--encode-only") {
+    sizes: []usize = spread(context: names, items: modules, work: encoded_size)
+    mut total: usize = 0
+    for size in sizes {
+      total += size
+    }
+    console.print(f"{modules.len()} modules, {total} bytes")
+    return 0
+  }
+  results: [](usize, Bool) = if options.flags.contains("--sequential") {
+    [round_trip(
+      names,
+      position: index,
+      placed: modules[index],
+    ) for index in 0..modules.len()]
+  } else {
+    spread(context: names, items: modules, work: round_trip)
+  }
+  mut total: usize = 0
+  mut failed: usize = 0
+  for index in 0..results.len() {
+    (size, equal) := results[index]
+    total += size
+    if !equal {
+      failed += 1
+      console.print(
+        "not read back equal: "
+          + path_text(path: modules[index].path)
+          + ": "
+          + difference(names, placed: modules[index]),
+      )
+    }
+  }
+  console.print(
+    f"{modules.len()} modules, {total} bytes, {failed} not read back equal",
+  )
+  if failed > 0 {
+    1
+  } else {
+    0
+  }
+}

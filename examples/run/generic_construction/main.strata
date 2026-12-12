@@ -1,0 +1,216 @@
+//! Building values in generic impls (SPEC.md 6.6): a record from its fields, `T { f: value for f in T.fields }`; a sum's member by its kind, `m`, `m(value)`, `m { f: value for f in fields }`; a contract's function with no `self` chosen by the expected type.
+
+use std.io.Console
+
+/// Words a value is written to and read back from.
+type Reader = { words: []s64, at: usize }
+
+/// Why a value could not be read.
+type DecodeError =
+  | Exhausted
+  | UnknownTag
+
+/// A value read back from words.
+contract Decode {
+  fn decode(mut reader: Reader) -> Self ! DecodeError
+}
+
+/// The next word.
+fn next_word(mut reader: Reader) -> s64 ! DecodeError {
+  word := reader.words.get(reader.at) or { return Exhausted }
+  reader.at += 1
+  word
+}
+
+/// The next word as a member's place in its sum.
+fn next_tag(mut reader: Reader) -> usize ! DecodeError {
+  word := next_word(mut reader)!
+  if word < 0 {
+    return UnknownTag
+  }
+  usize(word) except { return UnknownTag }
+}
+
+impl Decode for s64 {
+  fn decode(mut reader: Reader) -> Self ! DecodeError {
+    next_word(mut reader)
+  }
+}
+
+derived impl[T: Record] Decode for T {
+  fn decode(mut reader: Reader) -> Self ! DecodeError {
+    Ok(T { f: Decode.decode(mut reader)! for f in T.fields })
+  }
+}
+
+derived impl[T: Sum] Decode for T {
+  fn decode(mut reader: Reader) -> Self ! DecodeError {
+    match next_tag(mut reader)! {
+      i => match m.kind {
+        AtomKind => m,
+        WrapperKind => m(Decode.decode(mut reader)!),
+        RecordKind { fields } => m { f: Decode.decode(
+          mut reader,
+        )! for f in fields },
+        BuiltinKind => Decode.decode(mut reader)!,
+      } for (i, m) in T.members.enumerate(),
+      _ => Err(UnknownTag),
+    }
+  }
+}
+
+impl Decode for s64? {
+  fn decode(mut reader: Reader) -> Self ! DecodeError {
+    if next_word(mut reader)! == 0 {
+      Ok(None)
+    } else {
+      Ok(Some(next_word(mut reader)!))
+    }
+  }
+}
+
+/// A value written as words, read back by `Decode`.
+contract Encode {
+  fn encode(self, mut out: []s64)
+}
+
+impl Encode for s64 {
+  fn encode(self, mut out: []s64) {
+    mut out.push(self)
+  }
+}
+
+derived impl[T: Record] Encode for T {
+  fn encode(self, mut out: []s64) {
+    for f in T.fields {
+      f.get(self).encode(mut out)
+    }
+  }
+}
+
+derive Decode, Encode for
+type Point = { x: s64, y: s64 }
+
+derive Decode, Encode for
+type Shape =
+  | Empty
+  | Square(s64)
+  | Circle { center: Point, radius: s64 }
+  | Option[s64]
+
+/// A point read back from its words.
+fn read_point(mut reader: Reader) -> Point ! DecodeError {
+  Decode.decode(mut reader)
+}
+
+derived impl[T: Sum] Encode for T {
+  fn encode(self, mut out: []s64) {
+    match self {
+      m(payload) => {
+        mut out.push(s64(i) except 0)
+        payload.encode(mut out)
+      } for (i, m) in T.members.enumerate(),
+      m => {
+        mut out.push(s64(i) except 0)
+        match m.kind {
+          RecordKind { fields } => {
+            for f in fields {
+              f.get(self).encode(mut out)
+            }
+          },
+          BuiltinKind => self.encode(mut out),
+          AtomKind => (),
+          WrapperKind => (),
+        }
+      } for (i, m) in T.members.enumerate(),
+    }
+  }
+}
+
+impl Encode for s64? {
+  fn encode(self, mut out: []s64) {
+    match self {
+      Some(n) => {
+        mut out.push(1)
+        n.encode(mut out)
+      },
+      None => mut out.push(0),
+    }
+  }
+}
+
+/// The words a value is written to.
+fn encoded[T: Encode](value: T) -> []s64 {
+  mut out: []s64 = []
+  value.encode(mut out)
+  out
+}
+
+/// The value words decode to, through the expected type's impl.
+fn decoded[T: Decode](words: []s64) -> T ! DecodeError {
+  mut reader := Reader { words, at: 0 }
+  T.decode(mut reader)
+}
+
+/// The point words decode to.
+fn decoded_point(words: []s64) -> Point ! DecodeError {
+  decoded(words)
+}
+
+/// The shape words decode to.
+fn decoded_shape(words: []s64) -> Shape ! DecodeError {
+  decoded(words)
+}
+
+/// A point decodes back from its words.
+law point_round_trip(point: Point)
+  holds decoded_point(words: encoded(value: point)) == Ok(point)
+
+/// A shape decodes back from its words.
+law shape_round_trip(shape: Shape)
+  holds decoded_shape(words: encoded(value: shape)) == Ok(shape)
+
+/// A shape read back from its words.
+fn read_shape(mut reader: Reader) -> Shape ! DecodeError {
+  Decode.decode(mut reader)
+}
+
+/// A shape as text.
+fn shown(shape: Shape) -> String {
+  match shape {
+    Empty => "empty",
+    Square(side) => f"square {side}",
+    Circle { center, radius } => f"circle {center.x} {center.y} {radius}",
+    Some(n) => f"some {n}",
+    None => "none",
+  }
+}
+
+fn main(cap console: Console) {
+  mut reader := Reader { words: [3, 4], at: 0 }
+  match read_point(mut reader) {
+    Ok(point) => console.print(f"{point.x} {point.y}"),
+    Err(_) => console.print("unreadable"),
+  }
+  mut shapes := Reader { words: [0, 1, 7, 2, 1, 2, 3, 3, 1, 9, 3, 0, 5], at: 0 }
+  for _ in 0..6 {
+    match read_shape(reader: mut shapes) {
+      Ok(shape) => console.print(shown(shape)),
+      Err(UnknownTag) => console.print("unknown tag"),
+      Err(Exhausted) => console.print("exhausted"),
+    }
+  }
+  written: []Shape = [
+    Empty,
+    Square(2),
+    Circle { center: Point { x: -1, y: 5 }, radius: 8 },
+    Some(4),
+    None,
+  ]
+  for shape in written {
+    match decoded_shape(words: encoded(value: shape)) {
+      Ok(read) => console.print(f"round trip: {shown(shape: read)}"),
+      Err(_) => console.print("round trip failed"),
+    }
+  }
+}

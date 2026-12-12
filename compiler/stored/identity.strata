@@ -3,6 +3,7 @@
 use syntax.tree.{
   Expression,
   Local,
+  KnownType,
   Integer,
   Small,
   Global,
@@ -68,6 +69,7 @@ pub fn identity_number(_type: Expression) -> u64 {
     },
     Refinement { base, .. } => identity_number(base),
     Local { binder } => mixed(7, u64(binder)),
+    KnownType { binder } => mixed(10, u64(binder)),
     Integer { value: Small(number) } => mixed(8, number.hash()),
     _ => 9,
   }
@@ -133,6 +135,8 @@ pub fn same_type(first, second: Expression) -> Bool {
     },
     (Local { binder: first_binder }, Local { binder: second_binder }) => first_binder
       == second_binder,
+    (KnownType { binder: first_binder }, KnownType { binder: second_binder }) => first_binder
+      == second_binder,
     (Integer { value: Small(first_number) }, Integer { value: Small(second_number) }) => first_number
       == second_number,
     _ => is_unknown_key(first) && is_unknown_key(second),
@@ -170,6 +174,7 @@ fn is_unknown_key(_type: Expression) -> Bool {
     RecordType { .. } => false,
     Refinement { .. } => false,
     Local { .. } => false,
+    KnownType { .. } => false,
     Integer { value: Small(_) } => false,
     _ => true,
   }

@@ -236,6 +236,13 @@ pub type WrittenFieldValue =
   }
   // `...value`
   | WrittenFieldSpread { pub position: usize, pub value: WrittenExpression }
+  // `name: value for name in list`, one field for each `Field` of a list known while compiling
+  | WrittenFieldGenerated {
+    pub position: usize,
+    pub name: String,
+    pub value: WrittenExpression,
+    pub generator: WrittenArmGenerator,
+  }
 
 pub type WrittenStatement = {
   pub position: usize,

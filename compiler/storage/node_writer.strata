@@ -27,6 +27,9 @@ use syntax.tree.{
   Lambda,
   Construct,
   RecordLiteral,
+  RecordComprehension,
+  MemberConstruct,
+  KnownType,
   Tuple,
   ListLiteral,
   FieldAccess,
@@ -91,6 +94,7 @@ use syntax.tree.{
   ListPattern,
   TuplePattern,
   TypeTest,
+  MemberPayload,
   Alternatives,
   Requires,
   Ensures,
@@ -160,8 +164,13 @@ pub type Writer = {
   pub problem: String?,
 }
 
-/// The module whose definitions a writer writes: its path, its number in the build, and the build's numbers, by which a key of another module is written with its module's path (SPEC.md 8.7).
-pub type Own = { pub path: ModulePath, pub module_id: u32, pub table: Modules }
+/// The module whose definitions a writer writes: its path, its number in the build, the build's numbers, by which a key of another module is written with its module's path, and each key's name path, by which a key is written (SPEC.md 4.1).
+pub type Own = {
+  pub path: ModulePath,
+  pub module_id: u32,
+  pub table: Modules,
+  pub names: Dict[Id, []String] = Dict {},
+}
 
 /// A writer of hashed forms for a module at `own`.
 pub fn hashed_writer(_own: Own) -> Writer {
@@ -429,10 +438,9 @@ fn put_flags(mut writer: Writer, flags: []Bool) {
   put(mut writer, value)
 }
 
-/// Writes an id the node declares: `0`, then the id.
+/// Writes an id the node declares: as a key, by its name path.
 fn put_id(mut writer: Writer, id: Id) {
-  put_word(mut writer, word: 0)
-  put(mut writer, value: Int(id.id))
+  put_key(mut writer, key: id)
 }
 
 /// The position of a foreign language among its type's members.
@@ -445,9 +453,42 @@ pub fn language_position(_language: ForeignLanguage) -> Int {
   }
 }
 
-/// Writes a key: `0` and the id for a key of this module, `1`, the module
-/// path and the id for another.
+/// Writes a key: `0` and its name path for a key of this module, `1`, the
+/// module path and its name path for another (SPEC.md 4.1). A key with no
+/// name path in `own.names` is written by its id after a `2`.
 pub fn put_key(mut writer: Writer, key: Id) {
+  match writer.own.names.get(key) {
+    Some(segments) => {
+      put_key_module(mut writer, key)
+      put(mut writer, value: segments.len())
+      for segment in segments {
+        put_text_words(mut writer, text: segment)
+      }
+    },
+    None => {
+      put_word(mut writer, word: 2)
+      put_key_by_id(mut writer, key)
+    },
+  }
+}
+
+/// Writes which module a key is of: `0` for this module, `1` and the path for another.
+fn put_key_module(mut writer: Writer, key: Id) {
+  if key.module_id == writer.own.module_id
+    || key.module_id == STRUCTURAL_MODULE
+      && writer.own.path.package == "core"
+      && writer.own.path.path.len() == 0 {
+    put_word(mut writer, word: 0)
+  } else {
+    put_word(mut writer, word: 1)
+    path := path_of(modules: writer.own.table, module_id: key.module_id)
+    put_module_path(mut writer, path)
+  }
+}
+
+/// Writes a key by its id: `0` and the id for a key of this module, `1`, the
+/// module path and the id for another.
+fn put_key_by_id(mut writer: Writer, key: Id) {
   if key.module_id == writer.own.module_id
     || key.module_id == STRUCTURAL_MODULE
       && writer.own.path.package == "core"
@@ -526,6 +567,10 @@ fn write_expression(mut writer: Writer, expression: Expression) {
       put_head(mut writer, tag, typed)
       put(mut writer, value: binder)
     },
+    KnownType { binder } => {
+      put_head(mut writer, tag, typed)
+      put(mut writer, value: binder)
+    },
     Global { key } => {
       put_head(mut writer, tag, typed)
       put_key(mut writer, key)
@@ -570,6 +615,13 @@ fn write_expression(mut writer: Writer, expression: Expression) {
         put_key(mut writer, key: field.field)
       }
     },
+    RecordComprehension { .. } => put_head(mut writer, tag, typed),
+    MemberConstruct { payload, .. } => put_flagged_head(
+      mut writer,
+      tag,
+      flags: [payload is Some(_)],
+      typed,
+    ),
     Tuple { elements } => {
       put_head(mut writer, tag, typed)
       put(mut writer, value: elements.len())
@@ -733,6 +785,9 @@ pub fn expression_tag(_form: ExpressionForm) -> usize {
     SelfValue => 61,
     Move { .. } => 62,
     AnyValue => 79,
+    RecordComprehension { .. } => 89,
+    MemberConstruct { .. } => 90,
+    KnownType { .. } => 91,
   }
 }
 
@@ -852,6 +907,7 @@ fn write_pattern(mut writer: Writer, pattern: Pattern) {
       flags: [binding is Some(_)],
       typed,
     ),
+    MemberPayload { .. } => put_head(mut writer, tag, typed),
     Alternatives { patterns } => {
       put_head(mut writer, tag, typed)
       put(mut writer, value: patterns.len())
@@ -873,6 +929,7 @@ pub fn pattern_tag(_form: PatternForm) -> usize {
     RecordPattern { .. } => 84,
     TuplePattern { .. } => 85,
     TypeTest { .. } => 86,
+    MemberPayload { .. } => 92,
     Alternatives { .. } => 87,
     ListPattern { .. } => 88,
   }

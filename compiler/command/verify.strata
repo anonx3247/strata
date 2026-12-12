@@ -46,6 +46,9 @@ use verification.proof_cache.{
   prover_version,
   read_cache,
   write_cache,
+  rekeyed,
+  stable_key_texts,
+  run_key_texts,
 }
 use verification.ladder.{
   Settings,
@@ -581,6 +584,8 @@ pub fn verify_packages(
     return 1
   }
   table := modules_of(packages)
+  to_stable := stable_key_texts(packages, table)
+  from_stable := run_key_texts(packages)
   solver_path := find_solver(given, cap disk, cap process) except problem {
     if options.rung == Some(Static) {
       ""
@@ -607,13 +612,23 @@ pub fn verify_packages(
     ProofCache {
       prover: prover_version(),
       verdicts: match certificate {
-        Some(given_certificate) => cached_verdicts(given_certificate),
+        Some(given_certificate) => rekeyed(
+          ProofCache {
+            prover: prover_version(),
+            verdicts: cached_verdicts(given_certificate),
+            definitions: [],
+          },
+          change: from_stable,
+        ).verdicts,
         None => [],
       },
       definitions: [],
     }
   } else if keeps {
-    read_cache(folder, prover: prover_version(), cap disk)
+    rekeyed(
+      read_cache(folder, prover: prover_version(), cap disk),
+      change: from_stable,
+    )
   } else {
     empty_cache(prover_version())
   }
@@ -1221,7 +1236,10 @@ pub fn verify_packages(
     }
     match write_cache(
       folder,
-      cache: ProofCache { prover: prover_version(), verdicts, definitions },
+      cache: rekeyed(
+        ProofCache { prover: prover_version(), verdicts, definitions },
+        change: to_stable,
+      ),
       cap disk,
     ) {
       Ok(_) => (),

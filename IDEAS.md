@@ -669,3 +669,6 @@ Each module goes through every stage (parse, elaborate, lower, count, LLVM text)
 - A debugger in the same interface: the REPL attaches to a running program; at a breakpoint the user runs code, prints values, reads globals, changes code (hot swap), then continues.
 - The same highlighting across the tooling: the REPL, the debugger, `strata` output, the site.
 - Built so far: std.term (terminal capability, key decoder, styled commands, line editor, drawing, Strata highlighter) and examples/term_line. Left for the REPL: the JIT session, types under entries, Ctrl-R search, `:`-commands, wide characters and wrapping of long lines.
+
+## Building a value generically (user, 2026-12-12)
+A generic impl can read any record's fields (`f.get(self)`) and match any sum's members, but can't build a `T` from field values. Adding that (a `T.make(fields)`, or per member for sums) would let one generic impl, over the tree's types or any `T: Record` / `T: Sum`, encode and decode values: a binary codec for the tree, JSON, TOML, the ORM. Preferred as a plain generic impl over the members, not a `derive`.
