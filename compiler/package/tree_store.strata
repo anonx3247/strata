@@ -4,11 +4,31 @@ use std.fs.Files
 use std.process.Process
 use syntax.tree.{Module, ModulePath, Modules, numbered_path}
 use syntax.program.{Package, PackageModule, StoreMark, numbers_for_paths}
-use syntax.codec.{put_text, take_text, TreeReader, TreeWriter, put_number, take_number, named_key_text}
+use syntax.codec.{
+  put_text,
+  take_text,
+  TreeReader,
+  TreeWriter,
+  put_number,
+  take_number,
+  named_key_text,
+}
 use storage.store.PackageFiles
-use bytes.word_hash.{word_hash, take_text as hash_text, take_bytes, take_hash, finished}
+use bytes.word_hash.{
+  word_hash,
+  take_text as hash_text,
+  take_bytes,
+  take_hash,
+  finished,
+}
 use bytes.sha256.hexadecimal
-use storage.codec_run.{RunNames, run_names, encoded_module, decoded_module, path_text}
+use storage.codec_run.{
+  RunNames,
+  run_names,
+  encoded_module,
+  decoded_module,
+  path_text,
+}
 use parallel.spread.spread
 
 /// Where the store is, and the hash of the compiler file that reads and writes it.
@@ -24,19 +44,19 @@ pub fn machine_store(cap disk: Files, cap process: Process) -> Store? {
   bytes := disk.read_bytes(program) except { return None }
   mut hash := word_hash()
   take_bytes(mut hash, bytes)
-  Some(Store { folder: home + "/.cache/strata/store", compiler: finished(hash) })
+  Store { folder: home + "/.cache/strata/store", compiler: finished(hash) }
 }
 
 /// The compiler's own file: the path it was started by, else that name in a folder of `PATH`.
 fn compiler_path(cap disk: Files, cap process: Process) -> String? {
   started := process.program()
   if started.contains("/") {
-    return Some(started)
+    return started
   }
   for folder in (process.variable("PATH") or "").split(":") {
     candidate := folder + "/" + started
     if disk.exists(candidate) {
-      return Some(candidate)
+      return candidate
     }
   }
   None
@@ -64,7 +84,7 @@ pub fn package_key(files_hash: []u8, dependencies: []Package) -> ([]u8)? {
       None => return None,
     }
   }
-  Some(finished(hash))
+  finished(hash)
 }
 
 /// The file of the entry for files of that hash.
@@ -78,7 +98,11 @@ pub fn holds_entry(store: Store, files_hash: []u8, cap disk: Files) -> Bool {
 }
 
 /// An entry's bytes: the format, the key it was made under, then each module's path, number in the run, the names of its keys (`RunNames`), and its bytes.
-pub fn entry_bytes(package: Package, key: []u8, dependencies: []Package) -> []u8 {
+pub fn entry_bytes(
+  package: Package,
+  key: []u8,
+  dependencies: []Package,
+) -> []u8 {
   names := run_names(packages: dependencies + [package])
   mut writer := TreeWriter {
     out: [],
@@ -92,7 +116,11 @@ pub fn entry_bytes(package: Package, key: []u8, dependencies: []Package) -> []u8
     put_number(mut writer, value: u64(byte))
   }
   put_number(mut writer, value: u64(package.modules.len()))
-  parts := spread(context: names, items: package.modules, work: module_part)
+  parts: [][]u8 = spread(
+    context: names,
+    items: package.modules,
+    work: module_part,
+  )
   mut header := writer.out
   for placed in package.modules {
     text := path_text(path: placed.path)
@@ -129,7 +157,11 @@ pub fn entry_bytes(package: Package, key: []u8, dependencies: []Package) -> []u8
 }
 
 /// One module's bytes in an entry.
-fn module_part(names: RunNames, position: usize, placed: PackageModule) -> []u8 {
+fn module_part(
+  names: RunNames,
+  position: usize,
+  placed: PackageModule,
+) -> []u8 {
   encoded_module(names, placed)
 }
 
@@ -137,8 +169,7 @@ fn module_part(names: RunNames, position: usize, placed: PackageModule) -> []u8 
 pub fn stored_package(
   bytes: []u8,
   name: String,
-  key: []u8,
-  files_hash: []u8,
+  key, files_hash: []u8,
   dependencies: []Package,
   numbering: Modules?,
 ) -> Package? {
@@ -219,7 +250,7 @@ pub fn stored_package(
     reader.at += length
   }
   read_names := RunNames { ...names, module_numbers, named_keys }
-  decoded := spread(
+  decoded: []Module? = spread(
     context: (read_names, bytes),
     items: parts,
     work: decoded_part,
@@ -228,16 +259,18 @@ pub fn stored_package(
   for index in 0..parts.len() {
     module := decoded[index] or { return None }
     mut placed.push(
-      PackageModule { path: parts[index].path, module_id: parts[index].module_id, module },
+      PackageModule {
+        path: parts[index].path,
+        module_id: parts[index].module_id,
+        module,
+      },
     )
   }
-  Some(
-    Package {
-      name,
-      modules: placed,
-      stored: Some(StoreMark { files_hash, key, from_store: true }),
-    },
-  )
+  Package {
+    name,
+    modules: placed,
+    stored: StoreMark { files_hash, key, from_store: true },
+  }
 }
 
 /// Where one module's bytes sit in an entry, and its place in the run.
@@ -249,15 +282,17 @@ pub type EntryPart = {
 }
 
 /// One module of an entry decoded.
-fn decoded_part(context: (RunNames, []u8), position: usize, part: EntryPart) -> Module? {
+fn decoded_part(
+  context: (RunNames, []u8),
+  position: usize,
+  part: EntryPart,
+) -> Module? {
   (names, bytes) := context
   decoded_module(
     names,
     module_id: part.module_id,
     bytes: bytes.slice(from: part.from, to: part.to),
-  ) except {
-    return None
-  }
+  ) except { return None }
 }
 
 /// Writes the entry of each package the run elaborated and did not read from the store, under a name of its own then renamed into place.

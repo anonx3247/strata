@@ -328,7 +328,13 @@ pub fn command(
       None => (),
     }
   }
-  code := build_through_llvm(options, loaded, cap console, cap disk, cap process)
+  code := build_through_llvm(
+    options,
+    loaded,
+    cap console,
+    cap disk,
+    cap process,
+  )
   match store_of(options, cap disk, cap process) {
     Some(store) => keep_new(store, packages: loaded.packages, cap disk),
     None => (),

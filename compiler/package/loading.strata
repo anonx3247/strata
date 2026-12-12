@@ -28,7 +28,13 @@ use storage.renumber.{kept_ids, renumbered}
 use storage.store.PackageFiles
 use parallel.spread.spread
 use std.fs.Files
-use package.tree_store.{Store, files_hash, package_key, entry_path, stored_package}
+use package.tree_store.{
+  Store,
+  files_hash,
+  package_key,
+  entry_path,
+  stored_package,
+}
 
 /// A package as its commands use it: its files, every module as elaborated,
 /// the text modules for the places of their problems, and the conflicts git
@@ -457,7 +463,7 @@ pub fn load_parsed_stored(
     ...loaded,
     package: Package {
       ...loaded.package,
-      stored: Some(StoreMark { files_hash: hash, key, from_store: false }),
+      stored: StoreMark { files_hash: hash, key, from_store: false },
     },
   }
 }

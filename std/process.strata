@@ -58,7 +58,6 @@ impl Process for SystemProcess {
   fn program(self) -> String {
     owned_of(runtime_program())
   }
-
   fn arguments(self) -> []String {
     mut given: []String = []
     mut at: s64 = 0

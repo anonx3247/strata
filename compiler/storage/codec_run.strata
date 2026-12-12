@@ -112,4 +112,3 @@ pub law tree_round_trip(names: RunNames, placed: PackageModule)
   )
     == Ok(placed.module)
   by ?proof_of_tree_round_trip
-

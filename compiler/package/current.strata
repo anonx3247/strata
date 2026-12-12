@@ -7,7 +7,14 @@ use std.fs.Files
 use syntax.program.{Package, Report, Unplaced}
 use storage.files.SourceModule
 use storage.store.read_files
-use package.loading.{Loaded, Parsed, ReadPackage, load_parsed, parsed_files, load_parsed_stored}
+use package.loading.{
+  Loaded,
+  Parsed,
+  ReadPackage,
+  load_parsed,
+  parsed_files,
+  load_parsed_stored,
+}
 use package.tree_store.{Store, files_hash, holds_entry}
 use storage.files.SourcePackage
 use syntax.program.WrittenPackage
@@ -27,7 +34,13 @@ pub fn load_current(
 ) -> Current ! []Report {
   parsed := read_current(folder, name, store, cap disk)!
   match store {
-    Some(kept) => load_read_stored(parsed, dependencies, numbering, store: kept, cap disk),
+    Some(kept) => load_read_stored(
+      parsed,
+      dependencies,
+      numbering,
+      store: kept,
+      cap disk,
+    ),
     None => load_read(parsed, dependencies, numbering),
   }
 }
@@ -40,7 +53,13 @@ pub fn load_read_stored(
   store: Store,
   cap disk: Files,
 ) -> Current ! []Report {
-  loaded := load_parsed_stored(parsed, dependencies, numbering, store, cap disk)!
+  loaded := load_parsed_stored(
+    parsed,
+    dependencies,
+    numbering,
+    store,
+    cap disk,
+  )!
   Current { loaded, conflicts: loaded.conflicts }
 }
 
@@ -62,13 +81,16 @@ pub fn read_current(
         return Parsed {
           files,
           source: SourcePackage { name: files.name, modules: files.texts },
-          read: ReadPackage { written: WrittenPackage { name: files.name, modules: [] }, conflicts: [] },
+          read: ReadPackage {
+            written: WrittenPackage { name: files.name, modules: [] },
+            conflicts: [],
+          },
           parsed: false,
-          files_hash: Some(hash),
+          files_hash: hash,
         }
       }
       parsed := parsed_files(files)!
-      Parsed { ...parsed, files_hash: Some(hash) }
+      Parsed { ...parsed, files_hash: hash }
     },
     None => parsed_files(files),
   }
@@ -93,7 +115,14 @@ pub fn load_package(
   store: Store? = None,
   cap disk: Files,
 ) -> Loaded ! []Report {
-  current := load_current(folder, name, dependencies, numbering, store, cap disk)!
+  current := load_current(
+    folder,
+    name,
+    dependencies,
+    numbering,
+    store,
+    cap disk,
+  )!
   current.loaded
 }
 

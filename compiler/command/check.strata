@@ -121,9 +121,12 @@ pub fn command(
           store: kept,
           cap disk,
         ),
-        None => load_read(parsed: parsed_now(parsed) except problems {
-          return report_problems(problems, cap console)
-        }, dependencies: around.packages),
+        None => load_read(
+          parsed: parsed_now(parsed) except problems {
+            return report_problems(problems, cap console)
+          },
+          dependencies: around.packages,
+        ),
       },
       Err(problems) => problems,
     },

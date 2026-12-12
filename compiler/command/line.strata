@@ -16,7 +16,13 @@ use storage.files.{
 }
 use foreign.binding.cached_binding
 use syntax.program.{Package, Problem, Report, Unplaced}
-use package.current.{load_package, load_current, load_read, read_current, load_read_stored}
+use package.current.{
+  load_package,
+  load_current,
+  load_read,
+  read_current,
+  load_read_stored,
+}
 use package.tree_store.{Store, machine_store}
 use package.loading.Parsed
 use print.settings.{Settings, default_settings}
@@ -830,7 +836,11 @@ pub fn around_and_read(
 }
 
 /// The store a command uses: the machine's (`tree_store.machine_store`) with `--store`, else none.
-pub fn store_of(options: Options, cap disk: Files, cap process: Process) -> Store? {
+pub fn store_of(
+  options: Options,
+  cap disk: Files,
+  cap process: Process,
+) -> Store? {
   if options.flags.contains("--store") {
     machine_store(cap disk, cap process)
   } else {
