@@ -201,19 +201,41 @@ pub fn hex_digit_byte(_value: HexDigit) -> u8 {
 
 /// The tokens of `text`, ending with `End`, or the first error.
 pub fn lex(_text: String) -> []Token ! LexError {
-  layout(scan_text(_text)!.tokens)
+  scan(
+    source: _text,
+    start: text_start(_text),
+    opening: None,
+    laying: true,
+  )!.tokens
 }
+
+/// Laying the tokens out as they are scanned gives `layout` of the scan.
+law lex_is_layout_of_scan(_text: String)
+  holds match (lex(_text), scan_text(_text)) {
+    (Ok(laid), Ok(scanned)) => laid == layout(scanned.tokens),
+    (Err(left), Err(right)) => left == right,
+    _ => false,
+  }
 
 /// The tokens of a text before layout drops newlines.
 pub fn scan_text(_source: String) -> Scan ! LexError {
-  start: usize = if byte_is(source: _source, position: 0, value: 239)
+  scan(
+    source: _source,
+    start: text_start(_source),
+    opening: None,
+    laying: false,
+  )
+}
+
+/// Where a text's tokens start: past its byte order mark, if it has one.
+fn text_start(_source: String) -> usize {
+  if byte_is(source: _source, position: 0, value: 239)
     && byte_is(source: _source, position: 1, value: 187)
     && byte_is(source: _source, position: 2, value: 191) {
     3
   } else {
     0
   }
-  scan(source: _source, start, opening: None)
 }
 
 /// The byte at a position, when it is inside the text.
@@ -233,10 +255,23 @@ fn byte_is(source: String, position: usize, value: u8) -> Bool
 
 /// Reads tokens from `start`. With no `opening`, to the end of the
 /// text, and adds `End`. Else `opening` is the `{` of an interpolation, and
-/// the tokens end before the `}` that matches it.
-fn scan(source: String, start: usize, opening: usize?) -> Scan ! LexError
+/// the tokens end before the `}` that matches it. When `laying`, the tokens
+/// are laid out as they come (`layout`).
+fn scan(
+  source: String,
+  start: usize,
+  opening: usize?,
+  laying: Bool,
+) -> Scan ! LexError
   decreases source.byte_len() - start {
   mut tokens: []Token = []
+  mut laid := Layout {
+    kept: [],
+    brackets: [],
+    pending: [],
+    continues: false,
+    derive_on_line: false,
+  }
   mut position := start
   mut space: Bool = opening == None
   mut depth := 0
@@ -260,8 +295,16 @@ fn scan(source: String, start: usize, opening: usize?) -> Scan ! LexError
       } else {
         2
       }
-      mut tokens.push(
-        Token { kind: Newline, position, length: size, space_before: space },
+      emit(
+        mut tokens,
+        mut laid,
+        token: Token {
+          kind: Newline,
+          position,
+          length: size,
+          space_before: space,
+        },
+        laying,
       )
       position += size
       space = true
@@ -269,7 +312,7 @@ fn scan(source: String, start: usize, opening: usize?) -> Scan ! LexError
       continue
     }
     if opening is Some(open) && byte == 125 && depth == 0 {
-      if tokens.len() == 0 {
+      if tokens.len() == 0 && laid.kept.len() == 0 && laid.pending.len() == 0 {
         return LexError { position: open, message: "an empty interpolation" }
       }
       return Scan { tokens, end: position + 1 }
@@ -301,7 +344,12 @@ fn scan(source: String, start: usize, opening: usize?) -> Scan ! LexError
           cursor = run.end + 1
           break
         }
-        inner := scan(source, start: run.end + 1, opening: run.end)!
+        inner := scan(
+          source,
+          start: run.end + 1,
+          opening: run.end,
+          laying: false,
+        )!
         if inner.end <= run.end {
           return LexError {
             position: run.end,
@@ -351,8 +399,16 @@ fn scan(source: String, start: usize, opening: usize?) -> Scan ! LexError
     if kind == Punctuation(MarkCloseBrace) {
       depth -= 1
     }
-    mut tokens.push(
-      Token { kind, position, length: end - position, space_before: space },
+    emit(
+      mut tokens,
+      mut laid,
+      token: Token {
+        kind,
+        position,
+        length: end - position,
+        space_before: space,
+      },
+      laying,
     )
     space = is_comment(kind)
     after_dot = kind == Punctuation(MarkDot)
@@ -361,8 +417,25 @@ fn scan(source: String, start: usize, opening: usize?) -> Scan ! LexError
   if opening is Some(open) {
     return LexError { position: open, message: "an unclosed interpolation" }
   }
-  mut tokens.push(Token { kind: End, position, length: 0, space_before: space })
+  emit(
+    mut tokens,
+    mut laid,
+    token: Token { kind: End, position, length: 0, space_before: space },
+    laying,
+  )
+  if laying {
+    return Scan { tokens: laid_out(laid), end: position }
+  }
   Scan { tokens, end: position }
+}
+
+/// A token scanned, added to `tokens` as it is, or to `laid` when `laying`.
+fn emit(mut tokens: []Token, mut laid: Layout, token: Token, laying: Bool) {
+  if laying {
+    lay(mut laid, token)
+  } else {
+    mut tokens.push(token)
+  }
 }
 
 /// Reads an f-string's text from `position` up to its closing quote or its
@@ -1016,7 +1089,16 @@ fn read_comment(source: String, start: usize) -> Read ! LexError
   } else {
     start + 2
   }
-  while position < source.byte_len() {
+  length := source.byte_len()
+  while position < length {
+    byte := source.byte_at(position)
+    if byte == 10 {
+      break
+    }
+    if byte < 128 && byte != 13 {
+      position += 1
+      continue
+    }
     character := read_character(source, position)!
     if character.code == 10 {
       break
@@ -1108,48 +1190,84 @@ type Pending = { token: Token, dropped_before: Bool }
 /// comment starts a line of its own, and the parser sets it aside with the
 /// comment when the newline after the comment was dropped.
 pub fn layout(_tokens: []Token) -> []Token {
-  mut kept: []Token = []
-  mut brackets: []PunctuationMark = []
-  mut pending: []Pending = []
-  mut continues := false
-  mut derive_on_line := false
-  for token in _tokens {
-    match token.kind {
-      Newline => {
-        inside := match brackets.last() {
-          Some(MarkOpenParenthesis) | Some(MarkOpenBracket) => true,
-          _ => false,
-        }
-        mut pending.push(Pending { token, dropped_before: inside || continues })
-        derive_on_line = false
-      },
-      CommentToken => mut pending.push(
-        Pending { token, dropped_before: false },
-      ),
-      kind => {
-        settle(mut kept, pending, dropped_after: continues_before(kind))
-        pending = []
-        match kind {
-          Punctuation(mark) => if mark == MarkOpenParenthesis
-            || mark == MarkOpenBracket
-            || mark == MarkOpenBrace {
-            mut brackets.push(mark)
-          } else if mark == MarkCloseParenthesis
-            || mark == MarkCloseBracket
-            || mark == MarkCloseBrace {
-            _ := mut brackets.pop()
-          },
-          Keyword(KeywordDerive) => {
-            derive_on_line = true
-          },
-          _ => (),
-        }
-        continues = continues_after(kind, derive_on_line)
-        mut kept.push(token)
-      },
-    }
+  mut laid := Layout {
+    kept: [],
+    brackets: [],
+    pending: [],
+    continues: false,
+    derive_on_line: false,
   }
-  settle(mut kept, pending, dropped_after: false)
+  for token in _tokens {
+    lay(mut laid, token)
+  }
+  laid_out(laid)
+}
+
+/// `layout` part way through its tokens: the tokens kept, the brackets open,
+/// the newlines and comments not settled yet, whether the last token kept
+/// continues its line, and whether a `derive` came on the line at hand.
+type Layout = {
+  kept: []Token,
+  brackets: []PunctuationMark,
+  pending: []Pending,
+  continues: Bool,
+  derive_on_line: Bool,
+}
+
+/// `layout`'s step for one more token.
+fn lay(mut laid: Layout, token: Token) {
+  match token.kind {
+    Newline => {
+      inside := match laid.brackets.last() {
+        Some(MarkOpenParenthesis) | Some(MarkOpenBracket) => true,
+        _ => false,
+      }
+      mut laid.pending.push(
+        Pending { token, dropped_before: inside || laid.continues },
+      )
+      laid.derive_on_line = false
+    },
+    CommentToken => mut laid.pending.push(
+      Pending { token, dropped_before: false },
+    ),
+    kind => {
+      if laid.pending.len() > 0 {
+        settled := laid.pending
+        laid.pending = []
+        settle(
+          kept: mut laid.kept,
+          pending: settled,
+          dropped_after: continues_before(kind),
+        )
+      }
+      match kind {
+        Punctuation(mark) => if mark == MarkOpenParenthesis
+          || mark == MarkOpenBracket
+          || mark == MarkOpenBrace {
+          mut laid.brackets.push(mark)
+        } else if mark == MarkCloseParenthesis
+          || mark == MarkCloseBracket
+          || mark == MarkCloseBrace {
+          _ := mut laid.brackets.pop()
+        },
+        Keyword(KeywordDerive) => {
+          laid.derive_on_line = true
+        },
+        _ => (),
+      }
+      laid.continues = continues_after(
+        kind,
+        derive_on_line: laid.derive_on_line,
+      )
+      mut laid.kept.push(token)
+    },
+  }
+}
+
+/// The tokens `layout` keeps, once every token has been laid.
+fn laid_out(laid: Layout) -> []Token {
+  mut kept := laid.kept
+  settle(mut kept, pending: laid.pending, dropped_after: false)
   kept
 }
 
