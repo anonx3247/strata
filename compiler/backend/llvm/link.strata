@@ -4,6 +4,12 @@ use std.fs.Files
 use std.process.Process
 use bytes.sha256.hexadecimal
 use bytes.word_hash.{bytes_hash, text_hash}
+use backend.llvm.in_process.{
+  prepare_in_process,
+  object_in_process,
+  whole_object_in_process,
+  CodeGeneration,
+}
 
 /// The passes every build runs (SPEC.md 14.5, no `-O` levels): locals in registers (SROA, `mem2reg`), one peephole pass (`instcombine`), and inlining of functions under a size limit. Everything else LLVM could do is left to suggestions.
 fn always_on_passes() -> String {
@@ -71,6 +77,7 @@ fn inline_limit() -> Int {
 /// Compiles the LLVM modules at `llvm_paths` with the runtime's C source at `runtime_path` into the executable `output`, with frame pointers kept: the runtime reads a parked task's calls from them. Each module goes through `always_on_passes` with LLVM's `opt` (`$STRATA_OPT`, else Homebrew's), as bitcode to the `llc` beside that `opt`, which compiles it to an object (`llc_options`), the modules at the same time (`object_of`): the IR `opt` writes is of its LLVM, which the system's `clang` may not read; `clang` compiles the runtime (`runtime_object`) and links, under `linked_name` in `linking_folder`, then renamed to `output`. With `release`, the modules and the runtime are one object (`whole_program_object`) and the linker drops what nothing reaches. `task_stack` is the size in bytes of a task's stack that the program's strata.toml gives, or 0: the runtime is compiled with it as its own (SPEC.md 9.10). `libraries` are linked too, each as `-l` (SPEC.md 11.2).
 pub fn link(
   llvm_paths: []String,
+  texts: []String = [],
   optimized_last: Bool = false,
   runtime_path, output: String,
   task_stack: Int = 0,
@@ -96,14 +103,22 @@ pub fn link(
     Err(problem) => return problem,
   }
   mut objects: []String = []
+  in_process := texts.len() > 0
+  if in_process {
+    prepare_in_process(inline_limit: inline_limit())
+  }
   if release {
-    problem := whole_program_object(
-      opt,
-      llvm_paths,
-      runtime,
-      output,
-      cap process,
-    )
+    problem := if in_process {
+      whole_object_in_process(
+        texts,
+        bitcode_path: runtime,
+        object_path: output + ".whole.o",
+        passes: whole_program_passes(),
+        generation: CodeGeneration { level: 1, fast_selection: true },
+      )
+    } else {
+      whole_program_object(opt, llvm_paths, runtime, output, cap process)
+    }
     if problem != "" {
       return problem
     }
@@ -117,9 +132,31 @@ pub fn link(
       mut at: usize = 0
       for path in llvm_paths {
         optimized := optimized_last && at + 1 == llvm_paths.len()
-        mut handles.push(
-          spawn object_of(opt, llvm_path: path, optimized, cap process),
-        )
+        if in_process {
+          text := texts.get(at) or ""
+          mut handles.push(spawn object_in_process(
+            text,
+            name: path,
+            object_path: path + ".o",
+            passes: if optimized {
+              "default<O2>"
+            } else {
+              always_on_passes()
+            },
+            generation: CodeGeneration {
+              level: if optimized {
+                2
+              } else {
+                1
+              },
+              fast_selection: !optimized,
+            },
+          ))
+        } else {
+          mut handles.push(
+            spawn object_of(opt, llvm_path: path, optimized, cap process),
+          )
+        }
         at += 1
       }
       await handles
