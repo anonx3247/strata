@@ -1,0 +1,47 @@
+//! `Mutex[T]` (SPEC.md 10.8): a value several tasks change, one at a time. Sixteen tasks each add 250 times to one count and append to one list of texts, both behind one `Mutex`: the count is exact and no entry is lost. A task that finds the value locked waits parked, its carrier free.
+
+use std.io.Console
+
+type Tally = { count: Int, entries: []String }
+
+/// Adds 1 to the count `times` times, then appends its name once.
+fn work(tally: Mutex[Tally], name: String, times: Int) -> Int {
+  for _ in 0..times {
+    tally.lock(mut held -> {
+      held.count += 1
+    })
+  }
+  tally.lock(mut held -> {
+    mut held.entries.push(name)
+  })
+  times
+}
+
+fn main(cap console: Console) {
+  tally := mutex(Tally { count: 0, entries: [] })
+  first := tally.lock(mut held -> {
+    held.count = 5
+    held.count
+  })
+  console.print(f"a lock gives its body's value: {first}")
+  tally.lock(mut held -> {
+    held.count = 0
+  })
+  done: Int = scope {
+    mut tasks: []Task[Int] = []
+    for number in 0..16 {
+      mut tasks.push(spawn work(tally, name: f"task {number}", times: 250))
+    }
+    mut total := 0
+    for each in await tasks {
+      total += each
+    }
+    total
+  }
+  (count, entries) := tally.lock(mut held -> (held.count, held.entries.len()))
+  console.print(
+    f"sixteen tasks added {done}: the count is {count}, with {entries} entries",
+  )
+  copy := tally
+  console.print(f"a copy reaches one value: {same(left: copy, right: tally)}")
+}

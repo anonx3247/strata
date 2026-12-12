@@ -10144,12 +10144,12 @@ fn frozen_block(
   }
 }
 
-/// Whether a value of a type carries the duty to close it (SPEC.md 9.3): it holds a `Sender`, or its type implements `Resource`. A `Reply` carries none.
+/// Whether a value of a type carries the duty to close it (SPEC.md 9.3): it holds a `Sender`, or its type implements `Resource`. A `Reply` and a `Mutex` carry none.
 fn has_duty(state: State, declared: Type) -> Bool {
   subject := top(state, declared)
   match subject {
     TypeNamed { key, .. } => {
-      if key == state.core.reply {
+      if key == state.core.reply || key == state.core.mutex {
         return false
       }
     },

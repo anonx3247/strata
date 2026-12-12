@@ -18,6 +18,7 @@ use runtime.{
   runtime_atomic_add,
 }
 use pages.cell_allocate
+use channel.{Sender, Receiver, channel}
 use numbers.{MachineInteger, int_word}
 use collections.{Buffer, packed_size, packed_load, packed_store}
 use run_model.{
@@ -290,6 +291,44 @@ impl[T] Handle for Atomic[T] {
     word_of(self.cell)
   }
 }
+
+/// A value several tasks change, one task at a time (SPEC.md 10.8): the ends of a channel of capacity 1 that holds the value while no task has it locked. `lock` takes the value out (a task that finds it gone waits as a `recv` does, parked, its carrier free), runs the body on it and puts it back. A copy for another task is a copy of the ends: one channel.
+pub type Mutex[T] = { sender: Sender[T], receiver: Receiver[T] }
+
+/// The word of a channel's end that holds its channel's address (the C runtime's `End`).
+let END_CHANNEL: s64 = 1
+
+/// A new `Mutex` holding `_value`.
+pub fn mutex[T](_value: T) -> Mutex[T] {
+  (sender, receiver) := channel(capacity: 1)
+  sender.send(_value) except {}
+  Mutex { sender, receiver }
+}
+
+impl[T] Mutex[T] {
+  /// Waits until no other task holds the value, runs `_body` on it, and puts back what `_body` leaves; gives `_body`'s value.
+  pub fn lock[R](self, _body: (mut T) -> R) -> R {
+    match self.receiver.recv() {
+      Some(taken) => {
+        mut held := taken
+        result: R = _body(mut held)
+        self.sender.send(held) except {}
+        result
+      },
+      None => panic("a `Mutex` whose channel closed while held"),
+    }
+  }
+}
+
+impl[T] Handle for Mutex[T] {
+  fn handle_address(self) -> s64 {
+    runtime_load(address: word_of(self.sender), offset: END_CHANNEL)
+  }
+}
+
+/// A `lock` runs its body on the value the `Mutex` was made with, and gives the body's value.
+law lock_gives_body_value[T: Eq](start: T)
+  holds mutex(start).lock(mut value -> value) == start
 
 /// Whether two handles share one value.
 pub fn same[H: Handle](left, right: H) -> Bool {
