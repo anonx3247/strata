@@ -282,7 +282,12 @@ pub fn put_type(mut writer: TreeWriter, type_: Expression?) {
   match type_ {
     None => put_number(mut writer, value: 0),
     Some(held) => {
-      mut whole := TreeWriter { ...writer, out: [], types: Dict {} }
+      mut whole := TreeWriter {
+        ...writer,
+        out: [],
+        types: Dict {},
+        by_place: false,
+      }
       held.encode(writer: mut whole)
       match writer.types.get(whole.out) {
         Some(place) => {
