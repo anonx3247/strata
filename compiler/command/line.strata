@@ -245,6 +245,42 @@ pub fn paint_of(
   }
 }
 
+/// Prints a reading command's lines (SPEC.md 14.1): at a terminal through
+/// the pager, `$STRATA_PAGER`, else `$PAGER`, else `less -FRX`, which prints
+/// what fits the screen as it is; elsewhere, with `--no-pager`, `--json` or
+/// the pager `cat`, as they are. The exit code: 0.
+pub fn shown(
+  lines: []String,
+  options: Options,
+  cap console: Console,
+  cap process: Process,
+  cap terminal: Terminal,
+) -> Int {
+  if lines.len() == 0 {
+    return 0
+  }
+  pager := process.variable("STRATA_PAGER") or {
+    process.variable("PAGER") or "less -FRX"
+  }
+  if terminal.output_is_terminal()
+    && !options.flags.contains("--no-pager")
+    && !options.flags.contains("--json")
+    && pager != "cat"
+    && !pager.contains("\0") {
+    text := join(parts: lines, separator: "\n") + "\n"
+    if !text.contains("\0") {
+      match terminal.page(text, pager) {
+        Ok(_) => return 0,
+        Err(_) => (),
+      }
+    }
+  }
+  for line in lines {
+    console.print(line)
+  }
+  0
+}
+
 /// The reader's settings a command's flags give (SPEC.md 2.10).
 pub fn settings_of(_options: Options) -> Settings {
   chosen := default_settings()
@@ -308,6 +344,7 @@ pub fn plain_flags() -> []String {
     "--release",
     "--certify",
     "--used-by",
+    "--no-pager",
   ]
 }
 

@@ -6,6 +6,10 @@
 use std.io.Console
 use std.fs.Files
 use std.process.Process
+use std.term.Terminal
+use print.highlight.highlighted
+use std.term.style.{Paint, Span, Style, Write, PLAIN, rendered}
+use std.term.highlight as palette
 use syntax.tree.{Id, NodeKey, Definition, Global, Call, Static, Law, Test}
 use syntax.program.{Package, PackageModule}
 use syntax.walk.ExpressionNode
@@ -16,8 +20,8 @@ use storage.renumber.definition_place
 use package.loading.names_world
 use command.edit.json_text
 use package.planning.dotted
-use command.view.{interface_of, kind_of, selected_in}
-use command.line.{Options, load, settings_of, report_problems}
+use command.view.{interface_of, kind_of, selected_in, Shown}
+use command.line.{Options, load, settings_of, report_problems, paint_of, shown}
 use laws.elaborate.{Source, stored_core, elaborate_sources}
 use print.settings.default_settings
 
@@ -233,10 +237,10 @@ fn show_module(
   world: Dict[Id, String],
   settings: Settings,
   json: Bool,
-  cap console: Console,
-) {
+) -> []String {
+  mut lines: []String = []
   if json {
-    console.print(
+    mut lines.push(
       "{\"module\": "
         + json_text(dotted(member.path))
         + ", \"doc\": "
@@ -244,9 +248,9 @@ fn show_module(
         + "}",
     )
   } else {
-    console.print(dotted(member.path))
+    mut lines.push(dotted(member.path))
     for line in member.module.doc {
-      console.print("  " + line)
+      mut lines.push("  " + line)
     }
   }
   for definition in member.module.definitions {
@@ -255,17 +259,18 @@ fn show_module(
     }
     found := definition_doc(program, member, world, settings, definition)
     if json {
-      console.print("{" + doc_fields(found) + "}")
+      mut lines.push("{" + doc_fields(found) + "}")
     } else {
-      console.print("")
+      mut lines.push("")
       for line in found.doc {
-        console.print("  " + line)
+        mut lines.push("  " + line)
       }
       for line in indented(text: found.interface, margin: "    ") {
-        console.print(line)
+        mut lines.push(line)
       }
     }
   }
+  lines
 }
 
 /// One definition's documentation: its doc, its interface, then the laws
@@ -278,14 +283,14 @@ fn show_definition(
   settings: Settings,
   definition: Definition,
   json: Bool,
-  cap console: Console,
-) {
+) -> []String {
+  mut lines: []String = []
   found := definition_doc(program, member, world, settings, definition)
   key := definition.id
   laws := mentions_of(program, own, world, settings, key, wanted_laws: true)
   tests := mentions_of(program, own, world, settings, key, wanted_laws: false)
   if json {
-    console.print(
+    mut lines.push(
       "{"
         + doc_fields(found)
         + ", \"laws\": "
@@ -294,45 +299,47 @@ fn show_definition(
         + json_mentions(tests)
         + "}",
     )
-    return
+    return lines
   }
-  console.print(f"{found.module}.{found.name}")
+  mut lines.push(f"{found.module}.{found.name}")
   for line in found.doc {
-    console.print("  " + line)
+    mut lines.push("  " + line)
   }
   for line in indented(text: found.interface, margin: "    ") {
-    console.print(line)
+    mut lines.push(line)
   }
   if laws.len() > 0 {
-    console.print("")
-    console.print("  laws:")
+    mut lines.push("")
+    mut lines.push("  laws:")
     for stated in laws {
       for line in indented(text: stated.text, margin: "    ") {
-        console.print(line)
+        mut lines.push(line)
       }
     }
   }
   if tests.len() > 0 {
-    console.print("")
-    console.print("  tests:")
+    mut lines.push("")
+    mut lines.push("  tests:")
     for example in tests {
       for line in indented(text: example.text, margin: "    ") {
-        console.print(line)
+        mut lines.push(line)
       }
     }
   }
+  lines
 }
 
 /// `strata doc FOLDER [SELECTOR] [--json]`: every module's documentation, one
 /// module's, or one definition's. The exit code: 0, or 2 for a selector
 /// that names nothing.
-pub fn run_doc(
+pub fn doc_shown(
   program: []Package,
   selector: String?,
   settings: Settings,
   json: Bool,
   cap console: Console,
-) -> Int {
+) -> Shown {
+  mut lines: []String = []
   mut own := Package { name: "", modules: [] }
   for package in program {
     own = package
@@ -342,21 +349,21 @@ pub fn run_doc(
     Some(given) => given,
     None => {
       for member in own.modules {
-        show_module(program, member, world, settings, json, cap console)
+        lines += show_module(program, member, world, settings, json)
         if !json {
-          console.print("")
+          mut lines.push("")
         }
       }
-      return 0
+      return Shown { lines, code: 0 }
     },
   }
   for member in own.modules {
     if dotted(member.path) == wanted {
-      show_module(program, member, world, settings, json, cap console)
-      return 0
+      lines += show_module(program, member, world, settings, json)
+      return Shown { lines, code: 0 }
     }
   }
-  mut shown := 0
+  mut count := 0
   for member in own.modules {
     for definition in selected_in(
       member,
@@ -364,7 +371,7 @@ pub fn run_doc(
       selector: wanted,
       prefix: dotted(member.path) + ".",
     ) {
-      show_definition(
+      lines += show_definition(
         program,
         own,
         member,
@@ -372,18 +379,64 @@ pub fn run_doc(
         settings,
         definition,
         json,
-        cap console,
       )
-      shown += 1
+      count += 1
     }
   }
-  if shown == 0 {
+  if count == 0 {
     console.print_error(
       f"strata doc: `{wanted}` names no module, definition, member or method of the package",
     )
-    return 2
+    return Shown { lines, code: 2 }
   }
-  0
+  Shown { lines, code: 0 }
+}
+
+/// `doc_shown`, printed.
+pub fn run_doc(
+  program: []Package,
+  selector: String?,
+  settings: Settings,
+  json: Bool,
+  cap console: Console,
+) -> Int {
+  documented := doc_shown(program, selector, settings, json, cap console)
+  for line in documented.lines {
+    console.print(line)
+  }
+  documented.code
+}
+
+/// A line of `doc` as a terminal shows it: code (indented four spaces or
+/// more) highlighted, doc text (two) in the doc colour, a name bold.
+fn painted_line(_line: String, paint: Paint) -> String {
+  if !paint.on || _line == "" {
+    return _line
+  }
+  if _line.starts_with("    ") {
+    highlighted(_line, paint)
+  } else if _line.starts_with("  ") {
+    rendered(
+      [
+        Write {
+          span: Span {
+            text: _line,
+            style: palette.class_style(palette.DocToken),
+          },
+        },
+      ],
+      paint,
+    )
+  } else {
+    rendered(
+      [
+        Write {
+          span: Span { text: _line, style: Style { ...PLAIN, bold: true } },
+        },
+      ],
+      paint,
+    )
+  }
 }
 
 /// `strata doc FOLDER [SELECTOR] [--json]`.
@@ -392,17 +445,32 @@ pub fn command(
   cap console: Console,
   cap disk: Files,
   cap process: Process,
+  cap terminal: Terminal,
 ) -> Int {
   loaded := load(options, cap disk, cap process) except messages {
     return report_problems(problems: messages, cap console)
   }
-  run_doc(
+  json := options.flags.contains("--json")
+  paint := paint_of(options, cap terminal, cap process)
+  documented := doc_shown(
     program: loaded.packages,
     selector: options.extras.get(0),
     settings: settings_of(options),
-    json: options.flags.contains("--json"),
+    json,
     cap console,
   )
+  shown_code := shown(
+    lines: [painted_line(line, paint) for line in documented.lines],
+    options,
+    cap console,
+    cap process,
+    cap terminal,
+  )
+  if documented.code != 0 {
+    documented.code
+  } else {
+    shown_code
+  }
 }
 
 /// The documentation of one definition of a small package: its doc lines,
