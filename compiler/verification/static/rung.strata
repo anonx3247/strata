@@ -582,6 +582,38 @@ fn nothing_known(_names: []String) -> Known {
   }
 }
 
+/// A list's length is never below zero.
+law length_natural[T](xs: []T)
+  holds xs.len() >= 0
+  by {
+    match xs {
+      [] => simplify,
+      [head, ..rest] => {
+        length_natural(xs: rest)
+        simplify
+        arithmetic
+      },
+    }
+  }
+
+/// Pushing an item makes a list one longer.
+law push_lengthens[T](xs: []T, item: T)
+  holds {
+    mut pushed := xs
+    mut pushed.push(item)
+    pushed.len() == xs.len() + 1
+  }
+  by {
+    match xs {
+      [] => simplify,
+      [head, ..rest] => {
+        push_lengthens(xs: rest, item)
+        simplify
+        arithmetic
+      },
+    }
+  }
+
 /// `known`, with the difference of the variables at `high` and `low` at most `limit`.
 fn with_difference(known: Known, high, low: usize, limit: s128) -> Known
   requires high < known.names.len() && low < known.names.len() {

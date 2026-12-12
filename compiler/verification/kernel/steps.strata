@@ -16,6 +16,7 @@ use verification.kernel.core.{
   IntegerLiteral,
   IntegerChoose,
   Axiom,
+  LessEqual,
   LessEqualTransitive,
   ChooseAtMost,
   ChooseAbove,
@@ -246,6 +247,14 @@ fn computed(library: Library, goal: Goal, step: String) -> Term ! ProofError {
             return proof
           },
           None => {},
+        }
+        if head == LessEqual {
+          match linear(library, goal: Goal { ...goal, statement: reduced }) {
+            Ok(proof) => {
+              return proof
+            },
+            Err(_) => {},
+          }
         }
         by_hypothesis(library, goal) or Err(
           failed(library, step, goal, reason: "the goal is still open"),
