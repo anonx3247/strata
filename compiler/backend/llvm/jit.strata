@@ -55,6 +55,13 @@ extern c "LLVMOrcCreateStaticLibrarySearchGeneratorForPath" fn archive_generator
   path: CString,
 ) -> Ptr
 
+extern c "LLVMOrcCreateDynamicLibrarySearchGeneratorForPath" fn library_generator(
+  mut generator: Ptr,
+  path: CString,
+  prefix: u8,
+  filter, filter_context: Ptr,
+) -> Ptr
+
 extern c "LLVMOrcJITDylibAddGenerator" fn add_generator(library, generator: Ptr)
 
 extern c "LLVMOrcCreateNewThreadSafeContextFromLLVMContext" fn thread_safe_context(
@@ -107,11 +114,12 @@ fn called_at(address: Ptr, first, second: Int) -> Int {
   )
 }
 
-/// What the JIT is given: the plans of the program's LLVM modules, the runtime's object compiled with emulated thread-locals, and the archive that defines `___emutls_get_address`.
+/// What the JIT is given: the plans of the program's LLVM modules, the runtime's object compiled with emulated thread-locals, the archive that defines `___emutls_get_address`, and the C libraries the program links, as `[native]` writes them (`z`, a folder `/usr/lib/` to look in, or a library's path).
 pub type JitInput = {
   pub parts: []ModulePlan,
   pub runtime_object: String,
   pub support_archive: String,
+  pub libraries: []String,
 }
 
 /// LLVM's AArch64 target, as the JIT needs it: with its assembly parser, for inline assembly.
@@ -165,6 +173,54 @@ fn made_jit(
   jit
 }
 
+/// The paths a library entry `library` of `libraries` is tried at, in order: a path as it is; a name `z` as `libz.dylib` in each folder `libraries` lists (those ending in `/`), then as `libz.dylib` where the system's loader looks. A folder gives none.
+fn library_paths(library: String, libraries: []String) -> []String {
+  if library.ends_with("/") {
+    return []
+  }
+  if library.contains("/") {
+    return [library]
+  }
+  file := "lib" + library + ".dylib"
+  mut paths: []String = []
+  for folder in libraries {
+    if folder.ends_with("/") {
+      mut paths.push(folder + file)
+    }
+  }
+  paths + [file]
+}
+
+/// `jit`'s main library given, as fallbacks, the symbols of each C library of `libraries` (`library_paths`); a problem, or "".
+fn with_libraries(jit: Ptr, libraries: []String) -> String {
+  for library in libraries {
+    mut loaded := library.ends_with("/")
+    for path in library_paths(library, libraries) {
+      if loaded {
+        break
+      }
+      mut generator := null_pointer()
+      if taken_error(
+        library_generator(
+          mut generator,
+          path,
+          prefix: global_prefix(jit),
+          filter: null_pointer(),
+          filter_context: null_pointer(),
+        ),
+      )
+        == "" {
+        add_generator(library: main_library(jit), generator)
+        loaded = true
+      }
+    }
+    if !loaded {
+      return f"run --jit: the C library `{library}` could not be loaded"
+    }
+  }
+  ""
+}
+
 /// The module of `part` built in a context of its own and added to `jit`'s main library; a problem, or "".
 fn added_part(jit: Ptr, part: ModulePlan, name: String) -> String {
   context := context_create()
@@ -209,6 +265,10 @@ pub fn run_jit(input: JitInput, arguments: []String) -> Int ! String {
     support_archive: input.support_archive,
     generation: CodeGeneration { level: 0, fast_selection: true },
   )!
+  linked := with_libraries(jit, libraries: input.libraries)
+  if linked != "" {
+    return linked
+  }
   mut at := 0
   for part in input.parts {
     problem := added_part(jit, part, name: f"part {at}")

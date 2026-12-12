@@ -73,7 +73,7 @@ pub fn build_llvm(
   )
 }
 
-/// Runs the program of `packages` as `build_llvm` would build it, but compiled in this process by LLVM's JIT (`run_jit`) with no executable: `arguments` are its own, `output` names its runtime object where there is no cache. `libraries` must be empty: the JIT loads none. Gives its exit code when it returns from `main` (a program that exits ends this process with its code), else the problems, as messages.
+/// Runs the program of `packages` as `build_llvm` would build it, but compiled in this process by LLVM's JIT (`run_jit`) with no executable: `arguments` are its own, `output` names its runtime object where there is no cache. `libraries` are loaded as dynamic libraries (`with_libraries`). Gives its exit code when it returns from `main` (a program that exits ends this process with its code), else the problems, as messages.
 pub fn run_llvm_jit(
   packages: []Package,
   runtime_path, output: String,
@@ -87,15 +87,6 @@ pub fn run_llvm_jit(
   cap disk: Files,
   cap process: Process,
 ) -> Int ! []Report {
-  if libraries.len() > 0 {
-    return Err(
-      [
-        Unplaced {
-          message: "run --jit: a program that links C libraries is built, not run by the JIT",
-        },
-      ],
-    )
-  }
   lowered := match lower_program(
     packages,
     left_out,
@@ -154,6 +145,7 @@ pub fn run_llvm_jit(
     parts: [module_plan(plan, position) for position in 0..plan.parts.max(1)],
     runtime_object: runtime,
     support_archive: archive,
+    libraries,
   }
   match run_jit(input, arguments) {
     Ok(code) => code,
