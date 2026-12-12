@@ -1,0 +1,8 @@
+[package]
+name = "native_link"
+
+[native]
+link = [
+  "/usr/lib/",
+  "z",
+]

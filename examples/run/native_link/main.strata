@@ -1,0 +1,9 @@
+//! Calls zlib through an extern written by hand, the library named by `[native]`'s `link` (SPEC.md 11.1): a folder searched, then a library by its name.
+
+use std.io.Console
+
+extern c "compressBound" pure fn compress_bound(_length: u64) -> u64
+
+fn main(cap console: Console) {
+  console.print(f"compress_bound {compress_bound(100)}")
+}
