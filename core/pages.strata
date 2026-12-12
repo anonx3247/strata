@@ -1020,7 +1020,7 @@ fn remote_taken(heap, page: s64 where it != 0, first: s64) {
 // ---- the C runtime's entries (the backend gives each its C name: `strata_…`) ----
 extern c fn strata_heap_now() -> s64
 
-/// The running task's heap: the thread-local word `strata_heap`, which the backend defines and the C runtime sets at each task switch.
+/// The running task's heap: the thread's slot of the runtime's key `strata_heap_key`, which the C runtime sets at each task switch.
 fn running_heap() -> s64 {
   strata_heap_now()
 }
