@@ -26,6 +26,7 @@ use backend.mir.{
   Move,
   Unique,
   CallNamed,
+  FunctionAddress,
   ReturnValue,
 }
 
@@ -111,9 +112,10 @@ fn placed_name(name: String) -> String {
   name + "|placed"
 }
 
-/// Whether a routine may be placed: not the allocator's own, nor the C runtime's.
+/// Whether a routine may be placed: not the allocator's own, nor the C runtime's, nor one whose counts are written by hand (a copy or release routine).
 fn placeable(routine: Routine) -> Bool {
-  !routine.name.starts_with("strata_")
+  !routine.by_hand
+    && !routine.name.starts_with("strata_")
     && !routine.name.starts_with("core:pages.")
 }
 
@@ -179,7 +181,7 @@ fn kept_callees(program: Program, by_name: Dict[String, Routine]) -> Found {
   Found { reaching, builders }
 }
 
-/// Pushes the callees of a routine whose result is in `reaching`.
+/// Pushes the callees of a routine whose result is in `reaching`, and the functions it takes the address of (a lambda a placed routine makes builds what it is given to, as `map`'s).
 fn kept_calls_pushed(
   routine: Routine,
   reaching: Reaching,
@@ -190,6 +192,9 @@ fn kept_calls_pushed(
       if instruction.operation is (CallNamed { function, .. })
         && function != ALLOCATE
         && call_kept(instruction, reaching) {
+        mut pending.push(function)
+      }
+      if instruction.operation is FunctionAddress(function) {
         mut pending.push(function)
       }
     }
@@ -355,6 +360,13 @@ fn reached_through(instruction: Instruction, mut reaching: Reaching) -> Bool {
     ) {
       mut values.push(value)
     },
+    CallNamed { function, arguments } => if function != ARENA_COPY
+      && (defined
+        || arguments.any(argument -> reaching.values.contains(argument))) {
+      for argument in arguments {
+        mut values.push(argument)
+      }
+    },
     _ => {},
   }
   mut added := false
@@ -406,6 +418,14 @@ fn routine_placed(
           mut instructions.push(placed)
           continue
         }
+      }
+      if instruction.operation is FunctionAddress(function)
+        && builders.contains(function) {
+        mut wanted.push(function)
+        mut placed := instruction
+        placed.operation = FunctionAddress(placed_name(name: function))
+        mut instructions.push(placed)
+        continue
       }
       mut instructions.push(instruction)
     }
