@@ -30,6 +30,7 @@ pub fn load_current(
   dependencies: []Package,
   numbering: Modules? = None,
   store: Store? = None,
+  lazy: Bool = false,
   cap disk: Files,
 ) -> Current ! []Report {
   parsed := read_current(folder, name, store, cap disk)!
@@ -39,6 +40,7 @@ pub fn load_current(
       dependencies,
       numbering,
       store: kept,
+      lazy,
       cap disk,
     ),
     None => load_read(parsed, dependencies, numbering),
@@ -51,6 +53,7 @@ pub fn load_read_stored(
   dependencies: []Package,
   numbering: Modules? = None,
   store: Store,
+  lazy: Bool = false,
   cap disk: Files,
 ) -> Current ! []Report {
   loaded := load_parsed_stored(
@@ -58,6 +61,7 @@ pub fn load_read_stored(
     dependencies,
     numbering,
     store,
+    lazy,
     cap disk,
   )!
   Current { loaded, conflicts: loaded.conflicts }
@@ -113,6 +117,7 @@ pub fn load_package(
   dependencies: []Package,
   numbering: Modules? = None,
   store: Store? = None,
+  lazy: Bool = false,
   cap disk: Files,
 ) -> Loaded ! []Report {
   current := load_current(
@@ -121,6 +126,7 @@ pub fn load_package(
     dependencies,
     numbering,
     store,
+    lazy,
     cap disk,
   )!
   current.loaded

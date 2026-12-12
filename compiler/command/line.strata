@@ -425,9 +425,11 @@ type Known = { folder: String, name: String, package: Package }
 
 /// Core, std when its folder is there, and the `[dependencies]` of the
 /// package in the command's folder (SPEC.md 5.1), each loaded once, a
-/// dependency before the package that uses it.
+/// dependency before the package that uses it. Core and std read from the
+/// store are left not decoded when `lazy` (`Package.pending`).
 pub fn load_dependencies(
   options: Options,
+  lazy: Bool = false,
   cap disk: Files,
   cap process: Process,
 ) -> Dependencies ! []Report {
@@ -445,6 +447,7 @@ pub fn load_dependencies(
     dependencies: [],
     numbering: modules,
     store,
+    lazy,
     cap disk,
   )!
   mut sources := [core.source]
@@ -460,6 +463,7 @@ pub fn load_dependencies(
       dependencies: packages,
       numbering: modules,
       store,
+      lazy,
       cap disk,
     )!
     mut sources.push(std_package.source)
@@ -774,7 +778,8 @@ pub fn normal_path(_path: String) -> String {
 
 /// The packages a command's folder is read against, and the folder's own
 /// name when it is core's or std's (they have no strata.toml yet): nothing
-/// for core, core for std, both for any other.
+/// for core, core for std, both for any other. Those read from the store are
+/// left not decoded when `lazy` (`load_dependencies`).
 pub type Around = {
   pub name: String?,
   pub packages: []Package,
@@ -783,6 +788,7 @@ pub type Around = {
 
 pub fn load_around(
   options: Options,
+  lazy: Bool = false,
   cap disk: Files,
   cap process: Process,
 ) -> Around ! []Report {
@@ -799,11 +805,12 @@ pub fn load_around(
       name: "core",
       dependencies: [],
       store: store_of(options, cap disk, cap process),
+      lazy,
       cap disk,
     )!
     return Around { name: "std", packages: [core.package], dependencies: None }
   }
-  dependencies := load_dependencies(options, cap disk, cap process)!
+  dependencies := load_dependencies(options, lazy, cap disk, cap process)!
   Around {
     name: None,
     packages: dependencies.direct,
@@ -843,6 +850,7 @@ pub fn reads_core_or_std(options: Options, cap process: Process) -> Bool {
 /// The command's folder is neither core's nor std's.
 pub fn around_and_read(
   options: Options,
+  lazy: Bool = false,
   cap disk: Files,
   cap process: Process,
 ) -> (Around ! []Report, Parsed ! []Report) {
@@ -853,7 +861,7 @@ pub fn around_and_read(
       store: store_of(options, cap disk, cap process),
       cap disk,
     )
-    around := load_around(options, cap disk, cap process)
+    around := load_around(options, lazy, cap disk, cap process)
     (around, await reading)
   }
 }

@@ -31,7 +31,14 @@ pub fn run_check(
   cap disk: Files,
 ) -> Int {
   checked(
-    current: load_current(folder, name, dependencies, store, cap disk),
+    current: load_current(
+      folder,
+      name,
+      dependencies,
+      store,
+      lazy: true,
+      cap disk,
+    ),
     dependencies,
     json,
     store,
@@ -69,7 +76,7 @@ fn checked(
         + "}",
     )
   } else {
-    for line in unused_members(stored: loaded.loaded.package) {
+    for line in unused_of(package: loaded.loaded.package) {
       console.print(f"warning: {line}")
     }
     console.print(f"ok: {files.texts.len()} modules")
@@ -85,6 +92,14 @@ fn checked(
   0
 }
 
+/// The warnings of a package's members not used: those its store entry keeps when it is not decoded.
+fn unused_of(package: Package) -> []String {
+  match (package.pending, package.stored) {
+    (Some(_), Some(mark)) => mark.unused,
+    _ => unused_members(stored: package),
+  }
+}
+
 /// `strata check FOLDER [--json]`.
 pub fn command(
   options: Options,
@@ -94,7 +109,12 @@ pub fn command(
 ) -> Int {
   json := options.flags.contains("--json")
   if reads_core_or_std(options, cap process) {
-    around := load_around(options, cap disk, cap process) except messages {
+    around := load_around(
+      options,
+      lazy: true,
+      cap disk,
+      cap process,
+    ) except messages {
       return report_problems(problems: messages, cap console)
     }
     return run_check(
@@ -107,7 +127,12 @@ pub fn command(
       cap disk,
     )
   }
-  (around_now, read_now) := around_and_read(options, cap disk, cap process)
+  (around_now, read_now) := around_and_read(
+    options,
+    lazy: true,
+    cap disk,
+    cap process,
+  )
   around := around_now except messages {
     return report_problems(problems: messages, cap console)
   }
@@ -119,6 +144,7 @@ pub fn command(
           parsed,
           dependencies: around.packages,
           store: kept,
+          lazy: true,
           cap disk,
         ),
         None => load_read(
