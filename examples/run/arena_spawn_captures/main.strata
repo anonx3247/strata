@@ -1,0 +1,33 @@
+//! Tasks spawned inside an arena (SPEC.md 10.3) that capture values the arena made: each task reads them while the arena runs, and the arena's value is what the tasks gave.
+
+use std.io.Console
+
+fn summed(words: []String, from: Int) -> Int {
+  mut total := 0
+  for word in words {
+    total += word.byte_len().to_int() + from
+  }
+  total
+}
+
+fn spread(rounds: Int) -> Int {
+  mut total := 0
+  mut round := 0
+  while round < rounds {
+    now := round
+    total += arena (now) {
+      words := [f"word {now}", f"other {now}", "plain"]
+      scope {
+        first: Task[Int] = spawn summed(words, from: 0)
+        second: Task[Int] = spawn summed(words, from: 1)
+        await first + await second
+      }
+    }
+    round += 1
+  }
+  total
+}
+
+fn main(cap console: Console) {
+  console.print(f"tasks reading an arena's values: {spread(rounds: 2000)}")
+}
