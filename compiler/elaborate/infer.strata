@@ -21,6 +21,8 @@ use syntax.tree.{
   Lambda,
   Construct,
   RecordLiteral,
+  RecordComprehension,
+  MemberConstruct,
   Tuple,
   ListLiteral,
   FieldAccess,
@@ -78,6 +80,7 @@ use syntax.tree.{
   ListPattern,
   TuplePattern,
   TypeTest,
+  MemberPayload,
   Alternatives,
   FieldPattern,
   Arm,
@@ -95,6 +98,7 @@ use syntax.tree.{
   Witness,
 }
 use syntax.written.{
+  WrittenFieldGenerated,
   WrittenSelectArm,
   WrittenRaceArm,
   WrittenExpression,
@@ -836,6 +840,18 @@ fn members_shown(state: State, members: []Type) -> String {
 }
 
 fn fits(mut state: State, actual, expected: Type) -> Bool {
+  match top(state, declared: actual) {
+    TypeGeneric { index } => match state.generics.get(index) {
+      Some(generic) => match generic.member_of {
+        Some(sum) => if fits(mut state, actual: sum, expected) {
+          return true
+        },
+        None => (),
+      },
+      None => (),
+    },
+    _ => (),
+  }
   mut trial := state.solver
   if types.fits(
     solver: mut trial,
@@ -2465,6 +2481,16 @@ fn infer_form(
       state.argument_name = false
       match find_local(state, name) {
         Some(binding) => {
+          match member_expected(state, binding, expected) {
+            Some(member_type) => return member_construct(
+              mut state,
+              position,
+              binding,
+              member_type,
+              arguments: [],
+            ),
+            None => (),
+          }
           spawning_name_used(mut state, position, binding, called: passed)
           return local_value(mut state, position, binding)
         },
@@ -3448,9 +3474,28 @@ fn field_access(
     },
     other => other,
   }
+  member_read := name == "kind"
+    && match subject.expression.form {
+      Local { binder } => state.generics.any(
+        generic -> generic.binder == binder && generic.member_of is Some(_),
+      ),
+      _ => false,
+    }
   match fields_of(world: state.world, declared: whole) {
     Some(fields) => {
       for field in fields {
+        if field.name == name && member_read {
+          declared := named(state.core.member_kind)
+          return Typed {
+            expression: make(
+              mut state,
+              position,
+              declared,
+              form: FieldAccess { record: subject.expression, field: field.key },
+            ),
+            type_: declared,
+          }
+        }
         if field.name == name {
           name_made_field(mut state, position, field)
           if !field.public && field.key.module_id != state.module_id {
@@ -3785,6 +3830,16 @@ fn apply(
     WrittenName { name } => {
       match find_local(state, name) {
         Some(binding) => {
+          match member_expected(state, binding, expected) {
+            Some(member_type) => return member_construct(
+              mut state,
+              position,
+              binding,
+              member_type,
+              arguments,
+            ),
+            None => (),
+          }
           spawning_name_used(
             mut state,
             position: function.position,
@@ -3900,6 +3955,18 @@ fn apply(
           match find_global(mut state, name: base_name) {
             Some(entry) => {
               if entry.kind == ContractEntry {
+                match chosen_by_expected(
+                  mut state,
+                  position,
+                  contract_: entry.key,
+                  name,
+                  call_mark,
+                  arguments,
+                  expected,
+                ) {
+                  Some(called) => return called,
+                  None => (),
+                }
                 match bound_law(state, name, only: entry.key) {
                   Some(stated) => return apply_entry(
                     mut state,
@@ -4436,6 +4503,21 @@ pub fn coerce(
   if fits(mut state, actual: typed.type_, expected) {
     return typed.expression
   }
+  match top(state, declared: typed.type_) {
+    TypeGeneric { index } => match state.generics.get(index) {
+      Some(generic) => match generic.member_of {
+        Some(sum) => return coerce(
+          mut state,
+          typed: Typed { expression: typed.expression, type_: sum },
+          expected,
+          position,
+        ),
+        None => (),
+      },
+      None => (),
+    },
+    _ => (),
+  }
   wanted := top(state, declared: expected)
   match distinct_underlying(state, wanted) {
     Some(over) => if fits(
@@ -4832,6 +4914,15 @@ fn record(
   fields: []WrittenFieldValue,
   expected: Type?,
 ) -> Typed {
+  if fields.any(field -> field is WrittenFieldGenerated { .. }) {
+    return record_comprehension(
+      mut state,
+      position,
+      record_name,
+      fields,
+      expected,
+    )
+  }
   mut named_key: Id? = None
   mut own := unit()
   mut declared_fields: []FieldInfo = []
@@ -4951,6 +5042,7 @@ fn record(
         }
         base = Some(check(mut state, written: value, expected: own))
       },
+      WrittenFieldGenerated { .. } => (),
       WrittenFieldGiven { position: field_position, name, value } => {
         if given.contains(name) {
           report(
@@ -5849,6 +5941,245 @@ fn is_field(state: State, declared: Type) -> Bool {
   }
 }
 
+/// The contract the `derived impl` being checked derives, `None` outside one (SPEC.md 6.6).
+fn derived_contract(state: State) -> Id? {
+  mut found: Id? = None
+  for generic in state.generics {
+    for bound in generic.bounds {
+      match bound {
+        world.DeriveBound { contract_ } => {
+          found = Some(contract_)
+        },
+        _ => (),
+      }
+    }
+  }
+  found
+}
+
+/// The type parameter standing for a type known only while compiling each pass of a generic body (SPEC.md 6.6): a field's type read with `f.get`, a member `m` of an arm comprehension, a wrapper's payload. Its binder is the variable's (or node's) that lowering binds to the type in each pass; it is bound by the contract being derived, and a value of it is one of `member_of`'s when given.
+fn known_type_parameter(
+  mut state: State,
+  binder: usize,
+  name: String,
+  member_of: Type?,
+) -> Type {
+  bounds: []world.Bound = match derived_contract(state) {
+    Some(contract_) => [world.ContractBound { contract_, arguments: [] }],
+    None => [],
+  }
+  mut index: usize = 0
+  mut changed: []GenericBinder = []
+  mut found: usize? = None
+  for generic in state.generics {
+    if generic.binder == binder && generic.value_type is None {
+      found = Some(index)
+      mut changed.push(GenericBinder {
+        ...generic,
+        bounds: if generic.bounds.len() == 0 {
+          bounds
+        } else {
+          generic.bounds
+        },
+        member_of: generic.member_of or member_of,
+        known: true,
+      })
+    } else {
+      mut changed.push(generic)
+    }
+    index += 1
+  }
+  match found {
+    Some(at) => {
+      state.generics = changed
+      TypeGeneric { index: at }
+    },
+    None => {
+      mut state.generics.push(
+        GenericBinder {
+          name,
+          binder,
+          bounds,
+          value_type: None,
+          member_of,
+          known: true,
+        },
+      )
+      TypeGeneric { index: state.generics.len() - 1 }
+    },
+  }
+}
+
+/// The type parameter a local holding a `Type` stands for when it is used as a value (SPEC.md 6.6): the member `m` of an arm comprehension, expected as a value of `m`'s own parameter. `None` when the local is not a `Type` or no such parameter is expected.
+fn member_expected(
+  state: State,
+  binding: LocalBinding,
+  expected: Type?,
+) -> Type? {
+  is_type := match top(state, declared: binding.type_) {
+    TypeNamed { key, .. } => key == state.core.type_of_types,
+    _ => false,
+  }
+  if !is_type {
+    return None
+  }
+  wanted := expected?
+  match top(state, declared: wanted) {
+    TypeGeneric { index } => match state.generics.get(index) {
+      Some(generic) => if generic.binder == binding.binder
+        && generic.value_type is None {
+        TypeGeneric { index }
+      } else {
+        None
+      },
+      None => None,
+    },
+    _ => None,
+  }
+}
+
+/// A member known while compiling used as its constructor (SPEC.md 6.6): `m` for an atom, `m(payload)` for a wrapper, of the type parameter `m` stands for. The payload's type is a parameter of its own, bound by the derived contract, whose binder is the member's node: lowering binds it to the wrapper's payload type in each pass.
+fn member_construct(
+  mut state: State,
+  position: usize,
+  binding: LocalBinding,
+  member_type: Type,
+  arguments: []WrittenArgument,
+) -> Typed {
+  member := local_value(mut state, position, binding)
+  member_node := state.next_node - 1
+  payload := if arguments.len() == 0 {
+    None
+  } else if arguments.len() == 1 {
+    payload_type := known_type_parameter(
+      mut state,
+      binder: member_node,
+      name: "the member's payload",
+      member_of: None,
+    )
+    mut built: Expression? = None
+    for argument in arguments {
+      built = Some(
+        check(mut state, written: argument.value, expected: payload_type),
+      )
+    }
+    built
+  } else {
+    return refuse(
+      mut state,
+      position,
+      message: "a member known while compiling takes one value, `m(value)`; a record member is built `m { f: value for f in fields }`",
+    )
+  }
+  Typed {
+    expression: make(
+      mut state,
+      position,
+      declared: member_type,
+      form: MemberConstruct { member: member.expression, payload },
+    ),
+    type_: member_type,
+  }
+}
+
+/// `T { f: value for f in fields }` (SPEC.md 6.6): a record of `T`, a type parameter bound by `Record` or a record member known while compiling, built from a list of `Field`s known while compiling, `value` checked once as a value of the field's type, bound by the contract being derived.
+fn record_comprehension(
+  mut state: State,
+  position: usize,
+  record_name: WrittenExpression?,
+  fields: []WrittenFieldValue,
+  expected: Type?,
+) -> Typed {
+  written_name := record_name or {
+    return refuse(
+      mut state,
+      position,
+      message: "a record built from a list of fields names its type: `T { f: value for f in T.fields }`",
+    )
+  }
+  if fields.len() != 1 {
+    return refuse(
+      mut state,
+      position,
+      message: "a record built from a list of fields has that one field comprehension and nothing else",
+    )
+  }
+  own := match written_name.form {
+    WrittenName { name } => match find_local(state, name) {
+      Some(binding) => member_expected(state, binding, expected) or {
+        return refuse(
+          mut state,
+          position: written_name.position,
+          message: f"`{name}` is a value here: a record is built from a list of fields under a type parameter or a member known while compiling",
+        )
+      },
+      None => {
+        mut found: Type? = None
+        mut index: usize = 0
+        for generic in state.generics {
+          if generic.name == name && generic.value_type is None {
+            found = Some(TypeGeneric { index })
+          }
+          index += 1
+        }
+        found or annotation_type(mut state, written: written_name)
+      },
+    },
+    _ => annotation_type(mut state, written: written_name),
+  }
+  mark := state.locals.len()
+  mut built: Typed? = None
+  for field_value in fields {
+    match field_value {
+      WrittenFieldGenerated { position: field_position, name, value, generator } => {
+        bound_name := match generator.pattern.form {
+          WrittenBinding { name: bound, .. } => bound,
+          _ => "",
+        }
+        if bound_name != name {
+          report(
+            mut state,
+            position: field_position,
+            message: f"a field comprehension names its field by the variable it binds: `{bound_name}: value for {bound_name} in …`",
+          )
+        }
+        stored_generator := arm_generator(mut state, generator)
+        field_type := match find_local(state, name: bound_name) {
+          Some(binding) => known_type_parameter(
+            mut state,
+            binder: binding.binder,
+            name: "the field's type",
+            member_of: None,
+          ),
+          None => fresh_types(mut state, count: 1)[0],
+        }
+        checked := check(mut state, written: value, expected: field_type)
+        built = Some(
+          Typed {
+            expression: make(
+              mut state,
+              position,
+              declared: own,
+              form: RecordComprehension {
+                generator: stored_generator,
+                value: checked,
+              },
+            ),
+            type_: own,
+          },
+        )
+      },
+      _ => report(
+        mut state,
+        position,
+        message: "a record built from a list of fields has that one field comprehension and nothing else",
+      ),
+    }
+  }
+  leave_scope(mut state, count: mark)
+  built or failed(mut state, position)
+}
+
 /// `f.get(record)` in a `derived impl` (SPEC.md 6.6): `f` a variable holding a field of the impl's type parameter, its result of the type `f` names, bound by the derived contract. That type is a type parameter of the body whose binder is `f`'s, so lowering, which knows `f` in each unrolled pass, takes the field's type for it.
 fn field_get(
   mut state: State,
@@ -5858,18 +6189,7 @@ fn field_get(
   call_mark: ArgumentMark,
   arguments: []WrittenArgument,
 ) -> Typed {
-  mut derived_contract: Id? = None
-  for generic in state.generics {
-    for bound in generic.bounds {
-      match bound {
-        world.DeriveBound { contract_ } => {
-          derived_contract = Some(contract_)
-        },
-        _ => (),
-      }
-    }
-  }
-  contract_key := derived_contract or {
+  if derived_contract(state) is None {
     return refuse(
       mut state,
       position,
@@ -5884,27 +6204,12 @@ fn field_get(
       message: "`get` reads a field held in a variable, `for f in t.fields { f.get(self) }` (SPEC.md 6.6)",
     ),
   }
-  mut index: usize = 0
-  mut found: usize? = None
-  for generic in state.generics {
-    if generic.binder == field_binder && generic.value_type is None {
-      found = Some(index)
-    }
-    index += 1
-  }
-  generic_index := found or {
-    mut state.generics.push(
-      GenericBinder {
-        name: "the field's type",
-        binder: field_binder,
-        bounds: [
-          world.ContractBound { contract_: contract_key, arguments: [] },
-        ],
-        value_type: None,
-      },
-    )
-    state.generics.len() - 1
-  }
+  field_type := known_type_parameter(
+    mut state,
+    binder: field_binder,
+    name: "the field's type",
+    member_of: None,
+  )
   choices := methods_of(mut state, receiver: receiver.type_, name: "get", only)
   for choice in choices {
     state.solver = choice.solver
@@ -5918,11 +6223,7 @@ fn field_get(
       call_mark,
       arguments,
     )
-    _ := unify(
-      mut state,
-      left: called.type_,
-      right: TypeGeneric { index: generic_index },
-    )
+    _ := unify(mut state, left: called.type_, right: field_type)
     return called
   }
   refuse(mut state, position, message: "core's `Field.get` is not known")
@@ -6456,6 +6757,57 @@ fn holds_function(
 
 /// `Type.name(…)`: a method of a type's own impl or of a contract it implements,
 /// called on the type.
+/// `Contract.function(…)` for a function of the contract with no `self` (SPEC.md 6.6): the impl is the expected type's, a type parameter's through its bound. `None` when the function takes `self` or no type is expected.
+fn chosen_by_expected(
+  mut state: State,
+  position: usize,
+  contract_: Id,
+  name: String,
+  call_mark: ArgumentMark,
+  arguments: []WrittenArgument,
+  expected: Type?,
+) -> Typed? {
+  wanted := expected?
+  contract_info := state.world.contracts.get(contract_)?
+  method := method_named(methods: contract_info.methods, name)?
+  info := state.world.functions.get(method)?
+  if info.has_self {
+    return None
+  }
+  subject := match (
+    top(state, declared: wanted),
+    top(state, declared: info.result),
+  ) {
+    (TypeNamed { key, arguments: wanted_arguments }, TypeNamed { key: declared_key, .. }) => if key
+      == state.core.result
+      && declared_key == state.core.result {
+      top(state, declared: wanted_arguments.get(0) or wanted)
+    } else {
+      top(state, declared: wanted)
+    },
+    _ => top(state, declared: wanted),
+  }
+  if subject is (TypeVariable { .. }) {
+    return None
+  }
+  choices := methods_of(mut state, receiver: subject, name, only: contract_)
+  for choice in choices {
+    state.solver = choice.solver
+    called := call_function(
+      mut state,
+      position,
+      info: choice.info,
+      instantiation: choice.instantiation,
+      target: choice.target,
+      receiver: None,
+      call_mark,
+      arguments,
+    )
+    return called
+  }
+  None
+}
+
 fn static_call(
   mut state: State,
   position: usize,
@@ -8975,7 +9327,7 @@ fn matching(
     && names_type_or_member(mut state, written: subject_written) {
     type_of_types(state)
   } else {
-    None
+    raised_hint(mut state, arms, expected)
   }
   subject := infer(
     mut state,
@@ -9033,18 +9385,35 @@ fn matching(
       Some(generator) => Some(arm_generator(mut state, generator)),
       None => None,
     }
-    generator_name := match arm.generator {
-      Some(generator) => match generator.pattern.form {
-        WrittenBinding { name: bound, .. } => Some(bound),
-        _ => None,
-      },
-      None => None,
+    generator_names := match arm.generator {
+      Some(generator) => generator_bindings(pattern: generator.pattern),
+      None => [],
     }
     found := match arm.pattern {
       Some(pattern_written) => {
         generated_pattern: PatternResult? = match pattern_written.form {
-          WrittenBinding { name: written_name, .. } => if Some(written_name)
-            == generator_name {
+          WrittenNamedPattern { named, arguments } => match (
+            named.form,
+            arguments.len(),
+          ) {
+            (WrittenName { name: written_name }, 1) => if generator_names.contains(
+              written_name,
+            ) {
+              generated_payload_pattern(
+                mut state,
+                position: pattern_written.position,
+                name: written_name,
+                payload: arguments[0],
+                expected: matched_against,
+              )
+            } else {
+              None
+            },
+            _ => None,
+          },
+          WrittenBinding { name: written_name, .. } => if generator_names.contains(
+            written_name,
+          ) {
             generated_member_pattern(
               mut state,
               position: pattern_written.position,
@@ -9131,7 +9500,15 @@ fn matching(
         None
       },
     }
-    body := infer(mut state, written: arm.body, expected)
+    arm_expected := match stored_generator {
+      Some(_) => generated_member_expected(
+        mut state,
+        arm_mark,
+        wanted: expected,
+      ),
+      None => expected,
+    }
+    body := infer(mut state, written: arm.body, expected: arm_expected)
     value := match expected {
       Some(wanted) => coerce(
         mut state,
@@ -9219,6 +9596,109 @@ fn matching(
   }
 }
 
+/// The type a `value!` expects of `value` when the whole is expected to be `wanted` (SPEC.md 6.6): `Result[wanted, _]`, so a contract's function with no `self` called there is chosen by it. `None` for any other `match`.
+fn raised_hint(mut state: State, arms: []WrittenArm, expected: Type?) -> Type? {
+  wanted := expected?
+  first := arms.get(0)?
+  first_pattern := first.pattern?
+  raised := match first_pattern.form {
+    WrittenNamedPattern { arguments, .. } => match arguments.get(0) {
+      Some(inner) => match inner.form {
+        WrittenBinding { name: first_name, .. } => first_name == "0value",
+        _ => false,
+      },
+      None => false,
+    },
+    _ => false,
+  }
+  if !raised {
+    return None
+  }
+  match top(state, declared: wanted) {
+    TypeGeneric { index } => match state.generics.get(index) {
+      Some(generic) => if generic.value_type is None {
+        TypeNamed {
+          key: state.core.result,
+          arguments: [wanted] + fresh_types(mut state, count: 1),
+        }
+      } else {
+        None
+      },
+      None => None,
+    },
+    _ => None,
+  }
+}
+
+/// The type an arm comprehension's body is expected to have (SPEC.md 6.6): over a sum's members, with `wanted` that sum, the member's own type parameter, bound by the contract being derived, whose values are the sum's; else `wanted`.
+fn generated_member_expected(
+  mut state: State,
+  arm_mark: usize,
+  wanted: Type?,
+) -> Type? {
+  whole := wanted?
+  sum := match top(state, declared: whole) {
+    TypeNamed { key, arguments } => if key == state.core.result
+      || key == state.core.option {
+      arguments.get(0) or { return wanted }
+    } else {
+      whole
+    },
+    _ => whole,
+  }
+  if !tested_by_member(state, subject: sum)
+    || is_type_of_types(state, declared: sum) {
+    return wanted
+  }
+  if match top(state, declared: sum) {
+    TypeNamed { key, .. } => key == state.core.result
+      || key == state.core.option,
+    _ => false,
+  } {
+    return wanted
+  }
+  mut member: LocalBinding? = None
+  mut index: usize = 0
+  for local in state.locals {
+    if index >= arm_mark && is_type_of_types(state, declared: local.type_) {
+      member = Some(local)
+    }
+    index += 1
+  }
+  match member {
+    Some(binding) => known_type_parameter(
+      mut state,
+      binder: binding.binder,
+      name: binding.name,
+      member_of: sum,
+    ),
+    None => wanted,
+  }
+}
+
+/// The names an arm comprehension's pattern binds: a name, or the names of a tuple of names (`(i, m)`).
+fn generator_bindings(pattern: WrittenPattern) -> []String {
+  match pattern.form {
+    WrittenBinding { name, .. } => [name],
+    WrittenTuplePattern { elements } => {
+      mut names: []String = []
+      for element in elements {
+        names += generator_bindings(pattern: element)
+      }
+      names
+    },
+    _ => [],
+  }
+}
+
+/// Whether a type is core's `Type`.
+fn is_type_of_types(state: State, declared: Type) -> Bool {
+  match top(state, declared) {
+    TypeNamed { key, .. } => key == state.core.type_of_types,
+    _ => false,
+  }
+}
+
 /// The `for pattern in list` of an arm comprehension (SPEC.md 2.5): its pattern binds each item of a list known while compiling, for the arm's pattern, condition and body.
 fn arm_generator(
   mut state: State,
@@ -9282,26 +9762,61 @@ fn generated_member_pattern(
     )
   }
   read := infer(mut state, written: written_name, expected: None)
-  mut index: usize = 0
-  mut found: usize? = None
-  for generic in state.generics {
-    if generic.binder == binder && generic.value_type is None {
-      found = Some(index)
-    }
-    index += 1
-  }
-  generic_index := found or {
-    mut state.generics.push(
-      GenericBinder { name, binder, bounds: [], value_type: None },
-    )
-    state.generics.len() - 1
-  }
-  matched := TypeGeneric { index: generic_index }
+  matched := known_type_parameter(mut state, binder, name, member_of: expected)
   pattern := make_pattern(
     mut state,
     position,
     declared: matched,
     form: TypeTest { tested: read.expression, binding: None },
+  ).pattern
+  PatternResult { pattern, shape: ShapeAny, matched }
+}
+
+/// `m(x)` in an arm comprehension (SPEC.md 2.5), `m` a member known while compiling: the subject tested for `m` and narrowed to `m`'s own type parameter, its wrapper's payload matched by `x` as a value of a type known at the member's node, bound by the contract being derived. `None` when `m` holds no `Type`.
+fn generated_payload_pattern(
+  mut state: State,
+  position: usize,
+  name: String,
+  payload: WrittenPattern,
+  expected: Type,
+) -> PatternResult? {
+  local := find_local(state, name)?
+  if !is_type_of_types(state, declared: local.type_) {
+    return None
+  }
+  read := infer(
+    mut state,
+    written: WrittenExpression {
+      position,
+      annotation: None,
+      form: WrittenName { name },
+    },
+    expected: None,
+  )
+  member_node := state.next_node - 1
+  matched := known_type_parameter(
+    mut state,
+    binder: local.binder,
+    name,
+    member_of: expected,
+  )
+  payload_type := known_type_parameter(
+    mut state,
+    binder: member_node,
+    name: "the member's payload",
+    member_of: None,
+  )
+  inner := pattern_node(
+    mut state,
+    written: payload,
+    expected: payload_type,
+    binds: false,
+  )
+  pattern := make_pattern(
+    mut state,
+    position,
+    declared: matched,
+    form: MemberPayload { member: read.expression, payload: inner.pattern },
   ).pattern
   PatternResult { pattern, shape: ShapeAny, matched }
 }
@@ -10010,6 +10525,11 @@ fn carries(written: WrittenExpression, name: String) -> Bool {
         None => name_ == name,
       },
       WrittenFieldSpread { value, .. } => carries(written: value, name),
+      WrittenFieldGenerated { value, generator, .. } => carries(
+        written: value,
+        name,
+      )
+        || carries(written: generator.iterable, name),
     }),
     WrittenApply { function, arguments } => match function.form {
       WrittenCore { .. } => arguments.any(

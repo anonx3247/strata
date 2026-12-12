@@ -29,6 +29,15 @@ pub type Package = {
   pub name: String,
   pub modules: []PackageModule,
   pub binding: Bool = false,
+  /// Its place in the store (`package.tree_store`), when the run uses one.
+  pub stored: StoreMark? = None,
+}
+
+/// A package's place in the store: the hash of its files, which names its entry, its key (that hash and its dependencies' keys), and whether this run read it from there.
+pub type StoreMark = {
+  pub files_hash: []u8,
+  pub key: []u8,
+  pub from_store: Bool,
 }
 
 /// A stored module, its path and its number in the build (SPEC.md 3.1), which every id it declares carries.
@@ -126,19 +135,32 @@ pub fn numbers_for(
   dependencies: []Package,
   given: Modules?,
 ) -> Modules {
+  numbers_for_paths(
+    paths: [member.path for member in written.modules],
+    dependencies,
+    given,
+  )
+}
+
+/// `numbers_for` from the modules' paths alone.
+pub fn numbers_for_paths(
+  paths: []ModulePath,
+  dependencies: []Package,
+  given: Modules?,
+) -> Modules {
   mut modules := given or modules_of(dependencies)
   mut missing: []ModulePath = []
-  for member in written.modules {
-    if modules.numbers.contains(member.path) {
+  for path in paths {
+    if modules.numbers.contains(path) {
       continue
     }
-    if member.path.path == ["main"]
+    if path.path == ["main"]
       && modules.paths.len() > 0
       && modules.paths[0].package == "" {
-      modules.paths[0] = member.path
-      mut modules.numbers.insert(key: member.path, value: 0)
+      modules.paths[0] = path
+      mut modules.numbers.insert(key: path, value: 0)
     } else {
-      mut missing.push(member.path)
+      mut missing.push(path)
     }
   }
   for path in missing.sorted_by(path_before) {

@@ -114,6 +114,7 @@ use syntax.written.{
   WrittenFieldValue,
   WrittenFieldGiven,
   WrittenFieldSpread,
+  WrittenFieldGenerated,
   WrittenArm,
   WrittenArmGenerator,
   WrittenSelectArm,
@@ -1412,9 +1413,23 @@ fn parse_field_values(mut _p: Parser) -> []WrittenFieldValue ! ParseError {
       given := expect_identifier(p: mut _p, what: "a field's name")!
       if accept_punctuation(p: mut _p, mark: MarkColon) {
         value := parse_expression_here(mut _p)!
-        mut fields.push(
-          WrittenFieldGiven { position, name: given, value: value },
-        )
+        if accept_keyword(p: mut _p, word: KeywordFor) {
+          taken := parse_pattern(mut _p)!
+          pass_keyword(p: mut _p, word: KeywordIn)!
+          iterable := parse_expression_here(mut _p)!
+          mut fields.push(
+            WrittenFieldGenerated {
+              position,
+              name: given,
+              value,
+              generator: WrittenArmGenerator { pattern: taken, iterable },
+            },
+          )
+        } else {
+          mut fields.push(
+            WrittenFieldGiven { position, name: given, value: value },
+          )
+        }
       } else {
         mention(p: mut _p, given)
         mut fields.push(

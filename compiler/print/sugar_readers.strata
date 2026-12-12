@@ -13,6 +13,7 @@ use syntax.tree.{
   Lambda,
   Construct,
   RecordLiteral,
+  KnownType,
   Tuple,
   ListLiteral,
   FieldAccess,
@@ -661,19 +662,50 @@ fn function_name(
               Some(spelled) => return spelled + "." + signature.name,
               None => (),
             }
+          } else if signature.method && !takes_self(signature) {
+            match signature.owner {
+              Some(contract_name) => return contract_name
+                + "."
+                + signature.name,
+              None => (),
+            }
           },
         },
         None => (),
       }
       written_name(site, key)
     },
-    Bound { type_parameter, method } => (local_name(
-      site,
-      index: type_parameter,
-    ) or "Self")
-      + "."
-      + name_of_key(site, key: method),
+    Bound { type_parameter, method } => {
+      owner := match signature_of(site, key: method) {
+        Some(signature) => signature.owner,
+        None => None,
+      }
+      match owner {
+        Some(contract_name) => if names_known_type(
+          declared: called,
+          binder: type_parameter,
+        ) {
+          return contract_name + "." + name_of_key(site, key: method)
+        },
+        None => (),
+      }
+      (local_name(site, index: type_parameter) or "Self")
+        + "."
+        + name_of_key(site, key: method)
+    },
     _ => written_name(site, key),
+  }
+}
+
+/// Whether a type is, or holds as an argument, the type known while compiling at `binder` (`KnownType`): a call through it was written `Contract.function(…)` (SPEC.md 6.6).
+fn names_known_type(declared: Expression?, binder: usize) -> Bool {
+  whole := declared or { return false }
+  match whole.form {
+    KnownType { binder: named } => named == binder,
+    TypeApplication { arguments, .. } => arguments.any(
+      argument -> names_known_type(declared: argument, binder),
+    ),
+    _ => false,
   }
 }
 

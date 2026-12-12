@@ -7,6 +7,7 @@ use syntax.tree.{
   Expression,
   ExpressionForm,
   Global,
+  KnownType,
   Local,
   SelfType,
   RecordType,
@@ -1299,7 +1300,12 @@ pub fn type_expression(
       as_type(core, form: SelfType)
     } else {
       match binders.get(index) {
-        Some(binder) => if binder >= 0 && binder < 4294967296 {
+        Some(binder) => if binder >= known_binder_mark() {
+          as_type(
+            core,
+            form: KnownType { binder: binder - known_binder_mark() },
+          )
+        } else if binder >= 0 && binder < 4294967296 {
           as_type(core, form: Local { binder })
         } else {
           as_type(core, form: Hole { choices: [] })
@@ -1309,6 +1315,11 @@ pub fn type_expression(
     },
     TypeVariable { .. } => as_type(core, form: Hole { choices: [] }),
   }
+}
+
+/// Added to a binder in a settling context's list when its type parameter is known while compiling (`GenericBinder.known`): such a binder is stored as `KnownType`. Above every node index.
+pub fn known_binder_mark() -> usize {
+  8589934592
 }
 
 fn type_expressions(

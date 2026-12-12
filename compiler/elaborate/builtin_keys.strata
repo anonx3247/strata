@@ -39,6 +39,8 @@ pub type CoreKeys = {
   pub type_view: Id,
   /// `Kind` and `Field`: what a `TypeView` holds, values only while compiling as `Type` is.
   pub type_kind: Id,
+  /// `MemberKind`: the kind of a member a sum declares, `Kind` without `SumKind`.
+  pub member_kind: Id,
   pub type_field: Id,
   /// `Record` and `Sum`: what a type function's value makes; `Record` is also the kind bound `T: Record`.
   pub record_kind: Id,
@@ -266,6 +268,12 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
     mut missing,
   )
   type_kind := lookup(world: _world, module: "types", name: "Kind", mut missing)
+  member_kind := lookup(
+    world: _world,
+    module: "types",
+    name: "MemberKind",
+    mut missing,
+  )
   type_field := lookup(
     world: _world,
     module: "types",
@@ -504,6 +512,7 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
     type_of_types,
     type_view,
     type_kind,
+    member_kind,
     type_field,
     record_kind,
     sum_kind,

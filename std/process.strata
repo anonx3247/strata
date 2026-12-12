@@ -6,6 +6,7 @@ use core.runtime.{
   owned_of,
   runtime_argument_count,
   runtime_argument,
+  runtime_program,
   runtime_environment,
   runtime_exit,
   runtime_run_argument,
@@ -26,6 +27,8 @@ pub type Finished = { pub code: Int, pub output: String, pub errors: String }
 pub contract Process: Capability {
   /// The command-line arguments, without the program's own name.
   fn arguments(self) -> []String
+  /// The path the program was started by.
+  fn program(self) -> String
   /// A variable of the environment, when it is set.
   fn variable(self, _name: String) -> String?
   /// Ends the program with an exit code.
@@ -52,6 +55,9 @@ pub type SystemProcess =
   | TheSystemProcess
 
 impl Process for SystemProcess {
+  fn program(self) -> String {
+    owned_of(runtime_program())
+  }
   fn arguments(self) -> []String {
     mut given: []String = []
     mut at: s64 = 0

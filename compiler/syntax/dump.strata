@@ -320,6 +320,7 @@ fn pattern_text(names: Dict[Id, String], pattern: Pattern) -> String {
     },
     tree.ListPattern { elements, .. } => f"ListPattern of {elements.len()}",
     tree.TuplePattern { elements } => f"TuplePattern of {elements.len()}",
+    tree.MemberPayload { .. } => "MemberPayload",
     tree.TypeTest { binding, .. } => if binding is Some(_) {
       "TypeTest binding"
     } else {

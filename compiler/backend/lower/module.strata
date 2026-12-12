@@ -33,6 +33,8 @@ use syntax.tree.{
   Lambda,
   Construct,
   RecordLiteral,
+  RecordComprehension,
+  MemberConstruct,
   Tuple,
   ListLiteral,
   FieldAccess,
@@ -94,6 +96,7 @@ use syntax.tree.{
   RecordPattern,
   TuplePattern,
   TypeTest,
+  MemberPayload,
   Alternatives,
   ListPattern,
   Requires,
@@ -255,6 +258,7 @@ use stored.evaluate.{
   RecordValue,
   TextValue,
   TypeValue,
+  TupleValue,
   optional_value,
   Known,
   evaluate_known,
@@ -323,6 +327,7 @@ use stored.numbers.{
 }
 use stored.types.{
   RecordField,
+  fields_of,
   unknown_type,
   unrefined,
   substituted,
@@ -4644,9 +4649,30 @@ fn impl_applies(
   match head_key(subject) {
     Some(deriving) => l.index.derives.contains(
       derive_text(contract_: implemented, type_: deriving),
-    ),
+    )
+      && derived_kind_fits(l, candidate, deriving),
     None => false,
   }
+}
+
+/// Whether a `derived impl`'s kind bound takes a type that derives its contract (SPEC.md 6.6): `T: Sum` a sum, `T: Record` any other.
+fn derived_kind_fits(l: Lowering, candidate: ImplEntry, deriving: Id) -> Bool {
+  sum_bound := core_key(index: l.index, module: "types", name: "Sum")
+  over_sums := match candidate.home.top.form {
+    Impl { type_parameters, .. } => type_parameters.any(parameter -> parameter.bounds.any(bound -> match bound.form {
+      Global { key } => Some(key) == sum_bound,
+      _ => false,
+    })),
+    _ => false,
+  }
+  is_sum := match entry_of(index: l.index, key: deriving) {
+    Some(TypeEntry { definition, .. }) => match definition.form {
+      TypeDefinition { value, .. } => value.form is SumType { .. },
+      _ => false,
+    },
+    _ => false,
+  }
+  over_sums == is_sum
 }
 
 /// Whether an impl of the contract is for the type `subject`.
@@ -5915,14 +5941,7 @@ fn lower_known_match(
           ) {
             Ok(Some(locals)) => {
               l.known = locals
-              match member {
-                Some(named) => {
-                  for binder in locals.keys() {
-                    mut l.bindings.insert(key: binder, value: named)
-                  }
-                },
-                None => {},
-              }
+              bind_known_types(mut l, locals)
               l.next = arm_start
               chosen = known_arm(mut l, mut f, arm, value, chosen)
               l.known = saved
@@ -6112,6 +6131,214 @@ fn lower_field_get(
   base
 }
 
+/// Binds each variable known while compiling that names a type to that type, for the type parameters whose binder is the variable's (SPEC.md 6.6): a `Type` to the type, a `Field` to its field's type.
+fn bind_known_types(mut l: Lowering, locals: Dict[usize, KnownValue]) {
+  for binder in locals.keys() {
+    match locals.get(binder) {
+      Some(value) => match value.form {
+        TypeValue(named) => {
+          held := concrete(l, type_: named)
+          mut l.bindings.insert(key: binder, value: held)
+        },
+        _ => match field_type_of(l, value) {
+          Some(named) => mut l.bindings.insert(key: binder, value: named),
+          None => (),
+        },
+      },
+      None => (),
+    }
+  }
+}
+
+/// The name of a `Field` value known while compiling.
+fn known_field_name(value: KnownValue) -> String {
+  match value.form {
+    RecordValue { fields } => match fields.get(0) {
+      Some(read) => match read.value.form {
+        TextValue(text_) => text_,
+        _ => "",
+      },
+      None => "",
+    },
+    _ => "",
+  }
+}
+
+/// The fields of a record type or record member, in declared order, with the tag its values hold.
+fn built_record_fields(
+  l: Lowering,
+  record: Expression,
+) -> ([]RecordField, Int)? {
+  key := head_key(record)
+  match key {
+    Some(found) => match entry_of(index: l.index, key: found) {
+      Some(entry) => match entry {
+        MemberEntry { tag, module, .. } => match payload_type(
+          index: l.index,
+          type_: record,
+          key: found,
+        ) {
+          Some(payload) => match payload.form {
+            RecordType { fields, .. } => {
+              names := match l.index.modules.get(module_text(module)) {
+                Some(declaring) => declaring.names,
+                None => l.source.names,
+              }
+              return (fields_of(names, bindings: Dict {}, fields), tag)
+            },
+            _ => return None,
+          },
+          None => return None,
+        },
+        TypeEntry { tag, .. } => return match record_fields(
+          index: l.index,
+          source: l.source,
+          type_: record,
+        ) {
+          Some(fields) => (fields, tag),
+          None => None,
+        },
+        _ => return None,
+      },
+      None => (),
+    },
+    None => (),
+  }
+  match record_fields(index: l.index, source: l.source, type_: record) {
+    Some(fields) => (fields, 0),
+    None => None,
+  }
+}
+
+/// `T { f: value for f in fields }` (SPEC.md 6.6): `value` compiled once per `Field` of the list, with `f` and its type bound, each going to the field of that name; the record built in declared order.
+fn lower_record_comprehension(
+  mut l: Lowering,
+  mut f: Frame,
+  expression: Expression,
+  generator: ArmGenerator,
+  value: Expression,
+) -> ValueIndex {
+  start := l.next
+  skip(mut l, node: PatternNode(generator.pattern))
+  listed := known_value(
+    mut l,
+    expression: generator.iterable,
+    what: "the list of a field comprehension",
+  )
+  value_start := l.next
+  items: []KnownValue = match listed {
+    Some(found) => match items_known(index: l.index, value: found) {
+      Ok(held) => held,
+      Err(reason) => {
+        report(
+          mut l,
+          message: f"a field comprehension: {unevaluated_text(reason)}",
+        )
+        []
+      },
+    },
+    None => [],
+  }
+  record := concrete(l, type_: expression.type_)
+  (fields, tag) := built_record_fields(l, record) or {
+    report(
+      mut l,
+      message: "a field comprehension builds a type that is not a record",
+    )
+    l.next = value_start + size(ExpressionNode(value))
+    return constant(b: mut f.builder, value: 0)
+  }
+  saved := l.known
+  saved_bindings := l.bindings
+  mut given: Dict[String, SlotIndex] = Dict {}
+  for item in items {
+    match matched_known(
+      index: l.index,
+      known: known_now(l),
+      pattern: generator.pattern,
+      start,
+      value: item,
+    ) {
+      Ok(Some(locals)) => {
+        l.known = locals
+        bind_known_types(mut l, locals)
+        l.next = value_start
+        built := lower_expression(mut l, mut f, expression: value)
+        held := kept(mut f, value: built)
+        mut given.insert(key: known_field_name(value: item), value: held)
+      },
+      _ => report(
+        mut l,
+        message: "a field comprehension's pattern does not take an item",
+      ),
+    }
+    l.known = saved
+    l.bindings = saved_bindings
+  }
+  l.next = value_start + size(ExpressionNode(value))
+  mut values: []ValueIndex = []
+  mut types: []Expression = []
+  for field in fields {
+    match given.get(field.name) {
+      Some(found) => mut values.push(read_slot(mut f, slot: found)),
+      None => {
+        report(
+          mut l,
+          message: f"a field comprehension gives no value for the field `{field.name}`",
+        )
+        mut values.push(constant(b: mut f.builder, value: 0))
+      },
+    }
+    mut types.push(field.declared)
+  }
+  slots := slots_held(l, record, slots: record_slots(l, types))
+  make_record_block(mut l, mut f, tag, values, slots)
+}
+
+/// A member known while compiling used as its constructor (SPEC.md 6.6): the member `member` names in this pass, an atom with no payload, a wrapper around `payload`, whose type parameter (bound at the member's node) is the wrapper's payload type.
+fn lower_member_construct(
+  mut l: Lowering,
+  mut f: Frame,
+  expression, member: Expression,
+  payload: Expression?,
+) -> ValueIndex {
+  member_node := l.next
+  skip(mut l, node: ExpressionNode(member))
+  named := concrete(l, type_: expression.type_)
+  key := head_key(named) or {
+    report(mut l, message: "a member known while compiling names no member")
+    match payload {
+      Some(given) => skip(mut l, node: ExpressionNode(given)),
+      None => {},
+    }
+    return constant(b: mut f.builder, value: 0)
+  }
+  match (entry_of(index: l.index, key), payload) {
+    (Some(AtomEntry { tag }), None) => atom_of(mut l, mut f, tag, type_: named),
+    (Some(MemberEntry { tag, .. }), Some(given)) => {
+      inner := payload_type(index: l.index, type_: named, key) or unknown_type()
+      saved_bindings := l.bindings
+      mut l.bindings.insert(key: member_node, value: inner)
+      value := lower_expression(mut l, mut f, expression: given)
+      l.bindings = saved_bindings
+      held := wrapper_of(l, member: key, payload: inner)
+      wrap(mut l, mut f, tag, value, held)
+    },
+    _ => {
+      name := name_of(index: l.index, key)
+      report(
+        mut l,
+        message: f"`{name}` is not built this way: an atom is `m`, a wrapper `m(value)`, a record member a field comprehension (SPEC.md 6.6)",
+      )
+      match payload {
+        Some(given) => skip(mut l, node: ExpressionNode(given)),
+        None => {},
+      }
+      constant(b: mut f.builder, value: 0)
+    },
+  }
+}
+
 /// A `for` over a list known while compiling (`For.unrolled`): its body compiled once per item, the pattern's bindings known while compiling in each (SPEC.md 6.7).
 fn lower_unrolled_for(
   mut l: Lowering,
@@ -6155,15 +6382,7 @@ fn lower_unrolled_for(
     ) {
       Ok(Some(locals)) => {
         l.known = locals
-        for binder in locals.keys() {
-          match locals.get(binder) {
-            Some(value) => match field_type_of(l, value) {
-              Some(named) => mut l.bindings.insert(key: binder, value: named),
-              None => (),
-            },
-            None => (),
-          }
-        }
+        bind_known_types(mut l, locals)
       },
       _ => report(
         mut l,
@@ -6294,6 +6513,20 @@ fn lower_form(
       expression,
       named,
       value,
+    ),
+    RecordComprehension { generator, value } => lower_record_comprehension(
+      mut l,
+      mut f,
+      expression,
+      generator,
+      value,
+    ),
+    MemberConstruct { member, payload } => lower_member_construct(
+      mut l,
+      mut f,
+      expression,
+      member,
+      payload,
     ),
     RecordLiteral { base, fields } => {
       mut declared: []Id = []
@@ -8785,13 +9018,35 @@ fn call_type_arguments(
       }
     }
   }
+  declared_result := match home.top.form {
+    Impl { target, .. } => with_self_type(declared: interface.result, target),
+    _ => interface.result,
+  }
   bind_type_parameters(
     nodes: layout.type_parameters,
-    declared: interface.result,
+    declared: declared_result,
     actual: concrete(l, type_: result),
     mut found,
   )
   arguments_in_order(nodes: layout.type_parameters, found)
+}
+
+/// A declared type with `Self` replaced by an impl's target, at its top and in its type arguments: a function with no `self` binds its impl's type parameters from its result (SPEC.md 6.6).
+fn with_self_type(declared, target: Expression) -> Expression {
+  match declared.form {
+    SelfType => target,
+    TypeApplication { generic, arguments } => Expression {
+      type_: declared.type_,
+      form: TypeApplication {
+        generic,
+        arguments: [with_self_type(
+          declared: argument,
+          target,
+        ) for argument in arguments],
+      },
+    },
+    _ => declared,
+  }
 }
 
 /// The type arguments a call of a contract's method binds, in the order of the method's layout, from its arguments' types and its result's type: [] when the method has no layout.
@@ -10222,7 +10477,8 @@ fn lower_generated_arms(
       },
       None => false,
     }
-    if left_to_written {
+    if left_to_written
+      || !takes_payload_pattern(l, pattern: arm.pattern, item) {
       continue
     }
     match matched_known(
@@ -10234,14 +10490,7 @@ fn lower_generated_arms(
     ) {
       Ok(Some(locals)) => {
         l.known = locals
-        match member {
-          Some(named) => {
-            for binder in locals.keys() {
-              mut l.bindings.insert(key: binder, value: named)
-            }
-          },
-          None => {},
-        }
+        bind_known_types(mut l, locals)
       },
       _ => report(
         mut l,
@@ -10254,6 +10503,37 @@ fn lower_generated_arms(
     l.bindings = saved_bindings
   }
   l.next = arm_end
+}
+
+/// Whether an arm comprehension's pattern applies to an item: `m(x)` only to a member that wraps a payload (SPEC.md 2.5), every other pattern to every item. The item names the member itself or holds it in a tuple.
+fn takes_payload_pattern(
+  l: Lowering,
+  pattern: Pattern,
+  item: KnownValue,
+) -> Bool {
+  if !(pattern.form is MemberPayload { .. }) {
+    return true
+  }
+  mut members: []Expression = []
+  match item.form {
+    TypeValue(named) => mut members.push(named),
+    TupleValue(parts) => {
+      for part in parts {
+        match part.form {
+          TypeValue(named) => mut members.push(named),
+          _ => (),
+        }
+      }
+    },
+    _ => (),
+  }
+  members.any(named -> match head_key(concrete(l, type_: named)) {
+    Some(key) => match entry_of(index: l.index, key) {
+      Some(MemberEntry { inner, .. }) => !(inner.form is RecordType { .. }),
+      _ => false,
+    },
+    None => false,
+  })
 }
 
 /// A `match` over a type parameter bound by a sum (SPEC.md 6.7), in a function compiled for one member `given`: only the arm that names that member is compiled, and the others are skipped.
@@ -10652,6 +10932,53 @@ fn lower_pattern(
       }
       lower_element_patterns(mut l, mut f, slot, types, elements, fail)
       _ := take(mut l)
+    },
+    MemberPayload { member, payload } => {
+      member_node := l.next
+      skip(mut l, node: ExpressionNode(member))
+      named := match member.form {
+        Local { binder } => l.bindings.get(binder) or unknown_type(),
+        _ => unknown_type(),
+      }
+      wraps := match head_key(named) {
+        Some(key) => match entry_of(index: l.index, key) {
+          Some(MemberEntry { inner, .. }) => !(inner.form is RecordType { .. }),
+          _ => false,
+        },
+        None => false,
+      }
+      if !wraps {
+        skip(mut l, node: PatternNode(payload))
+        _ := take(mut l)
+        unreached := new_block(mut f.builder)
+        end_block(b: mut f.builder, end: Jump(fail), next: unreached)
+        return
+      }
+      match head_key(named) {
+        Some(key) => {
+          inner := payload_type(
+            index: l.index,
+            type_: named,
+            key,
+          ) or unknown_type()
+          mut l.bindings.insert(key: member_node, value: inner)
+          lower_pattern(
+            mut l,
+            mut f,
+            slot,
+            pattern: Pattern {
+              type_: pattern.type_,
+              form: NamedPattern { named: key, inner: payload },
+            },
+            fail,
+          )
+        },
+        None => {
+          report(mut l, message: "a member's payload pattern names no member")
+          skip(mut l, node: PatternNode(payload))
+          _ := take(mut l)
+        },
+      }
     },
     TypeTest { tested, binding } => {
       tags := tags_of(index: l.index, type_: concrete(l, type_: tested))

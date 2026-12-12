@@ -1,0 +1,401 @@
+//! A straight binary form of the stored tree, written and read by generic impls (SPEC.md 6.6): a record is its fields in order, a sum its member's place then the member's payload or fields, a list its length then its items. A key of another module is written by its module's path and its name, so reading renumbers it into the current run.
+
+use bytes.{write_unsigned, read_unsigned}
+
+/// What a tree is written to: the bytes, and what names the keys of the run it was read in.
+pub type TreeWriter = {
+  pub out: []u8,
+  /// The module whose tree is written: its keys are written by their number in it.
+  pub own_module: u32,
+  /// The path of each module of the run, as text, at its module number.
+  pub module_paths: []String,
+  /// The name of each top-level definition of the run, by its packed key (`packed_key`).
+  pub key_names: Dict[u64, String],
+}
+
+/// What a tree is read from: the bytes, where reading is, and what finds the keys of the current run by path and name.
+pub type TreeReader = {
+  pub bytes: []u8,
+  pub at: usize,
+  /// The module whose tree is read, in the current run.
+  pub own_module: u32,
+  /// The module number of each module of the current run, by its path as text.
+  pub module_numbers: Dict[String, u32],
+  /// Each top-level definition of the current run by `path\nname` (`named_key_text`), packed (`packed_key`).
+  pub named_keys: Dict[String, u64],
+}
+
+/// Why bytes are not a tree.
+pub type TreeDecodeError =
+  | EndOfBytes
+  | UnknownPlace
+  | UnknownModule
+  | UnknownName
+  | InvalidText
+
+/// A value of the tree written to bytes.
+pub contract TreeEncode {
+  fn encode(self, mut writer: TreeWriter)
+}
+
+/// A value of the tree read back from bytes.
+pub contract TreeDecode {
+  fn decode(mut reader: TreeReader) -> Self ! TreeDecodeError
+}
+
+/// A key as one word: its module number above its number.
+pub fn packed_key(module_id, id: u32) -> u64 {
+  u64(module_id) * 4294967296 + u64(id)
+}
+
+/// The text a definition is found by in `TreeReader.named_keys`: its module's path and its name.
+pub fn named_key_text(path, name: String) -> String {
+  path + "\n" + name
+}
+
+/// Writes a whole number.
+pub fn put_number(mut writer: TreeWriter, value: u64) {
+  write_unsigned(out: mut writer.out, value)
+}
+
+/// Reads a whole number.
+pub fn take_number(mut reader: TreeReader) -> u64 ! TreeDecodeError {
+  read := read_unsigned(bytes: reader.bytes, at: reader.at) except {
+    return EndOfBytes
+  }
+  reader.at = read.next
+  read.value
+}
+
+/// Writes a text: its length, then its bytes.
+pub fn put_text(mut writer: TreeWriter, text: String) {
+  put_number(mut writer, value: u64(text.byte_len()))
+  mut index: usize = 0
+  while index < text.byte_len() {
+    mut writer.out.push(text.byte_at(index))
+    index += 1
+  }
+}
+
+/// Reads a text written by `put_text`.
+pub fn take_text(mut reader: TreeReader) -> String ! TreeDecodeError {
+  length_number := take_number(mut reader)!
+  length := usize(length_number)
+  if length > reader.bytes.len() - reader.at {
+    return EndOfBytes
+  }
+  end := reader.at + length
+  text := text_of_bytes(reader.bytes.slice(from: reader.at, to: end)) except {
+    return InvalidText
+  }
+  reader.at = end
+  text
+}
+
+/// Writes the place of a sum's member.
+pub fn put_place(mut writer: TreeWriter, place: usize) {
+  put_number(mut writer, value: u64(place))
+}
+
+/// Reads the place of a sum's member.
+pub fn take_place(mut reader: TreeReader) -> usize ! TreeDecodeError {
+  number := take_number(mut reader)!
+  usize(number)
+}
+
+/// Writes a key: by its number in the module written, by its module's path and name in another, or by its module number for the run's fixed modules (above every real one).
+pub fn put_key(mut writer: TreeWriter, module_id, id: u32) {
+  if module_id == writer.own_module {
+    put_number(mut writer, value: 0)
+    put_number(mut writer, value: u64(id))
+    return
+  }
+  match writer.module_paths.get(usize(module_id)) {
+    Some(path) => match writer.key_names.get(packed_key(module_id, id)) {
+      Some(name) => {
+        put_number(mut writer, value: 1)
+        put_text(mut writer, text: path)
+        put_text(mut writer, text: name)
+      },
+      None => {
+        put_number(mut writer, value: 2)
+        put_text(mut writer, text: path)
+        put_number(mut writer, value: u64(id))
+      },
+    },
+    None => {
+      put_number(mut writer, value: 3)
+      put_number(mut writer, value: u64(module_id))
+      put_number(mut writer, value: u64(id))
+    },
+  }
+}
+
+/// Reads a key written by `put_key`, renumbered into the current run: its module number and its number.
+pub fn take_key(mut reader: TreeReader) -> (u32, u32) ! TreeDecodeError {
+  form := take_number(mut reader)!
+  if form == 0 {
+    id_number := take_number(mut reader)!
+    id := u32(id_number) except { return UnknownName }
+    return (reader.own_module, id)
+  }
+  if form == 3 {
+    module_id_number := take_number(mut reader)!
+    module_id := u32(module_id_number) except { return UnknownModule }
+    id_number := take_number(mut reader)!
+    id := u32(id_number) except { return UnknownName }
+    return (module_id, id)
+  }
+  path := take_text(mut reader)!
+  if form == 1 {
+    name := take_text(mut reader)!
+    packed := reader.named_keys.get(named_key_text(path, name)) or {
+      return UnknownName
+    }
+    return (
+      u32(packed / 4294967296) except { return UnknownName },
+      u32(packed % 4294967296) except { return UnknownName },
+    )
+  }
+  module_id := reader.module_numbers.get(path) or { return UnknownModule }
+  id_number := take_number(mut reader)!
+  id := u32(id_number) except { return UnknownName }
+  (module_id, id)
+}
+
+impl TreeEncode for String {
+  fn encode(self, mut writer: TreeWriter) {
+    put_text(mut writer, text: self)
+  }
+}
+
+impl TreeDecode for String {
+  fn decode(mut reader: TreeReader) -> Self ! TreeDecodeError {
+    take_text(mut reader)
+  }
+}
+
+impl TreeEncode for Bool {
+  fn encode(self, mut writer: TreeWriter) {
+    put_number(
+      mut writer,
+      value: if self {
+        1
+      } else {
+        0
+      },
+    )
+  }
+}
+
+impl TreeDecode for Bool {
+  fn decode(mut reader: TreeReader) -> Self ! TreeDecodeError {
+    Ok(take_number(mut reader)! == 1)
+  }
+}
+
+impl TreeEncode for usize {
+  fn encode(self, mut writer: TreeWriter) {
+    put_number(mut writer, value: u64(self))
+  }
+}
+
+impl TreeDecode for usize {
+  fn decode(mut reader: TreeReader) -> Self ! TreeDecodeError {
+    number := take_number(mut reader)!
+    Ok(usize(number))
+  }
+}
+
+impl TreeEncode for u8 {
+  fn encode(self, mut writer: TreeWriter) {
+    put_number(mut writer, value: u64(self))
+  }
+}
+
+impl TreeDecode for u8 {
+  fn decode(mut reader: TreeReader) -> Self ! TreeDecodeError {
+    number := take_number(mut reader)!
+    u8(number) except { return Err(UnknownPlace) }
+  }
+}
+
+impl TreeEncode for u32 {
+  fn encode(self, mut writer: TreeWriter) {
+    put_number(mut writer, value: u64(self))
+  }
+}
+
+impl TreeDecode for u32 {
+  fn decode(mut reader: TreeReader) -> Self ! TreeDecodeError {
+    number := take_number(mut reader)!
+    u32(number) except { return Err(UnknownPlace) }
+  }
+}
+
+impl TreeEncode for u64 {
+  fn encode(self, mut writer: TreeWriter) {
+    put_number(mut writer, value: self)
+  }
+}
+
+impl TreeDecode for u64 {
+  fn decode(mut reader: TreeReader) -> Self ! TreeDecodeError {
+    take_number(mut reader)
+  }
+}
+
+impl TreeEncode for Int {
+  fn encode(self, mut writer: TreeWriter) {
+    if self < 0 {
+      put_number(mut writer, value: 1)
+      put_number(mut writer, value: u64(-self) except 0)
+    } else {
+      put_number(mut writer, value: 0)
+      put_number(mut writer, value: u64(self) except 0)
+    }
+  }
+}
+
+impl TreeDecode for Int {
+  fn decode(mut reader: TreeReader) -> Self ! TreeDecodeError {
+    negative := take_number(mut reader)! == 1
+    number := take_number(mut reader)!
+    magnitude := Int(number)
+    if negative {
+      Ok(-magnitude)
+    } else {
+      Ok(magnitude)
+    }
+  }
+}
+
+impl[T: TreeEncode] TreeEncode for []T {
+  fn encode(self, mut writer: TreeWriter) {
+    put_number(mut writer, value: u64(self.len()))
+    for item in self {
+      item.encode(mut writer)
+    }
+  }
+}
+
+impl[T: TreeDecode] TreeDecode for []T {
+  fn decode(mut reader: TreeReader) -> Self ! TreeDecodeError {
+    count_number := take_number(mut reader)!
+    count := usize(count_number)
+    if count > reader.bytes.len() - reader.at {
+      return Err(EndOfBytes)
+    }
+    mut items: []T = []
+    for _ in 0..count {
+      mut items.push(T.decode(mut reader)!)
+    }
+    Ok(items)
+  }
+}
+
+impl[T: TreeEncode] TreeEncode for T? {
+  fn encode(self, mut writer: TreeWriter) {
+    match self {
+      Some(held) => {
+        put_number(mut writer, value: 1)
+        held.encode(mut writer)
+      },
+      None => put_number(mut writer, value: 0),
+    }
+  }
+}
+
+impl[T: TreeDecode] TreeDecode for T? {
+  fn decode(mut reader: TreeReader) -> Self ! TreeDecodeError {
+    if take_number(mut reader)! == 1 {
+      held := T.decode(mut reader)!
+      Ok(Some(held))
+    } else {
+      Ok(None)
+    }
+  }
+}
+
+impl[K: TreeEncode, V: TreeEncode] TreeEncode for Dict[K, V] {
+  fn encode(self, mut writer: TreeWriter) {
+    put_number(mut writer, value: u64(self.len()))
+    for key in self.keys() {
+      match self.get(key) {
+        Some(value) => {
+          key.encode(mut writer)
+          value.encode(mut writer)
+        },
+        None => (),
+      }
+    }
+  }
+}
+
+impl[K: TreeDecode + Hash + Eq, V: TreeDecode] TreeDecode for Dict[K, V] {
+  fn decode(mut reader: TreeReader) -> Self ! TreeDecodeError {
+    count_number := take_number(mut reader)!
+    count := usize(count_number)
+    mut made: Dict[K, V] = Dict {}
+    for _ in 0..count {
+      key := K.decode(mut reader)!
+      value := V.decode(mut reader)!
+      mut made.insert(key, value)
+    }
+    Ok(made)
+  }
+}
+
+derived impl[T: Record] TreeEncode for T {
+  fn encode(self, mut writer: TreeWriter) {
+    for f in T.fields {
+      f.get(self).encode(mut writer)
+    }
+  }
+}
+
+derived impl[T: Record] TreeDecode for T {
+  fn decode(mut reader: TreeReader) -> Self ! TreeDecodeError {
+    Ok(T { f: TreeDecode.decode(mut reader)! for f in T.fields })
+  }
+}
+
+derived impl[T: Sum] TreeEncode for T {
+  fn encode(self, mut writer: TreeWriter) {
+    match self {
+      m(payload) => {
+        put_place(mut writer, place: i)
+        payload.encode(mut writer)
+      } for (i, m) in T.members.enumerate(),
+      m => {
+        put_place(mut writer, place: i)
+        match m.kind {
+          RecordKind { fields } => {
+            for f in fields {
+              f.get(self).encode(mut writer)
+            }
+          },
+          BuiltinKind => self.encode(mut writer),
+          AtomKind => (),
+          WrapperKind => (),
+        }
+      } for (i, m) in T.members.enumerate(),
+    }
+  }
+}
+
+derived impl[T: Sum] TreeDecode for T {
+  fn decode(mut reader: TreeReader) -> Self ! TreeDecodeError {
+    match take_place(mut reader)! {
+      i => match m.kind {
+        AtomKind => m,
+        WrapperKind => m(TreeDecode.decode(mut reader)!),
+        RecordKind { fields } => m { f: TreeDecode.decode(
+          mut reader,
+        )! for f in fields },
+        BuiltinKind => TreeDecode.decode(mut reader)!,
+      } for (i, m) in T.members.enumerate(),
+      _ => Err(UnknownPlace),
+    }
+  }
+}
