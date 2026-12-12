@@ -150,3 +150,11 @@ law counted_up_counts(count: Int)
   requires count >= 0
   holds counted_up(count) == count
   by unfold counted_up
+
+law counted_up_simplified(count: Int)
+  requires count >= 0
+  holds counted_up(count) == count
+  by {
+    unfold counted_up
+    simplify
+  }
