@@ -307,3 +307,97 @@ pub fn run_jit(input: JitInput, arguments: []String) -> Int ! String {
   disposed_strings(strings: words)
   code % 256
 }
+
+/// A JIT kept for a session of entries (`repl`): the runtime started in it once, then a module added for each entry.
+pub type LiveJit = { jit: Ptr }
+
+/// A JIT given `objects` (a precompiled library, then the runtime's object compiled with emulated thread-locals), with the C libraries `libraries` and `support_archive` as fallbacks, and its runtime started (`strata_start`) as a program named `name`; or why it could not start. Entries are called on the thread that starts it: the runtime takes that thread as its first carrier.
+pub fn started_live_jit(
+  objects: []String,
+  support_archive: String,
+  libraries: []String,
+  name: String,
+) -> LiveJit ! String {
+  prepare_jit()
+  jit := made_jit(
+    support_archive,
+    generation: CodeGeneration { level: 0, fast_selection: true },
+  )!
+  linked := with_libraries(jit, libraries)
+  if linked != "" {
+    return linked
+  }
+  for object in objects {
+    problem := added_object(jit, path: object)
+    if problem != "" {
+      return problem
+    }
+  }
+  mut address := null_pointer()
+  found := taken_error(look_up(jit, mut address, name: "strata_start"))
+  if found != "" {
+    return "jit: strata_start: " + found
+  }
+  words := c_strings(texts: [name]) + [null_pointer()]
+  vector := zeroed_memory(count: words.len(), size: 8)
+  vector_address := copied_words(
+    to: vector,
+    from: words.to_array(),
+    count: words.len() * 8,
+  )
+  _ := called_at(address, first: 1, second: Int(vector_address))
+  LiveJit { jit }
+}
+
+extern c "fork" fn forked() -> s32
+
+extern c "waitpid" fn waited(pid: s32, mut status: s32, options: s32) -> s32
+
+extern c "_exit" fn exited(_code: s32)
+
+extern c "fflush" fn flushed(_stream: Ptr) -> s32
+
+/// The modules of `parts` added to `live` and compiled, then the routine `entry` they define called with no arguments in a copy of this process (`fork`), so that a program that panics or exits ends only the copy: the copy's exit code (the word the entry returns, modulo 256), or 128 and the signal that ended it; or why it could not run.
+pub fn entry_called(
+  live: LiveJit,
+  parts: []ModulePlan,
+  entry: String,
+) -> Int ! String {
+  mut at := 0
+  for part in parts {
+    problem := added_part(jit: live.jit, part, name: f"part {at}")
+    if problem != "" {
+      return problem
+    }
+    at += 1
+  }
+  mut address := null_pointer()
+  found := taken_error(look_up(jit: live.jit, mut address, name: entry))
+  if found != "" {
+    return "jit: " + entry + ": " + found
+  }
+  _ := flushed(null_pointer())
+  child := forked()
+  if child < 0 {
+    return "jit: no copy of the process for the entry"
+  }
+  if child == 0 {
+    code := called_at(address, first: 0, second: 0) % 256
+    _ := flushed(null_pointer())
+    exited(s32(code) except 0)
+  }
+  mut status: s32 = 0
+  mut tries := 0
+  while waited(pid: child, mut status, options: 0) < 0 {
+    tries += 1
+    if tries == 100 {
+      return "jit: the entry's process could not be waited for"
+    }
+  }
+  signal := Int(status) % 128
+  if signal == 0 {
+    Int(status) / 256 % 256
+  } else {
+    128 + signal
+  }
+}

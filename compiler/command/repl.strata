@@ -2,7 +2,9 @@
 //! line at a terminal, on std.term's line editor. Each definition entered
 //! is kept once it checks; each expression is run through the JIT inside
 //! a program holding the definitions, and its value is printed under it.
-//! For now each entry builds that program whole (`run --jit`).
+//! Core and std are loaded once, and each entry's program is lowered against
+//! them and run in one JIT kept for the session (`live_program`); when it
+//! cannot start, each entry runs `strata check` or `strata run --jit`.
 
 use std.io.{Console, IoError}
 use std.fs.Files
@@ -35,12 +37,26 @@ use std.term.editor.{
 }
 use std.term.draw.{View, NOT_DRAWN, drawn, finished}
 use std.term.highlight.strata_spans
-use command.line.{Options, failed, core_folder_of, std_folder_of, home_path}
+use command.line.{
+  Options,
+  Dependencies,
+  failed,
+  core_folder_of,
+  std_folder_of,
+  home_path,
+  load_dependencies,
+}
+use package.current.{read_current, load_read}
+use syntax.program.{Report, Located, Unplaced}
+use syntax.tree.{numbered_modules, numbered_path}
+use verification.proven_checks.proven_checks
+use backend.{LiveProgram, live_program, live_run}
 use command.find.found_lines
 use syntax.lex.is_word_byte
 
-/// What a session holds: the definitions kept, the program's folder, and
-/// how to run this `strata` on it.
+/// What a session holds: the definitions kept, the program's folder, how
+/// to run this `strata` on it, what it keeps loaded to run entries in this
+/// process, and how many programs it has written.
 type Session = {
   definitions: []String,
   folder: String,
@@ -48,7 +64,13 @@ type Session = {
   core: String,
   std: String,
   runtime: String,
+  live: Live?,
+  programs: Int = 0,
 }
+
+/// Core and std loaded once, with their modules' numbers, and the JIT the
+/// entries' programs run in.
+type Live = { dependencies: Dependencies, program: LiveProgram }
 
 /// What an entry gives: the lines to print under it, and the session after.
 type Answer = { lines: []String, failed: Bool, session: Session }
@@ -93,23 +115,26 @@ pub fn command(
     Ok(_) => (),
     Err(problem) => return failed(messages: [problem.message], cap console),
   }
+  runtime := options.runtime or {
+    process.variable("STRATA_RUNTIME") or home_path(
+      name: "runtime/runtime.c",
+      cap process,
+    )
+  }
   session := Session {
     definitions: [],
     folder,
     strata: process.program(),
     core: core_folder_of(options, cap process),
     std: std_folder_of(options, cap process),
-    runtime: options.runtime or {
-      process.variable("STRATA_RUNTIME") or home_path(
-        name: "runtime/runtime.c",
-        cap process,
-      )
+    runtime,
+    live: if (process.variable("STRATA_REPL_SUBPROCESS") or "") == "" {
+      started_live(options, folder, runtime, cap disk, cap process)
+    } else {
+      None
     },
   }
   names := names_of(options, cap disk, cap process)
-  raw := terminal.raw_mode() except problem {
-    return failed(messages: ["strata repl: " + problem.message], cap console)
-  }
   result := read_entries(
     first: session,
     names,
@@ -117,7 +142,6 @@ pub fn command(
     cap process,
     cap terminal,
   )
-  raw.close()
   match result {
     Ok(_) => 0,
     Err(problem) => failed(
@@ -125,6 +149,44 @@ pub fn command(
       cap console,
     ),
   }
+}
+
+/// Core and std loaded for the session's folder `folder`, and a JIT started
+/// with them precompiled; `None` when either fails.
+fn started_live(
+  options: Options,
+  folder, runtime: String,
+  cap disk: Files,
+  cap process: Process,
+) -> Live? {
+  written := written_program(
+    folder,
+    name: "repl",
+    text: "fn main() {}\n",
+    cap disk,
+  )
+  if written != "" {
+    return None
+  }
+  dependencies := load_dependencies(
+    options: Options { ...options, folder },
+    cap disk,
+    cap process,
+  ) except { return None }
+  left_out := proven_checks(
+    packages: dependencies.packages,
+    files: dependencies.files,
+    cap disk,
+  )
+  program := live_program(
+    packages: dependencies.packages,
+    runtime_path: runtime,
+    output: folder + "/program",
+    left_out,
+    cap disk,
+    cap process,
+  ) except { return None }
+  Live { dependencies, program }
 }
 
 /// The names Tab offers: core's and std's definitions by their last name,
@@ -168,6 +230,7 @@ fn read_entries(
   mut editor := empty_editor([])
   mut entry: usize = 1
   mut previous := NOT_DRAWN
+  mut raw := terminal.raw_mode()!
   opening: []Command = [BracketedPaste { on: true }, KeyReports { on: true }]
   write_commands(
     opening + [Write { span } for span in header()] + [NewLine],
@@ -198,7 +261,9 @@ fn read_entries(
         if trimmed == ":quit" || trimmed == ":q" {
           break
         }
+        raw.close()
         answer := answered(session, text: trimmed, cap disk, cap process)
+        raw = terminal.raw_mode()!
         session = answer.session
         write_commands(answer_commands(answer), cap terminal)!
       },
@@ -225,6 +290,7 @@ fn read_entries(
       Continue => {},
     }
   }
+  raw.close()
   write_commands(
     [BracketedPaste { on: false }, KeyReports { on: false }],
     cap terminal,
@@ -275,7 +341,11 @@ fn answered(
     }
   }
   if is_definition(text) {
-    tried := Session { ...session, definitions: session.definitions + [text] }
+    tried := Session {
+      ...session,
+      definitions: session.definitions + [text],
+      programs: session.programs + 1,
+    }
     (ok, lines) := ran(session: tried, expression: None, cap disk, cap process)
     if ok {
       return Answer {
@@ -284,10 +354,18 @@ fn answered(
         session: tried,
       }
     }
-    return Answer { lines, failed: true, session }
+    return Answer {
+      lines,
+      failed: true,
+      session: Session { ...session, programs: tried.programs },
+    }
   }
   (ok, lines) := ran(session, expression: text, cap disk, cap process)
-  Answer { lines, failed: !ok, session }
+  Answer {
+    lines,
+    failed: !ok,
+    session: Session { ...session, programs: session.programs + 1 },
+  }
 }
 
 /// Whether an entry is a definition: its first word, after `pub`, starts
@@ -322,27 +400,33 @@ fn declared(_text: String) -> String? {
 }
 
 /// Writes the session's program, with `expression`'s value printed by its
-/// `main`, and checks it (no expression) or runs it through the JIT. Its
-/// output's lines when it succeeds, else its problems.
+/// `main`, and checks it (no expression) or runs it: in this process when
+/// the session is live, else through `strata check` or `strata run --jit`.
+/// Its output's lines when it succeeds and was not printed already, else
+/// its problems.
 fn ran(
   session: Session,
   expression: String?,
   cap disk: Files,
   cap process: Process,
 ) -> (Bool, []String) {
+  match session.live {
+    Some(live) => return ran_live(session, live, expression, cap disk),
+    None => {},
+  }
+  match disk.write(
+    path: session.folder + "/main.strata",
+    text: program_text(session, expression, marked: false),
+  ) {
+    Ok(_) => (),
+    Err(problem) => return (false, [problem.message]),
+  }
   written := disk.write(
     path: session.folder + "/strata.toml",
     text: "[package]\nname = \"repl\"\n",
   )
   if written is Err(_) {
     return (false, ["the session's folder cannot be written"])
-  }
-  match disk.write(
-    path: session.folder + "/main.strata",
-    text: program_text(session, expression),
-  ) {
-    Ok(_) => (),
-    Err(problem) => return (false, [problem.message]),
   }
   arguments := match expression {
     Some(_) => ["run", session.folder, "--jit"],
@@ -371,15 +455,105 @@ fn ran(
   }
 }
 
+/// `ran` in this process: the session's program, its package named apart
+/// from every earlier one's (`repl` and its number), loaded against the
+/// core and std kept, then for an expression run in the session's JIT,
+/// which prints its value itself; a code other than 0 is a failure.
+fn ran_live(
+  session: Session,
+  live: Live,
+  expression: String?,
+  cap disk: Files,
+) -> (Bool, []String) {
+  name := f"repl{session.programs}"
+  written := written_program(
+    folder: session.folder,
+    name,
+    text: program_text(session, expression, marked: true),
+    cap disk,
+  )
+  if written != "" {
+    return (false, [written])
+  }
+  parsed := match read_current(folder: session.folder, name: None, cap disk) {
+    Ok(found) => found,
+    Err(problems) => return (false, report_lines(problems)),
+  }
+  numbering := numbered_modules(
+    paths: live.dependencies.modules.paths.drop(1)
+      + [numbered_path(package: name, path: ["main"])],
+    main_package: name,
+  )
+  current := match load_read(
+    parsed,
+    dependencies: live.dependencies.direct,
+    numbering: numbering,
+  ) {
+    Ok(found) => found,
+    Err(problems) => return (false, report_lines(problems)),
+  }
+  if current.conflicts.len() > 0 {
+    return (false, report_lines(problems: current.conflicts))
+  }
+  if expression is None {
+    return (true, [])
+  }
+  match live_run(
+    session: live.program,
+    packages: live.dependencies.packages + [current.loaded.package],
+    entry: f"strata_repl_entry_{session.programs}",
+  ) {
+    Ok(0) => (true, []),
+    Ok(code) => (false, [f"the program stopped with code {code}"]),
+    Err(problems) => (false, report_lines(problems)),
+  }
+}
+
+/// The package `name` with the one module `text` written in `folder`; a
+/// problem, or "".
+fn written_program(folder, name, text: String, cap disk: Files) -> String {
+  match disk.write(
+    path: folder + "/strata.toml",
+    text: f"[package]\nname = \"{name}\"\n",
+  ) {
+    Ok(_) => (),
+    Err(_) => return "the session's folder cannot be written",
+  }
+  match disk.write(path: folder + "/main.strata", text) {
+    Ok(_) => "",
+    Err(problem) => problem.message,
+  }
+}
+
+/// The lines of problems, without their places in the session's file,
+/// which the user never sees.
+fn report_lines(problems: []Report) -> []String {
+  mut out: []String = []
+  for problem in problems {
+    message := match problem {
+      Located { message, .. } => message,
+      Unplaced { message } => message,
+    }
+    out += message.split("\n")
+  }
+  out
+}
+
 /// The program of a session: its imports, its definitions, and a `main`
-/// printing the expression's value.
-fn program_text(session: Session, expression: String?) -> String {
+/// printing the expression's value, after `└ ` when `marked`.
+fn program_text(session: Session, expression: String?, marked: Bool) -> String {
   imports := session.definitions.filter(text -> text.starts_with("use "))
   others := session.definitions.filter(text -> !text.starts_with("use "))
   body := match expression {
     Some(given) => "  value := (\n"
       + given
-      + "\n  )\n  console.print(f\"{value}\")\n",
+      + "\n  )\n  console.print("
+      + if marked {
+        "\"└ \" + "
+      } else {
+        ""
+      }
+      + "f\"{value}\")\n",
     None => "",
   }
   console_import := match expression {
