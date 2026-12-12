@@ -1,0 +1,799 @@
+// std.orm: the mapping between record types and tables. `derive Table for
+// Todo` gives the table of `Todo` (its schema: a column per field, its key,
+// its references and checks), the row of a record and the record of a row,
+// and typed conditions on its fields. It runs nothing: a `Database`
+// (`std.sqlite`) runs every operation, on a record through this mapping.
+//
+//   type Project = { id: Int = 0, name: String where it != "" }
+//
+//   type Todo = {
+//     id: Int = 0,
+//     title: String where it != "",
+//     priority: Int where 1 <= it && it <= 5,
+//     done: Bool = false,
+//     project: Key[Project],
+//   }
+//
+//   derive Table for Project
+//   derive Table for Todo
+//
+//   fn main(sqlite: Sqlite) -> Result[(), SqlError] {
+//     mut db := sqlite.memory()!
+//     mut db.create(Project.table())!
+//     mut db.create(Todo.table())!
+//     p := (mut db.insert(Project { name: "home" }))!
+//     _ := (mut db.insert(
+//       Todo { title: "write docs", priority: 2, project: p },
+//     ))!
+//     open := db.select(
+//       Todo.filter(Todo.done.eq(false)).order_by(Todo.priority),
+//     )!
+//     ..
+//   }
+//
+// The table is named after the type in snake case (`TodoItem`:
+// `todo_item`), a column per field: `Int` and `Bool` (0 or 1) are
+// `INTEGER`, `Float` is `REAL`, `String` is `TEXT`, an `Option` is the
+// same column without `NOT NULL`, a `distinct` type is what it is made of.
+// The key is written in the derive's block, `derive Table for Item { key
+// code }` (`key (shelf, slot)` for one of several columns); without one,
+// the field `id`, an integer the database gives each row (its row id).
+// A `Key[T]` field is a key of `T`'s table (`REFERENCES`), an
+// `Option[Key[T]]` one that may be NULL; a field holding a record, a union,
+// a list or a dict whose type derives `Json` is kept as JSONB. A
+// refinement is a `CHECK` where SQL can say it, a literal default is a
+// `DEFAULT`, and every row read back is checked again in Strata, so a row
+// breaking a refinement SQL couldn't state is an error value (`BadRow`),
+// never a fault.
+//
+// Conditions are values: `Todo.title` is a `KeyPath[Todo, String]`, so
+// `Todo.title.eq("x")` (a `Cond[Todo]`) is checked against the field's
+// type.
+
+from std.sqlite use Database, SqlValue, SqlError, Row, Sql, BadRow,
+  NotRepresentable, KeyValue, key_value_of, Column, Schema, Filter, Compared,
+  Both, Either, Negated, Comparison, Is, IsNot, Below, AtMost, Above, AtLeast,
+  Order, Selection
+
+from std.typing use Record, Field, Type, compile_error, implements
+
+from std.json use encode_as, decode_as, stringify, parse, Ignore
+
+/// Compares a column with a value of its field's type: `Todo.done.eq(false)`,
+/// where `Todo.done` is a `KeyPath[Todo, Bool]`.
+/// `eq` and `ne` match `None` too (SQL's `IS`). An order with `None` holds
+/// for no row. An order on a `Real` column, kept as its exact text, makes
+/// running the query an error.
+pub trait Compare[R, T] {
+  /// Rows whose column is `v`.
+  fn eq(self, v: T) -> Cond[R]
+  /// Rows whose column isn't `v`.
+  fn ne(self, v: T) -> Cond[R]
+  /// Rows whose column is less than `v`.
+  fn lt(self, v: T) -> Cond[R]
+  /// Rows whose column is at most `v`.
+  fn le(self, v: T) -> Cond[R]
+  /// Rows whose column is more than `v`.
+  fn gt(self, v: T) -> Cond[R]
+  /// Rows whose column is at least `v`.
+  fn ge(self, v: T) -> Cond[R]
+}
+
+/// A condition on rows of the table of `R`, such as `Todo.done.eq(false)`:
+/// a `Filter` checked against the record's fields.
+pub type Cond[R] = { filter: Filter }
+
+/// A record kept as a row of a table (see above): `derive Table for Todo`,
+/// `derive Table for Item { key code }` (see above).
+pub derivable(Record) trait Table {
+  /// The table: its name (the type's, in snake case), its columns (a
+  /// field's each, in order), the record's own refinement and its key.
+  derived fn table() -> TableOf[Self] {
+    if comptime key_problem(Self) != None {
+      compile_error(comptime key_problem(Self) or "")
+    }
+    mut columns := []
+    comptime for f in Self.fields {
+      mut columns.push(
+        column_of(
+          f,
+          comptime contains(key_fields(Self), f.name),
+          comptime generated_key(Self) == Some(f.name),
+        ),
+      )
+    }
+    TableOf { schema: Schema {
+      table: comptime snake(Self.name or ""),
+      columns,
+      condition: comptime Self.condition,
+      key: comptime key_fields(Self),
+    } }
+  }
+  /// The name of its table (the type's, in snake case).
+  derived fn table_name(self) -> String {
+    comptime snake(Self.name or "")
+  }
+  /// Its values, a column's each, in order (a JSON one as text, `None`
+  /// for NULL).
+  derived fn values(self) -> Result[List[Option[SqlValue]], SqlError] {
+    mut out := []
+    comptime for f in Self.fields {
+      mut out.push(value_of(f.type, f.of(self))!)
+    }
+    out
+  }
+  /// Its key (of several columns: their values written out, as
+  /// `key_value_of` writes them).
+  derived fn key(self) -> Key[Self] {
+    if comptime len(key_fields(Self)) == 1 {
+      mut k: KeyValue = 0
+      comptime for f in Self.fields {
+        if comptime contains(key_fields(Self), f.name) {
+          k = match comptime f.type {
+            Int => KeyValue(f.of(self)),
+            String => KeyValue(f.of(self)),
+            Bool => KeyValue(if f.of(self) {
+              1
+            } else {
+              0
+            }),
+            Key[_y] => f.of(self).value,
+            Distinct[_y] => KeyValue(f.of(self).value),
+            _ => key_value_of([key_value(f.type, f.of(self))]),
+          }
+        }
+      }
+      Key { value: k }
+    } else {
+      mut out := []
+      comptime for f in Self.fields {
+        if comptime contains(key_fields(Self), f.name) {
+          mut out.push(key_value(f.type, f.of(self)))
+        }
+      }
+      Key { value: key_value_of(out) }
+    }
+  }
+  /// Whether each row its `Key[T]` fields name is in `rows` (a
+  /// database's model).
+  derived fn references_held(self, rows: Set[(String, KeyValue)]) -> Bool {
+    // (written out, no helper called: `verify` sees through this body, and
+    // a helper taking a refined field would have a precondition)
+    mut ok := true
+    comptime for f in Self.fields {
+      match comptime f.type {
+        Key[y] => {
+          ok = ok
+            && contains(
+              rows,
+              (comptime snake(y.name or ""), f.of(self).value),
+            )
+        },
+        Option[Key[y]] => {
+          ok = ok
+            && match f.of(self) {
+              Some(k) => contains(
+                rows,
+                (comptime snake(y.name or ""), k.value),
+              ),
+              None => true,
+            }
+        },
+        _ => (),
+      }
+    }
+    ok
+  }
+  /// Whether its key is no row's in `rows` (a database's model). A key
+  /// the database gives (the default key `id`) always is.
+  derived fn key_is_new(self, rows: Set[(String, KeyValue)]) -> Bool {
+    if comptime generated_key(Self) != None {
+      true
+    } else {
+      !contains(
+        rows,
+        (comptime snake(Self.name or ""), self.key().value),
+      )
+    }
+  }
+  /// The record a row holds, columns in field order, every refinement checked. A row breaking one is `BadRow`.
+  derived fn from_row(r: Row) -> Result[Self, SqlError] {
+    v := Self.try_make(
+      f -> read_column(
+        f.type,
+        r,
+        comptime position(Self.fields.map(g -> g.name), f.name),
+        comptime snake(Self.name or ""),
+        comptime f.name,
+      ),
+    )!
+    match Self.check(v) {
+      Ok(_) => Ok(v),
+      Err(m) => BadRow { table: comptime snake(Self.name or ""), message: m },
+    }
+  }
+  /// The record with the key SQLite gave it (the default key `id`, an
+  /// integer; others are kept).
+  derived fn with_key(self, id: Int) -> Self {
+    Self.make(
+      f -> keyed(
+        f.type,
+        comptime generated_key(Self) == Some(f.name),
+        f.of(self),
+        id,
+      ),
+    )
+  }
+  /// A query of every row, to narrow with `filter`, order and limit.
+  fn query() -> Query[Self] {
+    Query { cond: None, order: [], limit: None }
+  }
+  /// A query of the rows meeting `c`.
+  fn filter(c: Cond[Self]) -> Query[Self] {
+    Query { cond: c, order: [], limit: None }
+  }
+}
+
+/// The table of records `R`: its schema, made from the record type by
+/// `derive Table` (`Todo.table()`).
+pub type TableOf[R] = { schema: Schema }
+
+/// A key of a row of `T`'s table (a key of one column: an integer or text).
+/// A field `project: Key[Project]` is a foreign key: its column holds a
+/// `Project`'s key and `REFERENCES` its table, and `verify` checks that the
+/// row exists when a record holding it is inserted or updated. `p.key()`
+/// gives a row's; `k.load(db)` reads the row.
+pub type Key[T] = { value: KeyValue }
+
+/// A query on the table of `R`: the rows meeting a condition, in an order,
+/// at most so many. Made with `Todo.query()` or `Todo.filter(c)`, run by a
+/// `Database` (`db.select(q)`, `db.first(q)`, `db.count(q)`,
+/// `db.delete_where(q)`).
+pub type Query[R] = {
+  cond: Option[Cond[R]] = None,
+  order: List[Order] = [],
+  limit: Option[Natural] = None,
+}
+
+// ---- deriving ----
+
+/// The column of field `f`: `key` whether it is (in) the key, `generated`
+/// whether SQLite gives its values.
+fn column_of(
+  comptime f: Field,
+  comptime key: Bool,
+  comptime generated: Bool,
+) -> Column {
+  Column {
+    name: comptime f.name,
+    sql_type: sql_type(f.type),
+    nullable: nullable(f.type),
+    key,
+    references: references(f.type),
+    condition: condition_of(f.type),
+    default: comptime f.default,
+    generated,
+    json: json_column(f.type),
+    exact: exact_real(f.type),
+  }
+}
+
+/// The SQL type of a column holding a `t`.
+fn sql_type(comptime t: Type) -> String {
+  match comptime t {
+    Int => "INTEGER",
+    Bool => "INTEGER",
+    Float => "REAL",
+    // exact, as `Real` writes it (`0.1`, `1/3`)
+    Real => "TEXT",
+    String => "TEXT",
+    Option[Option[y]] => compile_error(
+      f"`{comptime t.written}` can't be a column: `None` and `Some(None)` would both be NULL",
+    ),
+    Option[y] => sql_type(y),
+    Key[y] => key_type(y),
+    Distinct[y] => sql_type(y),
+    List[y] => "BLOB",
+    Dict[String, y] => "BLOB",
+    Record | Union | Atom => if comptime implements(t, "Json") {
+      "BLOB"
+    } else {
+      compile_error(
+        f"`{comptime t.written}` can't be a column: a field holding a record is kept as JSON when its type derives `Json` (`derive Json for {comptime t.name or ""}`), or is a key of another table's row (`Key[{comptime t.name or ""}]`)",
+      )
+    },
+    _ => compile_error(
+      f"`{comptime t.written}` can't be a column: a column is an `Int`, `Float`, `Real`, `Bool`, `String`, a `Key[T]`, a record, union, list or dict deriving `Json`, an `Option` of one, or a `distinct` type of one",
+    ),
+  }
+}
+
+/// The SQL type of the key of `t`'s table, for a `Key[t]` column: `t` must
+/// derive `Table`, with a key of one column.
+fn key_type(comptime t: Type) -> String {
+  if comptime !implements(t, "Table") {
+    compile_error(
+      f"`Key[{comptime t.name or ""}]`: `{comptime t.name or ""}` isn't a table (`derive Table for {comptime t.name or ""}`)",
+    )
+  } else if comptime len(key_fields(t)) != 1 {
+    compile_error(
+      f"`Key[{comptime t.name or ""}]`: a key of several columns can't be referenced yet",
+    )
+  } else if comptime key_column_type(t) != "INTEGER"
+    && key_column_type(t) != "TEXT" {
+    compile_error(
+      f"`Key[{comptime t.name or ""}]`: a key referenced is an integer or text",
+    )
+  } else {
+    comptime key_column_type(t)
+  }
+}
+
+// ---- deriving ----
+
+/// The fields of the key of `t` (a record deriving `Table`), in field order:
+/// its `key` clause's, else `id`.
+comptime fn key_fields(t: Type) -> List[String] {
+  mut named: List[String] = ["id"]
+  for c in t.clauses {
+    if c.name == "key" {
+      named = c.names
+    }
+  }
+  t.fields.filter(f -> named.contains(f.name)).map(f -> f.name)
+}
+
+/// The SQL type of the one column of `t`'s key.
+comptime fn key_column_type(t: Type) -> String {
+  key := key_fields(t)
+  for f in t.fields {
+    if key.contains(f.name) {
+      return plain_sql_type(f.type)
+    }
+  }
+  ""
+}
+
+/// The SQL type of a key column holding a `t` (`""` for one it can't
+/// hold).
+comptime fn plain_sql_type(t: Type) -> String {
+  // (by its path: a program's own `Real` is no column type)
+  n := t.path
+  if t.base != None && t.condition == None {
+    return plain_sql_type(t.base or t)
+  }
+  if n == "Int" || n == "Bool" {
+    "INTEGER"
+  } else if n == "Float" {
+    "REAL"
+  } else if n == "core.real.Real" {
+    "TEXT"
+  } else if n == "String" {
+    "TEXT"
+  } else {
+    ""
+  }
+}
+
+/// Whether a column holding a `t` may be NULL.
+fn nullable(comptime t: Type) -> Bool {
+  match comptime t {
+    Option[_y] => true,
+    _ => false,
+  }
+}
+
+/// The table and column a field's values are keys of (a `Key[T]`'s).
+fn references(comptime t: Type) -> Option[(String, String)] {
+  match comptime t {
+    Option[y] => references(y),
+    Key[y] => Some((comptime snake(y.name or ""), comptime first_key(y))),
+    _ => None,
+  }
+}
+
+/// `TodoItem` as `todo_item`.
+comptime fn snake(name: String) -> String {
+  mut out := ""
+  for i in 0..byte_len(name) {
+    c := byte_at(name, i)
+    if 65 <= c && c <= 90 {
+      if i > 0 {
+        out += "_"
+      }
+      out += chr(c + 32)
+    } else {
+      out += chr(c)
+    }
+  }
+  out
+}
+
+/// The first field of the key of `t` (`""` for none).
+comptime fn first_key(t: Type) -> String {
+  for k in key_fields(t) {
+    return k
+  }
+  ""
+}
+
+/// The refinement of a column holding a `t`, as written (none for JSON).
+fn condition_of(comptime t: Type) -> Option[String] {
+  match comptime t {
+    Option[y] => condition_of(y),
+    Key[_y] => None,
+    List[_y] => None,
+    Dict[String, _y] => None,
+    Record | Union | Atom => None,
+    _ => comptime t.condition,
+  }
+}
+
+/// Whether a column holding a `t` is JSONB.
+fn json_column(comptime t: Type) -> Bool {
+  match comptime t {
+    Option[y] => json_column(y),
+    Key[_y] => false,
+    Distinct[_y] => false,
+    Real => false,
+    List[_y] => true,
+    Dict[String, _y] => true,
+    Record | Union | Atom => true,
+    _ => false,
+  }
+}
+
+/// Whether a column holding a `t` holds a `Real`'s exact text.
+fn exact_real(comptime t: Type) -> Bool {
+  match comptime t {
+    Real => true,
+    Option[y] => exact_real(y),
+    Distinct[y] => exact_real(y),
+    _ => false,
+  }
+}
+
+/// `x`, of the type `t`, as SQLite keeps it: JSON as its text, `None` for
+/// NULL.
+fn value_of(comptime t: Type, x: t) -> Result[Option[SqlValue], SqlError] {
+  match comptime t {
+    Option[y] => match x {
+      Some(v) => value_of(y, v),
+      None => Ok(None),
+    },
+    Key[_y] => Ok(key_value(t, x)),
+    Distinct[_y] => Ok(key_value(t, x)),
+    Real => Ok(key_value(t, x)),
+    List[_y] => json_value(t, x),
+    Dict[String, _y] => json_value(t, x),
+    Record | Union | Atom => json_value(t, x),
+    _ => Ok(key_value(t, x)),
+  }
+}
+
+/// `x`, of the type `t` (not JSON, not an `Option`), as SQLite keeps it.
+fn key_value(comptime t: Type, x: t) -> SqlValue {
+  match comptime t {
+    Int => int_value(x),
+    Bool => bool_value(x),
+    Float => float_value(x),
+    Real => text_value(to_string(x)),
+    String => text_value(x),
+    Key[_y] => key_of_value(x.value),
+    Distinct[y] => key_value(y, x.value),
+    // (refused by `sql_type` and `key_problem`, which every derive reaches)
+    _ => int_value(0),
+  }
+}
+
+fn int_value(n: Int) -> SqlValue {
+  n
+}
+
+fn bool_value(b: Bool) -> SqlValue {
+  b
+}
+
+fn float_value(x: Float) -> SqlValue {
+  x
+}
+
+fn text_value(s: String) -> SqlValue {
+  s
+}
+
+/// A key as SQLite keeps it.
+fn key_of_value(k: KeyValue) -> SqlValue {
+  v := k.value
+  match v {
+    Int => int_value(v),
+    String => text_value(v),
+  }
+}
+
+/// `x`, of the type `t` (deriving `Json`), as its JSON text.
+fn json_value(comptime t: Type, x: t) -> Result[Option[SqlValue], SqlError] {
+  match encode_as(t, x, "", "") {
+    Ok(j) => Ok(text_value(stringify(j))),
+    Err(m) => NotRepresentable { message: m },
+  }
+}
+
+/// Column `i` of `r` as a `t`, refinements checked.
+fn read_column(
+  comptime t: Type,
+  r: Row,
+  i: Int,
+  table: String,
+  column: String,
+) -> Result[t, SqlError] {
+  match comptime t {
+    Int => {
+      n := r.int(i)!
+      match t.check(n) {
+        Ok(_) => Ok(n),
+        Err(m) => Err(BadRow { table, message: f"{column}: {m}" }),
+      }
+    },
+    Bool => Ok(r.bool(i)!),
+    Real => {
+      x := r.real(i)!
+      match t.check(x) {
+        Ok(_) => Ok(x),
+        Err(m) => Err(BadRow { table, message: f"{column}: {m}" }),
+      }
+    },
+    Float => {
+      x := r.float(i)!
+      match t.check(x) {
+        Ok(_) => Ok(x),
+        Err(m) => Err(BadRow { table, message: f"{column}: {m}" }),
+      }
+    },
+    String => {
+      s := r.text(i)!
+      match t.check(s) {
+        Ok(_) => Ok(s),
+        Err(m) => Err(BadRow { table, message: f"{column}: {m}" }),
+      }
+    },
+    Option[y] => if r.is_null(i)! {
+      Ok(None)
+    } else {
+      Ok(Some(read_column(y, r, i, table, column)!))
+    },
+    Key[_y] => read_key(r, i, table, column),
+    Distinct[y] => Ok(t(read_column(y, r, i, table, column)!)),
+    List[_y] => read_json(t, r, i, table, column),
+    Dict[String, _y] => read_json(t, r, i, table, column),
+    Record | Union | Atom => read_json(t, r, i, table, column),
+    _ => compile_error(f"`{comptime t.written}` can't be a column"),
+  }
+}
+
+/// Column `i` of `r`, a key of another table's row.
+fn read_key[T](
+  r: Row,
+  i: Int,
+  table: String,
+  column: String,
+) -> Result[Key[T], SqlError] {
+  match r.value(i)! {
+    Some(given) => {
+      x := given.value
+      match x {
+        Int => Ok(Key { value: x }),
+        String => Ok(Key { value: x }),
+        _ => BadRow {
+          table,
+          message: f"{column}: a key is an integer or text",
+        },
+      }
+    },
+    None => BadRow { table, message: f"{column}: a key isn't NULL" },
+  }
+}
+
+/// Column `i` of `r`, JSON text, as a `t` (deriving `Json`), its
+/// refinements checked.
+fn read_json(
+  comptime t: Type,
+  r: Row,
+  i: Int,
+  table: String,
+  column: String,
+) -> Result[t, SqlError] {
+  s := r.text(i)!
+  j := parse(s) except m {
+    return Err(BadRow { table, message: f"{column}: {m}" })
+  }
+  match decode_as(t, j, column, Ignore) {
+    Ok(v) => Ok(v),
+    Err(m) => Err(BadRow { table, message: m }),
+  }
+}
+
+/// A field's value, or the key SQLite gave the row (`generated`: the field
+/// is the integer key `id`).
+fn keyed(comptime t: Type, comptime generated: Bool, x: t, id: Int) -> t {
+  if comptime generated {
+    match comptime t {
+      Int => id,
+      Distinct[y] => match comptime y {
+        Int => t(id),
+        _ => x,
+      },
+      _ => x,
+    }
+  } else {
+    x
+  }
+}
+
+/// `n`'s index in `names`, 0 when missing.
+comptime fn position(names: List[String], n: String) -> Int {
+  mut i := 0
+  for x in names {
+    if x == n {
+      return i
+    }
+    i += 1
+  }
+  0
+}
+
+/// What is wrong with the key of `t`, if anything: an unknown clause, two
+/// `key`s, a field it doesn't have, no key at all.
+comptime fn key_problem(t: Type) -> Option[String] {
+  name := t.name or ""
+  mut keys := 0
+  for c in t.clauses {
+    if c.name != "key" {
+      return f"`{c.name}` isn't a clause of `derive Table`: `key FIELD` (or `key (A, B)`) names the key"
+    }
+    keys += 1
+    for n in c.names {
+      if !t.fields.any(f -> f.name == n) {
+        return f"`key {n}`: `{name}` has no field `{n}`"
+      }
+    }
+  }
+  if keys > 1 {
+    return f"`{name}` has one key: name its fields in one `key (a, b)`"
+  }
+  if keys == 0 && !t.fields.any(f -> f.name == "id") {
+    return f"`{name}` can't be a table without a key: write `derive Table for {name} {{ key FIELD }}`, or give it a field named `id`"
+  }
+  for f in t.fields {
+    if key_fields(t).contains(f.name)
+      && f.type.path == "core.types.Option" {
+      return f"`{name}.{f.name}` can't be a key: it is an `Option`, and a key is never NULL"
+    }
+    if key_fields(t).contains(f.name)
+      && plain_sql_type(f.type) == "REAL" {
+      return f"`{name}.{f.name}` can't be a key: it is a `Float`, a `REAL` column, and floats that print alike can differ (use an `Int` or a `String`)"
+    }
+  }
+  None
+}
+
+/// The field SQLite gives the values of: the default key `id`, when it is
+/// an integer (or a `distinct` one).
+comptime fn generated_key(t: Type) -> Option[String] {
+  if t.clauses.any(c -> c.name == "key") {
+    return None
+  }
+  for f in t.fields {
+    if f.name == "id" && plain_sql_type(f.type) == "INTEGER" {
+      return "id"
+    }
+  }
+  None
+}
+
+impl[R] Cond[R] {
+  /// Rows meeting both.
+  fn and(self, other: Cond[R]) -> Cond[R] {
+    Cond { filter: Both { left: self.filter, right: other.filter } }
+  }
+
+  /// Rows meeting either.
+  fn either(self, other: Cond[R]) -> Cond[R] {
+    Cond { filter: Either { left: self.filter, right: other.filter } }
+  }
+
+  /// Rows not meeting it, those a comparison with `None` leaves out
+  /// included.
+  fn not(self) -> Cond[R] {
+    Cond { filter: Negated { filter: self.filter } }
+  }
+}
+
+impl[R, T: Sql] Compare[R, T] for KeyPath[R, T] {
+  fn eq(self, v: T) -> Cond[R] {
+    compared(self.name, Is, v.to_sql())
+  }
+
+  fn ne(self, v: T) -> Cond[R] {
+    compared(self.name, IsNot, v.to_sql())
+  }
+
+  fn lt(self, v: T) -> Cond[R] {
+    compared(self.name, Below, v.to_sql())
+  }
+
+  fn le(self, v: T) -> Cond[R] {
+    compared(self.name, AtMost, v.to_sql())
+  }
+
+  fn gt(self, v: T) -> Cond[R] {
+    compared(self.name, Above, v.to_sql())
+  }
+
+  fn ge(self, v: T) -> Cond[R] {
+    compared(self.name, AtLeast, v.to_sql())
+  }
+}
+
+/// Rows whose column `column` compares to `v`.
+fn compared[R](
+  column: String,
+  comparison: Comparison,
+  v: Option[SqlValue],
+) -> Cond[R] {
+  Cond { filter: Compared { column, comparison, value: v } }
+}
+
+impl[R] Query[R] {
+  /// Narrows to rows that also meet `c`.
+  fn filter(self, c: Cond[R]) -> Query[R] {
+    match self.cond {
+      Some(was) => Query { ..self, cond: Some(was.and(c)) },
+      None => Query { ..self, cond: c },
+    }
+  }
+
+  /// Orders by `col`, smallest first, after the orders given before.
+  fn order_by[T: Sql](self, col: KeyPath[R, T]) -> Query[R] {
+    Query { ..self, order: self.order + [Order { column: col.name }] }
+  }
+
+  /// Orders by `col`, largest first.
+  fn order_by_desc[T: Sql](self, col: KeyPath[R, T]) -> Query[R] {
+    Query {
+      ..self,
+      order: self.order + [Order { column: col.name, descending: true }],
+    }
+  }
+
+  /// At most `n` rows.
+  fn limit(self, n: Natural) -> Query[R] {
+    Query { ..self, limit: n }
+  }
+
+  /// The rows it selects, as a `Database` reads them.
+  fn selection(self) -> Selection {
+    Selection { filter: match self.cond {
+      Some(c) => c.filter,
+      None => None,
+    }, order: self.order, limit: self.limit }
+  }
+}
+
+impl[T] Sql for Key[T] {
+  fn to_sql(self) -> Option[SqlValue] {
+    key_of_value(self.value)
+  }
+}
+
+impl[T] Key[T] {
+  /// The values of the key's column, as a `Database` takes a key.
+  fn values(self) -> List[SqlValue]
+    ensures key_value_of(it) == self.value {
+    v := self.value.value
+    match v {
+      Int => [v],
+      String => [v],
+    }
+  }
+}

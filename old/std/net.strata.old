@@ -1,0 +1,338 @@
+// std.net: TCP connections and listeners, through the `Net` capability.
+// `main` asks for `Net`; code that talks over a connection takes a `Stream`, so tests pass a mock.
+
+from std.utf8 use encode, decode
+
+/// A connection to read from and write to: a `TcpStream`, or a mock.
+/// Reads wait for data; a cancelled task stops waiting at once.
+pub capability trait Stream {
+  /// The next line, without its `\n` or `\r\n`. At the end of the stream,
+  /// the last line if it has no `\n`, then `None`. A line longer than
+  /// `limit` bytes is `TooLong`.
+  fn read_line(mut self, limit: Natural) -> Result[Option[String], NetError]
+  /// What has arrived, at most `limit` bytes and at least one character,
+  /// waiting for it. `""` only at the end of the stream.
+  fn read_text(mut self, limit: Positive) -> Result[String, NetError]
+  /// Exactly `n` bytes, as text, waiting until they have all arrived.
+  fn read_exact(mut self, n: Natural) -> Result[String, NetError]
+  /// Up to `limit` bytes of what has arrived, at least one, waiting for
+  /// it. `[]` only at the end of the stream.
+  fn read_bytes(mut self, limit: Positive) -> Result[List[U8], NetError] {
+    encode_bytes(mut self.read_text(limit)!)
+  }
+  /// Exactly `n` bytes, waiting until they have all arrived.
+  fn read_exact_bytes(mut self, n: Natural) -> Result[List[U8], NetError] {
+    encode_bytes(mut self.read_exact(n)!)
+  }
+  /// Sends `text` whole.
+  fn write(mut self, text: String) -> Result[(), NetError]
+  /// Sends `bytes` whole.
+  fn write_bytes(mut self, bytes: List[U8]) -> Result[(), NetError] {
+    match decode(bytes.map(b -> b.to_int())) {
+      Some(text) => mut self.write(text),
+      None => NotText,
+    }
+  }
+  /// Says no more will be written: the other end reads the end of the
+  /// stream. Reading still works.
+  fn finish(mut self) -> Result[(), NetError]
+  /// Closes the connection. Later operations give `Closed`.
+  fn close(mut self)
+}
+
+/// Why a network operation failed.
+pub type NetError =
+  /// The stream ended before what was asked for arrived.
+  | Ended
+  /// The task was cancelled while it waited, by a `race` it lost or a
+  /// cancelled scope. A read gave up having consumed nothing.
+  | Cancelled
+  /// The bytes received aren't UTF-8 text (or hold a NUL). They are still
+  /// there: `read_bytes` reads them.
+  | NotText
+  /// A line longer than the limit asked for.
+  | TooLong { limit: Int }
+  /// The connection was closed, by `close`.
+  | Closed
+  /// A write or connect was cancelled half-way, so the other end may have
+  /// part of a message: the connection is unusable.
+  | Broken
+  /// The system refused: a name that doesn't resolve, a refused
+  /// connection, a port in use. The message is the system's.
+  | Failed { message: String }
+
+/// The system's network. Only the runtime makes one, for `main` and tests
+/// that ask for it.
+pub capability Net {
+  /// A connection to `host` (a name, or an address such as `127.0.0.1`) on
+  /// `port`. Looking the name up waits without seeing a cancellation.
+  fn connect(host: String, port: Port) -> Result[TcpStream, NetError] {
+    if contains(host, chr(0)) {
+      return Err(Failed { message: "the host holds a NUL character" })
+    }
+    id := std_net_connect(host, i32(port) except panic("fits in I32"))
+    if id == 0 {
+      Err(net_error())
+    } else {
+      Ok(TcpStream { id })
+    }
+  }
+
+  /// A TLS connection to `host` on `port` (`TcpStream.start_tls`).
+  fn connect_tls(host: String, port: Port) -> Result[TcpStream, NetError] {
+    conn := self.connect(host, port)!
+    match conn.start_tls(host) {
+      Ok(_) => Ok(conn),
+      Err(e) => {
+        mut c := conn
+        mut c.close()
+        Err(e)
+      },
+    }
+  }
+
+  /// Waits for connections on `host`'s address (`""`: every address) and
+  /// `port` (0: a free one the system picks; `listener.port()` says which).
+  fn listen(host: String, port: Port) -> Result[Listener, NetError] {
+    if contains(host, chr(0)) {
+      return Err(Failed { message: "the host holds a NUL character" })
+    }
+    id := std_net_listen(
+      host,
+      i32(port) except panic("fits in I32"),
+      i32(128) except panic("fits in I32"),
+    )
+    if id == 0 {
+      Err(net_error())
+    } else {
+      Ok(Listener { id })
+    }
+  }
+}
+
+/// A TCP port. 0 asks the system for a free one, when listening.
+pub type Port = Int
+  where 0 <= it && it <= 65535
+
+/// A TCP connection, made by `net.connect` or `listener.accept()`.
+/// Copies are the same connection. Close it when done.
+pub type TcpStream = { id: U64 }
+
+/// Waits for connections, made by `net.listen`. Close it when done.
+pub type Listener = { id: U64 }
+
+extern c fn std_net_connect(host: String, port: I32) -> U64
+
+extern c fn std_net_listen(host: String, port: I32, backlog: I32) -> U64
+
+/// Stops listening.
+impl Resource for Listener {
+  fn close(self) {
+    std_net_close(self.id)
+  }
+}
+
+extern c fn std_net_close(id: U64)
+
+impl Listener {
+  /// The next connection, waiting for it.
+  fn accept(self) -> Result[TcpStream, NetError] {
+    id := std_net_accept(self.id)
+    if id == 0 {
+      net_error()
+    } else {
+      TcpStream { id }
+    }
+  }
+
+  /// The port it listens on: the one the system picked for port 0.
+  fn port(self) -> Result[Port, NetError] {
+    port_of(...self)
+  }
+}
+
+extern c fn std_net_accept(listener: U64) -> U64
+
+/// The failure the last call on this thread left.
+fn net_error() -> NetError {
+  match std_net_status().to_int() {
+    1 => Ended,
+    2 => Cancelled,
+    4 => NotText,
+    5 => Closed,
+    7 => Broken,
+    _ => Failed { message: std_net_message() },
+  }
+}
+
+extern c fn std_net_status() -> I32
+
+extern c fn std_net_message() -> String
+
+fn port_of(id: U64) -> Result[Port, NetError] {
+  p := std_net_local_port(id).to_int()
+  if 0 <= p && p <= 65535 {
+    p
+  } else {
+    net_error()
+  }
+}
+
+extern c fn std_net_local_port(id: U64) -> I32
+
+impl TcpStream {
+  /// The other end's address and port, such as `127.0.0.1:52144`.
+  fn peer(self) -> Result[String, NetError] {
+    got(std_net_peer(self.id))
+  }
+
+  /// Starts TLS on this connection, as a client of `host`: the server's
+  /// certificate must be valid for that name and signed by a root the
+  /// system trusts. Reads and writes then go through TLS. Built on macOS's
+  /// Secure Transport (TLS 1.2), loaded at the first use.
+  fn start_tls(self, host: String) -> Result[(), NetError] {
+    if contains(host, chr(0)) {
+      return Failed { message: "the host holds a NUL character" }
+    }
+    if std_net_tls(self.id, host) {
+      ()
+    } else {
+      net_error()
+    }
+  }
+
+  /// This end's port.
+  fn local_port(self) -> Result[Port, NetError] {
+    port_of(...self)
+  }
+}
+
+/// `text`, if the call that gave it succeeded.
+fn got(text: String) -> Result[String, NetError] {
+  if std_net_status().to_int() == 0 {
+    text
+  } else {
+    net_error()
+  }
+}
+
+extern c fn std_net_peer(id: U64) -> String
+
+extern c fn std_net_tls(id: U64, host: String) -> Bool
+
+impl Stream for TcpStream {
+  fn read_line(mut self, limit: Natural) -> Result[Option[String], NetError] {
+    line := std_net_read_line(self.id, c_size(limit))
+    match std_net_status().to_int() {
+      0 => Ok(line),
+      1 => Ok(None),
+      6 => TooLong { limit },
+      _ => net_error(),
+    }
+  }
+
+  fn read_text(mut self, limit: Positive) -> Result[String, NetError] {
+    got(std_net_read_text(self.id, c_size(limit)))
+  }
+
+  fn read_exact(mut self, n: Natural) -> Result[String, NetError] {
+    got(std_net_read_exact(self.id, c_size(n)))
+  }
+
+  fn write(mut self, text: String) -> Result[(), NetError] {
+    if contains(text, chr(0)) {
+      return mut self.write_bytes(encode_bytes(text))
+    }
+    if std_net_write(self.id, text) {
+      ()
+    } else {
+      net_error()
+    }
+  }
+
+  fn finish(mut self) -> Result[(), NetError] {
+    if std_net_shutdown_write(self.id) {
+      ()
+    } else {
+      net_error()
+    }
+  }
+
+  fn close(mut self) {
+    std_net_close(self.id)
+  }
+
+  /// Each byte crosses from C alone: about 10 ns a byte.
+  fn read_bytes(mut self, limit: Positive) -> Result[List[U8], NetError] {
+    n := std_net_read_bytes(self.id, c_size(limit)).to_int()
+    if n < 0 {
+      return net_error()
+    }
+    mut out: List[U8] = []
+    for i in 0..n {
+      mut out.push(std_net_byte(i64(i) except panic("fits in I64")))
+    }
+    out
+  }
+
+  fn write_bytes(mut self, bytes: List[U8]) -> Result[(), NetError] {
+    std_net_clear_bytes()
+    for b in bytes {
+      std_net_push_byte(b)
+    }
+    if std_net_write_pushed(self.id) {
+      ()
+    } else {
+      net_error()
+    }
+  }
+
+  fn read_exact_bytes(mut self, n: Natural) -> Result[List[U8], NetError] {
+    got := std_net_read_exact_bytes(self.id, c_size(n)).to_int()
+    if got < 0 {
+      return net_error()
+    }
+    mut out: List[U8] = []
+    for i in 0..got {
+      mut out.push(std_net_byte(i64(i) except panic("fits in I64")))
+    }
+    out
+  }
+}
+
+extern c fn std_net_read_line(id: U64, limit: I64) -> String
+
+/// `n` as C's `int64_t`: past 2^62, 2^62 (more than any buffer holds).
+fn c_size(n: Natural) -> I64 {
+  big := 4611686018427387904
+  if n < big {
+    i64(n) except panic("fits in I64")
+  } else {
+    i64(big) except panic("fits in I64")
+  }
+}
+
+extern c fn std_net_read_text(id: U64, limit: I64) -> String
+
+extern c fn std_net_read_exact(id: U64, n: I64) -> String
+
+/// `text`'s UTF-8 bytes.
+fn encode_bytes(text: String) -> List[U8] {
+  encode(text).map(b -> b.wrap_u8())
+}
+
+extern c fn std_net_write(id: U64, text: String) -> Bool
+
+extern c fn std_net_shutdown_write(id: U64) -> Bool
+
+extern c fn std_net_read_bytes(id: U64, limit: I64) -> I64
+
+extern c fn std_net_byte(i: I64) -> U8
+
+extern c fn std_net_clear_bytes()
+
+extern c fn std_net_push_byte(b: U8)
+
+extern c fn std_net_write_pushed(id: U64) -> Bool
+
+extern c fn std_net_read_exact_bytes(id: U64, n: I64) -> I64

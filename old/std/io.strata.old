@@ -1,0 +1,153 @@
+from std.term use Stream, Paint, Output, Errors, colors_for
+
+// std.io: the console, text in and out.
+// `main` asks for a `Console`. It is the terminal under `strata run`, and the test's own output in a test.
+
+/// Text output and input: the terminal, a `Recorder`, or a mock.
+pub capability trait Console {
+  /// Writes `text` and a newline to standard output.
+  fn print(mut self, text: String)
+  /// Writes `text` to standard output, without a newline.
+  fn write(mut self, text: String)
+  /// Writes `text` and a newline to standard error.
+  fn eprint(mut self, text: String)
+  /// The next line of standard input without its line ending. `None` at the end of the input.
+  /// Bytes that aren't UTF-8 read as U+FFFD.
+  fn read_line(mut self) -> Option[String]
+  /// The rest of standard input. A recorder gives its lines, each with a newline.
+  /// An error when a read fails or the input isn't UTF-8 text.
+  fn read_all(mut self) -> Result[String, InputError] {
+    mut s := ""
+    mut going := true
+    while going {
+      match mut self.read_line() {
+        Some(l) => {
+          s = s + l + "\n"
+        },
+        None => {
+          going = false
+        },
+      }
+    }
+    s
+  }
+  /// Whether standard input is a terminal rather than a pipe or a file. False for a stand-in.
+  fn interactive(self) -> Bool {
+    false
+  }
+  /// A paint for `stream` (std.term), on when it is a terminal that shows colors. Off for a stand-in.
+  fn paint(self, stream: Stream) -> Paint {
+    Paint { on: false }
+  }
+}
+
+/// Why reading standard input failed: the system's message, or that the
+/// input isn't UTF-8 text.
+pub type InputError = { message: String }
+
+/// The process's own terminal. Only the runtime makes one, for `main`.
+pub capability Terminal {}
+
+/// A console for tests. It reads `input` line by line.
+/// `out` is standard output as written. `err` holds the lines written to
+/// standard error.
+pub type Recorder = { input: List[String], out: String, err: List[String] }
+
+/// The console of code typed at `strata repl`. Only `strata repl` makes one.
+/// Its output, standard error included in order, is shown with the line's
+/// result. `read_line` reads the REPL's next input.
+pub capability ReplConsole {}
+
+/// A recorder that reads `input` line by line.
+pub fn recorder(input: List[String]) -> Recorder {
+  Recorder { input, out: "", err: [] }
+}
+
+/// The lines of a recorder's standard output.
+pub fn printed(r: Recorder) -> List[String] {
+  lines(r.out)
+}
+
+impl Console for Terminal {
+  fn print(mut self, text: String) {
+    host_write(1, text + "\n")
+  }
+
+  fn write(mut self, text: String) {
+    host_write(1, text)
+  }
+
+  fn eprint(mut self, text: String) {
+    host_write(2, text + "\n")
+  }
+
+  fn read_line(mut self) -> Option[String] {
+    host_read_line()
+  }
+
+  fn read_all(mut self) -> Result[String, InputError] {
+    match host_read_file("/dev/stdin") {
+      Ok(text) => Ok(text),
+      Err(failure) => InputError { message: failure.1 },
+    }
+  }
+
+  fn interactive(self) -> Bool {
+    host_terminal(0)
+  }
+
+  fn paint(self, stream: Stream) -> Paint {
+    fd := match stream {
+      Output => 1,
+      Errors => 2,
+    }
+    Paint { on: colors_for(
+      host_terminal(fd),
+      host_env_var("NO_COLOR"),
+      host_env_var("FORCE_COLOR"),
+      host_env_var("TERM"),
+    ) }
+  }
+}
+
+impl Console for Recorder {
+  fn print(mut self, text: String) {
+    self.out = self.out + text + "\n"
+  }
+
+  fn write(mut self, text: String) {
+    self.out += text
+  }
+
+  fn eprint(mut self, text: String) {
+    mut self.err.push(text)
+  }
+
+  fn read_line(mut self) -> Option[String] {
+    next := get(self.input, 0)
+    self.input = drop(self.input, 1)
+    next
+  }
+}
+
+impl Console for ReplConsole {
+  fn print(mut self, text: String) {
+    host_write(1, text + "\n")
+  }
+
+  fn write(mut self, text: String) {
+    host_write(1, text)
+  }
+
+  fn eprint(mut self, text: String) {
+    host_write(2, text + "\n")
+  }
+
+  fn read_line(mut self) -> Option[String] {
+    host_read_line()
+  }
+
+  fn interactive(self) -> Bool {
+    host_terminal(0)
+  }
+}

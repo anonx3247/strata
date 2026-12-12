@@ -24,6 +24,8 @@ Module files are canonical text, the printer's one output, and they are all that
 
 ## Where it lives
 
+**Moved (2026-12-12)**: after L7 the lab's folders were deleted (tag `last-lab`) and `next/` moved to the root (`next/compiler-next` is `compiler/`, the binary `strata`); the lab's std is kept as text in `old/std/`. The rest of this section is as it was planned.
+
 - In this repository, in its own folder (`next/`, name to settle), beside the lab. Releases stay the lab's until the rebuild can replace it; then the lab's folders are deleted in one PR, and history keeps them.
 - Each PR touches the lab or `next/`, never both. `strata upgrade` and `tools/check` are scoped to one of them.
 - The rebuild's code is edited with the lab's `strata` until the rebuild compiles itself (end of L2).

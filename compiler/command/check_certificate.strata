@@ -1,0 +1,177 @@
+//! `strata check-certificate FOLDER NAME.certificate` (SPEC.md 8.8): the program in FOLDER built again with `--release`, leaving out the checks the certificate proves; its SHA-256, the compiler's version and hash and the definitions' code hashes compared with the certificate's; each proof replayed by its rung, a dependency's on that dependency's code. Each difference and each proof that does not replay is reported.
+
+use std.io.Console
+use std.fs.Files
+use std.process.Process
+use backend.build_llvm
+use backend.llvm.link.toolchain
+use bytes.sha256.sha256
+use core.build.definitions_hash
+use storage.hashes.definition_hashes
+use storage.files.{task_stack, linked_libraries}
+use verification.certificate.{
+  Certificate,
+  compiler_version,
+  decode_certificate,
+  cached_verdicts,
+  certificate_of_package,
+}
+use verification.proof_cache.CachedVerdict
+use verification.proven_checks.checks_left_out
+use command.line.{Options, load, failed, mistaken, usage, home_path}
+use command.verify.verify_packages
+
+/// The checks a build leaves out by a certificate: those its proofs prove, each definition's as `proven_checks` finds them from its verdicts.
+pub fn certified_checks(certificate: Certificate) -> Set[String] {
+  mut by_definition: Dict[String, []CachedVerdict] = Dict {}
+  for entry in cached_verdicts(certificate) {
+    longer := (by_definition.get(entry.definition) or []) + [entry]
+    mut by_definition.insert(key: entry.definition, value: longer)
+  }
+  mut left_out: Set[String] = Set {}
+  for definition in by_definition.keys() {
+    for check in checks_left_out(
+      definition,
+      found: by_definition.get(definition) or [],
+      checks_invariants: certificate.checks_invariants,
+    ) {
+      mut left_out.insert(check)
+    }
+  }
+  left_out
+}
+
+/// The differences between a certificate and what the compiler running now finds: its version and hash, the tools' versions, the definitions' code hashes, the executable's SHA-256.
+pub fn differences(
+  certificate: Certificate,
+  tools: String,
+  definitions: [][]u8,
+  executable: []u8,
+) -> []String {
+  mut found: []String = []
+  if certificate.compiler_version != compiler_version() {
+    mut found.push(
+      f"the compiler is `{compiler_version()}`, the certificate's `{certificate.compiler_version}`",
+    )
+  }
+  if certificate.compiler_hash != definitions_hash() {
+    mut found.push("the compiler's hash is not the certificate's")
+  }
+  if certificate.toolchain != tools {
+    mut found.push(
+      f"the tools are `{tools}`, the certificate's `{certificate.toolchain}`",
+    )
+  }
+  if certificate.definitions != definitions {
+    mut found.push("the definitions' code hashes are not the certificate's")
+  }
+  if certificate.executable != sha256(executable) {
+    mut found.push(
+      "the executable built again is not the one certified: its SHA-256 differs",
+    )
+  }
+  found
+}
+
+/// `strata check-certificate FOLDER NAME.certificate`: 0 when everything agrees and every proof replays, else 1.
+pub fn command(
+  options: Options,
+  cap console: Console,
+  cap disk: Files,
+  cap process: Process,
+) -> Int {
+  path := options.extras.get(0) or {
+    return mistaken(
+      messages: [
+        "strata: `check-certificate` needs FOLDER and NAME.certificate",
+        usage(),
+      ],
+      cap console,
+    )
+  }
+  bytes := disk.read_bytes(path) except problem {
+    return failed(messages: [path + ": " + problem.message], cap console)
+  }
+  certificate := decode_certificate(bytes) except problem {
+    return failed(messages: [path + ": " + problem.message], cap console)
+  }
+  loaded := load(options, cap disk, cap process) except problems {
+    return failed(
+      messages: [options.folder + f": not loaded: {problems.len()} problems"],
+      cap console,
+    )
+  }
+  match disk.make_folder(options.folder + "/.strata") {
+    Ok(_) => (),
+    Err(problem) => return failed(messages: [problem.message], cap console),
+  }
+  output := options.output or { options.folder + "/.strata/certified" }
+  runtime := options.runtime or {
+    process.variable("STRATA_RUNTIME") or home_path(
+      name: "runtime/runtime.c",
+      cap process,
+    )
+  }
+  settings := disk.read(options.folder + "/strata.toml") except ""
+  match build_llvm(
+    packages: loaded.packages,
+    runtime_path: runtime,
+    output,
+    left_out: certified_checks(certificate),
+    task_stack: task_stack(settings),
+    checks_invariants: certificate.checks_invariants,
+    libraries: linked_libraries(settings),
+    release: true,
+    cap disk,
+    cap process,
+  ) {
+    Ok(_) => (),
+    Err(_) => return failed(
+      messages: [options.folder + ": not built again"],
+      cap console,
+    ),
+  }
+  executable := disk.read_bytes(output) except problem {
+    return failed(messages: [output + ": " + problem.message], cap console)
+  }
+  found := differences(
+    certificate,
+    tools: toolchain(cap process),
+    definitions: definition_hashes(packages: loaded.packages),
+    executable,
+  )
+  for line in found {
+    console.print_error(path + ": " + line)
+  }
+  mut replays := 0
+  mut position: usize = 0
+  while position < loaded.files.len()
+    decreases loaded.files.len() - position {
+    package := loaded.files.get(position) or break
+    own := certificate_of_package(certificate, package: package.name)
+    if own.proofs.len() > 0 {
+      replays += verify_packages(
+        packages: loaded.packages.take(position + 1),
+        files: loaded.files.take(position + 1),
+        folder: package.folder,
+        arguments: [],
+        seed: 0,
+        runtime,
+        quiet: true,
+        certificate: own,
+        cap console,
+        cap disk,
+        cap process,
+      )
+    }
+    position += 1
+  }
+  if found.len() == 0 && replays == 0 {
+    console.print(
+      f"{path}: the executable built again is the one certified; {certificate.proofs.len()} proofs replay",
+    )
+    0
+  } else {
+    1
+  }
+}

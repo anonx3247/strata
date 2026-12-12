@@ -1,0 +1,398 @@
+//! Linking: a program's LLVM IR text run through the passes that are always on, then made an executable with the C runtime by `clang`.
+
+use std.fs.Files
+use std.process.Process
+use bytes.sha256.{sha256, hexadecimal}
+
+/// The passes every build runs (SPEC.md 14.5, no `-O` levels): locals in registers (SROA, `mem2reg`), one peephole pass (`instcombine`), and inlining of functions under a size limit. Everything else LLVM could do is left to suggestions.
+fn always_on_passes() -> String {
+  "function(sroa,mem2reg,instcombine<no-verify-fixpoint>),cgscc(inline)"
+}
+
+/// The tools a release build runs, by their versions: the first line of `opt --version`'s LLVM line, of `clang --version` for the `clang` beside `opt` and the system's, and the SDK's version `xcrun` gives; "?" for one that does not answer.
+pub fn toolchain(cap process: Process) -> String {
+  opt := process.variable("STRATA_OPT") or "/opt/homebrew/opt/llvm/bin/opt"
+  llvm := first_line_holding(
+    output: answer(program: opt, arguments: ["--version"], cap process),
+    word: "LLVM version",
+  )
+  release_clang := first_line_holding(
+    output: answer(
+      program: beside(program: opt, name: "clang"),
+      arguments: ["--version"],
+      cap process,
+    ),
+    word: "version",
+  )
+  system_clang := first_line_holding(
+    output: answer(program: "clang", arguments: ["--version"], cap process),
+    word: "version",
+  )
+  sdk := answer(
+    program: "xcrun",
+    arguments: ["--show-sdk-version"],
+    cap process,
+  ).trimmed()
+  f"{llvm}; {release_clang}; {system_clang}; SDK {sdk}"
+}
+
+/// What a program prints on standard output, or "?" when it fails.
+fn answer(
+  program: String,
+  arguments: []String,
+  cap process: Process,
+) -> String {
+  match process.run(program, arguments, input: "") {
+    Ok(finished) => if finished.code == 0 {
+      finished.output
+    } else {
+      "?"
+    },
+    Err(_) => "?",
+  }
+}
+
+/// The first line of `output` that holds `word`, trimmed; "?" when none does.
+fn first_line_holding(output, word: String) -> String {
+  for line in output.split("\n") {
+    if line.contains(word) {
+      return line.trimmed()
+    }
+  }
+  "?"
+}
+
+/// The size under which a function is inlined: tiny functions and the compiler's own (counts, wrappers).
+fn inline_limit() -> Int {
+  25
+}
+
+/// Compiles the LLVM modules at `llvm_paths` with the runtime's C source at `runtime_path` into the executable `output`, with frame pointers kept: the runtime reads a parked task's calls from them. Each module goes through `always_on_passes` with LLVM's `opt` (`$STRATA_OPT`, else Homebrew's), as bitcode to the `llc` beside that `opt`, which compiles it to an object (`llc_options`), the modules at the same time (`object_of`): the IR `opt` writes is of its LLVM, which the system's `clang` may not read; `clang` compiles the runtime (`runtime_object`) and links, under `linked_name` in `linking_folder`, then renamed to `output`. With `release`, the modules and the runtime are one object (`whole_program_object`) and the linker drops what nothing reaches. `task_stack` is the size in bytes of a task's stack that the program's strata.toml gives, or 0: the runtime is compiled with it as its own (SPEC.md 9.10). `libraries` are linked too, each as `-l` (SPEC.md 11.2).
+pub fn link(
+  llvm_paths: []String,
+  optimized_last: Bool = false,
+  runtime_path, output: String,
+  task_stack: Int = 0,
+  libraries: []String = [],
+  release: Bool = false,
+  cap disk: Files,
+  cap process: Process,
+) -> () ! String {
+  opt := process.variable("STRATA_OPT") or "/opt/homebrew/opt/llvm/bin/opt"
+  runtime := match runtime_object(
+    runtime_path,
+    output,
+    task_stack,
+    bitcode_with: if release {
+      beside(program: opt, name: "clang")
+    } else {
+      None
+    },
+    cap disk,
+    cap process,
+  ) {
+    Ok(made) => made,
+    Err(problem) => return problem,
+  }
+  mut objects: []String = []
+  if release {
+    problem := whole_program_object(
+      opt,
+      llvm_paths,
+      runtime,
+      output,
+      cap process,
+    )
+    if problem != "" {
+      return problem
+    }
+    mut objects.push(output + ".whole.o")
+  } else {
+    for path in llvm_paths {
+      mut objects.push(path + ".o")
+    }
+    problems: []String = scope {
+      mut handles: []Task[String] = []
+      mut at: usize = 0
+      for path in llvm_paths {
+        optimized := optimized_last && at + 1 == llvm_paths.len()
+        mut handles.push(
+          spawn object_of(opt, llvm_path: path, optimized, cap process),
+        )
+        at += 1
+      }
+      await handles
+    }
+    for problem in problems {
+      if problem != "" {
+        return problem
+      }
+    }
+    mut objects.push(runtime)
+  }
+  linking := linking_folder(output)
+  match disk.make_folder(linking) {
+    Ok(_) => (),
+    Err(_) => (),
+  }
+  linked := linking + "/" + linked_name()
+  match process.run(
+    program: "clang",
+    arguments: ["-o", linked]
+      + objects
+      + ["-lpthread"]
+      + ["-l" + library for library in libraries]
+      + if release {
+        ["-Wl,-dead_strip"]
+      } else {
+        []
+      },
+    input: "",
+  ) {
+    Ok(finished) => if finished.code != 0 {
+      return "clang: " + finished.errors
+    } else {},
+    Err(problem) => return "clang: " + problem.message,
+  }
+  match disk.rename(from: linked, to: output) {
+    Ok(_) => (),
+    Err(problem) => return output + ": " + problem.message,
+  }
+  match disk.remove(linking) {
+    Ok(_) => (),
+    Err(_) => (),
+  }
+}
+
+/// The name every executable is linked under, then renamed from: the linker writes it into the executable's signature, and a build's bytes depend only on its code and the compiler (SPEC.md 8.8).
+fn linked_name() -> String {
+  "program"
+}
+
+/// The folder beside `output` an executable is linked in.
+fn linking_folder(_output: String) -> String {
+  _output + ".linking"
+}
+
+/// The passes of a release build over the whole program, the runtime in it (SPEC.md 14.5, link-time optimisation): `always_on_passes`, then the unused dropped. No symbol is made internal: the runtime names a call by its routine's symbol (`dladdr`), which sees only global ones.
+fn whole_program_passes() -> String {
+  always_on_passes() + ",globaldce"
+}
+
+/// A release build's one object, `output.whole.o`: the LLVM modules at `llvm_paths` and the runtime's bitcode at `runtime` joined by the `llvm-link` beside `opt`, through `whole_program_passes`, compiled by `llc` as `object_of` does; a problem, or "".
+fn whole_program_object(
+  opt: String,
+  llvm_paths: []String,
+  runtime, output: String,
+  cap process: Process,
+) -> String {
+  joined := output + ".whole.bc"
+  passed := output + ".whole.passed.bc"
+  steps := [
+    [beside(program: opt, name: "llvm-link")]
+      + llvm_paths
+      + [runtime, "-o", joined],
+    [
+      opt,
+      "-passes=" + whole_program_passes(),
+      f"-inline-threshold={inline_limit()}",
+      "-o",
+      passed,
+      joined,
+    ],
+    [beside(program: opt, name: "llc")]
+      + llc_options()
+      + ["-o", output + ".whole.o", passed],
+  ]
+  for step in steps {
+    program := step.first() or ""
+    match process.run(program, arguments: step.drop(1), input: "") {
+      Ok(finished) => if finished.code != 0 {
+        return program + ": " + finished.errors
+      } else {},
+      Err(problem) => return program + ": " + problem.message,
+    }
+  }
+  ""
+}
+
+/// `llc_options` with code generation optimizing (`-O2`), for the part that holds core's page allocator alone (which `opt` also runs through its `default<O2>` passes): every block of a program goes through it.
+fn optimized_llc_options() -> []String {
+  ["-O2", "--frame-pointer=all", "--relocation-model=pic", "-filetype=obj"]
+}
+
+/// What `llc` is given for every object but the allocator's (`optimized_llc_options`): code generation at `-O1` (its register allocator and machine passes) with LLVM's fast instruction selector, frame pointers kept, position-independent code, an object file.
+fn llc_options() -> []String {
+  [
+    "-O1",
+    "-global-isel=0",
+    "-fast-isel",
+    "--frame-pointer=all",
+    "--relocation-model=pic",
+    "-filetype=obj",
+  ]
+}
+
+/// The LLVM module at `llvm_path` through `always_on_passes` with `opt` (`default<O2>` when `optimized`), as `llvm_path.bc`, then compiled by the `llc` beside `opt` to the object `llvm_path.o` with `llc_options` (`optimized_llc_options` when `optimized`); a problem, or "".
+fn object_of(
+  opt, llvm_path: String,
+  optimized: Bool = false,
+  cap process: Process,
+) -> String {
+  passed := llvm_path + ".bc"
+  match process.run(
+    program: opt,
+    arguments: [
+      "-passes="
+        + if optimized {
+          "default<O2>"
+        } else {
+          always_on_passes()
+        },
+      f"-inline-threshold={inline_limit()}",
+      "-o",
+      passed,
+      llvm_path,
+    ],
+    input: "",
+  ) {
+    Ok(finished) => if finished.code != 0 {
+      return "opt: " + finished.errors
+    },
+    Err(problem) => return "opt: " + problem.message,
+  }
+  match process.run(
+    program: beside(program: opt, name: "llc"),
+    arguments: if optimized {
+      optimized_llc_options()
+    } else {
+      llc_options()
+    }
+      + ["-o", llvm_path + ".o", passed],
+    input: "",
+  ) {
+    Ok(finished) => if finished.code != 0 {
+      "llc: " + finished.errors
+    } else {
+      ""
+    },
+    Err(problem) => "llc: " + problem.message,
+  }
+}
+
+/// The program `name` in the folder of the program `program`, or `name` alone when `program` names no folder.
+fn beside(program, name: String) -> String {
+  parts := program.split("/")
+  if parts.len() < 2 {
+    return name
+  }
+  folder: []String = parts.take(parts.len().to_int() - 1)
+  join(parts: folder, separator: "/") + "/" + name
+}
+
+/// A path the system runs as a program: one with no `/` is in this folder.
+pub fn program_path(_output: String) -> String {
+  if _output.contains("/") {
+    _output
+  } else {
+    "./" + _output
+  }
+}
+
+/// The bytes the runtime is compiled from: the file `runtime_path`, then every other `.c` and `.h` file of its folder (those it includes), in the order of their names.
+fn runtime_sources(runtime_path: String, cap disk: Files) -> []u8 ! String {
+  mut source := disk.read_bytes(runtime_path) except problem {
+    return "clang: " + problem.message
+  }
+  parts := runtime_path.split("/")
+  mut folder_parts: []String = []
+  for at in 0..parts.len() {
+    if at + 1 < parts.len() {
+      mut folder_parts.push(parts.get(at) or "")
+    }
+  }
+  folder := if folder_parts.len() == 0 {
+    "."
+  } else {
+    join(parts: folder_parts, separator: "/")
+  }
+  for name in (disk.list(folder) except []).sorted() {
+    path := folder + "/" + name
+    if (name.ends_with(".c") || name.ends_with(".h")) && path != runtime_path {
+      source += disk.read_bytes(path) except problem {
+        return "clang: " + problem.message
+      }
+    }
+  }
+  source
+}
+
+/// The runtime compiled to an object by `clang`, or to bitcode by the clang `bitcode_with` names (a release build's, with the SDK `xcrun` names), from the cache folder `$HOME/.cache/strata-runtime` when it holds one for the same sources (`runtime_sources`) and flags, else compiled there (or beside `output` with no `HOME`). An object is written under a name of its own, then renamed into place, so that builds at the same time never read one half written.
+fn runtime_object(
+  runtime_path, output: String,
+  task_stack: Int,
+  bitcode_with: String?,
+  cap disk: Files,
+  cap process: Process,
+) -> String ! String {
+  compiler := bitcode_with or "clang"
+  mut arguments := ["-c", "-O1", "-fno-omit-frame-pointer"]
+  if task_stack > 0 {
+    mut arguments.push(f"-DSTRATA_TASK_STACK={task_stack}")
+  }
+  if bitcode_with is Some(_) {
+    sdk := match process.run(
+      program: "xcrun",
+      arguments: ["--show-sdk-path"],
+      input: "",
+    ) {
+      Ok(finished) => finished.output.trimmed(),
+      Err(problem) => return Err("xcrun: " + problem.message),
+    }
+    mut arguments.push("-emit-llvm")
+    mut arguments.push("-isysroot")
+    mut arguments.push(sdk)
+  }
+  extension := if bitcode_with is Some(_) {
+    ".bc"
+  } else {
+    ".o"
+  }
+  source := runtime_sources(runtime_path, cap disk)!
+  folder := match process.variable("HOME") {
+    Some(home) => home + "/.cache/strata-runtime",
+    None => "",
+  }
+  cached := if folder == "" {
+    output + ".runtime" + extension
+  } else {
+    key := sha256(
+      source + join(parts: [compiler] + arguments, separator: " ").bytes(),
+    )
+    folder + "/" + hexadecimal(key.take(16)) + extension
+  }
+  if folder != "" && disk.exists(cached) {
+    return Ok(cached)
+  }
+  if folder != "" {
+    match disk.make_folder(folder) {
+      Ok(_) => (),
+      Err(problem) => return Err("clang: " + problem.message),
+    }
+  }
+  partial := cached + "." + hexadecimal(sha256(output.bytes()).take(8))
+  match process.run(
+    program: compiler,
+    arguments: arguments + ["-o", partial, runtime_path],
+    input: "",
+  ) {
+    Ok(finished) => if finished.code != 0 {
+      return Err("clang: " + finished.errors)
+    },
+    Err(problem) => return Err("clang: " + problem.message),
+  }
+  match disk.rename(from: partial, to: cached) {
+    Ok(_) => Ok(cached),
+    Err(problem) => Err("clang: " + problem.message),
+  }
+}

@@ -1,0 +1,2322 @@
+// std.toml: TOML 1.1 text (https://toml.io/en/v1.1.0) read into values and written from them, and `derive Toml` for records and sum types.
+// `parse` checks every rule of TOML 1.1. Not supported: `inf` and `nan`, since a Strata `Float` is finite.
+
+from std.typing use Record, Union, Atom, Field, Type, compile_error, setting
+
+from std.json use UnknownKeys, Ignore, Reject
+
+/// The text being read and where.
+type Parser = { src: String, at: Int }
+
+// ---------------- tables ----------------
+
+/// A table being read. Values, inline tables and arrays are leaves: closed.
+type Node =
+  | Leaf(TomlValue)
+  | Branch { kind: Kind, items: List[(String, Node)] }
+  | Tables(List[List[(String, Node)]])
+
+/// A TOML value. A float is a `Real`, read exactly (`0.1` is one tenth)
+/// and written back with the shortest exact digits.
+pub type TomlValue =
+  | Text(String)
+  | Integer(Int)
+  | Number(Real)
+  | Boolean(Bool)
+  | Moment(DateTime)
+  | Array(List[TomlValue])
+  | Table(List[(String, TomlValue)])
+
+/// TOML's four kinds of date and time: an offset date-time has all three
+/// parts, a local date-time no offset, a local date only the date, a local
+/// time only the time.
+pub type DateTime = {
+  date: Option[Date],
+  time: Option[Time],
+  offset: Option[Offset],
+}
+
+/// A date: `1979-05-27`.
+pub type Date = { year: Int, month: Int, day: Int }
+
+/// A time of day: `07:32:00.999`. Seconds may be left out: `07:32`.
+pub type Time = { hour: Int, minute: Int, second: Int, nanosecond: Int }
+
+/// A time's offset from UTC: `Z`, or `+01:30` (90 minutes).
+pub type Offset =
+  | Utc
+  | Minutes(Int)
+
+/// How a table came to be:
+/// - made for a header's path (`[a.b]` makes `a`). A header may still define
+/// it.
+/// - defined by a header
+/// - made by dotted keys (`a.b = 1` makes `a`). No header may define it.
+type Kind =
+  | Implicit
+  | Header
+  | Dotted
+
+// ---------------- derived `Toml` ----------------
+
+/// A record or a sum type read from TOML and written to it. The TOML is what
+/// a person writes in a configuration file:
+/// - A record is a table of its fields. A field left out takes its default.
+/// An `Option` field is left out for `None`, since TOML has no null, so
+/// `Option` is only for fields.
+/// - A union member that is a record, an atom or tuple-shaped is a table
+/// whose `type` names it, with its fields: `{ type = "Circle", r = 2 }`. One
+/// positional field is `value`.
+/// - An atom may also be the bare string `"Dot"`. A union whose members are
+/// all atoms is just the string.
+/// - Any other member is read as the first one the TOML fits.
+/// - `Int` is a 64-bit integer, and writing a larger one is an error. `Float`
+/// is a float, or an integer when reading.
+/// - `List[T]` and tuples are arrays. `Dict[String, V]` is a table. A
+/// `distinct` type is its underlying value. `Date`, `Time` and `DateTime` are
+/// TOML's dates and times.
+/// - Keys a record doesn't have are ignored, unless `unknown_keys = "error"`
+/// is set under `[toml]`. `from_toml_with` chooses for one call.
+/// - Members whose TOML overlaps (`Int | Float`, two lists, two members named
+/// alike) are an error at the `derive`.
+/// The methods are named for TOML, so a type may derive `Json` too.
+pub derivable(Record | Union) trait Toml {
+  /// The value as TOML.
+  fn to_toml(self) -> Result[TomlValue, String] {
+    self.to_toml_at("")
+  }
+  /// The value as a TOML document. Only a table, such as a record's, is one.
+  fn write_toml(self) -> Result[String, String] {
+    match self.to_toml_at("")! {
+      Table(fs) => Ok(stringify(fs)),
+      v => Err(f"a TOML document is a table, not {inline(v)}"),
+    }
+  }
+  /// `path` says where the value is, for messages. `""` at the top.
+  derived fn to_toml_at(self, path: String) -> Result[TomlValue, String] {
+    match comptime Self {
+      Record => {
+        mut fs := []
+        comptime for f in Self.fields {
+          check_field(f, comptime Self.name or "")
+          fs = field_into(f, f.of(self), fs, path)!
+        }
+        Table(fs)
+      },
+      Choice => match self {
+        m => Text(comptime m.name or "") for m in Self.members,
+      },
+      Union => {
+        check_union(comptime Self.members, comptime Self.written)
+        match self {
+          m => match comptime m {
+            Tuple[a, b] | Tuple[a, b, c] => encode_as(m, self, "", path),
+            Record | Atom | std.typing.Tuple => {
+              mut fs := [("type", Text(comptime m.name or ""))]
+              match comptime m {
+                Record => {
+                  comptime for f in m.fields {
+                    check_field(f, comptime m.name or "")
+                    fs = field_into(f, f.of(self), fs, path)!
+                  }
+                },
+                std.typing.Tuple => {
+                  check_elements(
+                    comptime len(m.elements),
+                    comptime m.name or "",
+                  )
+                  comptime for e in m.elements {
+                    mut fs.push(
+                      (
+                        "value",
+                        encode_as(e, self.0, ".value", path)!,
+                      ),
+                    )
+                  }
+                },
+                _ => (),
+              }
+              Table(fs)
+            },
+            _ => encode_as(m, self, "", path),
+          } for m in Self.members,
+        }
+      },
+    }
+  }
+  /// Every refinement checked. `path` says where the value is, for messages. `""` at the top.
+  derived fn from_toml_at(
+    v: TomlValue,
+    path: String,
+    keys: UnknownKeys,
+  ) -> Result[Self, String] {
+    match comptime Self {
+      Record => {
+        fs := table_of(v, path, comptime Self.name or "")!
+        known_keys(
+          fs,
+          comptime Self.fields.map(f -> f.name),
+          path,
+          keys,
+        )!
+        Self.try_make(f -> field_from(f, fs, path, keys))
+      },
+      Choice => {
+        name := match v {
+          Text(s) => s,
+          Table(fs) => tag_of(fs, path)!,
+          _ => return at_path(
+            path,
+            f"expected one of {comptime join(Self.members.map(m -> m.name or ""), ", ")}, got {inline(v)}",
+          ),
+        }
+        comptime for m in Self.members {
+          if name == m.name or "" {
+            return Ok(m.make())
+          }
+        }
+        at_path(
+          path,
+          f"`{name}` is not one of {comptime join(Self.members.map(m -> m.name or ""), ", ")}",
+        )
+      },
+      Union => {
+        check_union(comptime Self.members, comptime Self.written)
+        // the name a tagged member is read by: a table's "type", or a bare string (an atom)
+        mut fs := []
+        mut name := ""
+        match v {
+          Text(s) => {
+            name = s
+          },
+          Table(t) => {
+            fs = t
+            if comptime len(untagged(Self.members)) == 0 {
+              name = tag_of(t, path)!
+            } else {
+              name = match key_of(t, "type") {
+                Some(Text(n)) => n,
+                _ => "",
+              }
+            }
+          },
+          _ => if comptime len(untagged(Self.members)) == 0 {
+            return at_path(
+              path,
+              f"expected a table with a \"type\" ({comptime join(Self.members.map(m -> m.name or ""), ", ")}), got {inline(v)}",
+            )
+          },
+        }
+        comptime for m in Self.members {
+          match comptime m {
+            Tuple[a, b] | Tuple[a, b, c] => if fits(m, v) {
+              return Ok(decode_as(m, v, path, keys)!)
+            },
+            Atom => if name == m.name or "" {
+              known_keys(fs, [], path, keys)!
+              return Ok(m.make())
+            },
+            Record => if name == m.name or "" {
+              if v is Text {
+                return Err(at_path(
+                  path,
+                  f"`{name}` has fields: expected a table",
+                ))
+              }
+              known_keys(
+                fs,
+                comptime m.fields.map(f -> f.name),
+                path,
+                keys,
+              )!
+              return m.try_make(f -> field_from(f, fs, path, keys))
+            },
+            std.typing.Tuple => if name == m.name or "" {
+              if v is Text {
+                return Err(at_path(
+                  path,
+                  f"`{name}` has fields: expected a table",
+                ))
+              }
+              check_elements(
+                comptime len(m.elements),
+                comptime m.name or "",
+              )
+              known_keys(fs, ["value"], path, keys)!
+              return m.try_make((i, e) -> value_from(e, fs, path, keys))
+            },
+            _ => if fits(m, v) {
+              return Ok(decode_as(m, v, path, keys)!)
+            },
+          }
+        }
+        if comptime len(untagged(Self.members)) == 0 {
+          at_path(
+            path,
+            f"`{name}` is not one of {comptime join(Self.members.map(m -> m.name or ""), ", ")}",
+          )
+        } else {
+          at_path(
+            path,
+            f"expected {comptime join(Self.members.map(m -> m.written), " or ")}, got {inline(v)}",
+          )
+        }
+      },
+    }
+  }
+  /// A value read from TOML, every refinement checked.
+  fn from_toml(v: TomlValue) -> Result[Self, String] {
+    Self.from_toml_at(v, "", default_keys())
+  }
+  /// `from_toml`, with what to do with keys a record doesn't have.
+  fn from_toml_with(v: TomlValue, keys: UnknownKeys) -> Result[Self, String] {
+    Self.from_toml_at(v, "", keys)
+  }
+  /// A value read from a TOML document: `Config.read_toml(text)`.
+  fn read_toml(text: String) -> Result[Self, String] {
+    Self.from_toml_at(Table(parse(text)!), "", default_keys())
+  }
+}
+
+/// The value at a path of keys in a table: `lookup(doc, ["server", "port"])`.
+pub fn lookup(
+  table: List[(String, TomlValue)],
+  path: List[String],
+) -> Option[TomlValue] {
+  k := get(path, 0) or ""
+  if len(path) == 0 {
+    return None
+  }
+  for f in table {
+    if f.0 == k {
+      if len(path) == 1 {
+        return f.1
+      }
+      return match f.1 {
+        Table(fs) => lookup(fs, drop(path, 1)),
+        _ => None,
+      }
+    }
+  }
+  None
+}
+
+// ---------------- writing ----------------
+
+/// A table as a TOML document.
+/// Its values come first, then a `[header]` section for each table in it, and
+/// a `[[header]]` for each table of each array of tables.
+/// A table inside an array of other values is written inline.
+pub fn stringify(table: List[(String, TomlValue)]) -> String {
+  section(table, [])
+}
+
+fn section(table: List[(String, TomlValue)], path: List[String]) -> String {
+  mut out := ""
+  for f in table {
+    if !is_section(f.1) {
+      out += key_name(f.0) + " = " + inline(f.1) + "\n"
+    }
+  }
+  for f in table {
+    p := path + [f.0]
+    match f.1 {
+      Table(fs) => {
+        out += "\n[" + key_text(p, len(p)) + "]\n" + section(fs, p)
+      },
+      Array(xs) => if is_section(f.1) {
+        for x in xs {
+          match x {
+            Table(fs) => {
+              out += "\n[[" + key_text(p, len(p)) + "]]\n" + section(fs, p)
+            },
+            _ => (),
+          }
+        }
+      },
+      _ => (),
+    }
+  }
+  out
+}
+
+/// A table, or an array of at least one table, written as sections.
+fn is_section(v: TomlValue) -> Bool {
+  match v {
+    Table(_) => true,
+    Array(xs) => len(xs) > 0 && xs.all(x -> x is Table),
+    _ => false,
+  }
+}
+
+/// A key, bare if it can be.
+fn key_name(k: String) -> String {
+  mut bare := k != ""
+  for b in k.bytes() {
+    if !is_bare(b) {
+      bare = false
+    }
+  }
+  if bare {
+    k
+  } else {
+    quote(k)
+  }
+}
+
+/// A character of a bare key: `A-Z a-z 0-9 _ -`.
+fn is_bare(c: Int) -> Bool {
+  is_digit_byte(c)
+    || 65 <= c && c <= 90
+    || 97 <= c && c <= 122
+    || c == 95
+    || c == 45
+}
+
+fn is_digit_byte(c: Int) -> Bool {
+  48 <= c && c <= 57
+}
+
+/// A string as a TOML basic string.
+pub fn quote(s: String) -> String {
+  // everything escaped is ASCII, so the rest is copied a run at a time
+  mut out := "\""
+  mut run := 0
+  mut i := 0
+  n := byte_len(s)
+  while i < n
+    invariant i <= n
+    invariant i >= 0
+    invariant i >= run
+    invariant run >= 0
+    invariant run <= i {
+    b := byte_at(s, i)
+    e := if b == 34 {
+      "\\\""
+    } else if b == 92 {
+      "\\\\"
+    } else if b == 10 {
+      "\\n"
+    } else if b == 9 {
+      "\\t"
+    } else if b < 32 || b == 127 {
+      "\\u00" + hex2(b)
+    } else {
+      ""
+    }
+    if e != "" {
+      out += byte_slice(s, run, i) + e
+      run = i + 1
+    }
+    i += 1
+  }
+  out + byte_slice(s, run, n) + "\""
+}
+
+fn hex2(n: Int) -> String {
+  hex_digit(n / 16 % 16) + hex_digit(n % 16)
+}
+
+fn hex_digit(n: Int) -> String {
+  byte_slice("0123456789ABCDEF", n, n + 1)
+}
+
+/// A value on one line.
+fn inline(v: TomlValue) -> String {
+  match v {
+    Text(s) => quote(s),
+    Integer(n) => f"{n}",
+    Number(x) => float_text(x),
+    Boolean(b) => if b {
+      "true"
+    } else {
+      "false"
+    },
+    Moment(d) => date_time_text(d),
+    Array(xs) => "[" + join(xs.map(x -> inline(x)), ", ") + "]",
+    Table(fs) => if len(fs) == 0 {
+      "{}"
+    } else {
+      "{ "
+        + join(fs.map(f -> key_name(f.0) + " = " + inline(f.1)), ", ")
+        + " }"
+    },
+  }
+}
+
+/// Always with a `.` or an exponent.
+fn float_text(x: Real) -> String {
+  t := x.number_text()
+  if contains(t, ".") || contains(t, "e") || contains(t, "E") {
+    t
+  } else {
+    t + ".0"
+  }
+}
+
+/// RFC 3339 text: `1979-05-27T07:32:00.5-07:00`.
+fn date_time_text(d: DateTime) -> String {
+  mut out := ""
+  match d.date {
+    Some(day) => {
+      out += pad(day.year, 4)
+        + "-"
+        + pad(day.month, 2)
+        + "-"
+        + pad(day.day, 2)
+    },
+    None => (),
+  }
+  match d.time {
+    Some(t) => {
+      if d.date != None {
+        out += "T"
+      }
+      out += pad(t.hour, 2)
+        + ":"
+        + pad(t.minute, 2)
+        + ":"
+        + pad(t.second, 2)
+      if t.nanosecond > 0 {
+        mut frac := pad(t.nanosecond, 9)
+        while ends_with(frac, "0") {
+          frac = byte_slice(frac, 0, byte_len(frac) - 1)
+        }
+        out += "." + frac
+      }
+    },
+    None => (),
+  }
+  match d.offset {
+    Some(Utc) => {
+      out += "Z"
+    },
+    Some(Minutes(m)) => {
+      a := if m < 0 {
+        -m
+      } else {
+        m
+      }
+      out += if m < 0 {
+        "-"
+      } else {
+        "+"
+      }
+      out += pad(a / 60, 2) + ":" + pad(a % 60, 2)
+    },
+    None => (),
+  }
+  out
+}
+
+/// `n` with leading zeros, to `width` digits.
+fn pad(n: Int, width: Int) -> String {
+  mut t := f"{n}"
+  while byte_len(t) < width {
+    t = "0" + t
+  }
+  t
+}
+
+/// A key path as written: `a."b c"`.
+fn key_text(path: List[String], n: Int) -> String {
+  join(take(path, n).map(k -> key_name(k)), ".")
+}
+
+/// The package's `[toml] unknown_keys` setting, else `Ignore`.
+fn default_keys() -> UnknownKeys {
+  if setting("toml.unknown_keys") == Some("error") {
+    Reject
+  } else {
+    Ignore
+  }
+}
+
+// The built-in types, and TOML's dates and times, are TOML too, so `fn save[T: Toml](x: T)` takes a list.
+
+impl Toml for Int {
+  fn to_toml_at(self, path: String) -> Result[TomlValue, String] {
+    checked_integer(self, path)
+  }
+
+  fn from_toml_at(
+    v: TomlValue,
+    path: String,
+    keys: UnknownKeys,
+  ) -> Result[Self, String] {
+    match v {
+      Integer(n) => n,
+      _ => at_path(path, f"expected an integer, got {inline(v)}"),
+    }
+  }
+}
+
+/// An error past 64 bits.
+fn checked_integer(n: Int, path: String) -> Result[TomlValue, String] {
+  if -9223372036854775808 <= n && n <= 9223372036854775807 {
+    Integer(n)
+  } else {
+    at_path(path, f"{n} is beyond 64 bits, TOML's integers")
+  }
+}
+
+/// Prefixes `message` with `path`.
+fn at_path(path: String, message: String) -> String {
+  if path == "" {
+    message
+  } else if starts_with(path, ".") {
+    f"{byte_slice(path, 1, byte_len(path))}: {message}"
+  } else {
+    f"{path}: {message}"
+  }
+}
+
+impl Toml for Float {
+  fn to_toml_at(self, path: String) -> Result[TomlValue, String] {
+    Number(Real.from_float(self))
+  }
+
+  fn from_toml_at(
+    v: TomlValue,
+    path: String,
+    keys: UnknownKeys,
+  ) -> Result[Self, String] {
+    match v {
+      Number(r) => match r.to_float() {
+        Some(x) => Ok(x),
+        None => Err(
+          at_path(path, f"{r.number_text()} is too large for a Float"),
+        ),
+      },
+      // TOML's integers are 64-bit, and a Float holds any of them
+      Integer(n) => if -9223372036854775808 <= n && n <= 9223372036854775807 {
+        Ok(f64(n) except panic("fits in Float"))
+      } else {
+        at_path(path, f"{n} is too large for a Float")
+      },
+      _ => at_path(path, f"expected a number, got {inline(v)}"),
+    }
+  }
+}
+
+impl Toml for Bool {
+  fn to_toml_at(self, path: String) -> Result[TomlValue, String] {
+    Boolean(self)
+  }
+
+  fn from_toml_at(
+    v: TomlValue,
+    path: String,
+    keys: UnknownKeys,
+  ) -> Result[Self, String] {
+    match v {
+      Boolean(b) => b,
+      _ => at_path(path, f"expected true or false, got {inline(v)}"),
+    }
+  }
+}
+
+impl Toml for String {
+  fn to_toml_at(self, path: String) -> Result[TomlValue, String] {
+    Text(self)
+  }
+
+  fn from_toml_at(
+    v: TomlValue,
+    path: String,
+    keys: UnknownKeys,
+  ) -> Result[Self, String] {
+    match v {
+      Text(s) => Ok(s),
+      _ => Err(at_path(path, f"expected a string, got {inline(v)}")),
+    }
+  }
+}
+
+impl Toml for DateTime {
+  fn to_toml_at(self, path: String) -> Result[TomlValue, String] {
+    Moment(self)
+  }
+
+  fn from_toml_at(
+    v: TomlValue,
+    path: String,
+    keys: UnknownKeys,
+  ) -> Result[Self, String] {
+    match v {
+      Moment(d) => d,
+      _ => at_path(path, f"expected a date or a time, got {inline(v)}"),
+    }
+  }
+}
+
+impl Toml for Date {
+  fn to_toml_at(self, path: String) -> Result[TomlValue, String] {
+    Moment(DateTime { date: self, time: None, offset: None })
+  }
+
+  fn from_toml_at(
+    v: TomlValue,
+    path: String,
+    keys: UnknownKeys,
+  ) -> Result[Self, String] {
+    match v {
+      Moment(d) => if d.time == None {
+        match d.date {
+          Some(x) => return x,
+          None => (),
+        }
+      },
+      _ => (),
+    }
+    at_path(path, f"expected a date (1979-05-27), got {inline(v)}")
+  }
+}
+
+impl Toml for Time {
+  fn to_toml_at(self, path: String) -> Result[TomlValue, String] {
+    Moment(DateTime { date: None, time: self, offset: None })
+  }
+
+  fn from_toml_at(
+    v: TomlValue,
+    path: String,
+    keys: UnknownKeys,
+  ) -> Result[Self, String] {
+    match v {
+      Moment(d) => if d.date == None {
+        match d.time {
+          Some(x) => return x,
+          None => (),
+        }
+      },
+      _ => (),
+    }
+    at_path(
+      path,
+      f"expected a time of day (07:32:00), got {inline(v)}",
+    )
+  }
+}
+
+impl[T: Toml] Toml for List[T] {
+  fn to_toml_at(self, path: String) -> Result[TomlValue, String] {
+    mut out := []
+    mut i := 0
+    for x in self {
+      mut out.push(x.to_toml_at(f"{path}[{i}]")!)
+      i += 1
+    }
+    Array(out)
+  }
+
+  fn from_toml_at(
+    v: TomlValue,
+    path: String,
+    keys: UnknownKeys,
+  ) -> Result[Self, String] {
+    match v {
+      Array(vs) => {
+        mut out := []
+        mut i := 0
+        for x in vs {
+          at_i := f"{path}[{i}]"
+          e := T.from_toml_at(x, at_i, keys)!
+          // a refined `T` (`List[Port]`): its refinements too
+          match T.check(e) {
+            Ok(_) => (),
+            Err(m) => return at_path(at_i, m),
+          }
+          mut out.push(e)
+          i += 1
+        }
+        match Self.check(out) {
+          Ok(_) => out,
+          Err(m) => at_path(path, m),
+        }
+      },
+      _ => at_path(path, f"expected an array, got {inline(v)}"),
+    }
+  }
+}
+
+impl[V: Toml] Toml for Dict[String, V] {
+  fn to_toml_at(self, path: String) -> Result[TomlValue, String] {
+    mut out := []
+    for p in items(self) {
+      mut out.push((p.0, p.1.to_toml_at(f"{path}.{p.0}")!))
+    }
+    Table(out)
+  }
+
+  fn from_toml_at(
+    v: TomlValue,
+    path: String,
+    keys: UnknownKeys,
+  ) -> Result[Self, String] {
+    match v {
+      Table(fs) => {
+        mut out := []
+        for p in fs {
+          at_k := f"{path}.{p.0}"
+          e := V.from_toml_at(p.1, at_k, keys)!
+          match V.check(e) {
+            Ok(_) => (),
+            Err(m) => return at_path(at_k, m),
+          }
+          mut out.push((p.0, e))
+        }
+        d := dict(out)
+        match Self.check(d) {
+          Ok(_) => d,
+          Err(m) => at_path(path, m),
+        }
+      },
+      _ => at_path(path, f"expected a table, got {inline(v)}"),
+    }
+  }
+}
+
+fn check_field(comptime f: Field, comptime owner: String) {
+  if comptime f.name == "type" {
+    compile_error(
+      f"`{owner}.type`: a field named `type` can't be written to TOML, where \"type\" names the type",
+    )
+  }
+}
+
+fn check_elements(comptime n: Int, comptime variant: String) {
+  if comptime n > 1 {
+    compile_error(
+      f"`{variant}` has several positional fields: name them (`{variant} {{ .. }}`) to write it to TOML",
+    )
+  }
+}
+
+/// An `Option` field that is `None` is left out, since TOML has no null.
+fn field_into(
+  comptime f: Field,
+  x: f.type,
+  fs: List[(String, TomlValue)],
+  path: String,
+) -> Result[List[(String, TomlValue)], String] {
+  match comptime f.type {
+    Option[Option[y]] => compile_error(
+      f"`{comptime f.name}: {comptime f.type.written}` can't be TOML: `None` and `Some(None)` would both be left out",
+    ),
+    Option[y] => match x {
+      Some(v) => fs
+        + [(
+          comptime f.name,
+          encode_as(y, v, comptime "." + f.name, path)!,
+        )],
+      None => fs,
+    },
+    _ => fs
+      + [(
+        comptime f.name,
+        encode_as(f.type, x, comptime "." + f.name, path)!,
+      )],
+  }
+}
+
+/// A value of type `t` as TOML.
+fn encode_as(
+  comptime t: Type,
+  x: t,
+  step: String,
+  outer: String,
+) -> Result[TomlValue, String] {
+  path := outer + step
+  match comptime t {
+    Int => checked_integer(x, path),
+    Float => Number(Real.from_float(x)),
+    // a `Real`: as its `impl Toml` writes it, or refused at compile time
+    Real => if comptime setting("toml.reals") == Some("proven") {
+      compile_error(
+        f"`{comptime t.written}` can't be TOML with `reals = \"proven\"` under `[toml]`: only a `Float` is. Make the field a `Float`, converting with `to_float()` where the value is built",
+      )
+    } else {
+      x.to_toml_at(path)
+    },
+    Bool => Boolean(x),
+    String => Text(x),
+    Option[y] => compile_error(
+      f"`{comptime t.written}` can't be TOML here: TOML has no null, so only a field can be optional",
+    ),
+    List[y] => {
+      mut out := []
+      mut i := 0
+      for e in x {
+        mut out.push(encode_as(y, e, f"[{i}]", path)!)
+        i += 1
+      }
+      Array(out)
+    },
+    Dict[String, y] => {
+      mut out := []
+      for p in items(x) {
+        mut out.push((p.0, encode_as(y, p.1, "." + p.0, path)!))
+      }
+      Table(out)
+    },
+    Tuple[a, b] => Array([
+      encode_as(a, x.0, "[0]", path)!,
+      encode_as(b, x.1, "[1]", path)!,
+    ]),
+    Tuple[a, b, c] => Array([
+      encode_as(a, x.0, "[0]", path)!,
+      encode_as(b, x.1, "[1]", path)!,
+      encode_as(c, x.2, "[2]", path)!,
+    ]),
+    Distinct[y] => encode_as(y, x.value, "", path),
+    // a union written out (`Int | String`): its member's. A named one: its own `Toml`.
+    Union => if comptime t.name == None {
+      check_union(comptime t.members, comptime t.written)
+      match x {
+        m => tag_record(m, encode_as(m, x, "", path)!) for m in comptime t.members,
+      }
+    } else {
+      x.to_toml_at(path)
+    },
+    Record | Atom | std.typing.Tuple => x.to_toml_at(path),
+    // a type parameter of a generic type (`T` of `Pair[T]`): its own `Toml`
+    Param => x.to_toml_at(path),
+    _ => compile_error(f"a `{comptime t.written}` can't be TOML"),
+  }
+}
+
+/// A union whose members' TOML can't be told apart isn't TOML.
+fn check_union(comptime members: List[Type], comptime written: String) {
+  if comptime overlap(members.map(m -> kinds_of(m))) != "" {
+    compile_error(
+      f"`{written}` can't be TOML: {comptime overlap(members.map(m -> kinds_of(m)))}",
+    )
+  }
+  comptime for i in 0..len(members) {
+    comptime for k in 0..len(members) {
+      if comptime i < k {
+        check_pair(
+          comptime members[i],
+          comptime members[k],
+          written,
+        )
+      }
+    }
+  }
+}
+
+/// What two members' TOML have in common, or `""`.
+comptime fn overlap(kinds: List[List[String]]) -> String {
+  mut seen := []
+  for ks in kinds {
+    for k in ks {
+      if k == "null" {
+        return "an `Option` has no TOML of its own (TOML has no null): only a field can be optional"
+      }
+      if contains(seen, k) {
+        return if starts_with(k, "table ") {
+          f"two members are `{byte_slice(k, 6, byte_len(k))}` tables"
+        } else if k == "table" {
+          "two members are TOML tables (a dictionary is any table)"
+        } else {
+          f"two members are written as a TOML {k}"
+        }
+      }
+    }
+    seen += ks
+  }
+  ""
+}
+
+/// The TOML kinds a type is written as, to tell a union's members apart.
+comptime fn kinds_of(t: Type) -> List[String] {
+  name := t.name or ""
+  // (by its path: a program's own `Option` is a table)
+  path := t.path
+  match t.kind {
+    Union => fold(t.members.map(m -> kinds_of(m)), [], (a, b) -> a + b),
+    std.typing.Unit | std.typing.Function | std.typing.Param => ["other"],
+    _ => if path == "Int" || path == "Float" {
+      ["number"]
+    } else if path == "String" {
+      ["string"]
+    } else if path == "Bool" {
+      ["bool"]
+    } else if path == "List" || path == "Set" || path == "Tuple" {
+      ["array"]
+    } else if path == "Dict" {
+      ["table"]
+    } else if path == "core.types.Option" {
+      ["null"]
+    } else if is_moment(t) {
+      ["date-time"]
+    } else {
+      ["table " + name]
+    },
+  }
+}
+
+/// TOML's dates and times, written as themselves.
+comptime fn is_moment(t: Type) -> Bool {
+  t.path == "std.toml.DateTime"
+    || t.path == "std.toml.Date"
+    || t.path == "std.toml.Time"
+}
+
+/// Checks two members whose TOML is told apart by name.
+fn check_pair(comptime a: Type, comptime b: Type, comptime written: String) {
+  match comptime a {
+    Record | Union => match comptime b {
+      Record | Union => if comptime common(tags_of(a), tags_of(b)) != "" {
+        compile_error(
+          f"`{written}` can't be TOML: two members are tables with type = \"{comptime common(tags_of(a), tags_of(b))}\"",
+        )
+      },
+      String => if comptime len(bare_of(a)) > 0 {
+        compile_error(
+          f"`{written}` can't be TOML: `{comptime join(bare_of(a), "`, `")}` would be read as a String",
+        )
+      },
+      _ => (),
+    },
+    String => match comptime b {
+      Record | Union => if comptime len(bare_of(b)) > 0 {
+        compile_error(
+          f"`{written}` can't be TOML: `{comptime join(bare_of(b), "`, `")}` would be read as a String",
+        )
+      },
+      _ => (),
+    },
+    _ => (),
+  }
+}
+
+/// A name both lists have, or `""`.
+comptime fn common(a: List[String], b: List[String]) -> String {
+  for x in a {
+    if contains(b, x) {
+      return x
+    }
+  }
+  ""
+}
+
+/// The names a record's or sum's TOML holds in `type`.
+comptime fn tags_of(d: Type) -> List[String] {
+  match d.kind {
+    Record => [d.name or ""],
+    Union => d.members.filter(m -> tagged(m)).map(m -> m.name or ""),
+    _ => [],
+  }
+}
+
+/// Whether a union's member is written with its `type`: a record, an atom, or
+/// a tuple-shaped member, though not a tuple itself.
+comptime fn tagged(m: Type) -> Bool {
+  !is_moment(m)
+    && (m.kind is Record
+      || m.kind is Atom
+      || m.kind is std.typing.Tuple && m.name != Some("Tuple"))
+}
+
+/// The atoms, written or read as a bare string.
+comptime fn bare_of(d: Type) -> List[String] {
+  match d.kind {
+    Union => d.members.filter(m -> m.kind is Atom).map(m -> m.name or ""),
+    _ => [],
+  }
+}
+
+/// A record's table with its `type` first, to tell it apart in a union
+/// written out (`Circle | Square`).
+fn tag_record(comptime m: Type, v: TomlValue) -> TomlValue {
+  match comptime m {
+    Record => if comptime is_moment(m) {
+      v
+    } else {
+      match v {
+        Table(fs) => Table([("type", Text(comptime m.name or ""))] + fs),
+        _ => v,
+      }
+    },
+    _ => v,
+  }
+}
+
+/// The members of a union told apart by their TOML kind rather than by a
+/// `type`.
+comptime fn untagged(ms: List[Type]) -> List[Type] {
+  ms.filter(m -> !tagged(m))
+}
+
+/// A tuple-shaped variant's one element, from the table's `value`.
+fn value_from(
+  comptime t: Type,
+  fs: List[(String, TomlValue)],
+  path: String,
+  keys: UnknownKeys,
+) -> Result[t, String] {
+  match key_of(fs, "value") {
+    Some(v) => decode_as(t, v, f"{path}.value", keys),
+    None => Err(at_path(path, "missing key \"value\"")),
+  }
+}
+
+fn key_of(fs: List[(String, TomlValue)], key: String) -> Option[TomlValue] {
+  for p in fs {
+    if p.0 == key {
+      return p.1
+    }
+  }
+  None
+}
+
+/// A key: simple keys separated by dots (`a."b c".d`).
+fn key(mut p: Parser) -> Result[List[String], String] {
+  mut parts := [simple_key(mut p)!]
+  skip_blank(mut p)
+  while peek(p, 0) == 46 {
+    p.at += 1
+    skip_blank(mut p)
+    mut parts.push(simple_key(mut p)!)
+    skip_blank(mut p)
+  }
+  parts
+}
+
+/// A bare key, or a one-line string.
+fn simple_key(mut p: Parser) -> Result[String, String] {
+  c := peek(p, 0)
+  if c == 34 || c == 39 {
+    if peek(p, 1) == c && peek(p, 2) == c {
+      return Err(fail(p, p.at, "a key can't be a multi-line string"))
+    }
+    return if c == 34 {
+      basic_string(mut p)
+    } else {
+      literal_string(mut p)
+    }
+  }
+  start := p.at
+  while is_bare(peek(p, 0)) {
+    p.at += 1
+  }
+  if p.at == start {
+    return Err(fail(p, p.at, "expected a key"))
+  }
+  Ok(byte_slice(p.src, start, p.at))
+}
+
+/// The byte `k` bytes on, or -1 past the end.
+fn peek(p: Parser, k: Int) -> Int {
+  byte_of(p.src, p.at + k)
+}
+
+fn byte_of(s: String, i: Int) -> Int {
+  if 0 <= i && i < byte_len(s) {
+    byte_at(s, i)
+  } else {
+    -1
+  }
+}
+
+/// A message, with the line and column (from 1, in characters) of byte `i`.
+fn fail(p: Parser, i: Int, message: String) -> String {
+  mut line := 1
+  mut col := 1
+  mut k := 0
+  while k < i && k < byte_len(p.src) {
+    c := byte_at(p.src, k)
+    if c == 10 {
+      line += 1
+      col = 1
+    } else if c < 128 || c >= 192 {
+      // a character's first byte. Continuation bytes are 128 to 191.
+      col += 1
+    }
+    k += 1
+  }
+  f"{line}:{col}: {message}"
+}
+
+// ---------------- strings ----------------
+
+/// `"..."`, with escapes, on one line.
+fn basic_string(mut p: Parser) -> Result[String, String] {
+  start := p.at
+  p.at += 1
+  mut out := ""
+  mut run := p.at
+  while peek(p, 0) != -1 {
+    c := peek(p, 0)
+    if c == 34 {
+      out += byte_slice(p.src, run, p.at)
+      p.at += 1
+      return Ok(out)
+    }
+    if c == 10 || c == 13 {
+      return Err(fail(p, start, "the string isn't closed on its line"))
+    }
+    if c == 92 {
+      out += byte_slice(p.src, run, p.at)
+      out += escape(mut p)!
+      run = p.at
+    } else if is_control(c) {
+      return Err(fail(
+        p,
+        p.at,
+        "a control character in a string (write it as an escape)",
+      ))
+    } else {
+      p.at += 1
+    }
+  }
+  Err(fail(p, start, "the string isn't closed"))
+}
+
+/// An escape, from its backslash: `\n`, `\t`, `\"`, `\\`, `\b`, `\f`,
+/// `\r`, `\e`, `\xHH`, `\uHHHH`, `\UHHHHHHHH`.
+fn escape(mut p: Parser) -> Result[String, String] {
+  start := p.at
+  e := peek(p, 1)
+  p.at += 2
+  if e == 110 {
+    Ok("\n")
+  } else if e == 116 {
+    Ok("\t")
+  } else if e == 34 {
+    Ok("\"")
+  } else if e == 92 {
+    Ok("\\")
+  } else if e == 98 {
+    Ok(chr(8))
+  } else if e == 102 {
+    Ok(chr(12))
+  } else if e == 114 {
+    Ok(chr(13))
+  } else if e == 101 {
+    Ok(chr(27))
+  } else if e == 120 {
+    hex_escape(mut p, start, 2)
+  } else if e == 117 {
+    hex_escape(mut p, start, 4)
+  } else if e == 85 {
+    hex_escape(mut p, start, 8)
+  } else {
+    Err(fail(p, start, "unknown escape"))
+  }
+}
+
+/// The `n` hex digits of a `\x`, `\u` or `\U` escape. They must make a
+/// Unicode scalar value.
+fn hex_escape(mut p: Parser, start: Int, n: Int) -> Result[String, String] {
+  mut code := 0
+  mut k := 0
+  while k < n
+    invariant code >= 0 {
+    d := hex_value(peek(p, k))
+    if d < 0 {
+      return Err(fail(p, start, f"the escape needs {n} hex digits"))
+    }
+    code = code * 16 + d
+    k += 1
+  }
+  p.at += n
+  if 55296 <= code && code < 57344 || code > 1114111 {
+    return Err(fail(p, start, "the escape is no Unicode character"))
+  }
+  Ok(chr(code))
+}
+
+/// A hex digit's value, or -1.
+fn hex_value(c: Int) -> Int {
+  if is_digit_byte(c) {
+    c - 48
+  } else if 97 <= c && c <= 102 {
+    c - 87
+  } else if 65 <= c && c <= 70 {
+    c - 55
+  } else {
+    -1
+  }
+}
+
+/// A control character, which must be escaped in strings and can't be in
+/// comments. A tab can.
+fn is_control(c: Int) -> Bool {
+  0 <= c && c < 32 && c != 9 || c == 127
+}
+
+/// `'...'`, as written, on one line.
+fn literal_string(mut p: Parser) -> Result[String, String] {
+  start := p.at
+  p.at += 1
+  while peek(p, 0) != -1 {
+    c := peek(p, 0)
+    if c == 39 {
+      p.at += 1
+      return Ok(byte_slice(p.src, start + 1, p.at - 1))
+    }
+    if c == 10 || c == 13 {
+      return Err(fail(p, start, "the string isn't closed on its line"))
+    }
+    if is_control(c) {
+      return Err(fail(p, p.at, "a control character in a string"))
+    }
+    p.at += 1
+  }
+  Err(fail(p, start, "the string isn't closed"))
+}
+
+/// Spaces and tabs.
+fn skip_blank(mut p: Parser) {
+  while peek(p, 0) == 32 || peek(p, 0) == 9 {
+    p.at += 1
+  }
+}
+
+/// A value of type `t` read from TOML, refinements checked.
+fn decode_as(
+  comptime t: Type,
+  v: TomlValue,
+  path: String,
+  keys: UnknownKeys,
+) -> Result[t, String] {
+  match comptime t {
+    Real => if comptime setting("toml.reals") == Some("proven") {
+      compile_error(
+        f"`{comptime t.written}` can't be TOML with `reals = \"proven\"` under `[toml]`: only a `Float` is. Make the field a `Float`, converting with `to_float()` where the value is built",
+      )
+    } else {
+      t.from_toml_at(v, path, keys)
+    },
+    Int => match v {
+      Integer(n) => match t.check(n) {
+        Ok(_) => Ok(n),
+        Err(e) => Err(at_path(path, e)),
+      },
+      _ => Err(at_path(path, f"expected an integer, got {inline(v)}")),
+    },
+    Float => match v {
+      Number(r) => match r.to_float() {
+        Some(x) => match t.check(x) {
+          Ok(_) => Ok(x),
+          Err(e) => Err(at_path(path, e)),
+        },
+        None => Err(
+          at_path(
+            path,
+            f"{r.number_text()} is too large for a Float",
+          ),
+        ),
+      },
+      Integer(n) => if -9223372036854775808 <= n && n <= 9223372036854775807 {
+        x := f64(n) except panic("fits in Float")
+        match t.check(x) {
+          Ok(_) => Ok(x),
+          Err(e) => Err(at_path(path, e)),
+        }
+      } else {
+        Err(at_path(path, f"{n} is too large for a Float"))
+      },
+      _ => Err(at_path(path, f"expected a number, got {inline(v)}")),
+    },
+    Bool => match v {
+      Boolean(b) => Ok(b),
+      _ => Err(at_path(path, f"expected true or false, got {inline(v)}")),
+    },
+    String => match v {
+      Text(s) => match t.check(s) {
+        Ok(_) => Ok(s),
+        Err(e) => Err(at_path(path, e)),
+      },
+      _ => Err(at_path(path, f"expected a string, got {inline(v)}")),
+    },
+    Option[y] => compile_error(
+      f"`{comptime t.written}` can't be TOML here: TOML has no null, so only a field can be optional",
+    ),
+    List[y] => match v {
+      Array(vs) => {
+        mut out := []
+        mut i := 0
+        for e in vs {
+          mut out.push(decode_as(y, e, f"{path}[{i}]", keys)!)
+          i += 1
+        }
+        Ok(out)
+      },
+      _ => Err(at_path(path, f"expected an array, got {inline(v)}")),
+    },
+    Dict[String, y] => match v {
+      Table(fs) => {
+        mut out := []
+        for p in fs {
+          mut out.push((p.0, decode_as(y, p.1, f"{path}.{p.0}", keys)!))
+        }
+        Ok(dict(out))
+      },
+      _ => Err(at_path(path, f"expected a table, got {inline(v)}")),
+    },
+    Tuple[a, b] => match v {
+      Array([p, q]) => Ok((
+        decode_as(a, p, f"{path}[0]", keys)!,
+        decode_as(b, q, f"{path}[1]", keys)!,
+      )),
+      _ => Err(at_path(
+        path,
+        f"expected an array of 2 values, got {inline(v)}",
+      )),
+    },
+    Tuple[a, b, c] => match v {
+      Array([p, q, r]) => Ok((
+        decode_as(a, p, f"{path}[0]", keys)!,
+        decode_as(b, q, f"{path}[1]", keys)!,
+        decode_as(c, r, f"{path}[2]", keys)!,
+      )),
+      _ => Err(at_path(
+        path,
+        f"expected an array of 3 values, got {inline(v)}",
+      )),
+    },
+    Distinct[y] => Ok(t(decode_as(y, v, path, keys)!)),
+    Union => if comptime t.name == None {
+      check_union(comptime t.members, comptime t.written)
+      comptime for m in t.members {
+        if fits(m, v) {
+          return Ok(decode_as(m, v, path, keys)!)
+        }
+      }
+      Err(
+        at_path(
+          path,
+          f"expected {comptime join(t.members.map(m -> m.written), " or ")}, got {inline(v)}",
+        ),
+      )
+    } else {
+      t.from_toml_at(v, path, keys)
+    },
+    Record | Atom | std.typing.Tuple => t.from_toml_at(v, path, keys),
+    Param => t.from_toml_at(v, path, keys),
+    _ => compile_error(f"a `{comptime t.written}` can't be TOML"),
+  }
+}
+
+/// Whether `v` can be a value of `t`. For a union, which member it is.
+fn fits(comptime t: Type, v: TomlValue) -> Bool {
+  match comptime t {
+    Int => v is Integer,
+    Float => v is Integer || v is Number,
+    Bool => v is Boolean,
+    String => v is Text,
+    List[y] => v is Array,
+    Tuple[_, _] => v is Array,
+    Tuple[_, _, _] => v is Array,
+    Dict[String, y] => v is Table,
+    Distinct[y] => fits(y, v),
+    Choice => match v {
+      Text(s) => contains(comptime t.members.map(m -> m.name or ""), s),
+      _ => false,
+    },
+    Param => true,
+    Record | Atom | std.typing.Tuple => if comptime is_moment(t) {
+      v is Moment
+    } else {
+      has_type(v, comptime [t.name or ""])
+    },
+    Union => {
+      comptime for m in t.members {
+        if fits(m, v) {
+          return true
+        }
+      }
+      false
+    },
+    _ => false,
+  }
+}
+
+/// Whether `v` is a table whose `type` is one of `names`, or for an atom the
+/// bare name.
+fn has_type(v: TomlValue, names: List[String]) -> Bool {
+  match v {
+    Table(fs) => match key_of(fs, "type") {
+      Some(Text(t)) => contains(names, t),
+      _ => false,
+    },
+    Text(s) => contains(names, s),
+    _ => false,
+  }
+}
+
+/// Its default, or `None`, when the key is left out.
+fn field_from(
+  comptime f: Field,
+  fs: List[(String, TomlValue)],
+  path: String,
+  keys: UnknownKeys,
+) -> Result[f.type, String] {
+  key := comptime f.name
+  match comptime f.type {
+    Option[Option[y]] => compile_error(
+      f"`{comptime f.name}: {comptime f.type.written}` can't be TOML: `None` and `Some(None)` would both be left out",
+    ),
+    Option[y] => match key_of(fs, key) {
+      Some(v) => Ok(Some(decode_as(y, v, f"{path}.{key}", keys)!)),
+      None => Ok(None),
+    },
+    _ => match key_of(fs, key) {
+      Some(v) => decode_as(f.type, v, f"{path}.{key}", keys),
+      None => if comptime f.default is Some {
+        Ok(f.default_value)
+      } else {
+        Err(at_path(path, f"missing key \"{key}\""))
+      },
+    },
+  }
+}
+
+/// A record's table. A `type` key, if there is one, must name the record.
+fn table_of(
+  v: TomlValue,
+  path: String,
+  name: String,
+) -> Result[List[(String, TomlValue)], String] {
+  match v {
+    Table(fs) => {
+      match key_of(fs, "type") {
+        None => (),
+        Some(Text(t)) => if t != name {
+          return at_path(path, f"expected a `{name}`, got a `{t}`")
+        },
+        Some(other) => return at_path(
+          path,
+          f"type should be a string, got {inline(other)}",
+        ),
+      }
+      fs
+    },
+    _ => at_path(path, f"expected a table (a `{name}`), got {inline(v)}"),
+  }
+}
+
+/// The variant a table names in its `type`.
+fn tag_of(
+  fs: List[(String, TomlValue)],
+  path: String,
+) -> Result[String, String] {
+  match key_of(fs, "type") {
+    Some(Text(t)) => Ok(t),
+    Some(other) => Err(
+      at_path(path, f"type should be a string, got {inline(other)}"),
+    ),
+    None => Err(at_path(path, "missing key \"type\"")),
+  }
+}
+
+/// Every key is a field's or `type`.
+fn known_keys(
+  fs: List[(String, TomlValue)],
+  names: List[String],
+  path: String,
+  keys: UnknownKeys,
+) -> Result[(), String] {
+  if keys == Ignore {
+    return
+  }
+  for p in fs {
+    if p.0 != "type" && !contains(names, p.0) {
+      return at_path(path, f"unknown key \"{p.0}\"")
+    }
+  }
+}
+
+/// A `Real` is a TOML number when a reader of IEEE doubles gets exactly
+/// it back (`Real.fits_double`): `0.1`, `2.5`, a whole number within
+/// -9223372036854775808 to 9223372036854775807 as an integer, a larger exact
+/// double. Any other (`1/3`,
+/// `1.00000000000000001`, past 1.8 × 10^308) is an error, never rounded.
+/// Read back exactly, from the digits as written.
+impl Toml for Real {
+  fn to_toml_at(self, path: String) -> Result[TomlValue, String] {
+    if self.den == 1
+      && -9223372036854775808 <= self.num
+      && self.num <= 9223372036854775807 {
+      Integer(self.num)
+    } else if self.fits_double() {
+      Number(self)
+    } else {
+      at_path(path, f"{self} can't be a TOML number exactly: "
+        + double_problem(self))
+    }
+  }
+
+  fn from_toml_at(
+    v: TomlValue,
+    path: String,
+    keys: UnknownKeys,
+  ) -> Result[Self, String] {
+    match v {
+      Integer(n) => Real.from(n),
+      Number(r) => r,
+      _ => at_path(path, f"expected a number, got {inline(v)}"),
+    }
+  }
+}
+
+/// Why a `Real` isn't one a double gives back (`Real.fits_double`).
+fn double_problem(r: Real) -> String {
+  if !r.has_decimal() {
+    "it has no terminating decimal (round it first)"
+  } else if r.to_float() is None {
+    "it is past a double's range"
+  } else {
+    "a double holds about 17 digits at its size, and this has more (round it first)"
+  }
+}
+
+// ---------------- reading ----------------
+
+/// Parses TOML text into its root table, keys in the order written.
+/// A document that breaks a rule is an `Err` saying where (`line:column:
+/// ...`): keys and tables defined twice, tables extended once closed,
+/// integers beyond 64 bits, dates that don't exist (`2023-02-29`), control
+/// characters. A byte-order mark first is skipped.
+pub fn parse(text: String) -> Result[List[(String, TomlValue)], String] {
+  mut p := Parser { src: if starts_with(text, chr(65279)) {
+    byte_slice(text, 3, byte_len(text))
+  } else {
+    text
+  }, at: 0 }
+  mut root := []
+  // the path of the table the next keys go in (`[a.b]`)
+  mut header := []
+  loop {
+    skip_blank(mut p)
+    c := peek(p, 0)
+    if c == -1 {
+      break
+    }
+    start := p.at
+    if c == 91 {
+      // `[table]` or `[[array of tables]]`
+      array := peek(p, 1) == 91
+      p.at += if array {
+        2
+      } else {
+        1
+      }
+      skip_blank(mut p)
+      path := key(mut p)!
+      skip_blank(mut p)
+      if array {
+        if peek(p, 0) != 93 || peek(p, 1) != 93 {
+          return fail(p, p.at, "expected `]]` after the table's name")
+        }
+        p.at += 2
+      } else {
+        if peek(p, 0) != 93 {
+          return fail(p, p.at, "expected `]` after the table's name")
+        }
+        p.at += 1
+      }
+      root = open_table(root, path, 0, array) except e {
+        return fail(p, start, e)
+      }
+      header = path
+    } else if c != 35 && c != 10 && c != 13 {
+      // `key = value`
+      path := key(mut p)!
+      v := key_value(mut p)!
+      root = set_key(root, header + path, 0, len(header), v) except e {
+        return fail(p, start, e)
+      }
+    }
+    end_of_line(mut p)!
+  }
+  entries_of(root)
+}
+
+// ---------------- arrays and inline tables ----------------
+
+/// `[1, 2, 3]`, over lines if need be, with an optional comma after the last.
+fn array(mut p: Parser) -> Result[TomlValue, String] {
+  start := p.at
+  p.at += 1
+  mut xs := []
+  while peek(p, 0) != -1 {
+    skip_lines(mut p)!
+    if peek(p, 0) == 93 {
+      p.at += 1
+      return Array(xs)
+    }
+    mut xs.push(value(mut p)!)
+    skip_lines(mut p)!
+    c := peek(p, 0)
+    if c == 93 {
+      p.at += 1
+      return Array(xs)
+    }
+    if c != 44 {
+      return fail(p, p.at, "expected `,` or `]` in an array")
+    }
+    p.at += 1
+  }
+  fail(p, start, "the array isn't closed")
+}
+
+/// Spaces, newlines and comments between the values of an array or an inline
+/// table.
+fn skip_lines(mut p: Parser) -> Result[(), String] {
+  mut more := true
+  while more {
+    skip_blank(mut p)
+    c := peek(p, 0)
+    if c == 35 {
+      comment(mut p)!
+    } else if c == 10 {
+      p.at += 1
+    } else if c == 13 && peek(p, 1) == 10 {
+      p.at += 2
+    } else {
+      more = false
+    }
+  }
+}
+
+/// A `#` comment, up to the end of its line.
+fn comment(mut p: Parser) -> Result[(), String] {
+  p.at += 1
+  while !line_ends(p) {
+    if is_control(peek(p, 0)) {
+      return fail(p, p.at, "a control character in a comment")
+    }
+    p.at += 1
+  }
+}
+
+/// At a newline (`\n` or `\r\n`) or the end.
+fn line_ends(p: Parser) -> Bool {
+  c := peek(p, 0)
+  c == -1 || c == 10 || c == 13 && peek(p, 1) == 10
+}
+
+fn value(mut p: Parser) -> Result[TomlValue, String] {
+  c := peek(p, 0)
+  if c == 34 {
+    return if peek(p, 1) == 34 && peek(p, 2) == 34 {
+      Text(multi_line_string(mut p, 34)!)
+    } else {
+      Text(basic_string(mut p)!)
+    }
+  }
+  if c == 39 {
+    return if peek(p, 1) == 39 && peek(p, 2) == 39 {
+      Text(multi_line_string(mut p, 39)!)
+    } else {
+      Text(literal_string(mut p)!)
+    }
+  }
+  if c == 91 {
+    return array(mut p)
+  }
+  if c == 123 {
+    return inline_table(mut p)
+  }
+  start := p.at
+  word := scalar(mut p)
+  if word == "true" {
+    return Boolean(true)
+  }
+  if word == "false" {
+    return Boolean(false)
+  }
+  if word == "" {
+    return fail(p, start, "expected a value")
+  }
+  r := if is_date_time(word) {
+    date_time(word)
+  } else {
+    number(word)
+  }
+  match r {
+    Ok(v) => Ok(v),
+    Err(e) => Err(fail(p, start, e)),
+  }
+}
+
+/// `"""..."""` (`quote` 34) has escapes, and a `\` at the end of a line joins
+/// it to the next. `'''...'''` (39) is as written.
+/// A newline right after the opening quotes isn't part of the string.
+fn multi_line_string(mut p: Parser, quote: Int) -> Result[String, String] {
+  start := p.at
+  p.at += 3
+  if peek(p, 0) == 10 {
+    p.at += 1
+  } else if peek(p, 0) == 13 && peek(p, 1) == 10 {
+    p.at += 2
+  }
+  mut out := ""
+  mut run := p.at
+  while peek(p, 0) != -1 {
+    c := peek(p, 0)
+    if c == quote && peek(p, 1) == quote && peek(p, 2) == quote {
+      // up to two quotes may end the text, before the closing three
+      mut n := 3
+      while peek(p, n) == quote {
+        n += 1
+      }
+      if n > 5 {
+        return Err(fail(p, p.at, "too many quotes in a row"))
+      }
+      out += byte_slice(p.src, run, p.at + n - 3)
+      p.at += n
+      return Ok(out)
+    }
+    if c == 92 && quote == 34 {
+      out += byte_slice(p.src, run, p.at)
+      mut k := 1
+      while peek(p, k) == 32 || peek(p, k) == 9 {
+        k += 1
+      }
+      if peek(p, k) == 10 || peek(p, k) == 13 && peek(p, k + 1) == 10 {
+        // a line-ending backslash: the newlines and spaces after it are dropped
+        p.at += k
+        while peek(p, 0) == 32
+          || peek(p, 0) == 9
+          || peek(p, 0) == 10
+          || peek(p, 0) == 13 && peek(p, 1) == 10 {
+          p.at += 1
+        }
+      } else {
+        out += escape(mut p)!
+      }
+      run = p.at
+    } else if c == 13 {
+      if peek(p, 1) != 10 {
+        return Err(
+          fail(
+            p,
+            p.at,
+            "a carriage return not followed by a newline",
+          ),
+        )
+      }
+      p.at += 2
+    } else if c != 10 && is_control(c) {
+      return Err(fail(
+        p,
+        p.at,
+        "a control character in a string (write it as an escape)",
+      ))
+    } else {
+      p.at += 1
+    }
+  }
+  Err(fail(p, start, "the string isn't closed"))
+}
+
+/// `{ a = 1, b.c = 2 }`, over lines if need be, with an optional comma after
+/// the last.
+/// It is closed: nothing can be added to it later.
+fn inline_table(mut p: Parser) -> Result[TomlValue, String] {
+  open := p.at
+  p.at += 1
+  mut items := []
+  while peek(p, 0) != -1 {
+    skip_lines(mut p)!
+    if peek(p, 0) == 125 {
+      p.at += 1
+      return Table(entries_of(items))
+    }
+    start := p.at
+    path := key(mut p)!
+    v := key_value(mut p)!
+    items = set_key(items, path, 0, 0, v) except e {
+      return fail(p, start, e)
+    }
+    skip_lines(mut p)!
+    c := peek(p, 0)
+    if c == 125 {
+      p.at += 1
+      return Table(entries_of(items))
+    }
+    if c != 44 {
+      return fail(p, p.at, "expected `,` or `}` in an inline table")
+    }
+    p.at += 1
+  }
+  fail(p, open, "the inline table isn't closed")
+}
+
+fn entries_of(items: List[(String, Node)]) -> List[(String, TomlValue)] {
+  items.map(it -> (it.0, value_of(it.1)))
+}
+
+fn value_of(n: Node) -> TomlValue {
+  match n {
+    Leaf(v) => v,
+    Branch { items, .. } => Table(entries_of(items)),
+    Tables(ts) => Array(ts.map(t -> Table(entries_of(t)))),
+  }
+}
+
+/// `= value`, after a key.
+fn key_value(mut p: Parser) -> Result[TomlValue, String] {
+  skip_blank(mut p)
+  if peek(p, 0) != 61 {
+    return fail(p, p.at, "expected `=` after the key")
+  }
+  p.at += 1
+  skip_blank(mut p)
+  value(mut p)
+}
+
+/// `items` with `value` at `path`. The first `header` keys name the table,
+/// which exists. The rest are the key as written, and dotted keys make
+/// tables.
+fn set_key(
+  items: List[(String, Node)],
+  path: List[String],
+  i: Int,
+  header: Int,
+  value: TomlValue,
+) -> Result[List[(String, Node)], String] {
+  name := get(path, i) or ""
+  here := key_text(path, i + 1)
+  if i + 1 >= len(path) {
+    return match find_key(items, name) {
+      None => items + [(name, Leaf(value))],
+      Some(_) => f"`{here}` is defined twice",
+    }
+  }
+  match find_key(items, name) {
+    None => items
+      + [(name, Branch {
+        kind: Dotted,
+        items: set_key([], path, i + 1, header, value)!,
+      })],
+    Some((k, node)) => match node {
+      Branch { kind, items: sub } => if i < header || kind != Header {
+        replaced(items, k, name, Branch { kind: if i < header {
+          kind
+        } else {
+          Dotted
+        }, items: set_key(sub, path, i + 1, header, value)! })
+      } else {
+        f"table `{here}` is defined by a header: dotted keys can't add to it"
+      },
+      Tables(ts) => if i < header {
+        last := get(ts, len(ts) - 1) or []
+        replaced(items, k, name, Tables(take(ts, len(ts) - 1)
+          + [set_key(last, path, i + 1, header, value)!]))
+      } else {
+        f"`{here}` is an array of tables: dotted keys can't add to it"
+      },
+      Leaf(_) => f"`{here}` is a value, not a table",
+    },
+  }
+}
+
+/// Where the key `name` is in `items`, and what it holds.
+fn find_key(items: List[(String, Node)], name: String) -> Option[(Int, Node)] {
+  mut k := 0
+  for it in items {
+    if it.0 == name {
+      return (k, it.1)
+    }
+    k += 1
+  }
+  None
+}
+
+/// `items` with the node at `k` replaced.
+fn replaced(
+  items: List[(String, Node)],
+  k: Int,
+  name: String,
+  node: Node,
+) -> List[(String, Node)] {
+  take(items, k) + [(name, node)] + drop(items, k + 1)
+}
+
+/// The text of a number, a boolean, or a date and time, with the space that
+/// may separate a date and a time.
+fn scalar(mut p: Parser) -> String {
+  start := p.at
+  scalar_run(mut p)
+  // `1979-05-27 07:32:00`
+  if p.at - start == 10
+    && is_date_time(byte_slice(p.src, start, p.at))
+    && peek(p, 0) == 32
+    && is_digit_byte(peek(p, 1))
+    && is_digit_byte(peek(p, 2))
+    && peek(p, 3) == 58 {
+    p.at += 1
+    scalar_run(mut p)
+  }
+  byte_slice(p.src, start, p.at)
+}
+
+fn scalar_run(mut p: Parser) {
+  while is_bare(peek(p, 0))
+    || peek(p, 0) == 43
+    || peek(p, 0) == 46
+    || peek(p, 0) == 58 {
+    p.at += 1
+  }
+}
+
+/// Text starting like a date (`1979-`) or a time (`07:`).
+fn is_date_time(s: String) -> Bool {
+  digits_at(s, 0, 4) && byte_of(s, 4) == 45
+    || digits_at(s, 0, 2) && byte_of(s, 2) == 58
+}
+
+/// Whether `s` has `n` digits from byte `i`.
+fn digits_at(s: String, i: Int, n: Int) -> Bool {
+  mut k := 0
+  while k < n {
+    if !is_digit_byte(byte_of(s, i + k)) {
+      return false
+    }
+    k += 1
+  }
+  true
+}
+
+// ---------------- dates and times ----------------
+
+/// `1979-05-27T07:32:00Z`, `1979-05-27 07:32:00.999-07:00`,
+/// `1979-05-27T07:32`, `1979-05-27`, `07:32:00`.
+fn date_time(s: String) -> Result[TomlValue, String] {
+  n := byte_len(s)
+  mut i := 0
+  mut date := None
+  if byte_of(s, 4) == 45 {
+    year := fixed(s, 0, 4)!
+    month := fixed(s, 5, 2)!
+    day := fixed(s, 8, 2)!
+    if byte_of(s, 7) != 45 {
+      return f"`{s}` is not a date: expected YYYY-MM-DD"
+    }
+    if month < 1 || month > 12 {
+      return f"`{s}`: there is no month {month}"
+    }
+    if day < 1 || day > days_in(year, month) {
+      return f"`{s}`: that month has no day {day}"
+    }
+    date = Some(Date { year, month, day })
+    if n == 10 {
+      return Moment(DateTime { date, time: None, offset: None })
+    }
+    sep := byte_of(s, 10)
+    if sep != 84 && sep != 116 && sep != 32 {
+      return f"`{s}` is not a date: expected `T` before the time"
+    }
+    i = 11
+  }
+  hour := fixed(s, i, 2)!
+  if byte_of(s, i + 2) != 58 {
+    return f"`{s}` is not a time: expected HH:MM"
+  }
+  minute := fixed(s, i + 3, 2)!
+  i += 5
+  mut second := 0
+  mut nanosecond := 0
+  if byte_of(s, i) == 58 {
+    second = fixed(s, i + 1, 2)!
+    i += 3
+    if byte_of(s, i) == 46 {
+      i += 1
+      start := i
+      while is_digit_byte(byte_of(s, i)) {
+        // nanoseconds: the first nine digits
+        if i - start < 9 {
+          nanosecond = nanosecond * 10 + byte_of(s, i) - 48
+        }
+        i += 1
+      }
+      if i == start {
+        return f"`{s}`: digits expected after the `.`"
+      }
+      mut k := i - start
+      while k < 9 {
+        nanosecond *= 10
+        k += 1
+      }
+    }
+  }
+  if hour > 23 || minute > 59 || second > 60 {
+    return f"`{s}`: there is no such time of day"
+  }
+  time := Some(Time { hour, minute, second, nanosecond })
+  mut offset := None
+  if date != None {
+    c := byte_of(s, i)
+    if c == 90 || c == 122 {
+      offset = Some(Utc)
+      i += 1
+    } else if c == 43 || c == 45 {
+      h := fixed(s, i + 1, 2)!
+      if byte_of(s, i + 3) != 58 {
+        return f"`{s}`: expected the offset as +HH:MM"
+      }
+      m := fixed(s, i + 4, 2)!
+      if h > 23 || m > 59 {
+        return f"`{s}`: there is no such offset"
+      }
+      offset = Some(Minutes(if c == 45 {
+        -(h * 60 + m)
+      } else {
+        h * 60 + m
+      }))
+      i += 6
+    }
+  }
+  if i != n {
+    return f"`{s}` is not a date or a time"
+  }
+  Moment(DateTime { date, time, offset })
+}
+
+/// The number of `n` digits at byte `i`.
+fn fixed(s: String, i: Int, n: Int) -> Result[Int, String] {
+  if !digits_at(s, i, n) {
+    return f"`{s}` is not a date or a time: {n} digits expected"
+  }
+  Ok(parse_int(byte_slice(s, i, i + n)) or 0)
+}
+
+fn days_in(year: Int, month: Int) -> Int {
+  if month == 2 {
+    if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) {
+      29
+    } else {
+      28
+    }
+  } else if month == 4 || month == 6 || month == 9 || month == 11 {
+    30
+  } else {
+    31
+  }
+}
+
+// ---------------- numbers ----------------
+
+/// An integer (`-12`, `1_000`, `0xff`, `0o17`, `0b101`) or a float
+/// (`3.14`, `-1e-6`, `6.02_2e23`).
+fn number(s: String) -> Result[TomlValue, String] {
+  n := byte_len(s)
+  c0 := byte_of(s, 0)
+  signed := c0 == 43 || c0 == 45
+  mut i := if signed {
+    1
+  } else {
+    0
+  }
+  rest := byte_slice(s, i, n)
+  if rest == "inf" || rest == "nan" {
+    return f"`{s}`: a Strata Float is finite, so it can't be inf or nan"
+  }
+  if byte_of(s, i) == 48 {
+    b := byte_of(s, i + 1)
+    if b == 120 || b == 111 || b == 98 {
+      if signed {
+        return f"`{s}`: an integer with a base prefix can't have a sign"
+      }
+      base := if b == 120 {
+        16
+      } else if b == 111 {
+        8
+      } else {
+        2
+      }
+      v := in_base(s, 2, base)!
+      return in_range(s, v)
+    }
+  }
+  whole := digit_run(s, i)
+  check_digits(s, i, whole)!
+  if whole - i > 1 && byte_of(s, i) == 48 {
+    return f"`{s}`: a number can't start with a zero"
+  }
+  i = whole
+  mut float := false
+  if byte_of(s, i) == 46 {
+    float = true
+    j := digit_run(s, i + 1)
+    check_digits(s, i + 1, j)!
+    i = j
+  }
+  if byte_of(s, i) == 101 || byte_of(s, i) == 69 {
+    float = true
+    i += 1
+    if byte_of(s, i) == 43 || byte_of(s, i) == 45 {
+      i += 1
+    }
+    j := digit_run(s, i)
+    check_digits(s, i, j)!
+    i = j
+  }
+  if i != n {
+    return f"`{s}` is not a number"
+  }
+  plain := replace(s, "_", "")
+  if float {
+    match Real.parse(plain) {
+      Some(x) => Number(x),
+      None => f"`{s}` is not a number",
+    }
+  } else {
+    match parse_int(plain) {
+      Some(v) => in_range(s, v),
+      None => f"`{s}` is not a number",
+    }
+  }
+}
+
+/// The digits after `0x`, `0o` or `0b`, underscores between them.
+fn in_base(s: String, i: Int, base: Int) -> Result[Int, String] {
+  n := byte_len(s)
+  if i >= n {
+    return f"`{s}` is not a number: digits expected"
+  }
+  mut v := 0
+  mut k := i
+  while k < n {
+    c := byte_of(s, k)
+    if c == 95 {
+      if k == i || k == n - 1 || byte_of(s, k + 1) == 95 {
+        return f"`{s}`: an underscore must be between two digits"
+      }
+    } else {
+      d := hex_value(c)
+      if d < 0 || d >= base {
+        return f"`{s}` is not a base-{base} number"
+      }
+      v = v * base + d
+    }
+    k += 1
+  }
+  v
+}
+
+/// TOML's integers are 64-bit.
+fn in_range(s: String, v: Int) -> Result[TomlValue, String] {
+  if -9223372036854775808 <= v && v <= 9223372036854775807 {
+    Integer(v)
+  } else {
+    f"`{s}` is beyond 64 bits"
+  }
+}
+
+/// Where the digits and underscores from `i` end.
+fn digit_run(s: String, i: Int) -> Int {
+  mut k := i
+  while is_digit_byte(byte_of(s, k)) || byte_of(s, k) == 95 {
+    k += 1
+  }
+  k
+}
+
+/// Digits from `a` to `b`, with each underscore between two digits.
+fn check_digits(s: String, a: Int, b: Int) -> Result[(), String] {
+  if b <= a {
+    return f"`{s}` is not a number: digits expected"
+  }
+  mut k := a
+  while k < b {
+    if byte_of(s, k) == 95
+      && (k == a || k == b - 1 || byte_of(s, k + 1) == 95) {
+      return f"`{s}`: an underscore must be between two digits"
+    }
+    k += 1
+  }
+}
+
+/// `items` with the table of a header opened: `[a.b]`, or with `array`,
+/// `[[a.b]]`, which adds a table at the end of the array.
+fn open_table(
+  items: List[(String, Node)],
+  path: List[String],
+  i: Int,
+  array: Bool,
+) -> Result[List[(String, Node)], String] {
+  name := get(path, i) or ""
+  here := key_text(path, i + 1)
+  if i + 1 >= len(path) {
+    match find_key(items, name) {
+      None => items
+        + [(name, if array {
+          Tables([[]])
+        } else {
+          Branch { kind: Header, items: [] }
+        })],
+      Some((k, node)) => match node {
+        Branch { kind, items: sub } => if array {
+          f"`{here}` is a table, not an array of tables"
+        } else {
+          match kind {
+            Implicit => replaced(
+              items,
+              k,
+              name,
+              Branch { kind: Header, items: sub },
+            ),
+            Header => f"table `{here}` is defined twice",
+            Dotted => f"table `{here}` is already defined by dotted keys",
+          }
+        },
+        Tables(ts) => if array {
+          replaced(items, k, name, Tables(ts + [[]]))
+        } else {
+          f"`{here}` is an array of tables"
+        },
+        Leaf(_) => f"`{here}` is already a value",
+      },
+    }
+  } else {
+    match find_key(items, name) {
+      None => items
+        + [(name, Branch {
+          kind: Implicit,
+          items: open_table([], path, i + 1, array)!,
+        })],
+      Some((k, node)) => match node {
+        Branch { kind, items: sub } => replaced(
+          items,
+          k,
+          name,
+          Branch {
+            kind,
+            items: open_table(sub, path, i + 1, array)!,
+          },
+        ),
+        Tables(ts) => {
+          last := get(ts, len(ts) - 1) or []
+          replaced(items, k, name, Tables(take(ts, len(ts) - 1)
+            + [open_table(last, path, i + 1, array)!]))
+        },
+        Leaf(_) => f"`{here}` is a value, not a table",
+      },
+    }
+  }
+}
+
+/// The rest of a line: spaces, a comment, the newline or the end.
+fn end_of_line(mut p: Parser) -> Result[(), String] {
+  skip_blank(mut p)
+  if peek(p, 0) == 35 {
+    comment(mut p)!
+  }
+  c := peek(p, 0)
+  if c == 10 {
+    p.at += 1
+  } else if c == 13 && peek(p, 1) == 10 {
+    p.at += 2
+  } else if c != -1 {
+    return fail(p, p.at, "expected the end of the line")
+  }
+  ()
+}

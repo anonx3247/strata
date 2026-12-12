@@ -1,0 +1,892 @@
+/// Ordered dictionary: an AVL tree keyed by `compare`.
+/// - get, insert, remove, first, last, floor, ceiling: O(log n). Iterates in
+/// key order.
+/// - `SortedDict {}` is empty. `sorted_dict(pairs)` builds one from pairs.
+/// - A change is in place when nothing else holds the dictionary. Otherwise
+/// it copies the O(log n) nodes on the path to the key.
+/// - `==` compares the entries in key order, whatever the trees' shapes.
+/// Inside a list or a dictionary, which compare part by part, it compares
+/// the shapes too.
+pub type SortedDict[K, V] = { root: Tree[K, V] = Leaf, size: Int = 0 }
+
+// std.collections: ordered dictionaries and sets (AVL trees), and a priority queue (a binary heap).
+// Use `Dict` or `Set`, which are hash tables, when the order doesn't matter: they are faster.
+
+/// An AVL tree of entries by key. A node's two subtrees differ in height by
+/// at most one, so a path from the root has at most 1.44 log2(n) nodes.
+pub type Tree[K, V] =
+  | Leaf
+  | Node { key: K, value: V, left: Tree[K, V], right: Tree[K, V], height: Int }
+
+/// Ordered set: an AVL tree keyed by `compare`.
+/// contains, insert, remove: O(log n). Iterates in order.
+/// `SortedSet {}` is empty. `sorted_set(xs)` builds one from a list.
+/// `==` compares the elements in order, whatever the trees' shapes (inside
+/// a list or a dictionary, the shapes too).
+pub type SortedSet[T] = { root: Tree[T, ()] = Leaf, size: Int = 0 }
+
+/// Priority queue: a binary heap in a `List`, smallest first.
+/// push, pop: O(log n). peek: O(1).
+/// Ordered by `order` (-1, 0 or 1, as `compare` gives), else by `compare`.
+/// `Heap {}` is empty. `heap(xs)` builds one from a list. A change copies the
+/// list when something else holds it.
+pub type Heap[T] = { items: List[T] = [], order: Option[(T, T) -> Int] = None }
+
+// ---- SortedDict ----
+
+impl[K, V] SortedDict[K, V] {
+  /// The number of entries.
+  /// Cost: O(1).
+  fn len(self) -> Int {
+    self.size
+  }
+
+  /// Whether it has no entries.
+  /// Cost: O(1).
+  fn is_empty(self) -> Bool {
+    self.size == 0
+  }
+
+  /// Whether `k` is one of its keys.
+  /// Cost: O(log n) comparisons.
+  fn contains(self, k: K) -> Bool
+    ensures it == (find(self.root, k) != None) {
+    find(self.root, k) is Some
+  }
+
+  /// The value of `k`, if it is one of its keys.
+  /// Cost: O(log n) comparisons.
+  fn get(self, k: K) -> Option[V]
+    ensures it == find(self.root, k) {
+    find(self.root, k)
+  }
+
+  /// `k` holding `v` (replacing its value if it has one).
+  /// Cost: O(log n) comparisons and new nodes.
+  fn insert(mut self, k: K, v: V)
+    ensures self.size == old self.size
+      + if find(old self.root, k) == None {
+        1
+      } else {
+        0
+      }
+    ensures count(self.root) == count(old self.root)
+      + if find(old self.root, k) == None {
+        1
+      } else {
+        0
+      } {
+    (t, added) := put(self.root, k, v)
+    self.root = t
+    if added {
+      self.size += 1
+    }
+  }
+
+  /// `k` taken out: its value, if it was one of the keys.
+  /// Cost: O(log n) comparisons and new nodes.
+  fn remove(mut self, k: K) -> Option[V]
+    ensures it == find(old self.root, k)
+    ensures self.size == old self.size - if it == None {
+      0
+    } else {
+      1
+    }
+    ensures count(self.root) == count(old self.root) - if it == None {
+      0
+    } else {
+      1
+    } {
+    (t, got) := cut(self.root, k)
+    self.root = t
+    if got is Some {
+      self.size -= 1
+    }
+    got
+  }
+
+  /// The entry of the smallest key.
+  /// Cost: O(log n).
+  fn first(self) -> Option[(K, V)] {
+    first_entry(self.root)
+  }
+
+  /// The entry of the largest key.
+  /// Cost: O(log n).
+  fn last(self) -> Option[(K, V)] {
+    last_entry(self.root)
+  }
+
+  /// The entry of the smallest key, taken out.
+  /// Cost: O(log n).
+  fn pop_first(mut self) -> Option[(K, V)]
+    ensures self.size == old self.size - if it == None {
+      0
+    } else {
+      1
+    }
+    ensures count(self.root) == count(old self.root) - if it == None {
+      0
+    } else {
+      1
+    } {
+    (t, e) := pop_first_entry(self.root)
+    self.root = t
+    if e is Some {
+      self.size -= 1
+    }
+    e
+  }
+
+  /// The entry of the largest key, taken out.
+  /// Cost: O(log n).
+  fn pop_last(mut self) -> Option[(K, V)]
+    ensures self.size == old self.size - if it == None {
+      0
+    } else {
+      1
+    }
+    ensures count(self.root) == count(old self.root) - if it == None {
+      0
+    } else {
+      1
+    } {
+    (t, e) := pop_last_entry(self.root)
+    self.root = t
+    if e is Some {
+      self.size -= 1
+    }
+    e
+  }
+
+  /// The entry of the largest key at or below `k`.
+  /// Cost: O(log n) comparisons.
+  fn floor(self, k: K) -> Option[(K, V)] {
+    at_most(self.root, k, false, None)
+  }
+
+  /// The entry of the smallest key at or above `k`.
+  /// Cost: O(log n) comparisons.
+  fn ceiling(self, k: K) -> Option[(K, V)] {
+    at_least(self.root, k, false, None)
+  }
+
+  /// The entry of the largest key strictly below `k`.
+  /// Cost: O(log n) comparisons.
+  fn before(self, k: K) -> Option[(K, V)] {
+    at_most(self.root, k, true, None)
+  }
+
+  /// The entry of the smallest key strictly above `k`.
+  /// Cost: O(log n) comparisons.
+  fn after(self, k: K) -> Option[(K, V)] {
+    at_least(self.root, k, true, None)
+  }
+
+  /// The entries whose keys are from `lo` up to (not including) `hi`, in
+  /// order.
+  /// Cost: O(log n + m) for m entries given.
+  fn between(self, lo: K, hi: K) -> List[(K, V)] {
+    entries_between(self.root, lo, hi, [])
+  }
+
+  /// The entries, in their keys' order.
+  /// Cost: O(n).
+  fn items(self) -> List[(K, V)] {
+    entries(self.root, [])
+  }
+
+  /// The keys, in order.
+  /// Cost: O(n).
+  fn keys(self) -> List[K] {
+    entries(self.root, []).map(e -> e.0)
+  }
+
+  /// The values, in their keys' order.
+  /// Cost: O(n).
+  fn values(self) -> List[V] {
+    entries(self.root, []).map(e -> e.1)
+  }
+}
+
+/// The value of `k`, if the tree has it.
+/// Cost: O(log n).
+fn find[K, V](t: Tree[K, V], k: K) -> Option[V] {
+  match t {
+    Leaf => None,
+    Node { key, value, left, right, .. } => {
+      c := compare(k, key)
+      if c < 0 {
+        find(left, k)
+      } else if c > 0 {
+        find(right, k)
+      } else {
+        Some(value)
+      }
+    },
+  }
+}
+
+/// How many entries a tree holds.
+/// Cost: O(n).
+fn count[K, V](t: Tree[K, V]) -> Natural {
+  match t {
+    Leaf => 0,
+    Node { left, right, .. } => count(left) + 1 + count(right),
+  }
+}
+
+/// The tree with `k` holding `v`, and whether `k` is new.
+/// Cost: O(log n).
+fn put[K, V](t: Tree[K, V], k: K, v: V) -> (Tree[K, V], Bool)
+  ensures it.1 == (find(t, k) == None)
+  ensures count(it.0) == count(t)
+    + if it.1 {
+      1
+    } else {
+      0
+    } {
+  match t {
+    Leaf => (
+      Node { key: k, value: v, left: Leaf, right: Leaf, height: 1 },
+      true,
+    ),
+    Node { key, value, left, right, height } => {
+      c := compare(k, key)
+      if c < 0 {
+        (l, added) := put(left, k, v)
+        (balance(key, value, l, right), added)
+      } else if c > 0 {
+        (r, added) := put(right, k, v)
+        (balance(key, value, left, r), added)
+      } else {
+        (Node { key, value: v, left, right, height }, false)
+      }
+    },
+  }
+}
+
+/// A node over two balanced subtrees whose heights differ by at most two:
+/// rotated, when they differ by two, so that it is balanced.
+/// Cost: O(1).
+fn balance[K, V](
+  key: K,
+  value: V,
+  left: Tree[K, V],
+  right: Tree[K, V],
+) -> Tree[K, V]
+  ensures count(it) == count(left) + count(right) + 1 {
+  (hl, hr) := (height(left), height(right))
+  if hl > hr + 1 {
+    match left {
+      Node { key: lk, value: lv, left: ll, right: lr, .. } => if height(ll) >= height(lr) {
+        node(lk, lv, ll, node(key, value, lr, right))
+      } else {
+        match lr {
+          Node { key: mk, value: mv, left: ml, right: mr, .. } => node(
+            mk,
+            mv,
+            node(lk, lv, ll, ml),
+            node(key, value, mr, right),
+          ),
+          Leaf => node(key, value, left, right),
+        }
+      },
+      Leaf => node(key, value, left, right),
+    }
+  } else if hr > hl + 1 {
+    match right {
+      Node { key: rk, value: rv, left: rl, right: rr, .. } => if height(rr) >= height(rl) {
+        node(rk, rv, node(key, value, left, rl), rr)
+      } else {
+        match rl {
+          Node { key: mk, value: mv, left: ml, right: mr, .. } => node(
+            mk,
+            mv,
+            node(key, value, left, ml),
+            node(rk, rv, mr, rr),
+          ),
+          Leaf => node(key, value, left, right),
+        }
+      },
+      Leaf => node(key, value, left, right),
+    }
+  } else {
+    node(key, value, left, right)
+  }
+}
+
+// ---- the tree ----
+
+/// The height of a tree (a leaf's is 0).
+/// Cost: O(1).
+fn height[K, V](t: Tree[K, V]) -> Int {
+  match t {
+    Leaf => 0,
+    Node { height, .. } => height,
+  }
+}
+
+/// A node over two subtrees that are balanced against each other.
+/// Cost: O(1).
+fn node[K, V](
+  key: K,
+  value: V,
+  left: Tree[K, V],
+  right: Tree[K, V],
+) -> Tree[K, V]
+  ensures count(it) == count(left) + count(right) + 1 {
+  Node {
+    key,
+    value,
+    left,
+    right,
+    height: 1 + max(height(left), height(right)),
+  }
+}
+
+/// The tree without `k`, and its value if it had it.
+/// Cost: O(log n).
+fn cut[K, V](t: Tree[K, V], k: K) -> (Tree[K, V], Option[V])
+  ensures it.1 == find(t, k)
+  ensures count(it.0) == count(t) - if it.1 == None {
+    0
+  } else {
+    1
+  } {
+  match t {
+    Leaf => (Leaf, None),
+    Node { key, value, left, right, .. } => {
+      c := compare(k, key)
+      if c < 0 {
+        (l, got) := cut(left, k)
+        (balance(key, value, l, right), got)
+      } else if c > 0 {
+        (r, got) := cut(right, k)
+        (balance(key, value, left, r), got)
+      } else {
+        (join(left, right), Some(value))
+      }
+    },
+  }
+}
+
+/// Two balanced trees, every key of `left` before every key of `right`,
+/// whose heights differ by at most one, as one.
+/// Cost: O(log n).
+fn join[K, V](left: Tree[K, V], right: Tree[K, V]) -> Tree[K, V]
+  ensures count(it) == count(left) + count(right) {
+  match right {
+    Leaf => left,
+    Node { key, value, left: rl, right: rr, .. } => {
+      (k, v, rest) := without_first(key, value, rl, rr)
+      balance(k, v, left, rest)
+    },
+  }
+}
+
+/// The smallest entry of the node `key`/`value`/`left`/`right`, and the
+/// node without it, balanced.
+/// Cost: O(log n).
+fn without_first[K, V](
+  key: K,
+  value: V,
+  left: Tree[K, V],
+  right: Tree[K, V],
+) -> (K, V, Tree[K, V])
+  ensures count(it.2) == count(left) + count(right) {
+  match left {
+    Leaf => (key, value, right),
+    Node { key: lk, value: lv, left: ll, right: lr, .. } => {
+      (k, v, rest) := without_first(lk, lv, ll, lr)
+      (k, v, balance(key, value, rest, right))
+    },
+  }
+}
+
+/// The entry of the smallest key.
+/// Cost: O(log n).
+fn first_entry[K, V](t: Tree[K, V]) -> Option[(K, V)] {
+  match t {
+    Leaf => None,
+    Node { key, value, left, .. } => match left {
+      Leaf => Some((key, value)),
+      _ => first_entry(left),
+    },
+  }
+}
+
+/// The entry of the largest key.
+/// Cost: O(log n).
+fn last_entry[K, V](t: Tree[K, V]) -> Option[(K, V)] {
+  match t {
+    Leaf => None,
+    Node { key, value, right, .. } => match right {
+      Leaf => Some((key, value)),
+      _ => last_entry(right),
+    },
+  }
+}
+
+/// The tree without its smallest entry, and that entry.
+/// Cost: O(log n).
+fn pop_first_entry[K, V](t: Tree[K, V]) -> (Tree[K, V], Option[(K, V)])
+  ensures count(it.0) == count(t) - if it.1 == None {
+    0
+  } else {
+    1
+  } {
+  match t {
+    Leaf => (Leaf, None),
+    Node { key, value, left, right, .. } => {
+      (k, v, rest) := without_first(key, value, left, right)
+      (rest, Some((k, v)))
+    },
+  }
+}
+
+/// The tree without its largest entry, and that entry.
+/// Cost: O(log n).
+fn pop_last_entry[K, V](t: Tree[K, V]) -> (Tree[K, V], Option[(K, V)])
+  ensures count(it.0) == count(t) - if it.1 == None {
+    0
+  } else {
+    1
+  } {
+  match t {
+    Leaf => (Leaf, None),
+    Node { key, value, left, right, .. } => {
+      (k, v, rest) := without_last(key, value, left, right)
+      (rest, Some((k, v)))
+    },
+  }
+}
+
+/// The largest entry of the node, and the node without it, balanced.
+/// Cost: O(log n).
+fn without_last[K, V](
+  key: K,
+  value: V,
+  left: Tree[K, V],
+  right: Tree[K, V],
+) -> (K, V, Tree[K, V])
+  ensures count(it.2) == count(left) + count(right) {
+  match right {
+    Leaf => (key, value, left),
+    Node { key: rk, value: rv, left: rl, right: rr, .. } => {
+      (k, v, rest) := without_last(rk, rv, rl, rr)
+      (k, v, balance(key, value, left, rest))
+    },
+  }
+}
+
+/// The entry of the largest key below `k` (or equal to it, unless
+/// `strict`), else `best`.
+/// Cost: O(log n).
+fn at_most[K, V](
+  t: Tree[K, V],
+  k: K,
+  strict: Bool,
+  best: Option[(K, V)],
+) -> Option[(K, V)] {
+  match t {
+    Leaf => best,
+    Node { key, value, left, right, .. } => {
+      c := compare(key, k)
+      if c < 0 || c == 0 && !strict {
+        at_most(right, k, strict, Some((key, value)))
+      } else {
+        at_most(left, k, strict, best)
+      }
+    },
+  }
+}
+
+/// The entry of the smallest key above `k` (or equal to it, unless
+/// `strict`), else `best`.
+/// Cost: O(log n).
+fn at_least[K, V](
+  t: Tree[K, V],
+  k: K,
+  strict: Bool,
+  best: Option[(K, V)],
+) -> Option[(K, V)] {
+  match t {
+    Leaf => best,
+    Node { key, value, left, right, .. } => {
+      c := compare(key, k)
+      if c > 0 || c == 0 && !strict {
+        at_least(left, k, strict, Some((key, value)))
+      } else {
+        at_least(right, k, strict, best)
+      }
+    },
+  }
+}
+
+/// `out` with the entries whose keys are from `lo` up to (not including)
+/// `hi` after it, in order.
+/// Cost: O(log n + m), m the entries added.
+fn entries_between[K, V](
+  t: Tree[K, V],
+  lo: K,
+  hi: K,
+  out: List[(K, V)],
+) -> List[(K, V)] {
+  match t {
+    Leaf => out,
+    Node { key, value, left, right, .. } => {
+      (above_lo, below_hi) := (compare(lo, key) <= 0, compare(key, hi) < 0)
+      mut acc := out
+      if above_lo {
+        acc = entries_between(left, lo, hi, acc)
+      }
+      if above_lo && below_hi {
+        mut acc.push((key, value))
+      }
+      if below_hi {
+        acc = entries_between(right, lo, hi, acc)
+      }
+      acc
+    },
+  }
+}
+
+/// `out` with every entry after it, in order.
+/// Cost: O(n).
+fn entries[K, V](t: Tree[K, V], out: List[(K, V)]) -> List[(K, V)] {
+  match t {
+    Leaf => out,
+    Node { key, value, left, right, .. } => entries(right, entries(left, out) + [(key, value)]),
+  }
+}
+
+/// A `SortedDict` of the pairs (a later pair of the same key wins).
+/// Cost: O(n log n).
+pub fn sorted_dict[K, V](pairs: List[(K, V)]) -> SortedDict[K, V] {
+  mut d: SortedDict[K, V] = SortedDict {}
+  for (k, v) in pairs {
+    mut d.insert(k, v)
+  }
+  d
+}
+
+// ---- SortedSet ----
+
+impl[T] SortedSet[T] {
+  /// The number of elements.
+  /// Cost: O(1).
+  fn len(self) -> Int {
+    self.size
+  }
+
+  /// Whether it has no elements.
+  /// Cost: O(1).
+  fn is_empty(self) -> Bool {
+    self.size == 0
+  }
+
+  /// Whether `x` is one of its elements.
+  /// Cost: O(log n) comparisons.
+  fn contains(self, x: T) -> Bool
+    ensures it == (find(self.root, x) != None) {
+    find(self.root, x) is Some
+  }
+
+  /// `x` added (nothing changes if it is already there).
+  /// Cost: O(log n) comparisons and new nodes.
+  fn insert(mut self, x: T)
+    ensures self.size == old self.size
+      + if find(old self.root, x) == None {
+        1
+      } else {
+        0
+      }
+    ensures count(self.root) == count(old self.root)
+      + if find(old self.root, x) == None {
+        1
+      } else {
+        0
+      } {
+    (t, added) := put(self.root, x, ())
+    self.root = t
+    if added {
+      self.size += 1
+    }
+  }
+
+  /// `x` taken out: whether it was there.
+  /// Cost: O(log n) comparisons and new nodes.
+  fn remove(mut self, x: T) -> Bool
+    ensures it == (find(old self.root, x) != None)
+    ensures self.size == old self.size - if it {
+      1
+    } else {
+      0
+    }
+    ensures count(self.root) == count(old self.root) - if it {
+      1
+    } else {
+      0
+    } {
+    (t, got) := cut(self.root, x)
+    self.root = t
+    if got is Some {
+      self.size -= 1
+    }
+    got is Some
+  }
+
+  /// The smallest element.
+  /// Cost: O(log n).
+  fn first(self) -> Option[T] {
+    key_of(first_entry(self.root))
+  }
+
+  /// The largest element.
+  /// Cost: O(log n).
+  fn last(self) -> Option[T] {
+    key_of(last_entry(self.root))
+  }
+
+  /// The smallest element, taken out.
+  /// Cost: O(log n).
+  fn pop_first(mut self) -> Option[T]
+    ensures self.size == old self.size - if it == None {
+      0
+    } else {
+      1
+    }
+    ensures count(self.root) == count(old self.root) - if it == None {
+      0
+    } else {
+      1
+    } {
+    (t, e) := pop_first_entry(self.root)
+    self.root = t
+    if e is Some {
+      self.size -= 1
+    }
+    key_of(e)
+  }
+
+  /// The largest element, taken out.
+  /// Cost: O(log n).
+  fn pop_last(mut self) -> Option[T]
+    ensures self.size == old self.size - if it == None {
+      0
+    } else {
+      1
+    }
+    ensures count(self.root) == count(old self.root) - if it == None {
+      0
+    } else {
+      1
+    } {
+    (t, e) := pop_last_entry(self.root)
+    self.root = t
+    if e is Some {
+      self.size -= 1
+    }
+    key_of(e)
+  }
+
+  /// The largest element at or below `x`.
+  /// Cost: O(log n) comparisons.
+  fn floor(self, x: T) -> Option[T] {
+    key_of(at_most(self.root, x, false, None))
+  }
+
+  /// The smallest element at or above `x`.
+  /// Cost: O(log n) comparisons.
+  fn ceiling(self, x: T) -> Option[T] {
+    key_of(at_least(self.root, x, false, None))
+  }
+
+  /// The largest element strictly below `x`.
+  /// Cost: O(log n) comparisons.
+  fn before(self, x: T) -> Option[T] {
+    key_of(at_most(self.root, x, true, None))
+  }
+
+  /// The smallest element strictly above `x`.
+  /// Cost: O(log n) comparisons.
+  fn after(self, x: T) -> Option[T] {
+    key_of(at_least(self.root, x, true, None))
+  }
+
+  /// The elements from `lo` up to (not including) `hi`, in order.
+  /// Cost: O(log n + m) for m elements given.
+  fn between(self, lo: T, hi: T) -> List[T] {
+    entries_between(self.root, lo, hi, []).map(e -> e.0)
+  }
+
+  /// The elements, in order.
+  /// Cost: O(n).
+  fn to_list(self) -> List[T] {
+    entries(self.root, []).map(e -> e.0)
+  }
+}
+
+fn key_of[K, V](e: Option[(K, V)]) -> Option[K]
+  ensures it == None == (e == None) {
+  match e {
+    Some((k, _)) => Some(k),
+    None => None,
+  }
+}
+
+/// A `SortedSet` of the elements of `xs`.
+/// Cost: O(n log n).
+pub fn sorted_set[T](xs: List[T]) -> SortedSet[T] {
+  mut s: SortedSet[T] = SortedSet {}
+  for x in xs {
+    mut s.insert(x)
+  }
+  s
+}
+
+// ---- Heap ----
+
+impl[T] Heap[T] {
+  /// An empty heap, smallest first by `key`'s values.
+  /// Cost: O(1); each comparison then calls `key` twice.
+  fn by[B](key: (T) -> B) -> Heap[T] {
+    Heap {
+      items: [],
+      order: Some((a: T, b: T) -> compare(key(a), key(b))),
+    }
+  }
+
+  /// An empty heap, smallest first by `order` (-1, 0 or 1, as `compare`
+  /// gives): `Heap.with((a, b) -> compare(b, a))` is largest first.
+  /// Cost: O(1).
+  fn with(order: (T, T) -> Int) -> Heap[T] {
+    Heap { items: [], order }
+  }
+
+  /// Whether `a` comes before `b`.
+  /// Cost: one comparison.
+  fn less(self, a: T, b: T) -> Bool {
+    match self.order {
+      Some(f) => f(a, b) < 0,
+      None => compare(a, b) < 0,
+    }
+  }
+
+  /// The number of elements.
+  /// Cost: O(1).
+  fn len(self) -> Int {
+    std.collections.len(self.items)
+  }
+
+  /// Whether it has no elements.
+  /// Cost: O(1).
+  fn is_empty(self) -> Bool {
+    std.collections.len(self.items) == 0
+  }
+
+  /// The smallest element.
+  /// Cost: O(1).
+  fn peek(self) -> Option[T] {
+    std.collections.get(self.items, 0)
+  }
+
+  /// `x` added.
+  /// Cost: O(log n) comparisons (O(n) when the list is shared).
+  fn push(mut self, x: T) {
+    mut i := std.collections.len(self.items)
+    mut self.items.push(x)
+    while i > 0 && i < std.collections.len(self.items)
+      invariant i >= 0 {
+      parent := (i - 1) / 2
+      p := self.items[parent]
+      if !self.less(x, p) {
+        break
+      }
+      self.items[i] = p
+      i = parent
+    }
+    if i < std.collections.len(self.items) {
+      self.items[i] = x
+    }
+  }
+
+  /// The smallest element, taken out.
+  /// Cost: O(log n) comparisons (O(n) when the list is shared).
+  fn pop(mut self) -> Option[T] {
+    n := std.collections.len(self.items)
+    if n == 0 {
+      return None
+    }
+    top := self.items[0]
+    last := self.items[n - 1]
+    self.items = take(self.items, n - 1)
+    mut self.sift_down(0, last)
+    top
+  }
+
+  /// `x` put at `i` (or below, as far as it goes), the elements on its way
+  /// moved up.
+  /// Cost: O(log n) comparisons.
+  fn sift_down(mut self, start: Int, x: T) {
+    n := std.collections.len(self.items)
+    mut i := start
+    while 0 <= i && 2 * i + 1 < n && n == std.collections.len(self.items) {
+      mut c := 2 * i + 1
+      if c + 1 < n && self.less(self.items[c + 1], self.items[c]) {
+        c += 1
+      }
+      if !self.less(self.items[c], x) {
+        break
+      }
+      self.items[i] = self.items[c]
+      i = c
+    }
+    if 0 <= i && i < std.collections.len(self.items) {
+      self.items[i] = x
+    }
+  }
+
+  /// The elements, smallest first.
+  /// Cost: O(n log n).
+  fn to_list(self) -> List[T] {
+    mut h := self
+    mut out := []
+    for _ in 0..std.collections.len(self.items) {
+      match mut h.pop() {
+        Some(x) => mut out.push(x),
+        None => (),
+      }
+    }
+    out
+  }
+}
+
+/// A heap of the elements of `xs`, smallest first by their order.
+/// Cost: O(n).
+pub fn heap[T](xs: List[T]) -> Heap[T] {
+  mut h: Heap[T] = Heap { items: xs }
+  mut i := std.collections.len(xs) / 2 - 1
+  while i >= 0 && i < std.collections.len(h.items) {
+    mut h.sift_down(i, h.items[i])
+    i -= 1
+  }
+  h
+}
+
+/// The same entries in key order.
+/// Cost: O(n) comparisons.
+impl[K, V] Eq for SortedDict[K, V] {
+  fn eq(self, other: SortedDict[K, V]) -> Bool {
+    self.size == other.size && self.items() == other.items()
+  }
+}
+
+/// The same elements in order.
+/// Cost: O(n) comparisons.
+impl[T] Eq for SortedSet[T] {
+  fn eq(self, other: SortedSet[T]) -> Bool {
+    self.size == other.size && self.to_list() == other.to_list()
+  }
+}

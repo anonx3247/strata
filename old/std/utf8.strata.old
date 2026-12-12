@@ -1,0 +1,80 @@
+// std.utf8: text as UTF-8 bytes, and back. A byte is an `Int` from 0 to 255.
+
+/// `text` as UTF-8 bytes.
+pub fn encode(text: String) -> List[Int] {
+  mut out := []
+  for c in chars(text) {
+    n := ord(c)
+    if n < 128 {
+      mut out.push(n)
+    } else if n < 2048 {
+      out = out + [192 + n / 64] + [128 + n % 64]
+    } else if n < 65536 {
+      out = out + [224 + n / 4096] + [128 + n / 64 % 64] + [128 + n % 64]
+    } else {
+      out = out
+        + [240 + n / 262144]
+        + [128 + n / 4096 % 64]
+        + [128 + n / 64 % 64]
+        + [128 + n % 64]
+    }
+  }
+  out
+}
+
+/// `None` if the bytes aren't UTF-8.
+pub fn decode(bytes: List[Int]) -> Option[String] {
+  decode_range(bytes, 0, len(bytes))
+}
+
+/// Decodes `bytes[start..end]`. `None` if they aren't UTF-8:
+/// a byte out of 0..=255, a cut sequence, an overlong form, a surrogate, or a
+/// code point past U+10FFFF.
+pub fn decode_range(bytes: List[Int], start: Int, end: Int) -> Option[String] {
+  mut out := ""
+  mut i := start
+  while i < end {
+    b := get(bytes, i)?
+    if b < 0 || b > 255 {
+      return None
+    }
+    mut n := 0
+    mut more := 0
+    mut least := 0
+    if b < 128 {
+      n = b
+    } else if b >= 194 && b < 224 {
+      n = b - 192
+      more = 1
+      least = 128
+    } else if b >= 224 && b < 240 {
+      n = b - 224
+      more = 2
+      least = 2048
+    } else if b >= 240 && b < 245 {
+      n = b - 240
+      more = 3
+      least = 65536
+    } else {
+      return None
+    }
+    if i + more >= end + 1 {
+      return None
+    }
+    mut k := 1
+    while k <= more {
+      c := get(bytes, i + k)?
+      if c < 128 || c > 191 {
+        return None
+      }
+      n = n * 64 + (c - 128)
+      k += 1
+    }
+    if n < least || n > 1114111 || n >= 55296 && n <= 57343 {
+      return None
+    }
+    out += chr(n)
+    i += more + 1
+  }
+  out
+}

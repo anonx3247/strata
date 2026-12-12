@@ -1,0 +1,531 @@
+//! `view` (SPEC.md 14.2): code printed as section 2.10 says. A module at
+//! level 2 is the text `edit` reads back; level 1 is each definition's
+//! interface, level 0 a map of names and kinds.
+
+use syntax.tree.numbered_path
+use std.io.Console
+use std.fs.Files
+use std.process.Process
+use syntax.tree.{
+  Module,
+  Id,
+  Definition,
+  Function,
+  Extern,
+  TypeDefinition,
+  Contract,
+  Impl,
+  Test,
+  Conflict,
+  Constant,
+  Law,
+  LawProof,
+}
+use syntax.program.{Package, PackageModule}
+use print.{print_module, print_definition}
+use print.settings.Settings
+use storage.renumber.{definition_place, placed_ids}
+use package.loading.names_world
+use command.edit.json_text
+use package.planning.dotted
+use command.line.{
+  Options,
+  load,
+  failed,
+  level_of,
+  kinds_of,
+  settings_of,
+  report_problems,
+}
+use storage.files.package_name
+use storage.store.module_file
+use elaborate.purity.sealed_functions
+
+/// What a selector names: a package, one module of it, or one definition
+/// of a module.
+type Selected = { module: PackageModule, definition: Definition? }
+
+/// `strata view FOLDER [SELECTOR]`: prints the package (the last of
+/// `program`), a module, or a definition, at a level, the kinds asked for
+/// alone. The exit code: 0, or 2 for a selector that names nothing.
+pub fn run_view(
+  program: []Package,
+  selector: String?,
+  level: Int?,
+  kinds: []String,
+  settings: Settings,
+  json: Bool,
+  cap console: Console,
+) -> Int {
+  mut own := Package { name: "", modules: [] }
+  for package in program {
+    own = package
+  }
+  world := names_world(program)
+  pure_keys := if json || (level or 2) < 2 || selector is None {
+    sealed_functions(program)
+  } else {
+    []
+  }
+  match selector {
+    None => {
+      level_ := level or 0
+      for member in own.modules {
+        if !json && level_ == 0 {
+          console.print(dotted(member.path))
+        }
+        show_module(
+          program,
+          member,
+          level: level_,
+          kinds,
+          settings,
+          json,
+          indented: true,
+          pure_keys,
+          cap console,
+        )
+      }
+      0
+    },
+    Some(selector_) => {
+      for member in own.modules {
+        if dotted(member.path) == selector_ {
+          show_module(
+            program,
+            member,
+            level: level or 2,
+            kinds,
+            settings,
+            json,
+            indented: false,
+            pure_keys,
+            cap console,
+          )
+          return 0
+        }
+      }
+      mut found: []Selected = []
+      for member in own.modules {
+        prefix := dotted(member.path) + "."
+        for definition in selected_in(
+          member,
+          world,
+          selector: selector_,
+          prefix,
+        ) {
+          mut found.push(Selected { module: member, definition: definition })
+        }
+      }
+      if found.len() == 0 {
+        console.print_error(
+          f"strata view: `{selector_}` names no module, definition, member or method of the package",
+        )
+        return 2
+      }
+      for selected in found {
+        match selected.definition {
+          Some(definition) => show_definition(
+            program,
+            member: selected.module,
+            world,
+            definition,
+            level: level or 2,
+            settings,
+            json,
+            indented: false,
+            pure_keys,
+            cap console,
+          ),
+          None => (),
+        }
+      }
+      0
+    },
+  }
+}
+
+/// The definitions of a module a selector names: one by its name, alone or
+/// after the module's path, or the one that holds a member, a field or a
+/// method of that name (`Shape.Circle`, `Money.add`).
+pub fn selected_in(
+  member: PackageModule,
+  world: Dict[Id, String],
+  selector, prefix: String,
+) -> []Definition {
+  wanted := if selector.starts_with(prefix) {
+    selector.slice(from: prefix.byte_len(), to: selector.byte_len())
+  } else {
+    selector
+  }
+  mut found: []Definition = []
+  for definition in member.module.definitions {
+    if definition_place(
+      path: member.path,
+      module: member.module,
+      world,
+      definition,
+    )
+      == wanted {
+      mut found.push(definition)
+    }
+  }
+  if found.len() > 0 {
+    return found
+  }
+  only := Module { ...member.module, definitions: [] }
+  for definition in member.module.definitions {
+    alone := Module { ...only, definitions: [definition] }
+    for placed in placed_ids(path: member.path, module: alone, world) {
+      if placed.place == wanted {
+        mut found.push(definition)
+      }
+    }
+  }
+  found
+}
+
+/// A definition's kind, as `--kind` names it.
+pub fn kind_of(_definition: Definition) -> String {
+  match _definition.form {
+    Function { .. } => "fn",
+    Extern { .. } => "extern",
+    TypeDefinition { .. } => "type",
+    Contract { .. } => "contract",
+    Impl { .. } => "impl",
+    Test { .. } => "test",
+    Conflict { .. } => "conflict",
+    Constant { .. } => "let",
+    Law { .. } => "law",
+  }
+}
+
+/// A definition with each body left out: a function's, a law's proof, the
+/// bodies of a contract's and an impl's methods.
+pub fn interface_of(_definition: Definition) -> Definition {
+  form := match _definition.form {
+    Function { type_parameters, parameters, result, contracts, .. } => Function {
+      type_parameters,
+      parameters,
+      result,
+      contracts,
+      body: None,
+    },
+    Law { type_parameters, parameters, requires_: required, holds_: held, .. } => Law {
+      type_parameters,
+      parameters,
+      requires_: required,
+      holds_: held,
+      proof: None,
+    },
+    Contract { type_parameters, supercontracts, models, contracts, laws, methods } => Contract {
+      type_parameters,
+      supercontracts,
+      models,
+      contracts,
+      laws: interfaces_of(laws),
+      methods: interfaces_of(methods),
+    },
+    Impl { type_parameters, contract_: implemented, target, models, laws, derived_, for_derives, methods } => {
+      mut stated: []LawProof = []
+      for proven in laws {
+        mut stated.push(LawProof { law_: proven.law_, proof: None })
+      }
+      Impl {
+        type_parameters,
+        contract_: implemented,
+        target,
+        models,
+        laws: stated,
+        derived_,
+        for_derives,
+        methods: interfaces_of(methods),
+      }
+    },
+    _ => _definition.form,
+  }
+  Definition { id: _definition.id, public: _definition.public, form }
+}
+
+fn interfaces_of(_definitions: []Definition) -> []Definition {
+  mut all: []Definition = []
+  for definition in _definitions {
+    mut all.push(interface_of(definition))
+  }
+  all
+}
+
+/// Prints a module: at level 2 with no kind asked for, its whole text;
+/// else each definition of the kinds asked for.
+fn show_module(
+  program: []Package,
+  member: PackageModule,
+  level: Int,
+  kinds: []String,
+  settings: Settings,
+  json, indented: Bool,
+  pure_keys: []Id,
+  cap console: Console,
+) {
+  if level >= 2 && kinds.len() == 0 && !json {
+    console.print(
+      without_last_newline(print_module(module: member, program, settings)),
+    )
+    return
+  }
+  world := names_world(program)
+  mut first := true
+  for definition in member.module.definitions {
+    if kinds.len() == 0 || kinds.contains(kind_of(definition)) {
+      if !first && level >= 1 && !json {
+        console.print("")
+      }
+      show_definition(
+        program,
+        member,
+        world,
+        definition,
+        level,
+        settings,
+        json,
+        indented,
+        pure_keys,
+        cap console,
+      )
+      first = false
+    }
+  }
+}
+
+/// Prints one definition at a level; as one JSON object with `--json`.
+fn show_definition(
+  program: []Package,
+  member: PackageModule,
+  world: Dict[Id, String],
+  definition: Definition,
+  level: Int,
+  settings: Settings,
+  json, indented: Bool,
+  pure_keys: []Id,
+  cap console: Console,
+) {
+  name := definition_place(
+    path: member.path,
+    module: member.module,
+    world,
+    definition,
+  )
+  kind := kind_of(definition)
+  is_pure := kind == "fn" && pure_keys.contains(definition.id)
+  text := if level <= 0 {
+    ""
+  } else if level == 1 {
+    match definition.form {
+      Test { .. } => "test " + name,
+      _ => {
+        interface := print_definition(
+          module: member,
+          program,
+          settings,
+          definition: interface_of(definition),
+        )
+        if is_pure {
+          marked_pure(interface)
+        } else {
+          interface
+        }
+      },
+    }
+  } else {
+    print_definition(module: member, program, settings, definition)
+  }
+  if json {
+    mut fields := "{\"module\": "
+      + json_text(dotted(member.path))
+      + ", \"name\": "
+      + json_text(name)
+      + ", \"kind\": "
+      + json_text(kind)
+      + ", \"public\": "
+      + if definition.public {
+        "true"
+      } else {
+        "false"
+      }
+    if kind == "fn" {
+      fields += ", \"pure\": "
+        + if is_pure {
+          "true"
+        } else {
+          "false"
+        }
+    }
+    if level >= 1 {
+      fields += ", \"text\": " + json_text(without_last_newline(text))
+    }
+    console.print(fields + "}")
+  } else if level <= 0 {
+    line := if kind == "impl" {
+      name
+    } else if is_pure {
+      "pure fn " + name
+    } else {
+      kind + " " + name
+    }
+    console.print(if indented {
+      "  " + line
+    } else {
+      line
+    })
+  } else {
+    console.print(without_last_newline(text))
+  }
+}
+
+/// A function's interface with `pure` before its `fn` (SPEC.md 6.9: `view`
+/// shows which functions are pure); the text `edit` reads leaves it out.
+fn marked_pure(_text: String) -> String {
+  mut marked := ""
+  mut done := false
+  mut first := true
+  for line in _text.split("\n") {
+    shown := if !done && line.starts_with("pub fn ") {
+      done = true
+      "pub pure fn " + line.slice(from: 7, to: line.byte_len())
+    } else if !done && line.starts_with("fn ") {
+      done = true
+      "pure fn " + line.slice(from: 3, to: line.byte_len())
+    } else {
+      line
+    }
+    marked += if first {
+      shown
+    } else {
+      "\n" + shown
+    }
+    first = false
+  }
+  marked
+}
+
+/// A text without the newline it ends with.
+fn without_last_newline(_text: String) -> String {
+  if _text.ends_with("\n") {
+    _text.slice(from: 0, to: _text.byte_len() - 1)
+  } else {
+    _text
+  }
+}
+
+pub fn command(
+  options: Options,
+  cap console: Console,
+  cap disk: Files,
+  cap process: Process,
+) -> Int {
+  match module_text(options, cap disk) {
+    Some(text) => {
+      console.print(without_last_newline(text))
+      return 0
+    },
+    None => (),
+  }
+  loaded := load(options, cap disk, cap process) except messages {
+    return report_problems(problems: messages, cap console)
+  }
+  match options.values.get("--split") {
+    Some(folder) => return split_view(
+      program: loaded.packages,
+      folder,
+      settings: settings_of(options),
+      cap console,
+      cap disk,
+    ),
+    None => (),
+  }
+  run_view(
+    program: loaded.packages,
+    selector: options.extras.get(0),
+    level: level_of(options),
+    kinds: kinds_of(options),
+    settings: settings_of(options),
+    json: options.flags.contains("--json"),
+    cap console,
+  )
+}
+
+/// The text of the module file a plain view of one module names: a view
+/// with no flag shows a module as its file holds it (SPEC.md 2.10).
+fn module_text(options: Options, cap disk: Files) -> String? {
+  selector := options.extras.get(0)?
+  if options.flags.len() > 0 || options.values.len() > 0 {
+    return None
+  }
+  toml := disk.read(options.folder + "/strata.toml") except { return None }
+  name := package_name(toml)?
+  file := module_file(
+    folder: options.folder,
+    path: numbered_path(package: name, path: selector.split(".")),
+    cap disk,
+  )
+  if !disk.exists(file) {
+    return None
+  }
+  match disk.read(file) {
+    Ok(text) => text,
+    Err(_) => None,
+  }
+}
+
+/// `view --split DIR` (SPEC.md 14.2): each module of the package printed
+/// to `DIR/PATH.strata`, a folder's own module to `DIR/PATH/module.strata`, the
+/// package read once. The files are for reading and searching: nothing
+/// reads them back.
+fn split_view(
+  program: []Package,
+  folder: String,
+  settings: Settings,
+  cap console: Console,
+  cap disk: Files,
+) -> Int {
+  own := program.last() or {
+    return failed(messages: ["strata view: no package"], cap console)
+  }
+  mut written := 0
+  for member in own.modules {
+    mut is_folder := member.path.path.len() == 0
+    for other in own.modules {
+      if other.path.path.len() > member.path.path.len()
+        && other.path.path.take(member.path.path.len()) == member.path.path {
+        is_folder = true
+      }
+    }
+    place := join(parts: [folder] + member.path.path, separator: "/")
+    file := if is_folder {
+      place + "/module.strata"
+    } else {
+      place + ".strata"
+    }
+    parts := file.split("/")
+    match disk.make_folder(
+      join(parts: parts.take(parts.len().to_int() - 1), separator: "/"),
+    ) {
+      Ok(_) => (),
+      Err(problem) => return failed(messages: [problem.message], cap console),
+    }
+    match disk.write(
+      path: file,
+      text: print_module(module: member, program, settings),
+    ) {
+      Ok(_) => {
+        written += 1
+      },
+      Err(problem) => return failed(
+        messages: [file + ": " + problem.message],
+        cap console,
+      ),
+    }
+  }
+  console.print(f"{written} modules of {own.name} under {folder}")
+  0
+}

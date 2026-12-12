@@ -1,0 +1,1090 @@
+// std.agent: an LLM agent loop: the model calls tools, the loop runs them and answers, until a reply calls none.
+// The model is a `Model`: `Claude` calls Anthropic's Messages API over HTTPS, or a mock in tests. A tool is a `Tool`: a function with `derive Tool`, or any type implementing it.
+
+from std.json use JsonValue, Json, Ignore, parse, stringify, decode_as,
+  encode_as, Null as JNull, Boolean as JBool, Integer as JInt, Text as JText,
+  Array as JArray, Object as JObject
+
+from std.typing use Type, Field
+
+from std.http use HttpError, BadMessage, send, open, Body
+
+from std.net use Net
+
+from std.process use Environment
+
+from std.io use Console
+
+// ---- models ----
+
+/// A model that continues a conversation: `Claude`, or a mock.
+pub capability trait Model {
+  /// The next message, the model's, given the conversation (a system
+  /// message first, if any, and ending with a user message) and the tools.
+  fn response(
+    mut self,
+    conversation: List[Message],
+    tools: List[Tool],
+  ) -> Result[Message, AgentError] {
+    mut s := mut self.stream(conversation, tools)
+    for c in s {
+      match c {
+        End(m) => return Ok(m),
+        TextChunk(_) | ReasoningChunk(_) | ToolCall { .. } => (),
+        _ => return Err(chunk_error(c)),
+      }
+    }
+    Err(BadReply { reason: "the stream ended without a message" })
+  }
+  /// The next message as it is written: its chunks, then `End` with the
+  /// whole message, or an `AgentError`.
+  fn stream(mut self, conversation: List[Message], tools: List[Tool]) -> Stream
+}
+
+/// One turn of the conversation. The system prompt is the first message,
+/// a `System` one.
+pub type Message = { role: Role, content: List[Content] }
+
+// ---- the conversation ----
+
+/// Who speaks. Each provider maps it to its own word (assistant, model,
+/// developer, …).
+pub type Role =
+  | System
+  | Agent
+  | User
+
+/// A part of a message.
+pub type Content =
+  | Text(String)
+  /// The model's reasoning: its text, and the provider's signature to send back with it.
+  | Reasoning { text: String, signature: Option[String] }
+  | ToolCall
+  /// What the tool `id` gave back; `failed` marks an error the model should see. Only in a `User` message.
+  | ToolResult { id: String, output: String, failed: Bool }
+
+/// The model asks to run the tool `name` with `input`. `id` pairs it with
+/// its result.
+pub type ToolCall = { id: String, name: String, input: JsonValue }
+
+// ---- tools ----
+
+/// A tool the model may call: its name, what it does, the JSON Schema of
+/// its input, and the code that runs it on the model's input, giving the
+/// output as JSON text or a failure the model sees.
+/// `derive Tool for add` makes the function `add`, used as a value, a tool:
+/// its doc comment is the description, the schema comes from its
+/// parameters' types (each with a JSON form), and the call reads them from
+/// the input and writes the `Ok` value back as JSON; an `Err` is a failed
+/// call. `derive Tool(bind: net) for search` leaves `net` out of the schema:
+/// the use gives it, `search.with(net)`. Any other type can implement it.
+pub derivable(Function) trait Tool {
+  /// The name the model calls it by.
+  derived fn name(self) -> String {
+    comptime Self.name or ""
+  }
+  /// What it does, for the model.
+  derived fn description(self) -> String {
+    comptime join(Self.doc, "\n")
+  }
+  /// The JSON Schema of its input.
+  derived fn schema(self) -> JsonValue {
+    comptime input_schema(Self)
+  }
+  /// Runs it on the model's input: the output as JSON text, or why it failed.
+  derived fn call(self, input: JsonValue) -> Result[String, String] {
+    match Self.try_call(p -> tool_argument(p, input)) {
+      Ok(r) => tool_output(comptime Self.result or Self, r),
+      Err(e) => Err(e),
+    }
+  }
+}
+
+/// Why a run stopped without an answer.
+pub type AgentError = HttpError | ApiError | BadReply | Refused | OutOfTokens | TooManyTurns | NoKey
+
+/// The API answered with an error: its status, kind and message.
+pub type ApiError = { status: Int, kind: String, message: String }
+
+/// The API's answer isn't what this module reads.
+pub type BadReply = { reason: String }
+
+/// The model declined to answer.
+pub type Refused
+
+/// The reply reached the provider's output limit before it ended.
+pub type OutOfTokens
+
+/// The model still called tools after this many turns.
+pub type TooManyTurns = { turns: Int }
+
+/// The environment has no `ANTHROPIC_API_KEY`.
+pub type NoKey
+
+/// The chunks of a streamed message as they arrive (an `Iterator`), holding
+/// the open connection. `Stream.of(chunks)` makes one from a list, for
+/// mocks.
+pub type Stream = { source: Source }
+
+/// Where a stream's chunks come from.
+pub type Source =
+  | Listed(List[Chunk])
+  | Live(Sse)
+
+/// One piece of a streamed response. `End` carries the whole message; an
+/// `AgentError` ends the stream.
+pub type Chunk =
+  | TextChunk(String)
+  | ReasoningChunk(String)
+  | ToolCall
+  | End(Message)
+  | AgentError
+
+// ---- Claude, streamed (server-sent events) ----
+
+/// A streamed response being read: the request, the open body, the content
+/// so far by the API's block index, and chunks ready to give.
+pub type Sse = {
+  claude: Claude,
+  conversation: List[Message],
+  tools: List[Tool],
+  body: Option[Body],
+  reading: Reading,
+  done: Bool,
+  /// How many times the API paused this turn (`pause_turn`).
+  pauses: Int where 0 <= it && it <= pause_limit() = 0,
+}
+
+// ---- Claude ----
+
+/// Claude through Anthropic's Messages API (`POST /v1/messages`). Make one
+/// with `claude(net, env)`.
+pub type Claude = {
+  net: Net,
+  key: String,
+  model: String = "claude-opus-5-5",
+  max_tokens: Natural = 16000,
+  /// `low`, `medium`, `high`, `xhigh` or `max`: how much the model thinks.
+  effort: String = "high",
+  url: String = "https://api.anthropic.com/v1/messages",
+}
+
+/// What the events of a streamed reply have said so far: the content by the
+/// API's block index, and chunks ready to give. `on_event` reads one event
+/// into it; it holds no connection.
+pub type Reading = {
+  content: List[Content] = [],
+  /// The API's block index to its place in `content`.
+  slots: Dict[Int, Int] = Dict {},
+  /// A tool call's input as it arrives, by block index.
+  inputs: Dict[Int, String] = Dict {},
+  queued: List[Chunk] = [],
+  stop: String = "",
+}
+
+/// A streamed reply as its chunks arrive: the tool calls to run, and the
+/// message once it ends.
+pub type Turn = { queued: List[ToolCall] = [], reply: Option[Message] = None }
+
+/// A message from the user.
+pub fn user(text: String) -> Message {
+  Message { role: User, content: [Text(text)] }
+}
+
+/// The system prompt, the conversation's first message.
+pub fn system(text: String) -> Message {
+  Message { role: System, content: [Text(text)] }
+}
+
+/// The JSON Schema of a function's input: an object with a property per
+/// parameter not bound, each required unless it is an `Option`.
+pub fn input_schema(f: Type) -> JsonValue {
+  bound := bound_names(f)
+  ps := f.parameters.filter(p -> !bound.contains(p.name))
+  Object([("type", std.json.Text("object")), (
+    "properties",
+    Object(ps.map(p -> (p.name, schema_of(p.type, 0)))),
+  ), ("required", Array(
+    ps
+      .filter(p -> !is_option(p.type))
+      .map(p -> std.json.Text(p.name)),
+  ))])
+}
+
+/// The parameters a tool's derive binds (`bind: net`).
+fn bound_names(f: Type) -> List[String] {
+  mut out: List[String] = []
+  for c in f.clauses {
+    if c.name == "bind" {
+      out += c.names
+    }
+  }
+  out
+}
+
+/// The JSON Schema of a type's JSON form (`std.json`'s): `Int` an integer,
+/// `List[T]` an array, a record an object of its fields, a union of atoms
+/// an `enum` of their names, another union `anyOf` its members, a
+/// refinement its base with the condition as its description. Past 8
+/// levels (a recursive type), any value.
+pub fn schema_of(t: Type, depth: Int) -> JsonValue {
+  if depth > 8 {
+    return Object([])
+  }
+  // (by its path: a program's own `Option` is a record)
+  plain := match t.path {
+    "Int" => Object([("type", std.json.Text("integer"))]),
+    "Float" => Object([("type", std.json.Text("number"))]),
+    "Bool" => Object([("type", std.json.Text("boolean"))]),
+    "String" => Object([("type", std.json.Text("string"))]),
+    "core.types.Option" => match t.args {
+      [x] => schema_of(x, depth + 1),
+      _ => Object([]),
+    },
+    "List" | "Set" => match t.args {
+      [x] => Object([
+        ("type", std.json.Text("array")),
+        ("items", schema_of(x, depth + 1)),
+      ]),
+      _ => Object([("type", std.json.Text("array"))]),
+    },
+    "Dict" => match t.args {
+      [_, v] => Object([
+        ("type", std.json.Text("object")),
+        ("additionalProperties", schema_of(v, depth + 1)),
+      ]),
+      _ => Object([("type", std.json.Text("object"))]),
+    },
+    _ => match t.base {
+      Some(b) => schema_of(b, depth + 1),
+      None => shaped(t, depth),
+    },
+  }
+  described(plain, t)
+}
+
+/// A record, union or tuple's schema.
+fn shaped(t: Type, depth: Int) -> JsonValue {
+  match t.kind {
+    std.typing.Record => record_schema(t, depth),
+    std.typing.Union => if all(t.members, m -> m.kind is std.typing.Atom) {
+      Object([("type", std.json.Text("string")), (
+        "enum",
+        Array(t.members.map(m -> std.json.Text(m.name or ""))),
+      )])
+    } else {
+      Object([(
+        "anyOf",
+        Array(t.members.map(m -> member_schema(m, depth + 1))),
+      )])
+    },
+    std.typing.Tuple => Object([("type", std.json.Text("array")), (
+      "prefixItems",
+      Array(t.elements.map(e -> schema_of(e, depth + 1))),
+    )]),
+    _ => Object([]),
+  }
+}
+
+/// A record's: an object with its fields, those without a default or an
+/// `Option` required.
+fn record_schema(t: Type, depth: Int) -> JsonValue {
+  Object([("type", std.json.Text("object")), (
+    "properties",
+    Object(t.fields.map(f -> (f.name, field_schema(f, depth + 1)))),
+  ), ("required", Array(t.fields
+    .filter(f -> f.default == None && !is_option(f.type))
+    .map(f -> std.json.Text(f.name))))])
+}
+
+/// A field's schema, with its doc as the description.
+fn field_schema(f: Field, depth: Int) -> JsonValue {
+  s := schema_of(f.type, depth)
+  if f.doc == [] {
+    return s
+  }
+  match s {
+    Object(kvs) => Object(kvs + [("description", std.json.Text(join(f.doc, " ")))]),
+    other => other,
+  }
+}
+
+fn is_option(t: Type) -> Bool {
+  t.path == "core.types.Option"
+}
+
+/// A union member's, with its `"type"` as `std.json` writes it, required: a
+/// tuple-shaped one's element is its `"value"`.
+fn member_schema(m: Type, depth: Int) -> JsonValue {
+  name := Object([("const", std.json.Text(m.name or ""))])
+  match m.kind {
+    std.typing.Record => match record_schema(m, depth) {
+      Object(kvs) => Object(kvs.map(
+        kv -> if kv.0 == "properties" {
+          match kv.1 {
+            Object(ps) => (kv.0, Object([("type", name)] + ps)),
+            other => (kv.0, other),
+          }
+        } else if kv.0 == "required" {
+          match kv.1 {
+            Array(rs) => (kv.0, Array([std.json.Text("type")] + rs)),
+            other => (kv.0, other),
+          }
+        } else {
+          kv
+        },
+      )),
+      other => other,
+    },
+    std.typing.Atom => Object([("const", std.json.Text(m.name or ""))]),
+    std.typing.Tuple => if m.name == None || m.name == Some("Tuple") {
+      schema_of(m, depth)
+    } else {
+      Object([("type", std.json.Text("object")), (
+        "properties",
+        Object([("type", name), ("value", match m.elements {
+          [e] => schema_of(e, depth + 1),
+          _ => Object([]),
+        })]),
+      ), (
+        "required",
+        Array([std.json.Text("type"), std.json.Text("value")]),
+      )])
+    },
+    _ => schema_of(m, depth),
+  }
+}
+
+/// A schema with the type's refinement as its description.
+fn described(s: JsonValue, t: Type) -> JsonValue {
+  match (s, t.condition) {
+    (Object(kvs), Some(c)) => Object(kvs + [("description", std.json.Text("where " + c))]),
+    _ => s,
+  }
+}
+
+/// Reads the parameter `p` from the model's input, an object.
+fn tool_argument(
+  comptime p: Field,
+  input: JsonValue,
+) -> Result[p.type, String] {
+  key := comptime p.name
+  fs := match input {
+    Object(kvs) => kvs,
+    _ => [],
+  }
+  match fs.find(kv -> kv.0 == key) {
+    Some(kv) => decode_as(p.type, kv.1, key, Ignore),
+    None => match comptime p.type {
+      Option[_y] => Ok(None),
+      _ => Err("missing argument \"" + key + "\""),
+    },
+  }
+}
+
+/// A tool's output as JSON text: the `Ok` value of a `Result`, an `Err` as
+/// a failure (its value as text), any other value as it is.
+fn tool_output(comptime t: Type, r: t) -> Result[String, String] {
+  match comptime t {
+    Result[a, _e] => match r {
+      Ok(v) => match encode_as(a, v, "", "") {
+        Ok(j) => Ok(stringify(j)),
+        Err(m) => Err(m),
+      },
+      Err(x) => Err(f"{x}"),
+    },
+    std.typing.Unit => Ok("null"),
+    _ => match encode_as(t, r, "", "") {
+      Ok(j) => Ok(stringify(j)),
+      Err(m) => Err(m),
+    },
+  }
+}
+
+// ---- the loop ----
+
+/// Asks the model for replies until one calls no tools: each reply is added
+/// to `conversation`, then the results of its tool calls, in one `User`
+/// message. At most `max_turns` replies. Returns the conversation.
+pub fn run(
+  mut model: Model,
+  mut conversation: List[Message],
+  tools: List[Tool],
+  max_turns: Natural,
+) -> Result[List[Message], AgentError] {
+  for _ in 0..max_turns {
+    reply := mut model.response(conversation, tools)!
+    mut conversation.push(reply)
+    calls := calls_of(reply)
+    if calls == [] {
+      return conversation
+    }
+    mut conversation.push(
+      Message {
+        role: User,
+        content: calls.map(c -> answer(tools, c)),
+      },
+    )
+  }
+  TooManyTurns { turns: max_turns }
+}
+
+/// The tool calls of a message, in order.
+pub fn calls_of(m: Message) -> List[ToolCall] {
+  mut out: List[ToolCall] = []
+  for c in m.content {
+    match c {
+      ToolCall { id, name, input } => mut out.push(ToolCall { id, name, input }),
+      _ => (),
+    }
+  }
+  out
+}
+
+/// Runs the tool a call names, as its result. An unknown tool is a failed
+/// result, so the model can correct itself.
+pub fn answer(tools: List[Tool], c: ToolCall) -> Content {
+  for t in tools {
+    if t.name() == c.name {
+      return match t.call(c.input) {
+        Ok(output) => ToolResult { id: c.id, output, failed: false },
+        Err(e) => ToolResult { id: c.id, output: e, failed: true },
+      }
+    }
+  }
+  ToolResult {
+    id: c.id,
+    output: f"there is no tool named `{c.name}`",
+    failed: true,
+  }
+}
+
+/// `run`, with each reply streamed: its text written to `console` as it
+/// comes (its reasoning too, when `reasoning`), each tool call run once the
+/// reply ends.
+pub fn run_streamed(
+  mut model: Model,
+  mut conversation: List[Message],
+  tools: List[Tool],
+  max_turns: Natural,
+  mut console: Console,
+  reasoning: Bool,
+) -> Result[List[Message], AgentError] {
+  for _ in 0..max_turns {
+    mut turn := Turn {}
+    mut s := mut model.stream(conversation, tools)
+    for c in s {
+      shown := take_chunk(mut turn, c, reasoning)!
+      if shown != "" {
+        mut console.write(shown)
+      }
+    }
+    m := turn.reply or {
+      return BadReply { reason: "the stream ended without a message" }
+    }
+    mut conversation.push(m)
+    if turn.queued == [] {
+      return conversation
+    }
+    mut conversation.push(
+      Message {
+        role: User,
+        content: turn.queued.map(c -> answer(tools, c)),
+      },
+    )
+  }
+  TooManyTurns { turns: max_turns }
+}
+
+/// Takes one chunk into `turn`: the text to show (reasoning only when
+/// `reasoning`; `""` for none), or the error a chunk carries.
+pub fn take_chunk(
+  mut turn: Turn,
+  c: Chunk,
+  reasoning: Bool,
+) -> Result[String, AgentError] {
+  match c {
+    TextChunk(t) => Ok(t),
+    ReasoningChunk(t) => Ok(if reasoning {
+      t
+    } else {
+      ""
+    }),
+    ToolCall => {
+      mut turn.queued.push(c)
+      Ok("")
+    },
+    End(m) => {
+      turn.reply = Some(m)
+      Ok("")
+    },
+    _ => Err(chunk_error(c)),
+  }
+}
+
+/// A chunk known to be an error, as one.
+fn chunk_error(c: Chunk) -> AgentError {
+  match c {
+    TextChunk(_) | ReasoningChunk(_) | ToolCall { .. } | End(_) => BadReply { reason: "not an error" },
+    AgentError => c,
+  }
+}
+
+/// `Claude` with the key in the environment's `ANTHROPIC_API_KEY`.
+pub fn claude(net: Net, env: Environment) -> Result[Claude, AgentError] {
+  match env.var("ANTHROPIC_API_KEY") {
+    Some(key) => if key == "" {
+      NoKey
+    } else {
+      Claude { net, key }
+    },
+    None => NoKey,
+  }
+}
+
+impl Stream {
+  /// A stream of these chunks.
+  fn of(chunks: List[Chunk]) -> Stream {
+    Stream { source: Listed(chunks) }
+  }
+}
+
+impl Iterator[Chunk] for Stream {
+  fn next(mut self) -> Option[Chunk] {
+    match self.source {
+      Listed(xs) => match xs {
+        [first, ..] => {
+          self.source = Listed(xs[1..])
+          Some(first)
+        },
+        _ => None,
+      },
+      Live(s) => {
+        mut live := s
+        c := next_chunk(mut live)
+        self.source = Live(live)
+        c
+      },
+    }
+  }
+}
+
+/// The next chunk: a queued one, else what the next events make.
+fn next_chunk(mut s: Sse) -> Option[Chunk] {
+  loop {
+    match s.reading.queued {
+      [first, ..] => {
+        s.reading.queued = s.reading.queued[1..]
+        return Some(first)
+      },
+      _ => (),
+    }
+    if s.done {
+      return None
+    }
+    match step(mut s) {
+      Ok(_) => (),
+      Err(e) => {
+        close_body(mut s)
+        s.done = true
+        s.reading.queued += [e]
+      },
+    }
+  }
+  None
+}
+
+/// Opens the request if it isn't, then reads one event and queues what it
+/// makes.
+fn step(mut s: Sse) -> Result[(), AgentError] {
+  b := s.body or {
+    sent := s.conversation
+      + if s.reading.content == [] {
+        []
+      } else {
+        [Message { role: Agent, content: s.reading.content }]
+      }
+    o := open(
+      s.claude.net,
+      "POST",
+      s.claude.url,
+      s.claude.headers(),
+      request_json(
+        s.claude.model,
+        s.claude.max_tokens,
+        s.claude.effort,
+        sent,
+        s.tools,
+        true,
+      ),
+    )!
+    if o.status != 200 {
+      mut ob := o.body
+      text := mut ob.rest()!
+      mut ob.close()
+      return api_error(o.status, text)
+    }
+    o.body
+  }
+  mut body := b
+  event := read_event(mut body)
+  s.body = Some(body)
+  match event! {
+    Some(data) => on_event(mut s.reading, data),
+    None => {
+      // the stream ended: a turn the API paused goes on
+      close_body(mut s)
+      if s.reading.stop == "pause_turn" {
+        if s.pauses >= pause_limit() {
+          return BadReply {
+            reason: f"the turn was paused {pause_limit()} times",
+          }
+        }
+        s.pauses += 1
+        s.reading.stop = ""
+      } else {
+        s.done = true
+        match finished(...s.reading) {
+          Ok(m) => {
+            s.reading.queued += [End(m)]
+          },
+          Err(e) => e,
+        }
+      }
+    },
+  }
+}
+
+/// The request's JSON: the `System` messages' text as `system`, the others
+/// as `messages`, the model's reasoning summarized.
+pub fn request_json(
+  model: String,
+  max_tokens: Natural,
+  effort: String,
+  conversation: List[Message],
+  tools: List[Tool],
+  stream: Bool,
+) -> String {
+  system_text := join(
+    conversation.filter(m -> m.role is System).map(m -> text_of(m)),
+    "\n\n",
+  )
+  mut fields: List[(String, JsonValue)] = [
+    ("model", std.json.Text(model)),
+    ("max_tokens", Integer(max_tokens)),
+    ("thinking", Object([
+      ("type", std.json.Text("adaptive")),
+      ("display", std.json.Text("summarized")),
+    ])),
+    ("output_config", Object([("effort", std.json.Text(effort))])),
+  ]
+  if stream {
+    mut fields.push(("stream", Boolean(true)))
+  }
+  if system_text != "" {
+    mut fields.push(("system", std.json.Text(system_text)))
+  }
+  if len(tools) > 0 {
+    mut fields.push(
+      ("tools", Array(tools.map(
+        t -> Object([
+          ("name", std.json.Text(t.name())),
+          ("description", std.json.Text(t.description())),
+          ("input_schema", t.schema()),
+        ]),
+      ))),
+    )
+  }
+  turns := conversation.filter(m -> !(m.role is System))
+  mut fields.push(
+    ("messages", Array(turns.map(
+      m -> Object([("role", std.json.Text(if m.role is Agent {
+        "assistant"
+      } else {
+        "user"
+      })), ("content", Array(blocks_of(...m)))]),
+    ))),
+  )
+  stringify(Object(fields))
+}
+
+/// The text of a message, its parts joined.
+pub fn text_of(m: Message) -> String {
+  mut out := ""
+  for c in m.content {
+    match c {
+      Text(t) => {
+        out += t
+      },
+      _ => (),
+    }
+  }
+  out
+}
+
+/// A message's parts as the API's blocks. Reasoning without a signature is
+/// left out: the API takes back only what it signed.
+fn blocks_of(content: List[Content]) -> List[JsonValue] {
+  mut out: List[JsonValue] = []
+  for c in content {
+    match c {
+      Text(t) => mut out.push(
+        Object([
+          ("type", std.json.Text("text")),
+          ("text", std.json.Text(t)),
+        ]),
+      ),
+      Reasoning { text, signature } => match signature {
+        Some(sig) => mut out.push(
+          Object([
+            ("type", std.json.Text("thinking")),
+            ("thinking", std.json.Text(text)),
+            ("signature", std.json.Text(sig)),
+          ]),
+        ),
+        None => (),
+      },
+      ToolCall { id, name, input } => mut out.push(
+        Object([
+          ("type", std.json.Text("tool_use")),
+          ("id", std.json.Text(id)),
+          ("name", std.json.Text(name)),
+          ("input", input),
+        ]),
+      ),
+      ToolResult { id, output, failed } => mut out.push(
+        Object([
+          ("type", std.json.Text("tool_result")),
+          ("tool_use_id", std.json.Text(id)),
+          ("content", std.json.Text(output)),
+          ("is_error", Boolean(failed)),
+        ]),
+      ),
+    }
+  }
+  out
+}
+
+/// An error response: `{"type": "error", "error": {"type": …, "message":
+/// …}}`.
+fn api_error(status: Int, body: String) -> AgentError {
+  match parse(body) {
+    Ok(j) => match field(j, "error") {
+      Some(e) => ApiError {
+        status,
+        kind: text_field(e, "type"),
+        message: text_field(e, "message"),
+      },
+      None => ApiError { status, kind: "", message: body },
+    },
+    Err(_) => ApiError { status, kind: "", message: body },
+  }
+}
+
+/// The value of `key` in an object.
+fn field(j: JsonValue, key: String) -> Option[JsonValue] {
+  match j {
+    Object(kvs) => {
+      for (k, v) in kvs {
+        if k == key {
+          return v
+        }
+      }
+      None
+    },
+    _ => None,
+  }
+}
+
+/// The text of `key` in an object, or `""`.
+fn text_field(j: JsonValue, key: String) -> String {
+  match field(j, key) {
+    Some(std.json.Text(s)) => s,
+    _ => "",
+  }
+}
+
+/// The next event's data, its `data:` lines joined: `None` at the end of
+/// the stream.
+pub fn read_event(mut body: Body) -> Result[Option[String], AgentError] {
+  mut data: List[String] = []
+  loop {
+    line := mut body.read_line()! or {
+      return Ok(if data == [] {
+        None
+      } else {
+        join(data, "\n")
+      })
+    }
+    if line == "" {
+      if data != [] {
+        return Ok(join(data, "\n"))
+      }
+    } else if starts_with(line, "data:") {
+      mut data.push(event_data(line))
+    }
+  }
+  Ok(None)
+}
+
+/// A `data:` line's value: what follows `data:`, less one space after it.
+pub fn event_data(line: String where starts_with(it, "data:")) -> String {
+  if starts_with(line, "data: ") {
+    byte_slice(line, 6, byte_len(line))
+  } else {
+    byte_slice(line, 5, byte_len(line))
+  }
+}
+
+/// What one event's data changes, and the chunks it gives.
+pub fn on_event(mut r: Reading, data: String) -> Result[(), AgentError] {
+  j := parse(data) except e {
+    return Err(BadReply { reason: f"an event that isn't JSON: {e}" })
+  }
+  kind := text_field(j, "type")
+  index := match field(j, "index") {
+    Some(Integer(i)) => i,
+    _ => -1,
+  }
+  if kind == "content_block_start" {
+    match block_content(field(j, "content_block") or Null) {
+      Some(c) => {
+        mut r.slots.insert(index, len(r.content))
+        mut r.content.push(c)
+        if c is ToolCall {
+          mut r.inputs.insert(index, "")
+        }
+      },
+      None => (),
+    }
+  } else if kind == "content_block_delta" {
+    delta := field(j, "delta") or Null
+    dk := text_field(delta, "type")
+    match get(r.slots, index) {
+      Some(pos) => {
+        part := get(r.content, pos) or Text("")
+        if dk == "text_delta" {
+          t := text_field(delta, "text")
+          r.content = put_at(r.content, pos, match part {
+            Text(old) => Text(old + t),
+            other => other,
+          })
+          mut r.queued.push(TextChunk(t))
+        } else if dk == "thinking_delta" {
+          t := text_field(delta, "thinking")
+          r.content = put_at(
+            r.content,
+            pos,
+            match part {
+              Reasoning { text, signature } => Reasoning { text: text + t, signature },
+              other => other,
+            },
+          )
+          mut r.queued.push(ReasoningChunk(t))
+        } else if dk == "signature_delta" {
+          sig := text_field(delta, "signature")
+          r.content = put_at(r.content, pos, match part {
+            Reasoning { text, signature } => Reasoning {
+              text,
+              signature: Some(signature or "" + sig),
+            },
+            other => other,
+          })
+        } else if dk == "input_json_delta" {
+          mut r.inputs.insert(
+            index,
+            get(r.inputs, index) or ""
+              + text_field(delta, "partial_json"),
+          )
+        }
+      },
+      None => (),
+    }
+  } else if kind == "content_block_stop" {
+    match (get(r.slots, index), get(r.inputs, index)) {
+      (Some(pos), Some(text)) => {
+        input := if trim(text) == "" {
+          Object([])
+        } else {
+          parse(text) except e {
+            return Err(BadReply {
+              reason: f"a tool call's input that isn't JSON: {e}",
+            })
+          }
+        }
+        match get(r.content, pos) {
+          Some(ToolCall { id, name, .. }) => {
+            r.content = put_at(r.content, pos, ToolCall { id, name, input })
+            mut r.queued.push(ToolCall { id, name, input })
+          },
+          _ => (),
+        }
+      },
+      _ => (),
+    }
+  } else if kind == "message_delta" {
+    stop := text_field(field(j, "delta") or Null, "stop_reason")
+    if stop != "" {
+      r.stop = stop
+    }
+  } else if kind == "error" {
+    e := field(j, "error") or Null
+    return Err(ApiError {
+      status: 200,
+      kind: text_field(e, "type"),
+      message: text_field(e, "message"),
+    })
+  }
+  Ok(())
+}
+
+/// A block the module reads: text, reasoning and tool calls. Others (a
+/// server tool's) are left out.
+fn block_content(b: JsonValue) -> Option[Content] {
+  kind := text_field(b, "type")
+  if kind == "text" {
+    Some(Text(text_field(b, "text")))
+  } else if kind == "thinking" {
+    Some(Reasoning {
+      text: text_field(b, "thinking"),
+      signature: Some(text_field(b, "signature")),
+    })
+  } else if kind == "tool_use" {
+    Some(ToolCall {
+      id: text_field(b, "id"),
+      name: text_field(b, "name"),
+      input: field(b, "input") or Object([]),
+    })
+  } else {
+    None
+  }
+}
+
+/// `xs` with element `i` replaced by `x`, when there is one.
+fn put_at(xs: List[Content], i: Int, x: Content) -> List[Content] {
+  if 0 <= i && i < len(xs) {
+    mut ys := xs
+    ys[i] = x
+    ys
+  } else {
+    xs
+  }
+}
+
+fn close_body(mut s: Sse) {
+  match s.body {
+    Some(b) => {
+      mut c := b
+      mut c.close()
+    },
+    None => (),
+  }
+  s.body = None
+}
+
+/// How many times a turn may be paused (`pause_turn`) and sent back: 8.
+pub fn pause_limit() -> Int where it == 8 {
+  8
+}
+
+/// A message once the API says why it stopped: `max_tokens` and `refusal`
+/// are errors, and so is a reply that ended without saying (a stream cut off
+/// before its `message_delta`).
+fn finished(
+  content: List[Content],
+  stop: String,
+) -> Result[Message, AgentError]
+  ensures match it {
+    Ok(_) => stop != "" && stop != "max_tokens" && stop != "refusal",
+    Err(_) => true,
+  } {
+  if stop == "max_tokens" {
+    OutOfTokens
+  } else if stop == "refusal" {
+    Refused
+  } else if stop == "" {
+    BadReply {
+      reason: "the reply ended before the API said why it stopped",
+    }
+  } else {
+    Message { role: Agent, content }
+  }
+}
+
+impl Claude {
+  /// The request's headers.
+  fn headers(self) -> List[(String, String)] {
+    [
+      ("content-type", "application/json"),
+      ("x-api-key", self.key),
+      ("anthropic-version", "2026-10-21"),
+    ]
+  }
+}
+
+impl Model for Claude {
+  fn response(
+    mut self,
+    conversation: List[Message],
+    tools: List[Tool],
+  ) -> Result[Message, AgentError] {
+    mut content: List[Content] = []
+    // a turn the API paused (`pause_turn`) goes on when sent back
+    for _ in 0..pause_limit() {
+      sent := conversation
+        + if content == [] {
+          []
+        } else {
+          [Message { role: Agent, content }]
+        }
+      r := send(self.net, "POST", self.url, self.headers(), request_json(
+        self.model,
+        self.max_tokens,
+        self.effort,
+        sent,
+        tools,
+        false,
+      ))!
+      if r.status != 200 {
+        return api_error(...r)
+      }
+      (more, stop) := read_message(...r)!
+      content += more
+      if stop != "pause_turn" {
+        return finished(content, stop)
+      }
+    }
+    BadReply { reason: f"the turn was paused {pause_limit()} times" }
+  }
+
+  fn stream(mut self, conversation: List[Message], tools: List[Tool]) -> Stream {
+    s := Sse {
+      claude: self,
+      conversation,
+      tools,
+      body: None,
+      reading: Reading {},
+      done: false,
+    }
+    Stream { source: Live(s) }
+  }
+}
+
+/// A response's blocks as content, and why it stopped.
+pub fn read_message(body: String) -> Result[(List[Content], String), AgentError] {
+  j := parse(body) except e {
+    return Err(BadReply { reason: f"not JSON: {e}" })
+  }
+  blocks := match field(j, "content") {
+    Some(Array(xs)) => xs,
+    _ => return Err(BadReply { reason: "no `content` list" }),
+  }
+  mut content: List[Content] = []
+  for b in blocks {
+    match block_content(b) {
+      Some(c) => mut content.push(c),
+      None => (),
+    }
+  }
+  Ok((content, text_field(j, "stop_reason")))
+}

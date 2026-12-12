@@ -1,0 +1,720 @@
+// std.web: HTML pages built as values, written as markup or with one function per element, rendered by `render` or `document`.
+// Markup (`<p class="x">{name}</p>`) is read by the parser as calls to this module (`element`, `attr`, `children`). Text and values are escaped when rendered, unless given to `raw_html`. A page with events has a message type `M`. A page without events is an `Html[()]`.
+
+/// Lowercase letters, digits and dashes: `div`, `my-card`. Not `script`:
+/// pages can't hold scripts (`raw_html` can).
+pub type TagName = String
+  where matches(it, "[a-z][a-z0-9]*(-[a-z0-9]+)*") && it != "script"
+
+/// An attribute's name. Names starting with `on` are inline scripts, which
+/// pages can't hold. Use `on(event, msg)` instead. Nor can they hold
+/// `srcdoc`, a whole page inside an `iframe`.
+pub type AttrName = String
+  where matches(it, "[a-zA-Z_:][-a-zA-Z0-9_:.]*")
+    && !matches(it, "[oO][nN].*")
+    && !matches(it, "[sS][rR][cC][dD][oO][cC]")
+
+/// A DOM event's name without `on`: `click`, `submit`, `input`.
+pub type EventName = String
+  where matches(it, "[a-z]+")
+
+/// A message, or a function that makes one from user input.
+type Handler[M] =
+  | Message { msg: M }
+  | ValueHandler { make: (String) -> M }
+  | FormHandler { make: (Dict[String, String]) -> M }
+
+/// A key for `on_key`: what the key types (`a`, `/`, `?`) or its name
+/// (`Escape`, `Enter`, `ArrowLeft`).
+/// Modifiers come first, in this order: `ctrl+`, `alt+`, `meta+`. `meta+p` is
+/// ⌘P on a Mac.
+/// Shift is not named. It is in what the key types (`?`, `A`).
+pub type KeyName = String
+  where matches(it, "(ctrl\+)?(alt\+)?(meta\+)?.+")
+
+/// What goes between an element's tags in markup (`<p>{x}</p>`): an element,
+/// text, a number, or a list of elements.
+pub type Child[M] = Html[M] | String | Int | List[Html[M]]
+
+/// HTML whose events carry messages of type `M`.
+/// Only this module's functions make one, so names are checked once, where it
+/// is made (`element`, `attr`).
+/// Text is escaped when rendered, so it can't inject markup.
+pub type Html[M] = { node: Node[M] }
+
+/// An element, text, or HTML given to `raw_html`. Another module can build
+/// one, so `render` checks names again: an element whose tag isn't a
+/// `TagName` renders as nothing, and so does an attribute whose name isn't
+/// an `AttrName` or an event whose name isn't an `EventName`.
+pub type Node[M] =
+  | Element { tag: String, attrs: List[Attr[M]], children: List[Html[M]] }
+  | Text { text: String }
+  | Raw { html: String }
+
+/// An attribute of an element. Made by `attr`, `flag` and `on`.
+pub type Attr[M] = { kind: AttrKind[M] }
+
+/// One of:
+/// - `name="value"`, or a flag without a value such as `disabled`
+/// - nothing, for a flag that is off (`disabled={false}`)
+/// - an event whose message the runtime sends back to the program
+/// - an event whose message is made from user input: a field's value
+/// (`OnValue`) or a form's fields by name (`OnForm`)
+/// - a message sent every `ms` milliseconds while the element is on the page
+/// (`Every`)
+/// - a message sent when a key is pressed (`Key`)
+pub type AttrKind[M] =
+  | Attribute { name: String, value: String }
+  | Flag { name: String }
+  | Absent
+  | On { event: String, msg: M }
+  | OnValue { event: String, make: (String) -> M }
+  | OnForm { event: String, make: (Dict[String, String]) -> M }
+  | Every { ms: Int, msg: M }
+  | Key { key: String, msg: M }
+
+/// What `name={value}` holds in markup: text, a number, or a flag that is
+/// there when `true`.
+pub distinct type AttrValue = String | Int | Bool
+
+/// The message of handler number `id` of the page `h`, or `None` if there is
+/// no such handler.
+/// A handler's message is its own (`on`, `every`, `on_key`), or made from a
+/// field's `value` or a form's `fields`.
+/// The runtime calls it with the page the user sees when a `data-handle-…`
+/// event comes.
+pub fn dispatch[M](
+  h: Html[M],
+  id: Int,
+  value: String,
+  fields: Dict[String, String],
+) -> Option[M] {
+  match get(handlers(h), id) {
+    Some(Message { msg }) => Some(msg),
+    Some(ValueHandler { make }) => Some(make(value)),
+    Some(FormHandler { make }) => Some(make(fields)),
+    None => None,
+  }
+}
+
+/// The handlers of `h`, in the order `render` numbers them.
+fn handlers[M](h: Html[M]) -> List[Handler[M]] {
+  match h.node {
+    Text { .. } | Raw { .. } => [],
+    Element { attrs, children, .. } => {
+      mut found: List[Handler[M]] = []
+      for a in attrs {
+        match a.kind {
+          On { msg, .. } => mut found.push(Message { msg }),
+          Every { msg, .. } => mut found.push(Message { msg }),
+          Key { msg, .. } => mut found.push(Message { msg }),
+          OnValue { make, .. } => mut found.push(ValueHandler { make }),
+          OnForm { make, .. } => mut found.push(FormHandler { make }),
+          _ => (),
+        }
+      }
+      for c in children {
+        found += handlers(c)
+      }
+      found
+    },
+  }
+}
+
+pub fn a[M](attrs: List[Attr[M]], children: List[Html[M]]) -> Html[M] {
+  element("a", attrs, children)
+}
+
+// ---- elements ----
+
+/// Any element. Void elements (`br`, `img`, `input`, …) can't have children.
+/// The condition is `is_void` written out, so the prover sees it.
+pub fn element[M](
+  tag: TagName,
+  attrs: List[Attr[M]],
+  children: List[Html[M]],
+) -> Html[M]
+  requires len(children) == 0
+    || !matches(
+      tag,
+      "area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr",
+    ) {
+  Html { node: Element { tag, attrs, children } }
+}
+
+// std.web: HTML pages built as values and rendered by `render` or `document`. A page is written as markup (`<p class="x">{name}</p>`, read by the parser as calls to this module) or with one function per element (`p([class("x")], [text(name)])`).
+// Text and values are escaped when rendered, unless given to `raw_html`. A page with events has a message type `M`. A page without events is an `Html[()]`.
+
+/// The children of an element written as markup, in order: text and numbers
+/// become escaped text, a list's elements are put in its place.
+/// Cost: O(n) in the children.
+pub fn children[M](items: List[Child[M]]) -> List[Html[M]] {
+  mut out: List[Html[M]] = []
+  for c in items {
+    match c {
+      String => mut out.push(text(c)),
+      Int => mut out.push(text(to_string(c))),
+      List[Html[M]] => {
+        out += c
+      },
+      Html[M] => mut out.push(c),
+    }
+  }
+  out
+}
+
+/// Text, escaped when rendered.
+pub fn text[M](s: String) -> Html[M] {
+  Html { node: Text { text: s } }
+}
+
+pub fn id[M](value: String) -> Attr[M] {
+  attr("id", value)
+}
+
+// ---- attributes ----
+
+/// Any attribute: `name="value"`. The value of an attribute holding a URL
+/// (`href`, `src`, `action`, …) goes through `safe_url`.
+pub fn attr[M](name: AttrName, value: String) -> Attr[M] {
+  Attr { kind: Attribute { name, value: if holds_url(name) {
+    safe_url(value)
+  } else {
+    value
+  } } }
+}
+
+pub fn name[M](value: String) -> Attr[M] {
+  attr("name", value)
+}
+
+pub fn value[M](v: String) -> Attr[M] {
+  attr("value", v)
+}
+
+/// Whether the attribute `name` holds a URL a browser follows or loads.
+pub fn holds_url(name: String) -> Bool {
+  matches(
+    to_lower(name),
+    "href|src|srcset|action|formaction|poster|cite|data|background|codebase|longdesc|manifest|icon|ping|xlink:href",
+  )
+}
+
+/// `url`, or `#` when its scheme isn't one a page may link to: `http`,
+/// `https`, `mailto`, `tel`, or none (a relative URL). So `javascript:` and
+/// `data:` URLs can't run code.
+pub fn safe_url(url: String) -> String where allowed_scheme(scheme(it))
+  ensures it == "#" || it == url {
+  if allowed_scheme(scheme(url)) {
+    url
+  } else {
+    "#"
+  }
+}
+
+/// The schemes `safe_url` keeps.
+pub fn allowed_scheme(s: String) -> Bool {
+  s == ""
+    || s == "http"
+    || s == "https"
+    || s == "mailto"
+    || s == "tel"
+}
+
+/// The scheme of `url`, lowercase, as a browser reads it: what comes
+/// before the first `:` when no `/`, `?` or `#` comes first, without the
+/// spaces, tabs, line breaks and control characters a browser skips. `""`
+/// when it has none (a relative URL).
+pub fn scheme(url: String) -> String
+  ensures !starts_with(url, "#") || it == "" {
+  if starts_with(url, "#") {
+    return ""
+  }
+  mut out := ""
+  for i in 0..byte_len(url) {
+    c := byte_at(url, i)
+    if c == 58 {
+      return to_lower(out)
+    }
+    if c == 47 || c == 63 || c == 35 {
+      return ""
+    }
+    if c > 32 && c != 127 {
+      out += chr(c)
+    }
+  }
+  ""
+}
+
+/// A whole page: the doctype, a `<head>` with the title and `head`, and a
+/// `<body>` holding `body`.
+pub fn document[M](
+  title_text: String,
+  head_items: List[Html[M]],
+  body_items: List[Html[M]],
+) -> String {
+  let meta_charset: Html[M] = element("meta", [attr("charset", "utf-8")], [])
+  let meta_viewport: Html[M] = element("meta", [
+    attr("name", "viewport"),
+    attr("content", "width=device-width, initial-scale=1"),
+  ], [])
+  let head: Html[M] = element(
+    "head",
+    [],
+    [meta_charset, meta_viewport, title([], [text(title_text)])]
+      + head_items,
+  )
+  let body: Html[M] = element("body", [], body_items)
+  "<!DOCTYPE html>\n"
+    + render(element("html", [], [head, body]))
+    + "\n"
+}
+
+pub fn title[M](attrs: List[Attr[M]], children: List[Html[M]]) -> Html[M] {
+  element("title", attrs, children)
+}
+
+/// `h` as HTML text.
+pub fn render[M](h: Html[M]) -> String {
+  mut next := 0
+  render_from(h, mut next)
+}
+
+/// Numbers the handlers from `next`.
+fn render_from[M](h: Html[M], mut next: Int) -> String {
+  match h.node {
+    Text { text } => escape_text(text),
+    Raw { html } => html,
+    Element { tag, attrs, children } => {
+      if !is_tag_name(tag) {
+        return ""
+      }
+      mut out := "<" + tag
+      for a in attrs {
+        match a.kind {
+          Absent => (),
+          _ => {
+            out = out + " " + render_attr(a, mut next)
+          },
+        }
+      }
+      out += ">"
+      if is_void(tag) {
+        return out
+      }
+      for c in children {
+        out += match c.node {
+          // A `<style>` element's text isn't escaped, since CSS uses `>`. It still can't close the element early.
+          Text { text } => if tag == "style" {
+            replace(text, "</", "<\/")
+          } else {
+            escape_text(text)
+          },
+          Raw { html } => html,
+          Element { .. } => render_from(c, mut next),
+        }
+      }
+      out + "</" + tag + ">"
+    },
+  }
+}
+
+// ---- rendering ----
+
+/// `s` with `&`, `<` and `>` escaped, for text between tags.
+pub fn escape_text(s: String) -> String {
+  replace(
+    replace(replace(s, "&", "&amp;"), "<", "&lt;"),
+    ">",
+    "&gt;",
+  )
+}
+
+/// Whether `s` is a `TagName`. `render` asks it of every element, since
+/// another
+/// module can build a `Node` without `element`.
+pub fn is_tag_name(s: String) -> Bool {
+  matches(s, "[a-z][a-z0-9]*(-[a-z0-9]+)*") && s != "script"
+}
+
+/// Handlers aren't written into the page. They are numbered in order of
+/// appearance (`next`), and the page sends back the number
+/// (`data-handle-input="3"`). See `dispatch`.
+/// An attribute holding a URL goes through `safe_url` here too, for one made
+/// without `attr`. A handler with a bad event name still takes its number,
+/// so the numbers stay those `dispatch` counts.
+fn render_attr[M](a: Attr[M], mut next: Int) -> String {
+  match a.kind {
+    Attribute { name, value } => if !is_attr_name(name) {
+      ""
+    } else if holds_url(name) {
+      f"{name}=\"{escape_attr(safe_url(value))}\""
+    } else {
+      f"{name}=\"{escape_attr(value)}\""
+    },
+    Flag { name } => if is_attr_name(name) {
+      name
+    } else {
+      ""
+    },
+    Absent => "",
+    On { event, .. } => {
+      next += 1
+      if is_event_name(event) {
+        f"data-handle-{event}=\"{next - 1}\""
+      } else {
+        ""
+      }
+    },
+    OnValue { event, .. } => {
+      next += 1
+      if is_event_name(event) {
+        f"data-handle-{event}=\"{next - 1}\""
+      } else {
+        ""
+      }
+    },
+    OnForm { event, .. } => {
+      next += 1
+      if is_event_name(event) {
+        f"data-handle-{event}=\"{next - 1}\""
+      } else {
+        ""
+      }
+    },
+    Every { ms, .. } => {
+      next += 1
+      f"data-every=\"{ms}\" data-handle-every=\"{next - 1}\""
+    },
+    Key { key, .. } => {
+      next += 1
+      f"data-key=\"{escape_attr(key)}\" data-handle-key=\"{next - 1}\""
+    },
+  }
+}
+
+/// Whether `s` is an `AttrName`. `render` asks it of every attribute.
+pub fn is_attr_name(s: String) -> Bool {
+  matches(s, "[a-zA-Z_:][-a-zA-Z0-9_:.]*")
+    && !matches(s, "[oO][nN].*")
+    && !matches(s, "[sS][rR][cC][dD][oO][cC]")
+}
+
+/// `s` escaped for an attribute value between double quotes.
+pub fn escape_attr(s: String) -> String {
+  replace(escape_text(s), "\"", "&quot;")
+}
+
+/// Whether `s` is an `EventName`. `render` asks it of every event.
+pub fn is_event_name(s: String) -> Bool {
+  matches(s, "[a-z]+")
+}
+
+/// Elements that have no children and no closing tag.
+pub fn is_void(tag: String) -> Bool {
+  matches(
+    tag,
+    "area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr",
+  )
+}
+
+/// A `<style>` element holding a style sheet.
+pub fn style_sheet[M](css: String) -> Html[M] {
+  element("style", [], [text(css)])
+}
+
+/// A `<link rel="stylesheet">` to the style sheet at `url`.
+pub fn style_link[M](url: String) -> Html[M] {
+  element(
+    "link",
+    [attr("rel", "stylesheet"), attr("href", url)],
+    [],
+  )
+}
+
+pub fn div[M](attrs: List[Attr[M]], children: List[Html[M]]) -> Html[M] {
+  element("div", attrs, children)
+}
+
+pub fn span[M](attrs: List[Attr[M]], children: List[Html[M]]) -> Html[M] {
+  element("span", attrs, children)
+}
+
+pub fn p[M](attrs: List[Attr[M]], children: List[Html[M]]) -> Html[M] {
+  element("p", attrs, children)
+}
+
+pub fn h1[M](attrs: List[Attr[M]], children: List[Html[M]]) -> Html[M] {
+  element("h1", attrs, children)
+}
+
+pub fn h2[M](attrs: List[Attr[M]], children: List[Html[M]]) -> Html[M] {
+  element("h2", attrs, children)
+}
+
+pub fn h3[M](attrs: List[Attr[M]], children: List[Html[M]]) -> Html[M] {
+  element("h3", attrs, children)
+}
+
+pub fn strong[M](attrs: List[Attr[M]], children: List[Html[M]]) -> Html[M] {
+  element("strong", attrs, children)
+}
+
+pub fn em[M](attrs: List[Attr[M]], children: List[Html[M]]) -> Html[M] {
+  element("em", attrs, children)
+}
+
+pub fn code[M](attrs: List[Attr[M]], children: List[Html[M]]) -> Html[M] {
+  element("code", attrs, children)
+}
+
+pub fn pre[M](attrs: List[Attr[M]], children: List[Html[M]]) -> Html[M] {
+  element("pre", attrs, children)
+}
+
+pub fn ul[M](attrs: List[Attr[M]], children: List[Html[M]]) -> Html[M] {
+  element("ul", attrs, children)
+}
+
+pub fn ol[M](attrs: List[Attr[M]], children: List[Html[M]]) -> Html[M] {
+  element("ol", attrs, children)
+}
+
+pub fn li[M](attrs: List[Attr[M]], children: List[Html[M]]) -> Html[M] {
+  element("li", attrs, children)
+}
+
+pub fn table[M](attrs: List[Attr[M]], children: List[Html[M]]) -> Html[M] {
+  element("table", attrs, children)
+}
+
+pub fn thead[M](attrs: List[Attr[M]], children: List[Html[M]]) -> Html[M] {
+  element("thead", attrs, children)
+}
+
+pub fn tbody[M](attrs: List[Attr[M]], children: List[Html[M]]) -> Html[M] {
+  element("tbody", attrs, children)
+}
+
+pub fn tr[M](attrs: List[Attr[M]], children: List[Html[M]]) -> Html[M] {
+  element("tr", attrs, children)
+}
+
+pub fn th[M](attrs: List[Attr[M]], children: List[Html[M]]) -> Html[M] {
+  element("th", attrs, children)
+}
+
+pub fn td[M](attrs: List[Attr[M]], children: List[Html[M]]) -> Html[M] {
+  element("td", attrs, children)
+}
+
+pub fn header[M](attrs: List[Attr[M]], children: List[Html[M]]) -> Html[M] {
+  element("header", attrs, children)
+}
+
+pub fn footer[M](attrs: List[Attr[M]], children: List[Html[M]]) -> Html[M] {
+  element("footer", attrs, children)
+}
+
+pub fn nav[M](attrs: List[Attr[M]], children: List[Html[M]]) -> Html[M] {
+  element("nav", attrs, children)
+}
+
+pub fn section[M](attrs: List[Attr[M]], children: List[Html[M]]) -> Html[M] {
+  element("section", attrs, children)
+}
+
+pub fn article[M](attrs: List[Attr[M]], children: List[Html[M]]) -> Html[M] {
+  element("article", attrs, children)
+}
+
+pub fn form[M](attrs: List[Attr[M]], children: List[Html[M]]) -> Html[M] {
+  element("form", attrs, children)
+}
+
+pub fn label[M](attrs: List[Attr[M]], children: List[Html[M]]) -> Html[M] {
+  element("label", attrs, children)
+}
+
+pub fn button[M](attrs: List[Attr[M]], children: List[Html[M]]) -> Html[M] {
+  element("button", attrs, children)
+}
+
+pub fn textarea[M](attrs: List[Attr[M]], children: List[Html[M]]) -> Html[M] {
+  element("textarea", attrs, children)
+}
+
+pub fn select[M](attrs: List[Attr[M]], children: List[Html[M]]) -> Html[M] {
+  element("select", attrs, children)
+}
+
+pub fn option[M](attrs: List[Attr[M]], children: List[Html[M]]) -> Html[M] {
+  element("option", attrs, children)
+}
+
+/// An `<input>`. A void element, so attributes only.
+pub fn input[M](attrs: List[Attr[M]]) -> Html[M] {
+  element("input", attrs, [])
+}
+
+/// An `<img>`. A void element, so attributes only.
+pub fn img[M](attrs: List[Attr[M]]) -> Html[M] {
+  element("img", attrs, [])
+}
+
+/// A line break.
+pub fn br[M]() -> Html[M] {
+  element("br", [], [])
+}
+
+/// A horizontal rule.
+pub fn hr[M]() -> Html[M] {
+  element("hr", [], [])
+}
+
+pub fn class[M](names: String) -> Attr[M] {
+  attr("class", names)
+}
+
+pub fn href[M](url: String) -> Attr[M] {
+  attr("href", url)
+}
+
+pub fn src[M](url: String) -> Attr[M] {
+  attr("src", url)
+}
+
+pub fn alt[M](text: String) -> Attr[M] {
+  attr("alt", text)
+}
+
+pub fn style[M](css: String) -> Attr[M] {
+  attr("style", css)
+}
+
+/// The `type` attribute of an `input` or a `button`. `type` is a keyword.
+pub fn input_type[M](kind: String) -> Attr[M] {
+  attr("type", kind)
+}
+
+pub fn placeholder[M](text: String) -> Attr[M] {
+  attr("placeholder", text)
+}
+
+/// The `for` attribute of a `label`. `for` is a keyword.
+pub fn label_for[M](input_id: String) -> Attr[M] {
+  attr("for", input_id)
+}
+
+pub fn disabled[M]() -> Attr[M] {
+  flag("disabled")
+}
+
+/// An attribute without a value, such as `required`.
+pub fn flag[M](name: AttrName) -> Attr[M] {
+  Attr { kind: Flag { name } }
+}
+
+pub fn checked[M]() -> Attr[M] {
+  flag("checked")
+}
+
+pub fn required[M]() -> Attr[M] {
+  flag("required")
+}
+
+/// Sends `msg` when the element is clicked.
+pub fn on_click[M](msg: M) -> Attr[M] {
+  on("click", msg)
+}
+
+// ---- events ----
+
+/// Sends `msg` to the program when `event` happens on the element.
+pub fn on[M](event: EventName, msg: M) -> Attr[M] {
+  Attr { kind: On { event, msg } }
+}
+
+/// Sends `msg` when the form is submitted.
+pub fn on_submit[M](msg: M) -> Attr[M] {
+  on("submit", msg)
+}
+
+/// Sends `make(value)` as the user types in a field (`input`, `textarea`):
+/// `on_input(s -> SetTitle { title: s })`.
+pub fn on_input[M](make: (String) -> M) -> Attr[M] {
+  Attr { kind: OnValue { event: "input", make } }
+}
+
+/// Sends `make(value)` when the field's value changes (`select`, checkbox). A
+/// checkbox's value is `"true"` or `"false"`.
+pub fn on_change[M](make: (String) -> M) -> Attr[M] {
+  Attr { kind: OnValue { event: "change", make } }
+}
+
+/// Sends `make(fields)` when the form is submitted, with its fields by name:
+/// `on_submit_form(fields -> Add { fields })`.
+/// An unchecked checkbox is not among them.
+pub fn on_submit_form[M](make: (Dict[String, String]) -> M) -> Attr[M] {
+  Attr { kind: OnForm { event: "submit", make } }
+}
+
+/// Sends `msg` every `ms` milliseconds while the element is on the page:
+/// `div([every(1500, Refresh)], [...])`.
+/// A message isn't sent while the previous one is still being handled, so a
+/// slow `update` doesn't pile them up.
+pub fn every[M](ms: Int where it >= 100, msg: M) -> Attr[M] {
+  Attr { kind: Every { ms, msg } }
+}
+
+/// Several keys and their messages (see `on_key`), as an element that shows
+/// nothing. Put it anywhere in the view.
+pub fn key_bindings[M](bindings: List[(KeyName, M)]) -> Html[M] {
+  element(
+    "span",
+    [flag("hidden")],
+    [element("span", [on_key(k, m)], []) for (k, m) in bindings],
+  )
+}
+
+/// Sends `msg` when `key` is pressed anywhere on the page while the element
+/// is on it. The browser doesn't also act on the key.
+/// While the user types in a field, only keys with `ctrl+` or `meta+`, and
+/// `Escape`, are sent.
+/// One key per element. For several, use `key_bindings`.
+pub fn on_key[M](key: KeyName, msg: M) -> Attr[M] {
+  Attr { kind: Key { key, msg } }
+}
+
+/// The element takes the keyboard focus when it appears with this attribute,
+/// or the attribute appears on it.
+pub fn focused[M]() -> Attr[M] {
+  flag("data-focus")
+}
+
+/// The page scrolls as little as needed to show the element when it appears
+/// with this attribute, or the attribute appears on it.
+pub fn revealed[M]() -> Attr[M] {
+  flag("data-reveal")
+}
+
+/// An attribute written `name={value}` in markup: `class={c}`,
+/// `colspan={2}`, `disabled={busy}` (a flag, left out when `false`).
+pub fn attribute[M](name: AttrName, value: AttrValue) -> Attr[M] {
+  v := value.value
+  match v {
+    String => attr(name, v),
+    Int => attr(name, to_string(v)),
+    Bool => if v {
+      flag(name)
+    } else {
+      Attr { kind: Absent }
+    },
+  }
+}
+
+/// HTML written into the page as it is, not escaped. Only for markup from a
+/// source you trust: text from users must go through `text`.
+pub fn raw_html[M](html: String) -> Html[M] {
+  Html { node: Raw { html } }
+}

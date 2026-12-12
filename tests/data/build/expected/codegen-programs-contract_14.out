@@ -1,4 +1,0 @@
-fault (Assert): invariant failed: i <= read(3) (left: 4, right: 3)
-    stack: main
-
---- exit 101

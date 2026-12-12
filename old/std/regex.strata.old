@@ -1,0 +1,2636 @@
+// std.regex: regular expressions in regex-syntax's syntax, matched by a Pike VM or a DFA.
+// It also gives `strata verify` its model of `matches(s, pattern)`, sample texts for fuzzing, and the relations between two patterns.
+
+from std.unicode use union, intersect, difference, symmetric_difference, negate,
+  case_fold, ascii_case_fold, has_case_folding, property, property_value,
+  perl_digit, perl_space, perl_word, canonical, is_white_space, is_alphabetic,
+  is_alphanumeric, max_code, contains_code
+
+/// A regular expression: what `parse` makes of a pattern.
+/// - `Literal` is one or more characters in order.
+/// - `Class` is one character from a set of code points: inclusive ranges in
+/// order. With none it matches nothing.
+/// - `Look` is a position: the start or end of the text or a line, or a word
+/// boundary.
+pub type Regex =
+  | Empty
+  | Literal(String)
+  | Class(List[(Int, Int)])
+  | Look(Assertion)
+  | Repeat { min: Int, max: Option[Int], greedy: Bool, sub: Regex }
+  | Capture { index: Int, name: Option[String], sub: Regex }
+  | Concat(List[Regex])
+  | Alternation(List[Regex])
+
+/// What a `Look` asserts about its position:
+/// - the start or end of the text: `\\A`, `\\z`, and `^`, `$` without `m`
+/// - the start or end of a line, where `\\n` ends lines (`(?m)^`, `LF`) or
+/// `\\r`, `\\n` and `\\r\\n` do (`(?mR)^`, `CRLF`)
+/// - a word boundary (`\\b`) or not (`\\B`, `Negate`), with ASCII word
+/// characters (`(?-u)`) or Unicode's (`\\w`)
+/// - a word starting (`\\b{start}`, `\\<`) or ending
+/// - `Half`: only no word character before (`\\b{start-half}`) or after
+pub type Assertion =
+  | Start
+  | End
+  | StartLF
+  | EndLF
+  | StartCRLF
+  | EndCRLF
+  | WordAscii
+  | WordAsciiNegate
+  | WordUnicode
+  | WordUnicodeNegate
+  | WordStartAscii
+  | WordEndAscii
+  | WordStartUnicode
+  | WordEndUnicode
+  | WordStartHalfAscii
+  | WordEndHalfAscii
+  | WordStartHalfUnicode
+  | WordEndHalfUnicode
+
+// ---------------- the syntax ----------------
+
+/// The pattern as written, before its meaning is worked out.
+type Ast =
+  | AEmpty
+  | AFlags(List[String])
+  | ALiteral(Lit)
+  | ADot
+  | AAssert(String)
+  | AUnicode(UnicodeClass)
+  | APerl(Perl)
+  | ABracketed(Bracketed)
+  | ARepeat { min: Int, max: Option[Int], greedy: Bool, sub: Ast }
+  | AGroup { kind: GroupKind, sub: Ast }
+  | AAlternation(List[Ast])
+  | AConcat(List[Ast])
+
+/// A character, and whether it was written `\xNN`, a byte without Unicode.
+type Lit = { c: String, byte: Bool }
+
+/// `\p{...}` or `\P{...}`. `negated` counts both `\P` and `!=`.
+type UnicodeClass = { negated: Bool, query: Query }
+
+type Query =
+  | OneLetter(String)
+  | Named(String)
+  | NamedValue(String, String)
+
+/// `\d`, `\s`, `\w` (kind `d`, `s`, `w`) and their negations.
+type Perl = { kind: String, negated: Bool }
+
+/// `[...]`.
+type Bracketed = { negated: Bool, set: ClassSet }
+
+type ClassSet =
+  | SetItem(ClassItem)
+  | SetOp { op: String, lhs: ClassSet, rhs: ClassSet }
+
+type ClassItem =
+  | IEmpty
+  | ILiteral(Lit)
+  | IRange(Lit, Lit)
+  | IAscii(String, Bool)
+  | IUnicode(UnicodeClass)
+  | IPerl(Perl)
+  | IBracketed(Bracketed)
+  | IUnion(List[ClassItem])
+
+type GroupKind =
+  | CaptureIndex(Int)
+  | CaptureName(Int, String)
+  | NonCapturing(List[String])
+
+/// What an escape or a single character reads as.
+type Prim =
+  | PLiteral(Lit)
+  | PAssert(String)
+  | PDot
+  | PPerl(Perl)
+  | PUnicode(UnicodeClass)
+
+/// `ws` is the `x` flag: whitespace and `#` comments are skipped.
+type Parser = {
+  cs: List[String],
+  pos: Int,
+  ws: Bool,
+  captures: Int,
+  names: List[String],
+}
+
+// ---------------- meaning ----------------
+
+/// The flags in force: case-insensitive, multi-line, `.` matches `\n`, swap
+/// greed, Unicode, CRLF lines.
+type Flags = { ci: Bool, ml: Bool, s: Bool, swap: Bool, u: Bool, crlf: Bool }
+
+/// How a pattern is matched: by a DFA, by the Pike VM, or not at all because
+/// it isn't a regex.
+/// The Pike VM takes patterns a DFA can't do: word boundaries, lines, or too
+/// many states.
+pub type Matcher =
+  | Deterministic(Automaton)
+  | Pike(List[Inst])
+  | NotARegex(String)
+
+// ---------------- a DFA, for patterns known while compiling ----------------
+
+/// A deterministic automaton over code points.
+/// - The characters are split into classes. Class `i` is from `bounds[i]` to
+/// `bounds[i + 1] - 1`, the last up to U+10FFFF.
+/// - `next[s * classes + i]` is the state after state `s` reads a character
+/// of class `i`.
+/// - State 0 is a dead end: it matches nothing more.
+/// - The text matches if it ends in a state `s` with `accepting[s]`.
+pub type Automaton = {
+  bounds: List[Int],
+  classes: Int,
+  next: List[Int],
+  accepting: List[Bool],
+  start: Int,
+}
+
+// ---------------- matching: a Thompson NFA, run as a Pike VM ----------------
+
+/// One step of a compiled regex (`compile`):
+/// - `Chars`: one character from these ranges, then the next step.
+/// - `Split(a, b)`: both `a` and `b`, `a` preferred.
+/// - `Jump(a)`: go on at `a`.
+/// - `Save(k)`: the position is capture slot `k`, `2 * index` where a group
+/// starts and `2 * index + 1` where it ends.
+/// - `Assert(a)`: go on only if `a` holds here.
+/// - `Done`: a match.
+pub type Inst =
+  | Chars(List[(Int, Int)])
+  | Split(Int, Int)
+  | Jump(Int)
+  | Save(Int)
+  | Assert(Assertion)
+  | Done
+
+// ---------------- the prover's model ----------------
+// `strata verify` reads `matches(s, pattern)` as an SMT-LIB regular expression (Z3, cvc5) translated from the tree.
+
+/// How the prover models `matches(s, pattern)`. `ExactModel(r)` is `s` in
+/// `r`.
+/// A class of more than `max_smt_ranges()` ranges (`\\w`, `\\p{L}`) takes Z3
+/// too long. `Between(under, over)` holds a subset of the class's ranges and
+/// a superset with fewer gaps.
+/// Since regex operators are monotone, `under <= pattern <= over`.
+pub type SmtModel =
+  | ExactModel(String)
+  | Between(String, String)
+
+/// How `to_smt` writes a class: as it is, or with at most `max_smt_ranges()`
+/// ranges, fewer characters (`Under`) or more (`Over`).
+pub type SmtMode =
+  | Exactly
+  | Under
+  | Over
+
+/// A regex as text that shows its tree exactly: `lit(61 62)` with code points
+/// in hex, `cls(30-39 61-66)`, `look(Start)`, `rep(0,*,greedy,…)`,
+/// `cap(1,name,…)` with `-` for no name, `cat(…)`, `alt(…)`, `empty`.
+pub fn show(r: Regex) -> String {
+  match r {
+    Empty => "empty",
+    Literal(s) => "lit(" + join(chars(s).map(c -> hex(ord(c))), " ") + ")",
+    Class(rs) => "cls(" + join(rs.map(x -> hex(x.0) + "-" + hex(x.1)), " ") + ")",
+    Look(l) => f"look({l})",
+    Repeat { min, max, greedy, sub } => {
+      top := match max {
+        Some(n) => f"{n}",
+        None => "*",
+      }
+      g := if greedy {
+        "greedy"
+      } else {
+        "lazy"
+      }
+      f"rep({min},{top},{g},{show(sub)})"
+    },
+    Capture { index, name, sub } => {
+      shown := name or "-"
+      f"cap({index},{shown},{show(sub)})"
+    },
+    Concat(xs) => "cat(" + join(xs.map(x -> show(x)), ",") + ")",
+    Alternation(xs) => "alt(" + join(xs.map(x -> show(x)), ",") + ")",
+  }
+}
+
+fn hex(n: Int) -> String {
+  if n < 16 {
+    byte_slice("0123456789abcdef", n, n + 1)
+  } else {
+    hex(n / 16) + byte_slice("0123456789abcdef", n % 16, n % 16 + 1)
+  }
+}
+
+/// `full_match` for compiled code: 1 or 0, or -1 when `pattern` isn't a regex
+/// (`pattern_error` says why).
+pub fn match_code(text: String, pattern: String) -> Int {
+  match full_match(text, pattern) {
+    Ok(true) => 1,
+    Ok(false) => 0,
+    Err(_) => -1,
+  }
+}
+
+/// Whether `pattern` matches the whole of `text`, as `matches(text, pattern)`
+/// means, or why `pattern` isn't a regex.
+pub fn full_match(text: String, pattern: String) -> Result[Bool, String] {
+  prog := compile(parse(pattern)!)!
+  is_full_match(prog, text)
+}
+
+/// The regex as steps of a Thompson NFA ending with `Done`. Fails when it has
+/// too many steps.
+pub fn compile(r: Regex) -> Result[List[Inst], String] {
+  n := size(r)
+  if n > max_steps() {
+    return f"the pattern is too large: {n} steps, more than {max_steps()}"
+  }
+  emit(r, 0) + [Done]
+}
+
+/// How many steps `emit` makes for `r`.
+fn size(r: Regex) -> Int {
+  match r {
+    Empty => 0,
+    Literal(s) => len(chars(s)),
+    Class(_) => 1,
+    Look(_) => 1,
+    Capture { sub, .. } => size(sub) + 2,
+    Concat(xs) => xs.fold(0, (n, x) -> n + size(x)),
+    Alternation(xs) => xs.fold(0, (n, x) -> n + size(x)) + 2 * (len(xs) - 1),
+    Repeat { min, max, sub, .. } => {
+      s := size(sub)
+      min * s
+        + match max {
+          None => s + 2,
+          Some(m) => (m - min) * (s + 1),
+        }
+    },
+  }
+}
+
+/// The most steps a compiled regex may have. `a{1000}{1000}` would have a
+/// million.
+pub fn max_steps() -> Int {
+  250000
+}
+
+/// The steps of `r`, the first of them at `at`.
+fn emit(r: Regex, at: Int) -> List[Inst] {
+  match r {
+    Empty => [],
+    Literal(s) => chars(s).map(c -> Chars([(code(c), code(c))])),
+    Class(rs) => [Chars(rs)],
+    Look(a) => [Assert(a)],
+    Capture { index, sub, .. } => [Save(2 * index)] + emit(sub, at + 1) + [Save(2 * index + 1)],
+    Concat(xs) => {
+      mut out := []
+      mut pos := at
+      for x in xs {
+        out += emit(x, pos)
+        pos += size(x)
+      }
+      out
+    },
+    Alternation(xs) => {
+      end := at + size(r)
+      mut out := []
+      mut pos := at
+      for (i, x) in enumerate(xs) {
+        s := size(x)
+        if i < len(xs) - 1 {
+          // try `x`, else the next branch; after `x`, the end
+          mut out.push(Split(pos + 1, pos + s + 2))
+          out += emit(x, pos + 1)
+          mut out.push(Jump(end))
+          pos += s + 2
+        } else {
+          out += emit(x, pos)
+        }
+      }
+      out
+    },
+    Repeat { min, max, greedy, sub } => {
+      s := size(sub)
+      mut out := []
+      mut pos := at
+      for _ in 0..min {
+        out += emit(sub, pos)
+        pos += s
+      }
+      match max {
+        None => {
+          // L: split(body, after); body; jump L
+          mut out.push(
+            if greedy {
+              Split(pos + 1, pos + s + 2)
+            } else {
+              Split(pos + s + 2, pos + 1)
+            },
+          )
+          out += emit(sub, pos + 1)
+          mut out.push(Jump(pos))
+        },
+        Some(m) => {
+          // nested optional copies: (x(x(x)?)?)?, each skipping to the end
+          end := pos + (m - min) * (s + 1)
+          for _ in 0..m - min {
+            mut out.push(
+              if greedy {
+                Split(pos + 1, end)
+              } else {
+                Split(end, pos + 1)
+              },
+            )
+            out += emit(sub, pos + 1)
+            pos += s + 1
+          }
+        },
+      }
+      out
+    },
+  }
+}
+
+/// A one-character string's code point. -1 for any other string.
+fn code(c: String) -> Int {
+  if len(c.code_points()) == 1 {
+    ord(c)
+  } else {
+    -1
+  }
+}
+
+/// A pattern read as a `Regex`, or why it isn't one.
+pub fn parse(pattern: String) -> Result[Regex, String] {
+  mut p := Parser {
+    cs: chars(pattern),
+    pos: 0,
+    ws: false,
+    captures: 0,
+    names: [],
+  }
+  ast := parse_alternation(mut p)!
+  if !eof(p) {
+    return error_at(p, "unopened group")
+  }
+  if depth(ast) > 250 {
+    return "the pattern nests more than 250 levels deep"
+  }
+  mut flags := Flags {
+    ci: false,
+    ml: false,
+    s: false,
+    swap: false,
+    u: true,
+    crlf: false,
+  }
+  translate(ast, mut flags)
+}
+
+/// Branches up to the end or a `)`, which is left unread.
+fn parse_alternation(mut p: Parser) -> Result[Ast, String] {
+  mut alts := []
+  mut seq := []
+  mut has_bar := false
+  loop {
+    bump_space(mut p)
+    if eof(p) {
+      break
+    }
+    c := cur(p)
+    if c == ")" {
+      break
+    } else if c == "|" {
+      mut alts.push(concat_ast(seq))
+      seq = []
+      has_bar = true
+      step(mut p)
+    } else if c == "(" {
+      seq = parse_group(mut p, seq)!
+    } else if c == "[" {
+      mut seq.push(ABracketed(parse_bracketed(mut p)!))
+    } else if c == "?" || c == "*" || c == "+" {
+      seq = parse_uncounted_repetition(mut p, seq)!
+    } else if c == "{" {
+      seq = parse_counted_repetition(mut p, seq)!
+    } else {
+      mut seq.push(prim_ast(parse_primitive(mut p)!))
+    }
+  }
+  if has_bar {
+    AAlternation(alts + [concat_ast(seq)])
+  } else {
+    concat_ast(seq)
+  }
+}
+
+/// In `x` mode: past whitespace and comments.
+fn bump_space(mut p: Parser) {
+  if !p.ws {
+    return
+  }
+  while !eof(p) {
+    c := cur(p)
+    if white(c) {
+      step(mut p)
+    } else if c == "#" {
+      step(mut p)
+      while !eof(p) {
+        d := cur(p)
+        step(mut p)
+        if d == "\n" {
+          break
+        }
+      }
+    } else {
+      break
+    }
+  }
+}
+
+fn eof(p: Parser) -> Bool {
+  p.pos >= len(p.cs)
+}
+
+fn cur(p: Parser) -> String {
+  get(p.cs, p.pos) or ""
+}
+
+fn white(c: String) -> Bool {
+  c != "" && is_white_space(code(c))
+}
+
+/// One character on, if there is one.
+fn step(mut p: Parser) {
+  if !eof(p) {
+    p.pos += 1
+  }
+}
+
+fn concat_ast(xs: List[Ast]) -> Ast {
+  if len(xs) == 0 {
+    AEmpty
+  } else if len(xs) == 1 {
+    xs[0]
+  } else {
+    AConcat(xs)
+  }
+}
+
+/// `(`: a group, or flags set for the rest of the enclosing group.
+fn parse_group(mut p: Parser, seq: List[Ast]) -> Result[List[Ast], String] {
+  step(mut p)
+  bump_space(mut p)
+  if bump_if(mut p, "?=")
+    || bump_if(mut p, "?!")
+    || bump_if(mut p, "?<=")
+    || bump_if(mut p, "?<!") {
+    return error_at(
+      p,
+      "look-around, including look-ahead and look-behind, is not supported",
+    )
+  }
+  mut kind := CaptureIndex(0)
+  if bump_if(mut p, "?P<") || bump_if(mut p, "?<") {
+    p.captures += 1
+    index := p.captures
+    kind = CaptureName(index, parse_capture_name(mut p)!)
+  } else if bump_if(mut p, "?") {
+    if eof(p) {
+      return error_at(p, "unclosed group")
+    }
+    flags := parse_flags(mut p)!
+    end := cur(p)
+    step(mut p)
+    if end == ")" {
+      if len(flags) == 0 {
+        return error_at(p, "repetition operator missing expression")
+      }
+      if contains(flags, "x") {
+        p.ws = flag_on(flags, "x")
+      }
+      return seq + [AFlags(flags)]
+    }
+    kind = NonCapturing(flags)
+  } else {
+    p.captures += 1
+    kind = CaptureIndex(p.captures)
+  }
+  outer_ws := p.ws
+  match kind {
+    NonCapturing(flags) => if contains(flags, "x") {
+      p.ws = flag_on(flags, "x")
+    },
+    _ => (),
+  }
+  sub := parse_alternation(mut p)!
+  if eof(p) {
+    return error_at(p, "unclosed group")
+  }
+  step(mut p)
+  p.ws = outer_ws
+  seq + [AGroup { kind, sub }]
+}
+
+fn bump_if(mut p: Parser, prefix: String) -> Bool {
+  pc := chars(prefix)
+  for i in 0..len(pc) {
+    if get(p.cs, p.pos + i) or "" != pc[i] {
+      return false
+    }
+  }
+  p.pos += len(pc)
+  true
+}
+
+fn error_at(p: Parser, message: String) -> String {
+  f"{message} (at character {p.pos})"
+}
+
+fn parse_capture_name(mut p: Parser) -> Result[String, String] {
+  if eof(p) {
+    return Err(error_at(p, "unclosed capture group name"))
+  }
+  start := p.pos
+  loop {
+    c := cur(p)
+    if c == ">" {
+      break
+    }
+    if !capture_char(c, p.pos == start) {
+      return Err(error_at(p, "invalid capture group character"))
+    }
+    if !bump(mut p) {
+      break
+    }
+  }
+  end := p.pos
+  if eof(p) {
+    return Err(error_at(p, "unclosed capture group name"))
+  }
+  step(mut p)
+  name := join(p.cs[start..end], "")
+  if name == "" {
+    return Err(error_at(p, "empty capture group name"))
+  }
+  if contains(p.names, name) {
+    return Err(error_at(p, f"duplicate capture group name `{name}`"))
+  }
+  mut p.names.push(name)
+  Ok(name)
+}
+
+fn capture_char(c: String, first: Bool) -> Bool {
+  n := code(c)
+  if first {
+    c == "_" || is_alphabetic(n)
+  } else {
+    c == "_"
+      || c == "."
+      || c == "["
+      || c == "]"
+      || is_alphanumeric(n)
+  }
+}
+
+/// One character on. Returns whether there is another.
+fn bump(mut p: Parser) -> Bool {
+  if eof(p) {
+    return false
+  }
+  p.pos += 1
+  !eof(p)
+}
+
+fn parse_flags(mut p: Parser) -> Result[List[String], String] {
+  mut flags := []
+  mut dangling := false
+  while cur(p) != ":" && cur(p) != ")" {
+    c := cur(p)
+    if c == "-" {
+      if contains(flags, "-") {
+        return error_at(p, "repeated negation")
+      }
+      dangling = true
+    } else {
+      if !contains(["i", "m", "s", "U", "u", "R", "x"], c) {
+        return error_at(p, "unrecognized flag")
+      }
+      if contains(flags, c) {
+        return error_at(p, "duplicate flag")
+      }
+      dangling = false
+    }
+    mut flags.push(c)
+    if !bump(mut p) {
+      return error_at(p, "expected flags to be closed by `)` or `:`")
+    }
+  }
+  if dangling {
+    return error_at(p, "flag negation has no flags")
+  }
+  flags
+}
+
+/// Whether a flag is on. A `-` turns off the flags after it.
+fn flag_on(flags: List[String], f: String) -> Bool {
+  mut on := true
+  for x in flags {
+    if x == "-" {
+      on = false
+    } else if x == f {
+      return on
+    }
+  }
+  false
+}
+
+/// `[...]`, from its `[` to its `]`.
+fn parse_bracketed(mut p: Parser) -> Result[Bracketed, String] {
+  if !bump_and_bump_space(mut p) {
+    return unclosed_class(p)
+  }
+  mut negated := false
+  if cur(p) == "^" {
+    negated = true
+    if !bump_and_bump_space(mut p) {
+      return unclosed_class(p)
+    }
+  }
+  mut items := []
+  while cur(p) == "-" {
+    mut items.push(ILiteral(Lit { c: "-", byte: false }))
+    if !bump_and_bump_space(mut p) {
+      return unclosed_class(p)
+    }
+  }
+  if len(items) == 0 && cur(p) == "]" {
+    mut items.push(ILiteral(Lit { c: "]", byte: false }))
+    if !bump_and_bump_space(mut p) {
+      return unclosed_class(p)
+    }
+  }
+  mut pending: Option[(String, ClassSet)] = None
+  loop {
+    bump_space(mut p)
+    if eof(p) {
+      return unclosed_class(p)
+    }
+    c := cur(p)
+    if c == "[" {
+      match ascii_class(mut p) {
+        Some(a) => mut items.push(a),
+        None => mut items.push(IBracketed(parse_bracketed(mut p)!)),
+      }
+    } else if c == "]" {
+      step(mut p)
+      return Bracketed {
+        negated,
+        set: with_pending(pending, SetItem(union_item(items))),
+      }
+    } else if (c == "&" || c == "-" || c == "~") && peek(p) == c {
+      step(mut p)
+      step(mut p)
+      pending = (c + c, with_pending(pending, SetItem(union_item(items))))
+      items = []
+    } else {
+      mut items.push(parse_class_range(mut p)!)
+    }
+  }
+  unclosed_class(p)
+}
+
+fn bump_and_bump_space(mut p: Parser) -> Bool {
+  if !bump(mut p) {
+    return false
+  }
+  bump_space(mut p)
+  !eof(p)
+}
+
+fn unclosed_class(p: Parser) -> String {
+  error_at(p, "unclosed character class")
+}
+
+/// `[:alpha:]` inside a class. `None`, with the parser where it was, if it
+/// isn't one.
+fn ascii_class(mut p: Parser) -> Option[ClassItem] {
+  start := p.pos
+  if !bump(mut p) || cur(p) != ":" {
+    p.pos = start
+    return None
+  }
+  if !bump(mut p) {
+    p.pos = start
+    return None
+  }
+  mut negated := false
+  if cur(p) == "^" {
+    negated = true
+    if !bump(mut p) {
+      p.pos = start
+      return None
+    }
+  }
+  name_start := p.pos
+  while cur(p) != ":" && bump(mut p) {
+    ()
+  }
+  if eof(p) {
+    p.pos = start
+    return None
+  }
+  name := join(p.cs[name_start..p.pos], "")
+  if !bump_if(mut p, ":]") || ascii_ranges(name) is None {
+    p.pos = start
+    return None
+  }
+  IAscii(name, negated)
+}
+
+fn ascii_ranges(name: String) -> Option[List[(Int, Int)]] {
+  match name {
+    "alnum" => Some([(48, 57), (65, 90), (97, 122)]),
+    "alpha" => Some([(65, 90), (97, 122)]),
+    "ascii" => Some([(0, 127)]),
+    "blank" => Some([(9, 9), (32, 32)]),
+    "cntrl" => Some([(0, 31), (127, 127)]),
+    "digit" => Some([(48, 57)]),
+    "graph" => Some([(33, 126)]),
+    "lower" => Some([(97, 122)]),
+    "print" => Some([(32, 126)]),
+    "punct" => Some([(33, 47), (58, 64), (91, 96), (123, 126)]),
+    "space" => Some([(9, 13), (32, 32)]),
+    "upper" => Some([(65, 90)]),
+    "word" => Some([(48, 57), (65, 90), (95, 95), (97, 122)]),
+    "xdigit" => Some([(48, 57), (65, 70), (97, 102)]),
+    _ => None,
+  }
+}
+
+/// The left side and operator before `rhs`, if any, applied to it.
+fn with_pending(
+  pending: Option[(String, ClassSet)],
+  rhs: ClassSet,
+) -> ClassSet {
+  match pending {
+    Some((op, lhs)) => SetOp { op, lhs, rhs },
+    None => rhs,
+  }
+}
+
+// ---------------- bracketed classes ----------------
+
+fn union_item(items: List[ClassItem]) -> ClassItem {
+  if len(items) == 0 {
+    IEmpty
+  } else if len(items) == 1 {
+    items[0]
+  } else {
+    IUnion(items)
+  }
+}
+
+fn peek(p: Parser) -> String {
+  get(p.cs, p.pos + 1) or ""
+}
+
+fn parse_class_range(mut p: Parser) -> Result[ClassItem, String] {
+  first := parse_class_item(mut p)!
+  bump_space(mut p)
+  if eof(p) {
+    return unclosed_class(p)
+  }
+  if cur(p) != "-" || peek_space(p) == "]" || peek_space(p) == "-" {
+    return class_set_item(p, first)
+  }
+  if !bump_and_bump_space(mut p) {
+    return unclosed_class(p)
+  }
+  second := parse_class_item(mut p)!
+  match (first, second) {
+    (PLiteral(a), PLiteral(b)) => if code(...a) > code(...b) {
+      error_at(p, "invalid range: the start must be <= the end")
+    } else {
+      IRange(a, b)
+    },
+    _ => error_at(
+      p,
+      "invalid range: only literals can be the ends of a range",
+    ),
+  }
+}
+
+fn parse_class_item(mut p: Parser) -> Result[Prim, String] {
+  if cur(p) == "\\" {
+    return parse_escape(mut p)
+  }
+  c := cur(p)
+  step(mut p)
+  PLiteral(Lit { c, byte: false })
+}
+
+fn parse_escape(mut p: Parser) -> Result[Prim, String] {
+  if !bump(mut p) {
+    return error_at(
+      p,
+      "incomplete escape sequence, reached end of pattern prematurely",
+    )
+  }
+  c := cur(p)
+  if is_ascii_digit(c) {
+    return error_at(p, "backreferences are not supported")
+  }
+  if c == "x" || c == "u" || c == "U" {
+    return parse_hex(mut p)
+  }
+  if c == "p" || c == "P" {
+    return PUnicode(parse_unicode_class(mut p)!)
+  }
+  if contains(["d", "s", "w", "D", "S", "W"], c) {
+    step(mut p)
+    return PPerl(Perl { kind: to_lower(c), negated: c != to_lower(c) })
+  }
+  step(mut p)
+  if is_escapeable(c) {
+    return PLiteral(Lit { c, byte: false })
+  }
+  special := [("a", 7), ("f", 12), ("t", 9), ("n", 10), ("r", 13), ("v", 11)]
+  match special.find(x -> x.0 == c) {
+    Some(x) => return PLiteral(Lit { c: chr(x.1), byte: false }),
+    None => (),
+  }
+  if c == "A" {
+    PAssert("StartText")
+  } else if c == "z" {
+    PAssert("EndText")
+  } else if c == "b" {
+    if !eof(p) && cur(p) == "{" {
+      match special_word_boundary(mut p)! {
+        Some(k) => return PAssert(k),
+        None => (),
+      }
+    }
+    PAssert("WordBoundary")
+  } else if c == "B" {
+    PAssert("NotWordBoundary")
+  } else if c == "<" {
+    PAssert("WordBoundaryStart")
+  } else if c == ">" {
+    PAssert("WordBoundaryEnd")
+  } else {
+    error_at(p, "unrecognized escape sequence")
+  }
+}
+
+fn is_ascii_digit(c: String) -> Bool {
+  c != "" && 48 <= code(c) && code(c) <= 57
+}
+
+/// `\xNN`, `\uNNNN`, `\UNNNNNNNN`, or any of them with braces: `\x{N...}`.
+fn parse_hex(mut p: Parser) -> Result[Prim, String] {
+  kind := cur(p)
+  digits := if kind == "x" {
+    2
+  } else if kind == "u" {
+    4
+  } else {
+    8
+  }
+  if !bump_and_bump_space(mut p) {
+    return error_at(
+      p,
+      "incomplete escape sequence, reached end of pattern prematurely",
+    )
+  }
+  mut hex := ""
+  mut braced := false
+  if cur(p) == "{" {
+    braced = true
+    while bump_and_bump_space(mut p) && cur(p) != "}" {
+      if !is_hex(cur(p)) {
+        return error_at(
+          p,
+          "hexadecimal literal is not a Unicode scalar value",
+        )
+      }
+      hex += cur(p)
+    }
+    if eof(p) {
+      return error_at(
+        p,
+        "incomplete escape sequence, reached end of pattern prematurely",
+      )
+    }
+    step_space(mut p)
+    if hex == "" {
+      return error_at(p, "hexadecimal literal empty")
+    }
+  } else {
+    for i in 0..digits {
+      if i > 0 && !bump_and_bump_space(mut p) {
+        return error_at(
+          p,
+          "incomplete escape sequence, reached end of pattern prematurely",
+        )
+      }
+      if !is_hex(cur(p)) {
+        return error_at(
+          p,
+          "hexadecimal literal is not a Unicode scalar value",
+        )
+      }
+      hex += cur(p)
+    }
+    step_space(mut p)
+  }
+  n := hex_value(hex)
+  if n < 0 || n > max_code() || 55296 <= n && n <= 57343 {
+    return error_at(p, "hexadecimal literal is not a Unicode scalar value")
+  }
+  PLiteral(Lit { c: chr(n), byte: kind == "x" && !braced })
+}
+
+fn is_hex(c: String) -> Bool {
+  if c == "" {
+    return false
+  }
+  n := code(c)
+  48 <= n && n <= 57 || 97 <= n && n <= 102 || 65 <= n && n <= 70
+}
+
+/// One character on, then past whitespace in `x` mode.
+fn step_space(mut p: Parser) {
+  step(mut p)
+  bump_space(mut p)
+}
+
+fn hex_value(digits: String) -> Int {
+  mut n := 0
+  for c in chars(digits) {
+    d := code(c)
+    n = n * 16
+      + if d <= 57 {
+        d - 48
+      } else if d <= 70 {
+        d - 55
+      } else {
+        d - 87
+      }
+  }
+  n
+}
+
+/// `\pL`, `\p{Greek}`, `\p{gc=Lu}`, `\P{...}`, `\p{name!=value}`.
+fn parse_unicode_class(mut p: Parser) -> Result[UnicodeClass, String] {
+  negated := cur(p) == "P"
+  if !bump_and_bump_space(mut p) {
+    return error_at(
+      p,
+      "incomplete escape sequence, reached end of pattern prematurely",
+    )
+  }
+  if cur(p) == "{" {
+    mut name := ""
+    while bump_and_bump_space(mut p) && cur(p) != "}" {
+      name += cur(p)
+    }
+    if eof(p) {
+      return error_at(
+        p,
+        "incomplete escape sequence, reached end of pattern prematurely",
+      )
+    }
+    step(mut p)
+    match index_of(name, "!=") {
+      Some(i) => return UnicodeClass { negated: !negated, query: NamedValue(
+        byte_slice(name, 0, i),
+        byte_slice(name, i + 2, byte_len(name)),
+      ) },
+      None => (),
+    }
+    match index_of(name, ":") {
+      Some(i) => return UnicodeClass { negated, query: NamedValue(
+        byte_slice(name, 0, i),
+        byte_slice(name, i + 1, byte_len(name)),
+      ) },
+      None => (),
+    }
+    match index_of(name, "=") {
+      Some(i) => return UnicodeClass { negated, query: NamedValue(
+        byte_slice(name, 0, i),
+        byte_slice(name, i + 1, byte_len(name)),
+      ) },
+      None => (),
+    }
+    return UnicodeClass { negated, query: Named(name) }
+  }
+  c := cur(p)
+  if c == "\\" {
+    return error_at(p, "invalid Unicode character class")
+  }
+  step_space(mut p)
+  UnicodeClass { negated, query: OneLetter(c) }
+}
+
+fn is_escapeable(c: String) -> Bool {
+  if is_meta(c) {
+    return true
+  }
+  n := code(c)
+  if n > 127 {
+    return false
+  }
+  !(48 <= n && n <= 57
+    || 65 <= n && n <= 90
+    || 97 <= n && n <= 122
+    || c == "<"
+    || c == ">")
+}
+
+fn is_meta(c: String) -> Bool {
+  contains([
+    "\\",
+    ".",
+    "+",
+    "*",
+    "?",
+    "(",
+    ")",
+    "|",
+    "[",
+    "]",
+    "{",
+    "}",
+    "^",
+    "$",
+    "#",
+    "&",
+    "-",
+    "~",
+  ], c)
+}
+
+/// `\b{start}`, `\b{end}`, `\b{start-half}`, `\b{end-half}`.
+/// `None`, with the parser back at the `{`, when this is a counted repetition
+/// of `\b`.
+fn special_word_boundary(mut p: Parser) -> Result[Option[String], String] {
+  start := p.pos
+  if !bump_and_bump_space(mut p) {
+    return error_at(p, "unexpected end of pattern after `\b{`")
+  }
+  if !word_boundary_char(cur(p)) {
+    p.pos = start
+    return Ok(None)
+  }
+  mut name := ""
+  while !eof(p) && word_boundary_char(cur(p)) {
+    name += cur(p)
+    step_space(mut p)
+  }
+  if eof(p) || cur(p) != "}" {
+    return error_at(p, "unclosed special word boundary")
+  }
+  step(mut p)
+  if name == "start" {
+    Ok("WordBoundaryStart")
+  } else if name == "end" {
+    Ok("WordBoundaryEnd")
+  } else if name == "start-half" {
+    Ok("WordBoundaryStartHalf")
+  } else if name == "end-half" {
+    Ok("WordBoundaryEndHalf")
+  } else {
+    error_at(p, f"unrecognized special word boundary `{name}`")
+  }
+}
+
+fn word_boundary_char(c: String) -> Bool {
+  if c == "" {
+    return false
+  }
+  n := code(c)
+  65 <= n && n <= 90 || 97 <= n && n <= 122 || c == "-"
+}
+
+/// The next character, in `x` mode past whitespace and a `#`.
+fn peek_space(p: Parser) -> String {
+  if !p.ws {
+    return peek(p)
+  }
+  if eof(p) {
+    return ""
+  }
+  mut i := p.pos + 1
+  mut found := p.pos + 1
+  mut comment := false
+  while i < len(p.cs) {
+    c := get(p.cs, i) or ""
+    if white(c) {
+      i += 1
+      continue
+    } else if !comment && c == "#" {
+      comment = true
+    } else if comment && c == "\n" {
+      comment = false
+    } else {
+      found = i
+      break
+    }
+    i += 1
+  }
+  get(p.cs, found) or ""
+}
+
+fn class_set_item(p: Parser, x: Prim) -> Result[ClassItem, String] {
+  match x {
+    PLiteral(l) => ILiteral(l),
+    PPerl(c) => IPerl(c),
+    PUnicode(c) => IUnicode(c),
+    _ => error_at(p, "invalid escape sequence in a character class"),
+  }
+}
+
+fn parse_uncounted_repetition(
+  mut p: Parser,
+  seq: List[Ast],
+) -> Result[List[Ast], String] {
+  sub := repeated(p, seq)!
+  c := cur(p)
+  (min, max) := if c == "?" {
+    (0, Some(1))
+  } else if c == "*" {
+    (0, None)
+  } else {
+    (1, None)
+  }
+  mut greedy := true
+  if bump(mut p) && cur(p) == "?" {
+    greedy = false
+    step(mut p)
+  }
+  Ok(seq[..len(seq) - 1] + [ARepeat { min, max, greedy, sub }])
+}
+
+/// The operand a repetition applies to: the last thing written.
+fn repeated(p: Parser, seq: List[Ast]) -> Result[Ast, String] {
+  if len(seq) == 0 {
+    return error_at(p, "repetition operator missing expression")
+  }
+  last := seq[len(seq) - 1]
+  if last is AFlags || last is AEmpty {
+    return error_at(p, "repetition operator missing expression")
+  }
+  last
+}
+
+fn parse_counted_repetition(
+  mut p: Parser,
+  seq: List[Ast],
+) -> Result[List[Ast], String] {
+  sub := repeated(p, seq)!
+  unclosed := error_at(p, "unclosed counted repetition")
+  if !bump_and_bump_space(mut p) {
+    return unclosed
+  }
+  start := parse_decimal(mut p)
+  if eof(p) {
+    return unclosed
+  }
+  mut min := 0
+  mut max: Option[Int] = None
+  if cur(p) == "," {
+    if !bump_and_bump_space(mut p) {
+      return unclosed
+    }
+    if cur(p) != "}" {
+      min = start!
+      max = Some(parse_decimal(mut p)!)
+    } else {
+      min = start!
+    }
+  } else {
+    min = start!
+    max = min
+  }
+  if eof(p) || cur(p) != "}" {
+    return unclosed
+  }
+  mut greedy := true
+  if bump_and_bump_space(mut p) && cur(p) == "?" {
+    greedy = false
+    step(mut p)
+  }
+  if max or min < min {
+    return error_at(
+      p,
+      "invalid repetition count range, the start must be <= the end",
+    )
+  }
+  Ok(seq[..len(seq) - 1] + [ARepeat { min, max, greedy, sub }])
+}
+
+/// A decimal number below 2^32, whitespace around it skipped.
+fn parse_decimal(mut p: Parser) -> Result[Int, String] {
+  while !eof(p) && white(cur(p)) {
+    step(mut p)
+  }
+  mut digits := ""
+  while !eof(p) && is_ascii_digit(cur(p)) {
+    digits += cur(p)
+    step_space(mut p)
+  }
+  while !eof(p) && white(cur(p)) {
+    step_space(mut p)
+  }
+  if digits == "" {
+    return error_at(p, "repetition quantifier expects a valid decimal")
+  }
+  n := parse_int(digits) or 0
+  if n > 4294967295 {
+    return error_at(p, "decimal literal invalid")
+  }
+  n
+}
+
+fn prim_ast(x: Prim) -> Ast {
+  match x {
+    PLiteral(l) => ALiteral(l),
+    PAssert(k) => AAssert(k),
+    PDot => ADot,
+    PPerl(c) => APerl(c),
+    PUnicode(c) => AUnicode(c),
+  }
+}
+
+fn parse_primitive(mut p: Parser) -> Result[Prim, String] {
+  c := cur(p)
+  if c == "\\" {
+    return parse_escape(mut p)
+  }
+  step(mut p)
+  if c == "." {
+    PDot
+  } else if c == "^" {
+    PAssert("StartLine")
+  } else if c == "$" {
+    PAssert("EndLine")
+  } else {
+    PLiteral(Lit { c, byte: false })
+  }
+}
+
+// ---------------- limits ----------------
+
+/// How deeply the syntax nests, counted as regex-syntax counts it.
+fn depth(a: Ast) -> Int {
+  match a {
+    ABracketed(b) => 1 + set_depth(b.set),
+    ARepeat { sub, .. } => 1 + depth(sub),
+    AGroup { sub, .. } => 1 + depth(sub),
+    AAlternation(xs) => 1 + xs.fold(0, (m, x) -> max(m, depth(x))),
+    AConcat(xs) => 1 + xs.fold(0, (m, x) -> max(m, depth(x))),
+    _ => 0,
+  }
+}
+
+fn set_depth(s: ClassSet) -> Int {
+  match s {
+    SetItem(i) => item_depth(i),
+    SetOp { lhs, rhs, .. } => 1 + max(set_depth(lhs), set_depth(rhs)),
+  }
+}
+
+fn item_depth(i: ClassItem) -> Int {
+  match i {
+    IBracketed(b) => 1 + set_depth(b.set),
+    IUnion(xs) => 1 + xs.fold(0, (m, x) -> max(m, item_depth(x))),
+    _ => 0,
+  }
+}
+
+/// The syntax's meaning, flags applied in order. A flag set in a group lasts
+/// to the group's end, across `|`.
+fn translate(a: Ast, mut f: Flags) -> Result[Regex, String] {
+  match a {
+    AEmpty => Empty,
+    AFlags(items) => {
+      f = set_flags(f, items)
+      Empty
+    },
+    ALiteral(l) => literal(l, f),
+    ADot => {
+      if !f.u {
+        return "`.` without Unicode (`(?-u)`) can match invalid UTF-8"
+      }
+      Class(if f.s {
+        [(0, max_code())]
+      } else if f.crlf {
+        [(0, 9), (11, 12), (14, max_code())]
+      } else {
+        [(0, 9), (11, max_code())]
+      })
+    },
+    AAssert(k) => Look(look(k, f)),
+    AUnicode(c) => class_of(unicode_class(c, f)!),
+    APerl(c) => class_of(perl_class(c, f)!),
+    ABracketed(b) => class_of(bracketed(b, f)!),
+    ARepeat { min, max, greedy, sub } => {
+      r := translate(sub, mut f)!
+      repetition(min, max, greedy != f.swap, r)
+    },
+    AGroup { kind, sub } => {
+      outer := f
+      match kind {
+        NonCapturing(items) => {
+          f = set_flags(f, items)
+        },
+        _ => (),
+      }
+      r := translate(sub, mut f)!
+      f = outer
+      match kind {
+        CaptureIndex(i) => Capture { index: i, name: None, sub: r },
+        CaptureName(i, name) => Capture { index: i, name, sub: r },
+        NonCapturing(_) => r,
+      }
+    },
+    AAlternation(xs) => {
+      mut rs := []
+      for x in xs {
+        mut rs.push(translate(x, mut f)!)
+      }
+      alternation(rs)
+    },
+    AConcat(xs) => {
+      mut rs := []
+      for x in xs {
+        mut rs.push(translate(x, mut f)!)
+      }
+      concat(rs)
+    },
+  }
+}
+
+fn set_flags(f: Flags, items: List[String]) -> Flags {
+  mut out := f
+  mut on := true
+  for x in items {
+    if x == "-" {
+      on = false
+    } else if x == "i" {
+      out.ci = on
+    } else if x == "m" {
+      out.ml = on
+    } else if x == "s" {
+      out.s = on
+    } else if x == "U" {
+      out.swap = on
+    } else if x == "u" {
+      out.u = on
+    } else if x == "R" {
+      out.crlf = on
+    }
+  }
+  out
+}
+
+fn literal(l: Lit, f: Flags) -> Result[Regex, String] {
+  n := code(...l)
+  if f.u {
+    if f.ci && has_case_folding(n) {
+      return class_of(case_fold([(n, n)]))
+    }
+    return Literal(l.c)
+  }
+  if l.byte && n > 127 {
+    return "a byte above \\x7F without Unicode (`(?-u)`) can match invalid UTF-8"
+  }
+  if f.ci && (65 <= n && n <= 90 || 97 <= n && n <= 122) {
+    return class_of(ascii_case_fold([(n, n)]))
+  }
+  Literal(l.c)
+}
+
+// ---------------- the tree's constructors ----------------
+// They simplify as regex-syntax's `Hir` constructors do, so equal patterns
+// give equal trees.
+
+/// A class. One that matches a single character is that literal.
+pub fn class_of(rs: List[(Int, Int)]) -> Regex {
+  // one character: a range of one code point
+  if len(rs) == 1
+    && rs[0].0 == rs[0].1
+    && 0 <= rs[0].0
+    && rs[0].0 <= max_code()
+    && !(55296 <= rs[0].0 && rs[0].0 <= 57343) {
+    Literal(chr(rs[0].0))
+  } else {
+    Class(rs)
+  }
+}
+
+fn look(k: String, f: Flags) -> Assertion {
+  if k == "StartLine" {
+    if !f.ml {
+      Start
+    } else if f.crlf {
+      StartCRLF
+    } else {
+      StartLF
+    }
+  } else if k == "EndLine" {
+    if !f.ml {
+      End
+    } else if f.crlf {
+      EndCRLF
+    } else {
+      EndLF
+    }
+  } else if k == "StartText" {
+    Start
+  } else if k == "EndText" {
+    End
+  } else if k == "WordBoundary" {
+    if f.u {
+      WordUnicode
+    } else {
+      WordAscii
+    }
+  } else if k == "NotWordBoundary" {
+    if f.u {
+      WordUnicodeNegate
+    } else {
+      WordAsciiNegate
+    }
+  } else if k == "WordBoundaryStart" {
+    if f.u {
+      WordStartUnicode
+    } else {
+      WordStartAscii
+    }
+  } else if k == "WordBoundaryEnd" {
+    if f.u {
+      WordEndUnicode
+    } else {
+      WordEndAscii
+    }
+  } else if k == "WordBoundaryStartHalf" {
+    if f.u {
+      WordStartHalfUnicode
+    } else {
+      WordStartHalfAscii
+    }
+  } else if f.u {
+    WordEndHalfUnicode
+  } else {
+    WordEndHalfAscii
+  }
+}
+
+fn unicode_class(
+  c: UnicodeClass,
+  f: Flags,
+) -> Result[List[(Int, Int)], String] {
+  if !f.u {
+    return "Unicode classes (`\p`) need Unicode (`(?u)`)"
+  }
+  rs := match c.query {
+    OneLetter(name) => property(name)!,
+    Named(name) => property(name)!,
+    NamedValue(name, value) => property_value(name, value)!,
+  }
+  fold_and_negate(rs, c.negated, f)
+}
+
+/// Case folding if `i`, then negation, as the flags say. Without Unicode, a
+/// negated class would match bytes that aren't UTF-8.
+fn fold_and_negate(
+  rs: List[(Int, Int)],
+  negated: Bool,
+  f: Flags,
+) -> Result[List[(Int, Int)], String] {
+  folded := if !f.ci {
+    rs
+  } else if f.u {
+    case_fold(rs)
+  } else {
+    ascii_case_fold(rs)
+  }
+  if !negated {
+    return folded
+  }
+  if !f.u {
+    return "a negated class without Unicode (`(?-u)`) can match invalid UTF-8"
+  }
+  negate(folded)
+}
+
+fn perl_class(c: Perl, f: Flags) -> Result[List[(Int, Int)], String] {
+  rs := if f.u {
+    if c.kind == "d" {
+      perl_digit()
+    } else if c.kind == "s" {
+      perl_space()
+    } else {
+      perl_word()
+    }
+  } else {
+    ascii_ranges(if c.kind == "d" {
+      "digit"
+    } else if c.kind == "s" {
+      "space"
+    } else {
+      "word"
+    }) or []
+  }
+  if !c.negated {
+    return rs
+  }
+  if !f.u {
+    return "a negated Perl class without Unicode (`(?-u)`) can match invalid UTF-8"
+  }
+  negate(rs)
+}
+
+fn bracketed(b: Bracketed, f: Flags) -> Result[List[(Int, Int)], String] {
+  fold_and_negate(set_ranges(b.set, f)!, b.negated, f)
+}
+
+fn set_ranges(s: ClassSet, f: Flags) -> Result[List[(Int, Int)], String] {
+  match s {
+    SetItem(i) => item_ranges(i, f),
+    SetOp { op, lhs, rhs } => {
+      mut l := set_ranges(lhs, f)!
+      mut r := set_ranges(rhs, f)!
+      if f.ci {
+        l = fold_and_negate(l, false, f)!
+        r = fold_and_negate(r, false, f)!
+      }
+      Ok(if op == "&&" {
+        intersect(l, r)
+      } else if op == "--" {
+        difference(l, r)
+      } else {
+        symmetric_difference(l, r)
+      })
+    },
+  }
+}
+
+fn item_ranges(i: ClassItem, f: Flags) -> Result[List[(Int, Int)], String] {
+  match i {
+    IEmpty => Ok([]),
+    ILiteral(l) => {
+      n := class_char(l, f)!
+      Ok([(n, n)])
+    },
+    IRange(a, b) => Ok([(class_char(a, f)!, class_char(b, f)!)]),
+    IAscii(name, negated) => fold_and_negate(ascii_ranges(name) or [], negated, f),
+    IUnicode(c) => unicode_class(c, f),
+    IPerl(c) => perl_class(c, f),
+    IBracketed(b) => bracketed(b, f),
+    IUnion(xs) => {
+      mut out := []
+      for x in xs {
+        out = union(out, item_ranges(x, f)!)
+      }
+      out
+    },
+  }
+}
+
+/// A class's character without Unicode: ASCII only.
+fn class_char(l: Lit, f: Flags) -> Result[Int, String] {
+  n := code(...l)
+  if !f.u && n > 127 {
+    return Err(if l.byte {
+      "a byte above \\x7F without Unicode (`(?-u)`) can match invalid UTF-8"
+    } else {
+      "a non-ASCII character in a class without Unicode (`(?-u)`)"
+    })
+  }
+  n
+}
+
+/// `sub` repeated from `min` to `max` times.
+pub fn repetition(low: Int, high: Option[Int], greedy: Bool, sub: Regex) -> Regex {
+  mut lo := low
+  mut hi := high
+  if zero_width(sub) {
+    lo = min(lo, 1)
+    hi = Some(min(hi or 1, 1))
+  }
+  if lo == 0 && hi == Some(0) {
+    return Empty
+  }
+  if lo == 1 && hi == Some(1) {
+    return sub
+  }
+  Repeat { min: lo, max: hi, greedy, sub }
+}
+
+/// Whether the regex can only match the empty string: its longest match is
+/// known and 0.
+fn zero_width(r: Regex) -> Bool {
+  bounded(r)
+    && match r {
+      Empty | Look(_) => true,
+      Literal(_) | Class(_) => false,
+      Repeat { max, sub, .. } => max == Some(0) || zero_width(sub),
+      Capture { sub, .. } => zero_width(sub),
+      Concat(xs) => xs.all(x -> zero_width(x)),
+      Alternation(xs) => xs.all(x -> zero_width(x)),
+    }
+}
+
+/// Whether there is a longest match.
+fn bounded(r: Regex) -> Bool {
+  match r {
+    Empty | Look(_) | Literal(_) => true,
+    Class(rs) => len(rs) > 0,
+    Repeat { max, sub, .. } => max is Some && bounded(sub),
+    Capture { sub, .. } => bounded(sub),
+    Concat(xs) => xs.all(x -> bounded(x)),
+    Alternation(xs) => xs.all(x -> bounded(x)),
+  }
+}
+
+/// Any one of the regexes: nested alternations flattened, single characters
+/// and classes merged into one class, a common prefix taken out.
+pub fn alternation(rs: List[Regex]) -> Regex {
+  mut alts := []
+  for r in rs {
+    match r {
+      Alternation(xs) => {
+        alts += xs
+      },
+      _ => mut alts.push(r),
+    }
+  }
+  if len(alts) == 0 {
+    return Class([])
+  }
+  if len(alts) == 1 {
+    return alts[0]
+  }
+  if alts.all(a -> is_one_char(a)) {
+    return class_of(canonical(alts.map(
+      a -> match a {
+        Literal(s) => (code(s), code(s)),
+        _ => (0, 0),
+      },
+    )))
+  }
+  if alts.all(a -> a is Class) {
+    mut rs2 := []
+    for a in alts {
+      match a {
+        Class(x) => {
+          rs2 = union(rs2, x)
+        },
+        _ => (),
+      }
+    }
+    return class_of(rs2)
+  }
+  lift_common_prefix(alts)
+}
+
+fn is_one_char(r: Regex) -> Bool {
+  match r {
+    Literal(s) => len(s.code_points()) == 1,
+    _ => false,
+  }
+}
+
+/// `ab|ac` is `a(?:b|c)`. Takes out the literals, classes and looks every
+/// branch starts with, when every branch is a sequence.
+fn lift_common_prefix(alts: List[Regex]) -> Regex {
+  first := match get(alts, 0) {
+    Some(Concat(xs)) => xs,
+    _ => return Alternation(alts),
+  }
+  mut n := len(first)
+  for a in alts[1..] {
+    xs := match a {
+      Concat(xs) => xs,
+      _ => return Alternation(alts),
+    }
+    mut k := 0
+    while k < n && k < len(xs) {
+      x := get(xs, k)
+      if x != get(first, k) || !is_atom(x or Empty) {
+        break
+      }
+      k += 1
+    }
+    n = k
+    if n == 0 {
+      return Alternation(alts)
+    }
+  }
+  suffixes := alts.map(
+    a -> match a {
+      Concat(xs) => concat(xs[n..]),
+      _ => Empty,
+    },
+  )
+  concat(first[..n] + [alternation(suffixes)])
+}
+
+fn is_atom(r: Regex) -> Bool {
+  r is Literal || r is Class || r is Look
+}
+
+/// The regexes in sequence. Nested sequences are flattened, adjacent literals
+/// joined, and `Empty` left out.
+pub fn concat(rs: List[Regex]) -> Regex {
+  mut out := []
+  mut text := ""
+  for r in rs {
+    for x in match r {
+      Concat(xs) => xs,
+      _ => [r],
+    } {
+      match x {
+        Literal(s) => {
+          text += s
+        },
+        Empty => (),
+        _ => {
+          if text != "" {
+            mut out.push(Literal(text))
+            text = ""
+          }
+          mut out.push(x)
+        },
+      }
+    }
+  }
+  if text != "" {
+    mut out.push(Literal(text))
+  }
+  if len(out) == 0 {
+    Empty
+  } else if len(out) == 1 {
+    out[0]
+  } else {
+    Concat(out)
+  }
+}
+
+/// Whether `prog` (`compile`) matches the whole of `text`.
+pub fn is_full_match(prog: List[Inst], text: String) -> Bool {
+  cs := chars(text).map(c -> code(c))
+  word := if prog.any(i -> needs_words(i)) {
+    perl_word()
+  } else {
+    []
+  }
+  n := len(cs)
+  mut states := closure(prog, cs, word, 0, [0])
+  mut at := 0
+  while at < n {
+    c := get(cs, at) or -1
+    mut next := []
+    for pc in states {
+      match get(prog, pc) or Done {
+        Chars(rs) => if contains_code(rs, c) {
+          mut next.push(pc + 1)
+        },
+        _ => (),
+      }
+    }
+    if len(next) == 0 {
+      return false
+    }
+    at += 1
+    states = closure(prog, cs, word, at, next)
+  }
+  states.any(pc -> get(prog, pc) or Jump(0) == Done)
+}
+
+/// Whether a step asks about Unicode word characters.
+fn needs_words(i: Inst) -> Bool {
+  match i {
+    Assert(a) => a == WordUnicode
+      || a == WordUnicodeNegate
+      || a == WordStartUnicode
+      || a == WordEndUnicode
+      || a == WordStartHalfUnicode
+      || a == WordEndHalfUnicode,
+    _ => false,
+  }
+}
+
+/// The steps reached from `starts` at position `at` without reading a
+/// character: those that read one (`Chars`) and `Done`.
+fn closure(
+  prog: List[Inst],
+  cs: List[Int],
+  word: List[(Int, Int)],
+  at: Int,
+  starts: List[Int],
+) -> List[Int] {
+  mut seen := Set[Int] {}
+  mut out := []
+  mut stack := starts.reversed()
+  while len(stack) > 0 {
+    pc := get(stack, len(stack) - 1) or 0
+    stack = stack[..len(stack) - 1]
+    if contains(seen, pc) {
+      continue
+    }
+    mut seen.insert(pc)
+    match get(prog, pc) or Done {
+      Chars(_) | Done => mut out.push(pc),
+      Split(a, b) => {
+        stack = stack + [b] + [a]
+      },
+      Jump(a) => mut stack.push(a),
+      Save(_) => mut stack.push(pc + 1),
+      Assert(a) => if holds(a, cs, word, at) {
+        mut stack.push(pc + 1)
+      },
+    }
+  }
+  out
+}
+
+/// Whether the assertion holds between `cs[at - 1]` and `cs[at]`.
+fn holds(a: Assertion, cs: List[Int], word: List[(Int, Int)], at: Int) -> Bool {
+  n := len(cs)
+  before := get(cs, at - 1) or -1
+  after := get(cs, at) or -1
+  wa_before := at > 0 && ascii_word(before)
+  wa_after := at < n && ascii_word(after)
+  wu_before := at > 0 && contains_code(word, before)
+  wu_after := at < n && contains_code(word, after)
+  match a {
+    Start => at == 0,
+    End => at == n,
+    StartLF => at == 0 || before == 10,
+    EndLF => at == n || after == 10,
+    StartCRLF => at == 0
+      || before == 10
+      || before == 13 && (at >= n || after != 10),
+    EndCRLF => at == n
+      || after == 13
+      || after == 10 && (at == 0 || before != 13),
+    WordAscii => wa_before != wa_after,
+    WordAsciiNegate => wa_before == wa_after,
+    WordUnicode => wu_before != wu_after,
+    WordUnicodeNegate => wu_before == wu_after,
+    WordStartAscii => !wa_before && wa_after,
+    WordEndAscii => wa_before && !wa_after,
+    WordStartUnicode => !wu_before && wu_after,
+    WordEndUnicode => wu_before && !wu_after,
+    WordStartHalfAscii => !wa_before,
+    WordEndHalfAscii => !wa_after,
+    WordStartHalfUnicode => !wu_before,
+    WordEndHalfUnicode => !wu_after,
+  }
+}
+
+fn ascii_word(c: Int) -> Bool {
+  48 <= c && c <= 57
+    || 65 <= c && c <= 90
+    || c == 95
+    || 97 <= c && c <= 122
+}
+
+/// Why `pattern` isn't a regex (`""` if it is).
+pub fn pattern_error(pattern: String) -> String {
+  match parse(pattern) {
+    Ok(r) => match compile(r) {
+      Ok(_) => "",
+      Err(e) => e,
+    },
+    Err(e) => e,
+  }
+}
+
+/// How the languages of patterns `a` and `b` relate, as `(a's within b's, b's
+/// within a's, none in common)`.
+/// Each is `false` when it doesn't hold or can't be decided: a pattern a DFA
+/// can't match, or too large a search.
+/// Decided on the product of the two DFAs. The prover uses it.
+pub fn relations(a: String, b: String) -> (Bool, Bool, Bool) {
+  match (dfa_of(a), dfa_of(b)) {
+    (Some(x), Some(y)) => product_relations(x, y),
+    _ => (false, false, false),
+  }
+}
+
+/// The DFA of `pattern`, if it is a regex a DFA can match.
+fn dfa_of(pattern: String) -> Option[Automaton] {
+  match matcher(pattern) {
+    Deterministic(a) => a,
+    _ => None,
+  }
+}
+
+/// How to match `pattern`. Compiled code builds it while compiling, for a
+/// literal pattern.
+pub fn matcher(pattern: String) -> Matcher {
+  r := parse(pattern) except e { return NotARegex(e) }
+  prog := compile(r) except e { return NotARegex(e) }
+  match automaton(prog) {
+    Some(a) => Deterministic(a),
+    None => Pike(prog),
+  }
+}
+
+/// The DFA of a compiled regex, by subset construction.
+/// `None` if it asserts more than the start or end of the text, or has too
+/// many states.
+pub fn automaton(prog: List[Inst]) -> Option[Automaton] {
+  for i in prog {
+    match i {
+      Assert(a) => if a != Start && a != End {
+        return None
+      },
+      _ => (),
+    }
+  }
+  bounds := class_bounds(prog)
+  nc := len(bounds)
+  // state 0: the dead end
+  mut sets: List[List[Int]] = [[]]
+  mut accepting := [false]
+  mut ids := Dict[String, Int] {}
+  mut ids.insert("", 0)
+  first := dfa_closure(prog, [0], true)
+  mut start := 0
+  if len(first.0) > 0 || first.1 {
+    mut sets.push(first.0)
+    mut accepting.push(first.1)
+    mut ids.insert(key_of(first.0, first.1), 1)
+    start = 1
+  }
+  mut next := []
+  for _ in 0..nc {
+    mut next.push(0)
+  }
+  mut s := 1
+  while s < len(sets) {
+    set := get(sets, s) or []
+    for k in 0..nc {
+      c := get(bounds, k) or 0
+      mut moved := []
+      for pc in set {
+        match get(prog, pc) or Done {
+          Chars(rs) => if contains_code(rs, c) {
+            mut moved.push(pc + 1)
+          },
+          _ => (),
+        }
+      }
+      t := if len(moved) == 0 {
+        0
+      } else {
+        (to, acc) := dfa_closure(prog, moved, false)
+        key := key_of(to, acc)
+        get(ids, key) or {
+          if len(to) == 0 && !acc {
+            0
+          } else {
+            id := len(sets)
+            mut sets.push(to)
+            mut accepting.push(acc)
+            mut ids.insert(key, id)
+            id
+          }
+        }
+      }
+      mut next.push(t)
+    }
+    if len(sets) > max_dfa_states() || len(sets) * nc > max_dfa_cells() {
+      return None
+    }
+    s += 1
+  }
+  Automaton { bounds, classes: nc, next, accepting, start }
+}
+
+/// The classes' starts, in order: every point where some `Chars` range starts
+/// or ends.
+fn class_bounds(prog: List[Inst]) -> List[Int] {
+  mut points := Set[Int] {}
+  mut points.insert(0)
+  for i in prog {
+    match i {
+      Chars(rs) => {
+        for r in rs {
+          mut points.insert(r.0)
+          if r.1 < max_code() {
+            mut points.insert(r.1 + 1)
+          }
+        }
+      },
+      _ => (),
+    }
+  }
+  to_list(points).sorted()
+}
+
+/// The steps that read a character, reached from `starts` without reading
+/// one (in order), and whether the text may end here (`Done` reached).
+/// `^` holds at the start only; `$` holds when the text ends, so what
+/// follows one can't read a character.
+fn dfa_closure(
+  prog: List[Inst],
+  starts: List[Int],
+  at_start: Bool,
+) -> (List[Int], Bool) {
+  mut seen := Set[Int] {}
+  mut out := Set[Int] {}
+  mut accept := false
+  // (step, past a `$`), as one number
+  mut stack := starts.map(pc -> pc * 2).reversed()
+  while len(stack) > 0 {
+    top := get(stack, len(stack) - 1) or 0
+    stack = stack[..len(stack) - 1]
+    if contains(seen, top) {
+      continue
+    }
+    mut seen.insert(top)
+    pc := top / 2
+    ended := top % 2
+    match get(prog, pc) or Done {
+      Chars(_) => if ended == 0 {
+        mut out.insert(pc)
+      },
+      Done => {
+        accept = true
+      },
+      Split(a, b) => {
+        stack = stack + [b * 2 + ended] + [a * 2 + ended]
+      },
+      Jump(a) => mut stack.push(a * 2 + ended),
+      Save(_) => mut stack.push((pc + 1) * 2 + ended),
+      Assert(a) => if a == Start {
+        if at_start {
+          mut stack.push((pc + 1) * 2 + ended)
+        }
+      } else {
+        mut stack.push((pc + 1) * 2 + 1)
+      },
+    }
+  }
+  (to_list(out).sorted(), accept)
+}
+
+fn key_of(set: List[Int], acc: Bool) -> String {
+  join(set.map(n -> f"{n}"), ",")
+    + if acc {
+      "!"
+    } else {
+      ""
+    }
+}
+
+/// The most states, and table cells (states × classes), a DFA may have.
+pub fn max_dfa_states() -> Int {
+  4000
+}
+
+pub fn max_dfa_cells() -> Int {
+  2000000
+}
+
+/// `relations` of two automata. It walks every pair of states reachable on
+/// the same text while one of them is not the dead end.
+/// Each pair tells whether some text is in `x`'s language only, in `y`'s
+/// only, or in both.
+fn product_relations(x: Automaton, y: Automaton) -> (Bool, Bool, Bool) {
+  // the product's classes start wherever either automaton's do
+  mut points := Set[Int] {}
+  for c in x.bounds {
+    mut points.insert(c)
+  }
+  for c in y.bounds {
+    mut points.insert(c)
+  }
+  mut in_x := []
+  mut in_y := []
+  for c in to_list(points).sorted() {
+    mut in_x.push(class_index(x.bounds, c))
+    mut in_y.push(class_index(y.bounds, c))
+  }
+  nc := len(in_x)
+  // an automaton has at least one state, the dead end
+  ny := max(len(y.accepting), 1)
+  mut only_x := false
+  mut only_y := false
+  mut both := false
+  first := x.start * ny + y.start
+  mut seen := Set[Int] {}
+  mut seen.insert(first)
+  mut stack := [first]
+  while len(stack) > 0 {
+    top := get(stack, len(stack) - 1) or 0
+    stack = stack[..len(stack) - 1]
+    s := top / ny
+    t := top % ny
+    ax := get(x.accepting, s) or false
+    ay := get(y.accepting, t) or false
+    only_x = only_x || ax && !ay
+    only_y = only_y || ay && !ax
+    both = both || ax && ay
+    if only_x && only_y && both {
+      return (false, false, false)
+    }
+    for k in 0..nc {
+      s2 := get(x.next, s * x.classes + get(in_x, k) or 0) or 0
+      t2 := get(y.next, t * y.classes + get(in_y, k) or 0) or 0
+      n := s2 * ny + t2
+      if s2 == 0 && t2 == 0 || contains(seen, n) {
+        continue
+      }
+      mut seen.insert(n)
+      if len(seen) > max_product_states() {
+        return (false, false, false)
+      }
+      mut stack.push(n)
+    }
+  }
+  (!only_x, !only_y, !both)
+}
+
+/// The class of `c`: the last of `bounds` that is `c` or less.
+fn class_index(bounds: List[Int], c: Int) -> Int {
+  mut lo := 0
+  mut hi := len(bounds)
+  while hi - lo > 1 {
+    mid := (lo + hi) / 2
+    if get(bounds, mid) or 0 <= c {
+      lo = mid
+    } else {
+      hi = mid
+    }
+  }
+  lo
+}
+
+/// The most pairs of states `relations` looks at.
+pub fn max_product_states() -> Int {
+  50000
+}
+
+/// `n` texts that `pattern` matches whole, made from its tree. The same
+/// `seed` gives the same texts.
+/// Assertions other than the text's start and end may not hold in a text
+/// made, so each text is kept only if it matches. There may be fewer than
+/// `n`.
+/// `Err` when the pattern isn't a regex, or no text made matched (`a\\bb`).
+pub fn samples(pattern: String, n: Int, seed: Int) -> Result[List[String], String] {
+  r := parse(pattern)!
+  m := matcher(pattern)
+  mut out := []
+  mut state := seed % 2147483648
+  mut tries := 0
+  while len(out) < n && tries < n * 10 {
+    (text, after) := sample(r, state)
+    state = after
+    tries += 1
+    if run_matcher(m, text) {
+      mut out.push(text)
+    }
+  }
+  if len(out) == 0 {
+    return "no text made from it matched (its assertions failed)"
+  }
+  out
+}
+
+/// A text `r` reads, its assertions aside, and the random state after.
+fn sample(r: Regex, state: Int) -> (String, Int) {
+  match r {
+    Empty => ("", state),
+    Literal(s) => (s, state),
+    Class(rs) => {
+      (c, after) := sample_class(rs, state)
+      (c, after)
+    },
+    Look(_) => ("", state),
+    Repeat { min, max, sub, .. } => {
+      high := max or { min + max_extra_repeats() }
+      (times, s0) := random_in(state, min, high)
+      mut s := s0
+      mut text := ""
+      for _ in 0..times {
+        (t, after) := sample(sub, s)
+        text += t
+        s = after
+      }
+      (text, s)
+    },
+    Capture { sub, .. } => sample(sub, state),
+    Concat(rs) => {
+      mut s := state
+      mut text := ""
+      for x in rs {
+        (t, after) := sample(x, s)
+        text += t
+        s = after
+      }
+      (text, s)
+    },
+    Alternation(rs) => {
+      (k, s) := random_in(state, 0, len(rs) - 1)
+      sample(get(rs, k) or Empty, s)
+    },
+  }
+}
+
+/// One character of the class, or none if it is empty, so the text won't
+/// match.
+/// Printable ASCII three times in four when the class has some, so people can
+/// read the texts.
+fn sample_class(rs: List[(Int, Int)], state: Int) -> (String, Int) {
+  if len(rs) == 0 {
+    return ("", state)
+  }
+  printable := rs
+    .filter(r -> r.0 <= 126 && r.1 >= 32)
+    .map(r -> (max(r.0, 32), min(r.1, 126)))
+  (pick, s0) := random_in(state, 0, 3)
+  choices := if pick > 0 && len(printable) > 0 {
+    printable
+  } else {
+    rs
+  }
+  (k, s1) := random_in(s0, 0, len(choices) - 1)
+  (lo, hi) := get(choices, k) or (97, 97)
+  (c, s2) := random_in(s1, lo, hi)
+  // a surrogate, or past the last code point, is no character, so the text won't match
+  if c < 0 || c > max_code() || c >= 55296 && c <= 57343 {
+    return ("", s2)
+  }
+  (chr(c), s2)
+}
+
+/// A number from `lo` to `hi` inclusive, and the sequence's next state.
+/// It takes 30 bits from the high bits of two steps, since the low ones
+/// repeat soon.
+fn random_in(state: Int, lo: Int, hi: Int) -> (Int, Int) {
+  s1 := next_random(state)
+  s2 := next_random(s1)
+  span := max(hi - lo + 1, 1)
+  (lo + (s1 / 65536 * 32768 + s2 / 65536) % span, s2)
+}
+
+/// The next number of a linear congruential generator modulo 2^31, from 0 to
+/// 2^31 - 1.
+fn next_random(x: Int) -> Int {
+  (x * 1103515245 + 12345) % 2147483648
+}
+
+/// The most repetitions past its minimum `samples` makes of an unbounded
+/// repetition (`*`, `+`, `{n,}`).
+pub fn max_extra_repeats() -> Int {
+  8
+}
+
+/// Whether `m` matches the whole of `text`. Never for `NotARegex`.
+pub fn run_matcher(m: Matcher, text: String) -> Bool {
+  match m {
+    Deterministic(a) => run_automaton(a, text),
+    Pike(prog) => is_full_match(prog, text),
+    NotARegex(_) => false,
+  }
+}
+
+/// Whether the automaton ends in an accepting state on `text`.
+pub fn run_automaton(a: Automaton, text: String) -> Bool {
+  run_parts(
+    text,
+    a.bounds,
+    a.classes,
+    a.next,
+    accepting_flags(a),
+    a.start,
+  )
+}
+
+/// `run_automaton` on an automaton's parts, with `accepting` as
+/// `accepting_flags` gives it. Compiled code keeps a literal pattern's parts
+/// as constants.
+pub fn run_parts(
+  text: String,
+  bounds: List[Int],
+  classes: Int,
+  next: List[Int],
+  accepting: List[Int],
+  start: Int,
+) -> Bool {
+  mut s := start
+  for c in chars(text) {
+    s = get(next, s * classes + class_index(bounds, code(c))) or 0
+    if s == 0 {
+      return false
+    }
+  }
+  get(accepting, s) == Some(1)
+}
+
+/// 1 for each accepting state of `a`, 0 for the others, as `run_parts`
+/// takes them.
+pub fn accepting_flags(a: Automaton) -> List[Int] {
+  a.accepting.map(
+    x -> if x {
+      1
+    } else {
+      0
+    },
+  )
+}
+
+/// The prover's model of `pattern`. `None` when its meaning can't be written
+/// exactly: word boundaries, line anchors, anchors not certain to be at the
+/// very start or end, literals past `max_smt_char()`, or no regex at all.
+pub fn smt_model(pattern: String) -> Option[SmtModel] {
+  r := parse(pattern) except { return None }
+  (exact, widest) := to_smt(r, true, true, Exactly)?
+  if widest <= max_smt_ranges() && !splits_past_in(r) {
+    return ExactModel(exact)
+  }
+  (under, _) := to_smt(r, true, true, Under)?
+  (over, _) := to_smt(r, true, true, Over)?
+  Between(under, over)
+}
+
+/// `r` as an SMT-LIB regular expression, and the most ranges a class of it
+/// has.
+/// With `at_start` (`at_end`), `r` is certain to begin at the start (end at
+/// the end) of the text, so `^` (`$`) there matches the empty string.
+fn to_smt(
+  r: Regex,
+  at_start: Bool,
+  at_end: Bool,
+  mode: SmtMode,
+) -> Option[(String, Int)] {
+  match r {
+    Empty => (smt_empty(), 0),
+    Literal(s) => {
+      for c in chars(s) {
+        if ord(c) > max_smt_char() {
+          return None
+        }
+      }
+      (f"(str.to_re {smt_string(s)})", 0)
+    },
+    Class(rs) => {
+      items := smt_ranges(rs, mode).map(
+        x -> if x.0 == x.1 {
+          f"(str.to_re \"{smt_unit(x.0)}\")"
+        } else {
+          f"(re.range \"{smt_unit(x.0)}\" \"{smt_unit(x.1)}\")"
+        },
+      )
+      text := if len(items) == 0 {
+        "re.none"
+      } else if len(items) == 1 {
+        get(items, 0) or "re.none"
+      } else {
+        f"(re.union {join(items, " ")})"
+      }
+      (text, len(rs))
+    },
+    Look(a) => if a == Start && at_start || a == End && at_end {
+      (smt_empty(), 0)
+    } else {
+      None
+    },
+    // greedy or lazy, a repetition matches the same texts
+    Repeat { min, max, sub, .. } => {
+      (s, w) := to_smt(sub, false, false, mode)?
+      text := match max {
+        None => if min == 0 {
+          f"(re.* {s})"
+        } else if min == 1 {
+          f"(re.+ {s})"
+        } else {
+          f"(re.++ ((_ re.loop {min} {min}) {s}) (re.* {s}))"
+        },
+        Some(high) => if min == 0 && high == 1 {
+          f"(re.opt {s})"
+        } else if min <= high {
+          f"((_ re.loop {min} {high}) {s})"
+        } else {
+          return None
+        },
+      }
+      (text, w)
+    },
+    Capture { sub, .. } => to_smt(sub, at_start, at_end, mode),
+    Concat(rs) => {
+      mut items := []
+      mut widest := 0
+      for i in 0..len(rs) {
+        x := get(rs, i) or Empty
+        starts := at_start && all_zero_width(rs, 0, i, Start)
+        ends := at_end && all_zero_width(rs, i + 1, len(rs), End)
+        (t, w) := to_smt(x, starts, ends, mode)?
+        widest = max(widest, w)
+        if t != smt_empty() {
+          mut items.push(t)
+        }
+      }
+      text := if len(items) == 0 {
+        smt_empty()
+      } else if len(items) == 1 {
+        get(items, 0) or smt_empty()
+      } else {
+        f"(re.++ {join(items, " ")})"
+      }
+      (text, widest)
+    },
+    Alternation(rs) => {
+      mut items := []
+      mut widest := 0
+      for x in rs {
+        (t, w) := to_smt(x, at_start, at_end, mode)?
+        widest = max(widest, w)
+        mut items.push(t)
+      }
+      (f"(re.union {join(items, " ")})", widest)
+    },
+  }
+}
+
+fn smt_empty() -> String {
+  "(str.to_re \"\")"
+}
+
+/// The last code point the prover models as itself. The SMT characters past
+/// it, to `smt_alphabet_end()`, stand for the code points past it, one
+/// each, as compiler/smt's `ord` reads them. A literal past it can't be
+/// written.
+pub fn max_smt_char() -> Int where it == 131071 {
+  131071
+}
+
+/// An SMT-LIB string literal: printable ASCII as it is with a quote doubled,
+/// anything else as `\\u{hex}`.
+fn smt_string(s: String) -> String {
+  "\"" + join(chars(s).map(c -> smt_unit(ord(c))), "") + "\""
+}
+
+/// The code point `n` inside an SMT-LIB string literal.
+fn smt_unit(n: Int) -> String {
+  if n == 34 {
+    "\"\""
+  } else if n >= 32 && n <= 126 && n != 92 {
+    chr(n)
+  } else if n >= 0 {
+    "\\u{" + hex(n) + "}"
+  } else {
+    ""
+  }
+}
+
+/// A class's ranges as SMT ranges (`smt_range`).
+/// Past `max_smt_ranges()` of them, `Under` keeps a subset (those touching
+/// Latin-1 first, then the widest) and `Over` a superset (the smallest gaps
+/// filled).
+fn smt_ranges(rs: List[(Int, Int)], mode: SmtMode) -> List[(Int, Int)] {
+  mut clipped: List[(Int, Int)] = []
+  for x in rs {
+    match smt_range(x, mode) {
+      Some(y) => mut clipped.push(y),
+      None => (),
+    }
+  }
+  n := len(clipped)
+  if n <= max_smt_ranges() || mode == Exactly {
+    return clipped
+  }
+  if mode == Under {
+    mut order := []
+    for i in 0..n {
+      x := get(clipped, i) or (0, 0)
+      mut order.push(
+        (if x.0 > 255 {
+          1
+        } else {
+          0
+        }, x.0 - x.1, i),
+      )
+    }
+    kept := take(order.sorted(), max_smt_ranges()).map(o -> o.2).sorted()
+    return kept.map(i -> get(clipped, i) or (0, 0))
+  }
+  // fill the smallest gaps between neighbours until few enough are left
+  mut gaps := []
+  for i in 1..n {
+    mut gaps.push(
+      (
+        (get(clipped, i) or (0, 0)).0 - (get(clipped, i - 1) or (0, 0)).1,
+        i,
+      ),
+    )
+  }
+  mut filled := Set[Int] {}
+  for g in take(gaps.sorted(), n - max_smt_ranges()) {
+    mut filled.insert(g.1)
+  }
+  mut out := []
+  for i in 0..n {
+    x := get(clipped, i) or (0, 0)
+    if contains(filled, i) && len(out) > 0 {
+      last := get(out, len(out) - 1) or (0, 0)
+      out = out[..len(out) - 1] + [(last.0, x.1)]
+    } else {
+      mut out.push(x)
+    }
+  }
+  out
+}
+
+/// Range `x` over the SMT alphabet: as it is up to `max_smt_char()`; past
+/// it, all the characters that stand for those past it when `x` holds them
+/// all, or when `Over`; else none of them.
+fn smt_range(x: (Int, Int), mode: SmtMode) -> Option[(Int, Int)] {
+  if x.1 <= max_smt_char() {
+    x
+  } else if !splits_past(x) || mode == Over {
+    (min(x.0, max_smt_char() + 1), smt_alphabet_end())
+  } else if x.0 <= max_smt_char() {
+    (x.0, max_smt_char())
+  } else {
+    None
+  }
+}
+
+/// Whether range `x` holds some of the code points past `max_smt_char()`
+/// and not all of them, which their SMT characters can't tell apart.
+fn splits_past(x: (Int, Int)) -> Bool {
+  x.1 > max_smt_char()
+    && (x.0 > max_smt_char() + 1 || x.1 < 1114111)
+}
+
+/// The last code point an SMT-LIB string holds. The standard's alphabet stops
+/// at U+2FFFF, as Z3's and cvc5's do.
+fn smt_alphabet_end() -> Int where it == 196607 {
+  196607
+}
+
+/// Classes with more ranges than this are approximated.
+pub fn max_smt_ranges() -> Int where it == 24 {
+  24
+}
+
+/// Whether `rs[from..to]` matches only the empty text at the start or end of
+/// the text: nothing, or `a` itself.
+fn all_zero_width(rs: List[Regex], from: Int, to: Int, a: Assertion) -> Bool {
+  for k in from..to {
+    match get(rs, k) or Empty {
+      Empty => (),
+      Look(b) => if b != a {
+        return false
+      },
+      _ => return false,
+    }
+  }
+  true
+}
+
+/// Whether a class of `r` splits the code points past `max_smt_char()`
+/// (`splits_past`).
+fn splits_past_in(r: Regex) -> Bool {
+  match r {
+    Class(rs) => rs.any(x -> splits_past(x)),
+    Repeat { sub, .. } => splits_past_in(sub),
+    Capture { sub, .. } => splits_past_in(sub),
+    Concat(rs) => rs.any(x -> splits_past_in(x)),
+    Alternation(rs) => rs.any(x -> splits_past_in(x)),
+    _ => false,
+  }
+}
+
+/// `pattern` translated exactly, however large its classes; `None` also
+/// when a class splits the code points past `max_smt_char()`.
+pub fn smt_exact(pattern: String) -> Option[String] {
+  match parse(pattern) {
+    Ok(r) => if splits_past_in(r) {
+      None
+    } else {
+      match to_smt(r, true, true, Exactly) {
+        Some((text, _)) => text,
+        None => None,
+      }
+    },
+    Err(_) => None,
+  }
+}

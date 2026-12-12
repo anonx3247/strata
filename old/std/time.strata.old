@@ -1,0 +1,86 @@
+/// A source of time: `SystemClock`, `VirtualClock` or a mock.
+/// In a `select`, `clock.after(d) => …` is an arm that fires once `d` has
+/// passed since the `select` began.
+pub capability trait Clock {
+  /// Never goes back.
+  fn now(self) -> Instant
+  /// Returns at once for a duration of 0 or less. A cancelled task stops waiting at once.
+  fn sleep(self, d: Duration)
+  /// Wall-clock time since 1970-01-01 00:00 UTC. It may go back when the system clock is set.
+  /// A clock without a calendar gives its own time.
+  fn since_epoch(self) -> Duration {
+    self.now().value
+  }
+}
+
+/// Nanoseconds since the clock's own start. Only the difference of two
+/// instants means something.
+pub distinct type Instant = Int
+
+// std.time: the clock, waiting, and timers in `select`.
+// `main` asks for a `SystemClock`. A test asks for a `VirtualClock`, whose timeouts happen at once.
+
+/// Nanoseconds.
+pub distinct type Duration = Int
+
+/// The system's monotonic clock. Only the runtime makes one, for `main` and
+/// tests.
+pub capability SystemClock {}
+
+/// A clock for tests whose time jumps instead of passing.
+/// Each run (the program, or each test) has its own, at 0 at the start,
+/// shared by its tasks.
+/// When every task of the run waits and one waits on this clock, its time
+/// jumps to the nearest deadline.
+/// A test asks for it by name: `test "times out" (clock: VirtualClock) { …
+/// }`.
+pub capability VirtualClock {}
+
+/// `n` nanoseconds.
+pub fn nanos(n: Int) -> Duration {
+  n
+}
+
+/// `n` microseconds.
+pub fn micros(n: Int) -> Duration {
+  n * 1000
+}
+
+/// `n` milliseconds.
+pub fn ms(n: Int) -> Duration {
+  n * 1000000
+}
+
+/// `n` seconds.
+pub fn seconds(n: Int) -> Duration {
+  n * 1000000000
+}
+
+/// The time from `start` to `end`.
+pub fn elapsed(start: Instant, end: Instant) -> Duration {
+  end.value - start.value
+}
+
+impl Clock for SystemClock {
+  fn now(self) -> Instant {
+    Instant(host_now())
+  }
+
+  fn sleep(self, d: Duration) {
+    host_sleep(d.value)
+  }
+
+  fn since_epoch(self) -> Duration {
+    Duration(host_wall_now())
+  }
+}
+
+impl Clock for VirtualClock {
+  fn now(self) -> Instant {
+    Instant(host_virtual_now())
+  }
+
+  fn sleep(self, d: Duration) {
+    host_virtual_sleep(d.value)
+  }
+}
