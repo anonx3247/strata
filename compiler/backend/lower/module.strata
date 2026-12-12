@@ -292,6 +292,7 @@ use stored.index.{
   name_of,
   integer_name,
   primitive_for_subject,
+  bounds_admit,
   conversion_for,
 }
 use stored.layout.{
@@ -4638,20 +4639,8 @@ fn impl_applies(
   candidate: ImplEntry,
   subject: Expression,
 ) -> Bool {
-  match candidate.home.top.form {
-    Impl { type_parameters, .. } => {
-      for parameter in type_parameters {
-        for bound in parameter.bounds {
-          match bound.form {
-            Global { key } => if !in_named_sum(l, key, subject) {
-              return false
-            },
-            _ => (),
-          }
-        }
-      }
-    },
-    _ => (),
+  if !bounds_admit(index: l.index, candidate, subject) {
+    return false
   }
   if !candidate.for_derives {
     return true
@@ -4661,33 +4650,6 @@ fn impl_applies(
       derive_text(contract_: implemented, type_: deriving),
     ),
     None => false,
-  }
-}
-
-/// Whether `subject` is one of the members of the sum named `key`, each member taken by its head (`Signed[_]` takes every `Signed[n]`); true when `key` names no sum (a contract's bound).
-fn in_named_sum(l: Lowering, key: Id, subject: Expression) -> Bool {
-  match sum_members(l, key) {
-    Some(members) => members.any(member -> head_key(member) == head_key(subject)
-      || match head_key(member) {
-        Some(inner) => sum_members(l, key: inner) is Some(_)
-          && in_named_sum(l, key: inner, subject),
-        None => false,
-      }),
-    None => true,
-  }
-}
-
-/// The members of the sum type named `key`, as written.
-fn sum_members(l: Lowering, key: Id) -> ([]Expression)? {
-  match entry_of(index: l.index, key) {
-    Some(TypeEntry { definition, .. }) => match definition.form {
-      TypeDefinition { value, .. } => match value.form {
-        SumType { members } => members,
-        _ => None,
-      },
-      _ => None,
-    },
-    _ => None,
   }
 }
 

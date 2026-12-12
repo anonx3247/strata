@@ -59,9 +59,9 @@ fn main(cap console: Console) {
   console.print(f"{pixel}")
   mut flags := Flags { low: 5, sign: -16, wide: 1152921504606846975 }
   flags.low = flags.low.wrapping_add(4)
-  flags.sign += 31
+  flags.sign += 15
   console.print(
-    f"{flags.low == 1} {flags.sign == 15} {flags.wide == 1152921504606846975}",
+    f"{flags.low == 1} {flags.sign == -1} {flags.wide == 1152921504606846975}",
   )
   packets: []Packet = [
     Header { channel: 63, version: 15, length: 65535 },
