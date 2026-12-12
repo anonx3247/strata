@@ -1542,6 +1542,12 @@ word strata_copy_start(word value) {
   if (n->sharing) {
     // a capture shared by its scope is not copied: its blocks are marked, and counted in the scope's table from here
     if (IS_SHARED(block[-1])) return 0;
+    // a block of an arena the scope began in outlives the scope's tasks: shared where it is, and never changed in place again
+    if (block[-1] == IMMORTAL && DEPTH_OF(block[-2]) != 0) {
+      if (DEPTH_OF(block[-2]) > n->share_scope->heap->depth) fail("a task of a scope begun outside an arena captures a block the arena made (SPEC.md 10.3)");
+      block[-2] |= HELD_TWICE;
+      return 0;
+    }
     if (block[-1] <= 0) freed_block_used(value);
     shared_add(n->share_scope, value);
     return value;
