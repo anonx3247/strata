@@ -1592,7 +1592,7 @@ fn finished_at(
   }
 }
 
-/// The lemma of one range loop, `name`, for every value of `free`: from the invariant at `first` and `first <= last`, the invariant at `last` when the loop's fold over `first..last` goes on to the end. Its premise, that each pass keeps the invariant, is proven first as `name.passes`, by `simplify` and arithmetic with the bounds of a range's members; a pass it cannot prove refuses the lemma.
+/// The lemma of one range loop, `name`, for every value of `free`: from the invariant at `first` and `first <= last`, the invariant at `last` when the loop's fold over `first..last` goes on to the end. Its premise, that each pass keeps the invariant, is proven first as `name.passes`, by `simplify` and arithmetic with the bounds of a range's members and the lemmas of the loops inside it, `inner` (proofs, at some of their variables); a pass it cannot prove refuses the lemma.
 pub fn range_loop_lemma(
   library: Library,
   name: String,
@@ -1600,6 +1600,7 @@ pub fn range_loop_lemma(
   parts: LoopParts,
   first, last: NamedTerm,
   kept: Bool,
+  inner: []NamedTerm,
 ) -> Library ! ProofError {
   loop_step := match library.table.get("LoopStep") {
     Some(Inductive(id)) => id,
@@ -1640,7 +1641,7 @@ pub fn range_loop_lemma(
       parts,
     ),
   )
-  bounds: []Step = [
+  range_bounds: []Step = [
     Fact {
       name: "loop.above",
       proof: call(
@@ -1656,6 +1657,13 @@ pub fn range_loop_lemma(
       ),
     },
     Fact {
+      name: "loop.below.last",
+      proof: call(
+        function: "Integer.range_member_below_end",
+        arguments: [first, last, i, Name("loop.member")],
+      ),
+    },
+    Fact {
       name: "loop.ends",
       proof: call(
         function: "Integer.range_end_counted",
@@ -1663,10 +1671,17 @@ pub fn range_loop_lemma(
       ),
     },
   ]
+  mut bounds: []Step = []
+  for place in 0..inner.len() {
+    mut bounds.push(Fact { name: f"loop.inner.{place}", proof: inner[place] })
+  }
+  bounds += range_bounds
   attempts: [][]Step = [
     bounds + [Simplify { laws: [], once_only: false }],
     bounds + [Simplify { laws: [], once_only: false }, Decide(Arithmetic)],
     bounds + [Decide(Arithmetic)],
+    range_bounds
+      + [Simplify { laws: inner, once_only: false }, Decide(Arithmetic)],
   ]
   mut known: Library? = None
   mut refusal := ProofError { step: "a loop's pass", goal: name, reason: "" }
@@ -1681,7 +1696,7 @@ pub fn range_loop_lemma(
         known = Some(result.0)
         break
       },
-      Err(error) => {
+      Err(error) => if true {
         refusal = error
       },
     }
@@ -2419,7 +2434,204 @@ fn range_members(library: Library) -> Library ! ProofError {
       ],
     )!
   }
-  known
+  range_member_below_end(library: known)
+}
+
+/// `Integer.to_natural_negative` (`to_natural(k)` is `zero` when `0 <= k` fails), `Integer.range_empty_member` (no range of `zero` integers has a member) and `Integer.range_member_below_end` (a member `i` of the range from `a` up to below `b` has `i + 1 <= b`, whether or not `a <= b`).
+fn range_member_below_end(library: Library) -> Library ! ProofError {
+  k := Name("k")
+  decided := at_most_value(left: Number(0), right: k)
+  zero := Name("zero")
+  natural := Name("Natural")
+  mut known := with_definition(
+    library,
+    name: "Integer.to_natural_negative",
+    statement: for_all(
+      binders: [("k", integer()), ("fails", is_false(decided))],
+      body: equals(
+        carrier: natural,
+        left: call(function: "Integer.to_natural", arguments: [k]),
+        right: zero,
+      ),
+    ),
+    value: function_of(
+      binders: [("k", integer()), ("fails", is_false(decided))],
+      body: call(
+        function: "Bool.recursor",
+        arguments: [
+          function_of(
+            binders: [("decision", bool())],
+            body: for_all(
+              binders: [
+                (
+                  "known",
+                  equals(
+                    carrier: bool(),
+                    left: decided,
+                    right: Name("decision"),
+                  ),
+                ),
+              ],
+              body: equals(
+                carrier: natural,
+                left: by_decision(Name("decision"), Name("known")),
+                right: zero,
+              ),
+            ),
+          ),
+          function_of(
+            binders: [("known", is_true(decided))],
+            body: absurd(
+              goal: equals(
+                carrier: natural,
+                left: by_decision(Name("true"), Name("known")),
+                right: zero,
+              ),
+              value: decided,
+              holds_: Name("known"),
+              fails: Name("fails"),
+            ),
+          ),
+          function_of(
+            binders: [("known", is_false(decided))],
+            body: call(function: "Reflexive", arguments: [natural, zero]),
+          ),
+          decided,
+          call(function: "Reflexive", arguments: [bool(), decided]),
+        ],
+      ),
+    ),
+  )!
+  a := Name("a")
+  b := Name("b")
+  i := Name("i")
+  apart := call(
+    function: "Integer.add",
+    arguments: [
+      b,
+      call(function: "Integer.multiply", arguments: [Number(-1), a]),
+    ],
+  )
+  counts := call(function: "Integer.to_natural", arguments: [apart])
+  held := among(ranged(a, counts), i)
+  below := call(function: "Integer.less_equal", arguments: [after(i), b])
+  ordered := call(function: "Integer.less_equal", arguments: [a, b])
+  known = added(
+    library: known,
+    name: "Integer.range_empty_member",
+    statement: for_all(
+      binders: [
+        ("a", integer()),
+        ("k", integer()),
+        ("i", integer()),
+        (
+          "empty",
+          equals(
+            carrier: natural,
+            left: call(function: "Integer.to_natural", arguments: [k]),
+            right: zero,
+          ),
+        ),
+      ],
+      body: is_false(
+        any_same(
+          ranged(a, call(function: "Integer.to_natural", arguments: [k])),
+          i,
+        ),
+      ),
+    ),
+    steps: [Simplify { laws: [], once_only: false }],
+  )!
+  added(
+    library: known,
+    name: "Integer.range_member_below_end",
+    statement: for_all(
+      binders: [
+        ("a", integer()),
+        ("b", integer()),
+        ("i", integer()),
+        ("held", held),
+      ],
+      body: below,
+    ),
+    steps: [
+      Cases {
+        condition: at_most_value(left: a, right: b),
+        name: "ordered",
+        holds_proof: [
+          Fact {
+            name: "ordered.below",
+            proof: call(
+              function: "Integer.at_most_value_gives",
+              arguments: [a, b, Name("ordered")],
+            ),
+          },
+          Fact {
+            name: "reaches",
+            proof: call(
+              function: "Integer.range_end_reaches",
+              arguments: [a, b, Name("ordered.below")],
+            ),
+          },
+          Fact {
+            name: "member",
+            proof: call(
+              function: "Integer.range_member_below",
+              arguments: [counts, a, i, Name("held")],
+            ),
+          },
+          Decide(Arithmetic),
+        ],
+        fails_proof: [
+          Fact {
+            name: "ordered.above",
+            proof: call(
+              function: "Integer.at_most_value_denies",
+              arguments: [a, b, Name("ordered")],
+            ),
+          },
+          Lemma {
+            name: "negative",
+            statement: call(
+              function: "Integer.less_equal",
+              arguments: [after(apart), Number(0)],
+            ),
+            proof: [Decide(Arithmetic)],
+          },
+          Fact {
+            name: "undecided",
+            proof: call(
+              function: "Integer.at_most_value_fails",
+              arguments: [Number(0), apart, Name("negative")],
+            ),
+          },
+          Fact {
+            name: "empty",
+            proof: call(
+              function: "Integer.to_natural_negative",
+              arguments: [apart, Name("undecided")],
+            ),
+          },
+          Fact {
+            name: "nowhere",
+            proof: call(
+              function: "Integer.range_empty_member",
+              arguments: [a, apart, i, Name("empty")],
+            ),
+          },
+          Fact {
+            name: "done",
+            proof: absurd(
+              goal: below,
+              value: any_same(ranged(a, counts), i),
+              holds_: Name("held"),
+              fails: Name("nowhere"),
+            ),
+          },
+        ],
+      },
+    ],
+  )
 }
 
 /// The proof of `goal` from the hypothesis `held`, which reads `false == true`.

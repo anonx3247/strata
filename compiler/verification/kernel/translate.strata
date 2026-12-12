@@ -238,6 +238,8 @@ pub type Translator = {
   integer_recursive: []String,
   /// The lemmas of the range loops read so far in the function being made now.
   loop_lemmas: []String,
+  /// The variables each loop lemma is for, by the lemma's name.
+  loop_lemma_variables: Dict[String, []String],
   /// Why the kernel refused each range loop lemma it refused.
   pub loop_refusals: []String,
 }
@@ -418,6 +420,7 @@ pub fn translator_for(_packages: []Package) -> Translator ! ProofError {
     read_for: Dict {},
     integer_recursive: [],
     loop_lemmas: [],
+    loop_lemma_variables: Dict {},
     loop_refusals: [],
   }
 }
@@ -4458,6 +4461,7 @@ fn fold_of(
         first,
         last,
         kept,
+        item,
       )
     },
     None => {},
@@ -4575,7 +4579,7 @@ fn all_true(terms: []NamedTerm) -> NamedTerm {
   whole
 }
 
-/// Makes the lemma of a range loop with an invariant, `parts`, from `first` to `last`, and notes it for the function being made: it holds for every value of the variables declared before the node `before` that `nodes` read and the lemma's terms use. A lemma the kernel refuses is left out: then no proof can use the invariant.
+/// Makes the lemma of a range loop with an invariant, `parts`, from `first` to `last`, and notes it for the function being made: it holds for every value of the variables declared before the node `before` that `nodes` read and the lemma's terms use. The lemmas of the loops inside it help prove a pass, each at the pass's own item (`item`), state and variables where those are all it is for. A lemma the kernel refuses is left out: then no proof can use the invariant.
 fn read_lemma(
   mut t: Translator,
   f: Frame,
@@ -4585,6 +4589,7 @@ fn read_lemma(
   parts: LoopParts,
   first, last: NamedTerm,
   kept: Bool,
+  item: String,
 ) {
   mut read: []Changed = []
   for node in nodes {
@@ -4602,6 +4607,30 @@ fn read_lemma(
       mut free.push((one.name, one.domain))
     }
   }
+  free_names := [binder.0 for binder in free]
+  mut inner: []NamedTerm = []
+  for made in t.loop_lemmas {
+    variables := t.loop_lemma_variables.get(made) or []
+    mut arguments: []NamedTerm = []
+    mut placed := true
+    for variable in variables {
+      if variable == item {
+        mut arguments.push(Name("loop.i"))
+      } else if changed.len() == 1 && changed[0].name == variable {
+        mut arguments.push(Name("loop.current"))
+      } else if free_names.contains(variable)
+        && !changed.any(one -> one.name == variable) {
+        mut arguments.push(Name(variable))
+      } else {
+        placed = false
+      }
+    }
+    mut inner.push(if placed {
+      call(function: made, arguments)
+    } else {
+      Name(made)
+    })
+  }
   name := f"loop_lemma.{t.library.constant_names.len()}"
   match range_loop_lemma(
     library: t.library,
@@ -4611,10 +4640,23 @@ fn read_lemma(
     first,
     last,
     kept,
+    inner,
   ) {
     Ok(library) => {
-      t.library = library
-      mut t.loop_lemmas.push(name)
+      (larger, conclusions) := kernel_steps.with_conjunct_parts(
+        library,
+        name,
+      ) except error {
+        mut t.loop_refusals.push(
+          f"{error.step}: {error.reason}, for {error.goal}",
+        )
+        return
+      }
+      t.library = larger
+      for made in [name] + conclusions {
+        mut t.loop_lemmas.push(made)
+        mut t.loop_lemma_variables.insert(key: made, value: free_names)
+      }
     },
     Err(error) => mut t.loop_refusals.push(
       f"{error.step}: {error.reason}, for {error.goal}",

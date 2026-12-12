@@ -158,3 +158,40 @@ law counted_up_simplified(count: Int)
     unfold counted_up
     simplify
   }
+
+fn grid(rows, count: Int) -> Int {
+  mut cells := 0
+  for row in 0..rows
+    invariant count >= 0 && cells == row * count {
+    for column in 0..count
+      invariant cells == row * count + column {
+      cells += 1
+    }
+  }
+  cells
+}
+
+law grid_counts(rows, count: Int)
+  requires rows >= 0 && count >= 0
+  holds grid(rows, count) == rows * count
+  by {
+    unfold grid
+    simplify
+  }
+
+fn last_seen(_count: Int) -> Int {
+  mut seen := 0
+  for i in 0.._count
+    invariant seen <= _count {
+    seen = i + 1
+  }
+  seen
+}
+
+law last_seen_bounded(count: Int)
+  requires count >= 0
+  holds last_seen(count) <= count
+  by {
+    unfold last_seen
+    simplify
+  }

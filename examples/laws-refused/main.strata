@@ -318,3 +318,23 @@ law counted_twice_wrong(count: Int)
   requires count >= 0
   holds counted_twice(count) == 2 * count
   by unfold counted_twice
+
+fn grid(rows, count: Int) -> Int {
+  mut cells := 0
+  for row in 0..rows
+    invariant count >= 0 && cells == row * count {
+    for column in 0..count
+      invariant cells == row * count + column {
+      cells += 1
+    }
+  }
+  cells
+}
+
+law grid_wrong(rows, count: Int)
+  requires rows >= 0 && count >= 0
+  holds grid(rows, count) == rows * count + 1
+  by {
+    unfold grid
+    simplify
+  }

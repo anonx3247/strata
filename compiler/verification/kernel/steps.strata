@@ -38,6 +38,7 @@ use verification.kernel.core.{
   constructor_count,
   field_count,
   constant_value,
+  constant_statement,
   DEFAULT_FUEL,
   statement_of,
   proof_of,
@@ -55,6 +56,7 @@ use verification.kernel.names.{
   show,
   failed,
   refused_goal,
+  refused,
   with_constant,
 }
 use verification.kernel.rewrite.{
@@ -320,7 +322,89 @@ fn by_distinct_booleans(
   )
 }
 
-/// The goal closed by one of its hypotheses at some arguments.
+/// The library with one lemma `name.part.K` for each part of the lemma `name`'s conclusion when that is a conjunction, for the same variables and hypotheses, and their names; none when it is not one.
+pub fn with_conjunct_parts(
+  library: Library,
+  name: String,
+) -> (Library, []String) ! ProofError {
+  id := match library.table.get(name) {
+    Some(Constant(id)) => id,
+    _ => {
+      return Ok((library, []))
+    },
+  }
+  statement := constant_statement(
+    environment: library.environment,
+    id,
+  ) except error {
+    return refused(library, step: f"the parts of {name}", goal: name, error)
+  }
+  mut domains: []Term = []
+  mut body := statement
+  mut going := true
+  while going {
+    match body {
+      Pi { domain, body: inner } => {
+        mut domains.push(domain)
+        body = inner
+      },
+      _ => {
+        going = false
+      },
+    }
+  }
+  size := domains.len()
+  mut whole := Constant(id)
+  for place in 0..size {
+    whole = Apply { function: whole, argument: Variable(size - 1 - place) }
+  }
+  leaves := conjuncts(
+    library,
+    goal: Goal {
+      context: domains,
+      names: ["_" for _ in domains],
+      statement: body,
+    },
+    statement: body,
+    proof: whole,
+    depth: 8,
+  )
+  if leaves.len() <= 1 {
+    return Ok((library, []))
+  }
+  mut larger := library
+  mut names: []String = []
+  for place in 0..leaves.len() {
+    part := f"{name}.part.{place}"
+    larger = with_constant(
+      library: larger,
+      name: part,
+      statement: pis(domains, body: leaves[place].0),
+      value: lambdas(domains, body: leaves[place].1),
+    )!
+    mut names.push(part)
+  }
+  (larger, names)
+}
+
+/// The two sides of the goal when it is a conjunction.
+fn conjunction_sides(library: Library, goal: Goal) -> ([]Term)? ! ProofError {
+  conjunction := library_term(library, name: "And", goal)!
+  reduced := weak_head(
+    environment: library.environment,
+    term: goal.statement,
+    fuel: DEFAULT_FUEL,
+  ) except error {
+    return refused_goal(library, step: "arithmetic", goal, error)
+  }
+  (head, sides) := spine(reduced)
+  if head == conjunction && sides.len() == 2 {
+    return Ok(Some(sides))
+  }
+  Ok(None)
+}
+
+/// The goal closed by one of its hypotheses, or a part of one that is a conjunction, at some arguments.
 fn by_hypothesis(library: Library, goal: Goal) -> Term? {
   size := goal.context.len()
   mut known: [](Term, Term) = []
@@ -347,6 +431,20 @@ fn by_hypothesis(library: Library, goal: Goal) -> Term? {
         Err(_) => {},
       }
     }
+  }
+  match normalize(
+    environment: library.environment,
+    term: goal.statement,
+    fuel: 1000,
+  ) {
+    Ok(wanted) => {
+      for leaf in known {
+        if leaf.0 == wanted {
+          return leaf.1
+        }
+      }
+    },
+    Err(_) => {},
   }
   for position in 0..size {
     match hypothesis_instance(
@@ -407,7 +505,15 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
         resolved := typed(library, goal, step: "simplify", named: given_law)!
         mut proofs.push(resolved.0)
       }
-      result := simplified(library, goal, laws: proofs, once_only)!
+      settle := (premise: Term) -> match run(
+        library,
+        goal: Goal { ...goal, statement: premise },
+        steps: [Decide(Arithmetic)],
+      ) {
+        Ok(proof) => Some(proof),
+        Err(_) => None,
+      }
+      result := simplified(library, goal, laws: proofs, once_only, settle)!
       mut statement := result.0
       mut rewrites := result.1
       mut rounds := 0
@@ -439,6 +545,7 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
                   goal: Goal { ...goal, statement: step.0 },
                   laws: proofs,
                   once_only,
+                  settle,
                 )!
                 statement = again.0
                 rewrites += again.1
@@ -687,6 +794,23 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
           inner := run(library, goal: with_facts(goal, facts), steps)!
           return using_facts(facts, inner)
         }
+        match conjunction_sides(library, goal)! {
+          Some(sides) => {
+            left := run(
+              library,
+              goal: Goal { ...goal, statement: sides[0] },
+              steps,
+            )!
+            right := run(
+              library,
+              goal: Goal { ...goal, statement: sides[1] },
+              steps,
+            )!
+            both := library_term(library, name: "both", goal)!
+            return apply(function: both, arguments: sides + [left, right])
+          },
+          None => {},
+        }
         direct := linear(library, goal)
         if direct is Ok {
           return direct
@@ -900,7 +1024,7 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
   }
 }
 
-/// What the goal's `Bool` hypotheses say, one fact each: `Bool.and(x, y) == true` gives `x == true` and `y == true`, and a decided order of two integers its inequality. Gives each new fact's statement and proof in the goal's context.
+/// What the goal's `Bool` hypotheses and conjunctions say, one fact each: `Bool.and(x, y) == true` gives `x == true` and `y == true`, `And(p, q)` gives `p` and `q`, and a decided order of two integers its inequality. Gives each new fact's statement and proof in the goal's context.
 fn bool_facts(library: Library, goal: Goal) -> [](Term, Term) {
   mut found: [](Term, Term) = []
   size := goal.context.len()
@@ -910,6 +1034,16 @@ fn bool_facts(library: Library, goal: Goal) -> [](Term, Term) {
       amount: size - position,
       cutoff: 0,
     )
+    leaves := conjuncts(
+      library,
+      goal,
+      statement,
+      proof: Variable(size - 1 - position),
+      depth: 8,
+    )
+    if leaves.len() > 1 {
+      found += leaves
+    }
     found += facts_of(
       library,
       goal,
