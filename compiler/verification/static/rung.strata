@@ -2225,3 +2225,17 @@ test rung_one_laws_hold_on_generated_cases {
     }
   }
 }
+
+/// A length's value in a world whose lengths are natural is a `usize`.
+law length_value_natural(world: World, name: String)
+  requires lengths_are_natural(world) && is_length(name)
+  holds integer_in(world, name) >= 0
+    && integer_in(world, name) <= LARGEST_LENGTH
+  by {
+    unfold integer_in, lengths_are_natural
+    if name == "" {
+      simplify
+    } else {
+      simplify
+    }
+  }

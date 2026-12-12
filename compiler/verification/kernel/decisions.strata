@@ -2649,6 +2649,55 @@ fn range_members(library: Library) -> Library ! ProofError {
   )!
   known = added(
     library: known,
+    name: "Bool.or_not_left",
+    statement: for_all(
+      binders: [
+        ("x", bool()),
+        ("y", bool()),
+        (
+          "held",
+          is_true(
+            call(
+              function: "Bool.or",
+              arguments: [call(function: "Bool.not", arguments: [x]), y],
+            ),
+          ),
+        ),
+        ("sure", is_true(x)),
+      ],
+      body: is_true(y),
+    ),
+    steps: [
+      Match {
+        subject: "x",
+        arms: [
+          ProofArm {
+            names: [],
+            proof: [Fact { name: "known", proof: Name("held") }],
+          },
+          ProofArm {
+            names: [],
+            proof: [
+              Fact {
+                name: "known",
+                proof: absurd(
+                  goal: is_true(y),
+                  value: Name("false"),
+                  holds_: Name("sure"),
+                  fails: call(
+                    function: "Reflexive",
+                    arguments: [bool(), Name("false")],
+                  ),
+                ),
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  )!
+  known = added(
+    library: known,
     name: "Integer.range_end_at_least",
     statement: for_all(
       binders: [("count", Name("Natural")), ("first", integer())],
