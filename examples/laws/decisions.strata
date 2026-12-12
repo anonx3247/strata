@@ -37,7 +37,7 @@ law swapped_twice(a, b: Int)
   holds swapped(swapped((a, b))) == (a, b)
   by compute
 
-fn second_of(_items: []Int) -> Int? {
+fn second_of(_items: List[Int]) -> Option[Int] {
   _items.get(1)
 }
 
@@ -89,7 +89,7 @@ law mapped_pair[T, U](a, b: T, change: (T) -> U)
   holds [a, b].map(change) == [change(a), change(b)]
   by compute
 
-fn total(_items: []Int) -> Int {
+fn total(_items: List[Int]) -> Int {
   mut sum := 0
   for item in _items {
     sum += item
@@ -104,7 +104,7 @@ law total_of_three(a, b, c: Int)
     arithmetic
   }
 
-fn sum_and_count(_items: []Int) -> (Int, Int) {
+fn sum_and_count(_items: List[Int]) -> (Int, Int) {
   mut sum := 0
   mut count := 0
   for item in _items {
@@ -125,7 +125,7 @@ law sum_of_two(a, b: Int)
     arithmetic
   }
 
-fn positives(_items: []Int) -> Int {
+fn positives(_items: List[Int]) -> Int {
   mut count := 0
   for item in _items {
     if item > 0 {
@@ -139,7 +139,7 @@ law positives_of_three(_a: Int)
   holds positives([3, -1, 4]) == 2
   by compute
 
-fn with_doubles(_items: []Int) -> []Int {
+fn with_doubles(_items: List[Int]) -> List[Int] {
   mut made := [0]
   for item in _items {
     mut made.push(item + item)
