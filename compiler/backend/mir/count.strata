@@ -2575,7 +2575,7 @@ fn uniqueness_of(_program: Program) -> Uniqueness {
     mut all.push(groups)
   }
   callers := callers_of(all)
-  while true {
+  loop {
     index := mut waiting.pop() or break
     mut queued.put(index, item: false)
     judgement := summary_of(lent, fresh, groups: all.item(index))
@@ -2676,7 +2676,7 @@ fn routine_with_unique_drops(
   for block in routine.blocks {
     mut instructions: []Instruction = []
     for instruction in block.instructions {
-      operation := match instruction.operation {
+      operation: Operation = match instruction.operation {
         Drop { value, release, .. } => if flagged(unique, value) {
           Drop {
             value,
@@ -2726,7 +2726,11 @@ fn routine_with_unique_drops(
 }
 
 /// The first `values` nodes of a routine's groups, flagged when the judgement finds their group held once.
-fn values_flagged(groups: Groups, judgement: Judgement, values: usize) -> []Bool {
+fn values_flagged(
+  groups: Groups,
+  judgement: Judgement,
+  values: usize,
+) -> []Bool {
   mut unique: []Bool = []
   for value in 0..values {
     mut unique.push(
@@ -2914,7 +2918,7 @@ fn groups_of(_routine: Routine, index_of: Dict[String, usize]) -> Groups {
       match instruction.operation {
         Same(_) | Move(_) | Unique { .. } | Take(_) | ReadSlot(_) | SwapSlot { .. } => {},
         CallNamed { function, arguments } => {
-          callee := index_of.get(function) or { index_of.len() }
+          callee := index_of.get(function) or index_of.len()
           if function == "strata_allocate" {
             marked(mut made, own)
           } else {
@@ -2923,7 +2927,11 @@ fn groups_of(_routine: Routine, index_of: Dict[String, usize]) -> Groups {
           mut position: usize = 0
           for argument in arguments {
             mut uses.push(
-              CallUse { group: root_at(roots, argument.value), callee, position },
+              CallUse {
+                group: root_at(roots, argument.value),
+                callee,
+                position,
+              },
             )
             position += 1
           }
@@ -3019,7 +3027,10 @@ fn drops_any(_unique: []Bool, routine: Routine) -> Bool {
   for block in routine.blocks {
     for instruction in block.instructions {
       match instruction.operation {
-        Drop { value, .. } | Unique { value, .. } => if flagged(_unique, value) {
+        Drop { value, .. } | Unique { value, .. } => if flagged(
+          _unique,
+          value,
+        ) {
           return true
         },
         _ => {},
