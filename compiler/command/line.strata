@@ -177,6 +177,9 @@ pub fn parse_options(_arguments: []String) -> Options ! String {
   if expecting != "" {
     return "`" + expecting + "` needs a value"
   }
+  if command == "repl" && folder == "" {
+    folder = "."
+  }
   if command == "" || folder == "" {
     return "a command and a folder are needed"
   }
@@ -398,6 +401,8 @@ pub fn usage() -> String {
       "                          name, first line, doc's first line and place, read from the files without loading",
       "  refs FOLDER MODULE.NAME every use of a definition in the package, each under the definition that makes it,",
       "                          with its lines that name it; --used-by lists the definitions only",
+      "  repl [FOLDER]           read and run Strata line by line at a terminal: definitions are kept, an",
+      "                          expression's value is printed under it; :help lists the commands",
       "  doc FOLDER [SELECTOR]   docs as a reader of the API wants them: a module's doc and its public definitions'",
       "                          docs and interfaces; a definition's, with the laws and the tests that mention it",
       "  bind-c HEADER [-o FILE] the binding module of a C header (SPEC.md 11.2): `extern c` declarations, handle",
