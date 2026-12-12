@@ -5,7 +5,9 @@ use std.io.Console
 use std.fs.Files
 use std.process.Process
 use syntax.program.{Package, Report}
-use package.current.{Current, load_current, load_read}
+use package.current.{Current, load_current, load_read, load_read_stored}
+use package.loading.parsed_now
+use package.tree_store.{Store, keep_new}
 use command.edit.{say_problems, json_text}
 use elaborate.unused_members
 use command.line.{
@@ -14,6 +16,7 @@ use command.line.{
   report_problems,
   reads_core_or_std,
   around_and_read,
+  store_of,
 }
 
 /// `strata check FOLDER`: prints each problem at its place; the exit code is
@@ -23,21 +26,28 @@ pub fn run_check(
   name: String?,
   dependencies: []Package,
   json: Bool,
+  store: Store? = None,
   cap console: Console,
   cap disk: Files,
 ) -> Int {
   checked(
-    current: load_current(folder, name, dependencies, cap disk),
+    current: load_current(folder, name, dependencies, store, cap disk),
+    dependencies,
     json,
+    store,
     cap console,
+    cap disk,
   )
 }
 
 /// `run_check` from the package loaded, or the problems found loading it.
 fn checked(
   current: Current ! []Report,
+  dependencies: []Package,
   json: Bool,
+  store: Store?,
   cap console: Console,
+  cap disk: Files,
 ) -> Int {
   loaded := match current {
     Ok(now) => now,
@@ -64,6 +74,14 @@ fn checked(
     }
     console.print(f"ok: {files.texts.len()} modules")
   }
+  match store {
+    Some(kept) => keep_new(
+      store: kept,
+      packages: dependencies + [loaded.loaded.package],
+      cap disk,
+    ),
+    None => (),
+  }
   0
 }
 
@@ -84,6 +102,7 @@ pub fn command(
       name: around.name,
       dependencies: around.packages,
       json,
+      store: store_of(options, cap disk, cap process),
       cap console,
       cap disk,
     )
@@ -92,12 +111,26 @@ pub fn command(
   around := around_now except messages {
     return report_problems(problems: messages, cap console)
   }
+  store := store_of(options, cap disk, cap process)
   checked(
     current: match read_now {
-      Ok(parsed) => load_read(parsed, dependencies: around.packages),
+      Ok(parsed) => match store {
+        Some(kept) => load_read_stored(
+          parsed,
+          dependencies: around.packages,
+          store: kept,
+          cap disk,
+        ),
+        None => load_read(parsed: parsed_now(parsed) except problems {
+          return report_problems(problems, cap console)
+        }, dependencies: around.packages),
+      },
       Err(problems) => problems,
     },
+    dependencies: around.packages,
     json,
+    store,
     cap console,
+    cap disk,
   )
 }

@@ -9,6 +9,7 @@ use syntax.program.{
   WrittenPackageModule,
   Package,
   PackageModule,
+  StoreMark,
   Problem,
   Report,
   Located,
@@ -26,6 +27,8 @@ use elaborate.elaborate_package
 use storage.renumber.{kept_ids, renumbered}
 use storage.store.PackageFiles
 use parallel.spread.spread
+use std.fs.Files
+use package.tree_store.{Store, files_hash, package_key, entry_path, stored_package}
 
 /// A package as its commands use it: its files, every module as elaborated,
 /// the text modules for the places of their problems, and the conflicts git
@@ -45,6 +48,10 @@ pub type Parsed = {
   pub files: PackageFiles,
   pub source: SourcePackage,
   pub read: ReadPackage,
+  /// Whether `read` holds the texts parsed: not when the store held the package, which is then read from there.
+  pub parsed: Bool = true,
+  /// The hash of the files, when the run uses the store.
+  pub files_hash: ([]u8)? = None,
 }
 
 /// A package from its files read: each module's ids are elaboration's,
@@ -399,5 +406,58 @@ pub fn problem_text(source: SourcePackage, problem: Problem) -> Report {
     message: join(parts: problem.module.path, separator: ".")
       + ": "
       + problem.message,
+  }
+}
+
+/// `parsed`, its texts parsed now when they were left for the store.
+pub fn parsed_now(parsed: Parsed) -> Parsed ! []Report {
+  if parsed.parsed {
+    return parsed
+  }
+  now := parsed_files(files: parsed.files)!
+  Parsed { ...now, files_hash: parsed.files_hash }
+}
+
+/// `load_parsed` through the store: the package read from its entry when the store holds one made under its key now, else elaborated, and marked to be kept (`tree_store.keep_new`) when it has no conflict.
+pub fn load_parsed_stored(
+  parsed: Parsed,
+  dependencies: []Package,
+  numbering: Modules? = None,
+  store: Store,
+  cap disk: Files,
+) -> Loaded ! []Report {
+  hash := parsed.files_hash or files_hash(store, files: parsed.files)
+  key := package_key(files_hash: hash, dependencies) or {
+    return load_parsed(parsed: parsed_now(parsed)!, dependencies, numbering)
+  }
+  match disk.read_bytes(entry_path(store, files_hash: hash)) {
+    Ok(bytes) => match stored_package(
+      bytes,
+      name: parsed.files.name,
+      key,
+      files_hash: hash,
+      dependencies,
+      numbering,
+    ) {
+      Some(package) => return Loaded {
+        files: parsed.files,
+        package,
+        source: parsed.source,
+        conflicts: [],
+      },
+      None => (),
+    },
+    Err(_) => (),
+  }
+  loaded := load_parsed(parsed: parsed_now(parsed)!, dependencies, numbering)!
+  if loaded.conflicts.len() > 0 {
+    return loaded
+  }
+  Loaded {
+    ...loaded,
+    package: Package {
+      ...loaded.package,
+      stored: Some(StoreMark { files_hash: hash, key, from_store: false }),
+    },
   }
 }
