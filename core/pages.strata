@@ -328,13 +328,17 @@ fn pool_pop(region: s64, pages: s64 where 1 <= it <= RUN_LIMIT_PAGES) -> s64 {
 }
 
 /// `pages` pages never used, from the region's end: zero.
-fn region_take(region: s64, pages: s64 where it >= 1) -> s64 {
+fn region_take(
+  region: s64,
+  pages: s64 where 1 <= it <= RUN_LIMIT_PAGES,
+) -> s64 {
   page := runtime_atomic_add(
     address: region,
     offset: REGION_BUMP,
     amount: pages * PAGE_BYTES,
   )
-  if page + pages * PAGE_BYTES > get(address: region, offset: REGION_END)
+  if page.wrapping_add(pages * PAGE_BYTES)
+    > get(address: region, offset: REGION_END)
     || page == 0 {
     _ := runtime_panic(word_of("out of memory: the region is used up"))
   }
@@ -662,7 +666,7 @@ fn small_slot(heap: s64, total: s64 where 3 <= it <= SMALL_LIMIT_WORDS) -> s64 {
 }
 
 /// A slot of `class` when its first page has none left: the page's slots freed by other tasks taken in, or the page moved to the full list, until a page of the class has one; a new page when none has.
-fn slot_refilled(heap, class: s64) -> s64 {
+fn slot_refilled(heap: s64, class: s64 where 3 <= it < CLASS_COUNT) -> s64 {
   loop {
     mut page := get(address: heap, offset: HEAP_AVAILABLE + class)
     if page == 0 {

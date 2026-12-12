@@ -189,14 +189,14 @@ pub fn runtime_atomic_load(address: s64, offset: s64 where it >= 0) -> s64 {
 }
 
 extern c fn strata_atomic_store(
-  address: s64 where it != 0,
+  address: s64,
   offset: s64 where it >= 0,
   value: s64,
 ) -> s64 where it == 0
 
 /// Writes `value` at `address` plus `offset` words at once (one sequentially consistent atomic store).
 pub fn runtime_atomic_store(
-  address: s64 where it != 0,
+  address: s64,
   offset: s64 where it >= 0,
   value: s64,
 ) -> s64 {
@@ -204,14 +204,14 @@ pub fn runtime_atomic_store(
 }
 
 extern c fn strata_atomic_exchange(
-  address: s64 where it != 0,
+  address: s64,
   offset: s64 where it >= 0,
   value: s64,
 ) -> s64
 
 /// Writes `value` at `address` plus `offset` words and gives the word it replaced, both at once (LLVM's `atomicrmw xchg`, sequentially consistent).
 pub fn runtime_atomic_exchange(
-  address: s64 where it != 0,
+  address: s64,
   offset: s64 where it >= 0,
   value: s64,
 ) -> s64 {
@@ -219,14 +219,14 @@ pub fn runtime_atomic_exchange(
 }
 
 extern c fn strata_atomic_compare_exchange(
-  address: s64 where it != 0,
+  address: s64,
   offset: s64 where it >= 0,
   expected, replacement: s64,
 ) -> s64
 
 /// Writes `replacement` at `address` plus `offset` words if the word there is `expected`, and gives the word that was there, both at once (LLVM's `cmpxchg`, sequentially consistent): the write happened exactly when the result is `expected`.
 pub fn runtime_atomic_compare_exchange(
-  address: s64 where it != 0,
+  address: s64,
   offset: s64 where it >= 0,
   expected, replacement: s64,
 ) -> s64 {
@@ -234,14 +234,14 @@ pub fn runtime_atomic_compare_exchange(
 }
 
 extern c fn strata_atomic_add(
-  address: s64 where it != 0,
+  address: s64,
   offset: s64 where it >= 0,
   amount: s64,
 ) -> s64
 
 /// Adds `amount` to the word at `address` plus `offset` words, wrapping, and gives the word before the addition, both at once (LLVM's `atomicrmw add`, sequentially consistent).
 pub fn runtime_atomic_add(
-  address: s64 where it != 0,
+  address: s64,
   offset: s64 where it >= 0,
   amount: s64,
 ) -> s64 {

@@ -31,3 +31,12 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
   Where: compiler print (static calls on a machine integer type). Source: no-wrap-usize PR. Confidence: confirmed.
 - [ ] **The printer writes a distinct type's literal with an unresolvable path.** Reprinting `compiler/backend/mir/count.strata`, where `BlockIndex` was not imported, wrote `backend.mir.BlockIndex(1)`, which the checker can't resolve. The file's own import fixed it there. The printer should write a name the module can resolve, adding the import or writing the path through an existing one.
   Where: compiler print (expressions, sugar). Source: compiler-reorg PR #979. Confidence: confirmed.
+
+## Core and verify
+
+- [ ] **verify refutes `pages.poisoned` with a constant out of the s64 range.** `strata verify core pages` gives "pages.poisoned node 13, integer in range: refuted [z3] when pages.poisoned#3.parameter = 0, pages.poisoned#7.parameter = 0, core:pages#59#0.constant = 9223372036854775808". A constant of an `s64` can't be 2^63, and the loop is bounded by `at < total`, so the query lacks the constant's value or range. The check stays in the build.
+  Where: compiler verification, encoding of a module `let` in a z3 query. Source: pages-refuted PR. Confidence: likely (counterexample out of type; reproduced on a0ef1cfb).
+- [ ] **`pages.allocate_in` panics on overflow for a word count near the s64 maximum.** `total := size + HEADER_WORDS` is refuted with words = 9223372036854775806. It is a checked panic, not corruption. Callers (the backend's `strata_allocate_in`) give no bound, so a contract `words < MEMORY_BOUND` would need to be met by lowering.
+  Where: core/pages.strata `allocate_in`. Source: pages-refuted PR. Confidence: sure.
+- [ ] **`Ref.snapshot` and `Ref.mutate` can panic during the `Ref`'s own `mutate`.** verify refutes "panic unreachable" (memory.impl#72.snapshot node 33, mutate node 50) with a `Ref` whose state word is BUSY. This is the documented reentrancy panic: no contract can rule it out, so it stays a run-time panic until it becomes a Result or a static rule.
+  Where: core/memory.strata `Ref`. Source: pages-refuted PR. Confidence: sure.
