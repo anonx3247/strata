@@ -9172,6 +9172,9 @@ fn lower_call(
           call_foreign(mut l, mut f, symbol, waits, values)
         },
         PrimitiveEntry { name: written } => {
+          if written == "jit_called_address" {
+            return lower_jit_call(mut l, mut f, key: definition, arguments)
+          }
           if written.ends_with("get")
             && match arguments.get(0) {
               Some(first) => is_core(
@@ -9659,6 +9662,35 @@ fn small_int_operation(
   }
   bit := compare(mut f, comparison, left: a, right: second)
   word(b: mut f.builder, operation: BitWord(bit))
+}
+
+/// A call of the JIT's own primitive `jit_called_address(address, first, second: s64) -> s64`: a call through `address` by C's calling convention with the words `first` and `second`. Only the compiler's module `backend.llvm.jit` may declare it (`jit_module`); elsewhere it is reported.
+fn lower_jit_call(
+  mut l: Lowering,
+  mut f: Frame,
+  key: Id,
+  arguments: []Argument,
+) -> ValueIndex {
+  values := lower_arguments(mut l, mut f, arguments)
+  if !jit_module(path: key_module(index: l.index, key)) {
+    report(
+      mut l,
+      message: "`jit_called_address` is the compiler's JIT's own: no other module may declare it",
+    )
+    return constant(b: mut f.builder, value: 0)
+  }
+  word(
+    b: mut f.builder,
+    operation: CallAddress {
+      address: values.get(0) or ValueIndex(0),
+      arguments: values.drop(1),
+    },
+  )
+}
+
+/// Whether `path` is the compiler's JIT module, the one module that may declare `jit_called_address`.
+fn jit_module(path: ModulePath) -> Bool {
+  path.package == "strata" && path.path == ["backend", "llvm", "jit"]
 }
 
 /// The code of a primitive of core: a word seen as another type, or an integer operation as inline code or a call of core.
