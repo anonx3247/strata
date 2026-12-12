@@ -809,7 +809,7 @@ static void carrier_loop(void *given) {
     Now *n = now();
     n->task = task;
     n->heap = task->heap_now;
-    strata_heap = n->heap->pages;
+    strata_heap_set(n->heap->pages);
     n->outside = task->outside;
     __atomic_store_n(&c->current, task, __ATOMIC_RELAXED);
     __atomic_add_fetch(&c->switches, 1, __ATOMIC_RELAXED);
@@ -1636,7 +1636,7 @@ static Handed *heap_handed(Heap *heap, Message *message) {
   message->words = message->moved = (size_t)TALLY(heap, LIVE_WORDS);
   message->pages = heap->pages;
   heap->pages = strata_heap_start(heap->pages, 0);
-  if (n->heap == heap) strata_heap = heap->pages;
+  if (n->heap == heap) strata_heap_set(heap->pages);
   return handed;
 }
 
@@ -2377,7 +2377,7 @@ static void task_end(Task *me, int outcome) {
   while (n->heap != me->heap) {
     Heap *arena = n->heap;
     n->heap = arena->outer;
-    strata_heap = n->heap->pages;
+    strata_heap_set(n->heap->pages);
     heap_end(arena, 0);
     free(arena);
   }
@@ -2593,7 +2593,7 @@ word strata_task_await(word given) {
   Heap *running = n->heap;
   if (task->scope && task->scope->owner == me && task->scope->heap) {
     n->heap = task->scope->heap;
-    strata_heap = n->heap->pages;
+    strata_heap_set(n->heap->pages);
   }
   if (task->outcome == ENDED_WELL) {
     if (task->result.handed && !handed_joinable(n->heap, task->result.handed)) {
@@ -2612,13 +2612,13 @@ word strata_task_await(word given) {
     strata_drop(trace_text);
   } else {
     n->heap = running;
-    strata_heap = n->heap->pages;
+    strata_heap_set(n->heap->pages);
     // a task that was stopped has no value: the task that waited for it is being stopped too
     if (cancelled(me)) task_stop(me);
     fail("`await` of a task that was cancelled");
   }
   n->heap = running;
-  strata_heap = n->heap->pages;
+  strata_heap_set(n->heap->pages);
   task->taken = 1;
   return task->value;
 }
@@ -2868,7 +2868,7 @@ word strata_arena_begin(word size) {
   heap_start(arena, n->heap);
   strata_heap_limit(arena->pages, (word)words);
   n->heap = arena;
-  strata_heap = n->heap->pages;
+  strata_heap_set(n->heap->pages);
   return (word)arena;
 }
 
@@ -2885,10 +2885,10 @@ word strata_arena_copy(word given, word value, word copy) {
   free(memo.to);
   Heap *inside = n->heap;
   n->heap = arena->outer;
-  strata_heap = n->heap->pages;
+  strata_heap_set(n->heap->pages);
   word copied = adopt(&message);
   n->heap = inside;
-  strata_heap = n->heap->pages;
+  strata_heap_set(n->heap->pages);
   return copied;
 }
 
@@ -2896,7 +2896,7 @@ word strata_arena_end(word given) {
   Heap *arena = (Heap *)given;
   Now *n = now();
   n->heap = arena->outer;
-  strata_heap = n->heap->pages;
+  strata_heap_set(n->heap->pages);
   // nothing outside points into a sealed arena: its blocks, never counted, go all at once
   heap_end(arena, 0);
   free(arena);

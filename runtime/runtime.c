@@ -38,8 +38,10 @@ typedef struct {
 } put_aside;
 
 // core.pages, the page allocator in Strata: the backend gives these routines
-// their C names, and defines the thread-local word `strata_heap`, the running
-// task's heap, which the runtime sets wherever the running heap changes.
+// their C names. The running task's heap is the thread's slot of the key
+// `strata_heap_key`, which the runtime sets wherever the running heap changes
+// and the program reads inline (a thread's slots start at the register
+// tpidrro_el0, the slot of key k at word k).
 word strata_allocate(word words);
 word strata_allocate_in(word heap, word words);
 word strata_free(word block);
@@ -49,7 +51,10 @@ word strata_heap_start(word near, word outer);
 word strata_heap_end(word heap);
 word strata_heap_adopt(word taker, word giver);
 word strata_heap_limit(word heap, word words);
-extern __thread word strata_heap;
+#include <pthread.h>
+word strata_heap_key;
+#define strata_heap ((word)pthread_getspecific((pthread_key_t)strata_heap_key))
+#define strata_heap_set(value) pthread_setspecific((pthread_key_t)strata_heap_key, (void *)(word)(value))
 
 // A heap's tallies, words of core.pages' heap at its offsets HEAP_LIVE_BLOCKS ..
 // HEAP_PAGE_WORDS: blocks and words live, blocks allocated, the most words live at once, words of pages held.
@@ -184,7 +189,14 @@ void strata_start(int argc, char **argv) {
   if (getenv("STRATA_POISON")) poisoning = 1;
   if (getenv("STRATA_LEAKS")) listing_leaks = 1;
   int tallied = getenv("STRATA_MEMORY") || listing_leaks || getenv("STRATA_COUNTS");
-  main_heap.pages = strata_heap = strata_pages_start((poisoning ? POISON_FREED : 0) | (tallied ? TALLIED : 0));
+  pthread_key_t heap_key;
+  if (pthread_key_create(&heap_key, NULL) != 0) {
+    fputs("panic: no thread key for the running heap\n", stderr);
+    _exit(3);
+  }
+  strata_heap_key = (word)heap_key;
+  main_heap.pages = strata_pages_start((poisoning ? POISON_FREED : 0) | (tallied ? TALLIED : 0));
+  strata_heap_set(main_heap.pages);
   if (getenv("STRATA_MEMORY") || listing_leaks) atexit(report_memory);
   if (getenv("STRATA_COUNTS")) atexit(report_counts);
   if (getenv("STRATA_ALLOCATIONS")) {
