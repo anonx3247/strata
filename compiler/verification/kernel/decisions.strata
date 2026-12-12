@@ -445,7 +445,7 @@ fn with_integer_decisions(_library: Library) -> Library ! ProofError {
   )
 }
 
-/// Core's `map`, `all` and `any` over a list, each by recursion on the list.
+/// Core's `map`, `all`, `any` and `filter` over a list, each by recursion on the list.
 fn with_list_functions(_library: Library) -> Library ! ProofError {
   item := ("item", Name("Type"))
   other := ("other", Name("Type"))
@@ -520,6 +520,44 @@ fn with_list_functions(_library: Library) -> Library ! ProofError {
               arguments: [
                 call(function: "holds_for", arguments: [Name("head")]),
                 Name("rest"),
+              ],
+            ),
+          ),
+          Name("xs"),
+        ],
+      ),
+    ),
+  )!
+  library = with_definition(
+    library,
+    name: "List.filter",
+    statement: for_all(
+      binders: [item],
+      body: implies(
+        condition: items,
+        conclusion: implies(condition: predicate, conclusion: items),
+      ),
+    ),
+    value: function_of(
+      binders: [item, ("xs", items), ("holds_for", predicate)],
+      body: call(
+        function: "List.recursor",
+        arguments: [
+          Name("item"),
+          function_of(binders: [("_", items)], body: items),
+          call(function: "empty", arguments: [Name("item")]),
+          function_of(
+            binders: [("head", Name("item")), ("tail", items), ("kept", items)],
+            body: call(
+              function: "Bool.recursor",
+              arguments: [
+                function_of(binders: [("_", bool())], body: items),
+                call(
+                  function: "prepend",
+                  arguments: [Name("item"), Name("head"), Name("kept")],
+                ),
+                Name("kept"),
+                call(function: "holds_for", arguments: [Name("head")]),
               ],
             ),
           ),
