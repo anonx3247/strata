@@ -1420,6 +1420,34 @@ fn same_at(
   Name(name)
 }
 
+/// The `Bool`-valued `<` of strings: a function taken on the word of the oracle `string order`, about which nothing else is known. Refused for any other type.
+fn less_at(
+  mut t: Translator,
+  frame: Frame,
+  type_: Expression,
+) -> NamedTerm ! ProofError {
+  carrier := type_term(mut t, frame, type_)!
+  if carrier != Name("String") {
+    return unsupported(
+      "`<` as a value on a type other than the integers and strings",
+    )
+  }
+  name := "String.less"
+  if t.library.table.get(name) is Some(_) {
+    return Name(name)
+  }
+  t.library = with_admitted(
+    library: t.library,
+    oracle: "string order",
+    name,
+    statement: implies(
+      condition: carrier,
+      conclusion: implies(condition: carrier, conclusion: Name("Bool")),
+    ),
+  )!
+  Name(name)
+}
+
 /// A type's kernel term as text, when it is a name or a name applied to such types.
 fn term_text(_term: NamedTerm) -> String? {
   match _term {
@@ -1740,6 +1768,13 @@ fn operation(
         right: operands[0],
       )
     }
+  }
+  if (operator == "lt" || operator == "gt") && operands.len() == 2 {
+    less := less_at(mut t, frame: f, type_: first or arguments[0].value)!
+    if operator == "lt" {
+      return Applied { function: less, arguments: operands }
+    }
+    return Applied { function: less, arguments: [operands[1], operands[0]] }
   }
   if operator == "eq" && operands.len() == 2 {
     same := same_at(mut t, frame: f, type_: first or arguments[0].value)!
