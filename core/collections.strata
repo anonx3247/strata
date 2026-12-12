@@ -1304,3 +1304,162 @@ law sorted_by_stable_permutation[T: Eq](xs: []T, less: (T, T) -> Bool)
       x -> xs.sorted_by(less).filter(y -> !less(x, y) && !less(y, x))
         == xs.filter(y -> !less(x, y) && !less(y, x)),
     )
+
+/// A key that names a small number of its own, such as the index of a value in a routine: a dense table finds it at that number (`IndexSet`, `IndexDict`).
+pub contract Indexed: Eq {
+  /// The key's number.
+  fn position(self) -> usize
+}
+
+impl Indexed for usize {
+  fn position(self) -> usize {
+    self
+  }
+}
+
+/// A set of `Indexed` keys, kept in the order they were added, found through a list of flags by the key's number: for keys that are small numbers, in place of a `Set`.
+pub type IndexSet[K] = { present: []Bool, items: []K }
+
+/// A dict of `Indexed` keys, kept in the order they were added, found through a list of places by the key's number (0 for none, else the place plus 1): for keys that are small numbers, in place of a `Dict`.
+pub type IndexDict[K, V] = { places: []usize, held_keys: []K, held_values: []V }
+
+/// An empty `IndexSet`.
+pub fn index_set[K: Indexed]() -> IndexSet[K] {
+  IndexSet { present: [], items: [] }
+}
+
+/// An empty `IndexDict`.
+pub fn index_dict[K: Indexed, V]() -> IndexDict[K, V] {
+  IndexDict { places: [], held_keys: [], held_values: [] }
+}
+
+/// The `IndexSet` of `_items`, each once, in their first order.
+pub fn index_set_of[K: Indexed](_items: []K) -> IndexSet[K] {
+  mut made: IndexSet[K] = index_set()
+  for item in _items {
+    mut made.insert(item)
+  }
+  made
+}
+
+impl[K: Indexed] Finite for IndexSet[K] {
+  /// The number of keys.
+  fn len(self) -> usize {
+    self.items.len()
+  }
+}
+
+impl[K: Indexed] IndexSet[K] {
+  pub fn contains(self, _item: K) -> Bool {
+    self.present.get(_item.position()) or false
+  }
+  pub fn insert(mut self, _item: K) {
+    position := _item.position()
+    if self.present.get(position) or false {
+      return
+    }
+    while self.present.len() <= position {
+      mut self.present.push(false)
+    }
+    mut self.present.put(index: position, item: true)
+    mut self.items.push(_item)
+  }
+  pub fn remove(mut self, _item: K) {
+    if self.contains(_item) {
+      mut self.present.put(index: _item.position(), item: false)
+      self.items = self.items.filter(other -> other != _item)
+    }
+  }
+  /// The keys of either set.
+  pub fn union(self, _other: IndexSet[K]) -> IndexSet[K] {
+    mut made := self
+    for item in _other.items {
+      mut made.insert(item)
+    }
+    made
+  }
+  /// The keys of both sets.
+  pub fn intersection(self, _other: IndexSet[K]) -> IndexSet[K] {
+    index_set_of(self.items.filter(item -> _other.contains(item)))
+  }
+  /// The keys of this set that `_other` lacks.
+  pub fn difference(self, _other: IndexSet[K]) -> IndexSet[K] {
+    index_set_of(self.items.filter(item -> !_other.contains(item)))
+  }
+  /// The keys, in the order they were added.
+  pub fn to_list(self) -> []K {
+    self.items
+  }
+}
+
+impl[K: Indexed] Eq for IndexSet[K] {
+  fn eq(self, other: IndexSet[K]) -> Bool {
+    self.len() == other.len() && self.items.all(item -> other.contains(item))
+  }
+}
+
+impl[K: Indexed, V] Finite for IndexDict[K, V] {
+  /// The number of keys.
+  fn len(self) -> usize {
+    self.held_keys.len()
+  }
+}
+
+impl[K: Indexed, V] IndexDict[K, V] {
+  /// The place of a key among the keys.
+  fn place(self, _key: K) -> usize? {
+    held := self.places.get(_key.position()) or { return None }
+    if held == 0 {
+      None
+    } else {
+      held - 1
+    }
+  }
+  pub fn get(self, _key: K) -> V? {
+    at := self.place(_key) or { return None }
+    self.held_values.get(at)
+  }
+  pub fn contains(self, _key: K) -> Bool {
+    self.place(_key) != None
+  }
+  /// Sets a key's value, adding the key when the dict lacks it.
+  pub fn insert(mut self, key: K, value: V) {
+    match self.place(key) {
+      Some(at) => {
+        mut self.held_values.put(index: at, item: value)
+      },
+      None => {
+        position := key.position()
+        while self.places.len() <= position {
+          mut self.places.push(0)
+        }
+        mut self.places.put(index: position, item: self.held_keys.len() + 1)
+        mut self.held_keys.push(key)
+        mut self.held_values.push(value)
+      },
+    }
+  }
+  pub fn remove(mut self, _key: K) {
+    if self.contains(_key) {
+      mut made: IndexDict[K, V] = index_dict()
+      for (key, value) in self.items() {
+        if key != _key {
+          mut made.insert(key, value)
+        }
+      }
+      self = made
+    }
+  }
+  /// The keys, in the order they were added.
+  pub fn keys(self) -> []K {
+    self.held_keys
+  }
+  /// The values, in the order their keys were added.
+  pub fn values(self) -> []V {
+    self.held_values
+  }
+  /// The keys with their values, in the order they were added.
+  pub fn items(self) -> [](K, V) {
+    self.held_keys.zip(self.held_values)
+  }
+}
