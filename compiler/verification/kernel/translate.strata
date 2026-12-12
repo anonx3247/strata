@@ -178,6 +178,7 @@ use verification.kernel.decisions.{
   at_most_value,
   LoopParts,
   range_loop_lemma,
+  returning_loop_lemma,
 }
 use verification.kernel.steps as kernel_steps
 use verification.kernel.steps.{
@@ -4644,7 +4645,8 @@ fn fold_of(
     body: wrapped(entries: taken_apart, inner: stepped, whole: step_type),
   )
   match bounds {
-    Some((first, last)) => if invariant_terms.len() > 0 && invariants_read {
+    Some((first, last)) => if invariants_read
+      && (invariant_terms.len() > 0 || !breaks && f.loop_returns is Some(_)) {
       kept := !breaks && f.loop_returns is None
       holds_at := function_of(
         binders: [(item, Name("Integer")), ("fold.state", state.1)],
@@ -4683,6 +4685,8 @@ fn fold_of(
         last,
         kept,
         item,
+        returning: !breaks && f.loop_returns is Some(_),
+        has_invariant: invariant_terms.len() > 0,
       )
     },
     None => {},
@@ -4786,7 +4790,7 @@ fn all_hold(terms: []NamedTerm) -> NamedTerm {
   whole
 }
 
-/// Makes the lemma of a range loop with an invariant, `parts`, from `first` to `last`, and notes it for the function being made: it holds for every value of the variables declared before the node `before` that `nodes` read and the lemma's terms use. The lemmas of the loops inside it help prove a pass, each at the pass's own item (`item`), state and variables where those are all it is for. A lemma the kernel refuses is left out: then no proof can use the invariant.
+/// Makes the lemma of a range loop with an invariant, or one that may `return` (`returning`, then `returning_loop_lemma`'s form, `has_invariant` when it has one), `parts`, from `first` to `last`, and notes it for the function being made: it holds for every value of the variables declared before the node `before` that `nodes` read and the lemma's terms use. The lemmas of the loops inside it help prove a pass, each at the pass's own item (`item`), state and variables where those are all it is for. A lemma the kernel refuses is left out: then no proof can use the invariant.
 fn read_lemma(
   mut t: Translator,
   f: Frame,
@@ -4797,6 +4801,7 @@ fn read_lemma(
   first, last: NamedTerm,
   kept: Bool,
   item: String,
+  returning, has_invariant: Bool,
 ) {
   mut read: []Changed = []
   for node in nodes {
@@ -4839,6 +4844,27 @@ fn read_lemma(
     })
   }
   name := f"loop_lemma.{t.library.constant_names.len()}"
+  if returning {
+    match returning_loop_lemma(
+      library: t.library,
+      name,
+      free,
+      parts,
+      first,
+      last,
+      has_invariant,
+    ) {
+      Ok(library) => {
+        t.library = library
+        mut t.loop_lemmas.push(name)
+        mut t.loop_lemma_variables.insert(key: name, value: free_names)
+      },
+      Err(error) => mut t.loop_refusals.push(
+        f"{error.step}: {error.reason}, for {error.goal}",
+      ),
+    }
+    return
+  }
   match range_loop_lemma(
     library: t.library,
     name,

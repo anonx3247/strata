@@ -154,6 +154,48 @@ fn extended(goal: Goal, name: String, statement: Term) -> Goal {
   }
 }
 
+/// A proof of a law's premise `premise` that `simplify` left open, in `goal`'s context: by arithmetic; a premise for every value of some variables (a `Pi`), with them and its hypotheses taken in, by `simplify` with the same `laws`, then arithmetic.
+fn settled_premise(
+  library: Library,
+  goal: Goal,
+  premise: Term,
+  laws: []NamedTerm,
+) -> Term? {
+  (domains, body) := peeled(term: premise, limit: 64)
+  if domains.len() == 0 {
+    return match run(
+      library,
+      goal: Goal { ...goal, statement: premise },
+      steps: [Decide(Arithmetic)],
+    ) {
+      Ok(proof) => proof,
+      Err(_) => None,
+    }
+  }
+  inside := Goal {
+    context: goal.context + domains,
+    names: goal.names
+      + [f"premise.{goal.names.len() + place}" for place in 0..domains.len()],
+    statement: body,
+  }
+  simplifying := Simplify { laws, once_only: false }
+  for attempt in [[simplifying], [simplifying, Decide(Arithmetic)]] {
+    match run(library, goal: inside, steps: attempt) {
+      Ok(proof) => {
+        mut whole := proof
+        mut place := domains.len()
+        while place > 0 {
+          place -= 1
+          whole = Lambda { domain: domains[place], body: whole }
+        }
+        return whole
+      },
+      Err(_) => {},
+    }
+  }
+  None
+}
+
 /// The leading `Pi`s of `term`, at most `limit` of them, and what is under them.
 fn peeled(term: Term, limit: usize) -> ([]Term, Term) {
   mut domains: []Term = []
@@ -516,14 +558,7 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
         resolved := typed(library, goal, step: "simplify", named: given_law)!
         mut proofs.push(resolved.0)
       }
-      settle := (premise: Term) -> match run(
-        library,
-        goal: Goal { ...goal, statement: premise },
-        steps: [Decide(Arithmetic)],
-      ) {
-        Ok(proof) => Some(proof),
-        Err(_) => None,
-      }
+      settle := (premise: Term) -> settled_premise(library, goal, premise, laws)
       result := simplified(library, goal, laws: proofs, once_only, settle)!
       mut statement := result.0
       mut rewrites := result.1

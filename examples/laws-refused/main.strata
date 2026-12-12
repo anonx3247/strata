@@ -357,3 +357,19 @@ law sum_and_count_wrong(count: Int)
     unfold sum_and_count
     simplify
   }
+
+fn all_small(_count: Int) -> Bool {
+  for i in 0.._count {
+    if i > 3 {
+      return false
+    }
+  }
+  true
+}
+
+law all_small_wrong(count: Int)
+  holds all_small(count)
+  by {
+    unfold all_small
+    simplify
+  }

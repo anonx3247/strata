@@ -1740,7 +1740,146 @@ fn with_range_invariant(_library: Library) -> Library ! ProofError {
       },
     ],
   )!
+  library = with_never_stopped(library, loop_step)!
   with_natural_counts(library)
+}
+
+/// The library with `LoopStep.never_stopped`: a loop step of which no stop can hold (`False` at a stop, `kept` when it goes on) gives `none` to a match whose arm for going on is `none`.
+fn with_never_stopped(
+  library: Library,
+  loop_step: usize,
+) -> Library ! ProofError {
+  step_type := call(
+    function: "LoopStep",
+    arguments: [Name("state"), Name("value")],
+  )
+  binders: [](String, NamedTerm) = [
+    ("state", Name("Type")),
+    ("value", Name("Type")),
+    ("result", Name("Type")),
+    ("none", Name("result")),
+    ("some", implies(condition: Name("value"), conclusion: Name("result"))),
+    ("kept", implies(condition: Name("state"), conclusion: Name("Type"))),
+    ("folded", step_type),
+  ]
+  with_definition(
+    library,
+    name: "LoopStep.never_stopped",
+    statement: for_all(
+      binders: binders + [("held", never_stops(loop_step, Name("folded")))],
+      body: none_matched(Name("folded")),
+    ),
+    value: function_of(
+      binders: binders + [("held", never_stops(loop_step, Name("folded")))],
+      body: Applied {
+        function: call(
+          function: "LoopStep.recursor",
+          arguments: [
+            Name("state"),
+            Name("value"),
+            function_of(
+              binders: [("loop.step", step_type)],
+              body: implies(
+                condition: never_stops(loop_step, Name("loop.step")),
+                conclusion: none_matched(Name("loop.step")),
+              ),
+            ),
+            function_of(
+              binders: [
+                ("loop.end", Name("state")),
+                ("_", call(function: "kept", arguments: [Name("loop.end")])),
+              ],
+              body: call(
+                function: "Reflexive",
+                arguments: [Name("result"), Name("none")],
+              ),
+            ),
+            function_of(
+              binders: [
+                ("loop.value", Name("value")),
+                ("loop.absurd", Name("False")),
+              ],
+              body: call(
+                function: "False.recursor",
+                arguments: [
+                  function_of(
+                    binders: [("_", Name("False"))],
+                    body: equals(
+                      carrier: Name("result"),
+                      left: call(
+                        function: "some",
+                        arguments: [Name("loop.value")],
+                      ),
+                      right: Name("none"),
+                    ),
+                  ),
+                  Name("loop.absurd"),
+                ],
+              ),
+            ),
+            Name("folded"),
+          ],
+        ),
+        arguments: [Name("held")],
+      },
+    ),
+  )
+}
+
+/// `kept` of the state `_folded` goes on with, `False` when it stops.
+fn never_stops(_loop_step: usize, _folded: NamedTerm) -> NamedTerm {
+  Applied {
+    function: Exactly(Recursor { inductive: _loop_step, level: 1 }),
+    arguments: [
+      Name("state"),
+      Name("value"),
+      function_of(
+        binders: [
+          (
+            "_",
+            call(
+              function: "LoopStep",
+              arguments: [Name("state"), Name("value")],
+            ),
+          ),
+        ],
+        body: Name("Type"),
+      ),
+      Name("kept"),
+      function_of(binders: [("_", Name("value"))], body: Name("False")),
+      _folded,
+    ],
+  }
+}
+
+/// A match on `_folded` giving `none` when it goes on and `some` of what it stops with is `none`.
+fn none_matched(_folded: NamedTerm) -> NamedTerm {
+  equals(
+    carrier: Name("result"),
+    left: call(
+      function: "LoopStep.recursor",
+      arguments: [
+        Name("state"),
+        Name("value"),
+        function_of(
+          binders: [
+            (
+              "_",
+              call(
+                function: "LoopStep",
+                arguments: [Name("state"), Name("value")],
+              ),
+            ),
+          ],
+          body: Name("result"),
+        ),
+        function_of(binders: [("_", Name("state"))], body: Name("none")),
+        Name("some"),
+        _folded,
+      ],
+    ),
+    right: Name("none"),
+  )
 }
 
 /// `kept` of the state `folded` goes on or stops with.
@@ -2146,6 +2285,198 @@ pub fn range_loop_lemma(
       body: finished_at(loop_step, last, folded, parts),
     ),
     value: function_of(binders, body: reaching),
+  )
+}
+
+/// The lemma `name` of a range loop that may `return`, for every value of `free`: when no pass from a state where the invariant `parts.holds_at` holds returns (`loop.passes`, left to the proof that uses the lemma), a match on the loop's fold over `first..`'s range whose arm for going on is `loop.none` gives `loop.none`. With no invariant (`has_invariant` false) the invariant is `True` and the lemma has no premise for it.
+pub fn returning_loop_lemma(
+  library: Library,
+  name: String,
+  free: [](String, NamedTerm),
+  parts: LoopParts,
+  first, last: NamedTerm,
+  has_invariant: Bool,
+) -> Library ! ProofError {
+  loop_step := match library.table.get("LoopStep") {
+    Some(Inductive(id)) => id,
+    _ => {
+      return ProofError {
+        step: "library",
+        goal: "",
+        reason: "the base library has no `LoopStep`",
+      }
+    },
+  }
+  count := call(
+    function: "Integer.to_natural",
+    arguments: [
+      call(
+        function: "Integer.add",
+        arguments: [
+          last,
+          call(function: "Integer.multiply", arguments: [Number(-1), first]),
+        ],
+      ),
+    ],
+  )
+  never := LoopParts {
+    ...parts,
+    stopped: function_of(binders: [("_", parts.value)], body: Name("False")),
+  }
+  i := Name("loop.i")
+  current := Name("loop.current")
+  pass_after := next_holds_of(
+    loop_step,
+    i,
+    Applied { function: parts.step, arguments: [current, i] },
+    parts: never,
+  )
+  held := Applied { function: parts.holds_at, arguments: [i, current] }
+  passes := for_all(
+    binders: [
+      ("loop.i", integer()),
+      ("loop.current", parts.state),
+      (
+        "loop.above",
+        call(function: "Integer.less_equal", arguments: [first, i]),
+      ),
+      (
+        "loop.below",
+        call(function: "Integer.less_equal", arguments: [after(i), last]),
+      ),
+      ("loop.held", held),
+    ],
+    body: pass_after,
+  )
+  member := among(ranged(first, count), i)
+  passes_among := function_of(
+    binders: [
+      ("loop.i", integer()),
+      ("loop.current", parts.state),
+      ("loop.member", member),
+      ("loop.held", held),
+    ],
+    body: call(
+      function: "loop.passes",
+      arguments: [
+        i,
+        current,
+        call(
+          function: "Integer.range_member_above",
+          arguments: [count, first, i, Name("loop.member")],
+        ),
+        call(
+          function: "Integer.range_member_below_end",
+          arguments: [first, last, i, Name("loop.member")],
+        ),
+        Name("loop.held"),
+      ],
+    ),
+  )
+  folded := call(
+    function: "fold_until",
+    arguments: [
+      integer(),
+      parts.state,
+      parts.value,
+      ranged(first, count),
+      Name("loop.start"),
+      parts.step,
+    ],
+  )
+  mut binders := free + [("loop.passes", passes), ("loop.start", parts.state)]
+  if has_invariant {
+    mut binders.push(
+      (
+        "loop.holds",
+        Applied {
+          function: parts.holds_at,
+          arguments: [first, Name("loop.start")],
+        },
+      ),
+    )
+  }
+  binders += [
+    ("loop.result", Name("Type")),
+    ("loop.none", Name("loop.result")),
+    (
+      "loop.some",
+      implies(condition: parts.value, conclusion: Name("loop.result")),
+    ),
+  ]
+  reached := call(function: "Integer.range_end", arguments: [first, count])
+  with_definition(
+    library,
+    name,
+    statement: for_all(
+      binders,
+      body: equals(
+        carrier: Name("loop.result"),
+        left: call(
+          function: "LoopStep.recursor",
+          arguments: [
+            parts.state,
+            parts.value,
+            function_of(
+              binders: [
+                (
+                  "_",
+                  call(
+                    function: "LoopStep",
+                    arguments: [parts.state, parts.value],
+                  ),
+                ),
+              ],
+              body: Name("loop.result"),
+            ),
+            function_of(binders: [("_", parts.state)], body: Name("loop.none")),
+            Name("loop.some"),
+            folded,
+          ],
+        ),
+        right: Name("loop.none"),
+      ),
+    ),
+    value: function_of(
+      binders,
+      body: call(
+        function: "LoopStep.never_stopped",
+        arguments: [
+          parts.state,
+          parts.value,
+          Name("loop.result"),
+          Name("loop.none"),
+          Name("loop.some"),
+          function_of(
+            binders: [("loop.end", parts.state)],
+            body: Applied {
+              function: parts.holds_at,
+              arguments: [reached, Name("loop.end")],
+            },
+          ),
+          folded,
+          call(
+            function: "range_invariant",
+            arguments: [
+              parts.state,
+              parts.value,
+              parts.holds_at,
+              parts.step,
+              never.stopped,
+              count,
+              first,
+              passes_among,
+              Name("loop.start"),
+              if has_invariant {
+                Name("loop.holds")
+              } else {
+                Name("trivial")
+              },
+            ],
+          ),
+        ],
+      ),
+    ),
   )
 }
 
