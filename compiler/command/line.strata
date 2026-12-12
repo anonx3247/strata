@@ -307,6 +307,7 @@ pub fn plain_flags() -> []String {
     "--check",
     "--release",
     "--certify",
+    "--used-by",
   ]
 }
 
@@ -354,6 +355,8 @@ pub fn usage() -> String {
       "                          --split DIR writes every module as a text file under DIR",
       "  find FOLDER [TEXT]      the definitions whose names hold TEXT (any case), in the package, core and std:",
       "                          name, first line, doc's first line and place, read from the files without loading",
+      "  refs FOLDER MODULE.NAME every use of a definition in the package, each under the definition that makes it,",
+      "                          with its lines that name it; --used-by lists the definitions only",
       "  doc FOLDER [SELECTOR]   docs as a reader of the API wants them: a module's doc and its public definitions'",
       "                          docs and interfaces; a definition's, with the laws and the tests that mention it",
       "  bind-c HEADER [-o FILE] the binding module of a C header (SPEC.md 11.2): `extern c` declarations, handle",
