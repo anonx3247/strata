@@ -13,7 +13,7 @@
 <h2 id="view">Views by level</h2>
 <p><code>strata view</code> shows code at the level of detail you ask for: a map of the package, interfaces and contracts without bodies, or everything.</p>
 <p>Level 0 is a map of the package: each definition and what it uses.</p>
-<pre>$ strata view --level 0
+<pre class="terminal">$ strata view --level 0
 type   ShipError
 trait  Db  → Order, OrderId, impl Db for MemDb
 type   OrderId
@@ -29,7 +29,7 @@ fn     refund  → Cents, Order  // [holes: ?refund_policy]
 test   &quot;totals&quot;  → Line, discount, total
 …</pre>
 <p>A slice is one definition, what it uses and what uses it; level 1 shows their interfaces, docs and contracts, with no bodies.</p>
-<pre>$ strata view slice:Order --level 1
+<pre class="terminal">$ strata view slice:Order --level 1
 /// Persistent storage for orders: what any store means is its model, the
 /// orders it holds by id, and each method says what it does to them.
 trait Db {
@@ -65,13 +65,13 @@ fn ship(
 
 <h2 id="edit">Checked edits</h2>
 <p><code>strata edit</code> checks a change against the whole package before it is written, so the code on disk always type-checks. An accepted change is committed, and the output lists what changed and what was re-checked:</p>
-<pre>$ strata edit main &lt; line_total.st
+<pre class="terminal">$ strata edit main &lt; line_total.st
 committed to git: 5a78bc3 edit
 fn     line_total               changed  #7c70a799f078a431 → #2f755ab25abae703  (interface changed)
          re-check dependents: total, test &quot;totals&quot;
 checked 2 definitions of 22: what the edit can affect</pre>
 <p>A change that doesn't type-check is refused, and nothing is written:</p>
-<pre>$ strata edit main &lt; line_total.st
+<pre class="terminal">$ strata edit main &lt; line_total.st
 error in line_total: function body: expected `Int`, found `String`
 
 rejected: the codebase would not check; nothing was changed
@@ -80,7 +80,7 @@ the text is kept in .strata/rejected/edit-1.st: fix it, then pipe it to `strata 
 
 <h2 id="holes">Typed holes</h2>
 <p>An unfinished body is a hole, <code>?name</code>. The program still type-checks, and <code>strata holes</code> gives each hole's goal type, context and obligations. That is enough to hand the hole to an agent or a smaller model.</p>
-<pre>$ strata holes
+<pre class="terminal">$ strata holes
 ?refund_policy  in refund
   goal:    Cents  (= Int + refinement)
   context: o: Order</pre>
@@ -88,7 +88,7 @@ the text is kept in .strata/rejected/edit-1.st: fix it, then pipe it to `strata 
 
 <h2 id="proofs">Proof cache</h2>
 <p>Each package keeps what <code>verify</code> proved, keyed by the code's hash, so an unchanged function is never proven twice.</p>
-<pre>$ strata verify main.ship
+<pre class="terminal">$ strata verify main.ship
 ✓ ship                     proven (10 checks)
 $ strata verify main.ship
 ✓ ship                     proven (10 checks) (cached)</pre>
