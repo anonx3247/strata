@@ -11,6 +11,8 @@ extern c "LLVMInitializeAArch64TargetMC" fn initialize_target_machine_code()
 
 extern c "LLVMInitializeAArch64AsmPrinter" fn initialize_assembly_printer()
 
+extern c "LLVMInitializeAArch64AsmParser" fn initialize_assembly_parser()
+
 extern c "LLVMCreateMessage" fn created_message(_text: CString) -> Ptr
 
 extern c "LLVMParseCommandLineOptions" fn parse_command_line_options(
@@ -166,12 +168,13 @@ pub fn module_written(module: LlvmModule, path: String) -> String {
   }
 }
 
-/// LLVM's targets and its options as `opt` is given them (`-inline-threshold`), set once per process, before any `object_in_process`.
+/// LLVM's targets (with the assembly parser, for the inline assembly of the runtime's bitcode) and its options as `opt` is given them (`-inline-threshold`), set once per process, before any `object_in_process`.
 pub fn prepare_in_process(inline_limit: Int) {
   initialize_target_info()
   initialize_target()
   initialize_target_machine_code()
   initialize_assembly_printer()
+  initialize_assembly_parser()
   arguments := [
     created_message("strata"),
     created_message(f"-inline-threshold={inline_limit}"),
