@@ -177,13 +177,20 @@ impl TreeDecode for String {
 
 impl TreeEncode for Bool {
   fn encode(self, mut writer: TreeWriter) {
-    put_number(mut writer, value: if self { 1 } else { 0 })
+    put_number(
+      mut writer,
+      value: if self {
+        1
+      } else {
+        0
+      },
+    )
   }
 }
 
 impl TreeDecode for Bool {
   fn decode(mut reader: TreeReader) -> Self ! TreeDecodeError {
-    take_number(mut reader)! == 1
+    Ok(take_number(mut reader)! == 1)
   }
 }
 
@@ -196,7 +203,7 @@ impl TreeEncode for usize {
 impl TreeDecode for usize {
   fn decode(mut reader: TreeReader) -> Self ! TreeDecodeError {
     number := take_number(mut reader)!
-    usize(number)
+    Ok(usize(number))
   }
 }
 
@@ -209,7 +216,7 @@ impl TreeEncode for u8 {
 impl TreeDecode for u8 {
   fn decode(mut reader: TreeReader) -> Self ! TreeDecodeError {
     number := take_number(mut reader)!
-    u8(number) except { return UnknownPlace }
+    u8(number) except { return Err(UnknownPlace) }
   }
 }
 
@@ -222,7 +229,7 @@ impl TreeEncode for u32 {
 impl TreeDecode for u32 {
   fn decode(mut reader: TreeReader) -> Self ! TreeDecodeError {
     number := take_number(mut reader)!
-    u32(number) except { return UnknownPlace }
+    u32(number) except { return Err(UnknownPlace) }
   }
 }
 
@@ -256,9 +263,9 @@ impl TreeDecode for Int {
     number := take_number(mut reader)!
     magnitude := Int(number)
     if negative {
-      -magnitude
+      Ok(-magnitude)
     } else {
-      magnitude
+      Ok(magnitude)
     }
   }
 }
@@ -277,13 +284,13 @@ impl[T: TreeDecode] TreeDecode for []T {
     count_number := take_number(mut reader)!
     count := usize(count_number)
     if count > reader.bytes.len() - reader.at {
-      return EndOfBytes
+      return Err(EndOfBytes)
     }
     mut items: []T = []
     for _ in 0..count {
-      mut items.push(TreeDecode.decode(mut reader)!)
+      mut items.push(T.decode(mut reader)!)
     }
-    items
+    Ok(items)
   }
 }
 
@@ -302,10 +309,10 @@ impl[T: TreeEncode] TreeEncode for T? {
 impl[T: TreeDecode] TreeDecode for T? {
   fn decode(mut reader: TreeReader) -> Self ! TreeDecodeError {
     if take_number(mut reader)! == 1 {
-      held: T = TreeDecode.decode(mut reader)!
-      Some(held)
+      held := T.decode(mut reader)!
+      Ok(Some(held))
     } else {
-      None
+      Ok(None)
     }
   }
 }
@@ -331,11 +338,11 @@ impl[K: TreeDecode + Hash + Eq, V: TreeDecode] TreeDecode for Dict[K, V] {
     count := usize(count_number)
     mut made: Dict[K, V] = Dict {}
     for _ in 0..count {
-      key: K = TreeDecode.decode(mut reader)!
-      value: V = TreeDecode.decode(mut reader)!
+      key := K.decode(mut reader)!
+      value := V.decode(mut reader)!
       mut made.insert(key, value)
     }
-    made
+    Ok(made)
   }
 }
 
@@ -349,7 +356,7 @@ derived impl[T: Record] TreeEncode for T {
 
 derived impl[T: Record] TreeDecode for T {
   fn decode(mut reader: TreeReader) -> Self ! TreeDecodeError {
-    T { f: TreeDecode.decode(mut reader)! for f in T.fields }
+    Ok(T { f: TreeDecode.decode(mut reader)! for f in T.fields })
   }
 }
 
@@ -383,10 +390,12 @@ derived impl[T: Sum] TreeDecode for T {
       i => match m.kind {
         AtomKind => m,
         WrapperKind => m(TreeDecode.decode(mut reader)!),
-        RecordKind { fields } => m { f: TreeDecode.decode(mut reader)! for f in fields },
+        RecordKind { fields } => m { f: TreeDecode.decode(
+          mut reader,
+        )! for f in fields },
         BuiltinKind => TreeDecode.decode(mut reader)!,
       } for (i, m) in T.members.enumerate(),
-      _ => UnknownPlace,
+      _ => Err(UnknownPlace),
     }
   }
 }

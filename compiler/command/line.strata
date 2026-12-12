@@ -259,6 +259,9 @@ pub fn valued_flags() -> []String {
 pub fn plain_flags() -> []String {
   [
     "--json",
+    "--load-only",
+    "--encode-only",
+    "--sequential",
     "--integration",
     "--text",
     "--types",

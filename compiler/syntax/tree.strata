@@ -1,11 +1,19 @@
 //! The stored tree of SPEC.md section 3: every node and its fields.
 
-use syntax.codec.{TreeEncode, TreeDecode, TreeWriter, TreeReader, TreeDecodeError, put_key, take_key}
+use syntax.codec.{
+  TreeEncode,
+  TreeDecode,
+  TreeWriter,
+  TreeReader,
+  TreeDecodeError,
+  put_key,
+  take_key,
+}
 
 /// A module: its definitions, and the tables holding every name, doc and
 /// comment.
-derive TreeEncode, TreeDecode for
-pub type Module = {
+pub derive TreeEncode, TreeDecode for
+type Module = {
   pub doc: []String,
   pub imports: []Import,
   pub definitions: []Definition,
@@ -15,18 +23,14 @@ pub type Module = {
   pub comments: Dict[NodeKey, []String],
 }
 
-derive TreeEncode, TreeDecode for
-pub type Import =
+pub derive TreeEncode, TreeDecode for
+type Import =
   | WholeModule { pub module: ModulePath, pub alias: String? }
   | Names { pub module: ModulePath, pub names: []ImportedName }
 
 /// A module's package and its path within it, and `number`, a hash of the two (`path_number`): paths are compared and hashed by it first.
-derive TreeEncode, TreeDecode for
-pub type ModulePath = {
-  pub package: String,
-  pub path: []String,
-  pub number: u64,
-}
+pub derive TreeEncode, TreeDecode for
+type ModulePath = { pub package: String, pub path: []String, pub number: u64 }
 
 /// The path of a module of a package, with its number.
 pub fn numbered_path(package: String, path: []String) -> ModulePath
@@ -56,8 +60,8 @@ impl Hash for ModulePath {
 }
 
 /// A name an import lists: a definition of the module, or a module below it.
-derive TreeEncode, TreeDecode for
-pub type ImportedName =
+pub derive TreeEncode, TreeDecode for
+type ImportedName =
   | ImportedDefinition { pub key: Id, pub alias: String? }
   | ImportedModule { pub name: String, pub alias: String? }
 
@@ -74,7 +78,7 @@ impl TreeEncode for Id {
 impl TreeDecode for Id {
   fn decode(mut reader: TreeReader) -> Self ! TreeDecodeError {
     (module_id, id) := take_key(mut reader)!
-    Id { module_id, id }
+    Ok(Id { module_id, id })
   }
 }
 
@@ -175,11 +179,11 @@ pub fn number_of(modules: Modules, path: ModulePath) -> u32 {
 }
 
 /// A definition; `id` and `public` are the fields every form shares.
-derive TreeEncode, TreeDecode for
-pub type Definition = { pub id: Id, pub public: Bool, pub form: DefinitionForm }
+pub derive TreeEncode, TreeDecode for
+type Definition = { pub id: Id, pub public: Bool, pub form: DefinitionForm }
 
-derive TreeEncode, TreeDecode for
-pub type DefinitionForm =
+pub derive TreeEncode, TreeDecode for
+type DefinitionForm =
   | Function {
     pub type_parameters: []TypeParameter,
     pub parameters: []Parameter,
@@ -237,8 +241,8 @@ pub type DefinitionForm =
     pub proof: Expression?,
   }
 
-derive TreeEncode, TreeDecode for
-pub type TypeParameter = {
+pub derive TreeEncode, TreeDecode for
+type TypeParameter = {
   pub type_: Expression,
   pub bounds: []Expression,
   pub variance: Variance,
@@ -246,11 +250,11 @@ pub type TypeParameter = {
 }
 
 /// An expression with its type; only core's `Type` itself has none.
-derive TreeEncode, TreeDecode for
-pub type Expression = { pub type_: Expression?, pub form: ExpressionForm }
+pub derive TreeEncode, TreeDecode for
+type Expression = { pub type_: Expression?, pub form: ExpressionForm }
 
-derive TreeEncode, TreeDecode for
-pub type ExpressionForm =
+pub derive TreeEncode, TreeDecode for
+type ExpressionForm =
   | Integer { pub value: LiteralNumber }
   | Decimal { pub digits: LiteralNumber, pub exponent: Int }
   | Text { pub value: String }
@@ -328,8 +332,8 @@ pub type ExpressionForm =
 
 /// A natural number: below 2^64 in `Small`, else its bytes, least significant
 /// first.
-derive TreeEncode, TreeDecode for
-pub type LiteralNumber =
+pub derive TreeEncode, TreeDecode for
+type LiteralNumber =
   | Small(Int)
   | Large([]u8)
 
@@ -346,35 +350,35 @@ pub fn node_index(_index: Int) -> NodeIndex {
   }
 }
 
-derive TreeEncode, TreeDecode for
-pub type Target =
+pub derive TreeEncode, TreeDecode for
+type Target =
   | Static { pub definition: Id, pub written_as: Id? }
   | Bound { pub type_parameter: NodeIndex, pub method: Id }
   | Dynamic { pub method: Id }
   | Value { pub function: Expression }
 
-derive TreeEncode, TreeDecode for
-pub type Argument = { pub parameter: Id, pub value: Expression }
+pub derive TreeEncode, TreeDecode for
+type Argument = { pub parameter: Id, pub value: Expression }
 
-derive TreeEncode, TreeDecode for
-pub type Parameter = {
+pub derive TreeEncode, TreeDecode for
+type Parameter = {
   pub id: Id?,
   pub type_: Expression,
   pub mode: ParameterMode,
   pub default: Expression?,
 }
 
-derive TreeEncode, TreeDecode for
-pub type ParameterMode =
+pub derive TreeEncode, TreeDecode for
+type ParameterMode =
   | Plain
   | Mutable
   | Capability
 
-derive TreeEncode, TreeDecode for
-pub type FieldValue = { pub field: Id, pub value: Expression }
+pub derive TreeEncode, TreeDecode for
+type FieldValue = { pub field: Id, pub value: Expression }
 
-derive TreeEncode, TreeDecode for
-pub type Statement =
+pub derive TreeEncode, TreeDecode for
+type Statement =
   | Bind { pub pattern: Pattern, pub value: Expression }
   | Assign { pub place: Expression, pub value: Expression }
   | While {
@@ -403,11 +407,11 @@ pub type Statement =
   | Calc { pub first: Expression, pub steps: []CalcStep }
   | Decide { pub procedure: Procedure }
 
-derive TreeEncode, TreeDecode for
-pub type Pattern = { pub type_: Expression?, pub form: PatternForm }
+pub derive TreeEncode, TreeDecode for
+type Pattern = { pub type_: Expression?, pub form: PatternForm }
 
-derive TreeEncode, TreeDecode for
-pub type PatternForm =
+pub derive TreeEncode, TreeDecode for
+type PatternForm =
   | Wildcard
   | Binding { pub mutable: Bool }
   | LiteralPattern { pub value: Expression }
@@ -420,26 +424,26 @@ pub type PatternForm =
   | MemberPayload { pub member: Expression, pub payload: Pattern }
   | Alternatives { pub patterns: []Pattern }
 
-derive TreeEncode, TreeDecode for
-pub type FieldPattern = { pub field: Id, pub pattern: Pattern }
+pub derive TreeEncode, TreeDecode for
+type FieldPattern = { pub field: Id, pub pattern: Pattern }
 
-derive TreeEncode, TreeDecode for
-pub type CalcStep = {
+pub derive TreeEncode, TreeDecode for
+type CalcStep = {
   pub relation: Id,
   pub value: Expression,
   pub proof: Expression?,
 }
 
-derive TreeEncode, TreeDecode for
-pub type Procedure =
+pub derive TreeEncode, TreeDecode for
+type Procedure =
   | Arithmetic
   | Nonlinear
   | Bits
   | Compute
   | Auto
 
-derive TreeEncode, TreeDecode for
-pub type Arm = {
+pub derive TreeEncode, TreeDecode for
+type Arm = {
   pub pattern: Pattern,
   pub condition: Expression?,
   pub body: Expression,
@@ -448,63 +452,63 @@ pub type Arm = {
 }
 
 /// The `for pattern in iterable` of an arm comprehension.
-derive TreeEncode, TreeDecode for
-pub type ArmGenerator = { pub pattern: Pattern, pub iterable: Expression }
+pub derive TreeEncode, TreeDecode for
+type ArmGenerator = { pub pattern: Pattern, pub iterable: Expression }
 
-derive TreeEncode, TreeDecode for
-pub type SelectArm = {
+pub derive TreeEncode, TreeDecode for
+type SelectArm = {
   pub operation: Expression,
   pub binding: Pattern?,
   pub body: Expression,
 }
 
-derive TreeEncode, TreeDecode for
-pub type RaceArm = {
+pub derive TreeEncode, TreeDecode for
+type RaceArm = {
   pub supervised_: Bool,
   pub task: Expression,
   pub binding: Pattern?,
   pub body: Expression,
 }
 
-derive TreeEncode, TreeDecode for
-pub type Field = {
+pub derive TreeEncode, TreeDecode for
+type Field = {
   pub id: Id,
   pub public: Bool,
   pub type_: Expression,
   pub default: Expression?,
 }
 
-derive TreeEncode, TreeDecode for
-pub type Variance =
+pub derive TreeEncode, TreeDecode for
+type Variance =
   | Covariant
   | Contravariant
   | Invariant
 
-derive TreeEncode, TreeDecode for
-pub type Clause = { pub assumed_: Bool, pub form: ClauseForm }
+pub derive TreeEncode, TreeDecode for
+type Clause = { pub assumed_: Bool, pub form: ClauseForm }
 
-derive TreeEncode, TreeDecode for
-pub type ClauseForm =
+pub derive TreeEncode, TreeDecode for
+type ClauseForm =
   | Requires { pub condition: Expression }
   | Ensures { pub condition: Expression }
   | Decreases { pub measures: []Expression }
 
-derive TreeEncode, TreeDecode for
-pub type ForeignLanguage =
+pub derive TreeEncode, TreeDecode for
+type ForeignLanguage =
   | C
   | Rust
   | Python
   | TypeScript
 
-derive TreeEncode, TreeDecode for
-pub type ModelDeclaration = { pub id: Id, pub type_: Expression }
+pub derive TreeEncode, TreeDecode for
+type ModelDeclaration = { pub id: Id, pub type_: Expression }
 
-derive TreeEncode, TreeDecode for
-pub type ModelValue = { pub model: Id, pub value: Expression }
+pub derive TreeEncode, TreeDecode for
+type ModelValue = { pub model: Id, pub value: Expression }
 
-derive TreeEncode, TreeDecode for
-pub type LawProof = { pub law_: Id, pub proof: Expression? }
+pub derive TreeEncode, TreeDecode for
+type LawProof = { pub law_: Id, pub proof: Expression? }
 
 /// A node of a module: its definition's id and its index.
-derive TreeEncode, TreeDecode for
-pub type NodeKey = { pub definition: Id, pub node: NodeIndex }
+pub derive TreeEncode, TreeDecode for
+type NodeKey = { pub definition: Id, pub node: NodeIndex }

@@ -327,6 +327,7 @@ use stored.numbers.{
 }
 use stored.types.{
   RecordField,
+  fields_of,
   unknown_type,
   unrefined,
   substituted,
@@ -6172,19 +6173,18 @@ fn built_record_fields(
   match key {
     Some(found) => match entry_of(index: l.index, key: found) {
       Some(entry) => match entry {
-        MemberEntry { tag, .. } => match payload_type(
+        MemberEntry { tag, module, .. } => match payload_type(
           index: l.index,
           type_: record,
           key: found,
         ) {
           Some(payload) => match payload.form {
-            RecordType { .. } => return match record_fields(
-              index: l.index,
-              source: l.source,
-              type_: payload,
-            ) {
-              Some(fields) => (fields, tag),
-              None => None,
+            RecordType { fields, .. } => {
+              names := match l.index.modules.get(module_text(module)) {
+                Some(declaring) => declaring.names,
+                None => l.source.names,
+              }
+              return (fields_of(names, bindings: Dict {}, fields), tag)
             },
             _ => return None,
           },
