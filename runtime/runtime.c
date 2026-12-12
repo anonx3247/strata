@@ -431,6 +431,8 @@ static void list_sites(void) {
 // went into, whose heap is given back once the copy is made (`heap_compacted`).
 #define SURVEYED ((word)((uint64_t)1 << 63))
 #define DEPTH_SHIFT 48
+// A block of an arena that a second place took (10.3): never changed where it is again. Set by a dup of the block.
+#define HELD_TWICE ((word)1 << 56)
 #define DEPTH_OF(header) (((header) >> DEPTH_SHIFT) & 0xFF)
 
 #include <pthread.h>
@@ -559,6 +561,7 @@ void strata_dup(word value) {
   else if (*count == CELL) __atomic_add_fetch(&((word *)value)[CELL_HOLDERS], 1, __ATOMIC_SEQ_CST);
   else if (IS_SHARED(*count)) shared_count(value, 1);
   else if (*count != IMMORTAL) freed_block_used(value);
+  else if (DEPTH_OF(count[-1]) != 0) count[-1] |= HELD_TWICE;
 }
 
 // One place fewer holds a value: 1 when none is left, and the caller lets go of what the block holds and frees it.
@@ -646,11 +649,16 @@ word strata_copy_block(word value) {
   return copy;
 }
 
-// 1 when one place holds a block, so that it can be changed where it is.
+// 1 when one place holds a block, so that it can be changed where it is: its count is 1, or it is a block of the
+// running arena that no second place took (10.3).
 word strata_held_once(word value) {
   if (!is_block(value)) return 0;
-  if (((word *)value)[-1] == FREED) freed_block_used(value);
-  return ((word *)value)[-1] == 1;
+  word count = ((word *)value)[-1];
+  if (count == FREED) freed_block_used(value);
+  if (count == 1) return 1;
+  if (count != IMMORTAL) return 0;
+  word header = ((word *)value)[-2];
+  return DEPTH_OF(header) != 0 && DEPTH_OF(header) == now()->heap->depth && !(header & HELD_TWICE);
 }
 
 static word text_length(word text) { return ((word *)text)[1]; }
@@ -956,9 +964,26 @@ __attribute__((weak)) const word strata_program_identity_value = 0;
 
 word strata_program_identity(void) { return strata_program_identity_value; }
 
+// A text's hash, eight bytes at a time: each word of the bytes (the last one
+// padded with zeros) mixed in by a multiply and a shift, the length last.
 word strata_text_hash(word text) {
+  const unsigned char *bytes = (const unsigned char *)text_bytes(text);
+  size_t length = (size_t)text_length(text), at = 0;
   uint64_t hash = 1469598103934665603ull;
-  for (word at = 0; at < text_length(text); at++) hash = (hash ^ (unsigned char)text_bytes(text)[at]) * 1099511628211ull;
+  for (; at + 8 <= length; at += 8) {
+    uint64_t piece;
+    memcpy(&piece, bytes + at, 8);
+    hash = (hash ^ piece) * 0x9E3779B97F4A7C15ull;
+    hash ^= hash >> 29;
+  }
+  if (at < length) {
+    uint64_t piece = 0;
+    memcpy(&piece, bytes + at, length - at);
+    hash = (hash ^ piece) * 0x9E3779B97F4A7C15ull;
+    hash ^= hash >> 29;
+  }
+  hash = (hash ^ (uint64_t)length) * 0xBF58476D1CE4E5B9ull;
+  hash ^= hash >> 31;
   return (word)(hash & 0x7FFFFFFFFFFFFFFFull);
 }
 

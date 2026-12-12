@@ -13,6 +13,8 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 - [ ] **the least `s64` written as a constant overflows.** `let LOWEST: s64 = -9223372036854775807 - 1` and `console.print(f"{LOWEST}")` panics "an integer operation overflows its type": the constant is folded to -9223372036854775808 and lowered as `0 - (-9223372036854775808)`. `core.numbers` writes the same expression (line 1834). `core.memory`'s cell mark uses -2^62 instead.
   Where: compiler, constant folding or lowering of a negated literal. Source: atomic-type PR. Confidence: sure (reproduced with the shared seed).
+- [ ] **a call of `Process.exit` does not build.** `use std.process.Process` / `fn finish(cap process: Process) -> Int { process.exit(0) }` / `fn main(cap process: Process) -> Int { finish(cap process) }` fails `strata build` with "backend: a mock's `exit`: its result type has no zero for a do-nothing method to give, in strata$dynamic<std:process#17>". The do-nothing mock method lowered for a capability's dynamic dispatch has no value to give for `Never`.
+  Where: compiler backend lowering of a mock's do-nothing method whose result is `Never`. Source: small-wins stream (exit-teardown experiment). Confidence: sure (reproduced with the shared seed).
 
 ## Elaborate
 
