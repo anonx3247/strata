@@ -6,11 +6,11 @@
 <nav class="sidebar"></nav>
 <article>
 <h1>Requires, ensures, invariants</h1>
-<p>Requires, ensures and invariants state requirements on functions and procedural code. They are proven either by an SMT solver or in our dependent kernel proof language, which we will explain further in its <a href="/docs/proofs.html">dedicated section</a>.</p>
+<p>Requires, ensures and invariants state requirements on functions and procedural code. They are proven either by an SMT solver or by a written proof checked by the kernel, which we will explain further in its <a href="/docs/proofs.html">dedicated section</a>.</p>
 
 <h2 id="requires-ensures">Requires and ensures</h2>
 <p>Requires and ensures are preconditions and postconditions: they constrain a function's inputs and output.</p>
-<p>A condition on a single input is better written as a refinement type, like the non-zero divisor below; auto-formatting moves such a <code>requires</code> there. A <code>requires</code> should relate two or more inputs, such as <code>lo &lt;= hi</code>.</p>
+<p>A condition on a single input is better written as a refinement type, like the non-zero divisor below. A <code>requires</code> should relate two or more inputs, such as <code>lo &lt;= hi</code>.</p>
 <p>Similarly, an <code>ensures</code> is on the output, written <code>it</code> or by its name, and may also refer to the inputs.</p>
 <pre class="strata">pub fn clamp(_x, lo, hi: s64) -&gt; s64
   requires lo &lt;= hi
@@ -31,7 +31,7 @@ fn divide(_n: s64, divisor: s64 where it != 0) -&gt; (quotient: s64, remainder: 
 <h2 id="invariants">Loop invariants</h2>
 <p>You rarely need to write an invariant. When you do, it documents the loop for the reader and helps the prover show the function's ensures or its termination (which Strata otherwise proves on its own).</p>
 
-<pre class="strata">fn total(xs: []Int where it.all(x -&gt; x &gt;= 0)) -&gt; Int
+<pre class="strata">fn total(xs: List[Int] where it.all(x -&gt; x &gt;= 0)) -&gt; Int
   ensures it &gt;= 0 {
   mut sum := 0
   for x in xs

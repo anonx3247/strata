@@ -6,14 +6,26 @@
 <nav class="sidebar"></nav>
 <article>
 <h1>Install</h1>
-<p>Run the following to install the latest version of the strata
-compiler and toolchain to your <code>~/.strata</code> folder, you may need to then add <code>~/.strata/bin</code> to your <code>$PATH</code>.</p>
+<p>Strata runs on macOS on Apple silicon. This installs the latest release from <a href="https://github.com/anonx3247/strata/releases">GitHub</a> (v0.6.0) into <code>~/.strata</code>:</p>
 <pre>curl -fsSL https://strata-lang.dev/install.sh | sh</pre>
-<h2 id="checking">Checking it works</h2>
-<p>You can run <code>strata --version</code> and make sure you have the newest version.</p>
+<p>The release is self-contained: the compiler, core and std, the C runtime precompiled, LLVM's tools and lld for linking, and Z3 for <code>verify</code>. It needs no Xcode tools or Homebrew. Then add <code>~/.strata/bin</code> to your <code>$PATH</code> (the installer prints the line for your shell, or adds it with <code>STRATA_MODIFY_PATH=1</code>).</p>
+<p>Other settings of the installer: <code>STRATA_VERSION=v0.6.0</code> installs a given release, <code>STRATA_INSTALL=DIR</code> another folder.</p>
+<h2 id="check">Checking it works</h2>
 <pre>$ strata --version
-strata 0.5.8</pre>
-
+strata 0.6.0</pre>
+<h2 id="commands">Commands</h2>
+<p>Each command takes a package folder (one holding a <code>strata.toml</code>):</p>
+<ul>
+<li><code>strata check FOLDER</code>: parse and type-check, printing each problem as <code>path:line:column: message</code>.</li>
+<li><code>strata run FOLDER -- ARGS</code>: build and run.</li>
+<li><code>strata build FOLDER -o EXE</code>: an executable through LLVM. <code>--release</code> verifies first and links the program whole.</li>
+<li><code>strata test FOLDER [FILTER]</code>: run the package's tests.</li>
+<li><code>strata verify FOLDER [NAME]</code>: prove the contracts, laws and checks; proven verdicts go to <code>strata.proofs</code>, and a check proven there is left out of builds.</li>
+<li><code>strata fmt FOLDER</code>: reprint modules in canonical form.</li>
+<li><code>strata view</code>, <code>strata doc</code>, <code>strata holes</code>, <code>strata edit</code>, <code>strata rename</code>: read and change a package by definition.</li>
+<li><code>strata bind-c HEADER</code>: the <code>extern c</code> bindings of a C header.</li>
+</ul>
+<p><code>strata help</code> lists them all, with their options.</p>
 <nav class="pager"></nav>
 </article>
 <nav class="on-this-page"></nav>

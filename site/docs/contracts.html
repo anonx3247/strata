@@ -31,10 +31,10 @@ mut clicks := Clicks { total: 0 }
 mut clicks.increment()
 clicks.count() // 1</pre>
 <aside><b>Note</b> Methods that mutate their object also take a <code>mut</code> marker, just like regular functions, but this one comes before the call. This means we can also see when objects get mutated by methods.</aside>
-<p>A contract allows us to write generics that are bounded by it. This means we can define generics on types whilst writing what we assume the types have in terms of operations that work on them. For example, if I use the <code>Add</code> contract, I can define a generic sum function on a list of values and know that all of the values within this list are summable.</p>
-<pre class="strata">fn sum[T: Add](_values: []T where it.len() &gt; 0) -&gt; T {
+<p>A contract allows us to write generics that are bounded by it. This means we can define generics on types whilst writing what we assume the types have in terms of operations that work on them. For example, with core's <code>Add</code> contract (the <code>+</code> operator), I can define a generic sum function on a list of values and know that all of the values within this list are summable.</p>
+<pre class="strata">fn sum[T: Add](_values: List[T] where it.len() &gt; 0) -&gt; T {
   mut total := _values[0]
-  for value in _values[1..] {
+  for value in _values.drop(1) {
     total = total + value
   }
   total
@@ -52,19 +52,30 @@ prices := [Money { cents: 250 }, Money { cents: 120 }]
 sum(prices) // Money { cents: 370 }</pre>
 
 <h2 id="laws">Laws</h2>
-<p>Laws, on the other hand, express high-level constraints on the values of the contract. An example of a law could be that addition is associative and that addition is commutative.</p>
-<pre class="strata">contract Add {
+<p>Laws express high-level constraints on the values of the contract. A contract may require others (here <code>Add</code> and <code>Eq</code>, from core) and add laws over them: addition is associative and commutative.</p>
+<pre class="strata">/// Values whose sum doesn't depend on order or grouping.
+contract Summable: Add + Eq {
   law associative(a, b, c: Self)
     holds (a + b) + c == a + (b + c)
   law commutative(a, b: Self)
     holds a + b == b + a
-  fn add(self, other: Self) -&gt; Self
 }</pre>
 <p>This, for example, is useful for using the sum operation on concurrent tasks, as it means that the order in which the results come does not matter. We will get into the proofs of such laws and how they can be expressed in the <a href="/docs/proofs.html">proofs</a> section. But for now, suffice it to say that as long as a law has been proven, we know that it is true from compiler checking across the entire program. And this gives us much stronger guarantees than any tests we could hope for.</p>
 <p>A law can also stand on its own, outside a contract:</p>
-<pre class="strata">/// Mirroring twice gives the tree back.
-law mirror_twice[T](_tree: Tree[T])
-  holds mirror(mirror(_tree)) == _tree</pre>
+<pre class="strata">type Tree[T] =
+  | Leaf
+  | Node { left: Tree[T], value: T, right: Tree[T] }
+
+fn mirror[T](_tree: Tree[T]) -&gt; Tree[T] {
+  match _tree {
+    Leaf =&gt; Leaf,
+    Node { left, value, right } =&gt; Node { left: mirror(right), value, right: mirror(left) },
+  }
+}
+
+/// Mirroring twice gives the tree back.
+law mirror_twice[T](tree: Tree[T])
+  holds mirror(mirror(tree)) == tree</pre>
 <nav class="pager"></nav>
 </article>
 <nav class="on-this-page"></nav>

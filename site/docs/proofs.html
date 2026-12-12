@@ -11,16 +11,20 @@
 <ul>
 <li>a static analysis, built into Strata's type checker;</li>
 <li>an SMT solver, here Z3, for more general automatic solving;</li>
-<li>a dependently typed kernel, similar to the way Lean proofs work, with written proofs for what can't be proven by the other two.</li>
+<li>a small proof kernel, checking written proofs for what can't be proven by the other two.</li>
 </ul>
 <h2>Automatic proofs</h2>
-<p>By default, Strata attempts to prove everything automatically, through the static pass or, failing that, through the SMT solver. Most refinements, requires, ensures and invariants are proven this way. Those that can't be proven are fuzzed with different values.</p>
-<p>The verifier always outputs whether each one was proven, disproven or not proven, and exactly what proved it.</p>
+<p>By default, Strata attempts to prove everything automatically, through the static pass or, failing that, through the SMT solver. Most refinements, requires, ensures and invariants are proven this way. Those that can't be proven are fuzzed: run on generated inputs, looking for a counterexample. A fuzzed check is never counted as proven, and it stays in the compiled code as a run-time check.</p>
+<p><code>strata verify</code> prints each obligation with its verdict (proven, refuted, fuzzed or unknown) and what decided it: the static pass, Z3, or the kernel. Proven verdicts are kept in <code>strata.proofs</code>, and a proven check is left out of the compiled program.</p>
 
 <h2>Written proofs</h2>
 <p>Some clauses, however, are too complex to be proven automatically, and require a written proof. Most of the time these are simple to write, since they use common steps: calling an existing law, simplifying an expression, computing, and recursion, by matching on a value and calling the law itself.</p>
 <p>In the example below, we define a function that swaps the left and right sides of a tree, and we prove that mirroring twice gives the tree back: mirroring is its own inverse.</p>
-<pre class="strata">fn mirror[T](_tree: Tree[T]) -&gt; Tree[T] {
+<pre class="strata">type Tree[T] =
+  | Leaf
+  | Node { left: Tree[T], value: T, right: Tree[T] }
+
+fn mirror[T](_tree: Tree[T]) -&gt; Tree[T] {
   match _tree {
     Leaf =&gt; Leaf,
     Node { left, value, right } =&gt; Node {
@@ -48,16 +52,19 @@ law mirror_twice[T](_tree: Tree[T])
 <p>Most proofs can be written this simply, and the more complicated ones are exactly the kind of task that can be handed to an agent. As long as the law is stated correctly, you don't need to care how its proof is written: if the proof is accepted, the statement at the top is proven. In the same way, a proven theorem can be used anywhere in mathematics without knowing its proof.</p>
 <h2>Proofs in impls</h2>
 <p>Proofs can also be written for a contract's laws inside an impl, and even at a function call, with <code>assert … by</code>, for a stubborn requires or ensures.</p>
-<pre class="strata">contract Hash: Eq {
-  fn hash(self) -&gt; u64
+<pre class="strata">/// Equal values have one hash: core's `Hash` contract.
+contract Hash: Eq {
   law agrees_with_eq(a, b: Self)
     requires a == b
     holds a.hash() == b.hash()
-}
+  fn hash(self) -&gt; u64
+}</pre>
+<p>An impl of it may prove the law itself, here by asking for the automatic proofs:</p>
+<pre class="strata">type Point = { x: s64, y: s64 }
 
 impl Hash for Point {
   fn hash(self) -&gt; u64 {
-    combine(self.x.hash(), self.y.hash())
+    self.x.hash() ^ self.y.hash()
   }
   law agrees_with_eq by auto
 }</pre>

@@ -2,9 +2,8 @@
 
 Plain HTML, one stylesheet, no build step.
 
-- `index.html`: the front page. `about.html`: how the prototype was built.
-- `next/`: the front page and docs for the new language, being written; not linked from the current site. `[YOU: …]` on yellow marks text still to write, "draft example" code from `next/examples`.
-- `docs/*.html`, `docs/std/*.html`: the prototype's docs, converted once from `docs/*.md` with pandoc. Edit the HTML: the pages are no longer generated.
+- `index.html`: the front page. `about.html`: how the prototype was built. `prototype.html`: the prototype's tools.
+- `docs/*.html`: the guide to the language. Every `<pre class="strata">` block must pass `strata check` (a block's definitions are seen by the later blocks of its page; its other lines are checked as a function's body): `tools/check-docs.py target/strata . site/docs/*.html`.
 - `highlight.js`: Strata highlighting for `<pre class="strata">` (and `rust`), with the keywords of SPEC.md 1.3 and of the prototype.
 - `nav.js`: a docs page's "on this page", from its `h2`s.
 - `style.css`, `fonts/`: Noto Sans Mono for text, Fira Code (ligatures) for code, served from here.
