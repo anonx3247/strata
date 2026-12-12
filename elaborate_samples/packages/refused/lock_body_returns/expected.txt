@@ -1,0 +1,1 @@
+a `Mutex`'s `lock` body can't jump out

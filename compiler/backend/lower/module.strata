@@ -296,6 +296,7 @@ use stored.index.{
   name_of,
   integer_name,
   primitive_for_subject,
+  bounds_admit,
   conversion_for,
 }
 use stored.layout.{
@@ -325,6 +326,7 @@ use stored.numbers.{
   decimal_of_bytes,
   integer_of_bytes,
 }
+use stored.identity.{TypeIdentity, identity_of, same_type}
 use stored.types.{
   RecordField,
   fields_of,
@@ -462,6 +464,8 @@ type Lowering = {
   routines: []Routine,
   foreign: Dict[String, ForeignFunction],
   texts: []String,
+  /// The number of each text of `texts`, by its text: a text is held once however many routines use it.
+  text_numbers: Dict[String, usize] = Dict {},
   integers: []Int,
   requested: Set[String],
   pending: []Instance,
@@ -476,9 +480,9 @@ type Lowering = {
   instance: String,
   lambdas: usize,
   /// The kind of the values of each type asked so far, by the type's key.
-  kinds: Dict[String, Kind],
+  kinds: Dict[TypeIdentity, Kind],
   /// Core's functions that are count operations, by key: `retain`, `release`, `held_once`, `owned_of`.
-  count_operations: Dict[String, String],
+  count_operations: Dict[Id, String],
   /// The key of the function being lowered, as the prover names it: a method's own, never its impl's.
   function: String,
   /// The checks left out: those whose obligations are proven (SPEC.md 7.6), as `proven_checks` names them.
@@ -511,11 +515,14 @@ type Lowering = {
   /// The names of the routines instances lowered apart gave: one made by two instances of a wave, as a function value's (`strata$value:`), is kept from the first.
   made: Set[String] = Set {},
   /// The keys of the types `note_held_in_types` looked into.
-  types_seen: Set[String] = Set {},
+  types_seen: Set[TypeIdentity] = Set {},
 }
 
 /// What the instances lowered so far found: the kind of each type asked, by its key, and the type each release routine is of.
-type Earlier = { kinds: Dict[String, Kind], released: Dict[String, Expression] }
+type Earlier = {
+  kinds: Dict[TypeIdentity, Kind],
+  released: Dict[String, Expression],
+}
 
 /// What lowering one instance on its own adds to the program, merged in the instances' order (`merge_lowered`): its routines, with its texts and integers numbered from 0; the C functions it calls and the instances it asks for, in the order it first does; what it found.
 type InstanceLowered = {
@@ -525,7 +532,7 @@ type InstanceLowered = {
   foreign: []ForeignFunction,
   pending: []Instance,
   problems: []Problem,
-  kinds: Dict[String, Kind],
+  kinds: Dict[TypeIdentity, Kind],
   released: Dict[String, Expression],
   confused: Set[String],
   needs_tag: Set[Id],
@@ -959,7 +966,7 @@ fn kind_of(mut l: Lowering, given: Expression) -> Kind {
     },
     _ => {},
   }
-  key := type_key(type_, table: l.index.table)
+  key := identity_of(type_)
   match l.kinds.get(key) {
     Some(found) => {
       return found
@@ -1007,8 +1014,21 @@ fn typed(
 }
 
 fn text_address(mut l: Lowering, mut f: Frame, text: String) -> ValueIndex {
-  mut l.texts.push(text)
-  word(b: mut f.builder, operation: TextAddress(l.texts.len() - 1))
+  word(b: mut f.builder, operation: TextAddress(text_number(mut l, text)))
+}
+
+/// The number of `text` in the program's texts, added when it is not there yet.
+fn text_number(mut l: Lowering, text: String) -> usize
+  ensures l.texts.get(it) == Some(text) {
+  match l.text_numbers.get(text) {
+    Some(number) => number,
+    None => {
+      number := l.texts.len()
+      mut l.texts.push(text)
+      mut l.text_numbers.insert(key: text, value: number)
+      number
+    },
+  }
 }
 
 /// An `Int` a word can't hold, as the address of its block in the program's data: made once, never freed.
@@ -2286,7 +2306,7 @@ fn note_held_in_types(mut l: Lowering, type_: Expression) {
     _ => {},
   }
   concrete_type := concrete(l, type_: type_)
-  text := type_key(concrete_type, table: l.index.table)
+  text := identity_of(concrete_type)
   if l.types_seen.contains(text) {
     return
   }
@@ -2716,7 +2736,7 @@ fn request_function(
   )
 }
 
-/// The operations of core whose code holds no count operation of their type parameters' values and calls no method of them: a list's `len` and `item`, `empty_list`, `list_of_block`, a dict's and a set's `len`. Their code for one type argument is their code for any other whose values are counted alike (`counting_class`), names of instances aside.
+/// The operations of core whose code holds no count operation of their type parameters' values and calls no method of them: a list's `len` and `item`, `empty_list`, `list_of_block`, `grown`, a dict's and a set's `len`. Their code for one type argument is their code for any other whose values are counted alike (`counting_class`), names of instances aside.
 fn ignores_type_arguments(l: Lowering, key: Id, home: Home) -> Bool {
   if module_text(home.module) != "core:collections" {
     return false
@@ -2735,7 +2755,7 @@ fn ignores_type_arguments(l: Lowering, key: Id, home: Home) -> Bool {
         && (is_core(l, type_: target, module: "collections", name: "Dict")
           || is_core(l, type_: target, module: "collections", name: "Set"))
     },
-    _ => ["empty_list", "list_of_block"].contains(name),
+    _ => ["empty_list", "list_of_block", "grown"].contains(name),
   }
 }
 
@@ -3554,7 +3574,8 @@ fn request_generated(
 /// Whether a type is the one core declares with a name: `is_core(l, type, "text", "String")`.
 fn is_core(l: Lowering, type_: Expression, module, name: String) -> Bool {
   match head_key(type_) {
-    Some(key) => in_core_module(index: l.index, key, module)
+    Some(key) => (name.contains(".") || l.index.names.get(key) == Some(name))
+      && in_core_module(index: l.index, key, module)
       && Some(key) == core_key(index: l.index, module, name),
     None => false,
   }
@@ -4643,6 +4664,9 @@ fn impl_applies(
   candidate: ImplEntry,
   subject: Expression,
 ) -> Bool {
+  if !bounds_admit(index: l.index, candidate, subject) {
+    return false
+  }
   if !candidate.for_derives {
     return true
   }
@@ -4689,11 +4713,10 @@ fn has_impl(l: Lowering, implemented: Id, subject: Expression) -> Bool {
       actual: subject,
       mut found,
     )
-    if type_key(
-      substituted(bindings: found, type_: candidate.target),
-      table: l.index.table,
-    )
-      == type_key(subject, table: l.index.table) {
+    if same_type(
+      first: substituted(bindings: found, type_: candidate.target),
+      second: subject,
+    ) {
       return true
     }
   }
@@ -4721,11 +4744,10 @@ fn method_target(
       actual: subject,
       mut found,
     )
-    if type_key(
-      substituted(bindings: found, type_: candidate.target),
-      table: l.index.table,
+    if same_type(
+      first: substituted(bindings: found, type_: candidate.target),
+      second: subject,
     )
-      == type_key(subject, table: l.index.table)
       && conditions_allow(l, top: candidate.home.top, values: found) {
       match candidate.methods.get(name) {
         Some(method) => match entry_of(index: l.index, key: method) {
@@ -9118,9 +9140,7 @@ fn lower_call(
       key: definition,
     ) {
       Some(entry) => match entry {
-        FunctionEntry { home } => match l.count_operations.get(
-          key_text(definition, table: l.index.table),
-        ) {
+        FunctionEntry { home } => match l.count_operations.get(definition) {
           Some(operation) => lower_count_operation(
             mut l,
             mut f,
@@ -12075,7 +12095,7 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
         declared: parameter.type_,
         start: layout.parameter_types.get(position) or Some(0),
         slot: given,
-        what: f"an argument of `{instance.name}`{entry}",
+        what: f"an argument of `{generic_name(instance: instance.name)}`{entry}",
         site,
       )
     }
@@ -12190,7 +12210,7 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
     position += 1
   }
   result_slot := f.result_slot
-  result_text := f"the result of `{instance.name}`"
+  result_text := f"the result of `{generic_name(instance: instance.name)}`"
     + check_tag(l, check: f"{l.function} result")
   if !trusts_its_result(instance.home) {
     check_refinement(
@@ -12763,7 +12783,7 @@ fn count_parts(
   }
 }
 
-/// The release routine of a type (SPEC.md 10.1): one holder fewer of a value; when none is left, each counted word of its block is released by its own type's routine and the block is freed. The runtime puts a block aside when the routines calling each other are too deep, and runs its routine later (`strata_release_last`). A contract value is released as the type its tag says it is of; a list's buffer releases the items written to it; a `Ref` first cuts its `Weak`s' link (`ref_released`).
+/// The release routine of a type (SPEC.md 10.1): one holder fewer of a value; when none is left, each counted word of its block is released by its own type's routine and the block is freed. The runtime puts a block aside when the routines calling each other are too deep, and runs its routine later (`strata_release_last`). A contract value is released as the type its tag says it is of; a list's buffer releases the items written to it; a `Ref` first cuts its `Weak`s' link (`ref_released`); a `Mutex`'s cell first lets go of its value and its heap (`mutex_released`).
 fn lower_release_instance(
   mut l: Lowering,
   instance: Instance,
@@ -12879,6 +12899,18 @@ fn lower_release_instance(
     _ := word(
       b: mut f.builder,
       operation: CallNamed { function: cut, arguments: [0] },
+    )
+  }
+  if is_core(l, type_: subject, module: "memory", name: "MutexToken") {
+    emptied := core_routine(
+      mut l,
+      module: "memory",
+      name: "mutex_released",
+      arguments: type_arguments(subject),
+    )
+    _ := word(
+      b: mut f.builder,
+      operation: CallNamed { function: emptied, arguments: [0] },
     )
   }
   if is_core(l, type_: subject, module: "collections", name: "Buffer") {
@@ -13700,6 +13732,7 @@ fn lower_pending(mut _l: Lowering) {
       routines: [],
       foreign: Dict {},
       texts: [],
+      text_numbers: Dict {},
       integers: [],
       requested: Set {},
       pending: [],
@@ -13768,16 +13801,16 @@ fn merged(l: Lowering, lowered: InstanceLowered) -> Lowering {
 
 /// Adds what an instance lowered apart gives to the program: its routines with their texts and integers numbered after the program's, the C functions and instances not yet there, in its order.
 fn merge_lowered(mut l: Lowering, lowered: InstanceLowered) {
-  texts := l.texts.len()
+  mut texts: []usize = []
+  for text in lowered.texts {
+    mut texts.push(text_number(mut l, text))
+  }
   integers := l.integers.len()
   for routine in lowered.routines {
     if !l.made.contains(routine.name) {
       mut l.made.insert(routine.name)
       mut l.routines.push(shifted_addresses(routine, texts, integers))
     }
-  }
-  for text in lowered.texts {
-    mut l.texts.push(text)
   }
   for integer in lowered.integers {
     mut l.integers.push(integer)
@@ -13807,11 +13840,17 @@ fn merge_lowered(mut l: Lowering, lowered: InstanceLowered) {
   l.needs_tag = l.needs_tag.union(lowered.needs_tag)
 }
 
-/// A routine lowered apart, its texts numbered from `texts` and its integers from `integers`.
-fn shifted_addresses(_routine: Routine, texts, integers: usize) -> Routine {
-  if texts == 0 && integers == 0 {
-    return _routine
-  }
+/// The name of the generic function an instance is made of: its name without its type arguments, so that a message of its code is the same in every instance.
+fn generic_name(instance: String) -> String {
+  instance.split("<").get(0) or instance
+}
+
+/// A routine lowered apart, its text `at` numbered `texts[at]` and its integers from `integers`.
+fn shifted_addresses(
+  _routine: Routine,
+  texts: []usize,
+  integers: usize,
+) -> Routine {
   mut blocks: []BasicBlock = []
   for block in _routine.blocks {
     if block.instructions.any(
@@ -13823,7 +13862,7 @@ fn shifted_addresses(_routine: Routine, texts, integers: usize) -> Routine {
         mut moved.push(match instruction.operation {
           TextAddress(at) => Instruction {
             ...instruction,
-            operation: TextAddress(at + texts),
+            operation: TextAddress(texts.get(at) or at),
           },
           IntegerAddress(at) => Instruction {
             ...instruction,
@@ -13982,10 +14021,7 @@ fn lower_indexed(
   for name in ["retain", "release", "held_once", "owned_of", "lent"] {
     match core_key(index: l.index, module: "runtime", name) {
       Some(found) => {
-        mut l.count_operations.insert(
-          key: key_text(found, table: l.index.table),
-          value: name,
-        )
+        mut l.count_operations.insert(key: found, value: name)
       },
       None => {},
     }
@@ -14180,10 +14216,7 @@ fn lower_tests_indexed(
   for name in ["retain", "release", "held_once", "owned_of"] {
     match core_key(index: l.index, module: "runtime", name) {
       Some(found) => {
-        mut l.count_operations.insert(
-          key: key_text(found, table: l.index.table),
-          value: name,
-        )
+        mut l.count_operations.insert(key: found, value: name)
       },
       None => {},
     }

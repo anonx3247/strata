@@ -99,6 +99,7 @@ use stored.index as lower_index
 use stored.numbers.{IntegerKind, integer_kind}
 use storage.interim_hashes.interim_stamp
 use storage.hashes.{entry_hashes, key_names}
+use storage.file_layout.Hash
 use bytes.sha256.hexadecimal
 use verification.smt.terms.{
   Sort,
@@ -1111,6 +1112,34 @@ fn hashes_of(
   }
 }
 
+/// A walk for hashing whose tables hold the hashes of every definition of `packages`, and their code hashes in the packages' order: `definition_hashes(packages)`.
+pub fn walk_with_hashes(packages: []Package) -> (Walk, []Hash) {
+  mut walk := start_walk(packages, hashing: true)
+  mut codes: []Hash = []
+  for package in packages {
+    for item in package.modules {
+      for top in item.module.definitions {
+        found := entry_hashes(
+          own: Own {
+            path: item.path,
+            module_id: top.id.module_id,
+            table: walk.logic.index.table,
+          },
+          definition: top,
+        )
+        key := key_text(top.id, table: walk.logic.index.table)
+        mut walk.interface_hashes.insert(
+          key,
+          value: hexadecimal(found.interface_hash),
+        )
+        mut walk.code_hashes.insert(key, value: hexadecimal(found.code_hash))
+        mut codes.push(found.code_hash)
+      }
+    }
+  }
+  (walk, codes)
+}
+
 /// The code hash of the definition that holds a placed function.
 pub fn code_hash_of(mut walk: Walk, placed: Placed) -> String {
   hashes_of(mut walk, module: placed.module, top: placed.top).1
@@ -2062,14 +2091,15 @@ fn ends_plainly(mut walk: Walk, key: String, mut asking: []String) -> Bool {
   ends
 }
 
-/// What core's primitive of a name is in the logic, for integer operands: the operator, and whether a zero divisor must be ruled out.
+/// What core's primitive of a name is in the logic, for integer operands: the operator, and whether a zero divisor must be ruled out. A name with no type (`Ord..gt`) is of an impl over `FixedWidth`.
 fn integer_operator(_name: String) -> (Operator, Bool)? {
   parts := _name.split(".")
   if parts.len() != 3 {
     return None
   }
   kind := parts[1]
-  if kind != "Int"
+  if kind != ""
+    && kind != "Int"
     && kind != "Signed"
     && kind != "Unsigned"
     && integer_kind(kind) is None {
@@ -2114,7 +2144,8 @@ fn power_operator(
     return None
   }
   kind := parts[1]
-  if kind != "Int"
+  if kind != ""
+    && kind != "Int"
     && kind != "Signed"
     && kind != "Unsigned"
     && integer_kind(kind) is None {

@@ -826,10 +826,15 @@ fn named_sum(mut state: State, written: WrittenExpression) -> Typed? {
   match entry {
     Some(found) => if found.kind == TypeEntry {
       typed := type_node(mut state, written)
-      if flattened_members(
-        world: state.world,
-        declared: typed.type_,
-      ) is Some(_) {
+      not_read_yet: Bool = match typed.type_ {
+        TypeNamed { key, .. } => state.world.types.get(key) == None,
+        _ => false,
+      }
+      if not_read_yet
+        || flattened_members(
+          world: state.world,
+          declared: typed.type_,
+        ) is Some(_) {
         return typed
       }
       report(

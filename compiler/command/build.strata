@@ -31,7 +31,8 @@ use backend.lower.lower_program
 use backend.mir.passes.{pass_names, program_after}
 use backend.mir.text.program_text
 use command.verify.verify_packages
-use verification.proven_checks.standing_verdicts
+use verification.proven_checks.standing_verdicts_in
+use verification.obligation.walk.walk_with_hashes
 use verification.proof_cache.kind_number
 use verification.certificate.{
   Certificate,
@@ -42,7 +43,6 @@ use verification.certificate.{
   evidence_of,
   obligation_of,
 }
-use storage.hashes.definition_hashes
 use bytes.sha256.sha256
 use core.build.definitions_hash
 use storage.store.PackageFiles
@@ -178,7 +178,9 @@ fn certify(
   }
   mut proofs: []CertifiedProof = []
   mut unproven: []Unproven = []
-  for entry in standing_verdicts(packages, files, cap disk) {
+  (hashed, definitions) := walk_with_hashes(packages)
+  mut walk := hashed
+  for entry in standing_verdicts_in(mut walk, files, cap disk) {
     match evidence_of(entry) {
       Some(evidence) => {
         mut proofs.push(
@@ -201,7 +203,7 @@ fn certify(
     compiler_hash: definitions_hash(),
     toolchain: tools,
     checks_invariants,
-    definitions: definition_hashes(packages),
+    definitions,
     proofs,
     unproven,
   }

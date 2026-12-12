@@ -66,6 +66,27 @@ impl Ord for SlotIndex {
   }
 }
 
+/// An index is its own number in a dense table.
+impl Indexed for ValueIndex {
+  fn position(self) -> usize {
+    self.value
+  }
+}
+
+/// An index is its own number in a dense table.
+impl Indexed for BlockIndex {
+  fn position(self) -> usize {
+    self.value
+  }
+}
+
+/// An index is its own number in a dense table.
+impl Indexed for SlotIndex {
+  fn position(self) -> usize {
+    self.value
+  }
+}
+
 pub type ArithmeticOperator =
   | WrappingAdd
   | WrappingSubtract

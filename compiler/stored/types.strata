@@ -40,8 +40,9 @@ use stored.index.{
   name_of,
 }
 use stored.layout.type_definition_parameters
+use stored.identity.{identity_of, same_type}
 use stored.numbers.IntegerKind
-use bytes.sha256.sha256
+use bytes.word_hash.text_hash
 use syntax.bounds.{Bounds, both, bounds_of}
 
 /// A type without the refinements around it.
@@ -64,7 +65,7 @@ fn substituted_all(
 ) -> []Expression {
   mut changed: []Expression = []
   for item in types {
-    mut changed.push(substituted_in(bindings, self_type, type_: item))
+    mut changed.push(substituted_walk(bindings, self_type, type_: item))
   }
   changed
 }
@@ -83,6 +84,64 @@ pub fn substituted(
 
 /// `substituted`, with `Self` replaced by `self_type` wherever the type writes it.
 pub fn substituted_in(
+  bindings: Dict[usize, Expression],
+  self_type, type_: Expression,
+) -> Expression {
+  if changes_in_substitution(type_) {
+    substituted_walk(bindings, self_type, type_)
+  } else {
+    type_
+  }
+}
+
+/// Whether `substituted_walk` gives a type other than itself: it holds a type parameter, `Self` or a refinement where the walk looks.
+fn changes_in_substitution(_type: Expression) -> Bool {
+  match _type.form {
+    Local { .. } => true,
+    SelfType => true,
+    Refinement { .. } => true,
+    TypeApplication { arguments, .. } => any_changes(types: arguments),
+    TupleType { elements } => any_changes(types: elements),
+    SumType { members } => any_changes(types: members),
+    FunctionType { parameters, result } => {
+      for parameter in parameters {
+        if changes_in_substitution(parameter.type_) {
+          return true
+        }
+      }
+      changes_in_substitution(result)
+    },
+    RecordType { fields, .. } => {
+      for field in fields {
+        if changes_in_substitution(field.type_) {
+          return true
+        }
+      }
+      false
+    },
+    _ => false,
+  }
+}
+
+/// Whether `changes_in_substitution` holds of one of the types.
+fn any_changes(types: []Expression) -> Bool {
+  for item in types {
+    if changes_in_substitution(item) {
+      return true
+    }
+  }
+  false
+}
+
+law unchanged_substitution(
+  bindings: Dict[usize, Expression],
+  self_type, type_: Expression,
+)
+  requires !changes_in_substitution(type_)
+  holds substituted_walk(bindings, self_type, type_) == type_
+
+/// `substituted_in` over a type that holds a type parameter, `Self` or a refinement.
+fn substituted_walk(
   bindings: Dict[usize, Expression],
   self_type, type_: Expression,
 ) -> Expression {
@@ -115,7 +174,11 @@ pub fn substituted_in(
         mut changed.push(
           Parameter {
             id: parameter.id,
-            type_: substituted_in(bindings, self_type, type_: parameter.type_),
+            type_: substituted_walk(
+              bindings,
+              self_type,
+              type_: parameter.type_,
+            ),
             mode: parameter.mode,
             default: parameter.default,
           },
@@ -125,7 +188,7 @@ pub fn substituted_in(
         type_: type_.type_,
         form: FunctionType {
           parameters: changed,
-          result: substituted_in(bindings, self_type, type_: result),
+          result: substituted_walk(bindings, self_type, type_: result),
         },
       }
     },
@@ -136,7 +199,7 @@ pub fn substituted_in(
           Field {
             id: field.id,
             public: field.public,
-            type_: substituted_in(bindings, self_type, type_: field.type_),
+            type_: substituted_walk(bindings, self_type, type_: field.type_),
             default: field.default,
           },
         )
@@ -146,7 +209,11 @@ pub fn substituted_in(
         form: RecordType { fields: changed, open },
       }
     },
-    Refinement { base, .. } => substituted_in(bindings, self_type, type_: base),
+    Refinement { base, .. } => substituted_walk(
+      bindings,
+      self_type,
+      type_: base,
+    ),
     _ => type_,
   }
 }
@@ -168,6 +235,10 @@ pub fn type_key(_type: Expression, table: Modules) -> String {
 pub fn type_identity(_type: Expression) -> String {
   type_key_naming(_type, key_name: key -> f"{key.module_id}#{key.id}")
 }
+
+law same_type_is_identity(first, second: Expression)
+  holds same_type(first, second)
+    == (type_identity(first) == type_identity(second))
 
 /// A type as text, each named type written by `key_name`.
 pub fn type_key_naming(_type: Expression, key_name: (Id) -> String) -> String {
@@ -304,7 +375,7 @@ pub fn record_fields(
         Some(entry) => match entry {
           TypeEntry { module, definition, .. } => match definition.form {
             TypeDefinition { value, .. } => {
-              match index.made.get(type_key(type_, table: index.table)) {
+              match index.made.get(identity_of(type_)) {
                 Some(MadeRecord(made)) => {
                   return [RecordField {
                     id: field.id,
@@ -409,7 +480,7 @@ pub fn payload_type(index: Index, type_: Expression, key: Id) -> Expression? {
 
 /// The record or sum type a type function applied in `type_` makes, written out (SPEC.md 6.7): None when it is no such application.
 pub fn made_value(index: Index, type_: Expression) -> Expression? {
-  match index.made.get(type_key(type_, table: index.table))? {
+  match index.made.get(identity_of(type_))? {
     MadeRecord(fields) => Expression {
       type_: None,
       form: RecordType {
@@ -520,7 +591,7 @@ pub fn bind_type_parameters(
     ),
     TypeApplication { generic, arguments } => match actual.form {
       TypeApplication { generic: given, arguments: given_arguments } => {
-        if type_identity(generic) == type_identity(given) {
+        if same_type(first: generic, second: given) {
           mut position: usize = 0
           for argument in arguments {
             match given_arguments.get(position) {
@@ -590,9 +661,25 @@ pub fn bind_type_parameters(
   }
 }
 
+/// Whether a type's head is a key of `refinement_names`.
+fn headed_by_refinement_name(index: Index, type_: Expression) -> Bool {
+  match type_.form {
+    Global { key } => index.refinement_names.contains(key),
+    TypeApplication { generic, .. } => headed_by_refinement_name(
+      index,
+      type_: generic,
+    ),
+    Refinement { base, .. } => headed_by_refinement_name(index, type_: base),
+    _ => false,
+  }
+}
+
 /// A type with the names of refinements at its top replaced by what they refine: `Int` for `Natural`, `List[T]` for a `NonEmpty[T]`. A record or a tuple declared with a `where` is a type of its own and stays.
 pub fn without_names(index: Index, type_: Expression) -> Expression {
   plain := unrefined(type_)
+  if !headed_by_refinement_name(index, type_: plain) {
+    return plain
+  }
   match head_key(plain) {
     Some(key) => match entry_of(index, key) {
       Some(entry) => match entry {
@@ -744,18 +831,12 @@ law slots_of_prefix_stay(kinds, more: []IntegerKind?, position: usize)
   holds pack_slots(kinds + more)[position] == pack_slots(kinds)[position]
 
 /// The id derived from a structural field's or a function type's parameter's
-/// name: the first 4 bytes of the name's SHA-256, the next 4 when those are
+/// name: the first 4 bytes of the name's word hash (`text_hash`), the next 4 when those are
 /// 0, with the top bit set, which no id drawn by counting has; in `STRUCTURAL_MODULE`.
 pub fn structural_id(_name: String) -> Id where it.module_id
   == STRUCTURAL_MODULE
   && it.id >= 2147483648 {
-  mut bytes: []u8 = []
-  mut index: usize = 0
-  while index < _name.byte_len() {
-    mut bytes.push(_name.byte_at(index))
-    index += 1
-  }
-  digest := sha256(bytes)
+  digest := text_hash(_name)
   first := four_bytes(digest, offset: 0)
   chosen := if first == 0 {
     four_bytes(digest, offset: 4)

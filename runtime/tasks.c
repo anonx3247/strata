@@ -256,6 +256,14 @@ static void *new_context(char *top, void (*entry)(void *), void *argument) {
 
 // ---- what there is ----
 
+// core.memory's `Mutex`: the depth word it gives `strata_arena_copy` for a copy made straight into a heap; core.pages'
+// heap word holding the `Mutex`'s cell; the cell's words of its state and its waking sender; the state's poisoned mark.
+#define MUTEX_COPY (-1)
+#define HEAP_MUTEX_CELL 62
+#define MUTEX_STATE 1
+#define MUTEX_SENDER 7
+#define MUTEX_POISONED ((word)1 << 62)
+
 typedef struct Task Task;
 typedef struct Carrier Carrier;
 typedef struct Channel Channel;
@@ -809,7 +817,7 @@ static void carrier_loop(void *given) {
     Now *n = now();
     n->task = task;
     n->heap = task->heap_now;
-    strata_heap = n->heap->pages;
+    strata_heap_set(n->heap->pages);
     n->outside = task->outside;
     __atomic_store_n(&c->current, task, __ATOMIC_RELAXED);
     __atomic_add_fetch(&c->switches, 1, __ATOMIC_RELAXED);
@@ -1104,6 +1112,8 @@ static void stall_note(Carrier *c, int64_t steps);
 void strata_attend(void) {
   Task *me = me_now();
   if (!me) return;
+  // a task holding a `Mutex` (its running heap the `Mutex`'s) neither yields nor stops until it lets go
+  if (strata_heap != now()->heap->pages) return;
   if (cancelled(me)) task_stop(me);
   Carrier *c = me->carrier;
   if (seeded) {
@@ -1363,7 +1373,8 @@ static void shared_count(word value, word change) {
 // `spawn` the value's blocks are shared by the scope instead; anywhere else it is the copy.
 word strata_share(word value, word routine, word release) {
   Now *n = now();
-  if (!n->share_scope || n->copy_frozen) return ((word (*)(word))routine)(value);
+  // a cell captured as it is is one more holder of it, which the task lets go of
+  if (!n->share_scope || n->copy_frozen || (is_block(value) && ((word *)value)[-1] == CELL)) return ((word (*)(word))routine)(value);
   if (n->sharing) {
     ((word (*)(word))routine)(value);
     return value;
@@ -1437,6 +1448,8 @@ static void survey_shared_note(Now *n, word value) {
 // A step of a survey: a block the value holds is counted once, and gone into; it must be counted by the running task, at the depth 0. A static or frozen block is left as it is, as a copy leaves it. A block a scope shares is noted for each word that holds it: the awaiter counts those holders (`handed_join`).
 static word survey_step(Now *n, word value) {
   word *block = (word *)value;
+  // a cell is in the cell heap, not the task's: its holders go with the value
+  if (block[-1] == CELL) return 0;
   if (block[-1] == IMMORTAL && (in_program_image(value) || DEPTH_OF(block[-2]) == 0)) return 0;
   if (IS_SHARED(block[-1])) {
     survey_shared_note(n, value);
@@ -1476,6 +1489,8 @@ static void survey_owned(Now *n, word held) {
 // noted for each word that holds it.
 static word compact_step(Now *n, word value) {
   word *block = (word *)value;
+  // a cell is in the cell heap, not the task's: its holders go with the value
+  if (block[-1] == CELL) return 0;
   if (block[-1] == IMMORTAL && (in_program_image(value) || DEPTH_OF(block[-2]) == 0)) return 0;
   if (IS_SHARED(block[-1])) {
     survey_shared_note(n, value);
@@ -1517,6 +1532,11 @@ word strata_copy_start(word value) {
   if (n->surveying) return survey_step(n, value);
   if (n->compact_to) return compact_step(n, value);
   word *block = (word *)value;
+  // a cell is never copied: a copy is one more holder of it, and a capture the scope shares holds none of its own
+  if (block[-1] == CELL) {
+    if (!n->sharing) __atomic_add_fetch(&block[CELL_HOLDERS], 1, __ATOMIC_SEQ_CST);
+    return 0;
+  }
   // a never-counted block is static or frozen, and not copied, or an arena's (its depth not 0), and copied
   if (block[-1] == IMMORTAL && (in_program_image(value) || (DEPTH_OF(block[-2]) == 0 && !(n->copy_thaw && (block[-2] & FROZEN))))) return 0;
   if (n->sharing) {
@@ -1626,7 +1646,7 @@ static Handed *heap_handed(Heap *heap, Message *message) {
   message->words = message->moved = (size_t)TALLY(heap, LIVE_WORDS);
   message->pages = heap->pages;
   heap->pages = strata_heap_start(heap->pages, 0);
-  if (n->heap == heap) strata_heap = heap->pages;
+  if (n->heap == heap) strata_heap_set(heap->pages);
   return handed;
 }
 
@@ -2336,6 +2356,15 @@ static void task_end(Task *me, int outcome) __attribute__((noreturn));
 static void task_end(Task *me, int outcome) {
   Now *n = now();
   Outside *outside = me->outside;
+  if (strata_heap != n->heap->pages) {
+    // it ended in a heap not its own (core.memory's `heap_switched`): a `Mutex`'s is poisoned, and its waiters, woken by its closed sender, panic
+    word *cell = (word *)((word *)strata_heap)[HEAP_MUTEX_CELL];
+    if (cell) {
+      __atomic_add_fetch(&cell[MUTEX_STATE], MUTEX_POISONED, __ATOMIC_SEQ_CST);
+      end_close((End *)cell[MUTEX_SENDER]);
+    }
+    strata_heap_set(n->heap->pages);
+  }
   // the values held are closed first, the latest first: a close may still send, read or write; its routine lets go of its entry and the count it held
   for (;;) {
     End *latest = NULL;
@@ -2367,7 +2396,7 @@ static void task_end(Task *me, int outcome) {
   while (n->heap != me->heap) {
     Heap *arena = n->heap;
     n->heap = arena->outer;
-    strata_heap = n->heap->pages;
+    strata_heap_set(n->heap->pages);
     heap_end(arena, 0);
     free(arena);
   }
@@ -2583,7 +2612,7 @@ word strata_task_await(word given) {
   Heap *running = n->heap;
   if (task->scope && task->scope->owner == me && task->scope->heap) {
     n->heap = task->scope->heap;
-    strata_heap = n->heap->pages;
+    strata_heap_set(n->heap->pages);
   }
   if (task->outcome == ENDED_WELL) {
     if (task->result.handed && !handed_joinable(n->heap, task->result.handed)) {
@@ -2602,13 +2631,13 @@ word strata_task_await(word given) {
     strata_drop(trace_text);
   } else {
     n->heap = running;
-    strata_heap = n->heap->pages;
+    strata_heap_set(n->heap->pages);
     // a task that was stopped has no value: the task that waited for it is being stopped too
     if (cancelled(me)) task_stop(me);
     fail("`await` of a task that was cancelled");
   }
   n->heap = running;
-  strata_heap = n->heap->pages;
+  strata_heap_set(n->heap->pages);
   task->taken = 1;
   return task->value;
 }
@@ -2849,6 +2878,7 @@ word strata_descriptor_wait(word descriptor, word writing, word until) {
 
 // ---- arenas (10.3) and frozen values (10.4) ----
 
+
 // `size` bytes, or 0 for an arena with no size: an allocation past it panics (10.3).
 word strata_arena_begin(word size) {
   Now *n = now();
@@ -2858,7 +2888,7 @@ word strata_arena_begin(word size) {
   heap_start(arena, n->heap);
   strata_heap_limit(arena->pages, (word)words);
   n->heap = arena;
-  strata_heap = n->heap->pages;
+  strata_heap_set(n->heap->pages);
   return (word)arena;
 }
 
@@ -2866,6 +2896,24 @@ word strata_arena_copy(word given, word value, word copy) {
   Heap *arena = (Heap *)given;
   if (!copy) return value;
   Now *n = now();
+  if (arena->depth == MUTEX_COPY) {
+    // a copy into the heap `arena->pages` directly (core.memory's `Mutex`: its heap, or its locker's): its ends join the running task's
+    Message message = {0};
+    message.pages = arena->pages;
+    Memo memo = {0};
+    Memo *outer_memo = n->copy_memo;
+    Message *outer = n->copy_to;
+    n->copy_memo = &memo;
+    n->copy_to = &message;
+    word root = ((word (*)(word))copy)(value);
+    n->copy_to = outer;
+    n->copy_memo = outer_memo;
+    free(memo.from);
+    free(memo.to);
+    message.pages = 0;
+    message.root = root;
+    return adopt(&message);
+  }
   Memo memo = {0};
   Memo *outer_memo = n->copy_memo;
   n->copy_memo = &memo;
@@ -2875,10 +2923,10 @@ word strata_arena_copy(word given, word value, word copy) {
   free(memo.to);
   Heap *inside = n->heap;
   n->heap = arena->outer;
-  strata_heap = n->heap->pages;
+  strata_heap_set(n->heap->pages);
   word copied = adopt(&message);
   n->heap = inside;
-  strata_heap = n->heap->pages;
+  strata_heap_set(n->heap->pages);
   return copied;
 }
 
@@ -2886,7 +2934,7 @@ word strata_arena_end(word given) {
   Heap *arena = (Heap *)given;
   Now *n = now();
   n->heap = arena->outer;
-  strata_heap = n->heap->pages;
+  strata_heap_set(n->heap->pages);
   // nothing outside points into a sealed arena: its blocks, never counted, go all at once
   heap_end(arena, 0);
   free(arena);

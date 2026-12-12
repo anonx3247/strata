@@ -1,0 +1,8 @@
+//! Freezing an `Atomic`: refused (SPEC.md 10.8).
+
+fn main() {
+  counter: Atomic[s64] = atomic(0)
+  seen: s64 = frozen (counter) {
+    counter.load()
+  }
+}

@@ -13,7 +13,7 @@ Strata is a language for programs that are proven correct where they can be and 
 - **One canonical text, checked as a tree.** Each module is a text file in the one form the printer writes, so it reads the same to everyone and in any tool. `strata` reads it into a typed tree with ids, kept in memory only; `strata fmt` and an editor's save reprint the file canonically, and the pre-commit hook refuses text that isn't (user, 2026-12-08). `strata edit` and `strata rename` check a change before writing it.
 - **Contracts are proven.** Refinements, `requires`, `ensures` and laws are obligations, proven by a ladder (a static pass, then Z3, then a small kernel for written proofs). What is proven runs with no check; what isn't is checked when it runs.
 - **Effects are capabilities.** Files, the network, the console and the clock are values a function is given. A function given none is pure, and tests give mocks.
-- **Values never change.** Memory is counted, never by two threads; tasks are structured and run on one thread each; channels have a duty to close.
+- **Values never change.** Memory is counted, never by two threads at once; tasks are structured and run on one thread each; channels have a duty to close.
 - **C libraries** are read from their headers into typed bindings.
 - **The runtime does as little as possible**: allocation and system calls. Counting is code the compiler emits; nothing is measured or adapted while a program runs.
 
@@ -1156,7 +1156,7 @@ Calls:
 Values made of parts:
 - `Construct` makes a value of a named type from its contents: `Circle { r: 1.0 }` is `Construct { named: <Circle>, value: RecordLiteral { … } }`, and `Some(x)` is `Construct { named: <Some>, value: x }`: a wrapper over one type holds the value itself.
 - An atom is its type's one value, so a use of it is a `Global`: `None`, `true` and `false` are `Global { key: <None> }`, `Global { key: <True> }` and `Global { key: <False> }`.
-- `RecordLiteral` holds the fields given, in the order the type declares them. Each field left out takes its value from `base` when there is one (`T { ...r, f: v }`), and otherwise its default. So a field added to a type later fills every stored literal with no rewrite. With no `Construct` around it, a `RecordLiteral` is a structural record (`{ x: 1, y: 2 }`). In a structural record type, and in a function type, a field or parameter is identified by its name: its key is `{ module: core, id: h }`, where `h` is the first 4 bytes of its name's SHA-256 (the next 4 if those are 0), the same in every module and never among a module's own drawn ids, so `{ x: f64 }` written in two modules is one type. Their names are in the module's `names` table under these ids, like every other name, so a node holds only the id. Two different names with the same derived id can't both be used in one module: `edit` refuses the second, naming both. Two types from different modules whose fields have equal keys are compared by their names too, read from each module's `names`, so a collision across modules never makes two fields one.
+- `RecordLiteral` holds the fields given, in the order the type declares them. Each field left out takes its value from `base` when there is one (`T { ...r, f: v }`), and otherwise its default. So a field added to a type later fills every stored literal with no rewrite. With no `Construct` around it, a `RecordLiteral` is a structural record (`{ x: 1, y: 2 }`). In a structural record type, and in a function type, a field or parameter is identified by its name: its key is `{ module: core, id: h }`, where `h` is the first 4 bytes of its name's hash (section 4.1's 16-byte hash, of the name as a text: its length, then its bytes, eight to a word; the next 4 bytes if those are 0), with the top bit set, the same in every module and never among a module's own drawn ids, so `{ x: f64 }` written in two modules is one type. Their names are in the module's `names` table under these ids, like every other name, so a node holds only the id. Two different names with the same derived id can't both be used in one module: `edit` refuses the second, naming both. Two types from different modules whose fields have equal keys are compared by their names too, read from each module's `names`, so a collision across modules never makes two fields one.
 - `FieldAccess` names the field by key: the field of the record's type.
 - Indexing has no node: `xs[i]` is a call of core's `Index` contract (section 12), `Static { …, written_as: Some(<Index's method>) }`, and the printer writes `xs[i]` from `written_as`. `xs[i] = v` and slices `xs[a..b]` are calls of the same contract. Any type gets `[ ]` by implementing `Index`.
 
@@ -2362,7 +2362,7 @@ race {
 ### 9.6 Values across tasks
 
 - A value given to a task (captured by `spawn`, sent on a channel, or given back by `await`) is copied, or moved when nothing else holds it, or shared when it is frozen (section 10). An `Owned[T]` given with `move` changes owner with no copy (section 10.7, to try).
-- No object is ever counted by two threads, so no count is atomic.
+- No object but an `Atomic`'s or a `Mutex`'s cell is counted by two threads at once, so no other count is atomic: a block of a `Mutex`'s heap is counted by one thread at a time, the one holding its lock (section 10.8).
 - `strata run --copies` reports each copy made at a `spawn`, `send` or `await`, with its size and place.
 - Mutable state between tasks is an actor's, or a `Mutex[T]`'s or an `Atomic[T]`'s (section 10.8). An actor: one task owns the state and serves requests that arrive on a channel, one at a time, so no change is lost. Read-mostly state is published as frozen snapshots (section 10).
 - Within one task, several places that must see each other's changes to one thing hold a `Ref[T]` (section 10.6, built late). It is about references, not concurrency: a `Ref` can't be sent or captured by `spawn`.
@@ -2610,9 +2610,9 @@ How values are held in memory. None of it changes what a program computes (secti
 
 - A value is held in place, at its own size (section 10.2). A value goes to a block on the heap only when it is of a recursive type, above a size limit, a `Ref` or `Shared` value, sent to another task, or captured by a closure that outlives its frame. Each block holds a count of the places holding it, and is freed when the count reaches zero.
 - A block's header is its count only. Its size and flags are in its page's descriptor. An `Owned` block, which is known never to be counted where the program is compiled, will have no header: its page's kind says so. It is built once programs use `Owned` (user, 2026-12-10). Other blocks never counted (a frozen value, a block in an arena, a static block) keep their count word: they flow through generic code, whose every count operation reads it, so dropping it would cost a page lookup on every count operation. Counts move to a 1-byte side array only if measured to be faster (user, 2026-12-10).
-- No block is counted by two threads (section 9): counts are plain, never atomic.
+- No block but a cell (an `Atomic`'s or a `Mutex`'s, section 10.8) is counted by two threads at once (section 9): every other count is plain, never atomic. A block of a `Mutex`'s heap is counted by whichever thread holds the lock, and the lock orders them (user, 2026-12-12). A cell's count word is a mark, `CELL`, and its holders are a word of its own, changed with atomic adds; the count operations' fast path never sees the mark (it is below 0), so other blocks pay nothing for it (user, 2026-12-12).
 - A block whose type holds no counted word is freed by its release routine directly when its count is 1: the routine calls no other routine, so it keeps no depth of releases under way (2026-12-10).
-- A small block is zeroed past its header only (the allocator writes the header): the first two words one by one, longer ones in one fill (2026-12-10).
+- Memory is never zeroed in bulk (user, 2026-12-12): the allocator writes a block's header only, on allocation as on reuse, small or large, and nothing is written on free. A block's other words are stored before they are read: its builder stores every field before anything can read or drop it, and a type that needs words of a known value writes them itself (a hash table its empty slots, a cell its element count and room). `STRATA_POISON=1` writes a word that is no value in each new block's words, so a word read before it is stored shows.
 - A parameter is borrowed by default: a function that only reads it doesn't change its count. The compiler infers which parameters a function keeps.
 - A block held in one place only is changed in place by an update (`mut xs.push(x)`, `p.x = 1`), not copied. The compiler proves "held once" where it can, and tests the count where it can't.
 - **No cycles.** A value only ever holds values made before it, so no block reaches itself, and counting frees everything. `Ref[T]` keeps this at the writes that could break it: a `mutate` may store a strong `Ref` link only where it doesn't make a block reach itself, and a link that would close a loop must be a `Weak[T]` (section 10.6). A `Ref`'s block is freed like any other when its count reaches zero, and first cuts its `Weak` links.
@@ -2727,12 +2727,12 @@ remembered(move held, mut seen)    // given away; `held` is not used after
 - An `Owned[T]` goes only into a type itself declared owned (how it is declared is for the trial to settle). This first rule loosens if a real program needs it.
 - The trial measures the count operations left in hot paths after Perceus, and handing a large buffer between tasks as `Owned`, as `frozen` and as a copy.
 
-### 10.8 `Atomic[T]` and `Mutex[T]` (user, 2026-12-06; to build)
+### 10.8 `Atomic[T]` and `Mutex[T]` (user, 2026-12-06; built 2026-12-12)
 
 The two types that let several tasks change one value. Each is a handle with identity: copies of it, and tasks that capture it, reach one value.
 
 ```strata
-global mut requests: Atomic[u64] = Atomic(0)
+global mut requests: Atomic[u64] = atomic(0)
 global mut session: Mutex[Session]
 
 fn serve(connection: Connection, cap session, cap requests) -> Unit ! ServeError {
@@ -2742,22 +2742,34 @@ fn serve(connection: Connection, cap session, cap requests) -> Unit ! ServeError
 }
 ```
 
-- `Atomic[T]` holds one machine word: `T` is a machine integer, `Bool`, or a distinct type over one. `a.load()`, `a.store(v)`, `a.add(n)`, `a.swap(v)` and `a.compare_swap(old, new)` (giving `Bool`) are each one indivisible instruction; none waits.
-- `Mutex[T]` holds any `T`. `m.lock(mut x -> body)` waits until no other task holds it, runs `body` on the value, and gives `body`'s value; other tasks see the value only as it was before or after a whole body.
-- **No deadlocks.** A `lock` body can't `await`, receive, `select`, `spawn`, lock a `Mutex` (another or its own), call anything that may, or jump out (`return`, `break`, `continue`, `?`). "May lock" is worked out from bodies, as "may write a `Ref`" is (section 10.6). So a task holds at most one lock and never waits while holding it. Two values that must change together are one `Mutex` of a record, or an actor's.
-- **`Ref`s inside a `Mutex`.** `T` may hold `Ref`s (a graph). No `Ref`, and no value holding one, leaves a `lock` body: the checker refuses a body whose value's type holds one, and a body that stores one outside. Their counts are then only changed by the task holding the lock, and the lock orders their writes between tasks.
+- `Atomic[T]` holds one machine word: `T` meets the contract `AtomicWord`, which `Bool`, every machine integer and `usize` meet, and a distinct type over one may. `atomic(v)` makes one. `a.load()`, `a.store(v)`, `a.swap(v)` (giving the value before) and `a.compare_swap(expected:, replacement:)` (giving whether it wrote) are each one indivisible instruction; none waits. `a.add(n)`, for a machine integer, gives the value before and wraps at the type's width: one instruction for a 64-bit type, a compare-and-swap loop for a narrower one, so the word always holds a value of `T` and `compare_swap` compares at `T`'s width.
+- **One ordering.** Every operation is sequentially consistent: all tasks see all `Atomic` operations in one order. No ordering is exposed: it is the one that is simple to reason about and to verify, and on arm64 it costs little beside acquire and release (an `ldar`/`stlr` either way). A weaker ordering is added only if a measured program needs it.
+- `Mutex[T]` holds any `T` a task can send, `Ref`s included. `mutex(v)` makes one. `m.lock(mut x -> body)` waits until no other task holds it, runs `body` on the value, and gives `body`'s value; other tasks see the value only as it was before or after a whole body.
+- **Where the value lives.** A `Mutex`'s value lives in a heap of its own, which no task owns, as a cell lives in the cell heap (user, 2026-12-12). While a task holds the lock, its running heap is the `Mutex`'s (a generic switch of the running heap, `heap_switched`, which the lock uses): what the body makes, and what it stores into the value, is allocated there, so a `lock` copies neither the value in nor out. What the body captures is copied in once, as a message is, and the body's value is copied once into the locking task's heap; a block of the task's heap the body lets go of goes back to it the way any task's block freed by another does. One heap per `Mutex`, of at least one page; sharing one among small `Mutex`es is left for later. The `Mutex`'s heap is not a task's: a survey, a compaction or a task's memory report never counts it, and the cell's last release lets go of the value in it and ends the heap.
+- **How a `Mutex` waits.** The lock is a word of the cell: taking a free lock is one compare-and-swap, letting go of it one more. A task that finds it held tries again a few times (a body is short), then waits parked on a channel of capacity 1 whose two ends the cell holds: counted among the waiting tasks, its carrier running other tasks, cancellable, and seen by the deadlock report (section 9.7). Letting go of the lock with tasks waiting wakes one (one at a time, so the channel never holds more than one message), which tries again: a task that never waited may take the lock first. While a task holds the lock it neither yields nor stops at a poll.
+- **A panic in a body poisons the `Mutex`.** A task that ends holding a lock (its running heap is a `Mutex`'s) marks the lock poisoned and closes the waking channel's sender, so every task waiting on the `Mutex`, and every `lock` after, panics instead of waiting forever. Only a supervised task's panic leaves tasks to see this (user's rule: a panic doesn't deadlock waiters, 2026-12-12).
+- **No deadlocks.** A `lock` body can't `await`, receive, `select`, `spawn`, lock a `Mutex` (another or its own), call anything that may, open an arena (its heap would take the `Mutex`'s place), or jump out (`return`, `break`, `continue`, `?`). "May lock" is worked out from bodies, as "may write a `Ref`" is (section 10.6). So a task holds at most one lock and never waits while holding it. Two values that must change together are one `Mutex` of a record, or an actor's.
+- **`Ref`s inside a `Mutex`.** `T` may hold `Ref`s (a graph): they live in the `Mutex`'s heap, and a `Mutex` holding one crosses tasks as any `Mutex` does. No `Ref`, and no value holding one, leaves a `lock` body: the checker refuses a body whose value's type holds one, and a body that stores one outside. Their counts are then only changed by the task holding the lock, and the lock orders their writes between tasks.
 - **Crossing tasks.** An `Atomic` or a `Mutex` may be captured by a `spawn`, sent, and given back by `await`; a capture is shared by the scope (section 10.5). A `global mut` whose type is neither is reached only by the task running `main` (or frozen, section 10.4).
 - **Verification.** A `lock` body must give back a valid `T`, refinement included, as `mutate` must. A `load` is a value of `T`, with nothing known of it after the instruction.
-- Neither has `==` or a hash; `same(a, b)` compares handles.
+- Neither has `==` or a hash; `same(a, b)` compares handles (`same` takes any `Handle`: `Ref`, `Atomic`, `Mutex`).
+- **How they are held.** A handle points to a cell: a block of the region's cell heap, a heap of no task, so a cell outlives the task that made it and any task's heap may end while others hold it. Making a cell takes the cell heap's lock; any task frees one onto its page's list of blocks freed by others. A cell's count word is the mark `CELL`: its holders are counted in a word of the cell with atomic adds, by whichever thread holds it, and it is freed by the release that takes them to 0. A cell is never copied: a copy of a value for another task (`spawn`, `send`, `await`) holds the same cell once more, a capture the scope shares holds it through the scope, and a task's heap handed to its awaiter leaves its cells where they are. `strata run`'s memory report counts live cells with the task heaps' blocks.
+- **Not frozen, not made in an arena.** A value holding an `Atomic` or a `Mutex` can't be frozen, and an arena body can't make one: neither region is counted, so the cell's holder would never be let go of. The checker refuses freezing a value whose type holds one, an arena input or value whose type holds one, and an arena body that calls `atomic` or `mutex` itself (one made through another function is not seen).
 
 ### 10.9 Laws
 
 Sketched, about running programs, proven against section 7's model with this section's memory.
 
 ```strata
-// no block is counted by two threads
+// at most one thread at a time counts a block that is no cell (an Atomic's or a Mutex's):
+// a block of a Mutex's heap only the thread holding its lock, any other one thread
 law blocks_one_counter(run: Run, b: Block, at: Time, later: Time)
-  holds counting_thread(run, b, at) == counting_thread(run, b, later)
+  requires !is_cell(run, b)
+  holds if mutex_of(run, b) == 0 {
+    counting_thread(run, b, at) == counting_thread(run, b, later)
+  } else {
+    holds_lock(run, counting_thread(run, b, at), MutexLock(mutex_of(run, b)), at)
+  }
 
 // a block in use is never freed
 law no_dangling(run: Run, b: Block, at: Time)

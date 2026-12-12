@@ -32,6 +32,7 @@ use syntax.tree.{
   Construct,
   RecordLiteral,
   Tuple,
+  Return,
   ListLiteral,
   FieldAccess,
   TupleElement,
@@ -136,6 +137,7 @@ use verification.kernel.names.{
   ForAll,
   FunctionOf,
   MatchOn,
+  MemberCase,
   NamedArm,
   Library,
   ProofError,
@@ -220,10 +222,25 @@ type Frame = {
   /// The binders of fields held as a container of their own type's group: the function that gives the library's container.
   outward: Dict[Int, String],
   again: Dict[Int, String],
+  /// The binders of fields held as a list of their own type's group in a function that calls itself: the hypothesis that gives the function's value for each element, as a list.
+  each: Dict[Int, String],
+  /// The element binder of a comprehension over such a field, and that field's hypothesis.
+  each_item: (Int, String)?,
+  /// The item binder of a loop over such a field, run over the function's values for its elements, and the name of each value.
+  each_element: (Int, String)?,
+  /// In a function that calls itself: its parameters other than the matched one, as names, and its result's type.
+  own_others: []NamedTerm,
+  own_result: NamedTerm?,
+  /// In a loop whose body may `return`: the function's result type. A `return v` there sets `loop.returned` to `Some(v)`, and the rest of the loop is skipped.
+  loop_returns: NamedTerm?,
   own: String,
   subject: usize?,
   it_name: String,
   self_name: String,
+  /// `Self` as a type applied to others, in a method of an impl for a collection held with no definition.
+  self_applied: NamedTerm?,
+  /// Whether the expression read now is in the function's last place, where a `return` gives the function's value.
+  may_return: Bool,
 }
 
 fn unsupported(_what: String) -> ProofError {
@@ -243,10 +260,18 @@ fn frame_of(module: Module, path: ModulePath, definition: Id) -> Frame {
     binders: Dict {},
     outward: Dict {},
     again: Dict {},
+    each: Dict {},
+    each_item: None,
+    each_element: None,
+    own_others: [],
+    own_result: None,
+    loop_returns: None,
     own: "",
     subject: None,
     it_name: "it",
     self_name: "Self",
+    self_applied: None,
+    may_return: false,
   }
 }
 
@@ -571,11 +596,23 @@ fn named_type_made(mut t: Translator, key: Id) -> NamedTerm ! ProofError {
         for position in 0..family.1 {
           statement = implies(condition: Name("Type"), conclusion: statement)
         }
-        library := with_declaration(
-          library: t.library,
-          name: opaque,
-          statement,
-        )!
+        library := if family.0 == "Dict" {
+          option := option_name(mut t)!
+          with_definition(
+            library: t.library,
+            name: opaque,
+            statement,
+            value: function_of(
+              binders: [("key", Name("Type")), ("value", Name("Type"))],
+              body: implies(
+                condition: Name("key"),
+                conclusion: call(function: option, arguments: [Name("value")]),
+              ),
+            ),
+          )!
+        } else {
+          with_declaration(library: t.library, name: opaque, statement)!
+        }
         t.library = library
         mut t.types.insert(
           key: opaque,
@@ -1261,7 +1298,7 @@ fn type_term(
       Applied { function: head, arguments: resolved }
     },
     Local { binder } => Name(bound_name(frame, binder: binder.to_int())),
-    SelfType => Name(frame.self_name),
+    SelfType => frame.self_applied or Ok(Name(frame.self_name)),
     Refinement { base, .. } => type_term(mut t, frame, type_: base),
     FunctionType { parameters, result } => {
       mut built := type_term(mut t, frame, type_: result)!
@@ -1328,7 +1365,7 @@ fn tuple_info(mut t: Translator, count: Int) -> TypeInfo ! ProofError {
   info
 }
 
-/// The `Bool`-valued `==` of a type: the integers' own, or a function taken on the word of the oracle `structural equality` (SPEC.md 8.6), which decides equality and is named in the basis of every theorem that uses it. Refused for a type whose `==` is not core's structural one.
+/// The `Bool`-valued `==` of a type: the integers' and the booleans' own, or a function taken on the word of the oracle `structural equality` (SPEC.md 8.6), which decides equality and is named in the basis of every theorem that uses it. Refused for a type whose `==` is not core's structural one.
 fn same_at(
   mut t: Translator,
   frame: Frame,
@@ -1337,6 +1374,9 @@ fn same_at(
   carrier := type_term(mut t, frame, type_)!
   if carrier == Name("Integer") {
     return Name("Integer.same_value")
+  }
+  if carrier == Name("Bool") {
+    return Name("Bool.same")
   }
   text := term_text(carrier) or {
     return unsupported("`==` as a value on this type")
@@ -1401,6 +1441,34 @@ fn same_at(
   Name(name)
 }
 
+/// The `Bool`-valued `<` of strings: a function taken on the word of the oracle `string order`, about which nothing else is known. Refused for any other type.
+fn less_at(
+  mut t: Translator,
+  frame: Frame,
+  type_: Expression,
+) -> NamedTerm ! ProofError {
+  carrier := type_term(mut t, frame, type_)!
+  if carrier != Name("String") {
+    return unsupported(
+      "`<` as a value on a type other than the integers and strings",
+    )
+  }
+  name := "String.less"
+  if t.library.table.get(name) is Some(_) {
+    return Name(name)
+  }
+  t.library = with_admitted(
+    library: t.library,
+    oracle: "string order",
+    name,
+    statement: implies(
+      condition: carrier,
+      conclusion: implies(condition: carrier, conclusion: Name("Bool")),
+    ),
+  )!
+  Name(name)
+}
+
 /// A type's kernel term as text, when it is a name or a name applied to such types.
 fn term_text(_term: NamedTerm) -> String? {
   match _term {
@@ -1419,9 +1487,17 @@ fn term_text(_term: NamedTerm) -> String? {
   }
 }
 
-/// The rewrites every `simplify` knows: each `Bool`-valued equality of a value with itself is `true`.
+/// The rewrites every `simplify` knows: each `Bool`-valued equality of a value with itself is `true`; `!!x` is `x`; `x || true`, `x || false`, `x && true` and `x && false` are what they give.
 fn known_rewrites(_t: Translator) -> []NamedTerm {
-  mut found: []NamedTerm = [Name("Integer.same_value_reflexive")]
+  mut found: []NamedTerm = [
+    Name("Integer.same_value_reflexive"),
+    Name("Bool.not_not"),
+    Name("Bool.same_reflexive"),
+    Name("Bool.or_true"),
+    Name("Bool.or_false"),
+    Name("Bool.and_true"),
+    Name("Bool.and_false"),
+  ]
   for name in _t.sames.values() {
     mut found.push(Name(f"{name}_reflexive"))
   }
@@ -1634,9 +1710,20 @@ fn value(
   e: Expression,
 ) -> NamedTerm ! ProofError {
   end := f.next + size(ExpressionNode(e)).to_int()
+  was := f.may_return
+  f.may_return = was && is_tail_form(e)
   result := value_inside(mut t, mut f, e)
+  f.may_return = was
   f.next = end
   result
+}
+
+/// Whether an expression in a function's last place passes that place on to a part: a block's result, a branch, an arm, a `return`'s value.
+fn is_tail_form(_expression: Expression) -> Bool {
+  match _expression.form {
+    Block { .. } | If { .. } | Match { .. } | Return { .. } => true,
+    _ => false,
+  }
 }
 
 fn values(
@@ -1711,6 +1798,13 @@ fn operation(
       )
     }
   }
+  if (operator == "lt" || operator == "gt") && operands.len() == 2 {
+    less := less_at(mut t, frame: f, type_: first or arguments[0].value)!
+    if operator == "lt" {
+      return Applied { function: less, arguments: operands }
+    }
+    return Applied { function: less, arguments: [operands[1], operands[0]] }
+  }
   if operator == "eq" && operands.len() == 2 {
     same := same_at(mut t, frame: f, type_: first or arguments[0].value)!
     return Applied { function: same, arguments: operands }
@@ -1732,8 +1826,9 @@ fn flat_match(
 ) -> NamedTerm ! ProofError {
   info := type_info(mut t, frame: f, type_: subject.type_)!
   items := type_arguments(mut t, frame: f, type_: subject.type_)!
-  translated := arms_of(mut t, mut f, info, arms, others: [])!
+  translated := arms_of(mut t, mut f, info, arms, others: [], mode: ArmValue)!
   MatchOn {
+    others: [],
     inductive: info.name,
     parameters: items,
     motive: function_of(binders: [("_", domain)], body: result),
@@ -1744,7 +1839,7 @@ fn flat_match(
 
 /// The name of core's list method a key is, among those the library has a model of, or "".
 fn list_method(t: Translator, key: Id) -> String {
-  for name in ["get", "map", "all", "any", "contains"] {
+  for name in ["get", "map", "all", "any", "contains", "filter"] {
     if Some(key)
       == core_key(index: t.index, module: "collections", name: f"List.{name}") {
       return name
@@ -1753,7 +1848,7 @@ fn list_method(t: Translator, key: Id) -> String {
   ""
 }
 
-/// A call of one of core's list methods, as its model: `map`, `all` and `any` the library's, `contains` an `any` with the items' equality, `get` by recursion on the list with the index counted down.
+/// A call of one of core's list methods, as its model: `map`, `all`, `any` and `filter` the library's, `contains` an `any` with the items' equality, `get` by recursion on the list with the index counted down.
 fn list_call(
   mut t: Translator,
   mut f: Frame,
@@ -1761,6 +1856,24 @@ fn list_call(
   arguments: []Argument,
   type_: Expression?,
 ) -> NamedTerm ! ProofError {
+  if method == "map" && arguments.len() == 2 {
+    each := match unmoved(arguments[0].value).form {
+      Local { binder } => f.each.get(binder.to_int()),
+      _ => None,
+    }
+    match (each, arguments[1].value.form) {
+      (Some(hypothesis), Lambda { parameters, body }) => if parameters.len()
+        == 1 {
+        _ := value(mut t, mut f, e: arguments[0].value)!
+        index := f.next + size(ParameterNode(parameters[0])).to_int() - 1
+        name := parameter_name(frame: f, parameter: parameters[0], index)
+        mut f.binders.insert(key: index, value: name)
+        f.next = index + 1
+        return each_value(mut t, mut f, item: index, hypothesis, element: body)
+      },
+      _ => {},
+    }
+  }
   listed := arguments[0].value.type_
   items := type_arguments(mut t, frame: f, type_: listed)!
   operands := values(mut t, mut f, arguments)!
@@ -1797,6 +1910,7 @@ fn list_call(
     nothing := call(function: missing.name, arguments: into_items)
     return Applied {
       function: MatchOn {
+        others: [],
         inductive: from.name,
         parameters: items,
         motive: function_of(
@@ -1852,7 +1966,8 @@ fn list_call(
     into_items := type_arguments(mut t, frame: f, type_)!
     return call(function: "List.map", arguments: items + into_items + operands)
   }
-  if (method == "all" || method == "any") && operands.len() == 2 {
+  if (method == "all" || method == "any" || method == "filter")
+    && operands.len() == 2 {
     return call(function: f"List.{method}", arguments: items + operands)
   }
   if method == "contains" && operands.len() == 2 && items.len() == 1 {
@@ -1984,7 +2099,7 @@ fn value_inside(
           && f.subject is Some {
           operands := values(mut t, mut f, arguments)!
           if subject < arguments.len() {
-            match arguments[subject].value.form {
+            match unmoved(arguments[subject].value).form {
               Local { binder } => match f.again.get(binder.to_int()) {
                 Some(hypothesis) => {
                   mut others: []NamedTerm = []
@@ -1996,6 +2111,49 @@ fn value_inside(
                   return Applied {
                     function: Name(hypothesis),
                     arguments: others,
+                  }
+                },
+                None => match f.each_element {
+                  Some(element) => if element.0 == binder.to_int() {
+                    mut others: []NamedTerm = []
+                    for position in 0..operands.len() {
+                      if position != subject {
+                        mut others.push(operands[position])
+                      }
+                    }
+                    if others != f.own_others {
+                      return unsupported(
+                        "a recursive call over a field's elements in a loop with other arguments than the function's own",
+                      )
+                    }
+                    return Name(element.1)
+                  },
+                  None => {},
+                },
+              },
+              _ => {},
+            }
+            match unmoved(arguments[subject].value).form {
+              Local { binder } => match f.each_item {
+                Some(item) => if item.0 == binder.to_int() {
+                  mut others: []NamedTerm = []
+                  for position in 0..operands.len() {
+                    if position != subject {
+                      if mentions(
+                        operands[position],
+                        name: bound_name(frame: f, binder: item.0),
+                      ) {
+                        return unsupported(
+                          "a recursive call over a field's elements whose other arguments read the element",
+                        )
+                      }
+                      mut others.push(operands[position])
+                    }
+                  }
+                  return if others.len() == 0 {
+                    Name(item.1)
+                  } else {
+                    Applied { function: Name(item.1), arguments: others }
                   }
                 },
                 None => {},
@@ -2122,6 +2280,7 @@ fn value_inside(
                 }
               }
               return MatchOn {
+                others: [],
                 inductive: info.name,
                 parameters: items,
                 motive: function_of(binders: [("_", domain)], body: domain),
@@ -2216,6 +2375,7 @@ fn value_inside(
             value: function_of(
               binders: [("projected", domain)],
               body: MatchOn {
+                others: [],
                 inductive: info.name,
                 parameters: [],
                 motive: function_of(binders: [("_", domain)], body: result),
@@ -2230,6 +2390,7 @@ fn value_inside(
         return call(function: projection, arguments: [subject])
       }
       MatchOn {
+        others: [],
         inductive: info.name,
         parameters: items,
         motive: function_of(binders: [("_", domain)], body: result),
@@ -2237,15 +2398,18 @@ fn value_inside(
         arms,
       }
     },
-    Block { statements, result } => {
-      entries := entries_of(mut t, mut f, statements, result)!
-      inner := value(mut t, mut f, e: result)!
-      whole: NamedTerm = if entries.any(entry -> entry.parts is Some(_)) {
-        type_term(mut t, frame: f, type_: e.type_ or result)!
-      } else {
-        Name("True")
+    Block { statements, result } => block_value(
+      mut t,
+      mut f,
+      statements,
+      result,
+      type_: e.type_ or result,
+    ),
+    Return { value: given } => {
+      if !f.may_return {
+        return unsupported("a `return` other than in a guard of a block")
       }
-      wrapped(entries, inner, whole)
+      value(mut t, mut f, e: given)
     },
     If { condition, then, otherwise } => {
       tested := value(mut t, mut f, e: condition)!
@@ -2253,6 +2417,7 @@ fn value_inside(
       second := value(mut t, mut f, e: otherwise)!
       result := type_term(mut t, frame: f, type_: e.type_ or e)!
       MatchOn {
+        others: [],
         inductive: "Bool",
         parameters: [],
         motive: function_of(binders: [("_", Name("Bool"))], body: result),
@@ -2360,6 +2525,7 @@ fn value_inside(
         mut names.push(f"field{position}")
       }
       MatchOn {
+        others: [],
         inductive: info.name,
         parameters: items,
         motive: function_of(binders: [("_", domain)], body: result),
@@ -2387,6 +2553,7 @@ fn wrapped(entries: []Entry, inner, whole: NamedTerm) -> NamedTerm {
     entry := entries[place]
     inner_ = match entry.parts {
       Some(parts) => MatchOn {
+        others: [],
         inductive: parts.0.name,
         parameters: parts.1,
         motive: function_of(binders: [("_", entry.domain)], body: whole),
@@ -2405,6 +2572,305 @@ fn wrapped(entries: []Entry, inner, whole: NamedTerm) -> NamedTerm {
     place -= 1
   }
   inner_
+}
+
+/// A block's statements and result as one value. A guard, `if c { …; return x }` with no `else`, makes the statements after it the `else` of the guard.
+fn block_value(
+  mut t: Translator,
+  mut f: Frame,
+  statements: []Statement,
+  result, type_: Expression,
+) -> NamedTerm ! ProofError {
+  mut guard: usize? = None
+  for position in 0..statements.len() {
+    if guard is None && is_guard(statements[position]) {
+      guard = Some(position)
+    }
+  }
+  if !f.may_return {
+    guard = None
+  }
+  mut returning: usize? = None
+  for position in 0..statements.len() {
+    if returning is None && (guard or statements.len()) > position {
+      if holds_return(node: StatementNode(statements[position])) {
+        match statements[position] {
+          For { .. } => {
+            returning = Some(position)
+          },
+          Bind { .. } => {
+            returning = Some(position)
+          },
+          _ => {},
+        }
+      }
+    }
+  }
+  if f.may_return && returning is Some(place) {
+    return match statements[place] {
+      Bind { pattern, value: given } => returning_bind_value(
+        mut t,
+        mut f,
+        statements,
+        place,
+        pattern,
+        given,
+        result,
+        type_,
+      ),
+      _ => returning_loop_value(mut t, mut f, statements, place, result, type_),
+    }
+  }
+  match guard {
+    Some(place) => {
+      before := statements.slice(from: 0, to: place)
+      outer := f.may_return
+      f.may_return = false
+      attempt_before := entries_of(mut t, mut f, statements: before, result)
+      f.may_return = outer
+      entries := attempt_before!
+      start := f.next
+      guarded := match statements[place] {
+        Evaluate { value: tested } => tested,
+        _ => {
+          return unsupported("a guard that is no `if`")
+        },
+      }
+      was := f.may_return
+      f.may_return = true
+      attempt := value(mut t, mut f, e: guarded)
+      f.may_return = was
+      read := attempt!
+      f.next = start + size(StatementNode(statements[place])).to_int()
+      rest := block_value(
+        mut t,
+        mut f,
+        statements: statements.slice(from: place + 1, to: statements.len()),
+        result,
+        type_,
+      )!
+      inner := match read {
+        MatchOn { others, inductive, parameters, subject, arms, .. } => {
+          if arms.len() != 2 {
+            return unsupported("a guard that is no `if`")
+          }
+          MatchOn {
+            others,
+            inductive,
+            parameters,
+            motive: function_of(
+              binders: [("_", Name("Bool"))],
+              body: type_term(mut t, frame: f, type_)!,
+            ),
+            subject,
+            arms: [arms[0], NamedArm { names: arms[1].names, body: rest }],
+          }
+        },
+        _ => {
+          return unsupported("a guard that is no `if`")
+        },
+      }
+      whole: NamedTerm = if entries.any(entry -> entry.parts is Some(_)) {
+        type_term(mut t, frame: f, type_)!
+      } else {
+        Name("True")
+      }
+      wrapped(entries, inner, whole)
+    },
+    None => {
+      was := f.may_return
+      f.may_return = false
+      attempt := entries_of(mut t, mut f, statements, result)
+      f.may_return = was
+      entries := attempt!
+      inner := value(mut t, mut f, e: result)!
+      whole: NamedTerm = if entries.any(entry -> entry.parts is Some(_)) {
+        type_term(mut t, frame: f, type_)!
+      } else {
+        Name("True")
+      }
+      wrapped(entries, inner, whole)
+    },
+  }
+}
+
+/// A block whose statement `place` is a loop that may `return`: the loop runs with `loop.returned` (first `None`), and the block's value is the returned value when set, else the rest of the block.
+fn returning_loop_value(
+  mut t: Translator,
+  mut f: Frame,
+  statements: []Statement,
+  place: usize,
+  result, type_: Expression,
+) -> NamedTerm ! ProofError {
+  outer := f.may_return
+  f.may_return = false
+  attempt_before := entries_of(
+    mut t,
+    mut f,
+    statements: statements.slice(from: 0, to: place),
+    result,
+  )
+  f.may_return = outer
+  mut entries := attempt_before!
+  returned := type_term(mut t, frame: f, type_)!
+  option := option_parts(mut t)!
+  mut entries.push(
+    Entry {
+      name: "loop.returned",
+      domain: call(function: option.0, arguments: [returned]),
+      term: call(function: option.2, arguments: [returned]),
+      parts: None,
+    },
+  )
+  outer_returns := f.loop_returns
+  f.may_return = false
+  f.loop_returns = Some(returned)
+  attempt_loop := entries_of(
+    mut t,
+    mut f,
+    statements: statements.slice(from: place, to: place + 1),
+    result,
+  )
+  f.loop_returns = outer_returns
+  f.may_return = outer
+  entries += attempt_loop!
+  rest := block_value(
+    mut t,
+    mut f,
+    statements: statements.slice(from: place + 1, to: statements.len()),
+    result,
+    type_,
+  )!
+  inner := option_match(
+    option,
+    held: returned,
+    subject: Name("loop.returned"),
+    result: returned,
+    some: NamedArm { names: ["loop.value"], body: Name("loop.value") },
+    none: NamedArm { names: [], body: rest },
+  )
+  wrapped(entries, inner, whole: returned)
+}
+
+/// A block whose statement `place` binds a name to a match with arms that `return` (as `x := e?`): the match's other arms give their value to the rest of the block, as a function of the name.
+fn returning_bind_value(
+  mut t: Translator,
+  mut f: Frame,
+  statements: []Statement,
+  place: usize,
+  pattern: Pattern,
+  given, result, type_: Expression,
+) -> NamedTerm ! ProofError {
+  match pattern.form {
+    Binding { .. } => {},
+    _ => {
+      return unsupported("a binding of a pattern to a value that may `return`")
+    },
+  }
+  outer := f.may_return
+  f.may_return = false
+  attempt_before := entries_of(
+    mut t,
+    mut f,
+    statements: statements.slice(from: 0, to: place),
+    result,
+  )
+  f.may_return = outer
+  entries := attempt_before!
+  start := f.next
+  end := start + size(StatementNode(statements[place])).to_int()
+  name := local_name(frame: f, index: start)
+  mut f.binders.insert(key: start, value: name)
+  domain := type_term(
+    mut t,
+    frame: f,
+    type_: pattern.type_ or { given.type_ or given },
+  )!
+  returned := type_term(mut t, frame: f, type_)!
+  f.next = end
+  rest_value := block_value(
+    mut t,
+    mut f,
+    statements: statements.slice(from: place + 1, to: statements.len()),
+    result,
+    type_,
+  )!
+  after := f.next
+  rest := function_of(binders: [(name, domain)], body: rest_value)
+  f.next = start + 1
+  inner := match given.form {
+    Match { subject, name: named, arms } => {
+      if named is Some(_) {
+        return unsupported("a named match")
+      }
+      matched := value(mut t, mut f, e: subject)!
+      matched_type := type_term(
+        mut t,
+        frame: f,
+        type_: subject.type_ or subject,
+      )!
+      info := type_info(mut t, frame: f, type_: subject.type_)!
+      items := type_arguments(mut t, frame: f, type_: subject.type_)!
+      read := arms_of(
+        mut t,
+        mut f,
+        info,
+        arms,
+        others: [],
+        mode: ArmContinue { rest },
+      )!
+      MatchOn {
+        others: [],
+        inductive: info.name,
+        parameters: items,
+        motive: function_of(binders: [("_", matched_type)], body: returned),
+        subject: matched,
+        arms: read,
+      }
+    },
+    _ => {
+      return unsupported(
+        "a binding to a value that may `return` other than a match",
+      )
+    },
+  }
+  f.next = after
+  whole: NamedTerm = if entries.any(entry -> entry.parts is Some(_)) {
+    returned
+  } else {
+    Name("True")
+  }
+  wrapped(entries, inner, whole)
+}
+
+/// Whether a statement is a guard: `if c { …; return x }` with no `else`.
+fn is_guard(_statement: Statement) -> Bool {
+  match _statement {
+    Evaluate { value: tested } => match tested.form {
+      If { then, otherwise, .. } => ends_in_return(then)
+        && is_nothing(otherwise),
+      _ => false,
+    },
+    _ => false,
+  }
+}
+
+/// Whether an expression ends in a `return`, alone or as a block's result.
+fn ends_in_return(_expression: Expression) -> Bool {
+  match _expression.form {
+    Return { .. } => true,
+    Block { result, .. } => ends_in_return(result),
+    _ => false,
+  }
+}
+
+/// Whether an expression is the empty tuple or a block with nothing in it.
+fn is_nothing(_expression: Expression) -> Bool {
+  match _expression.form {
+    Tuple { elements } => elements.len() == 0,
+    Block { statements, result } => statements.len() == 0 && is_nothing(result),
+    _ => false,
+  }
 }
 
 /// A variable a statement changes: its binder's node, its name and its type.
@@ -2471,6 +2937,12 @@ fn changed_by(
     If { then, otherwise, .. } => {
       changed_by(mut t, f, e: then, before, mut found)!
       changed_by(mut t, f, e: otherwise, before, mut found)
+    },
+    Match { arms, .. } => {
+      for arm in arms {
+        changed_by(mut t, f, e: arm.body, before, mut found)!
+      }
+      ()
     },
     Call { target, arguments } => match target {
       Static { definition, .. } => {
@@ -2640,6 +3112,7 @@ fn effect_inside(
       mut changed: []Changed = []
       changed_by(mut t, f, e: then, before: start, found: mut changed)!
       changed_by(mut t, f, e: otherwise, before: start, found: mut changed)!
+      with_returned(mut t, f, mut changed)!
       tested := value(mut t, mut f, e: condition)!
       first := after_block(mut t, mut f, body: then, changed)!
       second := after_block(mut t, mut f, body: otherwise, changed)!
@@ -2648,6 +3121,7 @@ fn effect_inside(
         mut t,
         changed,
         term: MatchOn {
+          others: [],
           inductive: "Bool",
           parameters: [],
           motive: function_of(binders: [("_", Name("Bool"))], body: state.1),
@@ -2659,10 +3133,150 @@ fn effect_inside(
         },
       )
     },
+    Match { subject, name, arms } => {
+      if name is Some(_) {
+        return unsupported("a named match")
+      }
+      mut changed: []Changed = []
+      for arm in arms {
+        changed_by(mut t, f, e: arm.body, before: start, found: mut changed)!
+      }
+      with_returned(mut t, f, mut changed)!
+      matched := value(mut t, mut f, e: subject)!
+      domain := type_term(mut t, frame: f, type_: subject.type_ or subject)!
+      info := type_info(mut t, frame: f, type_: subject.type_)!
+      items := type_arguments(mut t, frame: f, type_: subject.type_)!
+      read := arms_of(
+        mut t,
+        mut f,
+        info,
+        arms,
+        others: [],
+        mode: ArmEffect { changed },
+      )!
+      state := together(mut t, changed)!
+      rebound(
+        mut t,
+        changed,
+        term: MatchOn {
+          others: [],
+          inductive: info.name,
+          parameters: items,
+          motive: function_of(binders: [("_", domain)], body: state.1),
+          subject: matched,
+          arms: read,
+        },
+      )
+    },
+    Return { value: given } => {
+      returned := f.loop_returns or {
+        return unsupported(
+          "a `return` inside a loop out of a function's last place",
+        )
+      }
+      option := option_parts(mut t)!
+      term := value(mut t, mut f, e: given)!
+      Ok(
+        [
+          Entry {
+            name: "loop.returned",
+            domain: call(function: option.0, arguments: [returned]),
+            term: call(function: option.1, arguments: [returned, term]),
+            parts: None,
+          },
+        ],
+      )
+    },
     _ => unsupported(
       "a statement other than a binding, an assignment, a push, an `if` or a `for` over a list, in a function's body,",
     ),
   }
+}
+
+/// `changed` with `loop.returned` when a `return` inside the loop read now may set it.
+fn with_returned(
+  mut t: Translator,
+  f: Frame,
+  mut changed: []Changed,
+) -> () ! ProofError {
+  match f.loop_returns {
+    Some(returned) => {
+      if !changed.any(one -> one.name == "loop.returned") {
+        option := option_parts(mut t)!
+        mut changed.push(
+          Changed {
+            binder: -1,
+            name: "loop.returned",
+            domain: call(function: option.0, arguments: [returned]),
+          },
+        )
+      }
+      ()
+    },
+    None => (),
+  }
+}
+
+/// Core's `Option` in the library: its name, its `Some` and its `None`, and whether `Some` comes first among its constructors.
+fn option_parts(
+  mut t: Translator,
+) -> (String, String, String, Bool) ! ProofError {
+  name := option_name(mut t)!
+  option_key := core_key(index: t.index, module: "types", name: "Option") or {
+    return unsupported("an option with no `Option` in core")
+  }
+  info := t.types.get(key_text(option_key, table: t.index.table)) or {
+    return unsupported("an option whose type is not made")
+  }
+  mut some := ""
+  mut none := ""
+  for made in info.constructors {
+    if made.fields.len() == 1 {
+      some = made.name
+    } else {
+      none = made.name
+    }
+  }
+  first_is_some := info.constructors.len() > 0
+    && info.constructors[0].fields.len() == 1
+  (name, some, none, first_is_some)
+}
+
+/// A match on an option in the order of its constructors.
+fn option_match(
+  option: (String, String, String, Bool),
+  held, subject, result: NamedTerm,
+  some, none: NamedArm,
+) -> NamedTerm {
+  MatchOn {
+    others: [],
+    inductive: option.0,
+    parameters: [held],
+    motive: function_of(
+      binders: [("_", call(function: option.0, arguments: [held]))],
+      body: result,
+    ),
+    subject,
+    arms: if option.3 {
+      [some, none]
+    } else {
+      [none, some]
+    },
+  }
+}
+
+/// Whether a node holds a `return`.
+fn holds_return(node: Node) -> Bool {
+  match node {
+    ExpressionNode(expression) => match expression.form {
+      Return { .. } => {
+        return true
+      },
+      _ => {},
+    },
+    _ => {},
+  }
+  children(node).any(child -> holds_return(node: child))
 }
 
 /// A `for` over a list as a fold: the variables its body changes, together, start at their values and take each item in turn.
@@ -2681,21 +3295,62 @@ fn fold_of(
   }
   mut changed: []Changed = []
   changed_by(mut t, f, e: body, before: start, found: mut changed)!
+  with_returned(mut t, f, mut changed)!
   item := local_name(frame: f, index: start)
   mut f.binders.insert(key: start, value: item)
   f.next = start + 1
-  items := value(mut t, mut f, e: iterable)!
-  from := type_info(mut t, frame: f, type_: iterable.type_)!
-  if from.constructors.len() != 2 {
-    return unsupported("a `for` over a value that is no list")
+  each := match unmoved(iterable).form {
+    Local { binder } => f.each.get(binder.to_int()),
+    _ => None,
   }
-  parameters := type_arguments(mut t, frame: f, type_: iterable.type_)!
-  domain := type_term(mut t, frame: f, type_: iterable.type_ or iterable)!
+  read_items := value(mut t, mut f, e: iterable)!
+  mut from_name := ""
+  mut parameters: []NamedTerm = []
+  mut domain := Name("")
+  mut head_recursive := false
+  mut items := read_items
+  match (each, f.own_result) {
+    (Some(hypothesis), Some(result)) => {
+      from_name = "List"
+      parameters = [result]
+      domain = call(function: "List", arguments: [result])
+      items = applied_to(name: hypothesis, arguments: f.own_others)
+    },
+    _ => {
+      from := type_info(mut t, frame: f, type_: iterable.type_)!
+      if from.constructors.len() != 2 {
+        return unsupported("a `for` over a value that is no list")
+      }
+      from_name = from.name
+      parameters = type_arguments(mut t, frame: f, type_: iterable.type_)!
+      domain = type_term(mut t, frame: f, type_: iterable.type_ or iterable)!
+      taken := constructor_of(info: from, position: 1)!
+      head_recursive = taken.recursive.len() > 0 && taken.recursive[0]
+    },
+  }
   state := together(mut t, changed)!
-  after := after_block(mut t, mut f, body, changed)!
-  taken := constructor_of(info: from, position: 1)!
+  outer_element := f.each_element
+  if each is Some(_) {
+    f.each_element = Some((start, item))
+  }
+  attempt := after_block(mut t, mut f, body, changed)
+  f.each_element = outer_element
+  read_after := attempt!
+  after := if f.loop_returns is Some(returned) {
+    option := option_parts(mut t)!
+    option_match(
+      option,
+      held: returned,
+      subject: Name("loop.returned"),
+      result: state.1,
+      some: NamedArm { names: ["_"], body: state.0 },
+      none: NamedArm { names: [], body: read_after },
+    )
+  } else {
+    read_after
+  }
   mut names := [item, "_"]
-  if taken.recursive.len() > 0 && taken.recursive[0] {
+  if head_recursive {
     mut names.push("_")
   }
   mut names.push("fold.rest")
@@ -2711,7 +3366,8 @@ fn fold_of(
     changed,
     term: Applied {
       function: MatchOn {
-        inductive: from.name,
+        others: [],
+        inductive: from_name,
         parameters,
         motive: function_of(
           binders: [("_", domain)],
@@ -2964,6 +3620,15 @@ fn mapped_list(
   item := local_name(frame: f, index: start + 3)
   mut f.binders.insert(key: start + 3, value: item)
   f.next = start + 4
+  each := match unmoved(iterable).form {
+    Local { binder } => f.each.get(binder.to_int()),
+    _ => None,
+  }
+  if each is Some(hypothesis) {
+    _ := value(mut t, mut f, e: iterable)!
+    f.next += 1
+    return each_value(mut t, mut f, item: start + 3, hypothesis, element)
+  }
   items := value(mut t, mut f, e: iterable)!
   from := type_info(mut t, frame: f, type_: iterable.type_)!
   into := type_info(mut t, frame: f, type_)!
@@ -2983,6 +3648,7 @@ fn mapped_list(
   }
   mut names.push(mapped)
   MatchOn {
+    others: [],
     inductive: from.name,
     parameters: from_items,
     motive: function_of(binders: [("_", domain)], body: result),
@@ -3376,6 +4042,7 @@ fn tested(
       inner := tested(t, known, work: rest, root, arms, from, result)!
       otherwise := decided(t, known, root, arms, from: from + 1, result)!
       MatchOn {
+        others: [],
         inductive: "Bool",
         parameters: [],
         motive: function_of(binders: [("_", Name("Bool"))], body: result),
@@ -3456,6 +4123,7 @@ fn tested(
         mut cases.push(NamedArm { names, body })
       }
       MatchOn {
+        others: [],
         inductive: info.name,
         parameters: items,
         motive: function_of(binders: [("_", domain)], body: result),
@@ -3480,15 +4148,23 @@ fn arm_names(
     if constructor.recursive[position] {
       hypothesis := f"{names[position]}.again"
       mut names.push(hypothesis)
-      if position < shape.nodes.len()
-        && shape.nodes[position] >= 0
-        && raw_of(constructor, position: position.to_int()) == "" {
-        mut f.again.insert(key: shape.nodes[position], value: hypothesis)
+      if position < shape.nodes.len() && shape.nodes[position] >= 0 {
+        if raw_of(constructor, position: position.to_int()) == "" {
+          mut f.again.insert(key: shape.nodes[position], value: hypothesis)
+        } else {
+          mut f.each.insert(key: shape.nodes[position], value: hypothesis)
+        }
       }
     }
   }
   names
 }
+
+/// What a match's arms are read as: values, the variables they change, or values the rest of a block takes (an arm that ends in a `return` gives the returned value).
+type ArmMode =
+  | ArmValue
+  | ArmEffect { changed: []Changed }
+  | ArmContinue { rest: NamedTerm }
 
 /// A match's arms as values, one per constructor in the type's order; an arm for every value fills the constructors left. `others` are rebound around each arm's value (a recursive function's other parameters).
 fn arms_of(
@@ -3497,6 +4173,7 @@ fn arms_of(
   info: TypeInfo,
   arms: []Arm,
   others: [](String, NamedTerm),
+  mode: ArmMode,
 ) -> []NamedArm ! ProofError {
   mut found: [](usize?, NamedArm) = []
   for arm in arms {
@@ -3510,7 +4187,27 @@ fn arms_of(
     } else {
       []
     }
-    body := value(mut t, mut f, e: arm.body)!
+    body: NamedTerm = match mode {
+      ArmValue => value(mut t, mut f, e: arm.body)!,
+      ArmEffect { changed } => after_block(
+        mut t,
+        mut f,
+        body: arm.body,
+        changed,
+      )!,
+      ArmContinue { rest } => if ends_in_return(arm.body) {
+        outer := f.may_return
+        f.may_return = true
+        attempt := value(mut t, mut f, e: arm.body)
+        f.may_return = outer
+        attempt!
+      } else {
+        Applied {
+          function: rest,
+          arguments: [value(mut t, mut f, e: arm.body)!],
+        }
+      },
+    }
     mut found.push(
       (
         shape.position,
@@ -3597,9 +4294,11 @@ fn recursive_value(
         info := type_info(mut t, frame: f, type_: subject.type_)!
         items := type_arguments(mut t, frame: f, type_: subject.type_)!
         f.own = own
+        f.own_others = other_names
+        f.own_result = Some(result)
         f.subject = Some(position)
         f.next += 1
-        read := arms_of(mut t, mut f, info, arms, others)!
+        read := arms_of(mut t, mut f, info, arms, others, mode: ArmValue)!
         mut translated: []NamedArm = []
         for place in 0..read.len() {
           constructor := info.constructors[place]
@@ -3639,8 +4338,10 @@ fn recursive_value(
             },
           )
         }
+        member_cases := held_member_cases(mut t, info, others, result)!
         Applied {
           function: MatchOn {
+            others: member_cases,
             inductive: info.name,
             parameters: items,
             motive: function_of(
@@ -3661,6 +4362,166 @@ fn recursive_value(
       "a function that calls itself outside a match on a parameter",
     ),
   }
+}
+
+/// The function's value for each element of a field held as a list of its own type's group: `element`, read with `item` bound to each element, must be the function's call on `item`; it is the field's hypothesis at the call's other arguments.
+fn each_value(
+  mut t: Translator,
+  mut f: Frame,
+  item: Int,
+  hypothesis: String,
+  element: Expression,
+) -> NamedTerm ! ProofError {
+  outer := f.each_item
+  f.each_item = Some((item, hypothesis))
+  read := value(mut t, mut f, e: element)
+  f.each_item = outer
+  given := read!
+  head := match given {
+    Name(name) => name,
+    Applied { function: Name(name), .. } => name,
+    _ => "",
+  }
+  if head != hypothesis {
+    return unsupported(
+      "a map over a field of the type's own group whose element is no call of the function itself",
+    )
+  }
+  given
+}
+
+/// An expression without the moves around it.
+fn unmoved(_expression: Expression) -> Expression {
+  match _expression.form {
+    Move { value: moved } => unmoved(moved),
+    _ => _expression,
+  }
+}
+
+/// `name` applied to `arguments`, or the name alone with none.
+fn applied_to(name: String, arguments: []NamedTerm) -> NamedTerm {
+  if arguments.len() == 0 {
+    Name(name)
+  } else {
+    Applied { function: Name(name), arguments }
+  }
+}
+
+/// The cases a recursive function's match gives the members of the matched type's group that hold it as a list or an option: the function's value for each element, as a list or an option. A hypothesis of such a member then gives those values.
+fn held_member_cases(
+  mut t: Translator,
+  info: TypeInfo,
+  others: [](String, NamedTerm),
+  result: NamedTerm,
+) -> []MemberCase ! ProofError {
+  mut cases: []MemberCase = []
+  mut seen: []String = []
+  other_names := [Name(other.0) for other in others]
+  for constructor in info.constructors {
+    for raw in constructor.raw {
+      if raw != "" && !seen.contains(raw) {
+        mut seen.push(raw)
+        list_member := raw == f"List<{info.name}>"
+        if list_member || raw == f"Option<{info.name}>" {
+          held := if list_member {
+            call(function: "List", arguments: [result])
+          } else {
+            call(function: option_name(mut t)!, arguments: [result])
+          }
+          arms := if list_member {
+            [
+              NamedArm {
+                names: [],
+                body: function_of(
+                  binders: others,
+                  body: call(function: "empty", arguments: [result]),
+                ),
+              },
+              NamedArm {
+                names: [
+                  "each.head",
+                  "each.tail",
+                  "each.head.again",
+                  "each.tail.again",
+                ],
+                body: function_of(
+                  binders: others,
+                  body: call(
+                    function: "prepend",
+                    arguments: [
+                      result,
+                      applied_to(
+                        name: "each.head.again",
+                        arguments: other_names,
+                      ),
+                      applied_to(
+                        name: "each.tail.again",
+                        arguments: other_names,
+                      ),
+                    ],
+                  ),
+                ),
+              },
+            ]
+          } else {
+            option_key := core_key(
+              index: t.index,
+              module: "types",
+              name: "Option",
+            ) or { return unsupported("an option with no `Option` in core") }
+            option := t.types.get(
+              key_text(option_key, table: t.index.table),
+            ) or { return unsupported("an option whose type is not made") }
+            mut some := ""
+            mut none := ""
+            for made in option.constructors {
+              if made.fields.len() == 1 {
+                some = made.name
+              } else {
+                none = made.name
+              }
+            }
+            [
+              NamedArm {
+                names: ["each.value", "each.value.again"],
+                body: function_of(
+                  binders: others,
+                  body: call(
+                    function: some,
+                    arguments: [
+                      result,
+                      applied_to(
+                        name: "each.value.again",
+                        arguments: other_names,
+                      ),
+                    ],
+                  ),
+                ),
+              },
+              NamedArm {
+                names: [],
+                body: function_of(
+                  binders: others,
+                  body: call(function: none, arguments: [result]),
+                ),
+              },
+            ]
+          }
+          mut cases.push(
+            MemberCase {
+              inductive: raw,
+              motive: function_of(
+                binders: [("_", Name(raw))],
+                body: for_all(binders: others, body: held),
+              ),
+              arms,
+            },
+          )
+        }
+      }
+    }
+  }
+  cases
 }
 
 /// A stored condition as a kernel proposition: `==` as equality, the comparisons of integers as `<=`, the connectives as the library's, any other `Bool` value as being `true`. The frame moves past the condition's nodes.
@@ -4791,6 +5652,7 @@ fn conversions_added(
     value: function_of(
       binders: [("inner", inside)],
       body: MatchOn {
+        others: [],
         inductive: name,
         parameters: [],
         motive: function_of(binders: [("_", inside)], body: outside),
@@ -4806,6 +5668,7 @@ fn conversions_added(
     value: function_of(
       binders: [("outer", outside)],
       body: MatchOn {
+        others: [],
         inductive: library_name,
         parameters: [held],
         motive: function_of(binders: [("_", outside)], body: inside),
@@ -4939,7 +5802,7 @@ fn substituted(
       domain: substituted(domain, replaced),
       body: substituted(body, replaced),
     },
-    MatchOn { inductive, parameters, motive, subject, arms } => {
+    MatchOn { others, inductive, parameters, motive, subject, arms } => {
       mut given: []NamedTerm = []
       for parameter in parameters {
         mut given.push(substituted(parameter, replaced))
@@ -4950,7 +5813,21 @@ fn substituted(
           NamedArm { names: arm.names, body: substituted(arm.body, replaced) },
         )
       }
+      mut other_cases: []MemberCase = []
+      for case_ in others {
+        mut other_cases.push(
+          MemberCase {
+            inductive: case_.inductive,
+            motive: substituted(case_.motive, replaced),
+            arms: [NamedArm {
+              names: arm.names,
+              body: substituted(arm.body, replaced),
+            } for arm in case_.arms],
+          },
+        )
+      }
       MatchOn {
+        others: other_cases,
         inductive,
         parameters: given,
         motive: substituted(motive, replaced),
@@ -5329,8 +6206,15 @@ fn mentions(_term: NamedTerm, name: String) -> Bool {
       || mentions(body, name),
     FunctionOf { domain, body, .. } => mentions(domain, name)
       || mentions(body, name),
-    MatchOn { parameters, motive, subject, arms, .. } => mentions(motive, name)
+    MatchOn { others, parameters, motive, subject, arms, .. } => mentions(
+      motive,
+      name,
+    )
       || mentions(subject, name)
+      || others.any(
+        case_ -> mentions(case_.motive, name)
+          || case_.arms.any(arm -> mentions(arm.body, name)),
+      )
       || parameters.any(parameter -> mentions(parameter, name))
       || arms.any(arm -> mentions(arm.body, name)),
     _ => false,
@@ -5413,6 +6297,7 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
         }
       }
       mut name_ := name
+      mut opaque_owner: String? = None
       match implemented {
         Some(target) => {
           target_term := type_term(mut t, frame, type_: target)!
@@ -5420,6 +6305,16 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
             Name(target_name) => {
               frame.self_name = target_name
               name_ = f"{name}@{target_name}"
+            },
+            Applied { function: Name(head), .. } => {
+              if !is_opaque_family(name: head) {
+                return unsupported(
+                  f"the method `{name}` of an impl for a type applied to others",
+                )
+              }
+              opaque_owner = Some(head)
+              frame.self_applied = Some(target_term)
+              name_ = f"{name}@{head}"
             },
             _ => {
               return unsupported(
@@ -5448,8 +6343,26 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
         mut plain.push((parameter, domain))
       }
       result_type := type_term(mut t, frame, type_: result)!
+      if opaque_owner is Some(owner) {
+        model := collection_model(
+          owner,
+          method: name_of(index: t.index, key),
+          parameters: plain,
+        ) or { return unsupported(f"the method `{name}` of a collection") }
+        mut t.taken.insert(key: text, value: [true for _ in binders])
+        library := with_definition(
+          library: t.library,
+          name: name_,
+          statement: for_all(binders: binders + plain, body: result_type),
+          value: function_of(binders: binders + plain, body: model),
+        )!
+        t.library = library
+        mut t.functions.insert(key: text, value: name_)
+        return name_
+      }
       mut t.busy.push(text)
       frame.next = layout.body.to_int()
+      frame.may_return = true
       attempt := if calls(
         node: ExpressionNode(given),
         key: text,
@@ -5490,6 +6403,39 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
       name_
     },
   }
+}
+
+/// Whether `name` is a collection the kernel holds as a type with no definition: its methods are declared, each a function of its arguments that the kernel knows nothing more of.
+fn is_opaque_family(name: String) -> Bool {
+  name == "core:collections.Dict" || name == "core:collections.Set"
+}
+
+/// The library name of core's `Option`, made when it is not yet.
+fn option_name(mut t: Translator) -> String ! ProofError {
+  option_key := core_key(index: t.index, module: "types", name: "Option") or {
+    return unsupported("an option with no `Option` in core")
+  }
+  _ := named_type(mut t, key: option_key)!
+  info := t.types.get(key_text(option_key, table: t.index.table)) or {
+    return unsupported("an option whose type is not made")
+  }
+  info.name
+}
+
+/// The body of a collection's method in the kernel's model, over its parameters: a dictionary is the function from each key to its value, if any. `None` for a method the model does not give.
+fn collection_model(
+  owner, method: String,
+  parameters: [](String, NamedTerm),
+) -> NamedTerm? {
+  if owner == "core:collections.Dict"
+    && method == "get"
+    && parameters.len() == 2 {
+    return Applied {
+      function: Name(parameters[0].0),
+      arguments: [Name(parameters[1].0)],
+    }
+  }
+  None
 }
 
 fn law_made(mut t: Translator, key: Id) -> Theorem ! ProofError {

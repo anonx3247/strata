@@ -198,9 +198,9 @@ Measured on the compiler building `examples/run/hello` (main at e47e9659): 13.0M
 
 # Rung 1's laws are not proven by the kernel (8.6)
 
-SPEC.md 8.6: rung 1 "is not trusted on its own word": its laws are proven by the kernel alone, with written proofs. Today the nine laws of `static_rung` are stated and have no proof: `static_sound`, `refuted_has_counterexample`, `negated_is_negation`, `plus_adds`, `scaled_scales`, `with_fact_keeps_worlds`, `proves_is_sound`, `nothing_known_agrees`, `closed_keeps_worlds`. So every `proven [static]` rests on rung 1's own word until they are proven.
+SPEC.md 8.6: rung 1 "is not trusted on its own word": its laws are proven by the kernel alone, with written proofs. Of the nine laws of `static_rung`, `scaled_scales` and `plus_adds` are proven by the kernel (`plus_adds` on the word of the oracles `structural equality` and `string order`); the other seven are stated and have no proof: `static_sound`, `refuted_has_counterexample`, `negated_is_negation`, `with_fact_keeps_worlds`, `proves_is_sound`, `nothing_known_agrees`, `closed_keeps_worlds`. So every `proven [static]` rests on rung 1's own word until they are proven.
 
-- `verify --assumed` lists the nine as trusted (`verify_command.rung_one_laws`; `tools/kernel-check.sh` counts them). The list is written by hand: a law added to `static_rung` without a proof is added there.
+- `verify --assumed` lists the unproven ones as trusted (`verify_command.rung_one_laws`; `tools/kernel-check.sh` counts them). The list is written by hand: a law added to `static_rung` without a proof is added there.
 - Under `--rung kernel` each is `unknown: no rung was asked`. With no `--rung`, a law without a proof goes to rung 1 and Z3: that is rung 1 judging itself, and is not what 8.6 asks.
 - They are run on generated inputs (`strata verify compiler static_rung --runs N`): a refutation there is a bug in rung 1.
 
@@ -218,3 +218,11 @@ What the proofs wait for, in this order:
 - In a proof, `if n == 0 { … } else { law(n: n - 1) }` gives the second branch no fact (`n != 0` is not linear): write `if n <= 0`.
 - The lexer's five laws (`lex_render`, `tokens_in_order`, `strings_round_trip`, `numbers_round_trip`, `layout_drops_only_newlines`) wait for the two points above.
 - Group induction with a motive per member, and `nonlinear`/`bits` through the solver, are not started.
+
+# `Mutex[T]` (SPEC.md 10.8)
+
+- Each `Mutex` has a heap of its own, at least one page (64 KiB): many small `Mutex`es could share one heap (each lock would then take that heap's lock too).
+- A task cancelled while it waits parked in a `lock` stays counted among the waiting tasks: each unlock after it wakes one task in vain, which waits again.
+- A task holding a lock neither yields nor stops at a poll: a long body holds its carrier until it ends.
+- A `lock` body's calls through a function value it is given are not judged: one that locks or receives is not refused.
+- An arena body that makes an `Atomic` or a `Mutex` through another function than `atomic` or `mutex` is not refused.

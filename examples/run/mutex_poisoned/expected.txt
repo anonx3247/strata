@@ -1,0 +1,2 @@
+the body's panic is caught: true
+a lock after it panics too: true

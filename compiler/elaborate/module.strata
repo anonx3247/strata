@@ -128,6 +128,7 @@ use elaborate.state.{
 }
 use elaborate.declare.{Declared, interface, whole, bodies}
 use elaborate.keeping.{keeping_of, keeps}
+use elaborate.purity.waiting_functions
 use elaborate.constants.constant_problems
 use stored.index.build_index
 use parallel.spread.{spread, shared_across}
@@ -317,6 +318,14 @@ pub fn elaborate_package(
   ) {
     mut problems.push(found)
   }
+  for found in lock_waits(
+    world: varied_world,
+    dependencies,
+    package_name: written.name,
+    works: finished,
+  ) {
+    mut problems.push(found)
+  }
   for found in package_problems(
     world: varied_world,
     core,
@@ -392,6 +401,49 @@ fn kept_lends(
             message: f"`{lend.callee_name}` keeps its parameter `{lend.parameter_name}` (it stores, sends, returns or moves it): write `move {lend.argument}` to give `{lend.argument}` away",
           },
         )
+      }
+    }
+  }
+  problems
+}
+
+/// The `Mutex` `lock` bodies that call a function that may wait on another task (SPEC.md 10.8), each as a problem.
+fn lock_waits(
+  world: World,
+  dependencies: []Package,
+  package_name: String,
+  works: []Work,
+) -> []Problem {
+  if works.all(work -> work.state.lock_bodies.len() == 0) {
+    return []
+  }
+  mut own: []PackageModule = []
+  for work in works {
+    mut own.push(
+      PackageModule {
+        path: work.path,
+        module_id: work.module_id,
+        module: work.module,
+      },
+    )
+  }
+  waiting := waiting_functions(
+    dependencies + [Package { name: package_name, modules: own }],
+  )
+  mut problems: []Problem = []
+  for work in works {
+    for body in work.state.lock_bodies {
+      for called in body.calls {
+        if waiting.contains(called) {
+          mut problems.push(
+            Problem {
+              module: work.path,
+              position: body.position,
+              message: f"a `Mutex`'s `lock` body can't call `{world.names.get(called) or "?"}`, which may wait on another task (it receives, selects, awaits, spawns or locks): a task never waits while it holds a lock (SPEC.md 10.8)",
+            },
+          )
+          break
+        }
       }
     }
   }
@@ -2572,28 +2624,26 @@ fn all_hold(
   true
 }
 
-/// Whether two impls' targets can be one type, their type parameters free.
+/// Whether two impls' targets can be one type: a type parameter bound by a sum takes each of its members, any other is free.
 fn targets_unify(world: World, core: CoreKeys, left, right: ImplInfo) -> Bool {
   mut solver := types.empty_solver()
-  mut left_arguments: []Type = []
-  mut count: usize = 0
-  while count < left.generics {
-    mut left_arguments.push(types.fresh(mut solver, integer: false))
-    count += 1
+  left_instances := member_instances(mut solver, implementation: left)
+  right_instances := member_instances(mut solver, implementation: right)
+  for left_arguments in left_instances {
+    for right_arguments in right_instances {
+      mut trial := solver
+      if types.unify(
+        solver: mut trial,
+        world,
+        core,
+        left: substitute(declared: left.target, arguments: left_arguments),
+        right: substitute(declared: right.target, arguments: right_arguments),
+      ) {
+        return true
+      }
+    }
   }
-  mut right_arguments: []Type = []
-  count = 0
-  while count < right.generics {
-    mut right_arguments.push(types.fresh(mut solver, integer: false))
-    count += 1
-  }
-  types.unify(
-    mut solver,
-    world,
-    core,
-    left: substitute(declared: left.target, arguments: left_arguments),
-    right: substitute(declared: right.target, arguments: right_arguments),
-  )
+  false
 }
 
 fn works_hold(works: []Work, path: ModulePath) -> Bool {

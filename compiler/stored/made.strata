@@ -3,7 +3,7 @@
 use syntax.tree.{Expression, Global, TypeApplication, Local}
 use syntax.walk.{Node, DefinitionNode, ExpressionNode, children}
 use stored.index.{Index, TypeEntry, MadeRecord, MadeSum, entry_of}
-use stored.types.type_key
+use stored.identity.identity_of
 use stored.evaluate.{made_type, is_type_function_value}
 use syntax.tree.TypeDefinition
 
@@ -25,7 +25,7 @@ pub fn with_made_types(index: Index) -> Index {
   mut made := index
   while pending.len() > 0 {
     applied := mut pending.pop() or { return made }
-    known := type_key(applied, table: index.table)
+    known := identity_of(applied)
     if made.made.contains(known) {
       continue
     }

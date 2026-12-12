@@ -88,6 +88,7 @@ pub type NamedTerm =
   | Exactly(Term)
   /// A value of the inductive type `inductive` at `parameters` taken apart by its recursor: one arm per constructor, naming its fields and then its induction hypotheses. `motive` gives the result's type for a value.
   | MatchOn {
+    pub others: []MemberCase,
     pub inductive: String,
     pub parameters: []NamedTerm,
     pub motive: NamedTerm,
@@ -97,6 +98,13 @@ pub type NamedTerm =
 
 /// One arm of a `MatchOn`.
 pub type NamedArm = { pub names: []String, pub body: NamedTerm }
+
+/// The motive and arms a `MatchOn` gives another member of the inductive type's group; a member with none gets `True` and trivial arms.
+pub type MemberCase = {
+  pub inductive: String,
+  pub motive: NamedTerm,
+  pub arms: []NamedArm,
+}
 
 /// The environment, with a name for each of its constants, types and constructors.
 pub type Library = {
@@ -236,7 +244,7 @@ pub fn resolve(
       Lambda { domain: resolved_domain, body: resolved_body }
     },
     Exactly(term) => term,
-    MatchOn { inductive, parameters, motive, subject, arms } => {
+    MatchOn { others, inductive, parameters, motive, subject, arms } => {
       id := match library.table.get(inductive) {
         Some(Inductive(found)) => found,
         _ => {
@@ -282,6 +290,12 @@ pub fn resolve(
           Pi { domain: motive_type, body } => {
             given := if group.0 + member == id {
               resolve(library, scope_, named: motive)!
+            } else if member_case(
+              library,
+              others,
+              id: group.0 + member,
+            ) is Some(case_) {
+              resolve(library, scope_, named: case_.motive)!
             } else {
               match motive_type {
                 Pi { domain: carrier, .. } => Lambda {
@@ -310,8 +324,18 @@ pub fn resolve(
         ) except error {
           return refused(library, step: "resolve", goal: inductive, error)
         }
-        own := group.0 + member == id
-        if own && count != arms.len() {
+        own_member := group.0 + member == id
+        given_case := member_case(library, others, id: group.0 + member)
+        member_arms := if own_member {
+          arms
+        } else {
+          match given_case {
+            Some(case_) => case_.arms,
+            None => [],
+          }
+        }
+        own := own_member || given_case is Some
+        if own && count != member_arms.len() {
           return ProofError {
             step: "resolve",
             goal: inductive,
@@ -328,8 +352,8 @@ pub fn resolve(
               while going {
                 match inner {
                   Pi { domain: binder, body: rest } => {
-                    if own && binders.len() < arms[index].names.len() {
-                      mut names.push(arms[index].names[binders.len()])
+                    if own && binders.len() < member_arms[index].names.len() {
+                      mut names.push(member_arms[index].names[binders.len()])
                     } else {
                       mut names.push("_")
                     }
@@ -342,7 +366,7 @@ pub fn resolve(
                 }
               }
               resolved := if own {
-                resolve(library, scope_: names, named: arms[index].body)!
+                resolve(library, scope_: names, named: member_arms[index].body)!
               } else {
                 trivially
               }
@@ -364,6 +388,20 @@ pub fn resolve(
       Apply { function: result, argument: resolved_subject }
     },
   }
+}
+
+/// The case `others` gives the group member `id`, if any.
+fn member_case(
+  library: Library,
+  others: []MemberCase,
+  id: usize,
+) -> MemberCase? {
+  for case_ in others {
+    if library.table.get(case_.inductive) == Some(Inductive(id)) {
+      return case_
+    }
+  }
+  None
 }
 
 /// A kernel error as a sentence.

@@ -73,6 +73,7 @@ pub type State = {
   pub arenas: []OpenArena, // the arenas open around the code at hand, the outermost first
   pub frozen_names: []FrozenName, // the names `frozen … as name` binds, each with the scopes open where it was bound
   pub owned_lends: []OwnedLend, // the calls given an `Owned` variable with no `move`: each is refused once the callee is known to keep that parameter (SPEC.md 10.7)
+  pub lock_bodies: []LockBody = [], // the `Mutex` `lock` bodies: each is refused once a function it calls is known to wait on another task (SPEC.md 10.8)
   pub linear: []Linear, // the values that are closed or moved once: what each path does with them is followed
   pub lambda_scopes: Int, // the scopes open where the innermost lambda starts, whether a task was spawned in its body into a scope around it, and whether the lambda at hand is an argument of a call
   pub lambda_spawns: Bool,
@@ -97,6 +98,9 @@ pub type Lent = { pub binder: usize, pub task: Int, pub scopes: Int }
 
 /// A variable whose value is given up once (SPEC.md 9.3, 10.7): one with the duty to close it, or an `Owned` one. `gone` is the byte offset where it was closed, moved or given to a task.
 /// A call given an `Owned` variable, with no `move`, for a parameter of a function known by its key: refused when that function keeps the parameter (SPEC.md 10.7).
+/// A `Mutex`'s `lock` body (SPEC.md 10.8): where it is, and the functions it calls or names.
+pub type LockBody = { pub position: usize, pub calls: []Id }
+
 pub type OwnedLend = {
   pub callee: Id,
   pub parameter: Id,

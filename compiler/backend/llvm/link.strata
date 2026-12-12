@@ -2,7 +2,8 @@
 
 use std.fs.Files
 use std.process.Process
-use bytes.sha256.{sha256, hexadecimal}
+use bytes.sha256.hexadecimal
+use bytes.word_hash.{bytes_hash, text_hash}
 
 /// The passes every build runs (SPEC.md 14.5, no `-O` levels): locals in registers (SROA, `mem2reg`), one peephole pass (`instcombine`), and inlining of functions under a size limit. Everything else LLVM could do is left to suggestions.
 fn always_on_passes() -> String {
@@ -170,7 +171,7 @@ fn linker_command(
   } else {
     []
   }
-  named := ["-l" + library for library in libraries]
+  named := [link_argument(library) for library in libraries]
   match process.variable("STRATA_LD") {
     Some(lld) => [
       lld,
@@ -192,6 +193,17 @@ fn linker_command(
       + ["-lpthread"]
       + named
       + ["-Wl," + option for option in dead_strip],
+  }
+}
+
+/// The linker's argument for a library a strata.toml names (SPEC.md 11.1): a path ending in `/` is a folder searched (`-L`), another path a library file given as is, a bare name `-l` it.
+fn link_argument(_library: String) -> String {
+  if !_library.contains("/") {
+    "-l" + _library
+  } else if _library.ends_with("/") {
+    "-L" + _library
+  } else {
+    _library
   }
 }
 
@@ -408,10 +420,10 @@ fn runtime_object(
   cached := if folder == "" {
     output + ".runtime" + extension
   } else {
-    key := sha256(
+    key := bytes_hash(
       source + join(parts: [compiler] + arguments, separator: " ").bytes(),
     )
-    folder + "/" + hexadecimal(key.take(16)) + extension
+    folder + "/" + hexadecimal(key) + extension
   }
   if folder != "" && disk.exists(cached) {
     return Ok(cached)
@@ -422,7 +434,7 @@ fn runtime_object(
       Err(problem) => return Err("clang: " + problem.message),
     }
   }
-  partial := cached + "." + hexadecimal(sha256(output.bytes()).take(8))
+  partial := cached + "." + hexadecimal(text_hash(output).take(8))
   match process.run(
     program: compiler,
     arguments: arguments + ["-o", partial, runtime_path],

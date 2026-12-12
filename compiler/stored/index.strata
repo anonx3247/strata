@@ -2,6 +2,8 @@
 
 use syntax.tree.{
   Id,
+  RecordType,
+  TupleType,
   Modules,
   NO_MODULE,
   path_of,
@@ -31,6 +33,7 @@ use syntax.tree.{
   Small,
 }
 use syntax.program.{Package, modules_of}
+use stored.identity.TypeIdentity
 
 /// Where a function is: its module, the top-level definition holding it, and its place among an impl's methods (0 for a function of its own).
 pub type Home = {
@@ -112,10 +115,12 @@ pub type Index = {
   pub names: Dict[Id, String],
   /// The packages whose capabilities the runtime gives `main`: std, and each foreign library's binding (SPEC.md 6.9, 11.2).
   pub giving: Set[String] = Set {},
-  /// The type each type function applied in the program makes, by the applied type's key (`type_key`, SPEC.md 6.7).
-  pub made: Dict[String, MadeType] = Dict {},
+  /// The type each type function applied in the program makes, by the applied type's identity (SPEC.md 6.7).
+  pub made: Dict[TypeIdentity, MadeType] = Dict {},
   /// Each `derive C for T` of the program, as `derive_text(contract, type)` (SPEC.md 6.6).
   pub derives: Set[String] = Set {},
+  /// The keys of the types that name a refinement of another type, which `without_names` replaces by what they refine (`refinement_name`).
+  pub refinement_names: Set[Id] = Set {},
 }
 
 /// How `derives` names a type deriving a contract: the contract's key and the type's key, as text.
@@ -563,7 +568,40 @@ pub fn build_index(_packages: []Package) -> Index {
       }
     }
   }
+  for (key, entry) in index.entries.items() {
+    if refinement_name(entry) {
+      mut index.refinement_names.insert(key)
+    }
+  }
   index
+}
+
+/// Whether an entry is a type that names a refinement of a type other than a record, a tuple or a sum, without `distinct`: `Natural` for `Int where it >= 0`.
+pub fn refinement_name(entry: Entry) -> Bool {
+  match entry {
+    TypeEntry { definition, .. } => match definition.form {
+      TypeDefinition { distinct_: is_distinct, value, .. } => !is_distinct
+        && match value.form {
+          Refinement { .. } => match plain_base(value).form {
+            RecordType { .. } => false,
+            TupleType { .. } => false,
+            SumType { .. } => false,
+            _ => true,
+          },
+          _ => false,
+        },
+      _ => false,
+    },
+    _ => false,
+  }
+}
+
+/// A type without the refinements at its top.
+fn plain_base(_type: Expression) -> Expression {
+  match _type.form {
+    Refinement { base, .. } => plain_base(base),
+    _ => _type,
+  }
 }
 
 /// The key core declares `name` with in its module `module`: `core_key(index, "collections", "List.push")`.
@@ -626,7 +664,49 @@ pub fn type_name(index: Index, type_: Expression) -> String {
   }
 }
 
-/// The name of a primitive of an impl for `Signed[n]` or `Unsigned[n]` (`Add.Signed.add`, `.Unsigned.min`) with the type `subject` of its call in its place: `Add.s8.add`. Any other name is as written.
+/// Whether the bounds of an impl's type parameters admit `subject`: a bound naming a sum admits only its members.
+pub fn bounds_admit(
+  index: Index,
+  candidate: ImplEntry,
+  subject: Expression,
+) -> Bool {
+  match candidate.home.top.form {
+    Impl { type_parameters, .. } => type_parameters.all(parameter -> parameter.bounds.all(bound -> match bound.form {
+      Global { key } => in_named_sum(index, key, subject),
+      _ => true,
+    })),
+    _ => true,
+  }
+}
+
+/// Whether `subject` is one of the members of the sum named `key`, each member taken by its head (`Signed[_]` takes every `Signed[n]`); true when `key` names no sum (a contract's bound).
+fn in_named_sum(index: Index, key: Id, subject: Expression) -> Bool {
+  match sum_members(index, key) {
+    Some(members) => members.any(member -> head_key(member) == head_key(subject)
+      || match head_key(member) {
+        Some(inner) => sum_members(index, key: inner) is Some(_)
+          && in_named_sum(index, key: inner, subject),
+        None => false,
+      }),
+    None => true,
+  }
+}
+
+/// The members of the sum type named `key`, as written.
+fn sum_members(index: Index, key: Id) -> ([]Expression)? {
+  match entry_of(index, key) {
+    Some(TypeEntry { definition, .. }) => match definition.form {
+      TypeDefinition { value, .. } => match value.form {
+        SumType { members } => members,
+        _ => None,
+      },
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
+/// The name of a primitive of an impl for `Signed[n]`, `Unsigned[n]` or a `FixedWidth` type parameter (`Add.Signed.add`, `.Unsigned.min`, `Add..add`) with the type `subject` of its call in its place: `Add.s8.add`. Any other name is as written.
 pub fn primitive_for_subject(
   index: Index,
   written: String,
@@ -640,7 +720,7 @@ pub fn primitive_for_subject(
     return written
   }
   generic := parts.get(1) or ""
-  if generic != "Signed" && generic != "Unsigned" {
+  if generic != "Signed" && generic != "Unsigned" && generic != "" {
     return written
   }
   match integer_name(index, type_: subject) {

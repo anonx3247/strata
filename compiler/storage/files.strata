@@ -118,9 +118,9 @@ pub fn package_foreign_libraries(_toml: String) -> []ForeignLibrary ! String {
   found
 }
 
-/// The libraries a strata.toml's `[foreign]` names to link (SPEC.md 11.2).
+/// The libraries a strata.toml's `[foreign]` (SPEC.md 11.2) and `[native]` (SPEC.md 11.1) name to link, as `link_arguments` reads them.
 pub fn linked_libraries(_settings: String) -> []String {
-  mut names: []String = []
+  mut names := native_links(_settings)
   libraries := match package_foreign_libraries(_settings) {
     Ok(found) => found,
     Err(_) => [],
@@ -134,6 +134,49 @@ pub fn linked_libraries(_settings: String) -> []String {
     }
   }
   names
+}
+
+/// The strings of `link = [ "…", … ]` in `[native]` of a strata.toml's text (SPEC.md 11.1), the list possibly over several lines.
+pub fn native_links(_toml: String) -> []String {
+  mut found: []String = []
+  mut section := ""
+  mut listing := false
+  for line in _toml.split("\n") {
+    entry := without_spaces(line)
+    if entry.starts_with("[") && !listing {
+      section = entry
+      continue
+    }
+    if section != "[native]" {
+      continue
+    }
+    mut rest := entry
+    if !listing {
+      if !entry.starts_with("link") {
+        continue
+      }
+      opening := entry.split("[")
+      if opening.len() < 2 {
+        continue
+      }
+      rest = entry.slice(
+        from: (opening.get(0) or "").byte_len() + 1,
+        to: entry.byte_len(),
+      )
+      listing = true
+    }
+    pieces := rest.split("\"")
+    mut at: usize = 0
+    for piece in pieces {
+      if at % 2 == 1 {
+        mut found.push(piece)
+      } else if piece.contains("]") {
+        listing = false
+      }
+      at += 1
+    }
+  }
+  found
 }
 
 /// One line of `[foreign]`: `name = { c = "…", link = "…" }`.

@@ -1,0 +1,97 @@
+//! `Atomic[T]` (SPEC.md 10.8): one word several tasks change, each operation one indivisible instruction. Eight tasks add to one counter captured from outside their scope, eight more to one made inside it, and a counter made by a task outlives it: no addition is lost, and every copy of a handle reaches one cell.
+
+use std.io.Console
+
+/// Adds 1 to `counter` `times` times.
+fn count_up(counter: Atomic[u64], times: u64) -> u64 {
+  mut done: u64 = 0
+  while done < times {
+    _ := counter.add(1)
+    done += 1
+  }
+  done
+}
+
+/// Takes the flag once: true for the one task that finds it down.
+fn claim(flag: Atomic[Bool]) -> Bool {
+  flag.compare_swap(expected: false, replacement: true)
+}
+
+fn made_in_a_task() -> Atomic[s64] {
+  atomic(-5)
+}
+
+fn main(cap console: Console) {
+  number: Atomic[s64] = atomic(41)
+  number.store(42)
+  console.print(f"store then load: {number.load()}")
+  console.print(f"swap gives {number.swap(7)}, then {number.load()}")
+  console.print(
+    f"compare_swap expecting 0: {number.compare_swap(expected: 0, replacement: 9)}, {number.load()}",
+  )
+  console.print(
+    f"compare_swap expecting 7: {number.compare_swap(expected: 7, replacement: 9)}, {number.load()}",
+  )
+  console.print(f"add gives {number.add(-10)}, then {number.load()}")
+  small: Atomic[u8] = atomic(250)
+  console.print(f"a u8 wraps: add gives {small.add(10)}, then {small.load()}")
+  console.print(
+    f"and compares at its width: {small.compare_swap(expected: 4, replacement: 0)}, {small.load()}",
+  )
+  copy := number
+  copy.store(100)
+  console.print(
+    f"a copy reaches one cell: {number.load()}, same: {same(left: copy, right: number)}",
+  )
+  outside: Atomic[u64] = atomic(0)
+  flag := atomic(false)
+  claimed: Int = scope {
+    mut tasks: []Task[u64] = []
+    for _ in 0..8 {
+      mut tasks.push(spawn count_up(counter: outside, times: 20000))
+    }
+    inside: Atomic[u64] = atomic(0)
+    mut more: []Task[u64] = []
+    for _ in 0..8 {
+      mut more.push(spawn count_up(counter: inside, times: 20000))
+    }
+    mut claims: []Task[Bool] = []
+    for _ in 0..8 {
+      mut claims.push(spawn claim(flag))
+    }
+    _ := await tasks
+    _ := await more
+    console.print(
+      f"eight tasks on a counter made inside the scope: {inside.load()}",
+    )
+    mut winners := 0
+    for won in await claims {
+      if won {
+        winners += 1
+      }
+    }
+    winners
+  }
+  console.print(
+    f"eight tasks on a counter made outside the scope: {outside.load()}",
+  )
+  console.print(
+    f"tasks that took the flag: {claimed}, and it is up: {flag.load()}",
+  )
+  (sender, receiver) := channel()
+  scope {
+    spawn {
+      sender.send(outside) except {}
+      sender.close()
+    }
+    for got in receiver {
+      _ := got.add(1)
+    }
+  }
+  console.print(f"sent on a channel, still one cell: {outside.load()}")
+  kept: Atomic[s64] = scope {
+    await (spawn made_in_a_task())
+  }
+  _ := kept.add(1)
+  console.print(f"made by a task that ended: {kept.load()}")
+}

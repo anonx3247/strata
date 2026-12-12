@@ -1,0 +1,3 @@
+a lock gives its body's value: 5
+sixteen tasks added 4000: the count is 4000, with 16 entries
+a copy reaches one value: true

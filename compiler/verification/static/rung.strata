@@ -82,41 +82,42 @@ pub fn variable(_name: String) -> Linear {
 
 /// The sum of two forms.
 pub fn plus(left, right: Linear) -> Linear {
-  mut parts: []Part = []
-  mut i: usize = 0
-  mut j: usize = 0
-  while i < left.parts.len() || j < right.parts.len()
-    decreases left.parts.len() - i + right.parts.len() - j {
-    if j >= right.parts.len() {
-      mut parts.push(left.parts[i])
-      i += 1
-    } else if i >= left.parts.len() {
-      mut parts.push(right.parts[j])
-      j += 1
-    } else {
-      a := left.parts[i]
-      b := right.parts[j]
-      if a.variable == b.variable {
-        if a.coefficient + b.coefficient != 0 {
-          mut parts.push(
-            Part {
-              variable: a.variable,
-              coefficient: a.coefficient + b.coefficient,
-            },
-          )
-        }
-        i += 1
-        j += 1
-      } else if a.variable < b.variable {
-        mut parts.push(a)
-        i += 1
-      } else {
-        mut parts.push(b)
-        j += 1
-      }
-    }
+  Linear {
+    constant: left.constant + right.constant,
+    parts: merged(left: left.parts, right: right.parts),
   }
-  Linear { constant: left.constant + right.constant, parts }
+}
+
+/// The parts of two forms added, in the order of their variables.
+fn merged(left, right: []Part) -> []Part {
+  match left {
+    [] => right,
+    [head, ..rest] => inserted(part: head, parts: merged(left: rest, right)),
+  }
+}
+
+/// A part added to parts in the order of their variables: added to the part of its variable, which goes when its coefficient becomes 0.
+fn inserted(part: Part, parts: []Part) -> []Part {
+  match parts {
+    [] => [part],
+    [head, ..rest] => if part.variable == head.variable {
+      if part.coefficient + head.coefficient == 0 {
+        rest
+      } else {
+        [
+          Part {
+            variable: head.variable,
+            coefficient: part.coefficient + head.coefficient,
+          },
+        ]
+          + rest
+      }
+    } else if part.variable < head.variable {
+      [part] + parts
+    } else {
+      [head] + inserted(part, parts: rest)
+    },
+  }
 }
 
 /// A form times a whole number.
@@ -1313,15 +1314,612 @@ law negated_is_negation(formula: Formula, world: World)
     None => holds_in(formula: negated(formula), world) == None,
   }
 
+/// A name is among those of `among` not in `variants` exactly when it is in `among` and not in `variants`.
+law filtered_contains(among, variants: []String, maker: String)
+  holds among.filter(variant -> !variants.contains(variant)).contains(maker)
+    == (among.contains(maker) && !variants.contains(maker))
+  by {
+    match among {
+      [] => simplify,
+      [head, ..rest] => {
+        filtered_contains(among: rest, variants, maker)
+        if head == maker {
+          if variants.contains(maker) {
+            simplify
+          } else {
+            simplify
+          }
+        } else {
+          if variants.contains(head) {
+            simplify
+          } else {
+            simplify
+          }
+        }
+      },
+    }
+  }
+
+/// The form `negated` gives `AtMostZero` has the value one minus the form's.
+law negated_form_value(form: Linear, world: World)
+  holds value_in(
+    form: plus(left: scaled(form, times: -1), right: number(1)),
+    world,
+  )
+    == 1 - value_in(form, world)
+  by {
+    plus_adds(left: scaled(form, times: -1), right: number(1), world)
+    scaled_scales(form, times: -1, world)
+    lemma one: value_in(form: number(1), world) == 1 by simplify
+    arithmetic
+  }
+
 /// The value of a sum is the sum of the values.
 law plus_adds(left, right: Linear, world: World)
   holds value_in(form: plus(left, right), world)
     == value_in(form: left, world) + value_in(form: right, world)
+  by calc {
+    value_in(form: plus(left, right), world)
+    == value_in(
+      form: Linear {
+        constant: left.constant + right.constant,
+        parts: merged(left: left.parts, right: right.parts),
+      },
+      world,
+    ) by simplify
+    == left.constant
+      + right.constant
+      + value_in(
+        form: Linear {
+          constant: 0,
+          parts: merged(left: left.parts, right: right.parts),
+        },
+        world,
+      ) by value_starts(
+      parts: merged(left: left.parts, right: right.parts),
+      constant: left.constant + right.constant,
+      world,
+    )
+    == left.constant
+      + right.constant
+      + value_in(form: Linear { constant: 0, parts: left.parts }, world)
+      + value_in(form: Linear { constant: 0, parts: right.parts }, world) by {
+      merged_adds(left: left.parts, right: right.parts, world)
+      arithmetic
+    }
+    == value_in(
+      form: Linear { constant: left.constant, parts: left.parts },
+      world,
+    )
+      + value_in(
+        form: Linear { constant: right.constant, parts: right.parts },
+        world,
+      ) by {
+      value_starts(parts: left.parts, constant: left.constant, world)
+      value_starts(parts: right.parts, constant: right.constant, world)
+      arithmetic
+    }
+    == value_in(form: left, world) + value_in(form: right, world) by simplify
+  }
+
+/// Merging parts adds their values.
+law merged_adds(left, right: []Part, world: World)
+  holds value_in(
+    form: Linear { constant: 0, parts: merged(left, right) },
+    world,
+  )
+    == value_in(form: Linear { constant: 0, parts: left }, world)
+      + value_in(form: Linear { constant: 0, parts: right }, world)
+  by {
+    match left {
+      [] => {
+        simplify
+        arithmetic
+      },
+      [head, ..rest] => calc {
+        value_in(
+          form: Linear {
+            constant: 0,
+            parts: merged(left: [head] + rest, right),
+          },
+          world,
+        )
+        == value_in(
+          form: Linear {
+            constant: 0,
+            parts: inserted(part: head, parts: merged(left: rest, right)),
+          },
+          world,
+        ) by simplify
+        == head.coefficient * (world.integers.get(head.variable) or 0)
+          + value_in(
+            form: Linear { constant: 0, parts: merged(left: rest, right) },
+            world,
+          ) by inserted_adds(
+          parts: merged(left: rest, right),
+          part: head,
+          world,
+        )
+        == head.coefficient * (world.integers.get(head.variable) or 0)
+          + value_in(form: Linear { constant: 0, parts: rest }, world)
+          + value_in(form: Linear { constant: 0, parts: right }, world) by {
+          merged_adds(left: rest, right, world)
+          arithmetic
+        }
+        == value_in(form: Linear { constant: 0, parts: [head] + rest }, world)
+          + value_in(form: Linear { constant: 0, parts: right }, world) by {
+          value_step(constant: 0, head, rest, world)
+          value_starts(
+            parts: rest,
+            constant: 0
+              + head.coefficient * (world.integers.get(head.variable) or 0),
+            world,
+          )
+          arithmetic
+        }
+      },
+    }
+  }
+
+/// Inserting a part adds its value.
+law inserted_adds(parts: []Part, part: Part, world: World)
+  holds value_in(
+    form: Linear { constant: 0, parts: inserted(part, parts) },
+    world,
+  )
+    == part.coefficient * (world.integers.get(part.variable) or 0)
+      + value_in(form: Linear { constant: 0, parts }, world)
+  by {
+    match parts {
+      [] => {
+        simplify
+        arithmetic
+      },
+      [head, ..rest] => {
+        if part.variable == head.variable {
+          if part.coefficient + head.coefficient == 0 {
+            calc {
+              value_in(
+                form: Linear {
+                  constant: 0,
+                  parts: inserted(part, parts: [head] + rest),
+                },
+                world,
+              )
+              == value_in(
+                form: Linear { constant: 0, parts: rest },
+                world,
+              ) by simplify
+              == (part.coefficient + head.coefficient)
+                * (world.integers.get(head.variable) or 0)
+                + value_in(
+                  form: Linear { constant: 0, parts: rest },
+                  world,
+                ) by {
+                simplify
+                arithmetic
+              }
+              == part.coefficient * (world.integers.get(head.variable) or 0)
+                + head.coefficient * (world.integers.get(head.variable) or 0)
+                + value_in(
+                  form: Linear { constant: 0, parts: rest },
+                  world,
+                ) by arithmetic
+              == part.coefficient * (world.integers.get(part.variable) or 0)
+                + head.coefficient * (world.integers.get(head.variable) or 0)
+                + value_in(
+                  form: Linear { constant: 0, parts: rest },
+                  world,
+                ) by simplify
+              == part.coefficient * (world.integers.get(part.variable) or 0)
+                + value_in(
+                  form: Linear { constant: 0, parts: [head] + rest },
+                  world,
+                ) by {
+                value_step(constant: 0, head, rest, world)
+                value_starts(
+                  parts: rest,
+                  constant: 0
+                    + head.coefficient
+                      * (world.integers.get(head.variable) or 0),
+                  world,
+                )
+                arithmetic
+              }
+            }
+          } else {
+            calc {
+              value_in(
+                form: Linear {
+                  constant: 0,
+                  parts: inserted(part, parts: [head] + rest),
+                },
+                world,
+              )
+              == value_in(
+                form: Linear {
+                  constant: 0,
+                  parts: [
+                    Part {
+                      variable: head.variable,
+                      coefficient: part.coefficient + head.coefficient,
+                    },
+                  ]
+                    + rest,
+                },
+                world,
+              ) by simplify
+              == (part.coefficient + head.coefficient)
+                * (world.integers.get(head.variable) or 0)
+                + value_in(
+                  form: Linear { constant: 0, parts: rest },
+                  world,
+                ) by {
+                value_step(
+                  constant: 0,
+                  head: Part {
+                    variable: head.variable,
+                    coefficient: part.coefficient + head.coefficient,
+                  },
+                  rest,
+                  world,
+                )
+                value_starts(
+                  parts: rest,
+                  constant: 0
+                    + (part.coefficient + head.coefficient)
+                      * (world.integers.get(head.variable) or 0),
+                  world,
+                )
+                arithmetic
+              }
+              == part.coefficient * (world.integers.get(head.variable) or 0)
+                + head.coefficient * (world.integers.get(head.variable) or 0)
+                + value_in(
+                  form: Linear { constant: 0, parts: rest },
+                  world,
+                ) by arithmetic
+              == part.coefficient * (world.integers.get(part.variable) or 0)
+                + head.coefficient * (world.integers.get(head.variable) or 0)
+                + value_in(
+                  form: Linear { constant: 0, parts: rest },
+                  world,
+                ) by simplify
+              == part.coefficient * (world.integers.get(part.variable) or 0)
+                + value_in(
+                  form: Linear { constant: 0, parts: [head] + rest },
+                  world,
+                ) by {
+                value_step(constant: 0, head, rest, world)
+                value_starts(
+                  parts: rest,
+                  constant: 0
+                    + head.coefficient
+                      * (world.integers.get(head.variable) or 0),
+                  world,
+                )
+                arithmetic
+              }
+            }
+          }
+        } else {
+          if part.variable < head.variable {
+            calc {
+              value_in(
+                form: Linear {
+                  constant: 0,
+                  parts: inserted(part, parts: [head] + rest),
+                },
+                world,
+              )
+              == value_in(
+                form: Linear { constant: 0, parts: [part] + ([head] + rest) },
+                world,
+              ) by simplify
+              == part.coefficient * (world.integers.get(part.variable) or 0)
+                + value_in(
+                  form: Linear { constant: 0, parts: [head] + rest },
+                  world,
+                ) by {
+                value_step(constant: 0, head: part, rest: [head] + rest, world)
+                value_starts(
+                  parts: [head] + rest,
+                  constant: 0
+                    + part.coefficient
+                      * (world.integers.get(part.variable) or 0),
+                  world,
+                )
+                arithmetic
+              }
+            }
+          } else {
+            calc {
+              value_in(
+                form: Linear {
+                  constant: 0,
+                  parts: inserted(part, parts: [head] + rest),
+                },
+                world,
+              )
+              == value_in(
+                form: Linear {
+                  constant: 0,
+                  parts: [head] + inserted(part, parts: rest),
+                },
+                world,
+              ) by simplify
+              == head.coefficient * (world.integers.get(head.variable) or 0)
+                + value_in(
+                  form: Linear {
+                    constant: 0,
+                    parts: inserted(part, parts: rest),
+                  },
+                  world,
+                ) by {
+                value_step(
+                  constant: 0,
+                  head,
+                  rest: inserted(part, parts: rest),
+                  world,
+                )
+                value_starts(
+                  parts: inserted(part, parts: rest),
+                  constant: 0
+                    + head.coefficient
+                      * (world.integers.get(head.variable) or 0),
+                  world,
+                )
+                arithmetic
+              }
+              == head.coefficient * (world.integers.get(head.variable) or 0)
+                + part.coefficient * (world.integers.get(part.variable) or 0)
+                + value_in(
+                  form: Linear { constant: 0, parts: rest },
+                  world,
+                ) by {
+                inserted_adds(parts: rest, part, world)
+                arithmetic
+              }
+              == part.coefficient * (world.integers.get(part.variable) or 0)
+                + value_in(
+                  form: Linear { constant: 0, parts: [head] + rest },
+                  world,
+                ) by {
+                value_step(constant: 0, head, rest, world)
+                value_starts(
+                  parts: rest,
+                  constant: 0
+                    + head.coefficient
+                      * (world.integers.get(head.variable) or 0),
+                  world,
+                )
+                arithmetic
+              }
+            }
+          }
+        }
+      },
+    }
+  }
 
 /// The value of a scaled form is the value scaled.
 law scaled_scales(form: Linear, times: Int, world: World)
   holds value_in(form: scaled(form, times), world)
     == times * value_in(form, world)
+  by {
+    if times == 0 {
+      simplify
+      arithmetic
+    } else {
+      calc {
+        value_in(form: scaled(form, times), world)
+        == value_in(
+          form: Linear {
+            constant: form.constant * times,
+            parts: [Part {
+              variable: part.variable,
+              coefficient: part.coefficient * times,
+            } for part in form.parts],
+          },
+          world,
+        ) by simplify
+        == form.constant * times
+          + times
+            * value_in(
+              form: Linear { constant: 0, parts: form.parts },
+              world,
+            ) by {
+          value_starts(
+            parts: [Part {
+              variable: part.variable,
+              coefficient: part.coefficient * times,
+            } for part in form.parts],
+            constant: form.constant * times,
+            world,
+          )
+          scaled_parts_scale(parts: form.parts, times, world)
+          arithmetic
+        }
+        == times
+          * value_in(
+            form: Linear { constant: form.constant, parts: form.parts },
+            world,
+          ) by {
+          simplify by value_starts(
+            parts: form.parts,
+            constant: form.constant,
+            world,
+          )
+          arithmetic
+        }
+        == times * value_in(form, world) by simplify
+      }
+    }
+  }
+
+/// A form's value takes its first part into its constant.
+law value_step(constant: Int, head: Part, rest: []Part, world: World)
+  holds value_in(form: Linear { constant, parts: [head] + rest }, world)
+    == value_in(
+      form: Linear {
+        constant: constant
+          + head.coefficient * (world.integers.get(head.variable) or 0),
+        parts: rest,
+      },
+      world,
+    )
+  by simplify
+
+/// A form's value is its constant plus the value of its parts.
+law value_starts(parts: []Part, constant: Int, world: World)
+  holds value_in(form: Linear { constant, parts }, world)
+    == constant + value_in(form: Linear { constant: 0, parts }, world)
+  by {
+    match parts {
+      [] => arithmetic,
+      [head, ..rest] => calc {
+        value_in(form: Linear { constant, parts: [head] + rest }, world)
+        == value_in(
+          form: Linear {
+            constant: constant
+              + head.coefficient * (world.integers.get(head.variable) or 0),
+            parts: rest,
+          },
+          world,
+        ) by value_step(constant, head, rest, world)
+        == constant
+          + head.coefficient * (world.integers.get(head.variable) or 0)
+          + value_in(
+            form: Linear { constant: 0, parts: rest },
+            world,
+          ) by value_starts(
+          parts: rest,
+          constant: constant
+            + head.coefficient * (world.integers.get(head.variable) or 0),
+          world,
+        )
+        == constant
+          + value_in(
+            form: Linear {
+              constant: 0
+                + head.coefficient * (world.integers.get(head.variable) or 0),
+              parts: rest,
+            },
+            world,
+          ) by {
+          value_starts(
+            parts: rest,
+            constant: 0
+              + head.coefficient * (world.integers.get(head.variable) or 0),
+            world,
+          )
+          arithmetic
+        }
+        == constant
+          + value_in(
+            form: Linear { constant: 0, parts: [head] + rest },
+            world,
+          ) by {
+          value_step(constant: 0, head, rest, world)
+          arithmetic
+        }
+      },
+    }
+  }
+
+/// The parts of a form, each scaled, have the value scaled.
+law scaled_parts_scale(parts: []Part, times: Int, world: World)
+  holds value_in(
+    form: Linear {
+      constant: 0,
+      parts: [Part {
+        variable: part.variable,
+        coefficient: part.coefficient * times,
+      } for part in parts],
+    },
+    world,
+  )
+    == times * value_in(form: Linear { constant: 0, parts }, world)
+  by {
+    match parts {
+      [] => arithmetic,
+      [head, ..rest] => calc {
+        value_in(
+          form: Linear {
+            constant: 0,
+            parts: [Part {
+              variable: part.variable,
+              coefficient: part.coefficient * times,
+            } for part in [head] + rest],
+          },
+          world,
+        )
+        == value_in(
+          form: Linear {
+            constant: 0
+              + head.coefficient
+                * times
+                * (world.integers.get(head.variable) or 0),
+            parts: [Part {
+              variable: part.variable,
+              coefficient: part.coefficient * times,
+            } for part in rest],
+          },
+          world,
+        ) by simplify
+        == 0
+          + head.coefficient * times * (world.integers.get(head.variable) or 0)
+          + value_in(
+            form: Linear {
+              constant: 0,
+              parts: [Part {
+                variable: part.variable,
+                coefficient: part.coefficient * times,
+              } for part in rest],
+            },
+            world,
+          ) by value_starts(
+          parts: [Part {
+            variable: part.variable,
+            coefficient: part.coefficient * times,
+          } for part in rest],
+          constant: 0
+            + head.coefficient
+              * times
+              * (world.integers.get(head.variable) or 0),
+          world,
+        )
+        == head.coefficient * times * (world.integers.get(head.variable) or 0)
+          + times
+            * value_in(form: Linear { constant: 0, parts: rest }, world) by {
+          scaled_parts_scale(parts: rest, times, world)
+          arithmetic
+        }
+        == times
+          * value_in(
+            form: Linear {
+              constant: 0
+                + head.coefficient * (world.integers.get(head.variable) or 0),
+              parts: rest,
+            },
+            world,
+          ) by {
+          simplify by value_starts(
+            parts: rest,
+            constant: 0
+              + head.coefficient * (world.integers.get(head.variable) or 0),
+            world,
+          )
+          arithmetic
+        }
+        == times
+          * value_in(
+            form: Linear { constant: 0, parts: [head] + rest },
+            world,
+          ) by simplify by value_step(constant: 0, head, rest, world)
+      },
+    }
+  }
 
 /// Taking a fact in keeps every world where the fact holds.
 law with_fact_keeps_worlds(known: Known, fact: Formula, world: World)
@@ -1464,7 +2062,7 @@ fn drawn_world(mut state: Int) -> World {
   World { integers, flags, makers }
 }
 
-/// Rung 1's nine laws (SPEC.md 8.11) on generated facts, goals and worlds. They have no kernel proof yet (GAPS.md): until then this run is what checks them.
+/// Rung 1's laws that have no kernel proof yet (SPEC.md 8.11, GAPS.md) on generated facts, goals and worlds: until they are proven this run is what checks them.
 test rung_one_laws_hold_on_generated_cases {
   mut state := 7
   // with_fact_keeps_worlds, closed_keeps_worlds, proves_is_sound
@@ -1476,9 +2074,6 @@ test rung_one_laws_hold_on_generated_cases {
     }
     goal := drawn_formula(mut state, depth: 2)
     world := drawn_world(mut state)
-    left := drawn_form(mut state)
-    right := drawn_form(mut state)
-    times := drawn(mut state, bound: 9) - 4
     all_hold := facts.all(fact -> holds_in(formula: fact, world) == Some(true))
     answer := static_answer(facts, goal)
     // static_sound
@@ -1501,11 +2096,6 @@ test rung_one_laws_hold_on_generated_cases {
         assert holds_in(formula: negated(goal), world) == None
       },
     }
-    // plus_adds, scaled_scales
-    assert value_in(form: plus(left, right), world)
-      == value_in(form: left, world) + value_in(form: right, world)
-    assert value_in(form: scaled(form: left, times), world)
-      == times * value_in(form: left, world)
     // nothing_known_agrees
     mut names := [""]
     for fact in facts {

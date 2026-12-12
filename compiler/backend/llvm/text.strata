@@ -139,13 +139,9 @@ fn exported_symbol(_name: String) -> String? {
   }
 }
 
-/// The thread-local word that holds the running task's heap (`core.pages`): defined with the program's entry, set by the C runtime at each task switch.
-fn running_heap_line(defined: Bool) -> String {
-  if defined {
-    "@strata_heap = thread_local global i64 0\n"
-  } else {
-    "@strata_heap = external thread_local global i64\n"
-  }
+/// The declarations `strata_heap_now` reads the running task's heap through, one set in each module: the runtime's word `strata_heap_key`, the key of the thread's slot that holds it, and the name of the register the thread's slots start at.
+fn running_heap_lines() -> String {
+  "@strata_heap_key = external global i64\n!0 = !{!\"tpidrro_el0\"}\n"
 }
 
 fn value_name(_index: ValueIndex) -> String {
@@ -740,7 +736,6 @@ fn always_inlined(_name: String) -> Bool {
     "core:pages.get",
     "core:pages.put",
     "core:pages.zero_words",
-    "core:pages.body_zeroed",
     "core:pages.page_of",
     "core:pages.class_of",
     "core:pages.class_stride",
@@ -939,8 +934,15 @@ fn memory_access_lines(_name: String) -> ([]String)? {
   if _name == "strata_heap_now" {
     return Some(
       [
+        "declare i64 @llvm.read_volatile_register.i64(metadata)",
         head + "() alwaysinline {",
-        "  %v = load i64, ptr @strata_heap, align 8",
+        "  %thread = call i64 @llvm.read_volatile_register.i64(metadata !0)",
+        "  %slots = and i64 %thread, -8",
+        "  %key = load i64, ptr @strata_heap_key, align 8",
+        "  %offset = shl i64 %key, 3",
+        "  %place = add i64 %slots, %offset",
+        "  %p = inttoptr i64 %place to ptr",
+        "  %v = load i64, ptr %p, align 8",
         "  ret i64 %v",
         "}",
       ],
@@ -1679,7 +1681,7 @@ pub fn llvm_modules(_program: Program, parts: usize = 0) -> LlvmModules {
   put_line(out: mut tail, line: "  %status = trunc i64 %code to i32")
   put_line(out: mut tail, line: "  ret i32 %status")
   put_line(out: mut tail, line: "}")
-  mut tail.append(running_heap_line(defined: true))
+  mut tail.append(running_heap_lines())
   entry := tail.finished()
   signatures := signatures_of(_program)
   functions: []FunctionPiece = spread(
@@ -1846,7 +1848,7 @@ fn part_text(pieces: Pieces, position: usize, run: PartRun) -> String {
   }
   mut out.append(pieces.declared)
   if !holds_main {
-    mut out.append(running_heap_line(defined: false))
+    mut out.append(running_heap_lines())
   }
   for name in called.to_list().sorted() {
     shared_here := match pieces.positions.get(name) {
@@ -1947,18 +1949,20 @@ fn function_piece(
   position: usize,
   function: Routine,
 ) -> FunctionPiece {
-  mut out: TextBuilder = TextBuilder.empty()
-  function_lines(signatures, function, mut out)
-  mut texts: Set[usize] = Set {}
-  mut integers: Set[usize] = Set {}
-  mut called: Set[String] = Set {}
-  uses_of(function, mut texts, mut integers, mut called)
-  FunctionPiece {
-    lines: hashed(out.finished()),
-    texts: texts.to_list(),
-    integers: integers.to_list(),
-    called: called.to_list(),
-    small: instruction_count(function) <= shared_size_limit(),
+  arena (signatures, function) {
+    mut out: TextBuilder = TextBuilder.empty()
+    function_lines(signatures, function, mut out)
+    mut texts: Set[usize] = Set {}
+    mut integers: Set[usize] = Set {}
+    mut called: Set[String] = Set {}
+    uses_of(function, mut texts, mut integers, mut called)
+    FunctionPiece {
+      lines: hashed(out.finished()),
+      texts: texts.to_list(),
+      integers: integers.to_list(),
+      called: called.to_list(),
+      small: instruction_count(function) <= shared_size_limit(),
+    }
   }
 }
 
