@@ -1947,18 +1947,20 @@ fn function_piece(
   position: usize,
   function: Routine,
 ) -> FunctionPiece {
-  mut out: TextBuilder = TextBuilder.empty()
-  function_lines(signatures, function, mut out)
-  mut texts: Set[usize] = Set {}
-  mut integers: Set[usize] = Set {}
-  mut called: Set[String] = Set {}
-  uses_of(function, mut texts, mut integers, mut called)
-  FunctionPiece {
-    lines: hashed(out.finished()),
-    texts: texts.to_list(),
-    integers: integers.to_list(),
-    called: called.to_list(),
-    small: instruction_count(function) <= shared_size_limit(),
+  arena (signatures, function) {
+    mut out: TextBuilder = TextBuilder.empty()
+    function_lines(signatures, function, mut out)
+    mut texts: Set[usize] = Set {}
+    mut integers: Set[usize] = Set {}
+    mut called: Set[String] = Set {}
+    uses_of(function, mut texts, mut integers, mut called)
+    FunctionPiece {
+      lines: hashed(out.finished()),
+      texts: texts.to_list(),
+      integers: integers.to_list(),
+      called: called.to_list(),
+      small: instruction_count(function) <= shared_size_limit(),
+    }
   }
 }
 
