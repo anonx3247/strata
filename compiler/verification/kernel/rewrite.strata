@@ -840,12 +840,13 @@ fn instance(pattern: Pattern, subject: Term) -> ([]Term?)? {
   arguments
 }
 
-/// The arguments of a law's instance with each hypothesis it left open taken from `hypotheses` (normal statements and their proofs, in the goal's context); `None` when one is not there.
+/// The arguments of a law's instance with each hypothesis it left open taken from `hypotheses` (normal statements and their proofs, in the goal's context), else proven by `settle`; `None` when one is neither.
 fn discharged(
   environment: Environment,
   pattern: Pattern,
   partial: []Term?,
   hypotheses: [](Term, Term),
+  settle: (Term) -> Term?,
 ) -> ([]Term)? {
   mut arguments: []Term = []
   for position in 0..partial.len() {
@@ -858,8 +859,8 @@ fn discharged(
         for step in 0..position {
           domain = instantiate(
             body: domain,
-            value: arguments[position - 1 - step],
-            depth: 0,
+            value: arguments[step],
+            depth: position - 1 - step,
           )
         }
         wanted := match normalize(environment, term: domain, fuel: 1000) {
@@ -873,6 +874,9 @@ fn discharged(
           if chosen is None && same_term(hypothesis.0, wanted) {
             chosen = Some(hypothesis.1)
           }
+        }
+        if chosen is None {
+          chosen = settle(wanted)
         }
         mut arguments.push(chosen?)
       },
@@ -1214,12 +1218,13 @@ fn reflexive_proof(statement: Term) -> Term? {
   }
 }
 
-/// `goal`'s statement in normal form, rewritten left to right with `laws` (proof terms in the goal's context) and then with the equalities among the goal's hypotheses, until none applies, or once only. Gives the statement reached and the rewrites that lead to it.
+/// `goal`'s statement in normal form, rewritten left to right with `laws` (proof terms in the goal's context) and then with the equalities among the goal's hypotheses, until none applies, or once only; a law's hypothesis that none of the goal's is, `settle` may prove. Gives the statement reached and the rewrites that lead to it.
 pub fn simplified(
   library: Library,
   goal: Goal,
   laws: []Term,
   once_only: Bool,
+  settle: (Term) -> Term?,
 ) -> (Term, []Rewrite) ! ProofError {
   environment := library.environment
   mut patterns: []Pattern = []
@@ -1311,6 +1316,7 @@ pub fn simplified(
               pattern,
               partial,
               hypotheses,
+              settle,
             ) or continue
             equation := apply(function: pattern.proof, arguments)
             rewrite := rewrite_with(library, goal, statement, equation, level)!
