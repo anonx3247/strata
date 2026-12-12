@@ -113,6 +113,8 @@ pub type Library = {
   pub constant_names: []String,
   pub inductive_names: []String,
   pub constructor_names: [][]String,
+  /// For each function, by its library name: the lemmas of its range loops, which `simplify` takes as hypotheses when the goal reads the function.
+  pub loop_lemmas: Dict[String, []String],
 }
 
 /// Why a proof or a definition was refused: the step that failed, the goal it was given, and the reason.
@@ -199,6 +201,7 @@ pub fn empty_library() -> Library {
     constant_names: [],
     inductive_names: [],
     constructor_names: [],
+    loop_lemmas: Dict {},
   }
 }
 

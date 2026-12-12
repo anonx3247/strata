@@ -290,3 +290,31 @@ fn second_most(_limits: []Limit) -> Int {
 law second_most_wrong()
   holds second_most([Limit { most: 3 }, Limit { most: 7 }]) == 3
   by simplify
+
+fn counted_from_one(_count: Int) -> Int {
+  mut total := 0
+  for i in 0.._count
+    invariant total == i + 1 {
+    total += 1
+  }
+  total
+}
+
+law counted_from_one_wrong(count: Int)
+  requires count >= 0
+  holds counted_from_one(count) == count + 1
+  by unfold counted_from_one
+
+fn counted_twice(_count: Int) -> Int {
+  mut total := 0
+  for i in 0.._count
+    invariant total == 2 * i {
+    total += 1
+  }
+  total
+}
+
+law counted_twice_wrong(count: Int)
+  requires count >= 0
+  holds counted_twice(count) == 2 * count
+  by unfold counted_twice

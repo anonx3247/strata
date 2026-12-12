@@ -1216,6 +1216,7 @@ fn with_range_invariant(_library: Library) -> Library ! ProofError {
         conclusion: implies(condition: integer(), conclusion: stepped),
       ),
     ),
+    ("stopped", implies(condition: Name("value"), conclusion: Name("Type"))),
   ]
   each_pass := function_of(
     binders: [("count", natural)],
@@ -1317,8 +1318,14 @@ fn with_range_invariant(_library: Library) -> Library ! ProofError {
             ),
           ),
           function_of(
-            binders: [("result", Name("value")), ("_", Name("True"))],
-            body: Name("trivial"),
+            binders: [
+              ("result", Name("value")),
+              (
+                "stop_holds",
+                call(function: "stopped", arguments: [Name("result")]),
+              ),
+            ],
+            body: Name("stop_holds"),
           ),
           taken,
           call(
@@ -1367,7 +1374,93 @@ fn with_range_invariant(_library: Library) -> Library ! ProofError {
       ),
     ),
   )!
+  library = added(
+    library,
+    name: "LoopStep.kept",
+    statement: for_all(
+      binders: [
+        ("state", Name("Type")),
+        ("kept", implies(condition: Name("state"), conclusion: Name("Type"))),
+        (
+          "folded",
+          call(function: "LoopStep", arguments: [Name("state"), Name("state")]),
+        ),
+        ("held", either_end_holds(loop_step, Name("folded"))),
+      ],
+      body: call(
+        function: "kept",
+        arguments: [ended_state(Name("state"), Name("folded"))],
+      ),
+    ),
+    steps: [
+      Match {
+        subject: "folded",
+        arms: [
+          ProofArm {
+            names: ["end"],
+            proof: [Fact { name: "known", proof: Name("held") }],
+          },
+          ProofArm {
+            names: ["end"],
+            proof: [Fact { name: "known", proof: Name("held") }],
+          },
+        ],
+      },
+    ],
+  )!
   with_natural_counts(library)
+}
+
+/// `kept` of the state `folded` goes on or stops with.
+fn either_end_holds(_loop_step: usize, _folded: NamedTerm) -> NamedTerm {
+  Applied {
+    function: Exactly(Recursor { inductive: _loop_step, level: 1 }),
+    arguments: [
+      Name("state"),
+      Name("state"),
+      function_of(
+        binders: [
+          (
+            "_",
+            call(
+              function: "LoopStep",
+              arguments: [Name("state"), Name("state")],
+            ),
+          ),
+        ],
+        body: Name("Type"),
+      ),
+      function_of(
+        binders: [("end", Name("state"))],
+        body: call(function: "kept", arguments: [Name("end")]),
+      ),
+      function_of(
+        binders: [("end", Name("state"))],
+        body: call(function: "kept", arguments: [Name("end")]),
+      ),
+      _folded,
+    ],
+  }
+}
+
+/// The state a loop of `state` that stops with its state ends in: the state it goes on or stops with.
+pub fn ended_state(_state, _folded: NamedTerm) -> NamedTerm {
+  call(
+    function: "LoopStep.recursor",
+    arguments: [
+      _state,
+      _state,
+      function_of(
+        binders: [
+          ("_", call(function: "LoopStep", arguments: [_state, _state])),
+        ],
+        body: _state,
+      ),
+      function_of(binders: [("loop.final", _state)], body: Name("loop.final")),
+      function_of(binders: [("loop.final", _state)], body: Name("loop.final")),
+      _folded,
+    ],
+  )
 }
 
 fn after(_value: NamedTerm) -> NamedTerm {
@@ -1396,30 +1489,59 @@ fn among(_range, _wanted: NamedTerm) -> NamedTerm {
   is_true(any_same(_range, _wanted))
 }
 
+/// The parts a range loop's invariant is stated over: the state's type, the type a stop gives, the invariant at an integer and a state, and the step.
+pub type LoopParts = {
+  pub state: NamedTerm,
+  pub value: NamedTerm,
+  pub holds_at: NamedTerm,
+  pub step: NamedTerm,
+  /// What holds of the value a stop gives.
+  pub stopped: NamedTerm,
+}
+
+/// The parts `range_invariant` states its induction over, as its own binders.
+fn named_parts() -> LoopParts {
+  LoopParts {
+    state: Name("state"),
+    value: Name("value"),
+    holds_at: Name("holds_at"),
+    step: Name("step"),
+    stopped: Name("stopped"),
+  }
+}
+
 /// `holds_at(at + 1, next)` when `taken` goes on to `next`; `True` when it stops.
 fn next_holds(_loop_step: usize, _at, _taken: NamedTerm) -> NamedTerm {
+  next_holds_of(_loop_step, _at, _taken, parts: named_parts())
+}
+
+/// `next_holds` over `parts`.
+fn next_holds_of(
+  _loop_step: usize,
+  _at, _taken: NamedTerm,
+  parts: LoopParts,
+) -> NamedTerm {
+  step_type := call(function: "LoopStep", arguments: [parts.state, parts.value])
   Applied {
     function: Exactly(Recursor { inductive: _loop_step, level: 1 }),
     arguments: [
-      Name("state"),
-      Name("value"),
+      parts.state,
+      parts.value,
+      function_of(binders: [("_", step_type)], body: Name("Type")),
       function_of(
-        binders: [
-          (
-            "_",
-            call(
-              function: "LoopStep",
-              arguments: [Name("state"), Name("value")],
-            ),
-          ),
-        ],
-        body: Name("Type"),
+        binders: [("loop.next", parts.state)],
+        body: Applied {
+          function: parts.holds_at,
+          arguments: [after(_at), Name("loop.next")],
+        },
       ),
       function_of(
-        binders: [("next", Name("state"))],
-        body: call(function: "holds_at", arguments: [after(_at), Name("next")]),
+        binders: [("loop.stop", parts.value)],
+        body: Applied {
+          function: parts.stopped,
+          arguments: [Name("loop.stop")],
+        },
       ),
-      function_of(binders: [("_", Name("value"))], body: Name("True")),
       _taken,
     ],
   }
@@ -1430,37 +1552,248 @@ fn range_finished(
   _loop_step: usize,
   _start, _count, _folded: NamedTerm,
 ) -> NamedTerm {
+  finished_at(
+    _loop_step,
+    call(function: "Integer.range_end", arguments: [_start, _count]),
+    _folded,
+    parts: named_parts(),
+  )
+}
+
+/// `holds_at(end, e)` over `parts` when `folded` goes on to `e`; `True` when it stops.
+fn finished_at(
+  _loop_step: usize,
+  _end, _folded: NamedTerm,
+  parts: LoopParts,
+) -> NamedTerm {
+  step_type := call(function: "LoopStep", arguments: [parts.state, parts.value])
   Applied {
     function: Exactly(Recursor { inductive: _loop_step, level: 1 }),
     arguments: [
-      Name("state"),
-      Name("value"),
+      parts.state,
+      parts.value,
+      function_of(binders: [("_", step_type)], body: Name("Type")),
       function_of(
-        binders: [
-          (
-            "_",
-            call(
-              function: "LoopStep",
-              arguments: [Name("state"), Name("value")],
-            ),
-          ),
-        ],
-        body: Name("Type"),
+        binders: [("loop.end", parts.state)],
+        body: Applied {
+          function: parts.holds_at,
+          arguments: [_end, Name("loop.end")],
+        },
       ),
       function_of(
-        binders: [("end", Name("state"))],
-        body: call(
-          function: "holds_at",
-          arguments: [
-            call(function: "Integer.range_end", arguments: [_start, _count]),
-            Name("end"),
-          ],
-        ),
+        binders: [("loop.stop", parts.value)],
+        body: Applied {
+          function: parts.stopped,
+          arguments: [Name("loop.stop")],
+        },
       ),
-      function_of(binders: [("_", Name("value"))], body: Name("True")),
       _folded,
     ],
   }
+}
+
+/// The lemma of one range loop, `name`, for every value of `free`: from the invariant at `first` and `first <= last`, the invariant at `last` when the loop's fold over `first..last` goes on to the end. Its premise, that each pass keeps the invariant, is proven first as `name.passes`, by `simplify` and arithmetic with the bounds of a range's members; a pass it cannot prove refuses the lemma.
+pub fn range_loop_lemma(
+  library: Library,
+  name: String,
+  free: [](String, NamedTerm),
+  parts: LoopParts,
+  first, last: NamedTerm,
+  kept: Bool,
+) -> Library ! ProofError {
+  loop_step := match library.table.get("LoopStep") {
+    Some(Inductive(id)) => id,
+    _ => {
+      return ProofError {
+        step: "library",
+        goal: "",
+        reason: "the base library has no `LoopStep`",
+      }
+    },
+  }
+  count := call(
+    function: "Integer.to_natural",
+    arguments: [
+      call(
+        function: "Integer.add",
+        arguments: [
+          last,
+          call(function: "Integer.multiply", arguments: [Number(-1), first]),
+        ],
+      ),
+    ],
+  )
+  i := Name("loop.i")
+  current := Name("loop.current")
+  pass_binders: [](String, NamedTerm) = [
+    ("loop.i", integer()),
+    ("loop.current", parts.state),
+    ("loop.member", among(ranged(first, count), i)),
+    ("loop.held", Applied { function: parts.holds_at, arguments: [i, current] }),
+  ]
+  pass_statement := for_all(
+    binders: free + pass_binders,
+    body: next_holds_of(
+      loop_step,
+      i,
+      Applied { function: parts.step, arguments: [current, i] },
+      parts,
+    ),
+  )
+  bounds: []Step = [
+    Fact {
+      name: "loop.above",
+      proof: call(
+        function: "Integer.range_member_above",
+        arguments: [count, first, i, Name("loop.member")],
+      ),
+    },
+    Fact {
+      name: "loop.below",
+      proof: call(
+        function: "Integer.range_member_below",
+        arguments: [count, first, i, Name("loop.member")],
+      ),
+    },
+    Fact {
+      name: "loop.ends",
+      proof: call(
+        function: "Integer.range_end_counted",
+        arguments: [count, first],
+      ),
+    },
+  ]
+  attempts: [][]Step = [
+    bounds + [Simplify { laws: [], once_only: false }],
+    bounds + [Simplify { laws: [], once_only: false }, Decide(Arithmetic)],
+    bounds + [Decide(Arithmetic)],
+  ]
+  mut known: Library? = None
+  mut refusal := ProofError { step: "a loop's pass", goal: name, reason: "" }
+  for attempt in attempts {
+    match proven(
+      library,
+      name: name + ".passes",
+      statement: pass_statement,
+      steps: attempt,
+    ) {
+      Ok(result) => {
+        known = Some(result.0)
+        break
+      },
+      Err(error) => {
+        refusal = error
+      },
+    }
+  }
+  passed := known or { return refusal }
+  folded := call(
+    function: "fold_until",
+    arguments: [
+      integer(),
+      parts.state,
+      parts.value,
+      ranged(first, count),
+      Name("loop.start"),
+      parts.step,
+    ],
+  )
+  binders: [](String, NamedTerm) = free
+    + [
+      ("loop.start", parts.state),
+      (
+        "loop.ordered",
+        call(function: "Integer.less_equal", arguments: [first, last]),
+      ),
+      (
+        "loop.holds",
+        Applied {
+          function: parts.holds_at,
+          arguments: [first, Name("loop.start")],
+        },
+      ),
+    ]
+  reached := call(function: "Integer.range_end", arguments: [first, count])
+  reaching := call(
+    function: "Equal.recursor",
+    arguments: [
+      integer(),
+      reached,
+      function_of(
+        binders: [
+          ("loop.reached", integer()),
+          (
+            "_",
+            equals(
+              carrier: integer(),
+              left: reached,
+              right: Name("loop.reached"),
+            ),
+          ),
+        ],
+        body: finished_at(loop_step, Name("loop.reached"), folded, parts),
+      ),
+      call(
+        function: "range_invariant",
+        arguments: [
+          parts.state,
+          parts.value,
+          parts.holds_at,
+          parts.step,
+          parts.stopped,
+          count,
+          first,
+          call(
+            function: name + ".passes",
+            arguments: [Name(binder.0) for binder in free],
+          ),
+          Name("loop.start"),
+          Name("loop.holds"),
+        ],
+      ),
+      last,
+      call(
+        function: "Integer.range_end_reaches",
+        arguments: [first, last, Name("loop.ordered")],
+      ),
+    ],
+  )
+  if kept {
+    holds_last := function_of(
+      binders: [("loop.end", parts.state)],
+      body: Applied {
+        function: parts.holds_at,
+        arguments: [last, Name("loop.end")],
+      },
+    )
+    return with_definition(
+      library: passed,
+      name,
+      statement: for_all(
+        binders,
+        body: Applied {
+          function: parts.holds_at,
+          arguments: [last, ended_state(parts.state, folded)],
+        },
+      ),
+      value: function_of(
+        binders,
+        body: call(
+          function: "LoopStep.kept",
+          arguments: [parts.state, holds_last, folded, reaching],
+        ),
+      ),
+    )
+  }
+  with_definition(
+    library: passed,
+    name,
+    statement: for_all(
+      binders,
+      body: finished_at(loop_step, last, folded, parts),
+    ),
+    value: function_of(binders, body: reaching),
+  )
 }
 
 fn range_folded(_range, _from: NamedTerm) -> NamedTerm {
