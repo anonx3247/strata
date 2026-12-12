@@ -1,5 +1,6 @@
 [package]
 name = "strata"
+code_generation = "O1"
 
 # LLVM, run in process (backend/llvm/in_process.strata): Homebrew's libLLVM, whose build compiles twice as fast as its static libraries
 [native]
