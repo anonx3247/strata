@@ -206,10 +206,9 @@ SPEC.md 8.6: rung 1 "is not trusted on its own word": its laws are proven by the
 
 What the proofs wait for, in this order:
 
-1. `while … decreases` read as `repeat_until` (the library has it, with its lemmas; the translation does not yet make it), `for` over a range, and `break`/`continue`: `static_rung` loops over places of a flat matrix. A `for` over a list is `fold_until` (SPEC 8.5); a proof's `match` on the list generalizes the fold's start state.
+1. Loops: a `for` over a list is `fold_until` and one over a range `a..b` folds over `Integer.range(a, Integer.to_natural(b - a))`; a `while … decreases m` is `repeat_until` for `to_natural(m) + 1` rounds (its invariants are hints, not read); `break` stops a round with its state, `continue` goes on with it, and the rest of a step is skipped once either (or a `return`) is taken. `xs[i]` is `List.at_or` (out of range: 0, `false` or `[]`; items of other types are refused) and `xs[i] = v` is `List.with_at`. Not read: `return` inside a `while`, `break` in a `for` that may `return`, `break break`.
 2. A model of `Dict` in the kernel (a world's `integers`, `flags` and `makers` are dicts; the translation takes `Dict` as a type with no definition, and `==` on it is refused).
-3. `return` inside a loop, and assignment to an element (`mut bound[i] = v`), read by the translation.
-4. The six proofs left: `nothing_known_agrees`, `with_fact_keeps_worlds`, `closed_keeps_worlds`, `proves_is_sound`, and `static_sound` and `refuted_has_counterexample` from those.
+3. The six proofs left: `nothing_known_agrees`, `with_fact_keeps_worlds`, `closed_keeps_worlds`, `proves_is_sound`, and `static_sound` and `refuted_has_counterexample` from those.
 
 ## Integer induction in the kernel (left after the first PR)
 

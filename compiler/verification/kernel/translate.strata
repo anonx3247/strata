@@ -33,6 +33,9 @@ use syntax.tree.{
   RecordLiteral,
   Tuple,
   Return,
+  Break,
+  Continue,
+  While,
   ListLiteral,
   FieldAccess,
   TupleElement,
@@ -233,6 +236,9 @@ type Frame = {
   own_result: NamedTerm?,
   /// In a loop whose body may `return`: the function's result type. A `return v` there sets `loop.returned` to `Some(v)`, and the rest of the loop is skipped.
   loop_returns: NamedTerm?,
+  /// In a loop step whose body may `break` or `continue` out of this loop: `loop.broken` and `loop.skipped` are set by them, and the rest of the step is skipped once either is.
+  loop_breaks: Bool,
+  loop_skips: Bool,
   own: String,
   subject: usize?,
   it_name: String,
@@ -266,6 +272,8 @@ fn frame_of(module: Module, path: ModulePath, definition: Id) -> Frame {
     own_others: [],
     own_result: None,
     loop_returns: None,
+    loop_breaks: false,
+    loop_skips: false,
     own: "",
     subject: None,
     it_name: "it",
@@ -2090,6 +2098,20 @@ fn value_inside(
           operands := values(mut t, mut f, arguments)!
           return call(function: "List.count", arguments: items + operands)
         }
+        if arguments.len() == 2
+          && is_list_index(mut t, f, key: definition, arguments, method: "at") {
+          items := type_arguments(
+            mut t,
+            frame: f,
+            type_: arguments[0].value.type_,
+          )!
+          operands := values(mut t, mut f, arguments)!
+          fallback := inhabitant(type_: items[0])!
+          return call(
+            function: "List.at_or",
+            arguments: items + operands + [fallback],
+          )
+        }
         method := list_method(t, key: definition)
         if method != "" && arguments.len() > 0 {
           return list_call(mut t, mut f, method, arguments, type_: e.type_)
@@ -2882,6 +2904,50 @@ fn is_push(t: Translator, key: Id) -> Bool {
     == core_key(index: t.index, module: "collections", name: "List.push")
 }
 
+/// Whether a call is core's `Index.at` (`method` "at") or `Index.set` ("set") on a list.
+fn is_list_index(
+  mut t: Translator,
+  f: Frame,
+  key: Id,
+  arguments: []Argument,
+  method: String,
+) -> Bool {
+  if qualified(t, key) != f"core:collections.{method}" || arguments.len() == 0 {
+    return false
+  }
+  match type_info(mut t, frame: f, type_: arguments[0].value.type_) {
+    Ok(info) => info.name == "List",
+    Err(_) => false,
+  }
+}
+
+/// Whether a call in a statement's place puts an item into a list at a place: `xs[i] = v`.
+fn is_list_put(
+  mut t: Translator,
+  f: Frame,
+  key: Id,
+  arguments: []Argument,
+) -> Bool {
+  arguments.len() == 3 && is_list_index(mut t, f, key, arguments, method: "set")
+}
+
+/// A value of a type, for an item read outside a list: integers, Booleans and lists only.
+fn inhabitant(type_: NamedTerm) -> NamedTerm ! ProofError {
+  match type_ {
+    Name(name) => if name == "Integer" {
+      return Number(0)
+    } else if name == "Bool" {
+      return Name("false")
+    },
+    Applied { function: Name(name), arguments } => if name == "List"
+      && arguments.len() == 1 {
+      return call(function: "empty", arguments)
+    },
+    _ => {},
+  }
+  unsupported("an item of a list of other than integers, Booleans or lists")
+}
+
 fn note_changed(
   mut t: Translator,
   f: Frame,
@@ -2946,7 +3012,8 @@ fn changed_by(
     },
     Call { target, arguments } => match target {
       Static { definition, .. } => {
-        if is_push(t, key: definition) && arguments.len() == 2 {
+        if is_push(t, key: definition) && arguments.len() == 2
+          || is_list_put(mut t, f, key: definition, arguments) {
           note_changed(mut t, f, place: arguments[0].value, before, mut found)!
         }
         ()
@@ -3022,6 +3089,43 @@ fn after_block(
   state := together(mut t, changed)!
   result := match body.form {
     Block { statements, result: last } => {
+      mut split := statements.len()
+      for position in 0..statements.len() {
+        if split == statements.len()
+          && escapes(f, statement: statements[position]) {
+          split = position
+        }
+      }
+      if split + 1 < statements.len()
+        || split < statements.len() && !is_nothing(last) {
+        mut entries := entries_of(
+          mut t,
+          mut f,
+          statements: statements.take(split + 1),
+          result: last,
+        )!
+        left := escaped(mut t, f)!
+        mut rest := entries_of(
+          mut t,
+          mut f,
+          statements: statements.drop(split + 1),
+          result: last,
+        )!
+        more := effect_of(mut t, mut f, e: last)!
+        rest += more
+        entries += rebound(
+          mut t,
+          changed,
+          term: bool_choice(
+            subject: left,
+            result: state.1,
+            yes: state.0,
+            no: wrapped(entries: rest, inner: state.0, whole: state.1),
+          ),
+        )!
+        f.next = end
+        return wrapped(entries, inner: state.0, whole: state.1)
+      }
       mut entries := entries_of(mut t, mut f, statements, result: last)!
       more := effect_of(mut t, mut f, e: last)!
       entries += more
@@ -3063,6 +3167,34 @@ fn effect_inside(
     },
     Call { target, arguments } => match target {
       Static { definition, .. } => {
+        if is_list_put(mut t, f, key: definition, arguments) {
+          listed := arguments[0].value.type_
+          items := type_arguments(mut t, frame: f, type_: listed)!
+          domain := type_term(
+            mut t,
+            frame: f,
+            type_: listed or arguments[0].value,
+          )!
+          operands := values(mut t, mut f, arguments)!
+          return match operands[0] {
+            Name(name) => Ok(
+              [
+                Entry {
+                  name,
+                  domain,
+                  term: call(
+                    function: "List.with_at",
+                    arguments: items + operands,
+                  ),
+                  parts: None,
+                },
+              ],
+            ),
+            _ => unsupported(
+              "an assignment to an item of a list that is no variable",
+            ),
+          }
+        }
         if !is_push(t, key: definition) || arguments.len() != 2 {
           return unsupported(
             "a call in a statement's place that is no push onto a list",
@@ -3168,6 +3300,36 @@ fn effect_inside(
         },
       )
     },
+    Break { loops } => {
+      if !f.loop_breaks || loops > 1 {
+        return unsupported("a `break` out of more than one loop")
+      }
+      Ok(
+        [
+          Entry {
+            name: "loop.broken",
+            domain: Name("Bool"),
+            term: Name("true"),
+            parts: None,
+          },
+        ],
+      )
+    },
+    Continue => {
+      if !f.loop_skips {
+        return unsupported("a `continue` out of a loop not read here")
+      }
+      Ok(
+        [
+          Entry {
+            name: "loop.skipped",
+            domain: Name("Bool"),
+            term: Name("true"),
+            parts: None,
+          },
+        ],
+      )
+    },
     Return { value: given } => {
       returned := f.loop_returns or {
         return unsupported(
@@ -3214,6 +3376,98 @@ fn with_returned(
       ()
     },
     None => (),
+  }
+  if f.loop_breaks && !changed.any(one -> one.name == "loop.broken") {
+    mut changed.push(
+      Changed { binder: -1, name: "loop.broken", domain: Name("Bool") },
+    )
+  }
+  if f.loop_skips && !changed.any(one -> one.name == "loop.skipped") {
+    mut changed.push(
+      Changed { binder: -1, name: "loop.skipped", domain: Name("Bool") },
+    )
+  }
+  ()
+}
+
+/// Whether a node holds a `break` or a `continue` (`breaks`) out of the loop whose body it is in: none in a loop inside it.
+fn holds_escape(node: Node, breaks: Bool) -> Bool {
+  match node {
+    StatementNode(statement) => match statement {
+      For { .. } => {
+        return false
+      },
+      While { .. } => {
+        return false
+      },
+      _ => {},
+    },
+    ExpressionNode(expression) => match expression.form {
+      Break { .. } => {
+        return breaks
+      },
+      Continue => {
+        return !breaks
+      },
+      Lambda { .. } => {
+        return false
+      },
+      _ => {},
+    },
+    _ => {},
+  }
+  children(node).any(child -> holds_escape(node: child, breaks))
+}
+
+/// Whether a statement may leave the rest of a loop's step: it holds a `return`, `break` or `continue` that the frame's loop reads.
+fn escapes(f: Frame, statement: Statement) -> Bool {
+  node := StatementNode(statement)
+  f.loop_returns is Some(_) && holds_return(node)
+    || f.loop_breaks && holds_escape(node, breaks: true)
+    || f.loop_skips && holds_escape(node, breaks: false)
+}
+
+/// Whether a loop step has been left: `loop.broken`, `loop.skipped`, or `loop.returned` set, for those the frame's loop reads.
+fn escaped(mut t: Translator, f: Frame) -> NamedTerm ! ProofError {
+  mut parts: []NamedTerm = []
+  if f.loop_breaks {
+    mut parts.push(Name("loop.broken"))
+  }
+  if f.loop_skips {
+    mut parts.push(Name("loop.skipped"))
+  }
+  if f.loop_returns is Some(returned) {
+    option := option_parts(mut t)!
+    mut parts.push(
+      option_match(
+        option,
+        held: returned,
+        subject: Name("loop.returned"),
+        result: Name("Bool"),
+        some: NamedArm { names: ["_"], body: Name("true") },
+        none: NamedArm { names: [], body: Name("false") },
+      ),
+    )
+  }
+  if parts.len() == 0 {
+    return Name("false")
+  }
+  mut whole := parts[0]
+  for part in parts.drop(1) {
+    whole = call(function: "Bool.or", arguments: [whole, part])
+  }
+  whole
+}
+
+/// `yes` when `subject` is true, else `no`, both of type `result`.
+fn bool_choice(subject, result, yes, no: NamedTerm) -> NamedTerm {
+  MatchOn {
+    others: [],
+    inductive: "Bool",
+    parameters: [],
+    motive: function_of(binders: [("_", Name("Bool"))], body: result),
+    subject,
+    arms: [NamedArm { names: [], body: yes }, NamedArm { names: [], body: no }],
   }
 }
 
@@ -3295,7 +3549,18 @@ fn fold_of(
   }
   mut changed: []Changed = []
   changed_by(mut t, f, e: body, before: start, found: mut changed)!
-  changed = changed.filter(one -> one.name != "loop.returned")
+  changed = changed.filter(
+    one -> one.name != "loop.returned"
+      && one.name != "loop.broken"
+      && one.name != "loop.skipped",
+  )
+  outer_breaks := f.loop_breaks
+  outer_skips := f.loop_skips
+  f.loop_breaks = holds_escape(node: ExpressionNode(body), breaks: true)
+  f.loop_skips = holds_escape(node: ExpressionNode(body), breaks: false)
+  if f.loop_breaks && f.loop_returns is Some(_) {
+    return unsupported("a `break` in a loop that may `return`")
+  }
   mut with_return := changed
   with_returned(mut t, f, changed: mut with_return)!
   item := local_name(frame: f, index: start)
@@ -3315,10 +3580,31 @@ fn fold_of(
     },
     _ => {
       from := type_info(mut t, frame: f, type_: iterable.type_)!
-      if from.name != "List" {
-        return unsupported("a `for` over a value that is no list")
-      }
       item_type = type_arguments(mut t, frame: f, type_: iterable.type_)![0]
+      if from.name != "List" {
+        if from.constructors.len() != 1
+          || from.constructors[0].fields != ["start", "end"] {
+          return unsupported("a `for` over a value that is no list or range")
+        }
+        domain := type_term(mut t, frame: f, type_: iterable.type_ or iterable)!
+        integers := call(function: "List", arguments: [Name("Integer")])
+        items = MatchOn {
+          others: [],
+          inductive: from.name,
+          parameters: [item_type],
+          motive: function_of(binders: [("_", domain)], body: integers),
+          subject: read_items,
+          arms: [
+            NamedArm {
+              names: ["range.start", "range.end"],
+              body: counted_range(
+                start: Name("range.start"),
+                end: Name("range.end"),
+              ),
+            },
+          ],
+        }
+      }
     },
   }
   state := together(mut t, changed)!
@@ -3330,7 +3616,12 @@ fn fold_of(
   }
   attempt := after_block(mut t, mut f, body, changed: with_return)
   f.each_element = outer_element
+  breaks := f.loop_breaks
+  skips := f.loop_skips
+  f.loop_breaks = outer_breaks
+  f.loop_skips = outer_skips
   read_after := attempt!
+  starts := escape_starts(breaks, skips)
   step_type := call(function: "LoopStep", arguments: [state.1, stopped])
   go_on := call(function: "Continue", arguments: [state.1, stopped, state.0])
   stepped := if f.loop_returns is Some(returned) {
@@ -3357,14 +3648,24 @@ fn fold_of(
           parts: None,
         },
       ]
+        + starts
         + rebound(mut t, changed: with_return, term: read_after)!,
       inner: ended,
       whole: step_type,
     )
   } else {
     wrapped(
-      entries: rebound(mut t, changed, term: read_after)!,
-      inner: go_on,
+      entries: starts + rebound(mut t, changed: with_return, term: read_after)!,
+      inner: if breaks {
+        bool_choice(
+          subject: Name("loop.broken"),
+          result: step_type,
+          yes: call(function: "Stop", arguments: [state.1, stopped, state.0]),
+          no: go_on,
+        )
+      } else {
+        go_on
+      },
       whole: step_type,
     )
   }
@@ -3440,6 +3741,163 @@ fn fold_of(
     ),
   )!
   entries
+}
+
+/// The entries that start a loop step with neither `break` nor `continue` taken, for those its body holds.
+fn escape_starts(breaks, skips: Bool) -> []Entry {
+  mut starts: []Entry = []
+  if breaks {
+    mut starts.push(
+      Entry {
+        name: "loop.broken",
+        domain: Name("Bool"),
+        term: Name("false"),
+        parts: None,
+      },
+    )
+  }
+  if skips {
+    mut starts.push(
+      Entry {
+        name: "loop.skipped",
+        domain: Name("Bool"),
+        term: Name("false"),
+        parts: None,
+      },
+    )
+  }
+  starts
+}
+
+/// The integers from `start` up to below `end`, as a list.
+fn counted_range(start, end: NamedTerm) -> NamedTerm {
+  call(
+    function: "Integer.range",
+    arguments: [
+      start,
+      call(
+        function: "Integer.to_natural",
+        arguments: [
+          call(
+            function: "Integer.add",
+            arguments: [
+              end,
+              call(function: "Integer.multiply", arguments: [Number(-1), start]),
+            ],
+          ),
+        ],
+      ),
+    ],
+  )
+}
+
+/// A `while` as the library's `repeat_until`, for as many rounds as its measure at the start, plus one: the variables its body changes, together, are the loop's state; a round stops with the state when the condition fails or the body takes a `break`, else goes on with the body's state. Its invariants are hints, not read here.
+fn repeat_of(
+  mut t: Translator,
+  mut f: Frame,
+  condition: Expression,
+  invariants, measures: []Expression,
+  body: Expression,
+  start: Int,
+) -> []Entry ! ProofError {
+  if measures.len() != 1 {
+    return unsupported("a `while` with no single `decreases` measure")
+  }
+  if holds_return(node: ExpressionNode(body)) {
+    return unsupported("a `return` inside a `while`")
+  }
+  mut changed: []Changed = []
+  changed_by(mut t, f, e: body, before: start, found: mut changed)!
+  changed = changed.filter(
+    one -> one.name != "loop.broken" && one.name != "loop.skipped",
+  )
+  state := together(mut t, changed)!
+  f.next = start + 1
+  tested := value(mut t, mut f, e: condition)!
+  for hint in invariants {
+    f.next += size(ExpressionNode(hint)).to_int()
+  }
+  measure := value(mut t, mut f, e: measures[0])!
+  outer_breaks := f.loop_breaks
+  outer_skips := f.loop_skips
+  outer_returns := f.loop_returns
+  f.loop_breaks = holds_escape(node: ExpressionNode(body), breaks: true)
+  f.loop_skips = holds_escape(node: ExpressionNode(body), breaks: false)
+  f.loop_returns = None
+  mut with_escapes := changed
+  with_returned(mut t, f, changed: mut with_escapes)!
+  attempt := after_block(mut t, mut f, body, changed: with_escapes)
+  breaks := f.loop_breaks
+  skips := f.loop_skips
+  f.loop_breaks = outer_breaks
+  f.loop_skips = outer_skips
+  f.loop_returns = outer_returns
+  read_after := attempt!
+  step_type := call(function: "LoopStep", arguments: [state.1, state.1])
+  go_on := call(function: "Continue", arguments: [state.1, state.1, state.0])
+  stop := call(function: "Stop", arguments: [state.1, state.1, state.0])
+  round := wrapped(
+    entries: escape_starts(breaks, skips)
+      + rebound(mut t, changed: with_escapes, term: read_after)!,
+    inner: if breaks {
+      bool_choice(
+        subject: Name("loop.broken"),
+        result: step_type,
+        yes: stop,
+        no: go_on,
+      )
+    } else {
+      go_on
+    },
+    whole: step_type,
+  )
+  taken_apart := rebound(mut t, changed, term: Name("repeat.state"))!
+  step := function_of(
+    binders: [("repeat.state", state.1)],
+    body: wrapped(
+      entries: taken_apart,
+      inner: bool_choice(
+        subject: tested,
+        result: step_type,
+        yes: round,
+        no: stop,
+      ),
+      whole: step_type,
+    ),
+  )
+  final := function_of(
+    binders: [("repeat.final", state.1)],
+    body: Name("repeat.final"),
+  )
+  rebound(
+    mut t,
+    changed,
+    term: call(
+      function: "LoopStep.recursor",
+      arguments: [
+        state.1,
+        state.1,
+        function_of(binders: [("_", step_type)], body: state.1),
+        final,
+        final,
+        call(
+          function: "repeat_until",
+          arguments: [
+            state.1,
+            state.1,
+            call(
+              function: "successor",
+              arguments: [
+                call(function: "Integer.to_natural", arguments: [measure]),
+              ],
+            ),
+            state.0,
+            step,
+          ],
+        ),
+      ],
+    ),
+  )
 }
 
 /// What the statements of a block bind, in order. `result` is the block's last expression, whose type a loop that maps may give its list.
@@ -3558,6 +4016,18 @@ fn entries_of(
             return unsupported("a `for` with clauses")
           }
           more := fold_of(mut t, mut f, pattern, iterable, body, start)!
+          entries += more
+        },
+        While { condition, invariants, decreases_: measures, body } => {
+          more := repeat_of(
+            mut t,
+            mut f,
+            condition,
+            invariants,
+            measures,
+            body,
+            start,
+          )!
           entries += more
         },
         _ => {

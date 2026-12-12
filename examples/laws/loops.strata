@@ -1,0 +1,116 @@
+//! Loops read by the kernel: a `for` over a range (nested), a `while` by its measure, `break`, `continue`, a list's items read and put by place.
+
+fn summed(_count: Int) -> Int {
+  mut sum := 0
+  for i in 0.._count {
+    sum += i
+  }
+  sum
+}
+
+law summed_four()
+  holds summed(4) == 6
+  by simplify
+
+fn countdown(_start: Int) -> Int {
+  mut n := _start
+  mut steps := 0
+  while n > 0
+    decreases n {
+    n -= 1
+    steps += 2
+  }
+  steps
+}
+
+law countdown_three()
+  holds countdown(3) == 6
+  by simplify
+
+fn first_big(_items: []Int) -> Int {
+  mut found := 0
+  for item in _items {
+    if item > 5 {
+      found = item
+      break
+    }
+  }
+  found
+}
+
+law first_big_found()
+  holds first_big([1, 7, 9]) == 7
+  by simplify
+
+fn odd_sum(_items: []Int) -> Int {
+  mut sum := 0
+  for item in _items {
+    if item == 2 {
+      continue
+    }
+    sum += item
+  }
+  sum
+}
+
+law odd_sum_skips()
+  holds odd_sum([1, 2, 3]) == 4
+  by simplify
+
+fn second(_items: []Int) -> Int {
+  _items[1]
+}
+
+law second_of_three()
+  holds second([4, 5, 6]) == 5
+  by simplify
+
+fn bumped(_items: []Int) -> []Int {
+  mut items := _items
+  items[1] = 9
+  items
+}
+
+law bumped_three()
+  holds bumped([4, 5, 6]) == [4, 9, 6]
+  by simplify
+
+fn table(_count: Int) -> []Int {
+  mut cells: []Int = []
+  for row in 0.._count {
+    for column in 0.._count {
+      mut cells.push(row * column)
+    }
+  }
+  cells
+}
+
+law table_two()
+  holds table(2) == [0, 0, 0, 1]
+  by simplify
+
+fn halving(_start: Int) -> Int {
+  mut n := _start
+  mut rounds := 0
+  while n > 1
+    decreases n {
+    if n == 5 {
+      break
+    }
+    rounds += 1
+    n -= 2
+  }
+  rounds * 100 + n
+}
+
+law halving_nine()
+  holds halving(9) == 205
+  by simplify
+
+law halving_eight()
+  holds halving(8) == 400
+  by simplify
+
+law countdown_negative()
+  holds countdown(-3) == 0
+  by simplify

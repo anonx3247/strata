@@ -785,5 +785,260 @@ pub fn decision_library() -> Library ! ProofError {
   integers := full_library()!
   booleans := with_bool_lemmas(integers)!
   decisions := with_integer_decisions(booleans)!
-  with_list_functions(decisions)
+  listed := with_list_functions(decisions)!
+  with_counting(listed)
+}
+
+/// Counting for loops: an integer as a natural number of rounds (0 below 0), the integers from a start, and a list's item at a place or with one item put in.
+fn with_counting(_library: Library) -> Library ! ProofError {
+  natural := Name("Natural")
+  n := Name("n")
+  decided := at_most_value(left: Number(0), right: n)
+  not_negative := call(
+    function: "Integer.less_equal",
+    arguments: [Number(0), n],
+  )
+  mut library := with_definition(
+    library: _library,
+    name: "Integer.to_natural",
+    statement: implies(condition: integer(), conclusion: natural),
+    value: function_of(
+      binders: [("n", integer())],
+      body: call(
+        function: "Bool.recursor",
+        arguments: [
+          function_of(
+            binders: [("decision", bool())],
+            body: implies(
+              condition: equals(
+                carrier: bool(),
+                left: decided,
+                right: Name("decision"),
+              ),
+              conclusion: natural,
+            ),
+          ),
+          function_of(
+            binders: [("holds", is_true(decided))],
+            body: call(
+              function: "Integer.recursor",
+              arguments: [
+                function_of(binders: [("_", integer())], body: natural),
+                Name("zero"),
+                function_of(
+                  binders: [
+                    ("k", integer()),
+                    (
+                      "_",
+                      call(
+                        function: "Integer.less_equal",
+                        arguments: [Number(0), Name("k")],
+                      ),
+                    ),
+                    ("counted", natural),
+                  ],
+                  body: call(
+                    function: "successor",
+                    arguments: [Name("counted")],
+                  ),
+                ),
+                n,
+                call(
+                  function: "Integer.at_most_value_gives",
+                  arguments: [Number(0), n, Name("holds")],
+                ),
+              ],
+            ),
+          ),
+          function_of(binders: [("_", is_false(decided))], body: Name("zero")),
+          decided,
+          call(function: "Reflexive", arguments: [bool(), decided]),
+        ],
+      ),
+    ),
+  )!
+  integers := call(function: "List", arguments: [integer()])
+  from_start := implies(condition: integer(), conclusion: integers)
+  library = with_definition(
+    library,
+    name: "Integer.range",
+    statement: implies(
+      condition: integer(),
+      conclusion: implies(condition: natural, conclusion: integers),
+    ),
+    value: function_of(
+      binders: [("start", integer()), ("count", natural)],
+      body: call(
+        function: "Natural.recursor",
+        arguments: [
+          function_of(binders: [("_", natural)], body: from_start),
+          function_of(
+            binders: [("_", integer())],
+            body: call(function: "empty", arguments: [integer()]),
+          ),
+          function_of(
+            binders: [("previous", natural), ("rest", from_start)],
+            body: function_of(
+              binders: [("first", integer())],
+              body: call(
+                function: "prepend",
+                arguments: [
+                  integer(),
+                  Name("first"),
+                  call(
+                    function: "rest",
+                    arguments: [
+                      call(
+                        function: "Integer.add",
+                        arguments: [Name("first"), Number(1)],
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          Name("count"),
+          Name("start"),
+        ],
+      ),
+    ),
+  )!
+  item := ("item", Name("Type"))
+  items := call(function: "List", arguments: [Name("item")])
+  at_place := implies(condition: integer(), conclusion: Name("item"))
+  library = with_definition(
+    library,
+    name: "List.at_or",
+    statement: for_all(
+      binders: [item],
+      body: implies(
+        condition: items,
+        conclusion: implies(
+          condition: integer(),
+          conclusion: implies(condition: Name("item"), conclusion: Name("item")),
+        ),
+      ),
+    ),
+    value: function_of(
+      binders: [
+        item,
+        ("xs", items),
+        ("place", integer()),
+        ("fallback", Name("item")),
+      ],
+      body: call(
+        function: "List.recursor",
+        arguments: [
+          Name("item"),
+          function_of(binders: [("_", items)], body: at_place),
+          function_of(binders: [("_", integer())], body: Name("fallback")),
+          function_of(
+            binders: [
+              ("head", Name("item")),
+              ("tail", items),
+              ("rest", at_place),
+            ],
+            body: function_of(
+              binders: [("at", integer())],
+              body: call(
+                function: "Integer.choose",
+                arguments: [
+                  Name("item"),
+                  Name("at"),
+                  Number(0),
+                  Name("head"),
+                  call(
+                    function: "rest",
+                    arguments: [
+                      call(
+                        function: "Integer.add",
+                        arguments: [Name("at"), Number(-1)],
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          Name("xs"),
+          Name("place"),
+        ],
+      ),
+    ),
+  )!
+  put_at := implies(condition: integer(), conclusion: items)
+  with_definition(
+    library,
+    name: "List.with_at",
+    statement: for_all(
+      binders: [item],
+      body: implies(
+        condition: items,
+        conclusion: implies(
+          condition: integer(),
+          conclusion: implies(condition: Name("item"), conclusion: items),
+        ),
+      ),
+    ),
+    value: function_of(
+      binders: [
+        item,
+        ("xs", items),
+        ("place", integer()),
+        ("put", Name("item")),
+      ],
+      body: call(
+        function: "List.recursor",
+        arguments: [
+          Name("item"),
+          function_of(binders: [("_", items)], body: put_at),
+          function_of(
+            binders: [("_", integer())],
+            body: call(function: "empty", arguments: [Name("item")]),
+          ),
+          function_of(
+            binders: [
+              ("head", Name("item")),
+              ("tail", items),
+              ("rest", put_at),
+            ],
+            body: function_of(
+              binders: [("at", integer())],
+              body: call(
+                function: "Integer.choose",
+                arguments: [
+                  items,
+                  Name("at"),
+                  Number(0),
+                  call(
+                    function: "prepend",
+                    arguments: [Name("item"), Name("put"), Name("tail")],
+                  ),
+                  call(
+                    function: "prepend",
+                    arguments: [
+                      Name("item"),
+                      Name("head"),
+                      call(
+                        function: "rest",
+                        arguments: [
+                          call(
+                            function: "Integer.add",
+                            arguments: [Name("at"), Number(-1)],
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          Name("xs"),
+          Name("place"),
+        ],
+      ),
+    ),
+  )
 }
