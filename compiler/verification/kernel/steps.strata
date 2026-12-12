@@ -412,6 +412,7 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
       mut rewrites := result.1
       mut rounds := 0
       mut deciding := !once_only
+      mut kept_choices: []Term = []
       while deciding && rounds < 40 {
         deciding = false
         rounds += 1
@@ -419,8 +420,9 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
           library,
           goal: Goal { ...goal, statement },
           term: statement,
+          kept: kept_choices,
         ) {
-          Some(equation) => {
+          Some((choice, equation)) => {
             level := sort_of(
               environment,
               context: goal.context,
@@ -442,7 +444,10 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
                 rewrites += again.1
                 deciding = true
               },
-              None => {},
+              None => {
+                mut kept_choices.push(choice)
+                deciding = true
+              },
             }
           },
           None => {},
@@ -1158,8 +1163,36 @@ fn using_facts(facts: [](Term, Term), inner: Term) -> Term {
   proof
 }
 
-/// The first choice between two integers in `term`, outside every binder, that linear arithmetic decides from the goal's hypotheses: the equation that replaces the choice by the value chosen.
-fn decided_choice(library: Library, goal: Goal, term: Term) -> Term? {
+/// The first choice between two integers in `term`, outside every binder and not among `kept`, that linear arithmetic decides from the goal's hypotheses: the choice and the equation that replaces it by the value chosen. A choice is kept when replacing it everywhere would make the statement ill-typed (one inside a proof whose type names it).
+fn decided_choice(
+  library: Library,
+  goal: Goal,
+  term: Term,
+  kept: []Term,
+) -> (Term, Term)? {
+  if kept.contains(term) {
+    return None
+  }
+  match decided_equation(library, goal, term) {
+    Some(equation) => {
+      return (term, equation)
+    },
+    None => {},
+  }
+  match term {
+    Apply { function, argument } => {
+      inside := decided_choice(library, goal, term: function, kept)
+      if inside is Some {
+        return inside
+      }
+      decided_choice(library, goal, term: argument, kept)
+    },
+    _ => None,
+  }
+}
+
+/// When `term` is a choice between two integers that linear arithmetic decides from the goal's hypotheses: the equation that replaces it by the value chosen.
+fn decided_equation(library: Library, goal: Goal, term: Term) -> Term? {
   (head, arguments) := spine(term)
   if head == IntegerChoose && arguments.len() >= 5 {
     below := linear(
@@ -1230,16 +1263,7 @@ fn decided_choice(library: Library, goal: Goal, term: Term) -> Term? {
       _ => {},
     }
   }
-  match term {
-    Apply { function, argument } => {
-      inside := decided_choice(library, goal, term: function)
-      if inside is Some {
-        return inside
-      }
-      decided_choice(library, goal, term: argument)
-    },
-    _ => None,
-  }
+  None
 }
 
 /// Where two terms of one shape differ in integers: each pair of integers that must be equal for the terms to be. `None` when they differ elsewhere.

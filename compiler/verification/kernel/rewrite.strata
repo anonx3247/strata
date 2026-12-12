@@ -1,7 +1,6 @@
 //! Rewriting a goal with equalities: full reduction, matching a law's left side inside a statement, and the proof term of each rewrite, built on the equality recursor. Untrusted: `kernel_core` checks the terms it builds.
 
 use verification.kernel.core.{
-  group_of,
   Term,
   Variable,
   Pi,
@@ -396,23 +395,17 @@ fn noted(
   if is_waiting(pattern) {
     mut foldings.push(Folding { constant: id, variables, pattern })
     (head, arguments) := spine(pattern)
-    match head {
-      Recursor { inductive, .. } => if group_of(environment, id: inductive)!.1
-        > 1 {
-        mut settled_arguments: []Term = []
-        for argument in arguments {
-          mut settled_arguments.push(
-            normalize_arguments(environment, term: argument)!,
-          )
-        }
-        settled_pattern := apply(function: head, arguments: settled_arguments)
-        if settled_pattern != pattern {
-          mut foldings.push(
-            Folding { constant: id, variables, pattern: settled_pattern },
-          )
-        }
-      },
-      _ => {},
+    mut settled_arguments: []Term = []
+    for argument in arguments {
+      mut settled_arguments.push(
+        normalize_arguments(environment, term: argument)!,
+      )
+    }
+    settled_pattern := apply(function: head, arguments: settled_arguments)
+    if settled_pattern != pattern {
+      mut foldings.push(
+        Folding { constant: id, variables, pattern: settled_pattern },
+      )
     }
   } else {
     mut foldings.push(
@@ -1378,6 +1371,14 @@ pub fn rewrite_with(
         return Ok(None)
       }
       body := abstracted(term: statement, target: sides.1, depth: 0)
+      if sort_of(
+        environment,
+        context: goal.context + [sides.0],
+        term: body,
+        fuel: DEFAULT_FUEL,
+      ) is Err {
+        return Ok(None)
+      }
       next := normalize(
         environment,
         term: instantiate(body, value: sides.2, depth: 0),
