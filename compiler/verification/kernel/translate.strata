@@ -3279,7 +3279,7 @@ fn holds_return(node: Node) -> Bool {
   children(node).any(child -> holds_return(node: child))
 }
 
-/// A `for` over a list as a fold: the variables its body changes, together, start at their values and take each item in turn.
+/// A `for` over a list as the library's `fold_until`: the variables its body changes, together, are the loop's state; each item's step goes on with their new values, or stops with the value of a `return`. After the loop they take the state it ended in, and a `return` sets `loop.returned`.
 fn fold_of(
   mut t: Translator,
   mut f: Frame,
@@ -3295,7 +3295,9 @@ fn fold_of(
   }
   mut changed: []Changed = []
   changed_by(mut t, f, e: body, before: start, found: mut changed)!
-  with_returned(mut t, f, mut changed)!
+  changed = changed.filter(one -> one.name != "loop.returned")
+  mut with_return := changed
+  with_returned(mut t, f, changed: mut with_return)!
   item := local_name(frame: f, index: start)
   mut f.binders.insert(key: start, value: item)
   f.next = start + 1
@@ -3304,90 +3306,140 @@ fn fold_of(
     _ => None,
   }
   read_items := value(mut t, mut f, e: iterable)!
-  mut from_name := ""
-  mut parameters: []NamedTerm = []
-  mut domain := Name("")
-  mut head_recursive := false
+  mut item_type := Name("")
   mut items := read_items
   match (each, f.own_result) {
     (Some(hypothesis), Some(result)) => {
-      from_name = "List"
-      parameters = [result]
-      domain = call(function: "List", arguments: [result])
+      item_type = result
       items = applied_to(name: hypothesis, arguments: f.own_others)
     },
     _ => {
       from := type_info(mut t, frame: f, type_: iterable.type_)!
-      if from.constructors.len() != 2 {
+      if from.name != "List" {
         return unsupported("a `for` over a value that is no list")
       }
-      from_name = from.name
-      parameters = type_arguments(mut t, frame: f, type_: iterable.type_)!
-      domain = type_term(mut t, frame: f, type_: iterable.type_ or iterable)!
-      taken := constructor_of(info: from, position: 1)!
-      head_recursive = taken.recursive.len() > 0 && taken.recursive[0]
+      item_type = type_arguments(mut t, frame: f, type_: iterable.type_)![0]
     },
   }
   state := together(mut t, changed)!
+  option := option_parts(mut t)!
+  stopped := f.loop_returns or state.1
   outer_element := f.each_element
   if each is Some(_) {
     f.each_element = Some((start, item))
   }
-  attempt := after_block(mut t, mut f, body, changed)
+  attempt := after_block(mut t, mut f, body, changed: with_return)
   f.each_element = outer_element
   read_after := attempt!
-  after := if f.loop_returns is Some(returned) {
-    option := option_parts(mut t)!
-    option_match(
+  step_type := call(function: "LoopStep", arguments: [state.1, stopped])
+  go_on := call(function: "Continue", arguments: [state.1, stopped, state.0])
+  stepped := if f.loop_returns is Some(returned) {
+    ended := option_match(
       option,
       held: returned,
       subject: Name("loop.returned"),
-      result: state.1,
-      some: NamedArm { names: ["_"], body: state.0 },
-      none: NamedArm { names: [], body: read_after },
+      result: step_type,
+      some: NamedArm {
+        names: ["loop.value"],
+        body: call(
+          function: "Stop",
+          arguments: [state.1, stopped, Name("loop.value")],
+        ),
+      },
+      none: NamedArm { names: [], body: go_on },
+    )
+    wrapped(
+      entries: [
+        Entry {
+          name: "loop.returned",
+          domain: call(function: option.0, arguments: [returned]),
+          term: call(function: option.2, arguments: [returned]),
+          parts: None,
+        },
+      ]
+        + rebound(mut t, changed: with_return, term: read_after)!,
+      inner: ended,
+      whole: step_type,
     )
   } else {
-    read_after
+    wrapped(
+      entries: rebound(mut t, changed, term: read_after)!,
+      inner: go_on,
+      whole: step_type,
+    )
   }
-  mut names := [item, "_"]
-  if head_recursive {
-    mut names.push("_")
-  }
-  mut names.push("fold.rest")
   taken_apart := rebound(mut t, changed, term: Name("fold.state"))!
-  step := wrapped(
-    entries: taken_apart,
-    inner: call(function: "fold.rest", arguments: [after]),
-    whole: state.1,
+  step := function_of(
+    binders: [("fold.state", state.1), (item, item_type)],
+    body: wrapped(entries: taken_apart, inner: stepped, whole: step_type),
   )
-  again := wrapped(entries: taken_apart, inner: state.0, whole: state.1)
-  rebound(
+  ended := f"fold.ended{start}"
+  mut entries := [
+    Entry {
+      name: ended,
+      domain: step_type,
+      term: call(
+        function: "fold_until",
+        arguments: [item_type, state.1, stopped, items, state.0, step],
+      ),
+      parts: None,
+    },
+  ]
+  if f.loop_returns is Some(returned) {
+    mut entries.push(
+      Entry {
+        name: "loop.returned",
+        domain: call(function: option.0, arguments: [returned]),
+        term: call(
+          function: "LoopStep.recursor",
+          arguments: [
+            state.1,
+            stopped,
+            function_of(
+              binders: [("_", step_type)],
+              body: call(function: option.0, arguments: [returned]),
+            ),
+            function_of(binders: [("_", state.1)], body: Name("loop.returned")),
+            function_of(
+              binders: [("loop.value", returned)],
+              body: call(
+                function: option.1,
+                arguments: [returned, Name("loop.value")],
+              ),
+            ),
+            Name(ended),
+          ],
+        ),
+        parts: None,
+      },
+    )
+  }
+  entries += rebound(
     mut t,
     changed,
-    term: Applied {
-      function: MatchOn {
-        others: [],
-        inductive: from_name,
-        parameters,
-        motive: function_of(
-          binders: [("_", domain)],
-          body: implies(condition: state.1, conclusion: state.1),
+    term: call(
+      function: "LoopStep.recursor",
+      arguments: [
+        state.1,
+        stopped,
+        function_of(binders: [("_", step_type)], body: state.1),
+        function_of(
+          binders: [("fold.final", state.1)],
+          body: Name("fold.final"),
         ),
-        subject: items,
-        arms: [
-          NamedArm {
-            names: [],
-            body: function_of(binders: [("fold.state", state.1)], body: again),
-          },
-          NamedArm {
-            names,
-            body: function_of(binders: [("fold.state", state.1)], body: step),
-          },
-        ],
-      },
-      arguments: [state.0],
-    },
-  )
+        if f.loop_returns is Some(_) {
+          function_of(binders: [("_", stopped)], body: state.0)
+        } else {
+          function_of(
+            binders: [("fold.final", state.1)],
+            body: Name("fold.final"),
+          )
+        },
+        Name(ended),
+      ],
+    ),
+  )!
+  entries
 }
 
 /// What the statements of a block bind, in order. `result` is the block's last expression, whose type a loop that maps may give its list.
