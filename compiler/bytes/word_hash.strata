@@ -32,11 +32,13 @@ pub fn word_hash() -> WordHash {
 pub fn take(mut _hash: WordHash, word: u64) {
   _hash.first = turned(
     word: _hash.first.wrapping_add(word.wrapping_mul(PRIME_2)),
-    count: 31,
+    left: 31,
+    right: 33,
   ).wrapping_mul(PRIME_1)
   _hash.second = turned(
     word: _hash.second ^ word.wrapping_mul(PRIME_4),
-    count: 27,
+    left: 27,
+    right: 37,
   ).wrapping_mul(PRIME_3)
   _hash.count = _hash.count.wrapping_add(1)
 }
@@ -167,6 +169,20 @@ pub fn finished(_hash: WordHash) -> ([]u8) where it.len() == 16 {
   ]
 }
 
+/// The hash of bytes: their count, then the bytes, eight to a word, then finished.
+pub fn bytes_hash(_bytes: []u8) -> ([]u8) where it.len() == 16 {
+  mut hash := word_hash()
+  take_bytes(mut hash, bytes: _bytes)
+  finished(hash)
+}
+
+/// The hash of a text: its length in bytes, then its bytes, eight to a word, then finished.
+pub fn text_hash(_text: String) -> ([]u8) where it.len() == 16 {
+  mut hash := word_hash()
+  take_text(mut hash, text: _text)
+  finished(hash)
+}
+
 /// The hash of a list of words: each taken in order, then finished.
 pub fn hash_words(_words: []u64) -> ([]u8) where it.len() == 16 {
   mut hash := word_hash()
@@ -186,9 +202,9 @@ fn mixed(_lane: u64) -> u64 {
   value ^ value >> 32
 }
 
-/// A word turned left by `count` bits.
-fn turned(word: u64, count: u64 where it >= 1 && it <= 63) -> u64 {
-  word << count | word >> 64 - count
+/// A word turned left by `left` bits, `right` being 64 less `left`.
+fn turned(word, left, right: u64) -> u64 {
+  word << left | word >> right
 }
 
 /// Two different words taken after the same words leave both lanes

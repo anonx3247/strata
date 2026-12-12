@@ -11,7 +11,7 @@ use storage.nodes.{
   definition_node_count,
 }
 
-/// The first 16 bytes of a SHA-256 digest.
+/// A 16-byte word hash (`bytes.word_hash`).
 pub type Hash = ([]u8) where it.len() == 16
 
 /// The two hashes an entry stores.
