@@ -2,6 +2,8 @@
 
 use syntax.tree.{
   Id,
+  RecordType,
+  TupleType,
   Modules,
   NO_MODULE,
   path_of,
@@ -31,6 +33,7 @@ use syntax.tree.{
   Small,
 }
 use syntax.program.{Package, modules_of}
+use stored.identity.TypeIdentity
 
 /// Where a function is: its module, the top-level definition holding it, and its place among an impl's methods (0 for a function of its own).
 pub type Home = {
@@ -112,10 +115,12 @@ pub type Index = {
   pub names: Dict[Id, String],
   /// The packages whose capabilities the runtime gives `main`: std, and each foreign library's binding (SPEC.md 6.9, 11.2).
   pub giving: Set[String] = Set {},
-  /// The type each type function applied in the program makes, by the applied type's key (`type_key`, SPEC.md 6.7).
-  pub made: Dict[String, MadeType] = Dict {},
+  /// The type each type function applied in the program makes, by the applied type's identity (SPEC.md 6.7).
+  pub made: Dict[TypeIdentity, MadeType] = Dict {},
   /// Each `derive C for T` of the program, as `derive_text(contract, type)` (SPEC.md 6.6).
   pub derives: Set[String] = Set {},
+  /// The keys of the types that name a refinement of another type, which `without_names` replaces by what they refine (`refinement_name`).
+  pub refinement_names: Set[Id] = Set {},
 }
 
 /// How `derives` names a type deriving a contract: the contract's key and the type's key, as text.
@@ -563,7 +568,40 @@ pub fn build_index(_packages: []Package) -> Index {
       }
     }
   }
+  for (key, entry) in index.entries.items() {
+    if refinement_name(entry) {
+      mut index.refinement_names.insert(key)
+    }
+  }
   index
+}
+
+/// Whether an entry is a type that names a refinement of a type other than a record, a tuple or a sum, without `distinct`: `Natural` for `Int where it >= 0`.
+pub fn refinement_name(entry: Entry) -> Bool {
+  match entry {
+    TypeEntry { definition, .. } => match definition.form {
+      TypeDefinition { distinct_: is_distinct, value, .. } => !is_distinct
+        && match value.form {
+          Refinement { .. } => match plain_base(value).form {
+            RecordType { .. } => false,
+            TupleType { .. } => false,
+            SumType { .. } => false,
+            _ => true,
+          },
+          _ => false,
+        },
+      _ => false,
+    },
+    _ => false,
+  }
+}
+
+/// A type without the refinements at its top.
+fn plain_base(_type: Expression) -> Expression {
+  match _type.form {
+    Refinement { base, .. } => plain_base(base),
+    _ => _type,
+  }
 }
 
 /// The key core declares `name` with in its module `module`: `core_key(index, "collections", "List.push")`.

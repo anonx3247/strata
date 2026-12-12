@@ -322,6 +322,7 @@ use stored.numbers.{
   decimal_of_bytes,
   integer_of_bytes,
 }
+use stored.identity.{TypeIdentity, identity_of, same_type}
 use stored.types.{
   RecordField,
   unknown_type,
@@ -332,9 +333,6 @@ use stored.types.{
   refined_bounds,
   type_key,
   type_key_naming,
-  TypeIdentity,
-  identity_of,
-  same_type,
   type_arguments,
   record_fields,
   FieldSlot,
