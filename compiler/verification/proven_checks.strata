@@ -8,7 +8,7 @@ use verification.proof_cache.{
   CachedDefinition,
   CachedProven,
   prover_version,
-  read_cache,
+  read_run_cache,
 }
 use verification.obligation.walk.{start_walk, code_hash_of, current_hash}
 use storage.store.PackageFiles
@@ -39,9 +39,10 @@ pub fn proven_checks(
   mut definitions: []CachedDefinition = []
   mut entries: Dict[String, []CachedVerdict] = Dict {}
   for package in files {
-    cache := read_cache(
+    cache := read_run_cache(
       folder: package.folder,
       prover: prover_version(),
+      packages,
       cap disk,
     )
     for kept in cache.definitions {
@@ -193,14 +194,16 @@ pub fn check_of(_entry: CachedVerdict) -> String? {
 
 /// Every verdict the packages' proof caches hold.
 pub fn kept_verdicts(
+  packages: []Package,
   files: []PackageFiles,
   cap disk: Files,
 ) -> []CachedVerdict {
   mut kept: []CachedVerdict = []
   for package in files {
-    for entry in read_cache(
+    for entry in read_run_cache(
       folder: package.folder,
       prover: prover_version(),
+      packages,
       cap disk,
     ).verdicts {
       mut kept.push(entry)
@@ -218,9 +221,10 @@ pub fn standing_verdicts(
   mut standing: []CachedVerdict = []
   mut walk := start_walk(packages, hashing: true)
   for package in files {
-    cache := read_cache(
+    cache := read_run_cache(
       folder: package.folder,
       prover: prover_version(),
+      packages,
       cap disk,
     )
     for kept in cache.definitions {
@@ -258,7 +262,7 @@ law checks_removed_only_when_proven(
   cap disk: Files,
 )
   requires proven_checks(packages, files, cap disk).contains(check)
-    && kept_verdicts(files, cap disk).contains(entry)
+    && kept_verdicts(packages, files, cap disk).contains(entry)
     && check_of(entry) == Some(check)
   holds entry.kind == CachedProven
 
@@ -271,7 +275,7 @@ law proven_removed(
   entry: CachedVerdict,
   cap disk: Files,
 )
-  requires kept_verdicts(files, cap disk).contains(entry)
+  requires kept_verdicts(packages, files, cap disk).contains(entry)
     && entry.kind == CachedProven
     && check_of(entry) == Some(check)
   holds proven_checks(packages, files, cap disk).contains(check)

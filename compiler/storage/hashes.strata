@@ -18,7 +18,7 @@ use syntax.walk.{DefinitionNode, ExpressionNode}
 use storage.nodes.bodies
 use storage.node_writer.{
   Own,
-    Writer,
+  Writer,
   hashed_writer,
   recording_writer,
   write_nodes,
@@ -212,7 +212,12 @@ pub fn definition_hashes(packages: []Package) -> []Hash {
   mut hashes: []Hash = []
   for package in packages {
     for placed in package.modules {
-      own := Own { path: placed.path, module_id: placed.module_id, table, names }
+      own := Own {
+        path: placed.path,
+        module_id: placed.module_id,
+        table,
+        names,
+      }
       for definition in placed.module.definitions {
         mut hashes.push(entry_hashes(own, definition).code_hash)
       }
@@ -240,7 +245,12 @@ pub fn key_names(packages: []Package) -> Dict[Id, []String] {
   }
   for package in packages {
     for placed in package.modules {
-      own := Own { path: placed.path, module_id: placed.module_id, table, names }
+      own := Own {
+        path: placed.path,
+        module_id: placed.module_id,
+        table,
+        names,
+      }
       for definition in placed.module.definitions {
         if !names.contains(definition.id) {
           label := hash_text(unnamed_label(own, definition))
@@ -258,9 +268,7 @@ pub fn key_names(packages: []Package) -> Dict[Id, []String] {
         id := ids.ids[i]
         owner := ids.ids[ids.owners[i]]
         name := placed.module.names.get(id) or ""
-        if names.contains(id) {
-          ()
-        } else if id.module_id == STRUCTURAL_MODULE {
+        if names.contains(id) {} else if id.module_id == STRUCTURAL_MODULE {
           mut names.insert(key: id, value: ["~", name])
         } else {
           place := places.get(owner) or 0
