@@ -1292,13 +1292,13 @@ law stored_is_typed(d: Definition where stored(it) && !has_conflicts(it))
 
 A module's source is its text file, `NAME.strata` (or a folder's `module.strata`), committed canonical as section 2.10 says. A package is a folder of module files and folders, with a `strata.toml` (section 5). Only the text is committed.
 
-Every command reads each module from its text, elaborates it, and keeps the tree, as section 3 gives it, in memory only: no tree is written to disk, so no tree read by one compiler is ever used by another.
+Every command reads each module from its text and elaborates it. What it keeps between runs is a cache derived from the text (section 4.5), never a source: deleting it changes no result.
 
 ### 4.1 Hashes
 
 All hashes are 16 bytes: two lanes of xxHash64's round, each with its own primes, over a stream of 64-bit words, each lane given xxHash64's final mix at the end. The words go into the hash as the definition is walked, with no buffer between. `strata` shows a hash as the hex of its first 8 bytes. 16 bytes are far past any accidental collision; they don't stop someone forging a text, which nothing here tries to. The executable's hash in a certificate (section 8.8) is SHA-256.
 
-The hashes are taken over a definition's **hashed form**: its interface and bodies as elaborated, nodes in postorder, each with its children's count, its tag, its fields and the type of each node written out in full, each number one word. A string is written as its length in bytes, then its UTF-8 bytes eight to a word, a large number likewise. A key of the definition's own module is `0` then its `id`; a key of another module is `1`, its `ModulePath` with each part as text, then its `id`. So a definition's hashes don't depend on the rest of its module.
+The hashes are taken over a definition's **hashed form**: its interface and bodies as elaborated, nodes in postorder, each with its children's count, its tag, its fields and the type of each node written out in full, each number one word. A string is written as its length in bytes, then its UTF-8 bytes eight to a word, a large number likewise. A reference to something with an `Id` is written by name, never by its id: `0` and its **name path** for the definition's own module, or `1`, its `ModulePath` with each part as text, then its name path. A name path is the definition's name, then for a field, member, parameter, method or model the name of each scope down to it (`Point`, `x`); an impl, which has no name, is written as its contract's and its target type's name paths, an example as its target's name path and the hash of its call. So a definition's hashes don't depend on the rest of its module, on the order of its definitions, or on the ids of a run (user, 2026-12-12).
 
 | hash | of | changes when |
 |---|---|---|
@@ -1306,7 +1306,8 @@ The hashes are taken over a definition's **hashed form**: its interface and bodi
 | `code_hash` | `interface_hash` and the hashed body part | anything the definition does changes |
 | `text_hash`, computed when needed, not stored | `code_hash`, the names of the ids the definition declares (in node order), and its local names, docs and comments, each written out in full | anything a reader of this definition sees changes, names, docs and comments included |
 
-- No hash holds a name of another definition. So within one run a rename changes the `text_hash` of the renamed definition only; the next run draws the renamed definition's id again (section 3.1), which changes the hashes of what refers to it. Compiled code names its symbols by key.
+- **Hashes, not ids, are a definition's identity outside one run** (user, 2026-12-12). Ids (section 3.1) are numbers for one run's tables and appear in nothing kept: no hash, cache entry, verdict key or symbol name holds one.
+- A hash holds the names a definition refers to, not their hashes. So a change to a body changes that definition's `code_hash` alone; whether what depends on it is redone is the stamp's call (below), which changes only when the dependency's `interface_hash` does. A rename changes the hashes of the renamed definition and of each definition that names it, and nothing else. Compiled code names its symbols by module path and name path.
 - A definition's `stamp`, computed when needed, is the hash of the hashes of what it relied on (its dependencies, sorted by key), one after another: a whole definition contributes its `interface_hash`; one whose body the check relied on (`unfold f`, an evaluation while compiling, an inlined call) its `code_hash`. The code hash and the stamp key what `verify` keeps between runs (the proof cache, section 8.7): a verdict is reused while both are unchanged.
 
 ### 4.2 Proofs outside the hashes
@@ -1335,10 +1336,14 @@ The hashes are taken over a definition's **hashed form**: its interface and bodi
 Sketched, proven on the hashes:
 
 ```strata
-// a rename changes no interface or code hash, and only the renamed definition's text hash
-law rename_changes_one_text_hash(m: Module, id: Id, name: Name, d: Definition)
+// a rename changes only the hashes of the renamed definition and of those naming it
+law rename_changes_its_users(m: Module, id: Id, name: Name, d: Definition)
+  requires !declares(d, id) && !refers_to(d, id)
   holds code_hash(rename(m, id, name), d) == code_hash(m, d)
-    && (text_hash(rename(m, id, name), d) == text_hash(m, d) || declares(d, id))
+
+// hashes don't depend on the order of a module's definitions
+law order_outside_hashes(m: Module, p: Permutation, d: Definition)
+  holds code_hash(reorder(m, p), d) == code_hash(m, d)
 
 // a change to a body leaves the interface hash as it was
 law bodies_outside_interface(d: Definition, e: Definition)
@@ -1348,6 +1353,30 @@ law bodies_outside_interface(d: Definition, e: Definition)
 // proofs are outside every hash
 law proofs_outside_hashes(m: Module, proofs: Certificate)
   holds all_hashes(with_proofs(m, proofs)) == all_hashes(m)
+```
+
+### 4.5 The cache
+
+Results are kept between runs in a cache derived from the text, so a command redoes only what changed. It holds no source: it can be deleted at any time and the next run computes everything again, with the same results.
+
+- **One store per machine**, `~/.cache/strata/store/`, shared by every worktree: entries are files named by the hash of their key, so two worktrees that hold the same definition share its entries, and writing one twice writes the same bytes.
+- **One index per worktree**, `.strata/index`: for each module file, the hash of its bytes; for each definition in it, its name path, its byte range, the hash of its text, its `interface_hash` and `code_hash`. A file whose bytes hash as recorded is not read again.
+- Entries, binary in the format of section 4's encoding, keyed by:
+
+| entry | key | holds |
+|---|---|---|
+| checked definition | the hash of its text, its module's imports, the `interface_hash` of each name it refers to, and the compiler's hash (section 8.8) | its stored tree and hashes |
+| verdicts | `code_hash`, stamp, prover version | kept in the package's `strata.proofs` (section 8.7), not in the store |
+| test result | `code_hash`, stamp, the seed | passed or the failure |
+| compiled code | `code_hash`, stamp, the compiler's hash, the build profile | the definition's LLVM text |
+
+- A checked tree is reused only by the compiler that wrote it: its hash is in the key. Verdicts don't take it, as section 8.7 says.
+- Nothing in the cache is committed, and nothing reads it as a source: `view`, `edit` and `check` read the text, and the cache only spares them work.
+
+```strata
+// the cache changes no result
+law cache_transparent(p: Package, c: Cache)
+  holds check(p, with: c) == check(p, with: Cache.empty)
 ```
 
 ## 5. Names and modules
