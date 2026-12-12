@@ -14,6 +14,12 @@ pub type TreeWriter = {
   pub key_names: Dict[u64, String],
   /// Each node type written so far, by its bytes written whole, at its place in the order written (`put_type`).
   pub types: Dict[[]u8, u64],
+  /// Whether a key of another module is written by its place in `keys_written` (`put_key`), else by its module's path and its name or number.
+  pub by_place: Bool = false,
+  /// The place of each key of another module written so far, by its packed key.
+  pub key_places: Dict[u64, u64] = Dict {},
+  /// Each key of another module written so far, packed, in the order first written.
+  pub keys_written: []u64 = [],
 }
 
 /// What a tree is read from: the bytes, where reading is, and what finds the keys of the current run by path and name.
@@ -28,6 +34,8 @@ pub type TreeReader = {
   pub named_keys: Dict[String, u64],
   /// Each node type read so far, in the order written (`take_type`).
   pub types: []Expression,
+  /// The keys a module's part refers to by place, renumbered into the current run, packed (`take_key_table`).
+  pub keys_read: []u64 = [],
 }
 
 /// Why bytes are not a tree.
@@ -116,13 +124,33 @@ pub fn take_place(mut reader: TreeReader) -> usize ! TreeDecodeError {
   usize(number)
 }
 
-/// Writes a key: by its number in the module written, by its module's path and name in another, or by its module number for the run's fixed modules (above every real one).
+/// Writes a key: by its number in the module written; in another module by its place in the keys written (`by_place`), else by its module's path and name; by its module number for the run's fixed modules (above every real one).
 pub fn put_key(mut writer: TreeWriter, module_id, id: u32) {
   if module_id == writer.own_module {
     put_number(mut writer, value: 0)
     put_number(mut writer, value: u64(id))
     return
   }
+  if writer.by_place && usize(module_id) < writer.module_paths.len() {
+    packed := packed_key(module_id, id)
+    place := match writer.key_places.get(packed) {
+      Some(found) => found,
+      None => {
+        added := u64(writer.keys_written.len())
+        mut writer.key_places.insert(key: packed, value: added)
+        mut writer.keys_written.push(packed)
+        added
+      },
+    }
+    put_number(mut writer, value: 4)
+    put_number(mut writer, value: place)
+    return
+  }
+  put_whole_key(mut writer, module_id, id)
+}
+
+/// Writes a key of another module by its module's path and its name, else its number there; by its module number for the run's fixed modules.
+fn put_whole_key(mut writer: TreeWriter, module_id, id: u32) {
   match writer.module_paths.get(usize(module_id)) {
     Some(path) => match writer.key_names.get(packed_key(module_id, id)) {
       Some(name) => {
@@ -152,6 +180,14 @@ pub fn take_key(mut reader: TreeReader) -> (u32, u32) ! TreeDecodeError {
     id := u32(id_number) except { return UnknownName }
     return (reader.own_module, id)
   }
+  if form == 4 {
+    place := take_number(mut reader)!
+    packed := reader.keys_read.get(usize(place)) or { return UnknownName }
+    return (
+      u32(packed / 4294967296) except { return UnknownName },
+      u32(packed % 4294967296) except { return UnknownName },
+    )
+  }
   if form == 3 {
     module_id_number := take_number(mut reader)!
     module_id := u32(module_id_number) except { return UnknownModule }
@@ -174,6 +210,33 @@ pub fn take_key(mut reader: TreeReader) -> (u32, u32) ! TreeDecodeError {
   id_number := take_number(mut reader)!
   id := u32(id_number) except { return UnknownName }
   (module_id, id)
+}
+
+/// Writes the keys a part referred to by place (`by_place`), each whole, in their order: what `take_key_table` reads before the part.
+pub fn put_key_table(mut writer: TreeWriter, keys: []u64) {
+  put_number(mut writer, value: u64(keys.len()))
+  for packed in keys {
+    put_whole_key(
+      mut writer,
+      module_id: u32(packed / 4294967296) except 0,
+      id: u32(packed % 4294967296) except 0,
+    )
+  }
+}
+
+/// Reads the keys written by `put_key_table`, each renumbered into the current run once, for the part after them.
+pub fn take_key_table(mut reader: TreeReader) -> () ! TreeDecodeError {
+  count := take_number(mut reader)!
+  if usize(count) > reader.bytes.len() - reader.at {
+    return EndOfBytes
+  }
+  mut keys: []u64 = []
+  for _ in 0..usize(count) {
+    (module_id, id) := take_key(mut reader)!
+    mut keys.push(packed_key(module_id, id))
+  }
+  reader.keys_read = keys
+  ()
 }
 
 impl TreeEncode for String {

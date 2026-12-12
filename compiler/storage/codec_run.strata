@@ -9,6 +9,9 @@ use syntax.codec.{
   TreeDecodeError,
   packed_key,
   named_key_text,
+  put_key_table,
+  take_key_table,
+  put_bytes,
 }
 use storage.hashes.key_names
 
@@ -84,7 +87,7 @@ pub fn run_names(packages: []Package) -> RunNames {
   }
 }
 
-/// A module's bytes in the tree codec.
+/// A module's bytes in the tree codec: the keys of other modules it refers to, each whole once (`put_key_table`), then its tree, which refers to them by place.
 pub fn encoded_module(names: RunNames, placed: PackageModule) -> []u8 {
   mut writer := TreeWriter {
     out: [],
@@ -92,9 +95,13 @@ pub fn encoded_module(names: RunNames, placed: PackageModule) -> []u8 {
     module_paths: names.module_paths,
     key_names: names.key_names,
     types: Dict {},
+    by_place: true,
   }
   placed.module.encode(mut writer)
-  writer.out
+  mut whole := TreeWriter { ...writer, out: [], by_place: false }
+  put_key_table(writer: mut whole, keys: writer.keys_written)
+  put_bytes(writer: mut whole, bytes: writer.out)
+  whole.out
 }
 
 /// A module read back from its bytes in the tree codec, its keys renumbered into the run `names` names.
@@ -111,6 +118,7 @@ pub fn decoded_module(
     named_keys: names.named_keys,
     types: [],
   }
+  take_key_table(mut reader)!
   TreeDecode.decode(mut reader)
 }
 
