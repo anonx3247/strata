@@ -789,7 +789,55 @@ pub fn decision_library() -> Library ! ProofError {
   booleans := with_bool_lemmas(integers)!
   decisions := with_integer_decisions(booleans)!
   listed := with_list_functions(decisions)!
-  with_counting(listed)
+  counted := with_counting(listed)!
+  with_count_append(library: counted)
+}
+
+/// `List.count_append`: the count of two lists appended is the sum of their counts.
+fn with_count_append(library: Library) -> Library ! ProofError {
+  item := Name("item")
+  items := call(function: "List", arguments: [item])
+  xs := Name("xs")
+  ys := Name("ys")
+  counted := (list: NamedTerm) -> call(
+    function: "List.count",
+    arguments: [item, list],
+  )
+  added(
+    library,
+    name: "List.count_append",
+    statement: for_all(
+      binders: [("item", Name("Type")), ("xs", items), ("ys", items)],
+      body: equals(
+        carrier: integer(),
+        left: counted(
+          list: call(function: "List.append", arguments: [item, xs, ys]),
+        ),
+        right: call(
+          function: "Integer.add",
+          arguments: [counted(list: xs), counted(list: ys)],
+        ),
+      ),
+    ),
+    steps: [
+      Match {
+        subject: "xs",
+        arms: [
+          ProofArm { names: [], proof: [Decide(Arithmetic)] },
+          ProofArm {
+            names: ["head", "tail", "again"],
+            proof: [
+              Fact {
+                name: "next",
+                proof: call(function: "again", arguments: [ys]),
+              },
+              Decide(Arithmetic),
+            ],
+          },
+        ],
+      },
+    ],
+  )
 }
 
 /// Counting for loops: an integer as a natural number of rounds (0 below 0), the integers from a start, and a list's item at a place or with one item put in.
@@ -1676,9 +1724,11 @@ pub fn range_loop_lemma(
     mut bounds.push(Fact { name: f"loop.inner.{place}", proof: inner[place] })
   }
   bounds += range_bounds
+  known_laws := [Name("List.count_append")]
   attempts: [][]Step = [
-    bounds + [Simplify { laws: [], once_only: false }],
-    bounds + [Simplify { laws: [], once_only: false }, Decide(Arithmetic)],
+    bounds + [Simplify { laws: known_laws, once_only: false }],
+    bounds
+      + [Simplify { laws: known_laws, once_only: false }, Decide(Arithmetic)],
     bounds + [Decide(Arithmetic)],
     range_bounds
       + [Simplify { laws: inner, once_only: false }, Decide(Arithmetic)],
