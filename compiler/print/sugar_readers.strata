@@ -679,11 +679,12 @@ fn function_name(
         Some(signature) => signature.owner,
         None => None,
       }
-      named_by_value := match written_parameter {
-        Some(written) => written.byte_len() == 0
-          || !is_capital(byte: written.byte_at(0)),
-        None => true,
-      }
+      named_by_value := !site.parameters.contains(type_parameter)
+        && match written_parameter {
+          Some(written) => written.byte_len() == 0
+            || !is_capital(byte: written.byte_at(0)),
+          None => !(site.world.contracts.get(site.definition) is Some(_)),
+        }
       match owner {
         Some(contract_name) => if named_by_value {
           return contract_name + "." + name_of_key(site, key: method)

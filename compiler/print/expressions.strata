@@ -4684,11 +4684,15 @@ fn entry_form(site: Site, entry: Placed, place: Place) -> Document {
 fn of_known_member(site: Site, value: Expression) -> Bool {
   match value.type_ {
     Some(stored) => match stored.form {
-      Local { binder } => match local_name(site, index: binder) {
+      Local { binder } => if site.parameters.contains(binder) {
+        false
+      } else {
+        match local_name(site, index: binder) {
         Some(name) => name.byte_len() > 0
           && name.byte_at(0) >= 97
           && name.byte_at(0) <= 122,
         None => false,
+      }
       },
       _ => false,
     },
