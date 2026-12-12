@@ -214,3 +214,23 @@ law sum_and_count_triples(count: Int)
     unfold sum_and_count
     simplify
   }
+
+fn filled(_count: Int) -> []Int {
+  mut cells: []Int = []
+  for row in 0.._count
+    invariant _count >= 0 && cells.len().to_int() == row * _count {
+    for column in 0.._count
+      invariant cells.len().to_int() == row * _count + column {
+      mut cells.push(0)
+    }
+  }
+  cells
+}
+
+law filled_square(count: Int)
+  requires count >= 0
+  holds filled(count).len().to_int() == count * count
+  by {
+    unfold filled
+    simplify
+  }
