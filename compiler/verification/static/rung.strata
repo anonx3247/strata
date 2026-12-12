@@ -623,6 +623,51 @@ law push_lengthens[T](xs: []T, item: T)
     }
   }
 
+/// Pushing an item keeps every item already in a list at its place.
+law push_keeps_items[T: Eq](xs: []T, item: T, place: usize)
+  requires place < xs.len()
+  holds (xs + [item])[place] == xs[place]
+  by {
+    match xs {
+      [] => simplify,
+      [head, ..rest] => {
+        if place >= 1 {
+          lemma smaller: place - 1 < rest.len() by {
+            simplify
+            arithmetic
+          }
+          lemma above_zero: 0 <= place - 1 by arithmetic
+          lemma below_words: place - 1 <= 18446744073709551615 by arithmetic
+          lemma kept: (rest + [item])[place - 1]
+            == rest[place - 1] by push_keeps_items(
+            xs: rest,
+            item,
+            place: place - 1,
+          )
+          simplify by kept
+        } else {
+          lemma first: place == 0 by arithmetic
+          simplify by first
+        }
+      },
+    }
+  }
+
+/// The item pushed onto a list is at the list's old length.
+law push_puts_last[T: Eq](xs: []T, item: T)
+  holds (xs + [item])[xs.len()] == item
+  by {
+    match xs {
+      [] => simplify,
+      [head, ..rest] => {
+        push_puts_last(xs: rest, item)
+        length_natural(xs: rest)
+        lemma back: 1 + rest.len() - 1 == rest.len() by arithmetic
+        simplify by back
+      },
+    }
+  }
+
 /// `known`, with the difference of the variables at `high` and `low` at most `limit`.
 fn with_difference(known: Known, high, low: usize, limit: s128) -> Known
   requires high < known.names.len() && low < known.names.len() {
