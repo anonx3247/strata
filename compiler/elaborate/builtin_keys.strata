@@ -93,6 +93,14 @@ pub type CoreKeys = {
   pub owned: Id, // `Owned`: a value moved, never copied
   /// `Ref` and `Weak` (SPEC.md 10.6): handles with identity, with no `==` or hash, that don't cross tasks.
   pub reference: Id,
+  /// `Mutex` (SPEC.md 10.8): holds a channel's ends, and carries no duty to close: the last copy let go of closes them.
+  pub mutex: Id,
+  /// `Atomic` (SPEC.md 10.8), and the functions that make an `Atomic` and a `Mutex`: what can't be frozen nor made in an arena.
+  pub atomic: Id,
+  /// `MutexToken`: a `Mutex`'s value with its channel's one sender, the one message that may hold a `Sender`.
+  pub mutex_token: Id,
+  pub make_atomic: Id,
+  pub make_mutex: Id,
   pub weak: Id,
   pub add: OperatorMethod,
   pub subtract: OperatorMethod,
@@ -252,6 +260,26 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
   )
   owned := lookup(world: _world, module: "memory", name: "Owned", mut missing)
   reference := lookup(world: _world, module: "memory", name: "Ref", mut missing)
+  mutex := lookup(world: _world, module: "memory", name: "Mutex", mut missing)
+  atomic := lookup(world: _world, module: "memory", name: "Atomic", mut missing)
+  mutex_token := lookup(
+    world: _world,
+    module: "memory",
+    name: "MutexToken",
+    mut missing,
+  )
+  make_atomic := lookup(
+    world: _world,
+    module: "memory",
+    name: "atomic",
+    mut missing,
+  )
+  make_mutex := lookup(
+    world: _world,
+    module: "memory",
+    name: "mutex",
+    mut missing,
+  )
   weak := lookup(world: _world, module: "memory", name: "Weak", mut missing)
   type_of_types := lookup(
     world: _world,
@@ -552,6 +580,11 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
     resource_close,
     owned,
     reference,
+    mutex,
+    atomic,
+    mutex_token,
+    make_atomic,
+    make_mutex,
     weak,
     add,
     subtract,

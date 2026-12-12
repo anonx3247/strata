@@ -1,0 +1,1 @@
+a `Mutex`'s `lock` body can't call `take_one`, which may wait on another task

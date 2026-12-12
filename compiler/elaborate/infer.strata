@@ -297,6 +297,7 @@ use elaborate.state.{
   OpenArena,
   Linear,
   OwnedLend,
+  LockBody,
   Lent,
   require_no_leading_underscore,
   require_not_built_in,
@@ -6032,7 +6033,7 @@ fn method_call(
         message: f"`{name}` takes no `self`: it is called on its type, `Type.{name}(…)`",
       )
     }
-    return call_function(
+    called := call_function(
       mut state,
       position,
       info: choice.info,
@@ -6042,6 +6043,18 @@ fn method_call(
       call_mark,
       arguments,
     )
+    if name == "lock" && is_mutex(state, declared: receiver.type_) {
+      lock_body_checked(mut state, position, call: called.expression)
+      if holds_identity(state, declared: receiver.type_) {
+        shown := show(state, declared: receiver.type_)
+        report(
+          mut state,
+          position,
+          message: f"a `{shown}` holds a `Ref` or a `Weak`: a `Mutex`'s value moves between tasks' heaps, and they can't cross tasks (SPEC.md 10.6)",
+        )
+      }
+    }
+    return called
   }
   match top(state, declared: receiver.type_) {
     TypeGeneric { .. } => {
@@ -6062,6 +6075,100 @@ fn method_call(
   }
   message_3 := f"`{show(state, declared: receiver.type_)}` has no method `{name}`"
   refuse(mut state, position, message: message_3)
+}
+
+/// Whether a type is a `Mutex` (SPEC.md 10.8).
+fn is_mutex(state: State, declared: Type) -> Bool {
+  match top(state, declared) {
+    TypeNamed { key, .. } => key == state.core.mutex,
+    _ => false,
+  }
+}
+
+/// A `Mutex`'s `lock` call (SPEC.md 10.8): its body can't `await`, `spawn`, `select`, `race` or jump out (`return`, `?`, `!`), each refused here; the functions it calls are kept (`LockBody`), to be refused once one is known to wait on another task.
+fn lock_body_checked(mut state: State, position: usize, call: Expression) {
+  arguments := match call.form {
+    Call { arguments, .. } => arguments,
+    _ => return,
+  }
+  for argument in arguments {
+    match argument.value.form {
+      Lambda { body, .. } => {
+        mut found: []String = []
+        mut calls: []Id = []
+        lock_body_scan(
+          node: walk.ExpressionNode(body),
+          inside_lambda: false,
+          mut found,
+          mut calls,
+        )
+        for what in found {
+          report(
+            mut state,
+            position,
+            message: f"a `Mutex`'s `lock` body can't {what}: a task never waits, nor leaves, while it holds a lock (SPEC.md 10.8); do it before or after the `lock`",
+          )
+        }
+        mut state.lock_bodies.push(LockBody { position, calls })
+      },
+      _ => (),
+    }
+  }
+}
+
+/// What a `lock` body does that it can't, each once, and the functions it calls or names; a `return` inside a lambda of its own leaves that lambda only.
+fn lock_body_scan(
+  node: walk.Node,
+  inside_lambda: Bool,
+  mut found: []String,
+  mut calls: []Id,
+) {
+  mut inner_lambda := inside_lambda
+  match node {
+    walk.ExpressionNode(expression) => {
+      what := match expression.form {
+        tree.Await { .. } => "`await`",
+        tree.Spawn { .. } => "`spawn`",
+        tree.Select { .. } => "`select`",
+        tree.Race { .. } => "`race`",
+        Return { .. } => if inside_lambda {
+          ""
+        } else {
+          "jump out (`return`, `?`, `!`)"
+        },
+        Lambda { .. } => {
+          inner_lambda = true
+          ""
+        },
+        Call { target, .. } => {
+          match target {
+            Static { definition, .. } => mut calls.push(definition),
+            Bound { method, .. } => mut calls.push(method),
+            Dynamic { method } => mut calls.push(method),
+            _ => (),
+          }
+          ""
+        },
+        Global { key } => {
+          mut calls.push(key)
+          ""
+        },
+        _ => "",
+      }
+      if what != "" && !found.contains(what) {
+        mut found.push(what)
+      }
+    },
+    _ => (),
+  }
+  for child in walk.children(node) {
+    lock_body_scan(
+      node: child,
+      inside_lambda: inner_lambda,
+      mut found,
+      mut calls,
+    )
+  }
 }
 
 /// `Display.text(value)`: the type's impl of `Display`, or with none core's
@@ -9340,20 +9447,31 @@ pub fn type_holds(state: State, declared: Type, key: Id) -> Bool {
 }
 
 /// `type_holds`, with the named types already looked into: each is looked into once.
-fn holds_key(state: State, declared: Type, key: Id, mut seen: []Id) -> Bool {
+fn holds_key(
+  state: State,
+  declared: Type,
+  key: Id,
+  mut seen: []Id,
+  opaque: []Id = [],
+) -> Bool {
   whole := top(state, declared)
   match whole {
     TypeNamed { key: key_, arguments } => {
       if key_ == key {
         return true
       }
+      if opaque.contains(key_) {
+        return false
+      }
       for argument in arguments {
-        if holds_key(state, declared: argument, key, mut seen) {
+        if holds_key(state, declared: argument, key, mut seen, opaque) {
           return true
         }
       }
       match state.world.held_keys.get(key_) {
-        Some(held) => return held.contains(key),
+        Some(held) => if opaque.len() == 0 || !held.contains(key) {
+          return held.contains(key)
+        },
         None => (),
       }
       if seen.contains(key_) {
@@ -9361,12 +9479,12 @@ fn holds_key(state: State, declared: Type, key: Id, mut seen: []Id) -> Bool {
       }
       mut seen.push(key_)
       for field in fields_of(world: state.world, declared: whole) or [] {
-        if holds_key(state, declared: field.type_, key, mut seen) {
+        if holds_key(state, declared: field.type_, key, mut seen, opaque) {
           return true
         }
       }
       for element in tuple_types(state, declared: whole) or [] {
-        if holds_key(state, declared: element, key, mut seen) {
+        if holds_key(state, declared: element, key, mut seen, opaque) {
           return true
         }
       }
@@ -9377,6 +9495,7 @@ fn holds_key(state: State, declared: Type, key: Id, mut seen: []Id) -> Bool {
             declared: substitute(declared: inner, arguments),
             key,
             mut seen,
+            opaque,
           ),
           _ => false,
         },
@@ -9385,7 +9504,7 @@ fn holds_key(state: State, declared: Type, key: Id, mut seen: []Id) -> Bool {
             world: state.world,
             declared: whole,
           ) or [] {
-            if holds_key(state, declared: member, key, mut seen) {
+            if holds_key(state, declared: member, key, mut seen, opaque) {
               return true
             }
           }
@@ -9395,7 +9514,7 @@ fn holds_key(state: State, declared: Type, key: Id, mut seen: []Id) -> Bool {
     },
     TypeRecord { fields, .. } => {
       for field in fields {
-        if holds_key(state, declared: field.type_, key, mut seen) {
+        if holds_key(state, declared: field.type_, key, mut seen, opaque) {
           return true
         }
       }
@@ -9403,7 +9522,7 @@ fn holds_key(state: State, declared: Type, key: Id, mut seen: []Id) -> Bool {
     },
     TypeTuple { elements } => {
       for element in elements {
-        if holds_key(state, declared: element, key, mut seen) {
+        if holds_key(state, declared: element, key, mut seen, opaque) {
           return true
         }
       }
@@ -9411,14 +9530,20 @@ fn holds_key(state: State, declared: Type, key: Id, mut seen: []Id) -> Bool {
     },
     TypeSum { members } => {
       for member in members {
-        if holds_key(state, declared: member, key, mut seen) {
+        if holds_key(state, declared: member, key, mut seen, opaque) {
           return true
         }
       }
       false
     },
     TypeFunction { .. } => false,
-    TypeRefined { base, .. } => holds_key(state, declared: base, key, mut seen),
+    TypeRefined { base, .. } => holds_key(
+      state,
+      declared: base,
+      key,
+      mut seen,
+      opaque,
+    ),
     TypeValue { .. } => false,
     TypeAnyValue => false,
     TypeGeneric { .. } => false,
@@ -9884,7 +10009,13 @@ fn arena_block(
   mut binders: []usize = []
   for input in inputs {
     given := infer(mut state, written: input, expected: None)
-    if holds_end_or_handle(state, declared: given.type_) {
+    if holds_cell(state, declared: given.type_) {
+      report(
+        mut state,
+        position: input.position,
+        message: "an arena's input can't hold an `Atomic` or a `Mutex`: an arena's blocks are not counted, so a cell's holder would never be let go of (SPEC.md 10.8)",
+      )
+    } else if holds_end_or_handle(state, declared: given.type_) {
       report(
         mut state,
         position: input.position,
@@ -9913,6 +10044,14 @@ fn arena_block(
     None => typed.expression,
   }
   declared := expected or typed.type_
+  if holds_cell(state, declared)
+    || makes_cell(state, node: walk.ExpressionNode(value)) {
+    report(
+      mut state,
+      position,
+      message: "an arena can't make an `Atomic` or a `Mutex`, nor give one: an arena's blocks are not counted, so the cell's holder would never be let go of (SPEC.md 10.8); make it before the arena",
+    )
+  }
   Typed {
     expression: make(
       mut state,
@@ -9941,6 +10080,28 @@ fn sent_identity(mut state: State, position: usize, receiver: Type) {
     },
     _ => (),
   }
+}
+
+/// Whether a type holds an `Atomic` or a `Mutex` (SPEC.md 10.8): a counted cell, which can't be frozen nor made in an arena.
+fn holds_cell(state: State, declared: Type) -> Bool {
+  type_holds(state, declared, key: state.core.atomic)
+    || type_holds(state, declared, key: state.core.mutex)
+}
+
+/// Whether code calls `atomic` or `mutex` itself.
+fn makes_cell(state: State, node: walk.Node) -> Bool {
+  match node {
+    walk.ExpressionNode(expression) => match expression.form {
+      Call { target: Static { definition, .. }, .. } => if definition
+        == state.core.make_atomic
+        || definition == state.core.make_mutex {
+        return true
+      },
+      _ => (),
+    },
+    _ => (),
+  }
+  walk.children(node).any(child -> makes_cell(state, node: child))
 }
 
 /// Whether a type holds a channel's end, a task's handle or a `Reply`: what can't be frozen, nor read by an arena.
@@ -10064,7 +10225,13 @@ fn frozen_block(
   mut frozen_types: []Type = []
   for input in inputs {
     given := infer(mut state, written: input, expected: None)
-    if holds_end_or_handle(state, declared: given.type_) {
+    if holds_cell(state, declared: given.type_) {
+      report(
+        mut state,
+        position: input.position,
+        message: "a value that holds an `Atomic` or a `Mutex` can't be frozen: a frozen value is not counted, so its cell would never be let go of (SPEC.md 10.8)",
+      )
+    } else if holds_end_or_handle(state, declared: given.type_) {
       report(
         mut state,
         position: input.position,
@@ -10144,18 +10311,25 @@ fn frozen_block(
   }
 }
 
-/// Whether a value of a type carries the duty to close it (SPEC.md 9.3): it holds a `Sender`, or its type implements `Resource`. A `Reply` carries none.
+/// Whether a value of a type carries the duty to close it (SPEC.md 9.3): it holds a `Sender`, or its type implements `Resource`. A `Reply` and a `Mutex` carry none, nor does what holds a `Sender` only inside one.
 fn has_duty(state: State, declared: Type) -> Bool {
   subject := top(state, declared)
   match subject {
     TypeNamed { key, .. } => {
-      if key == state.core.reply {
+      if key == state.core.reply || key == state.core.mutex {
         return false
       }
     },
     _ => (),
   }
-  if type_holds(state, declared: subject, key: state.core.sender) {
+  mut seen: []Id = []
+  if holds_key(
+    state,
+    declared: subject,
+    key: state.core.sender,
+    mut seen,
+    opaque: [state.core.reply, state.core.mutex],
+  ) {
     return true
   }
   match subject {
@@ -10671,7 +10845,14 @@ fn after_call(
             declared: parameter.type_,
             arguments: instantiation,
           )
-          if type_holds(state, declared: sent, key: state.core.sender) {
+          mut seen: []Id = []
+          if holds_key(
+            state,
+            declared: sent,
+            key: state.core.sender,
+            mut seen,
+            opaque: [state.core.reply, state.core.mutex, state.core.mutex_token],
+          ) {
             report(
               mut state,
               position,

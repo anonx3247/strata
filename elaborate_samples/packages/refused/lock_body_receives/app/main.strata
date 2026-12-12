@@ -1,0 +1,15 @@
+//! A `lock` body that receives, through a function it calls: refused (SPEC.md 10.8).
+
+fn take_one(receiver: Receiver[Int]) -> Int {
+  receiver.recv() or 0
+}
+
+fn main() {
+  (sender, receiver) := channel(capacity: 1)
+  sender.send(4) except {}
+  sender.close()
+  total := mutex(0)
+  total.lock(mut count -> {
+    count += take_one(receiver)
+  })
+}
