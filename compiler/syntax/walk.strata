@@ -81,6 +81,9 @@ use syntax.tree.{
   Or,
   Race,
   RecordLiteral,
+  RecordComprehension,
+  MemberConstruct,
+  KnownType,
   RecordPattern,
   RecordType,
   Refinement,
@@ -103,6 +106,7 @@ use syntax.tree.{
   TypeApplication,
   TypeDefinition,
   TypeTest,
+  MemberPayload,
   Unfold,
   Value,
   While,
@@ -451,6 +455,7 @@ fn map_expression(
     Text { value } => Text { value },
     Local { binder } => Local { binder },
     Global { key } => Global { key },
+    KnownType { binder } => KnownType { binder },
     SelfType => SelfType,
     Call { target, arguments } => {
       changed_target := match target {
@@ -476,6 +481,17 @@ fn map_expression(
       changed_base := through_optional(change, item: base)
       changed := all_held_through(change, items: fields)
       RecordLiteral { base: changed_base, fields: changed }
+    },
+    RecordComprehension { generator, value } => RecordComprehension {
+      generator: ArmGenerator {
+        pattern: through(change, item: generator.pattern),
+        iterable: through(change, item: generator.iterable),
+      },
+      value: through(change, item: value),
+    },
+    MemberConstruct { member, payload } => MemberConstruct {
+      member: through(change, item: member),
+      payload: through_optional(change, item: payload),
     },
     Tuple { elements } => Tuple {
       elements: through_all(change, items: elements),
@@ -616,6 +632,10 @@ fn map_pattern(pattern: Pattern, change: (Node) -> Node) -> Pattern {
     TypeTest { tested, binding } => TypeTest {
       tested: through(change, item: tested),
       binding: through_optional(change, item: binding),
+    },
+    MemberPayload { member, payload } => MemberPayload {
+      member: through(change, item: member),
+      payload: through(change, item: payload),
     },
     Alternatives { patterns: alternatives } => Alternatives {
       patterns: through_all(change, items: alternatives),
@@ -895,6 +915,7 @@ fn expression_children(_expression: Expression) -> []Node {
     Text { .. } => [],
     Local { .. } => [],
     Global { .. } => [],
+    KnownType { .. } => [],
     SelfType => [],
     Call { target, arguments } => match target {
       Value { function } => [ExpressionNode(function)] + all_held(arguments),
@@ -906,6 +927,12 @@ fn expression_children(_expression: Expression) -> []Node {
       + [ExpressionNode(body)],
     Construct { value, .. } => [ExpressionNode(value)],
     RecordLiteral { base, fields } => optional_node(base) + all_held(fields),
+    RecordComprehension { generator, value } => generator_nodes(
+      generator: generator,
+    )
+      + [ExpressionNode(value)],
+    MemberConstruct { member, payload } => [ExpressionNode(member)]
+      + optional_node(payload),
     Tuple { elements } => [item.node() for item in elements],
     ListLiteral { elements } => [item.node() for item in elements],
     FieldAccess { record, .. } => [ExpressionNode(record)],
@@ -977,6 +1004,10 @@ fn pattern_children(_pattern: Pattern) -> []Node {
     TuplePattern { elements } => [item.node() for item in elements],
     TypeTest { tested, binding } => [ExpressionNode(tested)]
       + optional_node(binding),
+    MemberPayload { member, payload } => [
+      ExpressionNode(member),
+      PatternNode(payload),
+    ],
     Alternatives { patterns: alternatives } => [item.node() for item in alternatives],
   }
 }

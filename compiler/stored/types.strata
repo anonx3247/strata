@@ -14,6 +14,7 @@ use syntax.tree.{
   Integer,
   Small,
   Global,
+  KnownType,
   TypeApplication,
   TupleType,
   FunctionType,
@@ -97,6 +98,7 @@ pub fn substituted_in(
 fn changes_in_substitution(_type: Expression) -> Bool {
   match _type.form {
     Local { .. } => true,
+    KnownType { .. } => true,
     SelfType => true,
     Refinement { .. } => true,
     TypeApplication { arguments, .. } => any_changes(types: arguments),
@@ -146,6 +148,7 @@ fn substituted_walk(
 ) -> Expression {
   match type_.form {
     Local { binder } => bindings.get(binder) or unknown_type(),
+    KnownType { binder } => bindings.get(binder) or unknown_type(),
     SelfType => self_type,
     TypeApplication { generic, arguments } => Expression {
       type_: type_.type_,
@@ -269,6 +272,7 @@ pub fn type_key_naming(_type: Expression, key_name: (Id) -> String) -> String {
     },
     Refinement { base, .. } => type_key_naming(base, key_name),
     Local { binder } => f"parameter{binder}",
+    KnownType { binder } => f"known{binder}",
     Integer { value: Small(number) } => f"{number}",
     _ => "unknown",
   }
@@ -309,7 +313,8 @@ pub type RecordField = {
   pub declared: Expression,
 }
 
-fn fields_of(
+/// Each of `fields` with its name in `names` and its type with `bindings` put in, in declared order.
+pub fn fields_of(
   names: Dict[Id, String],
   bindings: Dict[usize, Expression],
   fields: []Field,

@@ -22,6 +22,7 @@ use command.{
   fmt,
   bind_c,
   check_certificate,
+  tree_codec,
 }
 
 /// The compiler's version, the one place it is written: `strata --version` prints it, a release is named by it.
@@ -62,6 +63,12 @@ fn main(cap console: Console, cap disk: Files, cap process: Process) -> Int {
       cap process,
     ),
     "merge-file" | "setup-git" => merge.command(
+      options,
+      cap console,
+      cap disk,
+      cap process,
+    ),
+    "tree-codec" => tree_codec.command(
       options,
       cap console,
       cap disk,

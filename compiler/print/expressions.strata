@@ -17,6 +17,9 @@ use syntax.tree.{
   Lambda,
   Construct,
   RecordLiteral,
+  RecordComprehension,
+  MemberConstruct,
+  KnownType,
   Tuple,
   ListLiteral,
   FieldAccess,
@@ -78,6 +81,7 @@ use syntax.tree.{
   Calc,
   Decide,
   Pattern,
+  ArmGenerator,
   Wildcard,
   Binding,
   LiteralPattern,
@@ -86,6 +90,7 @@ use syntax.tree.{
   ListPattern,
   TuplePattern,
   TypeTest,
+  MemberPayload,
   Alternatives,
   FieldPattern,
   Arithmetic,
@@ -662,6 +667,9 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
     Construct { named, value } => {
       name := written_name(site, key: named)
       content := placed(written: value, start: part.start)
+      if of_known_member(value) && !site.settings.core {
+        return expression(site, part: content, place)
+      }
       match value.form {
         RecordLiteral { base, fields } => Sequence(
           [
@@ -735,6 +743,42 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
       fields,
       named: None,
     ),
+    RecordComprehension { generator, value } => record_comprehension_form(
+      site,
+      part,
+      place,
+      generator,
+      value,
+    ),
+    MemberConstruct { member, payload } => {
+      written_member := expression(
+        site,
+        part: placed(written: member, start: part.start),
+        place: inside(place),
+      )
+      match payload {
+        Some(given) => Sequence(
+          [
+            written_member,
+            listed(
+              opening: "(",
+              items: [
+                expression(
+                  site,
+                  part: placed(
+                    written: given,
+                    start: part.start + expression_size(member),
+                  ),
+                  place: Place { ...inside(place), argument: true },
+                ),
+              ],
+              closing: ")",
+            ),
+          ],
+        ),
+        None => written_member,
+      }
+    },
     Tuple { elements } => listed(
       opening: "(",
       items: [expression(
@@ -1926,7 +1970,14 @@ fn member_form(
       }
     },
     Atom { id } => mut parts.push(Words(name_of_id(site, id))),
-    _ => mut parts.push(type_operand(site, part, place, limit: 2)),
+    _ => mut parts.push(
+      type_operand(
+        site,
+        part,
+        place: Place { ...place, in_type: false },
+        limit: 2,
+      ),
+    ),
   }
   Sequence(parts)
 }
@@ -2143,6 +2194,58 @@ fn record_literal_form(
     next += expression_size(field.value)
   }
   spaced_listed(opening: "{", items, closing: "}")
+}
+
+/// `T { f: value for f in list }`: a record built from a list of fields (SPEC.md 6.6), under the name of the type it builds.
+fn record_comprehension_form(
+  site: Site,
+  part: Placed,
+  place: Place,
+  generator: ArmGenerator,
+  value: Expression,
+) -> Document {
+  name := match part.written.type_ {
+    Some(built) => match built.form {
+      Local { binder } => binder_name(site, index: binder),
+      KnownType { binder } => binder_name(site, index: binder),
+      Global { key } => written_name(site, key),
+      SelfType => "Self",
+      _ => "?",
+    },
+    None => "?",
+  }
+  field_name := match generator.pattern.form {
+    Binding { .. } => binder_name(site, index: part.start),
+    _ => "?",
+  }
+  iterable_start := part.start + pattern_size(generator.pattern)
+  value_start := iterable_start + expression_size(generator.iterable)
+  Sequence(
+    [
+      Words(name + " { " + field_name + ": "),
+      operand(
+        site,
+        part: placed(written: value, start: value_start),
+        place: Place { ...inside(place), chained: false, argument: true },
+        limit: 18,
+      ),
+      Words(" for "),
+      pattern_form(
+        site,
+        pattern: generator.pattern,
+        start: part.start,
+        head: false,
+      ),
+      Words(" in "),
+      operand(
+        site,
+        part: placed(written: generator.iterable, start: iterable_start),
+        place: Place { ...inside(place), chained: false, expected: None },
+        limit: 17,
+      ),
+      Words(" }"),
+    ],
+  )
 }
 
 /// A field's declared type among a type's fields, when it is closed.
@@ -3584,6 +3687,24 @@ pub fn pattern_form(
       opening: "(",
       closing: ")",
     ),
+    MemberPayload { member, payload } => Sequence(
+      [
+        Words(
+          match member.form {
+            Local { binder } => binder_name(site, index: binder),
+            _ => "?",
+          }
+            + "(",
+        ),
+        pattern_form(
+          site,
+          pattern: payload,
+          start: start + expression_size(member),
+          head: false,
+        ),
+        Words(")"),
+      ],
+    ),
     TypeTest { tested, binding } => {
       tested_type := type_operand(
         site,
@@ -4587,6 +4708,14 @@ fn entry_form(site: Site, entry: Placed, place: Place) -> Document {
   }
 }
 
+/// Whether a value's type is one known while compiling (`KnownType`, SPEC.md 6.6): inference wraps it in its place as it did, so its constructor is left out.
+fn of_known_member(value: Expression) -> Bool {
+  match value.type_ {
+    Some(stored) => stored.form is KnownType { .. },
+    None => false,
+  }
+}
+
 /// Whether a constructor is left out at a place that expects `expected`:
 /// inference puts it back (SPEC.md section 6.4). R3: the place expects the
 /// `distinct` type the constructor makes, and the value is of the type it
@@ -4602,6 +4731,9 @@ pub fn constructor_left_out(
 ) -> Bool {
   if site.settings.core || site.settings.types || site.kept.contains(named) {
     return false
+  }
+  if of_known_member(value) {
+    return true
   }
   literal := is_number_literal(site, written: value)
   if !literal && !synthesizes(site, written: value) {

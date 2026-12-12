@@ -470,7 +470,61 @@ extern c blocking fn sqlite3_step(statement: Statement) -> s32
   - **The result** is compared with `==`, so its type implements `Eq`.
   - **`=> prints text`** checks instead what the call writes to the console. The example takes exactly one `Console` parameter, in `with(…)`.
   - **Capabilities** an example needs are its parameters, in `with(…)`, mocked as a test's are (section 6.10).
-- `derive Tr for` before a definition derives `Tr` for it (user, 2026-12-09): the contract's module provides a **`derived impl`**, a generic impl written once over a kind bound with `for f in T.fields` unrolled per type (section 6.7): `derived impl[T: Record] Json for T { … }`. Unlike a plain generic impl it applies only to the types that derive its contract, not to every type meeting its bound. It is checked and verified once, and compiled per type that derives it. Its body reads a field's value with `f.get(self)`, `f` a `Field` of its type parameter's (`for f in t.fields`, `t := T`): the value's type is a fresh type parameter bound by the contract being derived, so the body checks once, and each type that derives the contract has fields that all implement it, checked where it derives it (user, 2026-12-10). Over a sum (`derived impl[T: Sum]`), the body matches on the member with an arm comprehension, `match self { m => … for f in m.fields { f.get(self) } … for m in T.members }` (section 2.5): `self` is narrowed to the member in its arm, and each record member's fields implement the contract, checked where the sum derives it. A contract may have one `derived impl` over `T: Record` and one over `T: Sum`: they never apply to one type, and a type deriving the contract takes the one of its kind, refused when there is none. There are no `Impl` values. std derives `Json`, `Toml` and `CommandLine`; any contract may provide one. Core's `Eq`, `Hash`, `Debug` and `Display` are built in and `Ord` has no impl outside core (section 6.6), so none of them is derived: `derive` of one is refused, as is `derive` of a contract with no `derived impl`. A type's own `impl Tr for T` beside its derive is two impls of one contract, refused. The derive is stored as an impl with no methods that names the contract it derives (`Impl.derived_`), and the printer writes the `derive Tr for` line back above the type instead of the impl; a `derived impl` is stored with `Impl.for_derives`.
+- `derive Tr for` before a definition derives `Tr` for it (user, 2026-12-09): the contract's module provides a **`derived impl`**, a generic impl written once over a kind bound with `for f in T.fields` unrolled per type (section 6.7): `derived impl[T: Record] Json for T { … }`. Unlike a plain generic impl it applies only to the types that derive its contract, not to every type meeting its bound. It is checked and verified once, and compiled per type that derives it. Its body reads a field's value with `f.get(self)`, `f` a `Field` of its type parameter's (`for f in t.fields`, `t := T`): the value's type is a fresh type parameter bound by the contract being derived, so the body checks once, and each type that derives the contract has fields that all implement it, checked where it derives it (user, 2026-12-10). Over a sum (`derived impl[T: Sum]`), the body matches on the member with an arm comprehension, `match self { m => … for f in m.fields { f.get(self) } … for m in T.members }` (section 2.5): `self` is narrowed to the member in its arm, and each record member's fields implement the contract, checked where the sum derives it. **Building values** (user, 2026-12-12). A generic impl builds what it reads: a record literal takes its fields from a list known while compiling, `T { f: value for f in T.fields }`, one field per item, where `T` is known to be a record (`T: Record`, or a record member's arm); in an arm comprehension a member known while compiling is a constructor of its kind, `m` for an atom, `m(value)` for a wrapper, `m { f: value for f in fields }` for a record; and a contract's function with no `self` is chosen by the expected type, so `f: Decode.decode(mut reader)!` decodes a value of `f`'s type through that type's impl, bound by the contract being derived as `f.get` is. A `BuiltinKind` member is built only through its own impl:
+
+```strata
+derived impl[T: Record] Decode for T {
+  fn decode(mut reader: Reader) -> Self ! DecodeError {
+    T { f: Decode.decode(mut reader)! for f in T.fields }
+  }
+}
+
+derived impl[T: Sum] Decode for T {
+  fn decode(mut reader: Reader) -> Self ! DecodeError {
+    match reader.tag()! {
+      i => match m.kind {
+        AtomKind => m,
+        WrapperKind => m(Decode.decode(mut reader)!),
+        RecordKind { fields } => m { f: Decode.decode(mut reader)! for f in fields },
+        BuiltinKind => Decode.decode(mut reader)!,
+      } for (i, m) in T.members.enumerate(),
+      _ => DecodeError.UnknownTag,
+    }
+  }
+}
+```
+
+A member's `kind` is a `MemberKind`, core's `Kind` without `SumKind` (user, 2026-12-12): a sum's members are flattened, so none is a sum, and a `match m.kind` over a member covers `AtomKind`, `WrapperKind`, `RecordKind` and `BuiltinKind`. The reading side mirrors the building side (user, 2026-12-12): `f.get(self)` reads a field, and the pattern `m(x)` reads a wrapper's payload (section 2.5):
+
+```strata
+derived impl[T: Sum] Encode for T {
+  fn encode(self, mut out: []s64) {
+    match self {
+      m(payload) => {
+        mut out.push(s64(i) except 0)
+        payload.encode(mut out)
+      } for (i, m) in T.members.enumerate(),
+      m => {
+        mut out.push(s64(i) except 0)
+        match m.kind {
+          RecordKind { fields } => {
+            for f in fields {
+              f.get(self).encode(mut out)
+            }
+          },
+          BuiltinKind => self.encode(mut out),
+          AtomKind => (),
+          WrapperKind => (),
+        }
+      } for (i, m) in T.members.enumerate(),
+    }
+  }
+}
+```
+
+A type known while compiling, a comprehension variable's (`f`, `m`) or a member's payload, is stored as `KnownType`, apart from a type parameter's `Local`: the printer writes a call through it `Contract.function(…)`, and leaves out the constructor that wraps a value of it.
+
+The `match m.kind` is decided while compiling: each member compiles one arm. A contract may have one `derived impl` over `T: Record` and one over `T: Sum`: they never apply to one type, and a type deriving the contract takes the one of its kind, refused when there is none. There are no `Impl` values. std derives `Json`, `Toml` and `CommandLine`; any contract may provide one. Core's `Eq`, `Hash`, `Debug` and `Display` are built in and `Ord` has no impl outside core (section 6.6), so none of them is derived: `derive` of one is refused, as is `derive` of a contract with no `derived impl`. A type's own `impl Tr for T` beside its derive is two impls of one contract, refused. The derive is stored as an impl with no methods that names the contract it derives (`Impl.derived_`), and the printer writes the `derive Tr for` line back above the type instead of the impl; a `derived impl` is stored with `Impl.for_derives`.
 - **Derives with exceptions.** `derive Tr for T { Member { … } => … }` keeps the arms written by hand, and the `derived impl` fills in the members not written. The stored impl records which arms were written by hand. The printer writes the `derive` line with those arms and nothing else. A call that reaches a hand-written arm, or an impl that isn't the derived one, is marked by `view` and the editor, so the exceptions stay visible.
 - Repeated code is turned into an abstraction, never hidden by a view: text is the source, and there is no reader setting to fold code with (`fix --generalize`, section 14.3).
 - **Ghost state.** A contract may declare `ghost name: T`, state its implementations represent differently (a ledger's balances), and each impl gives it: `ghost name = e`. Contracts and laws may read ghost state; code may not. `ghost` is the one keyword for it: `model` is an ordinary name.
@@ -610,7 +664,7 @@ place        = identifier { "." identifier | "[" expression { "," expression } "
 - A `type_value` is read as a type when its tokens form one whole type, and as an expression otherwise (`Record { … }` in a type function).
 - In `type X = | A | B`, a name in scope is that type, and any other declares a new atom of the module. A misspelt type therefore becomes an atom nobody uses, which R4 reports (section 6.1).
 - `extern c` declarations are generated from a C library's headers into its bindings module (section 11.2); a program writes one by hand only for a function no header declares.
-- **Arm comprehensions** (user, 2026-12-10). `pattern => body for x in list`, in any `match`, stands for one arm per item of `list`, a list known while compiling, in its order, each with `x` known while compiling. A pattern that is `x` alone is a constant pattern of the item: for a `Type` item (a sum's member, `for m in T.members`), it matches that member whatever its shape (atom, wrapper or record), and the subject is narrowed to it in the arm, so `f.get(self)` for `f` in `m.fields` reads its fields; a subject written as a type's or a member's name is that `Type`, with no variable (`match Square { m => m.fields.len() for m in Shape.members }`, user, 2026-12-10); there is no `m(value)` or `value: m` form, and `pattern as name` is not built. Hand-written arms of the same match take precedence: a member a hand-written arm names (with no `where`) is left to it, wherever the comprehension stands. Exactly one arm runs, and a comprehension over the subject's members covers it by construction. The arm is stored with its `for` (`Arm.generator`), its pattern `x` as a `TypeTest` of the variable (a `LiteralPattern` for an item that is no type), and printed back as written.
+- **Arm comprehensions** (user, 2026-12-10). `pattern => body for x in list`, in any `match`, stands for one arm per item of `list`, a list known while compiling, in its order, each with `x` known while compiling. A pattern that is `x` alone is a constant pattern of the item: for a `Type` item (a sum's member, `for m in T.members`), it matches that member whatever its shape (atom, wrapper or record), and the subject is narrowed to it in the arm, so `f.get(self)` for `f` in `m.fields` reads its fields; a subject written as a type's or a member's name is that `Type`, with no variable (`match Square { m => m.fields.len() for m in Shape.members }`, user, 2026-12-10); a pattern `m(x)` (user, 2026-12-12), the mirror of the constructor `m(value)`, takes a member that is a wrapper and matches its payload with `x`, whose type is known in each pass and bound by the contract being derived; for a member that is no wrapper the arm is left out, so a later comprehension (`m => …`) takes it. There is no `value: m` form, and `pattern as name` is not built. Hand-written arms of the same match take precedence: a member a hand-written arm names (with no `where`) is left to it, wherever the comprehension stands. Exactly one arm runs, and a comprehension over the subject's members covers it by construction. The arm is stored with its `for` (`Arm.generator`), its pattern `m(x)` as a `MemberPayload`, its pattern `x` as a `TypeTest` of the variable (a `LiteralPattern` for an item that is no type), and printed back as written.
 - A `where` arm is a pattern, not a guard: it narrows like one (section 6.5). `match e as name { … }` names the matched value, which `where` conditions and bodies read.
 - A handler's `identifier block` is the binding form only for a lowercase identifier; an uppercase one is a `tight` value followed by a block (section 2.9).
 - `return` with a value is `primary` here, but as a handler's operand only the bare jumps are allowed; `break` and `continue` never take a value.
@@ -1292,13 +1346,13 @@ law stored_is_typed(d: Definition where stored(it) && !has_conflicts(it))
 
 A module's source is its text file, `NAME.strata` (or a folder's `module.strata`), committed canonical as section 2.10 says. A package is a folder of module files and folders, with a `strata.toml` (section 5). Only the text is committed.
 
-Every command reads each module from its text, elaborates it, and keeps the tree, as section 3 gives it, in memory only: no tree is written to disk, so no tree read by one compiler is ever used by another.
+Every command reads each module from its text and elaborates it. What it keeps between runs is a cache derived from the text (section 4.5), never a source: deleting it changes no result.
 
 ### 4.1 Hashes
 
 All hashes are 16 bytes: two lanes of xxHash64's round, each with its own primes, over a stream of 64-bit words, each lane given xxHash64's final mix at the end. The words go into the hash as the definition is walked, with no buffer between. `strata` shows a hash as the hex of its first 8 bytes. 16 bytes are far past any accidental collision; they don't stop someone forging a text, which nothing here tries to. The executable's hash in a certificate (section 8.8) is SHA-256.
 
-The hashes are taken over a definition's **hashed form**: its interface and bodies as elaborated, nodes in postorder, each with its children's count, its tag, its fields and the type of each node written out in full, each number one word. A string is written as its length in bytes, then its UTF-8 bytes eight to a word, a large number likewise. A key of the definition's own module is `0` then its `id`; a key of another module is `1`, its `ModulePath` with each part as text, then its `id`. So a definition's hashes don't depend on the rest of its module.
+The hashes are taken over a definition's **hashed form**: its interface and bodies as elaborated, nodes in postorder, each with its children's count, its tag, its fields and the type of each node written out in full, each number one word. A string is written as its length in bytes, then its UTF-8 bytes eight to a word, a large number likewise. A reference to something with an `Id` is written by name, never by its id: `0` and its **name path** for the definition's own module, or `1`, its `ModulePath` with each part as text, then its name path. A name path is the definition's name, then for a field, member, parameter, method or model the name of each scope down to it (`Point`, `x`); an impl, which has no name, is written as its contract's and its target type's name paths, an example as its target's name path and the hash of its call. So a definition's hashes don't depend on the rest of its module, on the order of its definitions, or on the ids of a run (user, 2026-12-12).
 
 | hash | of | changes when |
 |---|---|---|
@@ -1306,7 +1360,8 @@ The hashes are taken over a definition's **hashed form**: its interface and bodi
 | `code_hash` | `interface_hash` and the hashed body part | anything the definition does changes |
 | `text_hash`, computed when needed, not stored | `code_hash`, the names of the ids the definition declares (in node order), and its local names, docs and comments, each written out in full | anything a reader of this definition sees changes, names, docs and comments included |
 
-- No hash holds a name of another definition. So within one run a rename changes the `text_hash` of the renamed definition only; the next run draws the renamed definition's id again (section 3.1), which changes the hashes of what refers to it. Compiled code names its symbols by key.
+- **Hashes, not ids, are a definition's identity outside one run** (user, 2026-12-12). Ids (section 3.1) are numbers for one run's tables and appear in nothing kept: no hash, cache entry, verdict key or symbol name holds one.
+- A hash holds the names a definition refers to, not their hashes. So a change to a body changes that definition's `code_hash` alone; whether what depends on it is redone is the stamp's call (below), which changes only when the dependency's `interface_hash` does. A rename changes the hashes of the renamed definition and of each definition that names it, and nothing else. Compiled code names its symbols by module path and name path.
 - A definition's `stamp`, computed when needed, is the hash of the hashes of what it relied on (its dependencies, sorted by key), one after another: a whole definition contributes its `interface_hash`; one whose body the check relied on (`unfold f`, an evaluation while compiling, an inlined call) its `code_hash`. The code hash and the stamp key what `verify` keeps between runs (the proof cache, section 8.7): a verdict is reused while both are unchanged.
 
 ### 4.2 Proofs outside the hashes
@@ -1335,10 +1390,14 @@ The hashes are taken over a definition's **hashed form**: its interface and bodi
 Sketched, proven on the hashes:
 
 ```strata
-// a rename changes no interface or code hash, and only the renamed definition's text hash
-law rename_changes_one_text_hash(m: Module, id: Id, name: Name, d: Definition)
+// a rename changes only the hashes of the renamed definition and of those naming it
+law rename_changes_its_users(m: Module, id: Id, name: Name, d: Definition)
+  requires !declares(d, id) && !refers_to(d, id)
   holds code_hash(rename(m, id, name), d) == code_hash(m, d)
-    && (text_hash(rename(m, id, name), d) == text_hash(m, d) || declares(d, id))
+
+// hashes don't depend on the order of a module's definitions
+law order_outside_hashes(m: Module, p: Permutation, d: Definition)
+  holds code_hash(reorder(m, p), d) == code_hash(m, d)
 
 // a change to a body leaves the interface hash as it was
 law bodies_outside_interface(d: Definition, e: Definition)
@@ -1348,6 +1407,31 @@ law bodies_outside_interface(d: Definition, e: Definition)
 // proofs are outside every hash
 law proofs_outside_hashes(m: Module, proofs: Certificate)
   holds all_hashes(with_proofs(m, proofs)) == all_hashes(m)
+```
+
+### 4.5 The cache
+
+Results are kept between runs in a cache derived from the text, so a command redoes only what changed. It holds no source: it can be deleted at any time and the next run computes everything again, with the same results.
+
+- **One store per machine**, `~/.cache/strata/store/`, shared by every worktree: entries are files named by the hash of their key, so two worktrees that hold the same definition share its entries, and writing one twice writes the same bytes.
+- **A file's header is a store entry too**, keyed by the hash of the file's bytes: for each definition in it, its name path, kind, visibility, byte range, the hash of its text, its `interface_hash`, `code_hash` and the names it refers to. Listing a module, finding what changed or building the dependency graph reads headers only, as the lab's module files did. A file whose bytes hash to a known header is not lexed again, in any worktree.
+- **Nothing is kept per worktree but a stat table**, `.strata/files`: each module file's path, size, modification time and the hash of its bytes, so an unchanged file isn't even hashed again. It is the only part tied to a checkout; deleting it costs one hash of each file. So worktrees and branches share everything else with no links or hooks (user, 2026-12-12).
+- Entries, binary in the format of section 4's encoding, keyed by:
+
+| entry | key | holds |
+|---|---|---|
+| checked clean | the hash of its text, its module's imports, the `interface_hash` of each name it refers to, and the compiler's hash (section 8.8) | that its body checked with no problem, and its `interface_hash` and `code_hash` |
+| verdicts | `code_hash`, stamp, prover version | kept in the package's `strata.proofs` (section 8.7), not in the store |
+| test result | `code_hash`, stamp, the seed | passed or the failure |
+| compiled code | `code_hash`, stamp, the compiler's hash, the build profile | the definition's LLVM text |
+
+- The cache holds results, never trees: a definition found checked clean is not checked again; one whose body another step needs (inlining, evaluation while compiling) is elaborated from its text again. A result is reused only by the compiler that found it where the key says so; verdicts don't take the compiler's hash, as section 8.7 says.
+- Nothing in the cache is committed, and nothing reads it as a source: `view`, `edit` and `check` read the text, and the cache only spares them work.
+
+```strata
+// the cache changes no result
+law cache_transparent(p: Package, c: Cache)
+  holds check(p, with: c) == check(p, with: Cache.empty)
 ```
 
 ## 5. Names and modules
@@ -1538,7 +1622,7 @@ Every type is an expression whose type is `Type` (section 3). `elaborate` checks
 - A `distinct` type has none of its underlying type's impls but the structural ones (`Eq`, `Hash`, `Debug`, `Display`): `Meters + Meters` needs `impl Add for Meters`, written or derived (`derive Add for distinct type Meters = f64`). Its value is reached with `.value`.
 - Two structural records with the same fields are one type whatever order the fields are written in; the printer writes them in name order.
 - A type definition must add something (R1); each part is allowed as `distinct type`, which makes a new type with the same values, converted by its constructor (`Meters(3.0)`, or R3 in section 6.4) and its `.value`:
-  - R1a. A sum whose members, flattened (a member sum counts as its members), all come from outside its module is an alias, and an error. The module's own members are the atoms, records and wrappers it declares, and generics applied to one of them (`List[CursedType]`, `Option[MyRecord]`).
+  - R1a. A sum whose members, flattened (a member sum counts as its members, but a sum core declares, `Option[s64]`, stays one member: user, 2026-12-12), all come from outside its module is an alias, and an error. The module's own members are the atoms, records and wrappers it declares, and generics applied to one of them (`List[CursedType]`, `Option[MyRecord]`).
   - R1b. Two sums of one package whose flattened members are the same set are an error. A subset is allowed.
   - R1c. A definition whose whole body is another type, a generic applied included (`type K = List[CursedType]`, `type M = Dict[String, s64]`, `type R = Result[T, E]`), with no `where`, hides what it is, and is an error. With a `where` it names a refinement, not a new type: `type Positive = Int where it > 0` is `Int where it > 0` wherever it is written (section 12.2).
   - R1d. A sum doesn't list another module's atom by itself (`None | Bar`: `None` is core's). It may list that module's whole sum or generic sum (`s64 | Option[s64] | MyAtom`, `std.io.IoError | ParseFailed`).
@@ -2977,7 +3061,7 @@ law cstrings_hold_no_nul(d: Definition, call: NodeIndex, i: u32)
   Each name means the same in every language: `Positive` never includes 0. `NonEmpty[T]` is `List[T] where len(it) > 0`, and `NonEmptyString` is `String where byte_len(it) > 0`.
 - `Bool` is the sum of the atoms `True` and `False`, written `true` and `false`. `()` is the empty tuple.
 - `Option[T]` is `Some(T) | None`, `Result[T, E]` is `Ok(T) | Err(E)`, `Never` is the empty sum, and `Type` the type of types (section 6.1).
-- **Types as values.** A `Type` value reads `name`, `parameters`, `kind` and `fields` (core's `TypeView`): its kind is `RecordKind` with its `fields`, `SumKind` with its `members`, or `BuiltinKind`, and `fields` are a record's fields, none for another kind. A field is `{ name: String, type_: Type, public: Bool, default: Option[Expression] }`, as section 3.6's `Field` is; `default` waits for core's `Expression` type (user, 2026-12-09). These are values only while compiling (section 6.7). Type functions (`Patch[T]`, section 6.7) read these while compiling. `T: Record` bounds a type parameter by kind: `T` is a record type; `T: Sum` likewise takes a sum type, the whole sum, never one of its members. A field's `default` there is code, not a value: an expression written in its place (`Keep` in `Patch`) is taken as that code, unevaluated. This `Field` describes a type's field as a value; section 3.6's `Field` is the stored node.
+- **Types as values.** A `Type` value reads `name`, `parameters`, `kind` and `fields` (core's `TypeView`). Its kind is one of (user, 2026-12-12): `BuiltinKind` for every type core declares (numbers, `String`, `Bool`, `List`, `Dict`, `Set`, `Option`, `Result`, …), which generic code never takes apart or builds from parts but reaches through its own impls; else `RecordKind` with its `fields` or `SumKind` with its `members`; and, for a member a sum declares, `AtomKind` (`Empty`) or `WrapperKind` (`Square(f64)`), a record member being `RecordKind`. `Kind` is `MemberKind | SumKind { members }`: `MemberKind` holds every kind but `SumKind`, and is the type of `m.kind` for a member `m` known while compiling (user, 2026-12-12). `fields` are a record's fields, none for another kind. A field is `{ name: String, type_: Type, public: Bool, default: Option[Expression] }`, as section 3.6's `Field` is; `default` waits for core's `Expression` type (user, 2026-12-09). These are values only while compiling (section 6.7). Type functions (`Patch[T]`, section 6.7) read these while compiling. `T: Record` bounds a type parameter by kind: `T` is a record type; `T: Sum` likewise takes a sum type, the whole sum, never one of its members. A field's `default` there is code, not a value: an expression written in its place (`Keep` in `Patch`) is taken as that code, unevaluated. This `Field` describes a type's field as a value; section 3.6's `Field` is the stored node.
 - **Logic only.** `for_all((x: T) -> p)` and `exists((x: T) -> p)` state quantified facts in contracts and laws (section 8.4, `witness`). They have no run-time meaning, and code outside contracts and laws can't call them.
 
 ### 12.3 Operator contracts, equality and order
