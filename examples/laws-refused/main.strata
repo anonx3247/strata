@@ -222,3 +222,50 @@ law no_floor(n: Int)
 law product_is_sum(a, b: Int)
   holds a * b == a + b
   by arithmetic
+
+fn first_big(_items: []Int) -> Int {
+  mut found := 0
+  for item in _items {
+    if item > 5 {
+      found = item
+      break
+    }
+  }
+  found
+}
+
+fn table(_count: Int) -> []Int {
+  mut cells: []Int = []
+  for row in 0.._count {
+    for column in 0.._count {
+      mut cells.push(row * column)
+    }
+  }
+  cells
+}
+
+fn halving(_start: Int) -> Int {
+  mut n := _start
+  mut rounds := 0
+  while n > 1
+    decreases n {
+    if n == 5 {
+      break
+    }
+    rounds += 1
+    n -= 2
+  }
+  rounds * 100 + n
+}
+
+law first_big_wrong()
+  holds first_big([1, 7, 9]) == 9
+  by simplify
+
+law table_wrong()
+  holds table(2) == [0, 1, 0, 0]
+  by simplify
+
+law halving_wrong()
+  holds halving(9) == 401
+  by simplify
