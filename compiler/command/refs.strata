@@ -1,0 +1,216 @@
+//! `refs` (SPEC.md 14.2): every use of what a name refers to, each shown
+//! inside the definition that makes it: the lines of its text that name
+//! it, highlighted, with their place. `--used-by` lists the definitions.
+
+use std.io.Console
+use std.fs.Files
+use std.process.Process
+use std.term.Terminal
+use syntax.tree.{Id, ModulePath}
+use syntax.number.nodes
+use syntax.program.Package
+use syntax.lex.is_word_byte
+use storage.nodes.own_keys
+use storage.renumber.{placed_ids, definition_place}
+use storage.files.SourceModule
+use package.loading.names_world
+use package.planning.dotted
+use print.highlight.highlighted
+use command.line.{Options, load, mistaken, report_problems, paint_of}
+
+/// What a selector names: its module and its id.
+type Target = { module: ModulePath, id: Id }
+
+pub fn command(
+  options: Options,
+  cap console: Console,
+  cap disk: Files,
+  cap process: Process,
+  cap terminal: Terminal,
+) -> Int {
+  selector := options.extras.get(0) or {
+    return mistaken(
+      messages: ["strata refs: `strata refs FOLDER MODULE.NAME`"],
+      cap console,
+    )
+  }
+  paint := paint_of(options, cap terminal, cap process)
+  loaded := load(options, cap disk, cap process) except messages {
+    return report_problems(problems: messages, cap console)
+  }
+  world := names_world(loaded.packages)
+  target := target_of(program: loaded.packages, world, selector) or {
+    console.print_error(f"strata refs: `{selector}` names no definition")
+    return 2
+  }
+  own := loaded.packages.last() or { return 2 }
+  texts := match loaded.files.last() {
+    Some(files) => files.texts,
+    None => [],
+  }
+  word := last_word(selector)
+  used_by := options.flags.contains("--used-by")
+  mut count := 0
+  for member in own.modules {
+    for definition in member.module.definitions {
+      mut uses := false
+      for node in nodes(definition) {
+        if own_keys(node).contains(target.id) {
+          uses = true
+        }
+      }
+      if uses {
+        place := dotted(member.path)
+          + "."
+          + definition_place(
+            path: member.path,
+            module: member.module,
+            world,
+            definition,
+          )
+        count += 1
+        if used_by {
+          console.print(place)
+        } else {
+          console.print(place)
+          for line in naming_lines(
+            texts,
+            module: member.path,
+            place: definition_place(
+              path: member.path,
+              module: member.module,
+              world,
+              definition,
+            ),
+            word,
+          ) {
+            console.print(f"  {line.0}: " + highlighted(line.1, paint))
+          }
+        }
+      }
+    }
+  }
+  if count == 0 {
+    1
+  } else {
+    0
+  }
+}
+
+/// The definition a selector names, `module.place`, in any package of the
+/// program; a method's place may leave out its impl's contract.
+fn target_of(
+  program: []Package,
+  world: Dict[Id, String],
+  selector: String,
+) -> Target? {
+  for package in program {
+    for member in package.modules {
+      prefix := dotted(member.path) + "."
+      if selector.starts_with(prefix) {
+        place := selector.slice(
+          from: prefix.byte_len(),
+          to: selector.byte_len(),
+        )
+        mut loose: Target? = None
+        for placed in placed_ids(
+          path: member.path,
+          module: member.module,
+          world,
+        ) {
+          if placed.place == place {
+            return Target { module: member.path, id: placed.id }
+          }
+          if plain(placed.place) == place {
+            loose = Some(Target { module: member.path, id: placed.id })
+          }
+        }
+        if loose is Some(_) {
+          return loose
+        }
+      }
+    }
+  }
+  None
+}
+
+/// A place as a selector may write it: a method's without the `impl` and
+/// the contract before its type.
+fn plain(_place: String) -> String {
+  if !_place.starts_with("impl ") {
+    return _place
+  }
+  rest := _place.slice(from: 5, to: _place.byte_len())
+  parts := rest.split(" for ")
+  parts.last() or rest
+}
+
+/// The last name of a selector: what its uses write.
+fn last_word(_selector: String) -> String {
+  _selector.split(".").last() or _selector
+}
+
+/// The lines, with their numbers from 1, of a definition's text in its
+/// module's file that hold `word` as a whole name. The definition is found
+/// by its first line's name; none for an impl's.
+fn naming_lines(
+  texts: []SourceModule,
+  module: ModulePath,
+  place, word: String,
+) -> [](Int, String) {
+  mut out: [](Int, String) = []
+  own_name := last_word(place)
+  for source in texts {
+    if source.path == module {
+      mut inside := false
+      mut number := 0
+      for line in source.text.split("\n") {
+        number += 1
+        if line.byte_len() > 0 && is_word_byte(line.byte_at(0)) {
+          inside = declares(line, name: own_name) && !line.starts_with("impl")
+        } else if line == "}" {
+          if inside {
+            inside = false
+          }
+        }
+        if inside && holds_word(line, word) {
+          mut out.push((number, line))
+        }
+      }
+    }
+  }
+  out
+}
+
+/// Whether a top-level line declares `name` after its keyword.
+fn declares(line, name: String) -> Bool {
+  mut words := line.split(" ")
+  if words.first() == Some("pub") {
+    words = words.drop(1)
+  }
+  match words.get(1) {
+    Some(second) => second == name
+      || second.starts_with(name + "(")
+      || second.starts_with(name + "[")
+      || second.starts_with(name + ":"),
+    None => false,
+  }
+}
+
+/// Whether a line holds `word` with no name byte on either side.
+fn holds_word(line, word: String) -> Bool {
+  mut from: usize = 0
+  length := word.byte_len()
+  while from + length <= line.byte_len() {
+    if line.slice(from, to: from + length) == word {
+      before := from == 0 || !is_word_byte(line.byte_at(from - 1))
+      after := from + length == line.byte_len()
+        || !is_word_byte(line.byte_at(from + length))
+      if before && after {
+        return true
+      }
+    }
+    from += 1
+  }
+  false
+}

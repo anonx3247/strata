@@ -10,6 +10,7 @@ use command.line.{parse_options, mistaken, usage}
 use command.{
   check,
   view,
+  refs,
   find,
   holes,
   edit,
@@ -56,6 +57,13 @@ fn main(
       cap terminal,
     ),
     "find" => find.command(
+      options,
+      cap console,
+      cap disk,
+      cap process,
+      cap terminal,
+    ),
+    "refs" => refs.command(
       options,
       cap console,
       cap disk,
