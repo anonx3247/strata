@@ -53,7 +53,6 @@ derived impl[T: Sum] Decode for T {
           mut reader,
         )! for f in fields },
         BuiltinKind => Decode.decode(mut reader)!,
-        SumKind { .. } => return Err(UnknownTag),
       } for (i, m) in T.members.enumerate(),
       _ => Err(UnknownTag),
     }
@@ -92,7 +91,7 @@ derived impl[T: Record] Encode for T {
 derive Decode, Encode for
 type Point = { x: s64, y: s64 }
 
-derive Decode for
+derive Decode, Encode for
 type Shape =
   | Empty
   | Square(s64)
@@ -104,28 +103,38 @@ fn read_point(mut reader: Reader) -> Point ! DecodeError {
   Decode.decode(mut reader)
 }
 
-impl Encode for Shape {
+derived impl[T: Sum] Encode for T {
   fn encode(self, mut out: []s64) {
     match self {
-      Empty => mut out.push(0),
-      Square(side) => {
-        mut out.push(1)
-        side.encode(mut out)
-      },
-      Circle { center, radius } => {
-        mut out.push(2)
-        center.encode(mut out)
-        radius.encode(mut out)
-      },
+      m(payload) => {
+        mut out.push(s64(i) except 0)
+        payload.encode(mut out)
+      } for (i, m) in T.members.enumerate(),
+      m => {
+        mut out.push(s64(i) except 0)
+        match m.kind {
+          RecordKind { fields } => {
+            for f in fields {
+              f.get(self).encode(mut out)
+            }
+          },
+          BuiltinKind => self.encode(mut out),
+          AtomKind => (),
+          WrapperKind => (),
+        }
+      } for (i, m) in T.members.enumerate(),
+    }
+  }
+}
+
+impl Encode for s64? {
+  fn encode(self, mut out: []s64) {
+    match self {
       Some(n) => {
-        mut out.push(3)
         mut out.push(1)
         n.encode(mut out)
       },
-      None => {
-        mut out.push(3)
-        mut out.push(0)
-      },
+      None => mut out.push(0),
     }
   }
 }
@@ -191,9 +200,17 @@ fn main(cap console: Console) {
       Err(Exhausted) => console.print("exhausted"),
     }
   }
-  circle: Shape = Circle { center: Point { x: -1, y: 5 }, radius: 8 }
-  match decoded_shape(words: encoded(value: circle)) {
-    Ok(shape) => console.print(f"round trip: {shown(shape)}"),
-    Err(_) => console.print("round trip failed"),
+  written: []Shape = [
+    Empty,
+    Square(2),
+    Circle { center: Point { x: -1, y: 5 }, radius: 8 },
+    Some(4),
+    None,
+  ]
+  for shape in written {
+    match decoded_shape(words: encoded(value: shape)) {
+      Ok(read) => console.print(f"round trip: {shown(shape: read)}"),
+      Err(_) => console.print("round trip failed"),
+    }
   }
 }

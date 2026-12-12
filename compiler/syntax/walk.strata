@@ -106,6 +106,7 @@ use syntax.tree.{
   TypeApplication,
   TypeDefinition,
   TypeTest,
+  MemberPayload,
   Unfold,
   Value,
   While,
@@ -632,6 +633,10 @@ fn map_pattern(pattern: Pattern, change: (Node) -> Node) -> Pattern {
       tested: through(change, item: tested),
       binding: through_optional(change, item: binding),
     },
+    MemberPayload { member, payload } => MemberPayload {
+      member: through(change, item: member),
+      payload: through(change, item: payload),
+    },
     Alternatives { patterns: alternatives } => Alternatives {
       patterns: through_all(change, items: alternatives),
     },
@@ -999,6 +1004,10 @@ fn pattern_children(_pattern: Pattern) -> []Node {
     TuplePattern { elements } => [item.node() for item in elements],
     TypeTest { tested, binding } => [ExpressionNode(tested)]
       + optional_node(binding),
+    MemberPayload { member, payload } => [
+      ExpressionNode(member),
+      PatternNode(payload),
+    ],
     Alternatives { patterns: alternatives } => [item.node() for item in alternatives],
   }
 }

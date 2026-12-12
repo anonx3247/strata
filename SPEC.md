@@ -494,6 +494,36 @@ derived impl[T: Sum] Decode for T {
 }
 ```
 
+A member's `kind` is a `MemberKind`, core's `Kind` without `SumKind` (user, 2026-12-12): a sum's members are flattened, so none is a sum, and a `match m.kind` over a member covers `AtomKind`, `WrapperKind`, `RecordKind` and `BuiltinKind`. The reading side mirrors the building side (user, 2026-12-12): `f.get(self)` reads a field, and the pattern `m(x)` reads a wrapper's payload (section 2.5):
+
+```strata
+derived impl[T: Sum] Encode for T {
+  fn encode(self, mut out: []s64) {
+    match self {
+      m(payload) => {
+        mut out.push(s64(i) except 0)
+        payload.encode(mut out)
+      } for (i, m) in T.members.enumerate(),
+      m => {
+        mut out.push(s64(i) except 0)
+        match m.kind {
+          RecordKind { fields } => {
+            for f in fields {
+              f.get(self).encode(mut out)
+            }
+          },
+          BuiltinKind => self.encode(mut out),
+          AtomKind => (),
+          WrapperKind => (),
+        }
+      } for (i, m) in T.members.enumerate(),
+    }
+  }
+}
+```
+
+A type known while compiling, a comprehension variable's (`f`, `m`) or a member's payload, is stored as `KnownType`, apart from a type parameter's `Local`: the printer writes a call through it `Contract.function(…)`, and leaves out the constructor that wraps a value of it.
+
 The `match m.kind` is decided while compiling: each member compiles one arm. A contract may have one `derived impl` over `T: Record` and one over `T: Sum`: they never apply to one type, and a type deriving the contract takes the one of its kind, refused when there is none. There are no `Impl` values. std derives `Json`, `Toml` and `CommandLine`; any contract may provide one. Core's `Eq`, `Hash`, `Debug` and `Display` are built in and `Ord` has no impl outside core (section 6.6), so none of them is derived: `derive` of one is refused, as is `derive` of a contract with no `derived impl`. A type's own `impl Tr for T` beside its derive is two impls of one contract, refused. The derive is stored as an impl with no methods that names the contract it derives (`Impl.derived_`), and the printer writes the `derive Tr for` line back above the type instead of the impl; a `derived impl` is stored with `Impl.for_derives`.
 - **Derives with exceptions.** `derive Tr for T { Member { … } => … }` keeps the arms written by hand, and the `derived impl` fills in the members not written. The stored impl records which arms were written by hand. The printer writes the `derive` line with those arms and nothing else. A call that reaches a hand-written arm, or an impl that isn't the derived one, is marked by `view` and the editor, so the exceptions stay visible.
 - Repeated code is turned into an abstraction, never hidden by a view: text is the source, and there is no reader setting to fold code with (`fix --generalize`, section 14.3).
@@ -634,7 +664,7 @@ place        = identifier { "." identifier | "[" expression { "," expression } "
 - A `type_value` is read as a type when its tokens form one whole type, and as an expression otherwise (`Record { … }` in a type function).
 - In `type X = | A | B`, a name in scope is that type, and any other declares a new atom of the module. A misspelt type therefore becomes an atom nobody uses, which R4 reports (section 6.1).
 - `extern c` declarations are generated from a C library's headers into its bindings module (section 11.2); a program writes one by hand only for a function no header declares.
-- **Arm comprehensions** (user, 2026-12-10). `pattern => body for x in list`, in any `match`, stands for one arm per item of `list`, a list known while compiling, in its order, each with `x` known while compiling. A pattern that is `x` alone is a constant pattern of the item: for a `Type` item (a sum's member, `for m in T.members`), it matches that member whatever its shape (atom, wrapper or record), and the subject is narrowed to it in the arm, so `f.get(self)` for `f` in `m.fields` reads its fields; a subject written as a type's or a member's name is that `Type`, with no variable (`match Square { m => m.fields.len() for m in Shape.members }`, user, 2026-12-10); there is no `m(value)` or `value: m` form, and `pattern as name` is not built. Hand-written arms of the same match take precedence: a member a hand-written arm names (with no `where`) is left to it, wherever the comprehension stands. Exactly one arm runs, and a comprehension over the subject's members covers it by construction. The arm is stored with its `for` (`Arm.generator`), its pattern `x` as a `TypeTest` of the variable (a `LiteralPattern` for an item that is no type), and printed back as written.
+- **Arm comprehensions** (user, 2026-12-10). `pattern => body for x in list`, in any `match`, stands for one arm per item of `list`, a list known while compiling, in its order, each with `x` known while compiling. A pattern that is `x` alone is a constant pattern of the item: for a `Type` item (a sum's member, `for m in T.members`), it matches that member whatever its shape (atom, wrapper or record), and the subject is narrowed to it in the arm, so `f.get(self)` for `f` in `m.fields` reads its fields; a subject written as a type's or a member's name is that `Type`, with no variable (`match Square { m => m.fields.len() for m in Shape.members }`, user, 2026-12-10); a pattern `m(x)` (user, 2026-12-12), the mirror of the constructor `m(value)`, takes a member that is a wrapper and matches its payload with `x`, whose type is known in each pass and bound by the contract being derived; for a member that is no wrapper the arm is left out, so a later comprehension (`m => …`) takes it. There is no `value: m` form, and `pattern as name` is not built. Hand-written arms of the same match take precedence: a member a hand-written arm names (with no `where`) is left to it, wherever the comprehension stands. Exactly one arm runs, and a comprehension over the subject's members covers it by construction. The arm is stored with its `for` (`Arm.generator`), its pattern `m(x)` as a `MemberPayload`, its pattern `x` as a `TypeTest` of the variable (a `LiteralPattern` for an item that is no type), and printed back as written.
 - A `where` arm is a pattern, not a guard: it narrows like one (section 6.5). `match e as name { … }` names the matched value, which `where` conditions and bodies read.
 - A handler's `identifier block` is the binding form only for a lowercase identifier; an uppercase one is a `tight` value followed by a block (section 2.9).
 - `return` with a value is `primary` here, but as a handler's operand only the bare jumps are allowed; `break` and `continue` never take a value.
@@ -3017,7 +3047,7 @@ law cstrings_hold_no_nul(d: Definition, call: NodeIndex, i: u32)
   Each name means the same in every language: `Positive` never includes 0. `NonEmpty[T]` is `List[T] where len(it) > 0`, and `NonEmptyString` is `String where byte_len(it) > 0`.
 - `Bool` is the sum of the atoms `True` and `False`, written `true` and `false`. `()` is the empty tuple.
 - `Option[T]` is `Some(T) | None`, `Result[T, E]` is `Ok(T) | Err(E)`, `Never` is the empty sum, and `Type` the type of types (section 6.1).
-- **Types as values.** A `Type` value reads `name`, `parameters`, `kind` and `fields` (core's `TypeView`). Its kind is one of (user, 2026-12-12): `BuiltinKind` for every type core declares (numbers, `String`, `Bool`, `List`, `Dict`, `Set`, `Option`, `Result`, …), which generic code never takes apart or builds from parts but reaches through its own impls; else `RecordKind` with its `fields` or `SumKind` with its `members`; and, for a member a sum declares, `AtomKind` (`Empty`) or `WrapperKind` (`Square(f64)`), a record member being `RecordKind`. `fields` are a record's fields, none for another kind. A field is `{ name: String, type_: Type, public: Bool, default: Option[Expression] }`, as section 3.6's `Field` is; `default` waits for core's `Expression` type (user, 2026-12-09). These are values only while compiling (section 6.7). Type functions (`Patch[T]`, section 6.7) read these while compiling. `T: Record` bounds a type parameter by kind: `T` is a record type; `T: Sum` likewise takes a sum type, the whole sum, never one of its members. A field's `default` there is code, not a value: an expression written in its place (`Keep` in `Patch`) is taken as that code, unevaluated. This `Field` describes a type's field as a value; section 3.6's `Field` is the stored node.
+- **Types as values.** A `Type` value reads `name`, `parameters`, `kind` and `fields` (core's `TypeView`). Its kind is one of (user, 2026-12-12): `BuiltinKind` for every type core declares (numbers, `String`, `Bool`, `List`, `Dict`, `Set`, `Option`, `Result`, …), which generic code never takes apart or builds from parts but reaches through its own impls; else `RecordKind` with its `fields` or `SumKind` with its `members`; and, for a member a sum declares, `AtomKind` (`Empty`) or `WrapperKind` (`Square(f64)`), a record member being `RecordKind`. `Kind` is `MemberKind | SumKind { members }`: `MemberKind` holds every kind but `SumKind`, and is the type of `m.kind` for a member `m` known while compiling (user, 2026-12-12). `fields` are a record's fields, none for another kind. A field is `{ name: String, type_: Type, public: Bool, default: Option[Expression] }`, as section 3.6's `Field` is; `default` waits for core's `Expression` type (user, 2026-12-09). These are values only while compiling (section 6.7). Type functions (`Patch[T]`, section 6.7) read these while compiling. `T: Record` bounds a type parameter by kind: `T` is a record type; `T: Sum` likewise takes a sum type, the whole sum, never one of its members. A field's `default` there is code, not a value: an expression written in its place (`Keep` in `Patch`) is taken as that code, unevaluated. This `Field` describes a type's field as a value; section 3.6's `Field` is the stored node.
 - **Logic only.** `for_all((x: T) -> p)` and `exists((x: T) -> p)` state quantified facts in contracts and laws (section 8.4, `witness`). They have no run-time meaning, and code outside contracts and laws can't call them.
 
 ### 12.3 Operator contracts, equality and order

@@ -90,6 +90,7 @@ use syntax.tree.{
   ListPattern,
   TuplePattern,
   TypeTest,
+  MemberPayload,
   Alternatives,
   FieldPattern,
   Arithmetic,
@@ -3685,6 +3686,23 @@ pub fn pattern_form(
       start,
       opening: "(",
       closing: ")",
+    ),
+    MemberPayload { member, payload } => Sequence(
+      [
+        Words(
+          match member.form {
+            Local { binder } => binder_name(site, index: binder),
+            _ => "?",
+          } + "(",
+        ),
+        pattern_form(
+          site,
+          pattern: payload,
+          start: start + expression_size(member),
+          head: false,
+        ),
+        Words(")"),
+      ],
     ),
     TypeTest { tested, binding } => {
       tested_type := type_operand(

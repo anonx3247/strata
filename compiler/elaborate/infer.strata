@@ -80,6 +80,7 @@ use syntax.tree.{
   ListPattern,
   TuplePattern,
   TypeTest,
+  MemberPayload,
   Alternatives,
   FieldPattern,
   Arm,
@@ -3473,9 +3474,28 @@ fn field_access(
     },
     other => other,
   }
+  member_read := name == "kind"
+    && match subject.expression.form {
+      Local { binder } => state.generics.any(
+        generic -> generic.binder == binder && generic.member_of is Some(_),
+      ),
+      _ => false,
+    }
   match fields_of(world: state.world, declared: whole) {
     Some(fields) => {
       for field in fields {
+        if field.name == name && member_read {
+          declared := named(state.core.member_kind)
+          return Typed {
+            expression: make(
+              mut state,
+              position,
+              declared,
+              form: FieldAccess { record: subject.expression, field: field.key },
+            ),
+            type_: declared,
+          }
+        }
         if field.name == name {
           name_made_field(mut state, position, field)
           if !field.public && field.key.module_id != state.module_id {
@@ -9372,6 +9392,22 @@ fn matching(
     found := match arm.pattern {
       Some(pattern_written) => {
         generated_pattern: PatternResult? = match pattern_written.form {
+          WrittenNamedPattern { named, arguments } => match (named.form, arguments.len()) {
+            (WrittenName { name: written_name }, 1) => if generator_names.contains(
+              written_name,
+            ) {
+              generated_payload_pattern(
+                mut state,
+                position: pattern_written.position,
+                name: written_name,
+                payload: arguments[0],
+                expected: matched_against,
+              )
+            } else {
+              None
+            },
+            _ => None,
+          },
           WrittenBinding { name: written_name, .. } => if generator_names.contains(
             written_name,
           ) {
@@ -9723,26 +9759,66 @@ fn generated_member_pattern(
     )
   }
   read := infer(mut state, written: written_name, expected: None)
-  mut index: usize = 0
-  mut found: usize? = None
-  for generic in state.generics {
-    if generic.binder == binder && generic.value_type is None {
-      found = Some(index)
-    }
-    index += 1
-  }
-  generic_index := found or {
-    mut state.generics.push(
-      GenericBinder { name, binder, bounds: [], value_type: None },
-    )
-    state.generics.len() - 1
-  }
-  matched := TypeGeneric { index: generic_index }
+  matched := known_type_parameter(
+    mut state,
+    binder,
+    name,
+    member_of: Some(expected),
+  )
   pattern := make_pattern(
     mut state,
     position,
     declared: matched,
     form: TypeTest { tested: read.expression, binding: None },
+  ).pattern
+  PatternResult { pattern, shape: ShapeAny, matched }
+}
+
+/// `m(x)` in an arm comprehension (SPEC.md 2.5), `m` a member known while compiling: the subject tested for `m` and narrowed to `m`'s own type parameter, its wrapper's payload matched by `x` as a value of a type known at the member's node, bound by the contract being derived. `None` when `m` holds no `Type`.
+fn generated_payload_pattern(
+  mut state: State,
+  position: usize,
+  name: String,
+  payload: WrittenPattern,
+  expected: Type,
+) -> PatternResult? {
+  local := find_local(state, name)?
+  if !is_type_of_types(state, declared: local.type_) {
+    return None
+  }
+  read := infer(
+    mut state,
+    written: WrittenExpression {
+      position,
+      annotation: None,
+      form: WrittenName { name },
+    },
+    expected: None,
+  )
+  member_node := state.next_node - 1
+  matched := known_type_parameter(
+    mut state,
+    binder: local.binder,
+    name,
+    member_of: Some(expected),
+  )
+  payload_type := known_type_parameter(
+    mut state,
+    binder: member_node,
+    name: "the member's payload",
+    member_of: None,
+  )
+  inner := pattern_node(
+    mut state,
+    written: payload,
+    expected: payload_type,
+    binds: false,
+  )
+  pattern := make_pattern(
+    mut state,
+    position,
+    declared: matched,
+    form: MemberPayload { member: read.expression, payload: inner.pattern },
   ).pattern
   PatternResult { pattern, shape: ShapeAny, matched }
 }

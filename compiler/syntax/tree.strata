@@ -382,6 +382,8 @@ pub type PatternForm =
   | ListPattern { pub elements: []Pattern, pub rest: Pattern? }
   | TuplePattern { pub elements: []Pattern }
   | TypeTest { pub tested: Expression, pub binding: Pattern? }
+  /// `m(x)` in an arm comprehension (SPEC.md 2.5): the member `member` names in each pass, its wrapper's payload matched by `payload`, whose type is known at the member's node.
+  | MemberPayload { pub member: Expression, pub payload: Pattern }
   | Alternatives { pub patterns: []Pattern }
 
 pub type FieldPattern = { pub field: Id, pub pattern: Pattern }

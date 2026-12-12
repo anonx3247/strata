@@ -65,6 +65,7 @@ use syntax.tree.{
   TuplePattern,
   Alternatives,
   TypeTest,
+  MemberPayload,
   LiteralNumber,
   Small,
   Large,
@@ -1193,6 +1194,9 @@ fn matches(
         }
       },
       _ => NotYet { what: "a list pattern on a value that is not a list" },
+    },
+    MemberPayload { .. } => {
+      return NotYet { what: "a member's payload pattern" }
     },
     TypeTest { tested, binding } => {
       wanted := match evaluate(mut e, expression: tested, start: first) {

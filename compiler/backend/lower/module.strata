@@ -96,6 +96,7 @@ use syntax.tree.{
   RecordPattern,
   TuplePattern,
   TypeTest,
+  MemberPayload,
   Alternatives,
   ListPattern,
   Requires,
@@ -257,6 +258,7 @@ use stored.evaluate.{
   RecordValue,
   TextValue,
   TypeValue,
+  TupleValue,
   optional_value,
   Known,
   evaluate_known,
@@ -10475,7 +10477,7 @@ fn lower_generated_arms(
       },
       None => false,
     }
-    if left_to_written {
+    if left_to_written || !takes_payload_pattern(l, pattern: arm.pattern, item) {
       continue
     }
     match matched_known(
@@ -10500,6 +10502,33 @@ fn lower_generated_arms(
     l.bindings = saved_bindings
   }
   l.next = arm_end
+}
+
+/// Whether an arm comprehension's pattern applies to an item: `m(x)` only to a member that wraps a payload (SPEC.md 2.5), every other pattern to every item. The item names the member itself or holds it in a tuple.
+fn takes_payload_pattern(l: Lowering, pattern: Pattern, item: KnownValue) -> Bool {
+  if !(pattern.form is MemberPayload { .. }) {
+    return true
+  }
+  mut members: []Expression = []
+  match item.form {
+    TypeValue(named) => mut members.push(named),
+    TupleValue(parts) => {
+      for part in parts {
+        match part.form {
+          TypeValue(named) => mut members.push(named),
+          _ => (),
+        }
+      }
+    },
+    _ => (),
+  }
+  members.any(named -> match head_key(concrete(l, type_: named)) {
+    Some(key) => match entry_of(index: l.index, key) {
+      Some(MemberEntry { inner, .. }) => !(inner.form is RecordType { .. }),
+      _ => false,
+    },
+    None => false,
+  })
 }
 
 /// A `match` over a type parameter bound by a sum (SPEC.md 6.7), in a function compiled for one member `given`: only the arm that names that member is compiled, and the others are skipped.
@@ -10898,6 +10927,49 @@ fn lower_pattern(
       }
       lower_element_patterns(mut l, mut f, slot, types, elements, fail)
       _ := take(mut l)
+    },
+    MemberPayload { member, payload } => {
+      member_node := l.next
+      skip(mut l, node: ExpressionNode(member))
+      named := match member.form {
+        Local { binder } => l.bindings.get(binder) or unknown_type(),
+        _ => unknown_type(),
+      }
+      wraps := match head_key(named) {
+        Some(key) => match entry_of(index: l.index, key) {
+          Some(MemberEntry { inner, .. }) => !(inner.form is RecordType { .. }),
+          _ => false,
+        },
+        None => false,
+      }
+      if !wraps {
+        skip(mut l, node: PatternNode(payload))
+        _ := take(mut l)
+        unreached := new_block(mut f.builder)
+        end_block(b: mut f.builder, end: Jump(fail), next: unreached)
+        return
+      }
+      match head_key(named) {
+        Some(key) => {
+          inner := payload_type(index: l.index, type_: named, key) or unknown_type()
+          mut l.bindings.insert(key: member_node, value: inner)
+          lower_pattern(
+            mut l,
+            mut f,
+            slot,
+            pattern: Pattern {
+              type_: pattern.type_,
+              form: NamedPattern { named: key, inner: payload },
+            },
+            fail,
+          )
+        },
+        None => {
+          report(mut l, message: "a member's payload pattern names no member")
+          skip(mut l, node: PatternNode(payload))
+          _ := take(mut l)
+        },
+      }
     },
     TypeTest { tested, binding } => {
       tags := tags_of(index: l.index, type_: concrete(l, type_: tested))

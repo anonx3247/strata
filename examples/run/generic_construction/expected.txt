@@ -5,4 +5,8 @@ circle 1 2 3
 some 9
 none
 unknown tag
+round trip: empty
+round trip: square 2
 round trip: circle -1 5 8
+round trip: some 4
+round trip: none
