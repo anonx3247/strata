@@ -1,0 +1,84 @@
+//! Allocators as values (IDEAS.md "Allocators as values"): where blocks are made, and how they are counted.
+
+use runtime.{runtime_panic, word_of, runtime_load, runtime_store}
+use memory.heap_switched
+use pages.{
+  heap_start,
+  heap_end,
+  heap_live_blocks,
+  allocate_in,
+  free_from,
+  running_heap,
+  HEAP_DEPTH,
+  HEAP_COUNTING,
+  COUNTED_PLAIN,
+}
+
+/// How an allocator's blocks are counted: each page keeps its allocator's choice, and a count operation does what it says.
+pub type Counting =
+  | Plain
+  | Atomic
+  | Uncounted
+
+/// A place blocks are made in. Placement never changes what a program computes, only its memory and time.
+pub contract Allocator {
+  /// How this allocator's blocks are counted.
+  fn counting(self) -> Counting
+  /// A block of `words` zeroed words, held once.
+  fn allocate(mut self, words: s64 where it >= 0) -> s64 where it != 0
+  /// Gives back a block of this allocator that nothing holds.
+  fn free(mut self, block: s64 where it > 16)
+  /// The blocks made and not yet given back.
+  fn live(self) -> s64 where it >= 0
+  /// Gives back all of the allocator's memory; nothing may still be live.
+  fn close(mut self)
+    requires self.live() == 0
+}
+
+/// A counted allocator with pages of its own: its blocks stay together, and its memory goes back as a whole when it closes.
+pub type Pool = { heap: s64 }
+
+/// A new pool, inside the running task's heap: its blocks are freed by the running task as its own.
+pub fn pool() -> Pool {
+  running := running_heap()
+  if running == 0 {
+    _ := runtime_panic(word_of("a pool with no heap"))
+  }
+  heap := heap_start(near: running, outer: running)
+  _ := runtime_store(
+    address: heap,
+    offset: HEAP_DEPTH,
+    value: runtime_load(address: running, offset: HEAP_DEPTH),
+  )
+  _ := runtime_store(address: heap, offset: HEAP_COUNTING, value: COUNTED_PLAIN)
+  Pool { heap }
+}
+
+impl Allocator for Pool {
+  fn counting(self) -> Counting {
+    Plain
+  }
+  fn allocate(mut self, words: s64 where it >= 0) -> s64 where it != 0 {
+    allocate_in(heap: self.heap, words, packed: false)
+  }
+  fn free(mut self, block: s64 where it > 16) {
+    free_from(running: self.heap, block)
+  }
+  fn live(self) -> s64 where it >= 0 {
+    heap_live_blocks(heap: self.heap)
+  }
+  fn close(mut self)
+    requires self.live() == 0 {
+    heap_end(heap: self.heap)
+  }
+}
+
+impl Pool {
+  /// Runs `body` with everything it makes going into the pool, and gives its value, which stays in the pool.
+  pub fn run[T](self, body: () -> T) -> T {
+    before := heap_switched(heap: self.heap)
+    value: T = body()
+    _ := heap_switched(heap: before)
+    value
+  }
+}

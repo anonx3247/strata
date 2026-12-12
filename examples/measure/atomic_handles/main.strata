@@ -1,0 +1,52 @@
+//! What holding a handle costs: a copy and a release of an `Atomic` (a cell, counted with atomic adds) against a plain counted block, alone and from four tasks at once.
+
+use std.io.Console
+use std.process.Process
+use std.time.Clock
+
+/// Keeps `count` copies of `handle` in a list, then lets them all go, `rounds` times.
+fn held[T](handle: T, count, rounds: s64) -> s64 {
+  mut total: s64 = 0
+  for _ in 0..rounds {
+    mut copies: []T = []
+    for _ in 0..count {
+      mut copies.push(handle)
+    }
+    total += 1
+  }
+  total
+}
+
+fn main(cap console: Console, cap process: Process, cap clock: Clock) {
+  what := process.arguments()[0]
+  count: s64 = 1000
+  rounds: s64 = 20000
+  plain := [1, 2, 3]
+  cell: Atomic[s64] = atomic(0)
+  start := clock.now()
+  mut total: s64 = 0
+  if what == "word" {
+    total = held(handle: 7, count, rounds)
+  }
+  if what == "plain" {
+    total = held(handle: plain, count, rounds)
+  }
+  if what == "cell" {
+    total = held(handle: cell, count, rounds)
+  }
+  if what == "plain4" || what == "cell4" {
+    scope {
+      tasks: []Task[s64] = [if what == "plain4" {
+        spawn held(handle: plain, count, rounds)
+      } else {
+        spawn held(handle: cell, count, rounds)
+      } for _ in 0..4]
+      for task in tasks {
+        total += await task
+      }
+    }
+  }
+  console.print(
+    f"{what}: {(clock.now() - start) / (rounds * count)} ns a copy and release, per task ({total} rounds)",
+  )
+}
