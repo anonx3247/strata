@@ -46,8 +46,8 @@ step() {
 }
 
 # build COMPILER FOLDER [RUNTIME] [FLAG]: the compiler builds compiler through
-# LLVM into FOLDER/strata, beside its LLVM text FOLDER/strata.ll (written by a
-# seed from before the builder, else asked for with FLAG `--emit-llvm`).
+# LLVM into FOLDER/strata, beside its LLVM text FOLDER/strata.ll when FLAG is
+# `--emit-llvm`.
 # `--backend llvm` is for older seeds, which built through the lab by default.
 build() {
   run "$cap" 900 "$1" build "$source" --core "$root/core" --std "$root/std" \
@@ -59,7 +59,7 @@ if [ ! -x "$seed" ]; then
   exit 1
 fi
 # a seed older than core.pages' C names (strata_allocate in Strata) links stage 1 with the runtime of its time: STRATA_SEED_RUNTIME, its runtime.c
-step "the seed builds stage 1" build "$seed" "$target/stage1" "${STRATA_SEED_RUNTIME:-}"
+step "the seed builds stage 1" build "$seed" "$target/stage1" "${STRATA_SEED_RUNTIME:-}" --emit-llvm
 step "stage 1 builds stage 2" build "$target/stage1/strata" "$target" "" --emit-llvm
 if cmp -s "$target/stage1/strata.ll" "$target/strata.ll"; then
   echo "the fixed point holds: stages 1 and 2 give the same LLVM text ($(wc -c < "$target/strata.ll" | tr -d ' ') bytes)"
