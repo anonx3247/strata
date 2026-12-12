@@ -17,6 +17,7 @@ use runtime.{
   runtime_fail,
   runtime_load,
   runtime_store,
+  runtime_store_zeros,
   runtime_copy_words,
   runtime_load_byte,
   runtime_store_byte,
@@ -112,7 +113,7 @@ pub fn packed_store[T](buffer: Buffer[T], index: s64, value: T) {
   ?primitive
 }
 
-/// An array of `count` elements in a zeroed buffer of its own, each to be stored before it is read.
+/// An array of `count` elements in a buffer of its own, not written: each to be stored before it is read.
 fn blank_array[T](count: s64 where 0 <= it < MEMORY_BOUND) -> [..]T {
   if count == 0 {
     return Array { buffer: value_of(0), start: 0, length: 0 }
@@ -349,6 +350,7 @@ fn table_of[T](
 ) -> Buffer[s64] {
   made := runtime_allocate(room + HEADER_WORDS)
   _ := runtime_store(address: made, offset: 0, value: room)
+  _ := runtime_store_zeros(address: made, offset: 1, count: room + 1)
   table: Buffer[s64] = owned_of(made)
   mut at: s64 = 0
   while at < keys.length
