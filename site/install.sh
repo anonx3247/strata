@@ -101,9 +101,8 @@ main() {
   fi
 
   say "Installed in $dest"
-  # builds go through clang and LLVM's opt and llc
-  command -v clang >/dev/null 2>&1 || say "Builds need clang: install the Xcode command-line tools (xcode-select --install)."
-  [ -n "${STRATA_OPT:-}" ] || [ -x /opt/homebrew/opt/llvm/bin/opt ] || say "Builds need LLVM's opt and llc: brew install llvm (or set STRATA_OPT to an opt with llc beside it)."
+  # (the release holds LLVM's tools, the runtime compiled and the SDK's stubs:
+  # builds need no Xcode tools or Homebrew; `strata bind-c` needs clang)
 
   # ── PATH ──
   bin=$dest/bin

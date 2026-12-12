@@ -2,19 +2,28 @@
 # Assembles a release of Strata for macOS on Apple silicon:
 # target/release-dist/strata-macos-arm64.tar.gz and its .sha256, holding
 #
-#   strata/bin/strata          a script: runs lib/strata/strata with
-#                              STRATA_HOME set to lib/strata and STRATA_Z3
-#                              to lib/strata/z3, unless they are set
+#   strata/bin/strata          a script: runs lib/strata/strata with its home
+#                              (STRATA_HOME, STRATA_Z3, STRATA_OPT, STRATA_LD,
+#                              STRATA_SYSROOT naming what is below), unless set
 #   strata/lib/strata/
 #     strata                   the compiler (target/strata)
 #     VERSION                  its version (`strata --version`)
 #     core/ std/               core's and std's module files
-#     runtime/                 the C runtime's source, compiled by clang at
-#                              a program's first build
+#     runtime/                 the C runtime's source, and it compiled for
+#                              macOS 13 on: runtime.o (an object, for builds)
+#                              and runtime.bc (bitcode, for --release builds)
+#     llvm/bin/                LLVM's opt, llc, llvm-link and lld (ld64.lld),
+#     llvm/lib/                with the libraries they load (libLLVM, lld's,
+#                              z3's, zstd's), found through @rpath
+#     sdk/usr/lib/             the SDK's stubs of libSystem and libsqlite3,
+#                              what executables are linked against
 #     z3                       the SMT solver `verify` runs
 #
-# A machine running it needs clang (the Xcode command-line tools) and LLVM's
-# opt and llc (Homebrew's llvm, or $STRATA_OPT): builds go through them.
+# A machine running it needs neither the Xcode command-line tools nor
+# Homebrew, except for `bind-c` (clang reads C headers) and programs whose
+# strata.toml sets a task stack (the runtime is compiled again for them).
+# The machine making it needs Homebrew's llvm, lld and z3, and the Xcode
+# command-line tools.
 #
 #   tools/release.sh                the compiler is target/strata
 #                                   (tools/bootstrap.sh makes it when it
@@ -29,7 +38,7 @@ DIST=$REPO/target/release-dist
 ROOT=$DIST/strata
 HOME_DIR=$ROOT/lib/strata
 rm -rf "$ROOT"
-mkdir -p "$ROOT/bin" "$HOME_DIR/core" "$HOME_DIR/std" "$HOME_DIR/runtime"
+mkdir -p "$ROOT/bin" "$HOME_DIR/core" "$HOME_DIR/std" "$HOME_DIR/runtime" "$HOME_DIR/llvm/bin" "$HOME_DIR/llvm/lib" "$HOME_DIR/sdk/usr/lib"
 step() { echo "release: $*" >&2; }
 
 if [ -z "${COMPILER:-}" ]; then
@@ -58,6 +67,69 @@ done
 cp runtime/*.c "$HOME_DIR/runtime/"
 ls runtime/*.h > /dev/null 2>&1 && cp runtime/*.h "$HOME_DIR/runtime/"
 
+step "LLVM's tools, with their libraries"
+LLVM=${LLVM:-$(brew --prefix llvm)}
+LLD=${LLD:-$(brew --prefix lld)}
+for tool in "$LLVM/bin/opt" "$LLVM/bin/llc" "$LLVM/bin/llvm-link" "$LLD/bin/lld"; do
+  cp "$(readlink -f "$tool")" "$HOME_DIR/llvm/bin/$(basename "$tool")"
+done
+ln -s lld "$HOME_DIR/llvm/bin/ld64.lld"
+# (`outside FILE`: the libraries FILE loads that a Mac doesn't have, by path)
+outside() { otool -L "$1" | tail -n +2 | awk '{print $1}' | grep -v -E '^(/usr/lib/|/System/|@rpath/)' || true; }
+# (`needs FILE`: the libraries FILE loads by @rpath)
+needs() { otool -L "$1" | tail -n +2 | awk '{print $1}' | sed -n 's|^@rpath/||p'; }
+# the libraries' closure: each one loaded (by a path outside the system,
+# or by @rpath from Homebrew's lib folders) copied into llvm/lib
+added=1
+while [ "$added" = 1 ]; do
+  added=0
+  for file in "$HOME_DIR"/llvm/bin/opt "$HOME_DIR"/llvm/bin/llc "$HOME_DIR"/llvm/bin/llvm-link "$HOME_DIR"/llvm/bin/lld "$HOME_DIR"/llvm/lib/*.dylib; do
+    [ -f "$file" ] || continue
+    for library in $(outside "$file") $(needs "$file" | while read -r name; do
+        for folder in "$LLVM/lib" "$LLD/lib"; do [ -e "$folder/$name" ] && echo "$folder/$name" && break; done
+      done); do
+      name=$(basename "$library")
+      [ -e "$HOME_DIR/llvm/lib/$name" ] && continue
+      cp "$(readlink -f "$library")" "$HOME_DIR/llvm/lib/$name"
+      chmod 644 "$HOME_DIR/llvm/lib/$name"
+      added=1
+    done
+  done
+done
+# each loads the others by @rpath: the tools from ../lib, the libraries from
+# their own folder; Homebrew's paths and rpaths removed
+for file in "$HOME_DIR"/llvm/bin/opt "$HOME_DIR"/llvm/bin/llc "$HOME_DIR"/llvm/bin/llvm-link "$HOME_DIR"/llvm/bin/lld "$HOME_DIR"/llvm/lib/*.dylib; do
+  chmod u+w "$file"
+  for library in $(outside "$file"); do
+    install_name_tool -change "$library" "@rpath/$(basename "$library")" "$file" 2>/dev/null
+  done
+  for path in $(otool -l "$file" | awk '/LC_RPATH/ {getline; getline; print $2}'); do
+    install_name_tool -delete_rpath "$path" "$file" 2>/dev/null
+  done
+  case $file in
+    *.dylib) install_name_tool -id "@rpath/$(basename "$file")" -add_rpath @loader_path "$file" 2>/dev/null ;;
+    *) install_name_tool -add_rpath @loader_path/../lib "$file" 2>/dev/null ;;
+  esac
+  codesign -f -s - "$file" 2>/dev/null
+  if [ -n "$(outside "$file")" ]; then
+    echo "release: $file still loads $(outside "$file")" >&2
+    exit 1
+  fi
+  for name in $(needs "$file"); do
+    [ -e "$HOME_DIR/llvm/lib/$name" ] || { echo "release: $file loads @rpath/$name, not shipped" >&2; exit 1; }
+  done
+done
+
+step "the runtime, compiled; the SDK's stubs"
+SDK=$(xcrun --show-sdk-path)
+cp "$SDK/usr/lib/libSystem.B.tbd" "$HOME_DIR/sdk/usr/lib/libSystem.tbd"
+cp "$SDK/usr/lib/libsqlite3.tbd" "$HOME_DIR/sdk/usr/lib/libsqlite3.tbd"
+# (the flags of compiler/backend/llvm/link.strata's runtime_object)
+clang -c -O1 -fno-omit-frame-pointer -mmacosx-version-min=13.0 \
+  -o "$HOME_DIR/runtime/runtime.o" "$HOME_DIR/runtime/runtime.c"
+"$LLVM/bin/clang" -c -O1 -fno-omit-frame-pointer -mmacosx-version-min=13.0 -emit-llvm -isysroot "$SDK" \
+  -o "$HOME_DIR/runtime/runtime.bc" "$HOME_DIR/runtime/runtime.c"
+
 step "z3"
 Z3=${Z3:-$(command -v z3)}
 [ -n "$Z3" ] || { echo "release: no z3 (set Z3)" >&2; exit 1; }
@@ -71,7 +143,8 @@ chmod 755 "$HOME_DIR/z3"
 
 cat > "$ROOT/bin/strata" <<'SCRIPT'
 #!/bin/sh
-# Runs the compiler of this release with its home: core, std, the runtime and z3.
+# Runs the compiler of this release with its home: core, std, the runtime, z3,
+# LLVM's tools and the SDK's stubs.
 self=$0
 while [ -L "$self" ]; do
   link=$(readlink "$self")
@@ -80,7 +153,10 @@ done
 home=$(cd "$(dirname "$self")/../lib/strata" && pwd)
 STRATA_HOME=${STRATA_HOME:-$home}
 STRATA_Z3=${STRATA_Z3:-$home/z3}
-export STRATA_HOME STRATA_Z3
+STRATA_OPT=${STRATA_OPT:-$home/llvm/bin/opt}
+STRATA_LD=${STRATA_LD:-$home/llvm/bin/ld64.lld}
+STRATA_SYSROOT=${STRATA_SYSROOT:-$home/sdk}
+export STRATA_HOME STRATA_Z3 STRATA_OPT STRATA_LD STRATA_SYSROOT
 exec "$home/strata" "$@"
 SCRIPT
 chmod 755 "$ROOT/bin/strata"

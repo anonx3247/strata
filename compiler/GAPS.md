@@ -183,6 +183,13 @@ Measured on the compiler building `examples/run/hello` (main at e47e9659): 13.0M
 - `Owned`: returned as a block's last value; a method call doesn't lend; a generic `T` gets the `Owned` itself.
 - A lambda `if … Some/None` passed to a generic function crashes elaborate ("given N node indices and has N+2 nodes").
 
+# Release toolchain (v0.6, 2026-12-12)
+
+- LLVM and lld run as separate processes from the release's `llvm/` (about 170 MB of `libLLVM` unpacked); planned: linked in process (REBUILD.md, option B).
+- A program whose strata.toml sets a task stack compiles the runtime again, with clang: the release ships it compiled for the default stack only.
+- `bind-c` runs clang to read C headers: it needs the Xcode command-line tools.
+- Linking a C library other than libSystem and libsqlite3 needs its stub in the release's `sdk/usr/lib`.
+
 # Coarser than the spec
 
 - `proven_removed` (8.11) is stated as the spec writes it (`proven_checks.proven_removed`) and does not hold of `proven_checks`, which is coarser: a check is left out only when every obligation kept for its node is proven, its definition's code hash and the hashes its proofs read still stand, and no loop invariant of its function is open. So a proven obligation's check can stay in the compiled code; no check that is not proven is left out (`checks_removed_only_when_proven`).
