@@ -1,0 +1,1 @@
+an arena can't make an `Atomic` or a `Mutex`

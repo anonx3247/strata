@@ -292,8 +292,11 @@ impl[T] Handle for Atomic[T] {
   }
 }
 
-/// A value several tasks change, one task at a time (SPEC.md 10.8): the ends of a channel of capacity 1 that holds the value while no task has it locked. `lock` takes the value out (a task that finds it gone waits as a `recv` does, parked, its carrier free), runs the body on it and puts it back. A copy for another task is a copy of the ends: one channel.
-pub type Mutex[T] = { sender: Sender[T], receiver: Receiver[T] }
+/// A value several tasks change, one task at a time (SPEC.md 10.8): the receiver of a channel of capacity 1 that holds the value while no task has it locked. `lock` takes the value out (a task that finds it gone waits as a `recv` does, parked, its carrier free), runs the body on it and puts it back. A copy for another task is a copy of the receiver: one channel.
+pub type Mutex[T] = { receiver: Receiver[MutexToken[T]] }
+
+/// The value of a `Mutex` while no task has it locked, with the channel's one sender: the task that locks it holds that sender until it puts the value back, so a task that panics holding it closes the channel, and every `lock` after (and every one waiting) panics instead of waiting forever.
+pub type MutexToken[T] = { value: T, back: Sender[MutexToken[T]] }
 
 /// The word of a channel's end that holds its channel's address (the C runtime's `End`).
 let END_CHANNEL: s64 = 1
@@ -301,28 +304,36 @@ let END_CHANNEL: s64 = 1
 /// A new `Mutex` holding `_value`.
 pub fn mutex[T](_value: T) -> Mutex[T] {
   (sender, receiver) := channel(capacity: 1)
-  sender.send(_value) except {}
-  Mutex { sender, receiver }
+  token_sent(sender, token: MutexToken { value: _value, back: sender })
+  sender.close()
+  Mutex { receiver }
+}
+
+/// Sends a `Mutex`'s token back into its channel.
+fn token_sent[M](sender: Sender[M], token: M) {
+  sender.send(token) except {}
 }
 
 impl[T] Mutex[T] {
-  /// Waits until no other task holds the value, runs `_body` on it, and puts back what `_body` leaves; gives `_body`'s value.
+  /// Waits until no other task holds the value, runs `_body` on it, and puts back what `_body` leaves; gives `_body`'s value. A panic in a body poisons the `Mutex`: every `lock` after it panics.
   pub fn lock[R](self, _body: (mut T) -> R) -> R {
     match self.receiver.recv() {
-      Some(taken) => {
-        mut held := taken
+      Some(token) => {
+        back := token.back
+        mut held := token.value
         result: R = _body(mut held)
-        self.sender.send(held) except {}
+        token_sent(sender: back, token: MutexToken { value: held, back })
+        back.close()
         result
       },
-      None => panic("a `Mutex` whose channel closed while held"),
+      None => panic("a `Mutex` whose holder panicked while it held it"),
     }
   }
 }
 
 impl[T] Handle for Mutex[T] {
   fn handle_address(self) -> s64 {
-    runtime_load(address: word_of(self.sender), offset: END_CHANNEL)
+    runtime_load(address: word_of(self.receiver), offset: END_CHANNEL)
   }
 }
 

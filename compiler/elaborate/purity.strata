@@ -108,6 +108,75 @@ pub fn ref_writers(_packages: []Package, mutate: Id) -> []Id {
   writers
 }
 
+/// The C runtime's entries that wait on another task: receiving, selecting, awaiting (SPEC.md 10.8).
+fn waits_on_a_task(_name: String) -> Bool {
+  _name == "strata_channel_receive"
+    || _name == "strata_select_wait"
+    || _name == "strata_task_await"
+    || _name == "strata_task_take"
+    || _name == "strata_task_spawn"
+}
+
+/// The functions that may wait on another task (SPEC.md 10.8): those that spawn, await, select or race, or call core's runtime entries that receive, select, spawn or await, by themselves or through what they call or name. A `Mutex`'s `lock` receives, so it is among them.
+pub fn waiting_functions(_packages: []Package) -> Set[Id] {
+  reaches := known_reaches(_packages, trusting: true).0
+  mut waiting: Set[Id] = Set {}
+  for package in _packages {
+    for module in package.modules {
+      for definition in module.module.definitions {
+        match definition.form {
+          Extern { .. } => if waits_on_a_task(
+            module.module.names.get(definition.id) or "",
+          ) {
+            mut waiting.insert(definition.id)
+          },
+          _ => (),
+        }
+        for node in nodes(definition) {
+          match node {
+            DefinitionNode(inner) => match inner.form {
+              Function { body: Some(expression), .. } => if waits_by_itself(
+                node: ExpressionNode(expression),
+              ) {
+                mut waiting.insert(inner.id)
+              },
+              _ => (),
+            },
+            _ => (),
+          }
+        }
+      }
+    }
+  }
+  mut changed := true
+  while changed {
+    changed = false
+    for reach in reaches {
+      if !waiting.contains(reach.key)
+        && reach.calls.any(called -> waiting.contains(called)) {
+        mut waiting.insert(reach.key)
+        changed = true
+      }
+    }
+  }
+  waiting
+}
+
+/// Whether code spawns, awaits, selects or races, itself.
+fn waits_by_itself(node: Node) -> Bool {
+  match node {
+    ExpressionNode(expression) => match expression.form {
+      tree.Spawn { .. } => return true,
+      tree.Await { .. } => return true,
+      tree.Select { .. } => return true,
+      tree.Race { .. } => return true,
+      _ => (),
+    },
+    _ => (),
+  }
+  walk.children(node).any(child -> waits_by_itself(node: child))
+}
+
 /// A method by its contract and its name: a contract's own, or an impl's.
 type NamedMethod = { contract_: Id, name: String, method: Id }
 

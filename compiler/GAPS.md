@@ -218,3 +218,9 @@ What the proofs wait for, in this order:
 - In a proof, `if n == 0 { … } else { law(n: n - 1) }` gives the second branch no fact (`n != 0` is not linear): write `if n <= 0`.
 - The lexer's five laws (`lex_render`, `tokens_in_order`, `strings_round_trip`, `numbers_round_trip`, `layout_drops_only_newlines`) wait for the two points above.
 - Group induction with a motive per member, and `nonlinear`/`bits` through the solver, are not started.
+
+# `Mutex[T]` (SPEC.md 10.8)
+
+- A `T` holding a `Ref` can't be put in a `Mutex`: its value is sent between tasks' heaps at each `lock`, and a `Ref` can't be sent (10.6). It waits for `Ref`s to cross tasks, or for a `Mutex` whose value stays in one heap.
+- A `lock` body's calls through a function value it is given are not judged: one that locks or receives is not refused.
+- An arena body that makes an `Atomic` or a `Mutex` through another function than `atomic` or `mutex` is not refused.

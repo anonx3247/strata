@@ -1,0 +1,23 @@
+//! A panic in a `Mutex`'s `lock` body poisons it (SPEC.md 10.8): the task that panicked held the channel's one sender, so the channel closes, and every `lock` after it panics instead of waiting forever. Supervised tasks catch both panics.
+
+use std.io.Console
+
+fn main(cap console: Console) {
+  total := mutex(1)
+  first: Bool = scope {
+    task := supervised spawn total.lock(mut count -> {
+      count += 1
+      if count > 1 {
+        panic("the body panics")
+      }
+      count
+    })
+    (await task) is Err(_)
+  }
+  console.print(f"the body's panic is caught: {first}")
+  second: Bool = scope {
+    task := supervised spawn total.lock(mut count -> count)
+    (await task) is Err(_)
+  }
+  console.print(f"a lock after it panics too: {second}")
+}
