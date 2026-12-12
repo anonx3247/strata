@@ -224,7 +224,10 @@ fn with_libraries(jit: Ptr, libraries: []String) -> String {
 /// The module of `part` built in a context of its own and added to `jit`'s main library; a problem, or "".
 fn added_part(jit: Ptr, part: ModulePlan, name: String) -> String {
   context := context_create()
-  module := match built_module(part, context: LlvmContext { pointer: context }) {
+  module := match built_module(
+    part,
+    context: LlvmContext { pointer: context },
+  ) {
     Ok(made) => made.pointer,
     Err(problem) => return name + ": " + problem,
   }
