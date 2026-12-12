@@ -426,6 +426,18 @@ pub fn module_object(
   problem
 }
 
+/// The module of `part` built in `context`, as `module_object` builds it, for the caller to own; or what LLVM says is wrong with its declarations.
+pub fn built_module(part: ModulePlan, context: LlvmContext) -> LlvmModule ! String {
+  pointer := parsed_module(
+    context: context.pointer,
+    text: part.declarations,
+    name: "strata",
+  )!
+  module := LlvmModule { pointer }
+  built(part, context, module)
+  module
+}
+
 /// The types a module's code is made of, made once per module.
 type Types = {
   context: LlvmContext,

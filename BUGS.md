@@ -4,6 +4,12 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 ## Backend
 
+- [ ] **`run --jit`: a panic's backtrace names no function of the program.** The runtime names frames with `dladdr`, which finds no symbol for code the JIT made, so a panic lists `in strata:backend.llvm.jit.run_jit` and the compiler's own frames after it instead of the program's (`checks_at_call`, `extern_ensures`, `extern_requires`, `loop_invariants`, `ref_cycle`, `ref_reentry`, `tasks_deadlock`, `tasks_panic`, `tasks_spawn_after_scope`). The exit code is right. Needs the JIT's symbols registered where the runtime looks (a perf map or GDB JIT interface read by the runtime, or names the backend writes beside each function).
+
+- [ ] **`run --jit`: a static block is not in the program's image.** `in_program_image` (runtime/tasks.c) takes the executable's bounds (`_mh_execute_header` to `get_end`) as where static blocks lie; JIT code and constants lie elsewhere, so the share survey falls back to the block's depth to tell a static block from a heap one. No example has failed from it yet.
+
+- [ ] **`.value` of a `Ptr` reads memory.** `vector := calloc(…)` (a `Ptr`), then `vector.value.to_int()` lowers as a load of the word at offset 8 of the address the `Ptr` holds, not as the word itself (seen in `backend.llvm.jit.run_jit`, worked around by taking the address as a `u64` result).
+
 - [ ] **an array of arrays of a fixed length leaks.** `row: [4]s64 = filled_array(element: 1); g: [3][4]s64 = filled_array(element: row); console.print(f"{g[0][1]}")` ends with 2 blocks live (`STRATA_MEMORY=1`), with the shared seed and origin/main's core as with this branch.
   Where: compiler backend, counts of a `[n]T` whose elements are `[m]U` (an inline array inside a boxed one). Source: next-fixed-array-filled PR. Confidence: sure.
 - [ ] **indexing a `[n]Bool` held in place gives LLVM text that does not compile.** `flags: [2]Bool = filled_array(element: true); console.print(f"{flags[0]}")` lowers `core:collections.at#…<core:numbers#1,core:types#9,2>` as taking an `i64` while passing the `[2 x i64]` aggregate (opt: "'%v' defined with type 'i64' but expected '[2 x i64]'"). `[2]s64`, `[2]f64`, `[3]u8` work (`inline_arrays`, `filled_arrays`).
