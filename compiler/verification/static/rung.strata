@@ -1314,6 +1314,46 @@ law negated_is_negation(formula: Formula, world: World)
     None => holds_in(formula: negated(formula), world) == None,
   }
 
+/// A name is among those of `among` not in `variants` exactly when it is in `among` and not in `variants`.
+law filtered_contains(among, variants: []String, maker: String)
+  holds among.filter(variant -> !variants.contains(variant)).contains(maker)
+    == (among.contains(maker) && !variants.contains(maker))
+  by {
+    match among {
+      [] => simplify,
+      [head, ..rest] => {
+        filtered_contains(among: rest, variants, maker)
+        if head == maker {
+          if variants.contains(maker) {
+            simplify
+          } else {
+            simplify
+          }
+        } else {
+          if variants.contains(head) {
+            simplify
+          } else {
+            simplify
+          }
+        }
+      },
+    }
+  }
+
+/// The form `negated` gives `AtMostZero` has the value one minus the form's.
+law negated_form_value(form: Linear, world: World)
+  holds value_in(
+    form: plus(left: scaled(form, times: -1), right: number(1)),
+    world,
+  )
+    == 1 - value_in(form, world)
+  by {
+    plus_adds(left: scaled(form, times: -1), right: number(1), world)
+    scaled_scales(form, times: -1, world)
+    lemma one: value_in(form: number(1), world) == 1 by simplify
+    arithmetic
+  }
+
 /// The value of a sum is the sum of the values.
 law plus_adds(left, right: Linear, world: World)
   holds value_in(form: plus(left, right), world)

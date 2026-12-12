@@ -9,6 +9,7 @@ use verification.kernel.core.{
   Constant,
   Inductive,
   Recursor,
+  Sort,
   Reflexive,
   EqualRecursor,
   Integer,
@@ -34,6 +35,7 @@ use verification.kernel.core.{
   less_equal,
   prove,
   constructor_count,
+  field_count,
   constant_value,
   DEFAULT_FUEL,
   statement_of,
@@ -189,7 +191,7 @@ fn binder_names(_named: NamedTerm) -> []String {
   found
 }
 
-/// The proof of a goal that holds by evaluation: an equality whose sides are equal by definition, or `True`.
+/// The proof of a goal that holds by evaluation: an equality whose sides are equal by definition, `True`, or a conjunction of such goals.
 fn computed(library: Library, goal: Goal, step: String) -> Term ! ProofError {
   environment := library.environment
   reduced := weak_head(
@@ -218,8 +220,23 @@ fn computed(library: Library, goal: Goal, step: String) -> Term ! ProofError {
     },
     None => {
       truth := library_term(library, name: "True", goal)!
+      conjunction := library_term(library, name: "And", goal)!
+      (head, sides) := spine(reduced)
       if reduced == truth {
         library_term(library, name: "trivial", goal)
+      } else if head == conjunction && sides.len() == 2 {
+        left := computed(
+          library,
+          goal: Goal { ...goal, statement: sides[0] },
+          step,
+        )!
+        right := computed(
+          library,
+          goal: Goal { ...goal, statement: sides[1] },
+          step,
+        )!
+        both := library_term(library, name: "both", goal)!
+        apply(function: both, arguments: sides + [left, right])
       } else {
         failed(library, step, goal, reason: "the goal is still open")
       }
@@ -1239,6 +1256,157 @@ fn padded(names: []String, count: usize) -> []String {
   result
 }
 
+/// For the member `member` of the group of the inductive type `id`, at `parameters`: the proposition that `motive` holds at every value of type `id` a value of `member` holds, directly or through other members. By the group's recursor into propositions: a constructor gives the conjunction of `motive` at each field of type `id` and of the proposition at each field of another member; a value of type `id` gives `True`.
+fn every_held(
+  library: Library,
+  goal: Goal,
+  id, member: usize,
+  parameters: []Term,
+  motive: Term,
+) -> Term ! ProofError {
+  environment := library.environment
+  truth := library_term(library, name: "True", goal)!
+  conjunction := library_term(library, name: "And", goal)!
+  recursor := Recursor { inductive: member, level: 1 }
+  group := group_of(environment, id) except error {
+    return refused_goal(library, step: "match", goal, error)
+  }
+  mut built := apply(function: recursor, arguments: parameters)
+  mut remaining := infer(
+    environment,
+    context: [],
+    term: recursor,
+    fuel: DEFAULT_FUEL,
+  ) except error { return refused_goal(library, step: "match", goal, error) }
+  for parameter in parameters {
+    match remaining {
+      Pi { body, .. } => {
+        remaining = instantiate(body, value: parameter, depth: 0)
+      },
+      _ => {},
+    }
+  }
+  for _ in 0..group.1 {
+    match remaining {
+      Pi { domain: Pi { domain: carrier, .. }, body } => {
+        given := Lambda { domain: carrier, body: Sort(0) }
+        remaining = instantiate(body, value: given, depth: 0)
+        built = Apply { function: built, argument: given }
+      },
+      _ => {
+        return failed(
+          library,
+          step: "match",
+          goal,
+          reason: "the recursor takes no motive here",
+        )
+      },
+    }
+  }
+  for other in 0..group.1 {
+    cases := constructor_count(environment, id: group.0 + other) except error {
+      return refused_goal(library, step: "match", goal, error)
+    }
+    for index in 0..cases {
+      match remaining {
+        Pi { domain, body } => {
+          (binders, _) := peeled(term: domain, limit: 1000000)
+          size := binders.len()
+          mut held := truth
+          if group.0 + other != id {
+            fields := field_count(
+              environment,
+              id: group.0 + other,
+              index,
+            ) except error {
+              return refused_goal(library, step: "match", goal, error)
+            }
+            mut parts: []Term = []
+            for hypothesis in fields..size {
+              field := match binders[hypothesis] {
+                Apply { argument: Variable(back), .. } => hypothesis - 1 - back,
+                _ => {
+                  return failed(
+                    library,
+                    step: "match",
+                    goal,
+                    reason: "a case's hypothesis names no field",
+                  )
+                },
+              }
+              (head, _) := spine(binders[field])
+              if head == Inductive(id) {
+                mut parts.push(
+                  Apply {
+                    function: lift(term: motive, amount: size, cutoff: 0),
+                    argument: Variable(size - 1 - field),
+                  },
+                )
+              } else {
+                mut parts.push(Variable(size - 1 - hypothesis))
+              }
+            }
+            held = conjoined(truth, conjunction, parts)
+          }
+          case_ := lambdas(domains: binders, body: held)
+          remaining = instantiate(body, value: case_, depth: 0)
+          built = Apply { function: built, argument: case_ }
+        },
+        _ => {
+          return failed(
+            library,
+            step: "match",
+            goal,
+            reason: "the recursor takes no case here",
+          )
+        },
+      }
+    }
+  }
+  built
+}
+
+/// The conjunction of `parts`, right-nested: `True` for none, the part itself for one.
+fn conjoined(truth, conjunction: Term, parts: []Term) -> Term {
+  if parts.len() == 0 {
+    return truth
+  }
+  if parts.len() == 1 {
+    return parts[0]
+  }
+  apply(
+    function: conjunction,
+    arguments: [parts[0], conjoined(truth, conjunction, parts: parts.drop(1))],
+  )
+}
+
+/// The proof of the conjunction `conjoined` makes of the propositions of `proven`, from their proofs.
+fn conjunction_proof(
+  library: Library,
+  goal: Goal,
+  proven: [](Term, Term),
+) -> Term ! ProofError {
+  if proven.len() == 0 {
+    return library_term(library, name: "trivial", goal)
+  }
+  if proven.len() == 1 {
+    return proven[0].1
+  }
+  truth := library_term(library, name: "True", goal)!
+  conjunction := library_term(library, name: "And", goal)!
+  both := library_term(library, name: "both", goal)!
+  rest: [](Term, Term) = proven.drop(1)
+  apply(
+    function: both,
+    arguments: [
+      proven[0].0,
+      conjoined(truth, conjunction, parts: [part.0 for part in rest]),
+      proven[0].1,
+      conjunction_proof(library, goal, proven: rest)!,
+    ],
+  )
+}
+
 /// The proof of `goal` by cases on the variable `subject`: the recursor of its type, at the motive that takes the variable and every hypothesis after it, with one case per arm.
 fn split(
   library: Library,
@@ -1326,13 +1494,14 @@ fn split(
             given: Term = if group.0 + member == id {
               Lambda { domain: subject_type, body: motive_body }
             } else {
-              match motive_type {
-                Pi { domain: carrier, .. } => Lambda {
-                  domain: carrier,
-                  body: truth,
-                },
-                _ => truth,
-              }
+              every_held(
+                library,
+                goal,
+                id,
+                member: group.0 + member,
+                parameters,
+                motive: Lambda { domain: subject_type, body: motive_body },
+              )!
             }
             remaining = instantiate(body, value: given, depth: 0)
             recursor = Apply { function: recursor, argument: given }
@@ -1360,6 +1529,33 @@ fn split(
             Pi { domain, body } => {
               (binders, conclusion) := peeled(term: domain, limit: 1000000)
               mut built := lambdas(domains: binders, body: trivially)
+              if !own && group.0 + member != id {
+                fields := field_count(
+                  environment,
+                  id: group.0 + member,
+                  index,
+                ) except error {
+                  return refused_goal(library, step: "match", goal, error)
+                }
+                size_ := binders.len()
+                mut proven: [](Term, Term) = []
+                for hypothesis in fields..size_ {
+                  mut proven.push(
+                    (
+                      lift(
+                        term: binders[hypothesis],
+                        amount: size_ - hypothesis,
+                        cutoff: 0,
+                      ),
+                      Variable(size_ - 1 - hypothesis),
+                    ),
+                  )
+                }
+                built = lambdas(
+                  domains: binders,
+                  body: conjunction_proof(library, goal, proven)!,
+                )
+              }
               if own {
                 names := padded(names: arms[index].names, count: binders.len())
                 opened := weak_head(
