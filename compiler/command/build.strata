@@ -180,7 +180,7 @@ fn certify(
   mut unproven: []Unproven = []
   (hashed, definitions) := walk_with_hashes(packages)
   mut walk := hashed
-  for entry in standing_verdicts_in(mut walk, files, cap disk) {
+  for entry in standing_verdicts_in(mut walk, packages, files, cap disk) {
     match evidence_of(entry) {
       Some(evidence) => {
         mut proofs.push(

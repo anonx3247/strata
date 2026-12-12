@@ -98,6 +98,7 @@ pub fn substituted_in(
 fn changes_in_substitution(_type: Expression) -> Bool {
   match _type.form {
     Local { .. } => true,
+    KnownType { .. } => true,
     SelfType => true,
     Refinement { .. } => true,
     TypeApplication { arguments, .. } => any_changes(types: arguments),

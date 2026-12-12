@@ -219,12 +219,13 @@ pub fn standing_verdicts(
   cap disk: Files,
 ) -> []CachedVerdict {
   mut walk := start_walk(packages, hashing: true)
-  standing_verdicts_in(mut walk, files, cap disk)
+  standing_verdicts_in(mut walk, packages, files, cap disk)
 }
 
 /// `standing_verdicts` with a walk of the packages made already, whose hash tables it fills.
 pub fn standing_verdicts_in(
   mut walk: Walk,
+  packages: []Package,
   files: []PackageFiles,
   cap disk: Files,
 ) -> []CachedVerdict {

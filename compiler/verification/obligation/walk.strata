@@ -1124,6 +1124,7 @@ pub fn walk_with_hashes(packages: []Package) -> (Walk, []Hash) {
             path: item.path,
             module_id: top.id.module_id,
             table: walk.logic.index.table,
+            names: walk.key_names,
           },
           definition: top,
         )
