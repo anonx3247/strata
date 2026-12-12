@@ -269,3 +269,14 @@ law table_wrong()
 law halving_wrong()
   holds halving(9) == 401
   by simplify
+
+fn dict_table() -> Dict[String, Int] {
+  mut found: Dict[String, Int] = Dict {}
+  mut found.insert(key: "a", value: 1)
+  mut found.insert(key: "a", value: 3)
+  found
+}
+
+law dict_table_wrong()
+  holds dict_table().get("a") == Some(1)
+  by simplify

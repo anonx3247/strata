@@ -1,0 +1,56 @@
+//! Dicts read by the kernel: made empty, by `insert`, read by `get`, `contains`, and `items` under `all` and `any`.
+
+fn single(key: String) -> Dict[String, Int] {
+  mut found: Dict[String, Int] = Dict {}
+  mut found.insert(key, value: 1)
+  found
+}
+
+law single_gets(key: String)
+  holds single(key).get(key) == Some(1)
+  by simplify
+
+fn put_word(_known: Dict[String, Int]) -> Dict[String, Int] {
+  mut known := _known
+  mut known.insert(key: "a", value: 5)
+  known
+}
+
+law put_word_gets(known: Dict[String, Int])
+  holds put_word(known).get("a") == Some(5)
+  by simplify
+
+fn table() -> Dict[String, Int] {
+  mut found: Dict[String, Int] = Dict {}
+  mut found.insert(key: "a", value: 1)
+  mut found.insert(key: "b", value: 2)
+  mut found.insert(key: "a", value: 3)
+  found
+}
+
+law table_get()
+  holds table().get("a") == Some(3)
+    && table().get("b") == Some(2)
+    && table().get("c") == None
+  by simplify
+
+law table_contains()
+  holds table().contains("b") && !table().contains("c")
+  by simplify
+
+law table_items()
+  holds table().items().all(entry -> entry.1 > 1)
+  by simplify
+
+law table_items_any()
+  holds !table().items().any(entry -> entry.1 == 1)
+  by simplify
+
+fn written_pairs() -> Int? {
+  found := Dict { "a": 1, "b": 2 }
+  found.get("b")
+}
+
+law written_pairs_get()
+  holds written_pairs() == Some(2)
+  by simplify

@@ -241,12 +241,73 @@ fn computed(library: Library, goal: Goal, step: String) -> Term ! ProofError {
         both := library_term(library, name: "both", goal)!
         apply(function: both, arguments: sides + [left, right])
       } else {
+        match by_distinct_booleans(library, goal, statement: reduced)! {
+          Some(proof) => {
+            return proof
+          },
+          None => {},
+        }
         by_hypothesis(library, goal) or Err(
           failed(library, step, goal, reason: "the goal is still open"),
         )
       }
     },
   }
+}
+
+/// A goal `true == false -> P` or `false == true -> P` closed by `Bool.distinct`: its premise evaluates to an equality of the two booleans.
+fn by_distinct_booleans(
+  library: Library,
+  goal: Goal,
+  statement: Term,
+) -> Term? ! ProofError {
+  (domain, body) := match statement {
+    Pi { domain, body } => (domain, body),
+    _ => {
+      return Ok(None)
+    },
+  }
+  premise := normalize(
+    environment: library.environment,
+    term: domain,
+    fuel: 1000,
+  ) except error { return Ok(None) }
+  (carrier, left, right) := equality_sides(premise) or { return Ok(None) }
+  bool := library_term(library, name: "Bool", goal)!
+  truth := library_term(library, name: "true", goal)!
+  falsity := library_term(library, name: "false", goal)!
+  if carrier != bool {
+    return Ok(None)
+  }
+  booleans_differ := library_term(library, name: "Bool.distinct", goal)!
+  absurd := if left == truth && right == falsity {
+    Apply { function: booleans_differ, argument: Variable(0) }
+  } else if left == falsity && right == truth {
+    symmetric := library_term(library, name: "equal_symmetric", goal)!
+    Apply {
+      function: booleans_differ,
+      argument: apply(
+        function: symmetric,
+        arguments: [bool, falsity, truth, Variable(0)],
+      ),
+    }
+  } else {
+    return Ok(None)
+  }
+  nothing := library_term(library, name: "False", goal)!
+  eliminate := library_term(library, name: "False.recursor", goal)!
+  motive := Lambda {
+    domain: nothing,
+    body: lift(term: body, amount: 1, cutoff: 0),
+  }
+  Ok(
+    Some(
+      Lambda {
+        domain,
+        body: apply(function: eliminate, arguments: [motive, absurd]),
+      },
+    ),
+  )
 }
 
 /// The goal closed by one of its hypotheses at some arguments.
