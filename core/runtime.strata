@@ -410,7 +410,12 @@ pub fn runtime_argument_count() -> s64 {
   strata_argument_count()
 }
 
-extern c fn strata_argument(_index: s64 where it >= 0) -> s64
+extern c fn strata_argument(_index: s64 where it >= -1) -> s64
+
+/// The path the program was started by (`argv[0]`).
+pub fn runtime_program() -> s64 {
+  strata_argument(-1)
+}
 
 pub fn runtime_argument(_index: s64 where it >= 0) -> s64 {
   strata_argument(_index)

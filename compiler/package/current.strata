@@ -7,7 +7,17 @@ use std.fs.Files
 use syntax.program.{Package, Report, Unplaced}
 use storage.files.SourceModule
 use storage.store.read_files
-use package.loading.{Loaded, Parsed, load_parsed, parsed_files}
+use package.loading.{
+  Loaded,
+  Parsed,
+  ReadPackage,
+  load_parsed,
+  parsed_files,
+  load_parsed_stored,
+}
+use package.tree_store.{Store, files_hash, holds_entry}
+use storage.files.SourcePackage
+use syntax.program.WrittenPackage
 
 /// A package loaded from its text as it is now, and each conflict git left
 /// in a module's text, as `check` lists it.
@@ -19,13 +29,38 @@ pub fn load_current(
   name: String?,
   dependencies: []Package,
   numbering: Modules? = None,
+  store: Store? = None,
   cap disk: Files,
 ) -> Current ! []Report {
-  load_read(
-    parsed: read_current(folder, name, cap disk)!,
+  parsed := read_current(folder, name, store, cap disk)!
+  match store {
+    Some(kept) => load_read_stored(
+      parsed,
+      dependencies,
+      numbering,
+      store: kept,
+      cap disk,
+    ),
+    None => load_read(parsed, dependencies, numbering),
+  }
+}
+
+/// `load_read` through the store (`loading.load_parsed_stored`).
+pub fn load_read_stored(
+  parsed: Parsed,
+  dependencies: []Package,
+  numbering: Modules? = None,
+  store: Store,
+  cap disk: Files,
+) -> Current ! []Report {
+  loaded := load_parsed_stored(
+    parsed,
     dependencies,
     numbering,
-  )
+    store,
+    cap disk,
+  )!
+  Current { loaded, conflicts: loaded.conflicts }
 }
 
 /// The package in `folder` read and parsed: what `load_current` does before
@@ -33,12 +68,32 @@ pub fn load_current(
 pub fn read_current(
   folder: String,
   name: String?,
+  store: Store? = None,
   cap disk: Files,
 ) -> Parsed ! []Report {
   files := read_files(folder, name, cap disk) except problem {
     return Err([Unplaced { message: problem }])
   }
-  parsed_files(files)
+  match store {
+    Some(kept) => {
+      hash := files_hash(store: kept, files)
+      if holds_entry(store: kept, files_hash: hash, cap disk) {
+        return Parsed {
+          files,
+          source: SourcePackage { name: files.name, modules: files.texts },
+          read: ReadPackage {
+            written: WrittenPackage { name: files.name, modules: [] },
+            conflicts: [],
+          },
+          parsed: false,
+          files_hash: hash,
+        }
+      }
+      parsed := parsed_files(files)!
+      Parsed { ...parsed, files_hash: hash }
+    },
+    None => parsed_files(files),
+  }
 }
 
 /// `load_current` from the package read already (`read_current`).
@@ -57,9 +112,17 @@ pub fn load_package(
   name: String?,
   dependencies: []Package,
   numbering: Modules? = None,
+  store: Store? = None,
   cap disk: Files,
 ) -> Loaded ! []Report {
-  current := load_current(folder, name, dependencies, numbering, cap disk)!
+  current := load_current(
+    folder,
+    name,
+    dependencies,
+    numbering,
+    store,
+    cap disk,
+  )!
   current.loaded
 }
 
