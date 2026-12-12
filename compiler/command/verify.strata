@@ -67,6 +67,7 @@ use verification.kernel.translate.{
   prove_assert_with,
   read_for_assert,
 }
+use verification.kernel.names.ProofError
 use verification.obligation.{
   Stated,
   LawHolds,
@@ -885,15 +886,12 @@ pub fn verify_packages(
         None => None,
       }
       if by_kernel || assert_node is Some {
-        found := match translator {
-          Some(kept) => Some(kept),
-          None => match translator_for(packages) {
-            Ok(begun) => Some(begun),
-            Err(_) => None,
-          },
+        found: Translator ! ProofError = match translator {
+          Some(kept) => kept,
+          None => translator_for(packages),
         }
         match found {
-          Some(ready) => {
+          Ok(ready) => {
             mut prover := ready
             proven := match assert_node {
               Some(node) => prove_assert_with(t: mut prover, key: own, node),
@@ -921,7 +919,20 @@ pub fn verify_packages(
               )
             }
           },
-          None => mut decided.push(line),
+          Err(error) => mut decided.push(
+            Line {
+              ...line,
+              outcome: Outcome {
+                verdict: Unknown {
+                  reason: NotEncoded {
+                    reason: f"the kernel library is refused: {error.step}: {error.reason}",
+                  },
+                },
+                how: line.outcome.how,
+              },
+              finding: None,
+            },
+          ),
         }
         asked_at += 1
         continue
