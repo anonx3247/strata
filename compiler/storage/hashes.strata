@@ -229,10 +229,17 @@ pub fn definition_hashes(packages: []Package) -> []Hash {
 /// The name path of every key of `packages` (SPEC.md 4.1): a definition's
 /// name; an impl's `impl` and the hash of its contract and target; a
 /// structural id `~` and its name; any other declared id its owner's path,
-/// its place among the owner's declared ids, and its name.
+/// its place among the owner's declared ids, and its name. A package not
+/// decoded yet (`Package.pending`) gives the names its entry holds: its
+/// definitions' before any is labelled, the others after.
 pub fn key_names(packages: []Package) -> Dict[Id, []String] {
   table := modules_of(packages)
   mut names: Dict[Id, []String] = Dict {}
+  for (id, path) in pending_names(packages) {
+    if defines(path) {
+      mut names.insert(key: id, value: path)
+    }
+  }
   for package in packages {
     for placed in package.modules {
       for definition in placed.module.definitions {
@@ -280,7 +287,38 @@ pub fn key_names(packages: []Package) -> Dict[Id, []String] {
       }
     }
   }
+  for (id, path) in pending_names(packages) {
+    if !defines(path) {
+      mut names.insert(key: id, value: path)
+    }
+  }
   names
+}
+
+/// The name path of each key the entries of the packages not decoded yet hold.
+fn pending_names(packages: []Package) -> [](Id, []String) {
+  mut found: [](Id, []String) = []
+  for package in packages {
+    match package.pending {
+      Some(entry) => {
+        for index in 0..package.modules.len() {
+          module_id := package.modules[index].module_id
+          for (name, id) in entry.own_names[index] {
+            mut found.push(
+              (Id { module_id, id: u32(id) except 0 }, name.split("/")),
+            )
+          }
+        }
+      },
+      None => (),
+    }
+  }
+  found
+}
+
+/// Whether a name path is a definition's: its name, or an impl's label.
+fn defines(path: []String) -> Bool {
+  path.len() == 1 || path.len() == 2 && path[0] == "impl"
 }
 
 /// What names a definition with no name: an impl's contract and target, a
