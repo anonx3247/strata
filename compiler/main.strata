@@ -5,6 +5,7 @@
 use std.io.Console
 use std.fs.Files
 use std.process.Process
+use std.term.Terminal
 use command.line.{parse_options, mistaken, usage}
 use command.{
   check,
@@ -30,7 +31,12 @@ fn version() -> String {
   "0.6.0"
 }
 
-fn main(cap console: Console, cap disk: Files, cap process: Process) -> Int {
+fn main(
+  cap console: Console,
+  cap disk: Files,
+  cap process: Process,
+  cap terminal: Terminal,
+) -> Int {
   arguments := process.arguments()
   if arguments.len() <= 2 && arguments.contains("--version") {
     console.print("strata " + version())
@@ -41,7 +47,13 @@ fn main(cap console: Console, cap disk: Files, cap process: Process) -> Int {
   }
   match options.command {
     "check" => check.command(options, cap console, cap disk, cap process),
-    "view" => view.command(options, cap console, cap disk, cap process),
+    "view" => view.command(
+      options,
+      cap console,
+      cap disk,
+      cap process,
+      cap terminal,
+    ),
     "doc" => doc.command(options, cap console, cap disk, cap process),
     "bind-c" => bind_c.command(options, cap console, cap disk, cap process),
     "holes" => holes.command(options, cap console, cap disk, cap process),

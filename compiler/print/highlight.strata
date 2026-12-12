@@ -1,0 +1,118 @@
+//! Code as a terminal shows it (SPEC.md 14.1): the compiler's own tokens
+//! in std.term's palette, the one the line editor and the site use.
+
+use syntax.lex.scan_text
+use syntax.token.{
+  Token,
+  Identifier,
+  Keyword,
+  HoleToken,
+  IntegerToken,
+  DecimalToken,
+  StringToken,
+  RawStringToken,
+  FormatStringToken,
+  ModuleDocToken,
+  DocCommentToken,
+  CommentToken,
+  Punctuation,
+  MarkOpenParenthesis,
+}
+use std.term.highlight as palette
+use std.term.style.{Paint, Span, Style, Command, Write, PLAIN, rendered}
+
+/// A text of code with its tokens coloured when the paint is on; the text
+/// itself when it is off or does not lex.
+pub fn highlighted(_text: String, paint: Paint) -> String {
+  if !paint.on {
+    return _text
+  }
+  scan := scan_text(_text) except { return _text }
+  rendered(code_commands(text: _text, tokens: scan.tokens), paint)
+}
+
+/// The spans of a text: each token in its class's style, the bytes between
+/// tokens plain.
+fn code_commands(text: String, tokens: []Token) -> []Command {
+  mut commands: []Command = []
+  mut at: usize = 0
+  mut index: usize = 0
+  while index < tokens.len() {
+    token := tokens[index]
+    if token.position >= at && token.length > 0 {
+      if token.position > at {
+        mut commands.push(
+          Write {
+            span: Span {
+              text: text.slice(from: at, to: token.position),
+              style: PLAIN,
+            },
+          },
+        )
+      }
+      called := index + 1 < tokens.len()
+        && is_open_parenthesis(tokens[index + 1])
+        && !tokens[index + 1].space_before
+      mut commands.push(
+        Write {
+          span: Span {
+            text: text.slice(
+              from: token.position,
+              to: token.position + token.length,
+            ),
+            style: token_style(token, text, called),
+          },
+        },
+      )
+      at = token.position + token.length
+    }
+    index += 1
+  }
+  if at < text.byte_len() {
+    mut commands.push(
+      Write {
+        span: Span {
+          text: text.slice(from: at, to: text.byte_len()),
+          style: PLAIN,
+        },
+      },
+    )
+  }
+  commands
+}
+
+/// Whether a token is `(`.
+fn is_open_parenthesis(_token: Token) -> Bool {
+  match _token.kind {
+    Punctuation(MarkOpenParenthesis) => true,
+    _ => false,
+  }
+}
+
+/// The style of a token: a name is a type when capitalised, a function
+/// when called.
+fn token_style(token: Token, text: String, called: Bool) -> Style {
+  match token.kind {
+    Keyword(_) => palette.class_style(palette.KeywordToken),
+    Identifier => {
+      first := text.byte_at(token.position)
+      if first >= 65 && first <= 90 {
+        palette.class_style(palette.TypeToken)
+      } else if called {
+        palette.class_style(palette.FunctionToken)
+      } else {
+        PLAIN
+      }
+    },
+    HoleToken => palette.class_style(palette.HoleToken),
+    IntegerToken(_) => palette.class_style(palette.NumberToken),
+    DecimalToken { .. } => palette.class_style(palette.NumberToken),
+    StringToken(_) => palette.class_style(palette.StringToken),
+    RawStringToken => palette.class_style(palette.StringToken),
+    FormatStringToken(_) => palette.class_style(palette.StringToken),
+    ModuleDocToken => palette.class_style(palette.DocToken),
+    DocCommentToken => palette.class_style(palette.DocToken),
+    CommentToken => palette.class_style(palette.CommentToken),
+    _ => PLAIN,
+  }
+}

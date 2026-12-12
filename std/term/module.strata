@@ -37,6 +37,8 @@ let AFTER_OUTPUT: s32 = 2
 pub contract Terminal: Capability {
   /// Whether standard input and standard output are both a terminal.
   fn is_terminal(self) -> Bool
+  /// Whether standard output is a terminal: where a command colours and pages what it prints (SPEC.md 14.1).
+  fn output_is_terminal(self) -> Bool
   /// Puts the terminal in raw mode until the value is closed.
   fn raw_mode(self) -> RawMode ! IoError
   /// The bytes that came on standard input, waiting until some come; none at its end.
@@ -77,6 +79,10 @@ impl Terminal for SystemTerminal {
   fn is_terminal(self) -> Bool {
     posix := TheLinkedPosix
     posix.isatty(0) == 1 && posix.isatty(1) == 1
+  }
+  fn output_is_terminal(self) -> Bool {
+    posix := TheLinkedPosix
+    posix.isatty(1) == 1
   }
   fn raw_mode(self) -> RawMode ! IoError {
     posix := TheLinkedPosix
