@@ -239,6 +239,10 @@ type Frame = {
   /// In a loop step whose body may `break` or `continue` out of this loop: `loop.broken` and `loop.skipped` are set by them, and the rest of the step is skipped once either is.
   loop_breaks: Bool,
   loop_skips: Bool,
+  /// While reading the list of a call of `all` or `any`: a dict's `items` there is its entries, whose order these do not read.
+  dict_items: Bool,
+  /// The written types of the variables bound with one, as kernel terms, by binder.
+  declared: Dict[Int, NamedTerm],
   own: String,
   subject: usize?,
   it_name: String,
@@ -274,6 +278,8 @@ fn frame_of(module: Module, path: ModulePath, definition: Id) -> Frame {
     loop_returns: None,
     loop_breaks: false,
     loop_skips: false,
+    dict_items: false,
+    declared: Dict {},
     own: "",
     subject: None,
     it_name: "it",
@@ -605,19 +611,7 @@ fn named_type_made(mut t: Translator, key: Id) -> NamedTerm ! ProofError {
           statement = implies(condition: Name("Type"), conclusion: statement)
         }
         library := if family.0 == "Dict" {
-          option := option_name(mut t)!
-          with_definition(
-            library: t.library,
-            name: opaque,
-            statement,
-            value: function_of(
-              binders: [("key", Name("Type")), ("value", Name("Type"))],
-              body: implies(
-                condition: Name("key"),
-                conclusion: call(function: option, arguments: [Name("value")]),
-              ),
-            ),
-          )!
+          dict_model(mut t, name: opaque, statement)!
         } else {
           with_declaration(library: t.library, name: opaque, statement)!
         }
@@ -1380,6 +1374,11 @@ fn same_at(
   type_: Expression,
 ) -> NamedTerm ! ProofError {
   carrier := type_term(mut t, frame, type_)!
+  same_of(mut t, carrier)
+}
+
+/// The `Bool`-valued `==` of a type given as its kernel term, as `same_at`.
+fn same_of(mut t: Translator, carrier: NamedTerm) -> NamedTerm ! ProofError {
   if carrier == Name("Integer") {
     return Name("Integer.same_value")
   }
@@ -1404,16 +1403,21 @@ fn same_at(
   oracle := "structural equality"
   a := Name("a")
   b := Name("b")
-  first := with_admitted(
-    library: t.library,
-    oracle,
-    name,
-    statement: implies(
-      condition: carrier,
-      conclusion: implies(condition: carrier, conclusion: Name("Bool")),
-    ),
-  ) except error {
-    return unsupported("`==` as a value on a type that is not closed")
+  function_type := implies(
+    condition: carrier,
+    conclusion: implies(condition: carrier, conclusion: Name("Bool")),
+  )
+  first := if carrier == Name("String") {
+    with_string_same(library: t.library, name, statement: function_type)!
+  } else {
+    with_admitted(
+      library: t.library,
+      oracle,
+      name,
+      statement: function_type,
+    ) except error {
+      return unsupported("`==` as a value on a type that is not closed")
+    }
   }
   second := with_admitted(
     library: first,
@@ -1449,6 +1453,118 @@ fn same_at(
   Name(name)
 }
 
+/// `String.same` defined: the strings' bytes compared one by one with `Integer.same_value`, through `List.same_integers`.
+fn with_string_same(
+  library: Library,
+  name: String,
+  statement: NamedTerm,
+) -> Library ! ProofError {
+  integers := call(function: "List", arguments: [Name("Integer")])
+  bool := Name("Bool")
+  to_bool := implies(condition: integers, conclusion: bool)
+  empty_is := function_of(
+    binders: [("ys", integers)],
+    body: call(
+      function: "List.recursor",
+      arguments: [
+        Name("Integer"),
+        function_of(binders: [("_", integers)], body: bool),
+        Name("true"),
+        function_of(
+          binders: [("h", Name("Integer")), ("t", integers), ("r", bool)],
+          body: Name("false"),
+        ),
+        Name("ys"),
+      ],
+    ),
+  )
+  prepended_is := function_of(
+    binders: [
+      ("head", Name("Integer")),
+      ("tail", integers),
+      ("rest", to_bool),
+      ("ys", integers),
+    ],
+    body: call(
+      function: "List.recursor",
+      arguments: [
+        Name("Integer"),
+        function_of(binders: [("_", integers)], body: bool),
+        Name("false"),
+        function_of(
+          binders: [
+            ("other_head", Name("Integer")),
+            ("other_tail", integers),
+            ("other_rest", bool),
+          ],
+          body: call(
+            function: "Bool.and",
+            arguments: [
+              call(
+                function: "Integer.same_value",
+                arguments: [Name("head"), Name("other_head")],
+              ),
+              call(function: "rest", arguments: [Name("other_tail")]),
+            ],
+          ),
+        ),
+        Name("ys"),
+      ],
+    ),
+  )
+  lists := with_definition(
+    library,
+    name: "List.same_integers",
+    statement: implies(condition: integers, conclusion: to_bool),
+    value: function_of(
+      binders: [("xs", integers)],
+      body: call(
+        function: "List.recursor",
+        arguments: [
+          Name("Integer"),
+          function_of(binders: [("_", integers)], body: to_bool),
+          empty_is,
+          prepended_is,
+          Name("xs"),
+        ],
+      ),
+    ),
+  )!
+  string_motive := function_of(binders: [("_", Name("String"))], body: bool)
+  with_definition(
+    library: lists,
+    name,
+    statement,
+    value: function_of(
+      binders: [("a", Name("String")), ("b", Name("String"))],
+      body: call(
+        function: "String.recursor",
+        arguments: [
+          string_motive,
+          function_of(
+            binders: [("left", integers)],
+            body: call(
+              function: "String.recursor",
+              arguments: [
+                string_motive,
+                function_of(
+                  binders: [("right", integers)],
+                  body: call(
+                    function: "List.same_integers",
+                    arguments: [Name("left"), Name("right")],
+                  ),
+                ),
+                Name("b"),
+              ],
+            ),
+          ),
+          Name("a"),
+        ],
+      ),
+    ),
+  )
+}
+
 /// The `Bool`-valued `<` of strings: a function taken on the word of the oracle `string order`, about which nothing else is known. Refused for any other type.
 fn less_at(
   mut t: Translator,
@@ -1475,6 +1591,294 @@ fn less_at(
     ),
   )!
   Name(name)
+}
+
+/// Core's `Dict` in the library: its entries, each key once, as a list of key and value pairs whose order nothing reads (`items` is read only by `all` and `any`); `Dict.find` gives a key's value, `Dict.put` sets one, both by the keys' `Bool` equality `same`.
+fn dict_model(
+  mut t: Translator,
+  name: String,
+  statement: NamedTerm,
+) -> Library ! ProofError {
+  pair := tuple_info(mut t, count: 2)!
+  option := option_parts(mut t)!
+  key := Name("key")
+  value_ := Name("value")
+  types := [("key", Name("Type")), ("value", Name("Type"))]
+  entry := call(function: pair.name, arguments: [key, value_])
+  entries := call(function: "List", arguments: [entry])
+  same := (
+    "same",
+    implies(
+      condition: key,
+      conclusion: implies(condition: key, conclusion: Name("Bool")),
+    ),
+  )
+  found := call(function: option.0, arguments: [value_])
+  mut library := with_definition(
+    library: t.library,
+    name,
+    statement,
+    value: function_of(binders: types, body: entries),
+  )!
+  by_key := Applied {
+    function: Name("Bool.not"),
+    arguments: [
+      MatchOn {
+        others: [],
+        inductive: pair.name,
+        parameters: [key, value_],
+        motive: function_of(binders: [("_", entry)], body: Name("Bool")),
+        subject: Name("pair"),
+        arms: [
+          NamedArm {
+            names: ["held.key", "_"],
+            body: call(
+              function: "same",
+              arguments: [Name("held.key"), Name("wanted")],
+            ),
+          },
+        ],
+      },
+    ],
+  }
+  library = with_definition(
+    library,
+    name: "Dict.find",
+    statement: for_all(
+      binders: types + [same, ("entries", entries), ("wanted", key)],
+      body: found,
+    ),
+    value: function_of(
+      binders: types + [same, ("entries", entries), ("wanted", key)],
+      body: call(
+        function: "List.recursor",
+        arguments: [
+          entry,
+          function_of(binders: [("_", entries)], body: found),
+          call(function: option.2, arguments: [value_]),
+          function_of(
+            binders: [("head", entry), ("tail", entries), ("rest", found)],
+            body: MatchOn {
+              others: [],
+              inductive: pair.name,
+              parameters: [key, value_],
+              motive: function_of(binders: [("_", entry)], body: found),
+              subject: Name("head"),
+              arms: [
+                NamedArm {
+                  names: ["held.key", "held.value"],
+                  body: bool_choice(
+                    subject: call(
+                      function: "same",
+                      arguments: [Name("held.key"), Name("wanted")],
+                    ),
+                    result: found,
+                    yes: call(
+                      function: option.1,
+                      arguments: [value_, Name("held.value")],
+                    ),
+                    no: Name("rest"),
+                  ),
+                },
+              ],
+            },
+          ),
+          Name("entries"),
+        ],
+      ),
+    ),
+  )!
+  with_definition(
+    library,
+    name: "Dict.put",
+    statement: for_all(
+      binders: types
+        + [same, ("entries", entries), ("wanted", key), ("given", value_)],
+      body: entries,
+    ),
+    value: function_of(
+      binders: types
+        + [same, ("entries", entries), ("wanted", key), ("given", value_)],
+      body: call(
+        function: "prepend",
+        arguments: [
+          entry,
+          call(
+            function: pair.constructors[0].name,
+            arguments: [key, value_, Name("wanted"), Name("given")],
+          ),
+          call(
+            function: "List.filter",
+            arguments: [
+              entry,
+              Name("entries"),
+              function_of(binders: [("pair", entry)], body: by_key),
+            ],
+          ),
+        ],
+      ),
+    ),
+  )
+}
+
+/// The key and value types of a dict: those its variable was bound with when written, else its type's.
+fn dict_types(
+  mut t: Translator,
+  f: Frame,
+  e: Expression,
+) -> []NamedTerm ! ProofError {
+  match unmoved(e).form {
+    Local { binder } => match f.declared.get(binder.to_int()) {
+      Some(Applied { function: Name(family), arguments }) => if family
+        == "core:collections.Dict" {
+        return arguments
+      },
+      _ => {},
+    },
+    _ => {},
+  }
+  match type_term(mut t, frame: f, type_: e.type_ or e)! {
+    Applied { function: Name(family), arguments } => if family
+      == "core:collections.Dict" {
+      arguments
+    } else {
+      unsupported("a dict of no key and value types")
+    },
+    _ => unsupported("a dict of no key and value types"),
+  }
+}
+
+/// A dict with no entries.
+fn dict_empty(
+  mut t: Translator,
+  f: Frame,
+  type_: Expression?,
+) -> NamedTerm ! ProofError {
+  items := match type_term(
+    mut t,
+    frame: f,
+    type_: type_ or { return unsupported("a dict of no type") },
+  )! {
+    Applied { arguments, .. } => arguments,
+    _ => [],
+  }
+  pair := tuple_info(mut t, count: 2)!
+  if items.len() != 2 {
+    return unsupported("a dict of no key and value types")
+  }
+  call(
+    function: "empty",
+    arguments: [Applied { function: Name(pair.name), arguments: items }],
+  )
+}
+
+/// `dict([(k1, v1), ..])`, a dict made from a list of pairs written out: each pair put in turn into the empty dict.
+fn dict_of_pairs(
+  mut t: Translator,
+  mut f: Frame,
+  type_: Expression?,
+  pairs: Expression,
+) -> NamedTerm ! ProofError {
+  elements := match unmoved(pairs).form {
+    ListLiteral { elements } => elements,
+    _ => {
+      return unsupported("a dict made from pairs not written out")
+    },
+  }
+  mut made := dict_empty(mut t, f, type_)!
+  items := match type_term(
+    mut t,
+    frame: f,
+    type_: type_ or { return unsupported("a dict of no type") },
+  )! {
+    Applied { arguments, .. } => arguments,
+    _ => [],
+  }
+  if elements.len() > 0 {
+    same := same_of(mut t, carrier: items[0])!
+    for element in elements {
+      element_end := f.next + size(ExpressionNode(element)).to_int()
+      match element.form {
+        Tuple { elements: parts } => if parts.len() == 2 {
+          key := value(mut t, mut f, e: parts[0])!
+          held := value(mut t, mut f, e: parts[1])!
+          made = call(
+            function: "Dict.put",
+            arguments: items + [same, made, key, held],
+          )
+        } else {
+          return unsupported("a dict's pair of other than two items")
+        },
+        _ => {
+          return unsupported("a dict made from pairs not written out")
+        },
+      }
+      f.next = element_end
+    }
+  }
+  made
+}
+
+/// A call of one of core's dict methods `get`, `contains` and `insert` (`method`), or `None` when the call is no such one.
+fn dict_method(
+  mut t: Translator,
+  f: Frame,
+  key: Id,
+  arguments: []Argument,
+) -> String {
+  if arguments.len() == 0 {
+    return ""
+  }
+  for method in ["get", "contains", "insert", "items"] {
+    if qualified(t, key) == f"core:collections.{method}" {
+      match dict_types(mut t, f, e: arguments[0].value) {
+        Ok(_) => {
+          return method
+        },
+        Err(_) => {},
+      }
+    }
+  }
+  ""
+}
+
+/// A dict call's model, `Dict.find` or `Dict.put` with the keys' equality, and whether a key is found.
+fn dict_call(
+  mut t: Translator,
+  mut f: Frame,
+  method: String,
+  arguments: []Argument,
+) -> NamedTerm ! ProofError {
+  if method == "items" {
+    if !f.dict_items {
+      return unsupported("a dict's items other than read by `all` or `any`")
+    }
+    f.dict_items = false
+    return value(mut t, mut f, e: arguments[0].value)
+  }
+  items := dict_types(mut t, f, e: arguments[0].value)!
+  if arguments.len() < 2 || items.len() != 2 {
+    return unsupported(f"the dict method `{method}` with these arguments")
+  }
+  same := same_of(mut t, carrier: items[0])!
+  operands := values(mut t, mut f, arguments)!
+  head := items + [same]
+  if method == "insert" && operands.len() == 3 {
+    return call(function: "Dict.put", arguments: head + operands)
+  }
+  found := call(function: "Dict.find", arguments: head + operands.take(2))
+  if method == "get" {
+    return found
+  }
+  option := option_parts(mut t)!
+  option_match(
+    option,
+    held: items[1],
+    subject: found,
+    result: Name("Bool"),
+    some: NamedArm { names: ["_"], body: Name("true") },
+    none: NamedArm { names: [], body: Name("false") },
+  )
 }
 
 /// A type's kernel term as text, when it is a name or a name applied to such types.
@@ -1884,7 +2288,10 @@ fn list_call(
   }
   listed := arguments[0].value.type_
   items := type_arguments(mut t, frame: f, type_: listed)!
-  operands := values(mut t, mut f, arguments)!
+  f.dict_items = method == "all" || method == "any"
+  attempt := values(mut t, mut f, arguments)
+  f.dict_items = false
+  operands := attempt!
   if method == "get" && operands.len() == 2 {
     from := type_info(mut t, frame: f, type_: listed)!
     into := type_info(mut t, frame: f, type_)!
@@ -2098,6 +2505,19 @@ fn value_inside(
           operands := values(mut t, mut f, arguments)!
           return call(function: "List.count", arguments: items + operands)
         }
+        if qualified(t, key: definition) == "core:collections.dict"
+          && arguments.len() == 1 {
+          return dict_of_pairs(
+            mut t,
+            mut f,
+            type_: e.type_,
+            pairs: arguments[0].value,
+          )
+        }
+        dict := dict_method(mut t, f, key: definition, arguments)
+        if dict != "" {
+          return dict_call(mut t, mut f, method: dict, arguments)
+        }
         if arguments.len() == 2
           && is_list_index(mut t, f, key: definition, arguments, method: "at") {
           items := type_arguments(
@@ -2268,6 +2688,9 @@ fn value_inside(
     },
     Construct { named, value: payload } => {
       _ := type_term(mut t, frame: f, type_: e.type_ or e)!
+      if qualified(t, key: named) == "core:collections.DictOf" {
+        return dict_empty(mut t, f, type_: e.type_)
+      }
       member := t.members.get(key_text(named, table: t.index.table)) or {
         return unsupported(f"making a `{qualified(t, key: named)}`")
       }
@@ -3013,7 +3436,8 @@ fn changed_by(
     Call { target, arguments } => match target {
       Static { definition, .. } => {
         if is_push(t, key: definition) && arguments.len() == 2
-          || is_list_put(mut t, f, key: definition, arguments) {
+          || is_list_put(mut t, f, key: definition, arguments)
+          || dict_method(mut t, f, key: definition, arguments) == "insert" {
           note_changed(mut t, f, place: arguments[0].value, before, mut found)!
         }
         ()
@@ -3167,6 +3591,26 @@ fn effect_inside(
     },
     Call { target, arguments } => match target {
       Static { definition, .. } => {
+        if dict_method(mut t, f, key: definition, arguments) == "insert" {
+          domain := Applied {
+            function: Name("core:collections.Dict"),
+            arguments: dict_types(mut t, f, e: arguments[0].value)!,
+          }
+          term := dict_call(mut t, mut f, method: "insert", arguments)!
+          return match unmoved(arguments[0].value).form {
+            Local { binder } => Ok(
+              [
+                Entry {
+                  name: bound_name(frame: f, binder: binder.to_int()),
+                  domain,
+                  term,
+                  parts: None,
+                },
+              ],
+            ),
+            _ => unsupported("an insert into a dict that is no variable"),
+          }
+        }
         if is_list_put(mut t, f, key: definition, arguments) {
           listed := arguments[0].value.type_
           items := type_arguments(mut t, frame: f, type_: listed)!
@@ -3957,7 +4401,24 @@ fn entries_of(
               frame: f,
               type_: pattern.type_ or { given.type_ or given },
             )!
-            one := value(mut t, mut f, e: given)!
+            if pattern.type_ is Some(_) {
+              mut f.declared.insert(key: f.next - 1, value: domain)
+            }
+            one := match (domain, given.form) {
+              (Applied { function: Name(family), arguments }, Construct { named, .. }) => if family
+                == "core:collections.Dict"
+                && qualified(t, key: named) == "core:collections.DictOf" {
+                f.next += size(ExpressionNode(given)).to_int()
+                pair := tuple_info(mut t, count: 2)!
+                call(
+                  function: "empty",
+                  arguments: [Applied { function: Name(pair.name), arguments }],
+                )
+              } else {
+                value(mut t, mut f, e: given)!
+              },
+              _ => value(mut t, mut f, e: given)!,
+            }
             mut entries.push(Entry { name, domain, term: one, parts: None })
           },
           _ => {
@@ -6863,22 +7324,8 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
         mut plain.push((parameter, domain))
       }
       result_type := type_term(mut t, frame, type_: result)!
-      if opaque_owner is Some(owner) {
-        model := collection_model(
-          owner,
-          method: name_of(index: t.index, key),
-          parameters: plain,
-        ) or { return unsupported(f"the method `{name}` of a collection") }
-        mut t.taken.insert(key: text, value: [true for _ in binders])
-        library := with_definition(
-          library: t.library,
-          name: name_,
-          statement: for_all(binders: binders + plain, body: result_type),
-          value: function_of(binders: binders + plain, body: model),
-        )!
-        t.library = library
-        mut t.functions.insert(key: text, value: name_)
-        return name_
+      if opaque_owner is Some(_) {
+        return unsupported(f"the method `{name}` of a collection")
       }
       mut t.busy.push(text)
       frame.next = layout.body.to_int()
@@ -6940,22 +7387,6 @@ fn option_name(mut t: Translator) -> String ! ProofError {
     return unsupported("an option whose type is not made")
   }
   info.name
-}
-
-/// The body of a collection's method in the kernel's model, over its parameters: a dictionary is the function from each key to its value, if any. `None` for a method the model does not give.
-fn collection_model(
-  owner, method: String,
-  parameters: [](String, NamedTerm),
-) -> NamedTerm? {
-  if owner == "core:collections.Dict"
-    && method == "get"
-    && parameters.len() == 2 {
-    return Applied {
-      function: Name(parameters[0].0),
-      arguments: [Name(parameters[1].0)],
-    }
-  }
-  None
 }
 
 fn law_made(mut t: Translator, key: Id) -> Theorem ! ProofError {
