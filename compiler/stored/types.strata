@@ -40,7 +40,7 @@ use stored.index.{
 }
 use stored.layout.type_definition_parameters
 use stored.numbers.IntegerKind
-use bytes.sha256.sha256
+use bytes.word_hash.text_hash
 use syntax.bounds.{Bounds, both, bounds_of}
 
 /// A type without the refinements around it.
@@ -740,18 +740,12 @@ law slots_of_prefix_stay(kinds, more: []IntegerKind?, position: usize)
   holds pack_slots(kinds + more)[position] == pack_slots(kinds)[position]
 
 /// The id derived from a structural field's or a function type's parameter's
-/// name: the first 4 bytes of the name's SHA-256, the next 4 when those are
+/// name: the first 4 bytes of the name's word hash (`text_hash`), the next 4 when those are
 /// 0, with the top bit set, which no id drawn by counting has; in `STRUCTURAL_MODULE`.
 pub fn structural_id(_name: String) -> Id where it.module_id
   == STRUCTURAL_MODULE
   && it.id >= 2147483648 {
-  mut bytes: []u8 = []
-  mut index: usize = 0
-  while index < _name.byte_len() {
-    mut bytes.push(_name.byte_at(index))
-    index += 1
-  }
-  digest := sha256(bytes)
+  digest := text_hash(_name)
   first := four_bytes(digest, offset: 0)
   chosen := if first == 0 {
     four_bytes(digest, offset: 4)

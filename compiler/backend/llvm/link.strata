@@ -2,7 +2,8 @@
 
 use std.fs.Files
 use std.process.Process
-use bytes.sha256.{sha256, hexadecimal}
+use bytes.sha256.hexadecimal
+use bytes.word_hash.{bytes_hash, text_hash}
 
 /// The passes every build runs (SPEC.md 14.5, no `-O` levels): locals in registers (SROA, `mem2reg`), one peephole pass (`instcombine`), and inlining of functions under a size limit. Everything else LLVM could do is left to suggestions.
 fn always_on_passes() -> String {
@@ -408,10 +409,10 @@ fn runtime_object(
   cached := if folder == "" {
     output + ".runtime" + extension
   } else {
-    key := sha256(
+    key := bytes_hash(
       source + join(parts: [compiler] + arguments, separator: " ").bytes(),
     )
-    folder + "/" + hexadecimal(key.take(16)) + extension
+    folder + "/" + hexadecimal(key) + extension
   }
   if folder != "" && disk.exists(cached) {
     return Ok(cached)
@@ -422,7 +423,7 @@ fn runtime_object(
       Err(problem) => return Err("clang: " + problem.message),
     }
   }
-  partial := cached + "." + hexadecimal(sha256(output.bytes()).take(8))
+  partial := cached + "." + hexadecimal(text_hash(output).take(8))
   match process.run(
     program: compiler,
     arguments: arguments + ["-o", partial, runtime_path],

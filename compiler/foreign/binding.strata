@@ -2,7 +2,8 @@
 
 use std.fs.Files
 use std.process.{Process, program_identity}
-use bytes.sha256.{sha256, hexadecimal}
+use bytes.sha256.hexadecimal
+use bytes.word_hash.text_hash
 use storage.files.ForeignLibrary
 use foreign.c_header.{
   CConstant,
@@ -174,14 +175,14 @@ pub fn cached_binding(
     ""
   }
   stamp := hexadecimal(
-    sha256(
-      (library.header
+    text_hash(
+      library.header
         + "\n"
         + preprocessed.text
         + "\n"
         + c_bindings
         + "\n"
-        + f"{program_identity()}").bytes(),
+        + f"{program_identity()}",
     ),
   )
   stamp_path := place + "/stamp"
