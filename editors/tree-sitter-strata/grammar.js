@@ -2,39 +2,32 @@
  * @file Strata grammar for tree-sitter
  * @license MIT
  *
- * It follows Strata's own parser (`compiler/parse.strata`, read with
- * `strata --file compiler view parse`): the same precedence levels, the same
- * contextual words. Where Strata looks at the layout, the external scanner
- * (`src/scanner.c`) does:
- *
- * - a call's `(` is written against what it calls (`f(x)`; `f (x)` is no
- *   call), so a line starting with `(` begins a new statement;
- * - an index's `[`, a binary `-`, and a postfix `!` or `?` are on the line of
- *   what they follow.
+ * It follows SPEC.md sections 1, 2 and 8.4. Newlines are read as space; the
+ * layout rules that tell one statement from the next are the external
+ * scanner's (`src/scanner.c`): a call's `(`, an index's `[`, a postfix `!`
+ * or `?` touch what they follow, and a binary `-` is on its line.
  */
 
 /// <reference types="tree-sitter-cli/dsl" />
 // @ts-check
 
 const PREC = {
-  // `x -> body`, `return e`, `spawn e`: they take the whole expression
   lambda: -1,
-  implies: 1,
-  range: 2,
+  iff: 1,
+  implies: 2,
   or: 3,
   and: 4,
   compare: 5,
-  bitor: 7,
-  bitxor: 8,
-  bitand: 9,
-  shift: 10,
-  additive: 11,
-  multiplicative: 12,
-  unary: 13,
-  // `!`, `?`, `except`, `or { }` after a value
-  handler: 14,
-  // `await h`: the handlers after it are the result's
-  await: 15,
+  pipe: 6,
+  range: 7,
+  bit_or: 8,
+  bit_xor: 9,
+  bit_and: 10,
+  shift: 11,
+  additive: 12,
+  multiplicative: 13,
+  prefix: 14,
+  power: 15,
   postfix: 16,
 };
 
@@ -46,16 +39,16 @@ const commaSep1 = (rule) => seq(rule, repeat(seq(',', rule)), optional(','));
 
 /**
  * @param {RuleOrLiteral} rule
- * @param {RuleOrLiteral} sep
+ * @param {RuleOrLiteral} separator
  */
-const sep1 = (rule, sep) => seq(rule, repeat(seq(sep, rule)));
+const sep1 = (rule, separator) => seq(rule, repeat(seq(separator, rule)));
 
 module.exports = grammar({
   name: 'strata',
 
   word: ($) => $.identifier,
 
-  extras: ($) => [/\s/, $.comment, $.doc_comment],
+  extras: ($) => [/\s/, $.comment, $.doc_comment, $.module_doc],
 
   externals: ($) => [
     $._call_lparen,
@@ -63,565 +56,464 @@ module.exports = grammar({
     $._try_bang,
     $._try_question,
     $._binary_minus,
-    $._binary_less,
-    // never produced: tells the scanner it is called in error recovery
     $._error_sentinel,
   ],
 
-  supertypes: ($) => [$._declaration, $._expression, $._pattern, $._type],
+  supertypes: ($) => [$._definition, $._expression, $._type],
 
   conflicts: ($) => [
-    // `old e` in a contract, or `old` as a name (`old := …`, `for d in old {`)
-    [$._primary, $.old_expression],
-    [$._primary, $.select_arm],
-    [$._type_name, $.scoped_type_identifier],
-    [$.field_initializer, $._field_name],
-    [$._type, $.union_type],
-    [$._type, $.refined_type],
-    [$._primary, $.negative_integer],
-    [$.lambda_parameter, $.wildcard_pattern],
-    // `(a, b)`: a tuple, a lambda's parameters, or a pattern (`(a, b) := e`)
-    [$._primary, $.lambda_parameter],
+    [$.path_pattern, $.constructor_pattern],
+    [$.path_pattern],
+    [$.path_pattern, $.record_pattern],
+    [$.simplify_step],
+    [$._type_name, $.handler_expression, $._primary],
+    [$._type_name, $.handler_expression],
+    [$.touching_named_type, $.array_type_expression],
+    [$._element_type, $.refined_type],
+    [$.function_type_parameter, $.typed_pattern],
+    [$.function_type_parameter, $.lambda_parameter, $.typed_pattern],
+    [$.function_type_parameter, $.lambda_parameter, $._primary, $.typed_pattern],
+    [$.refined_type, $.typed_pattern],
+    [$.lambda_parameter, $.typed_pattern],
+    [$._pattern_one, $.typed_pattern],
+    [$.lambda_parameter, $._primary, $.typed_pattern],
+    [$.array_type_expression, $.rest_pattern],
+    [$._type_name, $.mutable_pattern],
+    [$._type_name, $._pattern_one],
+    [$._type_name, $.path_pattern, $.constructor_pattern, $.record_pattern],
+    [$._type_name, $._primary, $.mutable_pattern],
+    [$._type_name, $.lambda_parameter, $._primary, $.mutable_pattern],
+    [$._type_name, $.lambda_parameter, $._primary, $._pattern_one],
+    [$._type_name, $._primary, $._pattern_one],
+    [$._type_name, $.lambda_parameter],
+    [$._pattern_one, $.path_pattern, $.constructor_pattern, $.record_pattern],
+    [$._type_name, $.lambda_parameter, $._primary],
+    [$._type_name, $.record_pattern],
+    [$._type_name, $._primary, $.record_pattern],
+    [$._type_name, $._primary, $.path_pattern, $.constructor_pattern, $.record_pattern],
+    [$._type_name, $._primary, $.set_expression],
+    [$._type_name, $._primary, $.dict_expression],
+    [$._type_name, $.set_expression],
+    [$._type_name, $.dict_expression],
+    [$._type_name, $._primary],
+    [$.tuple_type, $.tuple_pattern],
+    [$.range_expression],
+    [$._primary, $.if_expression],
+    [$.field_declaration, $.typed_binding],
+    [$.record_type, $.record_pattern],
+    [$.named_result, $.function_type_parameter],
+    [$.block, $.proof_block],
+    [$.loop_clause],
+    [$.tuple_type, $.tuple_expression, $.tuple_pattern],
+    [$.record_type, $.block, $.record_pattern],
+    [$.function_type_parameter, $.lambda_parameter],
+    [$._function_signature],
+    [$.contract_clause],
+    [$._pattern_one, $.constructor_pattern],
+    [$._pattern_one, $.record_pattern],
+    [$._primary, $.rest_pattern],
+    [$.lambda_parameter, $._primary, $.mutable_pattern],
+    [$._primary, $.mutable_pattern],
+    [$.law_definition, $._primary],
+    [$.function_type_parameter, $.lambda_parameter, $._primary],
+    [$.function_type, $.lambda_parameters],
+    [$.tuple_type, $.tuple_expression],
+    [$.record_type, $.block],
+    [$.lambda_parameter, $._primary, $.spawn_option],
+    [$._literal, $.negative_number],
+    [$.lambda_parameter, $._primary, $._pattern_one],
+    [$._pattern_one, $.mutable_pattern],
+    [$._primary, $._pattern_one, $.mutable_pattern],
+    [$._primary, $.field_initializer, $.field_pattern],
+    [$.field_initializer, $.field_pattern],
+    [$.block, $.record_pattern],
+    [$.type_parameter, $._primary],
+    [$.parenthesized_type, $.function_type_parameter],
+    [$.tuple_type, $.function_type_parameter],
+    [$._primary, $.field_initializer],
     [$._primary, $._pattern_one],
-    [$._primary, $._pattern_one, $.lambda_parameter],
-    [$.unit, $.tuple_pattern],
-    [$.list_expression, $.list_pattern],
     [$._primary, $.constructor_pattern],
-    [$._primary, $.record_expression, $.constructor_pattern],
-    [$._primary, $.record_expression],
-    [$.scoped_type_identifier, $._primary],
-    [$.record_fields, $.record_pattern],
-    [$.field_declaration, $.field_type],
+    [$.tuple_expression, $.tuple_pattern],
+    [$.list_expression, $.list_pattern],
+    [$.lambda_parameter, $._primary],
+    [$.spawn_expression],
   ],
 
   rules: {
-    source_file: ($) => repeat($._declaration),
+    source_file: ($) => seq(repeat($.import), repeat($._definition)),
 
-    // ---------- declarations ----------
+    // Modules (2.2)
 
-    _declaration: ($) =>
-      choice(
-        $.use_declaration,
-        $.import_declaration,
-        $.type_declaration,
-        $.mock_declaration,
-        $.function_declaration,
-        $.lemma_declaration,
-        $.trait_declaration,
-        $.impl_declaration,
-        $.derive_declaration,
-        $.capability_declaration,
-        $.extern_declaration,
-        $.builtin_declaration,
-        $.test_declaration,
-      ),
-
-    visibility_modifier: (_) => 'pub',
-
-    // `use std.time`, `use std.time as t`
-    use_declaration: ($) =>
+    import: ($) =>
       seq(
-        optional($.visibility_modifier),
         'use',
-        field('path', $.module_path),
-        optional(seq('as', field('alias', $.identifier))),
-      ),
-
-    // `from std.time use Clock, Timer as T`
-    import_declaration: ($) =>
-      seq(
-        optional($.visibility_modifier),
-        'from',
-        field('path', $.module_path),
-        'use',
-        commaSep1($.import_item),
-      ),
-
-    import_item: ($) =>
-      seq(
-        field('name', $._name),
-        optional(seq('as', field('alias', $._name))),
-      ),
-
-    module_path: ($) => sep1($.identifier, '.'),
-
-    // `type Point = { x: Int, y: Int }`, `type Shape = | Circle(Float) | Dot`,
-    // `distinct type Port = Int where it > 0`, `type Moved(Int)`
-    type_declaration: ($) =>
-      seq(
-        optional($.visibility_modifier),
-        optional('distinct'),
-        'type',
-        field('name', $.type_identifier),
-        optional(field('type_parameters', $.type_parameters)),
+        field('path', $.identifier),
+        repeat(seq('.', field('path', $.identifier))),
         optional(
           choice(
-            seq(
-              '=',
-              field('body', choice($.record_body, $.union_body)),
-              optional($.refinement),
-            ),
-            field('payload', $.tuple_payload),
+            seq('as', field('alias', $.identifier)),
+            seq('.', '{', commaSep1($.imported_name), '}'),
           ),
         ),
       ),
 
-    // `mock MemFiles = { files: Dict[String, String] }`
-    mock_declaration: ($) =>
-      seq(
-        optional($.visibility_modifier),
-        'mock',
-        field('name', $.type_identifier),
-        optional(field('type_parameters', $.type_parameters)),
-        '=',
-        field('body', $.record_body),
-      ),
+    imported_name: ($) => seq($.identifier, optional(seq('as', field('alias', $.identifier)))),
 
-    union_body: ($) => seq(optional('|'), sep1($.variant, '|')),
+    module_path: ($) => prec.right(sep1($.identifier, '.')),
 
-    // `Circle(Float)`, `Square { side: Float }`, or a type: `Dot`, `List[Int]`
-    variant: ($) =>
+    // Definitions (2.3)
+
+    _definition: ($) =>
       choice(
-        seq(
-          field('name', $.type_identifier),
-          field('payload', choice($.tuple_payload, $.record_body)),
-        ),
-        field('type', $._type_plain),
+        $.function_definition,
+        $.type_definition,
+        $.contract_definition,
+        $.impl_definition,
+        $.test_definition,
+        $.example_definition,
+        $.extern_definition,
+        $.law_definition,
+        $.constant_definition,
+        $.global_definition,
+        $.derive_definition,
       ),
 
-    tuple_payload: ($) => seq('(', commaSep($._type), ')'),
+    visibility: (_) => 'pub',
 
-    record_body: ($) => seq('{', commaSep($.field_declaration), '}'),
+    derive_clause: ($) => seq('derive', commaSep1($._bound), 'for'),
 
-    field_declaration: ($) =>
+    derive_definition: ($) =>
       seq(
-        field('name', $._field_name),
-        ':',
-        field('type', $._type),
-        optional(seq('=', field('default', $._expression))),
+        optional($.visibility),
+        $.derive_clause,
+        choice($.type_definition, seq(field('type', $._type), optional($.derive_arms))),
       ),
 
-    refinement: ($) => seq('where', $._expression),
+    derive_arms: ($) => seq('{', commaSep($.match_arm), '}'),
 
-    // `fn area(s: Shape) -> Float requires … { … }`; a trait's method, or
-    // an `extern`/`builtin` one, has no body
-    function_declaration: ($) =>
+    constant_definition: ($) =>
       seq(
-        optional($.visibility_modifier),
-        optional(choice('comptime', 'derived')),
-        'fn',
-        $._function_signature,
-        optional($._function_body),
-      ),
-
-    // `lemma name(params) requires … ensures … { steps }`: a fact `verify`
-    // proves once, for proofs; with no body, proven from its `requires`
-    lemma_declaration: ($) =>
-      seq(
-        optional($.visibility_modifier),
-        'lemma',
-        $._function_signature,
-        optional(field('body', $.block)),
-      ),
-
-    // (`prec.right`: an `ensures` after a method without a body is the
-    // method's, as `strata` reads it)
-    _function_signature: ($) =>
-      prec.right(seq(
-        field('name', $.identifier),
-        optional(field('type_parameters', $.type_parameters)),
-        field('parameters', $.parameters),
-        optional(seq('->', field('return_type', choice($._type, $.named_results)))),
-        repeat($.contract),
-      )),
-
-    _function_body: ($) =>
-      choice(field('body', $.block), seq('=', field('body', $._expression))),
-
-    contract: ($) =>
-      choice(
-        'terminates',
-        'noalloc',
-        // an `extern c fn` run on a helper thread while its task waits
-        'blocking',
-        seq(optional('assumed'), 'requires', $._expression),
-        seq(optional('assumed'), 'ensures', $._expression),
-        seq('decreases', $._expression),
-      ),
-
-    // `-> (next: Queue, added: Int)`: the result's elements, named
-    named_results: ($) =>
-      seq('(', commaSep1($.named_result), ')'),
-
-    named_result: ($) =>
-      seq(field('name', $.identifier), ':', field('type', $._type)),
-
-    // `[T: Ord + Hash, U]`
-    type_parameters: ($) => seq('[', commaSep($.type_parameter), ']'),
-
-    type_parameter: ($) =>
-      seq(
-        field('name', $.type_identifier),
-        optional(seq(':', field('bounds', $.trait_bounds))),
-      ),
-
-    trait_bounds: ($) => sep1($._type_plain, '+'),
-
-    parameters: ($) => seq('(', commaSep($.parameter), ')'),
-
-    // `x: Int`, `mut s: State`, `comptime t: Type`, `self`
-    parameter: ($) =>
-      seq(
-        optional('comptime'),
-        optional('mut'),
-        choice(
-          seq(
-            field('name', choice($.identifier, $.self)),
-            ':',
-            field('type', $._type),
-          ),
-          field('name', $.self),
-        ),
-      ),
-
-    self: (_) => 'self',
-
-    // `trait Show { fn show(self) -> String }`, `capability trait Db { … }`,
-    // `shared trait Queue { … }`, `derivable(Record) trait Json requires … { … }`
-    trait_declaration: ($) =>
-      seq(
-        optional($.visibility_modifier),
-        optional(
-          choice(
-            'capability',
-            'shared',
-            seq('derivable', '(', field('kind', $._type), ')'),
-          ),
-        ),
-        'trait',
-        field('name', $.type_identifier),
-        optional(field('type_parameters', $.type_parameters)),
-        optional(seq(':', field('supertraits', $.trait_bounds))),
-        repeat(seq('requires', $._expression)),
-        field('body', $.trait_body),
-      ),
-
-    trait_body: ($) =>
-      seq(
-        '{',
-        repeat(
-          choice(
-            $.model_declaration,
-            $.trait_invariant,
-            $.trait_ensures,
-            $.function_declaration,
-            $.law_declaration,
-          ),
-        ),
-        '}',
-      ),
-
-    // `model orders: Dict[Id, Order]`: a trait's abstract state
-    model_declaration: ($) =>
-      seq('model', field('name', $.identifier), ':', field('type', $._type)),
-
-    // `invariant self.count >= 0`, `ensures self.count >= old self.count - 1`
-    // in a trait: what every method keeps, what every `mut self` one ensures
-    trait_invariant: ($) => seq(optional('assumed'), 'invariant', $._expression),
-    trait_ensures: ($) => seq(optional('assumed'), 'ensures', $._expression),
-
-    // `model orders = self.all` in an `impl`
-    model_definition: ($) =>
-      seq('model', field('name', $.identifier), '=', field('value', $._expression)),
-
-    // `law reflexive(a: Self): a == a`, or a block of calls ending in what
-    // must hold: `law once(q: Self) { mut r := q … }`
-    law_declaration: ($) =>
-      seq(
-        'law',
-        field('name', $.identifier),
-        field('parameters', $.parameters),
-        choice(seq(':', field('body', $._expression)), field('body', $.block)),
-      ),
-
-    // `impl Show for Point { … }`, `impl Point { … }`, `impl[T] Show for List[T]`
-    impl_declaration: ($) =>
-      seq(
-        optional($.visibility_modifier),
-        'impl',
-        optional(field('type_parameters', $.type_parameters)),
-        field('trait', $._type_plain),
-        optional(seq('for', field('type', $._type_plain))),
-        field('body', $.impl_body),
-      ),
-
-    // `derive Json for Point`, `derive Json, Toml for Point`, with `{ … }`
-    // for clauses (`key code`) and methods written by hand; `derive C for
-    // greet` (a function), `derive C, Python for module`; or written on the
-    // declaration it is for: `derive C, Python for` then `fn greet(…) …`
-    derive_declaration: ($) =>
-      seq(
-        optional($.visibility_modifier),
-        'derive',
-        optional(field('type_parameters', $.type_parameters)),
-        field('trait', $._type_plain),
-        repeat(seq(',', field('trait', $._type_plain))),
-        'for',
-        choice(
-          field('declaration', choice($.function_declaration, $.type_declaration)),
-          seq(
-            field('type', $._type_plain),
-            optional(field('body', $.derive_body)),
-          ),
-        ),
-      ),
-
-    // a derive's block: clauses (`key code`, `key (shelf, slot)`) and
-    // methods written by hand
-    derive_body: ($) =>
-      seq(
-        '{',
-        repeat(choice($.derive_clause, $.model_definition, $.function_declaration)),
-        '}',
-      ),
-
-    derive_clause: ($) =>
-      seq(
-        field('name', $.identifier),
-        choice(
-          field('value', $.identifier),
-          seq('(', field('value', $.identifier), repeat(seq(',', field('value', $.identifier))), ')'),
-        ),
-      ),
-
-    impl_body: ($) =>
-      seq('{', repeat(choice($.model_definition, $.function_declaration)), '}'),
-
-    // `capability Sqlite { fn open(…) … }`
-    capability_declaration: ($) =>
-      seq(
-        optional($.visibility_modifier),
-        'capability',
-        field('name', $.type_identifier),
-        field('body', $.impl_body),
-      ),
-
-    // `extern c fn strlen(s: Ptr) -> Int`, `extern c type File`
-    extern_declaration: ($) =>
-      seq(
-        optional($.visibility_modifier),
-        'extern',
-        field('language', $.identifier),
-        // `extern python "text_utils" fn …`: the module it comes from
-        optional(field('module', $.string)),
-        choice(
-          seq('fn', $._function_signature),
-          seq('type', field('name', $.type_identifier)),
-        ),
-      ),
-
-    // `builtin fn len[A](xs: List[A]) -> Int`, `builtin type List[T]`,
-    // `builtin static allocator: 512`, `builtin thread static calls: 64`
-    builtin_declaration: ($) =>
-      seq(
-        optional($.visibility_modifier),
-        'builtin',
-        choice(
-          seq('fn', $._function_signature),
-          seq(
-            'type',
-            field('name', $.type_identifier),
-            optional(field('type_parameters', $.type_parameters)),
-          ),
-          seq(
-            optional('thread'),
-            'static',
-            field('name', $.identifier),
-            ':',
-            field('size', $.integer),
-          ),
-        ),
-      ),
-
-    // `test "adds" { assert 1 + 1 == 2 }`, `test "reads" (mut files: Files) { … }`
-    test_declaration: ($) =>
-      seq(
-        'test',
-        field('name', $.string),
-        optional(field('parameters', $.parameters)),
-        field('body', $.block),
-      ),
-
-    // ---------- types ----------
-
-    _type: ($) => choice($.union_type, $.refined_type, $._type_plain),
-
-    union_type: ($) =>
-      prec.left(seq($._type_plain, repeat1(seq('|', $._type_plain)))),
-
-    // `Int where it > 0`
-    refined_type: ($) =>
-      seq(
-        field('base', choice($.union_type, $._type_plain)),
-        'where',
-        field('predicate', $._expression),
-      ),
-
-    _type_plain: ($) =>
-      choice(
-        $.generic_type,
-        $._type_name,
-        $.function_type,
-        $.tuple_type,
-        $.record_type,
-      ),
-
-    // `{ id: Int, total: Cents }` (an anonymous record's type) and
-    // `{ id: Int, .. }` (any record with at least these fields)
-    // (`type R = { … }` is a record's body, not an alias of one)
-    record_type: ($) =>
-      prec.dynamic(
-        -3,
-        seq(
-          '{',
-          $.field_type,
-          repeat(seq(',', $.field_type)),
-          optional(seq(',', optional(alias('..', $.rest)))),
-          '}',
-        ),
-      ),
-
-    field_type: ($) =>
-      seq(field('name', $._field_name), ':', field('type', $._type)),
-
-    _type_name: ($) =>
-      choice($.type_identifier, $.scoped_type_identifier, $.identifier),
-
-    // `geo.Circle`, `f.type`
-    scoped_type_identifier: ($) =>
-      prec.left(
-        seq(
-          field('path', choice($.identifier, $.scoped_type_identifier)),
-          '.',
-          field('name', choice($.type_identifier, $.identifier, alias('type', $.identifier))),
-        ),
-      ),
-
-    generic_type: ($) =>
-      prec(1, seq(field('name', $._type_name), field('arguments', $.type_arguments))),
-
-    type_arguments: ($) => seq('[', commaSep($._type), ']'),
-
-    // `(Int, String) -> Bool`
-    function_type: ($) =>
-      prec.right(
-        seq(
-          field('parameters', $.tuple_type),
-          '->',
-          field('return_type', $._type),
-        ),
-      ),
-
-    // `()`, `(A, B)`, `(A)`
-    tuple_type: ($) => seq('(', commaSep($._type), ')'),
-
-    // ---------- statements ----------
-
-    block: ($) => seq('{', repeat(choice($._statement, ';')), '}'),
-
-    _statement: ($) =>
-      choice(
-        $.let_declaration,
-        $.variable_declaration,
-        $.binding,
-        $.assignment,
-        $.assert_statement,
-        $.calc_statement,
-        $.loop_statement,
-        $.while_statement,
-        $.for_statement,
-        $.comptime_for_statement,
-        $.break_statement,
-        $.continue_statement,
-        $._expression,
-      ),
-
-    // `let p: Point = e`
-    let_declaration: ($) =>
-      seq(
+        optional($.visibility),
         'let',
-        field('pattern', $._pattern),
+        field('name', $.identifier),
         ':',
         field('type', $._type),
         '=',
         field('value', $._expression),
       ),
 
-    // `mut x := e`, `mut x: T = e`
-    variable_declaration: ($) =>
+    global_definition: ($) =>
       seq(
-        'mut',
+        optional($.visibility),
+        'global',
+        optional('mut'),
         field('name', $.identifier),
-        choice(
-          seq(':=', field('value', $._expression)),
-          seq(':', field('type', $._type), '=', field('value', $._expression)),
+        ':',
+        field('type', $._type),
+        optional(seq('=', field('value', $._expression))),
+      ),
+
+    function_definition: ($) =>
+      seq(optional($.visibility), $._function_signature, field('body', $.block)),
+
+    method_declaration: ($) => seq(optional($.visibility), $._function_signature),
+
+    _function_signature: ($) =>
+      seq(
+        'fn',
+        field('name', $.identifier),
+        optional($.type_parameters),
+        $.parameters,
+        optional(seq('->', field('result', choice($._type, $.named_results)))),
+        repeat($.contract_clause),
+      ),
+
+    named_results: ($) =>
+      seq('(', $.named_result, repeat1(seq(',', $.named_result)), optional(','), ')'),
+
+    named_result: ($) => seq(field('name', $.identifier), ':', field('type', $._type)),
+
+    contract_clause: ($) =>
+      choice(
+        seq(optional('assumed'), choice('requires', 'ensures'), $._expression),
+        seq('decreases', commaSep1($._expression)),
+      ),
+
+    type_parameters: ($) => seq(choice('[', $._index_lbracket), commaSep1($.type_parameter), ']'),
+
+    type_parameter: ($) =>
+      seq(
+        field('name', $.identifier),
+        optional(seq(':', sep1($._type, '+'))),
+        optional(seq('=', field('default', $._type))),
+      ),
+
+    _bound: ($) => prec.left(sep1(choice($.named_type, seq('(', $._type, ')')), '|')),
+
+    parameters: ($) => seq('(', commaSep($.parameter), ')'),
+
+    parameter: ($) =>
+      choice(
+        seq(optional('mut'), $.self),
+        seq(
+          optional(choice('mut', 'cap')),
+          sep1(field('name', $.identifier), ','),
+          ':',
+          field('type', $._type),
+          optional(seq('=', field('default', $._expression))),
         ),
       ),
 
-    // `x := e`, `(a, b) := e`
-    binding: ($) =>
-      seq(field('pattern', $._pattern), ':=', field('value', $._expression)),
+    self: (_) => 'self',
 
-    // `x = e`, `o.total += n`
-    assignment: ($) =>
+    type_definition: ($) =>
       seq(
-        field('left', $._expression),
-        field('operator', choice('=', '+=', '-=', '*=', '/=', '%=')),
-        field('right', $._expression),
+        optional($.visibility),
+        optional('distinct'),
+        'type',
+        field('name', $.identifier),
+        optional($.type_parameters),
+        '=',
+        field('value', choice($.sum_definition, prec.dynamic(1, $._type), $._expression)),
       ),
 
-    // `assert e`, `assert e by lemma(args)`, `assert e by { steps }`
-    assert_statement: ($) =>
-      prec.right(seq(
-        'assert',
-        field('condition', $._expression),
-        optional(seq('by', field('proof', choice(prec(1, $.block), $._expression)))),
-      )),
+    sum_definition: ($) =>
+      prec.right(
+        seq(repeat1($.member), optional(seq('with', field('shared', $.record_type)))),
+      ),
 
-    // `calc { a == b; _ <= c }`: each step proven alone
-    calc_statement: ($) =>
-      seq('calc', '{', repeat(choice(field('step', choice($._expression, $.calc_step)), ';')), '}'),
+    member: ($) =>
+      prec.right(
+        seq(
+          '|',
+          field('name', $.identifier),
+          optional(choice(seq($._call_lparen, commaSep($._type), ')'), seq('(', commaSep($._type), ')'), $.record_type)),
+        ),
+      ),
 
-    // `_ <= c`: a step after the first, `_` the step before's right side
-    calc_step: ($) =>
-      prec.right(seq(
-        '_',
-        field('operator', choice('==', '!=', '<', '<=', '>', '>=', '==>')),
-        field('right', $._expression),
-      )),
+    contract_definition: ($) =>
+      seq(
+        optional($.visibility),
+        'contract',
+        field('name', $.identifier),
+        optional($.type_parameters),
+        optional(seq(':', sep1($._bound, '+'))),
+        field('body', $.contract_body),
+      ),
 
-    break_statement: (_) => 'break',
+    contract_body: ($) =>
+      seq(
+        '{',
+        repeat(
+          choice(
+            $.function_definition,
+            $.method_declaration,
+            $.ghost_declaration,
+            $.contract_ensures,
+            $.law_definition,
+          ),
+        ),
+        '}',
+      ),
 
-    continue_statement: (_) => 'continue',
+    ghost_declaration: ($) =>
+      seq('ghost', field('name', $.identifier), ':', field('type', $._type)),
 
-    // `assumed invariant e`: trusted (proven by verify or assumed), never checked at run time
-    invariant: ($) => seq(optional('assumed'), 'invariant', $._expression),
+    contract_ensures: ($) => seq(optional('assumed'), 'ensures', $._expression),
 
-    // `decreases n - i`, `decreases (a, b)`: why a loop ends
-    decreases: ($) => seq('decreases', $._expression),
+    impl_definition: ($) =>
+      prec.right(
+        seq(
+          optional($.visibility),
+          optional('derived'),
+          'impl',
+          optional($.type_parameters),
+          optional(seq(field('contract', $._type), 'for')),
+          field('type', $._type),
+          optional(field('body', $.impl_body)),
+        ),
+      ),
 
-    _loop_clause: ($) => choice($.invariant, $.decreases),
+    impl_body: ($) =>
+      seq(
+        '{',
+        repeat(choice($.function_definition, $.method_declaration, $.ghost_definition, $.law_proof)),
+        '}',
+      ),
 
-    loop_statement: ($) =>
-      seq('loop', repeat($._loop_clause), field('body', $.block)),
+    ghost_definition: ($) =>
+      seq('ghost', field('name', $.identifier), '=', field('value', $._expression)),
+
+    law_proof: ($) => seq('law', field('name', $.identifier), 'by', $.proof),
+
+    law_definition: ($) =>
+      seq(
+        optional($.visibility),
+        'law',
+        field('name', $.identifier),
+        optional($.type_parameters),
+        $.parameters,
+        optional(seq('requires', $._expression)),
+        'holds',
+        field('statement', choice(prec(1, $.block), $._expression)),
+        optional(seq('by', $.proof)),
+      ),
+
+    test_definition: ($) =>
+      seq(optional('integration'), 'test', field('name', $.identifier), optional($.parameters), field('body', $.block)),
+
+    example_definition: ($) =>
+      seq(
+        'example',
+        optional(seq('for', field('target', $.module_path), ':')),
+        optional(seq('with', choice('(', $._call_lparen), commaSep($.parameter), ')')),
+        field('call', $._expression),
+        '=>',
+        optional('prints'),
+        field('result', $._expression),
+      ),
+
+    extern_definition: ($) =>
+      seq(
+        optional($.visibility),
+        'extern',
+        $.identifier,
+        optional($.string),
+        optional('blocking'),
+        optional('pure'),
+        'fn',
+        field('name', $.identifier),
+        $.parameters,
+        optional(seq('->', field('result', $._type))),
+        repeat($.contract_clause),
+      ),
+
+    // Types (2.4)
+
+    _type: ($) =>
+      choice(
+        $.error_type,
+        $.sum_type,
+        $.list_type,
+        $.array_type,
+        $.option_type,
+        $.named_type,
+        $.tuple_type,
+        $.record_type,
+        $.function_type,
+        $.refined_type,
+        $.parenthesized_type,
+      ),
+
+    error_type: ($) => prec.right(1, seq($._type, '!', $._type)),
+
+    sum_type: ($) => prec.left(2, seq($._type, '|', $._type)),
+
+    list_type: ($) => prec(3, seq(choice('[', $._index_lbracket), ']', $._element_type)),
+
+    _element_type: ($) => choice($._type, alias($.touching_named_type, $.named_type)),
+
+    touching_named_type: ($) =>
+      prec.right(
+        seq(
+          alias($._touching_word, $.identifier),
+          repeat(seq('.', $._type_name)),
+          optional($.type_arguments),
+        ),
+      ),
+
+    array_type: ($) => prec(3, seq(choice('[', $._index_lbracket), choice('..', $._expression), ']', $._element_type)),
+
+    option_type: ($) => prec(4, seq($._type, choice(token.immediate('?'), $._try_question))),
+
+    refined_type: ($) => prec.right(0, seq($._type, 'where', $._expression)),
+
+    named_type: ($) =>
+      prec.right(
+        seq(
+          sep1($._type_name, '.'),
+          optional($.type_arguments),
+        ),
+      ),
+
+    _type_name: ($) => choice($.identifier, alias(choice('Dict', 'Set'), $.identifier)),
+
+    type_arguments: ($) =>
+      seq(choice($._index_lbracket, token.immediate('[')), commaSep1(choice($._type, $._expression)), ']'),
+
+    tuple_type: ($) => choice(seq('(', ')'), seq('(', $._type, repeat1(seq(',', $._type)), optional(','), ')')),
+
+    parenthesized_type: ($) => seq('(', $._type, ')'),
+
+    record_type: ($) =>
+      seq('{', commaSep(choice($.field_declaration, '..')), '}'),
+
+    field_declaration: ($) =>
+      seq(
+        optional($.visibility),
+        field('name', $.identifier),
+        ':',
+        field('type', $._type),
+        optional(seq('=', field('default', $._expression))),
+      ),
+
+    function_type: ($) =>
+      prec.right(
+        seq('(', commaSep($.function_type_parameter), ')', '->', field('result', $._type)),
+      ),
+
+    function_type_parameter: ($) =>
+      seq(optional(choice('mut', 'cap')), optional(seq($.identifier, ':')), $._type),
+
+    // Statements (2.8)
+
+    block: ($) => seq('{', repeat($._statement), '}'),
+
+    _statement: ($) =>
+      choice(
+        $.binding,
+        $.typed_binding,
+        $.assignment,
+        $.while_statement,
+        $.for_statement,
+        $.loop_statement,
+        $.defer_statement,
+        $.assert_statement,
+        $.debug_statement,
+        $.proof_step,
+        $._expression,
+      ),
+
+    binding: ($) =>
+      seq(optional('mut'), field('pattern', $._pattern), ':=', field('value', $._expression)),
+
+    typed_binding: ($) =>
+      seq(
+        optional('mut'),
+        field('name', $.identifier),
+        ':',
+        field('type', $._type),
+        '=',
+        field('value', $._expression),
+      ),
+
+    assignment: ($) =>
+      prec.right(
+        seq(
+          field('place', $._expression),
+          choice('=', '+=', '-=', '*=', '/=', '%='),
+          field('value', $._expression),
+        ),
+      ),
+
+    loop_clause: ($) =>
+      choice(
+        seq(optional('assumed'), 'invariant', $._expression),
+        seq('decreases', commaSep1($._expression)),
+      ),
 
     while_statement: ($) =>
-      seq(
-        'while',
-        field('condition', $._expression),
-        repeat($._loop_clause),
-        field('body', $.block),
-      ),
+      seq('while', field('condition', $._expression), repeat($.loop_clause), field('body', $.block)),
 
     for_statement: ($) =>
       seq(
@@ -629,149 +521,139 @@ module.exports = grammar({
         field('pattern', $._pattern),
         'in',
         field('iterable', $._expression),
-        repeat($._loop_clause),
+        repeat($.loop_clause),
         field('body', $.block),
       ),
 
-    comptime_for_statement: ($) =>
-      seq(
-        'comptime',
-        'for',
-        field('pattern', $._pattern),
-        'in',
-        field('iterable', $._expression),
-        field('body', $.block),
+    loop_statement: ($) => seq('loop', field('body', $.block)),
+
+    defer_statement: ($) => seq('defer', $._expression),
+
+    assert_statement: ($) =>
+      prec.right(seq('assert', $._expression, optional(seq('by', $.proof)))),
+
+    debug_statement: ($) => seq('dbg', $._expression),
+
+    // Proofs (8.4)
+
+    proof: ($) => prec.right(choice($.proof_block, $.proof_step, $._expression)),
+
+    proof_block: ($) => prec(1, seq('{', repeat(choice($._statement, $.proof_if)), '}')),
+
+    proof_if: ($) =>
+      prec.right(seq('if', $._expression, $.proof, 'else', $.proof)),
+
+    proof_step: ($) =>
+      prec.right(
+        choice(
+          $.simplify_step,
+          seq('unfold', sep1(seq($.identifier, repeat(seq('.', $.identifier))), ',')),
+          seq('witness', $._expression),
+          seq('assume', optional($._expression)),
+          seq('lemma', field('name', $.identifier), ':', $._expression, 'by', $.proof),
+          seq('calc', '{', repeat($.calc_step), '}'),
+          'arithmetic',
+          'nonlinear',
+          'bits',
+          'compute',
+          'auto',
+        ),
       ),
 
-    // ---------- expressions ----------
+    simplify_step: ($) =>
+      seq('simplify', optional('once'), optional(seq('by', sep1($._expression, ',')))),
+
+    calc_step: ($) =>
+      prec.right(
+        seq(
+          optional(choice('==', '<', '<=', '>', '>=')),
+          $._expression,
+          optional(seq('by', $.proof)),
+        ),
+      ),
+
+    // Expressions (2.5)
 
     _expression: ($) =>
       choice(
         $.binary_expression,
-        $.unary_expression,
+        $.comparison_expression,
         $.range_expression,
-        $.is_expression,
+        $.prefix_expression,
         $.lambda_expression,
-        $.return_expression,
-        $.spawn_expression,
-        $.await_expression,
-        $.comptime_expression,
-        $.old_expression,
-        $.mut_expression,
-        $.try_expression,
-        $.except_expression,
-        $.or_expression,
+        $.is_expression,
+        $._postfix,
+      ),
+
+    _postfix: ($) =>
+      choice(
         $.call_expression,
-        $.field_expression,
         $.index_expression,
+        $.field_expression,
+        $.try_expression,
+        $.handler_expression,
         $._primary,
       ),
 
-    _primary: ($) =>
-      choice(
-        $.identifier,
-        // `old` is a keyword only before an expression (`old e` in an
-        // `ensures`); elsewhere it is an ordinary name (`old := …`)
-        prec(PREC.unary, alias('old', $.identifier)),
-        // `select` and `race` are keywords only before `{` (`select(…)` is
-        // std.web's element)
-        alias('select', $.identifier),
-        alias('race', $.identifier),
-        $.type_identifier,
-        $.integer,
-        $.float,
-        $.string,
-        $.f_string,
-        $.hole,
-        $.boolean,
-        $.unit,
-        $.parenthesized_expression,
-        $.tuple_expression,
-        $.list_expression,
-        $.list_comprehension,
-        $.dict_expression,
-        $.set_expression,
-        $.record_expression,
-        $.anonymous_record,
-        $.block,
-        $.if_expression,
-        $.match_expression,
-        $.select_expression,
-        $.scope_expression,
-        $.mock_expression,
-        $.markup_element,
-        $.markup_fragment,
-      ),
-
     binary_expression: ($) => {
-      /** @type {[number, RuleOrLiteral][]} */
+      /** @type {[number, RuleOrLiteral, (r: RuleOrLiteral) => RuleOrLiteral][]} */
       const table = [
-        [PREC.or, '||'],
-        [PREC.and, '&&'],
-        [PREC.compare, choice('==', '!=', alias($._binary_less, '<'), '<=', '>', '>=')],
-        [PREC.bitor, '|'],
-        [PREC.bitxor, '^'],
-        [PREC.bitand, '&'],
-        [PREC.shift, choice('<<', '>>')],
-        [PREC.additive, choice('+', alias($._binary_minus, '-'))],
-        [PREC.multiplicative, choice('*', '/', '%')],
+        [PREC.iff, '<=>', prec.left],
+        [PREC.implies, '==>', prec.right],
+        [PREC.or, '||', prec.left],
+        [PREC.and, '&&', prec.left],
+        [PREC.pipe, '|>', prec.left],
+        [PREC.bit_or, '|', prec.left],
+        [PREC.bit_xor, '^', prec.left],
+        [PREC.bit_and, '&', prec.left],
+        [PREC.shift, choice('<<', '>>'), prec.left],
+        [PREC.additive, choice('+', $._binary_minus), prec.left],
+        [PREC.multiplicative, choice('*', '/', '%'), prec.left],
+        [PREC.power, '**', prec.right],
       ];
       return choice(
-        ...table.map(([p, op]) =>
-          prec.left(
-            p,
+        ...table.map(([precedence, operator, associate]) =>
+          // @ts-ignore
+          associate(
+            precedence,
             seq(
               field('left', $._expression),
-              field('operator', op),
+              field('operator', operator),
               field('right', $._expression),
             ),
-          ),
-        ),
-        // `a ==> b`
-        prec.right(
-          PREC.implies,
-          seq(
-            field('left', $._expression),
-            field('operator', '==>'),
-            field('right', $._expression),
           ),
         ),
       );
     },
 
-    unary_expression: ($) =>
-      prec(
-        PREC.unary,
-        seq(field('operator', choice('-', '!', '!!')), field('operand', $._expression)),
-      ),
-
-    // `0..n`, `1..=n`
-    range_expression: ($) =>
+    comparison_expression: ($) =>
       prec.left(
-        PREC.range,
+        PREC.compare,
         seq(
-          field('start', $._expression),
-          field('operator', choice('..', '..=')),
-          field('end', $._expression),
+          field('left', $._expression),
+          field('operator', choice('==', '!=', '<', '<=', '>', '>=')),
+          field('right', $._expression),
         ),
       ),
 
-    // `s is Circle`
     is_expression: ($) =>
-      prec.left(
-        PREC.compare,
-        seq(field('value', $._expression), 'is', field('variant', $._type_name)),
+      prec.left(PREC.compare, seq($._expression, 'is', $._pattern)),
+
+    range_expression: ($) =>
+      choice(
+        prec.left(PREC.range, seq($._expression, choice('..', '..='), $._expression)),
+        prec.left(PREC.range, seq(choice('..', '..='), $._expression)),
+        prec.left(PREC.range - 1, seq($._expression, '..')),
       ),
 
-    // `x -> x + 1`, `(a, b: Int) -> a + b`, `() -> 0`
+    prefix_expression: ($) =>
+      prec(PREC.prefix, seq(choice('-', '!', 'mut', 'move'), $._expression)),
+
     lambda_expression: ($) =>
       prec.right(
         PREC.lambda,
         seq(
-          field(
-            'parameters',
-            choice($.identifier, alias('_', $.identifier), $.lambda_parameters),
-          ),
+          field('parameters', choice($.identifier, $.lambda_parameters)),
           '->',
           field('body', $._expression),
         ),
@@ -780,220 +662,159 @@ module.exports = grammar({
     lambda_parameters: ($) => seq('(', commaSep($.lambda_parameter), ')'),
 
     lambda_parameter: ($) =>
-      seq(
-        field('name', choice($.identifier, alias('_', $.identifier))),
-        optional(seq(':', field('type', $._type))),
-      ),
-
-    return_expression: ($) =>
-      prec.right(PREC.lambda, seq('return', optional($._expression))),
-
-    // `spawn work(x)`, `supervised spawn work(x)`
-    spawn_expression: ($) =>
-      prec.right(
-        PREC.lambda,
-        seq(choice('spawn', $.supervised_spawn), $._expression),
-      ),
-
-    await_expression: ($) => prec(PREC.await, seq('await', $._expression)),
-
-    comptime_expression: ($) =>
-      prec(PREC.unary, seq('comptime', $._expression)),
-
-    // `old len(xs)`: in an `ensures`, the value where the function started
-    old_expression: ($) =>
-      prec.dynamic(-1, prec(PREC.unary, seq('old', $._expression))),
-
-    // `f(mut x)`, `mut q.claim(2)`
-    mut_expression: ($) => prec(PREC.unary, seq('mut', $._expression)),
-
-    // `read(path)!`, `get(xs, 0)?`
-    try_expression: ($) =>
-      prec(
-        PREC.handler,
-        seq(
-          field('value', $._expression),
-          field('operator', choice(alias($._try_bang, '!'), alias($._try_question, '?'))),
-        ),
-      ),
-
-    // `read(path) except e { … }`, `read(path) except { … }`,
-    // `read(path) except 0`, `read(path) except return`
-    except_expression: ($) =>
-      prec.left(
-        PREC.handler,
-        seq(
-          field('value', $._expression),
-          'except',
-          choice(
-            seq(field('error', $.identifier), field('handler', $.block)),
-            field('jump', choice('break', 'continue', 'return')),
-            field('handler', $._expression),
-          ),
-        ),
-      ),
-
-    // `get(xs, 0) or { 0 }`, `get(xs, 0) or 0`, `get(xs, 0) or continue`
-    or_expression: ($) =>
-      prec.left(
-        PREC.handler,
-        seq(
-          field('value', $._expression),
-          'or',
-          choice(
-            field('jump', choice('break', 'continue', 'return')),
-            field('handler', $._expression),
-          ),
-        ),
-      ),
+      seq(optional(choice('mut', 'cap')), $.identifier, optional(seq(':', $._type))),
 
     call_expression: ($) =>
-      prec(
-        PREC.postfix,
-        seq(field('function', $._expression), field('arguments', $.arguments)),
-      ),
+      prec(PREC.postfix, seq(field('function', $._postfix), $.arguments)),
 
-    arguments: ($) =>
-      seq(alias($._call_lparen, '('), commaSep($._expression), ')'),
+    arguments: ($) => seq($._call_lparen, commaSep($.argument), ')'),
 
-    // `p.x`, `pair.0`, `f.type`, `shop.Pending`
-    field_expression: ($) =>
-      prec(
-        PREC.postfix,
+    argument: ($) =>
+      choice(
         seq(
-          field('value', $._expression),
-          '.',
-          field(
-            'field',
-            choice(
-              alias($.identifier, $.field_identifier),
-              $.type_identifier,
-              alias($.integer, $.field_identifier),
-              alias('type', $.field_identifier),
-            ),
-          ),
+          optional(seq(field('name', $.identifier), ':')),
+          optional(choice('mut', 'cap', 'move')),
+          $._expression,
         ),
+        seq('...', $._expression),
       ),
 
-    // `xs[i]`, `xs[a..b]`, `xs[..n]`, `xs[a..]`
     index_expression: ($) =>
       prec(
         PREC.postfix,
+        seq($._postfix, $._index_lbracket, commaSep1(choice($._expression, $.list_type, $.array_type, $.option_type)), ']'),
+      ),
+
+    field_expression: ($) =>
+      prec(
+        PREC.postfix,
+        seq(field('value', $._postfix), '.', field('field', choice($.identifier, $.integer))),
+      ),
+
+    try_expression: ($) =>
+      prec(PREC.postfix, seq($._postfix, choice($._try_bang, $._try_question))),
+
+    handler_expression: ($) =>
+      prec.right(
+        PREC.postfix,
         seq(
-          field('value', $._expression),
-          alias($._index_lbracket, '['),
-          field('index', choice($._expression, $.slice)),
-          ']',
+          field('value', $._postfix),
+          choice('except', 'or'),
+          field(
+            'handler',
+            choice(
+              $.block,
+              $.handler_arms,
+              prec.dynamic(1, prec(0, seq(field('binding', $.identifier), $.block))),
+              $._postfix,
+              seq('-', $._number),
+              'break',
+              'continue',
+              'return',
+            ),
+          ),
         ),
       ),
 
-    slice: ($) =>
+    handler_arms: ($) => prec(2, seq('{', commaSep1($.handler_arm), '}')),
+
+    handler_arm: ($) => seq($._pattern, '=>', $._expression),
+
+    _primary: ($) =>
       choice(
-        seq(choice('..', '..='), optional($._expression)),
-        seq($._expression, '..'),
+        $._literal,
+        $.identifier,
+        $.self,
+        $.self_type,
+        $.it,
+        $.hole,
+        $.wildcard,
+        $.parenthesized_expression,
+        $.typed_expression,
+        $.tuple_expression,
+        $.list_expression,
+        $.list_comprehension,
+        $.record_expression,
+        $.dict_expression,
+        $.set_expression,
+        $.block,
+        $.if_expression,
+        $.match_expression,
+        $.return_expression,
+        $.break_expression,
+        'continue',
+        $.old_expression,
+        $.await_expression,
+        $.where_expression,
+        $.spawn_expression,
+        $.scope_expression,
+        $.select_expression,
+        $.race_expression,
+        $.arena_expression,
+        $.frozen_expression,
+        $.mock_expression,
+        $.array_type_expression,
+        alias(choice('Dict', 'Set'), $.identifier),
       ),
 
-    unit: (_) => seq('(', ')'),
+    array_type_expression: ($) =>
+      seq(
+        '[',
+        optional(choice('..', $._expression)),
+        ']',
+        alias($._touching_word, $.identifier),
+      ),
+
+    _touching_word: (_) => token.immediate(/[A-Za-z_][A-Za-z0-9_]*/),
+
+    self_type: (_) => 'Self',
+    it: (_) => 'it',
+    wildcard: (_) => '_',
+
+    _literal: ($) => choice($._number, $.string, $.raw_string, $.f_string, $.boolean),
+
+    _number: ($) => choice($.integer, $.decimal),
 
     parenthesized_expression: ($) => seq('(', $._expression, ')'),
 
+    typed_expression: ($) => seq('(', $._expression, ':', $._type, ')'),
+
     tuple_expression: ($) =>
-      seq('(', $._expression, ',', commaSep($._expression), ')'),
+      choice(seq('(', ')'), seq('(', $._expression, repeat1(seq(',', $._expression)), optional(','), ')')),
 
     list_expression: ($) => seq('[', commaSep($._expression), ']'),
 
-    // `[x * 2 for x in xs where x > 0]`
     list_comprehension: ($) =>
-      seq('[', field('element', $._expression), repeat1($.for_clause), ']'),
+      seq('[', $._expression, repeat1($.for_clause), optional(seq('where', $._expression)), ']'),
 
-    for_clause: ($) =>
-      seq(
-        'for',
-        field('pattern', $._pattern),
-        'in',
-        field('iterable', $._expression),
-        optional(seq('where', field('condition', $._expression))),
-      ),
+    for_clause: ($) => seq('for', $._pattern, 'in', $._expression),
 
-    // `Dict { "a": 1 }`, `Dict[String, Int] {}`, `Dict { k: v for … }`
-    dict_expression: ($) =>
-      seq(
-        'Dict',
-        optional($._collection_types),
-        '{',
-        choice(
-          commaSep($.pair),
-          seq(field('element', $.pair), repeat1($.for_clause)),
-        ),
-        '}',
-      ),
-
-    pair: ($) =>
-      seq(field('key', $._expression), ':', field('value', $._expression)),
-
-    // `Set { 1, 2 }`, `Set[Int] {}`, `Set { x % 3 for x in xs }`
-    set_expression: ($) =>
-      seq(
-        'Set',
-        optional($._collection_types),
-        '{',
-        choice(
-          commaSep($._expression),
-          seq(field('element', $._expression), repeat1($.for_clause)),
-        ),
-        '}',
-      ),
-
-    _collection_types: ($) =>
-      seq(alias($._index_lbracket, '['), commaSep($._type), ']'),
-
-    // `Point { x: 1, y }`, `Point { ..p, x: 2 }`, `shop.Line { … }`
-    // (after `if x ==` a `Red {` may be the block: both are tried)
     record_expression: ($) =>
-      prec.dynamic(
-        -1,
-        seq(
-          field('name', choice($.type_identifier, $.scoped_type_identifier)),
-          field('fields', $.record_fields),
-        ),
+      choice(
+        seq(field('type', $.named_type), '{', commaSep($.field_initializer), '}'),
+        seq('{', $.field_initializer, repeat(seq(',', $.field_initializer)), optional(','), '}'),
       ),
-
-    // `{ id: 1, total: 0 }` and `{ ..x, total: 0 }`: a record without a
-    // type's name (after `{`, a field's name and `:` is no statement)
-    anonymous_record: ($) =>
-      prec.dynamic(
-        -2,
-        seq(
-          '{',
-          choice(
-            seq($.base_record, optional(seq(',', commaSep($.field_initializer)))),
-            commaSep1(
-              seq(field('name', $._field_name), ':', field('value', $._expression)),
-            ),
-          ),
-          '}',
-        ),
-      ),
-
-    record_fields: ($) =>
-      seq(
-        '{',
-        optional(
-          choice(
-            seq($.base_record, optional(seq(',', commaSep($.field_initializer)))),
-            commaSep1($.field_initializer),
-          ),
-        ),
-        '}',
-      ),
-
-    base_record: ($) => seq('..', $._expression),
 
     field_initializer: ($) =>
       choice(
-        seq(field('name', $._field_name), ':', field('value', $._expression)),
-        field('name', $.identifier),
+        seq(field('name', $.identifier), optional(seq(':', field('value', $._expression)))),
+        seq('...', $._expression),
       ),
+
+    dict_expression: ($) =>
+      seq(
+        'Dict',
+        '{',
+        choice(
+          commaSep($.entry),
+          seq($.entry, repeat1($.for_clause), optional(seq('where', $._expression))),
+        ),
+        '}',
+      ),
+
+    entry: ($) => seq(field('key', $._expression), ':', field('value', $._expression)),
+
+    set_expression: ($) => seq('Set', '{', commaSep($._expression), '}'),
 
     if_expression: ($) =>
       prec.right(
@@ -1001,9 +822,7 @@ module.exports = grammar({
           'if',
           field('condition', $._expression),
           field('consequence', $.block),
-          optional(
-            seq('else', field('alternative', choice($.if_expression, $.block))),
-          ),
+          optional(seq('else', field('alternative', choice($.block, $.if_expression)))),
         ),
       ),
 
@@ -1011,242 +830,166 @@ module.exports = grammar({
       seq(
         'match',
         field('value', $._expression),
-        optional(seq('as', field('binding', $.identifier))),
+        optional(seq('as', field('alias', $.identifier))),
         '{',
-        repeat($.match_arm),
+        commaSep($.match_arm),
         '}',
       ),
 
-    // `Circle(r) => 3.14 * r * r,`; `v => e for v in Self.variants`
     match_arm: ($) =>
+      seq(
+        choice(
+          seq(field('pattern', $._pattern), optional(seq('where', field('condition', $._expression)))),
+          seq('where', field('condition', $._expression)),
+        ),
+        '=>',
+        field('body', choice($._expression, $.proof_step)),
+        optional(seq('for', $._pattern, 'in', $._expression)),
+      ),
+
+    return_expression: ($) => prec.right(seq('return', optional($._expression))),
+
+    break_expression: (_) => prec.right(repeat1('break')),
+
+    old_expression: ($) => prec(PREC.prefix, seq('old', $._expression)),
+
+    await_expression: ($) => prec(PREC.prefix, seq('await', $._postfix)),
+
+    where_expression: ($) => prec.right(seq('where', $._expression)),
+
+    spawn_expression: ($) =>
       prec.right(
         seq(
-          field('pattern', $._pattern),
-          '=>',
-          field('value', $._expression),
-          optional(
-            seq(
-              'for',
-              field('each', $._pattern),
-              'in',
-              field('list', $._expression),
-            ),
-          ),
-          optional(','),
+          optional('supervised'),
+          'spawn',
+          optional(seq(choice('(', $._call_lparen), commaSep1($.spawn_option), ')')),
+          $._expression,
         ),
       ),
 
-    // `select { rx.receive() as m => …, }`, `race { … }`
-    select_expression: ($) =>
-      prec(1, seq(choice('select', 'race'), '{', repeat($.select_arm), '}')),
+    spawn_option: ($) => seq($.identifier, ':', $._expression),
+
+    scope_expression: ($) => seq('scope', $.block),
+
+    select_expression: ($) => seq('select', '{', commaSep($.select_arm), '}'),
+
+    race_expression: ($) => seq('race', '{', commaSep($.select_arm), '}'),
 
     select_arm: ($) =>
-      prec.right(
-        seq(
-          // a race arm's `supervised op`: the word is a name everywhere else
-          optional(field('supervised', $.identifier)),
-          field('operation', $._expression),
-          optional(seq('as', field('name', $.identifier))),
-          '=>',
-          field('value', $._expression),
-          optional(','),
-        ),
+      seq(
+        optional('supervised'),
+        $._expression,
+        optional(seq('as', $._pattern)),
+        '=>',
+        $._expression,
       ),
 
-    // `supervised` is a word only right before `spawn`: elsewhere it is a name
-    supervised_spawn: (_) => token(prec(1, /supervised[ \t]+spawn/)),
+    arena_expression: ($) =>
+      seq(
+        'arena',
+        optional(seq(choice('(', $._call_lparen), commaSep($.identifier), ')')),
+        optional(seq(field('size', $.identifier), $._postfix)),
+        $.block,
+      ),
 
-    scope_expression: ($) => seq('scope', field('body', $.block)),
+    frozen_expression: ($) =>
+      seq('frozen', optional(seq(choice('(', $._call_lparen), commaSep($.identifier), ')')), $.block),
 
-    mock_expression: ($) => seq('mock', field('type', $._type_plain)),
+    mock_expression: ($) => prec.right(seq('mock', $._type)),
 
-    // ---------- patterns ----------
+    // Patterns (2.5)
 
     _pattern: ($) => choice($.or_pattern, $._pattern_one),
 
-    or_pattern: ($) =>
-      prec.left(seq($._pattern_one, repeat1(seq('|', $._pattern_one)))),
+    or_pattern: ($) => prec.left(20, seq($._pattern, '|', $._pattern)),
 
     _pattern_one: ($) =>
       choice(
-        $.wildcard_pattern,
-        $.where_pattern,
-        $.boolean,
-        $.integer,
-        $.negative_integer,
-        $.string,
+        $.wildcard,
+        $.identifier,
+        $.mutable_pattern,
+        $._literal,
+        $.negative_number,
+        $.typed_pattern,
+        $.path_pattern,
+        $.constructor_pattern,
+        $.record_pattern,
         $.tuple_pattern,
         $.list_pattern,
-        $.identifier,
-        prec(PREC.unary, alias('old', $.identifier)),
-        $.constructor_pattern,
+        $.self,
+        $.it,
       ),
 
-    wildcard_pattern: (_) => '_',
+    mutable_pattern: ($) => seq('mut', $.identifier),
 
-    // `where it > 0`
-    where_pattern: ($) => prec.right(seq('where', $._expression)),
+    negative_number: ($) => seq('-', $._number),
 
-    negative_integer: ($) => seq('-', $.integer),
+    path_pattern: ($) => seq($.identifier, repeat1(seq('.', $.identifier))),
+
+    typed_pattern: ($) => seq($.identifier, ':', $._type),
+
+    constructor_pattern: ($) =>
+      seq(
+        sep1($.identifier, '.'),
+        $._call_lparen,
+        commaSep($._pattern),
+        ')',
+      ),
+
+    record_pattern: ($) =>
+      seq(optional(sep1($.identifier, '.')), '{', commaSep(choice($.field_pattern, '..')), '}'),
+
+    field_pattern: ($) => seq($.identifier, optional(seq(':', $._pattern))),
 
     tuple_pattern: ($) => seq('(', commaSep($._pattern), ')'),
 
-    // `[first, ..rest]`
     list_pattern: ($) =>
       seq('[', commaSep(choice($._pattern, $.rest_pattern)), ']'),
 
     rest_pattern: ($) => seq('..', optional($.identifier)),
 
-    // `Circle(r)`, `Square { side }`, `Option[t]`, `shop.Pending`
-    constructor_pattern: ($) =>
-      prec.right(
-        seq(
-          field('name', choice($.type_identifier, $.scoped_type_identifier)),
-          optional(
-            choice(
-              seq(
-                choice('(', alias($._call_lparen, '(')),
-                commaSep($._pattern),
-                ')',
-              ),
-              seq(alias($._index_lbracket, '['), commaSep($._pattern), ']'),
-              $.record_pattern,
-            ),
-          ),
+    // Tokens (1)
+
+    identifier: (_) => /[A-Za-z_][A-Za-z0-9_]*/,
+
+    hole: (_) => /\?[A-Za-z_][A-Za-z0-9_]*/,
+
+    integer: (_) => token(choice(/0x[0-9a-fA-F][0-9a-fA-F_]*/, /0b[01][01_]*/, /[0-9][0-9_]*/)),
+
+    decimal: (_) =>
+      token(
+        choice(
+          /[0-9][0-9_]*\.[0-9][0-9_]*([eE][+-]?[0-9]+)?/,
+          /[0-9][0-9_]*[eE][+-]?[0-9]+/,
         ),
       ),
-
-    record_pattern: ($) =>
-      seq('{', commaSep(choice($.field_pattern, '..')), '}'),
-
-    field_pattern: ($) =>
-      seq(
-        field('name', $._field_name),
-        optional(seq(':', field('pattern', $._pattern))),
-      ),
-
-    // ---------- names and literals ----------
-
-    _name: ($) => choice($.identifier, $.type_identifier),
-
-    _field_name: ($) =>
-      choice(alias($.identifier, $.field_identifier), alias('type', $.field_identifier)),
-
-    // a name starting with a lowercase letter or `_`: values, functions, modules
-    identifier: (_) => /[\p{Ll}\p{Lm}\p{Lo}_][\p{L}\p{M}\p{N}_]*/,
-
-    // a name starting with an uppercase letter: types and constructors
-    type_identifier: (_) => /[\p{Lu}\p{Lt}][\p{L}\p{M}\p{N}_]*/,
-
-    integer: (_) => /\d[\d_]*/,
-
-    float: (_) => /\d[\d_]*\.\d[\d_]*/,
 
     boolean: (_) => choice('true', 'false'),
 
-    // `?todo`: a hole to fill in
-    hole: (_) => /\?\p{L}[\p{L}\p{M}\p{N}_]*/,
-
     string: ($) =>
-      seq(
-        '"',
-        repeat(choice($.string_content, $.escape_sequence)),
-        token.immediate('"'),
-      ),
+      seq('"', repeat(choice($.string_content, $.escape_sequence)), token.immediate('"')),
 
-    string_content: (_) => token.immediate(prec(3, /[^"\\]+/)),
+    string_content: (_) => token.immediate(prec(5, /[^"\\]+/)),
 
-    escape_sequence: (_) => token.immediate(/\\(.|\n)/),
+    escape_sequence: (_) => token.immediate(prec(5, /\\(u\{[0-9a-fA-F]+\}|.)/)),
 
-    // `f"{name} has {len(xs)} items, {price:.2}"`
+    raw_string: (_) => token(seq('r"', /[^"\n]*/, '"')),
+
     f_string: ($) =>
       seq(
         'f"',
-        repeat(
-          choice(
-            alias($._f_string_content, $.string_content),
-            $.escape_sequence,
-            alias(token.immediate('{{'), $.escape_sequence),
-            alias(token.immediate('}}'), $.escape_sequence),
-            $.interpolation,
-          ),
-        ),
+        repeat(choice($._f_string_content, $.escape_sequence, $.interpolation)),
         token.immediate('"'),
       ),
 
-    _f_string_content: (_) => token.immediate(prec(3, /[^"\\{}]+/)),
+    _f_string_content: (_) => token.immediate(prec(5, /[^"\\{}]+/)),
 
-    interpolation: ($) =>
-      seq(
-        token.immediate('{'),
-        field('value', $._expression),
-        optional(seq(':', field('format', $.format_spec))),
-        '}',
-      ),
-
-    format_spec: (_) => token.immediate(/[^}]+/),
-
-    // markup: `<p class="x">Hi {name}</p>`, `<br />`, `<>…</>`. The tag's
-    // name is written against its `<` (`a <b` compares).
-    markup_element: ($) =>
-      choice(
-        seq(
-          $.markup_start_tag,
-          repeat($._markup_child),
-          $.markup_end_tag,
-        ),
-        $.markup_self_closing_tag,
-      ),
-
-    markup_start_tag: ($) =>
-      seq(
-        '<',
-        field('name', $.tag_name),
-        repeat($.markup_attribute),
-        '>',
-      ),
-
-    markup_self_closing_tag: ($) =>
-      seq(
-        '<',
-        field('name', $.tag_name),
-        repeat($.markup_attribute),
-        '/>',
-      ),
-
-    markup_end_tag: ($) =>
-      seq('</', field('name', $.tag_name), '>'),
-
-    markup_fragment: ($) =>
-      seq('<', token.immediate('>'), repeat($._markup_child), '</', '>'),
-
-    tag_name: (_) => token.immediate(/[a-zA-Z][a-zA-Z0-9-]*/),
-
-    markup_attribute: ($) =>
-      seq(
-        field('name', $.attribute_name),
-        optional(
-          seq('=', field('value', choice($.string, $.markup_expression))),
-        ),
-      ),
-
-    attribute_name: (_) => /[a-zA-Z_][a-zA-Z0-9_:.-]*/,
-
-    _markup_child: ($) =>
-      choice(
-        $.markup_text,
-        $.markup_expression,
-        $.markup_element,
-        $.markup_fragment,
-      ),
-
-    markup_expression: ($) => seq('{', field('value', $._expression), '}'),
-
-    // text between tags; the spaces around it are `extras`
-    markup_text: (_) => token(prec(-1, /[^{}<\s]([^{}<]*[^{}<\s])?/)),
+    interpolation: ($) => seq(token.immediate('{'), $._expression, '}'),
 
     comment: (_) => token(seq('//', /[^\n]*/)),
 
     doc_comment: (_) => token(prec(1, seq('///', /[^\n]*/))),
+
+    module_doc: (_) => token(prec(2, seq('//!', /[^\n]*/))),
   },
 });

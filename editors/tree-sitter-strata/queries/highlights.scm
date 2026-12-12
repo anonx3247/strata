@@ -5,63 +5,81 @@
 
 (identifier) @variable
 
-(type_identifier) @type
+; By SPEC.md 5.6 types, members and atoms are capitalised, constants are
+; CAPITAL_SNAKE_CASE.
+((identifier) @type
+  (#match? @type "^[A-Z]"))
+
+((identifier) @constant
+  (#match? @constant "^[A-Z][A-Z0-9_]+$"))
 
 ; ---------- names ----------
 
-((identifier) @variable.builtin
-  (#any-of? @variable.builtin "it" "result"))
-
 (self) @variable.builtin
-((identifier) @variable.builtin
-  (#eq? @variable.builtin "self"))
+(self_type) @type.builtin
+(it) @variable.builtin
+(wildcard) @variable.builtin
 
-((type_identifier) @type.builtin
+(named_type (identifier) @type)
+
+((identifier) @type.builtin
   (#any-of? @type.builtin
-    "Int" "Float" "Bool" "String" "Unit" "List" "Set" "Dict" "Option" "Result"
-    "I8" "I16" "I32" "I64" "U8" "U16" "U32" "U64" "Self"))
+    "Int" "Natural" "Real" "Bool" "String" "List" "Dict" "Set" "Option" "Result"
+    "Array" "Tuple" "usize" "f16" "f32" "f64" "bf16"))
 
-(field_identifier) @variable.other.member
+((identifier) @type.builtin
+  (#match? @type.builtin "^[su]([1-9]|[1-9][0-9]|1[01][0-9]|12[0-8])$"))
+
+(field_expression field: (identifier) @variable.other.member)
+(field_declaration name: (identifier) @variable.other.member)
+(field_initializer name: (identifier) @variable.other.member)
+(field_pattern . (identifier) @variable.other.member)
+(argument name: (identifier) @variable.parameter)
 
 (parameter name: (identifier) @variable.parameter)
-(lambda_parameter name: (identifier) @variable.parameter)
+(lambda_parameter (identifier) @variable.parameter)
 (lambda_expression parameters: (identifier) @variable.parameter)
-(type_parameter name: (type_identifier) @type.parameter)
+(type_parameter name: (identifier) @type.parameter)
 
-(module_path (identifier) @namespace)
-(scoped_type_identifier path: (identifier) @namespace)
+(import path: (identifier) @namespace)
 
 ; ---------- definitions and calls ----------
 
-(function_declaration name: (identifier) @function)
-(extern_declaration name: (identifier) @function)
-(builtin_declaration name: (identifier) @function)
-(law_declaration name: (identifier) @function)
+(function_definition name: (identifier) @function)
+(method_declaration name: (identifier) @function)
+(extern_definition name: (identifier) @function)
+(law_definition name: (identifier) @function)
+(law_proof name: (identifier) @function)
+(test_definition name: (identifier) @function)
+(type_definition name: (identifier) @type)
+(contract_definition name: (identifier) @type)
+(constant_definition name: (identifier) @constant)
+(global_definition name: (identifier) @variable)
+(ghost_declaration name: (identifier) @variable.other.member)
+(ghost_definition name: (identifier) @variable.other.member)
 
 (call_expression function: (identifier) @function)
 (call_expression
-  function: (field_expression field: (field_identifier) @function.method))
+  function: (field_expression field: (identifier) @function.method))
 
-; constructors: `Some(x)`, `Point { … }`, `Dot`, and in patterns
-(call_expression function: (type_identifier) @constructor)
-(record_expression name: (type_identifier) @constructor)
-(record_expression name: (scoped_type_identifier name: (type_identifier) @constructor))
-(constructor_pattern name: (type_identifier) @constructor)
-(constructor_pattern name: (scoped_type_identifier name: (type_identifier) @constructor))
-(variant name: (type_identifier) @constructor)
+; constructors: `Some(x)`, `Point { … }`, and in patterns
+((call_expression function: (identifier) @constructor)
+  (#match? @constructor "^[A-Z]"))
+(record_expression type: (named_type (identifier) @constructor))
+(constructor_pattern (identifier) @constructor)
+(record_pattern (identifier) @constructor)
+(member name: (identifier) @constructor)
 
 ; ---------- literals ----------
 
 (integer) @constant.numeric.integer
-(negative_integer) @constant.numeric.integer
-(float) @constant.numeric.float
+(decimal) @constant.numeric.float
 (boolean) @constant.builtin.boolean
-(unit) @constant.builtin
 
 (string) @string
+(raw_string) @string
 (f_string) @string
 (escape_sequence) @constant.character.escape
-(format_spec) @string.special
 (interpolation
   "{" @punctuation.special
   "}" @punctuation.special)
@@ -70,65 +88,51 @@
 
 (comment) @comment.line
 (doc_comment) @comment.line.documentation
+(module_doc) @comment.block.documentation
 
 ; ---------- keywords ----------
 
+"use" @keyword.control.import
+(import "as" @keyword.control.import)
+(imported_name "as" @keyword.control.import)
+
 [
-  "use"
-  "from"
-  "as"
-] @keyword.control.import
+  "fn"
+] @keyword.function
 
 [
   "type"
   "distinct"
-  "mock"
-  "trait"
+  "contract"
   "impl"
   "derive"
-  "derivable"
-  "capability"
-  "shared"
+  "derived"
+  "ghost"
   "extern"
-  "builtin"
-  "static"
-  "thread"
-  "law"
-  "model"
-  "test"
 ] @keyword.storage.type
 
-"fn" @keyword.function
-"lemma" @keyword.function
-
 [
-  (visibility_modifier)
   "mut"
-  "comptime"
-  "derived"
+  "cap"
+  "move"
+  "blocking"
+  "pure"
+  "integration"
 ] @keyword.storage.modifier
+
+(visibility) @keyword.storage.modifier
 
 [
   "let"
-  "where"
-  "is"
-  "in"
-  "assert"
-  "by"
-  "calc"
-  "invariant"
+  "global"
+  "test"
+  "example"
+  "prints"
+  "law"
+  "lemma"
+  "with"
+  "mock"
 ] @keyword
-
-[
-  "assumed"
-  "requires"
-  "ensures"
-  "terminates"
-  "noalloc"
-  "blocking"
-  "decreases"
-  "old"
-] @keyword.directive
 
 [
   "if"
@@ -139,71 +143,75 @@
 [
   "while"
   "for"
+  "in"
   "loop"
-  (break_statement)
-  (continue_statement)
 ] @keyword.control.repeat
 
 [
   "return"
+  "break"
+  "continue"
+  "except"
+  "or"
+  "defer"
 ] @keyword.control.return
 
 [
-  "except"
-  "or"
-] @keyword.control.exception
-
-[
   "spawn"
-  "await"
+  "supervised"
   "scope"
+  "await"
   "select"
   "race"
-  (supervised_spawn)
+  "arena"
+  "frozen"
 ] @keyword.control
 
-(select_arm supervised: (identifier) @keyword.control)
+[
+  "requires"
+  "ensures"
+  "holds"
+  "invariant"
+  "decreases"
+  "where"
+  "assumed"
+  "by"
+  "assert"
+  "dbg"
+  "old"
+] @keyword.special
 
 [
-  "Dict"
-  "Set"
-] @type.builtin
+  "assume"
+  "calc"
+  "simplify"
+  "once"
+  "unfold"
+  "witness"
+  "arithmetic"
+  "nonlinear"
+  "bits"
+  "compute"
+  "auto"
+] @keyword.special
 
-(wildcard_pattern) @variable.builtin
+[
+  "is"
+  "as"
+] @keyword.operator
 
 ; ---------- operators and punctuation ----------
 
 [
-  "+" "-" "*" "/" "%"
+  "+" "-" "*" "/" "%" "**"
   "==" "!=" "<" "<=" ">" ">="
-  "&&" "||" "!" "!!" "?" "==>"
+  "&&" "||" "!" "==>" "<=>"
   "&" "|" "^" "<<" ">>"
   "=" ":=" "+=" "-=" "*=" "/=" "%="
-  ".." "..="
-  "->" "=>"
+  "|>" ".." "..=" "..." "->" "=>" "?"
 ] @operator
 
-["(" ")" "[" "]" "{" "}"] @punctuation.bracket
+(try_expression) @operator
 
-; a pattern's rest (`[x, ..rest]`, `Point { x, .. }`) and a record's base
-; (`{ ..p, x: 2 }`)
-(rest_pattern ".." @punctuation.special)
-(rest_pattern (identifier) @variable)
-(record_pattern ".." @punctuation.special)
-(base_record ".." @punctuation.special)
-
-["," "." ":" ";"] @punctuation.delimiter
-
-; a derive clause: `key code`
-(derive_clause name: (identifier) @keyword)
-
-; markup
-(tag_name) @tag
-(attribute_name) @attribute
-(markup_expression
-  "{" @punctuation.special
-  "}" @punctuation.special)
-(markup_start_tag ["<" ">"] @punctuation.bracket)
-(markup_self_closing_tag ["<" "/>"] @punctuation.bracket)
-(markup_end_tag ["</" ">"] @punctuation.bracket)
-(markup_fragment ["<" ">" "</"] @punctuation.bracket)
+[ "(" ")" "[" "]" "{" "}" ] @punctuation.bracket
+[ "," "." ":" ] @punctuation.delimiter

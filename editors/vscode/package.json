@@ -1,8 +1,8 @@
 {
   "name": "strata",
   "displayName": "Strata",
-  "description": "Syntax highlighting for Strata's text form (.st)",
-  "version": "0.1.0",
+  "description": "Syntax highlighting for Strata modules (.strata)",
+  "version": "0.6.0",
   "publisher": "strata-lang",
   "license": "MIT",
   "repository": { "type": "git", "url": "https://github.com/anonx3247/strata" },
@@ -13,7 +13,7 @@
       {
         "id": "strata",
         "aliases": ["Strata", "strata"],
-        "extensions": [".st"],
+        "extensions": [".strata"],
         "configuration": "./language-configuration.json"
       }
     ],

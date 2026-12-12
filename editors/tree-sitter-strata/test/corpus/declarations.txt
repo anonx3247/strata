@@ -1,811 +1,346 @@
-============================================================
-Imports
-============================================================
+=======
+imports
+=======
 
-use std.time
-use std.json as j
-pub from shop.orders use Order, Line as L
+use money.{Money, free as nothing}
+use shop.money as m
 
-------------------------------------------------------------
+---
 
 (source_file
-  (use_declaration
-    (module_path
+  (import
+    (identifier)
+    (imported_name
+      (identifier))
+    (imported_name
       (identifier)
       (identifier)))
-  (use_declaration
-    (module_path
-      (identifier)
+  (import
+    (identifier)
+    (identifier)
+    (identifier)))
+
+=======================
+function with contracts
+=======================
+
+pub fn clamp(_x, lo, hi: s64) -> s64
+  requires lo <= hi
+  ensures lo <= it <= hi {
+  _x
+}
+
+---
+
+(source_file
+  (function_definition
+    (visibility)
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (identifier)
+        (identifier)
+        (named_type
+          (identifier))))
+    (named_type
       (identifier))
-    (identifier))
-  (import_declaration
-    (visibility_modifier)
-    (module_path
-      (identifier)
-      (identifier))
-    (import_item
-      (type_identifier))
-    (import_item
-      (type_identifier)
-      (type_identifier))))
-
-============================================================
-Types
-============================================================
-
-/// A point.
-pub type Point = { x: Int, y: Int = 0 }
-type Shape =
-  /// round
-  | Circle(Float)
-  | Square { side: Float }
-  | Dot
-distinct type Port = Int where it > 0 && it < 65536
-type Moved(Int)
-type Many[T] = List[T] | Problem
-mock MemFiles = { files: Dict[String, String] }
-
-------------------------------------------------------------
-
-(source_file
-  (doc_comment)
-  (type_declaration
-    (visibility_modifier)
-    (type_identifier)
-    (record_body
-      (field_declaration
-        (field_identifier)
-        (type_identifier))
-      (field_declaration
-        (field_identifier)
-        (type_identifier)
-        (integer))))
-  (type_declaration
-    (type_identifier)
-    (doc_comment)
-    (union_body
-      (variant
-        (type_identifier)
-        (tuple_payload
-          (type_identifier)))
-      (variant
-        (type_identifier)
-        (record_body
-          (field_declaration
-            (field_identifier)
-            (type_identifier))))
-      (variant
-        (type_identifier))))
-  (type_declaration
-    (type_identifier)
-    (union_body
-      (variant
-        (type_identifier)))
-    (refinement
-      (binary_expression
-        (binary_expression
+    (contract_clause
+      (comparison_expression
+        (identifier)
+        (identifier)))
+    (contract_clause
+      (comparison_expression
+        (comparison_expression
           (identifier)
-          (integer))
-        (binary_expression
-          (identifier)
-          (integer)))))
-  (type_declaration
-    (type_identifier)
-    (tuple_payload
-      (type_identifier)))
-  (type_declaration
-    (type_identifier)
-    (type_parameters
-      (type_parameter
-        (type_identifier)))
-    (union_body
-      (variant
-        (generic_type
-          (type_identifier)
-          (type_arguments
-            (type_identifier))))
-      (variant
-        (type_identifier))))
-  (mock_declaration
-    (type_identifier)
-    (record_body
-      (field_declaration
-        (field_identifier)
-        (generic_type
-          (type_identifier)
-          (type_arguments
-            (type_identifier)
-            (type_identifier)))))))
+          (it))
+        (identifier)))
+    (block
+      (identifier))))
 
-============================================================
-Functions
-============================================================
+=============================
+named results and refinements
+=============================
 
-fn area(s: Shape) -> Float requires true ensures it >= 0.0 {
-  match s {
-    Circle(r) => 3.14 * r * r,
-    Square { side } => side * side,
-    Dot => 0.0,
-  }
+fn divide(_n: s64, divisor: s64 where it != 0) -> (quotient: s64, remainder: s64) {
+  (_n / divisor, _n % divisor)
 }
-comptime fn twice[T: Show + Eq](mut x: T, comptime n: Int) -> (T, T) terminates = (x, x)
-fn todo() -> Int = ?todo
 
-------------------------------------------------------------
+---
 
 (source_file
-  (function_declaration
+  (function_definition
     (identifier)
     (parameters
       (parameter
         (identifier)
-        (type_identifier)))
-    (type_identifier)
-    (contract
-      (boolean))
-    (contract
-      (binary_expression
+        (named_type
+          (identifier)))
+      (parameter
         (identifier)
-        (float)))
-    (block
-      (match_expression
-        (identifier)
-        (match_arm
-          (constructor_pattern
-            (type_identifier)
+        (refined_type
+          (named_type
             (identifier))
-          (binary_expression
-            (binary_expression
-              (float)
-              (identifier))
-            (identifier)))
-        (match_arm
-          (constructor_pattern
-            (type_identifier)
-            (record_pattern
-              (field_pattern
-                (field_identifier))))
-          (binary_expression
-            (identifier)
-            (identifier)))
-        (match_arm
-          (constructor_pattern
-            (type_identifier))
-          (float)))))
-  (function_declaration
-    (identifier)
-    (type_parameters
-      (type_parameter
-        (type_identifier)
-        (trait_bounds
-          (type_identifier)
-          (type_identifier))))
-    (parameters
-      (parameter
-        (identifier)
-        (type_identifier))
-      (parameter
-        (identifier)
-        (type_identifier)))
-    (tuple_type
-      (type_identifier)
-      (type_identifier))
-    (contract)
-    (tuple_expression
-      (identifier)
-      (identifier)))
-  (function_declaration
-    (identifier)
-    (parameters)
-    (type_identifier)
-    (hole)))
-
-============================================================
-Traits and impls
-============================================================
-
-trait Show[T]: Eq {
-  fn show(self) -> String
-  derived fn shown(self) -> String { self.show() }
-  law same(a: Self): a.show() == a.show()
-}
-capability trait Db { fn get(self, k: String) -> Option[String] }
-derivable(Record) trait Json requires true { fn to_json(self) -> String }
-impl[T: Show] Show for List[T] {
-  fn show(self) -> String = "list"
-}
-impl Point { fn norm(self) -> Int = self.x }
-derive Json for Point
-capability Sqlite { fn open(path: String) -> Int { 0 } }
-
-------------------------------------------------------------
-
-(source_file
-  (trait_declaration
-    (type_identifier)
-    (type_parameters
-      (type_parameter
-        (type_identifier)))
-    (trait_bounds
-      (type_identifier))
-    (trait_body
-      (function_declaration
-        (identifier)
-        (parameters
-          (parameter
-            (self)))
-        (type_identifier))
-      (function_declaration
-        (identifier)
-        (parameters
-          (parameter
-            (self)))
-        (type_identifier)
-        (block
-          (call_expression
-            (field_expression
-              (identifier)
-              (field_identifier))
-            (arguments))))
-      (law_declaration
-        (identifier)
-        (parameters
-          (parameter
-            (identifier)
-            (type_identifier)))
-        (binary_expression
-          (call_expression
-            (field_expression
-              (identifier)
-              (field_identifier))
-            (arguments))
-          (call_expression
-            (field_expression
-              (identifier)
-              (field_identifier))
-            (arguments))))))
-  (trait_declaration
-    (type_identifier)
-    (trait_body
-      (function_declaration
-        (identifier)
-        (parameters
-          (parameter
-            (self))
-          (parameter
-            (identifier)
-            (type_identifier)))
-        (generic_type
-          (type_identifier)
-          (type_arguments
-            (type_identifier))))))
-  (trait_declaration
-    (type_identifier)
-    (type_identifier)
-    (boolean)
-    (trait_body
-      (function_declaration
-        (identifier)
-        (parameters
-          (parameter
-            (self)))
-        (type_identifier))))
-  (impl_declaration
-    (type_parameters
-      (type_parameter
-        (type_identifier)
-        (trait_bounds
-          (type_identifier))))
-    (type_identifier)
-    (generic_type
-      (type_identifier)
-      (type_arguments
-        (type_identifier)))
-    (impl_body
-      (function_declaration
-        (identifier)
-        (parameters
-          (parameter
-            (self)))
-        (type_identifier)
-        (string
-          (string_content)))))
-  (impl_declaration
-    (type_identifier)
-    (impl_body
-      (function_declaration
-        (identifier)
-        (parameters
-          (parameter
-            (self)))
-        (type_identifier)
-        (field_expression
-          (identifier)
-          (field_identifier)))))
-  (derive_declaration
-    (type_identifier)
-    (type_identifier))
-  (capability_declaration
-    (type_identifier)
-    (impl_body
-      (function_declaration
-        (identifier)
-        (parameters
-          (parameter
-            (identifier)
-            (type_identifier)))
-        (type_identifier)
-        (block
-          (integer))))))
-
-============================================================
-Extern and builtin
-============================================================
-
-extern c fn strlen(s: Ptr) -> Int
-extern c type File
-builtin fn len[A](xs: List[A]) -> Int
-builtin type List[T]
-builtin static allocator: 512
-builtin thread static calls: 64
-test "adds" { assert 1 + 1 == 2 }
-test "reads" (mut files: Files) { files.read("a")! }
-
-------------------------------------------------------------
-
-(source_file
-  (extern_declaration
-    (identifier)
-    (identifier)
-    (parameters
-      (parameter
-        (identifier)
-        (type_identifier)))
-    (type_identifier))
-  (extern_declaration
-    (identifier)
-    (type_identifier))
-  (builtin_declaration
-    (identifier)
-    (type_parameters
-      (type_parameter
-        (type_identifier)))
-    (parameters
-      (parameter
-        (identifier)
-        (generic_type
-          (type_identifier)
-          (type_arguments
-            (type_identifier)))))
-    (type_identifier))
-  (builtin_declaration
-    (type_identifier)
-    (type_parameters
-      (type_parameter
-        (type_identifier))))
-  (builtin_declaration
-    (identifier)
-    (integer))
-  (builtin_declaration
-    (identifier)
-    (integer))
-  (test_declaration
-    (string
-      (string_content))
-    (block
-      (assert_statement
-        (binary_expression
-          (binary_expression
-            (integer)
-            (integer))
-          (integer)))))
-  (test_declaration
-    (string
-      (string_content))
-    (parameters
-      (parameter
-        (identifier)
-        (type_identifier)))
-    (block
-      (try_expression
-        (call_expression
-          (field_expression
-            (identifier)
-            (field_identifier))
-          (arguments
-            (string
-              (string_content))))))))
-
-============================================================
-Old, decreases and named results
-============================================================
-
-fn bump(mut n: Int) ensures n == old n + 1 {
-  n += 1
-}
-fn split(q: Q) -> (next: Q, added: Int) decreases q.size = (q, 0)
-fn drain(n: Int) {
-  mut i := 0
-  while i < n
-    invariant i <= n
-    decreases n - i {
-    i += 1
-  }
-}
-
-------------------------------------------------------------
-
-(source_file
-  (function_declaration
-    (identifier)
-    (parameters
-      (parameter
-        (identifier)
-        (type_identifier)))
-    (contract
-      (binary_expression
-        (identifier)
-        (binary_expression
-          (old_expression
-            (identifier))
-          (integer))))
-    (block
-      (assignment
-        (identifier)
-        (integer))))
-  (function_declaration
-    (identifier)
-    (parameters
-      (parameter
-        (identifier)
-        (type_identifier)))
+          (comparison_expression
+            (it)
+            (integer)))))
     (named_results
       (named_result
         (identifier)
-        (type_identifier))
+        (named_type
+          (identifier)))
       (named_result
         (identifier)
-        (type_identifier)))
-    (contract
-      (field_expression
-        (identifier)
-        (field_identifier)))
-    (tuple_expression
-      (identifier)
-      (integer)))
-  (function_declaration
-    (identifier)
-    (parameters
-      (parameter
-        (identifier)
-        (type_identifier)))
+        (named_type
+          (identifier))))
     (block
-      (variable_declaration
-        (identifier)
-        (integer))
-      (while_statement
+      (tuple_expression
         (binary_expression
           (identifier)
           (identifier))
-        (invariant
-          (binary_expression
-            (identifier)
-            (identifier)))
-        (decreases
-          (binary_expression
-            (identifier)
-            (identifier)))
-        (block
-          (assignment
-            (identifier)
-            (integer)))))))
+        (binary_expression
+          (identifier)
+          (identifier))))))
 
-============================================================
-Assumed contracts
-============================================================
+================
+records and sums
+================
 
-fn f(xs: List[Int]) -> Int assumed requires ok(xs) assumed ensures it >= 0 {
-  assumed := 0
-  for x in xs
-    assumed invariant assumed >= 0 {
-    assumed += x
-  }
-  assumed
-}
+type Point = { x: f64 = 0.0, pub y: f64 }
 
-------------------------------------------------------------
+type Shape =
+  | Circle { r: f64 }
+  | Square(f64)
+  | Empty
+
+---
 
 (source_file
-  (function_declaration
+  (type_definition
     (identifier)
-    (parameters
-      (parameter
+    (record_type
+      (field_declaration
         (identifier)
-        (generic_type
-          (type_identifier)
-          (type_arguments
-            (type_identifier)))))
-    (type_identifier)
-    (contract
-      (call_expression
+        (named_type
+          (identifier))
+        (decimal))
+      (field_declaration
+        (visibility)
         (identifier)
-        (arguments
-          (identifier))))
-    (contract
-      (binary_expression
+        (named_type
+          (identifier)))))
+  (type_definition
+    (identifier)
+    (sum_definition
+      (member
         (identifier)
-        (integer)))
-    (block
-      (binding
-        (identifier)
-        (integer))
-      (for_statement
-        (identifier)
-        (identifier)
-        (invariant
-          (binary_expression
+        (record_type
+          (field_declaration
             (identifier)
-            (integer)))
-        (block
-          (assignment
-            (identifier)
-            (identifier))))
-      (identifier))))
-
-================================================================================
-Trait models, invariants and ensures
-================================================================================
-
-trait Stock {
-  model count: Int
-  assumed invariant self.count >= 0
-  ensures self.count >= old self.count - 1
-
-  fn add(mut self)
-    ensures self.count == old self.count + 1
-}
-
-impl Stock for Shelf {
-  model count = self.n
-
-  fn add(mut self) {
-    self.n += 1
-  }
-}
-
---------------------------------------------------------------------------------
-
-(source_file
-  (trait_declaration
-    (type_identifier)
-    (trait_body
-      (model_declaration
+            (named_type
+              (identifier)))))
+      (member
         (identifier)
-        (type_identifier))
-      (trait_invariant
-        (binary_expression
-          (field_expression
-            (identifier)
-            (field_identifier))
-          (integer)))
-      (trait_ensures
-        (binary_expression
-          (field_expression
-            (identifier)
-            (field_identifier))
-          (binary_expression
-            (old_expression
-              (field_expression
-                (identifier)
-                (field_identifier)))
-            (integer))))
-      (function_declaration
-        (identifier)
-        (parameters
-          (parameter
-            (self)))
-        (contract
-          (binary_expression
-            (field_expression
-              (identifier)
-              (field_identifier))
-            (binary_expression
-              (old_expression
-                (field_expression
-                  (identifier)
-                  (field_identifier)))
-              (integer)))))))
-  (impl_declaration
-    (type_identifier)
-    (type_identifier)
-    (impl_body
-      (model_definition
-        (identifier)
-        (field_expression
-          (identifier)
-          (field_identifier)))
-      (function_declaration
-        (identifier)
-        (parameters
-          (parameter
-            (self)))
-        (block
-          (assignment
-            (field_expression
-              (identifier)
-              (field_identifier))
-            (integer)))))))
-
-============================================================
-Shared traits and laws of statements
-============================================================
-
-shared trait Queue {
-  model pending: Set[Int]
-  fn add(mut self, id: Int) -> Int
-  law once(q: Self, id: Int) {
-    mut r := q
-    mut r.add(id)
-    mut r.add(id) == 0
-  }
-}
-
-------------------------------------------------------------
-
-(source_file
-  (trait_declaration
-    (type_identifier)
-    (trait_body
-      (model_declaration
-        (identifier)
-        (generic_type
-          (type_identifier)
-          (type_arguments
-            (type_identifier))))
-      (function_declaration
-        (identifier)
-        (parameters
-          (parameter
-            (self))
-          (parameter
-            (identifier)
-            (type_identifier)))
-        (type_identifier))
-      (law_declaration
-        (identifier)
-        (parameters
-          (parameter
-            (identifier)
-            (type_identifier))
-          (parameter
-            (identifier)
-            (type_identifier)))
-        (block
-          (variable_declaration
-            (identifier)
-            (identifier))
-          (mut_expression
-            (call_expression
-              (field_expression
-                (identifier)
-                (field_identifier))
-              (arguments
-                (identifier))))
-          (binary_expression
-            (mut_expression
-              (call_expression
-                (field_expression
-                  (identifier)
-                  (field_identifier))
-                (arguments
-                  (identifier))))
-            (integer)))))))
-
-================================================================================
-Derives of several traits, for a function and a module
-================================================================================
-
-derive Json, Toml for Point
-derive C for greet
-derive C, Python for module
-
---------------------------------------------------------------------------------
-
-(source_file
-  (derive_declaration
-    (type_identifier)
-    (type_identifier)
-    (type_identifier))
-  (derive_declaration
-    (type_identifier)
-    (identifier))
-  (derive_declaration
-    (type_identifier)
-    (type_identifier)
-    (identifier)))
-
-================================================================================
-A derive written on its declaration
-================================================================================
-
-derive C, TypeScript, Python for
-fn greet(name: String) -> String {
-  name
-}
-
-derive CommandLine, Json for
-pub type Options = {
-  count: Int
-}
-
---------------------------------------------------------------------------------
-
-(source_file
-  (derive_declaration
-    (type_identifier)
-    (type_identifier)
-    (type_identifier)
-    (function_declaration
-      (identifier)
-      (parameters
-        (parameter
-          (identifier)
-          (type_identifier)))
-      (type_identifier)
-      (block
-        (identifier))))
-  (derive_declaration
-    (type_identifier)
-    (type_identifier)
-    (type_declaration
-      (visibility_modifier)
-      (type_identifier)
-      (record_body
-        (field_declaration
-          (field_identifier)
-          (type_identifier))))))
-
-================================================================================
-A derive's clauses
-================================================================================
-
-derive Table for Todo {
-  key code
-}
-
-derive Table for Slot {
-  key (shelf, slot)
-}
-
---------------------------------------------------------------------------------
-
-(source_file
-  (derive_declaration
-    (type_identifier)
-    (type_identifier)
-    (derive_body
-      (derive_clause
-        (identifier)
-        (identifier))))
-  (derive_declaration
-    (type_identifier)
-    (type_identifier)
-    (derive_body
-      (derive_clause
-        (identifier)
-        (identifier)
+        (named_type
+          (identifier)))
+      (member
         (identifier)))))
 
-================================================================================
-extern python, with its module
-================================================================================
+=====
+types
+=====
 
-extern python "text_utils" fn slugify(title: String) -> Result[String, PythonError]
+type Grid = { cells: [9]u8, rows: [][]String, tail: [..]s64, best: Point?, read: String ! IoError }
 
---------------------------------------------------------------------------------
+---
 
 (source_file
-  (extern_declaration
+  (type_definition
+    (identifier)
+    (record_type
+      (field_declaration
+        (identifier)
+        (array_type
+          (integer)
+          (named_type
+            (identifier))))
+      (field_declaration
+        (identifier)
+        (list_type
+          (list_type
+            (named_type
+              (identifier)))))
+      (field_declaration
+        (identifier)
+        (array_type
+          (named_type
+            (identifier))))
+      (field_declaration
+        (identifier)
+        (option_type
+          (named_type
+            (identifier))))
+      (field_declaration
+        (identifier)
+        (error_type
+          (named_type
+            (identifier))
+          (named_type
+            (identifier)))))))
+
+=================
+contract and impl
+=================
+
+contract Area {
+  ghost total: Int
+  fn area(self) -> f64
+  law positive(a: Self) holds a.area() >= 0.0
+}
+
+impl Area for Circle {
+  fn area(self) -> f64 {
+    3.0 * self.r * self.r
+  }
+  law positive by auto
+}
+
+impl Summary for Item
+
+---
+
+(source_file
+  (contract_definition
+    (identifier)
+    (contract_body
+      (ghost_declaration
+        (identifier)
+        (named_type
+          (identifier)))
+      (method_declaration
+        (identifier)
+        (parameters
+          (parameter
+            (self)))
+        (named_type
+          (identifier)))
+      (law_definition
+        (identifier)
+        (parameters
+          (parameter
+            (identifier)
+            (named_type
+              (identifier))))
+        (comparison_expression
+          (call_expression
+            (field_expression
+              (identifier)
+              (identifier))
+            (arguments))
+          (decimal)))))
+  (impl_definition
+    (named_type
+      (identifier))
+    (named_type
+      (identifier))
+    (impl_body
+      (function_definition
+        (identifier)
+        (parameters
+          (parameter
+            (self)))
+        (named_type
+          (identifier))
+        (block
+          (binary_expression
+            (binary_expression
+              (decimal)
+              (field_expression
+                (self)
+                (identifier)))
+            (field_expression
+              (self)
+              (identifier)))))
+      (law_proof
+        (identifier)
+        (proof
+          (proof_step)))))
+  (impl_definition
+    (named_type
+      (identifier))
+    (named_type
+      (identifier))))
+
+======
+derive
+======
+
+derive Json for
+type Order = { id: s64 }
+
+derived impl[T: Record] Described for T {
+  fn describe(self) -> String {
+    ""
+  }
+}
+
+---
+
+(source_file
+  (derive_definition
+    (derive_clause
+      (named_type
+        (identifier)))
+    (type_definition
+      (identifier)
+      (record_type
+        (field_declaration
+          (identifier)
+          (named_type
+            (identifier))))))
+  (impl_definition
+    (type_parameters
+      (type_parameter
+        (identifier)
+        (named_type
+          (identifier))))
+    (named_type
+      (identifier))
+    (named_type
+      (identifier))
+    (impl_body
+      (function_definition
+        (identifier)
+        (parameters
+          (parameter
+            (self)))
+        (named_type
+          (identifier))
+        (block
+          (string))))))
+
+===========================
+constants, globals, externs
+===========================
+
+let PI: f64 = 3.14
+global mut score: u64 = 0
+extern c "z" blocking fn compress(source: Ptr) -> s32
+
+---
+
+(source_file
+  (constant_definition
+    (identifier)
+    (named_type
+      (identifier))
+    (decimal))
+  (global_definition
+    (identifier)
+    (named_type
+      (identifier))
+    (integer))
+  (extern_definition
     (identifier)
     (string
       (string_content))
@@ -813,146 +348,141 @@ extern python "text_utils" fn slugify(title: String) -> Result[String, PythonErr
     (parameters
       (parameter
         (identifier)
-        (type_identifier)))
-    (generic_type
-      (type_identifier)
-      (type_arguments
-        (type_identifier)
-        (type_identifier)))))
+        (named_type
+          (identifier))))
+    (named_type
+      (identifier))))
 
-================================================================================
-extern c, blocking and noalloc
-================================================================================
+==================
+tests and examples
+==================
 
-extern c fn wait_flag(ms: I64) -> Bool
-  blocking
-
-extern c fn add(a: I64, b: I64) -> I64 noalloc
-
---------------------------------------------------------------------------------
-
-(source_file
-  (extern_declaration
-    (identifier)
-    (identifier)
-    (parameters
-      (parameter
-        (identifier)
-        (type_identifier)))
-    (type_identifier)
-    (contract))
-  (extern_declaration
-    (identifier)
-    (identifier)
-    (parameters
-      (parameter
-        (identifier)
-        (type_identifier))
-      (parameter
-        (identifier)
-        (type_identifier)))
-    (type_identifier)
-    (contract)))
-
-================================================================================
-Structural types and anonymous records
-================================================================================
-
-fn due(x: { id: OrderId, total: Cents, .. }) -> Cents = x.total
-
-fn larger[T: { total: Cents, .. } + Display](a: T, b: T) -> T = a
-
-fn summary(o: Order) -> { id: Int, total: Cents } {
-  y := { ..o, total: 0 }
-  { id: o.id, total: o.total }
+integration test reads(cap files: Files) {
+  assert files.exists("a")
 }
 
-type Report = { best: { id: Int, total: Int }, count: Int }
+example clamp(5, lo: 0, hi: 3) => 3
 
---------------------------------------------------------------------------------
+example with(console: Console) show(cap console) => prints "hi\n"
+
+---
 
 (source_file
-  (function_declaration
+  (test_definition
     (identifier)
     (parameters
       (parameter
         (identifier)
-        (record_type
-          (field_type
-            (field_identifier)
-            (type_identifier))
-          (field_type
-            (field_identifier)
-            (type_identifier))
-          (rest))))
-    (type_identifier)
-    (field_expression
+        (named_type
+          (identifier))))
+    (block
+      (assert_statement
+        (call_expression
+          (field_expression
+            (identifier)
+            (identifier))
+          (arguments
+            (argument
+              (string
+                (string_content))))))))
+  (example_definition
+    (call_expression
       (identifier)
-      (field_identifier)))
-  (function_declaration
+      (arguments
+        (argument
+          (integer))
+        (argument
+          (identifier)
+          (integer))
+        (argument
+          (identifier)
+          (integer))))
+    (integer))
+  (example_definition
+    (parameter
+      (identifier)
+      (named_type
+        (identifier)))
+    (call_expression
+      (identifier)
+      (arguments
+        (argument
+          (identifier))))
+    (string
+      (string_content)
+      (escape_sequence))))
+
+==============
+law with proof
+==============
+
+law append_associative[T](a, b, c: List[T])
+  holds (a + b) + c == a + (b + c)
+  by {
+    match a {
+      [] => simplify,
+      [head, ..rest] => {
+        append_associative(rest, b, c)
+        simplify by step_one, step_two
+      },
+    }
+  }
+
+---
+
+(source_file
+  (law_definition
     (identifier)
     (type_parameters
       (type_parameter
-        (type_identifier)
-        (trait_bounds
-          (record_type
-            (field_type
-              (field_identifier)
-              (type_identifier))
-            (rest))
-          (type_identifier))))
+        (identifier)))
     (parameters
       (parameter
         (identifier)
-        (type_identifier))
-      (parameter
         (identifier)
-        (type_identifier)))
-    (type_identifier)
-    (identifier))
-  (function_declaration
-    (identifier)
-    (parameters
-      (parameter
         (identifier)
-        (type_identifier)))
-    (record_type
-      (field_type
-        (field_identifier)
-        (type_identifier))
-      (field_type
-        (field_identifier)
-        (type_identifier)))
-    (block
-      (binding
-        (identifier)
-        (anonymous_record
-          (base_record
-            (identifier))
-          (field_initializer
-            (field_identifier)
-            (integer))))
-      (anonymous_record
-        (field_identifier)
-        (field_expression
+        (named_type
           (identifier)
-          (field_identifier))
-        (field_identifier)
-        (field_expression
+          (type_arguments
+            (named_type
+              (identifier))))))
+    (comparison_expression
+      (binary_expression
+        (parenthesized_expression
+          (binary_expression
+            (identifier)
+            (identifier)))
+        (identifier))
+      (binary_expression
+        (identifier)
+        (parenthesized_expression
+          (binary_expression
+            (identifier)
+            (identifier)))))
+    (proof
+      (proof_block
+        (match_expression
           (identifier)
-          (field_identifier)))))
-  (type_declaration
-    (type_identifier)
-    (record_body
-      (field_declaration
-        (field_identifier)
-        (record_type
-          (field_type
-            (field_identifier)
-            (type_identifier))
-          (field_type
-            (field_identifier)
-            (type_identifier))))
-      (field_declaration
-        (field_identifier)
-        (type_identifier)))))
+          (match_arm
+            (list_pattern)
+            (proof_step
+              (simplify_step)))
+          (match_arm
+            (list_pattern
+              (identifier)
+              (rest_pattern
+                (identifier)))
+            (block
+              (call_expression
+                (identifier)
+                (arguments
+                  (argument
+                    (identifier))
+                  (argument
+                    (identifier))
+                  (argument
+                    (identifier))))
+              (proof_step
+                (simplify_step
+                  (identifier)
+                  (identifier))))))))))
