@@ -34,3 +34,13 @@ function highlight(source) {
   return out + escape(source.slice(last));
 }
 for (const pre of document.querySelectorAll('pre.strata, pre.rust')) pre.innerHTML = highlight(pre.textContent);
+// Terminal sessions (<pre class="terminal">): the command after "$ " plain, verdicts and errors coloured, code in the output highlighted.
+function terminalLine(line) {
+  if (line.startsWith('$ ')) return span('prompt', '$ ') + span('command', escape(line.slice(2)));
+  if (/^✓/.test(line)) return span('ok', '✓') + highlight(line.slice(1));
+  if (/^(✗|error|rejected)/.test(line)) return span('bad', escape(line));
+  if (/^warning/.test(line)) return span('warn', escape(line));
+  if (/^(committed|checked|the text)/.test(line)) return escape(line);
+  return highlight(line).replace(/#[0-9a-f]{16}/g, h => span('comment', h));
+}
+for (const pre of document.querySelectorAll('pre.terminal')) pre.innerHTML = pre.textContent.split('\n').map(terminalLine).join('\n');
