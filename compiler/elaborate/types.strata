@@ -1301,7 +1301,10 @@ pub fn type_expression(
     } else {
       match binders.get(index) {
         Some(binder) => if binder >= known_binder_mark() {
-          as_type(core, form: KnownType { binder: binder - known_binder_mark() })
+          as_type(
+            core,
+            form: KnownType { binder: binder - known_binder_mark() },
+          )
         } else if binder >= 0 && binder < 4294967296 {
           as_type(core, form: Local { binder })
         } else {

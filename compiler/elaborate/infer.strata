@@ -9392,7 +9392,10 @@ fn matching(
     found := match arm.pattern {
       Some(pattern_written) => {
         generated_pattern: PatternResult? = match pattern_written.form {
-          WrittenNamedPattern { named, arguments } => match (named.form, arguments.len()) {
+          WrittenNamedPattern { named, arguments } => match (
+            named.form,
+            arguments.len(),
+          ) {
             (WrittenName { name: written_name }, 1) => if generator_names.contains(
               written_name,
             ) {
@@ -9759,12 +9762,7 @@ fn generated_member_pattern(
     )
   }
   read := infer(mut state, written: written_name, expected: None)
-  matched := known_type_parameter(
-    mut state,
-    binder,
-    name,
-    member_of: Some(expected),
-  )
+  matched := known_type_parameter(mut state, binder, name, member_of: expected)
   pattern := make_pattern(
     mut state,
     position,
@@ -9800,7 +9798,7 @@ fn generated_payload_pattern(
     mut state,
     binder: local.binder,
     name,
-    member_of: Some(expected),
+    member_of: expected,
   )
   payload_type := known_type_parameter(
     mut state,

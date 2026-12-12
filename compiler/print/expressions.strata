@@ -3693,7 +3693,8 @@ pub fn pattern_form(
           match member.form {
             Local { binder } => binder_name(site, index: binder),
             _ => "?",
-          } + "(",
+          }
+            + "(",
         ),
         pattern_form(
           site,
