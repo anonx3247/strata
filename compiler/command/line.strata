@@ -26,6 +26,8 @@ use package.current.{
 use package.tree_store.{Store, machine_store}
 use package.loading.Parsed
 use print.settings.{Settings, default_settings}
+use std.term.Terminal
+use std.term.style.{Paint, colors_for}
 use storage.store.{PackageFiles, module_paths, name_of}
 use syntax.tree.{Modules, ModulePath, numbered_modules, numbered_path}
 
@@ -221,6 +223,25 @@ pub fn kinds_of(_options: Options) -> []String {
     []
   } else {
     written.split(",")
+  }
+}
+
+/// Whether a command colours what it prints (SPEC.md 14.1): at a terminal
+/// with `NO_COLOR` unset and `TERM` not `dumb`, anywhere with `FORCE_COLOR`,
+/// never with `--json`.
+pub fn paint_of(
+  _options: Options,
+  cap terminal: Terminal,
+  cap process: Process,
+) -> Paint {
+  Paint {
+    on: !_options.flags.contains("--json")
+      && colors_for(
+        terminal: terminal.output_is_terminal(),
+        no_color: process.variable("NO_COLOR"),
+        force_color: process.variable("FORCE_COLOR"),
+        term: process.variable("TERM"),
+      ),
   }
 }
 
