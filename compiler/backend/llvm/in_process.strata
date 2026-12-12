@@ -1,5 +1,7 @@
-//! LLVM run inside the compiler through its C API, linked in statically: a module's IR text through the passes `opt` runs and compiled to an object as `llc` does, with no process and no file but the object.
+//! LLVM run inside the compiler through its C API, linked in: a module's IR text through the passes `opt` runs and compiled to an object as `llc` does, with no process and no file but the object.
 //! The calls run on the calling task's stack (SPEC.md 9.10, 8 MiB), as `opt` and `llc` run on a main thread's: not `blocking`, whose helper threads have the system's 512 KiB, which LLVM's recursive analyses overflow. Each part is a task of its own on a carrier of its own.
+
+use backend.llvm.llvm_c.{LlvmContext, LlvmModule}
 
 extern c "LLVMInitializeAArch64TargetInfo" fn initialize_target_info()
 
@@ -50,7 +52,7 @@ extern c "LLVMDisposeMemoryBuffer" fn dispose_memory_buffer(_buffer: Ptr)
 
 extern c "LLVMLinkModules2" fn link_modules(into, from: Ptr) -> s32
 
-extern c "LLVMDisposeModule" fn dispose_module(_module: Ptr)
+extern c "LLVMDisposeModule" fn dispose_module_pointer(_module: Ptr)
 
 extern c "LLVMCreatePassBuilderOptions" fn create_pass_builder_options() -> Ptr
 
@@ -181,8 +183,22 @@ fn taken_error(_error: Ptr) -> String {
   text
 }
 
+/// A new LLVM context, which one task at a time uses.
+pub fn new_context() -> LlvmContext {
+  LlvmContext { pointer: context_create() }
+}
+
+pub fn dispose_context(context: LlvmContext) {
+  context_dispose(context.pointer)
+}
+
+/// Frees a module LLVM made.
+pub fn dispose_module(module: LlvmModule) {
+  dispose_module_pointer(module.pointer)
+}
+
 /// The module of the IR `text` in `context`, or what LLVM says is wrong with it.
-fn parsed_module(context: Ptr, text, name: String) -> Ptr ! String {
+pub fn parsed_module(context: Ptr, text, name: String) -> Ptr ! String {
   buffer := memory_buffer_copy(text, length: text.byte_len(), name)
   mut module := null_pointer()
   mut message := null_pointer()
@@ -293,74 +309,38 @@ fn keep_frame_pointers(context, module: Ptr) {
   }
 }
 
-/// The IR `text` (named `name` in messages) through `passes` and compiled to the object `object_path` at `generation`, in a context of its own; a problem, or "".
-pub fn object_in_process(
-  text, name, object_path, passes: String,
+/// The module `module` of `context` through `passes` and compiled to the object `object_path` at `generation`; a problem, or "".
+pub fn object_of_module(
+  context: Ptr,
+  module: LlvmModule,
+  object_path, passes: String,
   generation: CodeGeneration,
 ) -> String {
-  context := context_create()
-  problem := match parsed_module(context, text, name) {
-    Ok(module) => {
-      found := passed(module, passes)
-      made := if found == "" {
-        emitted(context, module, object_path, generation)
-      } else {
-        found
-      }
-      dispose_module(module)
-      made
-    },
-    Err(found) => found,
+  found := passed(module: module.pointer, passes)
+  if found == "" {
+    emitted(context, module: module.pointer, object_path, generation)
+  } else {
+    found
   }
-  context_dispose(context)
-  problem
 }
 
-/// The IR `texts` and then the bitcode file `bitcode_path` linked into one module, the first text's (as `llvm-link` joins its files in order), through `passes`, compiled to `object_path` at `generation`; a problem, or "".
-pub fn whole_object_in_process(
-  texts: []String,
+/// The module `module` of `context` linked with the bitcode file `bitcode_path` (as `llvm-link` joins them), through `passes`, compiled to `object_path` at `generation`; a problem, or "".
+pub fn whole_object_of_module(
+  context: Ptr,
+  module: LlvmModule,
   bitcode_path, object_path, passes: String,
   generation: CodeGeneration,
 ) -> String {
-  context := context_create()
-  mut whole := null_pointer()
-  mut found := ""
-  mut at := 0
-  for text in texts {
-    match parsed_module(context, text, name: f"part {at}") {
-      Ok(module) => if at == 0 {
-        whole = module
-      } else if link_modules(into: whole, from: module) != 0 {
-        found = "llvm-link: the modules don't link"
-      },
-      Err(problem) => {
-        found = problem
-      },
-    }
-    if found != "" {
-      break
-    }
-    at += 1
+  mut found := match bitcode_module(context, path: bitcode_path) {
+    Ok(runtime) => if link_modules(into: module.pointer, from: runtime) != 0 {
+      "llvm-link: the runtime doesn't link"
+    } else {
+      ""
+    },
+    Err(problem) => problem,
   }
   if found == "" {
-    match bitcode_module(context, path: bitcode_path) {
-      Ok(runtime) => if link_modules(into: whole, from: runtime) != 0 {
-        found = "llvm-link: the runtime doesn't link"
-      },
-      Err(problem) => {
-        found = problem
-      },
-    }
+    found = object_of_module(context, module, object_path, passes, generation)
   }
-  if found == "" {
-    found = passed(module: whole, passes)
-  }
-  if found == "" {
-    found = emitted(context, module: whole, object_path, generation)
-  }
-  if whole != null_pointer() {
-    dispose_module(whole)
-  }
-  context_dispose(context)
   found
 }

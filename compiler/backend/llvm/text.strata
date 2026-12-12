@@ -127,6 +127,11 @@ fn global_name(_name: String) -> String {
   }
 }
 
+/// A function's or an extern's name in LLVM's module: what `global_name` writes, unquoted.
+pub fn llvm_name(_name: String) -> String {
+  exported_symbol(_name) or _name
+}
+
 /// The C name of a routine of core's page allocator that the C runtime calls (`core.pages.strata_allocate` is `strata_allocate`): a routine of `core.pages` named `strata_…`.
 fn exported_symbol(_name: String) -> String? {
   prefix := "core:pages.strata_"
@@ -140,7 +145,7 @@ fn exported_symbol(_name: String) -> String? {
 }
 
 /// The declarations `strata_heap_now` reads the running task's heap through, one set in each module: the runtime's word `strata_heap_key`, the key of the thread's slot that holds it, and the name of the register the thread's slots start at.
-fn running_heap_lines() -> String {
+pub fn running_heap_lines() -> String {
   "@strata_heap_key = external global i64\n!0 = !{!\"tpidrro_el0\"}\n"
 }
 
@@ -292,7 +297,7 @@ fn arguments_text(
 }
 
 /// `value` modulo 2 to the 128 when `wide`, else 2 to the 64, between minus half of that and half of it less 1: the same bits, as LLVM reads a constant.
-fn in_signed_range(value: Int, wide: Bool) -> Int {
+pub fn in_signed_range(value: Int, wide: Bool) -> Int {
   whole := if wide {
     340282366920938463463374607431768211456
   } else {
@@ -722,7 +727,7 @@ fn inline_mark(_name: String) -> String {
 }
 
 /// The routines inlined at every call: core's word loads and stores, and the steps of core.pages that each allocation and free runs. A table, while one module needs it.
-fn always_inlined(_name: String) -> Bool {
+pub fn always_inlined(_name: String) -> Bool {
   routine := match _name.split("#").first() {
     Some(head) => head,
     None => _name,
@@ -1539,58 +1544,11 @@ fn crossing_lines(name: String, crossing: Crossing, mut lines: []String) {
   mut lines.push("}")
 }
 
-/// A program's LLVM IR: the whole module, and the same functions cut into modules that are compiled apart and linked into the same program.
-/// `allocator_last`: the last part holds the routines of core's page allocator alone (`allocator_first`), which the link compiles with LLVM's code generation optimizing.
-pub type LlvmModules = {
-  pub whole: String,
-  pub parts: []String,
-  pub allocator_last: Bool,
-}
+/// The declarations of a program's modules: the C functions and intrinsics its functions call, the count operations (`count_lines`), the poll (`poll_lines`), its externs (a crossing's routine, or the module's own definition of a memory access); and the routines the C runtime calls by their C names (`exported_symbol`).
+pub type Declarations = { pub text: String, pub exported: []String }
 
-/// The routines of core's page allocator (`core:pages.…`) first, the others after them, each group in its order.
-fn allocator_ahead(functions: []Routine) -> []Routine {
-  mut ahead: []Routine = []
-  mut behind: []Routine = []
-  for function in functions {
-    if function.name.starts_with("core:pages.") {
-      mut ahead.push(function)
-    } else {
-      mut behind.push(function)
-    }
-  }
-  ahead + behind
-}
-
-/// How many routines of core's page allocator `allocator_ahead` put first.
-fn allocator_first(functions: []Routine) -> usize {
-  mut count: usize = 0
-  for function in functions {
-    if function.name.starts_with("core:pages.") {
-      count += 1
-    }
-  }
-  count
-}
-
-/// The LLVM module of a well-formed program, with a C `main` that starts the runtime and runs the program's entry, and its functions cut into `parts` runs of neighbours, each a module of its own (none when `parts` is under 2). A part holds the text and integer constants and declares the functions its functions use; the part of the entry holds `main`, so that the entry may be inlined into it as in the whole module. The functions' and the text constants' lines are written spread over the carriers (`spread`), and joined in the program's order.
-pub fn llvm_modules(_program: Program, parts: usize = 0) -> LlvmModules {
-  program := Program {
-    ..._program,
-    functions: allocator_ahead(functions: _program.functions),
-  }
-  constants: []HashedText = spread(
-    context: (),
-    items: program.texts,
-    work: text_constant_line,
-  )
-  mut integer_lines: []HashedText = []
-  mut integer_index := 0
-  for integer in program.integers {
-    mut integer_lines.push(
-      hashed(integer_constant(index: integer_index, value: integer) + "\n"),
-    )
-    integer_index += 1
-  }
+/// The declarations every module of `program` begins with.
+pub fn declarations_text(program: Program) -> Declarations {
   mut declarations: TextBuilder = TextBuilder.empty()
   put_line(out: mut declarations, line: "")
   put_line(out: mut declarations, line: "declare void @strata_start(i32, ptr)")
@@ -1667,7 +1625,64 @@ pub fn llvm_modules(_program: Program, parts: usize = 0) -> LlvmModules {
     }
   }
   put_line(out: mut declarations, line: "")
-  declared := declarations.finished()
+  Declarations { text: declarations.finished(), exported }
+}
+
+/// A program's LLVM IR: the whole module, and the same functions cut into modules that are compiled apart and linked into the same program.
+/// `allocator_last`: the last part holds the routines of core's page allocator alone (`allocator_first`), which the link compiles with LLVM's code generation optimizing.
+pub type LlvmModules = {
+  pub whole: String,
+  pub parts: []String,
+  pub allocator_last: Bool,
+}
+
+/// The routines of core's page allocator (`core:pages.…`) first, the others after them, each group in its order.
+pub fn allocator_ahead(functions: []Routine) -> []Routine {
+  mut ahead: []Routine = []
+  mut behind: []Routine = []
+  for function in functions {
+    if function.name.starts_with("core:pages.") {
+      mut ahead.push(function)
+    } else {
+      mut behind.push(function)
+    }
+  }
+  ahead + behind
+}
+
+/// How many routines of core's page allocator `allocator_ahead` put first.
+pub fn allocator_first(functions: []Routine) -> usize {
+  mut count: usize = 0
+  for function in functions {
+    if function.name.starts_with("core:pages.") {
+      count += 1
+    }
+  }
+  count
+}
+
+/// The LLVM module of a well-formed program, with a C `main` that starts the runtime and runs the program's entry, and its functions cut into `parts` runs of neighbours, each a module of its own (none when `parts` is under 2). A part holds the text and integer constants and declares the functions its functions use; the part of the entry holds `main`, so that the entry may be inlined into it as in the whole module. The functions' and the text constants' lines are written spread over the carriers (`spread`), and joined in the program's order.
+pub fn llvm_modules(_program: Program, parts: usize = 0) -> LlvmModules {
+  program := Program {
+    ..._program,
+    functions: allocator_ahead(functions: _program.functions),
+  }
+  constants: []HashedText = spread(
+    context: (),
+    items: program.texts,
+    work: text_constant_line,
+  )
+  mut integer_lines: []HashedText = []
+  mut integer_index := 0
+  for integer in program.integers {
+    mut integer_lines.push(
+      hashed(integer_constant(index: integer_index, value: integer) + "\n"),
+    )
+    integer_index += 1
+  }
+  declarations := declarations_text(program)
+  declared := declarations.text
+  exported := declarations.exported
   mut tail: TextBuilder = TextBuilder.empty()
   put_line(out: mut tail, line: "define i32 @main(i32 %argc, ptr %argv) {")
   put_line(
@@ -1716,9 +1731,38 @@ pub fn llvm_modules(_program: Program, parts: usize = 0) -> LlvmModules {
       allocator_last: false,
     }
   }
+  placement := placement_of(functions: program.functions, parts)
+  pieces := Pieces {
+    entry_name: program.entry,
+    signatures,
+    constants,
+    integers: integer_lines,
+    declared,
+    functions,
+    placement,
+    entry: entry + identity_line,
+    exported,
+  }
+  LlvmModules {
+    whole: out.finished(),
+    parts: spread(context: pieces, items: placement.runs, work: part_text),
+    allocator_last: placement.allocator_last,
+  }
+}
+
+/// The runs of functions each part holds, `parts` runs of the functions after core's page allocator's (`allocator_first`) and a last run of those, and the part and position of each function by its name.
+pub type Placement = {
+  pub runs: []PartRun,
+  pub owners: Dict[String, usize],
+  pub positions: Dict[String, usize],
+  pub allocator_last: Bool,
+}
+
+/// Where the functions `functions` (in `allocator_ahead`'s order) go in `parts` parts.
+pub fn placement_of(functions: []Routine, parts: usize) -> Placement {
   mut runs: []PartRun = []
-  count := program.functions.len()
-  rest := allocator_first(functions: program.functions)
+  count := functions.len()
+  rest := allocator_first(functions)
   for part in 0..parts {
     mut runs.push(
       PartRun {
@@ -1735,7 +1779,7 @@ pub fn llvm_modules(_program: Program, parts: usize = 0) -> LlvmModules {
   mut owner: usize = 0
   for run in runs {
     for at in run.from..run.to {
-      match program.functions.get(at) {
+      match functions.get(at) {
         Some(function) => {
           mut owners.insert(key: function.name, value: owner)
           mut positions.insert(key: function.name, value: at)
@@ -1745,29 +1789,13 @@ pub fn llvm_modules(_program: Program, parts: usize = 0) -> LlvmModules {
     }
     owner += 1
   }
-  pieces := Pieces {
-    entry_name: program.entry,
-    signatures,
-    constants,
-    integers: integer_lines,
-    declared,
-    functions,
-    owners,
-    positions,
-    entry: entry + identity_line,
-    exported,
-  }
-  LlvmModules {
-    whole: out.finished(),
-    parts: spread(context: pieces, items: runs, work: part_text),
-    allocator_last: rest > 0,
-  }
+  Placement { runs, owners, positions, allocator_last: rest > 0 }
 }
 
 /// The functions of a part: those from position `from` up to `to`.
-type PartRun = { from: usize, to: usize }
+pub type PartRun = { pub from: usize, pub to: usize }
 
-/// What the parts of a module are made of: the name of the program's entry, its functions' signatures, the lines of its text and integer constants, its declarations, its functions' lines, which part each function is in, and the lines of `main`.
+/// What the parts of a module are made of: the name of the program's entry, its functions' signatures, the lines of its text and integer constants, its declarations, its functions' lines, where each function is (`placement_of`), and the lines of `main`.
 type Pieces = {
   entry_name: String,
   signatures: Dict[String, Signature],
@@ -1775,20 +1803,35 @@ type Pieces = {
   integers: []HashedText,
   declared: String,
   functions: []FunctionPiece,
-  owners: Dict[String, usize],
-  positions: Dict[String, usize],
+  placement: Placement,
   entry: String,
   /// The routines the C runtime calls by their C names (`exported_symbol`): every part that doesn't define one declares it.
   exported: []String,
 }
 
-/// The module of the part `run`, the `position`th: the text and integer constants its functions use, the declarations, a declaration of each function of another part they use, its functions, and `main` in the entry's part.
-fn part_text(pieces: Pieces, position: usize, run: PartRun) -> String {
+/// What the part `run`, the `position`th, holds besides its functions: the text and integer constants its functions use, the functions of other parts it declares, those small enough to be copied into it (`available_externally`, by position), and whether `main` is in it.
+pub type PartContents = {
+  pub texts: []usize,
+  pub integers: []usize,
+  pub declared: []String,
+  pub shared: []usize,
+  pub holds_main: Bool,
+}
+
+/// The contents of the part `run`, the `position`th, of functions whose uses are `uses` and whose places are `placement`; `exported` are declared in every part that doesn't define them, and `entry_name` is called by `main`.
+pub fn part_contents(
+  uses: []FunctionUses,
+  placement: Placement,
+  exported: []String,
+  entry_name: String,
+  position: usize,
+  run: PartRun,
+) -> PartContents {
   mut texts: Set[usize] = Set {}
   mut integers: Set[usize] = Set {}
-  mut called := set(pieces.exported)
+  mut called := set(exported)
   for at in run.from..run.to {
-    match pieces.functions.get(at) {
+    match uses.get(at) {
       Some(function) => {
         for text in function.texts {
           mut texts.insert(text)
@@ -1805,9 +1848,9 @@ fn part_text(pieces: Pieces, position: usize, run: PartRun) -> String {
   }
   mut shared: Set[usize] = Set {}
   for name in called.to_list() {
-    match (pieces.owners.get(name), pieces.positions.get(name)) {
+    match (placement.owners.get(name), placement.positions.get(name)) {
       (Some(owner), Some(at)) => if owner != position {
-        match pieces.functions.get(at) {
+        match uses.get(at) {
           Some(function) => if function.small {
             mut shared.insert(at)
             for text in function.texts {
@@ -1826,45 +1869,68 @@ fn part_text(pieces: Pieces, position: usize, run: PartRun) -> String {
       _ => {},
     }
   }
-  holds_main := match pieces.owners.get(pieces.entry_name) {
+  holds_main := match placement.owners.get(entry_name) {
     Some(owner) => owner == position,
     None => position == 0,
   }
   if holds_main {
-    mut called.insert(pieces.entry_name)
+    mut called.insert(entry_name)
   }
+  mut declared: []String = []
+  for name in called.to_list().sorted() {
+    shared_here := match placement.positions.get(name) {
+      Some(at) => shared.contains(at),
+      None => false,
+    }
+    match placement.owners.get(name) {
+      Some(owner) => if owner != position && !shared_here {
+        mut declared.push(name)
+      },
+      None => {},
+    }
+  }
+  PartContents {
+    texts: texts.to_list().sorted(),
+    integers: integers.to_list().sorted(),
+    declared,
+    shared: shared.to_list().sorted(),
+    holds_main,
+  }
+}
+
+/// The module of the part `run`, the `position`th (`part_contents`): its constants, the declarations, its declarations of other parts' functions, its functions, the copies of others', and `main` in the entry's part.
+fn part_text(pieces: Pieces, position: usize, run: PartRun) -> String {
+  contents := part_contents(
+    uses: [function.uses for function in pieces.functions],
+    placement: pieces.placement,
+    exported: pieces.exported,
+    entry_name: pieces.entry_name,
+    position,
+    run,
+  )
   mut out: TextBuilder = TextBuilder.empty()
-  for text in texts.to_list().sorted() {
+  for text in contents.texts {
     match pieces.constants.get(text) {
       Some(constant) => mut out.append(constant.text),
       None => {},
     }
   }
-  for integer in integers.to_list().sorted() {
+  for integer in contents.integers {
     match pieces.integers.get(integer) {
       Some(constant) => mut out.append(constant.text),
       None => {},
     }
   }
   mut out.append(pieces.declared)
-  if !holds_main {
+  if !contents.holds_main {
     mut out.append(running_heap_lines())
   }
-  for name in called.to_list().sorted() {
-    shared_here := match pieces.positions.get(name) {
-      Some(at) => shared.contains(at),
-      None => false,
-    }
-    match pieces.owners.get(name) {
-      Some(owner) => if owner != position && !shared_here {
-        match pieces.signatures.get(name) {
-          Some(signature) => put_line(
-            mut out,
-            line: declaration_line(name, signature),
-          ),
-          None => {},
-        }
-      },
+  for name in contents.declared {
+    match pieces.signatures.get(name) {
+      Some(signature) => put_line(
+        mut out,
+        line: declaration_line(name, signature),
+      ),
       None => {},
     }
   }
@@ -1875,7 +1941,7 @@ fn part_text(pieces: Pieces, position: usize, run: PartRun) -> String {
       None => {},
     }
   }
-  for at in shared.to_list().sorted() {
+  for at in contents.shared {
     match pieces.functions.get(at) {
       Some(function) => mut out.append(
         available_externally(lines: function.lines.text),
@@ -1883,7 +1949,7 @@ fn part_text(pieces: Pieces, position: usize, run: PartRun) -> String {
       None => {},
     }
   }
-  if holds_main {
+  if contents.holds_main {
     mut out.append(pieces.entry)
   }
   out.finished()
@@ -1934,14 +2000,30 @@ fn text_constant_line(nothing: (), index: usize, text_: String) -> HashedText {
   hashed(text_constant(index: Int(index), text_) + "\n")
 }
 
-/// A function's lines with their hash, and the texts and functions it uses (`uses_of`).
-type FunctionPiece = {
-  lines: HashedText,
-  texts: []usize,
-  integers: []usize,
-  called: []String,
-  small: Bool,
+/// The texts, integers and functions a function uses (`uses_of`), and whether it is small enough to be copied into the parts that call it (`shared_size_limit`).
+pub type FunctionUses = {
+  pub texts: []usize,
+  pub integers: []usize,
+  pub called: []String,
+  pub small: Bool,
 }
+
+/// The uses of `function`.
+pub fn function_uses(function: Routine) -> FunctionUses {
+  mut texts: Set[usize] = Set {}
+  mut integers: Set[usize] = Set {}
+  mut called: Set[String] = Set {}
+  uses_of(function, mut texts, mut integers, mut called)
+  FunctionUses {
+    texts: texts.to_list(),
+    integers: integers.to_list(),
+    called: called.to_list(),
+    small: instruction_count(function) <= shared_size_limit(),
+  }
+}
+
+/// A function's lines with their hash, and its uses.
+type FunctionPiece = { lines: HashedText, uses: FunctionUses }
 
 /// The piece of `function`, the `position`th of the program.
 fn function_piece(
@@ -1952,16 +2034,9 @@ fn function_piece(
   arena (signatures, function) {
     mut out: TextBuilder = TextBuilder.empty()
     function_lines(signatures, function, mut out)
-    mut texts: Set[usize] = Set {}
-    mut integers: Set[usize] = Set {}
-    mut called: Set[String] = Set {}
-    uses_of(function, mut texts, mut integers, mut called)
     FunctionPiece {
       lines: hashed(out.finished()),
-      texts: texts.to_list(),
-      integers: integers.to_list(),
-      called: called.to_list(),
-      small: instruction_count(function) <= shared_size_limit(),
+      uses: function_uses(function),
     }
   }
 }
@@ -1981,10 +2056,10 @@ fn shared_size_limit() -> usize {
 }
 
 /// The polynomial hash of a text, modulo 2 to the 64, which is the program's identity: `hash = hash * 1099511628211 + byte` over its bytes.
-type TextHash = { hash: usize }
+pub type TextHash = { pub hash: usize }
 
 /// A text with its hash and its power: the multiplier to its length, modulo 2 to the 64.
-type HashedText = { text: String, hash: TextHash, power: usize }
+pub type HashedText = { pub text: String, pub hash: TextHash, pub power: usize }
 
 /// The hash's multiplier, odd so that its powers are never 0 modulo 2 to the 64.
 fn multiplier() -> usize {
@@ -1992,7 +2067,7 @@ fn multiplier() -> usize {
 }
 
 /// `_text` with its hash and power.
-fn hashed(_text: String) -> HashedText {
+pub fn hashed(_text: String) -> HashedText {
   mut hash: usize = 0
   mut power: usize = 1
   mut at: usize = 0
@@ -2021,7 +2096,7 @@ fn hashed(_text: String) -> HashedText {
 }
 
 /// The hash of a text whose hash is `before`, followed by `piece`'s text.
-fn followed_by(before: TextHash, piece: HashedText) -> TextHash {
+pub fn followed_by(before: TextHash, piece: HashedText) -> TextHash {
   TextHash {
     hash: before.hash.wrapping_mul(piece.power).wrapping_add(piece.hash.hash),
   }

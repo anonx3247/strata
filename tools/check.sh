@@ -505,6 +505,20 @@ std_binding() {
   diff "$root/std/posix.strata" "$out/posix.strata"
 }
 
+# llvm_binding: compiler/backend/llvm/llvm_c.strata is `strata bind-c` of
+# Homebrew LLVM's llvm-c/Core.h, of the functions tools/bindings/llvm-builder-functions.txt
+# lists, with the C bindings tools/bindings/llvm-c-bindings.strata, reprinted by `strata fmt`.
+llvm_binding() {
+  local out="$root/target/llvm_binding"
+  rm -rf "$out"; mkdir -p "$out" || return 1
+  printf '[package]\nname = "binding"\n' > "$out/strata.toml"
+  CPATH=/opt/homebrew/opt/llvm/include "$next" bind-c llvm-c/Core.h --library LLVM \
+    --only "$root/tools/bindings/llvm-builder-functions.txt" \
+    --c-bindings "$root/tools/bindings/llvm-c-bindings.strata" -o "$out/llvm_c.strata" || return 1
+  "$next" fmt "$out" --core "$core" --std "$std" > /dev/null 2>&1
+  diff "$root/compiler/backend/llvm/llvm_c.strata" "$out/llvm_c.strata"
+}
+
 holes() {
   local folder="$root/examples/holes" out="$root/target/holes" bad=0
   mkdir -p "$out"
@@ -681,7 +695,8 @@ for part in $parts; do
       step "holes listed, and refused by build and test" holes
       step "bind-c reads a header into a binding that checks" bind_c
       step "a binding's stamp follows the headers its header includes" binding_stamp
-      step "the std binding posix is what bind-c generates" std_binding ;;
+      step "the std binding posix is what bind-c generates" std_binding
+      step "the compiler's LLVM binding is what bind-c generates" llvm_binding ;;
     examples)
       for folder in "$root"/examples/run/*/; do
         folder=${folder%/}

@@ -13,7 +13,7 @@ pub type CToken =
   | CMark(String)
   /// A comment's text, without its `/*`, `*/` or `//`.
   | CComment(String)
-  /// A line marker `# 12 "file.h"`: where the declarations after it come from.
+  /// A line marker `# 12 "file.h"`: where the declarations after it come from. Other directives the preprocessor keeps (`#pragma`) make no token.
   | CLine(String)
 
 /// A C type as a declaration writes it: its base words (`unsigned long`, `struct sqlite3`, `size_t`), `const` on the base, and how many `*` follow.
@@ -123,7 +123,9 @@ pub fn c_tokens(_text: String) -> []CToken {
         decreases count - end {
         end += 1
       }
-      mut tokens.push(CLine(_text.slice(from: at, to: end)))
+      if is_digit(bytes.get(at + 2) or 0) {
+        mut tokens.push(CLine(_text.slice(from: at, to: end)))
+      }
       at = end
     } else if is_word_byte(byte) && !is_digit(byte) {
       mut end := at
@@ -362,11 +364,12 @@ pub fn first_paragraph(_comment: String) -> String {
   join(parts: lines, separator: " ")
 }
 
-/// The binding module of a header's declarations: a handle type `distinct type H = Ptr` for each opaque struct, a constant for each constant, and an `extern c` for each function whose parameters and result all cross; the functions left out are named in the module's doc.
+/// The binding module of a header's declarations, of its functions those `only` names when it names any: a handle type `distinct type H = Ptr` for each opaque struct, a constant for each constant, and an `extern c` for each function whose parameters and result all cross; the functions left out are named in the module's doc.
 pub fn binding_text(
   declarations: []CDeclaration,
   library: String,
   c_bindings: String = "",
+  only: Set[String] = Set {},
 ) -> String {
   replacements := c_bindings_externs(c_bindings)
   mut c_bindings_names: Set[String] = Set {}
@@ -400,7 +403,8 @@ pub fn binding_text(
   records := crossing_records(structs, typedefs)
   for declaration in declarations {
     match declaration {
-      CFunction { parameters, result, .. } => {
+      CFunction { name, parameters, result, .. } => if only.len() == 0
+        || only.contains(name) {
         for parameter in parameters {
           mut wanted.insert(resolved(type_: parameter.type_, typedefs).base)
         }
@@ -474,10 +478,12 @@ pub fn binding_text(
           mut lines.push("")
         }
       },
-      CUnread { name } => {
+      CUnread { name } => if (only.len() == 0 || only.contains(name))
+        && !c_bindings_names.contains(value_name(snake_case(name))) {
         mut left_out.push(name)
       },
-      CFunction { name, parameters, result, variadic, doc } => if c_bindings_names.contains(
+      CFunction { name, parameters, result, variadic, doc } => if only.len() > 0
+        && !only.contains(name) {} else if c_bindings_names.contains(
         value_name(snake_case(name)),
       ) {
         mut written.insert(value_name(snake_case(name)))
@@ -1741,13 +1747,18 @@ fn crossing_signature(
   CrossingSignature { parameters: moded, names: moded_names, result: given }
 }
 
-/// A C name in snake_case, as a Strata value's name is written: `pData` is `p_data`, `SQLITE_OK` is `sqlite_ok`.
+/// A C name in snake_case, as a Strata value's name is written: `pData` is `p_data`, `SQLITE_OK` is `sqlite_ok`, `LLVMBuildAdd` is `llvm_build_add`.
 pub fn snake_case(_name: String) -> String {
   mut result := ""
   mut previous_lower := false
-  for byte in _name.bytes() {
+  mut previous_upper := false
+  bytes := _name.bytes()
+  mut at: usize = 0
+  for byte in bytes {
     is_upper := byte >= 65 && byte <= 90
-    if is_upper && previous_lower {
+    next := bytes.get(at + 1) or 0
+    ends_capitals := previous_upper && next >= 97 && next <= 122
+    if is_upper && (previous_lower || ends_capitals) {
       result += "_"
     }
     result += String.from_code_point(if is_upper {
@@ -1756,6 +1767,8 @@ pub fn snake_case(_name: String) -> String {
       Int(byte)
     }) or ""
     previous_lower = byte >= 97 && byte <= 122 || is_digit(byte)
+    previous_upper = is_upper
+    at += 1
   }
   result
 }

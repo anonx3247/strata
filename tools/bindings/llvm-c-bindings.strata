@@ -1,0 +1,653 @@
+/// The integer constant of `integer_type` whose words are `words`, least significant first.
+extern c "LLVMConstIntOfArbitraryPrecision" fn llvm_const_int_of_arbitrary_precision(
+  integer_type: Ptr,
+  count: u32,
+  words: [..]u64,
+) -> Ptr
+  requires Int(count) == Int(words.len())
+
+/// The function type of `parameters` giving `result`.
+extern c "LLVMFunctionType" fn llvm_function_type(
+  result: Ptr,
+  parameters: [..]Ptr,
+  count: u32,
+  variadic: s32,
+) -> Ptr
+  requires Int(count) == Int(parameters.len())
+
+/// The literal struct type of `elements`.
+extern c "LLVMStructTypeInContext" fn llvm_struct_type_in_context(
+  context: Ptr,
+  elements: [..]Ptr,
+  count: u32,
+  packed: s32,
+) -> Ptr
+  requires Int(count) == Int(elements.len())
+
+/// The constant literal struct of `values`.
+extern c "LLVMConstStructInContext" fn llvm_const_struct_in_context(
+  context: Ptr,
+  values: [..]Ptr,
+  count: u32,
+  packed: s32,
+) -> Ptr
+  requires Int(count) == Int(values.len())
+
+/// The constant array of `values`, each of `element`.
+extern c "LLVMConstArray2" fn llvm_const_array2(
+  element: Ptr,
+  values: [..]Ptr,
+  length: u64,
+) -> Ptr
+  requires Int(length) == Int(values.len())
+
+/// The constant `[N x i8]` of the bytes of `text`.
+extern c "LLVMConstStringInContext2" fn llvm_const_string_in_context2(
+  context: Ptr,
+  text: String,
+  length: usize,
+  no_null_end: s32,
+) -> Ptr
+  requires length == text.byte_len()
+
+/// The kind of the enum attribute named `name`.
+extern c "LLVMGetEnumAttributeKindForName" fn llvm_get_enum_attribute_kind_for_name(
+  name: String,
+  length: usize,
+) -> u32
+  requires length == name.byte_len()
+
+/// A `getelementptr` of `pointer` by `indices` in units of `unit`.
+extern c "LLVMBuildGEP2" fn llvm_build_gep2(
+  builder: Ptr,
+  unit: Ptr,
+  pointer: Ptr,
+  indices: [..]Ptr,
+  count: u32,
+  name: CString,
+) -> Ptr
+  requires Int(count) == Int(indices.len())
+
+/// A call of `function`, of the type `function_type`, with `arguments`.
+extern c "LLVMBuildCall2" fn llvm_build_call2(
+  builder: Ptr,
+  function_type: Ptr,
+  function: Ptr,
+  arguments: [..]Ptr,
+  count: u32,
+  name: CString,
+) -> Ptr
+  requires Int(count) == Int(arguments.len())
+
+/// An `LLVMContextRef`: the types and constants of the modules built in it; used by one task at a time.
+pub type LlvmContext = { pub pointer: Ptr }
+
+/// An `LLVMModuleRef`.
+pub type LlvmModule = { pub pointer: Ptr }
+
+/// An `LLVMTypeRef`.
+pub type LlvmType = { pub pointer: Ptr }
+
+/// An `LLVMValueRef`: a constant, a global, a function, an argument or an instruction.
+pub type LlvmValue = { pub pointer: Ptr }
+
+/// An `LLVMBasicBlockRef`.
+pub type LlvmBlock = { pub pointer: Ptr }
+
+/// An `LLVMBuilderRef`: where the next instruction goes.
+pub type LlvmBuilder = { pub pointer: Ptr }
+
+/// An `LLVMAttributeRef`.
+pub type LlvmAttribute = { pub pointer: Ptr }
+
+/// An empty module named `name` in `context`.
+pub fn module_in(context: LlvmContext, name: String) -> LlvmModule {
+  LlvmModule { pointer: llvm_module_create_with_name_in_context(module_id: name, c: context.pointer) }
+}
+
+/// The module as LLVM's IR text.
+pub fn module_text(module: LlvmModule) -> String {
+  match llvm_print_module_to_string(module.pointer) {
+    Some(text) => text,
+    None => "",
+  }
+}
+
+/// The integer type of `width` bits: 1, 8, 16, 32, 64 or 128.
+pub fn integer_type(context: LlvmContext, width: Int) -> LlvmType {
+  LlvmType {
+    pointer: if width == 1 {
+      llvm_int1_type_in_context(context.pointer)
+    } else if width == 8 {
+      llvm_int8_type_in_context(context.pointer)
+    } else if width == 16 {
+      llvm_int16_type_in_context(context.pointer)
+    } else if width == 32 {
+      llvm_int32_type_in_context(context.pointer)
+    } else if width == 128 {
+      llvm_int128_type_in_context(context.pointer)
+    } else {
+      llvm_int64_type_in_context(context.pointer)
+    },
+  }
+}
+
+/// The float type of `width` bits, 17 for `bfloat`: `half`, `bfloat`, `float` or `double`.
+pub fn float_type(context: LlvmContext, width: Int) -> LlvmType {
+  LlvmType {
+    pointer: if width == 16 {
+      llvm_half_type_in_context(context.pointer)
+    } else if width == 17 {
+      llvmb_float_type_in_context(context.pointer)
+    } else if width == 32 {
+      llvm_float_type_in_context(context.pointer)
+    } else {
+      llvm_double_type_in_context(context.pointer)
+    },
+  }
+}
+
+pub fn void_type(context: LlvmContext) -> LlvmType {
+  LlvmType { pointer: llvm_void_type_in_context(context.pointer) }
+}
+
+/// The opaque pointer type `ptr`.
+pub fn pointer_type(context: LlvmContext) -> LlvmType {
+  LlvmType { pointer: llvm_pointer_type_in_context(c: context.pointer, address_space: 0) }
+}
+
+/// `[count x element]`.
+pub fn array_type(element: LlvmType, count: Int) -> LlvmType {
+  LlvmType {
+    pointer: llvm_array_type2(
+      element_type: element.pointer,
+      element_count: u64(count) except 0,
+    ),
+  }
+}
+
+/// The pointers of handles, as C takes an array of them.
+fn pointers_of[T](handles: []T, pointer: (T) -> Ptr) -> []Ptr {
+  [pointer(handle) for handle in handles]
+}
+
+/// The literal struct type `{ elements }`.
+pub fn struct_type(context: LlvmContext, elements: []LlvmType) -> LlvmType {
+  pointers := pointers_of(handles: elements, pointer: handle -> handle.pointer)
+  match u32(pointers.len()) {
+    Ok(count) => LlvmType {
+    pointer: llvm_struct_type_in_context(
+        context: context.pointer,
+        elements: pointers.to_array(),
+        count,
+        packed: 0,
+      ),
+  },
+    Err(_) => LlvmType { pointer: null_pointer() },
+  }
+}
+
+/// The type of a function taking `parameters` and giving `result`.
+pub fn function_type(result: LlvmType, parameters: []LlvmType) -> LlvmType {
+  pointers := pointers_of(handles: parameters, pointer: handle -> handle.pointer)
+  match u32(pointers.len()) {
+    Ok(count) => LlvmType {
+    pointer: llvm_function_type(
+        result: result.pointer,
+        parameters: pointers.to_array(),
+        count,
+        variadic: 0,
+      ),
+  },
+    Err(_) => LlvmType { pointer: null_pointer() },
+  }
+}
+
+pub fn type_of(value: LlvmValue) -> LlvmType {
+  LlvmType { pointer: llvm_type_of(value.pointer) }
+}
+
+/// The value type of a global: a function's function type.
+pub fn global_type(_global: LlvmValue) -> LlvmType {
+  LlvmType { pointer: llvm_global_get_value_type(_global.pointer) }
+}
+
+/// 2 to the 64.
+fn word_range() -> Int {
+  18446744073709551616
+}
+
+/// The integer constant of `integer` (64 bits or fewer) whose bits are `value`'s modulo 2 to the 64.
+pub fn constant_integer(integer: LlvmType, value: Int) -> LlvmValue {
+  remainder := value % word_range()
+  low := if remainder < 0 {
+    remainder + word_range()
+  } else {
+    remainder
+  }
+  LlvmValue {
+    pointer: llvm_const_int(
+      int_ty: integer.pointer,
+      n: u64(low) except 0,
+      sign_extend: 0,
+    ),
+  }
+}
+
+/// The 128-bit constant whose bits are `value`'s modulo 2 to the 128.
+pub fn constant_wide(integer: LlvmType, value: Int) -> LlvmValue {
+  whole := word_range() * word_range()
+  remainder := value % whole
+  positive := if remainder < 0 {
+    remainder + whole
+  } else {
+    remainder
+  }
+  words: []u64 = [
+    u64(positive % word_range()) except 0,
+    u64(positive / word_range()) except 0,
+  ]
+  LlvmValue {
+    pointer: llvm_const_int_of_arbitrary_precision(
+      integer_type: integer.pointer,
+      count: 2,
+      words: words.to_array(),
+    ),
+  }
+}
+
+/// The constant of `type_` whose bits are all 0 (`zeroinitializer`).
+pub fn zeros(_type: LlvmType) -> LlvmValue {
+  LlvmValue { pointer: llvm_const_null(_type.pointer) }
+}
+
+pub fn poison(_type: LlvmType) -> LlvmValue {
+  LlvmValue { pointer: llvm_get_poison(_type.pointer) }
+}
+
+/// The constant `[N x i8]` of the bytes of `text`, with no 0 after them.
+pub fn constant_bytes(context: LlvmContext, text: String) -> LlvmValue {
+  LlvmValue {
+    pointer: llvm_const_string_in_context2(
+      context: context.pointer,
+      text,
+      length: text.byte_len(),
+      no_null_end: 1,
+    ),
+  }
+}
+
+/// The constant literal struct of `values`.
+pub fn constant_struct(context: LlvmContext, values: []LlvmValue) -> LlvmValue {
+  pointers := pointers_of(handles: values, pointer: handle -> handle.pointer)
+  match u32(pointers.len()) {
+    Ok(count) => LlvmValue {
+    pointer: llvm_const_struct_in_context(
+        context: context.pointer,
+        values: pointers.to_array(),
+        count,
+        packed: 0,
+      ),
+  },
+    Err(_) => LlvmValue { pointer: null_pointer() },
+  }
+}
+
+/// The constant array of `values`, each an `element`.
+pub fn constant_array(element: LlvmType, values: []LlvmValue) -> LlvmValue {
+  pointers := pointers_of(handles: values, pointer: handle -> handle.pointer)
+  LlvmValue {
+    pointer: llvm_const_array2(
+      element: element.pointer,
+      values: pointers.to_array(),
+      length: u64(pointers.len()),
+    ),
+  }
+}
+
+/// How a global is seen from outside its module.
+pub type Linkage =
+  | ExternalLinkage
+  | AvailableExternallyLinkage
+  | InternalLinkage
+  | PrivateLinkage
+
+/// `LLVMLinkage`'s number for a linkage.
+fn linkage_number(linkage: Linkage) -> s32 {
+  match linkage {
+    ExternalLinkage => 0,
+    AvailableExternallyLinkage => 1,
+    InternalLinkage => 8,
+    PrivateLinkage => 9,
+  }
+}
+
+/// A constant global `name` of `type_` holding `initial`, with `linkage`, aligned to `alignment` bytes, its address unnamed (`unnamed_addr`) when `unnamed`.
+pub fn constant_global(
+  module: LlvmModule,
+  name: String,
+  initial: LlvmValue,
+  linkage: Linkage,
+  alignment: Int,
+  unnamed: Bool,
+) -> LlvmValue {
+  global := llvm_add_global(
+    m: module.pointer,
+    ty: type_of(value: initial).pointer,
+    name,
+  )
+  llvm_set_initializer(global_var: global, constant_val: initial.pointer)
+  llvm_set_global_constant(global_var: global, is_constant: 1)
+  llvm_set_linkage(global, linkage: linkage_number(linkage))
+  if unnamed {
+    llvm_set_unnamed_address(global, unnamed_addr: 2)
+  }
+  if alignment > 0 {
+    llvm_set_alignment(v: global, bytes: u32(alignment) except 8)
+  }
+  LlvmValue { pointer: global }
+}
+
+/// The function `name` of `module` with the type `type_`, declared when it isn't there.
+pub fn function_named(
+  module: LlvmModule,
+  name: String,
+  type_: LlvmType,
+) -> LlvmValue {
+  found := llvm_get_named_function(m: module.pointer, name)
+  if found != null_pointer() {
+    LlvmValue { pointer: found }
+  } else {
+    LlvmValue { pointer: llvm_add_function(m: module.pointer, name, function_ty: type_.pointer), }
+  }
+}
+
+/// The function `name` of `module`, `None` when it has none.
+pub fn function_in(module: LlvmModule, name: String) -> LlvmValue? {
+  found := llvm_get_named_function(m: module.pointer, name)
+  if found == null_pointer() {
+    None
+  } else {
+    Some(LlvmValue { pointer: found })
+  }
+}
+
+pub fn set_linkage(global: LlvmValue, linkage: Linkage) {
+  llvm_set_linkage(global: global.pointer, linkage: linkage_number(linkage))
+}
+
+/// The function's parameter at `index`.
+pub fn parameter(function: LlvmValue, index: Int) -> LlvmValue {
+  LlvmValue { pointer: llvm_get_param(fn_: function.pointer, index: u32(index) except 0) }
+}
+
+/// The function attribute `name` with no value (`alwaysinline`).
+pub fn enum_attribute(context: LlvmContext, name: String) -> LlvmAttribute {
+  kind := llvm_get_enum_attribute_kind_for_name(name, length: name.byte_len())
+  LlvmAttribute { pointer: llvm_create_enum_attribute(c: context.pointer, kind_id: kind, val: 0), }
+}
+
+/// The attribute `"key"="value"`.
+pub fn string_attribute(context: LlvmContext, key, value: String) -> LlvmAttribute {
+  LlvmAttribute {
+    pointer: llvm_create_string_attribute(
+      c: context.pointer,
+      k: key,
+      k_length: u32(key.byte_len()) except 0,
+      v: value,
+      v_length: u32(value.byte_len()) except 0,
+    ),
+  }
+}
+
+/// Gives the function itself (not a parameter or its result) `attribute`.
+pub fn add_function_attribute(function: LlvmValue, attribute: LlvmAttribute) {
+  llvm_add_attribute_at_index(
+    f: function.pointer,
+    idx: 4294967295,
+    a: attribute.pointer,
+  )
+}
+
+/// A new block at the end of `function`.
+pub fn append_block(context: LlvmContext, function: LlvmValue) -> LlvmBlock {
+  LlvmBlock {
+    pointer: llvm_append_basic_block_in_context(
+      c: context.pointer,
+      fn_: function.pointer,
+      name: "",
+    ),
+  }
+}
+
+pub fn builder_in(context: LlvmContext) -> LlvmBuilder {
+  LlvmBuilder { pointer: llvm_create_builder_in_context(context.pointer) }
+}
+
+pub fn dispose_builder(builder: LlvmBuilder) {
+  llvm_dispose_builder(builder.pointer)
+}
+
+/// Puts the builder's next instructions at the end of `block`.
+pub fn position_at_end(builder: LlvmBuilder, block: LlvmBlock) {
+  llvm_position_builder_at_end(builder: builder.pointer, block: block.pointer)
+}
+
+/// An instruction of two operands, by `LLVMOpcode`'s number (`add` is 8).
+pub fn binary(
+  builder: LlvmBuilder,
+  opcode: s32,
+  left, right: LlvmValue,
+) -> LlvmValue {
+  LlvmValue {
+    pointer: llvm_build_bin_op(
+      b: builder.pointer,
+      op: opcode,
+      lhs: left.pointer,
+      rhs: right.pointer,
+      name: "",
+    ),
+  }
+}
+
+/// An `icmp`, by `LLVMIntPredicate`'s number (`eq` is 32).
+pub fn integer_compare(
+  builder: LlvmBuilder,
+  predicate: s32,
+  left, right: LlvmValue,
+) -> LlvmValue {
+  LlvmValue {
+    pointer: llvm_build_i_cmp(
+      argument_0: builder.pointer,
+      op: predicate,
+      lhs: left.pointer,
+      rhs: right.pointer,
+      name: "",
+    ),
+  }
+}
+
+/// An `fcmp`, by `LLVMRealPredicate`'s number (`olt` is 4).
+pub fn float_compare(
+  builder: LlvmBuilder,
+  predicate: s32,
+  left, right: LlvmValue,
+) -> LlvmValue {
+  LlvmValue {
+    pointer: llvm_build_f_cmp(
+      argument_0: builder.pointer,
+      op: predicate,
+      lhs: left.pointer,
+      rhs: right.pointer,
+      name: "",
+    ),
+  }
+}
+
+/// A conversion to `target`, by `LLVMOpcode`'s number (`zext` is 31).
+pub fn cast(
+  builder: LlvmBuilder,
+  opcode: s32,
+  value: LlvmValue,
+  target: LlvmType,
+) -> LlvmValue {
+  LlvmValue {
+    pointer: llvm_build_cast(
+      b: builder.pointer,
+      op: opcode,
+      val: value.pointer,
+      dest_ty: target.pointer,
+      name: "",
+    ),
+  }
+}
+
+/// `aggregate` with `value` as its element at `index`.
+pub fn insert_value(
+  builder: LlvmBuilder,
+  aggregate, value: LlvmValue,
+  index: Int,
+) -> LlvmValue {
+  LlvmValue {
+    pointer: llvm_build_insert_value(
+      argument_0: builder.pointer,
+      agg_val: aggregate.pointer,
+      elt_val: value.pointer,
+      index: u32(index) except 0,
+      name: "",
+    ),
+  }
+}
+
+/// The element of `aggregate` at `index`.
+pub fn extract_value(
+  builder: LlvmBuilder,
+  aggregate: LlvmValue,
+  index: Int,
+) -> LlvmValue {
+  LlvmValue {
+    pointer: llvm_build_extract_value(
+      argument_0: builder.pointer,
+      agg_val: aggregate.pointer,
+      index: u32(index) except 0,
+      name: "",
+    ),
+  }
+}
+
+/// A load of a `type_` at `address`, aligned to `alignment` bytes, or to the type's own alignment when 0.
+pub fn load(
+  builder: LlvmBuilder,
+  type_: LlvmType,
+  address: LlvmValue,
+  alignment: Int = 0,
+) -> LlvmValue {
+  loaded := llvm_build_load2(
+    argument_0: builder.pointer,
+    ty: type_.pointer,
+    pointer_val: address.pointer,
+    name: "",
+  )
+  if alignment > 0 {
+    llvm_set_alignment(v: loaded, bytes: u32(alignment) except 8)
+  }
+  LlvmValue { pointer: loaded }
+}
+
+/// A store of `value` at `address`, aligned as `load` is.
+pub fn store(
+  builder: LlvmBuilder,
+  value, address: LlvmValue,
+  alignment: Int = 0,
+) {
+  stored := llvm_build_store(
+    argument_0: builder.pointer,
+    val: value.pointer,
+    ptr: address.pointer,
+  )
+  if alignment > 0 {
+    llvm_set_alignment(v: stored, bytes: u32(alignment) except 8)
+  }
+}
+
+/// The address `index` units of `unit` after `pointer` (`getelementptr`).
+pub fn element_address(
+  builder: LlvmBuilder,
+  unit: LlvmType,
+  pointer, index: LlvmValue,
+) -> LlvmValue {
+  indices: []Ptr = [index.pointer]
+  LlvmValue {
+    pointer: llvm_build_gep2(
+      builder: builder.pointer,
+      unit: unit.pointer,
+      pointer: pointer.pointer,
+      indices: indices.to_array(),
+      count: 1,
+      name: "",
+    ),
+  }
+}
+
+/// A stack slot of `type_` aligned to `alignment` bytes.
+pub fn stack_slot(
+  builder: LlvmBuilder,
+  type_: LlvmType,
+  alignment: Int,
+) -> LlvmValue {
+  slot := llvm_build_alloca(argument_0: builder.pointer, ty: type_.pointer, name: "")
+  llvm_set_alignment(v: slot, bytes: u32(alignment) except 8)
+  LlvmValue { pointer: slot }
+}
+
+/// A call of `function`, of the function type `type_`, with `arguments`.
+pub fn call(
+  builder: LlvmBuilder,
+  type_: LlvmType,
+  function: LlvmValue,
+  arguments: []LlvmValue,
+) -> LlvmValue {
+  pointers := pointers_of(handles: arguments, pointer: handle -> handle.pointer)
+  match u32(pointers.len()) {
+    Ok(count) => LlvmValue {
+    pointer: llvm_build_call2(
+        builder: builder.pointer,
+        function_type: type_.pointer,
+        function: function.pointer,
+        arguments: pointers.to_array(),
+        count,
+        name: "",
+      ),
+  },
+    Err(_) => LlvmValue { pointer: null_pointer() },
+  }
+}
+
+pub fn jump(builder: LlvmBuilder, target: LlvmBlock) {
+  _ := llvm_build_br(argument_0: builder.pointer, dest: target.pointer)
+}
+
+pub fn branch(
+  builder: LlvmBuilder,
+  condition: LlvmValue,
+  then, otherwise: LlvmBlock,
+) {
+  _ := llvm_build_cond_br(
+    argument_0: builder.pointer,
+    if_: condition.pointer,
+    then: then.pointer,
+    else_: otherwise.pointer,
+  )
+}
+
+pub fn return_value(builder: LlvmBuilder, value: LlvmValue) {
+  _ := llvm_build_ret(argument_0: builder.pointer, v: value.pointer)
+}
+
+pub fn return_nothing(builder: LlvmBuilder) {
+  _ := llvm_build_ret_void(builder.pointer)
+}
+
+pub fn unreachable(builder: LlvmBuilder) {
+  _ := llvm_build_unreachable(builder.pointer)
+}

@@ -65,10 +65,11 @@ pub fn preprocessed_headers(
   PreprocessedHeaders { source, given, text: preprocessed.output }
 }
 
-/// The binding module's text of `header`, read from `folder` when it is a file there, else as the compiler finds it (`#include <header>`), for the library `library`; several headers, separated by `,`, make one binding of what they all declare; `c_bindings` is the text of the library's c_bindings module (SPEC.md 11.2), whose externs replace the generated ones. A header's declarations are its own and those of the `_NAME.h` macOS splits it into. Else why it can't be read.
+/// The binding module's text of `header`, read from `folder` when it is a file there, else as the compiler finds it (`#include <header>`), for the library `library`; several headers, separated by `,`, make one binding of what they all declare; `c_bindings` is the text of the library's c_bindings module (SPEC.md 11.2), whose externs replace the generated ones; `only`, when not empty, the C functions the binding keeps, the others left out unnamed. A header's declarations are its own and those of the `_NAME.h` macOS splits it into. Else why it can't be read.
 pub fn header_binding(
   header, folder, library: String,
   c_bindings: String = "",
+  only: Set[String] = Set {},
   cap disk: Files,
   cap process: Process,
 ) -> String ! String {
@@ -106,7 +107,7 @@ pub fn header_binding(
   })
   declarations := c_declarations(tokens: c_tokens(read.text), headers: markers)
     + constants
-  Ok(binding_text(declarations, library, c_bindings))
+  Ok(binding_text(declarations, library, c_bindings, only))
 }
 
 /// The path a line marker of preprocessed C gives for the file `header` names: `# 1 "/usr/include/string.h"`.
