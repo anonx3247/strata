@@ -203,6 +203,7 @@ use backend.llvm.in_process.{
   dispose_module,
   object_of_module,
   whole_object_of_module,
+  module_written,
 }
 
 /// What the modules of a program are built from: its functions in `allocator_ahead`'s order, their signatures, the declarations every module begins with, what each function uses, where each goes (`placement_of`, when the program is cut into parts), and the program's identity.
@@ -375,22 +376,30 @@ pub fn module_plan(plan: BuildPlan, position: usize) -> ModulePlan {
   }
 }
 
-/// The module of `part` built, through `passes` and compiled to the object `object_path` at `generation`, in a context of its own; linked first with the bitcode file `bitcode_path` unless it is ""; a problem, or "".
+/// The module of `part` built, written as IR text to `dump_path` unless it is "", through `passes` and compiled to the object `object_path` at `generation`, in a context of its own; linked first with the bitcode file `bitcode_path` unless it is ""; a problem, or "".
 pub fn module_object(
   part: ModulePlan,
   bitcode_path, object_path, passes: String,
   generation: CodeGeneration,
+  dump_path: String = "",
 ) -> String {
   context := new_context()
   problem := match parsed_module(
     context: context.pointer,
     text: part.declarations,
-    name: object_path,
+    name: "strata",
   ) {
     Ok(pointer) => {
       module := LlvmModule { pointer }
       built(part, context, module)
-      made := if bitcode_path == "" {
+      dumped := if dump_path == "" {
+        ""
+      } else {
+        module_written(module, path: dump_path)
+      }
+      made := if dumped != "" {
+        dumped
+      } else if bitcode_path == "" {
         object_of_module(
           context: context.pointer,
           module,

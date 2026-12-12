@@ -178,6 +178,8 @@ example() {
   if [ -f "$folder/proven-calls.txt" ]; then
     run 3000 300 "$next" verify "$folder" --core "$core" --std "$std" > "$out/verify.txt" 2>&1
   fi
+  # proven calls are read in the LLVM text, written with --emit-llvm
+  [ -f "$folder/proven-calls.txt" ] && flags+=(--emit-llvm)
   run 4000 300 "$next" build "$folder" --core "$core" --std "$std" --runtime "$runtime" ${flags[@]+"${flags[@]}"} -o "$out/program" || return 1
   if [ -f "$folder/proven-calls.txt" ]; then
     while IFS= read -r line; do
@@ -242,8 +244,8 @@ first_build() {
   scratch=$(mktemp -d) || return 1
   cp -R "$1" "$scratch/example" || return 1
   rm -rf "$scratch/example/.strata" "$scratch/example/.strata"
-  run 4000 300 "$next" build "$scratch/example" --core "$core" --std "$std" --runtime "$runtime" -o "$scratch/first" || { rm -rf "$scratch"; return 1; }
-  run 4000 300 "$next" build "$scratch/example" --core "$core" --std "$std" --runtime "$runtime" -o "$scratch/second" || { rm -rf "$scratch"; return 1; }
+  run 4000 300 "$next" build "$scratch/example" --core "$core" --std "$std" --runtime "$runtime" --emit-llvm -o "$scratch/first" || { rm -rf "$scratch"; return 1; }
+  run 4000 300 "$next" build "$scratch/example" --core "$core" --std "$std" --runtime "$runtime" --emit-llvm -o "$scratch/second" || { rm -rf "$scratch"; return 1; }
   if ! cmp "$scratch/first.ll" "$scratch/second.ll"; then
     diff "$scratch/first.ll" "$scratch/second.ll" | head -20
     rm -rf "$scratch"
@@ -279,7 +281,7 @@ release_verifies() {
   folder="$scratch/checks_at_call"
   cp -R "$root/examples/run/checks_at_call" "$folder" || return 1
   rm -rf "$folder/.strata" "$folder/strata.proofs"
-  run 4000 300 "$next" build "$folder" --core "$core" --std "$std" --runtime "$runtime" --release --json -o "$scratch/program" > "$scratch/output.txt" 2> "$scratch/errors.txt" || { cat "$scratch/errors.txt"; rm -rf "$scratch"; return 1; }
+  run 4000 300 "$next" build "$folder" --core "$core" --std "$std" --runtime "$runtime" --release --emit-llvm --json -o "$scratch/program" > "$scratch/output.txt" 2> "$scratch/errors.txt" || { cat "$scratch/errors.txt"; rm -rf "$scratch"; return 1; }
   [ -f "$folder/strata.proofs" ] || { echo "no strata.proofs written"; rm -rf "$scratch"; return 1; }
   if [ "$(cat "$scratch/output.txt")" != "{\"built\": \"$scratch/program\"}" ]; then
     echo "the output is not the JSON line alone:"; cat "$scratch/output.txt"; rm -rf "$scratch"; return 1
