@@ -338,3 +338,22 @@ law grid_wrong(rows, count: Int)
     unfold grid
     simplify
   }
+
+fn sum_and_count(_count: Int) -> Int {
+  mut total := 0
+  mut steps := 0
+  for i in 0.._count
+    invariant total == 2 * i && steps == i {
+    total += 2
+    steps += 1
+  }
+  total + steps
+}
+
+law sum_and_count_wrong(count: Int)
+  requires count >= 0
+  holds sum_and_count(count) == 2 * count
+  by {
+    unfold sum_and_count
+    simplify
+  }
