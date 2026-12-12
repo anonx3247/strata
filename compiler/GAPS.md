@@ -92,7 +92,7 @@ Open:
 17. (built) `Display` of a `List`, a `Dict` or a `Set` is its `Debug`: the literal, its items shown by their `Debug` (`["a"]`, `Dict { "a": 3 }`). The spec says nothing of a collection's `Display`.
 18. (built) A comprehension goes over a `Set`, a `Dict`, a `Range` and a `RangeInclusive` too: core's `Gathered[T]: Iterable[T]` gives them `map`, `filter` and `flat_map`, written once over `for item in self`. A type of a program gets them with `impl Gathered[T] for …`. Each gives a list at once: nothing is lazy.
 19. (answered by the spec) `for c in text` over a `String` is refused: SPEC.md 12.5 reads a text through its parts, and the message names `s.bytes()`, `s.code_points()` and `s.graphemes()`.
-20. **`dbg`** checks and is left out of every build; `run --debug` is no flag.
+20. (built) `dbg e` is kept by `build --debug` and `run --debug`: it writes `e = value` (the printed `e`, the value's `Debug` text) to the standard error; every other build leaves it out.
 21. **`len` on a trait of finite collections**, `FiniteIterator` as that trait and `Iterator` both, and `xs.iter()` giving one (the user's decision of 2026-12-03): `len` is each collection's own method.
 22. **Adapters of an iterator** (`map`, `filter`, `take`, `drop`, `enumerate`, `zip`, `flat_map`) are written in `core.iter` and do not run: their records hold a trait value (item 1).
 23. Floats are L4: `x: f64 = 1.5` checks and the backend has no `Display` for it.
@@ -182,6 +182,8 @@ Measured on the compiler building `examples/run/hello` (main at e47e9659): 13.0M
 - The cycle panic doesn't name the link that closes the cycle.
 - `Owned`: returned as a block's last value; a method call doesn't lend; a generic `T` gets the `Owned` itself.
 - A lambda `if … Some/None` passed to a generic function crashes elaborate ("given N node indices and has N+2 nodes").
+- Planned (the fast-lexer plan; draft #1020 closed): keywords and punctuation as atoms. `TokenKind` holds `Keyword(KeywordName)` and `Punctuation(Mark)` in place of strings; the lexer reads words and marks into them, and the parser compares atoms, not texts.
+- Planned (draft #1019 closed): typed command outputs. A command's caller reads a value, not its printed text: `fuzz` reads a typed record of the failed check (kind, definition, node), written from Strata in core, nothing added to the runtime.
 
 # Release toolchain (v0.6, 2026-12-12)
 

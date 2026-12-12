@@ -113,6 +113,7 @@ fn build_through_llvm(
       || (process.variable("STRATA_CHECK_MIR") or "") != "",
     libraries: linked_libraries(settings),
     release,
+    debug: options.flags.contains("--debug"),
     cap disk,
     cap process,
   ) {
