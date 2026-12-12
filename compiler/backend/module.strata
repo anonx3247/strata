@@ -19,8 +19,10 @@ use backend.mir.{
 }
 use backend.lower.{lower_program, lower_tests, LoweredTest}
 use backend.mir.count.counted_program
-use backend.mir.parts.spread_aggregate_counts
-use backend.mir.control.simplified_control
+use backend.mir.CountedWord
+use backend.mir.parts.routine_counts_spread
+use backend.mir.control.simplified_routine
+use parallel.spread.spread
 use backend.llvm.text.llvm_modules
 use backend.llvm.link.link
 
@@ -134,10 +136,7 @@ fn write_and_link(
     Ok(count) => count,
     Err(_) => 1,
   }
-  modules := llvm_modules(
-    simplified_control(program: spread_aggregate_counts(program: lowered)),
-    parts,
-  )
+  modules := llvm_modules(finished_routines(program: lowered), parts)
   match disk.write(path: output + ".ll", text: modules.whole) {
     Ok(_) => {},
     Err(problem) => {
@@ -191,6 +190,26 @@ fn write_and_link(
     },
     Err(problem) => Err([Unplaced { message: problem }]),
   }
+}
+
+/// A counted program with its aggregates' counts spread over their words and its control simplified (`spread_aggregate_counts`, then `simplified_control`), its routines spread over the carriers.
+fn finished_routines(program: Program) -> Program {
+  mut finished := program
+  finished.functions = spread(
+    context: program.aggregate_parts,
+    items: program.functions,
+    work: finished_routine,
+  )
+  finished
+}
+
+/// One routine of `finished_routines`.
+fn finished_routine(
+  parts: Dict[String, []CountedWord],
+  position: usize,
+  routine: Routine,
+) -> Routine {
+  simplified_routine(routine: routine_counts_spread(parts, routine))
 }
 
 /// The routines of core's page allocator, and every routine they call, run with no allocation: no count operation, no call through an address, and no call of a foreign function but the words-only ones of `allocator_foreign`. A problem's message, or `None`.

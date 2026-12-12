@@ -7641,7 +7641,7 @@ fn on_call_cycles(routines: []Routine, releases: Set[String]) -> Set[String] {
   mut order: Dict[String, usize] = Dict {}
   mut low: Dict[String, usize] = Dict {}
   mut stack: []String = []
-  mut on_stack: Set[String] = Set {}
+  mut on_stack: Dict[String, Bool] = Dict {}
   mut cyclic: Set[String] = Set {}
   mut counter: usize = 0
   for start in successors.keys() {
@@ -7654,7 +7654,7 @@ fn on_call_cycles(routines: []Routine, releases: Set[String]) -> Set[String] {
     mut low.insert(key: start, value: counter)
     counter += 1
     mut stack.push(start)
-    mut on_stack.insert(start)
+    mut on_stack.insert(key: start, value: true)
     while path.len() > 0 {
       node := mut path.pop() or break
       position := mut positions.pop() or break
@@ -7671,10 +7671,10 @@ fn on_call_cycles(routines: []Routine, releases: Set[String]) -> Set[String] {
           mut low.insert(key: callee, value: counter)
           counter += 1
           mut stack.push(callee)
-          mut on_stack.insert(callee)
+          mut on_stack.insert(key: callee, value: true)
           mut path.push(callee)
           mut positions.push(0)
-        } else if on_stack.contains(callee) {
+        } else if on_stack.get(callee) or false {
           reached := order.get(callee) or 0
           if reached < (low.get(node) or 0) {
             mut low.insert(key: node, value: reached)
@@ -7692,7 +7692,7 @@ fn on_call_cycles(routines: []Routine, releases: Set[String]) -> Set[String] {
           mut component: []String = []
           loop {
             member := mut stack.pop() or break
-            mut on_stack.remove(member)
+            mut on_stack.insert(key: member, value: false)
             mut component.push(member)
             if member == node {
               break

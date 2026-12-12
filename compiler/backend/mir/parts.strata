@@ -45,6 +45,28 @@ pub fn spread_aggregate_counts(program: Program) -> Program {
   spread
 }
 
+/// One counted routine as `spread_aggregate_counts` gives it.
+pub fn routine_counts_spread(
+  parts: Dict[String, []CountedWord],
+  routine: Routine,
+) -> Routine {
+  if parts.len() == 0 {
+    return routine
+  }
+  spread_routine(parts, routine, spreads: true)
+}
+
+/// One counted routine as `typed_after_counting` gives it.
+pub fn routine_typed_after_counting(
+  parts: Dict[String, []CountedWord],
+  routine: Routine,
+) -> Routine {
+  if parts.len() == 0 {
+    return routine
+  }
+  spread_routine(parts, routine, spreads: false)
+}
+
 /// A counted program whose values the counting pass took for words have the types of what they stand for: a `Same`, a `Move`, a slot's value read or swapped, and the empty value a slot holding an aggregate is left with. Its counts are unchanged.
 pub fn typed_after_counting(program: Program) -> Program {
   if program.aggregate_parts.len() == 0 {
