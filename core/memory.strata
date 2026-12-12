@@ -304,14 +304,9 @@ let END_CHANNEL: s64 = 1
 /// A new `Mutex` holding `_value`.
 pub fn mutex[T](_value: T) -> Mutex[T] {
   (sender, receiver) := channel(capacity: 1)
-  token_sent(sender, token: MutexToken { value: _value, back: sender })
+  sender.send(MutexToken { value: _value, back: sender }) except {}
   sender.close()
   Mutex { receiver }
-}
-
-/// Sends a `Mutex`'s token back into its channel.
-fn token_sent[M](sender: Sender[M], token: M) {
-  sender.send(token) except {}
 }
 
 impl[T] Mutex[T] {
@@ -322,7 +317,7 @@ impl[T] Mutex[T] {
         back := token.back
         mut held := token.value
         result: R = _body(mut held)
-        token_sent(sender: back, token: MutexToken { value: held, back })
+        back.send(MutexToken { value: held, back }) except {}
         back.close()
         result
       },
