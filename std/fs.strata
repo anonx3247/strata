@@ -15,8 +15,8 @@ use core.runtime.{
   runtime_rename_file,
   runtime_text_new,
   runtime_text_address,
-  runtime_store_byte,
 }
+use core.collections.store_list_bytes
 use io.IoError
 
 /// Files and folders.
@@ -118,15 +118,7 @@ impl Files for Disk {
   }
   fn write_bytes(self, path: String, contents: []u8) -> () ! IoError {
     made := runtime_text_new(word_of(contents.len()))
-    mut at: s64 = 0
-    for byte in contents {
-      _ := runtime_store_byte(
-        address: runtime_text_address(made),
-        offset: at,
-        value: word_of(byte),
-      )
-      at += 1
-    }
+    store_list_bytes(contents, address: runtime_text_address(made))
     text_: String = owned_of(made)
     if runtime_write_file(path: word_of(path), text: word_of(text_)) == 0 {
       last_failure()
@@ -135,3 +127,8 @@ impl Files for Disk {
     }
   }
 }
+
+/// Bytes written to a file are the bytes read from it.
+law written_bytes_read(cap files: Disk, path: String, contents: []u8)
+  requires files.write_bytes(path, contents) == Ok(())
+  holds files.read_bytes(path) == Ok(contents)

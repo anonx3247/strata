@@ -18,6 +18,8 @@ use runtime.{
   runtime_load,
   runtime_store,
   runtime_copy_words,
+  runtime_load_byte,
+  runtime_store_byte,
   hash_of,
   same_value,
   MEMORY_BOUND,
@@ -164,6 +166,78 @@ pub fn empty_list[T]() -> []T {
 /// The list of the `count` items a block holds after its first two words, which give how many are written and its room: what the backend builds a list literal as.
 pub fn list_of_block[T](block: Buffer[T], count: s64) -> []T {
   List { buffer: block, length: count }
+}
+
+/// The `count` bytes at `address` as a list, made at its full length in one pass that reads eight bytes at a time.
+pub fn list_of_bytes(
+  address: s64 where it != 0,
+  count: s64 where 0 <= it < MEMORY_BOUND,
+) -> []u8
+  ensures it.len() == value_of(count) {
+  if count == 0 {
+    return List { buffer: value_of(0), length: 0 }
+  }
+  block := runtime_allocate(count + HEADER_WORDS)
+  _ := runtime_store(address: block, offset: 0, value: count)
+  _ := runtime_store(address: block, offset: 1, value: count)
+  mut at: s64 = 0
+  while at + 8 <= count
+    invariant 0 <= at <= count {
+    word := runtime_load(address: address + at, offset: 0)
+    items := block + (HEADER_WORDS + at) * 8
+    _ := runtime_store(address: items, offset: 0, value: word & 255)
+    _ := runtime_store(address: items, offset: 1, value: word >> 8 & 255)
+    _ := runtime_store(address: items, offset: 2, value: word >> 16 & 255)
+    _ := runtime_store(address: items, offset: 3, value: word >> 24 & 255)
+    _ := runtime_store(address: items, offset: 4, value: word >> 32 & 255)
+    _ := runtime_store(address: items, offset: 5, value: word >> 40 & 255)
+    _ := runtime_store(address: items, offset: 6, value: word >> 48 & 255)
+    _ := runtime_store(address: items, offset: 7, value: word >> 56 & 255)
+    at += 8
+  }
+  while at < count
+    invariant 0 <= at <= count {
+    _ := runtime_store(
+      address: block,
+      offset: HEADER_WORDS + at,
+      value: runtime_load_byte(address, offset: at),
+    )
+    at += 1
+  }
+  List { buffer: owned_of(block), length: count }
+}
+
+/// Writes the bytes of a list from `address` on, in one pass that writes eight bytes at a time.
+pub fn store_list_bytes(_bytes: []u8, address: s64 where it != 0) {
+  count := _bytes.length
+  if count == 0 {
+    return
+  }
+  from := word_of(_bytes.buffer) + HEADER_WORDS * 8
+  mut at: s64 = 0
+  while at + 8 <= count
+    invariant at >= 0 {
+    items := from + at * 8
+    word := runtime_load(address: items, offset: 0) & 255
+      | (runtime_load(address: items, offset: 1) & 255) << 8
+      | (runtime_load(address: items, offset: 2) & 255) << 16
+      | (runtime_load(address: items, offset: 3) & 255) << 24
+      | (runtime_load(address: items, offset: 4) & 255) << 32
+      | (runtime_load(address: items, offset: 5) & 255) << 40
+      | (runtime_load(address: items, offset: 6) & 255) << 48
+      | (runtime_load(address: items, offset: 7) & 255) << 56
+    _ := runtime_store(address: address + at, offset: 0, value: word)
+    at += 8
+  }
+  while at < count
+    invariant at >= 0 {
+    _ := runtime_store_byte(
+      address,
+      offset: at,
+      value: runtime_load(address: from, offset: at) & 255,
+    )
+    at += 1
+  }
 }
 
 /// The dict of no entries.
