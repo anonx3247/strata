@@ -11,7 +11,14 @@ use runtime.{
   runtime_load,
   runtime_store,
   runtime_copy_words,
+  runtime_atomic_load,
+  runtime_atomic_store,
+  runtime_atomic_exchange,
+  runtime_atomic_compare_exchange,
+  runtime_atomic_add,
 }
+use pages.cell_allocate
+use numbers.{MachineInteger, int_word}
 use collections.{Buffer, packed_size, packed_load, packed_store}
 use run_model.{
   Run,
@@ -29,6 +36,7 @@ use run_model.{
   count_changed,
   is_frozen,
   is_static,
+  is_cell,
   WeakLink,
   link_target,
   link_address,
@@ -84,6 +92,165 @@ pub fn ref[T](_value: T) -> Ref[T] {
   Ref { state: IDLE, link: 0, cell }
 }
 
+/// A type an `Atomic` holds (SPEC.md 10.8): one machine word, whose value is the word as compiled code holds it.
+pub contract AtomicWord {}
+
+impl AtomicWord for Bool
+
+impl[n: u8] AtomicWord for Signed[n]
+
+impl[n: u8] AtomicWord for Unsigned[n]
+
+impl AtomicWord for usize
+
+/// One word several tasks read and change, each operation one indivisible instruction (SPEC.md 10.8): a handle to a cell, a block of the region's cell heap that any thread counts. The cell is a buffer of no element, so its release lets go of nothing: its words are the element count 0, the room 0, the holders (`CELL_HOLDERS`) and the value (`CELL_VALUE`).
+pub type Atomic[T] = { cell: Buffer[T] }
+
+/// The count word of a cell: its holders are counted at its word `CELL_HOLDERS`, with atomic adds (the C runtime's `CELL`).
+let CELL_COUNT: s64 = -4611686018427387904
+
+/// The word of a cell its holders are counted in (the C runtime's `CELL_HOLDERS`).
+let CELL_HOLDERS: s64 = 2
+
+/// The word of a cell its value is in.
+let CELL_VALUE: s64 = 3
+
+/// A new cell holding the word `value`, held once.
+fn cell_made(value: s64) -> s64 where it != 0 {
+  block := cell_allocate(words: CELL_VALUE + 1)
+  _ := runtime_store(address: block, offset: CELL_HOLDERS, value: 1)
+  _ := runtime_store(address: block, offset: CELL_VALUE, value)
+  _ := runtime_store(address: block - 8, offset: 0, value: CELL_COUNT)
+  block
+}
+
+/// A new `Atomic` holding `_value`.
+pub fn atomic[T: AtomicWord](_value: T) -> Atomic[T] {
+  cell: Buffer[T] = owned_of(cell_made(value: word_of(_value)))
+  Atomic { cell }
+}
+
+impl[T: AtomicWord] Atomic[T] {
+  /// The value now.
+  pub fn load(self) -> T {
+    value_of(
+      runtime_atomic_load(address: word_of(self.cell), offset: CELL_VALUE),
+    )
+  }
+  /// Makes `_value` the value.
+  pub fn store(self, _value: T) {
+    _ := runtime_atomic_store(
+      address: word_of(self.cell),
+      offset: CELL_VALUE,
+      value: word_of(_value),
+    )
+  }
+  /// Makes `_value` the value, and gives the value it replaced.
+  pub fn swap(self, _value: T) -> T {
+    value_of(
+      runtime_atomic_exchange(
+        address: word_of(self.cell),
+        offset: CELL_VALUE,
+        value: word_of(_value),
+      ),
+    )
+  }
+  /// Makes `replacement` the value if the value is `expected`: whether it did.
+  pub fn compare_swap(self, expected, replacement: T) -> Bool {
+    before := word_of(expected)
+    runtime_atomic_compare_exchange(
+      address: word_of(self.cell),
+      offset: CELL_VALUE,
+      expected: before,
+      replacement: word_of(replacement),
+    )
+      == before
+  }
+}
+
+/// A word cut to its low `width` bits, as an integer of that width holds it: sign-extended when `signed`, else zero-extended.
+fn wrapped_word(word: s64, width: s64 where 0 < it < 64, signed: Bool) -> s64 {
+  shift := 64 - width
+  if signed {
+    word << shift >> shift
+  } else {
+    word & (-1 << width ^ -1)
+  }
+}
+
+impl[T: AtomicWord + MachineInteger] Atomic[T] {
+  /// Adds `_amount` to the value, wrapping at the type's width, and gives the value before.
+  pub fn add(self, _amount: T) -> T {
+    address := word_of(self.cell)
+    if T.width() == 64 {
+      return value_of(
+        runtime_atomic_add(
+          address,
+          offset: CELL_VALUE,
+          amount: word_of(_amount),
+        ),
+      )
+    }
+    mut before := runtime_atomic_load(address, offset: CELL_VALUE)
+    loop {
+      sum := wrapped_word(
+        word: before.wrapping_add(word_of(_amount)),
+        width: int_word(T.width()),
+        signed: T.is_signed(),
+      )
+      found := runtime_atomic_compare_exchange(
+        address,
+        offset: CELL_VALUE,
+        expected: before,
+        replacement: sum,
+      )
+      if found == before {
+        break
+      }
+      before = found
+    }
+    value_of(before)
+  }
+}
+
+/// A `load` after a `store` gives the value stored.
+law load_after_store[T: AtomicWord + Eq](start, stored: T)
+  holds {
+    held := atomic(start)
+    held.store(stored)
+    held.load() == stored
+  }
+
+/// A `swap` gives the value before and leaves the one given.
+law swap_gives_before[T: AtomicWord + Eq](start, given: T)
+  holds {
+    held := atomic(start)
+    held.swap(given) == start && held.load() == given
+  }
+
+/// A `compare_swap` writes exactly when it finds the value it expects.
+law compare_swap_writes_when_expected[T: AtomicWord + Eq](
+  start, expected, replacement: T,
+)
+  holds {
+    held := atomic(start)
+    written := held.compare_swap(expected, replacement)
+    written == (start == expected)
+      && held.load()
+        == if written {
+          replacement
+        } else {
+          start
+        }
+  }
+
+/// An `add` gives the value before, and leaves the sum, wrapped.
+law add_gives_before(start, amount: u64)
+  holds {
+    held := atomic(start)
+    held.add(amount) == start && held.load() == start.wrapping_add(amount)
+  }
+
 /// What a walk's step gives to walk into a block's words (the backend's generated walks).
 pub let WALK_INTO: s64 = 1
 
@@ -106,9 +273,27 @@ pub fn reaches_word[T](_value: T, block: s64) -> s64 {
   ?primitive
 }
 
+/// A type with identity: copies of a value reach one thing (`Ref`, `Atomic`, `Mutex`).
+pub contract Handle {
+  /// The address of the block the handle reaches.
+  fn handle_address(self) -> s64
+}
+
+impl[T] Handle for Ref[T] {
+  fn handle_address(self) -> s64 {
+    word_of(self)
+  }
+}
+
+impl[T] Handle for Atomic[T] {
+  fn handle_address(self) -> s64 {
+    word_of(self.cell)
+  }
+}
+
 /// Whether two handles share one value.
-pub fn same[T](left, right: Ref[T]) -> Bool {
-  word_of(left) == word_of(right)
+pub fn same[H: Handle](left, right: H) -> Bool {
+  left.handle_address() == right.handle_address()
 }
 
 /// Lets go of a `Ref`'s block's link to its `Weak`s, before the block is freed: each `Weak` reads 0 from then on. The backend calls it from a `Ref`'s release, with the block's address.
@@ -190,8 +375,9 @@ law snapshot_after_mutate[T: Eq](held: Ref[T], replacement: T)
 law weak_reaches_its_ref[T](held: Ref[T])
   holds held.weak().ref() is Some(found) && same(left: found, right: held)
 
-/// No block is counted by two threads.
+/// No block but a cell is counted by two threads.
 law blocks_one_counter(run: Run, counted: Block, at, later: Time)
+  requires !is_cell(run, block: counted)
   holds counting_thread(run, block: counted, at)
     == counting_thread(run, block: counted, at: later)
 

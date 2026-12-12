@@ -1363,7 +1363,8 @@ static void shared_count(word value, word change) {
 // `spawn` the value's blocks are shared by the scope instead; anywhere else it is the copy.
 word strata_share(word value, word routine, word release) {
   Now *n = now();
-  if (!n->share_scope || n->copy_frozen) return ((word (*)(word))routine)(value);
+  // a cell captured as it is is one more holder of it, which the task lets go of
+  if (!n->share_scope || n->copy_frozen || (is_block(value) && ((word *)value)[-1] == CELL)) return ((word (*)(word))routine)(value);
   if (n->sharing) {
     ((word (*)(word))routine)(value);
     return value;
@@ -1437,6 +1438,8 @@ static void survey_shared_note(Now *n, word value) {
 // A step of a survey: a block the value holds is counted once, and gone into; it must be counted by the running task, at the depth 0. A static or frozen block is left as it is, as a copy leaves it. A block a scope shares is noted for each word that holds it: the awaiter counts those holders (`handed_join`).
 static word survey_step(Now *n, word value) {
   word *block = (word *)value;
+  // a cell is in the cell heap, not the task's: its holders go with the value
+  if (block[-1] == CELL) return 0;
   if (block[-1] == IMMORTAL && (in_program_image(value) || DEPTH_OF(block[-2]) == 0)) return 0;
   if (IS_SHARED(block[-1])) {
     survey_shared_note(n, value);
@@ -1476,6 +1479,8 @@ static void survey_owned(Now *n, word held) {
 // noted for each word that holds it.
 static word compact_step(Now *n, word value) {
   word *block = (word *)value;
+  // a cell is in the cell heap, not the task's: its holders go with the value
+  if (block[-1] == CELL) return 0;
   if (block[-1] == IMMORTAL && (in_program_image(value) || DEPTH_OF(block[-2]) == 0)) return 0;
   if (IS_SHARED(block[-1])) {
     survey_shared_note(n, value);
@@ -1517,6 +1522,11 @@ word strata_copy_start(word value) {
   if (n->surveying) return survey_step(n, value);
   if (n->compact_to) return compact_step(n, value);
   word *block = (word *)value;
+  // a cell is never copied: a copy is one more holder of it, and a capture the scope shares holds none of its own
+  if (block[-1] == CELL) {
+    if (!n->sharing) __atomic_add_fetch(&block[CELL_HOLDERS], 1, __ATOMIC_SEQ_CST);
+    return 0;
+  }
   // a never-counted block is static or frozen, and not copied, or an arena's (its depth not 0), and copied
   if (block[-1] == IMMORTAL && (in_program_image(value) || (DEPTH_OF(block[-2]) == 0 && !(n->copy_thaw && (block[-2] & FROZEN))))) return 0;
   if (n->sharing) {

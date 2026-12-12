@@ -415,7 +415,13 @@ static void list_sites(void) {
 // The count words of blocks a scope shares with its tasks (10.5) are SHARED and below, one for each scope: the tasks
 // read such a block and count nothing; the scope's own task counts it in the scope's table (tasks.c).
 #define SHARED ((word)-3)
-#define IS_SHARED(count) ((count) <= SHARED)
+#define IS_SHARED(count) ((count) <= SHARED && (count) != CELL)
+// The count word of an `Atomic`'s or a `Mutex`'s cell (SPEC.md 10.8; core.memory's `CELL_COUNT`): its holders are
+// counted at its word CELL_HOLDERS with atomic adds, by any thread, and it is never copied. Cells are allocated in
+// the region's cell heap (core.pages), which outlives every task; the region's word REGION_CELLS_LIVE counts them.
+#define CELL ((word)-4611686018427387904LL)
+#define CELL_HOLDERS 2
+#define REGION_CELLS_LIVE 6
 #define POISON ((word)0xDEADBEEFDEADBEE0ull)
 #define BLOCK_LIMIT ((uint64_t)1 << 20)
 #define SIZE_MASK (((word)1 << 40) - 1)
@@ -438,7 +444,8 @@ word strata_drop(word value);
 
 static void report_memory(void) {
   Heap *heap = &main_heap;
-  size_t live_blocks = (size_t)TALLY(heap, LIVE_BLOCKS) + ended_live_blocks, live_words = (size_t)TALLY(heap, LIVE_WORDS) + ended_live_words;
+  size_t cells = (size_t)__atomic_load_n(&((word *)*(word *)heap->pages)[REGION_CELLS_LIVE], __ATOMIC_SEQ_CST);
+  size_t live_blocks = (size_t)TALLY(heap, LIVE_BLOCKS) + ended_live_blocks + cells, live_words = (size_t)TALLY(heap, LIVE_WORDS) + ended_live_words;
   size_t peak_words = (size_t)TALLY(heap, PEAK_WORDS) > ended_peak_words ? (size_t)TALLY(heap, PEAK_WORDS) : ended_peak_words;
   fprintf(stderr, "memory: %zu blocks live at the end%s (%zu KB), %zu allocated, peak %zu MB in blocks, %zu MB of pages\n", live_blocks, ended_early ? ", which an exit inside the program reached" : "", live_words >> 7, (size_t)TALLY(heap, ALLOCATED) + ended_allocated, peak_words >> 17, ((size_t)TALLY(heap, PAGE_WORDS_HELD) + ended_heap_words) >> 17);
 }
@@ -551,6 +558,7 @@ void strata_dup(word value) {
   if (!is_block(value)) return;
   word *count = (word *)value - 1;
   if (*count > 0) ++*count;
+  else if (*count == CELL) __atomic_add_fetch(&((word *)value)[CELL_HOLDERS], 1, __ATOMIC_SEQ_CST);
   else if (IS_SHARED(*count)) shared_count(value, 1);
   else if (*count != IMMORTAL) freed_block_used(value);
   else if (DEPTH_OF(count[-1]) != 0) count[-1] |= HELD_TWICE;
@@ -565,6 +573,11 @@ word strata_release(word value) {
     return 0;
   }
   if (*count == 1) return 1;
+  if (*count == CELL) {
+    if (__atomic_sub_fetch(&((word *)value)[CELL_HOLDERS], 1, __ATOMIC_SEQ_CST) != 0) return 0;
+    __atomic_sub_fetch(&((word *)*(word *)main_heap.pages)[REGION_CELLS_LIVE], 1, __ATOMIC_SEQ_CST);
+    return 1;
+  }
   if (IS_SHARED(*count)) shared_count(value, -1);
   else if (*count != IMMORTAL) freed_block_used(value);
   return 0;

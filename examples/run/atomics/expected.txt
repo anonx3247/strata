@@ -1,0 +1,13 @@
+store then load: 42
+swap gives 42, then 7
+compare_swap expecting 0: false, 7
+compare_swap expecting 7: true, 9
+add gives 9, then -1
+a u8 wraps: add gives 250, then 4
+and compares at its width: true, 0
+a copy reaches one cell: 100, same: true
+eight tasks on a counter made inside the scope: 160000
+eight tasks on a counter made outside the scope: 160000
+tasks that took the flag: 1, and it is up: true
+sent on a channel, still one cell: 160001
+made by a task that ended: -4

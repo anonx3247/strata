@@ -247,6 +247,11 @@ pub fn is_frozen(run: Run, block: Block) -> Bool {
   ?primitive
 }
 
+/// Whether a block is a cell: an `Atomic`'s or a `Mutex`'s, counted by any thread with atomic adds (SPEC.md 10.8).
+pub fn is_cell(run: Run, block: Block) -> Bool {
+  ?primitive
+}
+
 /// Whether a block is one of the program's own texts.
 pub fn is_static(run: Run, block: Block) -> Bool {
   ?primitive
