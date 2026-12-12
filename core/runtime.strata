@@ -111,27 +111,21 @@ pub fn runtime_exit(_code: s64) -> s64 where it != it {
   strata_exit(_code)
 }
 
-extern c fn strata_load(
-  address: s64 where it != 0,
-  offset: s64 where it >= -2,
-) -> s64
+extern c fn strata_load(address: s64, offset: s64 where it >= -2) -> s64
 
 /// The word at `address` plus `offset` words.
-pub fn runtime_load(
-  address: s64 where it != 0,
-  offset: s64 where it >= 0,
-) -> s64 {
+pub fn runtime_load(address: s64, offset: s64 where it >= 0) -> s64 {
   strata_load(address, offset)
 }
 
 extern c fn strata_store(
-  address: s64 where it != 0,
+  address: s64,
   offset: s64 where it >= 0,
   value: s64,
 ) -> s64
 
 pub fn runtime_store(
-  address: s64 where it != 0,
+  address: s64,
   offset: s64 where it >= 0,
   value: s64,
 ) -> s64 {
@@ -139,39 +133,36 @@ pub fn runtime_store(
 }
 
 extern c fn strata_store_zeros(
-  address: s64 where it != 0,
+  address: s64,
   offset, count: s64 where it >= 0,
 ) -> s64
 
 /// Writes `count` zero words from `address` plus `offset` words.
 pub fn runtime_store_zeros(
-  address: s64 where it != 0,
+  address: s64,
   offset, count: s64 where it >= 0,
 ) -> s64 {
   strata_store_zeros(address, offset, count)
 }
 
 extern c fn strata_load_byte(
-  address: s64 where it != 0,
+  address: s64,
   offset: s64 where it >= 0,
 ) -> s64 where 0 <= it <= 255
 
 /// The byte at `address` plus `offset` bytes.
-pub fn runtime_load_byte(
-  address: s64 where it != 0,
-  offset: s64 where it >= 0,
-) -> s64 {
+pub fn runtime_load_byte(address: s64, offset: s64 where it >= 0) -> s64 {
   strata_load_byte(address, offset)
 }
 
 extern c fn strata_store_byte(
-  address: s64 where it != 0,
+  address: s64,
   offset: s64 where it >= 0,
   value: s64 where 0 <= it <= 255,
 ) -> s64
 
 pub fn runtime_store_byte(
-  address: s64 where it != 0,
+  address: s64,
   offset: s64 where it >= 0,
   value: s64 where 0 <= it <= 255,
 ) -> s64 {
@@ -190,16 +181,10 @@ pub fn runtime_copy_words(to, from: s64, count: s64 where it >= 0) -> s64 {
   strata_copy_words(to, from, count)
 }
 
-extern c fn strata_atomic_load(
-  address: s64 where it != 0,
-  offset: s64 where it >= 0,
-) -> s64
+extern c fn strata_atomic_load(address: s64, offset: s64 where it >= 0) -> s64
 
 /// The word at `address` plus `offset` words, read at once (one sequentially consistent atomic load): no other thread's store to it is seen half done.
-pub fn runtime_atomic_load(
-  address: s64 where it != 0,
-  offset: s64 where it >= 0,
-) -> s64 {
+pub fn runtime_atomic_load(address: s64, offset: s64 where it >= 0) -> s64 {
   strata_atomic_load(address, offset)
 }
 
