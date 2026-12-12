@@ -790,7 +790,8 @@ pub fn decision_library() -> Library ! ProofError {
   decisions := with_integer_decisions(booleans)!
   listed := with_list_functions(decisions)!
   counted := with_counting(listed)!
-  with_count_append(library: counted)
+  appended := with_count_append(library: counted)!
+  with_append_places(library: appended)
 }
 
 /// `List.count_append`: the count of two lists appended is the sum of their counts.
@@ -832,6 +833,289 @@ fn with_count_append(library: Library) -> Library ! ProofError {
                 proof: call(function: "again", arguments: [ys]),
               },
               Decide(Arithmetic),
+            ],
+          },
+        ],
+      },
+    ],
+  )
+}
+
+/// The proof of `goal` when the integer hypotheses contradict: arithmetic proves `1 <= 0`, which makes `1 <= 0` as a `Bool` both `true` and `false`.
+fn from_integer_contradiction(goal: NamedTerm) -> []Step {
+  one_below_zero := at_most_value(left: Number(1), right: Number(0))
+  [
+    Lemma {
+      name: "contradiction.bound",
+      statement: call(
+        function: "Integer.less_equal",
+        arguments: [Number(1), Number(0)],
+      ),
+      proof: [Decide(Arithmetic)],
+    },
+    Lemma {
+      name: "contradiction.computed",
+      statement: is_false(one_below_zero),
+      proof: [Decide(Compute)],
+    },
+    Fact {
+      name: "contradiction",
+      proof: absurd(
+        goal,
+        value: one_below_zero,
+        holds_: call(
+          function: "Integer.choose_at_most",
+          arguments: [
+            bool(),
+            Number(1),
+            Number(0),
+            Name("true"),
+            Name("false"),
+            Name("contradiction.bound"),
+          ],
+        ),
+        fails: Name("contradiction.computed"),
+      ),
+    },
+  ]
+}
+
+/// A list's items at their places after another list is appended: `List.count_natural` (a count is never below 0), `List.at_or_append_keeps` (each place below the first list's count keeps its item) and `List.at_or_append_first` (the second list's first item is at the first list's count).
+fn with_append_places(library: Library) -> Library ! ProofError {
+  item := Name("item")
+  items := call(function: "List", arguments: [item])
+  xs := Name("xs")
+  ys := Name("ys")
+  place := Name("place")
+  counted := (list: NamedTerm) -> call(
+    function: "List.count",
+    arguments: [item, list],
+  )
+  read := (list: NamedTerm, at: NamedTerm) -> call(
+    function: "List.at_or",
+    arguments: [item, list, at, Name("fallback")],
+  )
+  appended := call(function: "List.append", arguments: [item, xs, ys])
+  at_least_zero := (value: NamedTerm) -> call(
+    function: "Integer.less_equal",
+    arguments: [Number(0), value],
+  )
+  mut known := added(
+    library,
+    name: "List.count_natural",
+    statement: for_all(
+      binders: [("item", Name("Type")), ("xs", items)],
+      body: at_least_zero(value: counted(list: xs)),
+    ),
+    steps: [
+      Match {
+        subject: "xs",
+        arms: [
+          ProofArm { names: [], proof: [Decide(Arithmetic)] },
+          ProofArm {
+            names: ["head", "tail", "again"],
+            proof: [Decide(Arithmetic)],
+          },
+        ],
+      },
+    ],
+  )!
+  known = added(
+    library: known,
+    name: "List.at_or_append_keeps",
+    statement: for_all(
+      binders: [
+        ("item", Name("Type")),
+        ("xs", items),
+        ("ys", items),
+        ("place", integer()),
+        ("fallback", item),
+        ("low", at_least_zero(value: place)),
+        (
+          "high",
+          call(
+            function: "Integer.less_equal",
+            arguments: [after(place), counted(list: xs)],
+          ),
+        ),
+      ],
+      body: equals(
+        carrier: item,
+        left: read(list: appended, at: place),
+        right: read(list: xs, at: place),
+      ),
+    ),
+    steps: [
+      Match {
+        subject: "xs",
+        arms: [
+          ProofArm {
+            names: [],
+            proof: from_integer_contradiction(
+              goal: equals(
+                carrier: item,
+                left: read(
+                  list: call(
+                    function: "List.append",
+                    arguments: [
+                      item,
+                      call(function: "empty", arguments: [item]),
+                      ys,
+                    ],
+                  ),
+                  at: place,
+                ),
+                right: read(
+                  list: call(function: "empty", arguments: [item]),
+                  at: place,
+                ),
+              ),
+            ),
+          },
+          ProofArm {
+            names: ["head", "tail", "again"],
+            proof: [
+              Cases {
+                condition: at_most_value(left: place, right: Number(0)),
+                name: "first",
+                holds_proof: [
+                  Fact {
+                    name: "at_most_zero",
+                    proof: call(
+                      function: "Integer.at_most_value_gives",
+                      arguments: [place, Number(0), Name("first")],
+                    ),
+                  },
+                  Lemma {
+                    name: "zero",
+                    statement: equals(
+                      carrier: integer(),
+                      left: place,
+                      right: Number(0),
+                    ),
+                    proof: [Decide(Arithmetic)],
+                  },
+                  Simplify { laws: [], once_only: false },
+                ],
+                fails_proof: [
+                  Fact {
+                    name: "above_zero",
+                    proof: call(
+                      function: "Integer.at_most_value_denies",
+                      arguments: [place, Number(0), Name("first")],
+                    ),
+                  },
+                  Lemma {
+                    name: "lower",
+                    statement: at_least_zero(
+                      value: call(
+                        function: "Integer.add",
+                        arguments: [place, Number(-1)],
+                      ),
+                    ),
+                    proof: [Decide(Arithmetic)],
+                  },
+                  Lemma {
+                    name: "higher",
+                    statement: call(
+                      function: "Integer.less_equal",
+                      arguments: [
+                        after(
+                          call(
+                            function: "Integer.add",
+                            arguments: [place, Number(-1)],
+                          ),
+                        ),
+                        counted(list: Name("tail")),
+                      ],
+                    ),
+                    proof: [Decide(Arithmetic)],
+                  },
+                  Fact {
+                    name: "kept",
+                    proof: call(
+                      function: "again",
+                      arguments: [
+                        ys,
+                        call(
+                          function: "Integer.add",
+                          arguments: [place, Number(-1)],
+                        ),
+                        Name("fallback"),
+                        Name("lower"),
+                        Name("higher"),
+                      ],
+                    ),
+                  },
+                  Simplify { laws: [], once_only: false },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  )!
+  added(
+    library: known,
+    name: "List.at_or_append_first",
+    statement: for_all(
+      binders: [
+        ("item", Name("Type")),
+        ("xs", items),
+        ("ys", items),
+        ("fallback", item),
+      ],
+      body: equals(
+        carrier: item,
+        left: read(list: appended, at: counted(list: xs)),
+        right: read(list: ys, at: Number(0)),
+      ),
+    ),
+    steps: [
+      Match {
+        subject: "xs",
+        arms: [
+          ProofArm {
+            names: [],
+            proof: [Simplify { laws: [], once_only: false }],
+          },
+          ProofArm {
+            names: ["head", "tail", "again"],
+            proof: [
+              Fact {
+                name: "natural",
+                proof: call(
+                  function: "List.count_natural",
+                  arguments: [item, Name("tail")],
+                ),
+              },
+              Fact {
+                name: "kept",
+                proof: call(
+                  function: "again",
+                  arguments: [ys, Name("fallback")],
+                ),
+              },
+              Lemma {
+                name: "back",
+                statement: equals(
+                  carrier: integer(),
+                  left: call(
+                    function: "Integer.add",
+                    arguments: [
+                      call(
+                        function: "Integer.add",
+                        arguments: [Number(1), counted(list: Name("tail"))],
+                      ),
+                      Number(-1),
+                    ],
+                  ),
+                  right: counted(list: Name("tail")),
+                ),
+                proof: [Decide(Arithmetic)],
+              },
+              Simplify { laws: [], once_only: false },
             ],
           },
         ],
@@ -1724,7 +2008,11 @@ pub fn range_loop_lemma(
     mut bounds.push(Fact { name: f"loop.inner.{place}", proof: inner[place] })
   }
   bounds += range_bounds
-  known_laws := [Name("List.count_append")]
+  known_laws := [
+    Name("List.count_append"),
+    Name("List.at_or_append_first"),
+    Name("List.at_or_append_keeps"),
+  ]
   attempts: [][]Step = [
     bounds + [Simplify { laws: known_laws, once_only: false }],
     bounds

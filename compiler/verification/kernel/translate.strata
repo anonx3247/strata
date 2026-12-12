@@ -2032,7 +2032,7 @@ fn term_text(_term: NamedTerm) -> String? {
   }
 }
 
-/// The rewrites every `simplify` knows: each `Bool`-valued equality of a value with itself is `true`; `!!x` is `x`; `x || true`, `x || false`, `x && true` and `x && false` are what they give; the count of two lists appended is the sum of their counts.
+/// The rewrites every `simplify` knows: each `Bool`-valued equality of a value with itself is `true`; `!!x` is `x`; `x || true`, `x || false`, `x && true` and `x && false` are what they give; the count of two lists appended is the sum of their counts; the second list's first item is at the first's count.
 fn known_rewrites(_t: Translator) -> []NamedTerm {
   mut found: []NamedTerm = [
     Name("Integer.same_value_reflexive"),
@@ -2043,6 +2043,8 @@ fn known_rewrites(_t: Translator) -> []NamedTerm {
     Name("Bool.and_true"),
     Name("Bool.and_false"),
     Name("List.count_append"),
+    Name("List.at_or_append_first"),
+    Name("List.at_or_append_keeps"),
   ]
   for name in _t.sames.values() {
     mut found.push(Name(f"{name}_reflexive"))

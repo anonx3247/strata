@@ -234,3 +234,12 @@ law filled_square(count: Int)
     unfold filled
     simplify
   }
+
+law pushed_item_is_last(xs: []Int, item: Int)
+  holds (xs + [item])[xs.len()] == item
+  by simplify
+
+law pushing_keeps_items(xs: []Int, item: Int, place: usize)
+  requires place < xs.len()
+  holds (xs + [item])[place] == xs[place]
+  by simplify
