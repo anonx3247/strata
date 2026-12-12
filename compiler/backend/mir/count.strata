@@ -2177,21 +2177,21 @@ fn counted_from(
   }
 }
 
-/// A block of an arena's body with no count operation (SPEC.md 10.3): its blocks are never counted, and what it reads from outside the caller holds for the whole body.
+/// A block of an arena's body with no count operation but its `Dup`s and `TakeOut`s (SPEC.md 10.3): its blocks are never counted, and what it reads from outside the caller holds for the whole body; a `Dup` of an arena's block marks it held twice, so that it is not changed in place.
 fn without_counts(block: BasicBlock) -> BasicBlock {
   mut instructions: []Instruction = []
   for instruction in block.instructions {
-    if !is_count_operation(instruction.operation) {
+    if !is_release(instruction.operation) {
       mut instructions.push(instruction)
     }
   }
   BasicBlock { instructions, end: block.end }
 }
 
-/// Whether an operation changes a count: a `Dup`, a `TakeOut`, a `Drop`, or one written by hand.
-fn is_count_operation(_operation: Operation) -> Bool {
+/// Whether an operation lets go of a holder or adds one by hand: a `Drop`, a `Retain` or a `Release`.
+fn is_release(_operation: Operation) -> Bool {
   match _operation {
-    Dup(_) | TakeOut { .. } | Retain(_) | Drop { .. } | Release { .. } => true,
+    Retain(_) | Drop { .. } | Release { .. } => true,
     _ => false,
   }
 }

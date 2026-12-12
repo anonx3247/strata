@@ -425,6 +425,8 @@ static void list_sites(void) {
 // went into, whose heap is given back once the copy is made (`heap_compacted`).
 #define SURVEYED ((word)((uint64_t)1 << 63))
 #define DEPTH_SHIFT 48
+// A block of an arena that a second place took (10.3): never changed where it is again. Set by a dup of the block.
+#define HELD_TWICE ((word)1 << 56)
 #define DEPTH_OF(header) (((header) >> DEPTH_SHIFT) & 0xFF)
 
 #include <pthread.h>
@@ -551,6 +553,7 @@ void strata_dup(word value) {
   if (*count > 0) ++*count;
   else if (IS_SHARED(*count)) shared_count(value, 1);
   else if (*count != IMMORTAL) freed_block_used(value);
+  else if (DEPTH_OF(count[-1]) != 0) count[-1] |= HELD_TWICE;
 }
 
 // One place fewer holds a value: 1 when none is left, and the caller lets go of what the block holds and frees it.
@@ -633,11 +636,16 @@ word strata_copy_block(word value) {
   return copy;
 }
 
-// 1 when one place holds a block, so that it can be changed where it is.
+// 1 when one place holds a block, so that it can be changed where it is: its count is 1, or it is a block of the
+// running arena that no second place took (10.3).
 word strata_held_once(word value) {
   if (!is_block(value)) return 0;
-  if (((word *)value)[-1] == FREED) freed_block_used(value);
-  return ((word *)value)[-1] == 1;
+  word count = ((word *)value)[-1];
+  if (count == FREED) freed_block_used(value);
+  if (count == 1) return 1;
+  if (count != IMMORTAL) return 0;
+  word header = ((word *)value)[-2];
+  return DEPTH_OF(header) != 0 && DEPTH_OF(header) == now()->heap->depth && !(header & HELD_TWICE);
 }
 
 static word text_length(word text) { return ((word *)text)[1]; }
