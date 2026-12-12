@@ -5,7 +5,7 @@ Syntax highlighting for Strata modules (`.strata` files, SPEC.md sections 1 and 
 To install, link this folder into VS Code's extensions folder, then reload:
 
 ```sh
-ln -s "$PWD" ~/.vscode/extensions/strata-lang.strata-0.6.0
+ln -s "$PWD" ~/.vscode/extensions/strata-lang.strata-0.6.1
 ```
 
 For Cursor, use `~/.cursor/extensions`.
