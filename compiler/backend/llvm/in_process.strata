@@ -175,25 +175,20 @@ pub fn prepare_in_process(inline_limit: Int) {
   initialize_target_machine_code()
   initialize_assembly_printer()
   initialize_assembly_parser()
-  arguments := [
-    created_message("strata"),
-    created_message(f"-inline-threshold={inline_limit}"),
-  ]
+  arguments := c_strings(texts: ["strata", f"-inline-threshold={inline_limit}"])
   parse_command_line_options(
     count: 2,
     arguments: arguments.to_array(),
     overview: "",
   )
-  for argument in arguments {
-    dispose_message(argument)
-  }
+  disposed_strings(strings: arguments)
 }
 
 /// How `llc` is told to compile: its `-O` level and whether it selects instructions the fast way (`-fast-isel -global-isel=0`).
 pub type CodeGeneration = { pub level: s32, pub fast_selection: Bool }
 
 /// The text of a C message LLVM made, then given back to it; "" for `NULL`.
-fn taken_message(_message: Ptr) -> String {
+pub fn taken_message(_message: Ptr) -> String {
   if _message == null_pointer() {
     return ""
   }
@@ -203,7 +198,7 @@ fn taken_message(_message: Ptr) -> String {
 }
 
 /// The text of an `LLVMErrorRef`, which it consumes; "" for none.
-fn taken_error(_error: Ptr) -> String {
+pub fn taken_error(_error: Ptr) -> String {
   if _error == null_pointer() {
     return ""
   }
@@ -240,11 +235,7 @@ pub fn parsed_module(context: Ptr, text, name: String) -> Ptr ! String {
 
 /// The module of the bitcode file at `path` in `context`, or what is wrong.
 fn bitcode_module(context: Ptr, path: String) -> Ptr ! String {
-  mut buffer := null_pointer()
-  mut message := null_pointer()
-  if memory_buffer_of_file(path, mut buffer, mut message) != 0 {
-    return path + ": " + taken_message(message)
-  }
+  buffer := file_buffer(path)!
   mut module := null_pointer()
   failed := parse_bitcode(context, buffer, mut module)
   dispose_memory_buffer(buffer)
@@ -268,12 +259,8 @@ fn passed(module: Ptr, passes: String) -> String {
   }
 }
 
-/// `module` compiled to the object file `object_path` as `llc` compiles a module with no triple: for the default target, position-independent code, every frame pointer kept that the IR leaves to `llc` (`keep_frame_pointers`), at `generation`; a problem, or "".
-fn emitted(
-  context, module: Ptr,
-  object_path: String,
-  generation: CodeGeneration,
-) -> String {
+/// A machine for the default target that compiles position-independent code at `generation`, or what LLVM says is wrong.
+pub fn target_machine(generation: CodeGeneration) -> Ptr ! String {
   triple := taken_message(default_target_triple())
   mut target := null_pointer()
   mut message := null_pointer()
@@ -293,12 +280,54 @@ fn emitted(
     set_fast_instruction_selection(machine, enabled: 1)
     set_global_instruction_selection(machine, enabled: 0)
   }
+  machine
+}
+
+/// The file at `path` in a memory buffer, or what is wrong.
+pub fn file_buffer(path: String) -> Ptr ! String {
+  mut buffer := null_pointer()
+  mut message := null_pointer()
+  if memory_buffer_of_file(path, mut buffer, mut message) != 0 {
+    return path + ": " + taken_message(message)
+  }
+  buffer
+}
+
+/// Copies of `texts` that C reads as NUL-terminated strings, LLVM's to free (`disposed_strings`).
+pub fn c_strings(texts: []String) -> []Ptr {
+  mut made: []Ptr = []
+  for text in texts {
+    mut made.push(created_message(text))
+  }
+  made
+}
+
+/// Frees the strings `c_strings` made.
+pub fn disposed_strings(strings: []Ptr) {
+  for made in strings {
+    if made != null_pointer() {
+      dispose_message(made)
+    }
+  }
+}
+
+/// `module` compiled to the object file `object_path` as `llc` compiles a module with no triple: for the default target, position-independent code, every frame pointer kept that the IR leaves to `llc` (`keep_frame_pointers`), at `generation`; a problem, or "".
+fn emitted(
+  context, module: Ptr,
+  object_path: String,
+  generation: CodeGeneration,
+) -> String {
+  triple := taken_message(default_target_triple())
+  machine := match target_machine(generation) {
+    Ok(made) => made,
+    Err(problem) => return problem,
+  }
   set_triple(module, triple)
   layout := create_data_layout(machine)
   set_data_layout(module, layout)
   dispose_target_data(layout)
   keep_frame_pointers(context, module)
-  message = null_pointer()
+  mut message := null_pointer()
   failed := emit_to_file(
     machine,
     module,

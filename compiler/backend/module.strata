@@ -24,8 +24,9 @@ use backend.mir.CountedWord
 use backend.mir.parts.routine_counts_spread
 use backend.mir.control.simplified_routine
 use parallel.spread.spread
-use backend.llvm.builder.build_plan
-use backend.llvm.link.link
+use backend.llvm.builder.{build_plan, module_plan}
+use backend.llvm.link.{link, runtime_object, clang_runtime_archive}
+use backend.llvm.jit.{run_jit, JitInput}
 
 /// Builds the program of `packages` (core first, the program's own package last) as the executable `output`; with `emits_llvm`, beside its LLVM IR as built, before the passes, `output.ll` (its parts' modules one after the other). `runtime_path` is the C runtime's source; `task_stack` the size of a task's stack that the program's strata.toml gives, or 0; `checks_invariants` checks each loop invariant not proven at run time; `checks_mir` checks the lowered program is well formed (a check of the compiler, for its tests); `libraries` the C libraries to link, `sqlite3` for `-lsqlite3`; `release` links it as one optimised whole (SPEC.md 14.5); `debug` keeps the `dbg` statements (SPEC.md 2.8). Else the problems, as messages.
 pub fn build_llvm(
@@ -70,6 +71,86 @@ pub fn build_llvm(
     cap disk,
     cap process,
   )
+}
+
+/// Runs the program of `packages` as `build_llvm` would build it, but compiled in this process by LLVM's JIT (`run_jit`) with no executable: `arguments` are its own, `output` names its runtime object where there is no cache. `libraries` are loaded as dynamic libraries (`with_libraries`). Gives its exit code when it returns from `main` (a program that exits ends this process with its code), else the problems, as messages.
+pub fn run_llvm_jit(
+  packages: []Package,
+  runtime_path, output: String,
+  left_out: Set[String],
+  arguments: []String,
+  task_stack: Int = 0,
+  checks_invariants: Bool = false,
+  checks_mir: Bool = false,
+  libraries: []String = [],
+  debug: Bool = false,
+  cap disk: Files,
+  cap process: Process,
+) -> Int ! []Report {
+  lowered := match lower_program(
+    packages,
+    left_out,
+    checks_invariants,
+    release: false,
+    debug,
+  ) {
+    Ok(found) => counted_program(found),
+    Err(problems) => {
+      mut messages: []Report = []
+      for problem in problems {
+        mut messages.push(without_place(problem))
+      }
+      return messages
+    },
+  }
+  if checks_mir && !well_formed(lowered) {
+    return Err(
+      [
+        Unplaced {
+          message: "backend: the lowered program is not well formed: "
+            + (first_misfit(lowered) or "its entry, or a name defined twice"),
+        },
+      ],
+    )
+  }
+  match allocating_allocator(program: lowered) {
+    Some(message) => return Err([Unplaced { message }]),
+    None => {},
+  }
+  parts := match usize(carrier_count()) {
+    Ok(count) => count,
+    Err(_) => 1,
+  }
+  plan := build_plan(
+    alike_merged(program: finished_routines(program: lowered)),
+    parts,
+  )
+  runtime := match runtime_object(
+    runtime_path,
+    output,
+    task_stack,
+    bitcode_with: None,
+    emulated_thread_locals: true,
+    cap disk,
+    cap process,
+  ) {
+    Ok(made) => made,
+    Err(problem) => return Err([Unplaced { message: problem }]),
+  }
+  archive := match clang_runtime_archive(cap disk, cap process) {
+    Ok(found) => found,
+    Err(problem) => return Err([Unplaced { message: problem }]),
+  }
+  input := JitInput {
+    parts: [module_plan(plan, position) for position in 0..plan.parts.max(1)],
+    runtime_object: runtime,
+    support_archive: archive,
+    libraries,
+  }
+  match run_jit(input, arguments) {
+    Ok(code) => code,
+    Err(problem) => Err([Unplaced { message: problem }]),
+  }
 }
 
 /// Builds the tests of the last package whose names hold `filter` as the executable `output`: run with a test's position, it runs that test. The integration tests are among them with `integration_`. `task_stack` and `libraries` as `build_llvm` takes them. Gives the tests, in the order of their positions.

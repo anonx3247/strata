@@ -264,6 +264,29 @@ fn beside(program, name: String) -> String {
   join(parts: folder, separator: "/") + "/" + name
 }
 
+/// The archive of clang's own run-time functions that defines `___emutls_get_address`: `$STRATA_CLANG_RUNTIME`, else `libclang_rt.osx.a` of the clang beside LLVM's `opt` (`$STRATA_OPT`, else Homebrew's), in its one versioned resource folder.
+pub fn clang_runtime_archive(
+  cap disk: Files,
+  cap process: Process,
+) -> String ! String {
+  match process.variable("STRATA_CLANG_RUNTIME") {
+    Some(given) => return Ok(given),
+    None => (),
+  }
+  opt := process.variable("STRATA_OPT") or "/opt/homebrew/opt/llvm/bin/opt"
+  folder := beside(program: opt, name: "../lib/clang")
+  versions := disk.list(folder) except problem {
+    return Err(folder + ": " + problem.message)
+  }
+  for version in versions.sorted() {
+    path := f"{folder}/{version}/lib/darwin/libclang_rt.osx.a"
+    if disk.exists(path) {
+      return Ok(path)
+    }
+  }
+  Err(folder + ": no libclang_rt.osx.a")
+}
+
 /// A path the system runs as a program: one with no `/` is in this folder.
 pub fn program_path(_output: String) -> String {
   if _output.contains("/") {
@@ -306,11 +329,12 @@ fn precompiled_runtime(runtime_path, extension: String) -> String {
   beside(program: runtime_path, name: "runtime" + extension)
 }
 
-/// The runtime as a release ships it compiled (`precompiled_runtime`) when there is one and `task_stack` is 0, else compiled to an object by `clang`, or to bitcode by the clang `bitcode_with` names (a release build's, with the SDK `xcrun` names), from the cache folder `$HOME/.cache/strata-runtime` when it holds one for the same sources (`runtime_sources`) and flags, else compiled there (or beside `output` with no `HOME`). An object is written under a name of its own, then renamed into place, so that builds at the same time never read one half written.
-fn runtime_object(
+/// The runtime as a release ships it compiled (`precompiled_runtime`) when there is one, `task_stack` is 0 and `emulated_thread_locals` is off, else compiled to an object by `clang`, or to bitcode by the clang `bitcode_with` names (a release build's, with the SDK `xcrun` names), from the cache folder `$HOME/.cache/strata-runtime` when it holds one for the same sources (`runtime_sources`) and flags, else compiled there (or beside `output` with no `HOME`). An object is written under a name of its own, then renamed into place, so that builds at the same time never read one half written.
+pub fn runtime_object(
   runtime_path, output: String,
   task_stack: Int,
   bitcode_with: String?,
+  emulated_thread_locals: Bool = false,
   cap disk: Files,
   cap process: Process,
 ) -> String ! String {
@@ -321,12 +345,15 @@ fn runtime_object(
     ".o"
   }
   precompiled := precompiled_runtime(runtime_path, extension)
-  if task_stack == 0 && disk.exists(precompiled) {
+  if task_stack == 0 && !emulated_thread_locals && disk.exists(precompiled) {
     return Ok(precompiled)
   }
   mut arguments := ["-c", "-O1", "-fno-omit-frame-pointer"]
   if task_stack > 0 {
     mut arguments.push(f"-DSTRATA_TASK_STACK={task_stack}")
+  }
+  if emulated_thread_locals {
+    mut arguments.push("-femulated-tls")
   }
   if bitcode_with is Some(_) {
     sdk := match process.run(

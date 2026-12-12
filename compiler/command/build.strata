@@ -6,7 +6,7 @@ use syntax.program.{Report, without_place}
 use std.io.Console
 use std.fs.Files
 use std.process.Process
-use backend.build_llvm
+use backend.{build_llvm, run_llvm_jit}
 use backend.llvm.link.{program_path, toolchain}
 use verification.proven_checks.proven_checks
 use package.tree_store.keep_new
@@ -103,6 +103,32 @@ fn build_through_llvm(
   settings := match disk.read(options.folder + "/strata.toml") {
     Ok(found) => found,
     Err(_) => "",
+  }
+  if options.command == "run" && options.flags.contains("--jit") {
+    if options.reports.len() > 0 {
+      return mistaken(
+        messages: ["strata: `run --jit` takes no `--copies` or `--stalls`"],
+        cap console,
+      )
+    }
+    return match run_llvm_jit(
+      packages: loaded.packages,
+      runtime_path: runtime,
+      output,
+      left_out,
+      arguments: [program_path(output)] + options.rest,
+      task_stack: task_stack(settings),
+      checks_invariants: options.flags.contains("--check-invariants"),
+      checks_mir: options.flags.contains("--check-mir")
+        || (process.variable("STRATA_CHECK_MIR") or "") != "",
+      libraries: linked_libraries(settings),
+      debug: options.flags.contains("--debug"),
+      cap disk,
+      cap process,
+    ) {
+      Ok(code) => exit_code(code),
+      Err(messages) => not_built(options, messages, cap console),
+    }
   }
   match build_llvm(
     packages: loaded.packages,

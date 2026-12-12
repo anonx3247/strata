@@ -1,0 +1,307 @@
+//! A program run in the compiler's process through LLVM's ORC LLJIT: its LLVM modules compiled in memory at `-O0` with fast instruction selection, beside the runtime's object, and its `main` called.
+//! The runtime's object is the program's own copy (compiled with emulated thread-locals, which LLJIT on MachO uses): its symbols shadow the compiler's, so the program's heap, carriers and tasks are its own. `___emutls_get_address` comes from clang's `libclang_rt.osx.a`; the rest from the process (libc, libSystem).
+//! The calls run on the calling task's stack, as `in_process.strata`'s do: not `blocking`.
+
+use backend.llvm.in_process.{
+  CodeGeneration,
+  c_strings,
+  disposed_strings,
+  file_buffer,
+  target_machine,
+  taken_error,
+}
+use backend.llvm.builder.{built_module, ModulePlan}
+use backend.llvm.llvm_c.LlvmContext
+
+extern c "LLVMInitializeAArch64TargetInfo" fn initialize_target_info()
+
+extern c "LLVMInitializeAArch64Target" fn initialize_target()
+
+extern c "LLVMInitializeAArch64TargetMC" fn initialize_target_machine_code()
+
+extern c "LLVMInitializeAArch64AsmPrinter" fn initialize_assembly_printer()
+
+extern c "LLVMInitializeAArch64AsmParser" fn initialize_assembly_parser()
+
+extern c "LLVMContextCreate" fn context_create() -> Ptr
+
+extern c "LLVMOrcCreateLLJITBuilder" fn create_builder() -> Ptr
+
+extern c "LLVMOrcJITTargetMachineBuilderCreateFromTargetMachine" fn machine_builder_of(
+  _machine: Ptr,
+) -> Ptr
+
+extern c "LLVMOrcLLJITBuilderSetJITTargetMachineBuilder" fn set_machine_builder(
+  builder, machine_builder: Ptr,
+)
+
+extern c "LLVMOrcCreateLLJIT" fn create_jit(mut jit: Ptr, builder: Ptr) -> Ptr
+
+extern c "LLVMOrcLLJITGetMainJITDylib" fn main_library(_jit: Ptr) -> Ptr
+
+extern c "LLVMOrcLLJITGetGlobalPrefix" fn global_prefix(_jit: Ptr) -> u8
+
+extern c "LLVMOrcLLJITGetObjLinkingLayer" fn object_layer(_jit: Ptr) -> Ptr
+
+extern c "LLVMOrcCreateDynamicLibrarySearchGeneratorForProcess" fn process_generator(
+  mut generator: Ptr,
+  prefix: u8,
+  filter, filter_context: Ptr,
+) -> Ptr
+
+extern c "LLVMOrcCreateStaticLibrarySearchGeneratorForPath" fn archive_generator(
+  mut generator: Ptr,
+  layer: Ptr,
+  path: CString,
+) -> Ptr
+
+extern c "LLVMOrcCreateDynamicLibrarySearchGeneratorForPath" fn library_generator(
+  mut generator: Ptr,
+  path: CString,
+  prefix: u8,
+  filter, filter_context: Ptr,
+) -> Ptr
+
+extern c "LLVMOrcJITDylibAddGenerator" fn add_generator(library, generator: Ptr)
+
+extern c "LLVMOrcCreateNewThreadSafeContextFromLLVMContext" fn thread_safe_context(
+  _context: Ptr,
+) -> Ptr
+
+extern c "LLVMOrcDisposeThreadSafeContext" fn dispose_thread_safe_context(
+  _context: Ptr,
+)
+
+extern c "LLVMOrcCreateNewThreadSafeModule" fn thread_safe_module(
+  module, context: Ptr,
+) -> Ptr
+
+extern c "LLVMOrcLLJITAddLLVMIRModule" fn add_module(
+  jit, library, module: Ptr,
+) -> Ptr
+
+extern c "LLVMOrcLLJITAddObjectFile" fn add_object(
+  jit, library, buffer: Ptr,
+) -> Ptr
+
+extern c "calloc" fn zeroed_memory(count, size: usize) -> Ptr
+
+extern c "free" fn freed_memory(_memory: Ptr)
+
+/// Copies `from`'s words into the C memory `to`, which holds at least `count` bytes; gives `to`'s address.
+extern c "memcpy" fn copied_words(to: Ptr, from: [..]Ptr, count: usize) -> u64
+  requires count == from.len() * 8
+
+extern c "LLVMOrcLLJITLookup" fn look_up(
+  jit: Ptr,
+  mut address: Ptr,
+  name: CString,
+) -> Ptr
+
+/// The word the C function at `address` returns, called by C's calling convention with the words `first` and `second`. The backend gives it, to this module alone (`jit_module` in lowering).
+fn jit_called_address(address: Ptr, first, second: s64) -> s64 {
+  ?primitive
+}
+
+/// The integer the C function at `address` returns, called with the integers `first` and `second` as 64-bit words; 0 for an argument out of their range.
+fn called_at(address: Ptr, first, second: Int) -> Int {
+  Int(
+    jit_called_address(
+      address,
+      first: s64(first) except 0,
+      second: s64(second) except 0,
+    ),
+  )
+}
+
+/// What the JIT is given: the plans of the program's LLVM modules, the runtime's object compiled with emulated thread-locals, the archive that defines `___emutls_get_address`, and the C libraries the program links, as `[native]` writes them (`z`, a folder `/usr/lib/` to look in, or a library's path).
+pub type JitInput = {
+  pub parts: []ModulePlan,
+  pub runtime_object: String,
+  pub support_archive: String,
+  pub libraries: []String,
+}
+
+/// LLVM's AArch64 target, as the JIT needs it: with its assembly parser, for inline assembly.
+fn prepare_jit() {
+  initialize_target_info()
+  initialize_target()
+  initialize_target_machine_code()
+  initialize_assembly_printer()
+  initialize_assembly_parser()
+}
+
+/// A JIT whose code is generated at `generation`, with the process's symbols and those of `support_archive` as its fallbacks; or what LLVM says is wrong.
+fn made_jit(
+  support_archive: String,
+  generation: CodeGeneration,
+) -> Ptr ! String {
+  machine := target_machine(generation)!
+  builder := create_builder()
+  set_machine_builder(builder, machine_builder: machine_builder_of(machine))
+  mut jit := null_pointer()
+  made := taken_error(create_jit(mut jit, builder))
+  if made != "" {
+    return "jit: " + made
+  }
+  library := main_library(jit)
+  mut generator := null_pointer()
+  found := taken_error(
+    process_generator(
+      mut generator,
+      prefix: global_prefix(jit),
+      filter: null_pointer(),
+      filter_context: null_pointer(),
+    ),
+  )
+  if found != "" {
+    return "jit: " + found
+  }
+  add_generator(library, generator)
+  generator = null_pointer()
+  read := taken_error(
+    archive_generator(
+      mut generator,
+      layer: object_layer(jit),
+      path: support_archive,
+    ),
+  )
+  if read != "" {
+    return support_archive + ": " + read
+  }
+  add_generator(library, generator)
+  jit
+}
+
+/// The paths a library entry `library` of `libraries` is tried at, in order: a path as it is; a name `z` as `libz.dylib` in each folder `libraries` lists (those ending in `/`), then as `libz.dylib` where the system's loader looks. A folder gives none.
+fn library_paths(library: String, libraries: []String) -> []String {
+  if library.ends_with("/") {
+    return []
+  }
+  if library.contains("/") {
+    return [library]
+  }
+  file := "lib" + library + ".dylib"
+  mut paths: []String = []
+  for folder in libraries {
+    if folder.ends_with("/") {
+      mut paths.push(folder + file)
+    }
+  }
+  paths + [file]
+}
+
+/// `jit`'s main library given, as fallbacks, the symbols of each C library of `libraries` (`library_paths`); a problem, or "".
+fn with_libraries(jit: Ptr, libraries: []String) -> String {
+  for library in libraries {
+    mut loaded := library.ends_with("/")
+    for path in library_paths(library, libraries) {
+      if loaded {
+        break
+      }
+      mut generator := null_pointer()
+      if taken_error(
+        library_generator(
+          mut generator,
+          path,
+          prefix: global_prefix(jit),
+          filter: null_pointer(),
+          filter_context: null_pointer(),
+        ),
+      )
+        == "" {
+        add_generator(library: main_library(jit), generator)
+        loaded = true
+      }
+    }
+    if !loaded {
+      return f"run --jit: the C library `{library}` could not be loaded"
+    }
+  }
+  ""
+}
+
+/// The module of `part` built in a context of its own and added to `jit`'s main library; a problem, or "".
+fn added_part(jit: Ptr, part: ModulePlan, name: String) -> String {
+  context := context_create()
+  module := match built_module(
+    part,
+    context: LlvmContext { pointer: context },
+  ) {
+    Ok(made) => made.pointer,
+    Err(problem) => return name + ": " + problem,
+  }
+  shared := thread_safe_context(context)
+  problem := taken_error(
+    add_module(
+      jit,
+      library: main_library(jit),
+      module: thread_safe_module(module, context: shared),
+    ),
+  )
+  dispose_thread_safe_context(shared)
+  if problem == "" {
+    ""
+  } else {
+    name + ": " + problem
+  }
+}
+
+/// The object file at `path` added to `jit`'s main library; a problem, or "".
+fn added_object(jit: Ptr, path: String) -> String {
+  buffer := match file_buffer(path) {
+    Ok(read) => read,
+    Err(problem) => return problem,
+  }
+  problem := taken_error(add_object(jit, library: main_library(jit), buffer))
+  if problem == "" {
+    ""
+  } else {
+    path + ": " + problem
+  }
+}
+
+/// The program of `input` compiled by a JIT and its `main` called with `arguments` (the program's name first) as C's `argc` and `argv`: the code it returns, when the program returns from `main` rather than exiting; or why it could not run.
+pub fn run_jit(input: JitInput, arguments: []String) -> Int ! String {
+  prepare_jit()
+  jit := made_jit(
+    support_archive: input.support_archive,
+    generation: CodeGeneration { level: 0, fast_selection: true },
+  )!
+  linked := with_libraries(jit, libraries: input.libraries)
+  if linked != "" {
+    return linked
+  }
+  mut at := 0
+  for part in input.parts {
+    problem := added_part(jit, part, name: f"part {at}")
+    if problem != "" {
+      return problem
+    }
+    at += 1
+  }
+  problem := added_object(jit, path: input.runtime_object)
+  if problem != "" {
+    return problem
+  }
+  mut address := null_pointer()
+  found := taken_error(look_up(jit, mut address, name: "main"))
+  if found != "" {
+    return "jit: main: " + found
+  }
+  words := c_strings(texts: arguments) + [null_pointer()]
+  vector := zeroed_memory(count: words.len(), size: 8)
+  vector_address := copied_words(
+    to: vector,
+    from: words.to_array(),
+    count: words.len() * 8,
+  )
+  code := called_at(
+    address,
+    first: arguments.len().to_int(),
+    second: Int(vector_address),
+  )
+  freed_memory(vector)
+  disposed_strings(strings: words)
+  code % 256
+}
