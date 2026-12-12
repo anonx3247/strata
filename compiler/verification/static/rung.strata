@@ -561,9 +561,12 @@ fn nothing_known(_names: []String) -> Known {
   mut bound: []Limit = []
   mut has: []Bool = []
   mut places: Dict[String, usize] = Dict {}
-  for row in 0..count {
+  for row in 0..count
+    invariant bound.len() == row * count && has.len() == row * count {
     mut places.insert(key: _names[row], value: row)
-    for column in 0..count {
+    for column in 0..count
+      invariant bound.len() == row * count + column
+        && has.len() == row * count + column {
       below_words := column == 0 && row != 0 && is_length(_names[row])
       mut bound.push(Limit {
         most: if below_words {
@@ -2013,6 +2016,15 @@ law proves_is_sound(known: Known, goal: Formula, world: World)
     && names_placed(known)
     && proves(known, formula: goal)
   holds holds_in(formula: goal, world) != Some(false)
+
+/// What is known before any fact has a bound and a flag for each pair of names.
+law nothing_known_sized(names: []String)
+  holds nothing_known(names).bound.len() == names.len() * names.len()
+    && nothing_known(names).has.len() == names.len() * names.len()
+  by {
+    unfold nothing_known
+    simplify
+  }
 
 /// Before any fact, every world with natural lengths is within what is known, when the first name is `""`, the one that stands for zero.
 law nothing_known_agrees(names: []String, world: World)
