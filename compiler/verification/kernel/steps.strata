@@ -792,6 +792,31 @@ fn facts_of(
         ),
       ]
     }
+    match head {
+      Constant(id) => {
+        name := if id < library.constant_names.len() {
+          library.constant_names[id]
+        } else {
+          ""
+        }
+        if name.ends_with(".same") {
+          gives := table.get(f"{name}_gives") or { return [] }
+          carrier := infer(
+            environment: library.environment,
+            context: goal.context,
+            term: arguments[0],
+            fuel: DEFAULT_FUEL,
+          ) except error { return [] }
+          return [
+            (
+              equal(level: 0, carrier, left: arguments[0], right: arguments[1]),
+              apply(function: gives, arguments: arguments + [proof]),
+            ),
+          ]
+        }
+      },
+      _ => {},
+    }
   }
   if arguments.len() == 2 && Some(head) == table.get("Integer.at_most_value") {
     if sides.2 == truth {
