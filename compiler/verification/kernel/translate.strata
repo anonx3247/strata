@@ -226,6 +226,13 @@ type Frame = {
   each: Dict[Int, String],
   /// The element binder of a comprehension over such a field, and that field's hypothesis.
   each_item: (Int, String)?,
+  /// The item binder of a loop over such a field, run over the function's values for its elements, and the name of each value.
+  each_element: (Int, String)?,
+  /// In a function that calls itself: its parameters other than the matched one, as names, and its result's type.
+  own_others: []NamedTerm,
+  own_result: NamedTerm?,
+  /// In a loop whose body may `return`: the function's result type. A `return v` there sets `loop.returned` to `Some(v)`, and the rest of the loop is skipped.
+  loop_returns: NamedTerm?,
   own: String,
   subject: usize?,
   it_name: String,
@@ -255,6 +262,10 @@ fn frame_of(module: Module, path: ModulePath, definition: Id) -> Frame {
     again: Dict {},
     each: Dict {},
     each_item: None,
+    each_element: None,
+    own_others: [],
+    own_result: None,
+    loop_returns: None,
     own: "",
     subject: None,
     it_name: "it",
@@ -1804,7 +1815,7 @@ fn flat_match(
 ) -> NamedTerm ! ProofError {
   info := type_info(mut t, frame: f, type_: subject.type_)!
   items := type_arguments(mut t, frame: f, type_: subject.type_)!
-  translated := arms_of(mut t, mut f, info, arms, others: [])!
+  translated := arms_of(mut t, mut f, info, arms, others: [], mode: ArmValue)!
   MatchOn {
     others: [],
     inductive: info.name,
@@ -2091,36 +2102,56 @@ fn value_inside(
                     arguments: others,
                   }
                 },
-                None => match f.each_item {
-                  Some(item) => if item.0 == binder.to_int() {
+                None => match f.each_element {
+                  Some(element) => if element.0 == binder.to_int() {
                     mut others: []NamedTerm = []
                     for position in 0..operands.len() {
                       if position != subject {
-                        if mentions(
-                          operands[position],
-                          name: bound_name(frame: f, binder: item.0),
-                        ) {
-                          return unsupported(
-                            "a recursive call over a field's elements whose other arguments read the element",
-                          )
-                        }
                         mut others.push(operands[position])
                       }
                     }
-                    return if others.len() == 0 {
-                      Name(item.1)
-                    } else {
-                      Applied { function: Name(item.1), arguments: others }
+                    if others != f.own_others {
+                      return unsupported(
+                        "a recursive call over a field's elements in a loop with other arguments than the function's own",
+                      )
                     }
+                    return Name(element.1)
                   },
                   None => {},
                 },
               },
               _ => {},
             }
+            match unmoved(arguments[subject].value).form {
+              Local { binder } => match f.each_item {
+                Some(item) => if item.0 == binder.to_int() {
+                  mut others: []NamedTerm = []
+                  for position in 0..operands.len() {
+                    if position != subject {
+                      if mentions(
+                        operands[position],
+                        name: bound_name(frame: f, binder: item.0),
+                      ) {
+                        return unsupported(
+                          "a recursive call over a field's elements whose other arguments read the element",
+                        )
+                      }
+                      mut others.push(operands[position])
+                    }
+                  }
+                  return if others.len() == 0 {
+                    Name(item.1)
+                  } else {
+                    Applied { function: Name(item.1), arguments: others }
+                  }
+                },
+                None => {},
+              },
+              _ => {},
+            }
           }
           return unsupported(
-            f"DEBUG each={f.each.len()} item={f.each_item is Some} again={f.again.len()} a recursive call on a value that is no field of the matched one",
+            "a recursive call on a value that is no field of the matched one",
           )
         }
         name := function_added(mut t, key: definition)!
@@ -2548,6 +2579,37 @@ fn block_value(
   if !f.may_return {
     guard = None
   }
+  mut returning: usize? = None
+  for position in 0..statements.len() {
+    if returning is None && (guard or statements.len()) > position {
+      if holds_return(node: StatementNode(statements[position])) {
+        match statements[position] {
+          For { .. } => {
+            returning = Some(position)
+          },
+          Bind { .. } => {
+            returning = Some(position)
+          },
+          _ => {},
+        }
+      }
+    }
+  }
+  if f.may_return && returning is Some(place) {
+    return match statements[place] {
+      Bind { pattern, value: given } => returning_bind_value(
+        mut t,
+        mut f,
+        statements,
+        place,
+        pattern,
+        given,
+        result,
+        type_,
+      ),
+      _ => returning_loop_value(mut t, mut f, statements, place, result, type_),
+    }
+  }
   match guard {
     Some(place) => {
       before := statements.slice(from: 0, to: place)
@@ -2619,6 +2681,155 @@ fn block_value(
       wrapped(entries, inner, whole)
     },
   }
+}
+
+/// A block whose statement `place` is a loop that may `return`: the loop runs with `loop.returned` (first `None`), and the block's value is the returned value when set, else the rest of the block.
+fn returning_loop_value(
+  mut t: Translator,
+  mut f: Frame,
+  statements: []Statement,
+  place: usize,
+  result, type_: Expression,
+) -> NamedTerm ! ProofError {
+  outer := f.may_return
+  f.may_return = false
+  attempt_before := entries_of(
+    mut t,
+    mut f,
+    statements: statements.slice(from: 0, to: place),
+    result,
+  )
+  f.may_return = outer
+  mut entries := attempt_before!
+  returned := type_term(mut t, frame: f, type_)!
+  option := option_parts(mut t)!
+  mut entries.push(
+    Entry {
+      name: "loop.returned",
+      domain: call(function: option.0, arguments: [returned]),
+      term: call(function: option.2, arguments: [returned]),
+      parts: None,
+    },
+  )
+  outer_returns := f.loop_returns
+  f.may_return = false
+  f.loop_returns = Some(returned)
+  attempt_loop := entries_of(
+    mut t,
+    mut f,
+    statements: statements.slice(from: place, to: place + 1),
+    result,
+  )
+  f.loop_returns = outer_returns
+  f.may_return = outer
+  entries += attempt_loop!
+  rest := block_value(
+    mut t,
+    mut f,
+    statements: statements.slice(from: place + 1, to: statements.len()),
+    result,
+    type_,
+  )!
+  inner := option_match(
+    option,
+    held: returned,
+    subject: Name("loop.returned"),
+    result: returned,
+    some: NamedArm { names: ["loop.value"], body: Name("loop.value") },
+    none: NamedArm { names: [], body: rest },
+  )
+  wrapped(entries, inner, whole: returned)
+}
+
+/// A block whose statement `place` binds a name to a match with arms that `return` (as `x := e?`): the match's other arms give their value to the rest of the block, as a function of the name.
+fn returning_bind_value(
+  mut t: Translator,
+  mut f: Frame,
+  statements: []Statement,
+  place: usize,
+  pattern: Pattern,
+  given, result, type_: Expression,
+) -> NamedTerm ! ProofError {
+  match pattern.form {
+    Binding { .. } => {},
+    _ => {
+      return unsupported("a binding of a pattern to a value that may `return`")
+    },
+  }
+  outer := f.may_return
+  f.may_return = false
+  attempt_before := entries_of(
+    mut t,
+    mut f,
+    statements: statements.slice(from: 0, to: place),
+    result,
+  )
+  f.may_return = outer
+  entries := attempt_before!
+  start := f.next
+  end := start + size(StatementNode(statements[place])).to_int()
+  name := local_name(frame: f, index: start)
+  mut f.binders.insert(key: start, value: name)
+  domain := type_term(
+    mut t,
+    frame: f,
+    type_: pattern.type_ or { given.type_ or given },
+  )!
+  returned := type_term(mut t, frame: f, type_)!
+  f.next = end
+  rest_value := block_value(
+    mut t,
+    mut f,
+    statements: statements.slice(from: place + 1, to: statements.len()),
+    result,
+    type_,
+  )!
+  after := f.next
+  rest := function_of(binders: [(name, domain)], body: rest_value)
+  f.next = start + 1
+  inner := match given.form {
+    Match { subject, name: named, arms } => {
+      if named is Some(_) {
+        return unsupported("a named match")
+      }
+      matched := value(mut t, mut f, e: subject)!
+      matched_type := type_term(
+        mut t,
+        frame: f,
+        type_: subject.type_ or subject,
+      )!
+      info := type_info(mut t, frame: f, type_: subject.type_)!
+      items := type_arguments(mut t, frame: f, type_: subject.type_)!
+      read := arms_of(
+        mut t,
+        mut f,
+        info,
+        arms,
+        others: [],
+        mode: ArmContinue { rest },
+      )!
+      MatchOn {
+        others: [],
+        inductive: info.name,
+        parameters: items,
+        motive: function_of(binders: [("_", matched_type)], body: returned),
+        subject: matched,
+        arms: read,
+      }
+    },
+    _ => {
+      return unsupported(
+        "a binding to a value that may `return` other than a match",
+      )
+    },
+  }
+  f.next = after
+  whole: NamedTerm = if entries.any(entry -> entry.parts is Some(_)) {
+    returned
+  } else {
+    Name("True")
+  }
+  wrapped(entries, inner, whole)
 }
 
 /// Whether a statement is a guard: `if c { …; return x }` with no `else`.
@@ -2715,6 +2926,12 @@ fn changed_by(
     If { then, otherwise, .. } => {
       changed_by(mut t, f, e: then, before, mut found)!
       changed_by(mut t, f, e: otherwise, before, mut found)
+    },
+    Match { arms, .. } => {
+      for arm in arms {
+        changed_by(mut t, f, e: arm.body, before, mut found)!
+      }
+      ()
     },
     Call { target, arguments } => match target {
       Static { definition, .. } => {
@@ -2884,6 +3101,7 @@ fn effect_inside(
       mut changed: []Changed = []
       changed_by(mut t, f, e: then, before: start, found: mut changed)!
       changed_by(mut t, f, e: otherwise, before: start, found: mut changed)!
+      with_returned(mut t, f, mut changed)!
       tested := value(mut t, mut f, e: condition)!
       first := after_block(mut t, mut f, body: then, changed)!
       second := after_block(mut t, mut f, body: otherwise, changed)!
@@ -2904,10 +3122,150 @@ fn effect_inside(
         },
       )
     },
+    Match { subject, name, arms } => {
+      if name is Some(_) {
+        return unsupported("a named match")
+      }
+      mut changed: []Changed = []
+      for arm in arms {
+        changed_by(mut t, f, e: arm.body, before: start, found: mut changed)!
+      }
+      with_returned(mut t, f, mut changed)!
+      matched := value(mut t, mut f, e: subject)!
+      domain := type_term(mut t, frame: f, type_: subject.type_ or subject)!
+      info := type_info(mut t, frame: f, type_: subject.type_)!
+      items := type_arguments(mut t, frame: f, type_: subject.type_)!
+      read := arms_of(
+        mut t,
+        mut f,
+        info,
+        arms,
+        others: [],
+        mode: ArmEffect { changed },
+      )!
+      state := together(mut t, changed)!
+      rebound(
+        mut t,
+        changed,
+        term: MatchOn {
+          others: [],
+          inductive: info.name,
+          parameters: items,
+          motive: function_of(binders: [("_", domain)], body: state.1),
+          subject: matched,
+          arms: read,
+        },
+      )
+    },
+    Return { value: given } => {
+      returned := f.loop_returns or {
+        return unsupported(
+          "a `return` inside a loop out of a function's last place",
+        )
+      }
+      option := option_parts(mut t)!
+      term := value(mut t, mut f, e: given)!
+      Ok(
+        [
+          Entry {
+            name: "loop.returned",
+            domain: call(function: option.0, arguments: [returned]),
+            term: call(function: option.1, arguments: [returned, term]),
+            parts: None,
+          },
+        ],
+      )
+    },
     _ => unsupported(
       "a statement other than a binding, an assignment, a push, an `if` or a `for` over a list, in a function's body,",
     ),
   }
+}
+
+/// `changed` with `loop.returned` when a `return` inside the loop read now may set it.
+fn with_returned(
+  mut t: Translator,
+  f: Frame,
+  mut changed: []Changed,
+) -> () ! ProofError {
+  match f.loop_returns {
+    Some(returned) => {
+      if !changed.any(one -> one.name == "loop.returned") {
+        option := option_parts(mut t)!
+        mut changed.push(
+          Changed {
+            binder: -1,
+            name: "loop.returned",
+            domain: call(function: option.0, arguments: [returned]),
+          },
+        )
+      }
+      ()
+    },
+    None => (),
+  }
+}
+
+/// Core's `Option` in the library: its name, its `Some` and its `None`, and whether `Some` comes first among its constructors.
+fn option_parts(
+  mut t: Translator,
+) -> (String, String, String, Bool) ! ProofError {
+  name := option_name(mut t)!
+  option_key := core_key(index: t.index, module: "types", name: "Option") or {
+    return unsupported("an option with no `Option` in core")
+  }
+  info := t.types.get(key_text(option_key, table: t.index.table)) or {
+    return unsupported("an option whose type is not made")
+  }
+  mut some := ""
+  mut none := ""
+  for made in info.constructors {
+    if made.fields.len() == 1 {
+      some = made.name
+    } else {
+      none = made.name
+    }
+  }
+  first_is_some := info.constructors.len() > 0
+    && info.constructors[0].fields.len() == 1
+  (name, some, none, first_is_some)
+}
+
+/// A match on an option in the order of its constructors.
+fn option_match(
+  option: (String, String, String, Bool),
+  held, subject, result: NamedTerm,
+  some, none: NamedArm,
+) -> NamedTerm {
+  MatchOn {
+    others: [],
+    inductive: option.0,
+    parameters: [held],
+    motive: function_of(
+      binders: [("_", call(function: option.0, arguments: [held]))],
+      body: result,
+    ),
+    subject,
+    arms: if option.3 {
+      [some, none]
+    } else {
+      [none, some]
+    },
+  }
+}
+
+/// Whether a node holds a `return`.
+fn holds_return(node: Node) -> Bool {
+  match node {
+    ExpressionNode(expression) => match expression.form {
+      Return { .. } => {
+        return true
+      },
+      _ => {},
+    },
+    _ => {},
+  }
+  children(node).any(child -> holds_return(node: child))
 }
 
 /// A `for` over a list as a fold: the variables its body changes, together, start at their values and take each item in turn.
@@ -2926,21 +3284,62 @@ fn fold_of(
   }
   mut changed: []Changed = []
   changed_by(mut t, f, e: body, before: start, found: mut changed)!
+  with_returned(mut t, f, mut changed)!
   item := local_name(frame: f, index: start)
   mut f.binders.insert(key: start, value: item)
   f.next = start + 1
-  items := value(mut t, mut f, e: iterable)!
-  from := type_info(mut t, frame: f, type_: iterable.type_)!
-  if from.constructors.len() != 2 {
-    return unsupported("a `for` over a value that is no list")
+  each := match unmoved(iterable).form {
+    Local { binder } => f.each.get(binder.to_int()),
+    _ => None,
   }
-  parameters := type_arguments(mut t, frame: f, type_: iterable.type_)!
-  domain := type_term(mut t, frame: f, type_: iterable.type_ or iterable)!
+  read_items := value(mut t, mut f, e: iterable)!
+  mut from_name := ""
+  mut parameters: []NamedTerm = []
+  mut domain := Name("")
+  mut head_recursive := false
+  mut items := read_items
+  match (each, f.own_result) {
+    (Some(hypothesis), Some(result)) => {
+      from_name = "List"
+      parameters = [result]
+      domain = call(function: "List", arguments: [result])
+      items = applied_to(name: hypothesis, arguments: f.own_others)
+    },
+    _ => {
+      from := type_info(mut t, frame: f, type_: iterable.type_)!
+      if from.constructors.len() != 2 {
+        return unsupported("a `for` over a value that is no list")
+      }
+      from_name = from.name
+      parameters = type_arguments(mut t, frame: f, type_: iterable.type_)!
+      domain = type_term(mut t, frame: f, type_: iterable.type_ or iterable)!
+      taken := constructor_of(info: from, position: 1)!
+      head_recursive = taken.recursive.len() > 0 && taken.recursive[0]
+    },
+  }
   state := together(mut t, changed)!
-  after := after_block(mut t, mut f, body, changed)!
-  taken := constructor_of(info: from, position: 1)!
+  outer_element := f.each_element
+  if each is Some(_) {
+    f.each_element = Some((start, item))
+  }
+  attempt := after_block(mut t, mut f, body, changed)
+  f.each_element = outer_element
+  read_after := attempt!
+  after := if f.loop_returns is Some(returned) {
+    option := option_parts(mut t)!
+    option_match(
+      option,
+      held: returned,
+      subject: Name("loop.returned"),
+      result: state.1,
+      some: NamedArm { names: ["_"], body: state.0 },
+      none: NamedArm { names: [], body: read_after },
+    )
+  } else {
+    read_after
+  }
   mut names := [item, "_"]
-  if taken.recursive.len() > 0 && taken.recursive[0] {
+  if head_recursive {
     mut names.push("_")
   }
   mut names.push("fold.rest")
@@ -2957,7 +3356,7 @@ fn fold_of(
     term: Applied {
       function: MatchOn {
         others: [],
-        inductive: from.name,
+        inductive: from_name,
         parameters,
         motive: function_of(
           binders: [("_", domain)],
@@ -3212,9 +3611,7 @@ fn mapped_list(
   f.next = start + 4
   each := match unmoved(iterable).form {
     Local { binder } => f.each.get(binder.to_int()),
-    FieldAccess { .. } => return unsupported("DEBUG field"),
-    Call { .. } => return unsupported("DEBUG call"),
-    _ => return unsupported("DEBUG other"),
+    _ => None,
   }
   if each is Some(hypothesis) {
     _ := value(mut t, mut f, e: iterable)!
@@ -3752,6 +4149,12 @@ fn arm_names(
   names
 }
 
+/// What a match's arms are read as: values, the variables they change, or values the rest of a block takes (an arm that ends in a `return` gives the returned value).
+type ArmMode =
+  | ArmValue
+  | ArmEffect { changed: []Changed }
+  | ArmContinue { rest: NamedTerm }
+
 /// A match's arms as values, one per constructor in the type's order; an arm for every value fills the constructors left. `others` are rebound around each arm's value (a recursive function's other parameters).
 fn arms_of(
   mut t: Translator,
@@ -3759,6 +4162,7 @@ fn arms_of(
   info: TypeInfo,
   arms: []Arm,
   others: [](String, NamedTerm),
+  mode: ArmMode,
 ) -> []NamedArm ! ProofError {
   mut found: [](usize?, NamedArm) = []
   for arm in arms {
@@ -3772,7 +4176,27 @@ fn arms_of(
     } else {
       []
     }
-    body := value(mut t, mut f, e: arm.body)!
+    body: NamedTerm = match mode {
+      ArmValue => value(mut t, mut f, e: arm.body)!,
+      ArmEffect { changed } => after_block(
+        mut t,
+        mut f,
+        body: arm.body,
+        changed,
+      )!,
+      ArmContinue { rest } => if ends_in_return(arm.body) {
+        outer := f.may_return
+        f.may_return = true
+        attempt := value(mut t, mut f, e: arm.body)
+        f.may_return = outer
+        attempt!
+      } else {
+        Applied {
+          function: rest,
+          arguments: [value(mut t, mut f, e: arm.body)!],
+        }
+      },
+    }
     mut found.push(
       (
         shape.position,
@@ -3859,9 +4283,11 @@ fn recursive_value(
         info := type_info(mut t, frame: f, type_: subject.type_)!
         items := type_arguments(mut t, frame: f, type_: subject.type_)!
         f.own = own
+        f.own_others = other_names
+        f.own_result = Some(result)
         f.subject = Some(position)
         f.next += 1
-        read := arms_of(mut t, mut f, info, arms, others)!
+        read := arms_of(mut t, mut f, info, arms, others, mode: ArmValue)!
         mut translated: []NamedArm = []
         for place in 0..read.len() {
           constructor := info.constructors[place]
