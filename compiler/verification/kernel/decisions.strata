@@ -27,6 +27,7 @@ use verification.kernel.steps.{
   Compute,
   Arithmetic,
   Lemma,
+  Cases,
   proven,
 }
 
@@ -1343,7 +1344,7 @@ fn with_range_invariant(_library: Library) -> Library ! ProofError {
       ),
     ),
   )
-  with_definition(
+  library = with_definition(
     library,
     name: "range_invariant",
     statement: for_all(
@@ -1365,7 +1366,8 @@ fn with_range_invariant(_library: Library) -> Library ! ProofError {
         ],
       ),
     ),
-  )
+  )!
+  with_natural_counts(library)
 }
 
 fn after(_value: NamedTerm) -> NamedTerm {
@@ -1527,4 +1529,598 @@ fn ended(_start, _count: NamedTerm) -> NamedTerm {
 
 fn counted(_start, _count: NamedTerm) -> NamedTerm {
   call(function: "List.count", arguments: [integer(), ranged(_start, _count)])
+}
+
+/// `Integer.to_natural` counts: a range of `to_natural(k)` integers has `k` of them, for `0 <= k`.
+fn with_natural_counts(_library: Library) -> Library ! ProofError {
+  k := Name("k")
+  start := Name("start")
+  mut library := added(
+    library: _library,
+    name: "Integer.counted_from_zero",
+    statement: for_all(
+      binders: [
+        (
+          "held",
+          call(
+            function: "Integer.less_equal",
+            arguments: [Number(0), Number(0)],
+          ),
+        ),
+        ("start", integer()),
+      ],
+      body: equals(
+        carrier: integer(),
+        left: counted(start, counting(Number(0), Name("held"))),
+        right: Number(0),
+      ),
+    ),
+    steps: [Decide(Compute)],
+  )!
+  library = added(
+    library,
+    name: "Integer.counted_step",
+    statement: for_all(
+      binders: [
+        ("k", integer()),
+        (
+          "before",
+          call(function: "Integer.less_equal", arguments: [Number(0), k]),
+        ),
+        ("again", counted_everywhere(k, Name("before"))),
+        (
+          "held",
+          call(function: "Integer.less_equal", arguments: [Number(0), after(k)]),
+        ),
+        ("start", integer()),
+      ],
+      body: equals(
+        carrier: integer(),
+        left: counted(start, counting(after(k), Name("held"))),
+        right: after(k),
+      ),
+    ),
+    steps: [
+      Fact {
+        name: "stepped",
+        proof: call(
+          function: "Integer.recursor_step",
+          arguments: [
+            counting_motive(),
+            Name("zero"),
+            counting_step(),
+            k,
+            Name("before"),
+            Name("held"),
+          ],
+        ),
+      },
+      Simplify { laws: [Name("stepped")], once_only: true },
+      Lemma {
+        name: "longer",
+        statement: equals(
+          carrier: integer(),
+          left: counted(
+            start,
+            call(
+              function: "successor",
+              arguments: [counting(k, Name("before"))],
+            ),
+          ),
+          right: call(
+            function: "Integer.add",
+            arguments: [
+              Number(1),
+              counted(after(start), counting(k, Name("before"))),
+            ],
+          ),
+        ),
+        proof: [Decide(Compute)],
+      },
+      Fact {
+        name: "next",
+        proof: call(function: "again", arguments: [after(start)]),
+      },
+      Decide(Arithmetic),
+    ],
+  )!
+  natural_counted(library)
+}
+
+fn counting_motive() -> NamedTerm {
+  function_of(binders: [("_", integer())], body: Name("Natural"))
+}
+
+fn counting_step() -> NamedTerm {
+  function_of(
+    binders: [
+      ("k", integer()),
+      (
+        "_",
+        call(function: "Integer.less_equal", arguments: [Number(0), Name("k")]),
+      ),
+      ("counted", Name("Natural")),
+    ],
+    body: call(function: "successor", arguments: [Name("counted")]),
+  )
+}
+
+/// `Integer.to_natural`'s count of `k`, at the proof `held` of `0 <= k`.
+fn counting(_k, _held: NamedTerm) -> NamedTerm {
+  call(
+    function: "Integer.recursor",
+    arguments: [counting_motive(), Name("zero"), counting_step(), _k, _held],
+  )
+}
+
+/// A range of `counting(k, held)` integers from every start has `k` of them.
+fn counted_everywhere(_k, _held: NamedTerm) -> NamedTerm {
+  for_all(
+    binders: [("start", integer())],
+    body: equals(
+      carrier: integer(),
+      left: counted(Name("start"), counting(_k, _held)),
+      right: _k,
+    ),
+  )
+}
+
+/// `Integer.counted_natural` (a range of `counting(k, held)` integers has `k`, by integer induction) and `Integer.to_natural_counted` (so has one of `to_natural(k)`, for `0 <= k`).
+fn natural_counted(_library: Library) -> Library ! ProofError {
+  k := Name("k")
+  every_proof := function_of(
+    binders: [("m", integer())],
+    body: for_all(
+      binders: [("proof", at_least_zero(Name("m")))],
+      body: counted_everywhere(Name("m"), Name("proof")),
+    ),
+  )
+  library := with_definition(
+    library: _library,
+    name: "Integer.counted_natural",
+    statement: for_all(
+      binders: [("k", integer()), ("held", at_least_zero(k))],
+      body: counted_everywhere(k, Name("held")),
+    ),
+    value: function_of(
+      binders: [("k", integer()), ("held", at_least_zero(k))],
+      body: call(
+        function: "Integer.recursor",
+        arguments: [
+          every_proof,
+          function_of(
+            binders: [
+              ("proof", at_least_zero(Number(0))),
+              ("start", integer()),
+            ],
+            body: call(
+              function: "Integer.counted_from_zero",
+              arguments: [Name("proof"), Name("start")],
+            ),
+          ),
+          function_of(
+            binders: [
+              ("n", integer()),
+              ("before", at_least_zero(Name("n"))),
+              (
+                "again",
+                for_all(
+                  binders: [("proof", at_least_zero(Name("n")))],
+                  body: counted_everywhere(Name("n"), Name("proof")),
+                ),
+              ),
+            ],
+            body: function_of(
+              binders: [
+                ("proof", at_least_zero(after(Name("n")))),
+                ("start", integer()),
+              ],
+              body: call(
+                function: "Integer.counted_step",
+                arguments: [
+                  Name("n"),
+                  Name("before"),
+                  call(function: "again", arguments: [Name("before")]),
+                  Name("proof"),
+                  Name("start"),
+                ],
+              ),
+            ),
+          ),
+          k,
+          Name("held"),
+          Name("held"),
+        ],
+      ),
+    ),
+  )!
+  decided := at_most_value(left: Number(0), right: k)
+  counted_at := function_of(
+    binders: [("decision", bool())],
+    body: for_all(
+      binders: [
+        (
+          "known",
+          equals(carrier: bool(), left: decided, right: Name("decision")),
+        ),
+        ("start", integer()),
+      ],
+      body: equals(
+        carrier: integer(),
+        left: counted(
+          Name("start"),
+          by_decision(Name("decision"), Name("known")),
+        ),
+        right: k,
+      ),
+    ),
+  )
+  holds_ := call(
+    function: "Integer.at_most_value_holds",
+    arguments: [Number(0), k, Name("held")],
+  )
+  library_ := with_definition(
+    library,
+    name: "Integer.to_natural_counted",
+    statement: for_all(
+      binders: [
+        ("k", integer()),
+        ("held", at_least_zero(k)),
+        ("start", integer()),
+      ],
+      body: equals(
+        carrier: integer(),
+        left: counted(
+          Name("start"),
+          call(function: "Integer.to_natural", arguments: [k]),
+        ),
+        right: k,
+      ),
+    ),
+    value: function_of(
+      binders: [
+        ("k", integer()),
+        ("held", at_least_zero(k)),
+        ("start", integer()),
+      ],
+      body: call(
+        function: "Bool.recursor",
+        arguments: [
+          counted_at,
+          function_of(
+            binders: [("known", is_true(decided)), ("start", integer())],
+            body: call(
+              function: "Integer.counted_natural",
+              arguments: [
+                k,
+                call(
+                  function: "Integer.at_most_value_gives",
+                  arguments: [Number(0), k, Name("known")],
+                ),
+                Name("start"),
+              ],
+            ),
+          ),
+          function_of(
+            binders: [("known", is_false(decided)), ("start", integer())],
+            body: absurd(
+              goal: equals(
+                carrier: integer(),
+                left: counted(Name("start"), Name("zero")),
+                right: k,
+              ),
+              value: decided,
+              holds_,
+              fails: Name("known"),
+            ),
+          ),
+          decided,
+          call(function: "Reflexive", arguments: [bool(), decided]),
+          Name("start"),
+        ],
+      ),
+    ),
+  )!
+  range_reaches(library: library_)
+}
+
+fn at_least_zero(_value: NamedTerm) -> NamedTerm {
+  call(function: "Integer.less_equal", arguments: [Number(0), _value])
+}
+
+/// `Integer.to_natural(k)`'s body at a decision of `0 <= k` and its proof.
+fn by_decision(_decision, _known: NamedTerm) -> NamedTerm {
+  k := Name("k")
+  decided := at_most_value(left: Number(0), right: k)
+  call(
+    function: "Bool.recursor",
+    arguments: [
+      function_of(
+        binders: [("decision", bool())],
+        body: implies(
+          condition: equals(
+            carrier: bool(),
+            left: decided,
+            right: Name("decision"),
+          ),
+          conclusion: Name("Natural"),
+        ),
+      ),
+      function_of(
+        binders: [("holds", is_true(decided))],
+        body: counting(
+          k,
+          call(
+            function: "Integer.at_most_value_gives",
+            arguments: [Number(0), k, Name("holds")],
+          ),
+        ),
+      ),
+      function_of(binders: [("_", is_false(decided))], body: Name("zero")),
+      _decision,
+      _known,
+    ],
+  )
+}
+
+/// `Integer.range_end_reaches`: a range from `a` up to below `b`, `a <= b`, ends at `b`.
+fn range_reaches(library: Library) -> Library ! ProofError {
+  a := Name("a")
+  b := Name("b")
+  apart := call(
+    function: "Integer.add",
+    arguments: [
+      b,
+      call(function: "Integer.multiply", arguments: [Number(-1), a]),
+    ],
+  )
+  counts := call(function: "Integer.to_natural", arguments: [apart])
+  reached := added(
+    library,
+    name: "Integer.range_end_reaches",
+    statement: for_all(
+      binders: [
+        ("a", integer()),
+        ("b", integer()),
+        ("ordered", call(function: "Integer.less_equal", arguments: [a, b])),
+      ],
+      body: equals(carrier: integer(), left: ended(a, counts), right: b),
+    ),
+    steps: [
+      Lemma {
+        name: "apart",
+        statement: at_least_zero(apart),
+        proof: [Decide(Arithmetic)],
+      },
+      Fact {
+        name: "ends",
+        proof: call(
+          function: "Integer.range_end_counted",
+          arguments: [counts, a],
+        ),
+      },
+      Fact {
+        name: "length",
+        proof: call(
+          function: "Integer.to_natural_counted",
+          arguments: [apart, Name("apart"), a],
+        ),
+      },
+      Decide(Arithmetic),
+    ],
+  )!
+  range_members(library: reached)
+}
+
+/// Where a range's members lie: `first <= i` and `i + 1 <= Integer.range_end(first, count)` for an `i` among `Integer.range(first, count)`.
+fn range_members(library: Library) -> Library ! ProofError {
+  x := Name("x")
+  y := Name("y")
+  first := Name("first")
+  i := Name("i")
+  previous := Name("previous")
+  later := call(function: "successor", arguments: [previous])
+  mut known := added(
+    library,
+    name: "Bool.or_false_left",
+    statement: for_all(
+      binders: [
+        ("x", bool()),
+        ("y", bool()),
+        ("held", is_true(call(function: "Bool.or", arguments: [x, y]))),
+        ("fails", is_false(x)),
+      ],
+      body: is_true(y),
+    ),
+    steps: [
+      Match {
+        subject: "x",
+        arms: [
+          ProofArm {
+            names: [],
+            proof: [
+              Fact {
+                name: "known",
+                proof: absurd(
+                  goal: is_true(y),
+                  value: Name("true"),
+                  holds_: call(
+                    function: "Reflexive",
+                    arguments: [bool(), Name("true")],
+                  ),
+                  fails: Name("fails"),
+                ),
+              },
+            ],
+          },
+          ProofArm {
+            names: [],
+            proof: [Fact { name: "known", proof: Name("held") }],
+          },
+        ],
+      },
+    ],
+  )!
+  known = added(
+    library: known,
+    name: "Integer.range_end_at_least",
+    statement: for_all(
+      binders: [("count", Name("Natural")), ("first", integer())],
+      body: call(
+        function: "Integer.less_equal",
+        arguments: [first, ended(first, Name("count"))],
+      ),
+    ),
+    steps: [
+      Match {
+        subject: "count",
+        arms: [
+          ProofArm { names: [], proof: [Decide(Arithmetic)] },
+          ProofArm {
+            names: ["previous", "again"],
+            proof: [
+              Lemma {
+                name: "unfolded",
+                statement: equals(
+                  carrier: integer(),
+                  left: ended(first, later),
+                  right: ended(after(first), previous),
+                ),
+                proof: [Decide(Compute)],
+              },
+              Fact {
+                name: "next",
+                proof: call(function: "again", arguments: [after(first)]),
+              },
+              Decide(Arithmetic),
+            ],
+          },
+        ],
+      },
+    ],
+  )!
+  members: [](String, Bool) = [
+    ("Integer.range_member_above", false),
+    ("Integer.range_member_below", true),
+  ]
+  for (name, below) in members {
+    known = added(
+      library: known,
+      name,
+      statement: for_all(
+        binders: [
+          ("count", Name("Natural")),
+          ("first", integer()),
+          ("i", integer()),
+          ("held", among(ranged(first, Name("count")), i)),
+        ],
+        body: member_bound(below, Name("count")),
+      ),
+      steps: [
+        Match {
+          subject: "count",
+          arms: [
+            ProofArm {
+              names: [],
+              proof: from_false_premise(goal: member_bound(below, Name("zero"))),
+            },
+            ProofArm {
+              names: ["previous", "again"],
+              proof: [
+                Lemma {
+                  name: "unfolded",
+                  statement: equals(
+                    carrier: integer(),
+                    left: ended(first, later),
+                    right: ended(after(first), previous),
+                  ),
+                  proof: [Decide(Compute)],
+                },
+                Fact {
+                  name: "longer",
+                  proof: call(
+                    function: "Integer.range_end_at_least",
+                    arguments: [previous, after(first)],
+                  ),
+                },
+                Cases {
+                  condition: same_value(left: first, right: i),
+                  name: "here",
+                  holds_proof: [
+                    Fact {
+                      name: "same",
+                      proof: call(
+                        function: "Integer.same_value_gives",
+                        arguments: [first, i, Name("here")],
+                      ),
+                    },
+                    Decide(Arithmetic),
+                  ],
+                  fails_proof: [
+                    Fact {
+                      name: "further",
+                      proof: call(
+                        function: "again",
+                        arguments: [
+                          after(first),
+                          i,
+                          call(
+                            function: "Bool.or_false_left",
+                            arguments: [
+                              same_value(left: first, right: i),
+                              after(first) |> ranged(previous) |> any_same(i),
+                              Name("held"),
+                              Name("here"),
+                            ],
+                          ),
+                        ],
+                      ),
+                    },
+                    Decide(Arithmetic),
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    )!
+  }
+  known
+}
+
+/// The proof of `goal` from the hypothesis `held`, which reads `false == true`.
+fn from_false_premise(goal: NamedTerm) -> []Step {
+  [
+    Fact {
+      name: "known",
+      proof: call(
+        function: "False.recursor",
+        arguments: [
+          function_of(binders: [("_", Name("False"))], body: goal),
+          call(
+            function: "Bool.distinct",
+            arguments: [
+              call(
+                function: "equal_symmetric",
+                arguments: [bool(), Name("false"), Name("true"), Name("held")],
+              ),
+            ],
+          ),
+        ],
+      ),
+    },
+  ]
+}
+
+/// `first <= i`, or when `below`, `i + 1 <= Integer.range_end(first, count)`.
+fn member_bound(_below: Bool, _count: NamedTerm) -> NamedTerm {
+  if _below {
+    call(
+      function: "Integer.less_equal",
+      arguments: [after(Name("i")), ended(Name("first"), _count)],
+    )
+  } else {
+    call(function: "Integer.less_equal", arguments: [Name("first"), Name("i")])
+  }
 }
