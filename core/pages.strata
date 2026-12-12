@@ -1053,7 +1053,7 @@ fn remote_taken(heap, page, first: s64) {
 extern c fn strata_heap_now() -> s64
 
 /// The running task's heap: the thread's slot of the runtime's key `strata_heap_key`, which the C runtime sets at each task switch.
-fn running_heap() -> s64 {
+pub fn running_heap() -> s64 {
   strata_heap_now()
 }
 
@@ -1182,4 +1182,9 @@ pub fn strata_heap_limit(heap, words: s64) -> s64 {
     heap_limit(heap, words)
   }
   0
+}
+
+/// The blocks a heap holds that are not yet given back.
+pub fn heap_live_blocks(heap: s64) -> s64 {
+  get(address: heap, offset: HEAP_LIVE_BLOCKS)
 }

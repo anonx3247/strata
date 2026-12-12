@@ -1,0 +1,96 @@
+//! Whether a pool keeps a hot structure together in a program that makes much else around it: a search tree grown over time, between texts and lists of many sizes (some kept long, most dropped), then looked up between more of the same. With `pool`, the tree's nodes are made in a pool of their own.
+
+use std.io.Console
+use std.process.Process
+use std.time.Clock
+use core.allocator.pool
+
+type Tree =
+  | Leaf
+  | Node { key: s64, value: s64, left: Tree, right: Tree }
+
+/// `tree` with `key` set to `value`, sharing what it doesn't change.
+fn inserted(tree: Tree, key, value: s64) -> Tree {
+  match tree {
+    Leaf => Node { key, value, left: Leaf, right: Leaf },
+    Node { key: k, value: v, left, right } => if key < k {
+      Node { key: k, value: v, left: inserted(tree: left, key, value), right }
+    } else if key > k {
+      Node { key: k, value: v, left, right: inserted(tree: right, key, value) }
+    } else {
+      Node { key, value, left, right }
+    },
+  }
+}
+
+fn found(tree: Tree, key: s64) -> s64 {
+  mut at := tree
+  while at is Node {
+    if key == at.key {
+      return at.value
+    }
+    at = if key < at.key {
+      at.left
+    } else {
+      at.right
+    }
+  }
+  0
+}
+
+/// The next number of a linear congruential sequence, kept below 2^31.
+fn next(seed: s64) -> s64 {
+  (seed * 1103515245 + 12345) % 2147483648
+}
+
+/// Texts and lists of many sizes: one in eight kept in `kept`, the rest dropped at once.
+fn churn(seed: s64, mut kept: []String, mut held: [][]s64) {
+  size := seed % 24
+  text := f"entity {seed} {"x".repeat(Int(size))}"
+  numbers: []s64 = [seed + j for j in 0..size]
+  if seed % 8 == 0 {
+    mut kept.push(text)
+    mut held.push(numbers)
+  }
+}
+
+fn main(cap console: Console, cap process: Process, cap clock: Clock) {
+  what := process.arguments()[0]
+  count: s64 = 300000
+  lookups: s64 = 1000000
+  p := pool()
+  mut tree := Leaf
+  mut kept: []String = []
+  mut held: [][]s64 = []
+  mut seed: s64 = 1
+  for i in 0..count {
+    seed = next(seed)
+    key := seed % 1000000000
+    if what == "pool" {
+      tree = p.run(body: () -> inserted(tree, key, value: i))
+    } else {
+      tree = inserted(tree, key, value: i)
+    }
+    churn(seed, mut kept, mut held)
+    churn(seed: next(seed), mut kept, mut held)
+  }
+  mut spent: s64 = 0
+  mut sum: s64 = 0
+  mut probe: s64 = 1
+  for _ in 0..10 {
+    for _ in 0..20000 {
+      probe = next(seed: probe)
+      churn(seed: probe, mut kept, mut held)
+    }
+    start := clock.now()
+    mut search: s64 = 1
+    for _ in 0..lookups / 10 {
+      search = next(seed: search)
+      sum += found(tree, key: search % 1000000000)
+    }
+    spent += clock.now() - start
+  }
+  console.print(
+    f"{what}: {spent / lookups} ns a lookup ({sum}, {kept.len()} kept)",
+  )
+}
