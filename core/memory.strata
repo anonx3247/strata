@@ -174,7 +174,7 @@ fn wrapped_word(word: s64, width: s64 where 0 < it < 64, signed: Bool) -> s64 {
   if signed {
     word << shift >> shift
   } else {
-    word & (1 << width) - 1
+    word & (-1 << width ^ -1)
   }
 }
 
