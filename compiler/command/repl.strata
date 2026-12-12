@@ -1,0 +1,492 @@
+//! `repl` (IDEAS.md, "A REPL and debugger"): Strata read and run line by
+//! line at a terminal, on std.term's line editor. Each definition entered
+//! is kept once it checks; each expression is run through the JIT inside
+//! a program holding the definitions, and its value is printed under it.
+//! For now each entry builds that program whole (`run --jit`).
+
+use std.io.{Console, IoError}
+use std.fs.Files
+use std.process.Process
+use std.term.{Terminal, NEW_READER, next_key, write_commands}
+use std.term.style.{
+  Span,
+  Style,
+  PLAIN,
+  Write,
+  NewLine,
+  ClearScreen,
+  BracketedPaste,
+  KeyReports,
+  Basic,
+  Command,
+  Paint,
+}
+use std.term.editor.{
+  Completion,
+  Continue,
+  Submit,
+  Interrupt,
+  EndOfInput,
+  Complete,
+  ClearScreenAsked,
+  empty_editor,
+  step,
+  with_menu,
+}
+use std.term.draw.{View, NOT_DRAWN, drawn, finished}
+use std.term.highlight.strata_spans
+use command.line.{Options, failed, core_folder_of, std_folder_of, home_path}
+use command.find.found_lines
+use syntax.lex.is_word_byte
+
+/// What a session holds: the definitions kept, the program's folder, and
+/// how to run this `strata` on it.
+type Session = {
+  definitions: []String,
+  folder: String,
+  strata: String,
+  core: String,
+  std: String,
+  runtime: String,
+}
+
+/// What an entry gives: the lines to print under it, and the session after.
+type Answer = { lines: []String, failed: Bool, session: Session }
+
+/// The keywords that start a definition the session keeps.
+let DEFINITION_WORDS: []String = [
+  "fn",
+  "type",
+  "distinct",
+  "contract",
+  "trait",
+  "impl",
+  "let",
+  "use",
+  "extern",
+]
+
+/// The commands an entry may be, with what they do.
+let COMMANDS: []Completion = [
+  Completion { text: ":help", description: "list the commands" },
+  Completion { text: ":defs", description: "show the definitions kept" },
+  Completion { text: ":reset", description: "forget every definition" },
+  Completion { text: ":quit", description: "leave" },
+]
+
+pub fn command(
+  options: Options,
+  cap console: Console,
+  cap disk: Files,
+  cap process: Process,
+  cap terminal: Terminal,
+) -> Int {
+  if !terminal.is_terminal() {
+    return failed(
+      messages: ["strata repl: reads keys from a terminal: run it in one"],
+      cap console,
+    )
+  }
+  home := process.variable("HOME") or "/tmp"
+  folder := home + "/.cache/strata/repl"
+  match disk.make_folder(folder) {
+    Ok(_) => (),
+    Err(problem) => return failed(messages: [problem.message], cap console),
+  }
+  session := Session {
+    definitions: [],
+    folder,
+    strata: process.program(),
+    core: core_folder_of(options, cap process),
+    std: std_folder_of(options, cap process),
+    runtime: options.runtime or {
+      process.variable("STRATA_RUNTIME") or home_path(
+        name: "runtime/runtime.c",
+        cap process,
+      )
+    },
+  }
+  names := names_of(options, cap disk, cap process)
+  raw := terminal.raw_mode() except problem {
+    return failed(messages: ["strata repl: " + problem.message], cap console)
+  }
+  result := read_entries(
+    first: session,
+    names,
+    cap disk,
+    cap process,
+    cap terminal,
+  )
+  raw.close()
+  match result {
+    Ok(_) => 0,
+    Err(problem) => failed(
+      messages: ["strata repl: " + problem.message],
+      cap console,
+    ),
+  }
+}
+
+/// The names Tab offers: core's and std's definitions by their last name,
+/// with their first lines.
+fn names_of(
+  options: Options,
+  cap disk: Files,
+  cap process: Process,
+) -> []Completion {
+  lines := found_lines(
+    options: Options {
+      ...options,
+      folder: core_folder_of(options, cap process),
+    },
+    wanted: "",
+    own_only: false,
+    paint: Paint { on: false },
+    cap disk,
+    cap process,
+  ) except { return [] }
+  mut out: []Completion = []
+  for line in lines {
+    fields := line.split("  ")
+    qualified := fields.first() or ""
+    name := qualified.split(".").last() or qualified
+    mut out.push(Completion { text: name, description: fields.get(1) or "" })
+  }
+  out
+}
+
+/// The loop: read keys, draw the entry, answer each entry under it.
+fn read_entries(
+  first: Session,
+  names: []Completion,
+  cap disk: Files,
+  cap process: Process,
+  cap terminal: Terminal,
+) -> () ! IoError {
+  mut session := first
+  mut reader := NEW_READER
+  mut editor := empty_editor([])
+  mut entry: usize = 1
+  mut previous := NOT_DRAWN
+  opening: []Command = [BracketedPaste { on: true }, KeyReports { on: true }]
+  write_commands(
+    opening + [Write { span } for span in header()] + [NewLine],
+    cap terminal,
+  )!
+  loop {
+    current := entry
+    view := View {
+      prompt: line -> prompt_of(entry: current, line),
+      highlight: strata_spans,
+    }
+    (commands, now) := drawn(editor, view, previous)
+    write_commands(commands, cap terminal)!
+    previous = now
+    key := match next_key(mut reader, cap terminal)! {
+      Some(found) => found,
+      None => break,
+    }
+    before := editor
+    (next, action) := step(editor, key)
+    editor = next
+    match action {
+      Submit { text } => {
+        write_commands(finished(editor: before, previous), cap terminal)!
+        previous = NOT_DRAWN
+        entry += 1
+        trimmed := text.trimmed()
+        if trimmed == ":quit" || trimmed == ":q" {
+          break
+        }
+        answer := answered(session, text: trimmed, cap disk, cap process)
+        session = answer.session
+        write_commands(answer_commands(answer), cap terminal)!
+      },
+      Complete { word } => {
+        editor = with_menu(
+          editor,
+          items: (COMMANDS + names + kept_names(session)).filter(
+            item -> word != "" && item.text.starts_with(word),
+          ),
+        )
+      },
+      Interrupt => {
+        write_commands(finished(editor: before, previous), cap terminal)!
+        previous = NOT_DRAWN
+      },
+      EndOfInput => {
+        write_commands(finished(editor: before, previous), cap terminal)!
+        break
+      },
+      ClearScreenAsked => {
+        write_commands([ClearScreen], cap terminal)!
+        previous = NOT_DRAWN
+      },
+      Continue => {},
+    }
+  }
+  write_commands(
+    [BracketedPaste { on: false }, KeyReports { on: false }],
+    cap terminal,
+  )
+}
+
+/// What an entry gives: a command's answer, a definition kept when the
+/// program checks with it, or an expression's value.
+fn answered(
+  session: Session,
+  text: String,
+  cap disk: Files,
+  cap process: Process,
+) -> Answer {
+  if text == "" {
+    return Answer { lines: [], failed: false, session }
+  }
+  if text == ":help" {
+    return Answer {
+      lines: [f"{item.text}  {item.description}" for item in COMMANDS],
+      failed: false,
+      session,
+    }
+  }
+  if text == ":defs" {
+    return Answer {
+      lines: if session.definitions.len() == 0 {
+        ["no definitions"]
+      } else {
+        join(parts: session.definitions, separator: "\n").split("\n")
+      },
+      failed: false,
+      session,
+    }
+  }
+  if text == ":reset" {
+    return Answer {
+      lines: ["definitions forgotten"],
+      failed: false,
+      session: Session { ...session, definitions: [] },
+    }
+  }
+  if text.starts_with(":") {
+    return Answer {
+      lines: [f"no command {text}: :help lists them"],
+      failed: true,
+      session,
+    }
+  }
+  if is_definition(text) {
+    tried := Session { ...session, definitions: session.definitions + [text] }
+    (ok, lines) := ran(session: tried, expression: None, cap disk, cap process)
+    if ok {
+      return Answer {
+        lines: [f"defined {declared(text) or "it"}"],
+        failed: false,
+        session: tried,
+      }
+    }
+    return Answer { lines, failed: true, session }
+  }
+  (ok, lines) := ran(session, expression: text, cap disk, cap process)
+  Answer { lines, failed: !ok, session }
+}
+
+/// Whether an entry is a definition: its first word, after `pub`, starts
+/// one.
+fn is_definition(_text: String) -> Bool {
+  mut words := _text.split(" ")
+  if words.first() == Some("pub") {
+    words = words.drop(1)
+  }
+  match words.first() {
+    Some(word) => DEFINITION_WORDS.contains(word),
+    None => false,
+  }
+}
+
+/// The name a definition's first line gives, after `pub` and its keyword.
+fn declared(_text: String) -> String? {
+  mut words := (_text.split("\n").first() or "").split(" ")
+  if words.first() == Some("pub") {
+    words = words.drop(1)
+  }
+  word := words.get(1)?
+  mut end: usize = 0
+  while end < word.byte_len() && is_word_byte(word.byte_at(end)) {
+    end += 1
+  }
+  if end == 0 {
+    None
+  } else {
+    word.slice(from: 0, to: end)
+  }
+}
+
+/// Writes the session's program, with `expression`'s value printed by its
+/// `main`, and checks it (no expression) or runs it through the JIT. Its
+/// output's lines when it succeeds, else its problems.
+fn ran(
+  session: Session,
+  expression: String?,
+  cap disk: Files,
+  cap process: Process,
+) -> (Bool, []String) {
+  written := disk.write(
+    path: session.folder + "/strata.toml",
+    text: "[package]\nname = \"repl\"\n",
+  )
+  if written is Err(_) {
+    return (false, ["the session's folder cannot be written"])
+  }
+  match disk.write(
+    path: session.folder + "/main.strata",
+    text: program_text(session, expression),
+  ) {
+    Ok(_) => (),
+    Err(problem) => return (false, [problem.message]),
+  }
+  arguments := match expression {
+    Some(_) => ["run", session.folder, "--jit"],
+    None => ["check", session.folder],
+  }
+  done := process.run(
+    program: session.strata,
+    arguments: arguments
+      + [
+        "--core",
+        session.core,
+        "--std",
+        session.std,
+        "--runtime",
+        session.runtime,
+      ],
+    input: "",
+  ) except problem { return (false, [problem.message]) }
+  if done.code == 0 {
+    (true, text_lines(done.output))
+  } else {
+    (
+      false,
+      [problem_of(line) for line in text_lines(done.errors + done.output)],
+    )
+  }
+}
+
+/// The program of a session: its imports, its definitions, and a `main`
+/// printing the expression's value.
+fn program_text(session: Session, expression: String?) -> String {
+  imports := session.definitions.filter(text -> text.starts_with("use "))
+  others := session.definitions.filter(text -> !text.starts_with("use "))
+  body := match expression {
+    Some(given) => "  value := (\n"
+      + given
+      + "\n  )\n  console.print(f\"{value}\")\n",
+    None => "",
+  }
+  console_import := match expression {
+    Some(_) => ["use std.io.Console"],
+    None => [],
+  }
+  parameters := match expression {
+    Some(_) => "cap console: Console",
+    None => "",
+  }
+  join(parts: console_import + imports, separator: "\n")
+    + "\n\n"
+    + join(parts: others, separator: "\n\n")
+    + "\n\nfn main("
+    + parameters
+    + ") {\n"
+    + body
+    + "}\n"
+}
+
+/// The lines of a text, without the empty one after its last newline.
+fn text_lines(_text: String) -> []String {
+  lines := _text.split("\n")
+  if lines.len() > 0 && lines.last() == Some("") {
+    lines.take(lines.len() - 1)
+  } else {
+    lines
+  }
+}
+
+/// A problem's line without the place in the session's file, which the
+/// user never sees.
+fn problem_of(_line: String) -> String {
+  pieces := _line.split("main.strata:")
+  if pieces.len() < 2 {
+    return _line
+  }
+  rest := pieces.last() or _line
+  parts := rest.split(": ")
+  if parts.len() > 1 {
+    join(parts: parts.drop(1), separator: ": ")
+  } else {
+    rest
+  }
+}
+
+/// The lines of an answer, each after `└` or `│`, dim; red when it failed.
+fn answer_commands(answer: Answer) -> []Command {
+  style := if answer.failed {
+    Style { ...PLAIN, foreground: Basic { index: 1 } }
+  } else {
+    Style { ...PLAIN, dim: true }
+  }
+  mut out: []Command = []
+  for (index, line) in answer.lines.enumerate() {
+    mark := if index + 1 == answer.lines.len() {
+      "└ "
+    } else {
+      "│ "
+    }
+    mut out.push(Write { span: Span { text: mark + line, style } })
+    mut out.push(NewLine)
+  }
+  out
+}
+
+/// The names of the definitions kept, offered by Tab.
+fn kept_names(session: Session) -> []Completion {
+  mut out: []Completion = []
+  for text in session.definitions {
+    match declared(text) {
+      Some(name) => mut out.push(
+        Completion { text: name, description: text.split("\n").first() or "" },
+      ),
+      None => (),
+    }
+  }
+  out
+}
+
+/// A prompt: the entry's number on its first line, `··` on the others.
+fn prompt_of(entry, line: usize) -> []Span {
+  number := if line == 0 {
+    if entry < 10 {
+      f"0{entry}"
+    } else {
+      f"{entry}"
+    }
+  } else {
+    "··"
+  }
+  [
+    Span { text: number, style: Style { ...PLAIN, dim: true } },
+    Span {
+      text: " › ",
+      style: Style { ...PLAIN, foreground: Basic { index: 6 } },
+    },
+  ]
+}
+
+/// The header line: the tool, and the keys.
+fn header() -> []Span {
+  [
+    Span { text: "strata repl", style: Style { ...PLAIN, bold: true } },
+    Span {
+      text: " · Tab complete · Shift-Enter new line · ↑↓ history · :help · Ctrl-D quit",
+      style: Style { ...PLAIN, dim: true },
+    },
+  ]
+}
