@@ -1,0 +1,264 @@
+//! Drawing a line editor: its prompt, its highlighted buffer with the bracket at the cursor matched, and its completion menu under it, as terminal commands.
+
+use term.style.{
+  Command,
+  Write,
+  NewLine,
+  MoveUp,
+  MoveDown,
+  ToColumn,
+  ClearBelow,
+  HideCursor,
+  ShowCursor,
+  Span,
+  Style,
+  PLAIN,
+}
+use term.editor.{Editor, Menu, characters_of}
+
+/// How an editor is drawn: the prompt of each line of the buffer (by its number from 0), and the highlighter of its text.
+pub type View = {
+  pub prompt: (usize) -> []Span,
+  pub highlight: (String) -> []Span,
+}
+
+/// Where the last drawing left the cursor: its row counted from the drawing's first row.
+pub type Drawn = { pub cursor_row: usize }
+
+/// A drawing that has not started: the cursor on its first row.
+pub let NOT_DRAWN: Drawn = Drawn { cursor_row: 0 }
+
+/// The bracket that closes or opens the one at an index, skipping nested pairs; `None` for no bracket or no match.
+pub fn matching_bracket(characters: []String, at: usize) -> usize? {
+  if at >= characters.len() {
+    return None
+  }
+  opening := characters[at]
+  closing := partner(opening)
+  if closing == "" {
+    return None
+  }
+  forward := opening == "(" || opening == "[" || opening == "{"
+  mut depth: usize = 0
+  mut index := at
+  loop {
+    if characters[index] == opening {
+      depth += 1
+    } else if characters[index] == closing {
+      depth -= 1
+      if depth == 0 {
+        return index
+      }
+    }
+    if forward {
+      if index + 1 >= characters.len() {
+        return None
+      }
+      index += 1
+    } else {
+      if index == 0 {
+        return None
+      }
+      index -= 1
+    }
+  }
+  None
+}
+
+/// A bracket's partner, `""` for any other character.
+fn partner(_bracket: String) -> String {
+  match _bracket {
+    "(" => ")",
+    ")" => "(",
+    "[" => "]",
+    "]" => "[",
+    "{" => "}",
+    "}" => "{",
+    _ => "",
+  }
+}
+
+/// The bracket next to the cursor and its partner: the one at the cursor, else the one before it.
+pub fn bracket_pair(_editor: Editor) -> (usize, usize)? {
+  match matching_bracket(characters: _editor.characters, at: _editor.cursor) {
+    Some(other) => (_editor.cursor, other),
+    None => if _editor.cursor > 0 {
+      match matching_bracket(
+        characters: _editor.characters,
+        at: _editor.cursor - 1,
+      ) {
+        Some(other) => (_editor.cursor - 1, other),
+        None => None,
+      }
+    } else {
+      None
+    },
+  }
+}
+
+/// The style of each character of spans' text, in order.
+pub fn character_styles(_spans: []Span) -> []Style {
+  mut out: []Style = []
+  for span in _spans {
+    for character in characters_of(span.text) {
+      mut out.push(span.style)
+    }
+  }
+  out
+}
+
+/// The width of spans in columns: one a code point (wide characters are not told apart).
+pub fn width_of(_spans: []Span) -> usize {
+  mut width: usize = 0
+  for span in _spans {
+    width += characters_of(span.text).len()
+  }
+  width
+}
+
+/// Characters with a style each, as spans, joining neighbours of one style; from `from` to `to`.
+fn spans_between(
+  characters: []String,
+  styles: []Style,
+  from, to: usize,
+) -> []Span {
+  mut out: []Span = []
+  mut at := from
+  while at < to {
+    style := styles.get(at) or PLAIN
+    mut text := ""
+    while at < to && (styles.get(at) or PLAIN) == style {
+      text += characters[at]
+      at += 1
+    }
+    mut out.push(Span { text, style })
+  }
+  out
+}
+
+/// The commands that draw an editor over its last drawing, and where they leave the cursor. The editor's region is cleared from its first row down, then drawn: each line of the buffer after its prompt, then the menu's choices on one row, the selected one reversed, and its description dimmed under them.
+pub fn drawn(
+  editor: Editor,
+  view: View,
+  previous: Drawn,
+) -> ([]Command, Drawn) {
+  mut commands: []Command = [
+    HideCursor,
+    MoveUp { count: previous.cursor_row },
+    ToColumn { column: 0 },
+    ClearBelow,
+  ]
+  mut styles := character_styles(view.highlight(concat(editor.characters)))
+  match bracket_pair(editor) {
+    Some((first, second)) => {
+      for at in [first, second] {
+        if at < styles.len() {
+          old_style := styles[at]
+          mut styles.put(
+            index: at,
+            item: Style { ...old_style, bold: true, underline: true },
+          )
+        }
+      }
+    },
+    None => {},
+  }
+  mut line: usize = 0
+  mut line_start: usize = 0
+  mut cursor_line: usize = 0
+  mut cursor_column: usize = 0
+  mut at: usize = 0
+  loop {
+    if at == editor.characters.len() || editor.characters[at] == "\n" {
+      prompt: []Span = view.prompt(line)
+      for span in prompt {
+        mut commands.push(Write { span })
+      }
+      for span in spans_between(
+        characters: editor.characters,
+        styles,
+        from: line_start,
+        to: at,
+      ) {
+        mut commands.push(Write { span })
+      }
+      if editor.cursor >= line_start && editor.cursor <= at {
+        cursor_line = line
+        cursor_column = width_of(prompt) + editor.cursor - line_start
+      }
+      if at == editor.characters.len() {
+        break
+      }
+      mut commands.push(NewLine)
+      line += 1
+      line_start = at + 1
+    }
+    at += 1
+  }
+  mut last_row := line
+  match editor.menu {
+    Some(menu) => {
+      commands += menu_commands(menu)
+      last_row += 2
+    },
+    None => {},
+  }
+  commands += [
+    MoveUp { count: last_row - cursor_line },
+    ToColumn { column: cursor_column },
+    ShowCursor,
+  ]
+  (commands, Drawn { cursor_row: cursor_line })
+}
+
+/// The menu under the buffer: its choices on a row, the selected one reversed, and the selected one's description dimmed on the next.
+fn menu_commands(_menu: Menu) -> []Command {
+  mut commands: []Command = [NewLine]
+  mut index: usize = 0
+  for item in _menu.items {
+    style := if index == _menu.selected {
+      Style { ...PLAIN, bold: true, reverse: true }
+    } else {
+      PLAIN
+    }
+    mut commands.push(
+      Write { span: Span { text: " " + item.text + " ", style } },
+    )
+    mut commands.push(Write { span: Span { text: " ", style: PLAIN } })
+    index += 1
+  }
+  mut commands.push(NewLine)
+  description := match _menu.items.get(_menu.selected) {
+    Some(item) => item.text + " :: " + item.description,
+    None => "",
+  }
+  mut commands.push(
+    Write {
+      span: Span {
+        text: "└ " + description,
+        style: Style { ...PLAIN, dim: true },
+      },
+    },
+  )
+  commands
+}
+
+/// The commands that leave the region of the editor as it was entered, its menu cleared: the cursor at the start of the row under its last.
+pub fn finished(editor: Editor, previous: Drawn) -> []Command {
+  rows := editor.characters.filter(character -> character == "\n").len()
+  [
+    MoveDown { count: rows - previous.cursor_row.min(rows) },
+    NewLine,
+    ClearBelow,
+  ]
+}
+
+/// A bracket's match matches it back.
+law matching_bracket_is_symmetric(characters: []String, at, other: usize)
+  requires matching_bracket(characters, at) == Some(other)
+  holds matching_bracket(characters, at: other) == Some(at)
+
+/// The styles of highlighted text are one a character.
+law character_styles_cover_text(_spans: []Span)
+  holds character_styles(_spans).len()
+    == characters_of(concat([span.text for span in _spans])).len()

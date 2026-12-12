@@ -663,5 +663,12 @@ A one-off runner, written in Strata against the compiler's libraries, that reads
 
 Each module goes through every stage (parse, elaborate, lower, count, LLVM text) as soon as the modules it imports are ready, the import graph read from the `use` lines; generics are instantiated when a module asks for them. Steps toward it: modules parsed apart (done), each module numbering its own ids (done), `Key` as `Id { module_id: u32, id: u32 }` in one word (done), then elaboration spread over the modules once task results are moved rather than copied back.
 
+## A REPL and debugger (user, 2026-12-12)
+
+- A REPL on the JIT whose interaction looks like PureScript's "iris": a header line naming the tool, its version and the project, with key hints (Tab complete, Shift-Enter new line, Ctrl-R history, `:?` help); numbered input lines `01 › …`; each definition entered answered under it by its inferred type as a branch, `└ greet :: String -> String`; a completion menu inline under the cursor (the selected item highlighted, the others beside it, a line describing the selected one with its type); `:`-commands offered as a menu while `:` is typed; brackets matched; syntax highlighting everywhere; full line editing (delete, move, history).
+- A debugger in the same interface: the REPL attaches to a running program; at a breakpoint the user runs code, prints values, reads globals, changes code (hot swap), then continues.
+- The same highlighting across the tooling: the REPL, the debugger, `strata` output, the site.
+- Built so far: std.term (terminal capability, key decoder, styled commands, line editor, drawing, Strata highlighter) and examples/term_line. Left for the REPL: the JIT session, types under entries, Ctrl-R search, `:`-commands, wide characters and wrapping of long lines.
+
 ## Building a value generically (user, 2026-12-12)
 A generic impl can read any record's fields (`f.get(self)`) and match any sum's members, but can't build a `T` from field values. Adding that (a `T.make(fields)`, or per member for sums) would let one generic impl, over the tree's types or any `T: Record` / `T: Sum`, encode and decode values: a binary codec for the tree, JSON, TOML, the ORM. Preferred as a plain generic impl over the members, not a `derive`.
