@@ -32,6 +32,7 @@ use syntax.tree.{
   Construct,
   RecordLiteral,
   Tuple,
+  Return,
   ListLiteral,
   FieldAccess,
   TupleElement,
@@ -224,6 +225,10 @@ type Frame = {
   subject: usize?,
   it_name: String,
   self_name: String,
+  /// `Self` as a type applied to others, in a method of an impl for a collection held with no definition.
+  self_applied: NamedTerm?,
+  /// Whether the expression read now is in the function's last place, where a `return` gives the function's value.
+  may_return: Bool,
 }
 
 fn unsupported(_what: String) -> ProofError {
@@ -247,6 +252,8 @@ fn frame_of(module: Module, path: ModulePath, definition: Id) -> Frame {
     subject: None,
     it_name: "it",
     self_name: "Self",
+    self_applied: None,
+    may_return: false,
   }
 }
 
@@ -571,11 +578,23 @@ fn named_type_made(mut t: Translator, key: Id) -> NamedTerm ! ProofError {
         for position in 0..family.1 {
           statement = implies(condition: Name("Type"), conclusion: statement)
         }
-        library := with_declaration(
-          library: t.library,
-          name: opaque,
-          statement,
-        )!
+        library := if family.0 == "Dict" {
+          option := option_name(mut t)!
+          with_definition(
+            library: t.library,
+            name: opaque,
+            statement,
+            value: function_of(
+              binders: [("key", Name("Type")), ("value", Name("Type"))],
+              body: implies(
+                condition: Name("key"),
+                conclusion: call(function: option, arguments: [Name("value")]),
+              ),
+            ),
+          )!
+        } else {
+          with_declaration(library: t.library, name: opaque, statement)!
+        }
         t.library = library
         mut t.types.insert(
           key: opaque,
@@ -1261,7 +1280,7 @@ fn type_term(
       Applied { function: head, arguments: resolved }
     },
     Local { binder } => Name(bound_name(frame, binder: binder.to_int())),
-    SelfType => Name(frame.self_name),
+    SelfType => frame.self_applied or Ok(Name(frame.self_name)),
     Refinement { base, .. } => type_term(mut t, frame, type_: base),
     FunctionType { parameters, result } => {
       mut built := type_term(mut t, frame, type_: result)!
@@ -1634,9 +1653,20 @@ fn value(
   e: Expression,
 ) -> NamedTerm ! ProofError {
   end := f.next + size(ExpressionNode(e)).to_int()
+  was := f.may_return
+  f.may_return = was && is_tail_form(e)
   result := value_inside(mut t, mut f, e)
+  f.may_return = was
   f.next = end
   result
+}
+
+/// Whether an expression in a function's last place passes that place on to a part: a block's result, a branch, an arm, a `return`'s value.
+fn is_tail_form(_expression: Expression) -> Bool {
+  match _expression.form {
+    Block { .. } | If { .. } | Match { .. } | Return { .. } => true,
+    _ => false,
+  }
 }
 
 fn values(
@@ -2237,15 +2267,18 @@ fn value_inside(
         arms,
       }
     },
-    Block { statements, result } => {
-      entries := entries_of(mut t, mut f, statements, result)!
-      inner := value(mut t, mut f, e: result)!
-      whole: NamedTerm = if entries.any(entry -> entry.parts is Some(_)) {
-        type_term(mut t, frame: f, type_: e.type_ or result)!
-      } else {
-        Name("True")
+    Block { statements, result } => block_value(
+      mut t,
+      mut f,
+      statements,
+      result,
+      type_: e.type_ or result,
+    ),
+    Return { value: given } => {
+      if !f.may_return {
+        return unsupported("a `return` other than in a guard of a block")
       }
-      wrapped(entries, inner, whole)
+      value(mut t, mut f, e: given)
     },
     If { condition, then, otherwise } => {
       tested := value(mut t, mut f, e: condition)!
@@ -2405,6 +2438,124 @@ fn wrapped(entries: []Entry, inner, whole: NamedTerm) -> NamedTerm {
     place -= 1
   }
   inner_
+}
+
+/// A block's statements and result as one value. A guard, `if c { …; return x }` with no `else`, makes the statements after it the `else` of the guard.
+fn block_value(
+  mut t: Translator,
+  mut f: Frame,
+  statements: []Statement,
+  result, type_: Expression,
+) -> NamedTerm ! ProofError {
+  mut guard: usize? = None
+  for position in 0..statements.len() {
+    if guard is None && is_guard(statements[position]) {
+      guard = Some(position)
+    }
+  }
+  if !f.may_return {
+    guard = None
+  }
+  match guard {
+    Some(place) => {
+      before := statements.slice(from: 0, to: place)
+      outer := f.may_return
+      f.may_return = false
+      attempt_before := entries_of(mut t, mut f, statements: before, result)
+      f.may_return = outer
+      entries := attempt_before!
+      start := f.next
+      guarded := match statements[place] {
+        Evaluate { value: tested } => tested,
+        _ => {
+          return unsupported("a guard that is no `if`")
+        },
+      }
+      was := f.may_return
+      f.may_return = true
+      attempt := value(mut t, mut f, e: guarded)
+      f.may_return = was
+      read := attempt!
+      f.next = start + size(StatementNode(statements[place])).to_int()
+      rest := block_value(
+        mut t,
+        mut f,
+        statements: statements.slice(from: place + 1, to: statements.len()),
+        result,
+        type_,
+      )!
+      inner := match read {
+        MatchOn { inductive, parameters, subject, arms, .. } => {
+          if arms.len() != 2 {
+            return unsupported("a guard that is no `if`")
+          }
+          MatchOn {
+            inductive,
+            parameters,
+            motive: function_of(
+              binders: [("_", Name("Bool"))],
+              body: type_term(mut t, frame: f, type_)!,
+            ),
+            subject,
+            arms: [arms[0], NamedArm { names: arms[1].names, body: rest }],
+          }
+        },
+        _ => {
+          return unsupported("a guard that is no `if`")
+        },
+      }
+      whole: NamedTerm = if entries.any(entry -> entry.parts is Some(_)) {
+        type_term(mut t, frame: f, type_)!
+      } else {
+        Name("True")
+      }
+      wrapped(entries, inner, whole)
+    },
+    None => {
+      was := f.may_return
+      f.may_return = false
+      attempt := entries_of(mut t, mut f, statements, result)
+      f.may_return = was
+      entries := attempt!
+      inner := value(mut t, mut f, e: result)!
+      whole: NamedTerm = if entries.any(entry -> entry.parts is Some(_)) {
+        type_term(mut t, frame: f, type_)!
+      } else {
+        Name("True")
+      }
+      wrapped(entries, inner, whole)
+    },
+  }
+}
+
+/// Whether a statement is a guard: `if c { …; return x }` with no `else`.
+fn is_guard(_statement: Statement) -> Bool {
+  match _statement {
+    Evaluate { value: tested } => match tested.form {
+      If { then, otherwise, .. } => ends_in_return(then)
+        && is_nothing(otherwise),
+      _ => false,
+    },
+    _ => false,
+  }
+}
+
+/// Whether an expression ends in a `return`, alone or as a block's result.
+fn ends_in_return(_expression: Expression) -> Bool {
+  match _expression.form {
+    Return { .. } => true,
+    Block { result, .. } => ends_in_return(result),
+    _ => false,
+  }
+}
+
+/// Whether an expression is the empty tuple or a block with nothing in it.
+fn is_nothing(_expression: Expression) -> Bool {
+  match _expression.form {
+    Tuple { elements } => elements.len() == 0,
+    Block { statements, result } => statements.len() == 0 && is_nothing(result),
+    _ => false,
+  }
 }
 
 /// A variable a statement changes: its binder's node, its name and its type.
@@ -5413,6 +5564,7 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
         }
       }
       mut name_ := name
+      mut opaque_owner: String? = None
       match implemented {
         Some(target) => {
           target_term := type_term(mut t, frame, type_: target)!
@@ -5420,6 +5572,16 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
             Name(target_name) => {
               frame.self_name = target_name
               name_ = f"{name}@{target_name}"
+            },
+            Applied { function: Name(head), .. } => {
+              if !is_opaque_family(name: head) {
+                return unsupported(
+                  f"the method `{name}` of an impl for a type applied to others",
+                )
+              }
+              opaque_owner = Some(head)
+              frame.self_applied = Some(target_term)
+              name_ = f"{name}@{head}"
             },
             _ => {
               return unsupported(
@@ -5448,8 +5610,26 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
         mut plain.push((parameter, domain))
       }
       result_type := type_term(mut t, frame, type_: result)!
+      if opaque_owner is Some(owner) {
+        model := collection_model(
+          owner,
+          method: name_of(index: t.index, key),
+          parameters: plain,
+        ) or { return unsupported(f"the method `{name}` of a collection") }
+        mut t.taken.insert(key: text, value: [true for _ in binders])
+        library := with_definition(
+          library: t.library,
+          name: name_,
+          statement: for_all(binders: binders + plain, body: result_type),
+          value: function_of(binders: binders + plain, body: model),
+        )!
+        t.library = library
+        mut t.functions.insert(key: text, value: name_)
+        return name_
+      }
       mut t.busy.push(text)
       frame.next = layout.body.to_int()
+      frame.may_return = true
       attempt := if calls(
         node: ExpressionNode(given),
         key: text,
@@ -5490,6 +5670,39 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
       name_
     },
   }
+}
+
+/// Whether `name` is a collection the kernel holds as a type with no definition: its methods are declared, each a function of its arguments that the kernel knows nothing more of.
+fn is_opaque_family(name: String) -> Bool {
+  name == "core:collections.Dict" || name == "core:collections.Set"
+}
+
+/// The library name of core's `Option`, made when it is not yet.
+fn option_name(mut t: Translator) -> String ! ProofError {
+  option_key := core_key(index: t.index, module: "types", name: "Option") or {
+    return unsupported("an option with no `Option` in core")
+  }
+  _ := named_type(mut t, key: option_key)!
+  info := t.types.get(key_text(option_key, table: t.index.table)) or {
+    return unsupported("an option whose type is not made")
+  }
+  info.name
+}
+
+/// The body of a collection's method in the kernel's model, over its parameters: a dictionary is the function from each key to its value, if any. `None` for a method the model does not give.
+fn collection_model(
+  owner, method: String,
+  parameters: [](String, NamedTerm),
+) -> NamedTerm? {
+  if owner == "core:collections.Dict"
+    && method == "get"
+    && parameters.len() == 2 {
+    return Applied {
+      function: Name(parameters[0].0),
+      arguments: [Name(parameters[1].0)],
+    }
+  }
+  None
 }
 
 fn law_made(mut t: Translator, key: Id) -> Theorem ! ProofError {
