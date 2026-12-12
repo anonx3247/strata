@@ -1360,7 +1360,8 @@ law proofs_outside_hashes(m: Module, proofs: Certificate)
 Results are kept between runs in a cache derived from the text, so a command redoes only what changed. It holds no source: it can be deleted at any time and the next run computes everything again, with the same results.
 
 - **One store per machine**, `~/.cache/strata/store/`, shared by every worktree: entries are files named by the hash of their key, so two worktrees that hold the same definition share its entries, and writing one twice writes the same bytes.
-- **One index per worktree**, `.strata/index`: for each module file, the hash of its bytes; for each definition in it, its name path, its byte range, the hash of its text, its `interface_hash` and `code_hash`. A file whose bytes hash as recorded is not read again.
+- **A file's header is a store entry too**, keyed by the hash of the file's bytes: for each definition in it, its name path, kind, visibility, byte range, the hash of its text, its `interface_hash`, `code_hash` and the names it refers to. Listing a module, finding what changed or building the dependency graph reads headers only, as the lab's module files did. A file whose bytes hash to a known header is not lexed again, in any worktree.
+- **Nothing is kept per worktree but a stat table**, `.strata/files`: each module file's path, size, modification time and the hash of its bytes, so an unchanged file isn't even hashed again. It is the only part tied to a checkout; deleting it costs one hash of each file. So worktrees and branches share everything else with no links or hooks (user, 2026-12-12).
 - Entries, binary in the format of section 4's encoding, keyed by:
 
 | entry | key | holds |
