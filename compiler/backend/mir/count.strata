@@ -328,7 +328,7 @@ pub fn drops_no_parameter(_routine: Routine) -> Bool {
 pub fn changes_only_unique(_routine: Routine) -> Bool {
   parameter_slots := parameter_places(_routine)
   for block in _routine.blocks {
-    mut unique: Set[ValueIndex] = Set {}
+    mut unique: IndexSet[ValueIndex] = index_set()
     for instruction in block.instructions {
       match instruction.operation {
         Unique { .. } => {
@@ -358,7 +358,7 @@ pub fn changes_only_unique(_routine: Routine) -> Bool {
 fn work_of(
   routine: Routine,
   instruction: Instruction,
-  zeros: Set[ValueIndex],
+  zeros: IndexSet[ValueIndex],
 ) -> Operation? {
   match instruction.operation {
     Dup(_) => None,
@@ -392,7 +392,7 @@ pub fn same_work(before, after: Routine) -> Bool {
   for block in before.blocks {
     match after.blocks.get(index) {
       Some(other) => {
-        mut zeros: Set[ValueIndex] = Set {}
+        mut zeros: IndexSet[ValueIndex] = index_set()
         for instruction in other.instructions {
           if instruction.defines.value >= before.values
             && instruction.operation is IntegerConstant(_) {
@@ -554,8 +554,8 @@ fn always_borrowing(_program: Program) -> Set[String] {
 
 /// What a routine does with its parameters, whatever its callees keep, found in one walk of its blocks: the parameters it can never keep (one read outside the first block, or written to a slot not only lent it), those each block gives to a place, and the parameters each call argument is, which a block gives when the callee keeps that argument. `facts` and `direct` are the routine's with every parameter borrowed. The values that are a parameter are the reads of the slots it is written to, seen as any type.
 type HandOffs = {
-  refused: Set[ValueIndex],
-  given: []Set[ValueIndex],
+  refused: IndexSet[ValueIndex],
+  given: []IndexSet[ValueIndex],
   calls: []Handing,
 }
 
@@ -564,28 +564,31 @@ type Handing = {
   block: usize,
   function: String,
   position: usize,
-  parameters: Set[ValueIndex],
+  parameters: IndexSet[ValueIndex],
 }
 
-fn parameters_in[I](of: Dict[I, Set[ValueIndex]], key: I) -> Set[ValueIndex] {
-  of.get(key) or { Set {} }
+fn parameters_in[I: Indexed](
+  of: IndexDict[I, IndexSet[ValueIndex]],
+  key: I,
+) -> IndexSet[ValueIndex] {
+  of.get(key) or index_set()
 }
 
 fn hand_offs(facts: Facts, direct: Routine) -> HandOffs {
   count := direct.parameters.len()
-  mut parameters_of: Dict[ValueIndex, Set[ValueIndex]] = Dict {}
+  mut parameters_of: IndexDict[ValueIndex, IndexSet[ValueIndex]] = index_dict()
   for parameter in 0..count {
-    mut one: Set[ValueIndex] = Set {}
+    mut one: IndexSet[ValueIndex] = index_set()
     mut one.insert(ValueIndex(parameter))
     mut parameters_of.insert(key: ValueIndex(parameter), value: one)
   }
-  mut own_slots: Dict[SlotIndex, Set[ValueIndex]] = Dict {}
-  mut refused: Set[ValueIndex] = Set {}
-  mut given_of: []Set[ValueIndex] = []
+  mut own_slots: IndexDict[SlotIndex, IndexSet[ValueIndex]] = index_dict()
+  mut refused: IndexSet[ValueIndex] = index_set()
+  mut given_of: []IndexSet[ValueIndex] = []
   mut calls: []Handing = []
   mut at: usize = 0
   for block in direct.blocks {
-    mut given: Set[ValueIndex] = Set {}
+    mut given: IndexSet[ValueIndex] = index_set()
     for instruction in block.instructions {
       if at > 0 {
         for parameter in 0..count {
@@ -617,7 +620,7 @@ fn hand_offs(facts: Facts, direct: Routine) -> HandOffs {
           }
         },
         ReadSlot(slot) => {
-          owners: Set[ValueIndex] = own_slots.get(slot) or { Set {} }
+          owners: IndexSet[ValueIndex] = own_slots.get(slot) or index_set()
           if owners.len() > 0 {
             joined := parameters_in(
               of: parameters_of,
@@ -761,7 +764,7 @@ fn unknown_arguments(
   routine: Routine,
   mut unknown: Dict[String, Set[ValueIndex]],
 ) {
-  mut plain: Set[ValueIndex] = Set {}
+  mut plain: IndexSet[ValueIndex] = index_set()
   for block in routine.blocks {
     for instruction in block.instructions {
       if never_counted(instruction.operation) {
@@ -855,7 +858,7 @@ fn keeping_of(
       Some(function) => match direct_of.get(at) {
         Some(direct) => {
           found := hand_offs_of.get(at) or HandOffs {
-            refused: Set {},
+            refused: index_set(),
             given: [],
             calls: [],
           }
@@ -917,7 +920,7 @@ fn prepared(
   if routine.by_hand || preparing.borrowing.contains(routine.name) {
     return Prepared {
       direct,
-      hand_offs: HandOffs { refused: Set {}, given: [], calls: [] },
+      hand_offs: HandOffs { refused: index_set(), given: [], calls: [] },
       unknown,
       held: [],
     }
@@ -939,29 +942,12 @@ type Facts = {
   results: Dict[String, Kind],
   values: KindTable[ValueIndex],
   slots: KindTable[SlotIndex],
-  lent: Set[SlotIndex],
-  pinned: Set[SlotIndex],
+  lent: IndexSet[SlotIndex],
+  pinned: IndexSet[SlotIndex],
 }
 
 /// The kind of each value or slot of a routine, by its index: `Plain` where it has no counted kind; `counted` says which are counted, read with no kind taken out.
 type KindTable[I] = { kinds: []Kind, counted: []Bool }
-
-/// A value or slot index as the place of its kind in a `KindTable`.
-contract Numbered {
-  fn number(self) -> usize
-}
-
-impl Numbered for ValueIndex {
-  fn number(self) -> usize {
-    self.value
-  }
-}
-
-impl Numbered for SlotIndex {
-  fn number(self) -> usize {
-    self.value
-  }
-}
 
 /// A table of `count` indexes, each of no counted kind.
 fn kind_table[I](count: usize) -> KindTable[I] {
@@ -974,10 +960,10 @@ fn kind_table[I](count: usize) -> KindTable[I] {
   KindTable { kinds, counted }
 }
 
-impl[I: Numbered] KindTable[I] {
+impl[I: Indexed] KindTable[I] {
   /// The kind at an index: `Plain` past the table's end.
   fn kind(self, _index: I) -> Kind {
-    at := _index.number()
+    at := _index.position()
     if at < self.kinds.len() {
       self.kinds.item(at)
     } else {
@@ -986,12 +972,12 @@ impl[I: Numbered] KindTable[I] {
   }
   /// Whether an index has a counted kind.
   fn contains(self, _index: I) -> Bool {
-    at := _index.number()
+    at := _index.position()
     at < self.counted.len() && self.counted.item(at)
   }
   /// Gives an index a kind, the table grown with `Plain` to reach it.
   fn insert(mut self, key: I, value: Kind) {
-    at := key.number()
+    at := key.position()
     while self.kinds.len() <= at {
       mut self.kinds.push(Plain)
       mut self.counted.push(false)
@@ -1145,7 +1131,7 @@ fn complete_kinds(
     }
   }
   mut lent := lent_slots(kept, results, values, slots, never, routine)
-  mut pinned: Set[SlotIndex] = Set {}
+  mut pinned: IndexSet[SlotIndex] = index_set()
   for block in routine.blocks {
     for instruction in block.instructions {
       match instruction.operation {
@@ -1186,7 +1172,7 @@ fn lent_slots(
   slots: KindTable[SlotIndex],
   never: []Bool,
   routine: Routine,
-) -> Set[SlotIndex] {
+) -> IndexSet[SlotIndex] {
   mut refused: []Bool = []
   for slot in 0..routine.slots {
     mut refused.push(!slots.contains(SlotIndex(slot)))
@@ -1207,7 +1193,7 @@ fn lent_slots(
   for block in routine.blocks {
     for instruction in block.instructions {
       if instruction.operation is Release {
-        return Set {}
+        return index_set()
       }
     }
   }
@@ -1250,7 +1236,7 @@ fn lent_slots(
       }
     }
   }
-  mut chosen: Set[SlotIndex] = Set {}
+  mut chosen: IndexSet[SlotIndex] = index_set()
   for slot in 0..routine.slots {
     if lent.item(slot) {
       mut chosen.insert(SlotIndex(slot))
@@ -1271,13 +1257,13 @@ fn all_lasting(_arguments: []ValueIndex, lasting, never: []Bool) -> Bool {
 
 /// A routine without its copies of a block's own: a counted slot written once, with a word read from another slot that only this routine writes or with a parameter, and read only after that in the same block, is left out, and each read of it is the word itself; one written with a word the caller holds for the whole routine (a parameter the routine does not keep, or a read of a slot only lent one) may be read in any block, each read then the parameter or a read of that slot. So is one written with a lent result (an item read out of a list, or a plain word seen as a counted value, `value_of` of a word read out of memory) when no call that may be given a place (a `mut` argument, `may_give_a_place`) or through a function value, or a `release` written by hand, comes before its last read: only a callee given the list's place could let the item go, and the checker keeps a place apart from the other arguments of its call. The word stays good to the block's end: the slot it was read from is let go of no earlier, and no callee can change a block that slot holds.
 fn without_copies(facts: Facts, routine: Routine) -> Routine {
-  mut written: Dict[SlotIndex, Int] = Dict {}
-  mut source: Dict[SlotIndex, ValueIndex] = Dict {}
-  mut refused: Set[SlotIndex] = Set {}
-  mut calls_before: Dict[SlotIndex, Int] = Dict {}
-  mut read_elsewhere: Set[SlotIndex] = Set {}
-  mut lent_reads: Dict[ValueIndex, SlotIndex] = Dict {}
-  mut held_by_caller: Dict[SlotIndex, Operation] = Dict {}
+  mut written: IndexDict[SlotIndex, Int] = index_dict()
+  mut source: IndexDict[SlotIndex, ValueIndex] = index_dict()
+  mut refused: IndexSet[SlotIndex] = index_set()
+  mut calls_before: IndexDict[SlotIndex, Int] = index_dict()
+  mut read_elsewhere: IndexSet[SlotIndex] = index_set()
+  mut lent_reads: IndexDict[ValueIndex, SlotIndex] = index_dict()
+  mut held_by_caller: IndexDict[SlotIndex, Operation] = index_dict()
   mut at := 0
   for block in routine.blocks {
     mut borrowed: Set[ValueIndex] = Set {}
@@ -1357,7 +1343,7 @@ fn without_copies(facts: Facts, routine: Routine) -> Routine {
     }
     at += 1
   }
-  mut copies: Set[SlotIndex] = Set {}
+  mut copies: IndexSet[SlotIndex] = index_set()
   for slot in written.keys() {
     if !refused.contains(slot)
       && (!read_elsewhere.contains(slot) || held_by_caller.contains(slot))

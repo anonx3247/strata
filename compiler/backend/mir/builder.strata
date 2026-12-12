@@ -45,7 +45,7 @@ pub type Builder = {
   pub current: BlockIndex,
   pub instructions: []Instruction,
   pub done: Dict[BlockIndex, BasicBlock],
-  pub kinds: Dict[ValueIndex, Kind],
+  pub kinds: IndexDict[ValueIndex, Kind],
   pub result_kind: Kind,
   pub by_hand: Bool,
   pub lends: Bool = false,
@@ -53,7 +53,7 @@ pub type Builder = {
     usize,
   ] = Set {}, // the blocks of an arena's body, which count nothing
   /// The type of each value that is not a word.
-  pub types: Dict[ValueIndex, ValueType] = Dict {},
+  pub types: IndexDict[ValueIndex, ValueType] = index_dict(),
   /// The type of each slot that holds no word.
   pub slot_types: Dict[SlotIndex, ValueType] = Dict {},
 }
@@ -69,7 +69,7 @@ pub fn new_builder(name: String, parameters: usize) -> Builder {
     current: 0,
     instructions: [],
     done: Dict {},
-    kinds: Dict {},
+    kinds: index_dict(),
     result_kind: Plain,
     by_hand: false,
   }
@@ -350,7 +350,7 @@ fn without_unreached(blocks: []BasicBlock) -> []BasicBlock
 fn with_slot_words(
   block: BasicBlock,
   slot_types: Dict[SlotIndex, ValueType],
-  types: Dict[ValueIndex, ValueType],
+  types: IndexDict[ValueIndex, ValueType],
   mut values: usize,
 ) -> BasicBlock {
   mut instructions: []Instruction = []
