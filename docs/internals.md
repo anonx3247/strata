@@ -33,6 +33,8 @@ The library lives in `~/.cache/strata/precompiled/KEY/`, KEY the SHA-256 of core
 
 `backend.mir.library` writes and reads both files; a change to either format changes its version line.
 
+`repl` runs its entries against the same library in one JIT kept for the session (`backend.live_program`). Core and std are loaded once; each entry's program, its package named `repl` and the entry's number so its routines never clash with an earlier entry's, is checked against them, lowered and added to the JIT as one module whose entry routine is named after the entry, with no `main`. The runtime is started once, on the repl's thread. Each entry is called in a copy of the process (`fork`), so a program that panics or exits ends the copy, not the repl; it prints to the terminal itself. The definitions kept are lowered again with each entry, which costs little next to keeping each entry's code callable under stable names. When the session cannot start, or `$STRATA_REPL_SUBPROCESS` is set, each entry runs `strata check` or `strata run --jit` instead.
+
 ## Costs
 
 - A heap block is reference counted: an increment per copy and a decrement per drop. Lowering changes a value held once in place and drops the counting around it; `tools/count-operations.sh` counts the operations left.

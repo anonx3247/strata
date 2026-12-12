@@ -48,7 +48,13 @@ use backend.llvm.link.{
   clang_runtime_archive,
   library_object,
 }
-use backend.llvm.jit.{run_jit, JitInput}
+use backend.llvm.jit.{
+  run_jit,
+  JitInput,
+  LiveJit,
+  started_live_jit,
+  entry_called,
+}
 
 /// Builds the program of `packages` (core first, the program's own package last) as the executable `output`; with `emits_llvm`, beside its LLVM IR as built, before the passes, `output.ll` (its parts' modules one after the other). `runtime_path` is the C runtime's source; `task_stack` the size of a task's stack that the program's strata.toml gives, or 0; `checks_invariants` checks each loop invariant not proven at run time; `checks_mir` checks the lowered program is well formed (a check of the compiler, for its tests); `libraries` the C libraries to link, `sqlite3` for `-lsqlite3`; `optimizes_code` generates code at `-O1` instead of `-O0` (`code_generation = "O1"` in the package's strata.toml); `release` links it as one optimised whole (SPEC.md 14.5); `debug` keeps the `dbg` statements (SPEC.md 2.8). Else the problems, as messages.
 pub fn build_llvm(
@@ -554,4 +560,107 @@ fn allocator_foreign(_name: String) -> Bool {
     || _name == "mmap"
     || _name == "munmap"
     || _name == "madvise"
+}
+
+/// A session of programs run one after another in one JIT (`repl`): the JIT, with the precompiled core and std and the runtime started in it, and the checks left out of what it lowers.
+pub type LiveProgram = {
+  live: LiveJit,
+  library: PrecompiledLibrary,
+  left_out: Set[String],
+}
+
+/// A session for the programs of `packages` (core, then std when there is one): core and std precompiled (`precompiled_library`) with `left_out`, and the runtime of `runtime_path` (its object cached by `output`) started; or why it could not start.
+pub fn live_program(
+  packages: []Package,
+  runtime_path, output: String,
+  left_out: Set[String],
+  cap disk: Files,
+  cap process: Process,
+) -> LiveProgram ! String {
+  library := precompiled_library(packages, left_out, cap disk, cap process)!
+  runtime := runtime_object(
+    runtime_path,
+    output,
+    task_stack: 0,
+    bitcode_with: None,
+    emulated_thread_locals: true,
+    cap disk,
+    cap process,
+  )!
+  archive := clang_runtime_archive(cap disk, cap process)!
+  live := started_live_jit(
+    objects: [library.object, runtime],
+    support_archive: archive,
+    libraries: [],
+    name: program_path_of(output),
+  )!
+  LiveProgram { live, library, left_out }
+}
+
+/// The program's name a session's runtime is started with: `output`'s file name.
+fn program_path_of(output: String) -> String {
+  output.split("/").last() or output
+}
+
+/// The program of `packages` (the session's core and std, then the program's own package, whose routines are named apart from every earlier program's) lowered against `session`'s library, added to its JIT with its entry named `entry`, and run (`entry_called`): its exit code; else the problems, as messages.
+pub fn live_run(
+  session: LiveProgram,
+  packages: []Package,
+  entry: String,
+) -> Int ! []Report {
+  facts := session.library.facts
+  own := match lower_program(
+    packages,
+    left_out: session.left_out,
+    checks_invariants: false,
+    release: false,
+    debug: false,
+    library: facts,
+  ) {
+    Ok(found) => found,
+    Err(problems) => return reports_of(problems),
+  }
+  lowered := with_library_layouts(program: own, library: facts)
+  match library_misuse(lowered, library: facts.routines) {
+    Some(reason) => return Err([Unplaced { message: reason }]),
+    None => {},
+  }
+  counted := counted_program(lowered, library: facts.routines)
+  match allocating_allocator(program: counted) {
+    Some(message) => return Err([Unplaced { message }]),
+    None => {},
+  }
+  finished := alike_merged(program: finished_routines(program: counted))
+  plan := build_plan(
+    with_library_declared(
+      program: entry_renamed(program: finished, entry),
+      library: facts,
+    ),
+    parts: 0,
+    shares_instances: true,
+  )
+  match entry_called(
+    live: session.live,
+    parts: [module_plan(plan, position: 0)],
+    entry,
+  ) {
+    Ok(word) => word,
+    Err(problem) => Err([Unplaced { message: problem }]),
+  }
+}
+
+/// `program` with its entry routine named `entry` and no entry: built with no `main`.
+fn entry_renamed(
+  program: Program,
+  entry: String,
+) -> Program where it.entry == "" {
+  Program {
+    ...program,
+    functions: [if function.name == program.entry {
+      Routine { ...function, name: entry }
+    } else {
+      function
+    } for function in program.functions],
+    entry: "",
+  }
 }
