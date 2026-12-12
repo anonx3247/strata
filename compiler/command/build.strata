@@ -25,7 +25,7 @@ use command.line.{
 }
 use command.edit.{say_problems, json_text}
 use elaborate.unused_members
-use storage.files.{task_stack, linked_libraries}
+use storage.files.{task_stack, linked_libraries, optimizes_code}
 use backend.mir.{Program, Routine}
 use backend.lower.lower_program
 use backend.mir.passes.{pass_names, program_after}
@@ -141,6 +141,7 @@ fn build_through_llvm(
       || (process.variable("STRATA_CHECK_MIR") or "") != "",
     libraries: linked_libraries(settings),
     release,
+    optimizes_code: optimizes_code(settings),
     debug: options.flags.contains("--debug"),
     emits_llvm: options.flags.contains("--emit-llvm"),
     cap disk,

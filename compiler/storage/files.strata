@@ -305,6 +305,12 @@ test foreign_libraries_are_read_from_a_strata_toml {
   assert is_binding("[package]\nname = \"sqlite\"\nforeign = \"c\"\n")
 }
 
+/// Whether a strata.toml's text asks for code generated at `-O1` rather than
+/// a build's `-O0`: `code_generation = "O1"` in `[package]`.
+pub fn optimizes_code(_toml: String) -> Bool {
+  package_setting(_toml, key: "code_generation") == Some("O1")
+}
+
 /// The size in bytes of a task's stack that a strata.toml's text gives
 /// (SPEC.md 9.10): `task_stack` under `[run]`, a count of bytes or a text
 /// such as `"8 MiB"`; 0 when it gives none.
@@ -343,4 +349,11 @@ test a_tasks_stack_is_read_from_its_strata_toml {
   assert task_stack("name = \"a\"\n[run]\ntask_stack = 65536\n") == 65536
   assert task_stack("[run]\ntask_stack = \"64 MiB\"\n") == 67108864
   assert task_stack("[package]\nname = \"a\"\n") == 0
+}
+
+/// `optimizes_code` reads `code_generation = "O1"` from `[package]` only.
+test code_generation_is_read_from_a_strata_toml {
+  assert optimizes_code("[package]\nname = \"a\"\ncode_generation = \"O1\"\n")
+  assert !optimizes_code("[package]\nname = \"a\"\n")
+  assert !optimizes_code("[run]\ncode_generation = \"O1\"\n")
 }

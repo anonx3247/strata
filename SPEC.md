@@ -1457,7 +1457,7 @@ http = { git = "https://example.org/http.git", tag = "v1.2.0" }
 - A package's root folder may have a `module.strata` too: it is the module named by the package's name alone, what `use money` reaches.
 - `[foreign]` names foreign libraries, which are dependencies too: a C library, a Rust crate, a Python module or a TypeScript package (section 11.2).
 - `core` and `std` are packages every package has without declaring them.
-- **`strata.toml`'s sections:** `[package]` (`name`), `[dependencies]` (section 5.1), `[foreign]` (section 11.2; each library's C bindings in `c_bindings/NAME.strata`), `[native]` (C sources and `link` libraries, section 11.1), `[run]` (`task_stack`, section 9.10). No other section is read.
+- **`strata.toml`'s sections:** `[package]` (`name`, and `code_generation = "O1"`, section 14.5), `[dependencies]` (section 5.1), `[foreign]` (section 11.2; each library's C bindings in `c_bindings/NAME.strata`), `[native]` (C sources and `link` libraries, section 11.1), `[run]` (`task_stack`, section 9.10). No other section is read.
 - A program starts at `fn main` in the module `main` (`main.strata`) of its package.
 
 ### 5.2 Imports
@@ -3399,7 +3399,7 @@ A rewrite is offered only when expanding the generic or compile-time code gives 
 - Release: one compiled copy of each generic per exact layout, so values sit in place everywhere (section 10.2); larger binaries.
 
 **Optimisations are suggested, not applied** (user, 2026-12-07). The compiler turns the code written into machine code and leaves its algorithm as written, so the binary shipped is the code read.
-- The passes come from the profile, with no other `-O` setting. Dev: `opt`'s normal passes and `llc -O1 -fast-isel`; `core.pages` keeps its own `-O2` part. Release: `-O2` and more inlining. In both, inlining of compiler-made functions (`Dup`, `Drop`, wrappers), non-`mut` values marked constant, and no code at all for a proven check.
+- The passes come from the profile, with no other `-O` setting. Dev: `opt`'s normal passes and `llc -O0 -fast-isel`, or `llc -O1 -fast-isel` for a package whose `[package]` says `code_generation = "O1"` (the compiler's own, which runs 7–10% faster for it); `core.pages` keeps its own `-O2` part. Release: `-O2` and more inlining. In both, inlining of compiler-made functions (`Dup`, `Drop`, wrappers), non-`mut` values marked constant, and no code at all for a proven check.
 - Suggested instead: moving loop-invariant code out of loops, constant branches and dead code, specialising for particular values, unrolling, vectorising (as `Vector` code), inlining larger functions.
 - A suggestion is a typed rewrite of the tree, with the definition's key, the edit, and the facts that make it valid. It is made only when the static rung or the kernel proves those facts (the expression is pure, from capabilities; it can't fail, or the loop runs at least once, from proven preconditions), never Z3; otherwise it names the fact missing ("this moves out if `xs` is non-empty").
 - `build` prints how many suggestions there are, on one line. `strata optimise` lists them, ranked by measured time under `--profile`; `strata fix --optimise` applies those chosen.
