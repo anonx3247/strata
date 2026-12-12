@@ -2,11 +2,6 @@
 
 Bugs in the current compiler, core, std and runtime; remove an entry in the PR that fixes it. Each was reproduced on main at 1d2b1963 (2026-12-12). The lab's bugs left with the lab (tag `last-lab`).
 
-## Verification
-
-- [ ] **`verify` panics writing the proof cache after a law proven by the kernel.** A package with `mirror` over a `Tree[T]` and `law mirror_twice[T](_tree: Tree[T]) holds mirror(mirror(_tree)) == _tree by { match _tree { Leaf => compute, Node { left, value, right } => { mirror_twice(left); mirror_twice(right); simplify } } }` prints `law: proven [kernel]`, then panics: "a value is outside its refined type: an argument of `verification.proof_cache.write_hash#16`" (in `encode`, `write_cache`, `command.verify.verify_packages`). Without the law, or with the law and no `by`, it ends normally.
-  Where: compiler verification.proof_cache (the hash written for a kernel verdict). Source: v06-docs. Confidence: sure (reproduced).
-
 ## Backend
 
 - [ ] **an array of arrays of a fixed length leaks.** `row: [4]s64 = filled_array(element: 1); g: [3][4]s64 = filled_array(element: row); console.print(f"{g[0][1]}")` ends with 2 blocks live (`STRATA_MEMORY=1`), with the shared seed and origin/main's core as with this branch.

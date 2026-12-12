@@ -1072,6 +1072,11 @@ fn no_hash() -> String {
   "00000000000000000000000000000000"
 }
 
+/// The hash given to a thing a proof read that is gone: a hash, so the proof cache can hold it, that no definition's hash is expected to equal.
+fn gone_hash() -> String {
+  "ffffffffffffffffffffffffffffffff"
+}
+
 /// The two hashes of a top-level definition (SPEC.md 4.7), as hex, found once: its interface hash and its code hash.
 fn hashes_of(
   mut walk: Walk,
@@ -1104,7 +1109,7 @@ pub fn code_hash_of(mut walk: Walk, placed: Placed) -> String {
   hashes_of(mut walk, module: placed.module, top: placed.top).1
 }
 
-/// The hash a thing a proof read has now: a callee's interface hash for `contract:KEY`, its code hash for `body:KEY`, a type definition's code hash for `type:KEY`, a top-level definition's code hash for `definition:KEY`. A text no hash equals when the thing is gone.
+/// The hash a thing a proof read has now: a callee's interface hash for `contract:KEY`, its code hash for `body:KEY`, a type definition's code hash for `type:KEY`, a top-level definition's code hash for `definition:KEY`. `gone_hash()` when the thing is gone.
 pub fn current_hash(mut walk: Walk, origin: String) -> String {
   if origin.starts_with("contract:") {
     match walk.places.get(origin.slice(from: 9, to: origin.byte_len())) {
@@ -1122,7 +1127,7 @@ pub fn current_hash(mut walk: Walk, origin: String) -> String {
         module: placed.module,
         top: placed.top,
       ).1,
-      None => "gone",
+      None => gone_hash(),
     }
   } else if origin.starts_with("type:") {
     match lower_index.key_of_text(
@@ -1135,9 +1140,9 @@ pub fn current_hash(mut walk: Walk, origin: String) -> String {
           module,
           top: definition,
         ).1,
-        _ => "gone",
+        _ => gone_hash(),
       },
-      None => "gone",
+      None => gone_hash(),
     }
   } else if origin.starts_with("definition:") {
     match walk.tops.get(origin.slice(from: 11, to: origin.byte_len())) {
@@ -1146,10 +1151,10 @@ pub fn current_hash(mut walk: Walk, origin: String) -> String {
         module: placed.module,
         top: placed.top,
       ).1,
-      None => "gone",
+      None => gone_hash(),
     }
   } else {
-    "gone"
+    gone_hash()
   }
 }
 

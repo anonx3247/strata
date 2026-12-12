@@ -50,5 +50,13 @@ if grep -E "(rebuilt_is_same|rebuilt_twice|shelves_copied) .*, law: proven" "$ou
   echo "FAIL a kept verdict outlived the code its proof read"; failed=1
 fi
 grep -q "all_copied_is_same .*, law: proven \[kernel\] (kept)" "$out/kept-changed.txt" || { echo "FAIL a law whose proof read nothing that changed was not kept"; failed=1; }
+# A law over a generic type, proven by the kernel, is written to the proof
+# cache and kept on the next run.
+mirror="$out/mirror"
+rm -rf "$mirror"; mkdir -p "$mirror"
+cp "$root/examples/laws-mirror/main.strata" "$root/examples/laws-mirror/strata.toml" "$mirror/"
+run 3000 300 "$next" verify "$mirror" --core core > "$out/mirror-first.txt" 2>&1 || { echo "FAIL verify of examples/laws-mirror ended badly"; tail -5 "$out/mirror-first.txt"; failed=1; }
+run 3000 300 "$next" verify "$mirror" --core core > "$out/mirror-again.txt" 2>&1
+grep -q "mirror_twice .*, law: proven \[kernel\] (kept)" "$out/mirror-again.txt" || { echo "FAIL the kernel's verdict on mirror_twice is not kept"; tail -5 "$out/mirror-again.txt"; failed=1; }
 [ $failed = 0 ] && echo "ok   examples/laws proven, examples/laws-refused not"
 exit $failed

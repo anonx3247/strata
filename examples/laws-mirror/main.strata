@@ -1,0 +1,27 @@
+type Tree[T] =
+  | Leaf
+  | Node { left: Tree[T], value: T, right: Tree[T] }
+
+fn mirror[T](_tree: Tree[T]) -> Tree[T] {
+  match _tree {
+    Leaf => Leaf,
+    Node { left, value, right } => Node {
+      left: mirror(right),
+      value,
+      right: mirror(left),
+    },
+  }
+}
+
+law mirror_twice[T](_tree: Tree[T])
+  holds mirror(mirror(_tree)) == _tree
+  by {
+    match _tree {
+      Leaf => compute,
+      Node { left, value, right } => {
+        mirror_twice(left)
+        mirror_twice(right)
+        simplify
+      },
+    }
+  }
