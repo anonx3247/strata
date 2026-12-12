@@ -1,0 +1,56 @@
+//! A `Mutex`'s value lives in a heap of its own (SPEC.md 10.8): a body builds into it with no copy of the value, what a body captures is copied in, and its result is copied out. Eight tasks add names to one table; a `Ref` lives inside a `Mutex`; a `Mutex` made and let go of in a loop leaves nothing behind.
+
+use std.io.Console
+
+type Node = { label: String, next: Ref[Int] }
+
+/// Adds `count` entries named for `name` to the table.
+fn fill(table: Mutex[Dict[String, Int]], name: String, count: Int) -> Int {
+  for at in 0..count {
+    key := f"{name}-{at}"
+    table.lock(mut held -> {
+      mut held.insert(key, value: at)
+    })
+  }
+  count
+}
+
+fn main(cap console: Console) {
+  table: Mutex[Dict[String, Int]] = mutex(Dict {})
+  added: Int = scope {
+    mut tasks: []Task[Int] = []
+    for number in 0..8 {
+      mut tasks.push(spawn fill(table, name: f"task {number}", count: 500))
+    }
+    mut sum := 0
+    for each in await tasks {
+      sum += each
+    }
+    sum
+  }
+  size := table.lock(mut held -> held.len())
+  found := table.lock(mut held -> held.get("task 3-499"))
+  console.print(f"eight tasks added {added}: {size} entries, task 3's last is {found}")
+  node := mutex(Node { label: "start", next: ref(0) })
+  scope {
+    for _ in 0..4 {
+      spawn node.lock(mut held -> {
+        mut held.next.mutate(mut value -> {
+          value += 1
+        })
+      })
+    }
+  }
+  counted := node.lock(mut held -> held.next.snapshot())
+  label := node.lock(mut held -> held.label)
+  console.print(f"a `Ref` inside a `Mutex`, changed by four tasks: {counted}, in {label}")
+  mut last: usize = 0
+  for round in 0..200 {
+    made := mutex([round, round + 1])
+    last = made.lock(mut held -> {
+      mut held.push(round)
+      held.len()
+    })
+  }
+  console.print(f"two hundred `Mutex`es made and let go of, the last held {last}")
+}

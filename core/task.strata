@@ -180,9 +180,10 @@ law no_lost_wake(run: Run, waiting: TaskId, at: Time)
     && unparked_after(run, task: waiting, at)
   holds runs_after(run, task: waiting, at)
 
-/// The rank of a lock: channels by address, then the run, then a carrier.
+/// The rank of a lock: a `Mutex`'s first (a task holds one at most), channels by address, then the run, then a carrier.
 pub fn lock_rank(_lock: Lock) -> (s64, s64) {
   match _lock {
+    MutexLock(_) => (-1, 0),
     ChannelLock(address) => (0, address),
     RunLock => (1, 0),
     CarrierLock(_) => (2, 0),
