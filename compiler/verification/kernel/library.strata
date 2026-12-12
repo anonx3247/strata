@@ -507,6 +507,470 @@ fn with_counts(_library: Library) -> Library ! ProofError {
   )
 }
 
+fn folded(_list, _from: NamedTerm) -> NamedTerm {
+  call(
+    function: "fold_until",
+    arguments: [
+      Name("item"),
+      Name("state"),
+      Name("value"),
+      _list,
+      _from,
+      Name("step"),
+    ],
+  )
+}
+
+fn repeated(_count, _from: NamedTerm) -> NamedTerm {
+  call(
+    function: "repeat_until",
+    arguments: [Name("state"), Name("value"), _count, _from, Name("step")],
+  )
+}
+
+/// `holds_at(position, from)` for every `from` of the state type.
+fn every_start(_position: NamedTerm) -> NamedTerm {
+  for_all(
+    binders: [("from", Name("state"))],
+    body: call(function: "holds_at", arguments: [_position, Name("from")]),
+  )
+}
+
+fn loop_step_of(state, value: NamedTerm) -> NamedTerm {
+  call(function: "LoopStep", arguments: [state, value])
+}
+
+/// A function's value by cases on a loop's step: `on_continue` at the next state, `on_stop` at the value.
+fn after_step(
+  state, value, result, on_continue, on_stop, taken: NamedTerm,
+) -> NamedTerm {
+  call(
+    function: "LoopStep.recursor",
+    arguments: [
+      state,
+      value,
+      function_of(binders: [("_", loop_step_of(state, value))], body: result),
+      on_continue,
+      on_stop,
+      taken,
+    ],
+  )
+}
+
+/// Loops as kernel functions: `LoopStep` (a step goes on from a state or stops with a value), `fold_until` over a list and `repeat_until` over a number of rounds, with their unfolding and induction lemmas.
+fn with_loops(_library: Library) -> Library ! ProofError {
+  item := ("item", type_of_types())
+  state := ("state", type_of_types())
+  value := ("value", type_of_types())
+  items := list_of(Name("item"))
+  stepped := loop_step_of(state: Name("state"), value: Name("value"))
+  list_step := implies(
+    condition: Name("state"),
+    conclusion: implies(condition: Name("item"), conclusion: stepped),
+  )
+  round_step := implies(condition: Name("state"), conclusion: stepped)
+  onward := implies(condition: Name("state"), conclusion: stepped)
+  stop := function_of(
+    binders: [("result", Name("value"))],
+    body: call(
+      function: "Stop",
+      arguments: [Name("state"), Name("value"), Name("result")],
+    ),
+  )
+  go_on := call(function: "Continue", arguments: [Name("state"), Name("value")])
+  mut library := with_inductive(
+    library: _library,
+    name: "LoopStep",
+    parameters: [state, value],
+    level: 0,
+    constructors: [
+      ("Continue", [("next", Name("state"))]),
+      ("Stop", [("result", Name("value"))]),
+    ],
+  )!
+  library = with_definition(
+    library,
+    name: "fold_until",
+    statement: for_all(
+      binders: [item, state, value],
+      body: implies(
+        condition: items,
+        conclusion: implies(
+          condition: Name("state"),
+          conclusion: implies(condition: list_step, conclusion: stepped),
+        ),
+      ),
+    ),
+    value: function_of(
+      binders: [
+        item,
+        state,
+        value,
+        ("xs", items),
+        ("start", Name("state")),
+        ("step", list_step),
+      ],
+      body: call(
+        function: "List.recursor",
+        arguments: [
+          Name("item"),
+          function_of(binders: [("_", items)], body: onward),
+          go_on,
+          function_of(
+            binders: [
+              ("head", Name("item")),
+              ("tail", items),
+              ("rest", onward),
+            ],
+            body: function_of(
+              binders: [("current", Name("state"))],
+              body: after_step(
+                state: Name("state"),
+                value: Name("value"),
+                result: stepped,
+                on_continue: Name("rest"),
+                on_stop: stop,
+                taken: call(
+                  function: "step",
+                  arguments: [Name("current"), Name("head")],
+                ),
+              ),
+            ),
+          ),
+          Name("xs"),
+          Name("start"),
+        ],
+      ),
+    ),
+  )!
+  library = with_definition(
+    library,
+    name: "fold_until_empty",
+    statement: for_all(
+      binders: [
+        item,
+        state,
+        value,
+        ("start", Name("state")),
+        ("step", list_step),
+      ],
+      body: equals(
+        carrier: stepped,
+        left: folded(
+          call(function: "empty", arguments: [Name("item")]),
+          Name("start"),
+        ),
+        right: call(
+          function: "Continue",
+          arguments: [Name("state"), Name("value"), Name("start")],
+        ),
+      ),
+    ),
+    value: function_of(
+      binders: [
+        item,
+        state,
+        value,
+        ("start", Name("state")),
+        ("step", list_step),
+      ],
+      body: call(
+        function: "Reflexive",
+        arguments: [
+          stepped,
+          call(
+            function: "Continue",
+            arguments: [Name("state"), Name("value"), Name("start")],
+          ),
+        ],
+      ),
+    ),
+  )!
+  prepended := call(
+    function: "prepend",
+    arguments: [Name("item"), Name("head"), Name("tail")],
+  )
+  unfolded := after_step(
+    state: Name("state"),
+    value: Name("value"),
+    result: stepped,
+    on_continue: function_of(
+      binders: [("next", Name("state"))],
+      body: folded(Name("tail"), Name("next")),
+    ),
+    on_stop: stop,
+    taken: call(function: "step", arguments: [Name("start"), Name("head")]),
+  )
+  library = with_definition(
+    library,
+    name: "fold_until_prepend",
+    statement: for_all(
+      binders: [
+        item,
+        state,
+        value,
+        ("head", Name("item")),
+        ("tail", items),
+        ("start", Name("state")),
+        ("step", list_step),
+      ],
+      body: equals(
+        carrier: stepped,
+        left: folded(prepended, Name("start")),
+        right: unfolded,
+      ),
+    ),
+    value: function_of(
+      binders: [
+        item,
+        state,
+        value,
+        ("head", Name("item")),
+        ("tail", items),
+        ("start", Name("state")),
+        ("step", list_step),
+      ],
+      body: call(function: "Reflexive", arguments: [stepped, unfolded]),
+    ),
+  )!
+  predicate := (
+    "holds_at",
+    implies(
+      condition: items,
+      conclusion: implies(condition: Name("state"), conclusion: type_of_types()),
+    ),
+  )
+  base := (
+    "base",
+    every_start(call(function: "empty", arguments: [Name("item")])),
+  )
+  onward_case := (
+    "onward",
+    for_all(
+      binders: [("head", Name("item")), ("tail", items)],
+      body: implies(
+        condition: every_start(Name("tail")),
+        conclusion: every_start(prepended),
+      ),
+    ),
+  )
+  library = with_definition(
+    library,
+    name: "fold_until_induction",
+    statement: for_all(
+      binders: [item, state, predicate, base, onward_case, ("xs", items)],
+      body: every_start(Name("xs")),
+    ),
+    value: function_of(
+      binders: [item, state, predicate, base, onward_case, ("xs", items)],
+      body: call(
+        function: "List.recursor",
+        arguments: [
+          Name("item"),
+          function_of(
+            binders: [("list", items)],
+            body: every_start(Name("list")),
+          ),
+          Name("base"),
+          function_of(
+            binders: [
+              ("head", Name("item")),
+              ("tail", items),
+              ("again", every_start(Name("tail"))),
+            ],
+            body: call(
+              function: "onward",
+              arguments: [Name("head"), Name("tail"), Name("again")],
+            ),
+          ),
+          Name("xs"),
+        ],
+      ),
+    ),
+  )!
+  rounds := ("rounds", natural())
+  library = with_definition(
+    library,
+    name: "repeat_until",
+    statement: for_all(
+      binders: [state, value],
+      body: implies(
+        condition: natural(),
+        conclusion: implies(
+          condition: Name("state"),
+          conclusion: implies(condition: round_step, conclusion: stepped),
+        ),
+      ),
+    ),
+    value: function_of(
+      binders: [
+        state,
+        value,
+        rounds,
+        ("start", Name("state")),
+        ("step", round_step),
+      ],
+      body: call(
+        function: "Natural.recursor",
+        arguments: [
+          function_of(binders: [("_", natural())], body: onward),
+          go_on,
+          function_of(
+            binders: [("previous", natural()), ("rest", onward)],
+            body: function_of(
+              binders: [("current", Name("state"))],
+              body: after_step(
+                state: Name("state"),
+                value: Name("value"),
+                result: stepped,
+                on_continue: Name("rest"),
+                on_stop: stop,
+                taken: call(function: "step", arguments: [Name("current")]),
+              ),
+            ),
+          ),
+          Name("rounds"),
+          Name("start"),
+        ],
+      ),
+    ),
+  )!
+  library = with_definition(
+    library,
+    name: "repeat_until_zero",
+    statement: for_all(
+      binders: [state, value, ("start", Name("state")), ("step", round_step)],
+      body: equals(
+        carrier: stepped,
+        left: repeated(Name("zero"), Name("start")),
+        right: call(
+          function: "Continue",
+          arguments: [Name("state"), Name("value"), Name("start")],
+        ),
+      ),
+    ),
+    value: function_of(
+      binders: [state, value, ("start", Name("state")), ("step", round_step)],
+      body: call(
+        function: "Reflexive",
+        arguments: [
+          stepped,
+          call(
+            function: "Continue",
+            arguments: [Name("state"), Name("value"), Name("start")],
+          ),
+        ],
+      ),
+    ),
+  )!
+  again_unfolded := after_step(
+    state: Name("state"),
+    value: Name("value"),
+    result: stepped,
+    on_continue: function_of(
+      binders: [("next", Name("state"))],
+      body: repeated(Name("previous"), Name("next")),
+    ),
+    on_stop: stop,
+    taken: call(function: "step", arguments: [Name("start")]),
+  )
+  library = with_definition(
+    library,
+    name: "repeat_until_successor",
+    statement: for_all(
+      binders: [
+        state,
+        value,
+        ("previous", natural()),
+        ("start", Name("state")),
+        ("step", round_step),
+      ],
+      body: equals(
+        carrier: stepped,
+        left: repeated(
+          call(function: "successor", arguments: [Name("previous")]),
+          Name("start"),
+        ),
+        right: again_unfolded,
+      ),
+    ),
+    value: function_of(
+      binders: [
+        state,
+        value,
+        ("previous", natural()),
+        ("start", Name("state")),
+        ("step", round_step),
+      ],
+      body: call(function: "Reflexive", arguments: [stepped, again_unfolded]),
+    ),
+  )!
+  round_predicate := (
+    "holds_at",
+    implies(
+      condition: natural(),
+      conclusion: implies(condition: Name("state"), conclusion: type_of_types()),
+    ),
+  )
+  with_definition(
+    library,
+    name: "repeat_until_induction",
+    statement: for_all(
+      binders: [
+        state,
+        round_predicate,
+        ("base", every_start(Name("zero"))),
+        (
+          "onward",
+          for_all(
+            binders: [("previous", natural())],
+            body: implies(
+              condition: every_start(Name("previous")),
+              conclusion: every_start(
+                call(function: "successor", arguments: [Name("previous")]),
+              ),
+            ),
+          ),
+        ),
+        rounds,
+      ],
+      body: every_start(Name("rounds")),
+    ),
+    value: function_of(
+      binders: [
+        state,
+        round_predicate,
+        ("base", every_start(Name("zero"))),
+        (
+          "onward",
+          for_all(
+            binders: [("previous", natural())],
+            body: implies(
+              condition: every_start(Name("previous")),
+              conclusion: every_start(
+                call(function: "successor", arguments: [Name("previous")]),
+              ),
+            ),
+          ),
+        ),
+        rounds,
+      ],
+      body: call(
+        function: "Natural.recursor",
+        arguments: [
+          function_of(
+            binders: [("count", natural())],
+            body: every_start(Name("count")),
+          ),
+          Name("base"),
+          Name("onward"),
+          Name("rounds"),
+        ],
+      ),
+    ),
+  )
+}
+
 /// The library every proof starts from.
 pub fn base_library() -> Library ! ProofError {
   logic := with_logic(empty_library())!
@@ -514,5 +978,6 @@ pub fn base_library() -> Library ! ProofError {
   naturals := with_naturals(equality)!
   lists := with_lists(naturals)!
   booleans := with_booleans(lists)!
-  with_counts(booleans)
+  counts := with_counts(booleans)!
+  with_loops(counts)
 }
