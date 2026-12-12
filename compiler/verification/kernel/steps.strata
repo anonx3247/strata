@@ -60,6 +60,7 @@ use verification.kernel.rewrite.{
   simplified,
   rewritten,
   rewrite_with,
+  hypothesis_instance,
   normalize,
   normalize_for,
   wanted_heads,
@@ -210,11 +211,13 @@ fn computed(library: Library, goal: Goal, step: String) -> Term ! ProofError {
       if same {
         apply(function: Reflexive(0), arguments: [sides.0, sides.1])
       } else {
-        failed(
-          library,
-          step,
-          goal,
-          reason: "the two sides are not equal by evaluation",
+        by_hypothesis(library, goal) or Err(
+          failed(
+            library,
+            step,
+            goal,
+            reason: "the two sides are not equal by evaluation",
+          ),
         )
       }
     },
@@ -238,10 +241,57 @@ fn computed(library: Library, goal: Goal, step: String) -> Term ! ProofError {
         both := library_term(library, name: "both", goal)!
         apply(function: both, arguments: sides + [left, right])
       } else {
-        failed(library, step, goal, reason: "the goal is still open")
+        by_hypothesis(library, goal) or Err(
+          failed(library, step, goal, reason: "the goal is still open"),
+        )
       }
     },
   }
+}
+
+/// The goal closed by one of its hypotheses at some arguments.
+fn by_hypothesis(library: Library, goal: Goal) -> Term? {
+  size := goal.context.len()
+  mut known: [](Term, Term) = []
+  for position in 0..size {
+    for leaf in conjuncts(
+      library,
+      goal,
+      statement: lift(
+        term: goal.context[position],
+        amount: size - position,
+        cutoff: 0,
+      ),
+      proof: Variable(size - 1 - position),
+      depth: 8,
+    ) {
+      match normalize(
+        environment: library.environment,
+        term: leaf.0,
+        fuel: 1000,
+      ) {
+        Ok(normal) => {
+          mut known.push((normal, leaf.1))
+        },
+        Err(_) => {},
+      }
+    }
+  }
+  for position in 0..size {
+    match hypothesis_instance(
+      library,
+      context: goal.context,
+      proof: Variable(size - 1 - position),
+      statement: goal.statement,
+      known,
+    ) {
+      Some(proof) => {
+        return proof
+      },
+      None => {},
+    }
+  }
+  None
 }
 
 /// The term `named` stands for in `goal`'s scope, and its type.
@@ -319,6 +369,14 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
               },
               None => {},
             }
+          },
+          None => {},
+        }
+      }
+      if rest.len() == 0 {
+        match bool_split(library, goal, statement, step: steps[0]) {
+          Some(proof) => {
+            return proof
           },
           None => {},
         }
@@ -603,7 +661,12 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
         )
       },
     },
-    Match { subject, arms } => split(library, goal, subject, arms),
+    Match { subject, arms } => state_generalized_split(
+      library,
+      goal,
+      subject,
+      arms,
+    ),
     MatchValue { subject, arms } => {
       resolved := typed(library, goal, step: "match", named: subject)!
       normal_subject := normalize(
@@ -622,18 +685,75 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
       ) except error {
         return refused_goal(library, step: "match", goal, error)
       }
+      opened := weak_head(
+        environment,
+        term: normal_subject,
+        fuel: DEFAULT_FUEL,
+      ) except error { normal_subject }
+      unfolded := normalize(
+        environment,
+        term: opened,
+        fuel: 1000,
+      ) except error { normal_subject }
+      forms := [normal_subject, unfolded]
+      wanted := wanted_heads([(subject_head, subject_arguments.len().to_int())])
+      mut facts: [](Term, Term) = []
+      size := goal.context.len()
+      for position in 0..size {
+        for leaf in conjuncts(
+          library,
+          goal,
+          statement: lift(
+            term: goal.context[position],
+            amount: size - position,
+            cutoff: 0,
+          ),
+          proof: Variable(size - 1 - position),
+          depth: 8,
+        ) {
+          (statement, proof) := at_last_variables(library, goal, fact: leaf)
+          normal := normalize_for(
+            environment,
+            term: statement,
+            fuel: 1000,
+            wanted,
+          ) except error { continue }
+          if uses_variable(
+            term: abstracted_forms(term: normal, forms),
+            index: 0,
+          ) {
+            mut facts.push((normal, proof))
+          }
+        }
+      }
+      mut reverted := lift(term: normal_goal, amount: facts.len(), cutoff: 0)
+      mut index := facts.len()
+      while index > 0 {
+        index -= 1
+        reverted = Pi {
+          domain: lift(term: facts[index].0, amount: index, cutoff: 0),
+          body: reverted,
+        }
+      }
       generalized := Pi {
         domain: resolved.1,
-        body: abstracted(term: normal_goal, target: normal_subject, depth: 0),
+        body: abstracted_forms(term: reverted, forms),
       }
-      name := f"matched.{goal.context.len()}"
+      name := f"matched.{size}"
+      mut binders := [name]
+      for position in 0..facts.len() {
+        mut binders.push(f"matched.{size}.fact.{position}")
+      }
       inner := introduced(
         library,
         goal: Goal { ...goal, statement: generalized },
-        binders: [name],
+        binders,
         steps: [Match { subject: name, arms }],
       )!
-      Apply { function: inner, argument: resolved.0 }
+      apply(
+        function: inner,
+        arguments: [resolved.0] + [fact.1 for fact in facts],
+      )
     },
     Cases { condition, name, holds_proof, fails_proof } => {
       resolved := typed(library, goal, step: "if", named: condition)!
@@ -1613,6 +1733,370 @@ fn split(
       goal,
       reason: f"`{subject}` is not of an inductive type",
     ),
+  }
+}
+
+/// When `statement`, the goal after the last step `step`, is still open and stuck on a `Bool` variable of the goal: `step` again in each of the two cases of that variable.
+fn bool_split(
+  library: Library,
+  goal: Goal,
+  statement: Term,
+  step: Step,
+) -> Term? {
+  if computed(
+    library,
+    goal: Goal { ...goal, statement },
+    step: "simplify",
+  ) is Ok {
+    return None
+  }
+  bool_id := match library.table.get("Bool") {
+    Some(Inductive(id)) => id,
+    _ => {
+      return None
+    },
+  }
+  size := goal.context.len()
+  mut chosen: String? = None
+  for index in deciding_variables(term: statement, bool_id, depth: 0) {
+    if chosen is None && index < size {
+      position := size - 1 - index
+      if goal.context[position] == Inductive(bool_id)
+        && !goal.names.drop(position + 1).contains(goal.names[position]) {
+        chosen = Some(goal.names[position])
+      }
+    }
+  }
+  subject := chosen?
+  arm := ProofArm { names: [], proof: [step] }
+  match split(library, goal, subject, arms: [arm, arm]) {
+    Ok(proof) => proof,
+    Err(_) => None,
+  }
+}
+
+/// The variables, counted outside the `depth` binders `term` is under, in the values the `Bool` recursors in `term` take apart.
+fn deciding_variables(term: Term, bool_id, depth: usize) -> []usize {
+  (head, arguments) := spine(term)
+  mut found: []usize = []
+  match head {
+    Recursor { inductive, .. } => if inductive == bool_id
+      && arguments.len() >= 4 {
+      found += free_variables(term: arguments[3], depth)
+    },
+    _ => {},
+  }
+  match term {
+    Pi { domain, body } => found
+      + deciding_variables(term: domain, bool_id, depth)
+      + deciding_variables(term: body, bool_id, depth: depth + 1),
+    Lambda { domain, body } => found
+      + deciding_variables(term: domain, bool_id, depth)
+      + deciding_variables(term: body, bool_id, depth: depth + 1),
+    Apply { function, argument } => found
+      + deciding_variables(term: function, bool_id, depth)
+      + deciding_variables(term: argument, bool_id, depth),
+    _ => found,
+  }
+}
+
+/// The variables `term` uses, counted outside the `depth` binders it is under.
+fn free_variables(term: Term, depth: usize) -> []usize {
+  match term {
+    Variable(at) => if at >= depth {
+      [at - depth]
+    } else {
+      []
+    },
+    Pi { domain, body } => free_variables(term: domain, depth)
+      + free_variables(term: body, depth: depth + 1),
+    Lambda { domain, body } => free_variables(term: domain, depth)
+      + free_variables(term: body, depth: depth + 1),
+    Apply { function, argument } => free_variables(term: function, depth)
+      + free_variables(term: argument, depth),
+    _ => [],
+  }
+}
+
+/// The parts of the hypothesis `proof` of `statement` that is a conjunction, `depth` levels down, each with its proof by the conjunction's recursor; `statement` itself when it is none.
+fn conjuncts(
+  library: Library,
+  goal: Goal,
+  statement, proof: Term,
+  depth: usize,
+) -> [](Term, Term) {
+  conjunction_id := match library.table.get("And") {
+    Some(Inductive(id)) => id,
+    _ => {
+      return [(statement, proof)]
+    },
+  }
+  reduced := weak_head(
+    environment: library.environment,
+    term: statement,
+    fuel: DEFAULT_FUEL,
+  ) except error { return [(statement, proof)] }
+  (head, sides) := spine(reduced)
+  if depth == 0 || head != Inductive(conjunction_id) || sides.len() != 2 {
+    return [(statement, proof)]
+  }
+  mut found: [](Term, Term) = []
+  for chosen in 0..2 {
+    projection := apply(
+      function: Recursor { inductive: conjunction_id, level: 0 },
+      arguments: [
+        sides[0],
+        sides[1],
+        Lambda {
+          domain: reduced,
+          body: lift(term: sides[chosen], amount: 1, cutoff: 0),
+        },
+        Lambda {
+          domain: sides[0],
+          body: Lambda {
+            domain: lift(term: sides[1], amount: 1, cutoff: 0),
+            body: Variable(1 - chosen),
+          },
+        },
+        proof,
+      ],
+    )
+    found += conjuncts(
+      library,
+      goal,
+      statement: sides[chosen],
+      proof: projection,
+      depth: depth - 1,
+    )
+  }
+  found
+}
+
+/// `term` with each of `forms`, alternative forms of one value, made the variable of a new binder outside it.
+fn abstracted_forms(term: Term, forms: []Term) -> Term {
+  mut result := abstracted(term, target: forms[0], depth: 0)
+  for form in forms.drop(1) {
+    result = instantiate(
+      body: abstracted(
+        term: result,
+        target: lift(term: form, amount: 1, cutoff: 0),
+        depth: 0,
+      ),
+      value: Variable(0),
+      depth: 0,
+    )
+  }
+  result
+}
+
+/// `fact`, a statement `for all x.., P` and its proof, at the goal's last variables of the types of `x..`, as far as there are such variables.
+fn at_last_variables(
+  library: Library,
+  goal: Goal,
+  fact: (Term, Term),
+) -> (Term, Term) {
+  size := goal.context.len()
+  mut statement := fact.0
+  mut proof := fact.1
+  mut used: []usize = []
+  mut going := true
+  while going {
+    match weak_head(
+      environment: library.environment,
+      term: statement,
+      fuel: DEFAULT_FUEL,
+    ) {
+      Ok(Pi { domain, body }) => {
+        mut chosen: usize? = None
+        for position in 0..size {
+          if !used.contains(position)
+            && domain
+              == lift(
+                term: goal.context[position],
+                amount: size - position,
+                cutoff: 0,
+              ) {
+            chosen = Some(position)
+          }
+        }
+        match chosen {
+          Some(position) => {
+            mut used.push(position)
+            variable := Variable(size - 1 - position)
+            statement = instantiate(body, value: variable, depth: 0)
+            proof = Apply { function: proof, argument: variable }
+          },
+          None => {
+            going = false
+          },
+        }
+      },
+      _ => {
+        going = false
+      },
+    }
+  }
+  if used.len() == 0 {
+    return fact
+  }
+  (statement, proof)
+}
+
+/// Whether `term` uses the variable `index`, counted outside it.
+fn uses_variable(term: Term, index: usize) -> Bool {
+  match term {
+    Variable(at) => at == index,
+    Pi { domain, body } => uses_variable(term: domain, index)
+      || uses_variable(term: body, index: index + 1),
+    Lambda { domain, body } => uses_variable(term: domain, index)
+      || uses_variable(term: body, index: index + 1),
+    Apply { function, argument } => uses_variable(term: function, index)
+      || uses_variable(term: argument, index),
+    _ => false,
+  }
+}
+
+/// The state type and the start of the first `fold_until` in `term`, under `depth` binders, whose list uses the variable `subject` and whose start uses none of those binders; both in the context outside them.
+fn fold_start(term, fold: Term, subject, depth: usize) -> (Term, Term)? {
+  (head, arguments) := spine(term)
+  if head == fold
+    && arguments.len() >= 6
+    && uses_variable(term: arguments[3], index: subject + depth) {
+    match (
+      lowered(term: arguments[1], depth, inner: 0),
+      lowered(term: arguments[4], depth, inner: 0),
+    ) {
+      (Some(carrier), Some(start)) => {
+        return (carrier, start)
+      },
+      _ => {},
+    }
+  }
+  match term {
+    Pi { domain, body } => match fold_start(
+      term: domain,
+      fold,
+      subject,
+      depth,
+    ) {
+      Some(found) => found,
+      None => fold_start(term: body, fold, subject, depth: depth + 1),
+    },
+    Lambda { domain, body } => match fold_start(
+      term: domain,
+      fold,
+      subject,
+      depth,
+    ) {
+      Some(found) => found,
+      None => fold_start(term: body, fold, subject, depth: depth + 1),
+    },
+    Apply { function, argument } => match fold_start(
+      term: function,
+      fold,
+      subject,
+      depth,
+    ) {
+      Some(found) => found,
+      None => fold_start(term: argument, fold, subject, depth),
+    },
+    _ => None,
+  }
+}
+
+/// `term`, under `depth` binders, with the start of each `fold_until` whose list uses the variable `subject` and whose start is `start` made the variable just outside them.
+fn starts_generalized(term, fold, start: Term, subject, depth: usize) -> Term {
+  (head, arguments) := spine(term)
+  if head == fold
+    && arguments.len() >= 6
+    && uses_variable(term: arguments[3], index: subject + depth)
+    && arguments[4] == lift(term: start, amount: depth, cutoff: 0) {
+    mut changed := [starts_generalized(
+      term: argument,
+      fold,
+      start,
+      subject,
+      depth,
+    ) for argument in arguments]
+    changed[4] = Variable(depth)
+    return apply(function: head, arguments: changed)
+  }
+  match term {
+    Pi { domain, body } => Pi {
+      domain: starts_generalized(term: domain, fold, start, subject, depth),
+      body: starts_generalized(
+        term: body,
+        fold,
+        start,
+        subject,
+        depth: depth + 1,
+      ),
+    },
+    Lambda { domain, body } => Lambda {
+      domain: starts_generalized(term: domain, fold, start, subject, depth),
+      body: starts_generalized(
+        term: body,
+        fold,
+        start,
+        subject,
+        depth: depth + 1,
+      ),
+    },
+    Apply { function, argument } => Apply {
+      function: starts_generalized(term: function, fold, start, subject, depth),
+      argument: starts_generalized(term: argument, fold, start, subject, depth),
+    },
+    _ => term,
+  }
+}
+
+/// `split`, first stating the goal for every start of a `fold_until` over the subject (SPEC 8.5): the start becomes a variable after the subject, so each arm's induction hypothesis holds for every start state.
+fn state_generalized_split(
+  library: Library,
+  goal: Goal,
+  subject: String,
+  arms: []ProofArm,
+) -> Term ! ProofError {
+  size := goal.context.len()
+  mut found: usize? = None
+  for index in 0..size {
+    if goal.names[index] == subject {
+      found = Some(index)
+    }
+  }
+  position := found or { return split(library, goal, subject, arms) }
+  index := size - 1 - position
+  fold := library_term(library, name: "fold_until", goal)!
+  normal := normalize(
+    environment: library.environment,
+    term: goal.statement,
+    fuel: 1000,
+  ) except error { return refused_goal(library, step: "match", goal, error) }
+  match fold_start(term: normal, fold, subject: index, depth: 0) {
+    None => split(library, goal, subject, arms),
+    Some((carrier, start)) => {
+      statement := starts_generalized(
+        term: lift(term: normal, amount: 1, cutoff: 0),
+        fold,
+        start: lift(term: start, amount: 1, cutoff: 0),
+        subject: index + 1,
+        depth: 0,
+      )
+      inner := split(
+        library,
+        goal: Goal {
+          context: goal.context + [carrier],
+          names: goal.names + [f"loop.start.{size}"],
+          statement,
+        },
+        subject,
+        arms,
+      )!
+      Apply {
+        function: Lambda { domain: carrier, body: inner },
+        argument: start,
+      }
+    },
   }
 }
 

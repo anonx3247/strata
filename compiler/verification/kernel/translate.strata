@@ -5033,9 +5033,7 @@ fn proof_inside(
     Match { subject, arms, .. } => {
       info := type_info(mut t, frame: f, type_: subject.type_)!
       matched_value: NamedTerm? = match subject.form {
-        Local { binder } => if f.outward.contains(binder.to_int()) {
-          Some(value(mut t, mut f, e: subject)!)
-        } else {
+        Local { binder } => {
           f.next += 1
           None
         },

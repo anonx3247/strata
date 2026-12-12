@@ -198,7 +198,7 @@ Measured on the compiler building `examples/run/hello` (main at e47e9659): 13.0M
 
 # Rung 1's laws are not proven by the kernel (8.6)
 
-SPEC.md 8.6: rung 1 "is not trusted on its own word": its laws are proven by the kernel alone, with written proofs. Of the nine laws of `static_rung`, `scaled_scales` and `plus_adds` are proven by the kernel (`plus_adds` on the word of the oracles `structural equality` and `string order`); the other seven are stated and have no proof: `static_sound`, `refuted_has_counterexample`, `negated_is_negation`, `with_fact_keeps_worlds`, `proves_is_sound`, `nothing_known_agrees`, `closed_keeps_worlds`. So every `proven [static]` rests on rung 1's own word until they are proven.
+SPEC.md 8.6: rung 1 "is not trusted on its own word": its laws are proven by the kernel alone, with written proofs. Of the nine laws of `static_rung`, `scaled_scales`, `plus_adds` and `negated_is_negation` are proven by the kernel (on the word of the oracles `structural equality` and `string order`); the other six are stated and have no proof: `static_sound`, `refuted_has_counterexample`, `with_fact_keeps_worlds`, `proves_is_sound`, `nothing_known_agrees`, `closed_keeps_worlds`. So every `proven [static]` rests on rung 1's own word until they are proven.
 
 - `verify --assumed` lists the unproven ones as trusted (`verify_command.rung_one_laws`; `tools/kernel-check.sh` counts them). The list is written by hand: a law added to `static_rung` without a proof is added there.
 - Under `--rung kernel` each is `unknown: no rung was asked`. With no `--rung`, a law without a proof goes to rung 1 and Z3: that is rung 1 judging itself, and is not what 8.6 asks.
@@ -206,10 +206,10 @@ SPEC.md 8.6: rung 1 "is not trusted on its own word": its laws are proven by the
 
 What the proofs wait for, in this order:
 
-1. `while … decreases` read as `repeat_until` (the library has it, with its lemmas; the translation does not yet make it), `for` over a range, and `break`/`continue`: `static_rung` loops over places of a flat matrix. A `for` over a list is `fold_until` (SPEC 8.5); a proof cannot yet generalize its state (`negated_is_negation`'s `Both`/`Either`).
+1. `while … decreases` read as `repeat_until` (the library has it, with its lemmas; the translation does not yet make it), `for` over a range, and `break`/`continue`: `static_rung` loops over places of a flat matrix. A `for` over a list is `fold_until` (SPEC 8.5); a proof's `match` on the list generalizes the fold's start state.
 2. A model of `Dict` in the kernel (a world's `integers`, `flags` and `makers` are dicts; the translation takes `Dict` as a type with no definition, and `==` on it is refused).
 3. `return` inside a loop, and assignment to an element (`mut bound[i] = v`), read by the translation.
-4. The nine proofs, the three about values first (`plus_adds`, `scaled_scales`, `negated_is_negation`), then `nothing_known_agrees`, `with_fact_keeps_worlds`, `closed_keeps_worlds`, `proves_is_sound`, and `static_sound` and `refuted_has_counterexample` from those.
+4. The six proofs left: `nothing_known_agrees`, `with_fact_keeps_worlds`, `closed_keeps_worlds`, `proves_is_sound`, and `static_sound` and `refuted_has_counterexample` from those.
 
 ## Integer induction in the kernel (left after the first PR)
 
