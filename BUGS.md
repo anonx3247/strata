@@ -11,6 +11,11 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 - [ ] **a list of bare `s128` and a lambda that captures an `s128` lower with `i64`.** `mut xs: []s128 = []; mut xs.push(v)` gives `call i64 @"core:collections.push…<class p>"(…, i64 %v)` with `%v` an `i128` (opt: "defined with type 'i128' but expected 'i64'"); `[Slot { coefficient: slot.coefficient * times } for slot in form.slots]` with `times: s128` loads the capture as `i64` and multiplies it as `i128`. A record holding the `s128` works in a list (rung 1 keeps its bounds as `Limit { most: s128 }` and scales forms with a loop until this is fixed).
   Where: compiler backend lowering of generic list routines (element class) and of lambda captures for `Signed[128]`. Source: next-rung-fast PR. Confidence: sure (reproduced in the build of the compiler).
 
+## Elaborate
+
+- [ ] **a law over `(0..8).any(at -> …)` with shifts gets the wrong node count.** `law l(word: u64) holds f(word) == (0..8).any(at -> (word >> (at * 8)) & 255 == 10)` stops `build` with "internal: `l` was given 25 node indices and has 27 nodes". A helper function with a loop in its place works (`compiler/package/ranges.strata`, `has_byte_ten`).
+  Where: compiler elaborate, node numbering of a lambda in a law's `holds`. Source: front-range PR. Confidence: sure.
+
 ## Printer
 
 - [ ] **The printer drops the type of a static call on `usize`.** `strata fmt` on a package with `fn main(cap console: Console) { console.print(f"{usize.maximum()}") }` refuses to write it: the printed text gives "no `maximum` is in scope" (`examples/run/word_sizes` shows it). `usize.exact(x)` likewise becomes "no `exact` is in scope, and `Int` has no method `exact`".
