@@ -15,6 +15,8 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
   Where: compiler, constant folding or lowering of a negated literal. Source: atomic-type PR. Confidence: sure (reproduced with the shared seed).
 - [ ] **a call of `Process.exit` does not build.** `use std.process.Process` / `fn finish(cap process: Process) -> Int { process.exit(0) }` / `fn main(cap process: Process) -> Int { finish(cap process) }` fails `strata build` with "backend: a mock's `exit`: its result type has no zero for a do-nothing method to give, in strata$dynamic<std:process#17>". The do-nothing mock method lowered for a capability's dynamic dispatch has no value to give for `Never`.
   Where: compiler backend lowering of a mock's do-nothing method whose result is `Never`. Source: small-wins stream (exit-teardown experiment). Confidence: sure (reproduced with the shared seed).
+- [ ] **a `main` that returns `() ! String` often does not link.** `use std.io.Console` / `fn main(cap console: Console) -> () ! String { console.print("x") }` fails `strata build` at `opt`: "use of undefined value '@core:text.text#45'", called from `strata$entry` (the entry's handling of `main`'s `Err`). The same `main` returning `()` builds; some larger programs with `! String` build (they reach that core function some other way).
+  Where: compiler backend, the entry's call of a core text function that the build does not emit. Source: fast-bytes stream. Confidence: sure (reproduced with the shared seed and with a stage built from origin/main, 2026-12-12).
 
 ## Elaborate
 
