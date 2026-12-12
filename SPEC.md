@@ -1366,12 +1366,12 @@ Results are kept between runs in a cache derived from the text, so a command red
 
 | entry | key | holds |
 |---|---|---|
-| checked definition | the hash of its text, its module's imports, the `interface_hash` of each name it refers to, and the compiler's hash (section 8.8) | its stored tree and hashes |
+| checked clean | the hash of its text, its module's imports, the `interface_hash` of each name it refers to, and the compiler's hash (section 8.8) | that its body checked with no problem, and its `interface_hash` and `code_hash` |
 | verdicts | `code_hash`, stamp, prover version | kept in the package's `strata.proofs` (section 8.7), not in the store |
 | test result | `code_hash`, stamp, the seed | passed or the failure |
 | compiled code | `code_hash`, stamp, the compiler's hash, the build profile | the definition's LLVM text |
 
-- A checked tree is reused only by the compiler that wrote it: its hash is in the key. Verdicts don't take it, as section 8.7 says.
+- The cache holds results, never trees: a definition found checked clean is not checked again; one whose body another step needs (inlining, evaluation while compiling) is elaborated from its text again. A result is reused only by the compiler that found it where the key says so; verdicts don't take the compiler's hash, as section 8.7 says.
 - Nothing in the cache is committed, and nothing reads it as a source: `view`, `edit` and `check` read the text, and the cache only spares them work.
 
 ```strata
