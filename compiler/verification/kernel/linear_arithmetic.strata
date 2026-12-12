@@ -14,6 +14,8 @@ use verification.kernel.core.{
   Axiom,
   AddAssociative,
   MultiplyCommutative,
+  MultiplyAssociative,
+  Distributive,
   LessEqualAntisymmetric,
   LessEqualAdd,
   LessEqualMultiply,
@@ -40,6 +42,7 @@ type Tools = {
   transitive: Term,
   add_congruent: Term,
   multiply_congruent: Term,
+  distribute_right: Term,
   add_left_commute: Term,
   add_same: Term,
   drop_zero: Term,
@@ -74,6 +77,7 @@ fn tools_of(library: Library, goal: Goal) -> Tools ! ProofError {
   transitive := tool(library, name: "equal_transitive", goal)!
   add_congruent := tool(library, name: "Integer.add_congruent", goal)!
   multiply_congruent := tool(library, name: "Integer.multiply_congruent", goal)!
+  distribute_right := tool(library, name: "Integer.distribute_right", goal)!
   add_left_commute := tool(library, name: "Integer.add_left_commute", goal)!
   add_same := tool(library, name: "Integer.add_same", goal)!
   drop_zero := tool(library, name: "Integer.drop_zero", goal)!
@@ -88,6 +92,7 @@ fn tools_of(library: Library, goal: Goal) -> Tools ! ProofError {
     transitive,
     add_congruent,
     multiply_congruent,
+    distribute_right,
     add_left_commute,
     add_same,
     drop_zero,
@@ -480,10 +485,483 @@ fn normalized(tools: Tools, term: Term, mut atoms: []Term) -> (Linear, Term) {
           ),
         )
       }
-      atom_form(tools, term, mut atoms)
+      (product, product_proof) := form_product(tools, mut atoms, left, right)
+      (
+        product,
+        joined(
+          tools,
+          a: term,
+          b: multiply(left: left_term, right: right_term),
+          c: rendered(form: product, atoms),
+          first: apply(
+            function: tools.multiply_congruent,
+            arguments: [
+              arguments[0],
+              left_term,
+              arguments[1],
+              right_term,
+              left_proof,
+              right_proof,
+            ],
+          ),
+          second: product_proof,
+        ),
+      )
     },
     _ => atom_form(tools, term, mut atoms),
   }
+}
+
+/// `first: a == b` gives `b == a`.
+fn flipped(tools: Tools, a, b, first: Term) -> Term {
+  apply(function: tools.symmetric, arguments: [Integer, a, b, first])
+}
+
+/// The proof of `a * (b * c) == b * (a * c)`.
+fn multiply_left_commute(tools: Tools, a, b, c: Term) -> Term {
+  joined(
+    tools,
+    a: multiply(left: a, right: multiply(left: b, right: c)),
+    b: multiply(left: multiply(left: a, right: b), right: c),
+    c: multiply(left: b, right: multiply(left: a, right: c)),
+    first: flipped(
+      tools,
+      a: multiply(left: multiply(left: a, right: b), right: c),
+      b: multiply(left: a, right: multiply(left: b, right: c)),
+      first: apply(function: Axiom(MultiplyAssociative), arguments: [a, b, c]),
+    ),
+    second: joined(
+      tools,
+      a: multiply(left: multiply(left: a, right: b), right: c),
+      b: multiply(left: multiply(left: b, right: a), right: c),
+      c: multiply(left: b, right: multiply(left: a, right: c)),
+      first: apply(
+        function: tools.multiply_congruent,
+        arguments: [
+          multiply(left: a, right: b),
+          multiply(left: b, right: a),
+          c,
+          c,
+          apply(function: Axiom(MultiplyCommutative), arguments: [a, b]),
+          same(c),
+        ],
+      ),
+      second: apply(function: Axiom(MultiplyAssociative), arguments: [b, a, c]),
+    ),
+  )
+}
+
+/// The first factor and the rest of a monomial, `first * rest`; `None` for a single factor.
+fn split_monomial(_term: Term) -> (Term, Term)? {
+  (head, arguments) := spine(_term)
+  match head {
+    IntegerMultiply => if arguments.len() == 2 {
+      match arguments[0] {
+        IntegerLiteral(_) => None,
+        _ => (arguments[0], arguments[1]),
+      }
+    } else {
+      None
+    },
+    _ => None,
+  }
+}
+
+/// A factor's place in the order of a monomial's factors: its place among the atoms, added when new.
+fn factor_place(factor: Term, mut atoms: []Term) -> usize {
+  for index in 0..atoms.len() {
+    if atoms[index] == factor {
+      return index
+    }
+  }
+  mut atoms.push(factor)
+  atoms.len() - 1
+}
+
+/// The product of two monomials as one monomial, its factors by rising place, nested to the right, and the proof that `left * right` equals it.
+fn monomial_product(
+  tools: Tools,
+  mut atoms: []Term,
+  left, right: Term,
+) -> (Term, Term)
+  decreases left, right {
+  product := multiply(left, right)
+  match split_monomial(left) {
+    Some((first, rest)) => {
+      (inner, inner_proof) := monomial_product(
+        tools,
+        mut atoms,
+        left: rest,
+        right,
+      )
+      (whole, whole_proof) := monomial_product(
+        tools,
+        mut atoms,
+        left: first,
+        right: inner,
+      )
+      moved := multiply(left: first, right: multiply(left: rest, right))
+      (
+        whole,
+        joined(
+          tools,
+          a: product,
+          b: moved,
+          c: whole,
+          first: apply(
+            function: Axiom(MultiplyAssociative),
+            arguments: [first, rest, right],
+          ),
+          second: joined(
+            tools,
+            a: moved,
+            b: multiply(left: first, right: inner),
+            c: whole,
+            first: apply(
+              function: tools.multiply_congruent,
+              arguments: [
+                first,
+                first,
+                multiply(left: rest, right),
+                inner,
+                same(first),
+                inner_proof,
+              ],
+            ),
+            second: whole_proof,
+          ),
+        ),
+      )
+    },
+    None => {
+      place := factor_place(factor: left, mut atoms)
+      match split_monomial(right) {
+        None => {
+          if place <= factor_place(factor: right, mut atoms) {
+            return (product, same(product))
+          }
+          swapped := multiply(left: right, right: left)
+          (
+            swapped,
+            apply(
+              function: Axiom(MultiplyCommutative),
+              arguments: [left, right],
+            ),
+          )
+        },
+        Some((first, rest)) => {
+          if place <= factor_place(factor: first, mut atoms) {
+            return (product, same(product))
+          }
+          (inner, inner_proof) := monomial_product(
+            tools,
+            mut atoms,
+            left,
+            right: rest,
+          )
+          whole := multiply(left: first, right: inner)
+          moved := multiply(left: first, right: multiply(left, right: rest))
+          (
+            whole,
+            joined(
+              tools,
+              a: product,
+              b: moved,
+              c: whole,
+              first: multiply_left_commute(tools, a: left, b: first, c: rest),
+              second: apply(
+                function: tools.multiply_congruent,
+                arguments: [
+                  first,
+                  first,
+                  multiply(left, right: rest),
+                  inner,
+                  same(first),
+                  inner_proof,
+                ],
+              ),
+            ),
+          )
+        },
+      }
+    },
+  }
+}
+
+/// An atom times a form, and the proof that the atom times the form's term equals the product's term.
+fn atom_times_form(
+  tools: Tools,
+  mut atoms: []Term,
+  atom: Term,
+  form: Linear,
+) -> (Linear, Term) {
+  form_term := rendered(form, atoms)
+  product := multiply(left: atom, right: form_term)
+  (alone, alone_proof) := atom_form(tools, term: atom, mut atoms)
+  alone_term := rendered(form: alone, atoms)
+  if form.terms.len() == 0 {
+    constant := IntegerLiteral(form.constant)
+    (scaled_, scaled_proof) := scaled(
+      tools,
+      atoms,
+      factor: form.constant,
+      form: alone,
+    )
+    return (
+      scaled_,
+      joined(
+        tools,
+        a: product,
+        b: multiply(left: constant, right: atom),
+        c: rendered(form: scaled_, atoms),
+        first: apply(
+          function: Axiom(MultiplyCommutative),
+          arguments: [atom, constant],
+        ),
+        second: joined(
+          tools,
+          a: multiply(left: constant, right: atom),
+          b: multiply(left: constant, right: alone_term),
+          c: rendered(form: scaled_, atoms),
+          first: apply(
+            function: tools.multiply_congruent,
+            arguments: [
+              constant,
+              constant,
+              atom,
+              alone_term,
+              same(constant),
+              alone_proof,
+            ],
+          ),
+          second: scaled_proof,
+        ),
+      ),
+    )
+  }
+  first := form.terms[0]
+  factor := IntegerLiteral(first.coefficient)
+  other := atoms[first.atom]
+  head := multiply(left: factor, right: other)
+  tail := rendered(form: rest_of(form), atoms)
+  (monomial, monomial_proof) := monomial_product(
+    tools,
+    mut atoms,
+    left: atom,
+    right: other,
+  )
+  (single, single_proof) := atom_form(tools, term: monomial, mut atoms)
+  single_term := rendered(form: single, atoms)
+  (head_form, head_proof) := scaled(
+    tools,
+    atoms,
+    factor: first.coefficient,
+    form: single,
+  )
+  head_term := rendered(form: head_form, atoms)
+  (rest, rest_proof) := atom_times_form(
+    tools,
+    mut atoms,
+    atom,
+    form: rest_of(form),
+  )
+  rest_term := rendered(form: rest, atoms)
+  (sum, sum_proof) := merged(tools, atoms, left: head_form, right: rest)
+  head_product := multiply(left: atom, right: head)
+  moved := multiply(left: factor, right: multiply(left: atom, right: other))
+  head_chain := joined(
+    tools,
+    a: head_product,
+    b: moved,
+    c: head_term,
+    first: multiply_left_commute(tools, a: atom, b: factor, c: other),
+    second: joined(
+      tools,
+      a: moved,
+      b: multiply(left: factor, right: single_term),
+      c: head_term,
+      first: apply(
+        function: tools.multiply_congruent,
+        arguments: [
+          factor,
+          factor,
+          multiply(left: atom, right: other),
+          single_term,
+          same(factor),
+          joined(
+            tools,
+            a: multiply(left: atom, right: other),
+            b: monomial,
+            c: single_term,
+            first: monomial_proof,
+            second: single_proof,
+          ),
+        ],
+      ),
+      second: head_proof,
+    ),
+  )
+  split := add(left: head_product, right: multiply(left: atom, right: tail))
+  (
+    sum,
+    joined(
+      tools,
+      a: product,
+      b: split,
+      c: rendered(form: sum, atoms),
+      first: apply(
+        function: Axiom(Distributive),
+        arguments: [atom, head, tail],
+      ),
+      second: joined(
+        tools,
+        a: split,
+        b: add(left: head_term, right: rest_term),
+        c: rendered(form: sum, atoms),
+        first: apply(
+          function: tools.add_congruent,
+          arguments: [
+            head_product,
+            head_term,
+            multiply(left: atom, right: tail),
+            rest_term,
+            head_chain,
+            rest_proof,
+          ],
+        ),
+        second: sum_proof,
+      ),
+    ),
+  )
+}
+
+/// The product of two forms, and the proof that the product of their terms equals its term: each term of `left` times `right`, added.
+fn form_product(
+  tools: Tools,
+  mut atoms: []Term,
+  left, right: Linear,
+) -> (Linear, Term) {
+  left_term := rendered(form: left, atoms)
+  right_term := rendered(form: right, atoms)
+  product := multiply(left: left_term, right: right_term)
+  if left.terms.len() == 0 {
+    return scaled(tools, atoms, factor: left.constant, form: right)
+  }
+  first := left.terms[0]
+  factor := IntegerLiteral(first.coefficient)
+  atom := atoms[first.atom]
+  head := multiply(left: factor, right: atom)
+  tail := rendered(form: rest_of(left), atoms)
+  (rest, rest_proof) := form_product(
+    tools,
+    mut atoms,
+    left: rest_of(left),
+    right,
+  )
+  rest_term := rendered(form: rest, atoms)
+  (times_atom, times_atom_proof) := atom_times_form(
+    tools,
+    mut atoms,
+    atom,
+    form: right,
+  )
+  times_atom_term := rendered(form: times_atom, atoms)
+  (head_form, head_proof) := scaled(
+    tools,
+    atoms,
+    factor: first.coefficient,
+    form: times_atom,
+  )
+  head_term := rendered(form: head_form, atoms)
+  (sum, sum_proof) := merged(tools, atoms, left: head_form, right: rest)
+  split := add(
+    left: multiply(left: head, right: right_term),
+    right: multiply(left: tail, right: right_term),
+  )
+  regrouped := add(
+    left: multiply(
+      left: factor,
+      right: multiply(left: atom, right: right_term),
+    ),
+    right: multiply(left: tail, right: right_term),
+  )
+  (
+    sum,
+    joined(
+      tools,
+      a: product,
+      b: split,
+      c: rendered(form: sum, atoms),
+      first: apply(
+        function: tools.distribute_right,
+        arguments: [head, tail, right_term],
+      ),
+      second: joined(
+        tools,
+        a: split,
+        b: regrouped,
+        c: rendered(form: sum, atoms),
+        first: apply(
+          function: tools.add_congruent,
+          arguments: [
+            multiply(left: head, right: right_term),
+            multiply(
+              left: factor,
+              right: multiply(left: atom, right: right_term),
+            ),
+            multiply(left: tail, right: right_term),
+            multiply(left: tail, right: right_term),
+            apply(
+              function: Axiom(MultiplyAssociative),
+              arguments: [factor, atom, right_term],
+            ),
+            same(multiply(left: tail, right: right_term)),
+          ],
+        ),
+        second: joined(
+          tools,
+          a: regrouped,
+          b: add(left: head_term, right: rest_term),
+          c: rendered(form: sum, atoms),
+          first: apply(
+            function: tools.add_congruent,
+            arguments: [
+              multiply(
+                left: factor,
+                right: multiply(left: atom, right: right_term),
+              ),
+              head_term,
+              multiply(left: tail, right: right_term),
+              rest_term,
+              joined(
+                tools,
+                a: multiply(
+                  left: factor,
+                  right: multiply(left: atom, right: right_term),
+                ),
+                b: multiply(left: factor, right: times_atom_term),
+                c: head_term,
+                first: apply(
+                  function: tools.multiply_congruent,
+                  arguments: [
+                    factor,
+                    factor,
+                    multiply(left: atom, right: right_term),
+                    times_atom_term,
+                    same(factor),
+                    times_atom_proof,
+                  ],
+                ),
+                second: head_proof,
+              ),
+              rest_proof,
+            ],
+          ),
+          second: sum_proof,
+        ),
+      ),
+    ),
+  )
 }
 
 /// The proof of `left == right`, when both have one form.

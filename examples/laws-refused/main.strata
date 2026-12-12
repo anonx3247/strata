@@ -34,7 +34,7 @@ law mirror_is_identity[T](_tree: Tree[T])
   }
 
 /// False: appending is not commutative.
-law append_swaps[T](a, b: List[T])
+law append_swaps[T](a, b: []T)
   holds a + b == b + a
   by {
     match a {
@@ -47,7 +47,7 @@ law append_swaps[T](a, b: List[T])
   }
 
 /// False by one.
-law length_off_by_one[T](a, b: List[T])
+law length_off_by_one[T](a, b: []T)
   holds (a + b).len() == a.len() + b.len() + 1
   by {
     match a {
@@ -122,7 +122,7 @@ law second_is_the_first(a, b: Int)
   by compute
 
 /// False: two shapes are not always the same.
-law any_two_are_same(a, b: Option[Int])
+law any_two_are_same(a, b: Int?)
   holds a == b
   by simplify
 
@@ -159,7 +159,7 @@ law above_itself(a: Int)
   by auto
 
 /// A false `assert` with a written proof.
-fn narrowed(low: Int, high: Int) -> Int {
+fn narrowed(low, high: Int) -> Int {
   assert high - low >= 0 by arithmetic
   high - low
 }
@@ -217,3 +217,8 @@ law no_floor(n: Int)
     no_floor(n: n - 1)
     arithmetic
   }
+
+/// A product is no sum: `arithmetic` refuses it.
+law product_is_sum(a, b: Int)
+  holds a * b == a + b
+  by arithmetic

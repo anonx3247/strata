@@ -1323,6 +1323,170 @@ law scaled_scales(form: Linear, times: Int, world: World)
   holds value_in(form: scaled(form, times), world)
     == times * value_in(form, world)
 
+/// A form's value takes its first part into its constant.
+law value_step(constant: Int, head: Part, rest: []Part, world: World)
+  holds value_in(form: Linear { constant, parts: [head] + rest }, world)
+    == value_in(
+      form: Linear {
+        constant: constant
+          + head.coefficient * (world.integers.get(head.variable) or 0),
+        parts: rest,
+      },
+      world,
+    )
+  by simplify
+
+/// A form's value is its constant plus the value of its parts.
+law value_starts(parts: []Part, constant: Int, world: World)
+  holds value_in(form: Linear { constant, parts }, world)
+    == constant + value_in(form: Linear { constant: 0, parts }, world)
+  by {
+    match parts {
+      [] => arithmetic,
+      [head, ..rest] => calc {
+        value_in(form: Linear { constant, parts: [head] + rest }, world)
+        == value_in(
+          form: Linear {
+            constant: constant
+              + head.coefficient * (world.integers.get(head.variable) or 0),
+            parts: rest,
+          },
+          world,
+        ) by value_step(constant, head, rest, world)
+        == constant
+          + head.coefficient * (world.integers.get(head.variable) or 0)
+          + value_in(
+            form: Linear { constant: 0, parts: rest },
+            world,
+          ) by value_starts(
+          parts: rest,
+          constant: constant
+            + head.coefficient * (world.integers.get(head.variable) or 0),
+          world,
+        )
+        == constant
+          + value_in(
+            form: Linear {
+              constant: 0
+                + head.coefficient * (world.integers.get(head.variable) or 0),
+              parts: rest,
+            },
+            world,
+          ) by {
+          value_starts(
+            parts: rest,
+            constant: 0
+              + head.coefficient * (world.integers.get(head.variable) or 0),
+            world,
+          )
+          arithmetic
+        }
+        == constant
+          + value_in(
+            form: Linear { constant: 0, parts: [head] + rest },
+            world,
+          ) by {
+          value_step(constant: 0, head, rest, world)
+          arithmetic
+        }
+      },
+    }
+  }
+
+/// The parts of a form, each scaled, have the value scaled.
+law scaled_parts_scale(parts: []Part, times: Int, world: World)
+  holds value_in(
+    form: Linear {
+      constant: 0,
+      parts: [Part {
+        variable: part.variable,
+        coefficient: part.coefficient * times,
+      } for part in parts],
+    },
+    world,
+  )
+    == times * value_in(form: Linear { constant: 0, parts }, world)
+  by {
+    match parts {
+      [] => arithmetic,
+      [head, ..rest] => calc {
+        value_in(
+          form: Linear {
+            constant: 0,
+            parts: [Part {
+              variable: part.variable,
+              coefficient: part.coefficient * times,
+            } for part in [head] + rest],
+          },
+          world,
+        )
+        == value_in(
+          form: Linear {
+            constant: 0
+              + head.coefficient
+                * times
+                * (world.integers.get(head.variable) or 0),
+            parts: [Part {
+              variable: part.variable,
+              coefficient: part.coefficient * times,
+            } for part in rest],
+          },
+          world,
+        ) by simplify
+        == 0
+          + head.coefficient * times * (world.integers.get(head.variable) or 0)
+          + value_in(
+            form: Linear {
+              constant: 0,
+              parts: [Part {
+                variable: part.variable,
+                coefficient: part.coefficient * times,
+              } for part in rest],
+            },
+            world,
+          ) by value_starts(
+          parts: [Part {
+            variable: part.variable,
+            coefficient: part.coefficient * times,
+          } for part in rest],
+          constant: 0
+            + head.coefficient
+              * times
+              * (world.integers.get(head.variable) or 0),
+          world,
+        )
+        == head.coefficient * times * (world.integers.get(head.variable) or 0)
+          + times
+            * value_in(form: Linear { constant: 0, parts: rest }, world) by {
+          scaled_parts_scale(parts: rest, times, world)
+          arithmetic
+        }
+        == times
+          * value_in(
+            form: Linear {
+              constant: 0
+                + head.coefficient * (world.integers.get(head.variable) or 0),
+              parts: rest,
+            },
+            world,
+          ) by {
+          simplify by value_starts(
+            parts: rest,
+            constant: 0
+              + head.coefficient * (world.integers.get(head.variable) or 0),
+            world,
+          )
+          arithmetic
+        }
+        == times
+          * value_in(
+            form: Linear { constant: 0, parts: [head] + rest },
+            world,
+          ) by simplify by value_step(constant: 0, head, rest, world)
+      },
+    }
+  }
+
 /// Taking a fact in keeps every world where the fact holds.
 law with_fact_keeps_worlds(known: Known, fact: Formula, world: World)
   requires agrees(known, world) && holds_in(formula: fact, world) == Some(true)
