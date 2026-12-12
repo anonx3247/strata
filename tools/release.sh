@@ -6,7 +6,8 @@
 #                              (STRATA_HOME, STRATA_Z3, STRATA_OPT, STRATA_LD,
 #                              STRATA_SYSROOT naming what is below), unless set
 #   strata/lib/strata/
-#     strata                   the compiler (target/strata)
+#     strata                   the compiler (target/strata), which loads
+#                              llvm/lib's libLLVM
 #     VERSION                  its version (`strata --version`)
 #     core/ std/               core's and std's module files
 #     runtime/                 the C runtime's source, and it compiled for
@@ -53,8 +54,15 @@ fi
 VERSION=$("$COMPILER" --version | sed -n 's/^strata //p')
 [ -n "$VERSION" ] || { echo "release: $COMPILER --version says no version" >&2; exit 1; }
 cp "$COMPILER" "$HOME_DIR/strata"
-strip -x "$HOME_DIR/strata" 2>/dev/null && codesign -f -s - "$HOME_DIR/strata" 2>/dev/null || true
-if otool -L "$HOME_DIR/strata" | tail -n +2 | grep -v -E '^\s*/usr/lib/|^\s*/System/' >&2; then
+strip -x "$HOME_DIR/strata" 2>/dev/null || true
+# the compiler runs LLVM in process: it loads the libLLVM shipped in llvm/lib
+# (copied below with the libraries it loads), through @rpath
+for library in $(otool -L "$HOME_DIR/strata" | tail -n +2 | awk '{print $1}' | grep '/libLLVM[.0-9]*dylib$'); do
+  install_name_tool -change "$library" "@rpath/$(basename "$library")" "$HOME_DIR/strata"
+done
+install_name_tool -add_rpath @loader_path/llvm/lib "$HOME_DIR/strata"
+codesign -f -s - "$HOME_DIR/strata" 2>/dev/null || true
+if otool -L "$HOME_DIR/strata" | tail -n +2 | grep -v -E '^\s*/usr/lib/|^\s*/System/|^\s*@rpath/libLLVM[.0-9]*dylib ' >&2; then
   echo "release: the compiler links libraries a Mac doesn't have (above)" >&2
   exit 1
 fi
@@ -97,6 +105,7 @@ while [ "$added" = 1 ]; do
     done
   done
 done
+[ -e "$HOME_DIR/llvm/lib/$(basename "$(readlink -f "$LLVM/lib/libLLVM.dylib")")" ] || { echo "release: the compiler's libLLVM is not shipped" >&2; exit 1; }
 # each loads the others by @rpath: the tools from ../lib, the libraries from
 # their own folder; Homebrew's paths and rpaths removed
 for file in "$HOME_DIR"/llvm/bin/opt "$HOME_DIR"/llvm/bin/llc "$HOME_DIR"/llvm/bin/llvm-link "$HOME_DIR"/llvm/bin/lld "$HOME_DIR"/llvm/lib/*.dylib; do

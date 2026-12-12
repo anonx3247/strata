@@ -1,0 +1,366 @@
+//! LLVM run inside the compiler through its C API, linked in statically: a module's IR text through the passes `opt` runs and compiled to an object as `llc` does, with no process and no file but the object.
+//! The calls run on the calling task's stack (SPEC.md 9.10, 8 MiB), as `opt` and `llc` run on a main thread's: not `blocking`, whose helper threads have the system's 512 KiB, which LLVM's recursive analyses overflow. Each part is a task of its own on a carrier of its own.
+
+extern c "LLVMInitializeAArch64TargetInfo" fn initialize_target_info()
+
+extern c "LLVMInitializeAArch64Target" fn initialize_target()
+
+extern c "LLVMInitializeAArch64TargetMC" fn initialize_target_machine_code()
+
+extern c "LLVMInitializeAArch64AsmPrinter" fn initialize_assembly_printer()
+
+extern c "LLVMCreateMessage" fn created_message(_text: CString) -> Ptr
+
+extern c "LLVMParseCommandLineOptions" fn parse_command_line_options(
+  count: s32,
+  arguments: [..]Ptr,
+  overview: CString,
+)
+  requires Int(count) == Int(arguments.len())
+
+extern c "LLVMDisposeMessage" fn dispose_message(_message: Ptr)
+
+extern c "LLVMContextCreate" fn context_create() -> Ptr
+
+extern c "LLVMContextDispose" fn context_dispose(_context: Ptr)
+
+extern c "LLVMCreateMemoryBufferWithMemoryRangeCopy" fn memory_buffer_copy(
+  text: String,
+  length: usize,
+  name: CString,
+) -> Ptr
+  requires length == text.byte_len()
+
+extern c "LLVMCreateMemoryBufferWithContentsOfFile" fn memory_buffer_of_file(
+  path: CString,
+  mut buffer, message: Ptr,
+) -> s32
+
+extern c "LLVMParseIRInContext" fn parse_ir(
+  context, buffer: Ptr,
+  mut module, message: Ptr,
+) -> s32
+
+extern c "LLVMParseBitcodeInContext2" fn parse_bitcode(
+  context, buffer: Ptr,
+  mut module: Ptr,
+) -> s32
+
+extern c "LLVMDisposeMemoryBuffer" fn dispose_memory_buffer(_buffer: Ptr)
+
+extern c "LLVMLinkModules2" fn link_modules(into, from: Ptr) -> s32
+
+extern c "LLVMDisposeModule" fn dispose_module(_module: Ptr)
+
+extern c "LLVMCreatePassBuilderOptions" fn create_pass_builder_options() -> Ptr
+
+extern c "LLVMDisposePassBuilderOptions" fn dispose_pass_builder_options(
+  _options: Ptr,
+)
+
+extern c "LLVMRunPasses" fn run_passes(
+  module: Ptr,
+  passes: CString,
+  machine, options: Ptr,
+) -> Ptr
+
+extern c "LLVMGetErrorMessage" fn error_message(_error: Ptr) -> Ptr
+
+extern c "LLVMDisposeErrorMessage" fn dispose_error_message(_message: Ptr)
+
+extern c "LLVMGetDefaultTargetTriple" fn default_target_triple() -> Ptr
+
+extern c "LLVMGetTargetFromTriple" fn target_from_triple(
+  triple: CString,
+  mut target, message: Ptr,
+) -> s32
+
+extern c "LLVMCreateTargetMachine" fn create_target_machine(
+  target: Ptr,
+  triple, processor, features: CString,
+  level, relocation, code_model: s32,
+) -> Ptr
+
+extern c "LLVMSetTargetMachineFastISel" fn set_fast_instruction_selection(
+  machine: Ptr,
+  enabled: s32,
+)
+
+extern c "LLVMSetTargetMachineGlobalISel" fn set_global_instruction_selection(
+  machine: Ptr,
+  enabled: s32,
+)
+
+extern c "LLVMDisposeTargetMachine" fn dispose_target_machine(_machine: Ptr)
+
+extern c "LLVMCreateTargetDataLayout" fn create_data_layout(
+  _machine: Ptr,
+) -> Ptr
+
+extern c "LLVMSetModuleDataLayout" fn set_data_layout(module, layout: Ptr)
+
+extern c "LLVMDisposeTargetData" fn dispose_target_data(_layout: Ptr)
+
+extern c "LLVMSetTarget" fn set_triple(module: Ptr, triple: CString)
+
+extern c "LLVMGetFirstFunction" fn first_function(_module: Ptr) -> Ptr
+
+extern c "LLVMGetNextFunction" fn next_function(_function: Ptr) -> Ptr
+
+extern c "LLVMIsDeclaration" fn is_declaration(_global: Ptr) -> s32
+
+extern c "LLVMCreateStringAttribute" fn string_attribute(
+  context: Ptr,
+  key: CString,
+  key_length: u32,
+  value: CString,
+  value_length: u32,
+) -> Ptr
+
+extern c "LLVMGetStringAttributeAtIndex" fn string_attribute_at(
+  function: Ptr,
+  index: s32,
+  key: CString,
+  key_length: u32,
+) -> Ptr
+
+extern c "LLVMAddAttributeAtIndex" fn add_attribute(
+  function: Ptr,
+  index: s32,
+  attribute: Ptr,
+)
+
+extern c "LLVMTargetMachineEmitToFile" fn emit_to_file(
+  machine, module: Ptr,
+  path: CString,
+  kind: s32,
+  mut message: Ptr,
+) -> s32
+
+/// LLVM's targets and its options as `opt` is given them (`-inline-threshold`), set once per process, before any `object_in_process`.
+pub fn prepare_in_process(inline_limit: Int) {
+  initialize_target_info()
+  initialize_target()
+  initialize_target_machine_code()
+  initialize_assembly_printer()
+  arguments := [
+    created_message("strata"),
+    created_message(f"-inline-threshold={inline_limit}"),
+  ]
+  parse_command_line_options(
+    count: 2,
+    arguments: arguments.to_array(),
+    overview: "",
+  )
+  for argument in arguments {
+    dispose_message(argument)
+  }
+}
+
+/// How `llc` is told to compile: its `-O` level and whether it selects instructions the fast way (`-fast-isel -global-isel=0`).
+pub type CodeGeneration = { pub level: s32, pub fast_selection: Bool }
+
+/// The text of a C message LLVM made, then given back to it; "" for `NULL`.
+fn taken_message(_message: Ptr) -> String {
+  if _message == null_pointer() {
+    return ""
+  }
+  text := c_string_result(_message) except ""
+  dispose_message(_message)
+  text
+}
+
+/// The text of an `LLVMErrorRef`, which it consumes; "" for none.
+fn taken_error(_error: Ptr) -> String {
+  if _error == null_pointer() {
+    return ""
+  }
+  message := error_message(_error)
+  text := c_string_result(message) except ""
+  dispose_error_message(message)
+  text
+}
+
+/// The module of the IR `text` in `context`, or what LLVM says is wrong with it.
+fn parsed_module(context: Ptr, text, name: String) -> Ptr ! String {
+  buffer := memory_buffer_copy(text, length: text.byte_len(), name)
+  mut module := null_pointer()
+  mut message := null_pointer()
+  if parse_ir(context, buffer, mut module, mut message) != 0 {
+    return name + ": " + taken_message(message)
+  }
+  module
+}
+
+/// The module of the bitcode file at `path` in `context`, or what is wrong.
+fn bitcode_module(context: Ptr, path: String) -> Ptr ! String {
+  mut buffer := null_pointer()
+  mut message := null_pointer()
+  if memory_buffer_of_file(path, mut buffer, mut message) != 0 {
+    return path + ": " + taken_message(message)
+  }
+  mut module := null_pointer()
+  failed := parse_bitcode(context, buffer, mut module)
+  dispose_memory_buffer(buffer)
+  if failed != 0 {
+    return path + ": not LLVM bitcode"
+  }
+  module
+}
+
+/// `module` through the pass pipeline `passes`, as `opt -disable-verify` runs it on a module with no target; a problem, or "".
+fn passed(module: Ptr, passes: String) -> String {
+  options := create_pass_builder_options()
+  problem := taken_error(
+    run_passes(module, passes, machine: null_pointer(), options),
+  )
+  dispose_pass_builder_options(options)
+  if problem == "" {
+    ""
+  } else {
+    "passes: " + problem
+  }
+}
+
+/// `module` compiled to the object file `object_path` as `llc` compiles a module with no triple: for the default target, position-independent code, every frame pointer kept that the IR leaves to `llc` (`keep_frame_pointers`), at `generation`; a problem, or "".
+fn emitted(
+  context, module: Ptr,
+  object_path: String,
+  generation: CodeGeneration,
+) -> String {
+  triple := taken_message(default_target_triple())
+  mut target := null_pointer()
+  mut message := null_pointer()
+  if target_from_triple(triple, mut target, mut message) != 0 {
+    return triple + ": " + taken_message(message)
+  }
+  machine := create_target_machine(
+    target,
+    triple,
+    processor: "",
+    features: "",
+    level: generation.level,
+    relocation: 2,
+    code_model: 0,
+  )
+  if generation.fast_selection {
+    set_fast_instruction_selection(machine, enabled: 1)
+    set_global_instruction_selection(machine, enabled: 0)
+  }
+  set_triple(module, triple)
+  layout := create_data_layout(machine)
+  set_data_layout(module, layout)
+  dispose_target_data(layout)
+  keep_frame_pointers(context, module)
+  message = null_pointer()
+  failed := emit_to_file(
+    machine,
+    module,
+    path: object_path,
+    kind: 1,
+    mut message,
+  )
+  dispose_target_machine(machine)
+  if failed != 0 {
+    object_path + ": " + taken_message(message)
+  } else {
+    ""
+  }
+}
+
+/// Sets `"frame-pointer"="all"` on every function `module` defines that says nothing of its frame pointer, as `llc --frame-pointer=all` does.
+fn keep_frame_pointers(context, module: Ptr) {
+  key := "frame-pointer"
+  value := "all"
+  mut function := first_function(module)
+  while function != null_pointer() {
+    if is_declaration(function) == 0
+      && string_attribute_at(function, index: -1, key, key_length: 13)
+        == null_pointer() {
+      add_attribute(
+        function,
+        index: -1,
+        attribute: string_attribute(
+          context,
+          key,
+          key_length: 13,
+          value,
+          value_length: 3,
+        ),
+      )
+    }
+    function = next_function(function)
+  }
+}
+
+/// The IR `text` (named `name` in messages) through `passes` and compiled to the object `object_path` at `generation`, in a context of its own; a problem, or "".
+pub fn object_in_process(
+  text, name, object_path, passes: String,
+  generation: CodeGeneration,
+) -> String {
+  context := context_create()
+  problem := match parsed_module(context, text, name) {
+    Ok(module) => {
+      found := passed(module, passes)
+      made := if found == "" {
+        emitted(context, module, object_path, generation)
+      } else {
+        found
+      }
+      dispose_module(module)
+      made
+    },
+    Err(found) => found,
+  }
+  context_dispose(context)
+  problem
+}
+
+/// The IR `texts` and then the bitcode file `bitcode_path` linked into one module, the first text's (as `llvm-link` joins its files in order), through `passes`, compiled to `object_path` at `generation`; a problem, or "".
+pub fn whole_object_in_process(
+  texts: []String,
+  bitcode_path, object_path, passes: String,
+  generation: CodeGeneration,
+) -> String {
+  context := context_create()
+  mut whole := null_pointer()
+  mut found := ""
+  mut at := 0
+  for text in texts {
+    match parsed_module(context, text, name: f"part {at}") {
+      Ok(module) => if at == 0 {
+        whole = module
+      } else if link_modules(into: whole, from: module) != 0 {
+        found = "llvm-link: the modules don't link"
+      },
+      Err(problem) => {
+        found = problem
+      },
+    }
+    if found != "" {
+      break
+    }
+    at += 1
+  }
+  if found == "" {
+    match bitcode_module(context, path: bitcode_path) {
+      Ok(runtime) => if link_modules(into: whole, from: runtime) != 0 {
+        found = "llvm-link: the runtime doesn't link"
+      },
+      Err(problem) => {
+        found = problem
+      },
+    }
+  }
+  if found == "" {
+    found = passed(module: whole, passes)
+  }
+  if found == "" {
+    found = emitted(context, module: whole, object_path, generation)
+  }
+  if whole != null_pointer() {
+    dispose_module(whole)
+  }
+  context_dispose(context)
+  found
+}
