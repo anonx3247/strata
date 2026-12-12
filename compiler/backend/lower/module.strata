@@ -4656,12 +4656,10 @@ fn impl_applies(
 fn derived_kind_fits(l: Lowering, candidate: ImplEntry, deriving: Id) -> Bool {
   sum_bound := core_key(index: l.index, module: "types", name: "Sum")
   over_sums := match candidate.home.top.form {
-    Impl { type_parameters, .. } => type_parameters.any(
-      parameter -> parameter.bounds.any(bound -> match bound.form {
-        Global { key } => Some(key) == sum_bound,
-        _ => false,
-      }),
-    ),
+    Impl { type_parameters, .. } => type_parameters.any(parameter -> parameter.bounds.any(bound -> match bound.form {
+      Global { key } => Some(key) == sum_bound,
+      _ => false,
+    })),
     _ => false,
   }
   is_sum := match entry_of(index: l.index, key: deriving) {
@@ -6183,7 +6181,7 @@ fn built_record_fields(
               source: l.source,
               type_: payload,
             ) {
-              Some(fields) => Some((fields, tag)),
+              Some(fields) => (fields, tag),
               None => None,
             },
             _ => return None,
@@ -6195,7 +6193,7 @@ fn built_record_fields(
           source: l.source,
           type_: record,
         ) {
-          Some(fields) => Some((fields, tag)),
+          Some(fields) => (fields, tag),
           None => None,
         },
         _ => return None,
@@ -6205,7 +6203,7 @@ fn built_record_fields(
     None => (),
   }
   match record_fields(index: l.index, source: l.source, type_: record) {
-    Some(fields) => Some((fields, 0)),
+    Some(fields) => (fields, 0),
     None => None,
   }
 }
@@ -6241,7 +6239,10 @@ fn lower_record_comprehension(
   }
   record := concrete(l, type_: expression.type_)
   (fields, tag) := built_record_fields(l, record) or {
-    report(mut l, message: "a field comprehension builds a type that is not a record")
+    report(
+      mut l,
+      message: "a field comprehension builds a type that is not a record",
+    )
     l.next = value_start + size(ExpressionNode(value))
     return constant(b: mut f.builder, value: 0)
   }
@@ -6296,8 +6297,7 @@ fn lower_record_comprehension(
 fn lower_member_construct(
   mut l: Lowering,
   mut f: Frame,
-  expression: Expression,
-  member: Expression,
+  expression, member: Expression,
   payload: Expression?,
 ) -> ValueIndex {
   member_node := l.next
@@ -6312,12 +6312,7 @@ fn lower_member_construct(
     return constant(b: mut f.builder, value: 0)
   }
   match (entry_of(index: l.index, key), payload) {
-    (Some(AtomEntry { tag }), None) => atom_of(
-      mut l,
-      mut f,
-      tag,
-      type_: Some(named),
-    ),
+    (Some(AtomEntry { tag }), None) => atom_of(mut l, mut f, tag, type_: named),
     (Some(MemberEntry { tag, .. }), Some(given)) => {
       inner := payload_type(index: l.index, type_: named, key) or unknown_type()
       saved_bindings := l.bindings
@@ -9042,7 +9037,10 @@ fn with_self_type(declared, target: Expression) -> Expression {
       type_: declared.type_,
       form: TypeApplication {
         generic,
-        arguments: [with_self_type(declared: argument, target) for argument in arguments],
+        arguments: [with_self_type(
+          declared: argument,
+          target,
+        ) for argument in arguments],
       },
     },
     _ => declared,

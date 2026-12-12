@@ -920,7 +920,7 @@ fn expression_children(_expression: Expression) -> []Node {
     Construct { value, .. } => [ExpressionNode(value)],
     RecordLiteral { base, fields } => optional_node(base) + all_held(fields),
     RecordComprehension { generator, value } => generator_nodes(
-      generator: Some(generator),
+      generator: generator,
     )
       + [ExpressionNode(value)],
     MemberConstruct { member, payload } => [ExpressionNode(member)]

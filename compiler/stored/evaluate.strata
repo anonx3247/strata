@@ -1699,12 +1699,14 @@ fn core_list_method(
       _ => pair,
     }
     mut pairs: []Value = []
-    mut place: Int = 0
+    mut place := 0
     for item in items {
       mut pairs.push(
         Value {
           type_: pair,
-          form: TupleValue([Value { type_: place_type, form: IntegerValue(place) }, item]),
+          form: TupleValue(
+            [Value { type_: place_type, form: IntegerValue(place) }, item],
+          ),
         },
       )
       place += 1
@@ -2295,9 +2297,12 @@ fn made_type_read(
     "parameters" => core_list(e, element: "Type", values: []),
     "fields" => fields,
     "members" => members_of_type(e, value),
-    "kind" => kind_of_type(e, value, fields, origin: DeclaredType) except reason {
-      return Stopped(reason)
-    },
+    "kind" => kind_of_type(
+      e,
+      value,
+      fields,
+      origin: DeclaredType,
+    ) except reason { return Stopped(reason) },
     other => return Stopped(NotYet { what: f"the read `{other}` of a type" }),
   }
   Gave(given)
@@ -2374,7 +2379,11 @@ fn kind_of_type(
   kind_type := core_type(e, name: "Kind")!
   match origin {
     AtomMember => return core_atom_of_kind(e, kind_type, name: "AtomKind"),
-    WrapperMember => return core_atom_of_kind(e, kind_type, name: "WrapperKind"),
+    WrapperMember => return core_atom_of_kind(
+      e,
+      kind_type,
+      name: "WrapperKind",
+    ),
     CoreType => return core_atom_of_kind(e, kind_type, name: "BuiltinKind"),
     DeclaredType => {},
   }
@@ -2419,7 +2428,7 @@ fn core_atom_of_kind(
 }
 
 /// A read of a type core declares (SPEC.md 12): its name, with no parameters, fields or members, and `BuiltinKind`.
-fn core_type_read(e: Evaluation, key: Id, field: Id) -> Flow {
+fn core_type_read(e: Evaluation, key, field: Id) -> Flow {
   empty := Expression { type_: None, form: Tuple { elements: [] } }
   given := match declared_name_of(e, key: field) {
     "name" => core_text(e, text_: declared_name_of(e, key)),

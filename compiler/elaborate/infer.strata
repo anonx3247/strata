@@ -5954,17 +5954,15 @@ fn known_type_parameter(
   for generic in state.generics {
     if generic.binder == binder && generic.value_type is None {
       found = Some(index)
-      mut changed.push(
-        GenericBinder {
-          ...generic,
-          bounds: if generic.bounds.len() == 0 {
-            bounds
-          } else {
-            generic.bounds
-          },
-          member_of: generic.member_of or member_of,
+      mut changed.push(GenericBinder {
+        ...generic,
+        bounds: if generic.bounds.len() == 0 {
+          bounds
+        } else {
+          generic.bounds
         },
-      )
+        member_of: generic.member_of or member_of,
+      })
     } else {
       mut changed.push(generic)
     }
@@ -6002,7 +6000,7 @@ fn member_expected(
     TypeGeneric { index } => match state.generics.get(index) {
       Some(generic) => if generic.binder == binding.binder
         && generic.value_type is None {
-        Some(TypeGeneric { index })
+        TypeGeneric { index }
       } else {
         None
       },
@@ -6022,7 +6020,7 @@ fn member_construct(
 ) -> Typed {
   member := local_value(mut state, position, binding)
   member_node := state.next_node - 1
-  payload: Expression? = if arguments.len() == 0 {
+  payload := if arguments.len() == 0 {
     None
   } else if arguments.len() == 1 {
     payload_type := known_type_parameter(
@@ -6078,7 +6076,7 @@ fn record_comprehension(
       message: "a record built from a list of fields has that one field comprehension and nothing else",
     )
   }
-  own: Type = match written_name.form {
+  own := match written_name.form {
     WrittenName { name } => match find_local(state, name) {
       Some(binding) => member_expected(state, binding, expected) or {
         return refuse(
@@ -6096,9 +6094,7 @@ fn record_comprehension(
           }
           index += 1
         }
-        found or {
-          annotation_type(mut state, written: written_name)
-        }
+        found or annotation_type(mut state, written: written_name)
       },
     },
     _ => annotation_type(mut state, written: written_name),
@@ -6120,7 +6116,7 @@ fn record_comprehension(
           )
         }
         stored_generator := arm_generator(mut state, generator)
-        field_type: Type = match find_local(state, name: bound_name) {
+        field_type := match find_local(state, name: bound_name) {
           Some(binding) => known_type_parameter(
             mut state,
             binder: binding.binder,
@@ -6750,7 +6746,10 @@ fn chosen_by_expected(
   if info.has_self {
     return None
   }
-  subject := match (top(state, declared: wanted), top(state, declared: info.result)) {
+  subject := match (
+    top(state, declared: wanted),
+    top(state, declared: info.result),
+  ) {
     (TypeNamed { key, arguments: wanted_arguments }, TypeNamed { key: declared_key, .. }) => if key
       == state.core.result
       && declared_key == state.core.result {
@@ -6760,7 +6759,7 @@ fn chosen_by_expected(
     },
     _ => top(state, declared: wanted),
   }
-  if (subject is TypeVariable { .. }) {
+  if subject is (TypeVariable { .. }) {
     return None
   }
   choices := methods_of(mut state, receiver: subject, name, only: contract_)
@@ -6776,7 +6775,7 @@ fn chosen_by_expected(
       call_mark,
       arguments,
     )
-    return Some(called)
+    return called
   }
   None
 }
@@ -9358,7 +9357,7 @@ fn matching(
       Some(generator) => Some(arm_generator(mut state, generator)),
       None => None,
     }
-    generator_names: []String = match arm.generator {
+    generator_names := match arm.generator {
       Some(generator) => generator_bindings(pattern: generator.pattern),
       None => [],
     }
@@ -9455,7 +9454,11 @@ fn matching(
       },
     }
     arm_expected := match stored_generator {
-      Some(_) => generated_member_expected(mut state, arm_mark, wanted: expected),
+      Some(_) => generated_member_expected(
+        mut state,
+        arm_mark,
+        wanted: expected,
+      ),
       None => expected,
     }
     body := infer(mut state, written: arm.body, expected: arm_expected)
@@ -9567,12 +9570,10 @@ fn raised_hint(mut state: State, arms: []WrittenArm, expected: Type?) -> Type? {
   match top(state, declared: wanted) {
     TypeGeneric { index } => match state.generics.get(index) {
       Some(generic) => if generic.value_type is None {
-        Some(
-          TypeNamed {
-            key: state.core.result,
-            arguments: [wanted] + fresh_types(mut state, count: 1),
-          },
-        )
+        TypeNamed {
+          key: state.core.result,
+          arguments: [wanted] + fresh_types(mut state, count: 1),
+        }
       } else {
         None
       },
@@ -9603,7 +9604,8 @@ fn generated_member_expected(
     return wanted
   }
   if match top(state, declared: sum) {
-    TypeNamed { key, .. } => key == state.core.result || key == state.core.option,
+    TypeNamed { key, .. } => key == state.core.result
+      || key == state.core.option,
     _ => false,
   } {
     return wanted
@@ -9617,13 +9619,11 @@ fn generated_member_expected(
     index += 1
   }
   match member {
-    Some(binding) => Some(
-      known_type_parameter(
-        mut state,
-        binder: binding.binder,
-        name: binding.name,
-        member_of: Some(sum),
-      ),
+    Some(binding) => known_type_parameter(
+      mut state,
+      binder: binding.binder,
+      name: binding.name,
+      member_of: sum,
     ),
     None => wanted,
   }
@@ -9636,7 +9636,7 @@ fn generator_bindings(pattern: WrittenPattern) -> []String {
     WrittenTuplePattern { elements } => {
       mut names: []String = []
       for element in elements {
-        names = names + generator_bindings(pattern: element)
+        names += generator_bindings(pattern: element)
       }
       names
     },

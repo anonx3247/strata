@@ -760,14 +760,16 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
             written_member,
             listed(
               opening: "(",
-              items: [expression(
-                site,
-                part: placed(
-                  written: given,
-                  start: part.start + expression_size(member),
+              items: [
+                expression(
+                  site,
+                  part: placed(
+                    written: given,
+                    start: part.start + expression_size(member),
+                  ),
+                  place: Place { ...inside(place), argument: true },
                 ),
-                place: Place { ...inside(place), argument: true },
-              )],
+              ],
               closing: ")",
             ),
           ],
@@ -1967,7 +1969,12 @@ fn member_form(
     },
     Atom { id } => mut parts.push(Words(name_of_id(site, id))),
     _ => mut parts.push(
-      type_operand(site, part, place: Place { ...place, in_type: false }, limit: 2),
+      type_operand(
+        site,
+        part,
+        place: Place { ...place, in_type: false },
+        limit: 2,
+      ),
     ),
   }
   Sequence(parts)
@@ -4688,11 +4695,11 @@ fn of_known_member(site: Site, value: Expression) -> Bool {
         false
       } else {
         match local_name(site, index: binder) {
-        Some(name) => name.byte_len() > 0
-          && name.byte_at(0) >= 97
-          && name.byte_at(0) <= 122,
-        None => false,
-      }
+          Some(name) => name.byte_len() > 0
+            && name.byte_at(0) >= 97
+            && name.byte_at(0) <= 122,
+          None => false,
+        }
       },
       _ => false,
     },

@@ -663,7 +663,9 @@ fn function_name(
             }
           } else if signature.method && !takes_self(signature) {
             match signature.owner {
-              Some(contract_name) => return contract_name + "." + signature.name,
+              Some(contract_name) => return contract_name
+                + "."
+                + signature.name,
               None => (),
             }
           },
