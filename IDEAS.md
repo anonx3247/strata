@@ -662,3 +662,6 @@ A one-off runner, written in Strata against the compiler's libraries, that reads
 ## A pipeline per module (user, 2026-12-10)
 
 Each module goes through every stage (parse, elaborate, lower, count, LLVM text) as soon as the modules it imports are ready, the import graph read from the `use` lines; generics are instantiated when a module asks for them. Steps toward it: modules parsed apart (done), each module numbering its own ids (done), `Key` as `Id { module_id: u32, id: u32 }` in one word (done), then elaboration spread over the modules once task results are moved rather than copied back.
+
+## Building a value generically (user, 2026-12-12)
+A generic impl can read any record's fields (`f.get(self)`) and match any sum's members, but can't build a `T` from field values. Adding that (a `T.make(fields)`, or per member for sums) would let one generic impl, over the tree's types or any `T: Record` / `T: Sum`, encode and decode values: a binary codec for the tree, JSON, TOML, the ORM. Preferred as a plain generic impl over the members, not a `derive`.
