@@ -1,0 +1,8 @@
+3 4
+empty
+square 7
+circle 1 2 3
+some 9
+none
+unknown tag
+round trip: circle -1 5 8

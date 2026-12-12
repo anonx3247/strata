@@ -236,6 +236,10 @@ pub type ExpressionForm =
   | Lambda { pub parameters: []Parameter, pub body: Expression }
   | Construct { pub named: Id, pub value: Expression }
   | RecordLiteral { pub base: Expression?, pub fields: []FieldValue }
+  /// `{ f: value for f in list }`, a record of its type built from a list of `Field`s known while compiling: one field per item, `value` compiled once for each (SPEC.md 6.6).
+  | RecordComprehension { pub generator: ArmGenerator, pub value: Expression }
+  /// A member known while compiling used as its constructor (SPEC.md 6.6): `m` for an atom, `m(payload)` for a wrapper; `member` is the `Type` value naming it.
+  | MemberConstruct { pub member: Expression, pub payload: Expression? }
   | Tuple { pub elements: []Expression }
   | ListLiteral { pub elements: []Expression }
   | FieldAccess { pub record: Expression, pub field: Id }

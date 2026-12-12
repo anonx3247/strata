@@ -1688,6 +1688,29 @@ fn core_list_method(
       )
     }
   }
+  if method == "enumerate" {
+    listed := expression.type_ or receiver.type_
+    pair := match listed.form {
+      TypeApplication { arguments: elements, .. } => elements.get(0) or listed,
+      _ => listed,
+    }
+    place_type := match pair.form {
+      TupleType { elements } => elements.get(0) or pair,
+      _ => pair,
+    }
+    mut pairs: []Value = []
+    mut place: Int = 0
+    for item in items {
+      mut pairs.push(
+        Value {
+          type_: pair,
+          form: TupleValue([Value { type_: place_type, form: IntegerValue(place) }, item]),
+        },
+      )
+      place += 1
+    }
+    return Gave(Value { type_: listed, form: ListValue(pairs) })
+  }
   if method == "len" {
     Gave(Value { type_: receiver.type_, form: IntegerValue(Int(items.len())) })
   } else if method == "is_empty" {
@@ -2143,16 +2166,22 @@ fn type_read(e: Evaluation, read: Expression, field: Id) -> Flow {
   }
   key := match read.form {
     Global { key } => key,
-    TypeApplication { generic, arguments } => return made_type_read(
-      e,
-      generic,
-      arguments,
-      field,
-    ),
+    TypeApplication { generic, arguments } => match head_key(generic) {
+      Some(head) => if key_module(index: e.index, key: head).package == "core" {
+        return core_type_read(e, key: head, field)
+      } else {
+        return made_type_read(e, generic, arguments, field)
+      },
+      None => return made_type_read(e, generic, arguments, field),
+    },
     _ => return Stopped(
       NotYet { what: "a read of a type applied to arguments" },
     ),
   }
+  if key_module(index: e.index, key).package == "core" {
+    return core_type_read(e, key, field)
+  }
+  mut origin := DeclaredType
   value := match entry_of(index: e.index, key) {
     Some(entry) => match entry {
       TypeEntry { module, definition, .. } => match definition.form {
@@ -2163,7 +2192,14 @@ fn type_read(e: Evaluation, read: Expression, field: Id) -> Flow {
       },
       MemberEntry { inner, .. } => match inner.form {
         RecordType { .. } => inner,
-        _ => Expression { type_: None, form: Tuple { elements: [] } },
+        _ => {
+          origin = WrapperMember
+          Expression { type_: None, form: Tuple { elements: [] } }
+        },
+      },
+      AtomEntry { .. } => {
+        origin = AtomMember
+        Expression { type_: None, form: Tuple { elements: [] } }
       },
       _ => Expression { type_: None, form: Tuple { elements: [] } },
     },
@@ -2178,17 +2214,10 @@ fn type_read(e: Evaluation, read: Expression, field: Id) -> Flow {
     "name" => core_text(e, text_: declared_name_of(e, key)),
     "parameters" => core_list(e, element: "Type", values: []),
     "fields" => fields,
-    "members" => members_of_type(
-      e,
-      module: key_module(index: e.index, key),
-      value,
-    ),
-    "kind" => kind_of_type(
-      e,
-      module: key_module(index: e.index, key),
-      value,
-      fields,
-    ) except reason { return Stopped(reason) },
+    "members" => members_of_type(e, value),
+    "kind" => kind_of_type(e, value, fields, origin) except reason {
+      return Stopped(reason)
+    },
     other => return Stopped(NotYet { what: f"the read `{other}` of a type" }),
   }
   Gave(given)
@@ -2265,17 +2294,10 @@ fn made_type_read(
     "name" => core_text(e, text_: declared_name_of(e, key: function)),
     "parameters" => core_list(e, element: "Type", values: []),
     "fields" => fields,
-    "members" => members_of_type(
-      e,
-      module: key_module(index: e.index, key: function),
-      value,
-    ),
-    "kind" => kind_of_type(
-      e,
-      module: key_module(index: e.index, key: function),
-      value,
-      fields,
-    ) except reason { return Stopped(reason) },
+    "members" => members_of_type(e, value),
+    "kind" => kind_of_type(e, value, fields, origin: DeclaredType) except reason {
+      return Stopped(reason)
+    },
     other => return Stopped(NotYet { what: f"the read `{other}` of a type" }),
   }
   Gave(given)
@@ -2315,13 +2337,8 @@ fn fields_of_type(
   core_list(e, element: "Field", values)
 }
 
-/// The `Kind` of a type's definition: `RecordKind` with its fields, `SumKind` with its members, or `BuiltinKind`.
 /// A sum's members as `Type` values, in the order it declares them: none for another kind.
-fn members_of_type(
-  e: Evaluation,
-  module: ModulePath,
-  value: Expression,
-) -> Value {
+fn members_of_type(e: Evaluation, value: Expression) -> Value {
   mut values: []Value = []
   match value.form {
     SumType { members } => {
@@ -2347,13 +2364,20 @@ fn members_of_type(
   core_list(e, element: "Type", values)
 }
 
+/// The `Kind` of a type read on a type value (SPEC.md 12): its origin's, else `RecordKind` with its fields or `SumKind` with its members.
 fn kind_of_type(
   e: Evaluation,
-  module: ModulePath,
   value: Expression,
   fields: Value,
+  origin: ReadType,
 ) -> Value ! Unevaluated {
   kind_type := core_type(e, name: "Kind")!
+  match origin {
+    AtomMember => return core_atom_of_kind(e, kind_type, name: "AtomKind"),
+    WrapperMember => return core_atom_of_kind(e, kind_type, name: "WrapperKind"),
+    CoreType => return core_atom_of_kind(e, kind_type, name: "BuiltinKind"),
+    DeclaredType => {},
+  }
   match value.form {
     RecordType { .. } => core_member(
       e,
@@ -2361,36 +2385,56 @@ fn kind_of_type(
       member: "RecordKind",
       payload: fields,
     ),
-    SumType { members } => {
-      mut values: []Value = []
-      for member in members {
-        named := match member.form {
-          Named { id, .. } => Expression {
-            type_: type_of_types(e),
-            form: Global { key: id },
-          },
-          Atom { id } => Expression {
-            type_: type_of_types(e),
-            form: Global { key: id },
-          },
-          _ => member,
-        }
-        mut values.push(
-          Value { type_: type_of_types(e), form: TypeValue(named) },
-        )
-      }
-      core_member(
-        e,
-        sum: kind_type,
-        member: "SumKind",
-        payload: core_list(e, element: "Type", values),
-      )
-    },
-    _ => match core_key(index: e.index, module: "types", name: "BuiltinKind") {
-      Some(atom) => Value { type_: kind_type, form: AtomValue(atom) },
-      None => NotYet { what: "core's `BuiltinKind`" },
-    },
+    SumType { .. } => core_member(
+      e,
+      sum: kind_type,
+      member: "SumKind",
+      payload: members_of_type(e, value),
+    ),
+    _ => core_atom_of_kind(e, kind_type, name: "BuiltinKind"),
   }
+}
+
+/// Where a type read on a type value comes from, which decides its `Kind` before its definition does.
+type ReadType =
+  /// A type a module outside core declares, or a record member: its kind is its definition's.
+  | DeclaredType
+  /// A type core declares: `BuiltinKind`, never taken apart.
+  | CoreType
+  /// A member a sum declares over one type: `WrapperKind`.
+  | WrapperMember
+  /// A member a sum declares with no payload: `AtomKind`.
+  | AtomMember
+
+/// The atom `name` of core's `Kind`.
+fn core_atom_of_kind(
+  e: Evaluation,
+  kind_type: Expression,
+  name: String,
+) -> Value ! Unevaluated {
+  match core_key(index: e.index, module: "types", name) {
+    Some(atom) => Value { type_: kind_type, form: AtomValue(atom) },
+    None => NotYet { what: f"core's `{name}`" },
+  }
+}
+
+/// A read of a type core declares (SPEC.md 12): its name, with no parameters, fields or members, and `BuiltinKind`.
+fn core_type_read(e: Evaluation, key: Id, field: Id) -> Flow {
+  empty := Expression { type_: None, form: Tuple { elements: [] } }
+  given := match declared_name_of(e, key: field) {
+    "name" => core_text(e, text_: declared_name_of(e, key)),
+    "parameters" => core_list(e, element: "Type", values: []),
+    "fields" => core_list(e, element: "Field", values: []),
+    "members" => core_list(e, element: "Type", values: []),
+    "kind" => kind_of_type(
+      e,
+      value: empty,
+      fields: core_list(e, element: "Field", values: []),
+      origin: CoreType,
+    ) except reason { return Stopped(reason) },
+    other => return Stopped(NotYet { what: f"the read `{other}` of a type" }),
+  }
+  Gave(given)
 }
 
 /// `Type`, the type of a type value.

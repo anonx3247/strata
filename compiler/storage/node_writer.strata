@@ -27,6 +27,8 @@ use syntax.tree.{
   Lambda,
   Construct,
   RecordLiteral,
+  RecordComprehension,
+  MemberConstruct,
   Tuple,
   ListLiteral,
   FieldAccess,
@@ -607,6 +609,13 @@ fn write_expression(mut writer: Writer, expression: Expression) {
         put_key(mut writer, key: field.field)
       }
     },
+    RecordComprehension { .. } => put_head(mut writer, tag, typed),
+    MemberConstruct { payload, .. } => put_flagged_head(
+      mut writer,
+      tag,
+      flags: [payload is Some(_)],
+      typed,
+    ),
     Tuple { elements } => {
       put_head(mut writer, tag, typed)
       put(mut writer, value: elements.len())
@@ -770,6 +779,8 @@ pub fn expression_tag(_form: ExpressionForm) -> usize {
     SelfValue => 61,
     Move { .. } => 62,
     AnyValue => 79,
+    RecordComprehension { .. } => 89,
+    MemberConstruct { .. } => 90,
   }
 }
 

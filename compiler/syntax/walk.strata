@@ -81,6 +81,8 @@ use syntax.tree.{
   Or,
   Race,
   RecordLiteral,
+  RecordComprehension,
+  MemberConstruct,
   RecordPattern,
   RecordType,
   Refinement,
@@ -476,6 +478,17 @@ fn map_expression(
       changed_base := through_optional(change, item: base)
       changed := all_held_through(change, items: fields)
       RecordLiteral { base: changed_base, fields: changed }
+    },
+    RecordComprehension { generator, value } => RecordComprehension {
+      generator: ArmGenerator {
+        pattern: through(change, item: generator.pattern),
+        iterable: through(change, item: generator.iterable),
+      },
+      value: through(change, item: value),
+    },
+    MemberConstruct { member, payload } => MemberConstruct {
+      member: through(change, item: member),
+      payload: through_optional(change, item: payload),
     },
     Tuple { elements } => Tuple {
       elements: through_all(change, items: elements),
@@ -906,6 +919,12 @@ fn expression_children(_expression: Expression) -> []Node {
       + [ExpressionNode(body)],
     Construct { value, .. } => [ExpressionNode(value)],
     RecordLiteral { base, fields } => optional_node(base) + all_held(fields),
+    RecordComprehension { generator, value } => generator_nodes(
+      generator: Some(generator),
+    )
+      + [ExpressionNode(value)],
+    MemberConstruct { member, payload } => [ExpressionNode(member)]
+      + optional_node(payload),
     Tuple { elements } => [item.node() for item in elements],
     ListLiteral { elements } => [item.node() for item in elements],
     FieldAccess { record, .. } => [ExpressionNode(record)],

@@ -661,20 +661,44 @@ fn function_name(
               Some(spelled) => return spelled + "." + signature.name,
               None => (),
             }
+          } else if signature.method && !takes_self(signature) {
+            match signature.owner {
+              Some(contract_name) => return contract_name + "." + signature.name,
+              None => (),
+            }
           },
         },
         None => (),
       }
       written_name(site, key)
     },
-    Bound { type_parameter, method } => (local_name(
-      site,
-      index: type_parameter,
-    ) or "Self")
-      + "."
-      + name_of_key(site, key: method),
+    Bound { type_parameter, method } => {
+      written_parameter := local_name(site, index: type_parameter)
+      parameter_name := written_parameter or "Self"
+      owner := match signature_of(site, key: method) {
+        Some(signature) => signature.owner,
+        None => None,
+      }
+      named_by_value := match written_parameter {
+        Some(written) => written.byte_len() == 0
+          || !is_capital(byte: written.byte_at(0)),
+        None => true,
+      }
+      match owner {
+        Some(contract_name) => if named_by_value {
+          return contract_name + "." + name_of_key(site, key: method)
+        },
+        None => (),
+      }
+      parameter_name + "." + name_of_key(site, key: method)
+    },
     _ => written_name(site, key),
   }
+}
+
+/// Whether a byte is a capital letter: a type parameter's name starts with one, a variable's never does.
+fn is_capital(byte: u8) -> Bool {
+  byte >= 65 && byte <= 90
 }
 
 /// `sN` or `uN` for the first `Signed[N]` or `Unsigned[N]` in a call's type

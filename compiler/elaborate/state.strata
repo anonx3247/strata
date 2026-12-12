@@ -147,6 +147,8 @@ pub type GenericBinder = {
   pub bounds: []world.Bound,
   /// A value parameter's type: the parameter is then a value in expressions (SPEC.md 6.7).
   pub value_type: Type?,
+  /// The sum a member known while compiling belongs to (SPEC.md 6.6): a value of this parameter is one of that sum's.
+  pub member_of: Type? = None,
 }
 
 /// A local variable in scope. `declared` is its type here, narrowed or not;
