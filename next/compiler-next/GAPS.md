@@ -173,6 +173,16 @@ Measured on the compiler building `examples/run/hello` (main at e47e9659): 13.0M
 - **`collections.copied`** is the largest allocator by bytes: 49 MB at `u8` and 39 MB at `Int` (88 MB of 366 MB), then 15 MB at `u32`.
 - The runtime's big-`Int` results (`add_numbers`, `int_of_wide`) are 1.3M blocks.
 
+# L7: leftovers, planned fixes (2026-12-12)
+
+- Inline fast path for count operations.
+- Counted or multi-word `[n]T` stored in place.
+- The `Ref` cycle walk keeps no visited set.
+- A `Ref` captured in a closure is not walked.
+- The cycle panic doesn't name the link that closes the cycle.
+- `Owned`: returned as a block's last value; a method call doesn't lend; a generic `T` gets the `Owned` itself.
+- A lambda `if … Some/None` passed to a generic function crashes elaborate ("given N node indices and has N+2 nodes").
+
 # Coarser than the spec
 
 - `proven_removed` (8.11) is stated as the spec writes it (`proven_checks.proven_removed`) and does not hold of `proven_checks`, which is coarser: a check is left out only when every obligation kept for its node is proven, its definition's code hash and the hashes its proofs read still stand, and no loop invariant of its function is open. So a proven obligation's check can stay in the compiled code; no check that is not proven is left out (`checks_removed_only_when_proven`).
