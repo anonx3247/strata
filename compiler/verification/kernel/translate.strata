@@ -1824,7 +1824,7 @@ fn dict_model(
       ),
     ),
   )!
-  with_definition(
+  library = with_definition(
     library,
     name: "Dict.put",
     statement: for_all(
@@ -1854,7 +1854,230 @@ fn dict_model(
         ],
       ),
     ),
+  )!
+  with_find_or_all(library, pair, option, same)
+}
+
+/// `Dict.find_or_all`: when every entry holds, and the key with the fallback holds, the key with its value or else the fallback holds; for any `same` that gives equality.
+fn with_find_or_all(
+  library: Library,
+  pair: TypeInfo,
+  option: (String, String, String, Bool),
+  same: (String, NamedTerm),
+) -> Library ! ProofError {
+  key := Name("key")
+  value_ := Name("value")
+  entry := call(function: pair.name, arguments: [key, value_])
+  entries := call(function: "List", arguments: [entry])
+  made := (first: NamedTerm, second: NamedTerm) -> call(
+    function: pair.constructors[0].name,
+    arguments: [key, value_, first, second],
   )
+  holds_at := (first: NamedTerm, second: NamedTerm) -> equals(
+    carrier: Name("Bool"),
+    left: call(function: "holds_for", arguments: [made(first, second)]),
+    right: Name("true"),
+  )
+  same_true := (first: NamedTerm, second: NamedTerm) -> equals(
+    carrier: Name("Bool"),
+    left: call(function: "same", arguments: [first, second]),
+    right: Name("true"),
+  )
+  found_or := (list: NamedTerm) -> option_match(
+    option,
+    held: value_,
+    subject: call(
+      function: "Dict.find",
+      arguments: [key, value_, Name("same"), list, Name("wanted")],
+    ),
+    result: value_,
+    some: NamedArm { names: ["found.value"], body: Name("found.value") },
+    none: NamedArm { names: [], body: Name("fallback") },
+  )
+  all_of := (list: NamedTerm) -> equals(
+    carrier: Name("Bool"),
+    left: call(
+      function: "List.all",
+      arguments: [entry, list, Name("holds_for")],
+    ),
+    right: Name("true"),
+  )
+  gives := (
+    "gives",
+    for_all(
+      binders: [("a", key), ("b", key)],
+      body: implies(
+        condition: same_true(first: Name("a"), second: Name("b")),
+        conclusion: equals(carrier: key, left: Name("a"), right: Name("b")),
+      ),
+    ),
+  )
+  made_lemma := proven(
+    library,
+    name: "Dict.find_or_all",
+    statement: for_all(
+      binders: [("key", Name("Type")), ("value", Name("Type")), same, gives]
+        + [
+          ("entries", entries),
+          ("holds_for", implies(condition: entry, conclusion: Name("Bool"))),
+          ("wanted", key),
+          ("fallback", value_),
+          ("every", all_of(list: Name("entries"))),
+          (
+            "otherwise",
+            holds_at(first: Name("wanted"), second: Name("fallback")),
+          ),
+        ],
+      body: holds_at(
+        first: Name("wanted"),
+        second: found_or(list: Name("entries")),
+      ),
+    ),
+    steps: [
+      kernel_steps.Match {
+        subject: "entries",
+        arms: [
+          ProofArm {
+            names: [],
+            proof: [kernel_steps.Simplify { laws: [], once_only: false }],
+          },
+          ProofArm {
+            names: ["head", "tail", "again"],
+            proof: [
+              kernel_steps.Fact {
+                name: "head.holds",
+                proof: call(
+                  function: "Bool.and_left",
+                  arguments: [
+                    call(function: "holds_for", arguments: [Name("head")]),
+                    call(
+                      function: "List.all",
+                      arguments: [entry, Name("tail"), Name("holds_for")],
+                    ),
+                    Name("every"),
+                  ],
+                ),
+              },
+              kernel_steps.Fact {
+                name: "tail.holds",
+                proof: call(
+                  function: "Bool.and_right",
+                  arguments: [
+                    call(function: "holds_for", arguments: [Name("head")]),
+                    call(
+                      function: "List.all",
+                      arguments: [entry, Name("tail"), Name("holds_for")],
+                    ),
+                    Name("every"),
+                  ],
+                ),
+              },
+              kernel_steps.Fact {
+                name: "tail.found",
+                proof: call(
+                  function: "again",
+                  arguments: [
+                    Name("holds_for"),
+                    Name("wanted"),
+                    Name("fallback"),
+                    Name("tail.holds"),
+                    Name("otherwise"),
+                  ],
+                ),
+              },
+              kernel_steps.Match {
+                subject: "head",
+                arms: [
+                  ProofArm {
+                    names: ["held.key", "held.value"],
+                    proof: [
+                      Cases {
+                        condition: call(
+                          function: "same",
+                          arguments: [Name("held.key"), Name("wanted")],
+                        ),
+                        name: "held.found",
+                        holds_proof: [
+                          kernel_steps.Fact {
+                            name: "held.equal",
+                            proof: call(
+                              function: "gives",
+                              arguments: [
+                                Name("held.key"),
+                                Name("wanted"),
+                                Name("held.found"),
+                              ],
+                            ),
+                          },
+                          kernel_steps.Fact {
+                            name: "held.holds",
+                            proof: call(
+                              function: "Equal.recursor",
+                              arguments: [
+                                key,
+                                Name("held.key"),
+                                function_of(
+                                  binders: [
+                                    ("held.at", key),
+                                    (
+                                      "_",
+                                      equals(
+                                        carrier: key,
+                                        left: Name("held.key"),
+                                        right: Name("held.at"),
+                                      ),
+                                    ),
+                                  ],
+                                  body: holds_at(
+                                    first: Name("held.at"),
+                                    second: Name("held.value"),
+                                  ),
+                                ),
+                                call(
+                                  function: "Bool.and_left",
+                                  arguments: [
+                                    call(
+                                      function: "holds_for",
+                                      arguments: [
+                                        made(
+                                          first: Name("held.key"),
+                                          second: Name("held.value"),
+                                        ),
+                                      ],
+                                    ),
+                                    call(
+                                      function: "List.all",
+                                      arguments: [
+                                        entry,
+                                        Name("tail"),
+                                        Name("holds_for"),
+                                      ],
+                                    ),
+                                    Name("every"),
+                                  ],
+                                ),
+                                Name("wanted"),
+                                Name("held.equal"),
+                              ],
+                            ),
+                          },
+                          kernel_steps.Simplify { laws: [], once_only: false },
+                        ],
+                        fails_proof: [
+                          kernel_steps.Simplify { laws: [], once_only: false },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  )!
+  made_lemma.0
 }
 
 /// The key and value types of a dict: those its variable was bound with when written, else its type's.
