@@ -11,14 +11,21 @@ use runtime.{
   runtime_load,
   runtime_store,
   runtime_copy_words,
+  runtime_free,
+  runtime_channel_new,
+  runtime_channel_send,
+  runtime_channel_receive,
+  runtime_channel_receiver,
+  runtime_arena_copy,
+  copy_routine_of,
   runtime_atomic_load,
   runtime_atomic_store,
   runtime_atomic_exchange,
   runtime_atomic_compare_exchange,
   runtime_atomic_add,
 }
-use pages.cell_allocate
-use channel.{Sender, Receiver, channel}
+use pages.{cell_allocate, mutex_heap_made, allocation_heap, heap_key, heap_end}
+use channel.{Sender, Receiver}
 use numbers.{MachineInteger, int_word}
 use collections.{Buffer, packed_size, packed_load, packed_store}
 use run_model.{
@@ -38,6 +45,9 @@ use run_model.{
   is_frozen,
   is_static,
   is_cell,
+  mutex_of,
+  holds_lock,
+  MutexLock,
   WeakLink,
   link_target,
   link_address,
@@ -294,43 +304,323 @@ impl[T] Handle for Atomic[T] {
   }
 }
 
-/// A value several tasks change, one task at a time (SPEC.md 10.8): the receiver of a channel of capacity 1 that holds the value while no task has it locked. `lock` takes the value out (a task that finds it gone waits as a `recv` does, parked, its carrier free), runs the body on it and puts it back. A copy for another task is a copy of the receiver: one channel.
-pub type Mutex[T] = { receiver: Receiver[MutexToken[T]] }
+/// A value several tasks change, one task at a time (SPEC.md 10.8): a handle to a cell (`MutexToken`). The value lives in a heap of its own, no task's: the task holding the lock allocates there, so a `lock` copies in only what its body captures and copies out only its result. A copy for another task holds the same cell once more.
+pub type Mutex[T] = { cell: MutexToken[T] }
 
-/// The value of a `Mutex` while no task has it locked, with the channel's one sender: the task that locks it holds that sender until it puts the value back, so a task that panics holding it closes the channel, and every `lock` after (and every one waiting) panics instead of waiting forever.
-pub type MutexToken[T] = { value: T, back: Sender[MutexToken[T]] }
+/// A `Mutex`'s cell, held by every copy of the `Mutex` and counted with atomic adds: the lock's state (`MUTEX_LOCKED`, the waiting tasks counted in `MUTEX_WAITER`s, `MUTEX_POISONED`), the holders (`CELL_HOLDERS`), the `Mutex`'s heap as three words `strata_arena_copy` reads as a heap to copy into directly (pages, unused, `MUTEX_COPY`), the value in a buffer of one element in that heap, the waking channel's one sender (in that heap, no task's end), three words of the same kind for the heap of the task holding the lock, and the waking channel's one receiver (as the sender). Its last release lets go of the value and the ends in the `Mutex`'s heap and ends the heap (`mutex_released`).
+pub type MutexToken[T] = {
+  state: s64,
+  holders: s64,
+  heap: s64,
+  heap_unused: s64,
+  heap_mark: s64,
+  value: Buffer[T],
+  sender: s64,
+  locker_heap: s64,
+  locker_unused: s64,
+  locker_mark: s64,
+  receiver: s64,
+}
 
-/// The word of a channel's end that holds its channel's address (the C runtime's `End`).
-let END_CHANNEL: s64 = 1
+/// The word of a `Mutex`'s block its cell is in: a record's fields follow its first word. A `lock` reads it as a word, so a panic in its body leaves no holder of it counted.
+let MUTEX_CELL_WORD: s64 = 1
 
-/// A new `Mutex` holding `_value`.
+/// The words of a `Mutex`'s cell, its first word included.
+let MUTEX_WORDS: s64 = 12
+
+/// The word of a `Mutex`'s cell holding its state (the C runtime's `MUTEX_STATE`).
+let MUTEX_STATE: s64 = 1
+
+/// The word of a `Mutex`'s cell where its heap's three words start.
+let MUTEX_HEAP: s64 = 3
+
+/// The word of a `Mutex`'s cell holding its value's buffer.
+let MUTEX_VALUE: s64 = 6
+
+/// The word of a `Mutex`'s cell holding its waking sender (the C runtime's `MUTEX_SENDER`).
+let MUTEX_SENDER: s64 = 7
+
+/// The word of a `Mutex`'s cell where the locking task's heap's three words start.
+let MUTEX_LOCKER: s64 = 8
+
+/// The word of a `Mutex`'s cell holding the receiver of its waking channel, which waiting tasks receive on.
+let MUTEX_RECEIVER: s64 = 11
+
+/// The third word of a heap's three in a `Mutex`'s cell: `strata_arena_copy` copies into it directly (the C runtime's `MUTEX_COPY`).
+let MUTEX_COPY: s64 = -1
+
+/// The times a `lock` tries a held lock again before it waits parked.
+let MUTEX_SPINS: s64 = 200
+
+/// The state's bit of a held lock.
+let MUTEX_LOCKED: s64 = 1
+
+/// The state's bit of a waiting task woken that has not yet tried again: one at a time, so the waking channel holds at most one message.
+let MUTEX_WOKEN: s64 = 2
+
+/// What the state counts each waiting task with.
+let MUTEX_WAITER: s64 = 4
+
+/// The state's mark of a `Mutex` whose holder ended holding it (the C runtime's `MUTEX_POISONED`).
+let MUTEX_POISONED: s64 = 4611686018427387904
+
+/// The words of an end of a channel (the C runtime's `End`), and its words of links to its task's other ends.
+let END_WORDS: s64 = 6
+
+let END_BEFORE: s64 = 3
+
+let END_AFTER: s64 = 4
+
+extern c fn pthread_setspecific(key, value: s64) -> s64
+
+/// Makes `heap` the heap the running code allocates in and frees into, and gives the one it was: what a `Mutex`'s `lock` runs its body in, undone by switching back to the heap given. The C runtime keeps a task from yielding or stopping while its running heap is not its own (`strata_attend`), and poisons the `Mutex` of the heap a task ends in (`task_end`).
+pub fn heap_switched(heap: s64 where it != 0) -> s64 {
+  before := allocation_heap()
+  _ := pthread_setspecific(key: heap_key(), value: heap)
+  before
+}
+
+/// A new `Mutex` holding `_value`, copied into the `Mutex`'s heap.
 pub fn mutex[T](_value: T) -> Mutex[T] {
-  (sender, receiver) := channel(capacity: 1)
-  sender.send(MutexToken { value: _value, back: sender }) except {}
-  sender.close()
-  Mutex { receiver }
+  sender := runtime_channel_new(capacity: 1, reply: 0)
+  receiver := runtime_channel_receiver()
+  block := cell_allocate(words: MUTEX_WORDS)
+  mut word: s64 = 0
+  while word < MUTEX_WORDS {
+    _ := runtime_store(address: block, offset: word, value: 0)
+    word += 1
+  }
+  _ := runtime_store(address: block - 8, offset: 0, value: CELL_COUNT)
+  _ := runtime_store(address: block, offset: CELL_HOLDERS, value: 1)
+  heap := mutex_heap_made(cell: block)
+  _ := runtime_store(address: block, offset: MUTEX_HEAP, value: heap)
+  _ := runtime_store(address: block, offset: MUTEX_HEAP + 2, value: MUTEX_COPY)
+  _ := runtime_store(
+    address: block,
+    offset: MUTEX_LOCKER + 2,
+    value: MUTEX_COPY,
+  )
+  before := heap_switched(heap)
+  mutex_filled(block, value: _value)
+  _ := runtime_store(
+    address: block,
+    offset: MUTEX_SENDER,
+    value: end_moved(end: sender),
+  )
+  _ := runtime_store(
+    address: block,
+    offset: MUTEX_RECEIVER,
+    value: end_moved(end: receiver),
+  )
+  _ := heap_switched(heap: before)
+  end_unlinked(end: sender)
+  end_unlinked(end: receiver)
+  cell: MutexToken[T] = owned_of(block)
+  Mutex { cell }
+}
+
+/// Puts a new `Mutex`'s value in its cell, run in its heap: copied in, in a buffer of one element.
+fn mutex_filled[T](block: s64 where it != 0, value: T) {
+  named: Buffer[T] = value_of(0)
+  words := (packed_size(named) + 7) / 8
+  buffer_block := runtime_allocate(words + CELL_HEADER_WORDS)
+  _ := runtime_store(address: buffer_block, offset: 0, value: 1)
+  _ := runtime_store(address: buffer_block, offset: 1, value: 1)
+  buffer: Buffer[T] = owned_of(buffer_block)
+  packed_store(
+    buffer,
+    index: 0,
+    value: copied_into(value, place: block + MUTEX_HEAP * 8),
+  )
+  retain(buffer)
+  _ := runtime_store(
+    address: block,
+    offset: MUTEX_VALUE,
+    value: word_of(buffer),
+  )
+}
+
+/// A copy of a channel's end in the running heap, held once, in no task's list of ends: no task's end closes it.
+fn end_moved(end: s64 where it != 0) -> s64 where it != 0 {
+  moved := runtime_allocate(END_WORDS)
+  _ := runtime_copy_words(to: moved, from: end, count: END_WORDS)
+  _ := runtime_store(
+    address: moved,
+    offset: END_BEFORE,
+    value: moved + END_BEFORE * 8,
+  )
+  _ := runtime_store(
+    address: moved,
+    offset: END_AFTER,
+    value: moved + END_BEFORE * 8,
+  )
+  moved
+}
+
+/// Takes a channel's end out of its task's list of ends and gives its block back: its copy (`end_moved`) is the holder from then on.
+fn end_unlinked(end: s64 where it != 0) {
+  before := runtime_load(address: end, offset: END_BEFORE)
+  after := runtime_load(address: end, offset: END_AFTER)
+  _ := runtime_store(address: before, offset: 1, value: after)
+  _ := runtime_store(address: after, offset: 0, value: before)
+  _ := runtime_free(end)
+}
+
+/// `value` copied into the heap whose three words are at `place` (as a message is, with no heap of its own between), held once.
+fn copied_into[V](value: V, place: s64 where it != 0) -> V {
+  copy := copy_routine_of(value)
+  if copy == 0 {
+    return value
+  }
+  owned_of(runtime_arena_copy(arena_: place, value: word_of(value), copy))
 }
 
 impl[T] Mutex[T] {
-  /// Waits until no other task holds the value, runs `_body` on it, and puts back what `_body` leaves; gives `_body`'s value. A panic in a body poisons the `Mutex`: every `lock` after it panics.
+  /// Waits until no other task holds the lock, runs `_body` on the value in the `Mutex`'s heap, and gives `_body`'s value, copied into the caller's heap. A panic in a body poisons the `Mutex`: every `lock` waiting or after it panics.
   pub fn lock[R](self, _body: (mut T) -> R) -> R {
-    match self.receiver.recv() {
-      Some(token) => {
-        back := token.back
-        mut held := token.value
-        result: R = _body(mut held)
-        back.send(MutexToken { value: held, back }) except {}
-        back.close()
-        result
-      },
-      None => panic("a `Mutex` whose holder panicked while it held it"),
+    handle := word_of(self)
+    block := runtime_load(address: handle, offset: MUTEX_CELL_WORD)
+    if runtime_atomic_compare_exchange(
+      address: block,
+      offset: MUTEX_STATE,
+      expected: 0,
+      replacement: MUTEX_LOCKED,
+    )
+      != 0 {
+      mutex_waited(
+        block,
+        receiver: runtime_load(address: block, offset: MUTEX_RECEIVER),
+      )
+    }
+    before := heap_switched(
+      heap: runtime_load(address: block, offset: MUTEX_HEAP),
+    )
+    _ := runtime_store(address: block, offset: MUTEX_LOCKER, value: before)
+    result := locked_run(block, body: _body)
+    _ := heap_switched(heap: before)
+    mutex_unlocked(block)
+    result
+  }
+}
+
+/// Waits for the lock: tries it `MUTEX_SPINS` times (a body is short, and holds its carrier), then waits counted among the waiting tasks (`MUTEX_WAITER`), parked on the waking channel between tries. A task woken (`MUTEX_WOKEN`, at most one at a time) clears the mark and tries again; a task that never waited may take the lock first.
+fn mutex_waited(block, receiver: s64 where it != 0) {
+  mut tries: s64 = 0
+  while tries < MUTEX_SPINS {
+    if runtime_atomic_compare_exchange(
+      address: block,
+      offset: MUTEX_STATE,
+      expected: 0,
+      replacement: MUTEX_LOCKED,
+    )
+      == 0 {
+      return
+    }
+    tries += 1
+  }
+  mut state := runtime_atomic_add(
+    address: block,
+    offset: MUTEX_STATE,
+    amount: MUTEX_WAITER,
+  )
+    + MUTEX_WAITER
+  loop {
+    if state & MUTEX_POISONED != 0 {
+      panic("a `Mutex` whose holder panicked while it held it")
+    }
+    if state & MUTEX_LOCKED == 0 {
+      found := runtime_atomic_compare_exchange(
+        address: block,
+        offset: MUTEX_STATE,
+        expected: state,
+        replacement: state - MUTEX_WAITER + MUTEX_LOCKED,
+      )
+      if found == state {
+        return
+      }
+      state = found
+    } else {
+      if runtime_channel_receive(receiver) != 1 {
+        panic("a `Mutex` whose holder panicked while it held it")
+      }
+      before := runtime_atomic_add(
+        address: block,
+        offset: MUTEX_STATE,
+        amount: 0 - MUTEX_WOKEN,
+      )
+      state = before - MUTEX_WOKEN
     }
   }
 }
 
+/// Lets go of the lock; when tasks wait and none is woken yet, marks one woken and wakes it.
+fn mutex_unlocked(block: s64 where it != 0) {
+  mut state := runtime_atomic_load(address: block, offset: MUTEX_STATE)
+  loop {
+    waking := state >= MUTEX_WAITER && state & MUTEX_WOKEN == 0
+    replacement := if waking {
+      state - MUTEX_LOCKED + MUTEX_WOKEN
+    } else {
+      state - MUTEX_LOCKED
+    }
+    found := runtime_atomic_compare_exchange(
+      address: block,
+      offset: MUTEX_STATE,
+      expected: state,
+      replacement,
+    )
+    if found == state {
+      if waking {
+        _ := runtime_channel_send(
+          sender: runtime_load(address: block, offset: MUTEX_SENDER),
+          value: 0,
+          copy: 0,
+        )
+      }
+      return
+    }
+    state = found
+  }
+}
+
+/// Runs a body on a locked `Mutex`'s value, in the `Mutex`'s heap: the body copied in (what it captures), its value copied out into the locking task's heap. Each value it makes in between is let go of before it returns, in that heap.
+fn locked_run[T, R](block: s64 where it != 0, body: (mut T) -> R) -> R {
+  copied_body := copied_into(value: body, place: block + MUTEX_HEAP * 8)
+  buffer: Buffer[T] = value_of(
+    runtime_load(address: block, offset: MUTEX_VALUE),
+  )
+  taken: T = packed_load(buffer, index: 0)
+  mut current: T = owned_of(word_of(taken))
+  result: R = copied_body(mut current)
+  packed_store(buffer, index: 0, value: current)
+  copied_into(value: result, place: block + MUTEX_LOCKER * 8)
+}
+
+/// Lets go of what a `Mutex`'s cell holds, before the cell is freed: its value and its sender, let go of in its heap, then the heap. The backend calls it from the cell's release, with the cell's address; the cell's words for them are 0 after.
+pub fn mutex_released[T](block: s64 where it != 0) -> s64 {
+  heap := runtime_load(address: block, offset: MUTEX_HEAP)
+  value: Buffer[T] = value_of(runtime_load(address: block, offset: MUTEX_VALUE))
+  sender: Sender[s64] = owned_of(
+    runtime_load(address: block, offset: MUTEX_SENDER),
+  )
+  receiver: Receiver[s64] = value_of(
+    runtime_load(address: block, offset: MUTEX_RECEIVER),
+  )
+  _ := runtime_store(address: block, offset: MUTEX_VALUE, value: 0)
+  _ := runtime_store(address: block, offset: MUTEX_SENDER, value: 0)
+  _ := runtime_store(address: block, offset: MUTEX_RECEIVER, value: 0)
+  before := heap_switched(heap)
+  release(value)
+  release(receiver)
+  sender.close()
+  _ := heap_switched(heap: before)
+  heap_end(heap)
+  0
+}
+
 impl[T] Handle for Mutex[T] {
   fn handle_address(self) -> s64 {
-    runtime_load(address: word_of(self.receiver), offset: END_CHANNEL)
+    word_of(self.cell)
   }
 }
 
@@ -422,11 +712,20 @@ law snapshot_after_mutate[T: Eq](held: Ref[T], replacement: T)
 law weak_reaches_its_ref[T](held: Ref[T])
   holds held.weak().ref() is Some(found) && same(left: found, right: held)
 
-/// No block but a cell is counted by two threads.
+/// At most one thread at a time counts a block that is no cell: a block of a `Mutex`'s heap is counted only by the thread holding its lock, any other by one thread.
 law blocks_one_counter(run: Run, counted: Block, at, later: Time)
   requires !is_cell(run, block: counted)
-  holds counting_thread(run, block: counted, at)
-    == counting_thread(run, block: counted, at: later)
+  holds if mutex_of(run, block: counted) == 0 {
+    counting_thread(run, block: counted, at)
+      == counting_thread(run, block: counted, at: later)
+  } else {
+    holds_lock(
+      run,
+      thread: counting_thread(run, block: counted, at),
+      lock: MutexLock(mutex_of(run, block: counted)),
+      at,
+    )
+  }
 
 /// A block in use is never freed.
 law no_dangling(run: Run, used: Block, at: Time)

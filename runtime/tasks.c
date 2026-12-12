@@ -256,6 +256,14 @@ static void *new_context(char *top, void (*entry)(void *), void *argument) {
 
 // ---- what there is ----
 
+// core.memory's `Mutex`: the depth word it gives `strata_arena_copy` for a copy made straight into a heap; core.pages'
+// heap word holding the `Mutex`'s cell; the cell's words of its state and its waking sender; the state's poisoned mark.
+#define MUTEX_COPY (-1)
+#define HEAP_MUTEX_CELL 62
+#define MUTEX_STATE 1
+#define MUTEX_SENDER 7
+#define MUTEX_POISONED ((word)1 << 62)
+
 typedef struct Task Task;
 typedef struct Carrier Carrier;
 typedef struct Channel Channel;
@@ -1104,6 +1112,8 @@ static void stall_note(Carrier *c, int64_t steps);
 void strata_attend(void) {
   Task *me = me_now();
   if (!me) return;
+  // a task holding a `Mutex` (its running heap the `Mutex`'s) neither yields nor stops until it lets go
+  if (strata_heap != now()->heap->pages) return;
   if (cancelled(me)) task_stop(me);
   Carrier *c = me->carrier;
   if (seeded) {
@@ -2346,6 +2356,15 @@ static void task_end(Task *me, int outcome) __attribute__((noreturn));
 static void task_end(Task *me, int outcome) {
   Now *n = now();
   Outside *outside = me->outside;
+  if (strata_heap != n->heap->pages) {
+    // it ended in a heap not its own (core.memory's `heap_switched`): a `Mutex`'s is poisoned, and its waiters, woken by its closed sender, panic
+    word *cell = (word *)((word *)strata_heap)[HEAP_MUTEX_CELL];
+    if (cell) {
+      __atomic_add_fetch(&cell[MUTEX_STATE], MUTEX_POISONED, __ATOMIC_SEQ_CST);
+      end_close((End *)cell[MUTEX_SENDER]);
+    }
+    strata_heap_set(n->heap->pages);
+  }
   // the values held are closed first, the latest first: a close may still send, read or write; its routine lets go of its entry and the count it held
   for (;;) {
     End *latest = NULL;
@@ -2859,6 +2878,7 @@ word strata_descriptor_wait(word descriptor, word writing, word until) {
 
 // ---- arenas (10.3) and frozen values (10.4) ----
 
+
 // `size` bytes, or 0 for an arena with no size: an allocation past it panics (10.3).
 word strata_arena_begin(word size) {
   Now *n = now();
@@ -2876,6 +2896,24 @@ word strata_arena_copy(word given, word value, word copy) {
   Heap *arena = (Heap *)given;
   if (!copy) return value;
   Now *n = now();
+  if (arena->depth == MUTEX_COPY) {
+    // a copy into the heap `arena->pages` directly (core.memory's `Mutex`: its heap, or its locker's): its ends join the running task's
+    Message message = {0};
+    message.pages = arena->pages;
+    Memo memo = {0};
+    Memo *outer_memo = n->copy_memo;
+    Message *outer = n->copy_to;
+    n->copy_memo = &memo;
+    n->copy_to = &message;
+    word root = ((word (*)(word))copy)(value);
+    n->copy_to = outer;
+    n->copy_memo = outer_memo;
+    free(memo.from);
+    free(memo.to);
+    message.pages = 0;
+    message.root = root;
+    return adopt(&message);
+  }
   Memo memo = {0};
   Memo *outer_memo = n->copy_memo;
   n->copy_memo = &memo;

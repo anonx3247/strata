@@ -221,6 +221,8 @@ What the proofs wait for, in this order:
 
 # `Mutex[T]` (SPEC.md 10.8)
 
-- A `T` holding a `Ref` can't be put in a `Mutex`: its value is sent between tasks' heaps at each `lock`, and a `Ref` can't be sent (10.6). It waits for `Ref`s to cross tasks, or for a `Mutex` whose value stays in one heap.
+- Each `Mutex` has a heap of its own, at least one page (64 KiB): many small `Mutex`es could share one heap (each lock would then take that heap's lock too).
+- A task cancelled while it waits parked in a `lock` stays counted among the waiting tasks: each unlock after it wakes one task in vain, which waits again.
+- A task holding a lock neither yields nor stops at a poll: a long body holds its carrier until it ends.
 - A `lock` body's calls through a function value it is given are not judged: one that locks or receives is not refused.
 - An arena body that makes an `Atomic` or a `Mutex` through another function than `atomic` or `mutex` is not refused.

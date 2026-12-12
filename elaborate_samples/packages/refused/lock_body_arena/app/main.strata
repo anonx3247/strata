@@ -1,0 +1,11 @@
+//! A `lock` body that opens an arena: refused (SPEC.md 10.8).
+
+fn main() {
+  total := mutex(0)
+  total.lock(mut count -> {
+    arena {
+      _ := [1, 2, 3].len()
+    }
+    count += 1
+  })
+}

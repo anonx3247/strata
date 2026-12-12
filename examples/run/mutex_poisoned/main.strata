@@ -1,4 +1,4 @@
-//! A panic in a `Mutex`'s `lock` body poisons it (SPEC.md 10.8): the task that panicked held the channel's one sender, so the channel closes, and every `lock` after it panics instead of waiting forever. Supervised tasks catch both panics.
+//! A panic in a `Mutex`'s `lock` body poisons it (SPEC.md 10.8): the task ended holding the lock, so the lock is marked poisoned and its waking channel closed, and every `lock` after it panics instead of waiting forever. Supervised tasks catch both panics.
 
 use std.io.Console
 

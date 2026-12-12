@@ -54,6 +54,8 @@ word strata_heap_limit(word heap, word words);
 #include <pthread.h>
 word strata_heap_key;
 #define strata_heap ((word)pthread_getspecific((pthread_key_t)strata_heap_key))
+// core.pages' region word holding `strata_heap_key`, for core.memory to switch the running heap to a `Mutex`'s
+#define REGION_HEAP_KEY 7
 #define strata_heap_set(value) pthread_setspecific((pthread_key_t)strata_heap_key, (void *)(word)(value))
 
 // A heap's tallies, words of core.pages' heap at its offsets HEAP_LIVE_BLOCKS ..
@@ -197,6 +199,7 @@ void strata_start(int argc, char **argv) {
   strata_heap_key = (word)heap_key;
   main_heap.pages = strata_pages_start((poisoning ? POISON_FREED : 0) | (tallied ? TALLIED : 0));
   strata_heap_set(main_heap.pages);
+  ((word *)*(word *)main_heap.pages)[REGION_HEAP_KEY] = strata_heap_key;
   if (getenv("STRATA_MEMORY") || listing_leaks) atexit(report_memory);
   if (getenv("STRATA_COUNTS")) atexit(report_counts);
   if (getenv("STRATA_ALLOCATIONS")) {
@@ -621,7 +624,8 @@ word strata_release_last(word value, word routine) {
 // Frees the block a release routine is done with, then releases the blocks put aside when no routine is under way.
 word strata_free_last(word value) {
   Heap *heap = now()->heap;
-  strata_free_in(heap->pages, value);
+  // into the running heap: a `Mutex`'s while its lock is held, else `heap`'s
+  strata_free(value);
   if (--heap->release_depth > 0 || heap->releasing_aside) return 0;
   heap->releasing_aside = 1;
   while (heap->aside_count > 0) {

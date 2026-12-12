@@ -6045,14 +6045,6 @@ fn method_call(
     )
     if name == "lock" && is_mutex(state, declared: receiver.type_) {
       lock_body_checked(mut state, position, call: called.expression)
-      if holds_identity(state, declared: receiver.type_) {
-        shown := show(state, declared: receiver.type_)
-        report(
-          mut state,
-          position,
-          message: f"a `{shown}` holds a `Ref` or a `Weak`: a `Mutex`'s value moves between tasks' heaps, and they can't cross tasks (SPEC.md 10.6)",
-        )
-      }
     }
     return called
   }
@@ -6131,6 +6123,7 @@ fn lock_body_scan(
         tree.Spawn { .. } => "`spawn`",
         tree.Select { .. } => "`select`",
         tree.Race { .. } => "`race`",
+        tree.Arena { .. } => "open an arena",
         Return { .. } => if inside_lambda {
           ""
         } else {
@@ -10063,10 +10056,16 @@ fn arena_block(
   }
 }
 
-/// Whether a type holds a `Ref` or a `Weak` (SPEC.md 10.6): no `==`, no hash, and it doesn't cross tasks.
+/// Whether a type holds a `Ref` or a `Weak` outside a `Mutex` (SPEC.md 10.6, 10.8): no `==`, no hash, and it doesn't cross tasks. One inside a `Mutex` stays in the `Mutex`'s heap.
 fn holds_identity(state: State, declared: Type) -> Bool {
-  type_holds(state, declared, key: state.core.reference)
-    || type_holds(state, declared, key: state.core.weak)
+  holds_outside_mutex(state, declared, key: state.core.reference)
+    || holds_outside_mutex(state, declared, key: state.core.weak)
+}
+
+/// Whether a type holds the type `key` other than inside a `Mutex`.
+fn holds_outside_mutex(state: State, declared: Type, key: Id) -> Bool {
+  mut seen: []Id = []
+  holds_key(state, declared, key, mut seen, opaque: [state.core.mutex])
 }
 
 /// A `send` on a channel's end or a `Reply` whose values hold a `Ref` or a `Weak` is refused: they are one task's (SPEC.md 10.6).

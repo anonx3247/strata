@@ -130,6 +130,18 @@ let HEAP_FLAGS: s64 = 15
 /// The first of the lists of pages with slots left, one for each class.
 let HEAP_AVAILABLE: s64 = 16
 
+/// How a heap's blocks are counted: `COUNTED_PLAIN` (a task's, or a `Mutex`'s under its lock), `COUNTED_ATOMIC` (the cell heap: any thread counts its blocks) or `COUNTED_NEVER` (an arena's).
+pub let HEAP_COUNTING: s64 = 61
+
+pub let COUNTED_PLAIN: s64 = 0
+
+pub let COUNTED_ATOMIC: s64 = 1
+
+pub let COUNTED_NEVER: s64 = 2
+
+/// The cell of the `Mutex` whose heap this is (`mutex_heap_made`), 0 in any other heap.
+pub let HEAP_MUTEX_CELL: s64 = 62
+
 /// The words of a heap.
 let HEAP_WORDS: s64 = 64
 
@@ -151,6 +163,9 @@ let REGION_CELLS_LOCK: s64 = 5
 
 /// The cells allocated and not freed; the C runtime takes one off at a cell's last release, and adds them to the blocks live at the end.
 let REGION_CELLS_LIVE: s64 = 6
+
+/// The key of the threads' slot that holds the running heap (the C runtime's `strata_heap_key`), written by the C runtime at the start.
+pub let REGION_HEAP_KEY: s64 = 7
 
 /// The class of a small block of `total` words (header included) at `REGION_CLASSES + total`, for `total` from 3 to `SMALL_LIMIT_WORDS`: `class_of`, read instead of computed at each allocation.
 let REGION_CLASSES: s64 = 256
@@ -384,6 +399,7 @@ fn heap_made(region: s64 where it != 0, outer: s64) -> s64 where it != 0 {
   if outer == 0 {
     put(address: heap, offset: HEAP_FAMILY, value: heap)
   } else {
+    put(address: heap, offset: HEAP_COUNTING, value: COUNTED_NEVER)
     put(
       address: heap,
       offset: HEAP_FAMILY,
@@ -1006,6 +1022,30 @@ fn running_heap() -> s64 {
   strata_heap_now()
 }
 
+/// The heap a `Mutex`'s value lives in (SPEC.md 10.8): a heap of no task, in the running heap's region, which only the task holding the lock allocates in; `cell` is the `Mutex`'s cell.
+pub fn mutex_heap_made(cell: s64 where it != 0) -> s64 where it != 0 {
+  near := running_heap()
+  if near == 0 {
+    _ := runtime_panic(word_of("a `Mutex` made with no heap"))
+  }
+  heap := heap_made(region: get(address: near, offset: HEAP_REGION), outer: 0)
+  put(address: heap, offset: HEAP_MUTEX_CELL, value: cell)
+  heap
+}
+
+/// The heap the running code allocates in: its task's, an arena's, or a `Mutex`'s while it holds the lock.
+pub fn allocation_heap() -> s64 {
+  running_heap()
+}
+
+/// The key of the threads' slot that holds the running heap.
+pub fn heap_key() -> s64 {
+  get(
+    address: get(address: running_heap(), offset: HEAP_REGION),
+    offset: REGION_HEAP_KEY,
+  )
+}
+
 /// `words` words, not written,, held once, in the running task's heap.
 pub fn strata_allocate(words: s64) -> s64 {
   heap := running_heap()
@@ -1072,6 +1112,7 @@ pub fn cell_allocate(words: s64 where it >= 0) -> s64 where it != 0 {
   mut cells := get(address: region, offset: REGION_CELLS)
   if cells == 0 {
     cells = heap_made(region, outer: 0)
+    put(address: cells, offset: HEAP_COUNTING, value: COUNTED_ATOMIC)
     put(address: region, offset: REGION_CELLS, value: cells)
   }
   block := allocate_in(heap: cells, words, packed: false)

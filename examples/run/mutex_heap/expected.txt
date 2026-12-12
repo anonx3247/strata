@@ -1,0 +1,3 @@
+eight tasks added 4000: 4000 entries, task 3's last is Some(499)
+a `Ref` inside a `Mutex`, changed by four tasks: 4, in start
+two hundred `Mutex`es made and let go of, the last held 3
