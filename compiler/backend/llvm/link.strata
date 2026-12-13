@@ -470,7 +470,11 @@ pub fn runtime_object(
   }
   match disk.rename(from: partial, to: cached) {
     Ok(_) => Ok(cached),
-    Err(problem) => Err("clang: " + problem.message),
+    Err(problem) => if disk.exists(cached) {
+      Ok(cached)
+    } else {
+      Err("clang: " + problem.message)
+    },
   }
 }
 
