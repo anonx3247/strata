@@ -4,7 +4,8 @@
 
 use parallel.spread.{spread, shared_across}
 use backend.mir.library.LibraryRoutine
-use backend.mir.parts.routine_typed_after_counting
+use backend.mir.parts.{routine_typed_after_counting, routine_counts_spread}
+use backend.mir.control.simplified_routine
 use backend.mir.{
   CountedWord,
   Whole,
@@ -457,26 +458,54 @@ pub fn result_kinds(_program: Program) -> Dict[String, Kind] {
 }
 
 /// A program with every routine counted and typed after counting (`typed_after_counting`): the routines counted spread over the carriers (`spread`), once the parameters each keeps are known.
-/// With a `library`, the program calls the routines it names as they are, their result kinds and kept parameters given.
+/// With a `library`, the program calls the routines it names as they are, their result kinds and kept parameters given. With `finishes`, each routine is also finished in the same task (`finished_routine`), so its MIR is walked by one task and never copied back between counting and finishing.
 pub fn counted_program(
   _program: Program,
   library: Dict[String, LibraryRoutine] = Dict {},
+  finishes: Bool = false,
 ) -> Program {
   shared_across(
     shared: _program,
     context: CountingContext {
       results: with_library_results(results: result_kinds(_program), library),
       library,
+      finishes,
     },
     body: counted_with,
   )
 }
 
-/// What counting a program takes besides the program: the result kinds of the routines it calls, and those of a library it calls.
+/// What counting a program takes besides the program: the result kinds of the routines it calls, those of a library it calls, and whether each routine is finished too.
 type CountingContext = {
   results: Dict[String, Kind],
   library: Dict[String, LibraryRoutine],
+  finishes: Bool,
 }
+
+/// A counted routine with its aggregates' counts spread over their words (`routine_counts_spread`) and its control simplified (`simplified_routine`).
+pub fn finished_routine(
+  parts: Dict[String, []CountedWord],
+  routine: Routine,
+) -> Routine {
+  simplified_routine(routine: routine_counts_spread(parts, routine))
+}
+
+/// Counting and finishing in one pass gives each routine as counting it, then finishing it, would.
+law counted_program_finishes_each(program: Program, routine: Routine)
+  requires program.functions.contains(routine)
+  holds counted_program(program, finishes: true).functions.contains(
+    finished_routine(
+      parts: program.aggregate_parts,
+      routine: routine_typed_after_counting(
+        parts: program.aggregate_parts,
+        routine: counted(
+          results: result_kinds(program),
+          keeping: kept_parameters(program),
+          routine,
+        ),
+      ),
+    ),
+  )
 
 /// `results` with the result kind of each routine of `library`: `Plain` for one that lends its result.
 fn with_library_results(
@@ -501,6 +530,7 @@ fn counted_with(_program: Program, context: CountingContext) -> Program {
     results,
     keeping: keeping_of(_program, results, library: context.library),
     parts: _program.aggregate_parts,
+    finishes: context.finishes,
   }
   Program {
     functions: spread(
@@ -522,15 +552,16 @@ type Counting = {
   results: Dict[String, Kind],
   keeping: Dict[String, Set[ValueIndex]],
   parts: Dict[String, []CountedWord],
+  finishes: Bool,
 }
 
-/// The program's routine `function`, at `position`, counted and typed after counting (`typed_after_counting`).
+/// The program's routine `function`, at `position`, counted and typed after counting (`typed_after_counting`); with `counting.finishes`, finished too (`finished_routine`).
 fn counted_at(
   counting: Counting,
   position: usize,
   function: Routine,
 ) -> Routine {
-  routine_typed_after_counting(
+  typed := routine_typed_after_counting(
     parts: counting.parts,
     routine: counted(
       results: counting.results,
@@ -538,6 +569,11 @@ fn counted_at(
       routine: function,
     ),
   )
+  if counting.finishes {
+    finished_routine(parts: counting.parts, routine: typed)
+  } else {
+    typed
+  }
 }
 
 /// Counting a program counts each of its routines as `counted` does on its own, then types it (`typed_after_counting`).

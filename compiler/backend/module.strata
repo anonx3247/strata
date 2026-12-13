@@ -24,9 +24,10 @@ use backend.lower.{
   lower_library,
   library_mismatch,
 }
-use backend.mir.count.{counted_program, library_misuse}
+use backend.mir.count.{counted_program, library_misuse, finished_routine}
 use backend.mir.library.{
   LibraryFacts,
+  LibraryRoutine,
   library_facts,
   with_library_declared,
   with_library_layouts,
@@ -40,8 +41,6 @@ use backend.mir.alike.alike_merged
 use backend.mir.shared.instances_shared
 use backend.llvm.text.is_hot
 use backend.mir.CountedWord
-use backend.mir.parts.routine_counts_spread
-use backend.mir.control.simplified_routine
 use backend.mir.destinations.destinations_placed
 use backend.mir.under.allocations_under
 use backend.mir.mutexes.mutexes_placed
@@ -114,7 +113,7 @@ pub fn build_llvm(
     release,
     debug,
   ) {
-    Ok(found) => counted_program(found),
+    Ok(found) => found,
     Err(problems) => {
       mut messages: []Report = []
       for problem in problems {
@@ -241,7 +240,7 @@ pub fn run_llvm_jit(
       },
     }
   }
-  against: (Program, String)? = match library {
+  against: (Program, Dict[String, LibraryRoutine], String)? = match library {
     Some(found) => match lower_program(
       packages,
       left_out,
@@ -253,10 +252,7 @@ pub fn run_llvm_jit(
       Ok(own) => {
         lowered := with_library_layouts(program: own, library: found.facts)
         match library_misuse(lowered, library: found.facts.routines) {
-          None => (
-            counted_program(lowered, library: found.facts.routines),
-            found.object,
-          ),
+          None => (lowered, found.facts.routines, found.object),
           Some(reason) => {
             noted_whole(reason, cap disk, cap process)
             None
@@ -273,7 +269,7 @@ pub fn run_llvm_jit(
     },
     None => None,
   }
-  (lowered, library_path) := match against {
+  (lowered, library_routines, library_path) := match against {
     Some(found) => found,
     None => match lower_program(
       packages,
@@ -282,30 +278,21 @@ pub fn run_llvm_jit(
       release: false,
       debug,
     ) {
-      Ok(found) => (counted_program(found), ""),
+      Ok(found) => (found, Dict {}, ""),
       Err(problems) => return reports_of(problems),
     },
   }
-  if checks_mir && library_path == "" && !well_formed(lowered) {
-    return Err(
-      [
-        Unplaced {
-          message: "backend: the lowered program is not well formed: "
-            + (first_misfit(lowered) or "its entry, or a name defined twice"),
-        },
-      ],
-    )
-  }
-  match allocating_allocator(program: lowered) {
-    Some(message) => return Err([Unplaced { message }]),
-    None => {},
-  }
+  counted := finished_program(
+    lowered,
+    library: library_routines,
+    checks_mir: checks_mir && library_path == "",
+  ) except problems { return problems }
   parts := match usize(carrier_count()) {
     Ok(count) => count,
     Err(_) => 1,
   }
   finished := instances_shared(
-    program: alike_merged(program: finished_routines(program: lowered)),
+    program: alike_merged(program: counted),
     hot: name -> false,
   )
   plan := build_plan(
@@ -443,16 +430,12 @@ fn made_library(
       return "precompiled: " + join(parts: messages, separator: "; ")
     },
   }
-  counted := counted_program(lowered.program)
+  counted := counted_program(lowered.program, finishes: true)
   parts := match usize(carrier_count()) {
     Ok(count) => count.max(2),
     Err(_) => 2,
   }
-  plan := build_plan(
-    finished_routines(program: counted),
-    parts,
-    weak_externs: true,
-  )
+  plan := build_plan(counted, parts, weak_externs: true)
   partial := folder + ".partial"
   _ := disk.make_folder(partial)
   problem := library_object(
@@ -508,7 +491,7 @@ pub fn build_tests_llvm(
     },
   }
   match write_and_link(
-    lowered: counted_program(lowered.program),
+    lowered: lowered.program,
     runtime_path,
     output,
     task_stack,
@@ -536,19 +519,8 @@ fn write_and_link(
   cap disk: Files,
   cap process: Process,
 ) -> () ! []Report {
-  if checks_mir && !well_formed(lowered) {
-    return Err(
-      [
-        Unplaced {
-          message: "backend: the lowered program is not well formed: "
-            + (first_misfit(lowered) or "its entry, or a name defined twice"),
-        },
-      ],
-    )
-  }
-  match allocating_allocator(program: lowered) {
-    Some(message) => return Err([Unplaced { message }]),
-    None => {},
+  counted := finished_program(lowered, checks_mir) except problems {
+    return problems
   }
   parts := match usize(carrier_count()) {
     Ok(count) => count,
@@ -559,9 +531,7 @@ fn write_and_link(
     program: alike_merged(
       program: mutexes_placed(
         program: allocations_under(
-          program: destinations_placed(
-            program: finished_routines(program: lowered),
-          ),
+          program: destinations_placed(program: counted),
         ),
       ),
     ),
@@ -619,24 +589,53 @@ fn write_and_link(
   ()
 }
 
-/// A counted program with its aggregates' counts spread over their words and its control simplified (`spread_aggregate_counts`, then `simplified_control`), its routines spread over the carriers.
+/// A lowered program counted and finished (`counted_program` with `finishes`), calling `library`'s routines as they are; with `checks_mir`, counted, checked well formed, then finished apart (`finished_routines`). Else, or when core's page allocator may allocate (`allocating_allocator`), the problem.
+fn finished_program(
+  lowered: Program,
+  library: Dict[String, LibraryRoutine] = Dict {},
+  checks_mir: Bool = false,
+) -> Program ! []Report {
+  finished := if checks_mir {
+    counted := counted_program(lowered, library)
+    if !well_formed(counted) {
+      return Err(
+        [
+          Unplaced {
+            message: "backend: the lowered program is not well formed: "
+              + (first_misfit(counted) or "its entry, or a name defined twice"),
+          },
+        ],
+      )
+    }
+    finished_routines(program: counted)
+  } else {
+    counted_program(lowered, library, finishes: true)
+  }
+  match allocating_allocator(program: finished) {
+    Some(message) => return Err([Unplaced { message }]),
+    None => {},
+  }
+  finished
+}
+
+/// A counted program with each routine finished (`finished_routine`), its routines spread over the carriers.
 fn finished_routines(program: Program) -> Program {
   mut finished := program
   finished.functions = spread(
     context: program.aggregate_parts,
     items: program.functions,
-    work: finished_routine,
+    work: finished_at,
   )
   finished
 }
 
 /// One routine of `finished_routines`.
-fn finished_routine(
+fn finished_at(
   parts: Dict[String, []CountedWord],
   position: usize,
   routine: Routine,
 ) -> Routine {
-  simplified_routine(routine: routine_counts_spread(parts, routine))
+  finished_routine(parts, routine)
 }
 
 /// The routines of core's page allocator, and every routine they call, run with no allocation: no count operation, no call through an address, and no call of a foreign function but the words-only ones of `allocator_foreign`. A problem's message, or `None`.
@@ -753,13 +752,12 @@ pub fn live_run(
     Some(reason) => return Err([Unplaced { message: reason }]),
     None => {},
   }
-  counted := counted_program(lowered, library: facts.routines)
-  match allocating_allocator(program: counted) {
-    Some(message) => return Err([Unplaced { message }]),
-    None => {},
-  }
+  counted := finished_program(
+    lowered,
+    library: facts.routines,
+  ) except problems { return problems }
   finished := instances_shared(
-    program: alike_merged(program: finished_routines(program: counted)),
+    program: alike_merged(program: counted),
     hot: name -> false,
   )
   plan := build_plan(
