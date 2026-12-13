@@ -11,7 +11,7 @@ use runtime.{
 }
 use pages.{
   is_foreign,
-  foreign_unlinked,
+  foreign_raw,
   strata_free,
   foreign_words,
   block_words,
@@ -19,7 +19,6 @@ use pages.{
   HEAP_FAMILY,
   foreign_block,
   HEAP_UNDER,
-  HEAP_UNDER_MADE,
   heap_start,
   heap_end,
   heap_live_blocks,
@@ -111,26 +110,9 @@ pub fn allocator_entered[A: Allocator](allocator: A) -> s64 {
   before
 }
 
-/// The last block made under the running allocator before `allocator_entered`'s, made none: the chain the block's own blocks are linked on starts empty.
-pub fn allocator_made_started() -> s64 {
-  heap := running_heap()
-  before := runtime_load(address: heap, offset: HEAP_UNDER_MADE)
-  _ := runtime_store(address: heap, offset: HEAP_UNDER_MADE, value: 0)
-  before
-}
-
-/// Ends `allocator { body }` for an allocator of type `A` with no heap of its own: each block made under it still on the chain is given back by its `free`, since none outlives the block (SPEC.md 10.3), and the allocator and chain from before `allocator_entered` are the running ones again.
-pub fn allocator_left[A: Allocator](before, before_made: s64) -> s64 {
-  heap := running_heap()
-  mut allocator: A = value_of(runtime_load(address: heap, offset: HEAP_UNDER))
-  mut made := runtime_load(address: heap, offset: HEAP_UNDER_MADE)
-  while made > 16 {
-    next := runtime_load(address: made, offset: 0)
-    mut allocator.free(block: made)
-    made = next
-  }
-  _ := runtime_store(address: heap, offset: HEAP_UNDER_MADE, value: before_made)
-  runtime_store(address: heap, offset: HEAP_UNDER, value: before)
+/// Ends `allocator { body }`: the allocator from before `allocator_entered` is the running one again. A block of one with no heap of its own still held is the allocator's to account for, which its `close` checks (SPEC.md 10.3).
+pub fn allocator_left(before: s64) -> s64 {
+  runtime_store(address: running_heap(), offset: HEAP_UNDER, value: before)
 }
 
 /// Gives back a block nothing holds, under an allocator of type `A` with no heap of its own: by `A`'s `free` when `A` made it, else as `strata_free`.
@@ -141,7 +123,7 @@ pub fn free_under[A: Allocator](block: s64 where it > 16) -> s64 {
   mut allocator: A = value_of(
     runtime_load(address: running_heap(), offset: HEAP_UNDER),
   )
-  mut allocator.free(block: foreign_unlinked(block))
+  mut allocator.free(block: foreign_raw(block))
   0
 }
 
@@ -154,7 +136,7 @@ pub fn drop_under[A: Allocator](value: s64 where it > 16) -> s64 {
   mut allocator: A = value_of(
     runtime_load(address: running_heap(), offset: HEAP_UNDER),
   )
-  mut allocator.free(block: foreign_unlinked(block: value))
+  mut allocator.free(block: foreign_raw(block: value))
   0
 }
 
@@ -166,7 +148,7 @@ pub fn free_last_under[A: Allocator](block: s64 where it > 16) -> s64 {
   mut allocator: A = value_of(
     runtime_load(address: running_heap(), offset: HEAP_UNDER),
   )
-  mut allocator.free(block: foreign_unlinked(block))
+  mut allocator.free(block: foreign_raw(block))
   runtime_free_last(0)
 }
 

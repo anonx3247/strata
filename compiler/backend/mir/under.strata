@@ -4,6 +4,7 @@ use backend.mir.{
   Operation,
   Terminator,
   Kind,
+  Counted,
   Plain,
   Branch,
   ReturnValue,
@@ -46,11 +47,13 @@ use backend.mir.{
   ReturnNothing,
   successors,
 }
+use backend.mir.destinations.values_reaching
+use backend.mir.values_read
 
 /// The extern an allocator's block starts with: its argument is the address of the allocator type's allocation routine.
 pub let UNDER_BEGIN: String = "strata_under_begin"
 
-/// The extern an allocator's block ends with.
+/// The extern an allocator's block ends with: its argument is the block's value, whose blocks the routine making it allocates outside the allocator.
 pub let UNDER_END: String = "strata_under_end"
 
 /// The allocation each allocation under the allocator is changed into.
@@ -504,6 +507,22 @@ fn routine_marked(
     return routine
   }
   starts := blocks_under(routine, initial, marked)
+  mut values_out: []ValueIndex = []
+  for block in routine.blocks {
+    for instruction in block.instructions {
+      match instruction.operation {
+        CallNamed { function, arguments } => if function == UNDER_END {
+          values_out += arguments.filter(
+            value -> routine.value_kinds.get(
+              value.value,
+            ) is Some(Counted { .. }),
+          )
+        },
+        _ => {},
+      }
+    }
+  }
+  leaving := values_reaching(routine, roots: values_out)
   addresses := function_addresses(routine)
   mut blocks: []BasicBlock = []
   mut index: usize = 0
@@ -527,7 +546,9 @@ fn routine_marked(
           gone.operation = IntegerConstant(0)
         }
         mut instructions.push(gone)
-      } else if allocate == "" {
+      } else if allocate == ""
+        || leaving.contains(instruction.defines)
+          && freed_by_allocator(allocate, marked) {
         mut instructions.push(instruction)
       } else if instruction.operation is (CallNamed { function, arguments })
         && function == ALLOCATE
@@ -603,6 +624,12 @@ fn call(
   }
 }
 
+/// Whether an instruction defines or reads one of `values`: under an allocator with no heap of its own, one that builds the block's value, left to allocate as outside the block.
+fn touches(instruction: Instruction, values: Set[ValueIndex]) -> Bool {
+  values.contains(instruction.defines)
+    || values_read(instruction.operation).any(value -> values.contains(value))
+}
+
 /// Whether a routine holds an allocator block's begin marker.
 fn has_marker(routine: Routine) -> Bool {
   routine.blocks.any(
@@ -665,8 +692,8 @@ fn allocating_by(
     },
     FunctionAddress(function) => if wants_copy(name: function, by_name)
       || freed_by_allocator(allocate, marked)
-      && function.starts_with(RELEASE_PREFIX)
-      && by_name.get(function) is Some(_) {
+        && function.starts_with(RELEASE_PREFIX)
+        && by_name.get(function) is Some(_) {
       mut wanted.push(Wanted { name: function, allocate, given: false })
       changed.operation = FunctionAddress(
         under_name(name: function, allocate, given: false),

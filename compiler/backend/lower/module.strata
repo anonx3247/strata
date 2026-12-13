@@ -11888,17 +11888,6 @@ fn lowered_under(
     operation: CallNamed { function: entered, arguments: [given] },
   )
   saved := kept(mut f, value: before)
-  started := core_routine(
-    mut l,
-    module: "allocator",
-    name: "allocator_made_started",
-    arguments: [],
-  )
-  before_made := word(
-    b: mut f.builder,
-    operation: CallNamed { function: started, arguments: [] },
-  )
-  saved_made := kept(mut f, value: before_made)
   counted := owns_heap(l, subject)
   allocate := if counted {
     allocate_method(mut l, subject)
@@ -11935,21 +11924,17 @@ fn lowered_under(
   }
   _ := foreign_call(mut l, mut f, symbol: UNDER_BEGIN, arguments: marks)
   value := lower_expression(mut l, mut f, expression: body)
-  _ := foreign_call(mut l, mut f, symbol: UNDER_END, arguments: [])
+  _ := foreign_call(mut l, mut f, symbol: UNDER_END, arguments: [value])
   left := core_routine(
     mut l,
     module: "allocator",
     name: "allocator_left",
-    arguments: [subject],
+    arguments: [],
   )
   restored := read_slot(mut f, slot: saved)
-  restored_made := read_slot(mut f, slot: saved_made)
   _ := word(
     b: mut f.builder,
-    operation: CallNamed {
-      function: left,
-      arguments: [restored, restored_made],
-    },
+    operation: CallNamed { function: left, arguments: [restored] },
   )
   value
 }

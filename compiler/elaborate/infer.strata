@@ -10689,10 +10689,6 @@ fn allocator_block(
     None => typed.expression,
   }
   declared := expected or typed.type_
-  if !own_heap && !plain_value(state, declared) {
-    message_ := f"the block of an allocator with no heap of its own gives a value that holds no block, a number, a `Bool` or a tuple of them: its blocks are given back when the block ends (SPEC.md 10.3); `{show(state, declared)}` may hold one"
-    report(mut state, position, message: message_)
-  }
   mut found: []String = []
   mut calls: []Id = []
   lock_body_scan(
@@ -10727,21 +10723,6 @@ fn allocator_block(
       form: tree.Allocated { allocator: given.expression, body: value },
     ),
     type_: declared,
-  }
-}
-
-/// Whether a value of a type is held in words alone, with no block: a `Bool`, a machine integer or a float, or a tuple of them.
-fn plain_value(state: State, declared: Type) -> Bool {
-  match top(state, declared) {
-    TypeNamed { key, .. } => key == state.core.bool
-      || key == state.core.signed_integer
-      || key == state.core.unsigned_integer
-      || key == state.core.usize
-      || state.core.floats.contains(key),
-    TypeTuple { elements } => elements.all(
-      element -> plain_value(state, declared: element),
-    ),
-    _ => false,
   }
 }
 

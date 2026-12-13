@@ -172,9 +172,6 @@ let HEAP_POOL_NEXT: s64 = 66
 /// The task heap whose list holds this pool: 0 for any other heap.
 let HEAP_POOL_OUTER: s64 = 67
 
-/// The last block made under the running allocator with no heap of its own (`HEAP_UNDER`), as the address its allocator gave; its first word links to the one made before it.
-pub let HEAP_UNDER_MADE: s64 = 68
-
 /// The words of a heap.
 let HEAP_WORDS: s64 = 69
 
@@ -1230,17 +1227,14 @@ pub fn strata_allocate(words: s64) -> s64 {
   allocate_in(heap, words, packed: false)
 }
 
-/// The words to ask an allocator with no heap of its own for, to make a block of `words` words: the block's, its header's with the size word of an escaped size, and links to the blocks made before and after it.
+/// The words to ask an allocator with no heap of its own for, to make a block of `words` words: the block's, and its header's with the size word of an escaped size.
 pub fn foreign_words(words: s64 where it >= 0) -> s64 {
   if words < 1 {
-    2 + FOREIGN_LINKS + HEADER_WORDS
+    2 + HEADER_WORDS
   } else {
-    words + 1 + FOREIGN_LINKS + HEADER_WORDS
+    words + 1 + HEADER_WORDS
   }
 }
-
-/// The words before a foreign block's header: the links of the running heap's chain of them (`HEAP_UNDER_MADE`), the next made before it, then the one made after it.
-pub let FOREIGN_LINKS: s64 = 2
 
 /// The header bit of a block an allocator with no heap of its own made.
 let FOREIGN_MARK: s64 = 268435456
@@ -1250,45 +1244,26 @@ pub fn is_foreign(block: s64 where it > 16) -> Bool {
   get(address: block - 8, offset: 0) & FOREIGN_MARK != 0
 }
 
-/// The memory a foreign block was made in, taken off the running heap's chain: what its allocator's `free` is given back.
-pub fn foreign_unlinked(block: s64 where it > 16) -> s64 {
-  raw := block.wrapping_sub((1 + FOREIGN_LINKS + HEADER_WORDS) * 8)
-  before := get(address: raw, offset: 0)
-  after := get(address: raw, offset: 1)
-  if after == 0 {
-    put(address: running_heap(), offset: HEAP_UNDER_MADE, value: before)
-  } else {
-    put(address: after, offset: 0, value: before)
-  }
-  if before != 0 {
-    put(address: before, offset: 1, value: after)
-  }
-  raw
+/// The memory a foreign block was made in: what its allocator's `free` is given back.
+pub fn foreign_raw(block: s64 where it > 16) -> s64 {
+  block.wrapping_sub((1 + HEADER_WORDS) * 8)
 }
 
-/// A block of `words` words in `raw`, memory of `foreign_words(words)` words an allocator with no heap of its own gave: linked after the running heap's last such block (`HEAP_UNDER_MADE`), its header written with `FOREIGN_MARK`, held once.
+/// A block of `words` words in `raw`, memory of `foreign_words(words)` words an allocator with no heap of its own gave: its header written with `FOREIGN_MARK`, held once.
 pub fn foreign_block(raw: s64 where it != 0, words: s64 where it >= 0) -> s64 {
   size: s64 = if words < 1 {
     1
   } else {
     words
   }
-  heap := running_heap()
-  last := get(address: heap, offset: HEAP_UNDER_MADE)
-  put(address: raw, offset: 0, value: last)
-  put(address: raw, offset: 1, value: 0)
-  if last != 0 {
-    put(address: last, offset: 1, value: raw)
-  }
-  put(address: heap, offset: HEAP_UNDER_MADE, value: raw)
   if size >= ESCAPED_SIZE {
-    put(address: raw, offset: 2, value: size_word(size))
-    put(address: raw, offset: 3, value: SIZE_ESCAPE | FOREIGN_MARK | ONE_COUNT)
+    put(address: raw, offset: 0, value: size_word(size))
+    put(address: raw, offset: 1, value: SIZE_ESCAPE | FOREIGN_MARK | ONE_COUNT)
   } else {
-    put(address: raw, offset: 2, value: 0)
-    put(address: raw, offset: 3, value: size | FOREIGN_MARK | ONE_COUNT)
+    put(address: raw, offset: 0, value: 0)
+    put(address: raw, offset: 1, value: size | FOREIGN_MARK | ONE_COUNT)
   }
-  raw.wrapping_add((1 + FOREIGN_LINKS + HEADER_WORDS) * 8)
+  raw.wrapping_add((1 + HEADER_WORDS) * 8)
 }
 
 /// The heap what grows `block` in place is made in (SPEC.md 10.1, sticky growth): the heap that owns `block` when it is a block held once, counted plainly, of one of the running task's heaps other than the running one (a pool's); else 0, for the running heap.
@@ -1317,7 +1292,7 @@ pub fn strata_allocate_in(heap, words: s64) -> s64 {
   allocate_in(heap, words, packed: true)
 }
 
-/// Gives back a block nothing holds; one an allocator with no heap of its own made stays on the running heap's chain (`HEAP_UNDER_MADE`), for its allocator's block to give back when it ends.
+/// Gives back a block nothing holds.
 pub fn strata_free(block: s64) -> s64 {
   heap := running_heap()
   if heap == 0 || block <= 16 {
