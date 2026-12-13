@@ -63,7 +63,7 @@ use backend.llvm.jit.{
   entry_called,
 }
 
-/// Builds the program of `packages` (core first, the program's own package last) as the executable `output`; with `emits_llvm`, beside its LLVM IR as built, before the passes, `output.ll` (its parts' modules one after the other). `runtime_path` is the C runtime's source; `task_stack` the size of a task's stack that the program's strata.toml gives, or 0; `checks_invariants` checks each loop invariant not proven at run time; `checks_mir` checks the lowered program is well formed (a check of the compiler, for its tests); `libraries` the C libraries to link, `sqlite3` for `-lsqlite3`; `optimizes_code` generates code at `-O1` instead of `-O0` (`code_generation = "O1"` in the package's strata.toml); `hot_functions`, when `optimizes_code` is false, names the functions (as `stable_name` writes them) whose code is generated at `-O1` all the same; `release` links it as one optimised whole (SPEC.md 14.5); `debug` keeps the `dbg` statements (SPEC.md 2.8). Else the problems, as messages.
+/// Builds the program of `packages` (core first, the program's own package last) as the executable `output`; with `emits_llvm`, beside its LLVM IR as built, before the passes, `output.ll` (its parts' modules one after the other). `runtime_path` is the C runtime's source; `task_stack` the size of a task's stack that the program's strata.toml gives, or 0; `checks_invariants` checks each loop invariant not proven at run time; `checks_mir` checks the lowered program is well formed (a check of the compiler, for its tests); `libraries` the C libraries to link, `sqlite3` for `-lsqlite3`; `optimizes_code` generates code at `-O1` instead of `-O0` (`code_generation = "O1"` in the package's strata.toml); `hot_functions`, when `optimizes_code` is false, names the functions (as `stable_name` writes them) whose code is generated at `-O1` all the same; `release` links it as one optimised whole (SPEC.md 14.5); `debug` keeps the `dbg` statements (SPEC.md 2.8). Gives the finished program, for the caller to let go of (or to keep until it exits), or None when the output was already built; else the problems, as messages.
 pub fn build_llvm(
   packages: []Package,
   runtime_path, output: String,
@@ -79,7 +79,7 @@ pub fn build_llvm(
   emits_llvm: Bool = false,
   cap disk: Files,
   cap process: Process,
-) -> () ! []Report {
+) -> Program? ! []Report {
   stamp := if emits_llvm || checks_mir {
     None
   } else {
@@ -103,7 +103,7 @@ pub fn build_llvm(
   }
   match stamp {
     Some(found) => if stamp_holds(stamp: found, output, cap disk) {
-      return ()
+      return Ok(None)
     },
     None => {},
   }
@@ -123,7 +123,7 @@ pub fn build_llvm(
       return messages
     },
   }
-  write_and_link(
+  finished := write_and_link(
     lowered,
     runtime_path,
     output,
@@ -141,7 +141,7 @@ pub fn build_llvm(
     Some(found) => written_stamp(stamp: found, output, cap disk),
     None => {},
   }
-  ()
+  Some(finished)
 }
 
 /// The key of a build of `packages` as `build_llvm` makes it: the SHA-256, in hexadecimal, of every package's store key (`definitions_hash` when read from no store), the running compiler's identity, the runtime's sources, the linker's settings and the options; "" when the runtime cannot be read.
@@ -508,7 +508,7 @@ pub fn build_tests_llvm(
   }
 }
 
-/// A lowered program built as one LLVM module a carrier, compiled at the same time and linked as `output` (with `release`, one module, linked whole); with `checks_mir`, checked well formed first; with `optimizes_code`, its code generated at `-O1`, else that of `hot_functions` alone; with `emits_llvm`, the modules also written as `output.ll`.
+/// A lowered program built as one LLVM module a carrier, compiled at the same time and linked as `output` (with `release`, one module, linked whole); with `checks_mir`, checked well formed first; with `optimizes_code`, its code generated at `-O1`, else that of `hot_functions` alone; with `emits_llvm`, the modules also written as `output.ll`. Gives the finished program.
 fn write_and_link(
   lowered: Program,
   runtime_path, output: String,
@@ -521,7 +521,7 @@ fn write_and_link(
   emits_llvm: Bool = false,
   cap disk: Files,
   cap process: Process,
-) -> () ! []Report {
+) -> Program ! []Report {
   counted := finished_program(lowered, checks_mir) except problems {
     return problems
   }
@@ -591,7 +591,7 @@ fn write_and_link(
       return Err([Unplaced { message: problem.message }])
     }
   }
-  ()
+  finished
 }
 
 /// A lowered program counted and finished (`counted_program` with `finishes`), calling `library`'s routines as they are; with `checks_mir`, counted, checked well formed, then finished apart (`finished_routines`). Else, or when core's page allocator may allocate (`allocating_allocator`), the problem.

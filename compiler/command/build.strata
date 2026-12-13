@@ -54,10 +54,11 @@ use core.build.definitions_hash
 use storage.store.PackageFiles
 use syntax.program.Package
 
-/// `build` and `run`: the executable `output`, beside its LLVM IR `output.ll`. With `--release` (SPEC.md 14.5), `verify` runs first, every rung, its verdicts kept for the proven checks left out, and the program is linked whole.
+/// `build` and `run`: the executable `output`, beside its LLVM IR `output.ll`; `kept_program` set to the finished program, kept for `exited`. With `--release` (SPEC.md 14.5), `verify` runs first, every rung, its verdicts kept for the proven checks left out, and the program is linked whole.
 fn build_through_llvm(
   options: Options,
   loaded: LoadedProgram,
+  mut kept_program: Program?,
   cap console: Console,
   cap disk: Files,
   cap process: Process,
@@ -167,7 +168,9 @@ fn build_through_llvm(
     cap disk,
     cap process,
   ) {
-    Ok(_) => (),
+    Ok(program) => {
+      kept_program = program
+    },
     Err(messages) => return not_built(options, messages, cap console),
   }
   if options.command == "build" {
@@ -454,12 +457,14 @@ fn built_with_runtime(
     }
   }
   store := store_of(options, cap disk, cap process)
-  frozen (loaded) {
+  mut kept_program: Program? = None
+  code := frozen (loaded) {
     scope {
       storing: Task[()] = spawn kept(store, packages: loaded.packages, cap disk)
       build_through_llvm(
         options,
         loaded,
+        mut kept_program,
         cap console,
         cap disk,
         cap process,
@@ -467,6 +472,17 @@ fn built_with_runtime(
       )
     }
   }
+  (ended, _) := exited(code, kept: (loaded, kept_program), cap process)
+  ended
+}
+
+/// Ends the process with `code` at once, `kept` never released, unless `$STRATA_MEMORY` or `$STRATA_LEAKS` asks for the release to be checked; then gives `code` and `kept`, for the caller to let go of.
+fn exited[T](code: Int, kept: T, cap process: Process) -> (Int, T) {
+  if process.variable("STRATA_MEMORY") is None
+    && process.variable("STRATA_LEAKS") is None {
+    process.exit(code)
+  }
+  (code, kept)
 }
 
 /// `keep_new` into `store`, when there is one.
