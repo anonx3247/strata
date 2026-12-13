@@ -65,7 +65,7 @@ use backend.mir.{
   Unreachable,
 }
 
-fn type_text(_type: ValueType) -> String {
+pub fn type_text(_type: ValueType) -> String {
   match _type {
     Word => "Word",
     Wide => "Wide",

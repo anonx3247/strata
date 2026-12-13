@@ -1,5 +1,6 @@
 //! The LLVM IR text every module begins with (`declarations_text`: counts, poll, memory accesses, C crossings), and how a program's functions are cut into parts (`placement_of`, `part_contents`); the builder (`builder.strata`) builds the rest.
 
+use bytes.word_hash.text_hash
 use backend.mir.{
   Program,
   Routine,
@@ -986,18 +987,22 @@ pub type Placement = {
   pub allocator_last: Bool,
 }
 
-/// Where the functions `functions` (in `allocator_ahead`'s order) go in `parts` parts.
+/// Where the functions `functions` (in `allocator_ahead`'s order) go: with `parts` at least 1, in runs cut after each function whose name ends a run (`ends_run`), so a function added, removed or changed moves no other run's bounds; then a last run of core's page allocator's.
 pub fn placement_of(functions: []Routine, parts: usize) -> Placement {
   mut runs: []PartRun = []
   count := functions.len()
   rest := allocator_first(functions)
-  for part in 0..parts {
-    mut runs.push(
-      PartRun {
-        from: rest + (count - rest) * part / parts,
-        to: rest + (count - rest) * (part + 1) / parts,
-      },
-    )
+  if parts > 0 {
+    mut from := rest
+    for at in rest..count {
+      match functions.get(at) {
+        Some(function) => if at + 1 == count || ends_run(name: function.name) {
+          mut runs.push(PartRun { from, to: at + 1 })
+          from = at + 1
+        },
+        None => {},
+      }
+    }
   }
   if rest > 0 {
     mut runs.push(PartRun { from: 0, to: rest })
@@ -1018,6 +1023,17 @@ pub fn placement_of(functions: []Routine, parts: usize) -> Placement {
     owner += 1
   }
   Placement { runs, owners, positions, allocator_last: rest > 0 }
+}
+
+/// Whether a run of functions ends after the function `name`: one name in `run_length()`, by its hash.
+fn ends_run(name: String) -> Bool {
+  hash := text_hash(name)
+  (u64(hash[0]) * 256 + u64(hash[1])) % run_length() == 0
+}
+
+/// How many functions a run holds on average (`ends_run`).
+fn run_length() -> u64 {
+  128
 }
 
 /// The functions of a part: those from position `from` up to `to`.

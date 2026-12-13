@@ -17,6 +17,7 @@ use backend.mir.{
   Release,
 }
 use backend.mir.text.routine_lines
+use parallel.spread.spread
 use backend.mir.model.{World, Ignored, run, agree}
 
 /// A program with each class of alike routines (`alike_classes`) kept once, as its first routine, and every name of the others replaced by its name.
@@ -83,8 +84,13 @@ pub fn alike_classes(program: Program) -> Dict[String, usize] {
   mut shapes: Dict[String, usize] = Dict {}
   mut shape_of_routine: []usize = []
   mut references_of: [][]String = []
-  for routine in program.functions {
-    shape := shape_of(routine, routines)
+  pieces: []RoutineShape = spread(
+    context: routines,
+    items: program.functions,
+    work: routine_shape,
+  )
+  for piece in pieces {
+    shape := piece.shape
     number := match shapes.get(shape) {
       Some(found) => found,
       None => {
@@ -94,7 +100,7 @@ pub fn alike_classes(program: Program) -> Dict[String, usize] {
       },
     }
     mut shape_of_routine.push(number)
-    mut references_of.push(references(routine, routines))
+    mut references_of.push(piece.references)
   }
   mut classes: Dict[String, usize] = Dict {}
   for routine in program.functions {
@@ -131,6 +137,21 @@ pub fn alike_classes(program: Program) -> Dict[String, usize] {
     count = keys.len()
   }
   classes
+}
+
+/// A routine's shape (`shape_of`) and the routines it names (`references`).
+type RoutineShape = { shape: String, references: []String }
+
+/// The shape and references of `routine`, the `position`th, among the program's `routines`.
+fn routine_shape(
+  routines: Set[String],
+  position: usize,
+  routine: Routine,
+) -> RoutineShape {
+  RoutineShape {
+    shape: shape_of(routine, routines),
+    references: references(routine, routines),
+  }
 }
 
 /// A routine's code with each routine of the program it names written `@`: two routines of one shape name routines at the same places of their code (`references`), and are alike when those are alike.
