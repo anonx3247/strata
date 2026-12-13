@@ -55,6 +55,8 @@ pub type Options = {
   pub rest: []String,
   /// What `run --copies` and `run --stalls` ask the program's runtime to report (SPEC.md 9.6, 9.13), as the variables it reads.
   pub reports: []String,
+  /// The store `store_of` gives, once found (`with_store`): the compiler's file is hashed once a run.
+  pub found_store: Store?? = None,
 }
 
 /// A loaded program: core, std when it is there, and the program's package,
@@ -930,12 +932,25 @@ pub fn store_of(
   cap disk: Files,
   cap process: Process,
 ) -> Store? {
+  match options.found_store {
+    Some(found) => return found,
+    None => (),
+  }
   if options.flags.contains("--no-store")
     || process.variable("STRATA_STORE") == Some("off") {
     None
   } else {
     machine_store(cap disk, cap process)
   }
+}
+
+/// `options` with their store found (`store_of`), for the calls after to take.
+pub fn with_store(
+  options: Options,
+  cap disk: Files,
+  cap process: Process,
+) -> Options {
+  Options { ...options, found_store: store_of(options, cap disk, cap process) }
 }
 
 /// Whether two paths name one folder, a `/` at the end apart.

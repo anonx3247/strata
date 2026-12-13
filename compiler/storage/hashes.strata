@@ -16,6 +16,7 @@ use bytes.word_hash.{
 }
 use syntax.walk.{DefinitionNode, ExpressionNode}
 use storage.nodes.bodies
+use parallel.spread.spread
 use storage.node_writer.{
   Own,
   Writer,
@@ -31,6 +32,7 @@ use storage.file_layout.{
   EntryHashes,
   EncodeError,
   DefinitionTexts,
+  IdTable,
   id_table,
   module_texts,
 }
@@ -266,9 +268,18 @@ pub fn key_names(packages: []Package) -> Dict[Id, []String] {
       }
     }
   }
+  mut modules: []Module = []
   for package in packages {
     for placed in package.modules {
-      ids := id_table(placed.module.definitions)
+      mut modules.push(placed.module)
+    }
+  }
+  tables: []IdTable = spread(context: (), items: modules, work: module_ids)
+  mut at: usize = 0
+  for package in packages {
+    for placed in package.modules {
+      ids := tables.get(at) or id_table(placed.module.definitions)
+      at += 1
       mut places: Dict[Id, usize] = Dict {}
       mut i: usize = 0
       while i < ids.ids.len() {
@@ -293,6 +304,11 @@ pub fn key_names(packages: []Package) -> Dict[Id, []String] {
     }
   }
   names
+}
+
+/// The id table of `module`, as `spread` calls it.
+fn module_ids(_context: (), _position: usize, module: Module) -> IdTable {
+  id_table(module.definitions)
 }
 
 /// The name path of each key the entries of the packages not decoded yet hold.
