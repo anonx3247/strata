@@ -86,6 +86,7 @@ use backend.mir.{
   Drop,
   Retain,
   Release,
+  DropBy,
   Jump,
   Branch,
   ReturnValue,
@@ -1666,6 +1667,18 @@ fn instruction_value(
     },
     Release { value, release } => {
       dropped(place, value: operand(place, values, index: value), release)
+      None
+    },
+    DropBy { value, release } => {
+      _ := call_named(
+        place,
+        name: "strata.drop",
+        given: types.void,
+        arguments: [
+          operand(place, values, index: value),
+          as_pointer(place, value: operand(place, values, index: release)),
+        ],
+      )
       None
     },
   }

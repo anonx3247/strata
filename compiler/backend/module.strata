@@ -38,6 +38,8 @@ use bytes.sha256.{sha256, hexadecimal}
 use storage.hashes.definitions_hash
 use std.process.program_identity
 use backend.mir.alike.alike_merged
+use backend.mir.shared.instances_shared
+use backend.llvm.text.is_hot
 use backend.mir.CountedWord
 use backend.mir.destinations.destinations_placed
 use backend.mir.under.allocations_under
@@ -289,7 +291,10 @@ pub fn run_llvm_jit(
     Ok(count) => count,
     Err(_) => 1,
   }
-  finished := alike_merged(program: counted)
+  finished := instances_shared(
+    program: alike_merged(program: counted),
+    hot: name -> false,
+  )
   plan := build_plan(
     match library {
       Some(found) => if library_path == "" {
@@ -521,10 +526,14 @@ fn write_and_link(
     Ok(count) => count,
     Err(_) => 1,
   }
-  finished := alike_merged(
-    program: mutexes_placed(
-      program: allocations_under(program: destinations_placed(program: counted)),
+  hot_set := set(hot_functions)
+  finished := instances_shared(
+    program: alike_merged(
+      program: mutexes_placed(
+        program: allocations_under(program: destinations_placed(program: counted)),
+      ),
     ),
+    hot: name -> is_hot(name, hot: hot_set),
   )
   plan := build_plan(
     finished,
@@ -533,7 +542,7 @@ fn write_and_link(
     } else {
       parts
     },
-    hot: set(hot_functions),
+    hot: hot_set,
   )
   mut llvm_paths: []String = []
   for position in 0..plan.parts {
@@ -745,7 +754,10 @@ pub fn live_run(
     lowered,
     library: facts.routines,
   ) except problems { return problems }
-  finished := alike_merged(program: counted)
+  finished := instances_shared(
+    program: alike_merged(program: counted),
+    hot: name -> false,
+  )
   plan := build_plan(
     with_library_declared(
       program: entry_renamed(program: finished, entry),

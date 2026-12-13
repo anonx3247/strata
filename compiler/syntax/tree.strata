@@ -378,7 +378,11 @@ type ExpressionForm =
     pub size: Expression?,
     pub body: Expression,
   }
-  | Allocated { pub allocator: Expression, pub body: Expression }
+  | Allocated {
+    pub allocator: Expression,
+    pub inputs: []Expression,
+    pub body: Expression,
+  }
   | Frozen {
     pub inputs: []Expression,
     pub bindings: []Pattern,

@@ -7485,8 +7485,11 @@ fn lower_form(
     },
     Select { arms } => lower_select(mut l, mut f, arms),
     Race { arms } => lower_race(mut l, mut f, arms),
-    Allocated { allocator, body } => {
+    Allocated { allocator, inputs, body } => {
       given := lower_expression(mut l, mut f, expression: allocator)
+      for input in inputs {
+        skip(mut l, node: ExpressionNode(input))
+      }
       subject := concrete(l, type_: allocator.type_)
       lowered_under(mut l, mut f, given, subject, body)
     },

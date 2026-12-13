@@ -733,7 +733,10 @@ fn write_expression(mut writer: Writer, expression: Expression) {
       put_flagged_head(mut writer, tag, flags: [size is Some(_)], typed)
       put(mut writer, value: inputs.len())
     },
-    Allocated { .. } => put_head(mut writer, tag, typed),
+    Allocated { inputs, .. } => {
+      put_head(mut writer, tag, typed)
+      put(mut writer, value: inputs.len())
+    },
     Frozen { inputs, .. } => {
       put_head(mut writer, tag, typed)
       put(mut writer, value: inputs.len())

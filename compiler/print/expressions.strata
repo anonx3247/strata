@@ -1200,7 +1200,7 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
         ),
       ],
     ),
-    Allocated { allocator, body } => Sequence(
+    Allocated { allocator, inputs, body } => Sequence(
       [
         expression(
           site,
@@ -1208,11 +1208,34 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
           place: inside(place),
         ),
         Words(" "),
+        if inputs.len() == 0 {
+          Words("")
+        } else {
+          Sequence(
+            [
+              listed(
+                opening: "(",
+                items: [input_name(
+                  site,
+                  part: input,
+                  place: inside(place),
+                ) for input in placed_in_order(
+                  items: inputs,
+                  start: part.start + expression_size(allocator),
+                )],
+                closing: ")",
+              ),
+              Words(" "),
+            ],
+          )
+        },
         block_form(
           site,
           part: placed(
             written: body,
-            start: part.start + expression_size(allocator),
+            start: part.start
+              + expression_size(allocator)
+              + expressions_size(written: inputs),
           ),
           place: inside(place),
           lined: true,
