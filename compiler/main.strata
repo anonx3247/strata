@@ -11,7 +11,9 @@ use std.term.style.Paint
 use command.line.Options
 use command.find.found_lines
 use command.pick.{picks, with_picked_target}
-use command.line.{parse_options, mistaken, usage}
+use command.line.{parse_options, mistaken, normal_path}
+use storage.files.{core_setting, std_setting}
+use std.cli.refused
 use command.{
   advise,
   check,
@@ -52,10 +54,14 @@ fn main(
     console.print("strata " + version())
     return 0
   }
-  given := parse_options(arguments) except problem {
-    return mistaken(messages: ["strata: " + problem, usage()], cap console)
+  given := parse_options(arguments) except refusal {
+    return refused(refusal, cap console)
   }
-  placed := with_core_or_std_folder(options: given, cap disk, cap process)
+  placed := with_core_or_std_folder(
+    options: with_package_settings(options: given, cap disk),
+    cap disk,
+    cap process,
+  )
   options := if ["view", "doc", "refs"].contains(placed.command)
     && placed.extras.len() == 0
     && placed.values.len() == 0
@@ -155,7 +161,7 @@ fn main(
       cap process,
     ),
     _ => mistaken(
-      messages: ["strata: no command `" + options.command + "`", usage()],
+      messages: ["strata: no command `" + options.command + "`"],
       cap console,
     ),
   }
@@ -180,6 +186,22 @@ fn picked_options(
     return options
   }
   with_picked_target(options, lines: names, cap process)
+}
+
+/// The options with core's and std's folders from the package's strata.toml when the command line gives none (`core = "…"`, `std = "…"` in `[package]`, relative to the package, SPEC.md 9.1): they come before the environment's and a release's.
+fn with_package_settings(options: Options, cap disk: Files) -> Options {
+  settings := disk.read(options.folder + "/strata.toml") except {
+    return options
+  }
+  core := match (options.core, core_setting(settings)) {
+    (None, Some(path)) => Some(normal_path(options.folder + "/" + path)),
+    (given, _) => given,
+  }
+  std := match (options.std, std_setting(settings)) {
+    (None, Some(path)) => Some(normal_path(options.folder + "/" + path)),
+    (given, _) => given,
+  }
+  Options { ...options, core, std }
 }
 
 /// The options of a command run on a folder with no `strata.toml` named

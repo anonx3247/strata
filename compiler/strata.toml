@@ -1,6 +1,9 @@
 [package]
 name = "strata"
 code_generation = "O1"
+# This repository's core and std, not a release's
+core = "../core"
+std = "../std"
 # Code at -O1 for these functions alone (the most of a cold `build compiler`'s time in a profile), the others at -O0
 hot_functions = "hot_functions.txt"
 

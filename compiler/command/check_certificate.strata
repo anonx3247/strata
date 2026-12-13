@@ -26,7 +26,7 @@ use verification.proof_cache.{
 }
 use syntax.program.Package
 use verification.proven_checks.checks_left_out
-use command.line.{Options, load, failed, mistaken, usage, home_path}
+use command.line.{Options, load, failed, mistaken, home_path}
 use command.verify.verify_packages
 
 /// The checks a build leaves out by a certificate: those its proofs prove, each definition's as `proven_checks` finds them from its verdicts.
@@ -101,7 +101,6 @@ pub fn command(
     return mistaken(
       messages: [
         "strata: `check-certificate` needs FOLDER and NAME.certificate",
-        usage(),
       ],
       cap console,
     )

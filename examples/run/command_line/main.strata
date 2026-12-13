@@ -1,0 +1,47 @@
+//! A program whose `main` takes its options (SPEC.md 13): a sum of commands deriving `CommandLine`, read from the arguments before `main` runs. `--help` prints a command's usage; a mistake prints it on standard error and the program exits with 2.
+
+use std.io.Console
+use std.cli.CommandLine
+
+/// Greets, or counts.
+derive CommandLine for
+type Tool =
+  /// Greets someone, a number of times.
+  | Greet {
+    /// Who is greeted.
+    name: String,
+    /// -t How many times (once when not given).
+    times: Int?,
+    /// Shout the greeting.
+    loud: Bool,
+    /// --also Someone else greeted too.
+    others: []String,
+  }
+  /// Counts up to a number.
+  | Count {
+    /// Where counting stops.
+    upto: Int,
+  }
+
+fn main(tool: Tool, cap console: Console) {
+  match tool {
+    Greet { name, times, loud, others } => {
+      greeting := if loud {
+        "HELLO"
+      } else {
+        "hello"
+      }
+      for _ in 0..(times or 1) {
+        console.print(f"{greeting} {name}")
+      }
+      for other in others {
+        console.print(f"{greeting} {other}")
+      }
+    },
+    Count { upto } => {
+      for n in 1..=upto {
+        console.print(f"{n}")
+      }
+    },
+  }
+}

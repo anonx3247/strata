@@ -29,6 +29,7 @@ use syntax.tree.{
   Text,
   Local,
   Global,
+  Capability,
   Call,
   Lambda,
   Construct,
@@ -6930,7 +6931,12 @@ fn lower_member_construct(
     return constant(b: mut f.builder, value: 0)
   }
   match (entry_of(index: l.index, key), payload) {
-    (Some(AtomEntry { tag }), None) => atom_of(mut l, mut f, tag, type_: named),
+    (Some(AtomEntry { tag, .. }), None) => atom_of(
+      mut l,
+      mut f,
+      tag,
+      type_: named,
+    ),
     (Some(MemberEntry { tag, .. }), Some(given)) => {
       inner := payload_type(index: l.index, type_: named, key) or unknown_type()
       saved_bindings := l.bindings
@@ -7727,7 +7733,12 @@ fn lower_global(
 ) -> ValueIndex {
   match entry_of(index: l.index, key) {
     Some(entry) => match entry {
-      AtomEntry { tag } => atom_of(mut l, mut f, tag, type_: expression.type_),
+      AtomEntry { tag, .. } => atom_of(
+        mut l,
+        mut f,
+        tag,
+        type_: expression.type_,
+      ),
       ConstantEntry { home } => {
         name := routine_name(l, key, arguments: [])
         routine := request(
@@ -10766,7 +10777,7 @@ fn core_tag(mut l: Lowering, module, name: String) -> Int {
         MemberEntry { tag, .. } => {
           return tag
         },
-        AtomEntry { tag } => {
+        AtomEntry { tag, .. } => {
           return tag
         },
         _ => {},
@@ -11503,7 +11514,7 @@ fn lower_pattern(
       match value.form {
         Global { key } => match entry_of(index: l.index, key) {
           Some(entry) => match entry {
-            AtomEntry { tag: found } => {
+            AtomEntry { tag: found, .. } => {
               tag = found
             },
             _ => {},
@@ -11549,7 +11560,7 @@ fn lower_pattern(
           TypeEntry { tag: found, .. } => {
             tag = found
           },
-          AtomEntry { tag: found } => {
+          AtomEntry { tag: found, .. } => {
             tag = found
           },
           _ => report(
@@ -13252,7 +13263,7 @@ fn member_shapes(l: Lowering, type_: Expression, mut found: []MemberShape) {
   match head_key(type_) {
     Some(key) => match entry_of(index: l.index, key) {
       Some(entry) => match entry {
-        AtomEntry { tag } => {
+        AtomEntry { tag, .. } => {
           mut found.push(
             MemberShape {
               atom: true,
@@ -13348,7 +13359,7 @@ fn member_shapes(l: Lowering, type_: Expression, mut found: []MemberShape) {
                       Atom { id } => {
                         match entry_of(index: l.index, key: id) {
                           Some(found_) => match found_ {
-                            AtomEntry { tag: member_tag } => {
+                            AtomEntry { tag: member_tag, .. } => {
                               mut found.push(
                                 MemberShape {
                                   atom: true,
@@ -14439,16 +14450,33 @@ fn lower_walk_instance(
 }
 
 /// The routine a program starts with: it runs `main` and gives the exit code. An `Int` is the code itself; an `Err` is 1, after its text on standard error; anything else is 0.
-fn lower_entry(mut l: Lowering, main: String, home: Home) {
+fn lower_entry(mut l: Lowering, main: String, home: Home, options: String?) {
   l.instance = "strata$entry"
   mut f := new_frame(name: "strata$entry", parameters: 0)
   mut capabilities: []ValueIndex = []
   match interface_at(home) {
     Some(interface) => {
       for parameter in interface.parameters {
-        mut capabilities.push(
-          capability_value(mut l, mut f, type_: parameter.type_),
-        )
+        given := match (parameter.mode, options) {
+          (Capability, _) => capability_value(
+            mut l,
+            mut f,
+            type_: parameter.type_,
+          ),
+          (_, Some(routine)) => {
+            console := std_capability(mut l, mut f, name: "std:io.Console")
+            process := std_capability(mut l, mut f, name: "std:process.Process")
+            word(
+              b: mut f.builder,
+              operation: CallNamed {
+                function: routine,
+                arguments: [console, process],
+              },
+            )
+          },
+          (_, None) => constant(b: mut f.builder, value: 0),
+        }
+        mut capabilities.push(given)
       }
     },
     None => {},
@@ -14513,6 +14541,49 @@ fn lower_entry(mut l: Lowering, main: String, home: Home) {
   }
   finish_frame(mut l, mut f, value: code)
   return_frame(mut l, mut f)
+}
+
+/// The routine that reads `main`'s options parameter before it runs (SPEC.md 13): std's `cli.command_line` for its type, asked for; None when `main` takes capabilities alone.
+fn options_routine(mut l: Lowering, home: Home) -> String? {
+  interface := interface_at(home)?
+  for parameter in interface.parameters {
+    if parameter.mode is Capability {
+      continue
+    }
+    key := l.index.named.get("std:cli.command_line") or {
+      report(
+        mut l,
+        message: "`main` takes options, which std's `cli.command_line` reads, and std.cli is not in the program: `use std.cli.CommandLine`",
+      )
+      return None
+    }
+    options := without_names(index: l.index, type_: parameter.type_)
+    match entry_of(index: l.index, key) {
+      Some(FunctionEntry { home: found }) => return request_function(
+        mut l,
+        key,
+        home: found,
+        arguments: [options],
+      ),
+      _ => return None,
+    }
+  }
+  None
+}
+
+/// The capability std's type named `name` (`std:io.Console`) stands for, as the runtime gives it to `main`.
+fn std_capability(mut l: Lowering, mut f: Frame, name: String) -> ValueIndex {
+  match l.index.named.get(name) {
+    Some(key) => capability_value(
+      mut l,
+      mut f,
+      type_: Expression { type_: None, form: Global { key } },
+    ),
+    None => {
+      report(mut l, message: f"std declares no `{name}`")
+      constant(b: mut f.builder, value: 0)
+    },
+  }
 }
 
 /// The key of the function `main` of the module `main` of a program's last package.
@@ -14924,9 +14995,10 @@ fn lower_indexed(
   )
   entry := request_function(mut l, key, home, arguments: [])
   _ := core_routine(mut l, module: "numbers", name: "int_word", arguments: [])
+  options := options_routine(mut l, home)
   allocator_requested(mut l)
   lower_pending(mut l)
-  lower_entry(mut l, main: entry, home)
+  lower_entry(mut l, main: entry, home, options)
   if library is Some(_) {
     for payload in l.confused.difference(boxed).to_list() {
       if library_type_key(key: payload, packages) {

@@ -4,9 +4,10 @@
 /// The type of types. A `Type` is a value only while compiling (SPEC.md 6.7): it is read through `TypeView`'s fields, and never reaches run time.
 pub type Type = ?primitive
 
-/// What a `Type` value reads while compiling: `T.name`, `T.parameters`, `T.kind`, `T.fields`, a record's fields (none for another kind), `T.members`, a sum's, and `T.key`, the key of its definition (SPEC.md 12.10).
+/// What a `Type` value reads while compiling: `T.name`, `T.doc`, its `///` lines joined by newlines (a member's own, `""` for a type core declares or a type function makes), `T.parameters`, `T.kind`, `T.fields`, a record's fields (none for another kind), `T.members`, a sum's, and `T.key`, the key of its definition (SPEC.md 12.10).
 pub type TypeView = {
   pub name: String,
+  pub doc: String,
   pub parameters: []Type,
   pub kind: Kind,
   pub fields: []Field,
@@ -30,7 +31,7 @@ pub type MemberKind =
   /// A type core declares (the numbers, `String`, `Bool`, `List`, `Option`, …): generic code reaches it only through its own impls.
   | BuiltinKind
 
-/// A field of a record type, as a value while compiling (SPEC.md 12). A field read from a type also reads `f.key`, its key (SPEC.md 12.10); one a program builds has no key until its type is made. Its default waits for core's `Expression` (compiler/GAPS.md).
+/// A field of a record type, as a value while compiling (SPEC.md 12). A field read from a type also reads `f.key`, its key (SPEC.md 12.10), and `f.doc`, its `///` lines joined by newlines (`""` for a field the program builds); one a program builds has no key until its type is made. Its default waits for core's `Expression` (compiler/GAPS.md).
 pub type Field = { pub name: String, pub type_: Type, pub public: Bool }
 
 impl Field {

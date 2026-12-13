@@ -76,7 +76,8 @@ pub type Entry =
     pub inner: Expression,
     pub tag: Int,
   }
-  | AtomEntry { pub tag: Int }
+  /// A member a sum declares with no payload: its sum's definition, for its doc.
+  | AtomEntry { pub module: ModulePath, pub owner: Definition, pub tag: Int }
   | ConstantEntry { pub home: Home }
 
 /// A field of a record type a type function makes (SPEC.md 6.7): its id is derived from its name, as a structural record's is.
@@ -302,6 +303,8 @@ fn add_type(
             mut index.entries.insert(
               key: member_key,
               value: AtomEntry {
+                module: path,
+                owner: definition,
                 tag: member_tag(mut tags, core, name: member_name),
               },
             )

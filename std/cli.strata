@@ -1,0 +1,642 @@
+//! Command-line options read into a record, and commands into a sum, by `derive CommandLine` (SPEC.md 13.2).
+
+use core.runtime.{runtime_exit, value_of}
+use core.numbers.int_word
+use io.Console
+use process.Process
+
+/// How a field is given on the command line: by its type, and by the first words of its doc.
+pub type Shape =
+  /// A `Bool`: `--name`, false unless given.
+  | Flag
+  /// A `T?`: `--name VALUE` or `--name=VALUE`, `None` unless given; a `[]T` whose doc starts with its flag, `--name`: the value of each time it is given.
+  | Valued { pub repeated: Bool }
+  /// A `T`: the next positional argument, required; a `T?` whose doc starts with `[NAME]`: the next one if there is one.
+  | Positional { pub required: Bool }
+  /// A `[]T`: the positional arguments left.
+  | Remaining
+  /// A `[]T` whose doc starts with `--`: the arguments after `--`.
+  | AfterDashes
+
+/// An option or an argument of a command: its field's name, its flag (`level` for `--level`), its short name (`l` for `-l`), its help text, and how it is given.
+pub type Spec = {
+  pub name: String,
+  pub flag: String,
+  pub short: String,
+  pub help: String,
+  pub shape: Shape,
+}
+
+/// What a command line gave, by field name: the flags, each valued option's values, the positional arguments in order, and those after `--`.
+pub type Given = {
+  pub flags: []String,
+  pub values: Dict[String, []String],
+  pub positional: []String,
+  pub after_dashes: []String,
+}
+
+/// A command line being read. Reading runs twice over a record's fields: `describing`, each field adds its `Spec` and gives a stand-in; then each reads its value from `given`, taking the positional ones in field order.
+pub type Line = {
+  pub program: String,
+  pub words: []String,
+  pub describing: Bool,
+  pub specs: []Spec,
+  pub given: Given,
+  /// The usage of the command read, once its fields are described.
+  pub usage: String,
+}
+
+/// Why a command line was not read: `--help` was asked, or it is mistaken; with the usage of the command it was for.
+pub type Refusal =
+  | HelpAsked { pub usage: String }
+  | Mistaken { pub message: String, pub usage: String }
+
+/// A value read from a command line: a type deriving it is a command's options (a record) or its commands (a sum); a field's type implements it to be read as a flag, an option or an argument.
+/// Each field of a record is, by its type: `Bool` a flag, `T?` an option, `T` a required positional argument, `[]T` the positional arguments left; its doc is its help, and may start with `-x` (its short name), `[NAME]` (a `T?` read as an optional positional argument), `--name` (its flag, when not its name: a `[]T` with one is an option given any number of times) or `--` (a `[]T` read from the arguments after `--`). Names are written in kebab case: `dry_run` is `--dry-run`. A sum's members are its commands, `MergeFile` is `merge-file`, each a record of its own options or an atom: `--help` after one prints its usage, alone the commands'.
+pub contract CommandLine {
+  /// The value of the field `name` with the doc `doc` from `line`: a stand-in, after adding its `Spec`, when `line.describing`.
+  fn read(mut line: Line, name, doc: String) -> Self ! Refusal
+}
+
+/// A line for reading `words`, the arguments of `program`.
+pub fn line_of(program: String, words: []String) -> Line where !it.describing
+  ensures it.program == program && it.words == words {
+  Line {
+    program,
+    words,
+    describing: false,
+    specs: [],
+    given: Given {
+      flags: [],
+      values: Dict {},
+      positional: [],
+      after_dashes: [],
+    },
+    usage: "",
+  }
+}
+
+/// `line` with no specs, ready to describe a record's fields.
+pub fn describing(
+  line: Line,
+) -> Line where it.describing && it.specs.len() == 0 {
+  Line { ...line, describing: true, specs: [] }
+}
+
+/// The value `words` give for a type deriving `CommandLine`, `program` naming the command in its usage.
+pub fn parsed[T: CommandLine](program: String, words: []String) -> T ! Refusal {
+  mut line := line_of(program, words)
+  T.read(mut line, name: "", doc: "")
+}
+
+/// The value the program's arguments give for a type deriving `CommandLine`, read before `main` runs (SPEC.md 13): for `--help` the usage is printed and the program ends with 0; for a mistake the message and the usage are printed on standard error and it ends with 2.
+pub fn command_line[T: CommandLine](
+  cap console: Console,
+  cap process: Process,
+) -> T {
+  match parsed(
+    program: base_name(path: process.program()),
+    words: process.arguments(),
+  ) {
+    Ok(value) => value,
+    Err(refusal) => refused(refusal, cap console)
+      |> int_word
+      |> runtime_exit
+      |> value_of,
+  }
+}
+
+/// Prints a refusal: a usage asked for on standard output, a mistake and its usage on standard error. The exit code: 0 for `--help`, 2 for a mistake.
+pub fn refused(refusal: Refusal, cap console: Console) -> Int {
+  match refusal {
+    HelpAsked { usage } => {
+      console.print(usage)
+      0
+    },
+    Mistaken { message, usage } => {
+      console.print_error(message)
+      console.print_error("")
+      console.print_error(usage)
+      2
+    },
+  }
+}
+
+/// The last part of a path.
+fn base_name(path: String) -> String {
+  path.split("/").last() or path
+}
+
+/// `line` ready to read a record's fields, its words split by the specs its fields described (`given_by`); refused when `line` is itself describing, as a record is no option.
+pub fn prepared(mut line: Line, doc: String, specs: []Spec) -> () ! Refusal {
+  if line.describing {
+    return mistaken(line, message: "a record of options can't be an option")
+  }
+  line.usage = usage_of(program: line.program, doc, specs)
+  line.given = given_by(
+    program: line.program,
+    words: line.words,
+    specs,
+    usage: line.usage,
+  )!
+  ()
+}
+
+/// A mistake in `line`, with the usage of its command.
+pub fn mistaken[T](line: Line, message: String) -> T ! Refusal {
+  Err(Mistaken { message: f"{line.program}: {message}", usage: line.usage })
+}
+
+/// The member's place among `names` that the first of `line.words` names, and the line of the words after it; a refusal with the commands' usage for `--help`, for none, or for a name that is none of them.
+pub fn chosen_command(
+  line: Line,
+  doc: String,
+  names, docs: []String,
+) -> (usize, Line) ! Refusal {
+  usage := commands_usage(program: line.program, doc, names, docs)
+  if line.describing {
+    return Mistaken { message: "a sum of commands can't be an option", usage }
+  }
+  first := line.words.get(0) or {
+    return Mistaken { message: f"{line.program}: a command is needed", usage }
+  }
+  if first == "--help" || first == "-h" {
+    return HelpAsked { usage }
+  }
+  for (at, name) in names.enumerate() {
+    if name == first {
+      return Ok((
+        at,
+        line_of(program: f"{line.program} {first}", words: line.words.drop(1)),
+      ))
+    }
+  }
+  Mistaken { message: f"{line.program}: no command `{first}`", usage }
+}
+
+/// A name in kebab case: `_` is `-`, a capital after the first letter is `-` and its small letter, a `_` at the end (a keyword escaped) is left out.
+pub fn kebab(name: String) -> String {
+  mut out: []u8 = []
+  mut at: usize = 0
+  count := name.byte_len()
+  while at < count {
+    byte := name.byte_at(at)
+    if byte == 95 {
+      if at + 1 < count {
+        mut out.push(45)
+      }
+    } else if byte >= 65 && byte <= 90 {
+      if at > 0 {
+        mut out.push(45)
+      }
+      mut out.push(byte + 32)
+    } else {
+      mut out.push(byte)
+    }
+    at += 1
+  }
+  text_of_bytes(out) except name
+}
+
+/// A field's name as its placeholder in a usage: in capitals, `-` for `_`.
+fn placeholder(name: String) -> String {
+  kebab(name).uppercase()
+}
+
+/// What a field's doc starts with: its short name, then `[NAME]`, `--name` (its flag, when not its name in kebab case) or `--`; and its help, what follows.
+pub type Marks = {
+  pub short: String,
+  pub optional: Bool,
+  pub flag: String,
+  pub after_dashes: Bool,
+  pub help: String,
+}
+
+/// The marks at the start of a field's doc (`CommandLine`), and the rest as its help on one line.
+pub fn marks_of(doc: String) -> Marks {
+  mut words := doc.replace(old_: "\n", new: " ").split(" ").filter(
+    word -> word != "",
+  )
+  mut short := ""
+  first := words.get(0) or ""
+  if first.byte_len() == 2 && first.starts_with("-") && first != "--" {
+    short = first.slice(from: 1, to: 2)
+    words = words.drop(1)
+  }
+  second := words.get(0) or ""
+  optional := second.starts_with("[") && second.ends_with("]")
+  after_dashes := second == "--"
+  flag := if second.starts_with("--") && second.byte_len() > 2 {
+    second.slice(from: 2, to: second.byte_len())
+  } else {
+    ""
+  }
+  if optional || after_dashes || flag != "" {
+    words = words.drop(1)
+  }
+  Marks {
+    short,
+    optional,
+    flag,
+    after_dashes,
+    help: join(parts: words, separator: " "),
+  }
+}
+
+/// Adds the spec of a field to `line`.
+pub fn describe(mut line: Line, name, doc: String, shape: Shape) {
+  marks := marks_of(doc)
+  flag := if marks.flag == "" {
+    kebab(name)
+  } else {
+    marks.flag
+  }
+  mut line.specs.push(
+    Spec { name, flag, short: marks.short, help: marks.help, shape },
+  )
+}
+
+impl CommandLine for Bool {
+  fn read(mut line: Line, name, doc: String) -> Self ! Refusal {
+    if line.describing {
+      describe(mut line, name, doc, shape: Flag)
+      return Ok(false)
+    }
+    Ok(line.given.flags.contains(name))
+  }
+}
+
+impl CommandLine for String {
+  fn read(mut line: Line, name, doc: String) -> Self ! Refusal {
+    if line.describing {
+      describe(mut line, name, doc, shape: Positional { required: true })
+      return Ok("")
+    }
+    next_positional(mut line) or mistaken(
+      line,
+      message: f"{placeholder(name)} is needed",
+    )
+  }
+}
+
+impl CommandLine for String? {
+  fn read(mut line: Line, name, doc: String) -> Self ! Refusal {
+    optional := marks_of(doc).optional
+    if line.describing {
+      shape: Shape = if optional {
+        Positional { required: false }
+      } else {
+        Valued { repeated: false }
+      }
+      describe(mut line, name, doc, shape)
+      return Ok(None)
+    }
+    if optional {
+      return Ok(next_positional(mut line))
+    }
+    Ok((line.given.values.get(name) or []).last())
+  }
+}
+
+impl CommandLine for Int {
+  fn read(mut line: Line, name, doc: String) -> Self ! Refusal {
+    if line.describing {
+      describe(mut line, name, doc, shape: Positional { required: true })
+      return Ok(0)
+    }
+    written := next_positional(mut line) or {
+      return mistaken(line, message: f"{placeholder(name)} is needed")
+    }
+    number(line, name, written)
+  }
+}
+
+impl CommandLine for Int? {
+  fn read(mut line: Line, name, doc: String) -> Self ! Refusal {
+    optional := marks_of(doc).optional
+    if line.describing {
+      shape: Shape = if optional {
+        Positional { required: false }
+      } else {
+        Valued { repeated: false }
+      }
+      describe(mut line, name, doc, shape)
+      return Ok(None)
+    }
+    written := if optional {
+      next_positional(mut line)
+    } else {
+      (line.given.values.get(name) or []).last()
+    }
+    match written {
+      Some(text_) => Ok(Some(number(line, name, written: text_)!)),
+      None => Ok(None),
+    }
+  }
+}
+
+impl CommandLine for []String {
+  fn read(mut line: Line, name, doc: String) -> Self ! Refusal {
+    marks := marks_of(doc)
+    if line.describing {
+      shape: Shape = if marks.after_dashes {
+        AfterDashes
+      } else if marks.flag != "" {
+        Valued { repeated: true }
+      } else {
+        Remaining
+      }
+      describe(mut line, name, doc, shape)
+      return Ok([])
+    }
+    if marks.after_dashes {
+      return Ok(line.given.after_dashes)
+    }
+    if marks.flag != "" {
+      return Ok(line.given.values.get(name) or [])
+    }
+    left := line.given.positional
+    line.given.positional = []
+    Ok(left)
+  }
+}
+
+/// The next positional argument not taken yet, now taken.
+fn next_positional(mut line: Line) -> String? {
+  found := line.given.positional.get(0) or { return None }
+  line.given.positional = line.given.positional.drop(1)
+  found
+}
+
+/// The integer a field's text writes.
+fn number(line: Line, name, written: String) -> Int ! Refusal {
+  written.parse_int() or mistaken(
+    line,
+    message: f"{placeholder(name)} is a whole number, not `{written}`",
+  )
+}
+
+/// The spec whose flag is `flag` (`--name` or `-x`).
+fn spec_of(specs: []Spec, flag: String) -> Spec? {
+  specs.find(
+    spec -> spec.shape != Remaining
+      && spec.shape != AfterDashes
+      && !(spec.shape is Positional { .. })
+      && ("--" + spec.flag == flag
+        || spec.short != "" && "-" + spec.short == flag),
+  )
+}
+
+/// The words split by the specs of a command's fields: flags, options with their values, positional arguments and those after `--`; a refusal with `usage` for `--help`, for a flag no spec has, an option with no value, or more positional arguments than the specs take.
+pub fn given_by(
+  program: String,
+  words: []String,
+  specs: []Spec,
+  usage: String,
+) -> Given ! Refusal {
+  mut given := Given {
+    flags: [],
+    values: Dict {},
+    positional: [],
+    after_dashes: [],
+  }
+  mut dashed := false
+  mut waiting: (String, Spec)? = None
+  for word in words {
+    match waiting {
+      Some((_, spec)) => {
+        given_value(mut given, spec, value: word)
+        waiting = None
+      },
+      None => if dashed {
+        mut given.after_dashes.push(word)
+      } else if word == "--" {
+        if !specs.any(spec -> spec.shape == AfterDashes) {
+          return Mistaken {
+            message: f"{program}: no arguments are taken after `--`",
+            usage,
+          }
+        }
+        dashed = true
+      } else if word == "--help" || word == "-h" {
+        return HelpAsked { usage }
+      } else if !word.starts_with("-") || word == "-" {
+        mut given.positional.push(word)
+      } else {
+        parts := word.split("=")
+        flag := parts.get(0) or word
+        spec := spec_of(specs, flag) or {
+          return Mistaken { message: f"{program}: no flag `{flag}`", usage }
+        }
+        match (spec.shape, parts.len() > 1) {
+          (Flag, false) => mut given.flags.push(spec.name),
+          (Flag, true) => return Mistaken {
+            message: f"{program}: `{flag}` takes no value",
+            usage,
+          },
+          (_, true) => given_value(
+            mut given,
+            spec,
+            value: join(parts: parts.drop(1), separator: "="),
+          ),
+          (_, false) => {
+            waiting = Some((flag, spec))
+          },
+        }
+      },
+    }
+  }
+  match waiting {
+    Some((flag, _)) => return Mistaken {
+      message: f"{program}: `{flag}` needs a value",
+      usage,
+    },
+    None => (),
+  }
+  taking := specs.filter(spec -> spec.shape is Positional { .. }).len()
+  if given.positional.len() > taking
+    && !specs.any(spec -> spec.shape == Remaining) {
+    extra := given.positional.get(taking) or ""
+    return Mistaken {
+      message: f"{program}: `{extra}` is one argument too many",
+      usage,
+    }
+  }
+  given
+}
+
+/// `given` with one more value of a valued option.
+fn given_value(mut given: Given, spec: Spec, value: String) {
+  mut held := given.values.get(spec.name) or []
+  mut held.push(value)
+  mut given.values.insert(key: spec.name, value: held)
+}
+
+/// The usage of a command: its line, its doc, then its arguments and options, each with its help.
+pub fn usage_of(program, doc: String, specs: []Spec) -> String {
+  mut line := f"usage: {program}"
+  mut arguments: [](String, String) = []
+  mut options: [](String, String) = []
+  for spec in specs {
+    name := placeholder(name: spec.name)
+    match spec.shape {
+      Positional { required } => {
+        line += if required {
+          f" {name}"
+        } else {
+          f" [{name}]"
+        }
+        mut arguments.push((name, spec.help))
+      },
+      Remaining => {
+        line += f" [{name}...]"
+        mut arguments.push((name, spec.help))
+      },
+      AfterDashes => {
+        line += f" [-- {name}...]"
+        mut arguments.push((name, spec.help))
+      },
+      Flag => mut options.push((flag_text(spec), spec.help)),
+      Valued { repeated } => {
+        more := if repeated {
+          " (any number of times)"
+        } else {
+          ""
+        }
+        mut options.push((f"{flag_text(spec)} {name}", spec.help + more))
+      },
+    }
+  }
+  if options.len() > 0 {
+    line += " [OPTIONS]"
+  }
+  mut lines := [line]
+  if doc != "" {
+    lines += ["", doc]
+  }
+  if arguments.len() > 0 {
+    lines += ["", "Arguments:"] + table(rows: arguments)
+  }
+  lines += ["", "Options:"]
+    + table(rows: options + [("-h, --help", "print this help")])
+  join(parts: lines, separator: "\n")
+}
+
+/// A spec's flags as `--help` writes them: `-l, --level`.
+fn flag_text(spec: Spec) -> String {
+  long := "--" + spec.flag
+  if spec.short == "" {
+    f"    {long}"
+  } else {
+    f"-{spec.short}, {long}"
+  }
+}
+
+/// The usage of a sum of commands: its line, its doc and each command with the first line of its doc.
+pub fn commands_usage(program, doc: String, names, docs: []String) -> String {
+  mut rows: [](String, String) = []
+  for (at, name) in names.enumerate() {
+    mut rows.push((name, (docs.get(at) or "").split("\n").get(0) or ""))
+  }
+  mut lines := [f"usage: {program} COMMAND [ARGUMENTS]"]
+  if doc != "" {
+    lines += ["", doc]
+  }
+  lines += ["", "Commands:"]
+    + table(rows)
+    + ["", f"`{program} COMMAND --help` prints a command's own options."]
+  join(parts: lines, separator: "\n")
+}
+
+/// Rows of two columns, the second lined up.
+fn table(rows: [](String, String)) -> []String {
+  mut width: usize = 0
+  for (left, _) in rows {
+    if left.byte_len() > width {
+      width = left.byte_len()
+    }
+  }
+  rows.map(row -> {
+    (left, right) := row
+    if right == "" {
+      f"  {left}"
+    } else {
+      "  " + left + " ".repeat(Int(width - left.byte_len() + 2)) + right
+    }
+  })
+}
+
+derived impl[T: Record] CommandLine for T {
+  fn read(mut line: Line, name, doc: String) -> Self ! Refusal {
+    mut described := describing(line)
+    _ := T { f: CommandLine.read(
+      line: mut described,
+      name: f.name,
+      doc: f.doc,
+    )! for f in T.fields }
+    prepared(mut line, doc: T.doc, specs: described.specs)!
+    Ok(
+      T { f: CommandLine.read(
+        mut line,
+        name: f.name,
+        doc: f.doc,
+      )! for f in T.fields },
+    )
+  }
+}
+
+derived impl[T: Sum] CommandLine for T {
+  fn read(mut line: Line, name, doc: String) -> Self ! Refusal {
+    mut names: []String = []
+    mut docs: []String = []
+    for m in T.members {
+      mut names.push(kebab(name: m.name))
+      mut docs.push(m.doc)
+    }
+    (chosen, mut inner) := chosen_command(line, doc: T.doc, names, docs)!
+    mut described := describing(line: inner)
+    stand_in: T = match chosen {
+      i => match m.kind {
+        AtomKind => m,
+        RecordKind { fields } => m { f: CommandLine.read(
+          line: mut described,
+          name: f.name,
+          doc: f.doc,
+        )! for f in fields },
+        WrapperKind => mistaken(
+          line,
+          message: "a command is a record or an atom",
+        )!,
+        BuiltinKind => mistaken(
+          line,
+          message: "a command is a record or an atom",
+        )!,
+      } for (i, m) in T.members.enumerate(),
+      _ => mistaken(line, message: "no such command")!,
+    }
+    prepared(
+      line: mut inner,
+      doc: docs.get(chosen) or "",
+      specs: described.specs,
+    )!
+    match chosen {
+      i => match m.kind {
+        AtomKind => m,
+        RecordKind { fields } => m { f: CommandLine.read(
+          line: mut inner,
+          name: f.name,
+          doc: f.doc,
+        )! for f in fields },
+        WrapperKind => mistaken(
+          line,
+          message: "a command is a record or an atom",
+        )!,
+        BuiltinKind => mistaken(
+          line,
+          message: "a command is a record or an atom",
+        )!,
+      } for (i, m) in T.members.enumerate(),
+      _ => mistaken(line, message: "no such command"),
+    }
+  }
+}

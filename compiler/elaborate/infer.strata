@@ -3347,7 +3347,7 @@ fn names_type_or_member(mut state: State, written: WrittenExpression) -> Bool {
 
 /// Whether `name` after a type's name reads the type itself, a field of core's `TypeView` (SPEC.md 6.7).
 fn is_type_read(name: String) -> Bool {
-  ["name", "parameters", "kind", "fields", "members", "key"].any(
+  ["name", "doc", "parameters", "kind", "fields", "members", "key"].any(
     read -> read == name,
   )
 }
@@ -3393,7 +3393,7 @@ fn member_value(
               return refuse(
                 mut state,
                 position,
-                message: f"`{base_name}.{name}`: after a type's name `.` reads the type (`name`, `parameters`, `kind`, `fields`, `members`, `key`) or calls a method; a field is read on a value, and passed as a lambda (`(x) -> x.{name}`)",
+                message: f"`{base_name}.{name}`: after a type's name `.` reads the type (`name`, `doc`, `parameters`, `kind`, `fields`, `members`, `key`) or calls a method; a field is read on a value, and passed as a lambda (`(x) -> x.{name}`)",
               )
             }
             return unbuilt(
@@ -3476,7 +3476,7 @@ fn field_access(
       bounded
     },
     TypeNamed { key, arguments } => if key == state.core.type_of_types
-      || key == state.core.type_field && name == "key" {
+      || key == state.core.type_field && (name == "key" || name == "doc") {
       named(state.core.type_view)
     } else {
       settled(solver: state.solver, declared: TypeNamed { key, arguments })

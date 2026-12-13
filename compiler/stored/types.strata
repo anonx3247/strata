@@ -513,7 +513,7 @@ pub fn tags_of(index: Index, type_: Expression) -> []Int {
       Some(key) => match entry_of(index, key) {
         Some(entry) => match entry {
           MemberEntry { tag, .. } => [tag],
-          AtomEntry { tag } => [tag],
+          AtomEntry { tag, .. } => [tag],
           TypeEntry { module, definition, tag } => match definition.form {
             TypeDefinition { distinct_: is_distinct, value, .. } => {
               if is_distinct {
