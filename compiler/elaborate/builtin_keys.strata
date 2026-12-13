@@ -92,6 +92,7 @@ pub type CoreKeys = {
   pub deadline: Id,
   pub no_receiver: Id,
   pub resource_close: OperatorMethod, // `Resource.close`: what a value with a duty is closed by
+  pub allocator_close: OperatorMethod, // `Allocator.close`: an allocator carries the duty to close it too (SPEC.md 10.3)
   pub owned: Id, // `Owned`: a value moved, never copied
   /// `Ref` and `Weak` (SPEC.md 10.6): handles with identity, with no `==` or hash, that don't cross tasks.
   pub reference: Id,
@@ -257,6 +258,13 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
     world: _world,
     module: "resource",
     name: "Resource",
+    method: "close",
+    mut missing,
+  )
+  allocator_close := find_method(
+    world: _world,
+    module: "allocator",
+    name: "Allocator",
     method: "close",
     mut missing,
   )
@@ -587,6 +595,7 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
     deadline,
     no_receiver,
     resource_close,
+    allocator_close,
     owned,
     reference,
     mutex,

@@ -60,6 +60,7 @@ use syntax.tree.{
   Select,
   Race,
   Arena,
+  Allocated,
   Frozen,
   SelectArm,
   RaceArm,
@@ -6869,6 +6870,49 @@ fn lower_form(
     },
     Select { arms } => lower_select(mut l, mut f, arms),
     Race { arms } => lower_race(mut l, mut f, arms),
+    Allocated { allocator, body } => {
+      given := lower_expression(mut l, mut f, expression: allocator)
+      heap := match core_key(
+        index: l.index,
+        module: "allocator",
+        name: "Allocator",
+      ) {
+        Some(key) => {
+          subject := concrete(l, type_: allocator.type_)
+          call_method(
+            mut l,
+            mut f,
+            implemented: key,
+            name: "block_heap",
+            subject,
+            values: [given],
+            method_arguments: [],
+          )
+        },
+        None => {
+          report(mut l, message: "core declares no contract `Allocator`")
+          constant(b: mut f.builder, value: 0)
+        },
+      }
+      switch := core_routine(
+        mut l,
+        module: "memory",
+        name: "heap_switched",
+        arguments: [],
+      )
+      before := word(
+        b: mut f.builder,
+        operation: CallNamed { function: switch, arguments: [heap] },
+      )
+      saved := kept(mut f, value: before)
+      value := lower_expression(mut l, mut f, expression: body)
+      restored := read_slot(mut f, slot: saved)
+      _ := word(
+        b: mut f.builder,
+        operation: CallNamed { function: switch, arguments: [restored] },
+      )
+      value
+    },
     Arena { inputs, size: limit_given, body } => {
       size_slot := match limit_given {
         Some(wanted) => {

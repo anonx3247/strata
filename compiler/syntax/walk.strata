@@ -20,6 +20,7 @@ use syntax.tree.{
   ModelDeclaration,
   ModelValue,
   LawProof,
+  Allocated,
   Alternatives,
   And,
   Arena,
@@ -567,6 +568,10 @@ fn map_expression(
       size: through_optional(change, item: size),
       body: through(change, item: body),
     },
+    Allocated { allocator, body } => Allocated {
+      allocator: through(change, item: allocator),
+      body: through(change, item: body),
+    },
     Frozen { inputs, bindings, body } => Frozen {
       inputs: through_all(change, items: inputs),
       bindings: through_all(change, items: bindings),
@@ -966,6 +971,10 @@ fn expression_children(_expression: Expression) -> []Node {
     Arena { inputs, size, body } => [item.node() for item in inputs]
       + optional_node(size)
       + [ExpressionNode(body)],
+    Allocated { allocator, body } => [
+      ExpressionNode(allocator),
+      ExpressionNode(body),
+    ],
     Frozen { inputs, bindings, body } => [item.node() for item in inputs]
       + [item.node() for item in bindings]
       + [ExpressionNode(body)],

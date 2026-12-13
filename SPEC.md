@@ -623,6 +623,7 @@ primary      = literal | identifier | "self" | "Self" | "it" | hole
              | "old" postfix | "await" postfix | "where" expression
              | spawn | "scope" block | select | race
              | "arena" "(" identifier { "," identifier } [ "," ] ")" [ "size" postfix ] block | "frozen" "(" identifier { "," identifier } [ "," ] ")" block
+             | identifier { "." identifier } block
              | "mock" type ;
 literal      = number | string | raw_string | f_string | "true" | "false" ;
 tuple        = "(" ")" | "(" expression "," expression { "," expression } [ "," ] ")" ;
@@ -1091,6 +1092,8 @@ type Expression =
   // each input a variable read; a frozen block binds each name again, to the frozen value, with the binder `bindings[i]`
   | Arena { inputs: List[Expression], body: Expression }
   | Frozen { inputs: List[Expression], bindings: List[Pattern], body: Expression }
+  // `allocator { body }`: the body run under an allocator, a variable or a field read
+  | Allocated { allocator: Expression, body: Expression }
   // `move x`, giving an `Owned` value away (section 10.7, to try)
   | Move { value: Expression }
   // the value a refinement, an ensures or a where-arm is about
@@ -2655,6 +2658,23 @@ An arena is sealed (user, 2026-12-04): it names what it reads, writes nothing ou
 - **An arena belongs to one task.** Work it awaits is copied in. Arenas nest: an inner arena's result is copied into the enclosing arena's region. A `scope` whose tasks are all awaited inside the arena is allowed in it, and each task may run an arena of its own.
 - **Memory** (user, 2026-12-06). `arena (…) { … }` reserves 4 GiB of address space with one system call and bumps a pointer through it; the system gives pages on first touch, so it grows without moving or copying, and it is freed with one system call. `arena (…) size mebibytes(8) { … }` takes that much memory at its start; an allocation past it panics. When `verify` proves the body allocates at most its size, the check is left out.
 - **When to use one.** An arena pays for a unit of work that reads its inputs, makes many short-lived values, and gives back one result: one request, one definition compiled, one frame. It isn't for a long-lived task, whose memory would grow until the arena ends. std's request handlers run each request's handler in an arena. Arenas are never added implicitly.
+
+#### Allocators
+
+```strata
+mut p := pool()
+index := p { build_index(documents) }
+answer := search(index, query)
+mut p.close()
+```
+
+An allocator is a value whose type implements core's `Allocator` contract (`core.allocator`): where blocks are made and how they are counted. `pool()` gives a `Pool`, counted, with pages of its own, so the blocks of one structure stay together among everything else a program makes. `arena` is the built-in one: it counts nothing, and its form is the one above.
+
+- `a { body }` runs its body with the allocator `a` as the running heap: everything the body makes is made in `a`'s heap (`Allocator.block_heap`), and its value stays there. `a` is a variable or a field read whose last name is lowercase (`pool { … }`, `server.pool { … }`). A name with a capital, `Pool { … }`, or braces holding fields (`m { f: v }`, `m { a, b }`, `m { ...r }`, `m {}`) build a record instead.
+- **Lowering.** `a { body }` is `before := heap_switched(heap: a.block_heap())`, the body, then `heap_switched(heap: before)`: no copy in or out. Counting goes on as in the task's heap: a block of `a` let go of is freed into `a`, wherever that happens.
+- **The body doesn't wait nor leave**, as a `lock` body (section 10.8): while it runs, its task runs in a heap not its own. It can't `await`, `spawn`, `select`, `race`, open an arena, call a function that may wait on another task, nor jump out (`return`, `?`, `!`, `break`, `continue`). It may open another allocator's block.
+- **What a block may hold.** A block under a counted allocator holds what a task's heap holds. One under an allocator that counts nothing, the arena, holds no `Atomic` and no `Mutex`, whose holder would never be let go of (section 10.8). An allocator's block can't run inside an arena: the arena writes nothing outside it and counts nothing, so it can't make or let go of a counted allocator's blocks, and a pool's value can't end up held, uncounted, by the arena's.
+- **Closing is a duty** (section 9.3). A value whose type implements `Allocator` carries the duty to close it, as a `Resource` does: a block that holds one closes it (`mut p.close()`), returns it or gives it to a task on every path out, and `check` refuses a path that does none. `close` requires `live() == 0`: nothing made in it may still be held when it closes. A path out by `!` or `?` does not close an allocator, since its blocks may still be live: its pages are not given back.
 
 ### 10.4 Frozen values
 

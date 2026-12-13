@@ -78,6 +78,7 @@ use syntax.written.{
   WrittenSelect,
   WrittenRace,
   WrittenArena,
+  WrittenAllocated,
   WrittenFrozen,
   WrittenMock,
   WrittenOld,
@@ -616,6 +617,16 @@ pub fn parse_postfix(
         subject: marked(position, mark: pending, value),
       )!
       pending = Unmarked
+    } else if at_punctuation(p, mark: MarkOpenBrace)
+      && !p.head
+      && names_an_allocator(written: value)
+      && !opens_fields(p)
+      && !(grouped && links == 0) {
+      body := parse_block(mut p)!
+      value = expression(
+        position,
+        form: WrittenAllocated { allocator: value, body },
+      )
     } else if at_punctuation(p, mark: MarkOpenBrace)
       && !p.head
       && names_a_type(value)
@@ -1538,6 +1549,29 @@ fn names_a_type(_written: WrittenExpression) -> Bool {
     WrittenBracket { base, .. } => names_a_type(base),
     _ => false,
   }
+}
+
+/// Whether a value before a `{` is an allocator a block runs under (SPEC.md 10.3), not a type built from fields: a name or a field read whose last part is lowercase, `pool { … }` or `server.pool { … }`.
+fn names_an_allocator(written: WrittenExpression) -> Bool {
+  match written.form {
+    WrittenName { name: given } => is_lowercase(given),
+    WrittenMember { base, name: member } => is_lowercase(member)
+      && names_an_allocator(written: base),
+    _ => false,
+  }
+}
+
+/// Whether the `{` at hand opens fields, `{ f: v, … }`, `{ a, b }`, `{ ...r }` or `{}`, rather than a block.
+fn opens_fields(p: Parser) -> Bool {
+  mut offset: usize = 1
+  while peek_at(p, offset).kind is Newline {
+    offset += 1
+  }
+  punctuation_ahead(p, offset, mark: MarkCloseBrace)
+    || punctuation_ahead(p, offset, mark: MarkEllipsis)
+    || identifier_ahead(p, offset)
+      && (punctuation_ahead(p, offset: offset + 1, mark: MarkColon)
+        || punctuation_ahead(p, offset: offset + 1, mark: MarkComma))
 }
 
 /// `.name` or `.0` after a value.

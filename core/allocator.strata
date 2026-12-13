@@ -30,6 +30,8 @@ pub contract Allocator {
   fn free(mut self, block: s64 where it > 16)
   /// The blocks made and not yet given back.
   fn live(self) -> s64 where it >= 0
+  /// The heap a block run under this allocator, `allocator { body }`, makes its values in: the running heap while the body runs.
+  fn block_heap(self) -> s64 where it != 0
   /// Gives back all of the allocator's memory; nothing may still be live.
   fn close(mut self)
     requires self.live() == 0
@@ -66,6 +68,9 @@ impl Allocator for Pool {
   }
   fn live(self) -> s64 where it >= 0 {
     heap_live_blocks(heap: self.heap)
+  }
+  fn block_heap(self) -> s64 where it != 0 {
+    self.heap
   }
   fn close(mut self)
     requires self.live() == 0 {
