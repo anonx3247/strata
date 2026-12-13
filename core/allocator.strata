@@ -28,6 +28,7 @@ use pages.{
   HEAP_DEPTH,
   HEAP_COUNTING,
   COUNTED_PLAIN,
+  arc_heap,
 }
 
 /// How an allocator's blocks are counted: each page keeps its allocator's choice, and a count operation does what it says.
@@ -97,6 +98,36 @@ impl OwnHeap for Pool
 
 /// An allocator whose `allocate` gives counted blocks of a heap of its own, freed into it through their page wherever their last holder lets go (SPEC.md 10.3). An allocator without one gives raw memory: its blocks are never counted, and are given back by its `free` when the block they were made in ends.
 pub contract OwnHeap {}
+
+/// An allocator whose block gives its value counted atomically (SPEC.md 10.5): at the block's end every block the value reaches is counted atomically where it is (`arc_sealed`).
+pub contract AtomicHeap {}
+
+/// The global atomically counted allocator (SPEC.md 10.5): `arc { body }` builds a value any task may hold, in the running thread's heap of `arc`.
+pub type Arc = { heap: s64 }
+
+/// The `Arc`: `arc { body }`.
+pub let arc: Arc = Arc { heap: 0 }
+
+impl Allocator for Arc {
+  fn counting(self) -> Counting {
+    Atomic
+  }
+  fn allocate(mut self, words: s64 where it >= 0) -> s64 where it != 0 {
+    allocate_in(heap: arc_heap(), words, packed: false)
+  }
+  fn free(mut self, block: s64 where it > 16) {
+    free_from(running: running_heap(), block)
+  }
+  fn live(self) -> s64 where it >= 0 {
+    0
+  }
+  fn close(mut self)
+    requires self.live() == 0 {}
+}
+
+impl OwnHeap for Arc
+
+impl AtomicHeap for Arc
 
 /// Makes `allocator` the one the running code allocates with (`allocator { body }`, SPEC.md 10.3), and gives the word of the one it was, 0 for none.
 pub fn allocator_entered[A: Allocator](allocator: A) -> s64 {

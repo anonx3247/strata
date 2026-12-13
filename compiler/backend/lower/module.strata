@@ -7491,7 +7491,12 @@ fn lower_form(
         skip(mut l, node: ExpressionNode(input))
       }
       subject := concrete(l, type_: allocator.type_)
-      lowered_under(mut l, mut f, given, subject, body)
+      value := lowered_under(mut l, mut f, given, subject, body)
+      if counts_atomically(l, subject) {
+        sealed_atomically(mut l, mut f, type_: body.type_, value)
+      } else {
+        value
+      }
     },
     Arena { inputs, size: limit_given, body } => {
       size_slot := match limit_given {
@@ -12055,6 +12060,34 @@ fn owns_heap(l: Lowering, subject: Expression) -> Bool {
     Some(key) => has_impl(l, implemented: key, subject),
     None => false,
   }
+}
+
+/// Whether an allocator's block gives its value counted atomically (`AtomicHeap`, SPEC.md 10.5): `arc`.
+fn counts_atomically(l: Lowering, subject: Expression) -> Bool {
+  match core_key(index: l.index, module: "allocator", name: "AtomicHeap") {
+    Some(key) => has_impl(l, implemented: key, subject),
+    None => false,
+  }
+}
+
+/// The end of `arc { body }` (SPEC.md 10.5): every block the value reaches counted atomically where it is, by `arc_sealed`.
+fn sealed_atomically(
+  mut l: Lowering,
+  mut f: Frame,
+  type_: Expression?,
+  value: ValueIndex,
+) -> ValueIndex {
+  sealed_type := concrete(l, type_)
+  sealed := core_routine(
+    mut l,
+    module: "memory",
+    name: "arc_sealed",
+    arguments: [sealed_type],
+  )
+  word(
+    b: mut f.builder,
+    operation: CallNamed { function: sealed, arguments: [value] },
+  )
 }
 
 /// `allocator { body }` (SPEC.md 10.3): the allocator made the running one, and the body between the markers `allocations_under` (backend.mir.under) changes into allocations by the type's `allocate_counted_under` (a heap of its own) or `allocate_under` (none).

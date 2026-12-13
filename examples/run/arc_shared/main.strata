@@ -1,0 +1,45 @@
+//! A large value built once in `arc` (SPEC.md 10.5) and read by four tasks: each captures it with no copy, counts it atomically, and the last to let go of it frees it, from any thread. An `arc` value holding another holds it once more, and a frozen copy of one holds no `arc` block.
+
+use std.io.Console
+use core.allocator.arc
+
+/// `count` words, the index of each in it.
+fn words(count: usize) -> []String {
+  [f"word {index}" for index in 0..count]
+}
+
+/// The bytes of the words from `first`, every `step`th.
+fn bytes_from(words: []String, first, step: usize) -> usize {
+  mut total: usize = 0
+  mut at := first
+  while at < words.len()
+    invariant at >= 0 {
+    total += words[at].byte_len()
+    at += step
+  }
+  total
+}
+
+fn main(cap console: Console) {
+  shared: []String = arc {
+    words(count: 100000)
+  }
+  totals: []usize = scope {
+    tasks: []Task[usize] = [(spawn bytes_from(
+      words: shared,
+      first: task,
+      step: 4,
+    )) for task in 0..4]
+    [await task for task in tasks]
+  }
+  console.print(f"tasks: {totals.len()}")
+  console.print(f"bytes: {totals[0] + totals[1] + totals[2] + totals[3]}")
+  console.print(f"the last word: {shared[99999]}")
+  held: [][]String = arc {
+    [shared, shared]
+  }
+  frozen_bytes: usize = frozen (held) {
+    bytes_from(words: held[1], first: 0, step: 1)
+  }
+  console.print(f"frozen: {frozen_bytes}")
+}

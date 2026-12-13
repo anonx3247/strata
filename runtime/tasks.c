@@ -260,6 +260,8 @@ static void *new_context(char *top, void (*entry)(void *), void *argument) {
 // core.memory's `Mutex`: the depth word it gives `strata_arena_copy` for a copy made straight into a heap; core.pages'
 // heap word holding the `Mutex`'s cell; the cell's words of its state and its waking sender; the state's poisoned mark.
 #define MUTEX_COPY (-1)
+// core.memory's `ARC_SEAL`: the depth word that has `strata_arena_copy` seal a value for `arc` in place.
+#define ARC_SEAL (-2)
 #define HEAP_MUTEX_CELL 62
 #define MUTEX_STATE 1
 #define MUTEX_SENDER 7
@@ -1379,7 +1381,7 @@ static void shared_count(word value, word change) {
 word strata_share(word value, word routine, word release) {
   Now *n = now();
   // a cell captured as it is is one more holder of it, which the task lets go of
-  if (!n->share_scope || n->copy_frozen || (is_block(value) && COUNT_OF(value) == CELL)) return ((word (*)(word))routine)(value);
+  if (!n->share_scope || n->copy_frozen || (is_block(value) && (COUNT_OF(value) == CELL || IS_ARC(COUNT_OF(value))))) return ((word (*)(word))routine)(value);
   if (n->sharing) {
     ((word (*)(word))routine)(value);
     return value;
@@ -1453,8 +1455,8 @@ static void survey_shared_note(Now *n, word value) {
 // A step of a survey: a block the value holds is counted once, and gone into; it must be counted by the running task, at the depth 0. A static or frozen block is left as it is, as a copy leaves it. A block a scope shares is noted for each word that holds it: the awaiter counts those holders (`handed_join`).
 static word survey_step(Now *n, word value) {
   word *block = (word *)value;
-  // a cell is in the cell heap, not the task's: its holders go with the value
-  if (COUNT_OF(block) == CELL) return 0;
+  // a cell is in the cell heap, and an atomically counted block in an `arc` heap, not the task's: its holders go with the value
+  if (COUNT_OF(block) == CELL || IS_ARC(COUNT_OF(block))) return 0;
   if (COUNT_OF(block) == IMMORTAL && (in_program_image(value) || DEPTH_OF(HEADER_OF(block)) == 0)) return 0;
   if (IS_SHARED(COUNT_OF(block))) {
     survey_shared_note(n, value);
@@ -1494,8 +1496,8 @@ static void survey_owned(Now *n, word held) {
 // noted for each word that holds it.
 static word compact_step(Now *n, word value) {
   word *block = (word *)value;
-  // a cell is in the cell heap, not the task's: its holders go with the value
-  if (COUNT_OF(block) == CELL) return 0;
+  // a cell is in the cell heap, and an atomically counted block in an `arc` heap, not the task's: its holders go with the value
+  if (COUNT_OF(block) == CELL || IS_ARC(COUNT_OF(block))) return 0;
   if (COUNT_OF(block) == IMMORTAL && (in_program_image(value) || DEPTH_OF(HEADER_OF(block)) == 0)) return 0;
   if (IS_SHARED(COUNT_OF(block))) {
     survey_shared_note(n, value);
@@ -1601,6 +1603,45 @@ word strata_copy_start(word value) {
     if (!n->sharing) __atomic_add_fetch(&block[CELL_HOLDERS], 1, __ATOMIC_SEQ_CST);
     return 0;
   }
+  // sealing a value for `arc` (core.memory's `arc_sealed`): each block the value holds is counted atomically where it
+  // is, its holders kept, and gone into once; one counted so already is not gone into; a static one is left; a frozen
+  // one is copied into the `arc` heap, as a frozen region ends while the value may live on
+  if (n->arc_sealing) {
+    int32_t count = COUNT_OF(block);
+    if (IS_ARC(count)) return 0;
+    if (count > 0) {
+      COUNT_OF(block) = ARC_ZERO + count;
+      ((word *)((word *)(value & ~(word)65535))[2])[HEAP_HOLDS_ARC] = 1;
+      return value;
+    }
+    if (count != IMMORTAL || in_program_image(value) || !(HEADER_OF(block) & FROZEN)) {
+      if (IS_SHARED(count)) fail("an `arc` value can't hold a value a scope shares with its tasks: build it before the scope, or in `arc` (SPEC.md 10.5)");
+      if (count != IMMORTAL) freed_block_used(value);
+      return 0;
+    }
+    Memo *seen = n->copy_memo;
+    if (seen->room) {
+      size_t slot = memo_slot(seen, value);
+      if (seen->from[slot]) {
+        COUNT_OF(seen->to[slot])++;
+        n->copy_answer = seen->to[slot];
+        return 0;
+      }
+    }
+    size_t size = SIZE_OF(block);
+    word *copy = (word *)strata_allocate_in(n->arc_sealing, (word)size);
+    memcpy(copy, block, size * 8);
+    HEADER_OF(copy) &= ~FROZEN;
+    COUNT_OF(copy) = ARC_ZERO + 1;
+    memo_add(seen, value, (word)copy);
+    if (copies_on) copy_note("an `arc` value's frozen block", 0, size * 8, 0);
+    return (word)copy;
+  }
+  // nor is an atomically counted block: any task holds it as it is; a frozen copy copies it, so the region holds none
+  if (IS_ARC(COUNT_OF(block)) && !n->copy_frozen) {
+    if (!n->sharing) __atomic_add_fetch(&COUNT_OF(block), 1, __ATOMIC_RELAXED);
+    return 0;
+  }
   // a block the arena placed in its outer heap, reached the first time, is already where the value goes: walked in place and counted from here (its holders within the value; a later reach is the memo's)
   if (n->copy_placed && COUNT_OF(block) == IMMORTAL && (HEADER_OF(block) & PLACED) && strata_block_heap(value) == n->copy_placed) {
     COUNT_OF(block) = 1;
@@ -1636,14 +1677,14 @@ word strata_copy_start(word value) {
     shared_add(n->share_scope, value);
     return value;
   }
-  if (COUNT_OF(block) <= 0 && !IS_SHARED(COUNT_OF(block)) && COUNT_OF(block) != IMMORTAL) freed_block_used(value);
+  if (COUNT_OF(block) <= 0 && !IS_SHARED(COUNT_OF(block)) && !IS_ARC(COUNT_OF(block)) && COUNT_OF(block) != IMMORTAL) freed_block_used(value);
   Memo *memo = n->copy_memo;
   if (memo && memo->room) {
     size_t slot = memo_slot(memo, value);
     if (memo->from[slot]) {
       // a block reached again is held once more by its copy
       word *found = (word *)memo->to[slot];
-      if (COUNT_OF(found) > 0) COUNT_OF(found)++;
+      if (COUNT_OF(found) > 0 || IS_ARC(COUNT_OF(found))) COUNT_OF(found)++;
       n->copy_answer = (word)found;
       return 0;
     }
@@ -2996,6 +3037,20 @@ word strata_arena_copy(word given, word value, word copy) {
   Heap *arena = (Heap *)given;
   if (!copy) return value;
   Now *n = now();
+  if (arena->depth == ARC_SEAL) {
+    // the value sealed for `arc` where it is (core.memory's `arc_sealed`): the heap is the `arc` heap a frozen block is copied into
+    Memo memo = {0};
+    Memo *outer_memo = n->copy_memo;
+    word outer_sealing = n->arc_sealing;
+    n->copy_memo = &memo;
+    n->arc_sealing = arena->pages;
+    word root = ((word (*)(word))copy)(value);
+    n->arc_sealing = outer_sealing;
+    n->copy_memo = outer_memo;
+    free(memo.from);
+    free(memo.to);
+    return root;
+  }
   if (arena->depth == MUTEX_COPY) {
     // a copy into the heap `arena->pages` directly (core.memory's `Mutex`: its heap, or its locker's): its ends join the running task's
     Message message = {0};

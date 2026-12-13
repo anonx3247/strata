@@ -28,8 +28,9 @@ use pages.{
   cell_allocate,
   mutex_heap_made,
   site_heaps,
-  heap_start,
-  SITE_THREADS,
+  thread_heap,
+  arc_heap,
+  COUNTED_PLAIN,
   allocation_heap,
   heap_key,
   HEAP_FAMILY,
@@ -404,37 +405,9 @@ pub fn heap_switched(heap: s64 where it != 0) -> s64 {
   before
 }
 
-extern c fn pthread_self() -> s64
-
-/// The heap of a site's table (`site_heaps`) for the running thread, made the first time: a `Mutex` of the site is filled and locked in it. A task holding a lock never yields (SPEC.md 10.8), so one thread at a time allocates in each heap, with no lock; a block of it freed by another thread goes on its page's list of blocks freed by others.
+/// The heap of a site's table (`site_heaps`) for the running thread, made the first time: a `Mutex` of the site is filled and locked in it. A task holding a lock never yields (SPEC.md 10.8), so one thread at a time allocates in each heap.
 fn site_heap(table: s64) -> s64 {
-  thread := pthread_self()
-  mut at := thread / 8 % SITE_THREADS
-  if at < 0 {
-    at = 0 - at
-  }
-  mut tried: s64 = 0
-  while tried < SITE_THREADS {
-    owner := runtime_atomic_load(address: table, offset: at * 2)
-    if owner == thread {
-      return runtime_load(address: table, offset: at * 2 + 1)
-    }
-    if owner == 0
-      && runtime_atomic_compare_exchange(
-        address: table,
-        offset: at * 2,
-        expected: 0,
-        replacement: thread,
-      )
-        == 0 {
-      heap := heap_start(near: allocation_heap(), outer: 0)
-      _ := runtime_store(address: table, offset: at * 2 + 1, value: heap)
-      return heap
-    }
-    at = (at + 1) % SITE_THREADS
-    tried += 1
-  }
-  panic("more threads than a `Mutex` site's table holds")
+  thread_heap(table, counting: COUNTED_PLAIN)
 }
 
 /// A new `Mutex` holding `_value`, copied into a heap of its own. The backend changes a call made at a site that may run without bound into one of `mutex_at` naming the site (`place_mutexes`, SPEC.md 10.8).
@@ -545,6 +518,24 @@ fn copied_into[V](value: V, place: s64 where it != 0) -> V {
     return value
   }
   owned_of(runtime_arena_copy(arena_: place, value: word_of(value), copy))
+}
+
+/// The third word of a heap's three that `strata_arena_copy` reads as sealing a value for `arc` in place (the C runtime's `ARC_SEAL`).
+let ARC_SEAL: s64 = -2
+
+/// `_value` with every block it reaches counted atomically where it is (SPEC.md 10.5), held once more: what `arc { body }` gives. A block counted so already is not gone into; a frozen one is copied into the running thread's `arc` heap; a heap holding a block counted so gives its pages to an `arc` heap when it ends (`heap_end`).
+pub fn arc_sealed[T](_value: T) -> T {
+  copy := copy_routine_of(_value)
+  if copy == 0 {
+    return _value
+  }
+  place := runtime_allocate(3)
+  _ := runtime_store(address: place, offset: 0, value: arc_heap())
+  _ := runtime_store(address: place, offset: 1, value: 0)
+  _ := runtime_store(address: place, offset: 2, value: ARC_SEAL)
+  _ := runtime_arena_copy(arena_: place, value: word_of(_value), copy)
+  _ := runtime_free(place)
+  _value
 }
 
 impl[T] Mutex[T] {

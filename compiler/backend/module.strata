@@ -675,7 +675,7 @@ fn allocating_allocator(program: Program) -> String? {
   None
 }
 
-/// The foreign functions core's page allocator may call: memory words, atomics, the platform's page calls, the running heap, a panic (which stops the program), and the call sites a located build notes.
+/// The foreign functions core's page allocator may call: memory words, atomics, the platform's page calls, the running thread, the running heap, a panic (which stops the program), and the call sites a located build notes.
 fn allocator_foreign(_name: String) -> Bool {
   _name.starts_with("strata_load")
     || _name.starts_with("strata_store")
@@ -687,6 +687,7 @@ fn allocator_foreign(_name: String) -> Bool {
     || _name == "mmap"
     || _name == "munmap"
     || _name == "madvise"
+    || _name == "pthread_self"
 }
 
 /// A session of programs run one after another in one JIT (`repl`): the JIT, with the precompiled core and std and the runtime started in it, and the checks left out of what it lowers.

@@ -113,6 +113,20 @@ An allocator with no heap of its own gives raw memory. Its blocks are counted li
 
 To give counted blocks that may leave the body, as `Pool` does, an allocator also implements `OwnHeap`, and its `allocate` gives blocks of a heap of its own (`allocate_in`).
 
+## `arc`: values many tasks hold
+
+```strata
+shared: []String = arc {
+  words(count: 100000)
+}
+```
+
+From `examples/run/arc_shared`. The value is counted atomically and lives in a heap of `arc`'s, one for each thread. Any number of tasks can capture it, receive it on a channel or get it back from `await` with no copy; the last to let it go frees it, from any thread.
+
+**How it is built.** `arc` is a constant of type `Arc`, an allocator with a heap for each thread. Each allocation of the body, and of the functions it calls, calls `Arc.allocate` directly and is counted plainly while the body runs. At the end one walk over the value switches each block it reaches to an atomic count where it is, the task's own blocks it holds included, with no copy; only a frozen block is copied. A heap holding such a block gives its pages to an `arc` heap when it ends. A plain block's count operations are unchanged: an `arc` block's count is below 0, so the check they already make sends it to the runtime.
+
+**What it costs.** One walk over the value when the block ends, a lookup of the thread's heap per allocation, and an atomic add or subtract for each count operation on it afterwards. On `examples/measure/arc_shared` (1,000,000 texts read by four tasks): 3.03 G instructions, 0 bytes copied, 82 MB peak; sent to each task 4.20 G and 194 MB copied; `frozen` 2.99 G and 149 MB peak, but a frozen value can't leave its block.
+
 ## Rules for every allocator block
 
 - `a (x, y) { body }` names what the body reads, as an arena's list does: the body sees only those variables, read-only, and changes nothing outside. Write the `(` apart from the name: `a(x)` is a call.

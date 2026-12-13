@@ -116,6 +116,7 @@ typedef struct {
   word copy_placed;  // the heap an arena placed its value's blocks in, while the value is copied out: those blocks stay where they are
   word copy_answer;
   int copy_frozen;
+  word arc_sealing;  // the `arc` heap a value is sealed for in place (core.memory's `arc_sealed`), 0 otherwise
   int copy_thaw;  // the copy under way takes a frozen region's blocks too: the value leaves its `frozen` block
   int sharing;
   struct Scope *share_scope;
@@ -441,12 +442,18 @@ static void list_sites(void) {
 // The counts of blocks a scope shares with its tasks (10.5) are SHARED and below, one for each scope: the tasks
 // read such a block and count nothing; the scope's own task counts it in the scope's table (tasks.c).
 #define SHARED (-3)
-#define IS_SHARED(count) ((count) <= SHARED && (count) != CELL)
+#define IS_SHARED(count) ((count) <= SHARED && (count) > CELL)
 // The count of an `Atomic`'s or a `Mutex`'s cell (SPEC.md 10.8; core.memory's `CELL_COUNT`): its holders are
 // counted at its word CELL_HOLDERS with atomic adds, by any thread, and it is never copied. Cells are allocated in
 // the region's cell heap (core.pages), which outlives every task; the region's word REGION_CELLS_LIVE counts them.
 #define CELL (-1073741824)
 #define CELL_HOLDERS 2
+// The counts of an atomically counted block (core.allocator's `arc`, SPEC.md 10.5) are below CELL: ARC_ZERO and the
+// holders, changed with atomic adds by any thread. Such a block reaches only blocks of its kind, static ones and cells.
+#define ARC_ZERO INT32_MIN
+#define IS_ARC(count) ((count) < CELL)
+// core.pages' HEAP_HOLDS_ARC: a heap holding an atomically counted block gives its pages to an `arc` heap when it ends.
+#define HEAP_HOLDS_ARC 68
 #define REGION_CELLS_LIVE 6
 #define POISON ((word)0xDEADBEEFDEADBEE0ull)
 #define BLOCK_LIMIT ((uint64_t)1 << 20)
@@ -593,6 +600,7 @@ void strata_dup(word value) {
   int32_t *count = &COUNT_OF(value);
   if (*count > 0) ++*count;
   else if (*count == CELL) __atomic_add_fetch(&((word *)value)[CELL_HOLDERS], 1, __ATOMIC_SEQ_CST);
+  else if (IS_ARC(*count)) __atomic_add_fetch(count, 1, __ATOMIC_RELAXED);
   else if (IS_SHARED(*count)) shared_count(value, 1);
   else if (*count != IMMORTAL) freed_block_used(value);
   else if (DEPTH_OF(HEADER_OF(value)) != 0 || (HEADER_OF(value) & PLACED)) HEADER_OF(value) |= HELD_TWICE;
@@ -612,6 +620,7 @@ word strata_release(word value) {
     __atomic_sub_fetch(&((word *)*(word *)main_heap.pages)[REGION_CELLS_LIVE], 1, __ATOMIC_SEQ_CST);
     return 1;
   }
+  if (IS_ARC(*count)) return __atomic_sub_fetch(count, 1, __ATOMIC_ACQ_REL) == ARC_ZERO;
   if (IS_SHARED(*count)) shared_count(value, -1);
   else if (*count != IMMORTAL) freed_block_used(value);
   return 0;
