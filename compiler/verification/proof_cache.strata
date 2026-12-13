@@ -603,5 +603,9 @@ pub fn read_run_cache(
   packages: []Package,
   cap disk: Files,
 ) -> ProofCache {
-  rekeyed(read_cache(folder, prover, cap disk), change: run_key_texts(packages))
+  cache := read_cache(folder, prover, cap disk)
+  if cache.verdicts.len() == 0 && cache.definitions.len() == 0 {
+    return cache
+  }
+  rekeyed(cache, change: run_key_texts(packages))
 }

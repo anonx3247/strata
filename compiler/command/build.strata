@@ -7,9 +7,9 @@ use std.io.Console
 use std.fs.Files
 use std.process.Process
 use backend.{build_llvm, run_llvm_jit, precompiled_library}
-use backend.llvm.link.{program_path, toolchain}
+use backend.llvm.link.{program_path, toolchain, runtime_object}
 use verification.proven_checks.proven_checks
-use package.tree_store.keep_new
+use package.tree_store.{Store, keep_new}
 use command.line.{
   store_of,
   Options,
@@ -74,12 +74,7 @@ fn build_through_llvm(
     }
     options.folder + "/.strata/program"
   }
-  runtime := options.runtime or {
-    process.variable("STRATA_RUNTIME") or home_path(
-      name: "runtime/runtime.c",
-      cap process,
-    )
-  }
+  runtime := runtime_path(options, cap process)
   release := options.flags.contains("--release")
   if release && !options.flags.contains("--no-verify") {
     _ := verify_packages(
@@ -342,6 +337,50 @@ pub fn command(
   cap disk: Files,
   cap process: Process,
 ) -> Int {
+  scope {
+    warming: Task[()] = spawn warmed_runtime(options, cap disk, cap process)
+    built_with_runtime(options, cap console, cap disk, cap process)
+  }
+}
+
+/// The C runtime compiled into its cache while the program loads, for a `build` or a `run` without `--jit` or `--release`: the link then finds it there (`runtime_object`).
+fn warmed_runtime(options: Options, cap disk: Files, cap process: Process) {
+  if (options.command == "build" || options.command == "run")
+    && !options.flags.contains("--jit")
+    && !options.flags.contains("--release") {
+    settings := match disk.read(options.folder + "/strata.toml") {
+      Ok(found) => found,
+      Err(_) => "",
+    }
+    _ := runtime_object(
+      runtime_path: runtime_path(options, cap process),
+      output: options.output or { options.folder + "/.strata/program" }
+        + ".warming",
+      task_stack: task_stack(settings),
+      bitcode_with: None,
+      cap disk,
+      cap process,
+    )
+  }
+}
+
+/// The runtime's source: `--runtime`, else `$STRATA_RUNTIME`, else the installed one.
+fn runtime_path(options: Options, cap process: Process) -> String {
+  options.runtime or {
+    process.variable("STRATA_RUNTIME") or home_path(
+      name: "runtime/runtime.c",
+      cap process,
+    )
+  }
+}
+
+/// `command` once the runtime is warming: the program loaded, then built; its store entries written while the backend runs.
+fn built_with_runtime(
+  options: Options,
+  cap console: Console,
+  cap disk: Files,
+  cap process: Process,
+) -> Int {
   loaded := load(options, cap disk, cap process) except messages {
     return not_built(options, messages, cap console)
   }
@@ -401,18 +440,19 @@ pub fn command(
       None => (),
     }
   }
-  code := build_through_llvm(
-    options,
-    loaded,
-    cap console,
-    cap disk,
-    cap process,
-  )
-  match store_of(options, cap disk, cap process) {
-    Some(store) => keep_new(store, packages: loaded.packages, cap disk),
+  store := store_of(options, cap disk, cap process)
+  scope {
+    storing: Task[()] = spawn kept(store, packages: loaded.packages, cap disk)
+    build_through_llvm(options, loaded, cap console, cap disk, cap process)
+  }
+}
+
+/// `keep_new` into `store`, when there is one.
+fn kept(store: Store?, packages: []Package, cap disk: Files) {
+  match store {
+    Some(found) => keep_new(store: found, packages, cap disk),
     None => (),
   }
-  code
 }
 
 /// Says why the program was not built; the exit code: 4 for `run`, whose
