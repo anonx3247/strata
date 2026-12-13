@@ -12565,10 +12565,8 @@ fn lower_for(
   mut last_end := ValueIndex(0)
   match ends {
     Some(written) => {
-      first_end_slot = kept(
-        mut f,
-        value: lower_expression(mut l, mut f, expression: written.first),
-      )
+      first_end := lower_expression(mut l, mut f, expression: written.first)
+      first_end_slot = kept(mut f, value: first_end)
       last_end = lower_expression(mut l, mut f, expression: written.last)
       l.next = iterable_start + size(ExpressionNode(iterable))
       whole = constant(b: mut f.builder, value: 0)
