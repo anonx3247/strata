@@ -2292,6 +2292,38 @@ pub fn strata_move_leaf(value: s64) -> s64 {
   strata_copy_leaf(value)
 }
 
+/// The copy of a block holding no other value (`strata_copy_leaf`'s) for a message, with no walk: the block itself when it is not copied (a cell or an atomically counted block, held once more; a static or frozen one), else its copy in a heap of its own, held once.
+pub fn strata_leaf_copied(value: s64) -> s64 {
+  header := header_word(value)
+  count := header >> 32
+  if count == COUNT_CELL {
+    _ := runtime_atomic_add(address: value, offset: CELL_HOLDERS, amount: 1)
+    return value
+  }
+  if is_arc_count(count) {
+    _ := runtime_atomic_add(
+      address: value.wrapping_sub(8),
+      offset: 0,
+      amount: ONE_COUNT,
+    )
+    return value
+  }
+  if count == COUNT_IMMORTAL
+    && (in_program_image(value)
+      || depth_of(header) == 0 && header & PLACED_BIT == 0) {
+    return value
+  }
+  if count <= 0 && !is_shared_count(count) && count != COUNT_IMMORTAL {
+    freed_block_used()
+  }
+  copy := block_copied(
+    pages: heap_start(near: running_heap(), outer: 0),
+    block: value,
+  )
+  header_word_set(block: copy, word: ONE_COUNT | header_word(copy) & LOW_HALF)
+  copy
+}
+
 /// A step of a copy (`WALK_COPY`): see `strata_copy_start`.
 fn copy_step(record, value: s64) -> s64 {
   header := header_word(value)

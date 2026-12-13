@@ -59,6 +59,8 @@ word strata_copy_start(word value);
 word strata_copy_found(void);
 word strata_compact_undone(word record);
 word strata_survey_undone(word record);
+word strata_leaf_copied(word value);
+word strata_copy_leaf(word value);
 #define HEAP_WALK 69
 #define WALK(record, offset) (((word *)(record))[offset])
 enum { WALK_OUTER, WALK_MODE, WALK_ANSWER, WALK_FAILED, WALK_BLOCKS, WALK_WORDS, WALK_LAST, WALK_PAGES, WALK_FROZEN, WALK_THAW, WALK_OUTER_HEAP, WALK_PLACED_HEAP, WALK_SHARING, WALK_SHARE_MARK, WALK_SHARE_DEPTH, WALK_LEAVING_PAGES, WALK_MEMO_ON, WALK_MESSAGE, WALK_ARC_BLOCKS, WALK_ARC_BYTES };

@@ -1562,6 +1562,17 @@ static Message copy_walk_message(word record, word value, word copy, const char 
 static Message message_of(word value, word copy, const char *what) {
   // a word that is no block's address is the copy routine's answer as it is
   if (!copy || !is_block(value)) return (Message){.root = value};
+  if (copy == (word)strata_copy_leaf) {
+    // a block holding no other value is copied with no walk
+    Message message = {.root = strata_leaf_copied(value)};
+    if (message.root != value) {
+      message.pages = strata_block_heap(message.root);
+      message.blocks = 1;
+      message.words = SIZE_OF(message.root) + HEADER_WORDS_OF(message.root);
+      if (copies_on) copy_note(what, copy, message.words * 8, 0);
+    }
+    return message;
+  }
   return copy_walk_message(copy_walk_begin(0), value, copy, what);
 }
 

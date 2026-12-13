@@ -8667,6 +8667,7 @@ fn allocator_requested(mut l: Lowering) {
     "strata_move_leaf",
     "strata_compact_undone",
     "strata_survey_undone",
+    "strata_leaf_copied",
   ] {
     _ := core_routine(mut l, name: "core:pages." + name, arguments: [])
   }
