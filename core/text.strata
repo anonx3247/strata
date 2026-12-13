@@ -22,7 +22,12 @@ use runtime.{
   runtime_utf8_fault,
 }
 use numbers.{int_word, int_of, int_decimal_groups}
-use collections.{list_of_bytes, store_list_bytes, allocate_beside}
+use collections.{
+  list_of_bytes,
+  store_list_bytes,
+  append_bytes_at,
+  allocate_beside,
+}
 
 pub type String = ?primitive
 
@@ -328,6 +333,14 @@ pub fn text_of_bytes(_bytes: []u8) -> String ! InvalidUtf8 {
     InvalidUtf8 { at: value_of(bad) }
   } else {
     text
+  }
+}
+
+/// Adds the bytes of a text at the end of a list, in one copy.
+pub fn append_text(mut bytes: []u8, text: String)
+  ensures bytes.len() == old bytes.len() + text.byte_len() {
+  if length_of(text) > 0 {
+    append_bytes_at(mut bytes, address: bytes_of(text), count: length_of(text))
   }
 }
 
