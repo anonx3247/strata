@@ -1259,7 +1259,7 @@ fn instruction_count(function: Routine) -> usize {
 
 /// The most instructions a function may have to be copied into the other parts, as `available_externally`, so that their calls of it may be inlined.
 fn shared_size_limit() -> usize {
-  64
+  56
 }
 
 /// The polynomial hash of a text, modulo 2 to the 64, which is the program's identity: `hash = hash * 1099511628211 + byte` over its bytes.
