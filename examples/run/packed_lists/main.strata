@@ -1,0 +1,48 @@
+//! Lists of small machine integers, held at their own size: pushes, literals, copies, slices, equality, and bytes to text and back.
+
+use std.io.Console
+
+fn signed_bytes() -> []s8 {
+  mut made: []s8 = []
+  for at in 0..20 {
+    mut made.push(if at % 2 == 0 {
+      -100
+    } else {
+      100
+    })
+  }
+  made
+}
+
+fn main(cap console: Console) {
+  mut bytes: []u8 = [1, 2, 255]
+  mut next: u8 = 0
+  while next < 30 {
+    mut bytes.push(next)
+    next += 1
+  }
+  kept := bytes
+  mut bytes.put(index: 0, item: 200)
+  console.print(f"{bytes.len()} {bytes[0]} {kept[0]} {bytes[2]} {bytes[32]}")
+  console.print(f"{bytes.slice(from: 1, to: 4)}")
+  console.print(
+    f"{kept == bytes} {kept.slice(from: 1, to: 3) == bytes.slice(from: 1, to: 3)}",
+  )
+  console.print(f"{signed_bytes().slice(from: 0, to: 3)}")
+  halves: []s16 = [-30000, 30000, -1]
+  words: []u32 = [4000000000, 7]
+  console.print(f"{halves} {words} {halves + [5]}")
+  text := "héllo, packed"
+  console.print(f"{text.bytes().len()} {text.bytes()[1]}")
+  match text_of_bytes(text.bytes()) {
+    Ok(back) => console.print(back),
+    Err(_) => console.print("not UTF-8"),
+  }
+  mut seen: Set[u8] = Set {}
+  for byte in text.bytes() {
+    mut seen.insert(byte)
+  }
+  console.print(f"{seen.len()} {[b for b in kept where b > 25].len()}")
+  popped := mut bytes.pop()
+  console.print(f"{popped} {bytes.len()} {bytes.reversed().get(0)}")
+}

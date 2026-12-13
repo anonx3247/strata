@@ -1203,19 +1203,29 @@ fn lower_packed(
   }
 }
 
-/// How many words a list's buffer holds an item of a type in (core's `item_words`): two for an option held in place as a pair (`pair_option`), else one.
-fn item_words_of(
-  l: Lowering,
+/// How a list's buffer holds an item of a type (core's `item_size`, SPEC.md 10.2): a machine integer of up to 32 bits at its own size, an option held in place as a pair (`pair_option`) in two words, any other value in its word.
+fn list_item(
+  mut l: Lowering,
   item: Expression,
-) -> usize where it == 1 || it == 2 {
+) -> PackedElement where [1, 2, 4, 8, 16].contains(it.bytes) {
   if pair_option(l, type_: item) is Some(_) {
-    2
-  } else {
-    1
+    return PackedElement { width: Whole, bytes: 16 }
+  }
+  if kind_of(mut l, given: item) is Counted {
+    return PackedElement { width: Whole, bytes: 8 }
+  }
+  plain := without_names(index: l.index, type_: concrete(l, type_: item))
+  match integer_kind(integer_name(index: l.index, type_: plain) or "") {
+    Some(kind) => if kind.width <= 32 {
+      packed_integer(kind)
+    } else {
+      PackedElement { width: Whole, bytes: 8 }
+    },
+    None => PackedElement { width: Whole, bytes: 8 },
   }
 }
 
-/// The code of core's `item_words`, `item_load` and `item_store` for items of `item`: an item `index` lies `index` times `item_words_of` words past the buffer's two header words.
+/// The code of core's `item_size`, `item_load` and `item_store` for items of `item`: an item `index` lies `index` times its size (`list_item`) past the buffer's two header words.
 fn lower_item(
   mut l: Lowering,
   mut f: Frame,
@@ -1223,13 +1233,13 @@ fn lower_item(
   item: Expression,
   values: []ValueIndex,
 ) -> ValueIndex {
-  words := item_words_of(l, item)
-  if name == "item_words" {
-    return constant(b: mut f.builder, value: words)
+  held := list_item(mut l, item)
+  if name == "item_size" {
+    return constant(b: mut f.builder, value: held.bytes)
   }
   buffer := values.get(0) or ValueIndex(0)
   index := values.get(1) or ValueIndex(0)
-  item_bytes := constant(b: mut f.builder, value: words * 8)
+  item_bytes := constant(b: mut f.builder, value: held.bytes)
   scaled := operate(
     mut f,
     operator: WrappingMultiply,
@@ -1243,7 +1253,7 @@ fn lower_item(
     emit(
       b: mut f.builder,
       gives: machine_type(l, type_: item),
-      operation: Load { address, offset: 0, width: Whole },
+      operation: Load { address, offset: 0, width: held.width },
     )
   } else {
     effect(
@@ -1252,7 +1262,7 @@ fn lower_item(
         address,
         offset: 0,
         value: values.get(2) or ValueIndex(0),
-        width: Whole,
+        width: held.width,
       },
     )
     constant(b: mut f.builder, value: 0)
@@ -2318,7 +2328,7 @@ fn note_held_in_types(mut l: Lowering, type_: Expression) {
   note_parts(mut l, type_: concrete_type, depth: 0)
 }
 
-/// `note_several_words` for each part of a type, but an option held in place as a pair by a list, a dict or a set (as an item, `item_words_of`) or by a function (as a parameter or its result, in two words), whose own parts alone are looked into.
+/// `note_several_words` for each part of a type, but an option held in place as a pair by a list, a dict or a set (as an item, `list_item`) or by a function (as a parameter or its result, in two words), whose own parts alone are looked into.
 fn note_parts(mut l: Lowering, type_: Expression, depth: usize) {
   items_in_place := type_.form is FunctionType { .. }
     || ["List", "Dict", "Set"].any(
@@ -2782,7 +2792,7 @@ fn moves_items_only(l: Lowering, key: Id, home: Home) -> Bool {
   }
 }
 
-/// How a list of types have their values counted and held, as one name: for each, whether its values are counted, with `by_release` the routine that releases them, and the words a list holds it in when more than one (`item_words_of`).
+/// How a list of types have their values counted and held, as one name: for each, whether its values are counted, with `by_release` the routine that releases them, and the bytes a list holds it in when not a word (`list_item`).
 fn counting_class(
   mut l: Lowering,
   types: []Expression,
@@ -2798,8 +2808,16 @@ fn counting_class(
       },
       Plain => "p",
     }
-    if item_words_of(l, item: type_) > 1 {
-      class += f"{item_words_of(l, item: type_)}w"
+    held := list_item(mut l, item: type_)
+    if held.bytes != 8 {
+      class += match held.width {
+        Narrow { signed, .. } => if signed {
+          f"{held.bytes}s"
+        } else {
+          f"{held.bytes}u"
+        },
+        _ => f"{held.bytes}b",
+      }
     }
   }
   class
@@ -6616,8 +6634,12 @@ fn lower_form(
           name: "list_of_block",
           arguments: element,
         )
-        stride := item_words_of(l, item: element.get(0) or unknown_type())
-        block := allocate(mut l, mut f, words: values.len() * stride + 2)
+        held := list_item(mut l, item: element.get(0) or unknown_type())
+        block := allocate(
+          mut l,
+          mut f,
+          words: (values.len() * held.bytes + 7) / 8 + 2,
+        )
         count := constant(b: mut f.builder, value: values.len())
         effect(
           b: mut f.builder,
@@ -6627,13 +6649,31 @@ fn lower_form(
           b: mut f.builder,
           operation: Store { address: block, offset: 1, value: count },
         )
-        mut offset: usize = 2
-        for value in values {
-          effect(
-            b: mut f.builder,
-            operation: Store { address: block, offset, value },
-          )
-          offset += stride
+        if held.bytes >= 8 {
+          mut offset: usize = 2
+          for value in values {
+            effect(
+              b: mut f.builder,
+              operation: Store { address: block, offset, value },
+            )
+            offset += held.bytes / 8
+          }
+        } else {
+          mut place: usize = 16
+          for value in values {
+            bytes_in := constant(b: mut f.builder, value: place)
+            address := operate(
+              mut f,
+              operator: WrappingAdd,
+              left: block,
+              right: bytes_in,
+            )
+            effect(
+              b: mut f.builder,
+              operation: Store { address, offset: 0, value, width: held.width },
+            )
+            place += held.bytes
+          }
         }
         taken := word(b: mut f.builder, operation: Take(block))
         buffers := buffer_type(l, element)
@@ -9309,7 +9349,7 @@ fn lower_call(
                 arguments: [values.get(0) or ValueIndex(0), closure],
               },
             )
-          } else if name == "item_words"
+          } else if name == "item_size"
             || name == "item_load"
             || name == "item_store" {
             lower_item(
