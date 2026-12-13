@@ -5942,7 +5942,7 @@ fn field_of_lent_record(
     return None
   }
   match inline_record_address(mut l, mut f, record) {
-    Some(address) => Some(word_after(mut f, address, words: slot.word - 1)),
+    Some(address) => word_after(mut f, address, words: slot.word - 1),
     None => None,
   }
 }
@@ -5955,11 +5955,13 @@ fn inline_record_address(
 ) -> ValueIndex? {
   match record.form {
     Local { binder } => match f.variables.get(binder) {
-      Some(AddressVariable { slot: place }) => Some(
-        word(b: mut f.builder, operation: ReadSlot(place)),
+      Some(AddressVariable { slot: place }) => word(
+        b: mut f.builder,
+        operation: ReadSlot(place),
       ),
-      Some(SlotVariable { slot }) => Some(
-        word(b: mut f.builder, operation: SlotAddress(slot)),
+      Some(SlotVariable { slot }) => word(
+        b: mut f.builder,
+        operation: SlotAddress(slot),
       ),
       None => None,
     },
@@ -5970,12 +5972,12 @@ fn inline_record_address(
       }
       if slot.inline {
         match inline_record_address(mut l, mut f, record: outer) {
-          Some(address) => Some(word_after(mut f, address, words: slot.word - 1)),
+          Some(address) => word_after(mut f, address, words: slot.word - 1),
           None => None,
         }
       } else {
         match unique_block(mut l, mut f, place: outer) {
-          Some(block) => Some(word_after(mut f, address: block, words: slot.word)),
+          Some(block) => word_after(mut f, address: block, words: slot.word),
           None => None,
         }
       }
@@ -5989,7 +5991,10 @@ fn word_after(mut f: Frame, address: ValueIndex, words: usize) -> ValueIndex {
   if words == 0 {
     return address
   }
-  word(b: mut f.builder, operation: PartAddress { block: address, offset: words })
+  word(
+    b: mut f.builder,
+    operation: PartAddress { block: address, offset: words },
+  )
 }
 
 /// `move x` (SPEC.md 10.7): the counted word of a local's slot taken out, the slot holding nothing after it; the routine holds the word and gives it to what takes the move, with no second holder.
