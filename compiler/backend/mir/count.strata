@@ -235,14 +235,8 @@ pub fn counts_no_plain_word(_routine: Routine) -> Bool {
 
 /// The values of a routine that are never a block's address, flagged by index: those `never_counted` makes but an aggregate's words, then, in one more walk, the reads of a slot whose address is not taken and that is written only with such values (a slot starts holding 0), and a value seen as another type from one before it.
 fn plain_words(_routine: Routine) -> []Bool {
-  mut never: []Bool = []
-  for _ in 0.._routine.values {
-    mut never.push(false)
-  }
-  mut mixed: []Bool = []
-  for _ in 0.._routine.slots {
-    mut mixed.push(false)
-  }
+  mut never := filled_list(count: _routine.values, item: false)
+  mut mixed := filled_list(count: _routine.slots, item: false)
   for block in _routine.blocks {
     for instruction in block.instructions {
       if never_counted(instruction.operation)
@@ -588,6 +582,8 @@ type HandOffs = {
   refused: IndexSet[ValueIndex],
   given: []IndexSet[ValueIndex],
   calls: []Handing,
+  /// How each block ends (`block_ends`).
+  ends: []BlockEnd = [],
 }
 
 /// A call argument that is the parameters `parameters`, in block `block`: given if the callee keeps the argument at `position`.
@@ -718,7 +714,22 @@ fn hand_offs(facts: Facts, direct: Routine) -> HandOffs {
     mut given_of.push(given)
     at += 1
   }
-  HandOffs { refused, given: given_of, calls }
+  HandOffs { refused, given: given_of, calls, ends: block_ends(direct) }
+}
+
+/// How each block of a routine ends (`BlockEnd`), by its index.
+fn block_ends(_routine: Routine) -> []BlockEnd {
+  mut ends: []BlockEnd = list_with_room(room: _routine.blocks.len())
+  for block in _routine.blocks {
+    end := match block.end {
+      Unreachable => Settled(true),
+      ReturnValue(_) => Settled(false),
+      ReturnNothing => Settled(false),
+      _ => Follows(successors(block.end)),
+    }
+    mut ends.push(end)
+  }
+  ends
 }
 
 /// How a block ends, for `gives_on_every_path`: settled whatever follows, or by the blocks it may go on to.
@@ -736,57 +747,48 @@ fn gives_on_every_path(
   if hand_offs.refused.contains(parameter) {
     return false
   }
-  mut gives: []Bool = []
-  for given in hand_offs.given {
-    mut gives.push(given.contains(parameter))
-  }
-  for call in hand_offs.calls {
-    if call.parameters.contains(parameter)
-      && (keeping.get(call.function) or { Set {} }).contains(
-        ValueIndex(call.position),
-      ) {
-      gives[call.block] = true
-      ()
-    }
-  }
-  mut every: []Bool = []
-  mut ends: []BlockEnd = []
-  for block in direct.blocks {
-    mut every.push(true)
-    mut ends.push(match block.end {
-      Unreachable => Settled(true),
-      ReturnValue(_) => Settled(false),
-      ReturnNothing => Settled(false),
-      _ => Follows(successors(block.end)),
+  count := hand_offs.ends.len()
+  mut gives: []Bool = list_with_room(room: count)
+  for at in 0..count {
+    mut gives.push(match hand_offs.given.get(at) {
+      Some(given) => given.contains(parameter),
+      None => false,
     })
   }
+  for call in hand_offs.calls {
+    if call.block < count && call.parameters.contains(parameter) {
+      match keeping.get(call.function) {
+        Some(kept) => if kept.contains(ValueIndex(call.position)) {
+          gives[call.block] = true
+          ()
+        },
+        None => {},
+      }
+    }
+  }
+  mut every := filled_list(count, item: true)
   mut changed := true
   while changed {
     changed = false
-    mut index := ends.len()
+    mut index := count
     while index > 0 {
       index -= 1
-      mut now := gives.get(index) or false
+      mut now := gives.item(index)
       if !now {
-        now = match ends.get(index) {
-          Some(Settled(settled)) => settled,
-          Some(Follows(nexts)) => {
-            mut all := true
-            for next in nexts {
-              all = all && (every.get(next.value) or false)
-            }
-            all
-          },
-          None => false,
+        now = match hand_offs.ends.item(index) {
+          Settled(settled) => settled,
+          Follows(nexts) => nexts.all(
+            next -> next.value < count && every.item(next.value),
+          ),
         }
       }
-      if now != (every.get(index) or false) {
+      if now != every.item(index) {
         every[index] = now
         changed = true
       }
     }
   }
-  every.get(0) or false
+  count > 0 && every.item(0)
 }
 
 /// Adds to `unknown` the parameters of each routine `routine` calls that are given a value the pass can't say is counted or never a block's address: a caller of one could give it no holder, so the callee can't keep it.
@@ -1018,13 +1020,10 @@ type KindTable[I] = { kinds: []Kind, counted: []Bool }
 
 /// A table of `count` indexes, each of no counted kind.
 fn kind_table[I](count: usize) -> KindTable[I] {
-  mut kinds: []Kind = []
-  mut counted: []Bool = []
-  for _ in 0..count {
-    mut kinds.push(Plain)
-    mut counted.push(false)
+  KindTable {
+    kinds: filled_list(count, item: Plain),
+    counted: filled_list(count, item: false),
   }
-  KindTable { kinds, counted }
 }
 
 impl[I: Indexed] KindTable[I] {
@@ -1240,7 +1239,7 @@ fn lent_slots(
   never: []Bool,
   routine: Routine,
 ) -> IndexSet[SlotIndex] {
-  mut refused: []Bool = []
+  mut refused: []Bool = list_with_room(room: routine.slots)
   for slot in 0..routine.slots {
     mut refused.push(!slots.contains(SlotIndex(slot)))
   }
@@ -1253,7 +1252,7 @@ fn lent_slots(
       }
     }
   }
-  mut lent: []Bool = []
+  mut lent: []Bool = list_with_room(room: routine.slots)
   for slot in 0..routine.slots {
     mut lent.push(!refused.item(slot))
   }
@@ -1267,7 +1266,7 @@ fn lent_slots(
   mut changed := true
   while changed {
     changed = false
-    mut lasting: []Bool = []
+    mut lasting: []Bool = list_with_room(room: routine.values)
     for value in 0..routine.values {
       mut lasting.push(
         value < routine.parameters.len()
@@ -1422,9 +1421,11 @@ fn without_copies(facts: Facts, routine: Routine) -> Routine {
   if copies.len() == 0 {
     return routine
   }
-  mut blocks: []BasicBlock = []
+  mut blocks: []BasicBlock = list_with_room(room: routine.blocks.len())
   for block in routine.blocks {
-    mut instructions: []Instruction = []
+    mut instructions: []Instruction = list_with_room(
+      room: block.instructions.len(),
+    )
     for instruction in block.instructions {
       match instruction.operation {
         ReadSlot(slot) => {
@@ -1540,17 +1541,8 @@ fn block_slots(facts: Facts, block: BasicBlock) -> BlockSlots {
 
 /// The followed slots that are read on some path from the start of each block before they are written: the slots live there.
 fn live_at_starts(facts: Facts, routine: Routine) -> []Set[SlotIndex] {
-  mut summaries: []BlockSlots = []
-  mut live: []Set[SlotIndex] = []
-  for block in routine.blocks {
-    summary := block_slots(facts, block)
-    mut summaries.push(summary)
-    mut start: Set[SlotIndex] = Set {}
-    for slot in summary.reads {
-      mut start.insert(slot)
-    }
-    mut live.push(start)
-  }
+  summaries := [block_slots(facts, block) for block in routine.blocks]
+  mut live := [set(summary.reads) for summary in summaries]
   count := routine.blocks.len()
   mut changed := true
   while changed {
@@ -1558,28 +1550,22 @@ fn live_at_starts(facts: Facts, routine: Routine) -> []Set[SlotIndex] {
     mut back := count
     while back > 0 {
       back -= 1
-      match routine.blocks.get(back) {
-        Some(block) => {
-          mut start: Set[SlotIndex] = live.get(back) or { Set {} }
-          mut grew := false
-          written: Set[SlotIndex] = match summaries.get(back) {
-            Some(summary) => summary.writes,
-            None => Set {},
-          }
-          for target in successors(block.end) {
-            for slot in (live.get(target.value) or { Set {} }).to_list() {
-              if !written.contains(slot) && !start.contains(slot) {
-                mut start.insert(slot)
-                grew = true
-              }
+      mut start := live.item(back)
+      mut grew := false
+      written := summaries.item(back).writes
+      for target in successors(routine.blocks.item(back).end) {
+        if target.value < count {
+          for slot in live.item(target.value).to_list() {
+            if !written.contains(slot) && !start.contains(slot) {
+              mut start.insert(slot)
+              grew = true
             }
           }
-          if grew {
-            live[back] = start
-            changed = true
-          }
-        },
-        None => {},
+        }
+      }
+      if grew {
+        live[back] = start
+        changed = true
       }
     }
   }
@@ -1590,8 +1576,10 @@ fn live_at_starts(facts: Facts, routine: Routine) -> []Set[SlotIndex] {
 fn live_after(live: []Set[SlotIndex], block: BasicBlock) -> Set[SlotIndex] {
   mut after: Set[SlotIndex] = Set {}
   for target in successors(block.end) {
-    for slot in (live.get(target.value) or { Set {} }).to_list() {
-      mut after.insert(slot)
+    if target.value < live.len() {
+      for slot in live.item(target.value).to_list() {
+        mut after.insert(slot)
+      }
     }
   }
   after
@@ -1644,10 +1632,8 @@ fn held_at_starts(
   routine: Routine,
   afters: []Set[SlotIndex],
 ) -> []Dict[SlotIndex, Bool] {
-  mut starts: []Dict[SlotIndex, Bool] = []
-  for _ in routine.blocks {
-    mut starts.push(Dict {})
-  }
+  count := routine.blocks.len()
+  mut starts: []Dict[SlotIndex, Bool] = filled_list(count, item: Dict {})
   mut changed := true
   while changed {
     changed = false
@@ -1656,13 +1642,14 @@ fn held_at_starts(
       held := held_through(
         facts,
         block,
-        start: starts.get(index) or { Dict {} },
-        after: afters.get(index) or { Set {} },
+        start: starts.item(index),
+        after: afters.item(index),
       )
       for target in successors(block.end) {
-        mut known: Dict[SlotIndex, Bool] = starts.get(target.value) or {
-          Dict {}
+        if target.value >= count {
+          continue
         }
+        mut known := starts.item(target.value)
         mut grew := false
         for slot in held.keys() {
           if holds_now(held, slot) && !holds_now(held: known, slot) {
@@ -2169,14 +2156,11 @@ fn counted_from(
 ) -> Routine {
   kept := facts.kept
   live := live_at_starts(facts, routine: direct)
-  mut afters: []Set[SlotIndex] = []
-  for block in direct.blocks {
-    mut afters.push(live_after(live, block))
-  }
+  afters := [live_after(live, block) for block in direct.blocks]
   starts := held_at_starts(facts, routine: direct, afters)
   mut values := routine.values
   mut made: Dict[ValueIndex, Kind] = Dict {}
-  mut blocks: []BasicBlock = []
+  mut blocks: []BasicBlock = list_with_room(room: direct.blocks.len())
   mut index: usize = 0
   for block in direct.blocks {
     made_block := counted_block(
@@ -2185,8 +2169,8 @@ fn counted_from(
       routine,
       block,
       first: index == 0,
-      start: starts.get(index) or { Dict {} },
-      after: afters.get(index) or { Set {} },
+      start: starts.item(index),
+      after: afters.item(index),
       mut values,
       mut made,
     )
@@ -2197,14 +2181,14 @@ fn counted_from(
     }
     index += 1
   }
-  mut value_kinds: []Kind = []
+  mut value_kinds: []Kind = list_with_room(room: values)
   for value in 0..values {
     mut value_kinds.push(match made.get(ValueIndex(value)) {
       Some(kind) => kind,
       None => facts.values.kind(ValueIndex(value)),
     })
   }
-  mut slot_kinds: []Kind = []
+  mut slot_kinds: []Kind = list_with_room(room: routine.slots)
   for slot in 0..routine.slots {
     if facts.lent.contains(SlotIndex(slot)) {
       mut slot_kinds.push(Plain)

@@ -164,6 +164,28 @@ pub fn empty_list[T]() -> []T {
   List { buffer: value_of(0), length: 0 }
 }
 
+/// A list of no items with room for `room`: pushing up to `room` items onto it moves none.
+pub fn list_with_room[T](room: usize) -> []T {
+  like: []T = empty_list()
+  words := word_of(room)
+  if words <= 0 || words > 1152921504606846975 {
+    return like
+  }
+  buffer := runtime_allocate(words * item_words(like.buffer) + HEADER_WORDS)
+  _ := runtime_store(address: buffer, offset: 0, value: 0)
+  _ := runtime_store(address: buffer, offset: 1, value: words)
+  List { buffer: owned_of(buffer), length: 0 }
+}
+
+/// A list of `count` items, each `item`, made in one buffer of its full size.
+pub fn filled_list[T](count: usize, item: T) -> []T {
+  mut made: []T = list_with_room(room: count)
+  for _ in 0..count {
+    mut made.push(item)
+  }
+  made
+}
+
 /// The list of the `count` items a block holds after its first two words, which give how many are written and its room: what the backend builds a list literal as.
 pub fn list_of_block[T](block: Buffer[T], count: s64) -> []T {
   List { buffer: block, length: count }
@@ -423,7 +445,7 @@ impl[T] []T {
   /// Adds an item at the end.
   pub fn push(mut self, _item: T) {
     count := self.length
-    if count == 0
+    if word_of(self.buffer) == 0
       || !owned_here(word_of(self.buffer))
       || runtime_load(address: word_of(self.buffer), offset: 0) != count
       || runtime_load(address: word_of(self.buffer), offset: 1) == count {
@@ -539,7 +561,7 @@ impl[T] []T {
   }
   /// Each item changed by a function.
   pub fn map[U](self, _change: (T) -> U) -> []U {
-    mut made: []U = empty_list()
+    mut made: []U = list_with_room(room: self.len())
     for item_ in self {
       mut made.push(_change(item_))
     }
