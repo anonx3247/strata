@@ -351,6 +351,18 @@ pub fn runtime_text_new(_length: s64 where it >= 0) -> s64 {
   text
 }
 
+/// A text allocated where core allocates, with the bytes the C runtime keeps (`_kept`, laid out as a text: its length at word 1, its bytes from byte 16), or 0 for 0: the C runtime allocates no block.
+pub fn text_of_kept(_kept: s64) -> s64 {
+  if _kept == 0 {
+    0
+  } else {
+    length := strata_load(address: _kept, offset: 1)
+    text := runtime_text_new(length)
+    _ := strata_copy_bytes(to: text + 16, from: _kept + 16, count: length)
+    text
+  }
+}
+
 extern c fn strata_text_equal(left, right: s64) -> s64 where it == 0 || it == 1
 
 pub fn runtime_text_equal(left, right: s64) -> s64 {
@@ -384,14 +396,14 @@ extern c fn strata_last_error() -> s64
 
 /// The text of why the last file operation failed.
 pub fn runtime_last_error() -> s64 {
-  strata_last_error()
+  text_of_kept(strata_last_error())
 }
 
 extern c fn strata_read_file(_path: s64) -> s64
 
 /// The text of a file, or 0.
 pub fn runtime_read_file(_path: s64) -> s64 {
-  strata_read_file(_path)
+  text_of_kept(strata_read_file(_path))
 }
 
 extern c fn strata_write_file(path, text: s64) -> s64 where it == 0 || it == 1
@@ -412,11 +424,11 @@ extern c fn strata_argument(_index: s64 where it >= -1) -> s64
 
 /// The path the program was started by (`argv[0]`).
 pub fn runtime_program() -> s64 {
-  strata_argument(-1)
+  text_of_kept(strata_argument(-1))
 }
 
 pub fn runtime_argument(_index: s64 where it >= 0) -> s64 {
-  strata_argument(_index)
+  text_of_kept(strata_argument(_index))
 }
 
 extern c fn strata_is_folder(_path: s64) -> s64 where it == 0 || it == 1
@@ -435,7 +447,7 @@ pub fn runtime_list_folder(_path: s64) -> s64 {
 extern c fn strata_folder_entry(_index: s64 where it >= 0) -> s64
 
 pub fn runtime_folder_entry(_index: s64 where it >= 0) -> s64 {
-  strata_folder_entry(_index)
+  text_of_kept(strata_folder_entry(_index))
 }
 
 extern c fn strata_run_argument(_text: s64) -> s64
@@ -456,14 +468,14 @@ extern c fn strata_run_output() -> s64
 
 /// What the last program run wrote to its standard output.
 pub fn runtime_run_output() -> s64 {
-  strata_run_output()
+  text_of_kept(strata_run_output())
 }
 
 extern c fn strata_run_errors() -> s64
 
 /// What the last program run wrote to its standard error.
 pub fn runtime_run_errors() -> s64 {
-  strata_run_errors()
+  text_of_kept(strata_run_errors())
 }
 
 extern c fn strata_run_folder(_folder: s64) -> s64
@@ -484,7 +496,7 @@ extern c fn strata_environment(_name: s64) -> s64
 
 /// The value of an environment variable, or 0 when it is not set.
 pub fn runtime_environment(_name: s64) -> s64 {
-  strata_environment(_name)
+  text_of_kept(strata_environment(_name))
 }
 
 extern c fn strata_file_exists(_path: s64) -> s64
@@ -526,7 +538,7 @@ extern c fn strata_read_line() -> s64
 
 /// The next line of standard input without its end, or 0 at the end.
 pub fn runtime_read_line() -> s64 {
-  strata_read_line()
+  text_of_kept(strata_read_line())
 }
 
 extern c fn strata_task_carriers() -> s64 where it >= 1
