@@ -769,7 +769,7 @@ fn built(part: ModulePlan, context: LlvmContext, module: LlvmModule) {
         ),
       )
       add_function_attribute(function: made, attribute: types.frame_pointer)
-      if always_inlined(function.name) {
+      if always_inlined(function.name) || function.shared {
         add_function_attribute(function: made, attribute: types.always_inline)
       }
       mut defined.push(made)

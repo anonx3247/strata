@@ -12045,7 +12045,12 @@ fn lowered_under(
   }
   _ := foreign_call(mut l, mut f, symbol: UNDER_BEGIN, arguments: marks)
   value := lower_expression(mut l, mut f, expression: body)
-  _ := foreign_call(mut l, mut f, symbol: UNDER_END, arguments: [value])
+  ended := if counted {
+    []
+  } else {
+    [value]
+  }
+  _ := foreign_call(mut l, mut f, symbol: UNDER_END, arguments: ended)
   left := core_routine(
     mut l,
     module: "allocator",

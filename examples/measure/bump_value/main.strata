@@ -1,0 +1,101 @@
+//! A big value built under an allocator with no heap of its own (SPEC.md 10.3): `bump_value bump` builds a list of 10,000 texts under a bump allocator many times, `bump_value heap` on the task's heap. The list and its texts are placed in the task's heap as they are made, and the temporaries come from the bump allocator. Compare their instructions (`/usr/bin/time -l`).
+
+use std.io.Console
+use std.process.Process
+use core.allocator.{
+  Allocator,
+  Counting,
+  Uncounted,
+  raw_words,
+  raw_free,
+  raw_load,
+  raw_store,
+}
+
+type Bump = { buffer: s64 }
+
+let NEXT: s64 = 0
+
+let SIZE: s64 = 1
+
+let LIVE: s64 = 2
+
+let MADE: s64 = 3
+
+let FIRST: s64 = 4
+
+/// A bump allocator over a buffer of `words` words.
+fn bump(words: s64 where it > 0) -> Bump {
+  buffer := raw_words(words: words + FIRST)
+  raw_store(address: buffer, offset: NEXT, value: FIRST)
+  raw_store(address: buffer, offset: SIZE, value: words + FIRST)
+  raw_store(address: buffer, offset: LIVE, value: 0)
+  raw_store(address: buffer, offset: MADE, value: 0)
+  Bump { buffer }
+}
+
+impl Allocator for Bump {
+  fn counting(self) -> Counting {
+    Uncounted
+  }
+  fn allocate(mut self, words: s64 where it >= 0) -> s64 where it != 0 {
+    next := raw_load(address: self.buffer, offset: NEXT)
+    if next + words > raw_load(address: self.buffer, offset: SIZE) {
+      panic("the bump allocator's buffer is full")
+    }
+    raw_store(address: self.buffer, offset: NEXT, value: next + words)
+    raw_store(
+      address: self.buffer,
+      offset: LIVE,
+      value: raw_load(address: self.buffer, offset: LIVE) + 1,
+    )
+    raw_store(
+      address: self.buffer,
+      offset: MADE,
+      value: raw_load(address: self.buffer, offset: MADE) + 1,
+    )
+    self.buffer + next * 8
+  }
+  fn free(mut self, block: s64 where it > 16) {
+    live := raw_load(address: self.buffer, offset: LIVE) - 1
+    raw_store(address: self.buffer, offset: LIVE, value: live)
+    if live == 0 {
+      raw_store(address: self.buffer, offset: NEXT, value: FIRST)
+    }
+  }
+  fn live(self) -> s64 where it >= 0 {
+    raw_load(address: self.buffer, offset: LIVE)
+  }
+  fn close(mut self)
+    requires self.live() == 0 {
+    raw_free(block: self.buffer)
+  }
+}
+
+/// A list of `count` texts, each built from pieces.
+fn texts(count: s64) -> []String {
+  [f"word {index} of {count}" for index in 0..count]
+}
+
+/// The blocks the bump allocator has made.
+fn made(b: Bump) -> s64 {
+  raw_load(address: b.buffer, offset: MADE)
+}
+
+fn main(cap console: Console, cap process: Process) {
+  what := process.arguments()[0]
+  mut b := bump(words: 1000000)
+  mut total: u64 = 0
+  for _ in 0..200 {
+    list := if what == "bump" {
+      b {
+        texts(count: 10000)
+      }
+    } else {
+      texts(count: 10000)
+    }
+    total += u64(list.len())
+  }
+  console.print(f"{what}: {total} texts, bump made {made(b)} blocks, {b.live()} live")
+  mut b.close()
+}
