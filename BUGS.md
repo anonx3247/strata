@@ -9,6 +9,7 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 - [ ] **a slot whose address is taken keeps a holder until the function ends.** In `examples/run/pool_growth`'s inline body, `mut made.append(…)` takes the slot's address (`SlotAddress`), so the slot holds the list until the function returns. The list is then held twice, and its first growth copies instead of growing in place: 8 pool blocks, not the 7 a function body gives. This is not a leak.
   Where: the counting pass (backend.mir), slots whose address is taken. Confidence: sure.
+
 - [ ] **`run --jit`: a panic's backtrace names no function of the program.** The runtime names frames with `dladdr`, which finds no symbol for code the JIT made, so a panic lists `in strata:backend.llvm.jit.run_jit` and the compiler's own frames after it instead of the program's (`checks_at_call`, `extern_ensures`, `extern_requires`, `loop_invariants`, `ref_cycle`, `ref_reentry`, `tasks_deadlock`, `tasks_panic`, `tasks_spawn_after_scope`). The exit code is right. Needs the JIT's symbols registered where the runtime looks (a perf map or GDB JIT interface read by the runtime, or names the backend writes beside each function).
 
 - [ ] **`run --jit`: a static block is not in the program's image.** `in_program_image` (runtime/tasks.c) takes the executable's bounds (`_mh_execute_header` to `get_end`) as where static blocks lie; JIT code and constants lie elsewhere, so the share survey falls back to the block's depth to tell a static block from a heap one. No example has failed from it yet.
