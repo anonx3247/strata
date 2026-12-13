@@ -827,10 +827,10 @@ fn sum_kind(mut l: Lowering, type_: Expression) -> Kind {
       None => {},
     }
     for field in shape.fields {
-      note_held_in_block(mut l, type_: field.declared, depth: 0)
+      note_held_in_place(mut l, type_: field.declared, depth: 0)
     }
     match shape.payload {
-      Some(payload) => note_held_in_block(mut l, type_: payload, depth: 0),
+      Some(payload) => note_held_in_place(mut l, type_: payload, depth: 0),
       None => {},
     }
     if shape.held is InPair && shapes.len() > 2 {
@@ -2793,15 +2793,17 @@ fn note_held_in_types(mut l: Lowering, type_: Expression) {
   note_parts(mut l, type_: concrete_type, depth: 0)
 }
 
-/// `note_several_words` for each part of a type, but an option held in place as a pair by a list, a dict, a set or their buffer (as an item, `list_item`), by a function (as a parameter or its result, in two words), or in the block of a tuple or of a sum's member (`element_slots`, `InAggregateBlock`), whose own parts alone are looked into.
+/// `note_several_words` for each part of a type, but an option held in place as a pair by a list, a dict, a set or their buffer (as an item, `list_item`) or by a function (as a parameter or its result, in two words), whose own parts alone are looked into; and a value of several words held in the block of a tuple or of a sum's member (`element_slots`, `InAggregateBlock`), whose own parts alone are looked into.
 fn note_parts(mut l: Lowering, type_: Expression, depth: usize) {
   items_in_place := type_.form is FunctionType { .. }
     || ["List", "Dict", "Set", "Buffer"].any(
       name -> is_core(l, type_, module: "collections", name),
     )
-    || holds_parts_in_blocks(l, type_)
+  in_blocks := holds_parts_in_blocks(l, type_)
   for part in type_parts(type_) {
-    if items_in_place {
+    if in_blocks {
+      note_held_in_place(mut l, type_: part, depth)
+    } else if items_in_place {
       note_held_in_block(mut l, type_: part, depth)
     } else {
       note_several_words(mut l, type_: part, depth)
@@ -2830,7 +2832,18 @@ fn holds_parts_in_blocks(l: Lowering, type_: Expression) -> Bool {
   }
 }
 
-/// `note_several_words` for a type a block holds in place: an option held in place as a pair is not noted, and its own parts alone are looked into.
+/// `note_several_words` for a type a block holds in its own words (a tuple's element, a sum member's payload or field): a record or an option held in several words is not noted, and its own parts alone are looked into.
+fn note_held_in_place(mut l: Lowering, type_: Expression, depth: usize) {
+  if in_several_words(l, type_) {
+    if depth < inline_depth() {
+      note_parts(mut l, type_, depth: depth + 1)
+    }
+  } else {
+    note_several_words(mut l, type_, depth)
+  }
+}
+
+/// `note_several_words` for a type a list or a function holds in place: an option held in place as a pair is not noted, and its own parts alone are looked into.
 fn note_held_in_block(mut l: Lowering, type_: Expression, depth: usize) {
   if pair_option(l, type_) is Some(_) {
     if depth < inline_depth() {
@@ -5879,7 +5892,8 @@ fn place_word(mut l: Lowering, mut f: Frame, place: Expression) -> PlaceWord {
     FieldAccess { record, field } => {
       slot := field_place(mut l, record, field)
       if slot.inline {
-        match field_of_lent_record(mut f, record, slot) {
+        counted := kind_read(mut l, type_: place.type_) is Counted
+        match field_of_lent_record(mut l, mut f, record, slot, counted) {
           Some(address) => return AtAddress { address, offset: 0 },
           None => {},
         }
@@ -5919,32 +5933,73 @@ fn place_word(mut l: Lowering, mut f: Frame, place: Expression) -> PlaceWord {
   }
 }
 
-/// The address of a whole-word field of a record held inline in a `mut` parameter's place: the field is changed where it is, so its value is never held twice while a callee changes it.
+/// The address of a whole-word field of a record held inline at a place that has an address (`inline_record_address`): the field is changed where it is, so its value is never held twice while a callee changes it. A variable's slot gives its address only for a `counted` field: a plain one is written in the slot's value, which stays out of memory.
 fn field_of_lent_record(
+  mut l: Lowering,
   mut f: Frame,
   record: Expression,
   slot: FieldSlot,
+  counted: Bool,
 ) -> ValueIndex? {
   if slot.width < 64 || slot.aggregate {
     return None
   }
+  match inline_record_address(mut l, mut f, record, slots: counted) {
+    Some(address) => word_after(mut f, address, words: slot.word - 1),
+    None => None,
+  }
+}
+
+/// The address of the first word of a record held inline, any number of fields down: a `mut` parameter's place or, with `slots`, a variable's slot, or a field held inline in such a record or in a block made held once (`unique_block`).
+fn inline_record_address(
+  mut l: Lowering,
+  mut f: Frame,
+  record: Expression,
+  slots: Bool,
+) -> ValueIndex? {
   match record.form {
     Local { binder } => match f.variables.get(binder) {
-      Some(AddressVariable { slot: place }) => {
-        address := word(b: mut f.builder, operation: ReadSlot(place))
-        if slot.word == 1 {
-          address
-        } else {
-          word(
-            b: mut f.builder,
-            operation: PartAddress { block: address, offset: slot.word - 1 },
-          )
-        }
+      Some(AddressVariable { slot: place }) => word(
+        b: mut f.builder,
+        operation: ReadSlot(place),
+      ),
+      Some(SlotVariable { slot }) => if slots {
+        word(b: mut f.builder, operation: SlotAddress(slot))
+      } else {
+        None
       },
-      _ => None,
+      None => None,
+    },
+    FieldAccess { record: outer, field } => {
+      slot := field_place(mut l, record: outer, field)
+      if !slot.aggregate {
+        return None
+      }
+      if slot.inline {
+        match inline_record_address(mut l, mut f, record: outer, slots) {
+          Some(address) => word_after(mut f, address, words: slot.word - 1),
+          None => None,
+        }
+      } else {
+        match unique_block(mut l, mut f, place: outer) {
+          Some(block) => word_after(mut f, address: block, words: slot.word),
+          None => None,
+        }
+      }
     },
     _ => None,
   }
+}
+
+/// The address `words` words after `address`.
+fn word_after(mut f: Frame, address: ValueIndex, words: usize) -> ValueIndex {
+  if words == 0 {
+    return address
+  }
+  word(
+    b: mut f.builder,
+    operation: PartAddress { block: address, offset: words },
+  )
 }
 
 /// `move x` (SPEC.md 10.7): the counted word of a local's slot taken out, the slot holding nothing after it; the routine holds the word and gives it to what takes the move, with no second holder.
@@ -12042,7 +12097,12 @@ fn lowered_under(
   }
   _ := foreign_call(mut l, mut f, symbol: UNDER_BEGIN, arguments: marks)
   value := lower_expression(mut l, mut f, expression: body)
-  _ := foreign_call(mut l, mut f, symbol: UNDER_END, arguments: [value])
+  ended := if counted {
+    []
+  } else {
+    [value]
+  }
+  _ := foreign_call(mut l, mut f, symbol: UNDER_END, arguments: ended)
   left := core_routine(
     mut l,
     module: "allocator",

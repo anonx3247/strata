@@ -7,9 +7,6 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 - [ ] **a `spawn` in a comprehension whose call uses the comprehension's variable does not build.** `fn one(n: s64) -> s64 { n }` / `fn main() { scope { _ := [spawn one(n: task) for task in 0..4] } }` fails `strata build` with "internal: `main` was given 19 node indices and has 21 nodes". `spawn one(n: 1)` in the same comprehension builds, and so does `[spawn one(n: 0), spawn one(n: 1)]`.
   Where: compiler lowering (the node count of a `spawn` inside a comprehension's lambda that reads the lambda's parameter). Source: mutex-heap-measure PR (#1359). Confidence: sure (reproduced with the shared seed on origin/main, 2026-12-13).
 
-- [ ] **changing a list two fields down copies the whole list.** With `type Table = { block: usize, stamps: []usize }` and `type Outer = { name: usize, table: Table, flat: []usize }`, `fn f(mut outer: Outer, at: usize) { mut outer.table.stamps.put(index: at, item: 1) }` copies `stamps` on each call: 400 thousand puts on a 20 thousand item list take 85 G instructions, against 77 M for `mut outer.flat.put(…)` one field down. Every `mut` method on a list or dict inside a record inside a record (or a `mut` parameter's record field's record) is quadratic.
-  Where: compiler lowering of a nested `mut` place (the inner record is taken out, so the list is held twice when `put` checks `held_once`). Source: big-structures (count `Rewrite`). Confidence: sure (timed on main at f6c75116).
-
 - [ ] **a slot whose address is taken keeps a holder until the function ends.** In `examples/run/pool_growth`'s inline body, `mut made.append(…)` takes the slot's address (`SlotAddress`), so the slot holds the list until the function returns. The list is then held twice, and its first growth copies instead of growing in place: 8 pool blocks, not the 7 a function body gives. This is not a leak.
   Where: the counting pass (backend.mir), slots whose address is taken. Confidence: sure.
 
@@ -37,6 +34,9 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 - [ ] **pushing a range's variable onto a `[]u8` pushes nothing.** `mut bytes: []u8 = [1, 2, 255]; for at in 0..30 { mut bytes.push(at) }` leaves `bytes.len()` at 3 (also with `b: u8 = at; mut bytes.push(b)`); the same loop onto a `[]s64` gives 33, and `for at in 0..30 { mut bytes.push(7) }` gives 33. Reproduced on main c8aef1b7, before lists of `u8` were packed.
   Where: elaboration or lowering of a `for` over a range whose variable's type is inferred as `u8` (the loop seems to run no time). Source: packed-lists PR. Confidence: sure of the symptom, not of the place.
+
+- [ ] **`STRATA_ALLOCATIONS` counts nothing.** It is meant to list the routines that allocate most, but a cold `build compiler` run with it prints only "allocated 0 MB in all; the routines that allocated most:". `runtime.c` sets `count_sites` when the variable is set,, and nothing reads it.
+  Where: runtime (`count_sites`, `list_sites`) and the Strata allocator in core. Source: inline-records step B (#1387). Confidence: sure (on origin/main at 14041709, 2026-12-13).
 
 ## Elaborate
 

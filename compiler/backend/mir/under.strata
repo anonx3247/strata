@@ -48,7 +48,6 @@ use backend.mir.{
   successors,
 }
 use backend.mir.destinations.values_reaching
-use backend.mir.values_read
 
 /// The extern an allocator's block starts with: its argument is the address of the allocator type's allocation routine.
 pub let UNDER_BEGIN: String = "strata_under_begin"
@@ -131,8 +130,13 @@ pub fn allocations_under(program: Program) -> Program {
       None => {},
     }
   }
+  shared := allocator_routines(program, by_name)
   mut result := program
-  result.functions = functions
+  result.functions = [if shared.contains(routine.name) {
+    shared_routine(routine)
+  } else {
+    routine
+  } for routine in functions]
   result.externs = program.externs.filter(
     external -> external.name != UNDER_BEGIN && external.name != UNDER_END,
   )
@@ -179,15 +183,22 @@ fn copy_under(
   slot := ValueIndex(routine.values)
   mut started := routine
   started.values = routine.values + 1
+  marked_copy := routine_marked(
+    routine: started,
+    initial: Region { allocate: request.allocate, slot: slot },
+    by_name,
+    marked,
+    mut wanted,
+  )
+  read := call(
+    defines: slot,
+    function: marked.slots.get(request.allocate) or "",
+    arguments: [],
+  )
   mut blocks: []BasicBlock = []
   mut index: usize = 0
-  for block in routine.blocks {
+  for block in marked_copy.blocks {
     if index == 0 {
-      read := call(
-        defines: slot,
-        function: marked.slots.get(request.allocate) or "",
-        arguments: [],
-      )
       mut blocks.push(
         BasicBlock { instructions: [read] + block.instructions, end: block.end },
       )
@@ -196,14 +207,9 @@ fn copy_under(
     }
     index += 1
   }
-  started.blocks = blocks
-  routine_marked(
-    routine: started,
-    initial: Region { allocate: request.allocate, slot: slot },
-    by_name,
-    marked,
-    mut wanted,
-  )
+  mut result := marked_copy
+  result.blocks = blocks
+  result
 }
 
 /// Where code runs: under the allocator whose allocation routine is `allocate` (empty: none), with the value holding the address of its word, for one with a heap of its own.
@@ -422,6 +428,70 @@ type Marked = {
   droppers: Dict[String, String],
 }
 
+/// Whether a routine an allocation under an allocator reaches is inlined into it: not one of the runtime's, nor the page allocator's (whose steps are inlined where they are needed already), but the foreign blocks' own.
+fn inlined_under(name: String) -> Bool {
+  !name.starts_with("strata")
+    && !name.starts_with("core:runtime.")
+    && (!name.starts_with("core:pages.")
+      || name.starts_with("core:pages.foreign_")
+      || name.starts_with("core:pages.is_foreign"))
+}
+
+/// A routine copied into every part that calls it (`Routine.shared`).
+fn shared_routine(routine: Routine) -> Routine {
+  mut shared := routine
+  shared.shared = true
+  shared
+}
+
+/// The routines the begin markers name (an allocator's allocation, its freers and their helpers) and those they call, transitively: what an allocation under an allocator runs, copied into every part so its calls are inlined.
+fn allocator_routines(
+  program: Program,
+  by_name: Dict[String, Routine],
+) -> Set[String] {
+  mut pending: []String = []
+  for routine in program.functions {
+    addresses := function_addresses(routine)
+    for block in routine.blocks {
+      for instruction in block.instructions {
+        match instruction.operation {
+          CallNamed { function, arguments } => if function == UNDER_BEGIN {
+            for argument in arguments {
+              match addresses.get(argument) {
+                Some(name) => mut pending.push(name),
+                None => {},
+              }
+            }
+          },
+          _ => {},
+        }
+      }
+    }
+  }
+  mut found: Set[String] = Set {}
+  while pending.len() > 0 {
+    name := mut pending.pop() or ""
+    if found.contains(name) {
+      continue
+    }
+    match by_name.get(name) {
+      Some(routine) => if inlined_under(name) {
+        mut found.insert(name)
+        for block in routine.blocks {
+          for instruction in block.instructions {
+            match instruction.operation {
+              CallNamed { function, .. } => mut pending.push(function),
+              _ => {},
+            }
+          }
+        }
+      },
+      None => {},
+    }
+  }
+  found
+}
+
 /// The routine a begin marker names at `position`, by the allocation routine it names first.
 fn marker_routines(program: Program, position: usize) -> Dict[String, String] {
   mut copiers: Dict[String, String] = Dict {}
@@ -507,22 +577,8 @@ fn routine_marked(
     return routine
   }
   starts := blocks_under(routine, initial, marked)
-  mut values_out: []ValueIndex = []
-  for block in routine.blocks {
-    for instruction in block.instructions {
-      match instruction.operation {
-        CallNamed { function, arguments } => if function == UNDER_END {
-          values_out += arguments.filter(
-            value -> routine.value_kinds.get(
-              value.value,
-            ) is Some(Counted { .. }),
-          )
-        },
-        _ => {},
-      }
-    }
-  }
-  leaving := values_reaching(routine, roots: values_out)
+  closures := closure_blocks(routine)
+  late := dropped_after(routine, starts, initial, marked)
   addresses := function_addresses(routine)
   mut blocks: []BasicBlock = []
   mut index: usize = 0
@@ -547,8 +603,9 @@ fn routine_marked(
         }
         mut instructions.push(gone)
       } else if allocate == ""
-        || leaving.contains(instruction.defines)
-          && freed_by_allocator(allocate, marked) {
+        || closures.contains(instruction.defines)
+        || freed_by_allocator(allocate, marked)
+          && late.contains(instruction.defines) {
         mut instructions.push(instruction)
       } else if instruction.operation is (CallNamed { function, arguments })
         && function == ALLOCATE
@@ -624,11 +681,72 @@ fn call(
   }
 }
 
-/// Whether an instruction defines or reads one of `values`: under an allocator with no heap of its own, one that builds the block's value, left to allocate as outside the block.
-fn touches(instruction: Instruction, values: Set[ValueIndex]) -> Bool {
-  values.contains(instruction.defines)
-    || values_read(instruction.operation).any(value -> values.contains(value))
+/// The values of a routine that are a closure's block as it is made: a closure is released by the runtime's `strata_drop_closure`, which no copy under an allocator replaces, so its block is made outside the allocator.
+fn closure_blocks(routine: Routine) -> Set[ValueIndex] {
+  mut found: Set[ValueIndex] = Set {}
+  for block in routine.blocks {
+    for instruction in block.instructions {
+      match instruction.operation {
+        Take(value) => match routine.value_kinds.get(
+          instruction.defines.value,
+        ) {
+          Some(Counted { release }) => if release == CLOSURE_DROP {
+            mut found.insert(value)
+          },
+          _ => {},
+        },
+        _ => {},
+      }
+    }
+  }
+  found
 }
+
+/// The values an allocator's block makes that are let go of after it ends, but are not its value nor a copy of it: a temporary its routine holds until later. Their blocks are made outside the allocator, by the routine as it is, since nothing after the block gives back the allocator's.
+fn dropped_after(
+  routine: Routine,
+  starts: Dict[usize, Region],
+  initial: Region,
+  marked: Marked,
+) -> Set[ValueIndex] {
+  if initial.allocate != "" {
+    return Set {}
+  }
+  addresses := function_addresses(routine)
+  mut roots: []ValueIndex = []
+  mut ends: []ValueIndex = []
+  mut index: usize = 0
+  for block in routine.blocks {
+    mut current := starts.get(index) or initial
+    for instruction in block.instructions {
+      match instruction.operation {
+        Drop { value, .. } => if current.allocate == "" {
+          mut roots.push(value)
+        },
+        Release { value, .. } => if current.allocate == "" {
+          mut roots.push(value)
+        },
+        CallNamed { function, arguments } => if function == UNDER_END {
+          ends += arguments
+        },
+        _ => {},
+      }
+      current = after_marker(instruction, current, initial, addresses, marked)
+    }
+    index += 1
+  }
+  mut temporaries: []ValueIndex = []
+  for root in roots {
+    reached := values_reaching(routine, roots: [root])
+    if !ends.any(end -> reached.contains(end)) {
+      mut temporaries.push(root)
+    }
+  }
+  values_reaching(routine, roots: temporaries)
+}
+
+/// The release of a closure's block.
+let CLOSURE_DROP: String = "strata_drop_closure"
 
 /// Whether a routine holds an allocator block's begin marker.
 fn has_marker(routine: Routine) -> Bool {

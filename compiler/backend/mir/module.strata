@@ -286,6 +286,8 @@ pub type Routine = {
   pub looped_callees: Set[String] = Set {},
   /// For a lambda run a bounded number of times each time the routine named runs (a spawned body, or one given with a small literal), outside a loop that may run without bound: that routine.
   pub bounded_in: String? = None,
+  /// Whether the routine is copied into every part that calls it, whatever its size, so its calls may be inlined there: an allocator's own routines, which every allocation under it calls (SPEC.md 10.3).
+  pub shared: Bool = false,
 }
 
 /// A C function the program calls. What it gives is a plain word: code that knows the word holds a count says so with a `Take`. With a `crossing`, `name` is a routine taking and giving words that converts them to and from the C types of the function `crossing.symbol` (SPEC.md 11.1); without one, `name` is the C function, which takes and gives words.
@@ -920,7 +922,7 @@ fn credit(
   }
 }
 
-/// Whether one block's counts balance, from the slots that may hold a value where it starts. `owning` names the routines whose result the caller holds, `keeping` gives the parameters each routine keeps, and `first` says the block is the routine's first. Each counted value has a number of holders the block owes: one for a kept parameter in the first block, one for the result of a call of such a routine or of a function value, of a `Take`, of a `Unique`, of a `Move`, and for the word a `Replace` or a `SwapSlot` took out; one more for each `Dup` and `TakeOut`; one fewer for each place the value is given to (a counted slot, a word of a block, a place, a `Unique`, a `Move`, a parameter its callee keeps, the caller) and for each `Drop`. The block balances when every such number is 0 where it ends, no `Drop` comes before another instruction, a `WriteSlot` is only to a slot that holds nothing, a `Replace` or a `PartAddress` inside a block is on a `Unique` of this block (a `PartAddress` may also be on a parameter's place, `parameter_places`), a counted value is returned only by a routine whose result is counted, and a return leaves every slot holding nothing. A block that ends unreachable stops the program: it owes nothing.
+/// Whether one block's counts balance, from the slots that may hold a value where it starts. `owning` names the routines whose result the caller holds, `keeping` gives the parameters each routine keeps, and `first` says the block is the routine's first. Each counted value has a number of holders the block owes: one for a kept parameter in the first block, one for the result of a call of such a routine or of a function value, of a `Take`, of a `Unique`, of a `Move`, and for the word a `Replace` or a `SwapSlot` took out; one more for each `Dup` and `TakeOut`; one fewer for each place the value is given to (a counted slot, a word of a block, a place, a `Unique`, a `Move`, a parameter its callee keeps, the caller) and for each `Drop`. The block balances when every such number is 0 where it ends, no `Drop` comes before another instruction, a `WriteSlot` is only to a slot that holds nothing, a `Replace` or a `PartAddress` inside a block is on a `Unique` of this block (a `PartAddress` may also be on a parameter's place, `parameter_places`, on a slot's address, or on another such `PartAddress`), a counted value is returned only by a routine whose result is counted, and a return leaves every slot holding nothing. A block that ends unreachable stops the program: it owes nothing.
 fn block_balances(
   owning: Set[String],
   keeping: Dict[String, Set[ValueIndex]],
@@ -957,11 +959,15 @@ fn block_balances(
         if !unique.contains(block_) {
           return false
         }
+        mut unique.insert(own)
       },
       ReadSlot(slot) => {
         if places.contains(slot) {
           mut unique.insert(own)
         }
+      },
+      SlotAddress(_) => {
+        mut unique.insert(own)
       },
       WriteSlot { slot, value } => {
         if is_counted(slot_kind(routine, slot)) {

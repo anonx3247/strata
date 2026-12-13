@@ -132,7 +132,7 @@ law counting_keeps_the_work(program: Program, routine: Routine)
     ),
   )
 
-/// A word inside a block is replaced, and its address given out, only for a block held once: the result of a `Unique` of the same basic block; a parameter's place gives out the addresses of the fields held inline in it. The pass keeps each `Unique` where lowering put it.
+/// A word inside a block is replaced, and its address given out, only for a block held once: the result of a `Unique` of the same basic block; a parameter's place and a slot give out the addresses of the fields held inline in them, and of the fields of the records held inline in those, any number of records down. The pass keeps each `Unique` where lowering put it.
 law in_place_only_when_held_once(program: Program, routine: Routine)
   requires program.functions.contains(routine)
   holds changes_only_unique(
@@ -319,7 +319,7 @@ pub fn drops_no_parameter(_routine: Routine) -> Bool {
   true
 }
 
-/// Whether every `Replace` inside a block and every `PartAddress` is on the result of a `Unique` of its basic block, or, for a `PartAddress`, on a parameter's place: a read of a slot written with a parameter, the address of a field held inline in that place.
+/// Whether every `Replace` inside a block and every `PartAddress` is on the result of a `Unique` of its basic block, or, for a `PartAddress`, on a parameter's place (a read of a slot written with a parameter) or on a slot's own address, the address of a field held inline in that place. A `PartAddress` on such a place is one too, so a field held inline any number of records down is changed where it is.
 pub fn changes_only_unique(_routine: Routine) -> Bool {
   parameter_slots := parameter_places(_routine)
   for block in _routine.blocks {
@@ -332,6 +332,9 @@ pub fn changes_only_unique(_routine: Routine) -> Bool {
         ReadSlot(slot) => if parameter_slots.contains(slot) {
           mut unique.insert(instruction.defines)
         },
+        SlotAddress(_) => {
+          mut unique.insert(instruction.defines)
+        },
         Replace { address, offset, .. } => {
           if offset != 0 && !unique.contains(address) {
             return false
@@ -341,6 +344,7 @@ pub fn changes_only_unique(_routine: Routine) -> Bool {
           if !unique.contains(changed) {
             return false
           }
+          mut unique.insert(instruction.defines)
         },
         _ => {},
       }
@@ -1469,57 +1473,84 @@ fn without_copies(facts: Facts, routine: Routine) -> Routine {
   if copies.len() == 0 {
     return routine
   }
-  mut blocks: []BasicBlock = list_with_room(room: routine.blocks.len())
-  for block in routine.blocks {
-    mut instructions: []Instruction = list_with_room(
-      room: block.instructions.len(),
-    )
-    for instruction in block.instructions {
-      match instruction.operation {
-        ReadSlot(slot) => {
-          if copies.contains(slot) {
-            mut instructions.push(
-              Instruction {
-                defines: instruction.defines,
-                gives: Word,
-                operation: held_by_caller.get(slot) or Same(
-                  source.get(slot) or ValueIndex(0),
-                ),
-              },
-            )
-          } else {
-            mut instructions.push(instruction)
-          }
+  mut direct := routine
+  if direct.kept.len() > 0 {
+    direct.kept = Set {}
+  }
+  mut index: usize = 0
+  count := direct.blocks.len()
+  while index < count {
+    block := direct.blocks.item(index)
+    if touches_copies(block, copies) {
+      mut direct.blocks.put(
+        index,
+        item: BasicBlock {
+          instructions: instructions_without_copies(
+            block,
+            copies,
+            source,
+            held_by_caller,
+          ),
+          end: block.end,
         },
-        WriteSlot { slot, .. } => {
-          if !copies.contains(slot) {
-            mut instructions.push(instruction)
-          }
-        },
-        _ => {
-          mut instructions.push(instruction)
-        },
-      }
+      )
     }
-    mut blocks.push(BasicBlock { instructions, end: block.end })
+    index += 1
   }
-  Routine {
-    name: routine.name,
-    parameters: routine.parameters,
-    result: routine.result,
-    values: routine.values,
-    slots: routine.slots,
-    blocks,
-    value_kinds: routine.value_kinds,
-    slot_kinds: routine.slot_kinds,
-    slot_types: routine.slot_types,
-    result_kind: routine.result_kind,
-    by_hand: routine.by_hand,
-    lends: routine.lends,
-    uncounted: routine.uncounted,
-    looped_callees: routine.looped_callees,
-    bounded_in: routine.bounded_in,
+  direct
+}
+
+/// Whether a block reads or writes a slot of `copies`.
+fn touches_copies(block: BasicBlock, copies: IndexSet[SlotIndex]) -> Bool {
+  for instruction in block.instructions {
+    match instruction.operation {
+      ReadSlot(slot) | WriteSlot { slot, .. } => if copies.contains(slot) {
+        return true
+      },
+      _ => {},
+    }
   }
+  false
+}
+
+/// A block's instructions as `without_copies` leaves them: each read of a slot of `copies` is the word written to it (`source`) or held by the caller (`held_by_caller`), and each write of one is left out.
+fn instructions_without_copies(
+  block: BasicBlock,
+  copies: IndexSet[SlotIndex],
+  source: IndexDict[SlotIndex, ValueIndex],
+  held_by_caller: IndexDict[SlotIndex, Operation],
+) -> []Instruction {
+  mut instructions: []Instruction = list_with_room(
+    room: block.instructions.len(),
+  )
+  for instruction in block.instructions {
+    match instruction.operation {
+      ReadSlot(slot) => {
+        if copies.contains(slot) {
+          mut instructions.push(
+            Instruction {
+              defines: instruction.defines,
+              gives: Word,
+              operation: held_by_caller.get(slot) or Same(
+                source.get(slot) or ValueIndex(0),
+              ),
+            },
+          )
+        } else {
+          mut instructions.push(instruction)
+        }
+      },
+      WriteSlot { slot, .. } => {
+        if !copies.contains(slot) {
+          mut instructions.push(instruction)
+        }
+      },
+      _ => {
+        mut instructions.push(instruction)
+      },
+    }
+  }
+  instructions
 }
 
 /// Whether a call may be given a place (a `mut` argument, whose word is an address): one of its arguments is neither a counted value nor a word made by `is_plain_word`.

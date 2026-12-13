@@ -18,6 +18,16 @@ type Spot = { place: Point }
 
 type Found = Spot? | Spot
 
+type Named = { name: String, size: s64, label: String }
+
+fn looked_up(size: s64) -> Named ! String {
+  if size > 0 {
+    Ok(Named { name: "n" + f"{size}", size, label: "big" })
+  } else {
+    Err("empty")
+  }
+}
+
 contract Area {
   fn area(self) -> s64
 }
@@ -94,4 +104,19 @@ fn main(cap console: Console) {
     where_(Spot { place: point }) + " " + where_(Some(Spot { place: copy })) + " " + where_(nothing),
   )
   console.print(f"{total(shapes: [Square { side: 3, depth: 1 }, Square { side: 4, depth: 2 }])}")
+  held: (Named, s64) = (Named { name: "a", size: 2, label: "x" }, 7)
+  console.print(f"{held.0.name} {held.0.size} {held.0.label} {held.1}")
+  some_named: Named? = Some(held.0)
+  match some_named {
+    Some(named) => console.print(f"some {named.name}{named.label}"),
+    None => console.print("none"),
+  }
+  match looked_up(size: 5) {
+    Ok(named) => console.print(f"ok {named.name} {named.size}"),
+    Err(message) => console.print(message),
+  }
+  match looked_up(size: 0) {
+    Ok(named) => console.print(named.name),
+    Err(message) => console.print(message),
+  }
 }

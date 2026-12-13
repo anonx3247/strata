@@ -1,0 +1,23 @@
+//! Large lists grown by push, all held at once: the memory their rooms take (`STRATA_MEMORY=1` gives the peak in blocks).
+
+use std.io.{Console}
+
+fn main(cap console: Console) {
+  mut lists: List[List[Int]] = []
+  mut size := 10000
+  while size <= 1000000 {
+    for copy in 0..4 {
+      mut items: List[Int] = []
+      for index in 0..size + copy * size / 7 {
+        mut items.push(index)
+      }
+      mut lists.push(items)
+    }
+    size = size * 10
+  }
+  mut total: usize = 0
+  for items in lists {
+    total = total + len(items)
+  }
+  console.print(f"{len(lists)} lists, {total} items")
+}

@@ -12,7 +12,6 @@ use backend.mir.{
   Routine,
   Instruction,
   Operation,
-  BasicBlock,
   Terminator,
   ValueType,
   Signature,
@@ -340,11 +339,14 @@ pub type ModulePlan = {
   integer_count: usize,
   declared: [](String, Signature),
   functions: []Routine,
-  /// The hash of each function's mid-level IR (`hash`) before its constants were numbered for the part, in decimal, as `functions` orders them.
+  /// The hash of each function's mid-level IR (`hash`) in decimal, as `functions` orders them.
   digests: []String,
   /// The program's index of each of `texts` and of each of `integers`, in their order: with `digests` they give the functions as numbered.
   text_sources: []usize,
   integer_sources: []usize,
+  /// The part's number of each text and integer constant its functions name, by the program's index (`numbered`): its functions name the program's.
+  text_numbers: Dict[usize, usize] = Dict {},
+  integer_numbers: Dict[usize, usize] = Dict {},
   defined_count: usize,
   entry: String?,
   identity: Int,
@@ -436,13 +438,7 @@ pub fn module_plan(plan: BuildPlan, position: usize) -> ModulePlan {
   for at in [at for at in run.from..run.to] + contents.shared {
     match program.functions.get(at) {
       Some(function) => {
-        mut functions.push(
-          renumbered_constants(
-            function,
-            texts: text_numbers,
-            integers: integer_numbers,
-          ),
-        )
+        mut functions.push(function)
         mut digests.push(plan.digests.get(at) or "")
       },
       None => {},
@@ -459,6 +455,8 @@ pub fn module_plan(plan: BuildPlan, position: usize) -> ModulePlan {
     digests,
     text_sources,
     integer_sources,
+    text_numbers,
+    integer_numbers,
     defined_count: run.to - run.from,
     entry: if contents.holds_main && program.entry != "" {
       program.entry
@@ -470,40 +468,12 @@ pub fn module_plan(plan: BuildPlan, position: usize) -> ModulePlan {
   }
 }
 
-/// `_routine` with each text and integer constant it names numbered as `texts` and `integers` number them: a part's own constants, from 0, so a part's module does not change when the program's other constants do.
-fn renumbered_constants(
-  _routine: Routine,
-  texts, integers: Dict[usize, usize],
-) -> Routine {
-  mut blocks: []BasicBlock = []
-  for block in _routine.blocks {
-    if block.instructions.any(
-      instruction -> instruction.operation is TextAddress(_)
-        || instruction.operation is IntegerAddress(_),
-    ) {
-      mut moved: []Instruction = []
-      for instruction in block.instructions {
-        mut moved.push(match instruction.operation {
-          TextAddress(at) => Instruction {
-            ...instruction,
-            operation: TextAddress(texts.get(at) or at),
-          },
-          IntegerAddress(at) => Instruction {
-            ...instruction,
-            operation: IntegerAddress(integers.get(at) or at),
-          },
-          _ => instruction,
-        })
-      }
-      mut blocks.push(BasicBlock { ...block, instructions: moved })
-    } else {
-      mut blocks.push(block)
-    }
-  }
-  Routine { ..._routine, blocks }
+/// The part's number of the constant the program numbers `at`, by `numbers` (`ModulePlan.text_numbers`, `integer_numbers`): `at` when absent, as in a module of the whole program.
+fn numbered(numbers: Dict[usize, usize], at: usize) -> usize {
+  numbers.get(at) or at
 }
 
-/// The key of the object `part` compiles to with `settings` (the passes, code generation and compiler that make it): the SHA-256, in hexadecimal, of everything the module is built from (`module_object`). A function counts by its digest and the program's indexes of the part's constants, which together give it as numbered for the part (`renumbered_constants`).
+/// The key of the object `part` compiles to with `settings` (the passes, code generation and compiler that make it): the SHA-256, in hexadecimal, of everything the module is built from (`module_object`). A function counts by its digest and the program's indexes of the part's constants, which together give its constants as numbered for the part (`numbered`).
 pub fn part_key(part: ModulePlan, settings: String) -> String {
   mut lines := [settings, part.declarations]
   for (at, text_) in part.texts {
@@ -769,7 +739,7 @@ fn built(part: ModulePlan, context: LlvmContext, module: LlvmModule) {
         ),
       )
       add_function_attribute(function: made, attribute: types.frame_pointer)
-      if always_inlined(function.name) {
+      if always_inlined(function.name) || function.shared {
         add_function_attribute(function: made, attribute: types.always_inline)
       }
       mut defined.push(made)
@@ -786,7 +756,17 @@ fn built(part: ModulePlan, context: LlvmContext, module: LlvmModule) {
           && shared_between_programs(name: function.name) {
           set_linkage(global: made, linkage: LinkOnceOdrLinkage)
         }
-        body(types, module, builder, texts, integers, function, made)
+        body(
+          types,
+          module,
+          builder,
+          texts,
+          integers,
+          text_numbers: part.text_numbers,
+          integer_numbers: part.integer_numbers,
+          function,
+          made,
+        )
       },
       _ => {},
     }
@@ -926,6 +906,7 @@ fn body(
   module: LlvmModule,
   builder: LlvmBuilder,
   texts, integers: []LlvmValue,
+  text_numbers, integer_numbers: Dict[usize, usize],
   function: Routine,
   made: LlvmValue,
 ) {
@@ -983,7 +964,17 @@ fn body(
       }
     }
   }
-  place := Place { types, module, builder, texts, integers, slots, wide }
+  place := Place {
+    types,
+    module,
+    builder,
+    texts,
+    integers,
+    text_numbers,
+    integer_numbers,
+    slots,
+    wide,
+  }
   for at in block_order(function) {
     match (function.blocks.get(at), blocks.get(at)) {
       (Some(block), Some(llvm_block)) => {
@@ -1105,6 +1096,9 @@ type Place = {
   builder: LlvmBuilder,
   texts: []LlvmValue,
   integers: []LlvmValue,
+  /// The module's number of each constant by the program's (`numbered`).
+  text_numbers: Dict[usize, usize],
+  integer_numbers: Dict[usize, usize],
   slots: []LlvmValue,
   /// The values of the function that are `i128`s.
   wide: Set[usize],
@@ -1345,11 +1339,15 @@ fn instruction_value(
     ),
     TextAddress(text) => block_address(
       place,
-      global: place.texts.get(text) or poison(types.pointer),
+      global: place.texts.get(
+        numbered(numbers: place.text_numbers, at: text),
+      ) or poison(types.pointer),
     ),
     IntegerAddress(integer) => block_address(
       place,
-      global: place.integers.get(integer) or poison(types.pointer),
+      global: place.integers.get(
+        numbered(numbers: place.integer_numbers, at: integer),
+      ) or poison(types.pointer),
     ),
     FunctionAddress(function) => {
       found := function_in(module: place.module, name: llvm_name(function))

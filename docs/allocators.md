@@ -11,11 +11,11 @@ None of them makes an allocation cheaper. An arena's and a pool's blocks come fr
 | | arena | pool | your own allocator |
 |---|---|---|---|
 | form | `arena (inputs) { body }` | `p { body }` | `a { body }` |
-| counted | no | yes | no (an `OwnHeap` one: yes) |
-| freed | all at once when the body ends | each block when its count reaches zero | by your `free`, when the body ends |
-| the value that leaves | any value | any value, kept in the pool | a number, a `Bool`, a tuple of them |
-| saves | the counting and the frees | scattered memory | the counting; what your allocator does |
-| costs | the walk over the value at the end | a call to `Pool.allocate` per block | a call per block; +33% instructions on `bump_cost` |
+| counted | no | yes | yes |
+| freed | all at once when the body ends | each block when its count reaches zero | each block by your `free`, when its count reaches zero |
+| the value that leaves | any value | any value, kept in the pool | any value, built on the task's heap |
+| saves | the counting and the frees | scattered memory | what your allocator does |
+| costs | the walk over the value at the end | a call to `Pool.allocate` per block | a direct call per block; in release builds, about the task heap's cost |
 
 - Use an **arena** for a unit of work that reads its inputs, makes many short-lived values and gives back one result: one request, one file, one frame.
 - Use a **pool** to keep one long-lived structure together among everything else a program makes, and to give its memory back as a whole.
@@ -103,11 +103,13 @@ mut b.close()
 
 `raw_words`, `raw_load`, `raw_store` and `raw_free` (`core.allocator`) give and use memory outside every heap.
 
-**How it is built.** The type of `b` is known where the block is compiled, so each allocation in the body calls `Bump.allocate` directly, with no dynamic dispatch. Each function the body calls gets a copy of its own that does the same. An allocator with no heap of its own gives raw memory: its blocks are never counted, are linked as they are made, and are each given back by its `free` when the body ends.
+**How it is built.** The type of `b` is known where the block is compiled, so each allocation in the body calls `Bump.allocate` directly, with no dynamic dispatch. Each function the body calls gets a copy of its own (`name|given:Bump`) that takes the allocator as a hidden last parameter and calls it the same way. A copy called through its address reads the allocator once, on entry.
 
-**What it restricts.** Since every block is freed when the body ends, the body changes nothing outside it, as an arena's doesn't, and its value holds no block: a number, a `Bool` or a tuple of them.
+An allocator with no heap of its own gives raw memory. Its blocks are counted like a task's and marked with header bit 28. In the copies, the last holder gives a marked block back through your `free`, called directly. A block held once grows in place.
 
-**What it costs.** On `examples/measure/bump_cost` (a function building a text and a list, 20,000 times) the bump allocator takes 2.28 G instructions, the task's heap 1.72 G (+33%). Each allocation is a call, and each block is linked and then freed one by one.
+**The value that leaves.** The body's value may hold blocks. The instructions that build the value allocate on the task's heap, not under the allocator, so the value outlives the block. A marked block still held when the block ends belongs to the allocator, and `close` checks for it (`live() == 0`).
+
+**What it costs.** On `examples/measure/bump_cost` (a function building a text and a list, 20,000 times), in a `--release` build, the bump allocator takes 1.42 G instructions, the task's heap 1.49 G (-4%). A pool on `pool_world` costs 0.7% less than the task's heap there. A dev build is slower under the allocator (2.06 G against 1.79 G), because the allocator's `allocate` sits in another part and is not inlined.
 
 To give counted blocks that may leave the body, as `Pool` does, an allocator also implements `OwnHeap`, and its `allocate` gives blocks of a heap of its own (`allocate_in`).
 
@@ -117,6 +119,15 @@ To give counted blocks that may leave the body, as `Pool` does, an allocator als
 - An allocator block can't open inside an arena.
 - A task can't capture an allocator: its memory belongs to its task.
 - Closing an allocator is a duty, as closing a `Resource` is.
+
+## Mutexes
+
+A `Mutex`'s value lives in a heap that no task owns. Which heap is chosen while compiling, by the site that calls `mutex(...)` (SPEC.md 10.8).
+
+- **A bounded site** gives each `Mutex` a heap of its own. A site is bounded when it runs a bounded number of times: at the top level, once per task, or in a loop over a small literal (a list of at most 64 items, or a range of integer literals at most 64 apart). A `spawn` at a bounded site is bounded too.
+- **An unbounded site** (in a `while`, a loop over anything else, a recursive function, or a function called through a value) shares one heap per site per thread. A task holding a lock never yields, so one thread at a time allocates in each heap, with no lock. A block freed by another thread goes on its page's remote list, with one atomic operation.
+
+**What it costs.** On `examples/measure/mutex_heaps`, many `Mutex`es made in a loop took 1164 M instructions and 787 MB with a heap each, and take 216 M and 8.2 MB with shared heaps. A few `Mutex`es cost the same as before.
 
 ## Tasks
 

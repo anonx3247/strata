@@ -24,7 +24,7 @@ use runtime.{
   MEMORY_BOUND,
 }
 use numbers.int_word
-use pages.{growth_heap, allocate_in}
+use pages.{growth_heap, allocate_in, slot_words}
 
 /// The block a list keeps its items in: the count of items written, its room, then the items, `item_bits` bits each, item `i` from bit `i` times that on. A table of a dict is one of plain words: its room, the count of slots filled, then the slots. A buffer is made and read through the runtime, never as a record; the word 0 is no buffer.
 pub type Buffer[T] = { first: T }
@@ -106,6 +106,37 @@ fn buffer_words(
     1
   }
   (room * width + 63) / 64 + HEADER_WORDS + after
+}
+
+/// The count from which a list's room grows by Go's taper (`tapered_room`) instead of doubling.
+let TAPER_ROOM: s64 = 256
+
+/// The room a list of `count` items grows to for `total` (at most twice `count`), as Go's `growslice` past 256 items: a quarter more and 192 until it holds `total`, so the factor falls from 2 toward 1.25, then all that the buffer's size class or pages hold (`slot_words`).
+fn tapered_room(
+  count: s64 where it >= TAPER_ROOM,
+  total: s64 where it >= 0 && it <= 4611686018427387903,
+  width: s64 where 1 <= it <= 128,
+) -> s64 where it >= total {
+  mut room := count
+  while room < total
+    invariant room >= count {
+    room += (room + 3 * TAPER_ROOM) / 4
+  }
+  words := buffer_words(room, width)
+  if words >= MEMORY_BOUND {
+    return room
+  }
+  after: s64 = if width % 8 == 0 {
+    0
+  } else {
+    1
+  }
+  fitting := (slot_words(words) - HEADER_WORDS - after) * 64 / width
+  if fitting < room {
+    room
+  } else {
+    fitting
+  }
 }
 
 /// The bytes that hold the first `count` items of `width` bits each: the last one cut through when it ends inside a byte. A count of `MEMORY_BOUND` or more, which no buffer holds, gives `MEMORY_BOUND`.
@@ -480,10 +511,12 @@ impl[T] []T {
       || !owned_here(word_of(self.buffer))
       || runtime_load(address: word_of(self.buffer), offset: 0) != count
       || runtime_load(address: word_of(self.buffer), offset: 1) == count {
-      room := if count < 4 {
+      room: s64 = if count < 4 {
         8
-      } else {
+      } else if count < TAPER_ROOM {
         count * 2
+      } else {
+        tapered_room(count, total: count + 1, width: item_bits(self.buffer))
       }
       if count > 0
         && held_once(self)
@@ -548,10 +581,12 @@ impl[T] []T {
       || runtime_load(address: word_of(self.buffer), offset: 1) < total {
       room: s64 = if total < 8 {
         8
-      } else if total < count * 2 {
+      } else if total >= count * 2 {
+        total
+      } else if count < TAPER_ROOM {
         count * 2
       } else {
-        total
+        tapered_room(count, total, width: item_bits(self.buffer))
       }
       if count > 0
         && held_once(self)

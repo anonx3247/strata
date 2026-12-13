@@ -1139,9 +1139,11 @@ pub fn part_contents(
     }
   }
   mut shared: Set[usize] = Set {}
-  for name in called.to_list() {
+  mut pending := called.to_list()
+  while pending.len() > 0 {
+    name := mut pending.pop() or ""
     match (placement.owners.get(name), placement.positions.get(name)) {
-      (Some(owner), Some(at)) => if owner != position {
+      (Some(owner), Some(at)) => if owner != position && !shared.contains(at) {
         match uses.get(at) {
           Some(function) => if function.small {
             mut shared.insert(at)
@@ -1152,6 +1154,9 @@ pub fn part_contents(
               mut integers.insert(integer)
             }
             for callee in function.called {
+              if function.everywhere && !called.contains(callee) {
+                mut pending.push(callee)
+              }
               mut called.insert(callee)
             }
           },
@@ -1212,12 +1217,14 @@ fn uses_of(
   }
 }
 
-/// The texts, integers and functions a function uses (`uses_of`), and whether it is small enough to be copied into the parts that call it (`shared_size_limit`).
+/// The texts, integers and functions a function uses (`uses_of`), and whether it is copied into the parts that call it: small enough (`shared_size_limit`), or shared.
 pub type FunctionUses = {
   pub texts: []usize,
   pub integers: []usize,
   pub called: []String,
   pub small: Bool,
+  /// Whether the function is copied into every part that calls it, with the functions it calls (`Routine.shared`).
+  pub everywhere: Bool,
 }
 
 /// The uses of `function`.
@@ -1230,7 +1237,9 @@ pub fn function_uses(function: Routine) -> FunctionUses {
     texts: texts.to_list(),
     integers: integers.to_list(),
     called: called.to_list(),
-    small: instruction_count(function) <= shared_size_limit(),
+    small: function.shared
+      || instruction_count(function) <= shared_size_limit(),
+    everywhere: function.shared,
   }
 }
 

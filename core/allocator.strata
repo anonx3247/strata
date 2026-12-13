@@ -1,4 +1,4 @@
-//! Allocators as values (IDEAS.md "Allocators as values"): where blocks are made, and how they are counted.
+//! Allocators as values (SPEC.md 10.3): where blocks are made, and how they are counted.
 
 use runtime.{
   runtime_panic,
