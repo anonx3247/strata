@@ -311,6 +311,16 @@ pub fn held_only_within(run: Run, block: Block, at: Time) -> Bool {
   ?primitive
 }
 
+/// The block a value given at a time as a `frozen` block's result leaves the block as: the value itself, or its copy.
+pub fn frozen_leave(run: Run, left: Block, at: Time) -> Block {
+  ?primitive
+}
+
+/// Whether a block reaches at a time a block of the copy that the innermost `frozen` block open then made: one its end frees.
+pub fn reaches_frozen_copy(run: Run, block: Block, at: Time) -> Bool {
+  ?primitive
+}
+
 /// The time a `frozen` block that began at a time ends.
 pub fn frozen_end(run: Run, began: Time) -> Time {
   ?primitive

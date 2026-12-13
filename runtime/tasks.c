@@ -332,6 +332,8 @@ typedef struct Region {
   Message message;
   word *thawed;  // for a value frozen in place: pairs of a block and the count it is given back at the region's end
   size_t thawed_count;
+  word *held;  // the frozen blocks words of values leaving the region hold: each one thawed at the end is held once more for each time it is listed
+  size_t held_count, held_room;
   struct Region *outer;
 } Region;
 
@@ -1530,6 +1532,36 @@ static word compact_step(Now *n, word value) {
 // holder within the value; a static or frozen block is left as it is; any other block (a cell, a scope's, an arena's) fails it.
 static word freeze_step(Now *n, word value) {
   word *block = (word *)value;
+  if (n->freezing == 2) {
+    // a value leaving a `frozen` block (`frozen_leaves_in_place`, core.memory): a frozen block of the running heap is
+    // listed for each word reaching it (`strata_frozen_end` counts the ones it thaws); one of the region's own copied
+    // blocks fails it; a cell is held as it is; a counted block is gone into once
+    Region *region = (Region *)n->leaving;
+    if (COUNT_OF(block) == CELL) return 0;
+    if (COUNT_OF(block) == IMMORTAL && DEPTH_OF(HEADER_OF(block)) == 0 && !(HEADER_OF(block) & PLACED)) {
+      if (!(HEADER_OF(block) & FROZEN) || in_program_image(value)) return 0;
+      if (region->message.pages && strata_block_heap(value) == region->message.pages) {
+        n->survey_failed = 1;
+        return 0;
+      }
+      if (region->held_count == region->held_room) {
+        region->held_room = region->held_room ? region->held_room * 2 : 1024;
+        region->held = realloc(region->held, region->held_room * sizeof *region->held);
+        if (!region->held) out_of_memory();
+      }
+      region->held[region->held_count++] = value;
+      return 0;
+    }
+    if (COUNT_OF(block) <= 0 || DEPTH_OF(HEADER_OF(block)) != 0) {
+      n->survey_failed = 1;
+      return 0;
+    }
+    Memo *seen = n->copy_memo;
+    if (seen->room && seen->from[memo_slot(seen, value)]) return 0;
+    memo_add(seen, value, value);
+    n->survey_last = value;
+    return value;
+  }
   if (COUNT_OF(block) == IMMORTAL && (in_program_image(value) || (DEPTH_OF(HEADER_OF(block)) == 0 && !(HEADER_OF(block) & PLACED)))) return 0;
   if (COUNT_OF(block) <= 0 || DEPTH_OF(HEADER_OF(block)) != 0) {
     n->survey_failed = 1;
@@ -3081,10 +3113,42 @@ word strata_freeze(word value, word copy) {
 word strata_frozen_value(word given) { return ((Region *)given)->message.root; }
 
 // A value that leaves a `frozen` block (10.4), copied with the region's blocks it holds, into the running heap: held by the caller.
+// A value built in the block leaves it with no copy when it reaches no block of the region's own copy: each word
+// of it reaching a block this region froze in place holds that block once more from the region's end, and one an
+// outer region froze stays frozen (`frozen_leaves_in_place`, core.memory).
 word strata_frozen_copy(word given, word value, word copy) {
-  (void)given;
+  Region *region = (Region *)given;
   if (!copy) return value;
   Now *n = now();
+  if (is_block(value) && !poisoning) {
+    size_t held_before = region->held_count;
+    Memo memo = {0};
+    Memo *outer_memo = n->copy_memo;
+    void *outer_leaving = n->leaving;
+    n->copy_memo = &memo;
+    n->leaving = region;
+    n->surveying = 1;
+    n->freezing = 2;
+    n->survey_failed = 0;
+    n->survey_blocks = 0;
+    n->survey_owned_count = 0;
+    n->survey_shared_count = 0;
+    ((word (*)(word))copy)(value);
+    n->surveying = n->freezing = 0;
+    n->leaving = outer_leaving;
+    n->copy_memo = outer_memo;
+    free(memo.from);
+    free(memo.to);
+    for (size_t at = 0; at < n->survey_owned_count; at += 2) ((word *)n->survey_owned[at])[1] = n->survey_owned[at + 1];
+    word *root = (word *)value;
+    int whole = !n->survey_failed && n->survey_owned_count == 0 && (COUNT_OF(root) > 0 || COUNT_OF(root) == IMMORTAL);
+    if (whole) {
+      if (COUNT_OF(root) > 0) COUNT_OF(root)++;
+      if (copies_on) copy_note("the end of a `frozen` block", copy, 0, 0);
+      return value;
+    }
+    region->held_count = held_before;
+  }
   n->copy_thaw = 1;
   Message message = message_of(value, copy, "the end of a `frozen` block");
   n->copy_thaw = 0;
@@ -3107,6 +3171,11 @@ word strata_frozen_end(word given, word input) {
     COUNT_OF(block) = (int32_t)region->thawed[2 * at + 1];
   }
   free(region->thawed);
+  for (size_t at = 0; at < region->held_count; at++) {
+    word block = region->held[at];
+    if (!(HEADER_OF(block) & FROZEN)) COUNT_OF(block)++;
+  }
+  free(region->held);
   message_drop(&region->message);
   free(region);
   return 0;
