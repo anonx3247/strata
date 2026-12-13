@@ -1772,6 +1772,8 @@ type Rewrite = {
   slot_carried_stamps: []usize,
   slot_carried: []usize,
   settled: []usize,
+  /// The block's word 0 plus one, or 0 before the block made one.
+  zero: usize,
 }
 
 /// The tables for rewriting a routine of `values` values and `slots` slots, starting at value `values`.
@@ -1794,6 +1796,7 @@ fn rewrite_for(values, slots: usize) -> Rewrite {
     slot_carried_stamps: filled_list(count: slots, item: 0),
     slot_carried: filled_list(count: slots, item: 0),
     settled: [],
+    zero: 0,
   }
 }
 
@@ -1991,9 +1994,19 @@ fn release_of(_kind: Kind) -> String {
   }
 }
 
+/// The word 0 of the block being rewritten, made once in it.
+fn zero_word(mut r: Rewrite) -> ValueIndex {
+  if r.zero > 0 {
+    return r.zero - 1
+  }
+  zero := add(mut r, gives: Word, operation: IntegerConstant(0))
+  r.zero = zero.value + 1
+  zero
+}
+
 /// Takes a slot's word out, leaving it holding nothing, and owes a drop of the word.
 fn let_go(facts: Facts, mut r: Rewrite, slot: SlotIndex) {
-  zero := add(mut r, gives: Word, operation: IntegerConstant(0))
+  zero := zero_word(mut r)
   former := add(mut r, gives: Word, operation: SwapSlot { slot, value: zero })
   kind := facts.slots.kind(slot)
   mut r.made.insert(key: former, value: kind)
@@ -2016,6 +2029,7 @@ fn counted_block(
   mut last.next_block()
   mut reads.next_block()
   mut uses.next_block()
+  r.zero = 0
   match block.end {
     ReturnValue(value) => {
       mut uses.set(key: value, number: 1)
@@ -2071,7 +2085,7 @@ fn counted_block(
           && !after.contains(slot)
           && last.number(slot, otherwise: -1) == position
           && reads.number(slot, otherwise: 0) == 1 {
-          zero := add(mut r, gives: Word, operation: IntegerConstant(0))
+          zero := zero_word(mut r)
           mut r.instructions.push(
             Instruction {
               defines: own,

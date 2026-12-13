@@ -5,6 +5,7 @@ use std.process.Process
 use syntax.program.{Package, Problem, Report, Unplaced, without_place}
 use backend.mir.{
   Program,
+  slots_taken,
   Routine,
   CallNamed,
   CallAddress,
@@ -302,7 +303,9 @@ pub fn run_llvm_jit(
     Ok(count) => count,
     Err(_) => 1,
   }
-  finished := alike_merged(program: finished_routines(program: lowered))
+  finished := alike_merged(
+    program: program_slots_taken(program: finished_routines(program: lowered)),
+  )
   plan := build_plan(
     match library {
       Some(found) => if library_path == "" {
@@ -550,10 +553,12 @@ fn write_and_link(
     Err(_) => 1,
   }
   finished := alike_merged(
-    program: mutexes_placed(
-      program: allocations_under(
-        program: destinations_placed(
-          program: finished_routines(program: lowered),
+    program: program_slots_taken(
+      program: mutexes_placed(
+        program: allocations_under(
+          program: destinations_placed(
+            program: finished_routines(program: lowered),
+          ),
         ),
       ),
     ),
@@ -619,6 +624,26 @@ fn finished_routines(program: Program) -> Program {
     work: finished_routine,
   )
   finished
+}
+
+/// A program with each routine's `SwapSlot`s of the word 0 as `TakeSlot`s (`slots_taken`).
+fn program_slots_taken(program: Program) -> Program {
+  mut taken := program
+  taken.functions = spread(
+    context: 0,
+    items: program.functions,
+    work: routine_slots_taken,
+  )
+  taken
+}
+
+/// One routine of `program_slots_taken`.
+fn routine_slots_taken(
+  _context: Int,
+  position: usize,
+  routine: Routine,
+) -> Routine {
+  slots_taken(routine)
 }
 
 /// One routine of `finished_routines`.

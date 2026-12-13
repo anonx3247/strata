@@ -1,6 +1,6 @@
 //! The backend's passes in the order they run, from one place: each takes a program at one stage and gives it at the next (`mir_stages`), and changes no result (`mir_model`).
 
-use backend.mir.Program
+use backend.mir.{Program, Routine, slots_taken}
 use backend.mir.stages.{
   Stage,
   TranslatedStage,
@@ -26,6 +26,7 @@ pub fn pass_names() -> []String {
     "place_destinations",
     "allocate_under",
     "place_mutexes",
+    "take_slots",
   ]
 }
 
@@ -63,7 +64,19 @@ pub fn program_after(translated: TranslatedProgram, pass: String) -> Program {
   if pass == "allocate_under" {
     return under
   }
-  mutexes_placed(program: under)
+  placed_mutexes := mutexes_placed(program: under)
+  if pass == "place_mutexes" {
+    return placed_mutexes
+  }
+  mut functions: []Routine = list_with_room(
+    room: placed_mutexes.functions.len(),
+  )
+  for routine in placed_mutexes.functions {
+    mut functions.push(slots_taken(routine))
+  }
+  mut taken := placed_mutexes
+  taken.functions = functions
+  taken
 }
 
 /// No pass changes a result: the program after any pass and the translated program agree.

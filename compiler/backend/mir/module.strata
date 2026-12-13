@@ -211,6 +211,8 @@ pub type Operation =
   | WriteSlot { pub slot: SlotIndex, pub value: ValueIndex }
   /// Writes a value of the slot's type to a slot, and gives the value that was there, which the routine now holds.
   | SwapSlot { pub slot: SlotIndex, pub value: ValueIndex }
+  /// The value in a slot, which the routine now holds, leaving the slot holding nothing: a `SwapSlot` of the word 0.
+  | TakeSlot(SlotIndex)
   /// The address of a slot.
   | SlotAddress(SlotIndex)
   /// `value` as a value of its own, of the same machine type, seen as another type. It holds nothing.
@@ -627,6 +629,8 @@ fn instruction_fits(
       == slot_type(routine: function, slot)
       && slot.value < function.slots
       && usable(function, defined, index: value, wanted: instruction.gives),
+    TakeSlot(slot) => instruction.gives == slot_type(routine: function, slot)
+      && slot.value < function.slots,
     SlotAddress(slot) => instruction.gives == Word
       && slot.value < function.slots,
     Same(value) => is_held_type(instruction.gives)
@@ -863,6 +867,11 @@ fn held_step(
         }
       }
     },
+    TakeSlot(slot) => {
+      if is_counted(slot_kind(routine, slot)) && may_hold(held, slot) {
+        mut held.insert(key: slot, value: false)
+      }
+    },
     SlotAddress(slot) => {
       if is_counted(slot_kind(routine, slot)) && !may_hold(held, slot) {
         mut held.insert(key: slot, value: true)
@@ -922,7 +931,7 @@ fn credit(
   }
 }
 
-/// Whether one block's counts balance, from the slots that may hold a value where it starts. `owning` names the routines whose result the caller holds, `keeping` gives the parameters each routine keeps, and `first` says the block is the routine's first. Each counted value has a number of holders the block owes: one for a kept parameter in the first block, one for the result of a call of such a routine or of a function value, of a `Take`, of a `Unique`, of a `Move`, and for the word a `Replace` or a `SwapSlot` took out; one more for each `Dup` and `TakeOut`; one fewer for each place the value is given to (a counted slot, a word of a block, a place, a `Unique`, a `Move`, a parameter its callee keeps, the caller) and for each `Drop`. The block balances when every such number is 0 where it ends, no `Drop` comes before another instruction, a `WriteSlot` is only to a slot that holds nothing, a `Replace` or a `PartAddress` inside a block is on a `Unique` of this block (a `PartAddress` may also be on a parameter, on a parameter's place, `parameter_places`, on a slot's address, or on another such `PartAddress`), a counted value is returned only by a routine whose result is counted, and a return leaves every slot holding nothing. A block that ends unreachable stops the program: it owes nothing.
+/// Whether one block's counts balance, from the slots that may hold a value where it starts. `owning` names the routines whose result the caller holds, `keeping` gives the parameters each routine keeps, and `first` says the block is the routine's first. Each counted value has a number of holders the block owes: one for a kept parameter in the first block, one for the result of a call of such a routine or of a function value, of a `Take`, of a `Unique`, of a `Move`, and for the word a `Replace`, a `SwapSlot` or a `TakeSlot` took out; one more for each `Dup` and `TakeOut`; one fewer for each place the value is given to (a counted slot, a word of a block, a place, a `Unique`, a `Move`, a parameter its callee keeps, the caller) and for each `Drop`. The block balances when every such number is 0 where it ends, no `Drop` comes before another instruction, a `WriteSlot` is only to a slot that holds nothing, a `Replace` or a `PartAddress` inside a block is on a `Unique` of this block (a `PartAddress` may also be on a parameter, on a parameter's place, `parameter_places`, on a slot's address, or on another such `PartAddress`), a counted value is returned only by a routine whose result is counted, and a return leaves every slot holding nothing. A block that ends unreachable stops the program: it owes nothing.
 fn block_balances(
   owning: Set[String],
   keeping: Dict[String, Set[ValueIndex]],
@@ -981,6 +990,11 @@ fn block_balances(
       SwapSlot { slot, value } => {
         if is_counted(slot_kind(routine, slot)) {
           credit(routine, mut credits, value, change: -1)
+          credit(routine, mut credits, value: own, change: 1)
+        }
+      },
+      TakeSlot(slot) => {
+        if is_counted(slot_kind(routine, slot)) {
           credit(routine, mut credits, value: own, change: 1)
         }
       },
@@ -1311,6 +1325,84 @@ pub fn values_replaced(
   }
 }
 
+/// A routine whose `SwapSlot`s of the block's plain word 0 to a word slot are `TakeSlot`s, with the zeros no longer read left out.
+pub fn slots_taken(routine: Routine) -> Routine {
+  mut changed := false
+  mut blocks: []BasicBlock = list_with_room(room: routine.blocks.len())
+  for block in routine.blocks {
+    mut zeros: Set[ValueIndex] = Set {}
+    mut taking := false
+    for instruction in block.instructions {
+      match instruction.operation {
+        IntegerConstant(number) => if number == 0
+          && instruction.gives == Word
+          && !is_counted(value_kind(routine, value: instruction.defines)) {
+          mut zeros.insert(instruction.defines)
+        },
+        SwapSlot { slot, value } => if zeros.contains(value)
+          && !routine.slot_types.contains(slot) {
+          taking = true
+        },
+        _ => {},
+      }
+    }
+    if !taking {
+      mut blocks.push(block)
+    } else {
+      changed = true
+      mut read: Set[ValueIndex] = Set {}
+      mut taken: []Instruction = list_with_room(room: block.instructions.len())
+      for instruction in block.instructions {
+        operation: Operation = match instruction.operation {
+          SwapSlot { slot, value } => if zeros.contains(value)
+            && !routine.slot_types.contains(slot) {
+            TakeSlot(slot)
+          } else {
+            instruction.operation
+          },
+          _ => instruction.operation,
+        }
+        for value in values_read(operation) {
+          mut read.insert(value)
+        }
+        mut taken.push(
+          Instruction {
+            defines: instruction.defines,
+            gives: instruction.gives,
+            operation,
+          },
+        )
+      }
+      for value in end_values_read(block.end) {
+        mut read.insert(value)
+      }
+      mut kept: []Instruction = list_with_room(room: taken.len())
+      for instruction in taken {
+        if !zeros.contains(instruction.defines)
+          || read.contains(instruction.defines) {
+          mut kept.push(instruction)
+        }
+      }
+      mut blocks.push(BasicBlock { instructions: kept, end: block.end })
+    }
+  }
+  if !changed {
+    return routine
+  }
+  mut result := routine
+  result.blocks = blocks
+  result
+}
+
+/// The values a block's end reads.
+pub fn end_values_read(_end: Terminator) -> []ValueIndex {
+  match _end {
+    Branch { condition, .. } => [condition],
+    ReturnValue(value) => [value],
+    _ => [],
+  }
+}
+
 /// A block's end reading `replace[value]` for each value it read.
 pub fn end_values_replaced(
   _end: Terminator,
@@ -1559,6 +1651,7 @@ fn settled_routine(
             },
             ReadSlot(slot) => slot_types.get(slot) or Word,
             SwapSlot { slot, .. } => slot_types.get(slot) or Word,
+            TakeSlot(slot) => slot_types.get(slot) or Word,
             Same(value) => type_in(types, value),
             _ => Word,
           }
