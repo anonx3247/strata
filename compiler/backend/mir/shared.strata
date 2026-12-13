@@ -1,0 +1,578 @@
+//! One body for routines that are alike but for the routines they name (`bodies_shared`): instances of a generic whose layouts match, which differ only in the release, copy or instance routines they call. The body takes each name that differs as the address of the routine, a parameter after its own; each instance stays, as a call of the body with its own addresses.
+
+use backend.mir.{
+  Program,
+  Routine,
+  BasicBlock,
+  Instruction,
+  Operation,
+  Terminator,
+  ValueIndex,
+  ValueType,
+  SlotIndex,
+  Kind,
+  Counted,
+  Plain,
+  Word,
+  Nothing,
+  Branch,
+  ReturnValue,
+  ReturnNothing,
+  Extend,
+  Truncate,
+  Assemble,
+  ExtractWord,
+  InsertWord,
+  WordArithmetic,
+  Compare,
+  Overflows,
+  FloatRounded,
+  FloatFunction,
+  BitWord,
+  Load,
+  Store,
+  Replace,
+  PartAddress,
+  WriteSlot,
+  SwapSlot,
+  Same,
+  Take,
+  Move,
+  Unique,
+  CallNamed,
+  CallAddress,
+  FunctionAddress,
+  Dup,
+  TakeOut,
+  Drop,
+  DropBy,
+  Retain,
+  Release,
+}
+use backend.mir.model.{World, Ignored, run, agree}
+
+/// The suffix of the name of a shared body: its first instance's name, then this.
+pub let SHARED_SUFFIX: String = "$shared"
+
+/// A program whose instances of a list's `push` and of `copied` that differ only in the routines they name share their bodies (`bodies_shared`).
+pub fn instances_shared(program: Program, hot: (String) -> Bool) -> Program {
+  bodies_shared(program, hot, family: is_moving_instance)
+}
+
+/// Whether a routine is an instance of a list's `push` or of `copied`, which differ by their item type's release routine alone.
+fn is_moving_instance(name: String) -> Bool {
+  name.starts_with("core:collections.push#")
+    || name.starts_with("core:collections.copied#")
+}
+
+/// A program in which each class of routines alike but for the names they hold (`shape_of`), of at least two routines of `family` and where sharing makes fewer instructions (`worth_sharing`), is one body (`shared_body`) and an instance per routine (`instance_of`). The body is made from a routine of the class named in `hot` when there is one, else from its first.
+pub fn bodies_shared(
+  program: Program,
+  hot: (String) -> Bool,
+  family: (String) -> Bool,
+) -> Program {
+  mut routines: Set[String] = Set {}
+  for routine in program.functions {
+    mut routines.insert(routine.name)
+  }
+  mut class_of_shape: Dict[Shape, usize] = Dict {}
+  mut by_class: Dict[usize, []usize] = Dict {}
+  mut position: usize = 0
+  for routine in program.functions {
+    if family(routine.name) && shareable(routine) {
+      shape := shape_of(routine, routines)
+      class := match class_of_shape.get(shape) {
+        Some(found) => found,
+        None => {
+          made := class_of_shape.len()
+          mut class_of_shape.insert(key: shape, value: made)
+          made
+        },
+      }
+      mut found := by_class.get(class) or []
+      mut found.push(position)
+      mut by_class.insert(key: class, value: found)
+    }
+    position += 1
+  }
+  members := [by_class.get(class) or [] for class in 0..class_of_shape.len()]
+  mut replaced: Dict[usize, Routine] = Dict {}
+  mut bodies: []Routine = []
+  for class in members {
+    if class.len() < 2 {
+      continue
+    }
+    mut chosen: []Routine = [program.functions[at] for at in class]
+    mut first: usize = 0
+    mut at: usize = 0
+    for routine in chosen {
+      if hot(routine.name) {
+        first = at
+        break
+      }
+      at += 1
+    }
+    names := [references(routine, routines) for routine in chosen]
+    columns := varying_columns(names, first)
+    if !worth_sharing(
+      size: instruction_count(routine: chosen[first]),
+      count: chosen.len(),
+      parameters: columns.parameters,
+    ) {
+      continue
+    }
+    body := shared_body(
+      routine: chosen[first],
+      routines,
+      columns,
+      name: chosen[first].name + SHARED_SUFFIX,
+    )
+    mut bodies.push(body)
+    mut index: usize = 0
+    for member in class {
+      mut replaced.insert(
+        key: member,
+        value: instance_of(
+          routine: chosen[index],
+          body: body.name,
+          addresses: addresses_of(names: names[index], columns),
+        ),
+      )
+      index += 1
+    }
+  }
+  if bodies.len() == 0 {
+    return program
+  }
+  mut functions: []Routine = []
+  mut at: usize = 0
+  for routine in program.functions {
+    mut functions.push(replaced.get(at) or routine)
+    at += 1
+  }
+  Program { ...program, functions: functions + bodies }
+}
+
+/// Whether a routine may share a body: not an allocator's copy of a generic (`|given:`), nor a placed copy (`|placed`), which call their allocator's routines directly; not the page allocator's, which may not call through an address.
+fn shareable(routine: Routine) -> Bool {
+  !routine.name.contains("|given:")
+    && !routine.name.contains("|placed")
+    && !routine.name.starts_with("core:pages.")
+    && !routine.name.starts_with("strata_")
+}
+
+/// Which names of a class's routines (`references`, one list per routine, of one length) become parameters of the shared body: a column of names that are not all one name is a parameter, and columns holding the same names in every routine are one parameter. `parameter_of` gives a column's parameter, or none for a column of one name.
+type Columns = { parameter_of: []usize?, parameters: usize, first_of: []usize }
+
+/// The columns of `names` (`Columns`); `first_of` gives, for each parameter, its first column.
+fn varying_columns(names: [][]String, first: usize) -> Columns {
+  width := names[first].len()
+  mut parameter_of: []usize? = []
+  mut first_of: []usize = []
+  mut seen: Dict[String, usize] = Dict {}
+  mut column: usize = 0
+  while column < width {
+    mut key := ""
+    mut alike := true
+    for row in names {
+      key += row[column] + "\n"
+      if row[column] != names[first][column] {
+        alike = false
+      }
+    }
+    if alike {
+      mut parameter_of.push(None)
+    } else {
+      match seen.get(key) {
+        Some(parameter) => {
+          mut parameter_of.push(Some(parameter))
+        },
+        None => {
+          mut seen.insert(key, value: first_of.len())
+          mut parameter_of.push(Some(first_of.len()))
+          mut first_of.push(column)
+        },
+      }
+    }
+    column += 1
+  }
+  Columns { parameter_of, parameters: first_of.len(), first_of }
+}
+
+/// The addresses an instance passes its shared body: for each parameter, the name at its first column.
+fn addresses_of(names: []String, columns: Columns) -> []String {
+  [names[column] for column in columns.first_of]
+}
+
+/// Whether `count` routines of `size` instructions each are fewer instructions as one body and `count` instances that pass `parameters` addresses.
+fn worth_sharing(size: usize, count: usize, parameters: usize) -> Bool {
+  size + count * (parameters + 2) < size * count
+}
+
+/// How many instructions a routine has.
+fn instruction_count(routine: Routine) -> usize {
+  mut count: usize = 0
+  for block in routine.blocks {
+    count += block.instructions.len()
+  }
+  count
+}
+
+/// A routine's code with no name of its own, each name a body may take as a parameter (`references`) written `@`, and kinds without their release names, with its blocks left uncounted, the parameters it keeps and the types of its slots, each in order: two routines of one shape are alike but for those names.
+type Shape = {
+  parameters: []ValueType,
+  result: ValueType,
+  values: usize,
+  slots: usize,
+  blocks: []BasicBlock,
+  value_kinds: []Kind,
+  slot_kinds: []Kind,
+  slot_types: []ValueType,
+  result_kind: Kind,
+  by_hand: Bool,
+  lends: Bool,
+  kept: []usize,
+  uncounted: []usize,
+}
+
+/// The shape of a routine (`Shape`).
+fn shape_of(routine: Routine, routines: Set[String]) -> Shape {
+  mut blocks: []BasicBlock = []
+  for block in routine.blocks {
+    mut instructions: []Instruction = []
+    for instruction in block.instructions {
+      mut instructions.push(
+        Instruction {
+          ...instruction,
+          operation: hidden_operation(operation: instruction.operation, routines),
+        },
+      )
+    }
+    mut blocks.push(BasicBlock { ...block, instructions })
+  }
+  Shape {
+    parameters: routine.parameters,
+    result: routine.result,
+    values: routine.values,
+    slots: routine.slots,
+    blocks,
+    value_kinds: unnamed_kinds(kinds: routine.value_kinds),
+    slot_kinds: unnamed_kinds(kinds: routine.slot_kinds),
+    slot_types: [routine.slot_types.get(SlotIndex(at)) or Word for at in 0..routine.slots],
+    result_kind: unnamed_kind(kind: routine.result_kind),
+    by_hand: routine.by_hand,
+    lends: routine.lends,
+    kept: [value.value for value in routine.kept.to_list()].sorted(),
+    uncounted: routine.uncounted.to_list().sorted(),
+  }
+}
+
+/// An operation with the name a body may take as a parameter written `@`.
+fn hidden_operation(operation: Operation, routines: Set[String]) -> Operation {
+  match operation {
+    FunctionAddress(_) => FunctionAddress("@"),
+    Unique { value, .. } => Unique { value, copy: "@" },
+    CallNamed { function, arguments } => if routines.contains(function) {
+      CallNamed { function: "@", arguments }
+    } else {
+      operation
+    },
+    Drop { value, .. } => Drop { value, release: "@" },
+    Release { value, .. } => Release { value, release: "@" },
+    _ => operation,
+  }
+}
+
+/// Kinds with no routine named, without the `Plain` ones at the end, which a list of kinds leaves out.
+fn unnamed_kinds(kinds: []Kind) -> []Kind {
+  mut length := kinds.len()
+  while length > 0 && kinds[length - 1] is Plain {
+    length -= 1
+  }
+  [unnamed_kind(kind: kinds[at]) for at in 0..length]
+}
+
+/// A kind with no routine named.
+fn unnamed_kind(kind: Kind) -> Kind {
+  match kind {
+    Counted { .. } => Counted { release: "" },
+    Plain => Plain,
+  }
+}
+
+/// The names `shape_of` writes `@`, in the order of the routine's instructions.
+fn references(routine: Routine, routines: Set[String]) -> []String {
+  mut found: []String = []
+  for block in routine.blocks {
+    for instruction in block.instructions {
+      match instruction.operation {
+        FunctionAddress(function) => {
+          mut found.push(function)
+        },
+        Unique { copy, .. } => {
+          mut found.push(copy)
+        },
+        CallNamed { function, .. } => if routines.contains(function) {
+          mut found.push(function)
+        },
+        Drop { release, .. } => {
+          mut found.push(release)
+        },
+        Release { release, .. } => {
+          mut found.push(release)
+        },
+        _ => {},
+      }
+    }
+  }
+  found
+}
+
+/// The body of a class: `routine` with one word parameter more per parameter of `columns`, after its own, each the address of a routine; a name of a varying column is used through the address its parameter holds (a call by address, a drop by address, the address itself).
+fn shared_body(
+  routine: Routine,
+  routines: Set[String],
+  columns: Columns,
+  name: String,
+) -> Routine {
+  own := routine.parameters.len()
+  added := columns.parameters
+  shift := (value: ValueIndex) -> if value.value < own {
+    value
+  } else {
+    ValueIndex(value.value + added)
+  }
+  mut column: usize = 0
+  mut blocks: []BasicBlock = []
+  for block in routine.blocks {
+    mut instructions: []Instruction = []
+    for instruction in block.instructions {
+      moved := Instruction {
+        ...instruction,
+        defines: shift(value: instruction.defines),
+        operation: shifted_operation(operation: instruction.operation, shift),
+      }
+      operation := if names_routine(operation: moved.operation, routines) {
+        parameter := columns.parameter_of[column]
+        column += 1
+        match parameter {
+          Some(index) => by_address(
+            operation: moved.operation,
+            address: ValueIndex(own + index),
+          ),
+          None => moved.operation,
+        }
+      } else {
+        moved.operation
+      }
+      mut instructions.push(Instruction { ...moved, operation })
+    }
+    mut blocks.push(
+      BasicBlock { instructions, end: shifted_end(end: block.end, shift) },
+    )
+  }
+  mut kinds: []Kind = []
+  mut at: usize = 0
+  for kind in routine.value_kinds {
+    if at == own {
+      for _ in 0..added {
+        mut kinds.push(Plain)
+      }
+    }
+    mut kinds.push(kind)
+    at += 1
+  }
+  Routine {
+    ...routine,
+    name,
+    parameters: routine.parameters + [Word for _ in 0..added],
+    values: routine.values + added,
+    blocks,
+    value_kinds: kinds,
+  }
+}
+
+/// Whether an operation holds a name `references` lists.
+fn names_routine(operation: Operation, routines: Set[String]) -> Bool {
+  match operation {
+    FunctionAddress(_) | Unique { .. } | Drop { .. } | Release { .. } => true,
+    CallNamed { function, .. } => routines.contains(function),
+    _ => false,
+  }
+}
+
+/// An operation that names a routine, done through the routine's `address` instead.
+fn by_address(operation: Operation, address: ValueIndex) -> Operation {
+  match operation {
+    FunctionAddress(_) => Same(address),
+    Unique { value, .. } => CallAddress { address, arguments: [value] },
+    CallNamed { arguments, .. } => CallAddress { address, arguments },
+    Drop { value, .. } => DropBy { value, release: address },
+    Release { value, .. } => DropBy { value, release: address },
+    _ => operation,
+  }
+}
+
+/// An instance of a shared body: a routine with `routine`'s name and signature that calls `body` with its parameters and the `addresses` of its routines, and gives what it gives. Its counts are its body's.
+fn instance_of(routine: Routine, body: String, addresses: []String) -> Routine {
+  own := routine.parameters.len()
+  mut instructions: []Instruction = []
+  mut arguments: []ValueIndex = [ValueIndex(at) for at in 0..own]
+  mut next := own
+  for address in addresses {
+    mut instructions.push(
+      Instruction {
+        defines: ValueIndex(next),
+        gives: Word,
+        operation: FunctionAddress(address),
+      },
+    )
+    mut arguments.push(ValueIndex(next))
+    next += 1
+  }
+  result := ValueIndex(next)
+  mut instructions.push(
+    Instruction {
+      defines: result,
+      gives: routine.result,
+      operation: CallNamed { function: body, arguments },
+    },
+  )
+  end := if routine.result == Nothing {
+    ReturnNothing
+  } else {
+    ReturnValue(result)
+  }
+  Routine {
+    ...routine,
+    values: next + 1,
+    slots: 0,
+    blocks: [BasicBlock { instructions, end }],
+    value_kinds: [routine.value_kinds.get(at) or Plain for at in 0..own],
+    slot_kinds: [],
+    slot_types: Dict {},
+    by_hand: true,
+    uncounted: Set {},
+  }
+}
+
+/// A terminator with each value it reads changed by `shift`.
+fn shifted_end(end: Terminator, shift: (ValueIndex) -> ValueIndex) -> Terminator {
+  match end {
+    Branch { condition, then, otherwise } => Branch {
+      condition: shift(condition),
+      then,
+      otherwise,
+    },
+    ReturnValue(value) => ReturnValue(shift(value)),
+    _ => end,
+  }
+}
+
+/// An operation with each value it reads changed by `shift`.
+fn shifted_operation(
+  operation: Operation,
+  shift: (ValueIndex) -> ValueIndex,
+) -> Operation {
+  match operation {
+    Extend { value, signed } => Extend { value: shift(value), signed },
+    Truncate(value) => Truncate(shift(value)),
+    Assemble(values) => Assemble([shift(value) for value in values]),
+    ExtractWord { aggregate, word } => ExtractWord {
+      aggregate: shift(aggregate),
+      word,
+    },
+    InsertWord { aggregate, word, value } => InsertWord {
+      aggregate: shift(aggregate),
+      word,
+      value: shift(value),
+    },
+    WordArithmetic { operator, left, right } => WordArithmetic {
+      operator,
+      left: shift(left),
+      right: shift(right),
+    },
+    Compare { comparison, left, right } => Compare {
+      comparison,
+      left: shift(left),
+      right: shift(right),
+    },
+    Overflows { operator, signed, left, right } => Overflows {
+      operator,
+      signed,
+      left: shift(left),
+      right: shift(right),
+    },
+    FloatRounded { value, format } => FloatRounded {
+      value: shift(value),
+      format,
+    },
+    FloatFunction { value, function } => FloatFunction {
+      value: shift(value),
+      function,
+    },
+    BitWord(value) => BitWord(shift(value)),
+    Load { address, offset, width } => Load {
+      address: shift(address),
+      offset,
+      width,
+    },
+    Store { address, offset, value, width } => Store {
+      address: shift(address),
+      offset,
+      value: shift(value),
+      width,
+    },
+    Replace { address, offset, value } => Replace {
+      address: shift(address),
+      offset,
+      value: shift(value),
+    },
+    PartAddress { block, offset } => PartAddress {
+      block: shift(block),
+      offset,
+    },
+    WriteSlot { slot, value } => WriteSlot { slot, value: shift(value) },
+    SwapSlot { slot, value } => SwapSlot { slot, value: shift(value) },
+    Same(value) => Same(shift(value)),
+    Take(value) => Take(shift(value)),
+    Move(value) => Move(shift(value)),
+    Unique { value, copy } => Unique { value: shift(value), copy },
+    CallNamed { function, arguments } => CallNamed {
+      function,
+      arguments: [shift(argument) for argument in arguments],
+    },
+    CallAddress { address, arguments } => CallAddress {
+      address: shift(address),
+      arguments: [shift(argument) for argument in arguments],
+    },
+    Dup(value) => Dup(shift(value)),
+    TakeOut { value, block, offset } => TakeOut {
+      value: shift(value),
+      block: shift(block),
+      offset,
+    },
+    Drop { value, release } => Drop { value: shift(value), release },
+    DropBy { value, release } => DropBy {
+      value: shift(value),
+      release: shift(release),
+    },
+    Retain(value) => Retain(shift(value)),
+    Release { value, release } => Release { value: shift(value), release },
+    _ => operation,
+  }
+}
+
+/// Sharing bodies changes no result: an instance runs its body with the routines it named passed as addresses, which do what calling them by name does.
+law sharing_keeps_results(
+  program: Program,
+  hot: (String) -> Bool,
+  family: (String) -> Bool,
+  world: World,
+  steps: Int where it >= 0,
+)
+  holds agree(
+    first: run(program: bodies_shared(program, hot, family), world, counts: Ignored, steps),
+    second: run(program, world, counts: Ignored, steps),
+  )
+  by ?proof_of_sharing_keeps_results
