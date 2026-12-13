@@ -754,31 +754,27 @@ impl[K, V] Dict[K, V] {
     }
   }
   pub fn get(self, _key: K) -> V? {
-    match self.place(_key) {
-      Some(at) => self.held_values.get(at),
-      None => None,
+    found := place_of(keys: self.held_keys, slots: self.table, key: _key)
+    if found < 0 {
+      None
+    } else {
+      self.held_values.get(value_of(found))
     }
   }
   pub fn contains(self, _key: K) -> Bool {
-    self.place(_key) != None
+    place_of(keys: self.held_keys, slots: self.table, key: _key) >= 0
   }
   /// Sets a key's value, adding the key when the dict lacks it.
   pub fn insert(mut self, key: K, value: V) {
-    match self.place(key) {
-      Some(at) => {
-        mut self.held_values.put(index: at, item: value)
-      },
-      None => {
-        table := table_with_room(keys: self.held_keys, table: self.table)
-        fill_slot(
-          slots: table,
-          hash: hash_of(key),
-          index: self.held_keys.length,
-        )
-        mut self.held_keys.push(key)
-        mut self.held_values.push(value)
-        self.table = table
-      },
+    found := place_of(keys: self.held_keys, slots: self.table, key)
+    if found >= 0 {
+      mut self.held_values.put(index: value_of(found), item: value)
+    } else {
+      table := table_with_room(keys: self.held_keys, table: self.table)
+      fill_slot(slots: table, hash: hash_of(key), index: self.held_keys.length)
+      mut self.held_keys.push(key)
+      mut self.held_values.push(value)
+      self.table = table
     }
   }
   /// A copy with one entry set.
@@ -1491,12 +1487,25 @@ impl[K: Indexed, V] IndexDict[K, V] {
       held - 1
     }
   }
+  /// The place of a key among the keys plus 1, or 0 when it is none.
+  fn held_place(self, _key: K) -> usize {
+    position := _key.position()
+    if position < self.places.len() {
+      self.places.item(position)
+    } else {
+      0
+    }
+  }
   pub fn get(self, _key: K) -> V? {
-    at := self.place(_key) or { return None }
-    self.held_values.get(at)
+    held := self.held_place(_key)
+    if held == 0 {
+      None
+    } else {
+      self.held_values.get(held - 1)
+    }
   }
   pub fn contains(self, _key: K) -> Bool {
-    self.place(_key) != None
+    self.held_place(_key) != 0
   }
   /// Sets a key's value, adding the key when the dict lacks it.
   pub fn insert(mut self, key: K, value: V) {
