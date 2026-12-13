@@ -641,8 +641,8 @@ word strata_release_last(word value, word routine) {
 // Frees the block a release routine is done with, then releases the blocks put aside when no routine is under way.
 word strata_free_last(word value) {
   Heap *heap = now()->heap;
-  // into the running heap: a `Mutex`'s while its lock is held, else `heap`'s
-  strata_free(value);
+  // into the running heap: a `Mutex`'s while its lock is held, else `heap`'s; 0: freed already
+  if (value) strata_free(value);
   if (--heap->release_depth > 0 || heap->releasing_aside) return 0;
   heap->releasing_aside = 1;
   while (heap->aside_count > 0) {

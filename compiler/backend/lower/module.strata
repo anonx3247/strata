@@ -11911,25 +11911,27 @@ fn lowered_under(
     )
   }
   mut marks := [word(b: mut f.builder, operation: FunctionAddress(allocate))]
+  for name in ["under_slot", "words_of", "copied_into"] {
+    routine := core_routine(mut l, module: "allocator", name, arguments: [])
+    mut marks.push(word(b: mut f.builder, operation: FunctionAddress(routine)))
+  }
+  mut marks.push(constant(b: mut f.builder, value: 0))
   if counted {
-    for name in ["under_slot", "words_of", "copied_into"] {
-      routine := core_routine(mut l, module: "allocator", name, arguments: [])
+    for _ in 0..2 {
+      mut marks.push(constant(b: mut f.builder, value: 0))
+    }
+  } else {
+    for name in ["free_under", "free_last_under"] {
+      routine := core_routine(
+        mut l,
+        module: "allocator",
+        name,
+        arguments: [subject],
+      )
       mut marks.push(
         word(b: mut f.builder, operation: FunctionAddress(routine)),
       )
     }
-    mut marks.push(constant(b: mut f.builder, value: 0))
-  } else {
-    for _ in 0..3 {
-      mut marks.push(constant(b: mut f.builder, value: 0))
-    }
-    copy := core_routine(
-      mut l,
-      module: "allocator",
-      name: "copy_under",
-      arguments: [subject],
-    )
-    mut marks.push(word(b: mut f.builder, operation: FunctionAddress(copy)))
   }
   _ := foreign_call(mut l, mut f, symbol: UNDER_BEGIN, arguments: marks)
   value := lower_expression(mut l, mut f, expression: body)

@@ -46,6 +46,13 @@ pub fn runtime_free(_block: s64 where it != 0) -> s64 {
   strata_free(_block)
 }
 
+extern c fn strata_free_last(_value: s64) -> s64
+
+/// Frees the block a release routine is done with (0: one freed already), then releases the blocks put aside when no release routine is under way.
+pub fn runtime_free_last(_value: s64) -> s64 {
+  strata_free_last(_value)
+}
+
 /// Whether two values of a type are equal: the type's `==`, which the backend finds for the type the code is compiled for.
 pub fn same_value[T](left, right: T) -> Bool {
   ?primitive
