@@ -274,15 +274,16 @@ pub fn arena_copies(routine: Routine, program: Program) -> []Finding {
   }
   reaching := values_reaching(routine, roots)
   defined := defining_operations(routine)
-  outside := made_outside(routine)
+  inside := made_inside(routine)
+  outside := made_outside(routine, inside)
   depths := loop_depths(routine)
   mut found: []Finding = []
   mut seen: Set[String] = Set {}
   mut block_index: usize = 0
   for block in routine.blocks {
-    if routine.uncounted.contains(block_index) {
-      for instruction in block.instructions {
-        value := instruction.defines
+    for instruction in block.instructions {
+      value := instruction.defines
+      if inside.contains(value) {
         if reaching.contains(value)
           && routine.value_kinds.get(value.position()) is Some(Counted { .. }) {
           cause: Cause? = match defined.get(value) {
@@ -354,13 +355,40 @@ pub fn arena_copies(routine: Routine, program: Program) -> []Finding {
   found
 }
 
-/// The values of a routine made before its arenas: its parameters, what the blocks outside an arena's body define, and what is read inside it out of those (a field or an item of an input) or out of a slot no arena's block writes, a fixed point.
-fn made_outside(routine: Routine) -> Set[ValueIndex] {
-  mut written_inside: Set[SlotIndex] = Set {}
-  mut at: usize = 0
-  for block in routine.blocks {
-    if routine.uncounted.contains(at) {
+/// The values a routine defines inside an arena's body: those of its uncounted blocks, and in a block that ends an arena (it calls `ARENA_COPY`, after the body's last uncounted block) those defined before that call.
+fn made_inside(_routine: Routine) -> Set[ValueIndex] {
+  mut inside: Set[ValueIndex] = Set {}
+  mut block_index: usize = 0
+  for block in _routine.blocks {
+    if _routine.uncounted.contains(block_index) {
       for instruction in block.instructions {
+        mut inside.insert(instruction.defines)
+      }
+    } else {
+      mut before: []ValueIndex = []
+      for instruction in block.instructions {
+        if instruction.operation is (CallNamed { function, .. })
+          && function == ARENA_COPY {
+          for value in before {
+            mut inside.insert(value)
+          }
+          before = []
+        } else {
+          mut before.push(instruction.defines)
+        }
+      }
+    }
+    block_index += 1
+  }
+  inside
+}
+
+/// The values of a routine made before its arenas: its parameters, what the blocks outside an arena's body define, and what is read inside it out of those (a field or an item of an input) or out of a slot no arena's block writes, a fixed point.
+fn made_outside(routine: Routine, inside: Set[ValueIndex]) -> Set[ValueIndex] {
+  mut written_inside: Set[SlotIndex] = Set {}
+  for block in routine.blocks {
+    for instruction in block.instructions {
+      if inside.contains(instruction.defines) {
         match instruction.operation {
           WriteSlot { slot, .. } => mut written_inside.insert(slot),
           SwapSlot { slot, .. } => mut written_inside.insert(slot),
@@ -368,20 +396,17 @@ fn made_outside(routine: Routine) -> Set[ValueIndex] {
         }
       }
     }
-    at += 1
   }
   mut outside: Set[ValueIndex] = Set {}
   for parameter in 0..routine.parameters.len() {
     mut outside.insert(ValueIndex(parameter))
   }
-  mut block_index: usize = 0
   for block in routine.blocks {
-    if !routine.uncounted.contains(block_index) {
-      for instruction in block.instructions {
+    for instruction in block.instructions {
+      if !inside.contains(instruction.defines) {
         mut outside.insert(instruction.defines)
       }
     }
-    block_index += 1
   }
   mut changed := true
   while changed {

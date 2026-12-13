@@ -1,0 +1,26 @@
+//! Arena copy-outs `strata advise` reports (SPEC.md 10.3): an arena whose value holds its input, and one whose value is the result of a call through a value.
+
+use std.io.Console
+
+fn named(index: Int) -> String {
+  f"name {index}"
+}
+
+/// The arena's value is its input: made before the arena, so copied out.
+fn kept_input(names: []String) -> []String {
+  arena (names) {
+    names
+  }
+}
+
+/// The arena's value is made by a call through a value.
+fn made_through(make: (Int) -> String) -> String {
+  arena (make) {
+    make(1)
+  }
+}
+
+fn main(cap console: Console) {
+  kept := kept_input(names: [named(index: 1), named(index: 2)])
+  console.print(f"{kept.len()} {made_through(make: named)}")
+}
