@@ -111,10 +111,46 @@ pub fn kept_verdict(_entry: CachedVerdict) -> Verdict? {
     },
     CachedUnknown => Unknown { reason: KeptUnknown },
     CachedFuzzed => Fuzzed,
-    CachedRefuted => None,
-    CachedFailedProof => None,
+    CachedRefuted => Refuted {
+      rung: if _entry.rung == 4 {
+        Fuzz
+      } else {
+        rung_of(_entry.rung)?
+      },
+      model: model_of_texts(texts: _entry.core),
+    },
+    CachedFailedProof => FailedProof {
+      step: _entry.core.get(0)?,
+      goal: _entry.core.get(1)?,
+      reason: _entry.core.get(2)?,
+    },
   }
 }
+
+/// A counterexample's values written as texts, a name then its value.
+fn model_texts(model: []ModelValue) -> []String {
+  mut texts: []String = []
+  for value in model {
+    mut texts.push(value.name)
+    mut texts.push(value.value)
+  }
+  texts
+}
+
+/// The counterexample `model_texts` wrote.
+fn model_of_texts(texts: []String) -> []ModelValue {
+  mut model: []ModelValue = []
+  mut at: usize = 0
+  while at + 1 < texts.len()
+    decreases texts.len() - at {
+    mut model.push(ModelValue { name: texts[at], value: texts[at + 1] })
+    at += 2
+  }
+  model
+}
+
+law model_texts_read_back(model: []ModelValue)
+  holds model_of_texts(texts: model_texts(model)) == model
 
 /// What the cache keeps of a verdict: its kind, its rung's number and its core.
 pub fn kept_form(_verdict: Verdict) -> (CachedKind, Int, []String) {
@@ -125,10 +161,18 @@ pub fn kept_form(_verdict: Verdict) -> (CachedKind, Int, []String) {
       rung_number(rung),
       core,
     ),
-    Refuted { rung, .. } => (CachedRefuted, rung_number(rung), []),
+    Refuted { rung, model } => (
+      CachedRefuted,
+      rung_number(rung),
+      model_texts(model),
+    ),
     Fuzzed => (CachedFuzzed, 0, []),
     Unknown { .. } => (CachedUnknown, 0, []),
-    FailedProof { .. } => (CachedFailedProof, 3, []),
+    FailedProof { step, goal, reason } => (
+      CachedFailedProof,
+      3,
+      [step, goal, reason],
+    ),
   }
 }
 
