@@ -38,7 +38,7 @@ use bytes.sha256.{sha256, hexadecimal}
 use storage.hashes.definitions_hash
 use std.process.program_identity
 use backend.mir.alike.alike_merged
-use backend.mir.shared.instances_shared
+use backend.mir.shared.bodies_shared
 use backend.llvm.text.is_hot
 use backend.mir.CountedWord
 use backend.mir.destinations.destinations_placed
@@ -291,7 +291,7 @@ pub fn run_llvm_jit(
     Ok(count) => count,
     Err(_) => 1,
   }
-  finished := instances_shared(
+  finished := bodies_shared(
     program: alike_merged(program: counted),
     hot: name -> false,
   )
@@ -527,7 +527,7 @@ fn write_and_link(
     Err(_) => 1,
   }
   hot_set := set(hot_functions)
-  finished := instances_shared(
+  finished := bodies_shared(
     program: alike_merged(
       program: mutexes_placed(
         program: allocations_under(
@@ -756,7 +756,7 @@ pub fn live_run(
     lowered,
     library: facts.routines,
   ) except problems { return problems }
-  finished := instances_shared(
+  finished := bodies_shared(
     program: alike_merged(program: counted),
     hot: name -> false,
   )

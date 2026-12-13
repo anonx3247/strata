@@ -54,31 +54,25 @@ use backend.mir.model.{World, Ignored, run, agree}
 /// The suffix of the name of a shared body: its first instance's name, then this.
 pub let SHARED_SUFFIX: String = "$shared"
 
-/// A program whose instances of a list's `push` and of `copied` that differ only in the routines they name share their bodies (`bodies_shared`).
-pub fn instances_shared(program: Program, hot: (String) -> Bool) -> Program {
-  bodies_shared(program, hot, family: is_moving_instance)
-}
-
-/// Whether a routine is an instance of a list's `push` or of `copied`, which differ by their item type's release routine alone.
-fn is_moving_instance(name: String) -> Bool {
-  name.starts_with("core:collections.push#")
-    || name.starts_with("core:collections.copied#")
-}
-
-/// A program in which each class of routines alike but for the names they hold (`shape_of`), of at least two routines of `family` and where sharing makes fewer instructions (`worth_sharing`), is one body (`shared_body`) and an instance per routine (`instance_of`). The body is made from a routine of the class named in `hot` when there is one, else from its first.
-pub fn bodies_shared(
-  program: Program,
-  hot, family: (String) -> Bool,
-) -> Program {
+/// A program in which each class of routines alike but for the names they hold (`shape_of`), of at least two routines and where sharing makes fewer instructions (`worth_sharing`), is one body (`shared_body`) and an instance per routine (`instance_of`). The body is made from a routine of the class named in `hot` when there is one, else from its first.
+pub fn bodies_shared(program: Program, hot: (String) -> Bool) -> Program {
   mut routines: Set[String] = Set {}
   for routine in program.functions {
     mut routines.insert(routine.name)
+  }
+  mut sizes: Dict[[]usize, usize] = Dict {}
+  for routine in program.functions {
+    if may_share(routine) {
+      size := size_of(routine)
+      count := sizes.get(size) or 0
+      mut sizes.insert(key: size, value: count + 1)
+    }
   }
   mut class_of_shape: Dict[Shape, usize] = Dict {}
   mut by_class: Dict[usize, []usize] = Dict {}
   mut position: usize = 0
   for routine in program.functions {
-    if family(routine.name) && shareable(routine) {
+    if may_share(routine) && (sizes.get(size_of(routine)) or 0) > 1 {
       shape := shape_of(routine, routines)
       class := match class_of_shape.get(shape) {
         Some(found) => found,
@@ -152,6 +146,22 @@ pub fn bodies_shared(
     at += 1
   }
   Program { ...program, functions: functions + bodies }
+}
+
+/// The numbers two routines of one shape (`shape_of`) have alike: instructions, blocks, values, slots and parameters.
+fn size_of(routine: Routine) -> []usize {
+  [
+    instruction_count(routine),
+    routine.blocks.len(),
+    routine.values,
+    routine.slots,
+    routine.parameters.len(),
+  ]
+}
+
+/// Whether a routine may share a body (`shareable`) and has enough instructions that sharing it can make fewer: an instance takes at least 3.
+fn may_share(routine: Routine) -> Bool {
+  shareable(routine) && instruction_count(routine) > 8
 }
 
 /// Whether a routine may share a body: not an allocator's copy of a generic (`|given:`), nor a placed copy (`|placed`), which call their allocator's routines directly; not the page allocator's, which may not call through an address.
@@ -575,13 +585,13 @@ fn shifted_operation(
 /// Sharing bodies changes no result: an instance runs its body with the routines it named passed as addresses, which do what calling them by name does.
 law sharing_keeps_results(
   program: Program,
-  hot, family: (String) -> Bool,
+  hot: (String) -> Bool,
   world: World,
   steps: Int where it >= 0,
 )
   holds agree(
     first: run(
-      program: bodies_shared(program, hot, family),
+      program: bodies_shared(program, hot),
       world,
       counts: Ignored,
       steps,

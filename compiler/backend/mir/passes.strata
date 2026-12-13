@@ -16,7 +16,7 @@ use backend.mir.destinations.destinations_placed
 use backend.mir.under.allocations_under
 use backend.mir.mutexes.mutexes_placed
 use backend.mir.alike.alike_merged
-use backend.mir.shared.instances_shared
+use backend.mir.shared.bodies_shared
 
 /// The names of the passes, in the order they run. `translate` is the first: the stored tree to a program.
 pub fn pass_names() -> []String {
@@ -75,7 +75,7 @@ pub fn program_after(translated: TranslatedProgram, pass: String) -> Program {
   if pass == "merge_alike" {
     return merged
   }
-  instances_shared(program: merged, hot: name -> false)
+  bodies_shared(program: merged, hot: name -> false)
 }
 
 /// No pass changes a result: the program after any pass and the translated program agree.
