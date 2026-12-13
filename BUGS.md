@@ -4,6 +4,9 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 ## Backend
 
+- [ ] **changing a list two fields down copies the whole list.** With `type Table = { block: usize, stamps: []usize }` and `type Outer = { name: usize, table: Table, flat: []usize }`, `fn f(mut outer: Outer, at: usize) { mut outer.table.stamps.put(index: at, item: 1) }` copies `stamps` on each call: 400 thousand puts on a 20 thousand item list take 85 G instructions, against 77 M for `mut outer.flat.put(…)` one field down. Every `mut` method on a list or dict inside a record inside a record (or a `mut` parameter's record field's record) is quadratic.
+  Where: compiler lowering of a nested `mut` place (the inner record is taken out, so the list is held twice when `put` checks `held_once`). Source: big-structures (count `Rewrite`). Confidence: sure (timed on main at f6c75116).
+
 - [ ] **`run --jit`: a panic's backtrace names no function of the program.** The runtime names frames with `dladdr`, which finds no symbol for code the JIT made, so a panic lists `in strata:backend.llvm.jit.run_jit` and the compiler's own frames after it instead of the program's (`checks_at_call`, `extern_ensures`, `extern_requires`, `loop_invariants`, `ref_cycle`, `ref_reentry`, `tasks_deadlock`, `tasks_panic`, `tasks_spawn_after_scope`). The exit code is right. Needs the JIT's symbols registered where the runtime looks (a perf map or GDB JIT interface read by the runtime, or names the backend writes beside each function).
 
 - [ ] **`run --jit`: a static block is not in the program's image.** `in_program_image` (runtime/tasks.c) takes the executable's bounds (`_mh_execute_header` to `get_end`) as where static blocks lie; JIT code and constants lie elsewhere, so the share survey falls back to the block's depth to tell a static block from a heap one. No example has failed from it yet.

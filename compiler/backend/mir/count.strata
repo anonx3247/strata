@@ -1053,10 +1053,6 @@ impl[I: Indexed] KindTable[I] {
   }
 }
 
-fn kind_at[I](kinds: Dict[I, Kind], index: I) -> Kind {
-  kinds.get(index) or Plain
-}
-
 /// A number for each index, set for one block at a time and reused across a routine's blocks: a number set before the current block reads as unset. `stamps` holds, for each index, one more than the block it was last set in.
 type BlockNumbers[I] = { block: usize, stamps: []usize, numbers: []Int }
 
@@ -1720,26 +1716,148 @@ fn held_at_starts(
   starts
 }
 
-/// Where a value was read: the word at `offset` of `block`.
-type Part = { block: ValueIndex, offset: usize }
-
 /// A value read out of a block the rewritten block holds, given to a slot with its holder owed: the holder is given where the rewritten block ends, by taking the word out of the block when one place holds it.
 type Waiting = { value: ValueIndex, block: ValueIndex, offset: usize }
 
-/// A block being rewritten: its instructions so far, the next value's index, the kinds of the values the pass made, the values the block holds and has not given away, those it gave away, and the drops it owes at its end. `parts` says where each value read out of a held block was read; `waiting` lists the holders owed, `carried` and `slot_carried` the values and slots that go on one of them, by its index, and `settled` those already given.
+/// A routine's blocks being rewritten, one at a time (`block` counts them from 1): the current block's instructions so far, the next value's index, the kinds of the values the pass made, the values the block holds and has not given away, those it gave away, and the drops it owes at its end. `part_blocks` and `part_offsets` say where each value read out of a held block was read; `waiting` lists the holders owed, `carried` and `slot_carried` the values and slots that go on one of them, by its index, and `settled` those already given. Each table is the routine's, reused for each block: an index is set in the current block when its stamp (`held`, `given`, `parts`, `carried_stamps`, `slot_carried_stamps`, `settled`) is `block`. The lists are the record's own fields, so that each is changed in place.
 type Rewrite = {
+  block: usize,
   instructions: []Instruction,
   values: usize,
   made: Dict[ValueIndex, Kind],
   holding: []ValueIndex,
-  held: Set[ValueIndex],
-  given: Set[ValueIndex],
+  held: []usize,
+  given: []usize,
   drops: []Operation,
-  parts: Dict[ValueIndex, Part],
+  parts: []usize,
+  part_blocks: []usize,
+  part_offsets: []usize,
   waiting: []Waiting,
-  carried: Dict[ValueIndex, usize],
-  slot_carried: Dict[SlotIndex, usize],
-  settled: Set[usize],
+  carried_stamps: []usize,
+  carried: []usize,
+  slot_carried_stamps: []usize,
+  slot_carried: []usize,
+  settled: []usize,
+}
+
+/// The tables for rewriting a routine of `values` values and `slots` slots, starting at value `values`.
+fn rewrite_for(values, slots: usize) -> Rewrite {
+  Rewrite {
+    block: 0,
+    instructions: [],
+    values,
+    made: Dict {},
+    holding: [],
+    held: filled_list(count: values, item: 0),
+    given: filled_list(count: values, item: 0),
+    drops: [],
+    parts: filled_list(count: values, item: 0),
+    part_blocks: filled_list(count: values, item: 0),
+    part_offsets: filled_list(count: values, item: 0),
+    waiting: [],
+    carried_stamps: filled_list(count: values, item: 0),
+    carried: filled_list(count: values, item: 0),
+    slot_carried_stamps: filled_list(count: slots, item: 0),
+    slot_carried: filled_list(count: slots, item: 0),
+    settled: [],
+  }
+}
+
+/// Whether `stamps` holds `block` at `at`.
+fn stamped(stamps: []usize, at, block: usize) -> Bool {
+  at < stamps.len() && stamps.item(at) == block
+}
+
+/// Puts `item` at `at`, the list grown with zeros to reach it.
+fn put_grown(mut _items: []usize, at, item: usize) {
+  while _items.len() <= at {
+    mut _items.push(0)
+  }
+  mut _items.put(index: at, item)
+}
+
+impl Rewrite {
+  /// Moves to a new block of `count` instructions: nothing held, given, read out of a block or owed.
+  fn next_block(mut self, count: usize) {
+    self.block += 1
+    self.instructions = list_with_room(room: count)
+    self.holding = []
+    self.drops = []
+    self.waiting = []
+  }
+  fn is_held(self, _value: ValueIndex) -> Bool {
+    stamped(stamps: self.held, at: _value.value, block: self.block)
+  }
+  fn mark_held(mut self, _value: ValueIndex) {
+    stamp := self.block
+    put_grown(mut self.held, at: _value.value, item: stamp)
+  }
+  fn gave(self, _value: ValueIndex) -> Bool {
+    stamped(stamps: self.given, at: _value.value, block: self.block)
+  }
+  fn mark_given(mut self, _value: ValueIndex) {
+    stamp := self.block
+    put_grown(mut self.given, at: _value.value, item: stamp)
+  }
+  fn is_settled(self, _index: usize) -> Bool {
+    stamped(stamps: self.settled, at: _index, block: self.block)
+  }
+  fn mark_settled(mut self, _index: usize) {
+    stamp := self.block
+    put_grown(mut self.settled, at: _index, item: stamp)
+  }
+  /// Where a value was read out of a held block, if it was: the block and the word's offset.
+  fn part(self, _value: ValueIndex) -> (ValueIndex, usize)? {
+    at := _value.value
+    if stamped(stamps: self.parts, at, block: self.block) {
+      (ValueIndex(self.part_blocks.item(at)), self.part_offsets.item(at))
+    } else {
+      None
+    }
+  }
+  fn set_part(mut self, value, block: ValueIndex, offset: usize) {
+    stamp := self.block
+    put_grown(mut self.parts, at: value.value, item: stamp)
+    put_grown(mut self.part_blocks, at: value.value, item: block.value)
+    put_grown(mut self.part_offsets, at: value.value, item: offset)
+  }
+  /// The owed holder a value goes on, if it goes on one.
+  fn carried_on(self, _value: ValueIndex) -> usize? {
+    if stamped(
+      stamps: self.carried_stamps,
+      at: _value.value,
+      block: self.block,
+    ) {
+      self.carried.item(_value.value)
+    } else {
+      None
+    }
+  }
+  fn carry(mut self, value: ValueIndex, on: usize) {
+    stamp := self.block
+    put_grown(mut self.carried_stamps, at: value.value, item: stamp)
+    put_grown(mut self.carried, at: value.value, item: on)
+  }
+  /// The owed holder a slot's value goes on, if it goes on one.
+  fn slot_carried_on(self, slot: SlotIndex) -> usize? {
+    if stamped(
+      stamps: self.slot_carried_stamps,
+      at: slot.value,
+      block: self.block,
+    ) {
+      self.slot_carried.item(slot.value)
+    } else {
+      None
+    }
+  }
+  fn carry_slot(mut self, slot: SlotIndex, on: usize) {
+    stamp := self.block
+    put_grown(mut self.slot_carried_stamps, at: slot.value, item: stamp)
+    put_grown(mut self.slot_carried, at: slot.value, item: on)
+  }
+  fn drop_slot_carried(mut self, slot: SlotIndex) {
+    put_grown(mut self.slot_carried_stamps, at: slot.value, item: 0)
+  }
 }
 
 fn add(mut r: Rewrite, gives: ValueType, operation: Operation) -> ValueIndex {
@@ -1753,7 +1871,7 @@ fn add(mut r: Rewrite, gives: ValueType, operation: Operation) -> ValueIndex {
 fn hold(facts: Facts, mut r: Rewrite, value: ValueIndex) {
   if facts.values.contains(value) || r.made.contains(value) {
     mut r.holding.push(value)
-    mut r.held.insert(value)
+    mut r.mark_held(value)
   }
 }
 
@@ -1762,8 +1880,8 @@ fn give(facts: Facts, mut r: Rewrite, value: ValueIndex) {
   if !facts.values.contains(value) && !r.made.contains(value) {
     return
   }
-  if r.held.contains(value) && !r.given.contains(value) {
-    mut r.given.insert(value)
+  if r.is_held(value) && !r.gave(value) {
+    mut r.mark_given(value)
   } else {
     _ := add(mut r, gives: Nothing, operation: Dup(value))
   }
@@ -1771,10 +1889,10 @@ fn give(facts: Facts, mut r: Rewrite, value: ValueIndex) {
 
 /// Gives an owed holder now, as a `Dup`.
 fn settle(mut r: Rewrite, index: usize) {
-  if r.settled.contains(index) {
+  if r.is_settled(index) {
     return
   }
-  mut r.settled.insert(index)
+  mut r.mark_settled(index)
   match r.waiting.get(index) {
     Some(owed) => {
       _ := add(mut r, gives: Nothing, operation: Dup(owed.value))
@@ -1785,7 +1903,7 @@ fn settle(mut r: Rewrite, index: usize) {
 
 /// Before a value goes to a place a callee can reach, or a block is given away or written to: the holder the value goes on, and the holders owed for words read out of it, are given now.
 fn settle_all(mut r: Rewrite, value: ValueIndex) {
-  match r.carried.get(value) {
+  match r.carried_on(value) {
     Some(on) => settle(mut r, index: on),
     None => {},
   }
@@ -1816,13 +1934,13 @@ fn give_out(facts: Facts, mut r: Rewrite, value: ValueIndex) {
 
 /// Whether a value read out of a held block can be given to a followed slot with its holder owed: the block is still held, and no holder is owed for the same word.
 fn can_wait(r: Rewrite, value: ValueIndex) -> Bool {
-  match r.parts.get(value) {
-    Some(part) => {
-      if !r.held.contains(part.block) || r.given.contains(part.block) {
+  match r.part(value) {
+    Some((block, offset)) => {
+      if !r.is_held(block) || r.gave(block) {
         return false
       }
       for owed in r.waiting {
-        if owed.block == part.block && owed.offset == part.offset {
+        if owed.block == block && owed.offset == offset {
           return false
         }
       }
@@ -1857,8 +1975,7 @@ fn counted_block(
   first: Bool,
   start: Dict[SlotIndex, Bool],
   after: Set[SlotIndex],
-  mut values: usize,
-  mut made: Dict[ValueIndex, Kind],
+  mut r: Rewrite,
   mut last, reads: BlockNumbers[SlotIndex],
   mut uses: BlockNumbers[ValueIndex],
 ) -> BasicBlock {
@@ -1904,20 +2021,7 @@ fn counted_block(
   }
   returns := block.end is ReturnValue || block.end is ReturnNothing
   mut held := start
-  mut r := Rewrite {
-    instructions: [],
-    values,
-    made: Dict {},
-    holding: [],
-    held: Set {},
-    given: Set {},
-    drops: [],
-    parts: Dict {},
-    waiting: [],
-    carried: Dict {},
-    slot_carried: Dict {},
-    settled: Set {},
-  }
+  mut r.next_block(count: block.instructions.len())
   if first {
     for parameter in facts.kept.to_list() {
       hold(facts, mut r, value: parameter)
@@ -1943,10 +2047,10 @@ fn counted_block(
           )
           mut held.insert(key: slot, value: false)
           hold(facts, mut r, value: own)
-          match r.slot_carried.get(slot) {
+          match r.slot_carried_on(slot) {
             Some(on) => {
-              mut r.carried.insert(key: own, value: on)
-              mut r.slot_carried.remove(slot)
+              mut r.carry(value: own, on)
+              mut r.drop_slot_carried(slot)
             },
             None => {},
           }
@@ -1958,29 +2062,25 @@ fn counted_block(
         mut r.instructions.push(instruction)
         if width == Whole
           && facts.values.contains(own)
-          && r.held.contains(address)
-          && !r.given.contains(address) {
-          mut r.parts.insert(key: own, value: Part { block: address, offset })
+          && r.is_held(address)
+          && !r.gave(address) {
+          mut r.set_part(value: own, block: address, offset)
         }
       },
       WriteSlot { slot, value } => {
         if facts.slots.contains(slot) && !facts.lent.contains(slot) {
-          on := r.carried.get(value)
+          on := r.carried_on(value)
           mut carries: usize? = None
           if !followed(facts, slot) {
             give_out(facts, mut r, value)
-          } else if on != None
-            && r.held.contains(value)
-            && !r.given.contains(value) {
-            mut r.given.insert(value)
+          } else if on != None && r.is_held(value) && !r.gave(value) {
+            mut r.mark_given(value)
             carries = on
           } else if can_wait(r, value) {
-            match r.parts.get(value) {
-              Some(part) => {
+            match r.part(value) {
+              Some((from, offset)) => {
                 carries = Some(r.waiting.len())
-                mut r.waiting.push(
-                  Waiting { value, block: part.block, offset: part.offset },
-                )
+                mut r.waiting.push(Waiting { value, block: from, offset })
               },
               None => {},
             }
@@ -1988,11 +2088,8 @@ fn counted_block(
             give_out(facts, mut r, value)
           }
           match carries {
-            Some(carried) => mut r.slot_carried.insert(
-              key: slot,
-              value: carried,
-            ),
-            None => mut r.slot_carried.remove(slot),
+            Some(carried) => mut r.carry_slot(slot, on: carried),
+            None => mut r.drop_slot_carried(slot),
           }
           if facts.pinned.contains(slot) || holds_now(held, slot) {
             former := add(
@@ -2015,7 +2112,7 @@ fn counted_block(
       },
       SwapSlot { slot, value } => {
         if facts.slots.contains(slot) {
-          match r.slot_carried.get(slot) {
+          match r.slot_carried_on(slot) {
             Some(slot_on) => settle(mut r, index: slot_on),
             None => {},
           }
@@ -2050,10 +2147,8 @@ fn counted_block(
         hold(facts, mut r, value: own)
       },
       Same(value) => {
-        if facts.values.contains(own)
-          && r.held.contains(value)
-          && !r.given.contains(value) {
-          on := r.carried.get(value)
+        if facts.values.contains(own) && r.is_held(value) && !r.gave(value) {
+          on := r.carried_on(value)
           mut index: usize = 0
           for owed in r.waiting {
             if owed.block == value {
@@ -2061,13 +2156,13 @@ fn counted_block(
             }
             index += 1
           }
-          mut r.given.insert(value)
+          mut r.mark_given(value)
           mut r.instructions.push(
             Instruction { defines: own, gives: Word, operation: Move(value) },
           )
           hold(facts, mut r, value: own)
           match on {
-            Some(carried) => mut r.carried.insert(key: own, value: carried),
+            Some(carried) => mut r.carry(value: own, on: carried),
             None => {},
           }
         } else {
@@ -2150,7 +2245,7 @@ fn counted_block(
         }
       }
       for value in r.holding {
-        if !r.given.contains(value) {
+        if !r.gave(value) {
           kind := match r.made.get(value) {
             Some(found) => found,
             None => facts.values.kind(value),
@@ -2160,9 +2255,9 @@ fn counted_block(
       }
       mut index: usize = 0
       for owed in r.waiting {
-        if !r.settled.contains(index) {
-          operation: Operation = if r.held.contains(owed.block)
-            && !r.given.contains(owed.block) {
+        if !r.is_settled(index) {
+          operation: Operation = if r.is_held(owed.block)
+            && !r.gave(owed.block) {
             TakeOut {
               value: owed.value,
               block: owed.block,
@@ -2180,10 +2275,6 @@ fn counted_block(
       }
     },
   }
-  for value in r.made.keys() {
-    mut made.insert(key: value, value: kind_at(kinds: r.made, index: value))
-  }
-  values = r.values
   BasicBlock { instructions: r.instructions, end: block.end }
 }
 
@@ -2212,8 +2303,7 @@ fn counted_from(
   live := live_at_starts(facts, routine: direct)
   afters := [live_after(live, block) for block in direct.blocks]
   starts := held_at_starts(facts, routine: direct, afters)
-  mut values := routine.values
-  mut made: Dict[ValueIndex, Kind] = Dict {}
+  mut r := rewrite_for(values: routine.values, slots: routine.slots)
   mut blocks: []BasicBlock = list_with_room(room: direct.blocks.len())
   mut last: BlockNumbers[SlotIndex] = block_numbers(count: routine.slots)
   mut reads: BlockNumbers[SlotIndex] = block_numbers(count: routine.slots)
@@ -2228,8 +2318,7 @@ fn counted_from(
       first: index == 0,
       start: starts.item(index),
       after: afters.item(index),
-      mut values,
-      mut made,
+      mut r,
       mut last,
       mut reads,
       mut uses,
@@ -2241,9 +2330,10 @@ fn counted_from(
     }
     index += 1
   }
+  values := r.values
   mut value_kinds: []Kind = list_with_room(room: values)
   for value in 0..values {
-    mut value_kinds.push(match made.get(ValueIndex(value)) {
+    mut value_kinds.push(match r.made.get(ValueIndex(value)) {
       Some(kind) => kind,
       None => facts.values.kind(ValueIndex(value)),
     })
