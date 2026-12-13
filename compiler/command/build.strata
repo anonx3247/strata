@@ -25,7 +25,12 @@ use command.line.{
 }
 use command.edit.{say_problems, json_text}
 use elaborate.unused_members
-use storage.files.{task_stack, linked_libraries, optimizes_code}
+use storage.files.{
+  task_stack,
+  linked_libraries,
+  optimizes_code,
+  hot_functions_file,
+}
 use backend.mir.{Program, Routine}
 use backend.lower.lower_program
 use backend.mir.passes.{pass_names, program_after}
@@ -130,6 +135,18 @@ fn build_through_llvm(
       Err(messages) => not_built(options, messages, cap console),
     }
   }
+  hot_functions := match hot_functions_file(settings) {
+    Some(name) => match disk.read(options.folder + "/" + name) {
+      Ok(text) => [line.trimmed() for line in text.split("\n")].filter(
+        line -> line != "",
+      ),
+      Err(problem) => return failed(
+        messages: [options.folder + "/" + name + ": " + problem.message],
+        cap console,
+      ),
+    },
+    None => [],
+  }
   match build_llvm(
     packages: loaded.packages,
     runtime_path: runtime,
@@ -141,7 +158,12 @@ fn build_through_llvm(
       || (process.variable("STRATA_CHECK_MIR") or "") != "",
     libraries: linked_libraries(settings),
     release,
-    optimizes_code: optimizes_code(settings),
+    optimizes_code: optimizes_code(settings) && hot_functions.len() == 0,
+    hot_functions: if optimizes_code(settings) {
+      hot_functions
+    } else {
+      []
+    },
     debug: options.flags.contains("--debug"),
     emits_llvm: options.flags.contains("--emit-llvm"),
     cap disk,
