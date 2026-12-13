@@ -10,3 +10,7 @@ some 8
 5.0
 spot 8 -5 some 9 none
 25
+a 2 x 7
+some ax
+ok n5 5
+empty
