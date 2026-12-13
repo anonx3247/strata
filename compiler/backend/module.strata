@@ -530,7 +530,9 @@ fn write_and_link(
   finished := instances_shared(
     program: alike_merged(
       program: mutexes_placed(
-        program: allocations_under(program: destinations_placed(program: counted)),
+        program: allocations_under(
+          program: destinations_placed(program: counted),
+        ),
       ),
     ),
     hot: name -> is_hot(name, hot: hot_set),
