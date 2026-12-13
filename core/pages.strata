@@ -186,7 +186,7 @@ pub let HEAP_HOLDS_ARC: s64 = 68
 pub let HEAP_UNDER_DROP: s64 = 69
 
 /// The words of a heap.
-let HEAP_WORDS: s64 = 70
+let HEAP_WORDS: s64 = 71
 
 /// The region, its first page: the address of its first page never used, and its end.
 let REGION_BUMP: s64 = 0
@@ -580,6 +580,7 @@ pub fn heap_end(heap: s64) {
     heap_end(heap: get(address: heap, offset: HEAP_POOLS))
   }
   pool_unlinked(pool: heap)
+  spare_walk_given_back(heap)
   region := get(address: heap, offset: HEAP_REGION)
   mut class: s64 = 3
   while class < CLASS_COUNT
@@ -635,6 +636,7 @@ pub fn heap_adopt(taker, giver: s64) {
     pool = next
   }
   put(address: giver, offset: HEAP_POOLS, value: 0)
+  spare_walk_given_back(heap: giver)
   mut class: s64 = 3
   while class < CLASS_COUNT
     invariant class >= 3 {
@@ -1718,6 +1720,9 @@ pub fn strata_block_heap(block: s64) -> s64 {
 // ---- walks over a value: copies, surveys and compactions (SPEC.md 10.4, 10.5) ----
 let HEAP_WALK: s64 = 69
 
+/// A walk record no walk uses, kept for the next walk on this heap (0 when none): given to the region's list when the heap ends.
+let HEAP_SPARE_WALK: s64 = 70
+
 /// A walk record's words, one page taken from the shared pools (`strata_walk_begin`): the record the walk ran inside of (0 when none), and how it goes (`WALK_COPY` …).
 pub let WALK_OUTER: s64 = 0
 
@@ -1837,6 +1842,15 @@ pub let REGION_IMAGE_END: s64 = 27
 /// The lowest address of a block: a word below it, or odd, is no block's.
 let BLOCK_LIMIT: s64 = 1048576
 
+/// The word at `index` words from `address`, an address computed with no check of the index.
+fn word_at(address, index: s64) -> s64 {
+  get(address: address.wrapping_add(index.wrapping_mul(8)), offset: 0)
+}
+
+fn word_set(address, index, value: s64) {
+  put(address: address.wrapping_add(index.wrapping_mul(8)), offset: 0, value)
+}
+
 fn is_block(value: s64) -> Bool {
   value & 1 == 0 && (value < 0 || value >= BLOCK_LIMIT)
 }
@@ -1902,14 +1916,30 @@ fn walk_now() -> s64 {
   get(address: running_heap(), offset: HEAP_WALK)
 }
 
-/// Starts a walk of `mode` (`WALK_COPY` …) on the running heap's thread, inside the one under way: its record, every other word 0.
+/// Starts a walk of `mode` (`WALK_COPY` …) on the running heap's thread, inside the one under way: its record, every word 0 but the memory of its lists and memo, kept from an earlier walk (all of the memo's words 0, and no list's word used).
 pub fn strata_walk_begin(mode: s64) -> s64 {
   heap := running_heap()
   if heap == 0 {
     _ := runtime_panic(word_of("a walk with no heap"))
   }
-  record := run_take(region: get(address: heap, offset: HEAP_REGION), pages: 1)
-  zero_words(address: record, count: WALK_WORDS_USED)
+  region := get(address: heap, offset: HEAP_REGION)
+  mut record := get(address: heap, offset: HEAP_SPARE_WALK)
+  if record != 0 {
+    put(address: heap, offset: HEAP_SPARE_WALK, value: 0)
+  } else {
+    record = walk_record_popped(region)
+  }
+  if record == 0 {
+    record = run_take(region, pages: 1)
+    zero_words(address: record, count: WALK_WORDS_USED)
+  } else {
+    // one store each, below `zero_words`' call of `llvm.memset`
+    zero_words(address: record, count: WALK_MEMO_ON)
+    put(address: record, offset: WALK_MEMO_ON, value: 0)
+    put(address: record, offset: WALK_MESSAGE, value: 0)
+    put(address: record, offset: WALK_ARC_BLOCKS, value: 0)
+    put(address: record, offset: WALK_ARC_BYTES, value: 0)
+  }
   put(
     address: record,
     offset: WALK_OUTER,
@@ -1920,31 +1950,100 @@ pub fn strata_walk_begin(mode: s64) -> s64 {
   record
 }
 
-/// Ends the walk `record`, the last begun on the running heap's thread: its lists and memo go back, and the one it ran inside of is under way again.
+/// Ends the walk `record`, the last begun on the running heap's thread: the one it ran inside of is under way again, and the record waits for the next walk with its lists emptied and its memo cleared, their memory kept.
 pub fn strata_walk_end(record: s64) -> s64 {
   heap := running_heap()
-  region := get(address: heap, offset: HEAP_REGION)
   put(
     address: heap,
     offset: HEAP_WALK,
     value: get(address: record, offset: WALK_OUTER),
   )
-  scratch_given_back(
-    region,
-    memory: get(address: record, offset: WALK_MEMO),
-    words: get(address: record, offset: WALK_MEMO_ROOM).wrapping_mul(2),
-  )
+  room := get(address: record, offset: WALK_MEMO_ROOM)
+  if room > MEMO_KEPT_ROOM {
+    // a large memo goes back: clearing it for each later walk would cost more than taking another
+    scratch_given_back(
+      region: get(address: heap, offset: HEAP_REGION),
+      memory: get(address: record, offset: WALK_MEMO),
+      words: room.wrapping_mul(2),
+    )
+    put(address: record, offset: WALK_MEMO, value: 0)
+    put(address: record, offset: WALK_MEMO_ROOM, value: 0)
+    put(address: record, offset: WALK_MEMO_COUNT, value: 0)
+  } else if get(address: record, offset: WALK_MEMO_COUNT) != 0 {
+    zero_words(
+      address: get(address: record, offset: WALK_MEMO),
+      count: room.wrapping_mul(2),
+    )
+    put(address: record, offset: WALK_MEMO_COUNT, value: 0)
+  }
   mut list := WALK_REACHED
   while list <= WALK_SHARED_HELD
     invariant list >= WALK_REACHED {
-    scratch_given_back(
-      region,
-      memory: get(address: record, offset: list),
-      words: get(address: record, offset: list + 1),
-    )
+    put(address: record, offset: list + 2, value: 0)
     list += 3
   }
-  pool_push(region, page: record, pages: 1)
+  if get(address: heap, offset: HEAP_SPARE_WALK) == 0 {
+    put(address: heap, offset: HEAP_SPARE_WALK, value: record)
+  } else {
+    walk_record_pushed(region: get(address: heap, offset: HEAP_REGION), record)
+  }
+  0
+}
+
+/// Gives a heap's spare walk record to the region's list.
+fn spare_walk_given_back(heap: s64) {
+  spare := get(address: heap, offset: HEAP_SPARE_WALK)
+  if spare != 0 {
+    put(address: heap, offset: HEAP_SPARE_WALK, value: 0)
+    walk_record_pushed(
+      region: get(address: heap, offset: HEAP_REGION),
+      record: spare,
+    )
+  }
+}
+
+/// The most slots of a memo a walk record keeps for the next walk.
+let MEMO_KEPT_ROOM: s64 = 256
+
+/// The region's walk records no walk uses, a list linked by `WALK_OUTER` whose word is the first's address with a tag in the low 16 bits, as a shared pool's (`pool_push`).
+let REGION_WALK_RECORDS: s64 = 28
+
+fn walk_record_pushed(region, record: s64) {
+  mut done := false
+  while !done {
+    before := runtime_atomic_load(address: region, offset: REGION_WALK_RECORDS)
+    put(address: record, offset: WALK_OUTER, value: before & -PAGE_BYTES)
+    tagged := record | before + 1 & PAGE_BYTES - 1
+    done = runtime_atomic_compare_exchange(
+      address: region,
+      offset: REGION_WALK_RECORDS,
+      expected: before,
+      replacement: tagged,
+    )
+      == before
+  }
+}
+
+/// A walk record no walk uses, or 0 when there is none.
+fn walk_record_popped(region: s64) -> s64 {
+  loop {
+    before := runtime_atomic_load(address: region, offset: REGION_WALK_RECORDS)
+    record := before & -PAGE_BYTES
+    if record == 0 {
+      return 0
+    }
+    next := runtime_atomic_load(address: record, offset: WALK_OUTER)
+    tagged := next | before + 1 & PAGE_BYTES - 1
+    if runtime_atomic_compare_exchange(
+      address: region,
+      offset: REGION_WALK_RECORDS,
+      expected: before,
+      replacement: tagged,
+    )
+      == before {
+      return record
+    }
+  }
   0
 }
 
@@ -1966,6 +2065,20 @@ fn scratch_taken(region, words: s64) -> s64 {
     _ := runtime_panic(word_of("out of memory: a walk's list"))
   }
   mapped
+}
+
+/// Memory as `scratch_taken` gives, every word of its first `words` 0: only a run from the pools is cleared, as pages never used and pages mapped are 0 already.
+fn zeroed_scratch_taken(region, words: s64) -> s64 {
+  pages := words.wrapping_mul(8).wrapping_add(PAGE_BYTES - 1) / PAGE_BYTES
+  if pages >= 1 && pages <= RUN_LIMIT_PAGES {
+    pooled := pool_pop(region, pages)
+    if pooled == 0 {
+      return region_take(region, pages)
+    }
+    zero_words(address: pooled, count: words)
+    return pooled
+  }
+  scratch_taken(region, words)
 }
 
 /// Gives back memory `scratch_taken` gave for `words` words (nothing when `memory` is 0).
@@ -2001,7 +2114,7 @@ fn list_added(record, list, first, second: s64, two: Bool) {
     used.wrapping_add(1)
   }
   room := get(address: record, offset: list + 1)
-  mut memory := get(address: record, offset: list)
+  mut memory := word_at(address: record, index: list)
   if needed > room {
     region := get(address: running_heap(), offset: HEAP_REGION)
     grown_room := if room == 0 {
@@ -2015,12 +2128,12 @@ fn list_added(record, list, first, second: s64, two: Bool) {
     }
     scratch_given_back(region, memory, words: room)
     memory = grown
-    put(address: record, offset: list, value: grown)
+    word_set(address: record, index: list, value: grown)
     put(address: record, offset: list + 1, value: grown_room)
   }
-  put(address: memory, offset: used, value: first)
+  word_set(address: memory, index: used, value: first)
   if two {
-    put(address: memory, offset: used + 1, value: second)
+    word_set(address: memory, index: used + 1, value: second)
   }
   put(address: record, offset: list + 2, value: needed)
 }
@@ -2031,7 +2144,7 @@ fn memo_slot(record, from: s64) -> s64 {
   mask := get(address: record, offset: WALK_MEMO_ROOM).wrapping_sub(1)
   mut at: s64 = (from >> 3).wrapping_mul(-7046029254386353131) >> 20 & mask
   loop {
-    held := get(address: memo, offset: at.wrapping_mul(2))
+    held := word_at(address: memo, index: at.wrapping_mul(2))
     if held == 0 || held == from {
       return at
     }
@@ -2040,24 +2153,10 @@ fn memo_slot(record, from: s64) -> s64 {
   at
 }
 
-/// What the memo maps `from` to, or `absent` when it holds no entry for it.
-fn memo_found(record, from, absent: s64) -> s64 {
-  if get(address: record, offset: WALK_MEMO_ROOM) == 0 {
-    return absent
-  }
-  at := memo_slot(record, from)
-  memo := get(address: record, offset: WALK_MEMO)
-  if get(address: memo, offset: at.wrapping_mul(2)) == 0 {
-    return absent
-  }
-  get(address: memo, offset: at.wrapping_mul(2).wrapping_add(1))
-}
-
-/// The memo maps `from` to `to`: grown to twice its room when half full.
-fn memo_added(record, from, to: s64) {
+/// The place of `from`'s entry in the memo, two words: the block (0 when the memo holds no entry for it, which `memo_put` writes there) and what it maps to. The memo is grown to twice its room first when half full.
+fn memo_place(record, from: s64) -> s64 {
   room := get(address: record, offset: WALK_MEMO_ROOM)
-  count := get(address: record, offset: WALK_MEMO_COUNT)
-  if count.wrapping_mul(2) >= room {
+  if get(address: record, offset: WALK_MEMO_COUNT).wrapping_mul(2) >= room {
     region := get(address: running_heap(), offset: HEAP_REGION)
     before := get(address: record, offset: WALK_MEMO)
     grown_room := if room == 0 {
@@ -2065,23 +2164,22 @@ fn memo_added(record, from, to: s64) {
     } else {
       room.wrapping_mul(2)
     }
-    grown := scratch_taken(region, words: grown_room.wrapping_mul(2))
-    zero_words(address: grown, count: grown_room.wrapping_mul(2))
+    grown := zeroed_scratch_taken(region, words: grown_room.wrapping_mul(2))
     put(address: record, offset: WALK_MEMO, value: grown)
     put(address: record, offset: WALK_MEMO_ROOM, value: grown_room)
     mut at: s64 = 0
     while at < room
       invariant at >= 0 {
-      held := get(address: before, offset: at.wrapping_mul(2))
+      held := word_at(address: before, index: at.wrapping_mul(2))
       if held != 0 {
         slot := memo_slot(record, from: held)
-        put(address: grown, offset: slot.wrapping_mul(2), value: held)
-        put(
+        word_set(address: grown, index: slot.wrapping_mul(2), value: held)
+        word_set(
           address: grown,
-          offset: slot.wrapping_mul(2).wrapping_add(1),
-          value: get(
+          index: slot.wrapping_mul(2).wrapping_add(1),
+          value: word_at(
             address: before,
-            offset: at.wrapping_mul(2).wrapping_add(1),
+            index: at.wrapping_mul(2).wrapping_add(1),
           ),
         )
       }
@@ -2089,18 +2187,49 @@ fn memo_added(record, from, to: s64) {
     }
     scratch_given_back(region, memory: before, words: room.wrapping_mul(2))
   }
-  slot := memo_slot(record, from)
-  memo := get(address: record, offset: WALK_MEMO)
-  put(address: memo, offset: slot.wrapping_mul(2), value: from)
-  put(address: memo, offset: slot.wrapping_mul(2).wrapping_add(1), value: to)
-  put(address: record, offset: WALK_MEMO_COUNT, value: count.wrapping_add(1))
+  get(address: record, offset: WALK_MEMO).wrapping_add(
+    memo_slot(record, from).wrapping_mul(16),
+  )
+}
+
+/// Writes the memo's entry mapping `from` to `to` at `place`, the empty place `memo_place` gave.
+fn memo_put(record, place, from, to: s64) {
+  put(address: place, offset: 0, value: from)
+  put(address: place, offset: 1, value: to)
+  put(
+    address: record,
+    offset: WALK_MEMO_COUNT,
+    value: get(address: record, offset: WALK_MEMO_COUNT).wrapping_add(1),
+  )
+}
+
+/// The memo maps `from` to `to`, unless it maps it already.
+fn memo_added(record, from, to: s64) {
+  place := memo_place(record, from)
+  if get(address: place, offset: 0) == 0 {
+    memo_put(record, place, from, to)
+  }
 }
 
 /// A copy of `block`'s words into the heap `pages`, held once (packed after the last ones): its header kept apart from `block`'s.
 fn block_copied(pages, block: s64) -> s64 {
   size := size_of(block)
   copy := allocate_in(heap: pages, words: size, packed: true)
-  _ := runtime_copy_words(to: copy, from: block, count: size)
+  if size <= 4 {
+    // a few words one by one, below the call of `memcpy`
+    mut at: s64 = 0
+    while at < size
+      invariant at >= 0 {
+      word_set(
+        address: copy,
+        index: at,
+        value: word_at(address: block, index: at),
+      )
+      at += 1
+    }
+  } else {
+    _ := runtime_copy_words(to: copy, from: block, count: size)
+  }
   copy
 }
 
@@ -2240,9 +2369,11 @@ fn copy_step(record, value: s64) -> s64 {
     freed_block_used()
   }
   memo_on := get(address: record, offset: WALK_MEMO_ON) != 0
+  mut place: s64 = 0
   if memo_on {
-    found := memo_found(record, from: value, absent: 0)
-    if found != 0 {
+    place = memo_place(record, from: value)
+    found := get(address: place, offset: 1)
+    if get(address: place, offset: 0) != 0 {
       // a block reached again is held once more by its copy
       found_count := count_of(found)
       if found_count > 0 || is_arc_count(found_count) {
@@ -2279,11 +2410,11 @@ fn copy_step(record, value: s64) -> s64 {
     address: record,
     offset: WALK_WORDS,
     value: get(address: record, offset: WALK_WORDS).wrapping_add(
-      size_of(copy),
-    ).wrapping_add(header_words_of(copy)),
+      words_with_header(value, header),
+    ),
   )
   if memo_on {
-    memo_added(record, from: value, to: copy)
+    memo_put(record, place, from: value, to: copy)
   }
   copy
 }
@@ -2304,11 +2435,12 @@ fn share_step(record, value, header: s64) -> s64 {
         ),
       )
     }
-    if memo_found(record, from: value, absent: 0) != 0 {
+    place := memo_place(record, from: value)
+    if get(address: place, offset: 0) != 0 {
       return 0
     }
     header_word_set(block: value, word: header | HELD_TWICE_BIT)
-    memo_added(record, from: value, to: value)
+    memo_put(record, place, from: value, to: value)
     return value
   }
   if count <= 0 {
@@ -2354,8 +2486,9 @@ fn arc_seal_step(record, value: s64) -> s64 {
     }
     return 0
   }
-  found := memo_found(record, from: value, absent: 0)
-  if found != 0 {
+  place := memo_place(record, from: value)
+  found := get(address: place, offset: 1)
+  if get(address: place, offset: 0) != 0 {
     header_word_set(
       block: found,
       word: header_word(found).wrapping_add(ONE_COUNT),
@@ -2372,7 +2505,7 @@ fn arc_seal_step(record, value: s64) -> s64 {
     word: COUNT_ARC_ZERO.wrapping_add(1) << 32
       | header_word(copy) & LOW_HALF - FROZEN_BIT,
   )
-  memo_added(record, from: value, to: copy)
+  memo_put(record, place, from: value, to: copy)
   put(
     address: record,
     offset: WALK_ARC_BLOCKS,
@@ -2401,7 +2534,7 @@ fn survey_step(record, value: s64) -> s64 {
     return 0
   }
   if is_shared_count(count) {
-    list_added(record, list: WALK_SHARED, first: value, second: 0, two: false)
+    list_pushed(record, list: WALK_SHARED, item: value)
     return 0
   }
   if count <= 0 || depth_of(header) != 0 {
@@ -2412,13 +2545,37 @@ fn survey_step(record, value: s64) -> s64 {
     return 0
   }
   header_word_set(block: value, word: header | SURVEYED_BIT)
-  list_added(record, list: WALK_REACHED, first: value, second: 0, two: false)
-  walked(record, value)
+  list_pushed(record, list: WALK_REACHED, item: value)
+  walked(record, value, header)
   value
 }
 
+/// The words of `value`'s block with its header words, `header` its header word.
+fn words_with_header(value, header: s64) -> s64 {
+  if header & SIZE_FIELD == SIZE_ESCAPE {
+    (get(address: value.wrapping_sub(16), offset: 0) >> 16).wrapping_add(2)
+  } else {
+    (header & SIZE_FIELD).wrapping_add(1)
+  }
+}
+
+/// Adds `item` to the end of the list at `list` of the walk record: in place while it has room, else by `list_added`.
+fn list_pushed(record, list, item: s64) {
+  used := get(address: record, offset: list + 2)
+  if used < get(address: record, offset: list + 1) {
+    word_set(
+      address: word_at(address: record, index: list),
+      index: used,
+      value: item,
+    )
+    put(address: record, offset: list + 2, value: used.wrapping_add(1))
+    return
+  }
+  list_added(record, list, first: item, second: 0, two: false)
+}
+
 /// Tallies a block the walk went into, as the block it went into last.
-fn walked(record, value: s64) {
+fn walked(record, value, header: s64) {
   put(
     address: record,
     offset: WALK_BLOCKS,
@@ -2428,8 +2585,8 @@ fn walked(record, value: s64) {
     address: record,
     offset: WALK_WORDS,
     value: get(address: record, offset: WALK_WORDS).wrapping_add(
-      size_of(value),
-    ).wrapping_add(header_words_of(value)),
+      words_with_header(value, header),
+    ),
   )
   put(address: record, offset: WALK_LAST, value)
 }
@@ -2446,7 +2603,7 @@ fn compact_step(record, value: s64) -> s64 {
     return 0
   }
   if is_shared_count(count) {
-    list_added(record, list: WALK_SHARED, first: value, second: 0, two: false)
+    list_pushed(record, list: WALK_SHARED, item: value)
     return 0
   }
   if header & SIZE_FIELD == FORWARDED_SIZE {
@@ -2498,8 +2655,8 @@ pub fn strata_compact_undone(record: s64) -> s64 {
   while at < used
     invariant at >= 0 {
     header_word_set(
-      block: get(address: reached, offset: at),
-      word: get(address: reached, offset: at + 1),
+      block: word_at(address: reached, index: at),
+      word: word_at(address: reached, index: at + 1),
     )
     at += 2
   }
@@ -2514,7 +2671,7 @@ pub fn strata_survey_undone(record: s64) -> s64 {
     mut at: s64 = 0
     while at < used
       invariant at >= 0 {
-      block := get(address: reached, offset: at)
+      block := word_at(address: reached, index: at)
       header_word_set(block, word: header_word(block) & -1 - SURVEYED_BIT)
       at += 1
     }
@@ -2525,9 +2682,9 @@ pub fn strata_survey_undone(record: s64) -> s64 {
   while at < owned_used
     invariant at >= 0 {
     put(
-      address: get(address: owned, offset: at),
+      address: word_at(address: owned, index: at),
       offset: 1,
-      value: get(address: owned, offset: at + 1),
+      value: word_at(address: owned, index: at + 1),
     )
     at += 2
   }
@@ -2553,17 +2710,18 @@ fn freeze_step(record, value: s64) -> s64 {
         put(address: record, offset: WALK_FAILED, value: 1)
         return 0
       }
-      list_added(record, list: WALK_HELD, first: value, second: 0, two: false)
+      list_pushed(record, list: WALK_HELD, item: value)
       return 0
     }
     if count <= 0 || depth_of(header) != 0 {
       put(address: record, offset: WALK_FAILED, value: 1)
       return 0
     }
-    if memo_found(record, from: value, absent: 0) != 0 {
+    place := memo_place(record, from: value)
+    if get(address: place, offset: 0) != 0 {
       return 0
     }
-    memo_added(record, from: value, to: value)
+    memo_put(record, place, from: value, to: value)
     put(address: record, offset: WALK_LAST, value)
     return value
   }
@@ -2576,20 +2734,26 @@ fn freeze_step(record, value: s64) -> s64 {
     put(address: record, offset: WALK_FAILED, value: 1)
     return 0
   }
-  at := memo_found(record, from: value, absent: -1)
-  if at >= 0 {
+  place := memo_place(record, from: value)
+  if get(address: place, offset: 0) != 0 {
+    at := get(address: place, offset: 1)
     reached := get(address: record, offset: WALK_REACHED)
     holders := at.wrapping_mul(3).wrapping_add(2)
-    put(
+    word_set(
       address: reached,
-      offset: holders,
-      value: get(address: reached, offset: holders).wrapping_add(1),
+      index: holders,
+      value: word_at(address: reached, index: holders).wrapping_add(1),
     )
     return 0
   }
+  memo_put(
+    record,
+    place,
+    from: value,
+    to: get(address: record, offset: WALK_BLOCKS),
+  )
   list_added(record, list: WALK_REACHED, first: value, second: count, two: true)
-  list_added(record, list: WALK_REACHED, first: 1, second: 0, two: false)
-  memo_added(record, from: value, to: get(address: record, offset: WALK_BLOCKS))
+  list_pushed(record, list: WALK_REACHED, item: 1)
   put(
     address: record,
     offset: WALK_BLOCKS,

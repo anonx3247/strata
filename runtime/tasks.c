@@ -1560,7 +1560,8 @@ static Message copy_walk_message(word record, word value, word copy, const char 
 
 // The value as a message: copied by its type's routine `copy`, or the word itself when its type is plain.
 static Message message_of(word value, word copy, const char *what) {
-  if (!copy) return (Message){.root = value};
+  // a word that is no block's address is the copy routine's answer as it is
+  if (!copy || !is_block(value)) return (Message){.root = value};
   return copy_walk_message(copy_walk_begin(0), value, copy, what);
 }
 
