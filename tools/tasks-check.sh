@@ -63,12 +63,12 @@ for part in $parts; do
         build "$name" || continue
         bad=0
         for seed in $(seq 1 "$count"); do
-          first=$(cd "$root/examples/run/$name" && STRATA_SEED=$seed STRATA_SCHEDULE=1 perl -e 'alarm 60; exec @ARGV' "$out/$name" 2>&1)
-          again=$(cd "$root/examples/run/$name" && STRATA_SEED=$seed STRATA_SCHEDULE=1 perl -e 'alarm 60; exec @ARGV' "$out/$name" 2>&1)
+          first=$(cd "$root/examples/run/$name" && STRATA_DETERMINISTIC_SCHEDULE=$seed STRATA_SCHEDULE=1 perl -e 'alarm 60; exec @ARGV' "$out/$name" 2>&1)
+          again=$(cd "$root/examples/run/$name" && STRATA_DETERMINISTIC_SCHEDULE=$seed STRATA_SCHEDULE=1 perl -e 'alarm 60; exec @ARGV' "$out/$name" 2>&1)
           if [ "$first" != "$again" ]; then echo "FAIL $name: seed $seed does not replay"; bad=1; fi
           if [ "$(echo "$first" | grep -v '^schedule: ')" != "$(cat "$root/examples/run/$name/expected.txt")" ]; then echo "FAIL $name: seed $seed gives another output"; echo "$first" | head -5; bad=1; fi
         done
-        orders=$(for seed in $(seq 1 "$count"); do (cd "$root/examples/run/$name" && STRATA_SEED=$seed STRATA_SCHEDULE=1 "$out/$name" 2>&1 | grep '^schedule: '); done | sort -u | wc -l | tr -d ' ')
+        orders=$(for seed in $(seq 1 "$count"); do (cd "$root/examples/run/$name" && STRATA_DETERMINISTIC_SCHEDULE=$seed STRATA_SCHEDULE=1 "$out/$name" 2>&1 | grep '^schedule: '); done | sort -u | wc -l | tr -d ' ')
         if [ $bad -eq 0 ]; then echo "ok    $name under $count seeds: $orders orders of tasks"; else failed=1; fi
       done ;;
     *) echo "tasks-check.sh: no part \`$part\` (c, sanitized, seeds)"; exit 2 ;;
