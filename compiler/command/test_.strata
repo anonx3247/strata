@@ -178,7 +178,7 @@ fn seed_at(_seeds: Seeds, position: usize) -> Int {
   }
 }
 
-/// Runs the test at a position of a test program; with a seed, its tasks run on one carrier in the order the seed gives (the runtime reads `STRATA_SEED`).
+/// Runs the test at a position of a test program; with a seed, its tasks run on one carrier in the order the seed gives (the runtime reads `STRATA_DETERMINISTIC_SCHEDULE`).
 fn run_test(
   program: String,
   position: usize,
@@ -188,7 +188,11 @@ fn run_test(
   match seed {
     Some(number) => process.run(
       program: "/usr/bin/env",
-      arguments: ["STRATA_SEED=" + number.text(), program, position.text()],
+      arguments: [
+        "STRATA_DETERMINISTIC_SCHEDULE=" + number.text(),
+        program,
+        position.text(),
+      ],
       input: "",
     ),
     None => process.run(program, arguments: [position.text()], input: ""),

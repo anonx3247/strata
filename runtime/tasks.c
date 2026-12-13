@@ -3041,7 +3041,7 @@ static void tasks_start(void) {
   long cores = sysconf(_SC_NPROCESSORS_ONLN);
   const char *given = getenv("STRATA_CARRIERS");
   if (given && atoi(given) > 0) cores = atoi(given);
-  const char *seed = getenv("STRATA_SEED");
+  const char *seed = getenv("STRATA_DETERMINISTIC_SCHEDULE");
   if (seed && *seed) {
     seeded = 1;
     seed_given = strtoull(seed, NULL, 10);
