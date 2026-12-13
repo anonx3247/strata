@@ -52,13 +52,14 @@ fn main(
   given := parse_options(arguments) except problem {
     return mistaken(messages: ["strata: " + problem, usage()], cap console)
   }
-  options := if ["view", "doc", "refs"].contains(given.command)
-    && given.extras.len() == 0
-    && given.values.len() == 0
-    && picks(options: given, cap terminal, cap process) {
-    picked_options(options: given, cap disk, cap process) or { return 130 }
+  placed := with_core_or_std_folder(options: given, cap disk, cap process)
+  options := if ["view", "doc", "refs"].contains(placed.command)
+    && placed.extras.len() == 0
+    && placed.values.len() == 0
+    && picks(options: placed, cap terminal, cap process) {
+    picked_options(options: placed, cap disk, cap process) or { return 130 }
   } else {
-    given
+    placed
   }
   match options.command {
     "check" => check.command(options, cap console, cap disk, cap process),
@@ -156,6 +157,32 @@ fn picked_options(
     paint: Paint { on: true },
     cap disk,
     cap process,
-  ) except { return None }
+  ) except { return options }
+  if names.len() == 0 {
+    return options
+  }
   with_picked_target(options, lines: names, cap process)
+}
+
+/// The options of a command run on a folder with no `strata.toml` named
+/// `core` or `std` (the repository's own): that folder is core's or std's.
+fn with_core_or_std_folder(
+  options: Options,
+  cap disk: Files,
+  cap process: Process,
+) -> Options {
+  if disk.exists(options.folder + "/strata.toml") {
+    return options
+  }
+  absolute := if options.folder.starts_with("/") {
+    options.folder
+  } else {
+    (process.variable("PWD") or ".") + "/" + options.folder
+  }
+  parts := absolute.split("/").filter(part -> part != "" && part != ".")
+  match parts.last() {
+    Some("core") => Options { ...options, core: options.folder },
+    Some("std") => Options { ...options, std: options.folder },
+    _ => options,
+  }
 }
