@@ -686,15 +686,6 @@ static void drop_by(word value, word release) {
   ((word (*)(word))release)(value);
 }
 
-// A block of its own with the words of another, held once.
-word strata_copy_block(word value) {
-  word *block = (word *)value;
-  size_t size = SIZE_OF(block);
-  word copy = strata_allocate((word)size);
-  memcpy((word *)copy, block, size * 8);
-  return copy;
-}
-
 // 1 when one place holds a block, so that it can be changed where it is: its count is 1, or it is a block of the
 // running arena that no second place took (10.3).
 word strata_held_once(word value) {

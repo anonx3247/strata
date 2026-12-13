@@ -1677,14 +1677,24 @@ pub fn strata_placed_freed(arena_heap: s64) -> s64 {
 /// A copy of `block`'s words, made by `strata_allocate_result`: a block a `Unique` copies to change it, when the copy builds an arena's value.
 pub fn strata_copy_block_placed(block: s64) -> s64 {
   size := block_size(block)
-  copy := strata_allocate_result(words: size)
+  words_copied(from: block, to: strata_allocate_result(words: size), size)
+}
+
+/// A copy of `block`'s words, held once, made where the running code allocates: a block a `Unique` copies to change it. Under an allocator's block the lowering calls the allocator's copier instead.
+pub fn strata_copy_block(block: s64) -> s64 {
+  size := block_size(block)
+  words_copied(from: block, to: strata_allocate(words: size), size)
+}
+
+/// `to`, with the first `size` words of `from` copied into it.
+fn words_copied(from, to, size: s64) -> s64 {
   mut at: s64 = 0
   while at < size
     invariant at >= 0 {
-    put(address: copy, offset: at, value: get(address: block, offset: at))
+    put(address: to, offset: at, value: get(address: from, offset: at))
     at += 1
   }
-  copy
+  to
 }
 
 /// The words of a block, past its header.

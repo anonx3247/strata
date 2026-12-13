@@ -8648,6 +8648,7 @@ fn allocator_requested(mut l: Lowering) {
     "strata_block_heap",
     "strata_placed_freed",
     "strata_copy_block_placed",
+    "strata_copy_block",
   ] {
     _ := core_routine(mut l, module: "pages", name, arguments: [])
   }
