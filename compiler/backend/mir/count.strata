@@ -1057,6 +1057,49 @@ fn kind_at[I](kinds: Dict[I, Kind], index: I) -> Kind {
   kinds.get(index) or Plain
 }
 
+/// A number for each index, set for one block at a time and reused across a routine's blocks: a number set before the current block reads as unset. `stamps` holds, for each index, one more than the block it was last set in.
+type BlockNumbers[I] = { block: usize, stamps: []usize, numbers: []Int }
+
+/// A table of `count` indexes, none set.
+fn block_numbers[I](count: usize) -> BlockNumbers[I] {
+  BlockNumbers {
+    block: 0,
+    stamps: filled_list(count, item: 0),
+    numbers: filled_list(count, item: 0),
+  }
+}
+
+impl[I: Indexed] BlockNumbers[I] {
+  /// The number an index was set to in the current block, else `otherwise`.
+  fn number(self, _index: I, otherwise: Int) -> Int {
+    at := _index.position()
+    if at < self.stamps.len() && self.stamps.item(at) == self.block + 1 {
+      self.numbers.item(at)
+    } else {
+      otherwise
+    }
+  }
+  /// Whether an index was set in the current block.
+  fn contains(self, _index: I) -> Bool {
+    at := _index.position()
+    at < self.stamps.len() && self.stamps.item(at) == self.block + 1
+  }
+  /// Sets an index's number for the current block, the table grown to reach it.
+  fn set(mut self, key: I, number: Int) {
+    at := key.position()
+    while self.stamps.len() <= at {
+      mut self.stamps.push(0)
+      mut self.numbers.push(0)
+    }
+    mut self.stamps.put(index: at, item: self.block + 1)
+    mut self.numbers.put(index: at, item: number)
+  }
+  /// Moves to a new block: every index reads as unset.
+  fn next_block(mut self) {
+    self.block += 1
+  }
+}
+
 /// Whether an operation's value is never the address of a counted block: a constant, a text of the program, arithmetic, an address the routine made.
 fn never_counted(_operation: Operation) -> Bool {
   match _operation {
@@ -1331,19 +1374,28 @@ fn without_copies(facts: Facts, routine: Routine) -> Routine {
   mut lent_reads: IndexDict[ValueIndex, SlotIndex] = index_dict()
   mut held_by_caller: IndexDict[SlotIndex, Operation] = index_dict()
   mut at := 0
+  mut borrowed: BlockNumbers[ValueIndex] = block_numbers(count: routine.values)
+  mut lent_results: BlockNumbers[ValueIndex] = block_numbers(
+    count: routine.values,
+  )
+  mut plain_words: BlockNumbers[ValueIndex] = block_numbers(
+    count: routine.values,
+  )
   for block in routine.blocks {
-    mut borrowed: Set[ValueIndex] = Set {}
-    mut lent_results: Set[ValueIndex] = Set {}
-    mut plain_words: Set[ValueIndex] = Set {}
+    if at > 0 {
+      mut borrowed.next_block()
+      mut lent_results.next_block()
+      mut plain_words.next_block()
+    }
     mut calls := 0
     for instruction in block.instructions {
       if is_plain_word(instruction.operation) {
-        mut plain_words.insert(instruction.defines)
+        mut plain_words.set(key: instruction.defines, number: 1)
       }
       match instruction.operation {
         CallNamed { function, arguments } => {
           if facts.results.get(function) is Some(Plain) {
-            mut lent_results.insert(instruction.defines)
+            mut lent_results.set(key: instruction.defines, number: 1)
           } else if may_give_a_place(facts, arguments, plain_words) {
             calls += 1
           }
@@ -1357,7 +1409,7 @@ fn without_copies(facts: Facts, routine: Routine) -> Routine {
         Same(value) => {
           if facts.values.contains(instruction.defines)
             && !facts.values.contains(value) {
-            mut lent_results.insert(instruction.defines)
+            mut lent_results.set(key: instruction.defines, number: 1)
           }
         },
         ReadSlot(slot) => {
@@ -1370,7 +1422,7 @@ fn without_copies(facts: Facts, routine: Routine) -> Routine {
             mut lent_reads.insert(key: instruction.defines, value: slot)
           }
           if facts.slots.contains(slot) && !facts.pinned.contains(slot) {
-            mut borrowed.insert(instruction.defines)
+            mut borrowed.set(key: instruction.defines, number: 1)
           }
         },
         WriteSlot { slot, value } => {
@@ -1476,7 +1528,7 @@ fn without_copies(facts: Facts, routine: Routine) -> Routine {
 fn may_give_a_place(
   facts: Facts,
   arguments: []ValueIndex,
-  plain_words: Set[ValueIndex],
+  plain_words: BlockNumbers[ValueIndex],
 ) -> Bool {
   for argument in arguments {
     if !plain_words.contains(argument)
@@ -1807,41 +1859,43 @@ fn counted_block(
   after: Set[SlotIndex],
   mut values: usize,
   mut made: Dict[ValueIndex, Kind],
+  mut last, reads: BlockNumbers[SlotIndex],
+  mut uses: BlockNumbers[ValueIndex],
 ) -> BasicBlock {
-  mut last: Dict[SlotIndex, Int] = Dict {}
-  mut reads: Dict[SlotIndex, Int] = Dict {}
-  mut uses: Dict[ValueIndex, Int] = Dict {}
+  mut last.next_block()
+  mut reads.next_block()
+  mut uses.next_block()
   match block.end {
     ReturnValue(value) => {
-      mut uses.insert(key: value, value: 1)
+      mut uses.set(key: value, number: 1)
     },
     Branch { condition, .. } => {
-      mut uses.insert(key: condition, value: 1)
+      mut uses.set(key: condition, number: 1)
     },
     _ => {},
   }
   mut position := 0
   for instruction in block.instructions {
     for read in values_read(instruction.operation) {
-      seen := (uses.get(read) or 0) + 1
-      mut uses.insert(key: read, value: seen)
+      seen := uses.number(read, otherwise: 0) + 1
+      mut uses.set(key: read, number: seen)
     }
     match instruction.operation {
       ReadSlot(slot) => {
         if followed(facts, slot) {
-          mut last.insert(key: slot, value: position)
-          seen := (reads.get(slot) or 0) + 1
-          mut reads.insert(key: slot, value: seen)
+          mut last.set(key: slot, number: position)
+          seen := reads.number(slot, otherwise: 0) + 1
+          mut reads.set(key: slot, number: seen)
         }
       },
       WriteSlot { slot, .. } => {
         if followed(facts, slot) {
-          mut last.insert(key: slot, value: position)
+          mut last.set(key: slot, number: position)
         }
       },
       SwapSlot { slot, .. } => {
         if followed(facts, slot) {
-          mut last.insert(key: slot, value: position)
+          mut last.set(key: slot, number: position)
         }
       },
       _ => {},
@@ -1877,8 +1931,8 @@ fn counted_block(
         if followed(facts, slot)
           && holds_now(held, slot)
           && !after.contains(slot)
-          && (last.get(slot) or -1) == position
-          && (reads.get(slot) or 0) == 1 {
+          && last.number(slot, otherwise: -1) == position
+          && reads.number(slot, otherwise: 0) == 1 {
           zero := add(mut r, gives: Word, operation: IntegerConstant(0))
           mut r.instructions.push(
             Instruction {
@@ -2030,7 +2084,7 @@ fn counted_block(
                   facts,
                   mut r,
                   value: argument,
-                  sole: (uses.get(argument) or 0) == 1,
+                  sole: uses.number(argument, otherwise: 0) == 1,
                 )
               }
               at += 1
@@ -2161,6 +2215,9 @@ fn counted_from(
   mut values := routine.values
   mut made: Dict[ValueIndex, Kind] = Dict {}
   mut blocks: []BasicBlock = list_with_room(room: direct.blocks.len())
+  mut last: BlockNumbers[SlotIndex] = block_numbers(count: routine.slots)
+  mut reads: BlockNumbers[SlotIndex] = block_numbers(count: routine.slots)
+  mut uses: BlockNumbers[ValueIndex] = block_numbers(count: routine.values)
   mut index: usize = 0
   for block in direct.blocks {
     made_block := counted_block(
@@ -2173,6 +2230,9 @@ fn counted_from(
       after: afters.item(index),
       mut values,
       mut made,
+      mut last,
+      mut reads,
+      mut uses,
     )
     if routine.uncounted.contains(index) {
       mut blocks.push(without_counts(block: made_block))
