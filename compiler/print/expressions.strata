@@ -42,6 +42,7 @@ use syntax.tree.{
   Select,
   Race,
   Arena,
+  Allocated,
   Frozen,
   It,
   Move,
@@ -1193,6 +1194,25 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
                 Some(given) => expression_size(given),
                 None => 0,
               },
+          ),
+          place: inside(place),
+          lined: true,
+        ),
+      ],
+    ),
+    Allocated { allocator, body } => Sequence(
+      [
+        expression(
+          site,
+          part: placed(written: allocator, start: part.start),
+          place: inside(place),
+        ),
+        Words(" "),
+        block_form(
+          site,
+          part: placed(
+            written: body,
+            start: part.start + expression_size(allocator),
           ),
           place: inside(place),
           lined: true,

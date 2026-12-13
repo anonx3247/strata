@@ -139,6 +139,7 @@ use syntax.written.{
   WrittenRace,
   WrittenArena,
   WrittenFrozen,
+  WrittenAllocated,
   WrittenMock,
   WrittenOld,
   WrittenRecordType,
@@ -2967,6 +2968,13 @@ fn infer_form(
       position,
       inputs,
       size,
+      body,
+      expected,
+    ),
+    WrittenAllocated { allocator, body } => allocator_block(
+      mut state,
+      position,
+      allocator,
       body,
       expected,
     ),
@@ -6402,7 +6410,14 @@ fn lock_body_checked(mut state: State, position: usize, call: Expression) {
             message: f"a `Mutex`'s `lock` body can't {what}: a task never waits, nor leaves, while it holds a lock (SPEC.md 10.8); do it before or after the `lock`",
           )
         }
-        mut state.lock_bodies.push(LockBody { position, calls })
+        mut state.lock_bodies.push(
+          LockBody {
+            position,
+            calls,
+            form: "a `Mutex`'s `lock` body",
+            section: "10.8",
+          },
+        )
       },
       _ => (),
     }
@@ -6425,6 +6440,7 @@ fn lock_body_scan(
         tree.Select { .. } => "`select`",
         tree.Race { .. } => "`race`",
         tree.Arena { .. } => "open an arena",
+        tree.Allocated { .. } => "open an allocator's block",
         Return { .. } => if inside_lambda {
           ""
         } else {
@@ -10163,6 +10179,18 @@ fn captured_by_task(mut state: State, position: usize, binding: LocalBinding) {
       message: f"a task's handle can't be captured by another task: `{binding.name}` holds a `Task`",
     )
   }
+  if top(state, declared: binding.type_) is (TypeNamed { .. })
+    && implements(
+      state,
+      declared: top(state, declared: binding.type_),
+      contract_: state.core.allocator_close.contract_,
+    ) {
+    report(
+      mut state,
+      position,
+      message: f"a task can't capture `{binding.name}`, an allocator: its memory is its task's (SPEC.md 10.3)",
+    )
+  }
   if holds_identity(state, declared: binding.type_) {
     report(
       mut state,
@@ -10517,13 +10545,15 @@ fn arena_block(
   mut binders: []usize = []
   for input in inputs {
     given := infer(mut state, written: input, expected: None)
-    if holds_cell(state, declared: given.type_) {
-      report(
+    match refused_under(state, counted: false, declared: given.type_) {
+      Some(why) => report(
         mut state,
         position: input.position,
-        message: "an arena's input can't hold an `Atomic` or a `Mutex`: an arena's blocks are not counted, so a cell's holder would never be let go of (SPEC.md 10.8)",
-      )
-    } else if holds_end_or_handle(state, declared: given.type_) {
+        message: f"an arena's input can't hold {why}",
+      ),
+      None => (),
+    }
+    if holds_end_or_handle(state, declared: given.type_) {
       report(
         mut state,
         position: input.position,
@@ -10552,7 +10582,7 @@ fn arena_block(
     None => typed.expression,
   }
   declared := expected or typed.type_
-  if holds_cell(state, declared)
+  if refused_under(state, counted: false, declared) is Some(_)
     || makes_cell(state, node: walk.ExpressionNode(value)) {
     report(
       mut state,
@@ -10593,6 +10623,125 @@ fn sent_identity(mut state: State, position: usize, receiver: Type) {
       report(mut state, position, message: message_8)
     },
     _ => (),
+  }
+}
+
+/// What a block run under an allocator can't hold (SPEC.md 10.3), as the reason, or None: under an allocator that counts nothing (an arena), an `Atomic` or a `Mutex`, whose holder would never be let go of; a counted allocator holds what a task's heap holds.
+fn refused_under(state: State, counted: Bool, declared: Type) -> String? {
+  if !counted && holds_cell(state, declared) {
+    "an `Atomic` or a `Mutex`: an arena's blocks are not counted, so a cell's holder would never be let go of (SPEC.md 10.8)"
+  } else {
+    None
+  }
+}
+
+/// `allocator { body }` (SPEC.md 10.3): the body run with each allocation made by the allocator's `allocate`. The body can't wait on another task nor jump out, nor open another allocator's block, and doesn't run inside an arena; under an allocator with no heap of its own it is sealed as an arena and gives a value that holds no block.
+fn allocator_block(
+  mut state: State,
+  position: usize,
+  allocator, body: WrittenExpression,
+  expected: Type?,
+) -> Typed {
+  if state.arenas.len() > 0 {
+    report(
+      mut state,
+      position,
+      message: "an allocator's block can't run inside an arena: an arena writes nothing outside it and counts nothing, so a counted allocator's blocks can't be made from it (SPEC.md 10.3)",
+    )
+  }
+  given := infer(mut state, written: allocator, expected: None)
+  if !implements(
+    state,
+    declared: top(state, declared: given.type_),
+    contract_: state.core.allocator_close.contract_,
+  ) {
+    message_ := f"a block runs under an allocator, a value whose type implements `Allocator`, and `{show(state, declared: given.type_)}` doesn't (SPEC.md 10.3)"
+    report(mut state, position: allocator.position, message: message_)
+  }
+  own_heap := implements(
+    state,
+    declared: top(state, declared: given.type_),
+    contract_: state.core.own_heap,
+  )
+  saved_loops := state.loops
+  state.loops = 0
+  if !own_heap {
+    mut state.arenas.push(
+      OpenArena {
+        inputs: [binding.binder for binding in state.locals],
+        scopes: state.scopes,
+        allocator: true,
+      },
+    )
+  }
+  typed := infer(mut state, written: body, expected)
+  if !own_heap {
+    state.arenas = state.arenas.take(state.arenas.len() - 1)
+  }
+  state.loops = saved_loops
+  value := match expected {
+    Some(wanted) => coerce(
+      mut state,
+      typed,
+      expected: wanted,
+      position: body.position,
+    ),
+    None => typed.expression,
+  }
+  declared := expected or typed.type_
+  if !own_heap && !plain_value(state, declared) {
+    message_ := f"the block of an allocator with no heap of its own gives a value that holds no block, a number, a `Bool` or a tuple of them: its blocks are given back when the block ends (SPEC.md 10.3); `{show(state, declared)}` may hold one"
+    report(mut state, position, message: message_)
+  }
+  mut found: []String = []
+  mut calls: []Id = []
+  lock_body_scan(
+    node: walk.ExpressionNode(value),
+    inside_lambda: false,
+    mut found,
+    mut calls,
+  )
+  for what in found {
+    report(
+      mut state,
+      position,
+      message: f"an allocator's block can't {what}: the allocator is the running one until the block ends, which nothing waits for nor skips (SPEC.md 10.3); do it before or after the block",
+    )
+  }
+  mut state.lock_bodies.push(
+    LockBody { position, calls, form: "an allocator's block", section: "10.3" },
+  )
+  match refused_under(state, counted: own_heap, declared) {
+    Some(why) => report(
+      mut state,
+      position,
+      message: f"an allocator's block can't give {why}",
+    ),
+    None => (),
+  }
+  Typed {
+    expression: make(
+      mut state,
+      position,
+      declared,
+      form: tree.Allocated { allocator: given.expression, body: value },
+    ),
+    type_: declared,
+  }
+}
+
+/// Whether a value of a type is held in words alone, with no block: a `Bool`, a machine integer or a float, or a tuple of them.
+fn plain_value(state: State, declared: Type) -> Bool {
+  match top(state, declared) {
+    TypeNamed { key, .. } => key == state.core.bool
+      || key == state.core.signed_integer
+      || key == state.core.unsigned_integer
+      || key == state.core.usize
+      || state.core.floats.contains(key),
+    TypeTuple { elements } => elements.all(
+      element -> plain_value(state, declared: element),
+    ),
+    _ => false,
   }
 }
 
@@ -10658,6 +10807,11 @@ fn record_root(expression: Expression) -> usize? {
 /// A variable changed in an arena (SPEC.md 10.3): only one bound inside it.
 fn arena_writes(mut state: State, position: usize, binding: LocalBinding) {
   if binding.arenas_around < state.arenas.len() {
+    if state.arenas.any(open -> open.allocator) {
+      message_ := f"the block of an allocator with no heap of its own changes nothing outside it: `{binding.name}` is bound outside the block; give the new value as the block's (SPEC.md 10.3)"
+      report(mut state, position, message: message_)
+      return
+    }
     report(
       mut state,
       position,
@@ -10830,7 +10984,7 @@ fn frozen_block(
   }
 }
 
-/// Whether a value of a type carries the duty to close it (SPEC.md 9.3): it holds a `Sender`, or its type implements `Resource`. A `Reply` and a `Mutex` carry none, nor does what holds a `Sender` only inside one.
+/// Whether a value of a type carries the duty to close it (SPEC.md 9.3, 10.3): it holds a `Sender`, or its type implements `Resource` or `Allocator`. A `Reply` and a `Mutex` carry none, nor does what holds a `Sender` only inside one.
 fn has_duty(state: State, declared: Type) -> Bool {
   subject := top(state, declared)
   match subject {
@@ -10852,18 +11006,29 @@ fn has_duty(state: State, declared: Type) -> Bool {
     return true
   }
   match subject {
-    TypeNamed { .. } => meets(
+    TypeNamed { .. } => implements(
       state,
-      solver: state.solver,
       declared: subject,
-      bound: world.ContractBound {
-        contract_: state.core.resource_close.contract_,
-        arguments: [],
-      },
-      depth: 0,
-    ),
+      contract_: state.core.resource_close.contract_,
+    )
+      || implements(
+        state,
+        declared: subject,
+        contract_: state.core.allocator_close.contract_,
+      ),
     _ => false,
   }
+}
+
+/// Whether a type implements a contract that takes no arguments.
+fn implements(state: State, declared: Type, contract_: Id) -> Bool {
+  meets(
+    state,
+    solver: state.solver,
+    declared,
+    bound: world.ContractBound { contract_, arguments: [] },
+    depth: 0,
+  )
 }
 
 /// SPEC.md 9.1: a lambda bound to a name that spawns into the scope around it can't leave that scope, as a handle can't. Its name is only called or given to a call; a lambda that calls it spawns into that scope too; a task can't capture it.
@@ -11296,7 +11461,8 @@ fn after_call(
 ) {
   closes := match target {
     Static { written_as, .. } => written_as
-      == Some(state.core.resource_close.method),
+      == Some(state.core.resource_close.method)
+      || written_as == Some(state.core.allocator_close.method),
     _ => false,
   }
   if closes {
@@ -11743,6 +11909,18 @@ law resource_duty_met(state: State, declared: Type)
         },
         depth: 0,
       ),
+    _ => false,
+  }
+  holds has_duty(state, declared)
+
+/// SPEC.md 10.3: a value whose type implements `Allocator` carries the duty to close it, as a `Resource` does.
+law allocator_duty_met(state: State, declared: Type)
+  requires match top(state, declared) {
+    TypeNamed { .. } => implements(
+      state,
+      declared: top(state, declared),
+      contract_: state.core.allocator_close.contract_,
+    ),
     _ => false,
   }
   holds has_duty(state, declared)

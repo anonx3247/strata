@@ -58,7 +58,7 @@ fn main(cap console: Console, cap process: Process, cap clock: Clock) {
   what := process.arguments()[0]
   count: s64 = 300000
   lookups: s64 = 1000000
-  p := pool()
+  mut p := pool()
   mut tree := Leaf
   mut kept: []String = []
   mut held: [][]s64 = []
@@ -67,7 +67,9 @@ fn main(cap console: Console, cap process: Process, cap clock: Clock) {
     seed = next(seed)
     key := seed % 1000000000
     if what == "pool" {
-      tree = p.run(body: () -> inserted(tree, key, value: i))
+      tree = p {
+        inserted(tree, key, value: i)
+      }
     } else {
       tree = inserted(tree, key, value: i)
     }
@@ -93,4 +95,6 @@ fn main(cap console: Console, cap process: Process, cap clock: Clock) {
   console.print(
     f"{what}: {spent / lookups} ns a lookup ({sum}, {kept.len()} kept)",
   )
+  tree = Leaf
+  mut p.close()
 }
