@@ -14,9 +14,9 @@ use backend.llvm.builder.{
 }
 use std.process.program_identity
 
-/// The passes every build runs (SPEC.md 14.5, no `-O` levels): locals in registers (SROA, `mem2reg`), one peephole pass (`instcombine`), and inlining of functions under a size limit. Everything else LLVM could do is left to suggestions.
+/// The passes every build runs (SPEC.md 14.5, no `-O` levels): locals in registers (SROA, `mem2reg`), one peephole pass (`instcombine`), inlining of functions under a size limit, then the inlined bodies cleaned (SROA, early CSE, `instcombine`, `simplifycfg`). Everything else LLVM could do is left to suggestions.
 fn always_on_passes() -> String {
-  "function(sroa,mem2reg,instcombine<no-verify-fixpoint>),cgscc(inline)"
+  "function(sroa,mem2reg,instcombine<no-verify-fixpoint>),cgscc(inline,function(sroa,early-cse,instcombine<no-verify-fixpoint>,simplifycfg))"
 }
 
 /// The tools a release build runs, by their versions: the LLVM the compiler is linked with, the first line of `clang --version` for LLVM's `clang` (`llvm_clang`) and the system's, and the SDK's version `xcrun` gives; "?" for one that does not answer.

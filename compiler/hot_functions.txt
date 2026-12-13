@@ -394,3 +394,14 @@ strata:syntax.walk.expression_children
 strata:syntax.walk.map_expression
 strata:syntax.walk.pattern_children
 strata:syntax.walk.size
+strata:syntax.walk.push_expression_children
+strata:syntax.walk.push_children
+strata:stored.index.plain_base
+strata:backend.llvm.builder.number
+core:collections.item<class p8u>
+core:collections.filled_list<core:numbers>
+core:collections.buffer_words
+strata:backend.mir.count.set<strata:backend.mir>
+core:collections.make_room<core:numbers<8>>
+core:collections.make_room<core:numbers<8>>$proven
+core:collections.buffer_words$proven

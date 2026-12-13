@@ -997,9 +997,14 @@ fn hot_count(functions: []Routine, hot: Set[String]) -> usize {
   count
 }
 
-/// Whether the function `name` is one of `hot`, which names functions as `stable_name` writes them.
+/// Whether the function `name` is one of `hot`, which names functions as `stable_name` writes them; a shared body (`bodies_shared`) is hot when the instance it is named after is.
 pub fn is_hot(name: String, hot: Set[String]) -> Bool {
-  hot.len() > 0 && hot.contains(stable_name(name))
+  hot.len() > 0
+    && (hot.contains(stable_name(name))
+      || name.ends_with("$shared")
+        && hot.contains(
+          stable_name(name: name.slice(from: 0, to: name.byte_len() - 7)),
+        ))
 }
 
 /// `name` without the store numbers (`#` and its digits) that tell apart definitions of one name, so a list of names outlives renumbering.

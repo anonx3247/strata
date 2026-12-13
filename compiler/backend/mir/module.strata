@@ -235,6 +235,8 @@ pub type Operation =
   | Retain(ValueIndex)
   /// One holder fewer, written by hand-managed code. Outside the balance `counts_balance` checks.
   | Release { pub value: ValueIndex, pub release: String }
+  /// One holder fewer, by the release routine at `release`: a `Drop` or `Release` of a body shared by instances that release by different routines (`bodies_shared`), after counting.
+  | DropBy { pub value: ValueIndex, pub release: ValueIndex }
 
 /// An instruction: the value it defines, that value's type, and what it does.
 pub type Instruction = {
@@ -675,6 +677,9 @@ fn instruction_fits(
       && countable(function, defined, value)
       && (takes_one_word(signatures, name: release)
         || program.aggregate_parts.contains(release)),
+    DropBy { value, release } => instruction.gives == Nothing
+      && usable(function, defined, index: value, wanted: Word)
+      && usable(function, defined, index: release, wanted: Word),
   }
 }
 
@@ -1096,6 +1101,7 @@ pub fn values_read(_operation: Operation) -> []ValueIndex {
     Drop { value, .. } => [value],
     Retain(value) => [value],
     Release { value, .. } => [value],
+    DropBy { value, release } => [value, release],
     _ => [],
   }
 }
@@ -1133,6 +1139,7 @@ pub fn reads_value(_operation: Operation, value: ValueIndex) -> Bool {
     Drop { value: read, .. } => read == value,
     Retain(read) => read == value,
     Release { value: read, .. } => read == value,
+    DropBy { value: read, release } => read == value || release == value,
     _ => false,
   }
 }
