@@ -104,6 +104,17 @@ pub fn runtime_allocate(_words: s64 where it >= 0) -> s64 {
   strata_allocate(_words)
 }
 
+extern c fn strata_allocate_grown(
+  _heap: s64,
+  _words: s64 where it >= 0,
+) -> s64 where it != 0
+  assumed ensures 0 < it < MEMORY_BOUND
+
+/// The address of a block of `words` words, not written, held once, in `heap`.
+pub fn runtime_allocate_grown(_heap: s64, _words: s64 where it >= 0) -> s64 {
+  strata_allocate_grown(_heap, _words)
+}
+
 extern c fn strata_panic(_message: s64) -> s64 where it != it
 
 /// Stops the program with a message on standard error.
