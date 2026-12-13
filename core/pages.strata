@@ -685,7 +685,7 @@ fn page_trimmed(page: s64) -> s64 {
     slot = slot.wrapping_add(stride_bytes)
   }
   system_pages := PAGE_BYTES / SYSTEM_PAGE_BYTES
-  idle := ((1 << system_pages) - 1) - busy
+  idle := (1 << system_pages) - 1 - busy
   if idle == 0 {
     return 0
   }
@@ -694,7 +694,7 @@ fn page_trimmed(page: s64) -> s64 {
   free = get(address: page, offset: PAGE_FREE)
   while free != 0 {
     next := get(address: free, offset: LINK_WORD)
-    if (system_pages_spanned(page, slot: free, stride_bytes) & idle) == 0 {
+    if system_pages_spanned(page, slot: free, stride_bytes) & idle == 0 {
       if last == 0 {
         kept = free
       } else {
@@ -708,18 +708,18 @@ fn page_trimmed(page: s64) -> s64 {
     put(address: last, offset: LINK_WORD, value: 0)
   }
   put(address: page, offset: PAGE_FREE, value: kept)
-  if (idle >> (bump.wrapping_sub(page) / SYSTEM_PAGE_BYTES)) != 0 {
+  if idle >> bump.wrapping_sub(page) / SYSTEM_PAGE_BYTES != 0 {
     put(address: page, offset: PAGE_BUMP, value: page.wrapping_add(PAGE_BYTES))
   }
   mut given: s64 = 0
   mut first: s64 = 0
   while first < system_pages
     invariant first >= 0 {
-    if ((idle >> first) & 1) == 0 {
+    if idle >> first & 1 == 0 {
       first += 1
     } else {
       mut end := first
-      while end < system_pages && ((idle >> end) & 1) != 0
+      while end < system_pages && idle >> end & 1 != 0
         invariant end >= 0 {
         end += 1
       }
@@ -727,7 +727,7 @@ fn page_trimmed(page: s64) -> s64 {
         address: page.wrapping_add(first * SYSTEM_PAGE_BYTES),
         bytes: (end - first) * SYSTEM_PAGE_BYTES,
       )
-      given = given + (end - first) * (SYSTEM_PAGE_BYTES / 8)
+      given += (end - first) * (SYSTEM_PAGE_BYTES / 8)
       first = end
     }
   }
@@ -738,8 +738,9 @@ fn page_trimmed(page: s64) -> s64 {
 /// The mask of the system pages of `page` the slot of `stride_bytes` at `slot` spans.
 fn system_pages_spanned(page, slot, stride_bytes: s64) -> s64 {
   low := slot.wrapping_sub(page) / SYSTEM_PAGE_BYTES
-  high := slot.wrapping_add(stride_bytes).wrapping_sub(page + 1) / SYSTEM_PAGE_BYTES
-  (1 << (high + 1)) - (1 << low)
+  high := slot.wrapping_add(stride_bytes).wrapping_sub(page + 1)
+    / SYSTEM_PAGE_BYTES
+  (1 << high + 1) - (1 << low)
 }
 
 /// A page taken to be used again: the system is told first when `page_trimmed` gave some of it back.

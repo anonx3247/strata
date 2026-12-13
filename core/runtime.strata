@@ -321,7 +321,8 @@ pub fn runtime_give_back_reusable(
   bytes: s64 where 0 < it < MEMORY_BOUND && it % SYSTEM_PAGE_BYTES == 0,
 ) -> Bool {
   advice_free_reusable: s64 = 7
-  madvise(address, length: bytes, advice: advice_free_reusable) & 4294967295 == 0
+  madvise(address, length: bytes, advice: advice_free_reusable) & 4294967295
+    == 0
 }
 
 /// Tells the system the `bytes` at `address`, given back by `runtime_give_back_reusable`, are used again (`madvise` with `MADV_FREE_REUSE`): they count in the program's footprint. Whether the system took the advice.
