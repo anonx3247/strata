@@ -133,16 +133,17 @@ Each layer lists what it adds, by SPEC.md section; nothing else exists yet.
 ### After L7, in order (user, 2026-12-12)
 
 1. Uniqueness inference (32% of count calls measured provably unique per caller).
-2. `Atomic[T]` and `Mutex[T]` (section 10.8).
-3. Rung 1's nine proofs in the kernel (integer induction, the `Dict` model, `return` in loops).
-4. Content-addressed caches (IDEAS #1247), then the view and edit tooling on them.
-5. Later: special allocators, then a real std.
+2. Done: `Atomic[T]` and `Mutex[T]` (section 10.8).
+3. Rung 1's proofs in the kernel: 3 of 9 done (`negated_is_negation`, `plus_adds`, `scaled_scales`); left the 6 in `verify.rung_one_laws`, which need integer induction (numeric recursion in the translation).
+4. Done: the content-addressed cache (section 4.5). Left: partial `view`, `edit` and `check` on it (IDEAS.md).
+5. Done: `Allocator`, `pool` (section 10.3). Left: a real std.
 
 ### After L7: tools
 
 Built only once L7's speed and memory work is done (user, 2026-12-09): until then code is written as text and the compiler's own commands (`check`, `build`, `run`, `test`, `verify`, profiling) are what's needed.
 
-- **The rest of section 14**: pickers, the pager and colour, `edit` in the editor, `find`, `refs`, `history`, `diff`, `tour`, `rename`, `move`, `new`, `revert`, `fix --dead`; `setup-git`, `merge-file` and conflicts as holes, `update`, the edit journal; reader settings.
+- Done: pickers, the pager and colour, `find`, `refs`, `doc`, `repl`, `rename`, `setup-git`, `merge-file`.
+- **The rest of section 14**: `edit` in the editor, `history`, `diff`, `tour`, `rename`, `move`, `new`, `revert`, `fix --dead`; conflicts as holes, `update`, the edit journal; reader settings.
 - Threading a value up the call graph, and its reverse through `fix --dead`; semantic versioning from interfaces and contracts; memory docs and `run --memory` with its advice; an LSP.
 - The Rust, Python and TypeScript importers (section 11.3).
 
