@@ -26,8 +26,24 @@ let PAGE_WORDS: s64 = 8192
 /// The bytes the region reserves: address space only, the system gives memory on first touch.
 let REGION_BYTES: s64 = 68719476736
 
-/// The words before a block: its header (size and marks), then its count.
-let HEADER_WORDS: s64 = 2
+/// The words before a block: its header word (its count in the high 32 bits; its size, depth and marks in the low 32), and before it, for a block of `SIZE_ESCAPE` words or more, its size word (`size_word`).
+let HEADER_WORDS: s64 = 1
+
+/// The word of a small slot that links the next free one: the block's first.
+let LINK_WORD: s64 = 1
+
+/// The bits of a header that hold a block's size, and the size field of a block whose size is in its size word.
+let SIZE_FIELD: s64 = 65535
+
+let SIZE_ESCAPE: s64 = 65535
+
+/// The smallest size held in a size word: the field's values from it up are the escape and the C runtime's forwarding mark.
+let ESCAPED_SIZE: s64 = 65534
+
+/// A count of 1, and the low half of a header (size, depth and marks).
+let ONE_COUNT: s64 = 4294967296
+
+let LOW_HALF: s64 = 4294967295
 
 /// The largest slot of a small block, header included, in words.
 let SMALL_LIMIT_WORDS: s64 = 2048
@@ -184,7 +200,7 @@ let REGION_CELLS_LIVE: s64 = 6
 /// The key of the threads' slot that holds the running heap (the C runtime's `strata_heap_key`), written by the C runtime at the start.
 pub let REGION_HEAP_KEY: s64 = 7
 
-/// The class of a small block of `total` words (header included) at `REGION_CLASSES + total`, for `total` from 3 to `SMALL_LIMIT_WORDS`: `class_of`, read instead of computed at each allocation.
+/// The class of a small block of `total` words (header included) at `REGION_CLASSES + total`, for `total` from 2 (a slot of 3) to `SMALL_LIMIT_WORDS`: `class_of`, read instead of computed at each allocation.
 let REGION_CLASSES: s64 = 256
 
 /// The shared pools: the one of `n` pages at `REGION_POOL + n` (1 to `RUN_LIMIT_PAGES`), each a tagged address (`pool_push`).
@@ -196,17 +212,55 @@ pub let POISON_FREED: s64 = 1
 /// A flag of the region: allocations are tallied (`HEAP_ALLOCATED`, `HEAP_PEAK_WORDS`), for the C runtime's reports.
 pub let TALLIED: s64 = 2
 
-let FREED_COUNT: s64 = -2
+let FREED_COUNT: s64 = -8589934592
 
 let POISON: s64 = -2401053088876216608
 
-/// The count of a block never counted (an arena's).
-let NEVER_COUNTED: s64 = -1
+/// The count of a block never counted (an arena's), -1 in the header's high half.
+let NEVER_COUNTED: s64 = -4294967296
 
-/// The bits of a header that hold a block's size, and where its arena depth starts.
-let SIZE_MASK: s64 = 1099511627775
+/// Where a header's arena depth starts.
+let DEPTH_SHIFT: s64 = 16
 
-let DEPTH_SHIFT: s64 = 48
+/// The size word of a block of `size` words, `SIZE_ESCAPE` in its low 16 bits as in the header after it.
+fn size_word(size: s64) -> s64 {
+  size << 16 | SIZE_ESCAPE
+}
+
+/// The header words of the slot at `slot`, whose first word is its header or its size word.
+fn slot_header_words(slot: s64) -> s64 where 1 <= it <= 2 {
+  if get(address: slot, offset: 0) & SIZE_FIELD == SIZE_ESCAPE {
+    2
+  } else {
+    1
+  }
+}
+
+/// The words of the slot at `slot`, its header words included.
+fn slot_total(slot: s64) -> s64 {
+  first := get(address: slot, offset: 0)
+  if first & SIZE_FIELD == SIZE_ESCAPE {
+    (first >> 16).wrapping_add(2)
+  } else {
+    (first & SIZE_FIELD).wrapping_add(1)
+  }
+}
+
+/// The address of `block`'s slot.
+fn slot_of_block(block: s64) -> s64 {
+  if get(address: block.wrapping_sub(8), offset: 0) & SIZE_FIELD
+    == SIZE_ESCAPE {
+    block.wrapping_sub(16)
+  } else {
+    block.wrapping_sub(8)
+  }
+}
+
+/// The size in words of `block`.
+fn block_size(block: s64) -> s64 {
+  slot := slot_of_block(block)
+  slot_total(slot).wrapping_sub(block.wrapping_sub(slot) / 8)
+}
 
 fn get(address: s64, offset: s64 where it >= 0) -> s64 {
   runtime_load(address, offset)
@@ -388,6 +442,7 @@ pub fn pages_start(
     value: mapped + REGION_BYTES + PAGE_BYTES,
   )
   put(address: region, offset: REGION_FLAGS, value: flags)
+  put(address: region, offset: REGION_CLASSES + 2, value: class_of(total: 3))
   mut total: s64 = 3
   while total <= SMALL_LIMIT_WORDS
     invariant total >= 3 {
@@ -629,7 +684,13 @@ pub fn allocate_in(
   } else {
     words
   }
-  total := size + HEADER_WORDS
+  escaped := size >= ESCAPED_SIZE
+  header_words := if escaped {
+    2
+  } else {
+    HEADER_WORDS
+  }
+  total := size + header_words
   limit := get(address: heap, offset: HEAP_LIMIT_WORDS)
   if limit != 0 {
     taken := get(address: heap, offset: HEAP_TAKEN_WORDS).wrapping_add(total)
@@ -646,16 +707,21 @@ pub fn allocate_in(
     run_slot(heap, total)
   }
   depth := get(address: heap, offset: HEAP_DEPTH)
-  put(address: slot, offset: 0, value: size | depth << DEPTH_SHIFT)
-  put(
-    address: slot,
-    offset: 1,
-    value: if depth > 0 {
-      NEVER_COUNTED
-    } else {
-      1
-    },
-  )
+  count := if depth > 0 {
+    NEVER_COUNTED
+  } else {
+    ONE_COUNT
+  }
+  if escaped {
+    put(address: slot, offset: 0, value: size_word(size))
+    put(
+      address: slot,
+      offset: 1,
+      value: SIZE_ESCAPE | depth << DEPTH_SHIFT | count,
+    )
+  } else {
+    put(address: slot, offset: 0, value: size | depth << DEPTH_SHIFT | count)
+  }
   put(
     address: heap,
     offset: HEAP_LIVE_BLOCKS,
@@ -680,12 +746,12 @@ pub fn allocate_in(
       poison_filled(slot, total)
     }
   }
-  slot.wrapping_add(HEADER_WORDS * 8)
+  slot.wrapping_add(header_words * 8)
 }
 
 /// Writes `POISON` in the words of a new slot of `total` words after its header, so that a word read before it is stored shows.
 fn poison_filled(slot, total: s64) {
-  mut at := HEADER_WORDS
+  mut at := slot_header_words(slot)
   while at < total
     invariant at >= 0 {
     put(address: slot, offset: at, value: POISON)
@@ -694,7 +760,7 @@ fn poison_filled(slot, total: s64) {
 }
 
 /// A slot of the class of `total` words: from the first page of the class, its free list then its never used slots; else `slot_refilled`.
-fn small_slot(heap: s64, total: s64 where 3 <= it <= SMALL_LIMIT_WORDS) -> s64 {
+fn small_slot(heap: s64, total: s64 where 2 <= it <= SMALL_LIMIT_WORDS) -> s64 {
   class := get(
     address: get(address: heap, offset: HEAP_REGION),
     offset: REGION_CLASSES + total,
@@ -707,7 +773,7 @@ fn small_slot(heap: s64, total: s64 where 3 <= it <= SMALL_LIMIT_WORDS) -> s64 {
       put(
         address: page,
         offset: PAGE_FREE,
-        value: get(address: free, offset: HEADER_WORDS),
+        value: get(address: free, offset: LINK_WORD),
       )
       put(
         address: page,
@@ -749,7 +815,7 @@ fn slot_refilled(heap: s64, class: s64 where 3 <= it < CLASS_COUNT) -> s64 {
       put(
         address: page,
         offset: PAGE_FREE,
-        value: get(address: free, offset: HEADER_WORDS),
+        value: get(address: free, offset: LINK_WORD),
       )
       put(
         address: page,
@@ -792,7 +858,7 @@ fn slot_refilled(heap: s64, class: s64 where 3 <= it < CLASS_COUNT) -> s64 {
 /// A slot of `total` words bumped in the heap's packed page; when it has no room, a new one, the old one given back if none of its blocks is live.
 fn packed_slot(
   heap: s64,
-  total: s64 where 3 <= it <= SMALL_LIMIT_WORDS,
+  total: s64 where 2 <= it <= SMALL_LIMIT_WORDS,
 ) -> s64 {
   mut page := get(address: heap, offset: HEAP_PACKED)
   if page == 0
@@ -925,7 +991,13 @@ pub fn free_from(
   running: s64, // ---- freeing ----
   block: s64 where it > 16,
 ) {
-  slot := block.wrapping_sub(HEADER_WORDS * 8)
+  header := get(address: block.wrapping_sub(8), offset: 0)
+  escaped := header & SIZE_FIELD == SIZE_ESCAPE
+  slot := if escaped {
+    block.wrapping_sub(16)
+  } else {
+    block.wrapping_sub(8)
+  }
   page := page_of(block)
   owner := get(address: page, offset: PAGE_OWNER)
   if get(address: owner, offset: HEAP_FAMILY)
@@ -933,9 +1005,11 @@ pub fn free_from(
     remote_push(page, slot)
     return
   }
-  total := (get(address: slot, offset: 0) & SIZE_MASK).wrapping_add(
-    HEADER_WORDS,
-  )
+  total := if escaped {
+    (get(address: slot, offset: 0) >> 16).wrapping_add(2)
+  } else {
+    (header & SIZE_FIELD).wrapping_add(1)
+  }
   put(
     address: owner,
     offset: HEAP_LIVE_BLOCKS,
@@ -972,9 +1046,14 @@ pub fn free_from(
 
 /// A freed slot of `total` words kept, never used again: its count `FREED_COUNT`, its words `POISON`.
 fn poisoned(slot, total: s64) {
-  put(address: slot, offset: 1, value: FREED_COUNT)
-  put(address: slot, offset: HEADER_WORDS, value: 0)
-  mut at := HEADER_WORDS + 1
+  header_at := slot_header_words(slot) - 1
+  put(
+    address: slot,
+    offset: header_at,
+    value: get(address: slot, offset: header_at) & LOW_HALF | FREED_COUNT,
+  )
+  put(address: slot, offset: header_at + 1, value: 0)
+  mut at := header_at + 2
   while at < total
     invariant at >= 0 {
     put(address: slot, offset: at, value: POISON)
@@ -995,7 +1074,7 @@ fn run_pages(run: s64) -> s64 {
 fn slot_freed(heap, page, slot: s64) {
   put(
     address: slot,
-    offset: HEADER_WORDS,
+    offset: LINK_WORD,
     value: get(address: page, offset: PAGE_FREE),
   )
   put(address: page, offset: PAGE_FREE, value: slot)
@@ -1068,7 +1147,7 @@ fn remote_push(page, slot: s64) {
   mut done := false
   while !done {
     before := runtime_atomic_load(address: page, offset: PAGE_REMOTE)
-    put(address: slot, offset: HEADER_WORDS, value: before)
+    put(address: slot, offset: LINK_WORD, value: before)
     done = runtime_atomic_compare_exchange(
       address: page,
       offset: PAGE_REMOTE,
@@ -1083,10 +1162,8 @@ fn remote_push(page, slot: s64) {
 fn remote_taken(heap, page, first: s64) {
   mut slot := first
   while slot != 0 {
-    next := get(address: slot, offset: HEADER_WORDS)
-    total := (get(address: slot, offset: 0) & SIZE_MASK).wrapping_add(
-      HEADER_WORDS,
-    )
+    next := get(address: slot, offset: LINK_WORD)
+    total := slot_total(slot)
     put(
       address: heap,
       offset: HEAP_LIVE_BLOCKS,
@@ -1099,7 +1176,7 @@ fn remote_taken(heap, page, first: s64) {
     )
     put(
       address: slot,
-      offset: HEADER_WORDS,
+      offset: LINK_WORD,
       value: get(address: page, offset: PAGE_FREE),
     )
     put(address: page, offset: PAGE_FREE, value: slot)
@@ -1153,12 +1230,12 @@ pub fn strata_allocate(words: s64) -> s64 {
   allocate_in(heap, words, packed: false)
 }
 
-/// The words to ask an allocator with no heap of its own for, to make a block of `words` words: the block's, its header's, and a link to the block made before it.
+/// The words to ask an allocator with no heap of its own for, to make a block of `words` words: the block's, two for its header (with the size word of an escaped size), and a link to the block made before it.
 pub fn foreign_words(words: s64 where it >= 0) -> s64 {
   if words < 1 {
-    2 + HEADER_WORDS
+    4
   } else {
-    words + 1 + HEADER_WORDS
+    words + 3
   }
 }
 
@@ -1176,14 +1253,19 @@ pub fn foreign_block(raw: s64 where it != 0, words: s64 where it >= 0) -> s64 {
     value: get(address: heap, offset: HEAP_UNDER_MADE),
   )
   put(address: heap, offset: HEAP_UNDER_MADE, value: raw)
-  put(address: raw, offset: 1, value: size)
-  put(address: raw, offset: 2, value: NEVER_COUNTED)
-  raw.wrapping_add((1 + HEADER_WORDS) * 8)
+  if size >= ESCAPED_SIZE {
+    put(address: raw, offset: 1, value: size_word(size))
+    put(address: raw, offset: 2, value: SIZE_ESCAPE | NEVER_COUNTED)
+  } else {
+    put(address: raw, offset: 1, value: 0)
+    put(address: raw, offset: 2, value: size | NEVER_COUNTED)
+  }
+  raw.wrapping_add(24)
 }
 
 /// The heap what grows `block` in place is made in (SPEC.md 10.1, sticky growth): the heap that owns `block` when it is a block held once, counted plainly, of one of the running task's heaps other than the running one (a pool's); else 0, for the running heap.
 pub fn growth_heap(block: s64) -> s64 {
-  if block > 16 && get(address: block.wrapping_sub(8), offset: 0) == 1 {
+  if block > 16 && get(address: block.wrapping_sub(8), offset: 0) >> 32 == 1 {
     owner := get(address: page_of(block), offset: PAGE_OWNER)
     running := running_heap()
     if owner != running
@@ -1316,11 +1398,12 @@ pub fn strata_allocate_result(words: s64) -> s64 {
   }
   outer := get(address: placed, offset: PLACED_OUTER)
   block := allocate_in(heap: outer, words, packed: false)
-  put(address: block - 8, offset: 0, value: NEVER_COUNTED)
   put(
-    address: block - 16,
+    address: block - 8,
     offset: 0,
-    value: get(address: block - 16, offset: 0) | PLACED_BIT,
+    value: get(address: block - 8, offset: 0) & LOW_HALF
+      | NEVER_COUNTED
+      | PLACED_BIT,
   )
   mut count := get(address: placed, offset: PLACED_COUNT)
   if count == get(address: placed, offset: PLACED_CAPACITY) {
@@ -1343,10 +1426,10 @@ let PLACED_ENTRIES: s64 = 3
 /// The largest block placed: a larger one is a run mapped on its own, outside the region, which the arena's end does not tell from a static block.
 let PLACED_LIMIT_WORDS: s64 = RUN_LIMIT_PAGES * PAGE_WORDS -
   PAGE_DESCRIPTOR_WORDS -
-  HEADER_WORDS
+  2
 
-/// The header bit of a placed block: never counted, at depth 0, yet the arena's own to change until its end counts it (beside `HELD_TWICE`, bit 56).
-pub let PLACED_BIT: s64 = 144115188075855872
+/// The header bit of a placed block: never counted, at depth 0, yet the arena's own to change until its end counts it (beside `HELD_TWICE`, bit 24).
+pub let PLACED_BIT: s64 = 33554432
 
 /// The room of an arena's first placed list.
 let PLACED_FIRST_CAPACITY: s64 = 16
@@ -1415,7 +1498,7 @@ pub fn strata_placed_freed(arena_heap: s64) -> s64 {
   while at < count
     invariant at >= 0 {
     block := get(address: placed, offset: PLACED_ENTRIES + at)
-    if block > 16 && get(address: block - 8, offset: 0) == NEVER_COUNTED {
+    if block > 16 && get(address: block - 8, offset: 0) >> 32 == -1 {
       free_from(running: outer, block)
     }
     at += 1
@@ -1425,7 +1508,7 @@ pub fn strata_placed_freed(arena_heap: s64) -> s64 {
 
 /// A copy of `block`'s words, made by `strata_allocate_result`: a block a `Unique` copies to change it, when the copy builds an arena's value.
 pub fn strata_copy_block_placed(block: s64) -> s64 {
-  size := get(address: block - 16, offset: 0) & SIZE_MASK
+  size := block_size(block)
   copy := strata_allocate_result(words: size)
   mut at: s64 = 0
   while at < size
@@ -1438,7 +1521,7 @@ pub fn strata_copy_block_placed(block: s64) -> s64 {
 
 /// The words of a block, past its header.
 pub fn block_words(block: s64 where it > 16) -> s64 {
-  get(address: block - 16, offset: 0) & SIZE_MASK
+  block_size(block)
 }
 
 /// The heap whose page holds `block`.
