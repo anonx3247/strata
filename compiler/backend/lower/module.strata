@@ -715,7 +715,7 @@ fn released_type(l: Lowering, release: String) -> Expression? {
   }
 }
 
-/// The kind of a sum's values: plain when every member is an atom; a sum whose `Some` is held as its payload's pointer is released as the payload is.
+/// The kind of a sum's values: plain when every member is an atom; a sum whose `Some` is held as its payload's pointer is released as the payload is. A sum that lists an option among more members holds its `Some` in a block: the payload is noted in `confused`.
 fn sum_kind(mut l: Lowering, type_: Expression) -> Kind {
   mut shapes: []MemberShape = []
   member_shapes(l, type_, found: mut shapes)
@@ -725,11 +725,19 @@ fn sum_kind(mut l: Lowering, type_: Expression) -> Kind {
       None => {},
     }
     for field in shape.fields {
-      note_several_words(mut l, type_: field.declared, depth: 0)
+      note_held_in_block(mut l, type_: field.declared, depth: 0)
     }
     match shape.payload {
-      Some(payload) => note_several_words(mut l, type_: payload, depth: 0),
+      Some(payload) => note_held_in_block(mut l, type_: payload, depth: 0),
       None => {},
+    }
+    if shape.held is InPair && shapes.len() > 2 {
+      mut l.confused.insert(
+        type_key(
+          without_names(index: l.index, type_: shape.payload or unknown_type()),
+          table: l.index.table,
+        ),
+      )
     }
   }
   match pointer_member(mut l, shapes) {
@@ -751,6 +759,7 @@ fn in_block(shape: MemberShape) -> Bool {
   shape.payload is Some
     && (shape.held is InBlock
       || shape.held is InWideBlock
+      || shape.held is InAggregateBlock
       || shape.held is AsPointer)
 }
 
@@ -1286,6 +1295,54 @@ fn own_size_kind(l: Lowering, type_: Expression) -> IntegerKind? {
   kind
 }
 
+/// The slots of a tuple's elements, from the block's word 1 on: each in whole words, as many as its machine type takes.
+fn element_slots(l: Lowering, elements: []Expression) -> []FieldSlot
+  ensures it.len() == elements.len() {
+  mut slots: []FieldSlot = []
+  mut next_word: usize = 1
+  for element in elements {
+    held := machine_type(l, type_: element)
+    words := words_held(held)
+    mut slots.push(
+      FieldSlot {
+        word: next_word,
+        bit: 0,
+        width: 64 * words,
+        signed: false,
+        aggregate: is_aggregate(held),
+      },
+    )
+    next_word += words
+  }
+  slots
+}
+
+/// How a tuple of at most one element holds it in its block: as a wrapper does, in as many words as it takes.
+fn lone_element_wrapper(l: Lowering, elements: []Expression) -> Wrapper {
+  match element_slots(l, elements).get(0) {
+    Some(slot) => if slot.aggregate {
+      InAggregateBlock { words: slot.width / 64 }
+    } else if slot.width > 64 {
+      InWideBlock
+    } else {
+      InBlock
+    },
+    None => InBlock,
+  }
+}
+
+/// The slot of the element at `position` of the tuple `tuple`.
+fn element_slot(l: Lowering, tuple: Expression, position: usize) -> FieldSlot {
+  elements := match without_names(
+    index: l.index,
+    type_: concrete(l, type_: tuple.type_),
+  ).form {
+    TupleType { elements } => elements,
+    _ => [],
+  }
+  element_slots(l, elements).get(position) or whole_slot(position + 1)
+}
+
 /// The slots of a record's fields, by their types in the order the record declares them.
 fn record_slots(l: Lowering, types: []Expression) -> []FieldSlot {
   mut kinds: []IntegerKind? = []
@@ -1588,6 +1645,8 @@ type Wrapper =
   | InBlock
   /// In a block: the tag, then a wide integer in two words.
   | InWideBlock
+  /// In a block: the tag, then a value held in place in `words` words, as an option held in place (`pair_option`).
+  | InAggregateBlock { words: usize }
   /// In the word itself, with the tag: no block is allocated. `signed` says how the 32 bits read back.
   | InWord { signed: Bool }
   /// As the payload itself, a pointer to its block: `Some` of a type whose values are always blocks. `None`, an atom, is below the tag limit, where no block is.
@@ -1605,6 +1664,14 @@ fn wrapper_of(l: Lowering, member: Id, payload: Expression) -> Wrapper {
     )
     && pair_payload(l, payload) {
     return InPair
+  }
+  if held is InBlock {
+    match machine_type(l, type_: payload) {
+      Aggregate { words } => {
+        return InAggregateBlock { words }
+      },
+      _ => {},
+    }
   }
   held
 }
@@ -1790,6 +1857,10 @@ fn held_words(
       return 0
     }
     plain := without_names(index: l.index, type_: field.declared)
+    if pair_field(l, type_: plain, depth) {
+      mut kinds.push(Some(IntegerKind { width: 128, signed: 0 }))
+      continue
+    }
     nested := held_words(l, type_: plain, depth: depth + 1)
     if nested >= 2 {
       mut kinds.push(Some(IntegerKind { width: 64 * nested, signed: 0 }))
@@ -1811,6 +1882,44 @@ fn held_words(
     return 0
   }
   words
+}
+
+/// `pair_option` for a field of a record `held_words` looks into at `depth`: each record it looks into is looked into one deeper, so that a record holding an option of itself ends.
+fn pair_field(l: Lowering, type_: Expression, depth: usize) -> Bool {
+  if depth >= inline_depth() {
+    return false
+  }
+  plain_option := without_names(
+    index: l.index,
+    type_: concrete(l, type_: type_),
+  )
+  key := head_key(plain_option) or { return false }
+  if !in_core_module(index: l.index, key, module: "types") {
+    return false
+  }
+  name := name_of(index: l.index, key)
+  if name != "Option" && name != "Some" {
+    return false
+  }
+  payload := type_arguments(plain_option).get(0) or { return false }
+  plain := without_names(index: l.index, type_: concrete(l, type_: payload))
+  if !plain_scalar(l, type_: plain, depth)
+    || atoms_only(l, type_: plain)
+    || counted_held(l, type_: plain, depth) > 0
+    || l.boxed.contains(type_key(plain, table: l.index.table)) {
+    return false
+  }
+  words := held_words(l, type_: plain, depth: depth + 1)
+  if words >= 2 {
+    return false
+  }
+  if words == 1 {
+    return true
+  }
+  some := core_key(index: l.index, module: "types", name: "Some") or {
+    return false
+  }
+  word_wrapper_of(l, member: some, payload) is InBlock
 }
 
 /// Fills the tables lowering reads for the whole program before its waves: `held_words` of each type definition written bare at each depth, deepest first so that each depth reads the one below it, and the layouts of each top-level definition with functions.
@@ -2328,20 +2437,51 @@ fn note_held_in_types(mut l: Lowering, type_: Expression) {
   note_parts(mut l, type_: concrete_type, depth: 0)
 }
 
-/// `note_several_words` for each part of a type, but an option held in place as a pair by a list, a dict or a set (as an item, `list_item`) or by a function (as a parameter or its result, in two words), whose own parts alone are looked into.
+/// `note_several_words` for each part of a type, but an option held in place as a pair by a list, a dict, a set or their buffer (as an item, `list_item`), by a function (as a parameter or its result, in two words), or in the block of a tuple or of a sum's member (`element_slots`, `InAggregateBlock`), whose own parts alone are looked into.
 fn note_parts(mut l: Lowering, type_: Expression, depth: usize) {
   items_in_place := type_.form is FunctionType { .. }
-    || ["List", "Dict", "Set"].any(
+    || ["List", "Dict", "Set", "Buffer"].any(
       name -> is_core(l, type_, module: "collections", name),
     )
+    || holds_parts_in_blocks(l, type_)
   for part in type_parts(type_) {
-    if items_in_place && pair_option(l, type_: part) is Some(_) {
-      if depth < inline_depth() {
-        note_parts(mut l, type_: part, depth: depth + 1)
-      }
+    if items_in_place {
+      note_held_in_block(mut l, type_: part, depth)
     } else {
       note_several_words(mut l, type_: part, depth)
     }
+  }
+}
+
+/// Whether a type holds its parts in its own blocks, each in as many words as it takes: a tuple, `Option` or `Result`, whose arguments are their members' payloads, or a sum's member such as `Some[T]`. A sum that lists an option among its members holds that option's `Some` as a member of its own, in a block (`note_tagged`).
+fn holds_parts_in_blocks(l: Lowering, type_: Expression) -> Bool {
+  match type_.form {
+    TupleType { .. } => {
+      return true
+    },
+    _ => {},
+  }
+  match head_key(type_) {
+    Some(key) => match entry_of(index: l.index, key) {
+      Some(TypeEntry { .. }) => {
+        in_core_module(index: l.index, key, module: "types")
+          && ["Option", "Result"].contains(name_of(index: l.index, key))
+      },
+      Some(MemberEntry { .. }) | Some(AtomEntry { .. }) => true,
+      _ => false,
+    },
+    None => false,
+  }
+}
+
+/// `note_several_words` for a type a block holds in place: an option held in place as a pair is not noted, and its own parts alone are looked into.
+fn note_held_in_block(mut l: Lowering, type_: Expression, depth: usize) {
+  if pair_option(l, type_) is Some(_) {
+    if depth < inline_depth() {
+      note_parts(mut l, type_, depth: depth + 1)
+    }
+  } else {
+    note_several_words(mut l, type_, depth)
   }
 }
 
@@ -2531,6 +2671,7 @@ fn wrap(
     },
     InBlock => make_block(mut l, mut f, tag, values: [value]),
     InWideBlock => make_block(mut l, mut f, tag, values: [value]),
+    InAggregateBlock { .. } => make_block(mut l, mut f, tag, values: [value]),
     InWord { .. } => {
       high := constant(b: mut f.builder, value: 32)
       raised := word(
@@ -2578,6 +2719,11 @@ fn unwrap(mut f: Frame, whole: ValueIndex, held: Wrapper) -> ValueIndex {
     InWideBlock => emit(
       b: mut f.builder,
       gives: Wide,
+      operation: Load { address: whole, offset: 1 },
+    ),
+    InAggregateBlock { words } => emit(
+      b: mut f.builder,
+      gives: Aggregate { words },
       operation: Load { address: whole, offset: 1 },
     ),
     InWord { signed } => {
@@ -3719,10 +3865,17 @@ fn hash_payload(
       }
     },
     TupleType { elements } => {
-      mut offset: usize = 1
+      slots := element_slots(l, elements)
+      mut position: usize = 0
       for element in elements {
-        hash_part(mut l, mut f, total, type_: element, slot: whole_slot(offset))
-        offset += 1
+        hash_part(
+          mut l,
+          mut f,
+          total,
+          type_: element,
+          slot: slots.get(position) or whole_slot(position + 1),
+        )
+        position += 1
       }
     },
     _ => {
@@ -4320,9 +4473,10 @@ fn add_payload_text(
     },
     TupleType { elements } => {
       add_literal(mut l, mut f, total, text: "(")
-      mut offset: usize = 1
+      slots := element_slots(l, elements)
+      mut position: usize = 0
       for element in elements {
-        if offset > 1 {
+        if position > 0 {
           add_literal(mut l, mut f, total, text: ", ")
         }
         add_part_text(
@@ -4330,10 +4484,10 @@ fn add_payload_text(
           mut f,
           total,
           type_: element,
-          slot: whole_slot(offset),
+          slot: slots.get(position) or whole_slot(position + 1),
           debug,
         )
-        offset += 1
+        position += 1
       }
       add_literal(mut l, mut f, total, text: ")")
     },
@@ -5229,9 +5383,10 @@ fn read_place(mut l: Lowering, mut f: Frame, place: Expression) -> ValueIndex {
     },
     TupleElement { tuple, index } => {
       base := read_place(mut l, mut f, place: tuple)
-      word(
-        b: mut f.builder,
-        operation: Load { address: base, offset: index + 1 },
+      load_slot(
+        mut f,
+        address: base,
+        slot: element_slot(l, tuple, position: index),
       )
     },
     _ => {
@@ -5389,7 +5544,14 @@ fn place_word(mut l: Lowering, mut f: Frame, place: Expression) -> PlaceWord {
       mut f,
       place: tuple,
     ) {
-      Some(block) => AtAddress { address: block, offset: index + 1 },
+      Some(block) => {
+        slot := element_slot(l, tuple, position: index)
+        if slot.aggregate || slot.width > 64 {
+          NoPlace
+        } else {
+          AtAddress { address: block, offset: slot.word }
+        }
+      },
       None => NoPlace,
     },
     _ => {
@@ -6690,9 +6852,10 @@ fn lower_form(
     },
     TupleElement { tuple, index } => {
       base := lower_expression(mut l, mut f, expression: tuple)
-      word(
-        b: mut f.builder,
-        operation: Load { address: base, offset: index + 1 },
+      load_slot(
+        mut f,
+        address: base,
+        slot: element_slot(l, tuple, position: index),
       )
     },
     Block { statements, result } => {
@@ -7416,7 +7579,7 @@ fn lower_lambda(
   lower_closure(mut l, mut f, parameters, body, wrapped: None)
 }
 
-/// `lower_lambda`, for a task's body too: with `wrapped`, the type `Result[T, Panic]` of a supervised task's value, the routine gives `Ok` of the body's value (SPEC.md 9.2). The block is the routine's address, the release routine and the copy routine of what it captured, then the captured values. `outside` is for a task's body: how many of the routine's pattern-bound variables were bound before the task's scope began (None: not a task's body); a capture bound before it, a parameter included, is one the scope may share with the task (SPEC.md 10.5).
+/// `lower_lambda`, for a task's body too: with `wrapped`, the type `Result[T, Panic]` of a supervised task's value, the routine gives `Ok` of the body's value (SPEC.md 9.2). The block is the routine's address, the release routine and the copy routine of what it captured, then the captured values, each in as many words as it takes. `outside` is for a task's body: how many of the routine's pattern-bound variables were bound before the task's scope began (None: not a task's body); a capture bound before it, a parameter included, is one the scope may share with the task (SPEC.md 10.5).
 fn lower_closure(
   mut l: Lowering,
   mut f: Frame,
@@ -7454,12 +7617,24 @@ fn lower_closure(
       },
       Plain => {},
     }
+    held := match f.variables.get(binder) {
+      Some(SlotVariable { slot }) => f.builder.slot_types.get(slot) or Word,
+      _ => Word,
+    }
     mut kinds.push(kind)
     mut shared.push(match outside {
       Some(mark) => bound_before(f, binder, mark),
       None => false,
     })
-    value := word(b: mut inner.builder, operation: Load { address: 0, offset })
+    for _ in 1..words_held(held) {
+      mut kinds.push(Plain)
+      mut shared.push(false)
+    }
+    value := emit(
+      b: mut inner.builder,
+      gives: held,
+      operation: Load { address: 0, offset },
+    )
     set_kind(b: mut inner.builder, value, kind)
     slot := kept(f: mut inner, value)
     mut inner.variables.insert(key: binder, value: SlotVariable { slot })
@@ -7473,7 +7648,7 @@ fn lower_closure(
       },
       None => {},
     }
-    offset += 1
+    offset += words_held(held)
   }
   if f.it_slot is Some(_) {
     mut kinds.push(f.it_kind)
@@ -8401,17 +8576,19 @@ fn await_value(
     TupleType { elements } => {
       whole := kept(mut f, value)
       mut slots: []SlotIndex = []
-      mut offset: usize = 1
+      places := element_slots(l, elements)
+      mut position: usize = 0
       for element in elements {
         tuple := read_slot(mut f, slot: whole)
-        part := word(
-          b: mut f.builder,
-          operation: Load { address: tuple, offset },
+        part := load_slot(
+          mut f,
+          address: tuple,
+          slot: places.get(position) or whole_slot(position + 1),
         )
         part_type := without_names(index: l.index, type_: element)
         got := await_value(mut l, mut f, type_: part_type, value: part)
         mut slots.push(kept(mut f, value: got))
-        offset += 1
+        position += 1
       }
       mut values: []ValueIndex = []
       for slot in slots {
@@ -9035,11 +9212,13 @@ fn build_construct(
       _ => {
         whole := lower_expression(mut l, mut f, expression: value)
         mut values: []ValueIndex = []
+        slots := element_slots(l, elements)
         mut position: usize = 0
         for element in elements {
-          loaded := word(
-            b: mut f.builder,
-            operation: Load { address: whole, offset: position + 1 },
+          loaded := load_slot(
+            mut f,
+            address: whole,
+            slot: slots.get(position) or whole_slot(position + 1),
           )
           mut values.push(typed(mut l, mut f, value: loaded, type_: element))
           position += 1
@@ -10179,6 +10358,26 @@ fn core_tag(mut l: Lowering, module, name: String) -> Int {
   0
 }
 
+/// A value given where `declared` is wanted: an atom's tag, as `None` is lowered where its type is its own, paired with a zero word when `declared` is an option held in place (`pair_option`).
+fn as_declared(
+  mut l: Lowering,
+  mut f: Frame,
+  value: ValueIndex,
+  declared: Expression,
+) -> ValueIndex {
+  if value_type(b: f.builder, value) != Word
+    || !is_word_constant(b: f.builder, value)
+    || pair_option(l, type_: declared) is None {
+    return value
+  }
+  zero := constant(b: mut f.builder, value: 0)
+  emit(
+    b: mut f.builder,
+    gives: Aggregate { words: 2 },
+    operation: Assemble([value, zero]),
+  )
+}
+
 fn lower_arguments(
   mut l: Lowering,
   mut f: Frame,
@@ -10233,6 +10432,17 @@ fn lower_function_call(
   mut bound: Dict[usize, Variable] = Dict {}
   mut in_order: []Expression = []
   mut defaulted := false
+  mut callee_bindings: Dict[usize, Expression] = Dict {}
+  mut type_position: usize = 0
+  for node in layout.type_parameters {
+    match type_arguments_given.get(type_position) {
+      Some(given_type) => {
+        mut callee_bindings.insert(key: node, value: given_type)
+      },
+      None => {},
+    }
+    type_position += 1
+  }
   for parameter in interface.parameters {
     mut found := false
     for argument in arguments {
@@ -10311,7 +10521,16 @@ fn lower_function_call(
           }
         } else {
           value := lower_expression(mut l, mut f, expression: expression_)
-          slot = Some(kept(mut f, value))
+          held := as_declared(
+            mut l,
+            mut f,
+            value,
+            declared: substituted(
+              bindings: callee_bindings,
+              type_: parameter.type_,
+            ),
+          )
+          slot = Some(kept(mut f, value: held))
         }
       },
       None => match parameter.default {
@@ -10324,7 +10543,16 @@ fn lower_function_call(
             default,
             given: bound,
           )
-          slot = Some(kept(mut f, value))
+          held := as_declared(
+            mut l,
+            mut f,
+            value,
+            declared: substituted(
+              bindings: callee_bindings,
+              type_: parameter.type_,
+            ),
+          )
+          slot = Some(kept(mut f, value: held))
         },
         None => {
           name := name_of(index: l.index, key)
@@ -10977,14 +11205,8 @@ fn lower_pattern(
             if elements.len() >= 2 {
               lower_pattern(mut l, mut f, slot, pattern: inner, fail)
             } else {
-              lower_inner_pattern(
-                mut l,
-                mut f,
-                slot,
-                inner,
-                held: InBlock,
-                fail,
-              )
+              lone := lone_element_wrapper(l, elements)
+              lower_inner_pattern(mut l, mut f, slot, inner, held: lone, fail)
             }
           },
         },
@@ -11338,12 +11560,14 @@ fn lower_element_patterns(
   elements: []Pattern,
   fail: BlockIndex,
 ) {
+  slots := element_slots(l, elements: types)
   mut offset: usize = 1
   for element in elements {
     subject := read_slot(mut f, slot)
-    loaded := word(
-      b: mut f.builder,
-      operation: Load { address: subject, offset },
+    loaded := load_slot(
+      mut f,
+      address: subject,
+      slot: slots.get(offset - 1) or whole_slot(offset),
     )
     element_type := match types.get(offset - 1) {
       Some(declared_type) => Some(declared_type),
@@ -11534,7 +11758,11 @@ fn lower_statement(mut l: Lowering, mut f: Frame, statement: Statement) {
         _ := take(mut l)
         return
       }
-      bound := lower_expression(mut l, mut f, expression: value)
+      lowered := lower_expression(mut l, mut f, expression: value)
+      bound := match pattern.type_ {
+        Some(declared) => as_declared(mut l, mut f, value: lowered, declared),
+        None => lowered,
+      }
       slot := kept(mut f, value: bound)
       bind_pattern(mut l, mut f, slot, pattern, start)
       match pattern.type_ {
@@ -11556,7 +11784,11 @@ fn lower_statement(mut l: Lowering, mut f: Frame, statement: Statement) {
     },
     Assign { place, value } => {
       skip(mut l, node: ExpressionNode(place))
-      given := lower_expression(mut l, mut f, expression: value)
+      lowered := lower_expression(mut l, mut f, expression: value)
+      given := match place.type_ {
+        Some(declared) => as_declared(mut l, mut f, value: lowered, declared),
+        None => lowered,
+      }
       slot := kept(mut f, value: given)
       store_place(mut l, mut f, place, slot)
       _ := take(mut l)
@@ -12431,10 +12663,16 @@ fn compare_payload(
       )
     },
     TupleType { elements } => {
-      mut offset: usize = 1
+      slots := element_slots(l, elements)
+      mut position: usize = 0
       for element in elements {
-        compare_words(mut l, mut f, type_: element, slot: whole_slot(offset))
-        offset += 1
+        compare_words(
+          mut l,
+          mut f,
+          type_: element,
+          slot: slots.get(position) or whole_slot(position + 1),
+        )
+        position += 1
       }
     },
     _ => {
@@ -12756,10 +12994,16 @@ fn payload_parts(mut l: Lowering, payload: Expression) -> []Part {
       }
     },
     TupleType { elements } => {
-      mut offset: usize = 1
+      slots := element_slots(l, elements)
+      mut position: usize = 0
       for element in elements {
-        add_part(mut l, mut parts, type_: element, offset)
-        offset += 1
+        add_part(
+          mut l,
+          mut parts,
+          type_: element,
+          offset: (slots.get(position) or whole_slot(position + 1)).word,
+        )
+        position += 1
       }
     },
     _ => add_part(mut l, mut parts, type_: payload, offset: 1),
@@ -15374,10 +15618,16 @@ fn order_payload(mut l: Lowering, mut f: Frame, payload: Expression) {
       }
     },
     TupleType { elements } => {
-      mut offset: usize = 1
+      slots := element_slots(l, elements)
+      mut position: usize = 0
       for element in elements {
-        order_words(mut l, mut f, type_: element, slot: whole_slot(offset))
-        offset += 1
+        order_words(
+          mut l,
+          mut f,
+          type_: element,
+          slot: slots.get(position) or whole_slot(position + 1),
+        )
+        position += 1
       }
     },
     _ => order_words(mut l, mut f, type_: payload, slot: whole_slot(1)),

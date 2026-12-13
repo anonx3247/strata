@@ -1,0 +1,47 @@
+n0 - -
+none
+no 0
+leaf 0 -
+n1 10 10
+nested 10
+ok 10
+branch 10
+n2 20 20
+nested 20
+ok 20
+leaf 2 20
+n3 - -
+nested none
+ok -
+branch -
+n4 40 40
+none
+ok 40
+leaf 4 40
+n5 50 50
+nested 50
+no 5
+branch 50
+n6 - -
+nested none
+ok -
+leaf 6 -
+n7 70 70
+nested 70
+ok 70
+empty
+190
+true false true
+(n2, Some(20)) Some(Some(50)) Some(None) Ok(Some(40))
+true
+4 8 10
+9 -1
+true true false
+9 5
+(n7, Some(70)) Some(None)
+leaf 4 40
+true false
+["four 4", "four 4"]
+2
+10 1
+- 3
