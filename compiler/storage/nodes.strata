@@ -45,7 +45,7 @@ use syntax.walk.{
   TypeParameterNode,
   FieldNode,
   ClauseNode,
-  children,
+  push_children,
 }
 
 /// The ids a node declares, in the order of its fields.
@@ -157,19 +157,19 @@ pub fn is_local_type(_stored: Expression) -> Bool {
 
 /// Whether a node, one below it, or one of their types names a node by index.
 fn refers_to_nodes(_node: Node) -> Bool {
-  if names_a_node(_node) {
-    return true
-  }
-  match stored_type(_node) {
-    Some(stored) => if refers_to_nodes(ExpressionNode(stored)) {
-      return true
-    },
-    None => (),
-  }
-  for child in interface_children(_node) {
-    if refers_to_nodes(child) {
+  mut pending := [_node]
+  mut at: usize = 0
+  while at < pending.len() {
+    node := pending.item(at)
+    at += 1
+    if names_a_node(node) {
       return true
     }
+    match stored_type(node) {
+      Some(stored) => mut pending.push(ExpressionNode(stored)),
+      None => (),
+    }
+    push_interface_children(node, into: mut pending)
   }
   false
 }
@@ -200,15 +200,24 @@ pub fn stored_type(_node: Node) -> Expression? {
 /// order nodes are numbered and written in. `children` but for a
 /// definition, whose bodies are numbered after its other nodes.
 pub fn interface_children(_node: Node) -> []Node {
+  mut found: []Node = []
+  push_interface_children(_node, into: mut found)
+  found
+}
+
+/// Appends a node's `interface_children`, in order, to `into`.
+pub fn push_interface_children(_node: Node, mut into: []Node) {
   match _node {
-    DefinitionNode(definition) => definition_children(definition),
-    _ => children(_node),
+    DefinitionNode(definition) => push_definition_children(
+      definition,
+      nodes: mut into,
+    ),
+    _ => push_children(_node, mut into),
   }
 }
 
-/// A definition's children, its bodies left out.
-fn definition_children(_definition: Definition) -> []Node {
-  mut nodes: []Node = []
+/// Appends a definition's children, its bodies left out, to `nodes`.
+fn push_definition_children(_definition: Definition, mut nodes: []Node) {
   match _definition.form {
     Function { type_parameters, parameters, result, contracts, .. } => {
       add_type_parameters(mut nodes, parameters: type_parameters)
@@ -260,7 +269,6 @@ fn definition_children(_definition: Definition) -> []Node {
       mut nodes.push(ExpressionNode(held))
     },
   }
-  nodes
 }
 
 /// Adds each type parameter as a node.
@@ -317,9 +325,14 @@ pub fn definition_node_count(_definition: Definition) -> usize where it >= 1 {
 
 /// The number of nodes at and below a node, bodies and types left out.
 pub fn node_count(_node: Node) -> usize where it >= 1 {
-  mut count: usize = 1
-  for child in interface_children(_node) {
-    count += node_count(child)
+  mut count: usize = 0
+  mut pending := [_node]
+  mut at: usize = 0
+  while at < pending.len() {
+    node := pending.item(at)
+    at += 1
+    count += 1
+    push_interface_children(node, into: mut pending)
   }
   count
 }
