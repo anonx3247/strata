@@ -19,6 +19,16 @@ pub fn package_name(_toml: String) -> String? {
   package_setting(_toml, key: "name")
 }
 
+/// The folder of core a strata.toml's text gives, relative to its package's folder: `core = "…"` in `[package]` (SPEC.md 9.1).
+pub fn core_setting(_toml: String) -> String? {
+  package_setting(_toml, key: "core")
+}
+
+/// The folder of std a strata.toml's text gives, relative to its package's folder: `std = "…"` in `[package]` (SPEC.md 9.1).
+pub fn std_setting(_toml: String) -> String? {
+  package_setting(_toml, key: "std")
+}
+
 /// Whether a strata.toml's text is a foreign library's binding (SPEC.md 11.2):
 /// `foreign = "c"` in `[package]`, which `bind-c` writes.
 pub fn is_binding(_toml: String) -> Bool {
@@ -357,6 +367,15 @@ test a_tasks_stack_is_read_from_its_strata_toml {
 }
 
 /// `optimizes_code` reads `code_generation = "O1"` from `[package]` only.
+/// `core_setting` and `std_setting` read their folders from `[package]` only.
+test core_and_std_are_read_from_a_strata_toml {
+  settings := "[package]\nname = \"a\"\ncore = \"../core\"\nstd = \"../std\"\n"
+  assert core_setting(settings) == Some("../core")
+  assert std_setting(settings) == Some("../std")
+  assert core_setting("[package]\ncode_generation = \"O1\"\n") == None
+  assert std_setting("[run]\nstd = \"x\"\n") == None
+}
+
 test code_generation_is_read_from_a_strata_toml {
   assert optimizes_code("[package]\nname = \"a\"\ncode_generation = \"O1\"\n")
   assert !optimizes_code("[package]\nname = \"a\"\n")

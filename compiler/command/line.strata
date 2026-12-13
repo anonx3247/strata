@@ -27,6 +27,7 @@ use package.tree_store.{Store, machine_store}
 use package.loading.Parsed
 use print.settings.{Settings, default_settings}
 use std.term.Terminal
+use std.cli.{CommandLine, Refusal, Mistaken, parsed, kebab, marks_of}
 use std.term.style.{Paint, colors_for}
 use storage.store.{PackageFiles, module_paths, name_of}
 use syntax.tree.{Modules, ModulePath, numbered_modules, numbered_path}
@@ -101,107 +102,713 @@ pub fn print_error_lines(output: String, cap console: Console) {
   }
 }
 
-pub fn parse_options(_arguments: []String) -> Options ! String {
-  mut command := ""
-  mut folder := ""
-  mut output: String? = None
-  mut core: String? = None
-  mut std: String? = None
-  mut runtime: String? = None
-  mut extras: []String = []
-  mut removals: []String = []
-  mut flags: []String = []
-  mut values: Dict[String, String] = Dict {}
-  mut skip: []String = []
-  mut rest: []String = []
-  mut reports: []String = []
-  mut expecting := ""
-  mut after_dashes := false
-  for argument in _arguments {
-    if after_dashes {
-      mut rest.push(argument)
-    } else if expecting == "-o" {
-      output = Some(argument)
-      expecting = ""
-    } else if expecting == "--core" {
-      core = Some(argument)
-      expecting = ""
-    } else if expecting == "--std" {
-      std = Some(argument)
-      expecting = ""
-    } else if expecting == "--skip" {
-      mut skip.push(argument)
-      expecting = ""
-    } else if expecting == "--backend" {
-      if argument != "llvm" {
-        return "the one backend is `llvm`, not `" + argument + "`"
-      }
-      expecting = ""
-    } else if expecting == "--runtime" {
-      runtime = Some(argument)
-      expecting = ""
-    } else if expecting == "--rm" {
-      mut removals.push(argument)
-      expecting = ""
-    } else if expecting != "" {
-      mut values.insert(key: expecting, value: argument)
-      expecting = ""
-    } else if argument == "--" {
-      after_dashes = true
-    } else if argument == "--copies" {
-      mut reports.push("STRATA_COPIES=1")
-    } else if argument == "--stalls" {
-      mut reports.push("STRATA_STALLS=1")
-    } else if argument == "-o"
-      || argument == "--core"
-      || argument == "--std"
-      || argument == "--backend"
-      || argument == "--runtime"
-      || argument == "--rm"
-      || argument == "--skip"
-      || valued_flags().contains(argument) {
-      expecting = argument
-    } else if command == "verify" && folder != "" {
-      mut rest.push(argument)
-    } else if argument.starts_with("-") {
-      if !plain_flags().contains(argument) {
-        return "no flag `" + argument + "`"
-      }
-      mut flags.push(argument)
-    } else if command == "" {
-      command = argument
-    } else if folder == "" {
-      folder = argument
-    } else {
-      mut extras.push(argument)
+/// The options a command line gives (SPEC.md 14.1), read as a `Command`: refused with the usage of the command it names, or of `strata`, for `--help` or a mistake.
+pub fn parse_options(_arguments: []String) -> Options ! Refusal {
+  command := command_of(_arguments)!
+  mut options := Options {
+    command: "",
+    folder: "",
+    output: None,
+    core: None,
+    std: None,
+    runtime: None,
+    filter: "",
+    extras: [],
+    removals: [],
+    flags: [],
+    values: Dict {},
+    skip: [],
+    rest: [],
+    reports: [],
+  }
+  command.put_into(name: "", doc: "", mut options) except problem {
+    return Mistaken {
+      message: f"strata {options.command}: {problem}",
+      usage: "",
     }
   }
-  if expecting != "" {
-    return "`" + expecting + "` needs a value"
+  if options.command == "repl" && options.folder == "" {
+    options.folder = "."
   }
-  if command == "repl" && folder == "" {
-    folder = "."
+  if options.command == "verify" {
+    mut spelled := options.extras + options.flags
+    for flag in options.values.keys() {
+      spelled += [flag, options.values.get(flag) or ""]
+    }
+    options.rest = spelled
   }
-  if command == "" || folder == "" {
-    return "a command and a folder are needed"
-  }
-  Options {
-    command,
-    folder,
-    output,
-    core,
-    std,
-    runtime,
-    filter: extras.get(0) or "",
-    extras,
-    removals,
-    flags,
-    values,
-    skip,
-    rest,
-    reports,
+  options.filter = options.extras.get(0) or ""
+  options
+}
+
+/// The command a command line names, with its options.
+fn command_of(_arguments: []String) -> Command ! Refusal {
+  parsed(program: "strata", words: _arguments)
+}
+
+/// A part of a `Command` put into the `Options` the commands read: each field by its name and doc, as `CommandLine` reads it.
+contract OptionsPart {
+  /// Puts this value, the field `name` with the doc `doc`, into `options`; a problem with its value is an error.
+  fn put_into(self, name, doc: String, mut options: Options) -> () ! String
+}
+
+derived impl[T: Sum] OptionsPart for T {
+  fn put_into(self, name, doc: String, mut options: Options) -> () ! String {
+    match self {
+      m => {
+        options.command = kebab(name: m.name)
+        for f in m.fields {
+          f.get(self).put_into(name: f.name, doc: f.doc, mut options)!
+        }
+        ()
+      } for m in T.members,
+    }
   }
 }
+
+/// The flag of a field: the one its doc names, else its name in kebab case.
+fn flag_of(name, doc: String) -> String {
+  marked := marks_of(doc).flag
+  "--"
+    + if marked == "" {
+      kebab(name)
+    } else {
+      marked
+    }
+}
+
+impl OptionsPart for Bool {
+  fn put_into(self, name, doc: String, mut options: Options) -> () ! String {
+    if !self {
+      return ()
+    }
+    if name == "copies" {
+      mut options.reports.push("STRATA_COPIES=1")
+    } else if name == "stalls" {
+      mut options.reports.push("STRATA_STALLS=1")
+    } else {
+      mut options.flags.push(flag_of(name, doc))
+    }
+    ()
+  }
+}
+
+impl OptionsPart for String {
+  fn put_into(self, name, doc: String, mut options: Options) -> () ! String {
+    if options.folder == "" {
+      options.folder = self
+    } else {
+      mut options.extras.push(self)
+    }
+    ()
+  }
+}
+
+impl OptionsPart for String? {
+  fn put_into(self, name, doc: String, mut options: Options) -> () ! String {
+    given := self or { return () }
+    if marks_of(doc).optional {
+      if name == "folder" {
+        options.folder = given
+      } else {
+        mut options.extras.push(given)
+      }
+    } else if name == "output" {
+      options.output = Some(given)
+    } else if name == "core" {
+      options.core = Some(given)
+    } else if name == "std" {
+      options.std = Some(given)
+    } else if name == "runtime" {
+      options.runtime = Some(given)
+    } else if name == "backend" {
+      if given != "llvm" {
+        return f"the one backend is `llvm`, not `{given}`"
+      }
+    } else {
+      mut options.values.insert(key: flag_of(name, doc), value: given)
+    }
+    ()
+  }
+}
+
+impl OptionsPart for []String {
+  fn put_into(self, name, doc: String, mut options: Options) -> () ! String {
+    marks := marks_of(doc)
+    if marks.after_dashes {
+      options.rest += self
+    } else if marks.flag == "rm" {
+      options.removals += self
+    } else if marks.flag == "skip" {
+      options.skip += self
+    } else {
+      options.extras += self
+    }
+    ()
+  }
+}
+
+/// Strata's compiler: checks, views, edits, builds, runs, tests and verifies a package (SPEC.md 14.1).
+pub derive CommandLine, OptionsPart for
+type Command =
+  /// Checks the package: prints its problems.
+  /// Each module is read from its text; a problem is printed as `path:line:column: message`.
+  | Check {
+    /// The package's folder.
+    folder: String,
+    /// Results as JSON, one object a line.
+    json: Bool,
+    /// The folder of the package core (else `core` in strata.toml, `$STRATA_CORE`, `$STRATA_HOME/core`, `core`).
+    core: String?,
+    /// The folder of the package std (else `std` in strata.toml, `$STRATA_STD`, `std` beside core).
+    std: String?,
+    /// Read and write no stored packages: parse every module again.
+    no_store: Bool,
+  }
+  /// Reprints the module files not in canonical form.
+  /// Each file reprinted is named.
+  | Fmt {
+    /// The package's folder.
+    folder: String,
+    /// Name them and write nothing: the exit code is 1 when there is one.
+    check: Bool,
+    /// The folder of the package core (else `core` in strata.toml, `$STRATA_CORE`, `$STRATA_HOME/core`, `core`).
+    core: String?,
+    /// The folder of the package std (else `std` in strata.toml, `$STRATA_STD`, `std` beside core).
+    std: String?,
+    /// Read and write no stored packages: parse every module again.
+    no_store: Bool,
+  }
+  /// Rewrites functions: each that only builds a value as its literal.
+  /// With `--invariants`, also loop invariants.
+  | Fix {
+    /// The package's folder.
+    folder: String,
+    /// [NAME] With `--invariants`: the function whose loops are searched.
+    name: String?,
+    /// Then search the loops of the functions with a check not proven for invariants, and write those that are proven and prove more.
+    invariants: Bool,
+    /// Write nothing.
+    dry_run: Bool,
+    /// Say what each round drops.
+    trace: Bool,
+    /// The seed of the cases the invariants are tried on.
+    seed: String?,
+    /// Print as it is, never through the pager.
+    no_pager: Bool,
+    /// Results as JSON, one object a line.
+    json: Bool,
+    /// The folder of the package core (else `core` in strata.toml, `$STRATA_CORE`, `$STRATA_HOME/core`, `core`).
+    core: String?,
+    /// The folder of the package std (else `std` in strata.toml, `$STRATA_STD`, `std` beside core).
+    std: String?,
+    /// Read and write no stored packages: parse every module again.
+    no_store: Bool,
+  }
+  /// Prints the package's map, a module, or a definition.
+  | View {
+    /// The package's folder.
+    folder: String,
+    /// [SELECTOR] A module, or a definition (`module.name`).
+    selector: String?,
+    /// -l What is shown: 0 names, 1 interfaces, 2 everything.
+    level: String?,
+    /// -k The kinds shown, comma-separated: fn, type, contract, impl, law, test, extern, let.
+    kind: String?,
+    /// Write every module as a text file under this folder.
+    split: String?,
+    /// Write each expression's type.
+    types: Bool,
+    /// Write core's forms, no sugar.
+    as_core: Bool,
+    /// Spaces per indentation level.
+    indent: String?,
+    /// The widest line.
+    width: String?,
+    /// Print as it is, never through the pager.
+    no_pager: Bool,
+    /// Results as JSON, one object a line.
+    json: Bool,
+    /// The folder of the package core (else `core` in strata.toml, `$STRATA_CORE`, `$STRATA_HOME/core`, `core`).
+    core: String?,
+    /// The folder of the package std (else `std` in strata.toml, `$STRATA_STD`, `std` beside core).
+    std: String?,
+    /// Read and write no stored packages: parse every module again.
+    no_store: Bool,
+  }
+  /// Finds definitions by name.
+  /// Prints the definitions whose names hold TEXT (any case), in the package, core and std: name, first line, doc's first line and place.
+  | Find {
+    /// The package's folder.
+    folder: String,
+    /// [TEXT] What the names hold.
+    text: String?,
+    /// Print as it is, never through the pager.
+    no_pager: Bool,
+    /// Results as JSON, one object a line.
+    json: Bool,
+    /// The folder of the package core (else `core` in strata.toml, `$STRATA_CORE`, `$STRATA_HOME/core`, `core`).
+    core: String?,
+    /// The folder of the package std (else `std` in strata.toml, `$STRATA_STD`, `std` beside core).
+    std: String?,
+    /// Read and write no stored packages: parse every module again.
+    no_store: Bool,
+  }
+  /// Prints every use of a definition.
+  /// Each use in the package is under the definition that makes it, with its lines that name the definition.
+  | Refs {
+    /// The package's folder.
+    folder: String,
+    /// [NAME] The definition, `module.name`.
+    name: String?,
+    /// List the definitions that use it, only.
+    used_by: Bool,
+    /// Print as it is, never through the pager.
+    no_pager: Bool,
+    /// Results as JSON, one object a line.
+    json: Bool,
+    /// The folder of the package core (else `core` in strata.toml, `$STRATA_CORE`, `$STRATA_HOME/core`, `core`).
+    core: String?,
+    /// The folder of the package std (else `std` in strata.toml, `$STRATA_STD`, `std` beside core).
+    std: String?,
+    /// Read and write no stored packages: parse every module again.
+    no_store: Bool,
+  }
+  /// Prints where the package copies values it need not.
+  /// Where the routines copy a value or hold it twice where they need not: place, why, a fix and an estimated cost, the costliest first.
+  | Advise {
+    /// The package's folder.
+    folder: String,
+    /// [WORDS] Only the routines whose names hold this.
+    words: String?,
+    /// Core's and std's routines too.
+    all: Bool,
+    /// Only the first this many findings.
+    top: String?,
+    /// Print as it is, never through the pager.
+    no_pager: Bool,
+    /// Results as JSON, one object a line.
+    json: Bool,
+    /// The folder of the package core (else `core` in strata.toml, `$STRATA_CORE`, `$STRATA_HOME/core`, `core`).
+    core: String?,
+    /// The folder of the package std (else `std` in strata.toml, `$STRATA_STD`, `std` beside core).
+    std: String?,
+    /// Read and write no stored packages: parse every module again.
+    no_store: Bool,
+  }
+  /// Reads and runs Strata line by line at a terminal.
+  /// Definitions are kept, an expression's value is printed under it; `:help` lists the commands.
+  | Repl {
+    /// [FOLDER] The package whose definitions are in scope (`.` when not given).
+    folder: String?,
+    /// The folder of the package core (else `core` in strata.toml, `$STRATA_CORE`, `$STRATA_HOME/core`, `core`).
+    core: String?,
+    /// The folder of the package std (else `std` in strata.toml, `$STRATA_STD`, `std` beside core).
+    std: String?,
+    /// Read and write no stored packages: parse every module again.
+    no_store: Bool,
+    /// The C runtime's source (else `$STRATA_RUNTIME`, `$STRATA_HOME/runtime/runtime.c`, `runtime/runtime.c`).
+    runtime: String?,
+    /// The backend: `llvm`, the one there is, accepted for older scripts.
+    backend: String?,
+  }
+  /// Prints the docs of a package, a module or a definition.
+  /// A module's doc and its public definitions' docs and interfaces; a definition's, with the laws and the tests that mention it.
+  | Doc {
+    /// The package's folder.
+    folder: String,
+    /// [SELECTOR] A module, or a definition (`module.name`).
+    selector: String?,
+    /// Write each expression's type.
+    types: Bool,
+    /// Write core's forms, no sugar.
+    as_core: Bool,
+    /// Spaces per indentation level.
+    indent: String?,
+    /// The widest line.
+    width: String?,
+    /// Print as it is, never through the pager.
+    no_pager: Bool,
+    /// Results as JSON, one object a line.
+    json: Bool,
+    /// The folder of the package core (else `core` in strata.toml, `$STRATA_CORE`, `$STRATA_HOME/core`, `core`).
+    core: String?,
+    /// The folder of the package std (else `std` in strata.toml, `$STRATA_STD`, `std` beside core).
+    std: String?,
+    /// Read and write no stored packages: parse every module again.
+    no_store: Bool,
+  }
+  /// Writes the binding module of a C header.
+  /// `extern c` declarations, handle types and constants (SPEC.md 11.2), read through `clang -E -C`.
+  | BindC {
+    /// The header; or system headers separated by `,`.
+    header: String,
+    /// -o The module file written.
+    output: String?,
+    /// The library's name.
+    library: String?,
+    /// A file whose externs replace the generated ones.
+    c_bindings: String?,
+    /// A file listing the C functions bound, one a line.
+    only: String?,
+    /// The package's name.
+    package: String?,
+    /// The folder of the package core (else `core` in strata.toml, `$STRATA_CORE`, `$STRATA_HOME/core`, `core`).
+    core: String?,
+    /// The folder of the package std (else `std` in strata.toml, `$STRATA_STD`, `std` beside core).
+    std: String?,
+    /// Read and write no stored packages: parse every module again.
+    no_store: Bool,
+  }
+  /// Prints the holes left in the package.
+  /// Each hole (`?name`, a conflict's choices) with its goal, the names in scope there with their types, and its definition's interface.
+  | Holes {
+    /// The package's folder.
+    folder: String,
+    /// [SELECTOR] Only the holes of this module or definition.
+    selector: String?,
+    /// Write each expression's type.
+    types: Bool,
+    /// Write core's forms, no sugar.
+    as_core: Bool,
+    /// Spaces per indentation level.
+    indent: String?,
+    /// The widest line.
+    width: String?,
+    /// Results as JSON, one object a line.
+    json: Bool,
+    /// The folder of the package core (else `core` in strata.toml, `$STRATA_CORE`, `$STRATA_HOME/core`, `core`).
+    core: String?,
+    /// The folder of the package std (else `std` in strata.toml, `$STRATA_STD`, `std` beside core).
+    std: String?,
+    /// Read and write no stored packages: parse every module again.
+    no_store: Bool,
+  }
+  /// Edits a module with the definitions piped in.
+  /// They replace or add definitions, ids kept by name; the module's canonical text is written only when the result checks.
+  | Edit {
+    /// The package's folder.
+    folder: String,
+    /// The module edited.
+    module: String,
+    /// --rm A definition removed, or `use a.b`, an import.
+    removals: []String,
+    /// With `--rm`, also read the text piped in.
+    text: Bool,
+    /// The seed of the cases a changed definition is tried on.
+    seed: String?,
+    /// Results as JSON, one object a line.
+    json: Bool,
+    /// The folder of the package core (else `core` in strata.toml, `$STRATA_CORE`, `$STRATA_HOME/core`, `core`).
+    core: String?,
+    /// The folder of the package std (else `std` in strata.toml, `$STRATA_STD`, `std` beside core).
+    std: String?,
+    /// Read and write no stored packages: parse every module again.
+    no_store: Bool,
+  }
+  /// Renames a definition and every use of it.
+  /// Its id stays, so nothing is checked again.
+  | Rename {
+    /// The package's folder.
+    folder: String,
+    /// The definition, `module.name`.
+    name: String,
+    /// Its new name.
+    new: String,
+    /// The folder of the package core (else `core` in strata.toml, `$STRATA_CORE`, `$STRATA_HOME/core`, `core`).
+    core: String?,
+    /// The folder of the package std (else `std` in strata.toml, `$STRATA_STD`, `std` beside core).
+    std: String?,
+    /// Read and write no stored packages: parse every module again.
+    no_store: Bool,
+  }
+  /// Renames the parameters a convention names wrongly, in every module of the package.
+  | RenameParameters {
+    /// The package's folder.
+    folder: String,
+    /// -o The folder written to, instead of the package's.
+    output: String?,
+    /// The folder of the package core (else `core` in strata.toml, `$STRATA_CORE`, `$STRATA_HOME/core`, `core`).
+    core: String?,
+    /// The folder of the package std (else `std` in strata.toml, `$STRATA_STD`, `std` beside core).
+    std: String?,
+    /// Read and write no stored packages: parse every module again.
+    no_store: Bool,
+  }
+  /// Merges two versions of a module file, definition by definition.
+  /// OURS and THEIRS, two versions of BASE, are merged into OURS.
+  | MergeFile {
+    /// The common version.
+    base: String,
+    /// Our version, written with the merge.
+    ours: String,
+    /// Their version.
+    theirs: String,
+    /// [PATH] The file's path in the repository.
+    path: String?,
+  }
+  /// Makes git merge module files through `strata merge-file`.
+  /// Without it git merges them as text.
+  | SetupGit {
+    /// The package's folder.
+    folder: String,
+    /// [NEXT] The `strata` git runs (`strata` when not given).
+    next: String?,
+  }
+  /// Builds an executable through LLVM and the C runtime.
+  | Build {
+    /// The package's folder.
+    folder: String,
+    /// -o The executable (`.strata/program` in the package when not given).
+    output: String?,
+    /// With `--release`, write OUTPUT.certificate: the proofs, tied to the executable.
+    certify: Bool,
+    /// Keep every run-time check: without it a check proven in strata.proofs is left out.
+    no_verify: Bool,
+    /// Check at run time each loop invariant not proven.
+    check_invariants: Bool,
+    /// Check the lowered program is well formed, a check of the compiler.
+    check_mir: Bool,
+    /// Keep each `dbg e`: it writes `e = value` to the standard error.
+    debug: Bool,
+    /// Verify first (Z3 too), link the program whole and drop what nothing reaches.
+    release: Bool,
+    /// Also write the LLVM IR as built, before LLVM's passes, beside the program.
+    emit_llvm: Bool,
+    /// Results as JSON, one object a line.
+    json: Bool,
+    /// The folder of the package core (else `core` in strata.toml, `$STRATA_CORE`, `$STRATA_HOME/core`, `core`).
+    core: String?,
+    /// The folder of the package std (else `std` in strata.toml, `$STRATA_STD`, `std` beside core).
+    std: String?,
+    /// Read and write no stored packages: parse every module again.
+    no_store: Bool,
+    /// The C runtime's source (else `$STRATA_RUNTIME`, `$STRATA_HOME/runtime/runtime.c`, `runtime/runtime.c`).
+    runtime: String?,
+    /// The backend: `llvm`, the one there is, accepted for older scripts.
+    backend: String?,
+  }
+  /// Builds the program and runs it.
+  /// It is given ARGUMENTS, and `strata` exits with its code.
+  | Run {
+    /// The package's folder.
+    folder: String,
+    /// -- The program's arguments.
+    arguments: []String,
+    /// Compile it in this process with LLVM's JIT instead (no executable).
+    jit: Bool,
+    /// Report each copy made between tasks.
+    copies: Bool,
+    /// Report each call that held its carrier past a time slice.
+    stalls: Bool,
+    /// -o The executable (`.strata/program` in the package when not given).
+    output: String?,
+    /// Keep every run-time check: without it a check proven in strata.proofs is left out.
+    no_verify: Bool,
+    /// Check at run time each loop invariant not proven.
+    check_invariants: Bool,
+    /// Check the lowered program is well formed, a check of the compiler.
+    check_mir: Bool,
+    /// Keep each `dbg e`: it writes `e = value` to the standard error.
+    debug: Bool,
+    /// Verify first (Z3 too), link the program whole and drop what nothing reaches.
+    release: Bool,
+    /// Also write the LLVM IR as built, before LLVM's passes, beside the program.
+    emit_llvm: Bool,
+    /// Results as JSON, one object a line.
+    json: Bool,
+    /// The folder of the package core (else `core` in strata.toml, `$STRATA_CORE`, `$STRATA_HOME/core`, `core`).
+    core: String?,
+    /// The folder of the package std (else `std` in strata.toml, `$STRATA_STD`, `std` beside core).
+    std: String?,
+    /// Read and write no stored packages: parse every module again.
+    no_store: Bool,
+    /// The C runtime's source (else `$STRATA_RUNTIME`, `$STRATA_HOME/runtime/runtime.c`, `runtime/runtime.c`).
+    runtime: String?,
+    /// The backend: `llvm`, the one there is, accepted for older scripts.
+    backend: String?,
+  }
+  /// Writes the stored packages as debug text.
+  /// With `--mir`, prints the mid-level IR instead.
+  | Dump {
+    /// The package's folder.
+    folder: String,
+    /// [WORDS] With `--mir`: only the routines whose names hold this.
+    words: String?,
+    /// Print the mid-level IR.
+    mir: Bool,
+    /// The pass the IR is printed after: translate, insert_counts (the last when not given).
+    after: String?,
+    /// -o The file written (`stored.txt` when not given).
+    output: String?,
+    /// Keep every run-time check: without it a check proven in strata.proofs is left out.
+    no_verify: Bool,
+    /// Check at run time each loop invariant not proven.
+    check_invariants: Bool,
+    /// Check the lowered program is well formed, a check of the compiler.
+    check_mir: Bool,
+    /// Keep each `dbg e`: it writes `e = value` to the standard error.
+    debug: Bool,
+    /// Verify first (Z3 too), link the program whole and drop what nothing reaches.
+    release: Bool,
+    /// Also write the LLVM IR as built, before LLVM's passes, beside the program.
+    emit_llvm: Bool,
+    /// Results as JSON, one object a line.
+    json: Bool,
+    /// The folder of the package core (else `core` in strata.toml, `$STRATA_CORE`, `$STRATA_HOME/core`, `core`).
+    core: String?,
+    /// The folder of the package std (else `std` in strata.toml, `$STRATA_STD`, `std` beside core).
+    std: String?,
+    /// Read and write no stored packages: parse every module again.
+    no_store: Bool,
+    /// The C runtime's source (else `$STRATA_RUNTIME`, `$STRATA_HOME/runtime/runtime.c`, `runtime/runtime.c`).
+    runtime: String?,
+    /// The backend: `llvm`, the one there is, accepted for older scripts.
+    backend: String?,
+  }
+  /// Compiles core and std for `run --jit`.
+  /// Once per compiler and sources; prints the folder.
+  | Precompile {
+    /// The package's folder.
+    folder: String,
+    /// Keep every run-time check: without it a check proven in strata.proofs is left out.
+    no_verify: Bool,
+    /// Check at run time each loop invariant not proven.
+    check_invariants: Bool,
+    /// Check the lowered program is well formed, a check of the compiler.
+    check_mir: Bool,
+    /// Keep each `dbg e`: it writes `e = value` to the standard error.
+    debug: Bool,
+    /// Verify first (Z3 too), link the program whole and drop what nothing reaches.
+    release: Bool,
+    /// Also write the LLVM IR as built, before LLVM's passes, beside the program.
+    emit_llvm: Bool,
+    /// Results as JSON, one object a line.
+    json: Bool,
+    /// The folder of the package core (else `core` in strata.toml, `$STRATA_CORE`, `$STRATA_HOME/core`, `core`).
+    core: String?,
+    /// The folder of the package std (else `std` in strata.toml, `$STRATA_STD`, `std` beside core).
+    std: String?,
+    /// Read and write no stored packages: parse every module again.
+    no_store: Bool,
+    /// The C runtime's source (else `$STRATA_RUNTIME`, `$STRATA_HOME/runtime/runtime.c`, `runtime/runtime.c`).
+    runtime: String?,
+    /// The backend: `llvm`, the one there is, accepted for older scripts.
+    backend: String?,
+  }
+  /// Runs the package's tests.
+  /// Each name, its description, and ok or failed; exits with 1 when one failed.
+  | Test {
+    /// The package's folder.
+    folder: String,
+    /// [FILTER] Only the tests whose names hold this.
+    filter: String?,
+    /// Run the integration tests too: their capabilities are the real ones, where a plain test's are do-nothing mocks.
+    integration_: Bool,
+    /// Run each plain test's tasks in the order this seed gives: a failed test names its seed, and the seed replays its order.
+    seed: String?,
+    /// --skip Leave out the tests whose names hold this.
+    skip: []String,
+    /// -o The test program (`.strata/tests` in the package when not given).
+    output: String?,
+    /// Check the lowered program is well formed, a check of the compiler.
+    check_mir: Bool,
+    /// Results as JSON, one object a line.
+    json: Bool,
+    /// The folder of the package core (else `core` in strata.toml, `$STRATA_CORE`, `$STRATA_HOME/core`, `core`).
+    core: String?,
+    /// The folder of the package std (else `std` in strata.toml, `$STRATA_STD`, `std` beside core).
+    std: String?,
+    /// Read and write no stored packages: parse every module again.
+    no_store: Bool,
+    /// The C runtime's source (else `$STRATA_RUNTIME`, `$STRATA_HOME/runtime/runtime.c`, `runtime/runtime.c`).
+    runtime: String?,
+    /// The backend: `llvm`, the one there is, accepted for older scripts.
+    backend: String?,
+  }
+  /// Proves the package's obligations.
+  /// Or those of the definitions SELECTOR names: a line for each with its verdict and rung, then the count for each verdict. A function with a check no rung decides is run on generated cases: it is reported as fuzzed, never as proven.
+  | Verify {
+    /// The package's folder.
+    folder: String,
+    /// [SELECTOR] A module or definition, `mod.*` for a module's.
+    selector: String?,
+    /// The one rung that decides: static, z3 or kernel.
+    rung: String?,
+    /// `proven`: fail unless everything is proven.
+    require: String?,
+    /// List what the proofs assume.
+    assumed_: Bool,
+    /// Print how long each obligation took.
+    times: Bool,
+    /// Write each solver script.
+    scripts: Bool,
+    /// The solver's path (else `$STRATA_Z3`, the one beside `strata`, one on the PATH).
+    z3: String?,
+    /// The generated cases each open function is run on (100 when not given).
+    runs: String?,
+    /// The longest a function's cases may run, in seconds (10 when not given).
+    case_seconds: String?,
+    /// Run no generated cases.
+    no_fuzz: Bool,
+    /// How many tasks decide definitions at once (one per core when not given).
+    workers: String?,
+    /// The seed of the generated cases.
+    seed: String?,
+    /// Read and keep no proofs in strata.proofs.
+    no_cache: Bool,
+    /// Verify the compiler's own sample obligations.
+    samples: Bool,
+    /// Results as JSON, one object a line.
+    json: Bool,
+    /// The folder of the package core (else `core` in strata.toml, `$STRATA_CORE`, `$STRATA_HOME/core`, `core`).
+    core: String?,
+    /// The folder of the package std (else `std` in strata.toml, `$STRATA_STD`, `std` beside core).
+    std: String?,
+    /// Read and write no stored packages: parse every module again.
+    no_store: Bool,
+    /// The C runtime's source (else `$STRATA_RUNTIME`, `$STRATA_HOME/runtime/runtime.c`, `runtime/runtime.c`).
+    runtime: String?,
+    /// The backend: `llvm`, the one there is, accepted for older scripts.
+    backend: String?,
+  }
+  /// Checks a release's certificate.
+  /// Builds FOLDER again, compares it with the certificate and replays each proof.
+  | CheckCertificate {
+    /// The package's folder.
+    folder: String,
+    /// The certificate, `NAME.certificate`.
+    certificate: String,
+    /// -o The executable built again.
+    output: String?,
+    /// The folder of the package core (else `core` in strata.toml, `$STRATA_CORE`, `$STRATA_HOME/core`, `core`).
+    core: String?,
+    /// The folder of the package std (else `std` in strata.toml, `$STRATA_STD`, `std` beside core).
+    std: String?,
+    /// Read and write no stored packages: parse every module again.
+    no_store: Bool,
+    /// The C runtime's source (else `$STRATA_RUNTIME`, `$STRATA_HOME/runtime/runtime.c`, `runtime/runtime.c`).
+    runtime: String?,
+    /// The backend: `llvm`, the one there is, accepted for older scripts.
+    backend: String?,
+  }
+  /// Times reading the package's stored trees, a check of the compiler.
+  | TreeCodec {
+    /// The package's folder.
+    folder: String,
+    /// Only load the package.
+    load_only: Bool,
+    /// Only encode its trees.
+    encode_only: Bool,
+    /// Use one task.
+    sequential: Bool,
+    /// The folder of the package core (else `core` in strata.toml, `$STRATA_CORE`, `$STRATA_HOME/core`, `core`).
+    core: String?,
+    /// The folder of the package std (else `std` in strata.toml, `$STRATA_STD`, `std` beside core).
+    std: String?,
+    /// Read and write no stored packages: parse every module again.
+    no_store: Bool,
+  }
 
 /// The level `--level` or `-l` asks for.
 pub fn level_of(_options: Options) -> Int? {
@@ -307,58 +914,6 @@ pub fn settings_of(_options: Options) -> Settings {
   }
 }
 
-/// The flags that take a value.
-pub fn valued_flags() -> []String {
-  [
-    "--seed",
-    "--library",
-    "--c-bindings",
-    "--only",
-    "--package",
-    "--level",
-    "-l",
-    "--kind",
-    "-k",
-    "--width",
-    "--indent",
-    "--split",
-    "--after",
-    "--top",
-  ]
-}
-
-pub fn plain_flags() -> []String {
-  [
-    "--json",
-    "--load-only",
-    "--encode-only",
-    "--sequential",
-    "--store",
-    "--no-store",
-    "--integration",
-    "--text",
-    "--types",
-    "--as-core",
-    "--proofs",
-    "--no-verify",
-    "--check-invariants",
-    "--check-mir",
-    "--debug",
-    "--invariants",
-    "--dry-run",
-    "--trace",
-    "--mir",
-    "--check",
-    "--release",
-    "--emit-llvm",
-    "--certify",
-    "--used-by",
-    "--no-pager",
-    "--jit",
-    "--all",
-  ]
-}
-
 /// Prints the messages on standard error; the exit code of a mistake in the
 /// command itself.
 pub fn mistaken(messages: []String, cap console: Console) -> Int {
@@ -382,90 +937,6 @@ pub fn report_problems(problems: []Report, cap console: Console) -> Int {
     console.print_error(problem.text())
   }
   1
-}
-
-pub fn usage() -> String {
-  join(
-    parts: [
-      "USAGE: strata COMMAND FOLDER [-o OUTPUT] [--core FOLDER] [--std FOLDER] [-- ARGUMENTS]",
-      "",
-      "  check FOLDER            read the package in FOLDER (each module from its text NAME.strata) and print its",
-      "                          problems as path:line:column: message",
-      "  fmt FOLDER [--check]    reprint the module files that are not in canonical form, naming each;",
-      "                          --check names them and writes nothing (exit code 1 when there is one)",
-      "  fix FOLDER              write each function that only builds a value as its literal",
-      "    --invariants [NAME]   then search the loops of the functions with a check not proven (or of NAME) for",
-      "                          invariants, and write those that are proven and prove more; --dry-run writes",
-      "                          nothing, --trace says what each round drops",
-      "  view FOLDER [SELECTOR]  print the package's map, a module, or a definition;",
-      "                          -l 0|1|2 (names, interfaces, everything), -k fn,type,contract,impl,law,test,extern,let;",
-      "                          --types --as-core",
-      "                          --split DIR writes every module as a text file under DIR",
-      "  find FOLDER [TEXT]      the definitions whose names hold TEXT (any case), in the package, core and std:",
-      "                          name, first line, doc's first line and place, read from the files without loading",
-      "  refs FOLDER MODULE.NAME every use of a definition in the package, each under the definition that makes it,",
-      "                          with its lines that name it; --used-by lists the definitions only",
-      "  advise FOLDER [WORDS]   where the package's routines (those whose names hold WORDS) copy a value or hold it",
-      "                          twice where they need not: place, why, a fix and an estimated cost, the costliest first;",
-      "                          --all core's and std's too, --top N the first N, --json one object a finding",
-      "  repl [FOLDER]           read and run Strata line by line at a terminal: definitions are kept, an",
-      "                          expression's value is printed under it; :help lists the commands",
-      "  doc FOLDER [SELECTOR]   docs as a reader of the API wants them: a module's doc and its public definitions'",
-      "                          docs and interfaces; a definition's, with the laws and the tests that mention it",
-      "  bind-c HEADER [-o FILE] the binding module of a C header (SPEC.md 11.2): `extern c` declarations, handle",
-      "                          types and constants, read through `clang -E -C`; --library NAME names the library;",
-      "                          HEADER may be system headers separated by `,`; --c-bindings FILE: its externs replace the generated ones",
-      "                          --only FILE: only the C functions it lists, one a line",
-      "  holes FOLDER [SELECTOR] the holes left in the package (`?name`, a conflict's choices), each with its goal,",
-      "                          the names in scope there with their types, and its definition's interface",
-      "  edit FOLDER MODULE      the text piped in replaces or adds the definitions it gives, ids kept by name;",
-      "                          --rm NAME removes a definition, --rm 'use a.b' an import (--text: and reads the",
-      "                          text piped in); the module's canonical text is written only when the result checks",
-      "  rename FOLDER MODULE.NAME NEW  rename a definition and every use of it in the package's text; its id stays",
-      "                          where the caches hold it, so nothing is checked again",
-      "  merge-file O A B [PATH] merge the module files A and B, two versions of O, into A, definition by definition",
-      "  setup-git FOLDER [NEXT] make git merge the module files under FOLDER through NEXT (`strata`); without it",
-      "                          git merges them as text",
-      "  build FOLDER -o EXE     build an executable through LLVM and the C runtime (beside it EXE.ll, its LLVM text)",
-      "                          --release verifies first (Z3 too), links the program whole and drops what nothing reaches; an unused member is an error",
-      "                          --emit-llvm also writes the LLVM IR as built, before LLVM's passes, beside the program (PROGRAM.ll)",
-      "                          --certify (with --release) writes EXE.certificate: the proofs, tied to EXE",
-      "  check-certificate FOLDER NAME.certificate   builds FOLDER again, compares it with the certificate, replays each proof",
-      "    --no-verify           keep every run-time check: without it a check proven in strata.proofs is left out",
-      "    --check-invariants    check at run time each loop invariant not proven (by default an invariant only serves the proofs)",
-      "    --check-mir           check the lowered program is well formed, a check of the compiler (or STRATA_CHECK_MIR set)",
-      "    --debug               keep each `dbg e` (also with `run`): it writes `e = value` to the standard error",
-      "  run FOLDER -- ARGS      build, then run with ARGS; --copies reports each copy made between tasks,",
-      "                          --stalls each call that held its carrier past a time slice; --jit compiles it",
-      "                          in this process with LLVM's JIT instead (no executable)",
-      "  test FOLDER [FILTER]    run the package's tests, those whose name holds FILTER: each name, its description,",
-      "                          and ok or failed; exit 1 when one failed",
-      "    --integration         run the integration tests too: their capabilities are the real ones, where a",
-      "                          plain test's are do-nothing mocks",
-      "    --seed N              run each plain test's tasks in the order the seed N gives: a failed test names",
-      "                          its seed, and the seed replays its order",
-      "  dump FOLDER -o OUT      write the stored packages as debug text",
-      "  precompile FOLDER       compile core and std for run --jit (once per compiler and sources), print its folder",
-      "  dump FOLDER [WORDS] --mir [--after PASS] [-o OUT]",
-      "                          print the mid-level IR after the pass PASS (translate, insert_counts; the last",
-      "                          when none is named): the routines whose names hold WORDS",
-      "  verify FOLDER [SELECTOR] [--rung static|z3|kernel] [--require proven] [--assumed] [--times] [--scripts] [--z3 PATH]",
-      "                          [--runs N] [--seed N] [--case-seconds N] [--no-fuzz]: a function with a check no rung",
-      "                          decides is run on N generated cases (100), each for at most N seconds (10): it is",
-      "                          reported as fuzzed, never as proven, and a check that fails in a run is refuted",
-      "                          prove the package's obligations, or those of the definitions SELECTOR names: a line",
-      "                          for each with its verdict and rung, then the count for each verdict",
-      "",
-      "  --json                  results as JSON, one object a line (README.md has each command's shape)",
-      "  Exit codes: 0, 1 for problems found, 2 for a mistake in the command.",
-      "  --core FOLDER           the folder of the package core (default: $STRATA_CORE, else $STRATA_HOME/core, else core)",
-      "  --std FOLDER            the folder of the package std (default: $STRATA_STD, else `std` beside core); left out when it is not there",
-      "  --skip NAME             with `test`: leave out the tests whose names hold NAME (may be given several times)",
-      "  --backend llvm          the one backend, accepted for the scripts of older compilers",
-      "  --runtime FILE          the C runtime's source (default: $STRATA_RUNTIME, else $STRATA_HOME/runtime/runtime.c, else runtime/runtime.c)",
-    ],
-    separator: "\n",
-  )
 }
 
 /// What a package is loaded against: every package it reaches, each after

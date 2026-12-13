@@ -19,7 +19,6 @@ use command.line.{
   load,
   failed,
   mistaken,
-  usage,
   exit_code,
   print_lines,
   print_error_lines,
@@ -66,7 +65,7 @@ fn build_through_llvm(
 ) -> Int {
   if options.command != "build" && options.command != "run" {
     return mistaken(
-      messages: ["strata: no command `" + options.command + "`", usage()],
+      messages: ["strata: no command `" + options.command + "`"],
       cap console,
     )
   }

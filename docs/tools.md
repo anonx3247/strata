@@ -1,8 +1,8 @@
 # The strata command
 
-`strata COMMAND FOLDER [options]`: each command takes a package folder (one holding a `strata.toml`). `strata help` prints every command and option. `--json` gives one JSON object per line. Exit codes: 0, 1 for problems found, 2 for a mistake in the command.
+`strata COMMAND FOLDER [options]`: each command takes a package folder (one holding a `strata.toml`). `strata --help` lists the commands, and `strata COMMAND --help` prints one command's arguments and options; a mistake prints that usage on standard error and exits with 2. `--json` gives one JSON object per line. Exit codes: 0, 1 for problems found, 2 for a mistake in the command.
 
-core and std are found through `--core`/`--std`, else `$STRATA_CORE`/`$STRATA_STD`, else `$STRATA_HOME/core` (the release sets `STRATA_HOME`).
+core and std are found through `--core`/`--std`, else the package's `strata.toml` (`core = "PATH"` and `std = "PATH"` in `[package]`, relative to the package: the compiler's own sets `../core` and `../std`), else `$STRATA_CORE`/`$STRATA_STD`, else `$STRATA_HOME/core` (the release sets `STRATA_HOME`).
 
 ## Checking and running
 

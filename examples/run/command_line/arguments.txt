@@ -1,0 +1,7 @@
+greet
+ada
+-t
+2
+--loud
+--also
+bo

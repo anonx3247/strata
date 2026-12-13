@@ -2,11 +2,12 @@
 
 The standard library: the modules below, over core. Each page is `strata doc std MODULE` as markdown: a module's doc, then each public definition's doc and interface.
 
-Planned, not built: json, toml, regex, unicode, sqlite, orm, agent, and `derive CommandLine`; web pages through `serve_app` later. core covers collections and arrays.
+Planned, not built: json, toml, regex, unicode, sqlite, orm and agent; web pages through `serve_app` later. core covers collections and arrays.
 
 | Module | |
 |---|---|
 | [std.actor](actor.md) | Actors (SPEC.md 9.6): one task owns a state and serves the requests that reach it on a channel, one at a time. |
+| [std.cli](cli.md) | Command-line options read into a record, and commands into a sum, by `derive CommandLine` (SPEC.md 13.2). |
 | [std.fs](fs.md) | Files and folders (SPEC.md 13.1), over the runtime. |
 | [std.http](http.md) | HTTP/1.1 over `Net` (SPEC.md 13.2): a client, and a server with a `Router` whose handlers each run in a supervised task of their own, under limits on a request's size and deadlines on its reading and writing. One request per connection; bodies are text. |
 | [std.io](io.md) | Standard input, output and error (SPEC.md 13.1), over the runtime. |
