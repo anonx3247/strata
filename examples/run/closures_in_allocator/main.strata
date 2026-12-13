@@ -87,11 +87,25 @@ fn stepped(step, count: s64) -> s64 {
   total
 }
 
+/// A chain of `depth` closures, each calling the one before: released, its release routines run deeper than the runtime lets them, and the deepest are put aside and released later.
+fn chained(depth: s64) -> s64 {
+  mut step: (s64) -> s64 = x -> x
+  for _ in 0..depth {
+    before := step
+    step = (x: s64) -> before(x) + 1
+  }
+  step(0)
+}
+
 fn main(cap console: Console) {
   mut b := bump(words: 100000)
   b {
     _ := stepped(step: 3, count: 10)
   }
   console.print(f"blocks the allocator made: {made(b)}, live {b.live()}")
+  deep: s64 = b {
+    chained(depth: 1000)
+  }
+  console.print(f"a chain of {deep} closures, live {b.live()}")
   mut b.close()
 }

@@ -12245,12 +12245,30 @@ fn lowered_under(
     name: "allocator_entered",
     arguments: [subject],
   )
+  counted := owns_heap(l, subject)
+  closure_dropper := if counted {
+    constant(b: mut f.builder, value: 0)
+  } else {
+    word(
+      b: mut f.builder,
+      operation: FunctionAddress(
+        core_routine(
+          mut l,
+          module: "allocator",
+          name: "drop_closure_under",
+          arguments: [subject],
+        ),
+      ),
+    )
+  }
   before := word(
     b: mut f.builder,
-    operation: CallNamed { function: entered, arguments: [given] },
+    operation: CallNamed {
+      function: entered,
+      arguments: [given, closure_dropper],
+    },
   )
   saved := kept(mut f, value: before)
-  counted := owns_heap(l, subject)
   allocate := if counted {
     allocate_method(mut l, subject)
   } else {

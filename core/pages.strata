@@ -181,8 +181,11 @@ let HEAP_POOL_OUTER: s64 = 67
 /// 1 when a block of this heap is counted atomically (`arc_sealed`): the heap's pages then go to an `arc` heap when it ends, never back to the pools.
 pub let HEAP_HOLDS_ARC: s64 = 68
 
+/// The address of `drop_closure_under` for the allocator in `HEAP_UNDER`: what a closure it made, put aside when release routines run too deep, is released by later. 0 when none.
+pub let HEAP_UNDER_DROP: s64 = 69
+
 /// The words of a heap.
-let HEAP_WORDS: s64 = 69
+let HEAP_WORDS: s64 = 70
 
 /// The region, its first page: the address of its first page never used, and its end.
 let REGION_BUMP: s64 = 0

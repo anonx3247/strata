@@ -72,6 +72,14 @@ let FREE_LAST: String = "strata_free_last"
 /// The prefix of a type's release routine, which a block's last holder calls: copied under an allocator with no heap of its own, though its counts are written by hand, since the copy only changes how it frees.
 let RELEASE_PREFIX: String = "strata$release"
 
+/// The suffix of a closure's release routine, which lets go of what it captured.
+let CLOSURE_RELEASE_SUFFIX: String = "$release"
+
+/// Whether a routine is a release routine: a type's, or a closure's.
+fn is_release(_name: String) -> Bool {
+  _name.starts_with(RELEASE_PREFIX) || _name.ends_with(CLOSURE_RELEASE_SUFFIX)
+}
+
 /// The prefix of the routines that make a block held once, copying it when another place holds it (`Unique`).
 let UNIQUE_PREFIX: String = "strata$unique<"
 
@@ -788,7 +796,7 @@ fn allocating_by(
     },
     FunctionAddress(function) => if wants_copy(name: function, by_name)
       || freed_by_allocator(allocate, marked)
-        && function.starts_with(RELEASE_PREFIX)
+        && is_release(function)
         && by_name.get(function) is Some(_) {
       mut wanted.push(Wanted { name: function, allocate, given: false })
       changed.operation = FunctionAddress(
@@ -808,7 +816,7 @@ fn allocating_by(
       }
     } else if freed_by_allocator(allocate, marked)
       && by_name.get(release) is Some(_)
-      && release.starts_with(RELEASE_PREFIX) {
+      && is_release(release) {
       mut wanted.push(Wanted { name: release, allocate, given: false })
       changed.operation = Drop {
         value,
@@ -828,7 +836,7 @@ fn allocating_by(
       }
     } else if freed_by_allocator(allocate, marked)
       && by_name.get(release) is Some(_)
-      && release.starts_with(RELEASE_PREFIX) {
+      && is_release(release) {
       mut wanted.push(Wanted { name: release, allocate, given: false })
       changed.operation = Release {
         value,

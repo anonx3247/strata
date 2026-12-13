@@ -75,7 +75,7 @@ extern c fn strata_free_last(_value: s64) -> s64
 
 extern c fn strata_release_last(value, routine: s64) -> s64
 
-/// One holder fewer of `value`, for a release routine: 1 when none is left and the routine goes on now; else 0, the block put aside, when the routines under way are too deep, for `routine` to release later (0: `strata_drop_closure`).
+/// One holder fewer of `value`, for a release routine: 1 when none is left and the routine goes on now; else 0, the block put aside, when the routines under way are too deep, for `routine` to release later.
 pub fn runtime_release_last(value, routine: s64) -> s64 {
   strata_release_last(value, routine)
 }

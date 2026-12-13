@@ -483,7 +483,6 @@ static void list_sites(void) {
 static pthread_mutex_t totals_lock = PTHREAD_MUTEX_INITIALIZER;
 static size_t ended_live_blocks, ended_live_words, ended_allocated, ended_peak_words, ended_heap_words;
 word strata_drop(word value);
-word strata_drop_closure(word value);
 
 static void report_memory(void) {
   Heap *heap = &main_heap;
@@ -644,7 +643,7 @@ word strata_release_last(word value, word routine) {
       heap->aside = realloc(heap->aside, heap->aside_room * sizeof *heap->aside);
       if (!heap->aside) out_of_memory();
     }
-    heap->aside[heap->aside_count++] = (put_aside){value, (word (*)(word))(routine ? routine : (word)strata_drop_closure)};
+    heap->aside[heap->aside_count++] = (put_aside){value, (word (*)(word))routine};
     return 0;
   }
   heap->release_depth++;

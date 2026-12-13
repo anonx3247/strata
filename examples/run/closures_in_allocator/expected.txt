@@ -1,1 +1,2 @@
 blocks the allocator made: 2, live 0
+a chain of 1000 closures, live 0
