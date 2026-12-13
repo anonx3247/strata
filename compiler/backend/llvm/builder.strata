@@ -1,4 +1,4 @@
-//! LLVM modules built from the mid-level IR through LLVM's C API (`llvm_c`), with no IR text but the declarations every module begins with (`declarations_text`), parsed: the same functions `text.strata` writes, in the same parts, every value an `i64`, an `i128`, an `i1` or nothing. A slot is an `alloca` (made SSA by `mem2reg`), a constant is an operand, and a copy of a value (`Same`, `Take`, `Move`) is that value.
+//! LLVM modules built from the mid-level IR through LLVM's C API (`llvm_c`), with no IR text but the declarations every module begins with (`declarations_text`), parsed: the same functions `text.strata` writes, in the same parts, every value an `i64`, an `i128`, an `i1` or nothing. A slot is an `alloca` (made SSA by `mem2reg`) unless each read of it follows a write in its block (`slots_in_memory`), whose value the read is, a constant is an operand, and a copy of a value (`Same`, `Take`, `Move`) is that value.
 
 use parallel.spread.spread
 use backend.mir.{
@@ -10,6 +10,7 @@ use backend.mir.{
   Program,
   Routine,
   Instruction,
+  Operation,
   BasicBlock,
   Terminator,
   ValueType,
@@ -219,6 +220,8 @@ pub type BuildPlan = {
   placement: Placement,
   /// How many modules the parts are: 0 for the whole module alone.
   pub parts: usize,
+  /// Whether some functions are hot (`allocator_ahead`): their code is generated at `-O1`, and the whole module's when it is not cut.
+  hot: Bool = false,
   /// The last part holds the routines of core's page allocator alone, compiled with LLVM's code generation optimizing.
   pub allocator_last: Bool,
   identity: Int,
@@ -317,6 +320,7 @@ pub fn build_plan(
     } else {
       0
     },
+    hot: hot.len() > 0,
     allocator_last: cut && placement.allocator_last,
     identity: Int(identity.hash / 4),
     shares_instances,
@@ -338,8 +342,11 @@ pub type ModulePlan = {
   shares_instances: Bool = false,
 }
 
-/// Whether the part `position` of `plan` holds the hot functions (`PartRun.optimized`).
+/// Whether the part `position` of `plan` holds the hot functions (`PartRun.optimized`), or is the whole module of a plan with hot functions.
 pub fn part_optimized(plan: BuildPlan, position: usize) -> Bool {
+  if plan.parts == 0 {
+    return plan.hot
+  }
   match plan.placement.runs.get(position) {
     Some(run) => run.optimized,
     None => false,
@@ -906,8 +913,13 @@ fn body(
     function: made,
   ) for _ in function.blocks]
   position_at_end(builder, block: entry)
+  memory := slots_in_memory(function)
   mut slots: []LlvmValue = []
   for slot in 0..function.slots {
+    if !memory.kept.contains(slot) {
+      mut slots.push(LlvmValue { pointer: null_pointer() })
+      continue
+    }
     held := value_type(types, held: slot_type(routine: function, slot: slot))
     place := stack_slot(
       builder,
@@ -954,8 +966,54 @@ fn body(
     match (function.blocks.get(at), blocks.get(at)) {
       (Some(block), Some(llvm_block)) => {
         position_at_end(builder, block: llvm_block)
+        mut latest: Dict[usize, LlvmValue] = Dict {}
         for instruction in block.instructions {
-          match instruction_value(place, values, instruction) {
+          built := if memory.escaped.contains(slot_of(instruction.operation)) {
+            instruction_value(place, values, instruction)
+          } else {
+            match instruction.operation {
+              ReadSlot(slot) => match latest.get(slot.value) {
+                Some(value) => Some(value),
+                None => {
+                  loaded := instruction_value(place, values, instruction)
+                  match loaded {
+                    Some(value) => mut latest.insert(key: slot.value, value),
+                    None => {},
+                  }
+                  loaded
+                },
+              },
+              WriteSlot { slot, value } => {
+                mut latest.insert(
+                  key: slot.value,
+                  value: operand(place, values, index: value),
+                )
+                if memory.kept.contains(slot.value) {
+                  instruction_value(place, values, instruction)
+                } else {
+                  None
+                }
+              },
+              SwapSlot { slot, value } => {
+                before: LlvmValue? = match latest.get(slot.value) {
+                  Some(found) => {
+                    if memory.kept.contains(slot.value) {
+                      _ := instruction_value(place, values, instruction)
+                    }
+                    found
+                  },
+                  None => instruction_value(place, values, instruction),
+                }
+                mut latest.insert(
+                  key: slot.value,
+                  value: operand(place, values, index: value),
+                )
+                before
+              },
+              _ => instruction_value(place, values, instruction),
+            }
+          }
+          match built {
             Some(value) => if instruction.defines.value < values.len() {
               values[instruction.defines.value] = value
               ()
@@ -974,6 +1032,48 @@ fn body(
       _ => {},
     }
   }
+}
+
+/// Which slots of a function are memory: `escaped`, those whose address is taken (`SlotAddress`), and `kept`, those an `alloca` holds: the escaped ones and those read in a block before any write to them in that block. A slot not kept is only read after a write in the same block, which the builder forwards, so it needs no `alloca`.
+type SlotsInMemory = { escaped: Set[usize], kept: Set[usize] }
+
+/// The slot an operation reads or writes, or `usize.max` for none (`SlotAddress` counts as none: its slot is escaped).
+fn slot_of(_operation: Operation) -> usize {
+  match _operation {
+    ReadSlot(slot) => slot.value,
+    WriteSlot { slot, .. } => slot.value,
+    SwapSlot { slot, .. } => slot.value,
+    _ => 18446744073709551615,
+  }
+}
+
+/// The slots of `function` in memory (`SlotsInMemory`).
+fn slots_in_memory(function: Routine) -> SlotsInMemory {
+  mut escaped: Set[usize] = Set {}
+  mut kept: Set[usize] = Set {}
+  for block in function.blocks {
+    mut written: Set[usize] = Set {}
+    for instruction in block.instructions {
+      match instruction.operation {
+        SlotAddress(slot) => {
+          mut escaped.insert(slot.value)
+          mut kept.insert(slot.value)
+        },
+        ReadSlot(slot) => if !written.contains(slot.value) {
+          mut kept.insert(slot.value)
+        },
+        SwapSlot { slot, .. } => {
+          if !written.contains(slot.value) {
+            mut kept.insert(slot.value)
+          }
+          mut written.insert(slot.value)
+        },
+        WriteSlot { slot, .. } => mut written.insert(slot.value),
+        _ => {},
+      }
+    }
+  }
+  SlotsInMemory { escaped, kept }
 }
 
 /// Where a function's instructions are built: the module's types, the module, the builder, the module's constants, the function's slots and which of its values are wide.
