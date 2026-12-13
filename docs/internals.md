@@ -17,7 +17,7 @@ A command reads a package and its dependencies, then:
 1. `syntax/lex` and `parse/`: each module's text into the written tree, with every sugar in its core form (SPEC.md 1 and 2).
 2. `elaborate/`: names and types, from the written tree to the stored tree (SPEC.md 5 and 6). Modules are opened in the order of their imports; each interface is elaborated, then each body.
 3. `verification/`: obligations (`obligation/`), the ladder (`static/`, `smt/`, `kernel/`), fuzzing (`fuzz/`), the proof cache and certificates.
-4. `backend/`: the stored package lowered to a mid-level IR (`lower/`, `mir/`), with reference counts inserted and the passes that remove them, printed as LLVM IR (`llvm/text`), then compiled by LLVM and linked with the runtime (`llvm/link`).
+4. `backend/`: the stored package lowered to a mid-level IR (`lower/`, `mir/`), with reference counts inserted and the passes that remove them, built into LLVM modules through LLVM's C API with no IR text (`llvm/builder`), compiled by LLVM inside the compiler (`llvm/in_process`) and linked with the runtime (`llvm/link`).
 
 `print/` writes a stored module back as canonical text (`strata fmt`, `view`, `edit`). `storage/` and `package/` read and write the files: module files are text, the source; trees are kept in memory only. `foreign/` is the C header importer (`bind-c`). `laws/` states SPEC.md's laws as checks over a stored package.
 
