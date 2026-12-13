@@ -282,6 +282,10 @@ pub type Routine = {
   pub kept: Set[ValueIndex] = Set {},
   /// The blocks of an arena's body (SPEC.md 10.3), which count nothing: the counting pass leaves no count operation in them, and their balance is not checked.
   pub uncounted: Set[usize] = Set {},
+  /// The routines it calls by name inside a loop that may run without bound (SPEC.md 10.8): a `while`, or a `for` over anything but a small literal.
+  pub looped_callees: Set[String] = Set {},
+  /// For a lambda run a bounded number of times each time the routine named runs (a spawned body, or one given with a small literal), outside a loop that may run without bound: that routine.
+  pub bounded_in: String? = None,
 }
 
 /// A C function the program calls. What it gives is a plain word: code that knows the word holds a count says so with a `Take`. With a `crossing`, `name` is a routine taking and giving words that converts them to and from the C types of the function `crossing.symbol` (SPEC.md 11.1); without one, `name` is the C function, which takes and gives words.

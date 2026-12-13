@@ -2382,8 +2382,9 @@ static void task_end(Task *me, int outcome) {
   Now *n = now();
   Outside *outside = me->outside;
   if (strata_heap != n->heap->pages) {
-    // it ended in a heap not its own (core.memory's `heap_switched`): a `Mutex`'s is poisoned, and its waiters, woken by its closed sender, panic
+    // it ended in a heap not its own (core.memory's `heap_switched`): the `Mutex` it holds is poisoned, and its waiters, woken by its closed sender, panic. A `Mutex`'s own heap names its cell; for one of a site's heaps (core.pages' `site_heap`), the task's own heap names it
     word *cell = (word *)((word *)strata_heap)[HEAP_MUTEX_CELL];
+    if (!cell) cell = (word *)((word *)n->heap->pages)[HEAP_MUTEX_CELL];
     if (cell) {
       __atomic_add_fetch(&cell[MUTEX_STATE], MUTEX_POISONED, __ATOMIC_SEQ_CST);
       end_close((End *)cell[MUTEX_SENDER]);

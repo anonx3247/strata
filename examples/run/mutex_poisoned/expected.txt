@@ -1,2 +1,3 @@
 the body's panic is caught: true
 a lock after it panics too: true
+in a shared heap: true, true; its other `Mutex` is not poisoned: 1

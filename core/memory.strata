@@ -24,7 +24,18 @@ use runtime.{
   runtime_atomic_compare_exchange,
   runtime_atomic_add,
 }
-use pages.{cell_allocate, mutex_heap_made, allocation_heap, heap_key, heap_end}
+use pages.{
+  cell_allocate,
+  mutex_heap_made,
+  site_heaps,
+  heap_start,
+  SITE_THREADS,
+  allocation_heap,
+  heap_key,
+  HEAP_FAMILY,
+  HEAP_MUTEX_CELL,
+  heap_end,
+}
 use channel.{Sender, Receiver}
 use numbers.{MachineInteger, int_word}
 use collections.{Buffer, packed_size, packed_load, packed_store}
@@ -311,7 +322,7 @@ impl[T] Handle for Atomic[T] {
 /// A value several tasks change, one task at a time (SPEC.md 10.8): a handle to a cell (`MutexToken`). The value lives in a heap of its own, no task's: the task holding the lock allocates there, so a `lock` copies in only what its body captures and copies out only its result. A copy for another task holds the same cell once more.
 pub type Mutex[T] = { cell: MutexToken[T] }
 
-/// A `Mutex`'s cell, held by every copy of the `Mutex` and counted with atomic adds: the lock's state (`MUTEX_LOCKED`, the waiting tasks counted in `MUTEX_WAITER`s, `MUTEX_POISONED`), the holders (`CELL_HOLDERS`), the `Mutex`'s heap as three words `strata_arena_copy` reads as a heap to copy into directly (pages, unused, `MUTEX_COPY`), the value in a buffer of one element in that heap, the waking channel's one sender (in that heap, no task's end), three words of the same kind for the heap of the task holding the lock, and the waking channel's one receiver (as the sender). Its last release lets go of the value and the ends in the `Mutex`'s heap and ends the heap (`mutex_released`).
+/// A `Mutex`'s cell, held by every copy of the `Mutex` and counted with atomic adds: the lock's state (`MUTEX_LOCKED`, the waiting tasks counted in `MUTEX_WAITER`s, `MUTEX_POISONED`), the holders (`CELL_HOLDERS`), the `Mutex`'s heap as three words `strata_arena_copy` reads as a heap to copy into directly (pages, unused, `MUTEX_COPY`), the value in a buffer of one element in that heap, the waking channel's one sender (in that heap, no task's end), three words of the same kind for the heap of the task holding the lock, and the waking channel's one receiver (as the sender), and for a `Mutex` of a site whose `Mutex`es share heaps the table of those heaps (`site_heaps`; else 0), whose heap for the locking thread is its heap while it is locked. Its last release lets go of the value and the ends, and ends a heap of its own (`mutex_released`).
 pub type MutexToken[T] = {
   state: s64,
   holders: s64,
@@ -324,16 +335,20 @@ pub type MutexToken[T] = {
   locker_unused: s64,
   locker_mark: s64,
   receiver: s64,
+  site_heaps: s64,
 }
 
 /// The word of a `Mutex`'s block its cell is in: a record's fields follow its first word. A `lock` reads it as a word, so a panic in its body leaves no holder of it counted.
 let MUTEX_CELL_WORD: s64 = 1
 
 /// The words of a `Mutex`'s cell, its first word included.
-let MUTEX_WORDS: s64 = 12
+let MUTEX_WORDS: s64 = 13
 
 /// The word of a `Mutex`'s cell holding its state (the C runtime's `MUTEX_STATE`).
 let MUTEX_STATE: s64 = 1
+
+/// The word of a `Mutex`'s cell holding its site's table of heaps (`site_heaps`), 0 for a heap of its own.
+let MUTEX_SITE_HEAPS: s64 = 12
 
 /// The word of a `Mutex`'s cell where its heap's three words start.
 let MUTEX_HEAP: s64 = 3
@@ -384,8 +399,46 @@ pub fn heap_switched(heap: s64 where it != 0) -> s64 {
   before
 }
 
-/// A new `Mutex` holding `_value`, copied into the `Mutex`'s heap.
+extern c fn pthread_self() -> s64
+
+/// The heap of a site's table (`site_heaps`) for the running thread, made the first time: a `Mutex` of the site is filled and locked in it. A task holding a lock never yields (SPEC.md 10.8), so one thread at a time allocates in each heap, with no lock; a block of it freed by another thread goes on its page's list of blocks freed by others.
+fn site_heap(table: s64) -> s64 {
+  thread := pthread_self()
+  mut at := thread / 8 % SITE_THREADS
+  if at < 0 {
+    at = 0 - at
+  }
+  mut tried: s64 = 0
+  while tried < SITE_THREADS {
+    owner := runtime_atomic_load(address: table, offset: at * 2)
+    if owner == thread {
+      return runtime_load(address: table, offset: at * 2 + 1)
+    }
+    if owner == 0
+      && runtime_atomic_compare_exchange(
+        address: table,
+        offset: at * 2,
+        expected: 0,
+        replacement: thread,
+      )
+        == 0 {
+      heap := heap_start(near: allocation_heap(), outer: 0)
+      _ := runtime_store(address: table, offset: at * 2 + 1, value: heap)
+      return heap
+    }
+    at = (at + 1) % SITE_THREADS
+    tried += 1
+  }
+  panic("more threads than a `Mutex` site's table holds")
+}
+
+/// A new `Mutex` holding `_value`, copied into a heap of its own. The backend changes a call made at a site that may run without bound into one of `mutex_at` naming the site (`place_mutexes`, SPEC.md 10.8).
 pub fn mutex[T](_value: T) -> Mutex[T] {
+  mutex_at(_value, site: 0)
+}
+
+/// A new `Mutex` holding `_value`, copied into its heap: one of its own for `site` 0, else the heap the `Mutex`es of `site` share.
+fn mutex_at[T](_value: T, site: s64 where it >= 0) -> Mutex[T] {
   sender := runtime_channel_new(capacity: 1, reply: 0)
   receiver := runtime_channel_receiver()
   block := cell_allocate(words: MUTEX_WORDS)
@@ -400,7 +453,13 @@ pub fn mutex[T](_value: T) -> Mutex[T] {
     value: runtime_load(address: block - 8, offset: 0) & 4294967295 | CELL_COUNT,
   )
   _ := runtime_store(address: block, offset: CELL_HOLDERS, value: 1)
-  heap := mutex_heap_made(cell: block)
+  heap := if site == 0 {
+    mutex_heap_made(cell: block)
+  } else {
+    table := site_heaps(site)
+    _ := runtime_store(address: block, offset: MUTEX_SITE_HEAPS, value: table)
+    site_heap(table)
+  }
   _ := runtime_store(address: block, offset: MUTEX_HEAP, value: heap)
   _ := runtime_store(address: block, offset: MUTEX_HEAP + 2, value: MUTEX_COPY)
   _ := runtime_store(
@@ -500,6 +559,10 @@ impl[T] Mutex[T] {
         receiver: runtime_load(address: block, offset: MUTEX_RECEIVER),
       )
     }
+    table := runtime_load(address: block, offset: MUTEX_SITE_HEAPS)
+    if table != 0 {
+      return site_locked_run(block, table, body: _body)
+    }
     before := heap_switched(
       heap: runtime_load(address: block, offset: MUTEX_HEAP),
     )
@@ -509,6 +572,29 @@ impl[T] Mutex[T] {
     mutex_unlocked(block)
     result
   }
+}
+
+/// The rest of a `lock` of a `Mutex` of a site's shared heaps (`site_heaps`), once locked: the body runs in the locking thread's heap of the site, and the task's own heap names the `Mutex`'s cell while it does, for the C runtime to poison it if the task ends there.
+fn site_locked_run[T, R](
+  block, table: s64 where it != 0,
+  body: (mut T) -> R,
+) -> R {
+  _ := runtime_store(
+    address: block,
+    offset: MUTEX_HEAP,
+    value: site_heap(table),
+  )
+  before := heap_switched(
+    heap: runtime_load(address: block, offset: MUTEX_HEAP),
+  )
+  _ := runtime_store(address: block, offset: MUTEX_LOCKER, value: before)
+  family := runtime_load(address: before, offset: HEAP_FAMILY)
+  _ := runtime_store(address: family, offset: HEAP_MUTEX_CELL, value: block)
+  result := locked_run(block, body)
+  _ := runtime_store(address: family, offset: HEAP_MUTEX_CELL, value: 0)
+  _ := heap_switched(heap: before)
+  mutex_unlocked(block)
+  result
 }
 
 /// Waits for the lock: tries it `MUTEX_SPINS` times (a body is short, and holds its carrier), then waits counted among the waiting tasks (`MUTEX_WAITER`), parked on the waking channel between tries. A task woken (`MUTEX_WOKEN`, at most one at a time) clears the mark and tries again; a task that never waited may take the lock first.
@@ -620,6 +706,12 @@ pub fn mutex_released[T](block: s64 where it != 0) -> s64 {
   _ := runtime_store(address: block, offset: MUTEX_VALUE, value: 0)
   _ := runtime_store(address: block, offset: MUTEX_SENDER, value: 0)
   _ := runtime_store(address: block, offset: MUTEX_RECEIVER, value: 0)
+  if runtime_load(address: block, offset: MUTEX_SITE_HEAPS) != 0 {
+    release(value)
+    release(receiver)
+    sender.close()
+    return 0
+  }
   before := heap_switched(heap)
   release(value)
   release(receiver)

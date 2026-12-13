@@ -1,23 +1,44 @@
-//! A panic in a `Mutex`'s `lock` body poisons it (SPEC.md 10.8): the task ended holding the lock, so the lock is marked poisoned and its waking channel closed, and every `lock` after it panics instead of waiting forever. Supervised tasks catch both panics.
+//! A panic in a `Mutex`'s `lock` body poisons it (SPEC.md 10.8): the task ended holding the lock, so the lock is marked poisoned and its waking channel closed, and every `lock` after it panics instead of waiting forever. Supervised tasks catch both panics. The same holds for a `Mutex` made at a site whose `Mutex`es share a heap (one in a comprehension).
 
 use std.io.Console
 
 fn main(cap console: Console) {
   total := mutex(1)
   first: Bool = scope {
-    task := supervised spawn total.lock(mut count -> {
+    task: Task[Int ! Panic] = supervised spawn total.lock(mut count -> {
       count += 1
       if count > 1 {
         panic("the body panics")
       }
       count
     })
-    (await task) is Err(_)
+    await task is Err(_)
   }
   console.print(f"the body's panic is caught: {first}")
   second: Bool = scope {
-    task := supervised spawn total.lock(mut count -> count)
-    (await task) is Err(_)
+    task: Task[Int ! Panic] = supervised spawn total.lock(mut count -> count)
+    await task is Err(_)
   }
   console.print(f"a lock after it panics too: {second}")
+  shared := [mutex(1) for _ in 0..2]
+  third: Bool = scope {
+    task: Task[Int ! Panic] = supervised spawn shared[0].lock(mut count -> {
+      count += 1
+      if count > 1 {
+        panic("the body panics")
+      }
+      count
+    })
+    await task is Err(_)
+  }
+  fourth: Bool = scope {
+    task: Task[Int ! Panic] = supervised spawn shared[0].lock(
+      mut count -> count,
+    )
+    await task is Err(_)
+  }
+  fifth := shared[1].lock(mut count -> count)
+  console.print(
+    f"in a shared heap: {third}, {fourth}; its other `Mutex` is not poisoned: {fifth}",
+  )
 }

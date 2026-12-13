@@ -154,8 +154,13 @@ pub let COUNTED_ATOMIC: s64 = 1
 
 pub let COUNTED_NEVER: s64 = 2
 
-/// The cell of the `Mutex` whose heap this is (`mutex_heap_made`), 0 in any other heap.
+/// The cell of the `Mutex` whose heap this is (`mutex_heap_made`); in a task's heap, the cell of the `Mutex` of a site's heaps the task holds; 0 otherwise. The C runtime poisons it when the task ends holding it.
 pub let HEAP_MUTEX_CELL: s64 = 62
+
+/// The tables of the heaps the `Mutex`es of a site share (`site_heap`), one word each, 0 before the first: site `s` (1 or more) has the word `REGION_MUTEX_HEAPS + (s - 1) % MUTEX_HEAP_SLOTS`.
+let REGION_MUTEX_HEAPS: s64 = 32
+
+let MUTEX_HEAP_SLOTS: s64 = 64
 
 /// An arena's staging heap: where what builds the arena's value is made (0: none, as outside an arena).
 pub let HEAP_DESTINATION: s64 = 63
@@ -1194,7 +1199,7 @@ pub fn running_heap() -> s64 {
   strata_heap_now()
 }
 
-/// The heap a `Mutex`'s value lives in (SPEC.md 10.8): a heap of no task, in the running heap's region, which only the task holding the lock allocates in; `cell` is the `Mutex`'s cell.
+/// The heap a `Mutex`'s value lives in (SPEC.md 10.8), a heap of no task in the running heap's region: for `site` 0 a heap of its own, which names `cell`; else the heap the `Mutex`es of `site` share.
 pub fn mutex_heap_made(cell: s64) -> s64 {
   near := running_heap()
   if near == 0 {
@@ -1204,6 +1209,38 @@ pub fn mutex_heap_made(cell: s64) -> s64 {
   put(address: heap, offset: HEAP_MUTEX_CELL, value: cell)
   heap
 }
+
+/// The table of the heaps the `Mutex`es of `site` (1 or more) share, made by the first: a page of `SITE_THREADS` entries of a thread and its heap (`site_heap`).
+pub fn site_heaps(site: s64 where it >= 1) -> s64 {
+  near := running_heap()
+  if near == 0 {
+    _ := runtime_panic(word_of("a `Mutex` made with no heap"))
+  }
+  region := get(address: near, offset: HEAP_REGION)
+  while runtime_atomic_compare_exchange(
+    address: region,
+    offset: REGION_CELLS_LOCK,
+    expected: 0,
+    replacement: 1,
+  )
+    != 0 {}
+  slot := REGION_MUTEX_HEAPS + (site - 1) % MUTEX_HEAP_SLOTS
+  mut table := get(address: region, offset: slot)
+  if table == 0 {
+    table = run_take(region, pages: 1)
+    zero_words(address: table, count: SITE_THREADS * 2)
+    put(address: region, offset: slot, value: table)
+  }
+  _ := runtime_atomic_exchange(
+    address: region,
+    offset: REGION_CELLS_LOCK,
+    value: 0,
+  )
+  table
+}
+
+/// The threads a site's table holds a heap for.
+pub let SITE_THREADS: s64 = 256
 
 /// The heap the running code allocates in: its task's, an arena's, or a `Mutex`'s while it holds the lock.
 pub fn allocation_heap() -> s64 {

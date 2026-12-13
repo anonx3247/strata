@@ -14,6 +14,7 @@ use backend.mir.parts.spread_aggregate_counts
 use backend.mir.control.simplified_control
 use backend.mir.destinations.destinations_placed
 use backend.mir.under.allocations_under
+use backend.mir.mutexes.mutexes_placed
 
 /// The names of the passes, in the order they run. `translate` is the first: the stored tree to a program.
 pub fn pass_names() -> []String {
@@ -24,6 +25,7 @@ pub fn pass_names() -> []String {
     "simplify_control",
     "place_destinations",
     "allocate_under",
+    "place_mutexes",
   ]
 }
 
@@ -57,7 +59,11 @@ pub fn program_after(translated: TranslatedProgram, pass: String) -> Program {
   if pass == "place_destinations" {
     return placed
   }
-  allocations_under(program: placed)
+  under := allocations_under(program: placed)
+  if pass == "allocate_under" {
+    return under
+  }
+  mutexes_placed(program: under)
 }
 
 /// No pass changes a result: the program after any pass and the translated program agree.

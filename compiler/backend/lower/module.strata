@@ -406,7 +406,15 @@ type Frame = {
   subject_types: Dict[SlotIndex, Expression] = Dict {},
   /// Whether the routine's parameters are values of a record held inline (`inline_record`): a generated routine of the record's type reads its fields from the values, and its tag is the record's own.
   parameters_inline: Bool = false,
+  /// How many loops that may run without bound are around the code (SPEC.md 10.8), and the blocks made inside one, as ranges from the first to past the last.
+  looped: usize = 0,
+  looped_blocks: []LoopedBlocks = [],
+  /// For a lambda run a bounded number of times each time its writer runs: the writer's routine.
+  bounded_in: String? = None,
 }
+
+/// The blocks `first` to before `past`, made inside a loop that may run without bound.
+type LoopedBlocks = { first: usize, past: usize }
 
 /// A narrow field lent to a callee that changes it: the callee changes `slot`, whose value goes back to the field after the call.
 type LentField = { place: Expression, slot: SlotIndex }
@@ -499,6 +507,8 @@ type Lowering = {
   /// Whether `dbg` statements are kept (SPEC.md 2.8: `build --debug`), and the text of each, by `debug_key`.
   debug: Bool = false,
   debug_texts: Dict[String, String] = Dict {},
+  /// Whether the next lambda lowered is given to a call with a small literal (`small_literal`), so it runs a bounded number of times.
+  bounded_lambda: Bool = false,
   /// The type each generated release routine is of, by the routine's name.
   released: Dict[String, Expression],
   /// The payload types, by `type_key`, whose `Some` is held in a block: some sum of the program holds their `Some` beside another member whose values are blocks.
@@ -623,8 +633,96 @@ fn return_frame(mut l: Lowering, mut f: Frame) {
   result := word(b: mut f.builder, operation: ReadSlot(slot))
   dead := new_block(mut f.builder)
   end_block(b: mut f.builder, end: ReturnValue(result), next: dead)
-  mut l.routines.push(finish(f.builder))
+  routine := bounds_noted(routine: finish(f.builder), f)
+  mut l.routines.push(routine)
 }
+
+/// A routine with the callees of its loops that may run without bound, and the routine a bounded lambda runs within (SPEC.md 10.8).
+fn bounds_noted(routine: Routine, f: Frame) -> Routine {
+  mut noted := routine
+  for range in f.looped_blocks {
+    mut at := range.first
+    while at < range.past {
+      instructions := if at == f.builder.current.value {
+        f.builder.instructions
+      } else {
+        (f.builder.done.get(BlockIndex(at)) or BasicBlock {
+          instructions: [],
+          end: Unreachable,
+        }).instructions
+      }
+      for instruction in instructions {
+        if instruction.operation is (CallNamed { function, .. }) {
+          mut noted.looped_callees.insert(function)
+        }
+      }
+      at += 1
+    }
+  }
+  noted.bounded_in = f.bounded_in
+  noted
+}
+
+/// Whether a `for` over `iterable`, or a lambda given with it, runs a bounded number of times: a list literal of at most `SMALL_LITERAL` items, or a range of integer literals at most that long.
+fn small_literal(l: Lowering, iterable: Expression) -> Bool {
+  match iterable.form {
+    ListLiteral { elements } => elements.len() <= SMALL_LITERAL,
+    Construct { value, .. } => ranged(l, expression: iterable)
+      && small_range(record: value),
+    RecordLiteral { .. } => ranged(l, expression: iterable)
+      && small_range(record: iterable),
+    _ => false,
+  }
+}
+
+/// Whether an expression's type is a range of core's.
+fn ranged(l: Lowering, expression: Expression) -> Bool {
+  head_of := head_key(concrete(l, type_: expression.type_))
+  same_key(
+    left: head_of,
+    right: core_key(index: l.index, module: "collections", name: "Range"),
+  )
+    || same_key(
+      left: head_of,
+      right: core_key(
+        index: l.index,
+        module: "collections",
+        name: "RangeInclusive",
+      ),
+    )
+}
+
+/// Whether a range's record literal has integer literal ends at most `SMALL_LITERAL` apart.
+fn small_range(record: Expression) -> Bool {
+  match record.form {
+    RecordLiteral { fields, .. } => match literal_span(fields) {
+      Some(span) => span <= SMALL_LITERAL.to_int(),
+      None => false,
+    },
+    _ => false,
+  }
+}
+
+/// The last of a range's two integer literals less the first.
+fn literal_span(fields: []FieldValue) -> Int? {
+  first := literal_integer(expression: fields.get(0)?.value)?
+  last := literal_integer(expression: fields.get(1)?.value)?
+  last - first
+}
+
+/// The integer an integer literal writes.
+fn literal_integer(expression: Expression) -> Int? {
+  match expression.form {
+    Integer { value } => match value {
+      Small(number) => number,
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
+/// The most items of a literal a loop over it runs a bounded number of times for.
+let SMALL_LITERAL: usize = 64
 
 /// A call of a C function of the runtime, which takes and gives words.
 fn foreign_call(
@@ -7858,6 +7956,10 @@ fn lower_closure(
   l.lambdas += 1
   name := f"{l.instance}$lambda{l.lambdas}"
   mut inner := new_frame(name, parameters: parameters.len() + 1)
+  if (own_task || l.bounded_lambda) && f.looped == 0 {
+    inner.bounded_in = Some(f.builder.name)
+  }
+  l.bounded_lambda = false
   set_kind(b: mut inner.builder, value: 0, kind: closure_kind(mut l))
   inner.builder.result_kind = match wrapped {
     Some(whole) => kind_of(mut l, given: whole),
@@ -7976,7 +8078,9 @@ fn lower_closure(
       made := make_block(mut l, f: mut inner, tag, values: [value])
       dead := new_block(mut inner.builder)
       end_block(b: mut inner.builder, end: ReturnValue(made), next: dead)
-      mut l.routines.push(finish(inner.builder))
+      mut l.routines.push(
+        bounds_noted(routine: finish(inner.builder), f: inner),
+      )
     },
     None => return_frame(mut l, f: mut inner),
   }
@@ -9621,6 +9725,10 @@ fn lower_call(
   target: Target,
   arguments: []Argument,
 ) -> ValueIndex {
+  if arguments.any(argument -> argument.value.form is Lambda)
+    && arguments.any(argument -> small_literal(l, iterable: argument.value)) {
+    l.bounded_lambda = true
+  }
   match target {
     Static { definition, .. } => match entry_of(
       index: l.index,
@@ -12152,6 +12260,8 @@ fn lower_statement(mut l: Lowering, mut f: Frame, statement: Statement) {
       _ := take(mut l)
     },
     While { condition, invariants, decreases_, body } => {
+      first_looped := f.builder.blocks
+      f.looped += 1
       head := new_block(mut f.builder)
       inside := new_block(mut f.builder)
       after := new_block(mut f.builder)
@@ -12184,6 +12294,10 @@ fn lower_statement(mut l: Lowering, mut f: Frame, statement: Statement) {
       _ := lower_expression(mut l, mut f, expression: body)
       _ := mut f.loops.pop()
       end_block(b: mut f.builder, end: Jump(head), next: after)
+      f.looped -= 1
+      mut f.looped_blocks.push(
+        LoopedBlocks { first: first_looped, past: f.builder.blocks },
+      )
       _ := take(mut l)
     },
     For { pattern, iterable, invariants, decreases_, body, unrolled } => {
@@ -12197,8 +12311,16 @@ fn lower_statement(mut l: Lowering, mut f: Frame, statement: Statement) {
           decreases_,
           body,
         )
-      } else {
+      } else if small_literal(l, iterable) {
         lower_for(mut l, mut f, pattern, iterable, invariants, decreases_, body)
+      } else {
+        first_looped := f.builder.blocks
+        f.looped += 1
+        lower_for(mut l, mut f, pattern, iterable, invariants, decreases_, body)
+        f.looped -= 1
+        mut f.looped_blocks.push(
+          LoopedBlocks { first: first_looped, past: f.builder.blocks },
+        )
       }
       _ := take(mut l)
     },

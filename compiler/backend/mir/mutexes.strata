@@ -1,0 +1,235 @@
+//! Which heap each `Mutex` is made in, chosen while compiling (SPEC.md 10.8): a `mutex(v)` call at a site that may run without bound becomes a call of core's `mutex_at` naming the site, whose `Mutex`es share one heap; any other site keeps a heap for each `Mutex`.
+
+use backend.mir.{
+  Program,
+  Routine,
+  BasicBlock,
+  Instruction,
+  ValueIndex,
+  Word,
+  CallNamed,
+  FunctionAddress,
+  IntegerConstant,
+}
+
+/// The prefix of the instances of core's `mutex`, and of `mutex_at`, which takes the site.
+let MUTEX_PREFIX: String = "core:memory.mutex#"
+
+let MUTEX_AT_PREFIX: String = "core:memory.mutex_at#"
+
+/// The program with each `mutex(v)` call at an unbounded site made a call of `mutex_at(v, site)`, each such site numbered from 1 in the order of the program's routines. A site is unbounded when its routine may run without bound (`unbounded_routines`), or the call is in a loop that may (the routine's `looped_callees`).
+pub fn mutexes_placed(program: Program) -> Program {
+  mut taking_site: Dict[String, String] = Dict {}
+  for routine in program.functions {
+    if routine.name.starts_with(MUTEX_PREFIX) {
+      match site_taker(routine) {
+        Some(taker) => mut taking_site.insert(key: routine.name, value: taker),
+        None => {},
+      }
+    }
+  }
+  if taking_site.len() == 0 {
+    return program
+  }
+  unbounded := unbounded_routines(program, makers: taking_site)
+  mut site: s64 = 0
+  mut functions: []Routine = []
+  for routine in program.functions {
+    if makes_mutex(routine, makers: taking_site) {
+      mut functions.push(
+        routine_placed(
+          routine,
+          makers: taking_site,
+          whole: unbounded.contains(routine.name),
+          mut site,
+        ),
+      )
+    } else {
+      mut functions.push(routine)
+    }
+  }
+  mut placed := program
+  placed.functions = functions
+  placed
+}
+
+/// The instance of `mutex_at` an instance of `mutex` calls.
+fn site_taker(routine: Routine) -> String? {
+  for block in routine.blocks {
+    for instruction in block.instructions {
+      if instruction.operation is (CallNamed { function, .. })
+        && function.starts_with(MUTEX_AT_PREFIX) {
+        return function
+      }
+    }
+  }
+  None
+}
+
+/// Whether a routine calls an instance of `mutex` itself.
+fn makes_mutex(routine: Routine, makers: Dict[String, String]) -> Bool {
+  routine.blocks.any(
+    block -> block.instructions.any(
+      instruction -> instruction.operation is CallNamed { function, .. }
+        && makers.contains(function),
+    ),
+  )
+}
+
+/// What a routine runs: the routines it calls by name, and the bounded lambdas it writes (`bounded_in`). `looped` is whether the call is in a loop that may run without bound.
+type Runs = { callee: String, looped: Bool }
+
+/// The routines that may run without bound, among those that reach a `mutex` call through what they run (`Runs`): each called through its address (unless it is a bounded lambda), in a cycle, or run by one of them or from a loop that may run without bound. The others run a bounded number of times from the entry.
+fn unbounded_routines(
+  program: Program,
+  makers: Dict[String, String],
+) -> Set[String] {
+  mut runs: Dict[String, []Runs] = Dict {}
+  mut addressed: Set[String] = Set {}
+  for routine in program.functions {
+    mut running := runs.get(routine.name) or []
+    for block in routine.blocks {
+      for instruction in block.instructions {
+        match instruction.operation {
+          CallNamed { function, .. } => mut running.push(
+            Runs {
+              callee: function,
+              looped: routine.looped_callees.contains(function),
+            },
+          ),
+          FunctionAddress(name) => mut addressed.insert(name),
+          _ => {},
+        }
+      }
+    }
+    mut runs.insert(key: routine.name, value: running)
+    match routine.bounded_in {
+      Some(writer) => {
+        mut written := runs.get(writer) or []
+        mut written.push(Runs { callee: routine.name, looped: false })
+        mut runs.insert(key: writer, value: written)
+      },
+      None => {},
+    }
+  }
+  mut bounded_lambdas: Set[String] = Set {}
+  for routine in program.functions {
+    if routine.bounded_in is Some(_) {
+      mut bounded_lambdas.insert(routine.name)
+    }
+  }
+  reaching := reaching_makers(program, runs, makers)
+  mut unbounded: Set[String] = Set {}
+  for name in reaching {
+    if addressed.contains(name) && !bounded_lambdas.contains(name)
+      || in_cycle(name, runs, among: reaching) {
+      mut unbounded.insert(name)
+    }
+  }
+  mut changed := true
+  while changed {
+    changed = false
+    for caller in reaching {
+      for run in runs.get(caller) or [] {
+        if reaching.contains(run.callee)
+          && !unbounded.contains(run.callee)
+          && (unbounded.contains(caller) || run.looped) {
+          mut unbounded.insert(run.callee)
+          changed = true
+        }
+      }
+    }
+  }
+  unbounded
+}
+
+/// The routines that run an instance of `mutex`, or run one that does.
+fn reaching_makers(
+  program: Program,
+  runs: Dict[String, []Runs],
+  makers: Dict[String, String],
+) -> Set[String] {
+  mut reaching: Set[String] = Set {}
+  mut changed := true
+  while changed {
+    changed = false
+    for routine in program.functions {
+      if !reaching.contains(routine.name)
+        && (runs.get(routine.name) or []).any(
+          run -> makers.contains(run.callee) || reaching.contains(run.callee),
+        ) {
+        mut reaching.insert(routine.name)
+        changed = true
+      }
+    }
+  }
+  reaching
+}
+
+/// Whether what `name` runs, through routines of `among`, leads back to `name`.
+fn in_cycle(
+  name: String,
+  runs: Dict[String, []Runs],
+  among: Set[String],
+) -> Bool {
+  mut seen: Set[String] = Set {}
+  mut waiting := [name]
+  while waiting.len() > 0 {
+    at := mut waiting.pop() or ""
+    for run in runs.get(at) or [] {
+      if run.callee == name {
+        return true
+      }
+      if among.contains(run.callee) && !seen.contains(run.callee) {
+        mut seen.insert(run.callee)
+        mut waiting.push(run.callee)
+      }
+    }
+  }
+  false
+}
+
+/// A routine with each `mutex` call at an unbounded site (in a loop that may run without bound, or anywhere when `whole`) made a call of `mutex_at` with the site's number, a new constant defined just before it.
+fn routine_placed(
+  routine: Routine,
+  makers: Dict[String, String],
+  whole: Bool,
+  mut site: s64,
+) -> Routine {
+  mut placed := routine
+  mut blocks: []BasicBlock = []
+  for block in routine.blocks {
+    mut instructions: []Instruction = []
+    for instruction in block.instructions {
+      match instruction.operation {
+        CallNamed { function, arguments } => match makers.get(function) {
+          Some(taker) => if whole || routine.looped_callees.contains(function) {
+            site += 1
+            number := ValueIndex(placed.values)
+            placed.values += 1
+            mut instructions.push(
+              Instruction {
+                defines: number,
+                gives: Word,
+                operation: IntegerConstant(site.to_int()),
+              },
+            )
+            mut changed := instruction
+            changed.operation = CallNamed {
+              function: taker,
+              arguments: arguments + [number],
+            }
+            mut instructions.push(changed)
+            continue
+          },
+          None => {},
+        },
+        _ => {},
+      }
+      mut instructions.push(instruction)
+    }
+    mut blocks.push(BasicBlock { instructions, end: block.end })
+  }
+  placed.blocks = blocks
+  placed
+}

@@ -42,6 +42,7 @@ use backend.mir.parts.routine_counts_spread
 use backend.mir.control.simplified_routine
 use backend.mir.destinations.destinations_placed
 use backend.mir.under.allocations_under
+use backend.mir.mutexes.mutexes_placed
 use parallel.spread.spread
 use backend.llvm.builder.{build_plan, module_plan}
 use backend.llvm.link.{
@@ -549,8 +550,12 @@ fn write_and_link(
     Err(_) => 1,
   }
   finished := alike_merged(
-    program: allocations_under(
-      program: destinations_placed(program: finished_routines(program: lowered)),
+    program: mutexes_placed(
+      program: allocations_under(
+        program: destinations_placed(
+          program: finished_routines(program: lowered),
+        ),
+      ),
     ),
   )
   plan := build_plan(

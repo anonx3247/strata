@@ -1,0 +1,27 @@
+//! A `lock` body may let go of the last copy of another `Mutex` made at the same site (SPEC.md 10.8): the site's shared heap is locked only around each allocation in it, never for a whole body, so the other `Mutex`'s release doesn't wait on the body.
+
+use std.io.Console
+use std.process.Process
+
+type Holder = { items: []Mutex[Holder] }
+
+/// The first of `count` `Mutex`es made in a comprehension over a range known only while running (one site, one shared heap), holding the second.
+fn linked(count: usize) -> Mutex[Holder] {
+  made: []Mutex[Holder] = [mutex(Holder { items: [] }) for _ in 0..count]
+  second := made[1]
+  made[0].lock(mut holder -> {
+    mut holder.items.push(second)
+  })
+  made[0]
+}
+
+fn main(cap console: Console, cap process: Process) {
+  first := linked(count: process.arguments().len() + 2)
+  held := first.lock(mut holder -> holder.items.len())
+  console.print(f"the first holds {held}")
+  left := first.lock(mut holder -> {
+    holder.items = []
+    holder.items.len()
+  })
+  console.print(f"after letting go of the second in a body: {left}")
+}
