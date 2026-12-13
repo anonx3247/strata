@@ -334,6 +334,7 @@ fn dump_mir(
 /// it then, and exits with its code; `dump` writes the stored packages as
 /// debug text, or the mid-level IR with `--mir`; `precompile` makes the
 /// precompiled core and std `run --jit` links against, and prints its object's path.
+// frozen, the options are shared with the warming task with no count, and the loaded tree that holds parts of them can be frozen in place
 pub fn command(
   options: Options,
   cap console: Console,
@@ -341,7 +342,6 @@ pub fn command(
   cap process: Process,
   cap clock: Clock,
 ) -> Int {
-  // frozen, the options are shared with the warming task with no count, and the loaded tree that holds parts of them can be frozen in place
   frozen (options) {
     scope {
       warming: Task[()] = spawn warmed_runtime(options, cap disk, cap process)
@@ -388,6 +388,7 @@ fn runtime_path(options: Options, cap process: Process) -> String {
 }
 
 /// `command` once the runtime is warming: the program loaded, then built; its store entries written while the backend runs.
+// the tree is read by every task from here on: frozen, it is shared with no count and no copy (SPEC.md 10.4)
 fn built_with_runtime(
   options: Options,
   cap console: Console,
@@ -455,7 +456,6 @@ fn built_with_runtime(
     }
   }
   store := store_of(options, cap disk, cap process)
-  // the tree is read by every task from here on: frozen, it is shared with no count and no copy (SPEC.md 10.4)
   frozen (loaded) {
     scope {
       storing: Task[()] = spawn kept(store, packages: loaded.packages, cap disk)
