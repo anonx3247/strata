@@ -81,7 +81,8 @@
 //   word strata_frozen_copy(region, value, copy)   the value copied out of a frozen region, held by the caller
 //   word strata_freeze(value, copy)   copies the value once into a frozen region: the region
 //   word strata_frozen_value(region)  the frozen value: never counted, read by any task
-//   word strata_frozen_end(region)    frees the region
+//   word strata_frozen_end(region, input)  frees the region, or gives a value frozen in place its counts back;
+//                                     the input, which the routine held until here, is let go of after it
 //
 // Waiting outside (9.11, 9.13)
 //   word strata_blocking_call(function, arguments, count)   calls an `extern c blocking fn` with the `count`
@@ -3092,7 +3093,8 @@ word strata_frozen_copy(word given, word value, word copy) {
   return adopt(&message);
 }
 
-word strata_frozen_end(word given) {
+word strata_frozen_end(word given, word input) {
+  (void)input;
   Task *me = me_now();
   Region *region = (Region *)given;
   for (Region **link = &me->regions; *link; link = &(*link)->outer) {

@@ -373,6 +373,7 @@ type Region =
   }
   | FrozenRegion {
     slot: SlotIndex,
+    given: SlotIndex,
     changed: []usize,
     saved: []SlotIndex,
     first: SlotIndex,
@@ -7543,6 +7544,8 @@ fn lower_form(
         given := givens.get(index) or constant(b: mut f.builder, value: 0)
         kind := kind_read(mut l, type_: input_type)
         routine := copy_address(mut l, mut f, kind)
+        // the region holds its input until its end, which gives a value frozen in place its counts back
+        given_slot := kept(mut f, value: given)
         made := foreign_call(
           mut l,
           mut f,
@@ -7563,9 +7566,9 @@ fn lower_form(
         skip(mut l, node: PatternNode(binding))
         bind_pattern(mut l, mut f, slot: bound, pattern: binding, start)
         region := if index == 0 {
-          FrozenRegion { slot, changed, saved, first: first }
+          FrozenRegion { slot, given: given_slot, changed, saved, first: first }
         } else {
-          FrozenRegion { slot, changed: [], saved: [], first: first }
+          FrozenRegion { slot, given: given_slot, changed: [], saved: [], first: first }
         }
         mut f.regions.push(region)
         mut regions.push(region)
@@ -8719,7 +8722,7 @@ fn leave_region(
         end: "strata_arena_end",
       )
     },
-    FrozenRegion { slot, changed, saved, first } => leave_copying(
+    FrozenRegion { slot, given, changed, saved, first } => leave_copying(
       mut l,
       mut f,
       slot,
@@ -8730,6 +8733,7 @@ fn leave_region(
       kind,
       copy: "strata_frozen_copy",
       end: "strata_frozen_end",
+      held: Some(given),
     ),
   }
 }
@@ -15865,6 +15869,7 @@ fn leave_copying(
   value: ValueIndex,
   kind: Kind,
   copy, end: String,
+  held: SlotIndex? = None,
 ) -> ValueIndex {
   made_until := f.builder.slots
   arena_handle := read_slot(mut f, slot)
@@ -15972,7 +15977,13 @@ fn leave_copying(
   next := new_block(mut f.builder)
   end_block(b: mut f.builder, end: Jump(next), next)
   again := read_slot(mut f, slot)
-  _ := foreign_call(mut l, mut f, symbol: end, arguments: [again])
+  _ := match held {
+    Some(input) => {
+      kept_input := read_slot(mut f, slot: input)
+      foreign_call(mut l, mut f, symbol: end, arguments: [again, kept_input])
+    },
+    None => foreign_call(mut l, mut f, symbol: end, arguments: [again]),
+  }
   read_slot(mut f, slot: out)
 }
 
