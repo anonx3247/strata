@@ -341,15 +341,18 @@ pub fn command(
   cap process: Process,
   cap clock: Clock,
 ) -> Int {
-  scope {
-    warming: Task[()] = spawn warmed_runtime(options, cap disk, cap process)
-    built_with_runtime(
-      options: with_store(options, cap disk, cap process),
-      cap console,
-      cap disk,
-      cap process,
-      cap clock,
-    )
+  // frozen, the options are shared with the warming task with no count, and the loaded tree that holds parts of them can be frozen in place
+  frozen (options) {
+    scope {
+      warming: Task[()] = spawn warmed_runtime(options, cap disk, cap process)
+      built_with_runtime(
+        options: with_store(options, cap disk, cap process),
+        cap console,
+        cap disk,
+        cap process,
+        cap clock,
+      )
+    }
   }
 }
 
@@ -452,16 +455,19 @@ fn built_with_runtime(
     }
   }
   store := store_of(options, cap disk, cap process)
-  scope {
-    storing: Task[()] = spawn kept(store, packages: loaded.packages, cap disk)
-    build_through_llvm(
-      options,
-      loaded,
-      cap console,
-      cap disk,
-      cap process,
-      cap clock,
-    )
+  // the tree is read by every task from here on: frozen, it is shared with no count and no copy (SPEC.md 10.4)
+  frozen (loaded) {
+    scope {
+      storing: Task[()] = spawn kept(store, packages: loaded.packages, cap disk)
+      build_through_llvm(
+        options,
+        loaded,
+        cap console,
+        cap disk,
+        cap process,
+        cap clock,
+      )
+    }
   }
 }
 
