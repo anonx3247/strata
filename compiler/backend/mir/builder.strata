@@ -37,6 +37,7 @@ use backend.mir.{
   is_counted,
   values_replaced,
   end_values_replaced,
+  reads_replaced,
 }
 
 /// A function being built. `instructions` are those of the open block, `current`. `kinds` holds the kind of each counted value; the others are plain.
@@ -461,119 +462,122 @@ fn slots_forwarded(
 ) -> []BasicBlock
   ensures it.len() == blocks.len() {
   plain := plain_slots(blocks, slots, kinds, slot_types)
-  mut forward: []ValueIndex = list_with_room(room: values)
-  for index in 0..values {
-    mut forward.push(ValueIndex(index))
+  if !plain.contains(true) {
+    return blocks
   }
+  mut forward: []ValueIndex = []
+  mut known_value: []ValueIndex = filled_list(count: slots, item: ValueIndex(0))
+  mut known_stamp: []usize = filled_list(count: slots, item: 0)
   mut read_left := filled_list(count: slots, item: false)
+  mut written_plain := false
   mut kept: []BasicBlock = list_with_room(room: blocks.len())
+  mut stamp: usize = 0
   for block in blocks {
-    mut known: Dict[SlotIndex, ValueIndex] = Dict {}
+    stamp += 1
+    mut forwarded_here := false
+    mut changed := false
     mut instructions: []Instruction = list_with_room(
       room: block.instructions.len(),
     )
     for instruction in block.instructions {
-      operation := values_replaced(instruction.operation, replace: forward)
+      mut operation := instruction.operation
+      mut rebuilt := false
+      if forwarded_here && reads_replaced(_operation: operation, replace: forward) {
+        operation = values_replaced(_operation: operation, replace: forward)
+        rebuilt = true
+        changed = true
+      }
       match operation {
         ReadSlot(slot) => if slot.value < slots && plain.item(slot.value) {
-          match known.get(slot) {
-            Some(word) => if kinds.get(word) == kinds.get(instruction.defines) {
-              if instruction.defines.value < values {
-                forward[instruction.defines.value] = word
-                ()
+          if known_stamp.item(slot.value) == stamp {
+            if forward.len() == 0 {
+              forward = list_with_room(room: values)
+              for index in 0..values {
+                mut forward.push(ValueIndex(index))
               }
-            } else {
-              mut known.insert(key: slot, value: instruction.defines)
-              read_left[slot.value] = true
-              mut instructions.push(
-                Instruction {
-                  defines: instruction.defines,
-                  gives: instruction.gives,
-                  operation,
-                },
-              )
-            },
-            None => {
-              mut known.insert(key: slot, value: instruction.defines)
-              read_left[slot.value] = true
-              mut instructions.push(
-                Instruction {
-                  defines: instruction.defines,
-                  gives: instruction.gives,
-                  operation,
-                },
-              )
-            },
+            }
+            if instruction.defines.value < values {
+              forward[instruction.defines.value] = known_value.item(slot.value)
+              ()
+            }
+            forwarded_here = true
+            changed = true
+            continue
           }
-        } else {
-          mut instructions.push(
-            Instruction {
-              defines: instruction.defines,
-              gives: instruction.gives,
-              operation,
-            },
-          )
+          known_stamp[slot.value] = stamp
+          known_value[slot.value] = instruction.defines
+          read_left[slot.value] = true
         },
-        WriteSlot { slot, value } => {
-          mut known.insert(key: slot, value)
-          mut instructions.push(
-            Instruction {
-              defines: instruction.defines,
-              gives: instruction.gives,
-              operation,
-            },
-          )
-        },
-        SwapSlot { slot, value } => {
-          mut known.insert(key: slot, value)
-          if slot.value < slots {
-            read_left[slot.value] = true
-            ()
+        WriteSlot { slot, value } => if slot.value < slots {
+          known_stamp[slot.value] = stamp
+          known_value[slot.value] = value
+          if plain.item(slot.value) {
+            written_plain = true
           }
-          mut instructions.push(
-            Instruction {
-              defines: instruction.defines,
-              gives: instruction.gives,
-              operation,
-            },
-          )
         },
-        _ => {
-          mut instructions.push(
-            Instruction {
-              defines: instruction.defines,
-              gives: instruction.gives,
-              operation,
-            },
-          )
+        SwapSlot { slot, value } => if slot.value < slots {
+          known_stamp[slot.value] = stamp
+          known_value[slot.value] = value
+          read_left[slot.value] = true
         },
+        _ => {},
+      }
+      if rebuilt {
+        mut instructions.push(
+          Instruction {
+            defines: instruction.defines,
+            gives: instruction.gives,
+            operation,
+          },
+        )
+      } else {
+        mut instructions.push(instruction)
       }
     }
-    mut kept.push(
-      BasicBlock {
-        instructions,
-        end: end_values_replaced(block.end, replace: forward),
-      },
-    )
+    if !changed {
+      mut kept.push(block)
+    } else {
+      end := if forwarded_here {
+        end_values_replaced(_end: block.end, replace: forward)
+      } else {
+        block.end
+      }
+      mut kept.push(BasicBlock { instructions, end })
+    }
+  }
+  if !written_plain {
+    return kept
   }
   mut written: []BasicBlock = list_with_room(room: kept.len())
   for block in kept {
-    mut instructions: []Instruction = list_with_room(
-      room: block.instructions.len(),
-    )
-    for instruction in block.instructions {
-      match instruction.operation {
-        WriteSlot { slot, .. } => if slot.value >= slots
-          || !plain.item(slot.value)
-          || read_left.item(slot.value) {
+    if !block.instructions.any(
+      instruction -> unread_plain_write(instruction, plain, read_left),
+    ) {
+      mut written.push(block)
+    } else {
+      mut instructions: []Instruction = list_with_room(
+        room: block.instructions.len(),
+      )
+      for instruction in block.instructions {
+        if !unread_plain_write(instruction, plain, read_left) {
           mut instructions.push(instruction)
-        },
-        _ => {
-          mut instructions.push(instruction)
-        },
+        }
       }
+      mut written.push(BasicBlock { instructions, end: block.end })
     }
-    mut written.push(BasicBlock { instructions, end: block.end })
   }
   written
+}
+
+/// Whether an instruction writes a plain slot that no read is left of.
+fn unread_plain_write(
+  instruction: Instruction,
+  plain, read_left: []Bool,
+) -> Bool {
+  match instruction.operation {
+    WriteSlot { slot, .. } => slot.value < plain.len()
+      && plain.item(slot.value)
+      && !read_left.item(slot.value),
+    _ => false,
+  }
 }
