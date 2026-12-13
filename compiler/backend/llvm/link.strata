@@ -5,7 +5,8 @@ use std.process.Process
 use bytes.sha256.hexadecimal
 use bytes.word_hash.{bytes_hash, text_hash}
 use backend.llvm.in_process.{prepare_in_process, CodeGeneration, llvm_version}
-use backend.llvm.builder.{BuildPlan, module_plan, module_object}
+use backend.llvm.builder.{BuildPlan, module_plan, module_object, part_key}
+use std.process.program_identity
 
 /// The passes every build runs (SPEC.md 14.5, no `-O` levels): locals in registers (SROA, `mem2reg`), one peephole pass (`instcombine`), and inlining of functions under a size limit. Everything else LLVM could do is left to suggestions.
 fn always_on_passes() -> String {
@@ -123,6 +124,13 @@ pub fn link(
     for path in llvm_paths {
       mut objects.push(path + ".o")
     }
+    cache := match process.variable("HOME") {
+      Some(home) => home + "/.cache/strata/objects",
+      None => "",
+    }
+    if cache != "" {
+      _ := disk.make_folder(cache)
+    }
     problems: []String = scope {
       mut handles: []Task[String] = []
       mut at: usize = 0
@@ -133,10 +141,10 @@ pub fn link(
         } else {
           always_on_passes()
         }
-        part := module_plan(plan, position: at)
-        mut handles.push(spawn module_object(
-          part,
-          bitcode_path: "",
+        position := at
+        mut handles.push(spawn part_object(
+          plan,
+          position,
           object_path: path + ".o",
           passes,
           generation: CodeGeneration {
@@ -154,6 +162,8 @@ pub fn link(
           } else {
             ""
           },
+          cache,
+          cap disk,
         ))
         at += 1
       }
@@ -193,6 +203,60 @@ pub fn link(
     Ok(_) => (),
     Err(_) => (),
   }
+}
+
+/// Compiles the part `position` of `plan` to the object `object_path` as `module_object` does, through `passes` at `generation`; a problem, or "". The object is copied from the folder `cache` when it holds one under the part's key (`part_key`), and copied there once compiled; with no `cache`, or a `dump_path` to write the module to, it is compiled alone.
+fn part_object(
+  plan: BuildPlan,
+  position: usize,
+  object_path, passes: String,
+  generation: CodeGeneration,
+  dump_path, cache: String,
+  cap disk: Files,
+) -> String {
+  part := module_plan(plan, position)
+  if cache == "" || dump_path != "" {
+    return module_object(
+      part,
+      bitcode_path: "",
+      object_path,
+      passes,
+      generation,
+      dump_path,
+    )
+  }
+  key := part_key(
+    part,
+    settings: f"{program_identity()} {passes} level {generation.level} fast {generation.fast_selection} inline {inline_limit()}",
+  )
+  cached := cache + "/" + key + ".o"
+  match disk.read_bytes(cached) {
+    Ok(object) => match disk.write_bytes(path: object_path, contents: object) {
+      Ok(_) => return "",
+      Err(problem) => return object_path + ": " + problem.message,
+    },
+    Err(_) => {},
+  }
+  problem := module_object(
+    part,
+    bitcode_path: "",
+    object_path,
+    passes,
+    generation,
+    dump_path,
+  )
+  if problem != "" {
+    return problem
+  }
+  object := disk.read_bytes(object_path) except { return "" }
+  partial := cached + "." + hexadecimal(text_hash(object_path).take(8))
+  match disk.write_bytes(path: partial, contents: object) {
+    Ok(_) => {
+      _ := disk.rename(from: partial, to: cached)
+    },
+    Err(_) => {},
+  }
+  ""
 }
 
 /// The command that links `objects` (its output named among them) with `libraries` into an executable: LLVM's `ld64.lld` at `$STRATA_LD` against the stubs of the system root `$STRATA_SYSROOT` (a release's own, so no SDK is needed), else `clang`.

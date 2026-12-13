@@ -10,6 +10,7 @@ use backend.mir.{
   Program,
   Routine,
   Instruction,
+  BasicBlock,
   Terminator,
   ValueType,
   Signature,
@@ -90,7 +91,8 @@ use backend.mir.{
   ReturnNothing,
   Unreachable,
 }
-use backend.mir.text.routine_lines
+use backend.mir.text.{routine_lines, type_text}
+use bytes.sha256.{sha256, hexadecimal}
 use backend.llvm.text.{
   llvm_name,
   running_heap_lines,
@@ -365,17 +367,27 @@ pub fn module_plan(plan: BuildPlan, position: usize) -> ModulePlan {
     position,
     run,
   )
+  mut text_numbers: Dict[usize, usize] = Dict {}
   mut texts: [](usize, String) = []
-  for at in contents.texts {
+  for at in contents.texts.sorted() {
     match program.texts.get(at) {
-      Some(text_) => mut texts.push((at, text_)),
+      Some(text_) => {
+        number := texts.len()
+        mut text_numbers.insert(key: at, value: number)
+        mut texts.push((number, text_))
+      },
       None => {},
     }
   }
+  mut integer_numbers: Dict[usize, usize] = Dict {}
   mut integers: [](usize, Int) = []
-  for at in contents.integers {
+  for at in contents.integers.sorted() {
     match program.integers.get(at) {
-      Some(value) => mut integers.push((at, value)),
+      Some(value) => {
+        number := integers.len()
+        mut integer_numbers.insert(key: at, value: number)
+        mut integers.push((number, value))
+      },
       None => {},
     }
   }
@@ -389,16 +401,22 @@ pub fn module_plan(plan: BuildPlan, position: usize) -> ModulePlan {
   mut functions: []Routine = []
   for at in [at for at in run.from..run.to] + contents.shared {
     match program.functions.get(at) {
-      Some(function) => mut functions.push(function),
+      Some(function) => mut functions.push(
+        renumbered_constants(
+          function,
+          texts: text_numbers,
+          integers: integer_numbers,
+        ),
+      ),
       None => {},
     }
   }
   ModulePlan {
     declarations: plan.declared,
     texts,
-    text_count: program.texts.len(),
+    text_count: texts.len(),
     integers,
-    integer_count: program.integers.len(),
+    integer_count: integers.len(),
     declared,
     functions,
     defined_count: run.to - run.from,
@@ -410,6 +428,66 @@ pub fn module_plan(plan: BuildPlan, position: usize) -> ModulePlan {
     identity: plan.identity,
     shares_instances: plan.shares_instances,
   }
+}
+
+/// `_routine` with each text and integer constant it names numbered as `texts` and `integers` number them: a part's own constants, from 0, so a part's module does not change when the program's other constants do.
+fn renumbered_constants(
+  _routine: Routine,
+  texts, integers: Dict[usize, usize],
+) -> Routine {
+  mut blocks: []BasicBlock = []
+  for block in _routine.blocks {
+    if block.instructions.any(
+      instruction -> instruction.operation is TextAddress(_)
+        || instruction.operation is IntegerAddress(_),
+    ) {
+      mut moved: []Instruction = []
+      for instruction in block.instructions {
+        mut moved.push(match instruction.operation {
+          TextAddress(at) => Instruction {
+            ...instruction,
+            operation: TextAddress(texts.get(at) or at),
+          },
+          IntegerAddress(at) => Instruction {
+            ...instruction,
+            operation: IntegerAddress(integers.get(at) or at),
+          },
+          _ => instruction,
+        })
+      }
+      mut blocks.push(BasicBlock { ...block, instructions: moved })
+    } else {
+      mut blocks.push(block)
+    }
+  }
+  Routine { ..._routine, blocks }
+}
+
+/// The key of the object `part` compiles to with `settings` (the passes, code generation and compiler that make it): the SHA-256, in hexadecimal, of everything the module is built from (`module_object`).
+pub fn part_key(part: ModulePlan, settings: String) -> String {
+  mut lines := [settings, part.declarations]
+  for (at, text_) in part.texts {
+    mut lines.push(f"text {at} {text_.byte_len()} {text_}")
+  }
+  for (at, value) in part.integers {
+    mut lines.push(f"integer {at} {value}")
+  }
+  for (name, signature) in part.declared {
+    mut lines.push(
+      f"declared {name} ({join(parts: [type_text(taken) for taken in signature.parameters], separator: ", ")}) {type_text(signature.result)}",
+    )
+  }
+  for function in part.functions {
+    routine_lines(function, mut lines)
+  }
+  mut lines.push(
+    f"defined {part.defined_count} counts {part.text_count} {part.integer_count} shares {part.shares_instances}",
+  )
+  match part.entry {
+    Some(entry) => mut lines.push(f"entry {entry} {part.identity}"),
+    None => {},
+  }
+  hexadecimal(sha256(join(parts: lines, separator: "\n").bytes()))
 }
 
 /// The module of `part` built, written as IR text to `dump_path` unless it is "", through `passes` and compiled to the object `object_path` at `generation`, in a context of its own; linked first with the bitcode file `bitcode_path` unless it is ""; a problem, or "".
