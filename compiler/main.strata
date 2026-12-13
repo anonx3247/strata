@@ -6,6 +6,7 @@ use std.io.Console
 use std.fs.Files
 use std.process.Process
 use std.term.Terminal
+use std.time.Clock
 use std.term.style.Paint
 use command.line.Options
 use command.find.found_lines
@@ -44,6 +45,7 @@ fn main(
   cap disk: Files,
   cap process: Process,
   cap terminal: Terminal,
+  cap clock: Clock,
 ) -> Int {
   arguments := process.arguments()
   if arguments.len() <= 2 && arguments.contains("--version") {
@@ -116,14 +118,22 @@ fn main(
       cap console,
       cap disk,
       cap process,
+      cap clock,
     ),
     "test" => test_.command(options, cap console, cap disk, cap process),
-    "verify" => verify.command(options, cap console, cap disk, cap process),
+    "verify" => verify.command(
+      options,
+      cap console,
+      cap disk,
+      cap process,
+      cap clock,
+    ),
     "check-certificate" => check_certificate.command(
       options,
       cap console,
       cap disk,
       cap process,
+      cap clock,
     ),
     "merge-file" | "setup-git" => merge.command(
       options,

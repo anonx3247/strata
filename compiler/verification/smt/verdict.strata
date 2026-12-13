@@ -23,6 +23,7 @@ pub type UnknownReason =
   | SolverGaveUp { pub reason: String }
   | SolverFailed { pub message: String }
   | SolverTimedOut { pub seconds: Int }
+  | KernelTimedOut { pub seconds: Int }
   | NoRungAsked
   | KeptUnknown
   | NotEncoded { pub reason: String }
@@ -136,6 +137,7 @@ pub fn verdict_text(_verdict: Verdict) -> String {
       SolverGaveUp { reason: given } => f"unknown: the solver gave up ({given})",
       SolverFailed { message } => f"unknown: the solver failed ({message})",
       SolverTimedOut { seconds } => f"timeout: the solver was stopped after {seconds} s, not by its budget of steps",
+      KernelTimedOut { seconds } => f"unknown (timed out): the kernel was stopped after {seconds} s",
       NoRungAsked => "unknown: no rung was asked",
       KeptUnknown => "unknown, as before",
       NotEncoded { reason: why } => f"unknown: not encoded ({why})",

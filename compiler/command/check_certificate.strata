@@ -3,6 +3,7 @@
 use std.io.Console
 use std.fs.Files
 use std.process.Process
+use std.time.Clock
 use backend.build_llvm
 use backend.llvm.link.toolchain
 use bytes.sha256.sha256
@@ -94,6 +95,7 @@ pub fn command(
   cap console: Console,
   cap disk: Files,
   cap process: Process,
+  cap clock: Clock,
 ) -> Int {
   path := options.extras.get(0) or {
     return mistaken(
@@ -177,6 +179,7 @@ pub fn command(
         cap console,
         cap disk,
         cap process,
+        cap clock,
       )
     }
     position += 1
