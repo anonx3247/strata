@@ -1,0 +1,28 @@
+//! An allocator's block (SPEC.md 10.3): `p { … }` makes everything its body makes in the pool `p`, whose duty to close is met once nothing it holds is live.
+
+use std.io.Console
+use core.allocator.pool
+
+fn words(count: s64) -> []String {
+  [f"word {index}" for index in 0..count]
+}
+
+fn main(cap console: Console) {
+  mut p := pool()
+  made: []String = p {
+    words(count: 100)
+  }
+  console.print(f"made {made.len()} words, the last {made.get(99) or ""}")
+  console.print(f"live in the pool: {p.live() > 0}")
+  total: usize = p {
+    mut sum: usize = 0
+    for word in made {
+      sum += word.byte_len()
+    }
+    sum
+  }
+  console.print(f"bytes: {total}")
+  console.print(f"live before closing: {p.live()}")
+  mut p.close()
+  console.print("closed")
+}

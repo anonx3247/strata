@@ -1,0 +1,5 @@
+made 100 words, the last word 99
+live in the pool: true
+bytes: 690
+live before closing: 0
+closed

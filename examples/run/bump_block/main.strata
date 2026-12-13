@@ -1,0 +1,92 @@
+//! A user's allocator with no heap of its own (SPEC.md 10.3): a bump allocator over a fixed buffer. Under `b { … }` each block the body makes, in the routines it calls too, comes from `Bump.allocate`, called directly; each is given back by `Bump.free` when the block ends.
+
+use std.io.Console
+use core.allocator.{
+  Allocator,
+  Counting,
+  Uncounted,
+  raw_words,
+  raw_free,
+  raw_load,
+  raw_store,
+}
+
+/// A buffer handed out front to back: its first words are the next free word, the buffer's size and the blocks live.
+type Bump = { buffer: s64 }
+
+let NEXT: s64 = 0
+
+let SIZE: s64 = 1
+
+let LIVE: s64 = 2
+
+let FIRST: s64 = 3
+
+/// A bump allocator over a buffer of `words` words.
+fn bump(words: s64 where it > 0) -> Bump {
+  buffer := raw_words(words: words + FIRST)
+  raw_store(address: buffer, offset: NEXT, value: FIRST)
+  raw_store(address: buffer, offset: SIZE, value: words + FIRST)
+  raw_store(address: buffer, offset: LIVE, value: 0)
+  Bump { buffer }
+}
+
+impl Allocator for Bump {
+  fn counting(self) -> Counting {
+    Uncounted
+  }
+  fn allocate(mut self, words: s64 where it >= 0) -> s64 where it != 0 {
+    next := raw_load(address: self.buffer, offset: NEXT)
+    if next + words > raw_load(address: self.buffer, offset: SIZE) {
+      panic("the bump allocator's buffer is full")
+    }
+    raw_store(address: self.buffer, offset: NEXT, value: next + words)
+    raw_store(
+      address: self.buffer,
+      offset: LIVE,
+      value: raw_load(address: self.buffer, offset: LIVE) + 1,
+    )
+    self.buffer + next * 8
+  }
+  fn free(mut self, block: s64 where it > 16) {
+    live := raw_load(address: self.buffer, offset: LIVE) - 1
+    raw_store(address: self.buffer, offset: LIVE, value: live)
+    if live == 0 {
+      raw_store(address: self.buffer, offset: NEXT, value: FIRST)
+    }
+  }
+  fn live(self) -> s64 where it >= 0 {
+    raw_load(address: self.buffer, offset: LIVE)
+  }
+  fn close(mut self)
+    requires self.live() == 0 {
+    raw_free(block: self.buffer)
+  }
+}
+
+/// The length of a text of `count` words built one by one: every block it makes is the running allocator's.
+fn joined_length(count: s64) -> s64 {
+  mut text := ""
+  for index in 0..count {
+    text += f"word {index} "
+  }
+  s64(text.byte_len()) except 0
+}
+
+fn main(cap console: Console) {
+  mut b := bump(words: 100000)
+  (first, made) := b {
+    (joined_length(count: 100), b.live())
+  }
+  console.print(
+    f"under the bump allocator: {first}; it made blocks: {made > 0}",
+  )
+  console.print(f"live after the block: {b.live()}")
+  second: s64 = b {
+    joined_length(count: 200)
+  }
+  console.print(f"again: {second}, live {b.live()}")
+  console.print(f"on the task's heap: {joined_length(count: 100)}")
+  mut b.close()
+  console.print("closed")
+}

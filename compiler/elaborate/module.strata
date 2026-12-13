@@ -439,7 +439,7 @@ fn lock_waits(
             Problem {
               module: work.path,
               position: body.position,
-              message: f"a `Mutex`'s `lock` body can't call `{world.names.get(called) or "?"}`, which may wait on another task (it receives, selects, awaits, spawns or locks): a task never waits while it holds a lock (SPEC.md 10.8)",
+              message: f"{body.form} can't call `{world.names.get(called) or "?"}`, which may wait on another task (it receives, selects, awaits, spawns or locks): it never waits on another task (SPEC.md {body.section})",
             },
           )
           break

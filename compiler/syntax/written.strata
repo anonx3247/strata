@@ -120,6 +120,10 @@ pub type WrittenExpressionForm =
     pub size: WrittenExpression?,
     pub body: WrittenExpression,
   }
+  | WrittenAllocated {
+    pub allocator: WrittenExpression,
+    pub body: WrittenExpression,
+  }
   | WrittenFrozen {
     pub inputs: []WrittenExpression,
     pub body: WrittenExpression,

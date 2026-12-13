@@ -17,6 +17,7 @@ use syntax.walk.{
   ParameterNode,
   TypeParameterNode,
   children,
+  push_children,
 }
 
 /// The number of nodes of a definition.
@@ -30,30 +31,60 @@ pub fn node_count(_definition: Definition) -> usize {
 pub fn nodes(_definition: Definition) -> []Node {
   mut ordered: []Node = []
   mut bodies: []Expression = []
-  collect(node: DefinitionNode(_definition), mut ordered, mut bodies)
+  mut pending: []Node = []
+  collect(
+    node: DefinitionNode(_definition),
+    mut ordered,
+    mut bodies,
+    mut pending,
+  )
   for body in bodies {
     mut none: []Expression = []
-    collect(node: ExpressionNode(body), mut ordered, bodies: mut none)
+    collect(
+      node: ExpressionNode(body),
+      mut ordered,
+      bodies: mut none,
+      mut pending,
+    )
   }
   ordered
 }
 
 /// Appends the nodes below `node` and then `node`, in postorder, to
 /// `ordered`. Each body is left out and appended to `bodies`.
-fn collect(node: Node, mut ordered: []Node, mut bodies: []Expression) {
+fn collect(
+  node: Node,
+  mut ordered: []Node,
+  mut bodies: []Expression,
+  mut pending: []Node,
+) {
+  start := pending.len()
+  push_interface_children(node, mut bodies, mut pending)
+  end := pending.len()
+  for at in start..end {
+    child := pending.item(at)
+    collect(node: child, mut ordered, mut bodies, mut pending)
+  }
+  while pending.len() > start {
+    _ := mut pending.pop()
+  }
+  mut ordered.push(node)
+}
+
+/// Appends a node's children to `pending`: a definition's `interface_children`, any other node's `children`.
+fn push_interface_children(
+  node: Node,
+  mut bodies: []Expression,
+  mut pending: []Node,
+) {
   match node {
     DefinitionNode(definition) => {
       for child in interface_children(definition, mut bodies) {
-        collect(node: child, mut ordered, mut bodies)
+        mut pending.push(child)
       }
     },
-    _ => {
-      for child in children(node) {
-        collect(node: child, mut ordered, mut bodies)
-      }
-    },
+    _ => push_children(node, into: mut pending),
   }
-  mut ordered.push(node)
 }
 
 /// A definition's children with each body left out, and those bodies in
@@ -150,7 +181,13 @@ fn interface_children(
 pub fn own_index(_definition: Definition) -> usize {
   mut ordered: []Node = []
   mut bodies: []Expression = []
-  collect(node: DefinitionNode(_definition), mut ordered, mut bodies)
+  mut pending: []Node = []
+  collect(
+    node: DefinitionNode(_definition),
+    mut ordered,
+    mut bodies,
+    mut pending,
+  )
   ordered.len() - 1
 }
 
@@ -161,11 +198,13 @@ pub fn parents(_definition: Definition) -> []usize? {
   mut found: []usize? = []
   mut bodies: []Expression = []
   mut owners: []usize = []
+  mut pending: []Node = []
   _ := place_under(
     node: DefinitionNode(_definition),
     mut found,
     mut bodies,
     mut owners,
+    mut pending,
   )
   mut place: usize = 0
   for body in bodies {
@@ -176,6 +215,7 @@ pub fn parents(_definition: Definition) -> []usize? {
       mut found,
       bodies: mut none,
       owners: mut no_owners,
+      mut pending,
     )
     if root < found.len() {
       mut found.put(index: root, item: owners.get(place))
@@ -193,24 +233,25 @@ fn place_under(
   mut found: []usize?,
   mut bodies: []Expression,
   mut owners: []usize,
+  mut pending: []Node,
 ) -> usize {
   had := bodies.len()
-  mut inner: []Node = []
-  match node {
-    DefinitionNode(definition) => {
-      inner = interface_children(definition, mut bodies)
-    },
-    _ => {
-      inner = children(node)
-    },
-  }
+  start := pending.len()
+  push_interface_children(node, mut bodies, mut pending)
+  end := pending.len()
   own_bodies := bodies.len() - had
   for _ in 0..own_bodies {
     mut owners.push(0)
   }
-  mut below: []usize = []
-  for child in inner {
-    mut below.push(place_under(node: child, mut found, mut bodies, mut owners))
+  mut below: []usize = list_with_room(room: end - start)
+  for at in start..end {
+    child := pending.item(at)
+    mut below.push(
+      place_under(node: child, mut found, mut bodies, mut owners, mut pending),
+    )
+  }
+  while pending.len() > start {
+    _ := mut pending.pop()
   }
   index := found.len()
   mut found.push(None)

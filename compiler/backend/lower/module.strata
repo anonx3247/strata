@@ -60,6 +60,7 @@ use syntax.tree.{
   Select,
   Race,
   Arena,
+  Allocated,
   Frozen,
   SelectArm,
   RaceArm,
@@ -250,6 +251,7 @@ use backend.mir.builder.{
   typed_constant,
 }
 use backend.mir.count.counted_program
+use backend.mir.under.{UNDER_BEGIN, UNDER_END}
 use backend.mir.library.{LibraryFacts, library_externs}
 use backend.lower.debug_texts.{debug_key, debug_texts}
 use stored.evaluate.{
@@ -7323,6 +7325,11 @@ fn lower_form(
     },
     Select { arms } => lower_select(mut l, mut f, arms),
     Race { arms } => lower_race(mut l, mut f, arms),
+    Allocated { allocator, body } => {
+      given := lower_expression(mut l, mut f, expression: allocator)
+      subject := concrete(l, type_: allocator.type_)
+      lowered_under(mut l, mut f, given, subject, body)
+    },
     Arena { inputs, size: limit_given, body } => {
       size_slot := match limit_given {
         Some(wanted) => {
@@ -11832,6 +11839,119 @@ fn lower_element_patterns(
   }
 }
 
+/// The routine of `Allocator.allocate` for an allocator's type, called directly under its block.
+fn allocate_method(mut l: Lowering, subject: Expression) -> String {
+  match core_key(index: l.index, module: "allocator", name: "Allocator") {
+    Some(key) => match method_target(
+      mut l,
+      implemented: key,
+      name: "allocate",
+      given: subject,
+      method_arguments: [],
+    ) {
+      RoutineTarget { name } => name,
+      PrimitiveTarget { .. } => {
+        report(mut l, message: "an allocator's `allocate` is a primitive")
+        "strata$tag"
+      },
+    },
+    None => {
+      report(mut l, message: "core declares no contract `Allocator`")
+      "strata$tag"
+    },
+  }
+}
+
+/// Whether an allocator's type gives counted blocks of a heap of its own (`OwnHeap`, SPEC.md 10.3), freed through their page.
+fn owns_heap(l: Lowering, subject: Expression) -> Bool {
+  match core_key(index: l.index, module: "allocator", name: "OwnHeap") {
+    Some(key) => has_impl(l, implemented: key, subject),
+    None => false,
+  }
+}
+
+/// `allocator { body }` (SPEC.md 10.3): the allocator made the running one, and the body between the markers `allocations_under` (backend.mir.under) changes into allocations by the type's `allocate_counted_under` (a heap of its own) or `allocate_under` (none).
+fn lowered_under(
+  mut l: Lowering,
+  mut f: Frame,
+  given: ValueIndex,
+  subject, body: Expression,
+) -> ValueIndex {
+  entered := core_routine(
+    mut l,
+    module: "allocator",
+    name: "allocator_entered",
+    arguments: [subject],
+  )
+  before := word(
+    b: mut f.builder,
+    operation: CallNamed { function: entered, arguments: [given] },
+  )
+  saved := kept(mut f, value: before)
+  started := core_routine(
+    mut l,
+    module: "allocator",
+    name: "allocator_made_started",
+    arguments: [],
+  )
+  before_made := word(
+    b: mut f.builder,
+    operation: CallNamed { function: started, arguments: [] },
+  )
+  saved_made := kept(mut f, value: before_made)
+  counted := owns_heap(l, subject)
+  allocate := if counted {
+    allocate_method(mut l, subject)
+  } else {
+    core_routine(
+      mut l,
+      module: "allocator",
+      name: "allocate_under",
+      arguments: [subject],
+    )
+  }
+  mut marks := [word(b: mut f.builder, operation: FunctionAddress(allocate))]
+  if counted {
+    for name in ["under_slot", "words_of", "copied_into"] {
+      routine := core_routine(mut l, module: "allocator", name, arguments: [])
+      mut marks.push(
+        word(b: mut f.builder, operation: FunctionAddress(routine)),
+      )
+    }
+    mut marks.push(constant(b: mut f.builder, value: 0))
+  } else {
+    for _ in 0..3 {
+      mut marks.push(constant(b: mut f.builder, value: 0))
+    }
+    copy := core_routine(
+      mut l,
+      module: "allocator",
+      name: "copy_under",
+      arguments: [subject],
+    )
+    mut marks.push(word(b: mut f.builder, operation: FunctionAddress(copy)))
+  }
+  _ := foreign_call(mut l, mut f, symbol: UNDER_BEGIN, arguments: marks)
+  value := lower_expression(mut l, mut f, expression: body)
+  _ := foreign_call(mut l, mut f, symbol: UNDER_END, arguments: [])
+  left := core_routine(
+    mut l,
+    module: "allocator",
+    name: "allocator_left",
+    arguments: [subject],
+  )
+  restored := read_slot(mut f, slot: saved)
+  restored_made := read_slot(mut f, slot: saved_made)
+  _ := word(
+    b: mut f.builder,
+    operation: CallNamed {
+      function: left,
+      arguments: [restored, restored_made],
+    },
+  )
+  value
+}
+
 /// The routine that closes a value of a type implementing `Resource`, or None: for a type that doesn't, or a channel's end, which the runtime closes itself.
 fn close_routine(mut l: Lowering, type_: Expression?, kind: Kind) -> String? {
   given := type_ or { return None }
@@ -13425,11 +13545,18 @@ fn lower_release_instance(
   }
   if holds_nothing_counted(mut l, subject) {
     minus_one := constant(b: mut f.builder, value: -1)
-    count := foreign_call(
+    header := foreign_call(
       mut l,
       mut f,
       symbol: "strata_load",
       arguments: [0, minus_one],
+    )
+    half := constant(b: mut f.builder, value: 32)
+    count := operate(
+      mut f,
+      operator: ShiftRightSigned,
+      left: header,
+      right: half,
     )
     one := constant(b: mut f.builder, value: 1)
     held_once := emit(

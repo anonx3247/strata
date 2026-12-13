@@ -1,0 +1,375 @@
+//! Allocations under an allocator (SPEC.md 10.3): in the blocks between an allocator block's markers, each allocation calls the allocator type's `allocate_counted_under` or `allocate_under` directly, and each routine called or named there goes to a copy of it whose allocations do the same, `name|under:allocate`. Routines no such block reaches are left as they are.
+
+use backend.mir.{
+  Program,
+  Routine,
+  BasicBlock,
+  Instruction,
+  ValueIndex,
+  Word,
+  CallNamed,
+  FunctionAddress,
+  Unique,
+  IntegerConstant,
+  ReturnNothing,
+  successors,
+}
+
+/// The extern an allocator's block starts with: its argument is the address of the allocator type's allocation routine.
+pub let UNDER_BEGIN: String = "strata_under_begin"
+
+/// The extern an allocator's block ends with.
+pub let UNDER_END: String = "strata_under_end"
+
+/// The allocation each allocation under the allocator is changed into.
+let ALLOCATE: String = "strata_allocate"
+
+/// The copy of a block held twice, which a `Unique` routine makes, changed into the allocator's copier.
+let COPY_BLOCK: String = "strata_copy_block"
+
+/// The prefix of the routines that make a block held once, copying it when another place holds it (`Unique`).
+let UNIQUE_PREFIX: String = "strata$unique<"
+
+/// A routine wanted as a copy allocating by `allocate`.
+type Wanted = { name: String, allocate: String }
+
+/// The program with each allocator block's allocations, and those of the routines it reaches, made by its allocator; the markers gone.
+pub fn allocations_under(program: Program) -> Program {
+  if !program.externs.any(external -> external.name == UNDER_BEGIN) {
+    return program
+  }
+  mut by_name: Dict[String, Routine] = Dict {}
+  for routine in program.functions {
+    mut by_name.insert(key: routine.name, value: routine)
+  }
+  marked := Marked {
+    slots: marker_routines(program, position: 1),
+    sizes: marker_routines(program, position: 2),
+    fillers: marker_routines(program, position: 3),
+    copiers: marker_routines(program, position: 4),
+  }
+  mut functions: []Routine = []
+  mut wanted: []Wanted = []
+  for routine in program.functions {
+    mut functions.push(
+      routine_marked(routine, initial: "", by_name, marked, mut wanted),
+    )
+  }
+  mut made: Set[String] = Set {}
+  while wanted.len() > 0 {
+    next := mut wanted.pop() or Wanted { name: "", allocate: "" }
+    copy_name := under_name(name: next.name, allocate: next.allocate)
+    if made.contains(copy_name) {
+      continue
+    }
+    mut made.insert(copy_name)
+    match by_name.get(next.name) {
+      Some(routine) => {
+        mut copy := routine_marked(
+          routine,
+          initial: next.allocate,
+          by_name,
+          marked,
+          mut wanted,
+        )
+        copy.name = copy_name
+        mut functions.push(copy)
+      },
+      None => {},
+    }
+  }
+  mut result := program
+  result.functions = functions
+  result.externs = program.externs.filter(
+    external -> external.name != UNDER_BEGIN && external.name != UNDER_END,
+  )
+  result
+}
+
+/// The name of a routine's copy that allocates by `allocate`.
+fn under_name(name, allocate: String) -> String {
+  name + "|under:" + allocate
+}
+
+/// Whether a routine may be copied to allocate under an allocator: not the page allocator's own, nor the C runtime's, nor one whose counts are written by hand.
+fn copyable(routine: Routine) -> Bool {
+  !routine.by_hand
+    && !routine.name.starts_with("strata_")
+    && !routine.name.starts_with("core:pages.")
+}
+
+/// The allocator each block of a routine runs under, as its `allocate_under` (empty: none), where it starts: a forward walk from the first block through the markers, from `initial`, the one the routine runs under.
+fn blocks_under(routine: Routine, initial: String) -> Dict[usize, String] {
+  mut starts: Dict[usize, String] = Dict {}
+  mut pending: []usize = [0]
+  mut seen: Set[usize] = Set {}
+  mut addresses := function_addresses(routine)
+  while pending.len() > 0 {
+    index := mut pending.pop() or 0
+    if seen.contains(index) {
+      continue
+    }
+    mut seen.insert(index)
+    mut current := starts.get(index) or initial
+    block := routine.blocks.get(index) or BasicBlock {
+      instructions: [],
+      end: ReturnNothing,
+    }
+    for instruction in block.instructions {
+      current = after_marker(instruction, current, initial, addresses)
+    }
+    for next in successors(block.end) {
+      if !seen.contains(next.value) {
+        mut starts.insert(key: next.value, value: current)
+        mut pending.push(next.value)
+      }
+    }
+  }
+  starts
+}
+
+/// What a begin marker names after its allocation routine, by that routine: for an allocator with a heap of its own, whose allocation is its `allocate` method, the routine giving the address of the running allocator's word (its `mut self`), and the two a copy of a block held twice is made with around the allocation: the block's words, and the filling; for one without, the copier of a block held twice.
+type Marked = {
+  slots: Dict[String, String],
+  sizes: Dict[String, String],
+  fillers: Dict[String, String],
+  copiers: Dict[String, String],
+}
+
+/// The routine a begin marker names at `position`, by the allocation routine it names first.
+fn marker_routines(program: Program, position: usize) -> Dict[String, String] {
+  mut copiers: Dict[String, String] = Dict {}
+  for routine in program.functions {
+    addresses := function_addresses(routine)
+    for block in routine.blocks {
+      for instruction in block.instructions {
+        match instruction.operation {
+          CallNamed { function, arguments } => if function == UNDER_BEGIN {
+            match (arguments.get(0), arguments.get(position)) {
+              (Some(first), Some(second)) => match (
+                addresses.get(first),
+                addresses.get(second),
+              ) {
+                (Some(allocate), Some(copier)) => mut copiers.insert(
+                  key: allocate,
+                  value: copier,
+                ),
+                _ => {},
+              },
+              _ => {},
+            }
+          },
+          _ => {},
+        }
+      }
+    }
+  }
+  copiers
+}
+
+/// The routine names each value defined by a `FunctionAddress` holds.
+fn function_addresses(routine: Routine) -> Dict[ValueIndex, String] {
+  mut addresses: Dict[ValueIndex, String] = Dict {}
+  for block in routine.blocks {
+    for instruction in block.instructions {
+      if instruction.operation is FunctionAddress(name) {
+        mut addresses.insert(key: instruction.defines, value: name)
+      }
+    }
+  }
+  addresses
+}
+
+/// The allocator running after an instruction: a begin marker's, the routine's own (`initial`) after an end marker, else `current`.
+fn after_marker(
+  instruction: Instruction,
+  current, initial: String,
+  addresses: Dict[ValueIndex, String],
+) -> String {
+  match instruction.operation {
+    CallNamed { function, arguments } => if function == UNDER_BEGIN {
+      match arguments.get(0) {
+        Some(given) => addresses.get(given) or current,
+        None => current,
+      }
+    } else if function == UNDER_END {
+      initial
+    } else {
+      current
+    },
+    _ => current,
+  }
+}
+
+/// A routine with the markers gone, and the instructions under an allocator, `initial` outside its blocks, allocating by it.
+fn routine_marked(
+  routine: Routine,
+  initial: String,
+  by_name: Dict[String, Routine],
+  marked: Marked,
+  mut wanted: []Wanted,
+) -> Routine {
+  if initial == "" && !has_marker(routine) {
+    return routine
+  }
+  starts := blocks_under(routine, initial)
+  addresses := function_addresses(routine)
+  mut blocks: []BasicBlock = []
+  mut index: usize = 0
+  mut values := routine.values
+  for block in routine.blocks {
+    mut current := starts.get(index) or initial
+    mut instructions: []Instruction = []
+    for instruction in block.instructions {
+      after := after_marker(instruction, current, initial, addresses)
+      if instruction.operation is (CallNamed { function, .. })
+        && (function == UNDER_BEGIN || function == UNDER_END) {
+        mut gone := instruction
+        gone.operation = IntegerConstant(0)
+        mut instructions.push(gone)
+      } else if current == "" {
+        mut instructions.push(instruction)
+      } else if instruction.operation is (CallNamed { function, arguments })
+        && function == ALLOCATE
+        && marked.slots.get(current) is Some(_) {
+        slot := ValueIndex(values)
+        values += 1
+        mut instructions.push(
+          call(
+            defines: slot,
+            function: marked.slots.get(current) or "",
+            arguments: [],
+          ),
+        )
+        mut instructions.push(
+          call(
+            defines: instruction.defines,
+            function: current,
+            arguments: [slot] + arguments,
+          ),
+        )
+      } else if instruction.operation is (CallNamed { function, arguments })
+        && function == COPY_BLOCK
+        && marked.slots.get(current) is Some(_) {
+        copied := arguments.get(0) or ValueIndex(0)
+        size := ValueIndex(values)
+        slot := ValueIndex(values + 1)
+        made := ValueIndex(values + 2)
+        values += 3
+        mut instructions.push(
+          call(
+            defines: size,
+            function: marked.sizes.get(current) or "",
+            arguments: [copied],
+          ),
+        )
+        mut instructions.push(
+          call(
+            defines: slot,
+            function: marked.slots.get(current) or "",
+            arguments: [],
+          ),
+        )
+        mut instructions.push(
+          call(defines: made, function: current, arguments: [slot, size]),
+        )
+        mut instructions.push(
+          call(
+            defines: instruction.defines,
+            function: marked.fillers.get(current) or "",
+            arguments: [copied, made, size],
+          ),
+        )
+      } else {
+        mut instructions.push(
+          allocating_by(
+            instruction,
+            allocate: current,
+            by_name,
+            copiers: marked.copiers,
+            mut wanted,
+          ),
+        )
+      }
+      current = after
+    }
+    mut blocks.push(BasicBlock { instructions, end: block.end })
+    index += 1
+  }
+  mut result := routine
+  result.blocks = blocks
+  result.values = values
+  result
+}
+
+/// A call of `function` defining the word `defines`.
+fn call(
+  defines: ValueIndex,
+  function: String,
+  arguments: []ValueIndex,
+) -> Instruction {
+  Instruction {
+    defines,
+    gives: Word,
+    operation: CallNamed { function, arguments },
+  }
+}
+
+/// Whether a routine holds an allocator block's begin marker.
+fn has_marker(routine: Routine) -> Bool {
+  routine.blocks.any(
+    block -> block.instructions.any(
+      instruction -> instruction.operation is CallNamed { function, .. }
+        && function == UNDER_BEGIN,
+    ),
+  )
+}
+
+/// An instruction allocating by `allocate`: an allocation calls it, and a routine called or named goes to its copy, which is added to `wanted`.
+fn allocating_by(
+  instruction: Instruction,
+  allocate: String,
+  by_name: Dict[String, Routine],
+  copiers: Dict[String, String],
+  mut wanted: []Wanted,
+) -> Instruction {
+  mut changed := instruction
+  match instruction.operation {
+    CallNamed { function, arguments } => if function == ALLOCATE {
+      changed.operation = CallNamed { function: allocate, arguments }
+    } else if function == COPY_BLOCK && copiers.get(allocate) is Some(_) {
+      changed.operation = CallNamed {
+        function: copiers.get(allocate) or COPY_BLOCK,
+        arguments,
+      }
+    } else if function != allocate && wants_copy(name: function, by_name) {
+      mut wanted.push(Wanted { name: function, allocate })
+      changed.operation = CallNamed {
+        function: under_name(name: function, allocate),
+        arguments,
+      }
+    },
+    Unique { value, copy } => if copy.starts_with(UNIQUE_PREFIX)
+      && by_name.get(copy) is Some(_) {
+      mut wanted.push(Wanted { name: copy, allocate })
+      changed.operation = Unique {
+        value,
+        copy: under_name(name: copy, allocate),
+      }
+    },
+    FunctionAddress(function) => if wants_copy(name: function, by_name) {
+      mut wanted.push(Wanted { name: function, allocate })
+      changed.operation = FunctionAddress(under_name(name: function, allocate))
+    },
+    _ => {},
+  }
+  changed
+}
+
+/// Whether a routine of the program gets a copy under an allocator.
+fn wants_copy(name: String, by_name: Dict[String, Routine]) -> Bool {
+  match by_name.get(name) {
+    Some(routine) => copyable(routine),
+    None => false,
+  }
+}

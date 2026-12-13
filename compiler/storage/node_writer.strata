@@ -52,6 +52,7 @@ use syntax.tree.{
   Select,
   Race,
   Arena,
+  Allocated,
   Frozen,
   It,
   Move,
@@ -723,6 +724,7 @@ fn write_expression(mut writer: Writer, expression: Expression) {
       put_flagged_head(mut writer, tag, flags: [size is Some(_)], typed)
       put(mut writer, value: inputs.len())
     },
+    Allocated { .. } => put_head(mut writer, tag, typed),
     Frozen { inputs, .. } => {
       put_head(mut writer, tag, typed)
       put(mut writer, value: inputs.len())
@@ -781,6 +783,7 @@ pub fn expression_tag(_form: ExpressionForm) -> usize {
     Iff { .. } => 57,
     Arena { .. } => 58,
     Frozen { .. } => 59,
+    Allocated { .. } => 93,
     It => 60,
     SelfValue => 61,
     Move { .. } => 62,
