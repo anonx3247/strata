@@ -180,6 +180,7 @@ use backend.mir.{
   Whole,
   Narrow,
   Float32,
+  Unaligned,
   Replace,
   PartAddress,
   ReadSlot,
@@ -1214,43 +1215,279 @@ fn lower_packed(
   }
 }
 
-/// How a list's buffer holds an item of a type (core's `item_size`, SPEC.md 10.2): a machine integer of up to 32 bits at its own size, an option held in place as a pair (`pair_option`) in two words, any other value in its word.
-fn list_item(
-  mut l: Lowering,
-  item: Expression,
-) -> PackedElement where [1, 2, 4, 8, 16].contains(it.bytes) {
+/// How a list's buffer holds an item: the bits it takes, and the width a `Load` or `Store` of it moves when it lies on a byte (`Narrow` of 8, 16 or 32 bits, else `Whole`). An item of other `bits` below 64 is a machine integer read and written by shift and mask (`signed` says how it extends).
+type ListItem = { width: MemoryWidth, bit_width: usize, signed: Bool }
+
+/// Whether an item lies at a bit offset in its word rather than on a byte: read and written by shift and mask (`load_bits`, `store_bits`).
+fn by_shift(held: ListItem) -> Bool {
+  held.bit_width < 64 && held.width == Whole
+}
+
+/// How a list's buffer holds an item of a type (core's `item_bits`, SPEC.md 10.2): a machine integer of fewer than 64 bits at its own width, item `i` at bit `i` times it; an option held in place as a pair (`pair_option`) in two words; any other value in its word.
+fn list_item(mut l: Lowering, item: Expression) -> ListItem {
   if pair_option(l, type_: item) is Some(_) {
-    return PackedElement { width: Whole, bytes: 16 }
+    return ListItem { width: Whole, bit_width: 128, signed: false }
   }
   if kind_of(mut l, given: item) is Counted {
-    return PackedElement { width: Whole, bytes: 8 }
+    return ListItem { width: Whole, bit_width: 64, signed: false }
   }
   plain := without_names(index: l.index, type_: concrete(l, type_: item))
   match integer_kind(integer_name(index: l.index, type_: plain) or "") {
-    Some(kind) => if kind.width <= 32 {
-      packed_integer(kind)
+    Some(kind) => if kind.width >= 64 {
+      ListItem { width: Whole, bit_width: 64, signed: false }
+    } else if kind.width == 8 || kind.width == 16 || kind.width == 32 {
+      ListItem {
+        width: Narrow { size: kind.width, signed: kind.signed == 1 },
+        bit_width: kind.width,
+        signed: kind.signed == 1,
+      }
     } else {
-      PackedElement { width: Whole, bytes: 8 }
+      ListItem { width: Whole, bit_width: kind.width, signed: kind.signed == 1 }
     },
-    None => PackedElement { width: Whole, bytes: 8 },
+    None => ListItem { width: Whole, bit_width: 64, signed: false },
   }
 }
 
-/// The code of core's `item_size`, `item_load` and `item_store` for items of `item`: an item `index` lies `index` times its size (`list_item`) past the buffer's two header words.
-fn lower_item(
-  mut l: Lowering,
+/// The address of the word holding bit `place` of the items after a buffer's two header words.
+fn bit_word_address(mut f: Frame, buffer, place: ValueIndex) -> ValueIndex {
+  six := constant(b: mut f.builder, value: 6)
+  word_index := operate(
+    mut f,
+    operator: ShiftRightUnsigned,
+    left: place,
+    right: six,
+  )
+  three := constant(b: mut f.builder, value: 3)
+  bytes_in := operate(
+    mut f,
+    operator: ShiftLeft,
+    left: word_index,
+    right: three,
+  )
+  header := constant(b: mut f.builder, value: 16)
+  start := operate(mut f, operator: WrappingAdd, left: buffer, right: header)
+  operate(mut f, operator: WrappingAdd, left: start, right: bytes_in)
+}
+
+/// Where an item of a list lies: the bit it starts at in its first word, the address of that word and of the word of its last bit (the same word unless it straddles two).
+type BitPlace = { bit: ValueIndex, first: ValueIndex, last: ValueIndex }
+
+/// The place of item `index` of a buffer whose items take `held.bit_width` bits each.
+fn bit_place(
   mut f: Frame,
-  name: String,
-  item: Expression,
-  values: []ValueIndex,
-) -> ValueIndex {
-  held := list_item(mut l, item)
-  if name == "item_size" {
-    return constant(b: mut f.builder, value: held.bytes)
+  held: ListItem,
+  buffer, index: ValueIndex,
+) -> BitPlace {
+  width := constant(b: mut f.builder, value: held.bit_width)
+  place := operate(mut f, operator: WrappingMultiply, left: index, right: width)
+  low_bits := constant(b: mut f.builder, value: 63)
+  bit := operate(mut f, operator: AndBits, left: place, right: low_bits)
+  first := bit_word_address(mut f, buffer, place)
+  last := if 64 % held.bit_width == 0 {
+    first
+  } else {
+    before_end := constant(b: mut f.builder, value: held.bit_width - 1)
+    end := operate(mut f, operator: WrappingAdd, left: place, right: before_end)
+    bit_word_address(mut f, buffer, place: end)
   }
-  buffer := values.get(0) or ValueIndex(0)
-  index := values.get(1) or ValueIndex(0)
-  item_bytes := constant(b: mut f.builder, value: held.bytes)
+  BitPlace { bit, first, last }
+}
+
+/// Whether an item held by shift lies inside the eight bytes from the byte it starts in, wherever it starts: so one load at that byte (`Unaligned`) holds it. The buffer keeps a word after its items for the last one's load (core's `buffer_words`).
+fn in_one_load(held: ListItem) -> Bool {
+  held.bit_width <= 57 && 64 % held.bit_width != 0
+}
+
+/// The address of the byte item `index` starts in, and the bit it starts at in that byte.
+fn byte_place(
+  mut f: Frame,
+  held: ListItem,
+  buffer, index: ValueIndex,
+) -> BitPlace {
+  width := constant(b: mut f.builder, value: held.bit_width)
+  place := operate(mut f, operator: WrappingMultiply, left: index, right: width)
+  seven := constant(b: mut f.builder, value: 7)
+  bit := operate(mut f, operator: AndBits, left: place, right: seven)
+  three := constant(b: mut f.builder, value: 3)
+  byte := operate(
+    mut f,
+    operator: ShiftRightUnsigned,
+    left: place,
+    right: three,
+  )
+  header := constant(b: mut f.builder, value: 16)
+  start := operate(mut f, operator: WrappingAdd, left: buffer, right: header)
+  first := operate(mut f, operator: WrappingAdd, left: start, right: byte)
+  BitPlace { bit, first, last: first }
+}
+
+/// An item held by shift (`by_shift`). In one load (`in_one_load`): the eight bytes from its byte shifted down by its bit. Else its first word shifted down by its bit, with the bits of its last word above it (`(last << 1) << (63 - bit)`, which is the same word's bits above the item when it lies in one word). Then cut to its width.
+fn load_bits(
+  mut f: Frame,
+  held: ListItem,
+  buffer, index: ValueIndex,
+) -> ValueIndex {
+  if in_one_load(held) {
+    at := byte_place(mut f, held, buffer, index)
+    eight := emit(
+      b: mut f.builder,
+      gives: Word,
+      operation: Load { address: at.first, offset: 0, width: Unaligned },
+    )
+    down := operate(
+      mut f,
+      operator: ShiftRightUnsigned,
+      left: eight,
+      right: at.bit,
+    )
+    return narrowed(
+      mut f,
+      value: down,
+      width: held.bit_width,
+      signed: held.signed,
+    )
+  }
+  at := bit_place(mut f, held, buffer, index)
+  low := emit(
+    b: mut f.builder,
+    gives: Word,
+    operation: Load { address: at.first, offset: 0 },
+  )
+  down := operate(mut f, operator: ShiftRightUnsigned, left: low, right: at.bit)
+  joined := if 64 % held.bit_width == 0 {
+    down
+  } else {
+    high := emit(
+      b: mut f.builder,
+      gives: Word,
+      operation: Load { address: at.last, offset: 0 },
+    )
+    one := constant(b: mut f.builder, value: 1)
+    raised := operate(mut f, operator: ShiftLeft, left: high, right: one)
+    top := constant(b: mut f.builder, value: 63)
+    rest := operate(mut f, operator: WrappingSubtract, left: top, right: at.bit)
+    above := operate(mut f, operator: ShiftLeft, left: raised, right: rest)
+    operate(mut f, operator: OrBits, left: down, right: above)
+  }
+  narrowed(mut f, value: joined, width: held.bit_width, signed: held.signed)
+}
+
+/// `former` with the bits of `mask` replaced by those of `placed` (already inside `mask`).
+fn masked_in(mut f: Frame, former, mask, placed: ValueIndex) -> ValueIndex {
+  kept := operate(mut f, operator: AndBits, left: former, right: mask)
+  cleared := operate(mut f, operator: XorBits, left: former, right: kept)
+  operate(mut f, operator: OrBits, left: cleared, right: placed)
+}
+
+/// Writes an item held by shift (`by_shift`): in one load (`in_one_load`), the eight bytes from its byte by load, mask, or, store; else its first word the same way, then the part above bit 63 into its last word the same way, which changes nothing when the item lies in one word (the part and its mask are then 0).
+fn store_bits(mut f: Frame, held: ListItem, buffer, index, value: ValueIndex) {
+  mask := constant(b: mut f.builder, value: 2 ** Int(held.bit_width) - 1)
+  item := operate(mut f, operator: AndBits, left: value, right: mask)
+  if in_one_load(held) {
+    at := byte_place(mut f, held, buffer, index)
+    eight := emit(
+      b: mut f.builder,
+      gives: Word,
+      operation: Load { address: at.first, offset: 0, width: Unaligned },
+    )
+    shifted_mask := operate(
+      mut f,
+      operator: ShiftLeft,
+      left: mask,
+      right: at.bit,
+    )
+    part := operate(mut f, operator: ShiftLeft, left: item, right: at.bit)
+    changed := masked_in(mut f, former: eight, mask: shifted_mask, placed: part)
+    effect(
+      b: mut f.builder,
+      operation: Store {
+        address: at.first,
+        offset: 0,
+        value: changed,
+        width: Unaligned,
+      },
+    )
+    return
+  }
+  at := bit_place(mut f, held, buffer, index)
+  low := emit(
+    b: mut f.builder,
+    gives: Word,
+    operation: Load { address: at.first, offset: 0 },
+  )
+  low_mask := operate(mut f, operator: ShiftLeft, left: mask, right: at.bit)
+  low_part := operate(mut f, operator: ShiftLeft, left: item, right: at.bit)
+  new_low := masked_in(mut f, former: low, mask: low_mask, placed: low_part)
+  effect(
+    b: mut f.builder,
+    operation: Store { address: at.first, offset: 0, value: new_low },
+  )
+  if 64 % held.bit_width != 0 {
+    one := constant(b: mut f.builder, value: 1)
+    top := constant(b: mut f.builder, value: 63)
+    rest := operate(mut f, operator: WrappingSubtract, left: top, right: at.bit)
+    mask_down := operate(
+      mut f,
+      operator: ShiftRightUnsigned,
+      left: mask,
+      right: one,
+    )
+    high_mask := operate(
+      mut f,
+      operator: ShiftRightUnsigned,
+      left: mask_down,
+      right: rest,
+    )
+    item_down := operate(
+      mut f,
+      operator: ShiftRightUnsigned,
+      left: item,
+      right: one,
+    )
+    high_part := operate(
+      mut f,
+      operator: ShiftRightUnsigned,
+      left: item_down,
+      right: rest,
+    )
+    high := emit(
+      b: mut f.builder,
+      gives: Word,
+      operation: Load { address: at.last, offset: 0 },
+    )
+    new_high := masked_in(
+      mut f,
+      former: high,
+      mask: high_mask,
+      placed: high_part,
+    )
+    effect(
+      b: mut f.builder,
+      operation: Store { address: at.last, offset: 0, value: new_high },
+    )
+  }
+}
+
+/// Writes `value` as item `index` of `buffer`, held as `held` says.
+fn store_item(mut f: Frame, held: ListItem, buffer, index, value: ValueIndex) {
+  if by_shift(held) {
+    store_bits(mut f, held, buffer, index, value)
+    return
+  }
+  address := item_address(mut f, held, buffer, index)
+  effect(
+    b: mut f.builder,
+    operation: Store { address, offset: 0, value, width: held.width },
+  )
+}
+
+/// The address of item `index` of a buffer whose items lie on bytes: `index` times their bytes past the two header words.
+fn item_address(
+  mut f: Frame,
+  held: ListItem,
+  buffer, index: ValueIndex,
+) -> ValueIndex {
+  item_bytes := constant(b: mut f.builder, value: held.bit_width / 8)
   scaled := operate(
     mut f,
     operator: WrappingMultiply,
@@ -1259,22 +1496,40 @@ fn lower_item(
   )
   header := constant(b: mut f.builder, value: 16)
   start := operate(mut f, operator: WrappingAdd, left: buffer, right: header)
-  address := operate(mut f, operator: WrappingAdd, left: start, right: scaled)
+  operate(mut f, operator: WrappingAdd, left: start, right: scaled)
+}
+
+/// The code of core's `item_bits`, `item_load` and `item_store` for items of `item` (`list_item`).
+fn lower_item(
+  mut l: Lowering,
+  mut f: Frame,
+  name: String,
+  item: Expression,
+  values: []ValueIndex,
+) -> ValueIndex {
+  held := list_item(mut l, item)
+  if name == "item_bits" {
+    return constant(b: mut f.builder, value: held.bit_width)
+  }
+  buffer := values.get(0) or ValueIndex(0)
+  index := values.get(1) or ValueIndex(0)
   if name == "item_load" {
+    if by_shift(held) {
+      return load_bits(mut f, held, buffer, index)
+    }
+    address := item_address(mut f, held, buffer, index)
     emit(
       b: mut f.builder,
       gives: machine_type(l, type_: item),
       operation: Load { address, offset: 0, width: held.width },
     )
   } else {
-    effect(
-      b: mut f.builder,
-      operation: Store {
-        address,
-        offset: 0,
-        value: values.get(2) or ValueIndex(0),
-        width: held.width,
-      },
+    store_item(
+      mut f,
+      held,
+      buffer,
+      index,
+      value: values.get(2) or ValueIndex(0),
     )
     constant(b: mut f.builder, value: 0)
   }
@@ -2940,7 +3195,7 @@ fn moves_items_only(l: Lowering, key: Id, home: Home) -> Bool {
   }
 }
 
-/// How a list of types have their values counted and held, as one name: for each, whether its values are counted, with `by_release` the routine that releases them, and the bytes a list holds it in when not a word (`list_item`).
+/// How a list of types have their values counted and held, as one name: for each, whether its values are counted, with `by_release` the routine that releases them, and the bits a list holds it in when not a word (`list_item`).
 fn counting_class(
   mut l: Lowering,
   types: []Expression,
@@ -2957,14 +3212,13 @@ fn counting_class(
       Plain => "p",
     }
     held := list_item(mut l, item: type_)
-    if held.bytes != 8 {
-      class += match held.width {
-        Narrow { signed, .. } => if signed {
-          f"{held.bytes}s"
-        } else {
-          f"{held.bytes}u"
-        },
-        _ => f"{held.bytes}b",
+    if held.bit_width != 64 {
+      class += if held.bit_width > 64 {
+        f"{held.bit_width}b"
+      } else if held.signed {
+        f"{held.bit_width}s"
+      } else {
+        f"{held.bit_width}u"
       }
     }
   }
@@ -6802,7 +7056,13 @@ fn lower_form(
         block := allocate(
           mut l,
           mut f,
-          words: (values.len() * held.bytes + 7) / 8 + 2,
+          words: (values.len() * held.bit_width + 63) / 64
+            + 2
+            + if held.bit_width % 8 == 0 {
+              0
+            } else {
+              1
+            },
         )
         count := constant(b: mut f.builder, value: values.len())
         effect(
@@ -6813,30 +7073,21 @@ fn lower_form(
           b: mut f.builder,
           operation: Store { address: block, offset: 1, value: count },
         )
-        if held.bytes >= 8 {
+        if held.bit_width >= 64 {
           mut offset: usize = 2
           for value in values {
             effect(
               b: mut f.builder,
               operation: Store { address: block, offset, value },
             )
-            offset += held.bytes / 8
+            offset += held.bit_width / 64
           }
         } else {
-          mut place: usize = 16
+          mut place: usize = 0
           for value in values {
-            bytes_in := constant(b: mut f.builder, value: place)
-            address := operate(
-              mut f,
-              operator: WrappingAdd,
-              left: block,
-              right: bytes_in,
-            )
-            effect(
-              b: mut f.builder,
-              operation: Store { address, offset: 0, value, width: held.width },
-            )
-            place += held.bytes
+            index := constant(b: mut f.builder, value: place)
+            store_item(mut f, held, buffer: block, index, value)
+            place += 1
           }
         }
         taken := word(b: mut f.builder, operation: Take(block))
@@ -9535,7 +9786,7 @@ fn lower_call(
                 arguments: [values.get(0) or ValueIndex(0), closure],
               },
             )
-          } else if name == "item_size"
+          } else if name == "item_bits"
             || name == "item_load"
             || name == "item_store" {
             lower_item(

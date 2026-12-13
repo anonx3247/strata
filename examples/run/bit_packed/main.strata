@@ -1,0 +1,67 @@
+//! Lists of narrow machine integers held at their own width, item `i` at bit `i` times it, and records of narrow fields packed into the fewest words.
+
+use std.io.Console
+
+/// A pixel of a 3-3-2 palette.
+type Pixel = { red: u3, green: u3, blue: u2 }
+
+/// Fields that fit two words only when the later ones fill the gaps the earlier ones leave.
+type Gapped = { first: u33, second: u33, third: u31, fourth: s31 }
+
+/// `count` items of 3 bits: each the remainder of its index by 8.
+fn threes(count: usize) -> []u3 {
+  mut made: []u3 = []
+  for at in 0..count {
+    mut made.push(u3(at % 8) except 0)
+  }
+  made
+}
+
+/// The sum of a list's items.
+fn total(items: []u3) -> u64 {
+  mut sum: u64 = 0
+  for item in items {
+    sum += u64(item)
+  }
+  sum
+}
+
+fn main(cap console: Console) {
+  mut small := threes(count: 100)
+  console.print(f"{small.len()} {small[0]} {small[7]} {small[21]} {small[22]} {small[99]} {total(items: small)}")
+  kept := small
+  mut small.put(index: 21, item: 0)
+  mut small.put(index: 22, item: 7)
+  console.print(f"{small[20]} {small[21]} {small[22]} {small[23]} {kept[21]} {kept[22]}")
+  console.print(f"{small.slice(from: 19, to: 25)} {kept == small}")
+  signed: []s5 = [-16, 15, -1, 0, 7, -9, 3, -16, 15, -1, 0, 7, -9]
+  console.print(f"{signed}")
+  wide: []u37 = [137438953471, 1, 68719476736, 5]
+  console.print(f"{wide} {wide + wide}")
+  mut odd: []s7 = []
+  for at in 0..30 {
+    mut odd.push(s7(s64(at) * 4 - 60) except 0)
+  }
+  mut odd.append([1, 2, 3])
+  mut tail: []s7 = [9]
+  mut tail.append(odd)
+  console.print(f"{odd.len()} {odd[0]} {odd[29]} {odd[32]} {tail.len()} {tail[1]} {tail[33]}")
+  flags: []u1 = [1, 0, 1, 1]
+  popped := mut odd.pop()
+  console.print(f"{flags} {popped} {odd.len()} {odd.reversed().get(0)}")
+  mut seen: Set[u3] = Set {}
+  for item in kept {
+    mut seen.insert(item)
+  }
+  console.print(f"{seen.len()}")
+  pixel := Pixel { red: 5, green: 2, blue: 3 }
+  brighter := Pixel { ...pixel, red: 7 }
+  console.print(f"{pixel.red} {pixel.green} {pixel.blue} {brighter.red} {brighter.blue}")
+  gapped := Gapped {
+    first: 8589934591,
+    second: 1,
+    third: 2147483647,
+    fourth: -1073741824,
+  }
+  console.print(f"{gapped.first} {gapped.second} {gapped.third} {gapped.fourth}")
+}

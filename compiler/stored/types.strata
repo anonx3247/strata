@@ -761,13 +761,13 @@ pub type FieldSlot = {
   pub aggregate: Bool = false,
 }
 
-/// The slots of fields laid out from the block's word 1, in order, given each field's machine integer kind (None: a whole word). A narrow kind shares words; a kind of more than 64 bits takes as many whole words as it needs, from `word` on. A narrow field goes into the word of the narrow fields before it while it fits, else starts a word of its own. The slots of a prefix of the fields don't depend on the fields after it, so a sum's shared fields sit alike in every member.
+/// The slots of fields laid out from the block's word 1, in order, given each field's machine integer kind (None: a whole word). A narrow kind shares words: it goes into the first word of narrow fields before it that has room for it (first fit), else starts a word of its own; it never straddles two words. A kind of more than 64 bits takes as many whole words as it needs, from `word` on. The slots of a prefix of the fields don't depend on the fields after it, so a sum's shared fields sit alike in every member.
 pub fn pack_slots(_kinds: []IntegerKind?) -> []FieldSlot
   ensures it.len() == _kinds.len() {
   mut slots: []FieldSlot = []
   mut next_word: usize = 1
-  mut open_word: usize = 0
-  mut open_bit: usize = 0
+  mut open_words: []usize = []
+  mut used_bits: []usize = []
   for kind in _kinds {
     match kind {
       Some(narrow) => if narrow.width >= 64 {
@@ -782,20 +782,29 @@ pub fn pack_slots(_kinds: []IntegerKind?) -> []FieldSlot
         )
         next_word += words
       } else {
-        if open_word == 0 || open_bit + narrow.width > 64 {
-          open_word = next_word
+        mut chosen := open_words.len()
+        mut at: usize = 0
+        while at < open_words.len() && chosen == open_words.len() {
+          if used_bits[at] + narrow.width <= 64 {
+            chosen = at
+          }
+          at += 1
+        }
+        if chosen == open_words.len() {
+          mut open_words.push(next_word)
+          mut used_bits.push(0)
           next_word += 1
-          open_bit = 0
         }
         mut slots.push(
           FieldSlot {
-            word: open_word,
-            bit: open_bit,
+            word: open_words[chosen],
+            bit: used_bits[chosen],
             width: narrow.width,
             signed: narrow.signed == 1,
           },
         )
-        open_bit += narrow.width
+        filled := used_bits[chosen] + narrow.width
+        mut used_bits.put(index: chosen, item: filled)
       },
       None => {
         mut slots.push(
@@ -827,6 +836,17 @@ law slot_within_word(kinds: []IntegerKind?, position: usize)
     || pack_slots(kinds)[position].bit + pack_slots(kinds)[position].width <= 64
 
 /// Laying out more fields leaves the slots of the fields before them where they were.
+/// SPEC.md 10.2: narrow fields whose widths add up to at most 64 bits take one word.
+law narrow_fields_share_one_word(kinds: []IntegerKind)
+  requires kinds.len() > 0
+    && kinds.all(kind -> kind.width < 64)
+    && kinds.fold(
+      start: 0,
+      combine: (total: usize, kind: IntegerKind) -> total + kind.width,
+    )
+      <= 64
+  holds slot_words(pack_slots([Some(kind) for kind in kinds])) == 1
+
 law slots_of_prefix_stay(kinds, more: []IntegerKind?, position: usize)
   requires position < kinds.len()
   holds pack_slots(kinds + more)[position] == pack_slots(kinds)[position]

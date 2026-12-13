@@ -5,6 +5,7 @@ use backend.mir.{
   Whole,
   Narrow,
   Float32,
+  Unaligned,
   ValueIndex,
   MemoryWidth,
   Program,
@@ -1264,6 +1265,7 @@ fn memory_type(place: Place, width: MemoryWidth) -> LlvmType {
       width: Int(size),
     ),
     Float32 => place.types.float,
+    Unaligned => place.types.word,
   }
 }
 
@@ -1476,6 +1478,7 @@ fn instruction_value(
       )
       match width {
         Whole => load(builder, type_: given, address: at, alignment: 8),
+        Unaligned => load(builder, type_: given, address: at, alignment: 1),
         Narrow { signed, .. } => cast(
           builder,
           opcode: number(if signed {
@@ -1507,6 +1510,7 @@ fn instruction_value(
       stored := operand(place, values, index: value)
       match width {
         Whole => store(builder, value: stored, address: at, alignment: 8),
+        Unaligned => store(builder, value: stored, address: at, alignment: 1),
         Narrow { .. } => store(
           builder,
           value: cast(

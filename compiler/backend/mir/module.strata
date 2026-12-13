@@ -133,6 +133,8 @@ pub type MemoryWidth =
   | Narrow { pub size: usize, pub signed: Bool }
   /// A double held in a word, kept in memory as a 32-bit float.
   | Float32
+  /// A whole word at an address that may lie on any byte.
+  | Unaligned
 
 pub type Operation =
   /// The integer `value`, of the type the instruction gives: a word or a wide integer.
