@@ -217,6 +217,8 @@ pub type BuildPlan = {
   declared: String,
   exported: []String,
   uses: []FunctionUses,
+  /// The SHA-256 of each function's mid-level IR as text, in hexadecimal, as `program.functions` orders them.
+  digests: []String,
   placement: Placement,
   /// How many modules the parts are: 0 for the whole module alone.
   pub parts: usize,
@@ -229,8 +231,8 @@ pub type BuildPlan = {
   shares_instances: Bool = false,
 }
 
-/// A function's uses, and the hash of its mid-level IR as text (`routine_lines`), a piece of the program's identity.
-type RoutinePiece = { uses: FunctionUses, hash: HashedText }
+/// A function's uses, the hash of its mid-level IR as text (`routine_lines`), a piece of the program's identity, and that text's SHA-256 in hexadecimal, a piece of its part's key (`part_key`).
+type RoutinePiece = { uses: FunctionUses, hash: HashedText, digest: String }
 
 /// The piece of `function`, the `position`th.
 fn routine_piece(
@@ -240,10 +242,12 @@ fn routine_piece(
 ) -> RoutinePiece {
   mut lines: []String = []
   routine_lines(function, mut lines)
-  text := hashed(join(parts: lines, separator: "\n"))
+  joined := join(parts: lines, separator: "\n")
+  text := hashed(joined)
   RoutinePiece {
     uses: function_uses(function),
     hash: HashedText { text: "", hash: text.hash, power: text.power },
+    digest: hexadecimal(sha256(joined.bytes())),
   }
 }
 
@@ -314,6 +318,7 @@ pub fn build_plan(
     declared,
     exported: declarations.exported,
     uses: [piece.uses for piece in pieces],
+    digests: [piece.digest for piece in pieces],
     placement,
     parts: if cut {
       placement.runs.len()
@@ -336,6 +341,11 @@ pub type ModulePlan = {
   integer_count: usize,
   declared: [](String, Signature),
   functions: []Routine,
+  /// The SHA-256 of each function's mid-level IR as text before its constants were numbered for the part, in hexadecimal, as `functions` orders them.
+  digests: []String,
+  /// The program's index of each of `texts` and of each of `integers`, in their order: with `digests` they give the functions as numbered.
+  text_sources: []usize,
+  integer_sources: []usize,
   defined_count: usize,
   entry: String?,
   identity: Int,
@@ -365,6 +375,9 @@ pub fn module_plan(plan: BuildPlan, position: usize) -> ModulePlan {
       integer_count: program.integers.len(),
       declared: [],
       functions: program.functions,
+      digests: plan.digests,
+      text_sources: [at for at in 0..program.texts.len()],
+      integer_sources: [at for at in 0..program.integers.len()],
       defined_count: program.functions.len(),
       entry: if program.entry == "" {
         None
@@ -386,24 +399,28 @@ pub fn module_plan(plan: BuildPlan, position: usize) -> ModulePlan {
   )
   mut text_numbers: Dict[usize, usize] = Dict {}
   mut texts: [](usize, String) = []
+  mut text_sources: []usize = []
   for at in contents.texts.sorted() {
     match program.texts.get(at) {
       Some(text_) => {
         number := texts.len()
         mut text_numbers.insert(key: at, value: number)
         mut texts.push((number, text_))
+        mut text_sources.push(at)
       },
       None => {},
     }
   }
   mut integer_numbers: Dict[usize, usize] = Dict {}
   mut integers: [](usize, Int) = []
+  mut integer_sources: []usize = []
   for at in contents.integers.sorted() {
     match program.integers.get(at) {
       Some(value) => {
         number := integers.len()
         mut integer_numbers.insert(key: at, value: number)
         mut integers.push((number, value))
+        mut integer_sources.push(at)
       },
       None => {},
     }
@@ -416,15 +433,19 @@ pub fn module_plan(plan: BuildPlan, position: usize) -> ModulePlan {
     }
   }
   mut functions: []Routine = []
+  mut digests: []String = []
   for at in [at for at in run.from..run.to] + contents.shared {
     match program.functions.get(at) {
-      Some(function) => mut functions.push(
-        renumbered_constants(
-          function,
-          texts: text_numbers,
-          integers: integer_numbers,
-        ),
-      ),
+      Some(function) => {
+        mut functions.push(
+          renumbered_constants(
+            function,
+            texts: text_numbers,
+            integers: integer_numbers,
+          ),
+        )
+        mut digests.push(plan.digests.get(at) or "")
+      },
       None => {},
     }
   }
@@ -436,6 +457,9 @@ pub fn module_plan(plan: BuildPlan, position: usize) -> ModulePlan {
     integer_count: integers.len(),
     declared,
     functions,
+    digests,
+    text_sources,
+    integer_sources,
     defined_count: run.to - run.from,
     entry: if contents.holds_main && program.entry != "" {
       program.entry
@@ -480,7 +504,7 @@ fn renumbered_constants(
   Routine { ..._routine, blocks }
 }
 
-/// The key of the object `part` compiles to with `settings` (the passes, code generation and compiler that make it): the SHA-256, in hexadecimal, of everything the module is built from (`module_object`).
+/// The key of the object `part` compiles to with `settings` (the passes, code generation and compiler that make it): the SHA-256, in hexadecimal, of everything the module is built from (`module_object`). A function counts by its digest and the program's indexes of the part's constants, which together give it as numbered for the part (`renumbered_constants`).
 pub fn part_key(part: ModulePlan, settings: String) -> String {
   mut lines := [settings, part.declarations]
   for (at, text_) in part.texts {
@@ -494,8 +518,9 @@ pub fn part_key(part: ModulePlan, settings: String) -> String {
       f"declared {name} ({join(parts: [type_text(taken) for taken in signature.parameters], separator: ", ")}) {type_text(signature.result)}",
     )
   }
-  for function in part.functions {
-    routine_lines(function, mut lines)
+  mut lines.push(f"sources {part.text_sources} {part.integer_sources}")
+  for digest in part.digests {
+    mut lines.push(digest)
   }
   mut lines.push(
     f"defined {part.defined_count} counts {part.text_count} {part.integer_count} shares {part.shares_instances}",
