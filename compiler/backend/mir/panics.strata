@@ -1,0 +1,101 @@
+//! One panic block per routine and message (`panics_merged`): a block that only panics with a text of the program (`strata_panic` of a `TextAddress`) is kept once for each text, and jumps and branches to the others go to it.
+
+use backend.mir.{
+  Program,
+  Routine,
+  BasicBlock,
+  Terminator,
+  BlockIndex,
+  Jump,
+  Branch,
+  Unreachable,
+  TextAddress,
+  CallNamed,
+}
+use backend.mir.control.unreached_removed
+use backend.mir.model.{World, Ignored, run, agree}
+
+/// A program whose routines each keep one panic block per text (`routine_panics_merged`).
+pub fn panics_merged(program: Program) -> Program {
+  mut merged := program
+  merged.functions = [routine_panics_merged(
+    routine,
+  ) for routine in program.functions]
+  merged
+}
+
+/// A routine whose panic blocks (`panic_text`) of one text are one: each jump or branch to a later one goes to the first, and the blocks left unreached are removed.
+pub fn routine_panics_merged(routine: Routine) -> Routine {
+  mut first_of_text: Dict[usize, usize] = Dict {}
+  mut target: Dict[usize, usize] = Dict {}
+  mut index: usize = 0
+  for block in routine.blocks {
+    match panic_text(block) {
+      Some(text) => match first_of_text.get(text) {
+        Some(first) => {
+          mut target.insert(key: index, value: first)
+        },
+        None => {
+          mut first_of_text.insert(key: text, value: index)
+        },
+      },
+      None => {},
+    }
+    index += 1
+  }
+  if target.len() == 0 {
+    return routine
+  }
+  mut redirected := routine
+  redirected.blocks = [BasicBlock {
+    instructions: block.instructions,
+    end: redirected_end(end: block.end, target),
+  } for block in routine.blocks]
+  unreached_removed(routine: redirected)
+}
+
+/// The text a block panics with, when it does nothing else: a `TextAddress`, a call of `strata_panic` with it, and `Unreachable`.
+fn panic_text(block: BasicBlock) -> usize? {
+  if block.instructions.len() != 2 || !(block.end is Unreachable) {
+    return None
+  }
+  address := block.instructions[0]
+  call := block.instructions[1]
+  match address.operation {
+    TextAddress(text) => match call.operation {
+      CallNamed { function, arguments } => if function == "strata_panic"
+        && arguments == [address.defines] {
+        text
+      } else {
+        None
+      },
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
+/// A terminator whose targets in `target` go to the block it gives.
+fn redirected_end(end: Terminator, target: Dict[usize, usize]) -> Terminator {
+  match end {
+    Jump(block) => Jump(BlockIndex(target.get(block.value) or block.value)),
+    Branch { condition, then, otherwise } => Branch {
+      condition,
+      then: BlockIndex(target.get(then.value) or then.value),
+      otherwise: BlockIndex(target.get(otherwise.value) or otherwise.value),
+    },
+    _ => end,
+  }
+}
+
+/// Merging panic blocks changes no result: a jump to a panic block of a text panics with that text, wherever the block is.
+law merging_panics_keeps_results(
+  program: Program,
+  world: World,
+  steps: Int where it >= 0,
+)
+  holds agree(
+    first: run(program: panics_merged(program), world, counts: Ignored, steps),
+    second: run(program, world, counts: Ignored, steps),
+  )
+  by ?proof_of_merging_panics_keeps_results

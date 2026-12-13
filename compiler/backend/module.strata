@@ -39,6 +39,7 @@ use storage.hashes.definitions_hash
 use std.process.program_identity
 use backend.mir.alike.alike_merged
 use backend.mir.shared.bodies_shared
+use backend.mir.panics.panics_merged
 use backend.llvm.text.is_hot
 use backend.mir.CountedWord
 use backend.mir.destinations.destinations_placed
@@ -291,9 +292,11 @@ pub fn run_llvm_jit(
     Ok(count) => count,
     Err(_) => 1,
   }
-  finished := bodies_shared(
-    program: alike_merged(program: counted),
-    hot: name -> false,
+  finished := panics_merged(
+    program: bodies_shared(
+      program: alike_merged(program: counted),
+      hot: name -> false,
+    ),
   )
   plan := build_plan(
     match library {
@@ -527,15 +530,17 @@ fn write_and_link(
     Err(_) => 1,
   }
   hot_set := set(hot_functions)
-  finished := bodies_shared(
-    program: alike_merged(
-      program: mutexes_placed(
-        program: allocations_under(
-          program: destinations_placed(program: counted),
+  finished := panics_merged(
+    program: bodies_shared(
+      program: alike_merged(
+        program: mutexes_placed(
+          program: allocations_under(
+            program: destinations_placed(program: counted),
+          ),
         ),
       ),
+      hot: name -> is_hot(name, hot: hot_set),
     ),
-    hot: name -> is_hot(name, hot: hot_set),
   )
   plan := build_plan(
     finished,
@@ -757,9 +762,11 @@ pub fn live_run(
     lowered,
     library: facts.routines,
   ) except problems { return problems }
-  finished := bodies_shared(
-    program: alike_merged(program: counted),
-    hot: name -> false,
+  finished := panics_merged(
+    program: bodies_shared(
+      program: alike_merged(program: counted),
+      hot: name -> false,
+    ),
   )
   plan := build_plan(
     with_library_declared(
