@@ -48,7 +48,9 @@ use backend.llvm.link.{
   runtime_object,
   clang_runtime_archive,
   library_object,
+  runtime_sources,
 }
+use bytes.word_hash.bytes_hash
 use backend.llvm.jit.{
   run_jit,
   JitInput,
@@ -73,6 +75,33 @@ pub fn build_llvm(
   cap disk: Files,
   cap process: Process,
 ) -> () ! []Report {
+  stamp := if emits_llvm || checks_mir {
+    None
+  } else {
+    built_stamp(
+      key: build_key(
+        packages,
+        left_out,
+        runtime_path,
+        task_stack,
+        checks_invariants,
+        release,
+        optimizes_code,
+        debug,
+        libraries,
+        cap disk,
+        cap process,
+      ),
+      output,
+      cap process,
+    )
+  }
+  match stamp {
+    Some(found) => if stamp_holds(stamp: found, output, cap disk) {
+      return ()
+    },
+    None => {},
+  }
   lowered := match lower_program(
     packages,
     left_out,
@@ -101,7 +130,82 @@ pub fn build_llvm(
     emits_llvm,
     cap disk,
     cap process,
-  )
+  )!
+  match stamp {
+    Some(found) => written_stamp(stamp: found, output, cap disk),
+    None => {},
+  }
+  ()
+}
+
+/// The key of a build of `packages` as `build_llvm` makes it: the SHA-256, in hexadecimal, of every package's store key (`definitions_hash` when read from no store), the running compiler's identity, the runtime's sources, the linker's settings and the options; "" when the runtime cannot be read.
+fn build_key(
+  packages: []Package,
+  left_out: Set[String],
+  runtime_path: String,
+  task_stack: Int,
+  checks_invariants, release, optimizes_code, debug: Bool,
+  libraries: []String,
+  cap disk: Files,
+  cap process: Process,
+) -> String {
+  runtime := runtime_sources(runtime_path, cap disk) except { return "" }
+  linker := [
+    process.variable("STRATA_LD") or "",
+    process.variable("STRATA_SYSROOT") or "",
+    process.variable("STRATA_CLANG") or "",
+  ]
+  written := [
+    precompiled_key(packages, left_out),
+    hexadecimal(bytes_hash(runtime)),
+  ]
+    + linker
+    + libraries
+    + [
+      f"stack {task_stack} invariants {checks_invariants} release {release} optimizes {optimizes_code} debug {debug}",
+    ]
+  hexadecimal(sha256(join(parts: written, separator: "\n").bytes()))
+}
+
+/// The record of the build last written to an output: the file `path` in `folder`, holding `key` then the hash of the output's bytes.
+type BuildStamp = { folder: String, path: String, key: String }
+
+/// The stamp of the build `key` written to `output`: in `~/.cache/strata/built/`, named by the hash of the output's path from the current folder. None without `HOME` or `key`.
+fn built_stamp(key, output: String, cap process: Process) -> BuildStamp? {
+  home := process.variable("HOME") or ""
+  if home == "" || key == "" {
+    return None
+  }
+  place := if output.starts_with("/") {
+    output
+  } else {
+    (process.variable("PWD") or "") + "/" + output
+  }
+  folder := home + "/.cache/strata/built"
+  BuildStamp {
+    folder,
+    path: folder + "/" + hexadecimal(sha256(place.bytes())),
+    key,
+  }
+}
+
+/// The text `stamp` records for an output of bytes `written`.
+fn stamp_text(stamp: BuildStamp, written: []u8) -> String {
+  stamp.key + "\n" + hexadecimal(bytes_hash(written))
+}
+
+/// Whether `output` holds the build `stamp` names: its file records the stamp's key and the hash of `output`'s bytes.
+fn stamp_holds(stamp: BuildStamp, output: String, cap disk: Files) -> Bool {
+  recorded := disk.read(stamp.path) except { return false }
+  written := disk.read_bytes(output) except { return false }
+  recorded == stamp_text(stamp, written)
+}
+
+/// Records that `output` holds the build `stamp` names (`stamp_holds`); a failure to record fails no build.
+fn written_stamp(stamp: BuildStamp, output: String, cap disk: Files) {
+  written := disk.read_bytes(output) except return
+  _ := disk.make_folder(stamp.folder)
+  _ := disk.write(path: stamp.path, text: stamp_text(stamp, written))
 }
 
 /// Runs the program of `packages` as `build_llvm` would build it, but compiled in this process by LLVM's JIT (`run_jit`) with no executable: `arguments` are its own, `output` names its runtime object where there is no cache. Core and std come precompiled (`precompiled_library`) unless `debug` or `checks_invariants` changes their code or `$STRATA_WHOLE_JIT` is set; the program is lowered whole when it does not fit the library's layouts or counts (each such run noted in the file `$STRATA_PRECOMPILED_LOG` names, when set). `libraries` are loaded as dynamic libraries (`with_libraries`). Gives its exit code when it returns from `main` (a program that exits ends this process with its code), else the problems, as messages.

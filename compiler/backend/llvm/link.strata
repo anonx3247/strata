@@ -300,7 +300,7 @@ pub fn program_path(_output: String) -> String {
 }
 
 /// The bytes the runtime is compiled from: the file `runtime_path`, then every other `.c` and `.h` file of its folder (those it includes), in the order of their names.
-fn runtime_sources(runtime_path: String, cap disk: Files) -> []u8 ! String {
+pub fn runtime_sources(runtime_path: String, cap disk: Files) -> []u8 ! String {
   mut source := disk.read_bytes(runtime_path) except problem {
     return "clang: " + problem.message
   }
