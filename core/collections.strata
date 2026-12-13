@@ -746,6 +746,12 @@ impl[I: Integer, T] Index[Range[I], []T] for []T {
 
 impl[T] Add for []T {
   fn add(self, other: []T) -> []T {
+    if other.length == 0 {
+      return self
+    }
+    if self.length == 0 {
+      return other
+    }
     mut made := copied(
       list: self,
       count: self.length,
