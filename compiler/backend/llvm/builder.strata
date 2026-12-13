@@ -220,6 +220,8 @@ pub type BuildPlan = {
   placement: Placement,
   /// How many modules the parts are: 0 for the whole module alone.
   pub parts: usize,
+  /// Whether some functions are hot (`allocator_ahead`): their code is generated at `-O1`, and the whole module's when it is not cut.
+  hot: Bool = false,
   /// The last part holds the routines of core's page allocator alone, compiled with LLVM's code generation optimizing.
   pub allocator_last: Bool,
   identity: Int,
@@ -318,6 +320,7 @@ pub fn build_plan(
     } else {
       0
     },
+    hot: hot.len() > 0,
     allocator_last: cut && placement.allocator_last,
     identity: Int(identity.hash / 4),
     shares_instances,
@@ -339,8 +342,11 @@ pub type ModulePlan = {
   shares_instances: Bool = false,
 }
 
-/// Whether the part `position` of `plan` holds the hot functions (`PartRun.optimized`).
+/// Whether the part `position` of `plan` holds the hot functions (`PartRun.optimized`), or is the whole module of a plan with hot functions.
 pub fn part_optimized(plan: BuildPlan, position: usize) -> Bool {
+  if plan.parts == 0 {
+    return plan.hot
+  }
   match plan.placement.runs.get(position) {
     Some(run) => run.optimized,
     None => false,
@@ -989,12 +995,12 @@ fn body(
                 }
               },
               SwapSlot { slot, value } => {
-                before := match latest.get(slot.value) {
+                before: LlvmValue? = match latest.get(slot.value) {
                   Some(found) => {
                     if memory.kept.contains(slot.value) {
                       _ := instruction_value(place, values, instruction)
                     }
-                    Some(found)
+                    found
                   },
                   None => instruction_value(place, values, instruction),
                 }
