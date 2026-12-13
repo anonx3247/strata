@@ -200,7 +200,7 @@ let REGION_CELLS_LIVE: s64 = 6
 /// The key of the threads' slot that holds the running heap (the C runtime's `strata_heap_key`), written by the C runtime at the start.
 pub let REGION_HEAP_KEY: s64 = 7
 
-/// The class of a small block of `total` words (header included) at `REGION_CLASSES + total`, for `total` from 3 to `SMALL_LIMIT_WORDS`: `class_of`, read instead of computed at each allocation.
+/// The class of a small block of `total` words (header included) at `REGION_CLASSES + total`, for `total` from 2 (a slot of 3) to `SMALL_LIMIT_WORDS`: `class_of`, read instead of computed at each allocation.
 let REGION_CLASSES: s64 = 256
 
 /// The shared pools: the one of `n` pages at `REGION_POOL + n` (1 to `RUN_LIMIT_PAGES`), each a tagged address (`pool_push`).
@@ -442,6 +442,7 @@ pub fn pages_start(
     value: mapped + REGION_BYTES + PAGE_BYTES,
   )
   put(address: region, offset: REGION_FLAGS, value: flags)
+  put(address: region, offset: REGION_CLASSES + 2, value: class_of(total: 3))
   mut total: s64 = 3
   while total <= SMALL_LIMIT_WORDS
     invariant total >= 3 {
@@ -690,11 +691,6 @@ pub fn allocate_in(
     HEADER_WORDS
   }
   total := size + header_words
-  slot_words := if total < 3 {
-    3
-  } else {
-    total
-  }
   limit := get(address: heap, offset: HEAP_LIMIT_WORDS)
   if limit != 0 {
     taken := get(address: heap, offset: HEAP_TAKEN_WORDS).wrapping_add(total)
@@ -704,9 +700,9 @@ pub fn allocate_in(
     }
   }
   slot := if total <= SMALL_LIMIT_WORDS && packed {
-    packed_slot(heap, total: slot_words)
+    packed_slot(heap, total)
   } else if total <= SMALL_LIMIT_WORDS {
-    small_slot(heap, total: slot_words)
+    small_slot(heap, total)
   } else {
     run_slot(heap, total)
   }
@@ -764,7 +760,7 @@ fn poison_filled(slot, total: s64) {
 }
 
 /// A slot of the class of `total` words: from the first page of the class, its free list then its never used slots; else `slot_refilled`.
-fn small_slot(heap: s64, total: s64 where 3 <= it <= SMALL_LIMIT_WORDS) -> s64 {
+fn small_slot(heap: s64, total: s64 where 2 <= it <= SMALL_LIMIT_WORDS) -> s64 {
   class := get(
     address: get(address: heap, offset: HEAP_REGION),
     offset: REGION_CLASSES + total,
@@ -862,7 +858,7 @@ fn slot_refilled(heap: s64, class: s64 where 3 <= it < CLASS_COUNT) -> s64 {
 /// A slot of `total` words bumped in the heap's packed page; when it has no room, a new one, the old one given back if none of its blocks is live.
 fn packed_slot(
   heap: s64,
-  total: s64 where 3 <= it <= SMALL_LIMIT_WORDS,
+  total: s64 where 2 <= it <= SMALL_LIMIT_WORDS,
 ) -> s64 {
   mut page := get(address: heap, offset: HEAP_PACKED)
   if page == 0
@@ -995,7 +991,13 @@ pub fn free_from(
   running: s64, // ---- freeing ----
   block: s64 where it > 16,
 ) {
-  slot := slot_of_block(block)
+  header := get(address: block.wrapping_sub(8), offset: 0)
+  escaped := header & SIZE_FIELD == SIZE_ESCAPE
+  slot := if escaped {
+    block.wrapping_sub(16)
+  } else {
+    block.wrapping_sub(8)
+  }
   page := page_of(block)
   owner := get(address: page, offset: PAGE_OWNER)
   if get(address: owner, offset: HEAP_FAMILY)
@@ -1003,7 +1005,11 @@ pub fn free_from(
     remote_push(page, slot)
     return
   }
-  total := slot_total(slot)
+  total := if escaped {
+    (get(address: slot, offset: 0) >> 16).wrapping_add(2)
+  } else {
+    (header & SIZE_FIELD).wrapping_add(1)
+  }
   put(
     address: owner,
     offset: HEAP_LIVE_BLOCKS,
