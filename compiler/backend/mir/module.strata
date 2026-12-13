@@ -211,6 +211,8 @@ pub type Operation =
   | WriteSlot { pub slot: SlotIndex, pub value: ValueIndex }
   /// Writes a value of the slot's type to a slot, and gives the value that was there, which the routine now holds.
   | SwapSlot { pub slot: SlotIndex, pub value: ValueIndex }
+  /// The value in a slot, which the routine now holds, leaving the slot holding nothing: a `SwapSlot` of the word 0.
+  | TakeSlot(SlotIndex)
   /// The address of a slot.
   | SlotAddress(SlotIndex)
   /// `value` as a value of its own, of the same machine type, seen as another type. It holds nothing.
@@ -629,6 +631,8 @@ fn instruction_fits(
       == slot_type(routine: function, slot)
       && slot.value < function.slots
       && usable(function, defined, index: value, wanted: instruction.gives),
+    TakeSlot(slot) => instruction.gives == slot_type(routine: function, slot)
+      && slot.value < function.slots,
     SlotAddress(slot) => instruction.gives == Word
       && slot.value < function.slots,
     Same(value) => is_held_type(instruction.gives)
@@ -868,6 +872,11 @@ fn held_step(
         }
       }
     },
+    TakeSlot(slot) => {
+      if is_counted(slot_kind(routine, slot)) && may_hold(held, slot) {
+        mut held.insert(key: slot, value: false)
+      }
+    },
     SlotAddress(slot) => {
       if is_counted(slot_kind(routine, slot)) && !may_hold(held, slot) {
         mut held.insert(key: slot, value: true)
@@ -927,7 +936,7 @@ fn credit(
   }
 }
 
-/// Whether one block's counts balance, from the slots that may hold a value where it starts. `owning` names the routines whose result the caller holds, `keeping` gives the parameters each routine keeps, and `first` says the block is the routine's first. Each counted value has a number of holders the block owes: one for a kept parameter in the first block, one for the result of a call of such a routine or of a function value, of a `Take`, of a `Unique`, of a `Move`, and for the word a `Replace` or a `SwapSlot` took out; one more for each `Dup` and `TakeOut`; one fewer for each place the value is given to (a counted slot, a word of a block, a place, a `Unique`, a `Move`, a parameter its callee keeps, the caller) and for each `Drop`. The block balances when every such number is 0 where it ends, no `Drop` comes before another instruction, a `WriteSlot` is only to a slot that holds nothing, a `Replace` or a `PartAddress` inside a block is on a `Unique` of this block (a `PartAddress` may also be on a parameter's place, `parameter_places`, on a slot's address, or on another such `PartAddress`), a counted value is returned only by a routine whose result is counted, and a return leaves every slot holding nothing. A block that ends unreachable stops the program: it owes nothing.
+/// Whether one block's counts balance, from the slots that may hold a value where it starts. `owning` names the routines whose result the caller holds, `keeping` gives the parameters each routine keeps, and `first` says the block is the routine's first. Each counted value has a number of holders the block owes: one for a kept parameter in the first block, one for the result of a call of such a routine or of a function value, of a `Take`, of a `Unique`, of a `Move`, and for the word a `Replace`, a `SwapSlot` or a `TakeSlot` took out; one more for each `Dup` and `TakeOut`; one fewer for each place the value is given to (a counted slot, a word of a block, a place, a `Unique`, a `Move`, a parameter its callee keeps, the caller) and for each `Drop`. The block balances when every such number is 0 where it ends, no `Drop` comes before another instruction, a `WriteSlot` is only to a slot that holds nothing, a `Replace` or a `PartAddress` inside a block is on a `Unique` of this block (a `PartAddress` may also be on a parameter, on a parameter's place, `parameter_places`, on a slot's address, or on another such `PartAddress`), a counted value is returned only by a routine whose result is counted, and a return leaves every slot holding nothing. A block that ends unreachable stops the program: it owes nothing.
 fn block_balances(
   owning: Set[String],
   keeping: Dict[String, Set[ValueIndex]],
@@ -961,7 +970,8 @@ fn block_balances(
         credit(routine, mut credits, value: own, change: 1)
       },
       PartAddress { block: block_, .. } => {
-        if !unique.contains(block_) {
+        if !unique.contains(block_)
+          && block_.value >= routine.parameters.len() {
           return false
         }
         mut unique.insert(own)
@@ -985,6 +995,11 @@ fn block_balances(
       SwapSlot { slot, value } => {
         if is_counted(slot_kind(routine, slot)) {
           credit(routine, mut credits, value, change: -1)
+          credit(routine, mut credits, value: own, change: 1)
+        }
+      },
+      TakeSlot(slot) => {
+        if is_counted(slot_kind(routine, slot)) {
           credit(routine, mut credits, value: own, change: 1)
         }
       },
@@ -1147,6 +1162,205 @@ pub fn reads_value(_operation: Operation, value: ValueIndex) -> Bool {
 /// `reads_value` agrees with `values_read`.
 law reads_value_is_values_read(operation: Operation, value: ValueIndex)
   holds reads_value(operation, value) == values_read(operation).contains(value)
+
+/// Whether `replace` replaces one of `values`.
+fn any_moved(values: []ValueIndex, replace: []ValueIndex) -> Bool {
+  for value in values {
+    if moved(value, replace) {
+      return true
+    }
+  }
+  false
+}
+
+/// Whether `replace` replaces `value`.
+pub fn moved(value: ValueIndex, replace: []ValueIndex) -> Bool {
+  replaced(value, replace) != value
+}
+
+/// Whether an operation reads a value that `replace` replaces, without listing what it reads.
+pub fn reads_replaced(_operation: Operation, replace: []ValueIndex) -> Bool {
+  match _operation {
+    WordArithmetic { left, right, .. } => moved(value: left, replace) || moved(value: right, replace),
+    Compare { left, right, .. } => moved(value: left, replace) || moved(value: right, replace),
+    Overflows { left, right, .. } => moved(value: left, replace) || moved(value: right, replace),
+    Extend { value: read, .. } => moved(value: read, replace),
+    Truncate(read) => moved(value: read, replace),
+    Assemble(values) => any_moved(values, replace),
+    ExtractWord { aggregate, .. } => moved(value: aggregate, replace),
+    InsertWord { aggregate, value: read, .. } => moved(value: aggregate, replace)
+      || moved(value: read, replace),
+    FloatRounded { value: read, .. } => moved(value: read, replace),
+    FloatFunction { value: read, .. } => moved(value: read, replace),
+    BitWord(bit) => moved(value: bit, replace),
+    Load { address, .. } => moved(value: address, replace),
+    Store { address, value: read, .. } => moved(value: address, replace) || moved(value: read, replace),
+    Replace { address, value: read, .. } => moved(value: address, replace) || moved(value: read, replace),
+    PartAddress { block, .. } => moved(value: block, replace),
+    WriteSlot { value: read, .. } => moved(value: read, replace),
+    SwapSlot { value: read, .. } => moved(value: read, replace),
+    Same(read) => moved(value: read, replace),
+    Take(read) => moved(value: read, replace),
+    Move(read) => moved(value: read, replace),
+    Unique { value: read, .. } => moved(value: read, replace),
+    CallNamed { arguments, .. } => any_moved(values: arguments, replace),
+    CallAddress { address, arguments } => moved(value: address, replace)
+      || any_moved(values: arguments, replace),
+    Dup(read) => moved(value: read, replace),
+    TakeOut { value: read, block, .. } => moved(value: read, replace) || moved(value: block, replace),
+    Drop { value: read, .. } => moved(value: read, replace),
+    Retain(read) => moved(value: read, replace),
+    Release { value: read, .. } => moved(value: read, replace),
+    _ => false,
+  }
+}
+
+/// `reads_replaced` agrees with `values_read`.
+law reads_replaced_is_values_read(operation: Operation, replace: []ValueIndex)
+  holds reads_replaced(operation, replace)
+    == values_read(operation).any(value -> moved(value, replace))
+
+/// The value a table of replacements gives for `value`: itself past the table's end.
+pub fn replaced(value: ValueIndex, replace: []ValueIndex) -> ValueIndex {
+  replace.get(value.value) or value
+}
+
+/// An operation reading `replace[value]` for each value it read, and the same otherwise.
+pub fn values_replaced(
+  _operation: Operation,
+  replace: []ValueIndex,
+) -> Operation {
+  match _operation {
+    WordArithmetic { operator, left, right } => WordArithmetic {
+      operator,
+      left: replaced(value: left, replace),
+      right: replaced(value: right, replace),
+    },
+    Compare { comparison, left, right } => Compare {
+      comparison,
+      left: replaced(value: left, replace),
+      right: replaced(value: right, replace),
+    },
+    Overflows { operator, signed, left, right } => Overflows {
+      operator,
+      signed,
+      left: replaced(value: left, replace),
+      right: replaced(value: right, replace),
+    },
+    Extend { value, signed } => Extend {
+      value: replaced(value, replace),
+      signed,
+    },
+    Truncate(value) => Truncate(replaced(value, replace)),
+    Assemble(values) => Assemble(
+      [replaced(value, replace) for value in values],
+    ),
+    ExtractWord { aggregate, word } => ExtractWord {
+      aggregate: replaced(value: aggregate, replace),
+      word,
+    },
+    InsertWord { aggregate, word, value } => InsertWord {
+      aggregate: replaced(value: aggregate, replace),
+      word,
+      value: replaced(value, replace),
+    },
+    FloatRounded { value, format } => FloatRounded {
+      value: replaced(value, replace),
+      format,
+    },
+    FloatFunction { value, function } => FloatFunction {
+      value: replaced(value, replace),
+      function,
+    },
+    BitWord(bit) => BitWord(replaced(value: bit, replace)),
+    Load { address, offset, width } => Load {
+      address: replaced(value: address, replace),
+      offset,
+      width,
+    },
+    Store { address, offset, value, width } => Store {
+      address: replaced(value: address, replace),
+      offset,
+      value: replaced(value, replace),
+      width,
+    },
+    Replace { address, offset, value } => Replace {
+      address: replaced(value: address, replace),
+      offset,
+      value: replaced(value, replace),
+    },
+    PartAddress { block, offset } => PartAddress {
+      block: replaced(value: block, replace),
+      offset,
+    },
+    WriteSlot { slot, value } => WriteSlot {
+      slot,
+      value: replaced(value, replace),
+    },
+    SwapSlot { slot, value } => SwapSlot {
+      slot,
+      value: replaced(value, replace),
+    },
+    Same(value) => Same(replaced(value, replace)),
+    Take(value) => Take(replaced(value, replace)),
+    Move(value) => Move(replaced(value, replace)),
+    Unique { value, copy } => Unique { value: replaced(value, replace), copy },
+    CallNamed { function, arguments } => CallNamed {
+      function,
+      arguments: [replaced(value: argument, replace) for argument in arguments],
+    },
+    CallAddress { address, arguments } => CallAddress {
+      address: replaced(value: address, replace),
+      arguments: [replaced(value: argument, replace) for argument in arguments],
+    },
+    Dup(value) => Dup(replaced(value, replace)),
+    TakeOut { value, block, offset } => TakeOut {
+      value: replaced(value, replace),
+      block: replaced(value: block, replace),
+      offset,
+    },
+    Drop { value, release } => Drop {
+      value: replaced(value, replace),
+      release,
+    },
+    Retain(value) => Retain(replaced(value, replace)),
+    Release { value, release } => Release {
+      value: replaced(value, replace),
+      release,
+    },
+    _ => _operation,
+  }
+}
+
+/// The values a block's end reads.
+pub fn end_values_read(_end: Terminator) -> []ValueIndex {
+  match _end {
+    Branch { condition, .. } => [condition],
+    ReturnValue(value) => [value],
+    _ => [],
+  }
+}
+
+/// A block's end reading `replace[value]` for each value it read.
+pub fn end_values_replaced(
+  _end: Terminator,
+  replace: []ValueIndex,
+) -> Terminator {
+  match _end {
+    Branch { condition, then, otherwise } => Branch {
+      condition: replaced(value: condition, replace),
+      then,
+      otherwise,
+    },
+    ReturnValue(value) => ReturnValue(replaced(value, replace)),
+    _ => _end,
+  }
+}
+
+/// Replacing values changes what an operation reads and nothing else.
+law values_replaced_reads(operation: Operation, replace: []ValueIndex)
+  holds values_read(values_replaced(operation, replace))
+    == [replaced(value, replace) for value in values_read(operation)]
 
 /// The names of a program's routines whose result is counted: the caller of one holds what it gives.
 pub fn owning_routines(_program: Program) -> Set[String] {
@@ -1375,6 +1589,7 @@ fn settled_routine(
             },
             ReadSlot(slot) => slot_types.get(slot) or Word,
             SwapSlot { slot, .. } => slot_types.get(slot) or Word,
+            TakeSlot(slot) => slot_types.get(slot) or Word,
             Same(value) => type_in(types, value),
             _ => Word,
           }

@@ -7,6 +7,10 @@ use backend.mir.library.LibraryRoutine
 use backend.mir.parts.{routine_typed_after_counting, routine_counts_spread}
 use backend.mir.control.simplified_routine
 use backend.mir.{
+  TakeSlot,
+  values_replaced,
+  end_values_replaced,
+  reads_replaced,
   CountedWord,
   Whole,
   BlockIndex,
@@ -271,6 +275,7 @@ fn plain_words(_routine: Routine) -> []Bool {
       is_plain := match instruction.operation {
         ReadSlot(slot) => !mixed.item(slot.value),
         SwapSlot { slot, .. } => !mixed.item(slot.value),
+        TakeSlot(slot) => !mixed.item(slot.value),
         Same(value) => flagged(never, value),
         _ => false,
       }
@@ -320,7 +325,7 @@ pub fn drops_no_parameter(_routine: Routine) -> Bool {
   true
 }
 
-/// Whether every `Replace` inside a block and every `PartAddress` is on the result of a `Unique` of its basic block, or, for a `PartAddress`, on a parameter's place (a read of a slot written with a parameter) or on a slot's own address, the address of a field held inline in that place. A `PartAddress` on such a place is one too, so a field held inline any number of records down is changed where it is.
+/// Whether every `Replace` inside a block and every `PartAddress` is on the result of a `Unique` of its basic block, or, for a `PartAddress`, on a parameter, on a parameter's place (a read of a slot written with a parameter) or on a slot's own address, the address of a field held inline in that place. A `PartAddress` on such a place is one too, so a field held inline any number of records down is changed where it is.
 pub fn changes_only_unique(_routine: Routine) -> Bool {
   parameter_slots := parameter_places(_routine)
   for block in _routine.blocks {
@@ -342,7 +347,8 @@ pub fn changes_only_unique(_routine: Routine) -> Bool {
           }
         },
         PartAddress { block: changed, .. } => {
-          if !unique.contains(changed) {
+          if !unique.contains(changed)
+            && changed.value >= _routine.parameters.len() {
             return false
           }
           mut unique.insert(instruction.defines)
@@ -378,6 +384,11 @@ fn work_of(
       }
     } else {
       WriteSlot { slot, value }
+    },
+    TakeSlot(slot) => if instruction.defines.value < routine.values {
+      ReadSlot(slot)
+    } else {
+      None
     },
     _ => instruction.operation,
   }
@@ -1053,6 +1064,8 @@ type Facts = {
   slots: KindTable[SlotIndex],
   lent: IndexSet[SlotIndex],
   pinned: IndexSet[SlotIndex],
+  forwarded: []Bool,
+  read_left: []Bool,
 }
 
 /// The kind of each value or slot of a routine, by its index: `Plain` where it has no counted kind; `counted` says which are counted, read with no kind taken out.
@@ -1277,13 +1290,42 @@ fn complete_kinds(
   }
   mut lent := lent_slots(kept, results, values, slots, never, routine)
   mut pinned: IndexSet[SlotIndex] = index_set()
+  mut read_left := filled_list(count: routine.slots, item: false)
+  mut seen: []usize = filled_list(count: routine.slots, item: 0)
+  mut stamp: usize = 0
   for block in routine.blocks {
+    stamp += 1
     for instruction in block.instructions {
       match instruction.operation {
         SlotAddress(slot) => mut pinned.insert(slot),
+        ReadSlot(slot) => if slot.value < routine.slots {
+          if seen.item(slot.value) != stamp {
+            read_left[slot.value] = true
+          }
+          seen[slot.value] = stamp
+          ()
+        },
+        WriteSlot { slot, .. } => if slot.value < routine.slots {
+          seen[slot.value] = stamp
+          ()
+        },
+        SwapSlot { slot, .. } => if slot.value < routine.slots {
+          read_left[slot.value] = true
+          seen[slot.value] = stamp
+          ()
+        },
         _ => {},
       }
     }
+  }
+  mut forwarded: []Bool = list_with_room(room: routine.slots)
+  for slot in 0..routine.slots {
+    at := SlotIndex(slot)
+    mut forwarded.push(
+      !slots.contains(at)
+        && !pinned.contains(at)
+        && !routine.slot_types.contains(at),
+    )
   }
   if routine.lends {
     for block in routine.blocks {
@@ -1304,7 +1346,7 @@ fn complete_kinds(
       }
     }
   }
-  Facts { kept, results, values, slots, lent, pinned }
+  Facts { kept, results, values, slots, lent, pinned, forwarded, read_left }
 }
 
 /// The counted slots only lent a word the caller holds for the whole routine (`lasting`): no address of theirs is taken, no `SwapSlot` writes them, and every value written to them is lasting. They hold no count. A routine that lets a value go by hand (a `Release`) has none.
@@ -1807,6 +1849,13 @@ type Rewrite = {
   slot_carried_stamps: []usize,
   slot_carried: []usize,
   settled: []usize,
+  /// The block's word 0 plus one, or 0 before the block made one.
+  zero: usize,
+  /// The value each read of a forwarded slot stands for, by the read's value; empty until the routine forwards one.
+  forward: []ValueIndex,
+  /// For each slot, the block whose word of it `known` holds.
+  known_stamps: []usize,
+  known: []ValueIndex,
 }
 
 /// The tables for rewriting a routine of `values` values and `slots` slots, starting at value `values`.
@@ -1829,6 +1878,10 @@ fn rewrite_for(values, slots: usize) -> Rewrite {
     slot_carried_stamps: filled_list(count: slots, item: 0),
     slot_carried: filled_list(count: slots, item: 0),
     settled: [],
+    zero: 0,
+    forward: [],
+    known_stamps: filled_list(count: slots, item: 0),
+    known: filled_list(count: slots, item: ValueIndex(0)),
   }
 }
 
@@ -1923,6 +1976,12 @@ impl Rewrite {
     stamp := self.block
     put_grown(mut self.slot_carried_stamps, at: slot.value, item: stamp)
     put_grown(mut self.slot_carried, at: slot.value, item: on)
+  }
+  /// Notes that the slot holds `value` in this block from here on.
+  fn known_now(mut self, slot: SlotIndex, value: ValueIndex) {
+    stamp := self.block
+    put_grown(mut self.known_stamps, at: slot.value, item: stamp)
+    mut self.known.put(index: slot.value, item: value)
   }
   fn drop_slot_carried(mut self, slot: SlotIndex) {
     put_grown(mut self.slot_carried_stamps, at: slot.value, item: 0)
@@ -2026,10 +2085,29 @@ fn release_of(_kind: Kind) -> String {
   }
 }
 
-/// Takes a slot's word out, leaving it holding nothing, and owes a drop of the word.
-fn let_go(facts: Facts, mut r: Rewrite, slot: SlotIndex) {
+/// The word 0 of the block being rewritten, made once in it.
+fn zero_word(mut r: Rewrite) -> ValueIndex {
+  if r.zero > 0 {
+    return r.zero - 1
+  }
   zero := add(mut r, gives: Word, operation: IntegerConstant(0))
-  former := add(mut r, gives: Word, operation: SwapSlot { slot, value: zero })
+  r.zero = zero.value + 1
+  zero
+}
+
+/// The operation that takes a slot's word out, leaving it holding nothing: a `TakeSlot` of a word slot, a `SwapSlot` of the block's word 0 (`zero_word`) into a slot that holds an aggregate.
+fn taking(routine: Routine, mut r: Rewrite, slot: SlotIndex) -> Operation {
+  if routine.slot_types.contains(slot) {
+    SwapSlot { slot, value: zero_word(mut r) }
+  } else {
+    TakeSlot(slot)
+  }
+}
+
+/// Takes a slot's word out, leaving it holding nothing, and owes a drop of the word.
+fn let_go(facts: Facts, routine: Routine, mut r: Rewrite, slot: SlotIndex) {
+  operation := taking(routine, mut r, slot)
+  former := add(mut r, gives: Word, operation)
   kind := facts.slots.kind(slot)
   mut r.made.insert(key: former, value: kind)
   mut r.drops.push(Drop { value: former, release: release_of(kind) })
@@ -2051,6 +2129,7 @@ fn counted_block(
   mut last.next_block()
   mut reads.next_block()
   mut uses.next_block()
+  r.zero = 0
   match block.end {
     ReturnValue(value) => {
       mut uses.set(key: value, number: 1)
@@ -2096,8 +2175,35 @@ fn counted_block(
       hold(facts, mut r, value: parameter)
     }
   }
+  mut forwarded_here := false
   position = 0
-  for instruction in block.instructions {
+  for read_instruction in block.instructions {
+    instruction := if forwarded_here
+      && reads_replaced(
+        _operation: read_instruction.operation,
+        replace: r.forward,
+      ) {
+      Instruction {
+        defines: read_instruction.defines,
+        gives: read_instruction.gives,
+        operation: values_replaced(
+          _operation: read_instruction.operation,
+          replace: r.forward,
+        ),
+      }
+    } else {
+      read_instruction
+    }
+    if left_out_forwarding(
+      facts,
+      mut r,
+      instruction,
+      values: routine.values,
+      mut forwarded_here,
+    ) {
+      position += 1
+      continue
+    }
     own := instruction.defines
     match instruction.operation {
       ReadSlot(slot) => {
@@ -2106,13 +2212,9 @@ fn counted_block(
           && !after.contains(slot)
           && last.number(slot, otherwise: -1) == position
           && reads.number(slot, otherwise: 0) == 1 {
-          zero := add(mut r, gives: Word, operation: IntegerConstant(0))
+          operation := taking(routine, mut r, slot)
           mut r.instructions.push(
-            Instruction {
-              defines: own,
-              gives: Word,
-              operation: SwapSlot { slot, value: zero },
-            },
+            Instruction { defines: own, gives: Word, operation },
           )
           mut held.insert(key: slot, value: false)
           hold(facts, mut r, value: own)
@@ -2290,10 +2392,15 @@ fn counted_block(
     }
     position += 1
   }
-  match block.end {
+  end := if forwarded_here {
+    end_values_replaced(_end: block.end, replace: r.forward)
+  } else {
+    block.end
+  }
+  match end {
     Unreachable => {},
     _ => {
-      match block.end {
+      match end {
         ReturnValue(value) => {
           if is_counted(routine.result_kind) && !routine.lends {
             give_out(facts, mut r, value)
@@ -2303,13 +2410,13 @@ fn counted_block(
       }
       for slot in held.keys() {
         if holds_now(held, slot) && !after.contains(slot) {
-          let_go(facts, mut r, slot)
+          let_go(facts, routine, mut r, slot)
         }
       }
       if returns {
         for slot in facts.pinned.to_list() {
           if facts.slots.contains(slot) {
-            let_go(facts, mut r, slot)
+            let_go(facts, routine, mut r, slot)
           }
         }
       }
@@ -2344,7 +2451,48 @@ fn counted_block(
       }
     },
   }
-  BasicBlock { instructions: r.instructions, end: block.end }
+  BasicBlock { instructions: r.instructions, end }
+}
+
+/// Forwards a slot that holds plain words only (`Facts.forwarded`) within a block: notes the word an instruction leaves in it, and whether the instruction is left out: a read of a word the block already wrote or read (later reads of it read that word, through `r.forward`, and `forwarded_here` says the block has one), or a write of a slot no read is left of (`Facts.read_left`). `values` is the routine's count of values before counting.
+fn left_out_forwarding(
+  facts: Facts,
+  mut r: Rewrite,
+  instruction: Instruction,
+  values: usize,
+  mut forwarded_here: Bool,
+) -> Bool {
+  match instruction.operation {
+    ReadSlot(slot) => if forwarded_slot(facts, slot) {
+      own := instruction.defines
+      if r.known_stamps.item(slot.value) == r.block && own.value < values {
+        if r.forward.len() == 0 {
+          r.forward = list_with_room(room: values)
+          for index in 0..values {
+            mut r.forward.push(ValueIndex(index))
+          }
+        }
+        r.forward[own.value] = r.known.item(slot.value)
+        forwarded_here = true
+        return true
+      }
+      mut r.known_now(slot, value: own)
+    },
+    WriteSlot { slot, value } => if forwarded_slot(facts, slot) {
+      mut r.known_now(slot, value)
+      return !facts.read_left.item(slot.value)
+    },
+    SwapSlot { slot, value } => if forwarded_slot(facts, slot) {
+      mut r.known_now(slot, value)
+    },
+    _ => {},
+  }
+  false
+}
+
+/// Whether a slot holds plain words only, so its words are forwarded within a block.
+fn forwarded_slot(facts: Facts, slot: SlotIndex) -> Bool {
+  facts.forwarded.get(slot.value) or false
 }
 
 /// A routine with its count operations (the module's first lines say where each goes). `results` gives the kind of each routine's counted result: a caller holds one. `keeping` gives the parameters each routine keeps. A routine whose counts are written by hand is given its kinds and nothing else.

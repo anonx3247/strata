@@ -74,6 +74,7 @@ use backend.mir.{
   ReadSlot,
   WriteSlot,
   SwapSlot,
+  TakeSlot,
   SlotAddress,
   Same,
   Take,
@@ -1024,6 +1025,22 @@ fn body(
                 )
                 before
               },
+              TakeSlot(slot) => {
+                before: LlvmValue? = match latest.get(slot.value) {
+                  Some(found) => {
+                    if memory.kept.contains(slot.value) {
+                      _ := instruction_value(place, values, instruction)
+                    }
+                    found
+                  },
+                  None => instruction_value(place, values, instruction),
+                }
+                mut latest.insert(
+                  key: slot.value,
+                  value: word_constant(place, value: 0),
+                )
+                before
+              },
               _ => instruction_value(place, values, instruction),
             }
           }
@@ -1057,6 +1074,7 @@ fn slot_of(_operation: Operation) -> usize {
     ReadSlot(slot) => slot.value,
     WriteSlot { slot, .. } => slot.value,
     SwapSlot { slot, .. } => slot.value,
+    TakeSlot(slot) => slot.value,
     _ => 18446744073709551615,
   }
 }
@@ -1076,7 +1094,7 @@ fn slots_in_memory(function: Routine) -> SlotsInMemory {
         ReadSlot(slot) => if !written.contains(slot.value) {
           mut kept.insert(slot.value)
         },
-        SwapSlot { slot, .. } => {
+        SwapSlot { slot, .. } | TakeSlot(slot) => {
           if !written.contains(slot.value) {
             mut kept.insert(slot.value)
           }
@@ -1564,6 +1582,12 @@ fn instruction_value(
       at := slot_place(place, index: slot.value)
       before := load(builder, type_: given, address: at)
       store(builder, value: operand(place, values, index: value), address: at)
+      before
+    },
+    TakeSlot(slot) => {
+      at := slot_place(place, index: slot.value)
+      before := load(builder, type_: given, address: at)
+      store(builder, value: word_constant(place, value: 0), address: at)
       before
     },
     Same(value) => operand(place, values, index: value),

@@ -11,6 +11,7 @@ use backend.mir.{
   ReadSlot,
   WriteSlot,
   SwapSlot,
+  TakeSlot,
   SlotAddress,
   Load,
   CallNamed,
@@ -364,6 +365,7 @@ fn made_outside(routine: Routine) -> Set[ValueIndex] {
         match instruction.operation {
           WriteSlot { slot, .. } => mut written_inside.insert(slot),
           SwapSlot { slot, .. } => mut written_inside.insert(slot),
+          TakeSlot(slot) => mut written_inside.insert(slot),
           _ => {},
         }
       }

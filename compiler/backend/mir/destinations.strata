@@ -21,6 +21,7 @@ use backend.mir.{
   PartAddress,
   WriteSlot,
   SwapSlot,
+  TakeSlot,
   Same,
   Take,
   Move,
@@ -470,6 +471,11 @@ fn reached_through(
       }
       if reaching.slots.contains(slot) {
         mut values.push(instruction.defines)
+      }
+    },
+    TakeSlot(slot) => {
+      if defined {
+        mut slots.push(slot)
       }
     },
     SwapSlot { slot, value } => {
