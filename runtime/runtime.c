@@ -86,13 +86,14 @@ typedef struct Heap {
 } Heap;
 
 // Bytes the runtime keeps between calls for a task: no block, so no heap (an arena's least of all) holds them.
+// `bytes` is laid out as a text is (its length at word 1, its bytes from byte 16), so that core copies it into a text it allocates.
 typedef struct {
   char *bytes;
   size_t size;
 } Kept;
 
 typedef struct {
-  Kept last_error, run_output, run_errors;
+  Kept last_error, run_output, run_errors, answer;
   char **run_arguments;
   size_t run_count, run_room;
   char *run_folder;
@@ -791,6 +792,7 @@ word strata_text_find(word text, word part, word from) {
 #define last_error (now()->outside->last_error)
 #define run_output (now()->outside->run_output)
 #define run_errors (now()->outside->run_errors)
+#define answer (now()->outside->answer)
 #define run_arguments (now()->outside->run_arguments)
 #define run_count (now()->outside->run_count)
 #define run_room (now()->outside->run_room)
@@ -798,16 +800,32 @@ word strata_text_find(word text, word part, word from) {
 #define folder_names (now()->outside->folder_names)
 #define folder_count (now()->outside->folder_count)
 
-static void keep(Kept *kept, const char *bytes, size_t size) {
+// Takes `bytes`, laid out as `Kept` says, malloc'd, of `size` bytes after the 16 of its head.
+static void keep_buffer(Kept *kept, char *bytes, size_t size) {
   free(kept->bytes);
-  kept->bytes = malloc(size ? size : 1);
-  if (!kept->bytes) out_of_memory();
-  memcpy(kept->bytes, bytes, size);
+  kept->bytes = bytes;
   kept->size = size;
+  ((word *)bytes)[1] = (word)size;
 }
 
-// A text of what was kept, made where the running task allocates now.
-static word kept_text(const Kept *kept) { return text_of(kept->bytes ? kept->bytes : "", kept->size); }
+static void keep(Kept *kept, const char *bytes, size_t size) {
+  char *buffer = malloc(16 + size);
+  if (!buffer) out_of_memory();
+  memcpy(buffer + 16, bytes, size);
+  keep_buffer(kept, buffer, size);
+}
+
+// The address of what was kept, for core's `text_of_kept` to copy into a text it allocates.
+static word kept_text(Kept *kept) {
+  if (!kept->bytes) keep(kept, "", 0);
+  return (word)kept->bytes;
+}
+
+// `kept_text` of a C string, kept as the task's answer.
+static word answer_text(const char *bytes) {
+  keep(&answer, bytes, strlen(bytes));
+  return (word)answer.bytes;
+}
 
 word strata_last_error(void) { return kept_text(&last_error); }
 
@@ -853,12 +871,12 @@ static void file_read_work(void *given) {
   long length = fseek(file, 0, SEEK_END) == 0 ? ftell(file) : -1;
   if (length >= 0) fseek(file, 0, SEEK_SET);
   size_t room = length > 0 ? (size_t)length : 65536;
-  read_->bytes = malloc(room + 1);
+  read_->bytes = malloc(16 + room);
   for (;;) {
-    size_t more = fread(read_->bytes + read_->size, 1, room - read_->size, file);
+    size_t more = fread(read_->bytes + 16 + read_->size, 1, room - read_->size, file);
     read_->size += more;
     if (more == 0 || (length >= 0 && read_->size == (size_t)length)) break;
-    if (read_->size == room) read_->bytes = realloc(read_->bytes, (room *= 2) + 1);
+    if (read_->size == room) read_->bytes = realloc(read_->bytes, 16 + (room *= 2));
   }
   if (length >= 0 && read_->size != (size_t)length) read_->failed = 1;
   fclose(file);
@@ -872,10 +890,9 @@ word strata_read_file(word path) {
     free(read_.bytes);
     return named_error("cannot be read", name);
   }
-  word text = text_of(read_.bytes, read_.size);
-  free(read_.bytes);
   free(name);
-  return text;
+  keep_buffer(&answer, read_.bytes, read_.size);
+  return (word)answer.bytes;
 }
 
 // 1, or 0 with the reason in `strata_last_error`.
@@ -906,7 +923,7 @@ word strata_write_file(word path, word text) {
 }
 
 word strata_argument_count(void) { return started_argc > 0 ? started_argc - 1 : 0; }
-word strata_argument(word index) { return text_of(started_argv[index + 1], strlen(started_argv[index + 1])); }
+word strata_argument(word index) { return answer_text(started_argv[index + 1]); }
 // The number a test program is given as its first argument: the position of
 // the test to run, or -1.
 word strata_test_number(void) { return started_argc > 1 ? (word)atol(started_argv[1]) : -1; }
@@ -978,7 +995,7 @@ word strata_list_folder(word path) {
   return folder_count;
 }
 
-word strata_folder_entry(word index) { return text_of(folder_names[index], strlen(folder_names[index])); }
+word strata_folder_entry(word index) { return answer_text(folder_names[index]); }
 
 // Stops the program with the message of a code.
 word strata_fail(word code) {
@@ -1199,7 +1216,7 @@ word strata_environment(word name) {
   char *wanted = c_string(name);
   char *value = getenv(wanted);
   free(wanted);
-  return value ? text_of(value, strlen(value)) : 0;
+  return value ? answer_text(value) : 0;
 }
 
 word strata_file_exists(word path) {
@@ -1285,14 +1302,15 @@ word strata_read_line(void) {
     return 0;
   }
   if (read_.length > 0 && read_.line[read_.length - 1] == '\n') read_.length--;
-  word text = text_of(read_.line, (size_t)read_.length);
+  keep(&answer, read_.line, (size_t)read_.length);
   free(read_.line);
-  return text;
+  return (word)answer.bytes;
 }
 
 #undef last_error
 #undef run_output
 #undef run_errors
+#undef answer
 #undef run_arguments
 #undef run_count
 #undef run_room
