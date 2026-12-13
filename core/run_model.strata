@@ -306,6 +306,16 @@ pub fn frozen_copy(run: Run, original: Block, at: Time) -> Block {
   ?primitive
 }
 
+/// Whether every holder of each counted block a value reaches at a time is within the value, the value's root held once: no word outside it holds one of those blocks.
+pub fn held_only_within(run: Run, block: Block, at: Time) -> Bool {
+  ?primitive
+}
+
+/// The time a `frozen` block that began at a time ends.
+pub fn frozen_end(run: Run, began: Time) -> Time {
+  ?primitive
+}
+
 /// How many words a block reaches at a time, itself included, each block counted once.
 pub fn words_reached(run: Run, block: Block, at: Time) -> s64 {
   ?primitive
