@@ -12,6 +12,7 @@ use verification.proven_checks.proven_checks
 use package.tree_store.{Store, keep_new}
 use command.line.{
   store_of,
+  with_store,
   Options,
   LoadedProgram,
   load,
@@ -339,7 +340,12 @@ pub fn command(
 ) -> Int {
   scope {
     warming: Task[()] = spawn warmed_runtime(options, cap disk, cap process)
-    built_with_runtime(options, cap console, cap disk, cap process)
+    built_with_runtime(
+      options: with_store(options, cap disk, cap process),
+      cap console,
+      cap disk,
+      cap process,
+    )
   }
 }
 

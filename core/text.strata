@@ -22,7 +22,12 @@ use runtime.{
   runtime_utf8_fault,
 }
 use numbers.{int_word, int_of, int_decimal_groups}
-use collections.{list_of_bytes, store_list_bytes, append_bytes_at}
+use collections.{
+  list_of_bytes,
+  store_list_bytes,
+  append_bytes_at,
+  allocate_beside,
+}
 
 pub type String = ?primitive
 
@@ -268,7 +273,7 @@ impl TextBuilder {
       runtime_load_byte(address: bytes_of(self.block), offset: word_of(_offset)),
     )
   }
-  /// Writes `_text` after the bytes written: in place when one place holds the builder and its block and the block has room, else into a new block of twice the room.
+  /// Writes `_text` after the bytes written: in place when one place holds the builder and its block and the block has room, else into a new block of twice the room, beside the old one when it grows in place (`allocate_beside`).
   pub fn append(mut self, _text: String)
     ensures self.byte_len() == old self.byte_len() + _text.byte_len() {
     added := length_of(_text)
@@ -282,7 +287,11 @@ impl TextBuilder {
       while room < total {
         room *= 2
       }
-      grown := runtime_text_new(room)
+      grown := allocate_beside(
+        block: word_of(self.block),
+        words: 2 + (room + 7) / 8,
+      )
+      _ := runtime_store(address: grown, offset: 1, value: room)
       _ := runtime_copy_bytes(
         to: runtime_text_address(grown),
         from: bytes_of(self.block),
