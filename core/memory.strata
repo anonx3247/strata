@@ -518,18 +518,22 @@ fn copied_into[V](value: V, place: s64 where it != 0) -> V {
   owned_of(runtime_arena_copy(arena_: place, value: word_of(value), copy))
 }
 
-/// `_value` copied once into the running thread's heap of `arc`, every block counted atomically (SPEC.md 10.5): what `arc { body }` gives. Blocks already counted so are held once more, not copied. The running heap is the `arc` heap while copying, so the task doesn't move to another thread between allocations in it.
+/// The third word of a heap's three that `strata_arena_copy` reads as sealing a value for `arc` in place (the C runtime's `ARC_SEAL`).
+let ARC_SEAL: s64 = -2
+
+/// `_value` with every block it reaches counted atomically where it is (SPEC.md 10.5), held once more: what `arc { body }` gives. A block counted so already is not gone into; a frozen one is copied into the running thread's `arc` heap; a heap holding a block counted so gives its pages to an `arc` heap when it ends (`heap_end`).
 pub fn arc_sealed[T](_value: T) -> T {
-  heap := arc_heap()
+  copy := copy_routine_of(_value)
+  if copy == 0 {
+    return _value
+  }
   place := runtime_allocate(3)
-  _ := runtime_store(address: place, offset: 0, value: heap)
+  _ := runtime_store(address: place, offset: 0, value: arc_heap())
   _ := runtime_store(address: place, offset: 1, value: 0)
-  _ := runtime_store(address: place, offset: 2, value: MUTEX_COPY)
-  before := heap_switched(heap)
-  sealed := copied_into(value: _value, place)
-  _ := heap_switched(heap: before)
+  _ := runtime_store(address: place, offset: 2, value: ARC_SEAL)
+  _ := runtime_arena_copy(arena_: place, value: word_of(_value), copy)
   _ := runtime_free(place)
-  sealed
+  _value
 }
 
 impl[T] Mutex[T] {

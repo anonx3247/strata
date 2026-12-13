@@ -224,11 +224,6 @@ pub fn interface(
     WrittenContract { .. } => contract_definition(mut state, written, id),
     WrittenImpl { .. } => impl_definition(mut state, written, id),
     WrittenConstant { type_: declared, value } => {
-      require_constant_case(
-        mut state,
-        position: written.position,
-        name: written.name,
-      )
       require_no_leading_underscore(
         mut state,
         position: written.position,
@@ -236,6 +231,29 @@ pub fn interface(
         name: written.name,
       )
       typed := type_node(mut state, written: declared)
+      mut solver := state.solver
+      is_allocator := types.implements(
+        mut solver,
+        world: state.world,
+        core: state.core,
+        given: typed.type_,
+        wanted: state.core.allocator_close.contract_,
+        wanted_arguments: [],
+      )
+      if is_allocator {
+        require_snake_case(
+          mut state,
+          position: written.position,
+          what: "an allocator's constant",
+          name: written.name,
+        )
+      } else {
+        require_constant_case(
+          mut state,
+          position: written.position,
+          name: written.name,
+        )
+      }
       stored_value := if state.expressions {
         check(mut state, written: value, expected: typed.type_)
       } else {

@@ -178,6 +178,9 @@ let HEAP_POOL_NEXT: s64 = 66
 /// The task heap whose list holds this pool: 0 for any other heap.
 let HEAP_POOL_OUTER: s64 = 67
 
+/// 1 when a block of this heap is counted atomically (`arc_sealed`): the heap's pages then go to an `arc` heap when it ends, never back to the pools.
+pub let HEAP_HOLDS_ARC: s64 = 68
+
 /// The words of a heap.
 let HEAP_WORDS: s64 = 69
 
@@ -562,8 +565,13 @@ fn pool_unlinked(pool: s64) {
   put(address: pool, offset: HEAP_POOL_OUTER, value: 0)
 }
 
-/// Gives back every page a heap holds, and the heap's own: what is still live in it is gone. The pools its list holds end first.
+/// Gives back every page a heap holds, and the heap's own: what is still live in it is gone. The pools its list holds end first. A heap holding a block counted atomically (`HEAP_HOLDS_ARC`) gives its pages to the running thread's `arc` heap instead (SPEC.md 10.5).
 pub fn heap_end(heap: s64) {
+  if get(address: heap, offset: HEAP_HOLDS_ARC) != 0
+    && get(address: heap, offset: HEAP_COUNTING) != COUNTED_ATOMIC {
+    heap_adopt(taker: arc_heap(), giver: heap)
+    return
+  }
   while get(address: heap, offset: HEAP_POOLS) != 0 {
     heap_end(heap: get(address: heap, offset: HEAP_POOLS))
   }
@@ -613,6 +621,9 @@ fn run_given_back(region, run: s64) {
 
 /// The heap `taker` takes in every page of `giver` that holds a live block, and its tallies; `giver`'s empty pages and its own go to the shared pool. A block of `giver` is from then on `taker`'s: freed into `taker`'s lists. O(pages), no work per block.
 pub fn heap_adopt(taker, giver: s64) {
+  if get(address: giver, offset: HEAP_HOLDS_ARC) != 0 {
+    put(address: taker, offset: HEAP_HOLDS_ARC, value: 1)
+  }
   mut pool := get(address: giver, offset: HEAP_POOLS)
   while pool != 0 {
     next := get(address: pool, offset: HEAP_POOL_NEXT)

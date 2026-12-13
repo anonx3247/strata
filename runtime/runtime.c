@@ -116,6 +116,7 @@ typedef struct {
   word copy_placed;  // the heap an arena placed its value's blocks in, while the value is copied out: those blocks stay where they are
   word copy_answer;
   int copy_frozen;
+  word arc_sealing;  // the `arc` heap a value is sealed for in place (core.memory's `arc_sealed`), 0 otherwise
   int copy_thaw;  // the copy under way takes a frozen region's blocks too: the value leaves its `frozen` block
   int sharing;
   struct Scope *share_scope;
@@ -450,9 +451,8 @@ static void list_sites(void) {
 // holders, changed with atomic adds by any thread. Such a block reaches only blocks of its kind, static ones and cells.
 #define ARC_ZERO INT32_MIN
 #define IS_ARC(count) ((count) < CELL)
-// core.pages' HEAP_COUNTING and COUNTED_ATOMIC: a copy into a heap counted so is counted atomically.
-#define HEAP_COUNTING 61
-#define COUNTED_ATOMIC 1
+// core.pages' HEAP_HOLDS_ARC: a heap holding an atomically counted block gives its pages to an `arc` heap when it ends.
+#define HEAP_HOLDS_ARC 68
 #define REGION_CELLS_LIVE 6
 #define POISON ((word)0xDEADBEEFDEADBEE0ull)
 #define BLOCK_LIMIT ((uint64_t)1 << 20)

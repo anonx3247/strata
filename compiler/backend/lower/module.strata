@@ -7487,19 +7487,12 @@ fn lower_form(
     Race { arms } => lower_race(mut l, mut f, arms),
     Allocated { allocator, body } => {
       given := lower_expression(mut l, mut f, expression: allocator)
-      named := concrete(l, type_: allocator.type_)
-      subject := match named.form {
-        FunctionType { parameters, result } => if parameters.len() == 0 {
-          concrete(l, type_: result)
-        } else {
-          named
-        },
-        _ => named,
-      }
+      subject := concrete(l, type_: allocator.type_)
+      value := lowered_under(mut l, mut f, given, subject, body)
       if counts_atomically(l, subject) {
-        lowered_atomically(mut l, mut f, body)
+        sealed_atomically(mut l, mut f, type_: body.type_, value)
       } else {
-        lowered_under(mut l, mut f, given, subject, body)
+        value
       }
     },
     Arena { inputs, size: limit_given, body } => {
@@ -12074,14 +12067,14 @@ fn counts_atomically(l: Lowering, subject: Expression) -> Bool {
   }
 }
 
-/// `arc { body }` (SPEC.md 10.5): the body run in the task's heap, then its value copied once into the `arc` heap by `arc_sealed`, counted atomically.
-fn lowered_atomically(
+/// The end of `arc { body }` (SPEC.md 10.5): every block the value reaches counted atomically where it is, by `arc_sealed`.
+fn sealed_atomically(
   mut l: Lowering,
   mut f: Frame,
-  body: Expression,
+  type_: Expression?,
+  value: ValueIndex,
 ) -> ValueIndex {
-  value := lower_expression(mut l, mut f, expression: body)
-  sealed_type := concrete(l, type_: body.type_)
+  sealed_type := concrete(l, type_)
   sealed := core_routine(
     mut l,
     module: "memory",
