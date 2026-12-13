@@ -7568,7 +7568,13 @@ fn lower_form(
         region := if index == 0 {
           FrozenRegion { slot, given: given_slot, changed, saved, first: first }
         } else {
-          FrozenRegion { slot, given: given_slot, changed: [], saved: [], first: first }
+          FrozenRegion {
+            slot,
+            given: given_slot,
+            changed: [],
+            saved: [],
+            first: first,
+          }
         }
         mut f.regions.push(region)
         mut regions.push(region)
@@ -8733,7 +8739,7 @@ fn leave_region(
       kind,
       copy: "strata_frozen_copy",
       end: "strata_frozen_end",
-      held: Some(given),
+      held: given,
     ),
   }
 }
