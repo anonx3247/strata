@@ -1,0 +1,62 @@
+//! What a `Mutex`'s heap costs: many `Mutex`es updated a few times, made in a comprehension (a site that may run without bound, so they share a heap), or four made at sites of their own (a heap each) or in two comprehensions over a range known only while running (two shared heaps) updated many times, from one task or four contending. Each update allocates in the `Mutex`'s heap (a list grown, then dropped at 32 elements). Run under `/usr/bin/time -l` for instructions, peak RSS and footprint.
+
+use std.io.Console
+use std.process.Process
+use std.time.Clock
+
+/// Runs `updates` updates on `cells`, from `first`, one `Mutex` after the other.
+fn updated(cells: []Mutex[[]usize], first, updates: usize) -> usize {
+  count := cells.len()
+  for step in 0..updates {
+    cells[(first + step) % count].lock(mut values -> {
+      mut values.push(step)
+      if values.len() > 32 {
+        values = []
+      }
+    })
+  }
+  updates
+}
+
+fn main(cap console: Console, cap process: Process, cap clock: Clock) {
+  arguments := process.arguments()
+  what := arguments[0]
+  tasks: usize = if arguments[1] == "4" {
+    4
+  } else {
+    1
+  }
+  updates: usize = if what == "many" {
+    40000
+  } else {
+    2000000
+  }
+  pairs := tasks / 2
+  start := clock.now()
+  cells: []Mutex[[]usize] = if what == "many" {
+    [mutex([]) for _ in 0..10000]
+  } else if what == "sites" {
+    [mutex([]) for _ in 0..pairs] + [mutex([]) for _ in 0..pairs]
+  } else {
+    [mutex([]), mutex([]), mutex([]), mutex([])]
+  }
+  count := cells.len()
+  mut total: usize = 0
+  if tasks == 1 {
+    total = updated(cells, first: 0, updates)
+  } else {
+    scope {
+      running: []Task[usize] = [(spawn updated(
+        cells,
+        first: task,
+        updates: updates / tasks,
+      )) for task in 0..tasks]
+      for task in running {
+        total += await task
+      }
+    }
+  }
+  console.print(
+    f"{what} {tasks}: {(clock.now() - start) / 1000000} ms, {count} mutexes, {total} updates",
+  )
+}

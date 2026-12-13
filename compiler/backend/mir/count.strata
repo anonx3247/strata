@@ -1517,6 +1517,8 @@ fn without_copies(facts: Facts, routine: Routine) -> Routine {
     by_hand: routine.by_hand,
     lends: routine.lends,
     uncounted: routine.uncounted,
+    looped_callees: routine.looped_callees,
+    bounded_in: routine.bounded_in,
   }
 }
 
@@ -2361,6 +2363,8 @@ fn counted_from(
     lends: routine.lends,
     kept,
     uncounted: routine.uncounted,
+    looped_callees: routine.looped_callees,
+    bounded_in: routine.bounded_in,
   }
 }
 
