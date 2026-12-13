@@ -398,8 +398,10 @@ strata:syntax.walk.push_expression_children
 strata:syntax.walk.push_children
 strata:stored.index.plain_base
 strata:backend.llvm.builder.number
-strata:backend.mir.count.set
 core:collections.item<class p8u>
 core:collections.filled_list<core:numbers>
-core:collections.make_room
 core:collections.buffer_words
+strata:backend.mir.count.set<strata:backend.mir>
+core:collections.make_room<core:numbers<8>>
+core:collections.make_room<core:numbers<8>>$proven
+core:collections.buffer_words$proven
