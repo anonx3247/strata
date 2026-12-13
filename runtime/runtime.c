@@ -112,6 +112,7 @@ typedef struct {
   struct Task *task;
   struct Message *copy_to;
   struct Memo *copy_memo;
+  word copy_outer;  // the heap an arena's value is copied out to, while it is: a counted block of it is held once more, not copied
   word copy_placed;  // the heap an arena placed its value's blocks in, while the value is copied out: those blocks stay where they are
   word copy_answer;
   int copy_frozen;

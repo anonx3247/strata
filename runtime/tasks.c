@@ -1544,6 +1544,16 @@ word strata_copy_start(word value) {
     if (n->copy_memo) memo_add(n->copy_memo, value, value);
     return value;
   }
+  // a counted block of the heap the value goes to (an arena's input, or what it holds) is already there: held once more
+  if (n->copy_outer && block[-1] > 0 && ((word *)(value & ~(word)65535))[2] == n->copy_outer) {
+    block[-1]++;
+    return 0;
+  }
+  // a block a scope shares with the task outlives the arena: held once more, as a dup does
+  if (n->copy_outer && IS_SHARED(block[-1])) {
+    shared_count(value, 1);
+    return 0;
+  }
   // a never-counted block is static or frozen, and not copied, or an arena's (its depth not 0) or one an arena placed, and copied
   if (block[-1] == IMMORTAL && (in_program_image(value) || (DEPTH_OF(block[-2]) == 0 && !(block[-2] & PLACED) && !(n->copy_thaw && (block[-2] & FROZEN))))) return 0;
   if (n->sharing) {
@@ -2946,7 +2956,10 @@ word strata_arena_copy(word given, word value, word copy) {
   word placed = list > 0 ? ((word *)list)[0] : 0;
   word outer_placed = n->copy_placed;
   n->copy_placed = placed;
+  word outer_heap = n->copy_outer;
+  n->copy_outer = arena->outer->pages;
   Message message = message_of(value, copy, "the end of an arena");
+  n->copy_outer = outer_heap;
   n->copy_placed = outer_placed;
   n->copy_memo = outer_memo;
   free(memo.from);

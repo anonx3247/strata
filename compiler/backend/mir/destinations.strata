@@ -66,6 +66,12 @@ pub fn destinations_placed(program: Program) -> Program {
       mut functions.push(routine)
     }
   }
+  mut copier := ""
+  for routine in program.functions {
+    if routine.name.starts_with("core:pages.strata_copy_block_placed#") {
+      copier = routine.name
+    }
+  }
   mut cloned: Set[String] = Set {}
   while wanted.len() > 0 {
     name := mut wanted.pop() or ""
@@ -73,6 +79,13 @@ pub fn destinations_placed(program: Program) -> Program {
       continue
     }
     mut cloned.insert(name)
+    if name.starts_with(UNIQUE_PREFIX) {
+      match by_name.get(name) {
+        Some(routine) => mut functions.push(unique_placed(routine, copier)),
+        None => {},
+      }
+      continue
+    }
     match by_name.get(name) {
       Some(routine) => {
         mut clone := routine_placed(
@@ -104,6 +117,33 @@ pub fn destinations_placed(program: Program) -> Program {
       },
     )
   }
+  placed
+}
+
+/// The prefix of the routines that make a block held once, copying it when another place holds it (`Unique`).
+let UNIQUE_PREFIX: String = "strata$unique<"
+
+/// A `Unique` routine's placed copy: the block it copies is made by `copier` (core.pages' `strata_copy_block_placed`), in the arena's destination.
+fn unique_placed(routine: Routine, copier: String) -> Routine {
+  mut blocks: []BasicBlock = []
+  for block in routine.blocks {
+    mut instructions: []Instruction = []
+    for instruction in block.instructions {
+      if copier != ""
+        && instruction.operation is (CallNamed { function, arguments })
+        && function == "strata_copy_block" {
+        mut placed := instruction
+        placed.operation = CallNamed { function: copier, arguments }
+        mut instructions.push(placed)
+        continue
+      }
+      mut instructions.push(instruction)
+    }
+    mut blocks.push(BasicBlock { instructions, end: block.end })
+  }
+  mut placed := routine
+  placed.blocks = blocks
+  placed.name = placed_name(name: routine.name)
   placed
 }
 
@@ -224,6 +264,10 @@ fn builds_result(
         CallNamed { function, .. } => if function == ALLOCATE
           && reaching.values.contains(instruction.defines)
           || builders.contains(function) && call_kept(instruction, reaching) {
+          return true
+        },
+        Unique { value: _, copy } => if copy.starts_with(UNIQUE_PREFIX)
+          && reaching.values.contains(instruction.defines) {
           return true
         },
         _ => {},
@@ -418,6 +462,15 @@ fn routine_placed(
           mut instructions.push(placed)
           continue
         }
+      }
+      if instruction.operation is (Unique { value, copy })
+        && copy.starts_with(UNIQUE_PREFIX)
+        && reaching.values.contains(instruction.defines) {
+        mut wanted.push(copy)
+        mut placed := instruction
+        placed.operation = Unique { value, copy: placed_name(name: copy) }
+        mut instructions.push(placed)
+        continue
       }
       if instruction.operation is FunctionAddress(function)
         && builders.contains(function) {

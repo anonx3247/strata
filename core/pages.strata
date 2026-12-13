@@ -1319,6 +1319,19 @@ pub fn strata_placed_freed(arena_heap: s64) -> s64 {
   0
 }
 
+/// A copy of `block`'s words, made by `strata_allocate_result`: a block a `Unique` copies to change it, when the copy builds an arena's value.
+pub fn strata_copy_block_placed(block: s64) -> s64 {
+  size := get(address: block - 16, offset: 0) & SIZE_MASK
+  copy := strata_allocate_result(words: size)
+  mut at: s64 = 0
+  while at < size
+    invariant at >= 0 {
+    put(address: copy, offset: at, value: get(address: block, offset: at))
+    at += 1
+  }
+  copy
+}
+
 /// The heap whose page holds `block`.
 pub fn strata_block_heap(block: s64) -> s64 {
   if block <= 0 {
