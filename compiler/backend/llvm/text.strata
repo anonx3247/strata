@@ -954,18 +954,24 @@ pub fn declarations_text(program: Program) -> Declarations {
   Declarations { text: declarations.finished(), exported }
 }
 
-/// The routines of core's page allocator (`core:pages.…`) first, the others after them, each group in its order.
-pub fn allocator_ahead(functions: []Routine) -> []Routine {
+/// The routines of core's page allocator (`core:pages.…`) first, then those named in `hot` (`is_hot`), then the others, each group in its order.
+pub fn allocator_ahead(
+  functions: []Routine,
+  hot: Set[String] = Set {},
+) -> []Routine {
   mut ahead: []Routine = []
+  mut warm: []Routine = []
   mut behind: []Routine = []
   for function in functions {
     if function.name.starts_with("core:pages.") {
       mut ahead.push(function)
+    } else if is_hot(name: function.name, hot) {
+      mut warm.push(function)
     } else {
       mut behind.push(function)
     }
   }
-  ahead + behind
+  ahead + warm + behind
 }
 
 /// How many routines of core's page allocator `allocator_ahead` put first.
@@ -979,6 +985,51 @@ pub fn allocator_first(functions: []Routine) -> usize {
   count
 }
 
+/// How many routines `allocator_ahead` put after the page allocator's for being named in `hot`.
+fn hot_count(functions: []Routine, hot: Set[String]) -> usize {
+  mut count: usize = 0
+  for function in functions {
+    if !function.name.starts_with("core:pages.")
+      && is_hot(name: function.name, hot) {
+      count += 1
+    }
+  }
+  count
+}
+
+/// Whether the function `name` is one of `hot`, which names functions as `stable_name` writes them.
+pub fn is_hot(name: String, hot: Set[String]) -> Bool {
+  hot.len() > 0 && hot.contains(stable_name(name))
+}
+
+/// `name` without the store numbers (`#` and its digits) that tell apart definitions of one name, so a list of names outlives renumbering.
+pub fn stable_name(name: String) -> String {
+  mut kept := ""
+  mut first := true
+  for piece in name.split("#") {
+    if first {
+      kept = piece
+      first = false
+    } else {
+      mut digits: usize = 0
+      for byte in piece.bytes() {
+        if byte < 48 || byte > 57 {
+          break
+        }
+        digits += 1
+      }
+      kept += piece.slice(from: digits, to: piece.byte_len())
+    }
+  }
+  kept
+}
+
+/// `stable_name` drops each store number and keeps the rest.
+test stable_name_drops_store_numbers {
+  assert stable_name(name: "core:collections.place_of#37<strata:backend.mir#2>")
+    == "core:collections.place_of<strata:backend.mir>"
+}
+
 /// The runs of functions each part holds, `parts` runs of the functions after core's page allocator's (`allocator_first`) and a last run of those, and the part and position of each function by its name.
 pub type Placement = {
   pub runs: []PartRun,
@@ -987,17 +1038,24 @@ pub type Placement = {
   pub allocator_last: Bool,
 }
 
-/// Where the functions `functions` (in `allocator_ahead`'s order) go: with `parts` at least 1, in runs cut after each function whose name ends a run (`ends_run`), so a function added, removed or changed moves no other run's bounds; then a last run of core's page allocator's.
-pub fn placement_of(functions: []Routine, parts: usize) -> Placement {
+/// Where the functions `functions` (in `allocator_ahead`'s order with `hot`) go: with `parts` at least 1, in runs cut after each function whose name ends a run (`ends_run`), so a function added, removed or changed moves no other run's bounds, and after the last of `hot`, whose runs are `optimized`; then a last run of core's page allocator's.
+pub fn placement_of(
+  functions: []Routine,
+  parts: usize,
+  hot: Set[String] = Set {},
+) -> Placement {
   mut runs: []PartRun = []
   count := functions.len()
   rest := allocator_first(functions)
+  hot_end := rest + hot_count(functions, hot)
   if parts > 0 {
     mut from := rest
     for at in rest..count {
       match functions.get(at) {
-        Some(function) => if at + 1 == count || ends_run(name: function.name) {
-          mut runs.push(PartRun { from, to: at + 1 })
+        Some(function) => if at + 1 == count
+          || at + 1 == hot_end
+          || ends_run(name: function.name) {
+          mut runs.push(PartRun { from, to: at + 1, optimized: at < hot_end })
           from = at + 1
         },
         None => {},
@@ -1036,8 +1094,12 @@ fn run_length() -> u64 {
   128
 }
 
-/// The functions of a part: those from position `from` up to `to`.
-pub type PartRun = { pub from: usize, pub to: usize }
+/// The functions of a part: those from position `from` up to `to`; `optimized` when they are the hot functions, whose code is generated at `-O1`.
+pub type PartRun = {
+  pub from: usize,
+  pub to: usize,
+  pub optimized: Bool = false,
+}
 
 /// What the part `run`, the `position`th, holds besides its functions: the text and integer constants its functions use, the functions of other parts it declares, those small enough to be copied into it (`available_externally`, by position), and whether `main` is in it.
 pub type PartContents = {

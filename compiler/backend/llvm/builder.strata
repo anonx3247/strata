@@ -263,12 +263,13 @@ fn weakly_declared(text: String) -> String {
 pub fn build_plan(
   _program: Program,
   parts: usize = 0,
+  hot: Set[String] = Set {},
   shares_instances: Bool = false,
   weak_externs: Bool = false,
 ) -> BuildPlan {
   program := Program {
     ..._program,
-    functions: allocator_ahead(functions: _program.functions),
+    functions: allocator_ahead(functions: _program.functions, hot),
   }
   declarations := declarations_text(program)
   declared := if weak_externs {
@@ -302,6 +303,7 @@ pub fn build_plan(
     } else {
       0
     },
+    hot,
   )
   BuildPlan {
     program,
@@ -334,6 +336,14 @@ pub type ModulePlan = {
   entry: String?,
   identity: Int,
   shares_instances: Bool = false,
+}
+
+/// Whether the part `position` of `plan` holds the hot functions (`PartRun.optimized`).
+pub fn part_optimized(plan: BuildPlan, position: usize) -> Bool {
+  match plan.placement.runs.get(position) {
+    Some(run) => run.optimized,
+    None => false,
+  }
 }
 
 /// The plan of the part `position` of `plan` (`part_contents`), or of the whole module when `plan` has no parts.

@@ -1,6 +1,8 @@
 [package]
 name = "strata"
 code_generation = "O1"
+# Code at -O1 for these functions alone (the most of a cold `build compiler`'s time in a profile), the others at -O0
+hot_functions = "hot_functions.txt"
 
 # LLVM, run in process (backend/llvm/in_process.strata): Homebrew's libLLVM, whose build compiles twice as fast as its static libraries
 [native]

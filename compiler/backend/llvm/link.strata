@@ -5,7 +5,13 @@ use std.process.Process
 use bytes.sha256.hexadecimal
 use bytes.word_hash.{bytes_hash, text_hash}
 use backend.llvm.in_process.{prepare_in_process, CodeGeneration, llvm_version}
-use backend.llvm.builder.{BuildPlan, module_plan, module_object, part_key}
+use backend.llvm.builder.{
+  BuildPlan,
+  module_plan,
+  module_object,
+  part_key,
+  part_optimized,
+}
 use std.process.program_identity
 
 /// The passes every build runs (SPEC.md 14.5, no `-O` levels): locals in registers (SROA, `mem2reg`), one peephole pass (`instcombine`), and inlining of functions under a size limit. Everything else LLVM could do is left to suggestions.
@@ -72,7 +78,7 @@ fn inline_limit() -> Int {
   25
 }
 
-/// Builds the modules of `plan` and compiles them in process, at the same time, to the objects `llvm_paths` with `.o` (`module_object`), with frame pointers kept: the runtime reads a parked task's calls from them; `optimized_last`: the last is core's page allocator alone, compiled with LLVM's `default<O2>` passes and `-O2` code generation; the others with code generation at `-O0`, or `-O1` with `optimizes_code`, both with the fast instruction selector. `clang` compiles the runtime (`runtime_object`) and links, under `linked_name` in `linking_folder`, then renamed to `output`. With `emits_llvm`, each module is written as IR text to its path in `llvm_paths` once built, before the passes. With `release`, the module and the runtime's bitcode are one object (`whole_program_passes`) and the linker drops what nothing reaches. `task_stack` is the size in bytes of a task's stack that the program's strata.toml gives, or 0: the runtime is compiled with it as its own (SPEC.md 9.10). `libraries` are linked too, each as `-l` (SPEC.md 11.2).
+/// Builds the modules of `plan` and compiles them in process, at the same time, to the objects `llvm_paths` with `.o` (`module_object`), with frame pointers kept: the runtime reads a parked task's calls from them; `optimized_last`: the last is core's page allocator alone, compiled with LLVM's `default<O2>` passes and `-O2` code generation; the others with code generation at `-O0`, or `-O1` with `optimizes_code` or for a part of hot functions (`part_optimized`), both with the fast instruction selector. `clang` compiles the runtime (`runtime_object`) and links, under `linked_name` in `linking_folder`, then renamed to `output`. With `emits_llvm`, each module is written as IR text to its path in `llvm_paths` once built, before the passes. With `release`, the module and the runtime's bitcode are one object (`whole_program_passes`) and the linker drops what nothing reaches. `task_stack` is the size in bytes of a task's stack that the program's strata.toml gives, or 0: the runtime is compiled with it as its own (SPEC.md 9.10). `libraries` are linked too, each as `-l` (SPEC.md 11.2).
 pub fn link(
   llvm_paths: []String,
   plan: BuildPlan,
@@ -150,7 +156,7 @@ pub fn link(
           generation: CodeGeneration {
             level: if optimized {
               2
-            } else if optimizes_code {
+            } else if optimizes_code || part_optimized(plan, position) {
               1
             } else {
               0

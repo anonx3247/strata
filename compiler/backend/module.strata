@@ -59,7 +59,7 @@ use backend.llvm.jit.{
   entry_called,
 }
 
-/// Builds the program of `packages` (core first, the program's own package last) as the executable `output`; with `emits_llvm`, beside its LLVM IR as built, before the passes, `output.ll` (its parts' modules one after the other). `runtime_path` is the C runtime's source; `task_stack` the size of a task's stack that the program's strata.toml gives, or 0; `checks_invariants` checks each loop invariant not proven at run time; `checks_mir` checks the lowered program is well formed (a check of the compiler, for its tests); `libraries` the C libraries to link, `sqlite3` for `-lsqlite3`; `optimizes_code` generates code at `-O1` instead of `-O0` (`code_generation = "O1"` in the package's strata.toml); `release` links it as one optimised whole (SPEC.md 14.5); `debug` keeps the `dbg` statements (SPEC.md 2.8). Else the problems, as messages.
+/// Builds the program of `packages` (core first, the program's own package last) as the executable `output`; with `emits_llvm`, beside its LLVM IR as built, before the passes, `output.ll` (its parts' modules one after the other). `runtime_path` is the C runtime's source; `task_stack` the size of a task's stack that the program's strata.toml gives, or 0; `checks_invariants` checks each loop invariant not proven at run time; `checks_mir` checks the lowered program is well formed (a check of the compiler, for its tests); `libraries` the C libraries to link, `sqlite3` for `-lsqlite3`; `optimizes_code` generates code at `-O1` instead of `-O0` (`code_generation = "O1"` in the package's strata.toml); `hot_functions`, when `optimizes_code` is false, names the functions (as `stable_name` writes them) whose code is generated at `-O1` all the same; `release` links it as one optimised whole (SPEC.md 14.5); `debug` keeps the `dbg` statements (SPEC.md 2.8). Else the problems, as messages.
 pub fn build_llvm(
   packages: []Package,
   runtime_path, output: String,
@@ -70,6 +70,7 @@ pub fn build_llvm(
   libraries: []String = [],
   release: Bool = false,
   optimizes_code: Bool = false,
+  hot_functions: []String = [],
   debug: Bool = false,
   emits_llvm: Bool = false,
   cap disk: Files,
@@ -88,7 +89,7 @@ pub fn build_llvm(
         release,
         optimizes_code,
         debug,
-        libraries,
+        libraries: libraries + ["hot"] + hot_functions,
         cap disk,
         cap process,
       ),
@@ -127,6 +128,7 @@ pub fn build_llvm(
     libraries,
     release,
     optimizes_code,
+    hot_functions,
     emits_llvm,
     cap disk,
     cap process,
@@ -513,7 +515,7 @@ pub fn build_tests_llvm(
   }
 }
 
-/// A lowered program built as one LLVM module a carrier, compiled at the same time and linked as `output` (with `release`, one module, linked whole); with `checks_mir`, checked well formed first; with `optimizes_code`, its code generated at `-O1`; with `emits_llvm`, the modules also written as `output.ll`.
+/// A lowered program built as one LLVM module a carrier, compiled at the same time and linked as `output` (with `release`, one module, linked whole); with `checks_mir`, checked well formed first; with `optimizes_code`, its code generated at `-O1`, else that of `hot_functions` alone; with `emits_llvm`, the modules also written as `output.ll`.
 fn write_and_link(
   lowered: Program,
   runtime_path, output: String,
@@ -522,6 +524,7 @@ fn write_and_link(
   libraries: []String = [],
   release: Bool = false,
   optimizes_code: Bool = false,
+  hot_functions: []String = [],
   emits_llvm: Bool = false,
   cap disk: Files,
   cap process: Process,
@@ -554,6 +557,7 @@ fn write_and_link(
     } else {
       parts
     },
+    hot: set(hot_functions),
   )
   mut llvm_paths: []String = []
   for position in 0..plan.parts {
