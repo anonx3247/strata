@@ -5,6 +5,7 @@ use backend.mir.{
   Whole,
   Narrow,
   Float32,
+  Unaligned,
   ValueIndex,
   Program,
   Routine,
@@ -257,5 +258,6 @@ fn width_text(width: MemoryWidth) -> String {
       f" u{size}"
     },
     Float32 => " f32",
+    Unaligned => " unaligned",
   }
 }
