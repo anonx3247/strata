@@ -87,15 +87,15 @@ pub fn packed_size[T](_buffer: Buffer[T]) -> s64 {
   ?primitive
 }
 
-/// How many bits a list's buffer holds each item in (SPEC.md 10.2): `N` for a machine integer of `N` bits, `N` below 64; 128 for a value the backend holds in place as two words; else 64. The backend gives its code.
-pub fn item_bits[T](_buffer: Buffer[T]) -> s64 where 1 <= it <= 128 {
+/// How many bits a list's buffer holds each item in (SPEC.md 10.2): `N` for a machine integer of `N` bits, `N` below 64; 64 times the words of a value the backend holds in place in several words (at most `inline_limit`, 8); else 64. The backend gives its code.
+pub fn item_bits[T](_buffer: Buffer[T]) -> s64 where 1 <= it <= 512 {
   ?primitive
 }
 
 /// The words a buffer of `room` items of `width` bits takes, its two header words with them, and a word after the items when they don't lie on bytes: the backend reads such an item with one load of the eight bytes from the byte it starts in. A room of `MEMORY_BOUND` items or more gives `MEMORY_BOUND` words, more than an allocation can give.
 fn buffer_words(
   room: s64 where it >= 0 && it <= 9223372036854775805,
-  width: s64 where 1 <= it <= 128,
+  width: s64 where 1 <= it <= 512,
 ) -> s64 {
   if room >= MEMORY_BOUND {
     return MEMORY_BOUND
@@ -111,7 +111,7 @@ fn buffer_words(
 /// The bytes that hold the first `count` items of `width` bits each: the last one cut through when it ends inside a byte. A count of `MEMORY_BOUND` or more, which no buffer holds, gives `MEMORY_BOUND`.
 fn item_bytes(
   count: s64 where it >= 0,
-  width: s64 where 1 <= it <= 128,
+  width: s64 where 1 <= it <= 512,
 ) -> s64 {
   if count >= MEMORY_BOUND {
     return MEMORY_BOUND

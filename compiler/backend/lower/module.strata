@@ -1321,8 +1321,12 @@ fn by_shift(held: ListItem) -> Bool {
   held.bit_width < 64 && held.width == Whole
 }
 
-/// How a list's buffer holds an item of a type (core's `item_bits`, SPEC.md 10.2): a machine integer of fewer than 64 bits at its own width, item `i` at bit `i` times it; an option held in place as a pair (`pair_option`) in two words; any other value in its word.
+/// How a list's buffer holds an item of a type (core's `item_bits`, SPEC.md 10.2): a machine integer of fewer than 64 bits at its own width, item `i` at bit `i` times it; a record held in place in several words (`inline_words`) in those words; an option held in place as a pair (`pair_option`) in two words; any other value in its word.
 fn list_item(mut l: Lowering, item: Expression) -> ListItem {
+  words := inline_words(l, type_: item)
+  if words >= 2 {
+    return ListItem { width: Whole, bit_width: 64 * words, signed: false }
+  }
   if pair_option(l, type_: item) is Some(_) {
     return ListItem { width: Whole, bit_width: 128, signed: false }
   }
@@ -1344,6 +1348,50 @@ fn list_item(mut l: Lowering, item: Expression) -> ListItem {
     },
     None => ListItem { width: Whole, bit_width: 64, signed: false },
   }
+}
+
+/// The words a list's buffer holds each item in, and the counted words among them by their place in the item: a record held in place in several words has each of its counted words (`aggregate_words`), any other counted value its one word.
+type ItemWords = { stride: usize, counted: []CountedWord }
+
+/// How a list's buffer holds the counted words of its items of type `item` (`list_item`).
+fn item_words(mut l: Lowering, item: Expression) -> ItemWords {
+  match kind_of(mut l, given: item) {
+    Counted { release } => if release.starts_with(aggregate_prefix()) {
+      plain := without_names(index: l.index, type_: concrete(l, type_: item))
+      stride := inline_words(l, type_: item)
+      ItemWords { stride, counted: aggregate_words(mut l, type_: plain) }
+    } else {
+      ItemWords { stride: 1, counted: [CountedWord { word: 0, release }] }
+    },
+    Plain => ItemWords { stride: 1, counted: [] },
+  }
+}
+
+/// The word of a buffer holding `counted` of item `position`: past the two header words, `stride` words an item.
+fn item_word_place(
+  mut f: Frame,
+  position: ValueIndex,
+  held: ItemWords,
+  counted: CountedWord,
+) -> ValueIndex {
+  stride := constant(b: mut f.builder, value: held.stride)
+  scaled := word(
+    b: mut f.builder,
+    operation: WordArithmetic {
+      operator: WrappingMultiply,
+      left: position,
+      right: stride,
+    },
+  )
+  offset := constant(b: mut f.builder, value: counted.word + 2)
+  word(
+    b: mut f.builder,
+    operation: WordArithmetic {
+      operator: WrappingAdd,
+      left: scaled,
+      right: offset,
+    },
+  )
 }
 
 /// The address of the word holding bit `place` of the items after a buffer's two header words.
@@ -2792,17 +2840,17 @@ fn note_held_in_types(mut l: Lowering, type_: Expression) {
   note_parts(mut l, type_: concrete_type, depth: 0)
 }
 
-/// `note_several_words` for each part of a type, but an option held in place as a pair by a list, a dict, a set or their buffer (as an item, `list_item`) or by a function (as a parameter or its result, in two words), whose own parts alone are looked into; and a value of several words held in the block of a tuple or of a sum's member (`element_slots`, `InAggregateBlock`), whose own parts alone are looked into.
+/// `note_several_words` for each part of a type, but a value of several words held in place by a list, a dict, a set or their buffer (as an item, `list_item`), or in the block of a tuple or of a sum's member (`element_slots`, `InAggregateBlock`), and an option held in place as a pair by a function (as a parameter or its result, in two words): of those, their own parts alone are looked into.
 fn note_parts(mut l: Lowering, type_: Expression, depth: usize) {
-  items_in_place := type_.form is FunctionType { .. }
-    || ["List", "Dict", "Set", "Buffer"].any(
-      name -> is_core(l, type_, module: "collections", name),
-    )
+  items_in_place := ["List", "Dict", "Set", "Buffer"].any(
+    name -> is_core(l, type_, module: "collections", name),
+  )
   in_blocks := holds_parts_in_blocks(l, type_)
+  in_function := type_.form is FunctionType { .. }
   for part in type_parts(type_) {
-    if in_blocks {
+    if in_blocks || items_in_place {
       note_held_in_place(mut l, type_: part, depth)
-    } else if items_in_place {
+    } else if in_function {
       note_held_in_block(mut l, type_: part, depth)
     } else {
       note_several_words(mut l, type_: part, depth)
@@ -12702,8 +12750,9 @@ fn lower_for(
   mut current := position
   if list {
     held := read_slot(mut f, slot: source)
-    lent_item := word(
+    lent_item := emit(
       b: mut f.builder,
+      gives: machine_type(l, type_: pattern.type_),
       operation: CallNamed { function: item, arguments: [held, position] },
     )
     current = typed_read(mut l, mut f, value: lent_item, type_: pattern.type_)
@@ -13745,11 +13794,12 @@ fn lower_release_instance(
     )
   }
   if is_core(l, type_: subject, module: "collections", name: "Buffer") {
-    match kind_of(
+    held := item_words(
       mut l,
-      given: type_arguments(subject).get(0) or unknown_type(),
-    ) {
-      Counted { release } => {
+      item: type_arguments(subject).get(0) or unknown_type(),
+    )
+    if held.counted.len() > 0 {
+      {
         used := word(
           b: mut f.builder,
           operation: Load { address: 0, offset: 0 },
@@ -13774,22 +13824,19 @@ fn lower_release_instance(
           next: inside,
         )
         position := read_slot(mut f, slot: counter)
-        two := constant(b: mut f.builder, value: 2)
-        at := word(
-          b: mut f.builder,
-          operation: WordArithmetic {
-            operator: WrappingAdd,
-            left: position,
-            right: two,
-          },
-        )
-        item := foreign_call(
-          mut l,
-          mut f,
-          symbol: "strata_load",
-          arguments: [0, at],
-        )
-        effect(b: mut f.builder, operation: Release { value: item, release })
+        for counted in held.counted {
+          at := item_word_place(mut f, position, held, counted)
+          item := foreign_call(
+            mut l,
+            mut f,
+            symbol: "strata_load",
+            arguments: [0, at],
+          )
+          effect(
+            b: mut f.builder,
+            operation: Release { value: item, release: counted.release },
+          )
+        }
         one := constant(b: mut f.builder, value: 1)
         next := word(
           b: mut f.builder,
@@ -13804,8 +13851,7 @@ fn lower_release_instance(
           operation: WriteSlot { slot: counter, value: next },
         )
         end_block(b: mut f.builder, end: Jump(head), next: after)
-      },
-      Plain => {},
+      }
     }
   } else {
     match parts_of(mut l, subject) {
@@ -14045,12 +14091,12 @@ fn lower_copy_instance(
     )
     end_block(b: mut f.builder, end: Jump(after), next: after)
   } else if is_core(l, type_: subject, module: "collections", name: "Buffer") {
-    match kind_of(
+    held := item_words(
       mut l,
-      given: type_arguments(subject).get(0) or unknown_type(),
-    ) {
-      Counted { release } => {
-        routine := copy_routine(mut l, release)
+      item: type_arguments(subject).get(0) or unknown_type(),
+    )
+    if held.counted.len() > 0 {
+      {
         block := read_slot(mut f, slot: copy)
         used := word(
           b: mut f.builder,
@@ -14076,32 +14122,27 @@ fn lower_copy_instance(
           next: inside,
         )
         position := read_slot(mut f, slot: counter)
-        two := constant(b: mut f.builder, value: 2)
-        at := word(
-          b: mut f.builder,
-          operation: WordArithmetic {
-            operator: WrappingAdd,
-            left: position,
-            right: two,
-          },
-        )
-        buffer := read_slot(mut f, slot: copy)
-        item := foreign_call(
-          mut l,
-          mut f,
-          symbol: "strata_load",
-          arguments: [buffer, at],
-        )
-        copied := word(
-          b: mut f.builder,
-          operation: CallNamed { function: routine, arguments: [item] },
-        )
-        _ := foreign_call(
-          mut l,
-          mut f,
-          symbol: "strata_store",
-          arguments: [buffer, at, copied],
-        )
+        for counted in held.counted {
+          routine := copy_routine(mut l, release: counted.release)
+          at := item_word_place(mut f, position, held, counted)
+          buffer := read_slot(mut f, slot: copy)
+          item := foreign_call(
+            mut l,
+            mut f,
+            symbol: "strata_load",
+            arguments: [buffer, at],
+          )
+          copied := word(
+            b: mut f.builder,
+            operation: CallNamed { function: routine, arguments: [item] },
+          )
+          _ := foreign_call(
+            mut l,
+            mut f,
+            symbol: "strata_store",
+            arguments: [buffer, at, copied],
+          )
+        }
         one := constant(b: mut f.builder, value: 1)
         next := word(
           b: mut f.builder,
@@ -14116,8 +14157,7 @@ fn lower_copy_instance(
           operation: WriteSlot { slot: counter, value: next },
         )
         end_block(b: mut f.builder, end: Jump(head), next: after)
-      },
-      Plain => {},
+      }
     }
   } else {
     match parts_of(mut l, subject) {
@@ -14270,12 +14310,12 @@ fn lower_walk_instance(
   none_found := constant(b: mut f.builder, value: 0)
   effect(b: mut f.builder, operation: WriteSlot { slot, value: none_found })
   if is_core(l, type_: subject, module: "collections", name: "Buffer") {
-    match kind_of(
+    held := item_words(
       mut l,
-      given: type_arguments(subject).get(0) or unknown_type(),
-    ) {
-      Counted { release } => {
-        routine := walk_routine(mut l, release, walk)
+      item: type_arguments(subject).get(0) or unknown_type(),
+    )
+    if held.counted.len() > 0 {
+      {
         used := word(
           b: mut f.builder,
           operation: Load { address: 0, offset: 0 },
@@ -14300,21 +14340,6 @@ fn lower_walk_instance(
           next: inside,
         )
         position := read_slot(mut f, slot: counter)
-        two := constant(b: mut f.builder, value: 2)
-        at := word(
-          b: mut f.builder,
-          operation: WordArithmetic {
-            operator: WrappingAdd,
-            left: position,
-            right: two,
-          },
-        )
-        item := foreign_call(
-          mut l,
-          mut f,
-          symbol: "strata_load",
-          arguments: [0, at],
-        )
         one := constant(b: mut f.builder, value: 1)
         next := word(
           b: mut f.builder,
@@ -14328,14 +14353,23 @@ fn lower_walk_instance(
           b: mut f.builder,
           operation: WriteSlot { slot: counter, value: next },
         )
-        found := word(
-          b: mut f.builder,
-          operation: CallNamed { function: routine, arguments: [item, 1] },
-        )
-        stop_when_found(mut f, found)
+        for counted in held.counted {
+          routine := walk_routine(mut l, release: counted.release, walk)
+          at := item_word_place(mut f, position, held, counted)
+          item := foreign_call(
+            mut l,
+            mut f,
+            symbol: "strata_load",
+            arguments: [0, at],
+          )
+          found := word(
+            b: mut f.builder,
+            operation: CallNamed { function: routine, arguments: [item, 1] },
+          )
+          stop_when_found(mut f, found)
+        }
         end_block(b: mut f.builder, end: Jump(head), next: after)
-      },
-      Plain => {},
+      }
     }
   } else {
     match parts_of(mut l, subject) {
