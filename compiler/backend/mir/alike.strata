@@ -15,21 +15,23 @@ use backend.mir.{
   CallNamed,
   Drop,
   Release,
+  Word,
 }
 use parallel.spread.spread
 use backend.mir.model.{World, Ignored, run, agree}
 
-/// A program with each class of alike routines (`alike_classes`) kept once, as its first routine, and every name of the others replaced by its name.
+/// A program with each class of alike routines (`alike_classes`) kept once, as its first routine, and every name of the others replaced by its name. The kept routines are taken out of the program's list and renamed in place (`rename_in_place`).
 pub fn alike_merged(program: Program) -> Program {
   classes := alike_classes(program)
   mut first: Dict[usize, String] = Dict {}
-  mut kept: []Routine = []
+  mut keeps: []Bool = list_with_room(room: program.functions.len())
   for routine in program.functions {
     class := classes.get(routine.name) or 0
-    if first.get(class) is None {
+    keep := !first.contains(class)
+    if keep {
       mut first.insert(key: class, value: routine.name)
-      mut kept.push(routine)
     }
+    mut keeps.push(keep)
   }
   mut merged: Dict[String, String] = Dict {}
   for routine in program.functions {
@@ -42,10 +44,6 @@ pub fn alike_merged(program: Program) -> Program {
     return program
   }
   rename := (name: String) -> merged.get(name) or name
-  mut functions: []Routine = []
-  for routine in kept {
-    mut functions.push(renamed(routine, rename))
-  }
   mut parts: Dict[String, []CountedWord] = Dict {}
   for (release, words) in program.aggregate_parts.items() {
     mut renamed_words: []CountedWord = []
@@ -65,13 +63,150 @@ pub fn alike_merged(program: Program) -> Program {
   for release in program.owned_releases {
     mut owned.insert(rename(name: release))
   }
-  Program {
-    ...program,
-    functions,
-    entry: rename(name: program.entry),
-    aggregate_parts: parts,
-    owned_releases: owned,
+  mut result := program
+  mut functions := result.functions
+  result.functions = []
+  empty := Routine {
+    name: "",
+    parameters: [],
+    result: Word,
+    values: 0,
+    slots: 0,
+    blocks: [],
+    value_kinds: [],
+    slot_kinds: [],
+    result_kind: Plain,
+    by_hand: false,
   }
+  mut kept: []Routine = list_with_room(room: first.len())
+  mut index: usize = 0
+  count := functions.len()
+  while index < count {
+    if keeps.item(index) {
+      mut routine := functions.item(index)
+      mut functions.put(index, item: empty)
+      rename_in_place(mut routine, merged)
+      mut kept.push(routine)
+    }
+    index += 1
+  }
+  result.functions = kept
+  result.entry = rename(name: result.entry)
+  result.aggregate_parts = parts
+  result.owned_releases = owned
+  result
+}
+
+/// A routine renamed by `rename_in_place`.
+fn renamed_in_place(
+  original: Routine,
+  merged: Dict[String, String],
+) -> Routine {
+  mut routine := original
+  rename_in_place(mut routine, merged)
+  routine
+}
+
+/// Renaming in place gives what `renamed` gives.
+law renaming_in_place_renames(routine: Routine, merged: Dict[String, String])
+  holds renamed_in_place(original: routine, merged)
+    == renamed(routine, rename: name -> merged.get(name) or name)
+
+/// `renamed` with `merged` (a name absent from it kept), changed in place: only the blocks and kinds that name a routine of `merged` are written.
+fn rename_in_place(mut routine: Routine, merged: Dict[String, String]) {
+  rename := (name: String) -> merged.get(name) or name
+  if merged.contains(routine.name) {
+    routine.name = rename(name: routine.name)
+  }
+  mut index: usize = 0
+  count := routine.blocks.len()
+  while index < count {
+    if names_merged(block: routine.blocks.item(index), merged) {
+      mut block := routine.blocks.item(index)
+      mut routine.blocks.put(
+        index,
+        item: BasicBlock { instructions: [], end: block.end },
+      )
+      mut position: usize = 0
+      while position < block.instructions.len() {
+        instruction := block.instructions.item(position)
+        if operation_names_merged(operation: instruction.operation, merged) {
+          mut block.instructions.put(
+            index: position,
+            item: Instruction {
+              ...instruction,
+              operation: renamed_operation(
+                operation: instruction.operation,
+                rename,
+              ),
+            },
+          )
+        }
+        position += 1
+      }
+      mut routine.blocks.put(index, item: block)
+    }
+    index += 1
+  }
+  mut kinds := routine.value_kinds
+  routine.value_kinds = []
+  kinds_renamed(mut kinds, merged)
+  routine.value_kinds = kinds
+  kinds = routine.slot_kinds
+  routine.slot_kinds = []
+  kinds_renamed(mut kinds, merged)
+  routine.slot_kinds = kinds
+  if kind_names_merged(kind: routine.result_kind, merged) {
+    routine.result_kind = renamed_kind(kind: routine.result_kind, rename)
+  }
+}
+
+/// `kinds` with each release of `merged` renamed, in place.
+fn kinds_renamed(mut kinds: []Kind, merged: Dict[String, String]) {
+  mut index: usize = 0
+  while index < kinds.len() {
+    kind := kinds.item(index)
+    if kind_names_merged(kind, merged) {
+      mut kinds.put(
+        index,
+        item: renamed_kind(kind, rename: name -> merged.get(name) or name),
+      )
+    }
+    index += 1
+  }
+}
+
+/// Whether a kind's release is a name of `merged`.
+fn kind_names_merged(kind: Kind, merged: Dict[String, String]) -> Bool {
+  match kind {
+    Counted { release } => merged.contains(release),
+    Plain => false,
+  }
+}
+
+/// Whether an operation names a routine of `merged` (as `names_in` reads it).
+fn operation_names_merged(
+  operation: Operation,
+  merged: Dict[String, String],
+) -> Bool {
+  match operation {
+    FunctionAddress(function) => merged.contains(function),
+    Unique { copy, .. } => merged.contains(copy),
+    CallNamed { function, .. } => merged.contains(function),
+    Drop { release, .. } => merged.contains(release),
+    Release { release, .. } => merged.contains(release),
+    _ => false,
+  }
+}
+
+/// Whether some instruction of a block names a routine of `merged`.
+fn names_merged(block: BasicBlock, merged: Dict[String, String]) -> Bool {
+  for instruction in block.instructions {
+    if operation_names_merged(operation: instruction.operation, merged) {
+      return true
+    }
+  }
+  false
 }
 
 /// The class of each routine of a program, by its name: routines of one class are alike. Starts from the classes of `shape_of` and splits a class while two of its routines name routines of different classes at the same place, until no class splits.
@@ -105,20 +240,23 @@ pub fn alike_classes(program: Program) -> Dict[String, usize] {
   for routine in program.functions {
     mut classes.insert(key: routine.name, value: 0)
   }
+  self_class := program.functions.len()
   mut count: usize = 1
   mut settled := false
   while !settled {
-    mut keys: Dict[String, usize] = Dict {}
+    mut keys: Dict[[]usize, usize] = Dict {}
     mut next: Dict[String, usize] = Dict {}
     mut position: usize = 0
     for routine in program.functions {
-      mut key := f"{shape_of_routine.get(position) or 0}"
-      for name in references_of.get(position) or [] {
-        key += if name == routine.name {
-          " self"
+      references := references_of.item(position)
+      mut key: []usize = list_with_room(room: references.len() + 1)
+      mut key.push(shape_of_routine.item(position))
+      for name in references {
+        mut key.push(if name == routine.name {
+          self_class
         } else {
-          f" {classes.get(name) or 0}"
-        }
+          classes.get(name) or 0
+        })
       }
       number := match keys.get(key) {
         Some(found) => found,
