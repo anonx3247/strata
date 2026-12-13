@@ -16,7 +16,6 @@ use backend.mir.{
   Drop,
   Release,
 }
-use backend.mir.text.routine_lines
 use parallel.spread.spread
 use backend.mir.model.{World, Ignored, run, agree}
 
@@ -81,7 +80,7 @@ pub fn alike_classes(program: Program) -> Dict[String, usize] {
   for routine in program.functions {
     mut routines.insert(routine.name)
   }
-  mut shapes: Dict[String, usize] = Dict {}
+  mut shapes: Dict[Shape, usize] = Dict {}
   mut shape_of_routine: []usize = []
   mut references_of: [][]String = []
   pieces: []RoutineShape = spread(
@@ -139,8 +138,11 @@ pub fn alike_classes(program: Program) -> Dict[String, usize] {
   classes
 }
 
+/// A routine's code with each routine of the program it names written `@` and no name of its own, with its blocks left uncounted and the parameters it keeps, each sorted.
+type Shape = { hidden: Routine, uncounted: []usize, kept: []usize }
+
 /// A routine's shape (`shape_of`) and the routines it names (`references`).
-type RoutineShape = { shape: String, references: []String }
+type RoutineShape = { shape: Shape, references: []String }
 
 /// The shape and references of `routine`, the `position`th, among the program's `routines`.
 fn routine_shape(
@@ -154,8 +156,8 @@ fn routine_shape(
   }
 }
 
-/// A routine's code with each routine of the program it names written `@`: two routines of one shape name routines at the same places of their code (`references`), and are alike when those are alike.
-fn shape_of(routine: Routine, routines: Set[String]) -> String {
+/// A routine's shape: two routines of one shape name routines at the same places of their code (`references`), and are alike when those are alike.
+fn shape_of(routine: Routine, routines: Set[String]) -> Shape {
   hidden := renamed(
     routine: Routine {
       ...routine,
@@ -163,6 +165,8 @@ fn shape_of(routine: Routine, routines: Set[String]) -> String {
       value_kinds: [unnamed_kind(kind) for kind in routine.value_kinds],
       slot_kinds: [unnamed_kind(kind) for kind in routine.slot_kinds],
       result_kind: unnamed_kind(kind: routine.result_kind),
+      kept: Set {},
+      uncounted: Set {},
     },
     rename: name -> if routines.contains(name) {
       "@"
@@ -170,18 +174,11 @@ fn shape_of(routine: Routine, routines: Set[String]) -> String {
       name
     },
   )
-  mut lines: []String = []
-  routine_lines(hidden, mut lines)
-  mut uncounted: []String = []
-  for block in routine.uncounted {
-    mut uncounted.push(f"{block}")
+  Shape {
+    hidden,
+    uncounted: routine.uncounted.to_list().sorted(),
+    kept: [value.value for value in routine.kept.to_list()].sorted(),
   }
-  mut kept: []String = []
-  for value in routine.kept {
-    mut kept.push(f"{value.value}")
-  }
-  mut lines.push(f"uncounted {uncounted.sorted()} kept {kept.sorted()}")
-  join(parts: lines, separator: "\n")
 }
 
 /// The routines of the program a routine names, each time it names one, in the order `renamed` meets them.
