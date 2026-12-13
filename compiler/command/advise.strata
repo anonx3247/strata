@@ -250,10 +250,17 @@ pub fn line_in(
   declared
 }
 
-/// Whether a line calls `name`: `name(` with no name byte before it.
+/// Whether a line calls `name`: `name(` with no name byte before it, or for `arena` the start of an arena (`arena {`, `arena (`).
 fn calls(line, name: String) -> Bool {
+  if name == "arena" {
+    return starts(line, written: "arena {") || starts(line, written: "arena (")
+  }
+  starts(line, written: name + "(")
+}
+
+/// Whether `written` is in a line with no name byte before it.
+fn starts(line, written: String) -> Bool {
   mut from: usize = 0
-  written := name + "("
   while from + written.byte_len() <= line.byte_len() {
     if line.slice(from, to: from + written.byte_len()) == written
       && (from == 0 || !is_word_byte(line.byte_at(from - 1))) {
