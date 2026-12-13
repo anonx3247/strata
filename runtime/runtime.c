@@ -51,6 +51,21 @@ word strata_heap_start(word near, word outer);
 word strata_heap_end(word heap);
 word strata_heap_adopt(word taker, word giver);
 word strata_heap_limit(word heap, word words);
+// core.pages' walks over a value (copies, surveys, compactions): a walk record's words at the offsets `WALK_…`,
+// the record under way at the running heap's word HEAP_WALK.
+word strata_walk_begin(word mode);
+word strata_walk_end(word record);
+word strata_copy_start(word value);
+word strata_copy_found(void);
+word strata_compact_undone(word record);
+word strata_survey_undone(word record);
+#define HEAP_WALK 69
+#define WALK(record, offset) (((word *)(record))[offset])
+enum { WALK_OUTER, WALK_MODE, WALK_ANSWER, WALK_FAILED, WALK_BLOCKS, WALK_WORDS, WALK_LAST, WALK_PAGES, WALK_FROZEN, WALK_THAW, WALK_OUTER_HEAP, WALK_PLACED_HEAP, WALK_SHARING, WALK_SHARE_MARK, WALK_SHARE_DEPTH, WALK_LEAVING_PAGES, WALK_MEMO_ON, WALK_MESSAGE, WALK_ARC_BLOCKS, WALK_ARC_BYTES };
+enum { WALK_REACHED = 24, WALK_OWNED = 27, WALK_SHARED = 30, WALK_HELD = 33, WALK_MARKED = 36, WALK_SHARED_HELD = 39 };
+enum { WALK_COPY, WALK_SURVEY, WALK_FREEZE, WALK_FREEZE_LEAVE, WALK_COMPACT, WALK_ARC_SEAL };
+#define REGION_IMAGE_START 26
+#define REGION_IMAGE_END 27
 __attribute__((weak_import)) word strata_staging_start(word arena, word outer);
 __attribute__((weak_import)) word strata_block_heap(word block);
 __attribute__((weak_import)) word strata_placed_freed(word arena);
@@ -61,6 +76,9 @@ word strata_heap_key;
 // core.pages' region word holding `strata_heap_key`, for core.memory to switch the running heap to a `Mutex`'s
 #define REGION_HEAP_KEY 7
 #define strata_heap_set(value) pthread_setspecific((pthread_key_t)strata_heap_key, (void *)(word)(value))
+// The walk under way on the running thread (core.pages' `walk_now`).
+#define walk_now() (((word *)strata_heap)[HEAP_WALK])
+static void program_image_noted(word *region);
 
 // A heap's tallies, words of core.pages' heap at its offsets HEAP_LIVE_BLOCKS ..
 // HEAP_PAGE_WORDS: blocks and words live, blocks allocated, the most words live at once, words of pages held.
@@ -103,7 +121,6 @@ typedef struct {
 
 struct Task;
 struct Message;
-struct Memo;
 struct Scope;
 static void shared_count(word value, word change);
 
@@ -111,33 +128,7 @@ typedef struct {
   Heap *heap;
   Outside *outside;
   struct Task *task;
-  struct Message *copy_to;
-  struct Memo *copy_memo;
-  word copy_outer;  // the heap an arena's value is copied out to, while it is: a counted block of it is held once more, not copied
-  word copy_placed;  // the heap an arena placed its value's blocks in, while the value is copied out: those blocks stay where they are
-  word copy_answer;
-  int copy_frozen;
-  word arc_sealing;  // the `arc` heap a value is sealed for in place (core.memory's `arc_sealed`), 0 otherwise
-  int copy_thaw;  // the copy under way takes a frozen region's blocks too: the value leaves its `frozen` block
-  int sharing;
-  struct Scope *share_scope;
-  // a survey of a value by its copy routine (`heap_is_value`, tasks.c): it copies nothing
-  int surveying, survey_failed;
-  void *leaving;  // with `freezing` 2, the `frozen` region a value leaves (`strata_frozen_copy`, tasks.c)
-  int freezing;  // the survey checks (1) a value may be frozen in place (`strata_freeze`, tasks.c): `survey_reached` holds triples of a block, its count and its holders within the value; (2) a value leaving a `frozen` block may leave with no copy
-  size_t survey_blocks, survey_words;
-  word *survey_reached;  // the blocks the survey went into, marked `SURVEYED` until it ends
-  size_t survey_reached_room;
-  // a copy of a value that is all its heap holds into fresh pages (`heap_compacted`, tasks.c), which surveys it as it
-  // goes: each block it went into is marked `SURVEYED`, its count word the address of its copy, and its count kept
-  // in `survey_reached` beside it, to put back when the copy is given up
-  struct Handed *compact_to;
-  word compact_pages;  // the heap of core.pages the copy goes into
-  word survey_last;  // the block the survey went into last
-  word *survey_owned;  // pairs of a block and its word 1, to put back
-  size_t survey_owned_count, survey_owned_room;
-  word *survey_shared;  // the blocks shared by a scope the value holds, once for each word that holds one
-  size_t survey_shared_count, survey_shared_room;
+  struct Scope *share_scope;  // the scope a `spawn`'s captures are shared by, while they are copied
 } Now;
 
 static Heap main_heap;
@@ -210,6 +201,7 @@ void strata_start(int argc, char **argv) {
   main_heap.pages = strata_pages_start((poisoning ? POISON_FREED : 0) | (tallied ? TALLIED : 0));
   strata_heap_set(main_heap.pages);
   ((word *)*(word *)main_heap.pages)[REGION_HEAP_KEY] = strata_heap_key;
+  program_image_noted((word *)*(word *)main_heap.pages);
   if (getenv("STRATA_MEMORY") || listing_leaks) atexit(report_memory);
   if (getenv("STRATA_COUNTS")) atexit(report_counts);
   if (getenv("STRATA_ALLOCATIONS")) {

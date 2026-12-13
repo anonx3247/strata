@@ -8659,6 +8659,14 @@ fn allocator_requested(mut l: Lowering) {
     "strata_placed_freed",
     "strata_copy_block_placed",
     "strata_copy_block",
+    "strata_walk_begin",
+    "strata_walk_end",
+    "strata_copy_start",
+    "strata_copy_found",
+    "strata_copy_leaf",
+    "strata_move_leaf",
+    "strata_compact_undone",
+    "strata_survey_undone",
   ] {
     _ := core_routine(mut l, name: "core:pages." + name, arguments: [])
   }
