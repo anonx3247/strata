@@ -123,9 +123,9 @@ shared: []String = arc {
 
 From `examples/run/arc_shared`. The value is counted atomically and lives in a heap of `arc`'s, one for each thread. Any number of tasks can capture it, receive it on a channel or get it back from `await` with no copy; the last to let it go frees it, from any thread.
 
-**How it is built.** The body runs in the task's heap. At its end the value is copied once into the running thread's `arc` heap, with counts any thread changes with atomic instructions. A plain block's count operations are unchanged: an `arc` block's count is below 0, so the check they already make sends it to the runtime.
+**How it is built.** `arc` is a constant of type `Arc`, an allocator with a heap for each thread. Each allocation of the body, and of the functions it calls, calls `Arc.allocate` directly and is counted plainly while the body runs. At the end one walk over the value switches each block it reaches to an atomic count where it is, the task's own blocks it holds included, with no copy; only a frozen block is copied. A heap holding such a block gives its pages to an `arc` heap when it ends. A plain block's count operations are unchanged: an `arc` block's count is below 0, so the check they already make sends it to the runtime.
 
-**What it costs.** One copy of the value when the block ends, and an atomic add or subtract for each count operation on it afterwards. On `examples/measure/arc_shared` (1,000,000 texts read by four tasks): 3.14 G instructions and 48 MB copied once, against 4.13 G and 194 MB when sent to each task, and 3.04 G for `frozen`, which can't leave its block.
+**What it costs.** One walk over the value when the block ends, a lookup of the thread's heap per allocation, and an atomic add or subtract for each count operation on it afterwards. On `examples/measure/arc_shared` (1,000,000 texts read by four tasks): 3.03 G instructions, 0 bytes copied, 82 MB peak; sent to each task 4.20 G and 194 MB copied; `frozen` 2.99 G and 149 MB peak, but a frozen value can't leave its block.
 
 ## Rules for every allocator block
 

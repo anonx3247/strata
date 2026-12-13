@@ -1645,7 +1645,7 @@ word strata_copy_start(word value) {
     shared_add(n->share_scope, value);
     return value;
   }
-  if (COUNT_OF(block) <= 0 && !IS_SHARED(COUNT_OF(block)) && COUNT_OF(block) != IMMORTAL) freed_block_used(value);
+  if (COUNT_OF(block) <= 0 && !IS_SHARED(COUNT_OF(block)) && !IS_ARC(COUNT_OF(block)) && COUNT_OF(block) != IMMORTAL) freed_block_used(value);
   Memo *memo = n->copy_memo;
   if (memo && memo->room) {
     size_t slot = memo_slot(memo, value);
