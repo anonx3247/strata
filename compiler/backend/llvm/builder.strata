@@ -61,7 +61,7 @@ use backend.mir.{
   MaximumOf,
   AllOf,
   AnyOf,
-  Select,
+  LaneSelect,
   LaneOf,
   MaskedLoad,
   MaskedStore,
@@ -1796,7 +1796,7 @@ fn vector_value(
         arguments: [first],
       ),
     ),
-    Select => select_value(builder, condition: first, then: second, otherwise: third),
+    LaneSelect => select_value(builder, condition: first, then: second, otherwise: third),
     LaneOf => word_of_lane(
       place,
       lane: lane_in(first_type),

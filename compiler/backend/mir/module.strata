@@ -50,7 +50,7 @@ pub type VectorOperator =
   | AllOf
   | AnyOf
   /// `mask`, `then`, `otherwise`: each lane from `then` where the mask is on, else from `otherwise`.
-  | Select
+  | LaneSelect
   /// `vector`, `lane` (a word below the lane count): that lane as a word.
   | LaneOf
   /// `address`, `mask`: the lanes at the byte address `address`, those the mask turns off read as 0 and not touched.
@@ -832,7 +832,7 @@ pub fn vector_operation_fits(
       && mask_like(first) == first
       && count == 1
       && gives == Word,
-    Select => is_vector(gives)
+    LaneSelect => is_vector(gives)
       && count == 3
       && first == mask_like(gives)
       && second == gives
