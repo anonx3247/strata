@@ -195,10 +195,14 @@ pub fn place_of(texts: []SourceModule, finding: Finding) -> Place {
   }
   source := best or {
     return Place {
-      module: after_package.slice(
-        from: 0,
-        to: after_package.byte_len() - definition.byte_len() - 1,
-      ),
+      module: if after_package.byte_len() > definition.byte_len() {
+        after_package.slice(
+          from: 0,
+          to: after_package.byte_len() - definition.byte_len() - 1,
+        )
+      } else {
+        after_package
+      },
       definition,
       file: "",
       line: 0,
