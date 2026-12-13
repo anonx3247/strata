@@ -844,215 +844,345 @@ law map_children_maps(node: Node, change: (Node) -> Node)
 /// lists them, each list's items in order. A type stored in a `typed` field
 /// is not a child.
 pub fn children(_node: Node) -> []Node {
+  mut found: []Node = []
+  push_children(_node, into: mut found)
+  found
+}
+
+/// Appends a node's `children`, in order, to `into`: the children with no list of their own.
+pub fn push_children(_node: Node, mut into: []Node) {
   match _node {
-    DefinitionNode(definition) => definition_children(definition),
-    ExpressionNode(expression) => expression_children(expression),
-    PatternNode(pattern) => pattern_children(pattern),
-    StatementNode(statement) => statement_children(statement),
-    ParameterNode(parameter) => [ExpressionNode(parameter.type_)]
-      + optional_node(parameter.default),
-    TypeParameterNode(type_parameter) => [ExpressionNode(type_parameter.type_)]
-      + [item.node() for item in type_parameter.bounds]
-      + optional_node(type_parameter.default),
-    FieldNode(field) => [ExpressionNode(field.type_)]
-      + optional_node(field.default),
-    ArmNode(arm) => generator_nodes(generator: arm.generator)
-      + [PatternNode(arm.pattern)]
-      + optional_node(arm.condition)
-      + [ExpressionNode(arm.body)],
-    SelectArmNode(arm) => [ExpressionNode(arm.operation)]
-      + optional_node(arm.binding)
-      + [ExpressionNode(arm.body)],
-    RaceArmNode(arm) => [ExpressionNode(arm.task)]
-      + optional_node(arm.binding)
-      + [ExpressionNode(arm.body)],
-    ClauseNode(clause) => match clause.form {
-      Requires { condition } => [ExpressionNode(condition)],
-      Ensures { condition } => [ExpressionNode(condition)],
-      Decreases { measures } => [item.node() for item in measures],
+    DefinitionNode(definition) => push_definition_children(
+      definition,
+      mut into,
+    ),
+    ExpressionNode(expression) => push_expression_children(
+      expression,
+      mut into,
+    ),
+    PatternNode(pattern) => push_pattern_children(pattern, mut into),
+    StatementNode(statement) => push_statement_children(statement, mut into),
+    ParameterNode(parameter) => {
+      mut into.push(ExpressionNode(parameter.type_))
+      push_optional(item: parameter.default, mut into)
     },
+    TypeParameterNode(type_parameter) => {
+      mut into.push(ExpressionNode(type_parameter.type_))
+      push_nodes(items: type_parameter.bounds, mut into)
+      push_optional(item: type_parameter.default, mut into)
+    },
+    FieldNode(field) => {
+      mut into.push(ExpressionNode(field.type_))
+      push_optional(item: field.default, mut into)
+    },
+    ArmNode(arm) => {
+      push_generator(generator: arm.generator, mut into)
+      mut into.push(PatternNode(arm.pattern))
+      push_optional(item: arm.condition, mut into)
+      mut into.push(ExpressionNode(arm.body))
+    },
+    SelectArmNode(arm) => {
+      mut into.push(ExpressionNode(arm.operation))
+      push_optional(item: arm.binding, mut into)
+      mut into.push(ExpressionNode(arm.body))
+    },
+    RaceArmNode(arm) => {
+      mut into.push(ExpressionNode(arm.task))
+      push_optional(item: arm.binding, mut into)
+      mut into.push(ExpressionNode(arm.body))
+    },
+    ClauseNode(clause) => match clause.form {
+      Requires { condition } => mut into.push(ExpressionNode(condition)),
+      Ensures { condition } => mut into.push(ExpressionNode(condition)),
+      Decreases { measures } => push_nodes(items: measures, mut into),
+    },
+  }
+}
+
+/// Appends each item, as a node, to `into`.
+fn push_nodes[T: Child](items: []T, mut into: []Node) {
+  for item in items {
+    mut into.push(item.node())
+  }
+}
+
+/// Appends the item, if there is one, as a node to `into`.
+fn push_optional[T: Child](item: T?, mut into: []Node) {
+  match item {
+    Some(held) => mut into.push(held.node()),
+    None => (),
+  }
+}
+
+/// Appends the nodes the holders of a list hold, in order, to `into`.
+fn push_held[T: Holder](items: []T, mut into: []Node) {
+  for item in items {
+    for node in item.held() {
+      mut into.push(node)
+    }
+  }
+}
+
+/// Appends an arm's generator, if it has one, to `into`: its pattern, then what it goes through.
+fn push_generator(generator: ArmGenerator?, mut into: []Node) {
+  match generator {
+    Some(found) => {
+      mut into.push(PatternNode(found.pattern))
+      mut into.push(ExpressionNode(found.iterable))
+    },
+    None => (),
   }
 }
 
 fn definition_children(_definition: Definition) -> []Node {
+  mut found: []Node = []
+  push_definition_children(_definition, into: mut found)
+  found
+}
+
+fn push_definition_children(_definition: Definition, mut into: []Node) {
   match _definition.form {
-    Function { type_parameters, parameters, result, contracts, body } => [item.node() for item in type_parameters]
-      + [item.node() for item in parameters]
-      + [ExpressionNode(result)]
-      + [item.node() for item in contracts]
-      + optional_node(body),
-    Extern { parameters, result, contracts, .. } => [item.node() for item in parameters]
-      + [ExpressionNode(result)]
-      + [item.node() for item in contracts],
-    TypeDefinition { type_parameters, value, .. } => [item.node() for item in type_parameters]
-      + [ExpressionNode(value)],
-    Contract { type_parameters, supercontracts, models, contracts, laws, methods } => [item.node() for item in type_parameters]
-      + [item.node() for item in supercontracts]
-      + all_held(models)
-      + [item.node() for item in contracts]
-      + [item.node() for item in laws]
-      + [item.node() for item in methods],
-    Impl { type_parameters, contract_: implemented, target, models, laws, methods, .. } => [item.node() for item in type_parameters]
-      + optional_node(implemented)
-      + [ExpressionNode(target)]
-      + all_held(models)
-      + all_held(laws)
-      + [item.node() for item in methods],
-    Test { parameters, body, .. } => [item.node() for item in parameters]
-      + [ExpressionNode(body)],
-    Conflict { ours, theirs } => [DefinitionNode(ours), DefinitionNode(theirs)],
-    Constant { type_: declared, value } => [
-      ExpressionNode(declared),
-      ExpressionNode(value),
-    ],
-    Law { type_parameters, parameters, requires_: required, holds_: held, proof } => [item.node() for item in type_parameters]
-      + [item.node() for item in parameters]
-      + optional_node(required)
-      + [ExpressionNode(held)]
-      + optional_node(proof),
+    Function { type_parameters, parameters, result, contracts, body } => {
+      push_nodes(items: type_parameters, mut into)
+      push_nodes(items: parameters, mut into)
+      mut into.push(ExpressionNode(result))
+      push_nodes(items: contracts, mut into)
+      push_optional(item: body, mut into)
+    },
+    Extern { parameters, result, contracts, .. } => {
+      push_nodes(items: parameters, mut into)
+      mut into.push(ExpressionNode(result))
+      push_nodes(items: contracts, mut into)
+    },
+    TypeDefinition { type_parameters, value, .. } => {
+      push_nodes(items: type_parameters, mut into)
+      mut into.push(ExpressionNode(value))
+    },
+    Contract { type_parameters, supercontracts, models, contracts, laws, methods } => {
+      push_nodes(items: type_parameters, mut into)
+      push_nodes(items: supercontracts, mut into)
+      push_held(items: models, mut into)
+      push_nodes(items: contracts, mut into)
+      push_nodes(items: laws, mut into)
+      push_nodes(items: methods, mut into)
+    },
+    Impl { type_parameters, contract_: implemented, target, models, laws, methods, .. } => {
+      push_nodes(items: type_parameters, mut into)
+      push_optional(item: implemented, mut into)
+      mut into.push(ExpressionNode(target))
+      push_held(items: models, mut into)
+      push_held(items: laws, mut into)
+      push_nodes(items: methods, mut into)
+    },
+    Test { parameters, body, .. } => {
+      push_nodes(items: parameters, mut into)
+      mut into.push(ExpressionNode(body))
+    },
+    Conflict { ours, theirs } => {
+      mut into.push(DefinitionNode(ours))
+      mut into.push(DefinitionNode(theirs))
+    },
+    Constant { type_: declared, value } => {
+      mut into.push(ExpressionNode(declared))
+      mut into.push(ExpressionNode(value))
+    },
+    Law { type_parameters, parameters, requires_: required, holds_: held, proof } => {
+      push_nodes(items: type_parameters, mut into)
+      push_nodes(items: parameters, mut into)
+      push_optional(item: required, mut into)
+      mut into.push(ExpressionNode(held))
+      push_optional(item: proof, mut into)
+    },
   }
 }
 
 fn expression_children(_expression: Expression) -> []Node {
+  mut found: []Node = []
+  push_expression_children(_expression, into: mut found)
+  found
+}
+
+fn push_expression_children(_expression: Expression, mut into: []Node) {
   match _expression.form {
-    Integer { .. } => [],
-    Decimal { .. } => [],
-    Text { .. } => [],
-    Local { .. } => [],
-    Global { .. } => [],
-    KnownType { .. } => [],
-    SelfType => [],
-    Call { target, arguments } => match target {
-      Value { function } => [ExpressionNode(function)] + all_held(arguments),
-      Static { .. } => all_held(arguments),
-      Bound { .. } => all_held(arguments),
-      Dynamic { .. } => all_held(arguments),
+    Call { target, arguments } => {
+      match target {
+        Value { function } => mut into.push(ExpressionNode(function)),
+        _ => (),
+      }
+      push_held(items: arguments, mut into)
     },
-    Lambda { parameters, body } => [item.node() for item in parameters]
-      + [ExpressionNode(body)],
-    Construct { value, .. } => [ExpressionNode(value)],
-    RecordLiteral { base, fields } => optional_node(base) + all_held(fields),
-    RecordComprehension { generator, value } => generator_nodes(
-      generator: generator,
-    )
-      + [ExpressionNode(value)],
-    MemberConstruct { member, payload } => [ExpressionNode(member)]
-      + optional_node(payload),
-    Tuple { elements } => [item.node() for item in elements],
-    ListLiteral { elements } => [item.node() for item in elements],
-    FieldAccess { record, .. } => [ExpressionNode(record)],
-    TupleElement { tuple, .. } => [ExpressionNode(tuple)],
-    Block { statements, result } => [item.node() for item in statements]
-      + [ExpressionNode(result)],
-    If { condition, then, otherwise } => [
-      ExpressionNode(condition),
-      ExpressionNode(then),
-      ExpressionNode(otherwise),
-    ],
-    Match { subject, name, arms } => [ExpressionNode(subject)]
-      + optional_node(name)
-      + [item.node() for item in arms],
-    Return { value } => [ExpressionNode(value)],
-    Break { .. } => [],
-    Continue => [],
-    And { left, right } => [ExpressionNode(left), ExpressionNode(right)],
-    Or { left, right } => [ExpressionNode(left), ExpressionNode(right)],
-    Implies { left, right } => [ExpressionNode(left), ExpressionNode(right)],
-    Iff { left, right } => [ExpressionNode(left), ExpressionNode(right)],
-    Not { value } => [ExpressionNode(value)],
-    Is { subject, pattern } => [ExpressionNode(subject), PatternNode(pattern)],
-    Scope { body } => [ExpressionNode(body)],
-    Spawn { stack, on, task, .. } => optional_node(stack)
-      + optional_node(on)
-      + [ExpressionNode(task)],
-    Await { tasks } => [ExpressionNode(tasks)],
-    Select { arms } => [item.node() for item in arms],
-    Race { arms } => [item.node() for item in arms],
-    Arena { inputs, size, body } => [item.node() for item in inputs]
-      + optional_node(size)
-      + [ExpressionNode(body)],
-    Allocated { allocator, body } => [
-      ExpressionNode(allocator),
-      ExpressionNode(body),
-    ],
-    Frozen { inputs, bindings, body } => [item.node() for item in inputs]
-      + [item.node() for item in bindings]
-      + [ExpressionNode(body)],
-    Move { value } => [ExpressionNode(value)],
-    It => [],
-    SelfValue => [],
-    AnyValue => [],
-    Mock { mocked, .. } => [ExpressionNode(mocked)],
-    Old { value } => [ExpressionNode(value)],
-    RecordType { fields, .. } => [item.node() for item in fields],
-    TupleType { elements } => [item.node() for item in elements],
-    Named { inner, .. } => [ExpressionNode(inner)],
-    Atom { .. } => [],
-    SumType { members } => [item.node() for item in members],
-    FunctionType { parameters, result } => [item.node() for item in parameters]
-      + [ExpressionNode(result)],
-    Refinement { base, predicate } => [
-      ExpressionNode(base),
-      ExpressionNode(predicate),
-    ],
-    TypeApplication { generic, arguments } => [ExpressionNode(generic)]
-      + [item.node() for item in arguments],
-    Hole { choices } => [item.node() for item in choices],
+    Lambda { parameters, body } => {
+      push_nodes(items: parameters, mut into)
+      mut into.push(ExpressionNode(body))
+    },
+    Construct { value, .. } => mut into.push(ExpressionNode(value)),
+    RecordLiteral { base, fields } => {
+      push_optional(item: base, mut into)
+      push_held(items: fields, mut into)
+    },
+    RecordComprehension { generator, value } => {
+      push_generator(generator: generator, mut into)
+      mut into.push(ExpressionNode(value))
+    },
+    MemberConstruct { member, payload } => {
+      mut into.push(ExpressionNode(member))
+      push_optional(item: payload, mut into)
+    },
+    Tuple { elements } => push_nodes(items: elements, mut into),
+    ListLiteral { elements } => push_nodes(items: elements, mut into),
+    FieldAccess { record, .. } => mut into.push(ExpressionNode(record)),
+    TupleElement { tuple, .. } => mut into.push(ExpressionNode(tuple)),
+    Block { statements, result } => {
+      push_nodes(items: statements, mut into)
+      mut into.push(ExpressionNode(result))
+    },
+    If { condition, then, otherwise } => {
+      mut into.push(ExpressionNode(condition))
+      mut into.push(ExpressionNode(then))
+      mut into.push(ExpressionNode(otherwise))
+    },
+    Match { subject, name, arms } => {
+      mut into.push(ExpressionNode(subject))
+      push_optional(item: name, mut into)
+      push_nodes(items: arms, mut into)
+    },
+    Return { value } => mut into.push(ExpressionNode(value)),
+    And { left, right } | Or { left, right } | Implies { left, right } | Iff { left, right } => {
+      mut into.push(ExpressionNode(left))
+      mut into.push(ExpressionNode(right))
+    },
+    Not { value } => mut into.push(ExpressionNode(value)),
+    Is { subject, pattern } => {
+      mut into.push(ExpressionNode(subject))
+      mut into.push(PatternNode(pattern))
+    },
+    Scope { body } => mut into.push(ExpressionNode(body)),
+    Spawn { stack, on, task, .. } => {
+      push_optional(item: stack, mut into)
+      push_optional(item: on, mut into)
+      mut into.push(ExpressionNode(task))
+    },
+    Await { tasks } => mut into.push(ExpressionNode(tasks)),
+    Select { arms } => push_nodes(items: arms, mut into),
+    Race { arms } => push_nodes(items: arms, mut into),
+    Arena { inputs, size, body } => {
+      push_nodes(items: inputs, mut into)
+      push_optional(item: size, mut into)
+      mut into.push(ExpressionNode(body))
+    },
+    Allocated { allocator, body } => {
+      mut into.push(ExpressionNode(allocator))
+      mut into.push(ExpressionNode(body))
+    },
+    Frozen { inputs, bindings, body } => {
+      push_nodes(items: inputs, mut into)
+      push_nodes(items: bindings, mut into)
+      mut into.push(ExpressionNode(body))
+    },
+    Move { value } => mut into.push(ExpressionNode(value)),
+    Mock { mocked, .. } => mut into.push(ExpressionNode(mocked)),
+    Old { value } => mut into.push(ExpressionNode(value)),
+    RecordType { fields, .. } => push_nodes(items: fields, mut into),
+    TupleType { elements } => push_nodes(items: elements, mut into),
+    Named { inner, .. } => mut into.push(ExpressionNode(inner)),
+    SumType { members } => push_nodes(items: members, mut into),
+    FunctionType { parameters, result } => {
+      push_nodes(items: parameters, mut into)
+      mut into.push(ExpressionNode(result))
+    },
+    Refinement { base, predicate } => {
+      mut into.push(ExpressionNode(base))
+      mut into.push(ExpressionNode(predicate))
+    },
+    TypeApplication { generic, arguments } => {
+      mut into.push(ExpressionNode(generic))
+      push_nodes(items: arguments, mut into)
+    },
+    Hole { choices } => push_nodes(items: choices, mut into),
+    Integer { .. } | Decimal { .. } | Text { .. } | Local { .. } | Global { .. } | KnownType { .. } | SelfType | Break { .. } | Continue | It | SelfValue | AnyValue | Atom { .. } => (),
   }
 }
 
 fn pattern_children(_pattern: Pattern) -> []Node {
+  mut found: []Node = []
+  push_pattern_children(_pattern, into: mut found)
+  found
+}
+
+fn push_pattern_children(_pattern: Pattern, mut into: []Node) {
   match _pattern.form {
-    Wildcard => [],
-    Binding { .. } => [],
-    LiteralPattern { value } => [ExpressionNode(value)],
-    NamedPattern { inner, .. } => [PatternNode(inner)],
-    RecordPattern { fields, .. } => all_held(fields),
-    ListPattern { elements, rest } => [item.node() for item in elements]
-      + optional_node(rest),
-    TuplePattern { elements } => [item.node() for item in elements],
-    TypeTest { tested, binding } => [ExpressionNode(tested)]
-      + optional_node(binding),
-    MemberPayload { member, payload } => [
-      ExpressionNode(member),
-      PatternNode(payload),
-    ],
-    Alternatives { patterns: alternatives } => [item.node() for item in alternatives],
+    Wildcard | Binding { .. } => (),
+    LiteralPattern { value } => mut into.push(ExpressionNode(value)),
+    NamedPattern { inner, .. } => mut into.push(PatternNode(inner)),
+    RecordPattern { fields, .. } => push_held(items: fields, mut into),
+    ListPattern { elements, rest } => {
+      push_nodes(items: elements, mut into)
+      push_optional(item: rest, mut into)
+    },
+    TuplePattern { elements } => push_nodes(items: elements, mut into),
+    TypeTest { tested, binding } => {
+      mut into.push(ExpressionNode(tested))
+      push_optional(item: binding, mut into)
+    },
+    MemberPayload { member, payload } => {
+      mut into.push(ExpressionNode(member))
+      mut into.push(PatternNode(payload))
+    },
+    Alternatives { patterns: alternatives } => push_nodes(
+      items: alternatives,
+      mut into,
+    ),
   }
 }
 
 fn statement_children(_statement: Statement) -> []Node {
+  mut found: []Node = []
+  push_statement_children(_statement, into: mut found)
+  found
+}
+
+fn push_statement_children(_statement: Statement, mut into: []Node) {
   match _statement {
-    Bind { pattern, value } => [PatternNode(pattern), ExpressionNode(value)],
-    Assign { place, value } => [ExpressionNode(place), ExpressionNode(value)],
-    While { condition, invariants, decreases_: decreasing, body } => [
-      ExpressionNode(condition),
-    ]
-      + [item.node() for item in invariants]
-      + [item.node() for item in decreasing]
-      + [ExpressionNode(body)],
-    For { pattern, iterable, invariants, decreases_: decreasing, body, .. } => [
-      PatternNode(pattern),
-      ExpressionNode(iterable),
-    ]
-      + [item.node() for item in invariants]
-      + [item.node() for item in decreasing]
-      + [ExpressionNode(body)],
-    Assert { condition, proof } => [ExpressionNode(condition)]
-      + optional_node(proof),
-    Debug { value } => [ExpressionNode(value)],
-    Evaluate { value } => [ExpressionNode(value)],
-    Simplify { laws, .. } => [item.node() for item in laws],
-    Fact { law_: used } => [ExpressionNode(used)],
-    Unfold { .. } => [],
-    Witness { value } => [ExpressionNode(value)],
-    Assume { condition } => optional_node(condition),
-    Lemma { condition, proof } => [
-      ExpressionNode(condition),
-      ExpressionNode(proof),
-    ],
-    Calc { first, steps } => [ExpressionNode(first)] + all_held(steps),
-    Decide { .. } => [],
+    Bind { pattern, value } => {
+      mut into.push(PatternNode(pattern))
+      mut into.push(ExpressionNode(value))
+    },
+    Assign { place, value } => {
+      mut into.push(ExpressionNode(place))
+      mut into.push(ExpressionNode(value))
+    },
+    While { condition, invariants, decreases_: decreasing, body } => {
+      mut into.push(ExpressionNode(condition))
+      push_nodes(items: invariants, mut into)
+      push_nodes(items: decreasing, mut into)
+      mut into.push(ExpressionNode(body))
+    },
+    For { pattern, iterable, invariants, decreases_: decreasing, body, .. } => {
+      mut into.push(PatternNode(pattern))
+      mut into.push(ExpressionNode(iterable))
+      push_nodes(items: invariants, mut into)
+      push_nodes(items: decreasing, mut into)
+      mut into.push(ExpressionNode(body))
+    },
+    Assert { condition, proof } => {
+      mut into.push(ExpressionNode(condition))
+      push_optional(item: proof, mut into)
+    },
+    Debug { value } => mut into.push(ExpressionNode(value)),
+    Evaluate { value } => mut into.push(ExpressionNode(value)),
+    Simplify { laws, .. } => push_nodes(items: laws, mut into),
+    Fact { law_: used } => mut into.push(ExpressionNode(used)),
+    Witness { value } => mut into.push(ExpressionNode(value)),
+    Assume { condition } => push_optional(item: condition, mut into),
+    Lemma { condition, proof } => {
+      mut into.push(ExpressionNode(condition))
+      mut into.push(ExpressionNode(proof))
+    },
+    Calc { first, steps } => {
+      mut into.push(ExpressionNode(first))
+      push_held(items: steps, mut into)
+    },
+    Unfold { .. } | Decide { .. } => (),
   }
 }
 
@@ -1186,13 +1316,6 @@ impl Child for Field {
 }
 
 /// An arm comprehension's pattern and list, before the arm's own children: the arm's pattern reads the variable they bind.
-fn generator_nodes(generator: ArmGenerator?) -> []Node {
-  match generator {
-    Some(found) => [PatternNode(found.pattern), ExpressionNode(found.iterable)],
-    None => [],
-  }
-}
-
 impl Child for Arm {
   fn node(self) -> Node {
     ArmNode(self)
