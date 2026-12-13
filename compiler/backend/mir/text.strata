@@ -59,6 +59,7 @@ use backend.mir.{
   Drop,
   Retain,
   Release,
+  DropBy,
   Jump,
   Branch,
   ReturnValue,
@@ -129,6 +130,7 @@ pub fn operation_text(_operation: Operation) -> String {
     Drop { value, release } => f"Drop v{value.value}, \"{release}\"",
     Retain(value) => f"Retain v{value.value}",
     Release { value, release } => f"Release v{value.value}, \"{release}\"",
+    DropBy { value, release } => f"DropBy v{value.value}, v{release.value}",
   }
 }
 
