@@ -12558,7 +12558,22 @@ fn lower_for(
   start := l.next
   skip(mut l, node: PatternNode(pattern))
   subject := concrete(l, type_: iterable.type_)
-  whole := lower_expression(mut l, mut f, expression: iterable)
+  iterable_start := l.next
+  ends := range_ends(l, iterable)
+  mut whole: ValueIndex = 0
+  mut first_end: ValueIndex = 0
+  mut last_end: ValueIndex = 0
+  match ends {
+    Some(written) => {
+      first_end = lower_expression(mut l, mut f, expression: written.first)
+      last_end = lower_expression(mut l, mut f, expression: written.last)
+      l.next = iterable_start + size(ExpressionNode(iterable))
+      whole = constant(b: mut f.builder, value: 0)
+    },
+    None => {
+      whole = lower_expression(mut l, mut f, expression: iterable)
+    },
+  }
   mut source := kept(mut f, value: whole)
   invariants_start := l.next
   for clause in invariants + decreases_ {
@@ -12594,18 +12609,20 @@ fn lower_for(
     ) {
       step = 2
     }
-    first := word(
-      b: mut f.builder,
-      operation: Load { address: whole, offset: 1 },
-    )
+    first := if ends is Some(_) {
+      first_end
+    } else {
+      word(b: mut f.builder, operation: Load { address: whole, offset: 1 })
+    }
     effect(
       b: mut f.builder,
       operation: WriteSlot { slot: counter, value: first },
     )
-    last := word(
-      b: mut f.builder,
-      operation: Load { address: whole, offset: 2 },
-    )
+    last := if ends is Some(_) {
+      last_end
+    } else {
+      word(b: mut f.builder, operation: Load { address: whole, offset: 2 })
+    }
     if same_key(
       left: head_of,
       right: core_key(
@@ -12830,6 +12847,29 @@ fn lower_for(
   effect(b: mut f.builder, operation: WriteSlot { slot: counter, value: next })
   end_block(b: mut f.builder, end: Jump(head), next: after)
 }
+
+/// A range's two ends as written, when `iterable` is a literal `a..b` or `a..=b` (no base): a `for` over it counts from them and never builds the range.
+fn range_ends(l: Lowering, iterable: Expression) -> RangeEnds? {
+  if !ranged(l, expression: iterable) {
+    return None
+  }
+  literal := match iterable.form {
+    Construct { value, .. } => value,
+    _ => iterable,
+  }
+  match literal.form {
+    RecordLiteral { base, fields } => {
+      if base is Some(_) || fields.len() != 2 {
+        return None
+      }
+      RangeEnds { first: fields.get(0)?.value, last: fields.get(1)?.value }
+    },
+    _ => None,
+  }
+}
+
+/// The first and last ends of a range literal, in the order written.
+type RangeEnds = { first: Expression, last: Expression }
 
 /// The key of the function or method a home holds.
 fn function_key(home: Home) -> Id {
