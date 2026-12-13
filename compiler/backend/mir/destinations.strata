@@ -1,4 +1,4 @@
-//! Results built where they go (IDEAS.md "Allocators as values", destinations): an allocation whose block reaches an arena's value is made by `strata_allocate_result`, which puts it in the arena's staging heap, so the arena's end walks it in place instead of copying it. A call whose result reaches the value goes to the callee's placed copy, whose allocations reaching its result are placed the same way; every other call goes to the routine as it is, which allocates plainly. Routines no arena reaches are left as they are.
+//! Results built where they go (IDEAS.md "Allocators as values", destinations): an allocation whose block reaches an arena's value is made in the arena's outer heap and put on the arena's placed list, so the arena's end walks it in place instead of copying it. A call whose result reaches the value goes to the callee's placed copy, whose allocations reaching its result are placed the same way; every other call goes to the routine as it is, which allocates plainly. Routines no arena reaches are left as they are.
 
 use backend.mir.{
   Program,
@@ -30,7 +30,7 @@ use backend.mir.{
   ReturnValue,
 }
 
-/// The allocation that `destinations_placed` moves to the staging heap.
+/// The allocation that `destinations_placed` places in the arena's outer heap.
 let ALLOCATE: String = "strata_allocate"
 
 /// The extern that ends an arena with its value: its second argument is the value.

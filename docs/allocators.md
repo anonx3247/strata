@@ -1,0 +1,123 @@
+# Arenas, pools and allocators
+
+Where a program's blocks are made, and what changing it costs. The rules are SPEC.md section 10.3; the code is `core/allocator.strata` and `core/pages.strata`.
+
+By default every block is made in the running task's heap and counted: each place that holds it adds one to its count, and it is freed when the count reaches zero. An arena, a pool or an allocator of your own changes where blocks are made and how they are counted. None of them changes what a program computes.
+
+None of them makes an allocation cheaper. An arena's and a pool's blocks come from the same size classes as a task's, through the same code. What they can save is the counting, the freeing one block at a time, and scattered memory.
+
+## Which one to use
+
+| | arena | pool | your own allocator |
+|---|---|---|---|
+| form | `arena (inputs) { body }` | `p { body }` | `a { body }` |
+| counted | no | yes | no (an `OwnHeap` one: yes) |
+| freed | all at once when the body ends | each block when its count reaches zero | by your `free`, when the body ends |
+| the value that leaves | any value | any value, kept in the pool | a number, a `Bool`, a tuple of them |
+| saves | the counting and the frees | scattered memory | the counting; what your allocator does |
+| costs | the walk over the value at the end | a call to `Pool.allocate` per block | a call per block; +33% instructions on `bump_cost` |
+
+- Use an **arena** for a unit of work that reads its inputs, makes many short-lived values and gives back one result: one request, one file, one frame.
+- Use a **pool** to keep one long-lived structure together among everything else a program makes, and to give its memory back as a whole.
+- Write **your own allocator** when you need memory from a place the runtime doesn't know, such as a fixed buffer.
+
+## Arenas
+
+```strata
+length: Int = arena (size) {
+  grown(size)
+}
+```
+
+From `examples/run/arena_in_place`. The body sees only the variables named in its parentheses, read-only. It can't change anything outside, send, lock, or `return` out of it. Everything it makes goes into a heap of its own.
+
+**How it is built.** The arena's heap takes 64 KiB pages from the shared page pools and gives them all back in one step at its end. Its blocks keep their count word but are never counted: inside the body there are no count operations on them and no frees. A list grown by `push` in a loop grows in place.
+
+**Destinations.** The value the body gives back is not copied out. The compiler finds each allocation whose block reaches the value, and makes that block in the arena's outer heap from the start: the task's heap, or the enclosing arena's. At the end, one walk over the value counts those blocks, and any of them the value doesn't reach is freed.
+
+**What it costs.**
+- About 2,200 instructions for an arena that returns a number.
+- One walk over the value at the end. A tree built in an arena took 4.88 G instructions, against 5.94 G when the value was copied out.
+- Memory isn't given back until the body ends, so an arena is not for a long-lived loop.
+- `arena (…) size mebibytes(8) { … }` counts the words the body takes and panics past that size.
+
+## Pools
+
+```strata
+mut p := pool()
+made: []String = p {
+  words(count: 100)
+}
+console.print(f"made {made.len()} words, the last {made.get(99) or ""}")
+mut p.close()
+```
+
+From `examples/run/pool_block`. `pool()` makes a `Pool`: a heap with pages of its own, inside the running task's heap. Every block the body makes, in the functions it calls too, is made in the pool. The value may hold those blocks and keep them after the body ends.
+
+**How it is built.** The pool's blocks are counted like a task's. A block is freed back to the pool through its page, wherever its last holder lets it go. A value made in the pool stays there when it grows outside the body: a list's `push`, a dict's `insert` and a `TextBuilder`'s `append` take their new block from the heap that owns the old one (`examples/run/pool_growth`). This costs +0.11% instructions on a growth loop.
+
+**Closing.** A pool must be closed (`mut p.close()`), or returned, on every path out of the function that holds it; `check` refuses a path that does neither. `close` requires `p.live() == 0`: nothing made in the pool may still be held. A pool left open by `!` or `?` is given back when its task's heap ends.
+
+**What it costs.** Counting is the same as on a task's heap. Each allocation calls `Pool.allocate`: on `examples/measure/pool_world` (300,000 inserts into a tree among other work) that is 10.94 G instructions, 2.4% more than an earlier version that switched the running heap instead, and lookups take the same time. What a pool gains is the structure's blocks kept on pages of their own, and its pages given back together.
+
+## Writing your own allocator
+
+An allocator is any type that implements `core.allocator`'s `Allocator` contract:
+
+```strata
+pub contract Allocator {
+  fn counting(self) -> Counting
+  fn allocate(mut self, words: s64 where it >= 0) -> s64 where it != 0
+  fn free(mut self, block: s64 where it > 16)
+  fn live(self) -> s64 where it >= 0
+  fn close(mut self)
+    requires self.live() == 0
+}
+```
+
+`examples/run/bump_block` hands out a fixed buffer front to back:
+
+```strata
+impl Allocator for Bump {
+  fn counting(self) -> Counting {
+    Uncounted
+  }
+  fn allocate(mut self, words: s64 where it >= 0) -> s64 where it != 0 {
+    next := raw_load(address: self.buffer, offset: NEXT)
+    if next + words > raw_load(address: self.buffer, offset: SIZE) {
+      panic("the bump allocator's buffer is full")
+    }
+    raw_store(address: self.buffer, offset: NEXT, value: next + words)
+    raw_store(address: self.buffer, offset: LIVE, value: raw_load(address: self.buffer, offset: LIVE) + 1)
+    self.buffer + next * 8
+  }
+  // free, live and close: see the example
+}
+
+mut b := bump(words: 100000)
+length: s64 = b {
+  joined_length(count: 200)
+}
+mut b.close()
+```
+
+`raw_words`, `raw_load`, `raw_store` and `raw_free` (`core.allocator`) give and use memory outside every heap.
+
+**How it is built.** The type of `b` is known where the block is compiled, so each allocation in the body calls `Bump.allocate` directly, with no dynamic dispatch. Each function the body calls gets a copy of its own that does the same. An allocator with no heap of its own gives raw memory: its blocks are never counted, are linked as they are made, and are each given back by its `free` when the body ends.
+
+**What it restricts.** Since every block is freed when the body ends, the body changes nothing outside it, as an arena's doesn't, and its value holds no block: a number, a `Bool` or a tuple of them.
+
+**What it costs.** On `examples/measure/bump_cost` (a function building a text and a list, 20,000 times) the bump allocator takes 2.28 G instructions, the task's heap 1.72 G (+33%). Each allocation is a call, and each block is linked and then freed one by one.
+
+To give counted blocks that may leave the body, as `Pool` does, an allocator also implements `OwnHeap`, and its `allocate` gives blocks of a heap of its own (`allocate_in`).
+
+## Rules for every allocator block
+
+- The body can't wait or leave: no `await`, `spawn`, `select`, `race`, no arena or other allocator block inside it, and no `return`, `?`, `!`, `break` or `continue` out of it. A function it calls may open a block of its own.
+- An allocator block can't open inside an arena.
+- A task can't capture an allocator: its memory belongs to its task.
+- Closing an allocator is a duty, as closing a `Resource` is.
+
+## Tasks
+
+When a task ends and its value is all its heap holds, the heap's pages go to the awaiting task with no copy. If the heap's pages hold more than eight times its live words, the value is copied into fresh memory instead, so the awaiter doesn't keep a mostly free heap. `strata run --copies` shows each copy made between tasks.
