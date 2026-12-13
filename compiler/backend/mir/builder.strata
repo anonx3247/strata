@@ -34,6 +34,7 @@ use backend.mir.{
   Compare,
   NotEqual,
   SlotAddress,
+  is_counted,
   values_replaced,
   end_values_replaced,
 }
@@ -423,18 +424,18 @@ fn plain_slots(
           ()
         },
         ReadSlot(slot) => if slot.value < slots
-          && kinds.get(instruction.defines) is Some(_) {
+          && is_counted(kinds.get(instruction.defines) or Plain) {
           plain[slot.value] = false
           ()
         },
         WriteSlot { slot, value } => if slot.value < slots
-          && kinds.get(value) is Some(_) {
+          && is_counted(kinds.get(value) or Plain) {
           plain[slot.value] = false
           ()
         },
         SwapSlot { slot, value } => if slot.value < slots
-          && (kinds.get(value) is Some(_)
-            || kinds.get(instruction.defines) is Some(_)) {
+          && (is_counted(kinds.get(value) or Plain)
+            || is_counted(kinds.get(instruction.defines) or Plain)) {
           plain[slot.value] = false
           ()
         },

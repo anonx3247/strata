@@ -319,7 +319,7 @@ pub fn drops_no_parameter(_routine: Routine) -> Bool {
   true
 }
 
-/// Whether every `Replace` inside a block and every `PartAddress` is on the result of a `Unique` of its basic block, or, for a `PartAddress`, on a parameter's place (a read of a slot written with a parameter) or on a slot's own address, the address of a field held inline in that place. A `PartAddress` on such a place is one too, so a field held inline any number of records down is changed where it is.
+/// Whether every `Replace` inside a block and every `PartAddress` is on the result of a `Unique` of its basic block, or, for a `PartAddress`, on a parameter, on a parameter's place (a read of a slot written with a parameter) or on a slot's own address, the address of a field held inline in that place. A `PartAddress` on such a place is one too, so a field held inline any number of records down is changed where it is.
 pub fn changes_only_unique(_routine: Routine) -> Bool {
   parameter_slots := parameter_places(_routine)
   for block in _routine.blocks {
@@ -341,7 +341,8 @@ pub fn changes_only_unique(_routine: Routine) -> Bool {
           }
         },
         PartAddress { block: changed, .. } => {
-          if !unique.contains(changed) {
+          if !unique.contains(changed)
+            && changed.value >= _routine.parameters.len() {
             return false
           }
           mut unique.insert(instruction.defines)
