@@ -2225,7 +2225,14 @@ fn eval_call(
   definition := match target {
     Static { definition: called_key, .. } => called_key,
     _ => {
-      if values.len() == 1 && is_to_int(walk, target) {
+      if values.len() == 1
+        && is_integer_method(walk, target, name: "as_index") {
+        match index_by_law(mut walk, mut frame, value: values[0]) {
+          Some(term) => return term,
+          None => (),
+        }
+      }
+      if values.len() == 1 && is_integer_method(walk, target, name: "to_int") {
         if sort_at(walk, term: values[0]) == IntegerSort {
           return values[0]
         }
@@ -2361,37 +2368,6 @@ fn eval_call(
         },
         None => (),
       }
-      if primitive == "word_of"
-        && values.len() == 1
-        && stands_for_one_value(walk, term: values[0]) {
-        read := f"{values[0]} word"
-        match walk.read_once.get(read) {
-          Some(word) => {
-            return word
-          },
-          None => {
-            word := result_unknown(
-              mut walk,
-              frame,
-              expression,
-              node,
-              role: "result of word_of",
-            )
-            match expression.type_ {
-              Some(declared) => take_type_facts(
-                mut walk,
-                mut frame,
-                type_: declared,
-                start: None,
-                value: word,
-              ),
-              None => (),
-            }
-            mut walk.read_once.insert(key: read, value: word)
-            return word
-          },
-        }
-      }
       if (primitive == "word_of" || primitive == "value_of")
         && values.len() == 1 {
         match (
@@ -2415,6 +2391,36 @@ fn eval_call(
             }
           },
           _ => (),
+        }
+        if primitive == "word_of"
+          && stands_for_one_value(walk, term: values[0]) {
+          read := f"{values[0]} word"
+          match walk.read_once.get(read) {
+            Some(word) => {
+              return word
+            },
+            None => {
+              word := result_unknown(
+                mut walk,
+                frame,
+                expression,
+                node,
+                role: "result of word_of",
+              )
+              match expression.type_ {
+                Some(declared) => take_type_facts(
+                  mut walk,
+                  mut frame,
+                  type_: declared,
+                  start: None,
+                  value: word,
+                ),
+                None => (),
+              }
+              mut walk.read_once.insert(key: read, value: word)
+              return word
+            },
+          }
         }
         if primitive == "word_of"
           && is_list_buffer(walk, expression: arguments[0].value) {
@@ -6052,7 +6058,22 @@ fn states_refinements(walk: Walk, type_: Expression, start: usize?) -> Bool {
       },
       None => true,
     },
-    _ => !refined_at_top(walk, type_),
+    _ => !refined_at_top(walk, type_) || refines_own_record(walk, type_),
+  }
+}
+
+/// Whether a type is a record its own definition makes and refines by its `where` (`Array`): every value of the type holds that refinement (SPEC.md 8.3), so a value given for it is checked where it is made, not where it is passed.
+fn refines_own_record(walk: Walk, type_: Expression) -> Bool {
+  key := head_key(type_) or { return false }
+  match type_definition_of(index: walk.logic.index, key) {
+    Some(definition) => match definition.form {
+      TypeDefinition { value: value_, .. } => match value_.form {
+        Refinement { base, .. } => base.form is tree.RecordType { .. },
+        _ => false,
+      },
+      _ => false,
+    },
+    None => false,
   }
 }
 
@@ -6066,15 +6087,73 @@ fn checks_on_entry(walk: Walk, key: String) -> Bool {
     )
 }
 
+/// `value.as_index()` of a value of an `Integer` type parameter: a term of its own, with the fact `core.Integer.as_index_keeps` states, that it is the value's `to_int` when that is between 0 and the largest signed word, and in `usize`'s range.
+fn index_by_law(mut walk: Walk, mut frame: Frame, value: Int) -> Int? {
+  whole := if sort_at(walk, term: value) == IntegerSort {
+    value
+  } else {
+    applied(
+      mut walk,
+      callee: "core.Integer.to_int",
+      arguments: [value],
+      result: IntegerSort,
+    )?
+  }
+  index := applied(
+    mut walk,
+    callee: "core.Integer.as_index",
+    arguments: [value],
+    result: IntegerSort,
+  )?
+  zero := integer(terms: mut walk.logic.terms, value: 0)
+  largest := integer(terms: mut walk.logic.terms, value: 9223372036854775807)
+  above := apply(
+    terms: mut walk.logic.terms,
+    operator: smt_terms.LessEqual,
+    arguments: [zero, whole],
+  ) except { return None }
+  below := apply(
+    terms: mut walk.logic.terms,
+    operator: smt_terms.LessEqual,
+    arguments: [whole, largest],
+  ) except { return None }
+  same := apply(
+    terms: mut walk.logic.terms,
+    operator: smt_terms.Equal,
+    arguments: [index, whole],
+  ) except { return None }
+  inside := both(mut walk, left: above, right: below)
+  kept := apply(
+    terms: mut walk.logic.terms,
+    operator: smt_terms.Implies,
+    arguments: [inside, same],
+  ) except { return None }
+  stamp := frame.stamp
+  take_fact(
+    mut walk,
+    mut frame,
+    origin: EncodingAxiom { axiom: "as_index_keeps" },
+    stamp,
+    term: kept,
+  )
+  (range_origin, range_term, _) := range_claim(
+    mut walk,
+    kind: IntegerKind { width: 64, signed: 0 },
+    value: index,
+  )
+  take_fact(mut walk, mut frame, origin: range_origin, stamp, term: range_term)
+  index
+}
+
 /// Whether a call's target is `to_int` of core's `Integer`, through a bound: in the logic an integer of any type is its value (SPEC.md 8.3), so the call is its argument; for a value of a type parameter it is one function of the logic, the same for equal arguments.
-fn is_to_int(walk: Walk, target: Target) -> Bool {
+fn is_integer_method(walk: Walk, target: Target, name: String) -> Bool {
   match target {
     tree.Bound { method, .. } => match entry_of(
       index: walk.logic.index,
       key: method,
     ) {
       Some(ContractMethodEntry { implemented, name: method_name, .. }) => method_name
-        == "to_int"
+        == name
         && key_module(index: walk.logic.index, key: implemented).package
           == "core"
         && name_of(index: walk.logic.index, key: implemented) == "Integer",

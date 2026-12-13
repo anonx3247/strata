@@ -186,7 +186,8 @@ fn blank_array[T](count: s64 where 0 <= it < MEMORY_BOUND) -> [..]T {
 }
 
 /// An array of the elements of `array` in a buffer of its own.
-fn copied_array[T](array: [..]T) -> [..]T {
+fn copied_array[T](array: [..]T) -> [..]T
+  ensures it.length == array.length {
   made: [..]T = blank_array(count: array.length)
   mut at: s64 = 0
   while at < array.length
@@ -1051,37 +1052,51 @@ law fixed_length[T, n: usize](array: [n]T)
   holds array.length == word_of(n)
 
 /// The element at an index inside an array.
-fn element_at[T, size: usize?](array: [size]T, index: s64) -> T {
+fn element_at[T, size: usize?](array: [size]T, index: s64) -> T
+  requires 0 <= index < array.length {
   lent(packed_load(buffer: array.buffer, index: array.start + index))
 }
 
 /// Sets the element at an index inside an array: where it is when nothing else holds the array, and nothing else its buffer or the array is a view lent to a `mut` parameter; else in a copy.
-fn put_at[T, size: usize?](mut array: [size]T, index: s64, element: T) {
-  if !(runtime_counted_once(word_of(array))
-    && runtime_counted_once(word_of(array.buffer))) {
-    unshare(mut array)
+fn put_at[T, size: usize?](mut array: [size]T, index: s64, element: T)
+  requires 0 <= index < array.length {
+  if runtime_counted_once(word_of(array))
+    && runtime_counted_once(word_of(array.buffer)) {
+    stored(array, index, element)
+  } else {
+    put_unshared(mut array, index, element)
   }
+}
+
+/// `put_at`'s rare path, a function of its own so that `put_at` stays small enough to inline: the array is first made changeable where it is, by a copy in a buffer of its own unless one place holds it and its buffer (or the buffer is lent to a `mut` parameter).
+fn put_unshared[T, size: usize?](mut array: [size]T, index: s64, element: T)
+  requires 0 <= index < array.length {
+  if !(held_once(array)
+    && (held_once(array.buffer) || lent_out(buffer: array.buffer))) {
+    copy: [..]T = copied_array(
+      array: Array {
+        buffer: array.buffer,
+        start: array.start,
+        length: array.length,
+      },
+    )
+    array = Array {
+      buffer: copy.buffer,
+      start: copy.start,
+      length: copy.length,
+    }
+  }
+  stored(array, index, element)
+}
+
+/// Puts an element at an index inside an array changeable where it is, letting go of the one it replaces.
+fn stored[T, size: usize?](array: [size]T, index: s64, element: T)
+  requires 0 <= index < array.length {
   place := array.start + index
   before := packed_load(buffer: array.buffer, index: place)
   retain(element)
   packed_store(buffer: array.buffer, index: place, value: element)
   release(before)
-}
-
-/// Makes an array changeable where it is, by a copy in a buffer of its own unless one place holds it and its buffer (or the buffer is lent to a `mut` parameter): `put_at`'s rare path, a function of its own so that `put_at` stays small enough to inline.
-fn unshare[T, size: usize?](mut array: [size]T) {
-  if held_once(array)
-    && (held_once(array.buffer) || lent_out(buffer: array.buffer)) {
-    return
-  }
-  copy: [..]T = copied_array(
-    array: Array {
-      buffer: array.buffer,
-      start: array.start,
-      length: array.length,
-    },
-  )
-  array = Array { buffer: copy.buffer, start: copy.start, length: copy.length }
 }
 
 /// The elements of an array, in order, as a list.
