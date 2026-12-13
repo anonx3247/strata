@@ -1,5 +1,6 @@
-under the bump allocator: 790; it made blocks: true
+under the bump allocator: 790; live inside the block: 0
 live after the block: 0
 again: 1690, live 0
+a value with blocks leaves the block: ["word 0", "word 1", "word 2"], live 0
 on the task's heap: 790
 closed

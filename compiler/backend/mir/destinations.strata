@@ -302,6 +302,12 @@ fn reaching_of(routine: Routine, with_result: Bool) -> Reaching {
       }
     }
   }
+  reaching_closed(routine, start: reaching)
+}
+
+/// What reaches `start`'s values and slots in a routine: the fixed point of `reached_through`.
+fn reaching_closed(routine: Routine, start: Reaching) -> Reaching {
+  mut reaching := start
   mut changed := true
   while changed {
     changed = false
@@ -314,6 +320,25 @@ fn reaching_of(routine: Routine, with_result: Bool) -> Reaching {
     }
   }
   reaching
+}
+
+/// The values of a routine that reach one of `roots`, by `reaching_closed`.
+pub fn values_reaching(
+  routine: Routine,
+  roots: []ValueIndex,
+) -> Set[ValueIndex] {
+  mut start := Reaching { values: index_set(), slots: index_set() }
+  for root in roots {
+    mut start.values.insert(root)
+  }
+  closed := reaching_closed(routine, start)
+  mut found: Set[ValueIndex] = Set {}
+  for value in 0..routine.values {
+    if closed.values.contains(ValueIndex(value)) {
+      mut found.insert(ValueIndex(value))
+    }
+  }
+  found
 }
 
 /// Adds what an instruction's own reaching makes reach; whether anything was added.

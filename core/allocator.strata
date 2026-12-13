@@ -1,14 +1,24 @@
 //! Allocators as values (IDEAS.md "Allocators as values"): where blocks are made, and how they are counted.
 
-use runtime.{runtime_panic, word_of, value_of, runtime_load, runtime_store}
+use runtime.{
+  runtime_panic,
+  word_of,
+  value_of,
+  runtime_load,
+  runtime_store,
+  runtime_free_last,
+  runtime_drop,
+}
 use pages.{
+  is_foreign,
+  foreign_raw,
+  strata_free,
   foreign_words,
   block_words,
   pool_linked,
   HEAP_FAMILY,
   foreign_block,
   HEAP_UNDER,
-  HEAP_UNDER_MADE,
   heap_start,
   heap_end,
   heap_live_blocks,
@@ -100,33 +110,53 @@ pub fn allocator_entered[A: Allocator](allocator: A) -> s64 {
   before
 }
 
-/// The last block made under the running allocator before `allocator_entered`'s, made none: the chain the block's own blocks are linked on starts empty.
-pub fn allocator_made_started() -> s64 {
-  heap := running_heap()
-  before := runtime_load(address: heap, offset: HEAP_UNDER_MADE)
-  _ := runtime_store(address: heap, offset: HEAP_UNDER_MADE, value: 0)
-  before
+/// Ends `allocator { body }`: the allocator from before `allocator_entered` is the running one again. A block of one with no heap of its own still held is the allocator's to account for, which its `close` checks (SPEC.md 10.3).
+pub fn allocator_left(before: s64) -> s64 {
+  runtime_store(address: running_heap(), offset: HEAP_UNDER, value: before)
 }
 
-/// Ends `allocator { body }` for an allocator of type `A` with no heap of its own: each block made under it is given back by its `free`, since none outlives the block (SPEC.md 10.3), and the allocator and chain from before `allocator_entered` are the running ones again.
-pub fn allocator_left[A: Allocator](before, before_made: s64) -> s64 {
-  heap := running_heap()
-  mut allocator: A = value_of(runtime_load(address: heap, offset: HEAP_UNDER))
-  mut made := runtime_load(address: heap, offset: HEAP_UNDER_MADE)
-  while made > 16 {
-    next := runtime_load(address: made, offset: 0)
-    mut allocator.free(block: made)
-    made = next
+/// Gives back a block nothing holds, under an allocator of type `A` with no heap of its own: by `A`'s `free` when `A` made it, else as `strata_free`.
+pub fn free_under[A: Allocator](block: s64 where it > 16) -> s64 {
+  if !is_foreign(block) {
+    return strata_free(block)
   }
-  _ := runtime_store(address: heap, offset: HEAP_UNDER_MADE, value: before_made)
-  runtime_store(address: heap, offset: HEAP_UNDER, value: before)
-}
-
-/// A block of `words` words from the running allocator of type `A` (`allocator_entered`): what an allocation under `allocator { body }` calls, with `A` known where it is compiled, so the call of `A`'s `allocate` is direct.
-pub fn allocate_under[A: Allocator](words: s64 where it >= 0) -> s64 {
   mut allocator: A = value_of(
     runtime_load(address: running_heap(), offset: HEAP_UNDER),
   )
+  mut allocator.free(block: foreign_raw(block))
+  0
+}
+
+/// One place fewer holds `value`, a block holding no counted word, under an allocator of type `A` with no heap of its own: `free_under` when none is left.
+pub fn drop_under[A: Allocator](value: s64 where it > 16) -> s64 {
+  if runtime_load(address: value - 8, offset: 0) >> 32 != 1
+    || !is_foreign(block: value) {
+    return runtime_drop(value)
+  }
+  mut allocator: A = value_of(
+    runtime_load(address: running_heap(), offset: HEAP_UNDER),
+  )
+  mut allocator.free(block: foreign_raw(block: value))
+  0
+}
+
+/// `free_under`, for a release routine done with `block`: then the blocks put aside are released, as `strata_free_last` does.
+pub fn free_last_under[A: Allocator](block: s64 where it > 16) -> s64 {
+  if !is_foreign(block) {
+    return runtime_free_last(block)
+  }
+  mut allocator: A = value_of(
+    runtime_load(address: running_heap(), offset: HEAP_UNDER),
+  )
+  mut allocator.free(block: foreign_raw(block))
+  runtime_free_last(0)
+}
+
+/// A block of `words` words from `allocator`, of a type `A` with no heap of its own: what an allocation under `allocator { body }` calls, with `A` known where it is compiled, so the call of `A`'s `allocate` is direct.
+pub fn allocate_under[A: Allocator](
+  mut allocator: A,
+  words: s64 where it >= 0,
+) -> s64 {
   raw := mut allocator.allocate(words: foreign_words(words))
   foreign_block(raw, words)
 }
@@ -134,18 +164,6 @@ pub fn allocate_under[A: Allocator](words: s64 where it >= 0) -> s64 {
 /// The address of the running heap's word that holds the running allocator (`allocator_entered`): an allocation under an allocator with a heap of its own calls its type's `allocate` directly, with this as its `mut self`.
 pub fn under_slot() -> s64 {
   running_heap() + HEAP_UNDER * 8
-}
-
-/// A copy of `block`'s words, made by the running allocator of type `A` with no heap of its own.
-pub fn copy_under[A: Allocator](block: s64 where it > 16) -> s64 {
-  words := block_words(block)
-  mut allocator: A = value_of(
-    runtime_load(address: running_heap(), offset: HEAP_UNDER),
-  )
-  raw := mut allocator.allocate(words: foreign_words(words))
-  copy := foreign_block(raw, words)
-  words_copied(from: block, to: copy, words)
-  copy
 }
 
 /// The words of a block, past its header: what a copy of it under an allocator with a heap of its own asks the allocator's `allocate` for.

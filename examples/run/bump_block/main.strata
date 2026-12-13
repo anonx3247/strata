@@ -79,13 +79,17 @@ fn main(cap console: Console) {
     (joined_length(count: 100), b.live())
   }
   console.print(
-    f"under the bump allocator: {first}; it made blocks: {made > 0}",
+    f"under the bump allocator: {first}; live inside the block: {made}",
   )
   console.print(f"live after the block: {b.live()}")
   second: s64 = b {
     joined_length(count: 200)
   }
   console.print(f"again: {second}, live {b.live()}")
+  words := b {
+    [f"word {index}" for index in 0..3]
+  }
+  console.print(f"a value with blocks leaves the block: {words}, live {b.live()}")
   console.print(f"on the task's heap: {joined_length(count: 100)}")
   mut b.close()
   console.print("closed")

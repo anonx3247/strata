@@ -641,8 +641,8 @@ word strata_release_last(word value, word routine) {
 // Frees the block a release routine is done with, then releases the blocks put aside when no routine is under way.
 word strata_free_last(word value) {
   Heap *heap = now()->heap;
-  // into the running heap: a `Mutex`'s while its lock is held, else `heap`'s
-  strata_free(value);
+  // into the running heap: a `Mutex`'s while its lock is held, else `heap`'s; 0: freed already
+  if (value) strata_free(value);
   if (--heap->release_depth > 0 || heap->releasing_aside) return 0;
   heap->releasing_aside = 1;
   while (heap->aside_count > 0) {
@@ -664,7 +664,8 @@ word strata_drop_closure(word value) {
   if (!strata_release_last(value, (word)strata_drop_closure)) return 0;
   word (*release)(word) = (word (*)(word))((word *)value)[2];
   if (release) release(value);
-  return strata_free_last(value);
+  // a block an allocator with no heap of its own made (header bit 28) stays on its chain, for the allocator's block to give back
+  return strata_free_last(((word *)value)[-1] & ((word)1 << 28) ? 0 : value);
 }
 
 // One place fewer holds a value, by its type's release routine (0: a plain type, nothing to do): what compiled code does at a `Drop`.
