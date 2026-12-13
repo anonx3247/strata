@@ -1142,6 +1142,16 @@ pub fn reads_value(_operation: Operation, value: ValueIndex) -> Bool {
 law reads_value_is_values_read(operation: Operation, value: ValueIndex)
   holds reads_value(operation, value) == values_read(operation).contains(value)
 
+/// Whether `replace` replaces one of `values`.
+fn any_moved(values: []ValueIndex, replace: []ValueIndex) -> Bool {
+  for value in values {
+    if moved(value, replace) {
+      return true
+    }
+  }
+  false
+}
+
 /// Whether `replace` replaces `value`.
 pub fn moved(value: ValueIndex, replace: []ValueIndex) -> Bool {
   replaced(value, replace) != value
@@ -1155,7 +1165,7 @@ pub fn reads_replaced(_operation: Operation, replace: []ValueIndex) -> Bool {
     Overflows { left, right, .. } => moved(value: left, replace) || moved(value: right, replace),
     Extend { value: read, .. } => moved(value: read, replace),
     Truncate(read) => moved(value: read, replace),
-    Assemble(values) => values.any(item -> moved(value: item, replace)),
+    Assemble(values) => any_moved(values, replace),
     ExtractWord { aggregate, .. } => moved(value: aggregate, replace),
     InsertWord { aggregate, value: read, .. } => moved(value: aggregate, replace)
       || moved(value: read, replace),
@@ -1172,9 +1182,9 @@ pub fn reads_replaced(_operation: Operation, replace: []ValueIndex) -> Bool {
     Take(read) => moved(value: read, replace),
     Move(read) => moved(value: read, replace),
     Unique { value: read, .. } => moved(value: read, replace),
-    CallNamed { arguments, .. } => arguments.any(item -> moved(value: item, replace)),
+    CallNamed { arguments, .. } => any_moved(values: arguments, replace),
     CallAddress { address, arguments } => moved(value: address, replace)
-      || arguments.any(item -> moved(value: item, replace)),
+      || any_moved(values: arguments, replace),
     Dup(read) => moved(value: read, replace),
     TakeOut { value: read, block, .. } => moved(value: read, replace) || moved(value: block, replace),
     Drop { value: read, .. } => moved(value: read, replace),
