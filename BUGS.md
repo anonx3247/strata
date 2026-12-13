@@ -4,6 +4,9 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 ## Backend
 
+- [ ] **a `spawn` in a comprehension whose call uses the comprehension's variable does not build.** `fn one(n: s64) -> s64 { n }` / `fn main() { scope { _ := [spawn one(n: task) for task in 0..4] } }` fails `strata build` with "internal: `main` was given 19 node indices and has 21 nodes". `spawn one(n: 1)` in the same comprehension builds, and so does `[spawn one(n: 0), spawn one(n: 1)]`.
+  Where: compiler lowering (the node count of a `spawn` inside a comprehension's lambda that reads the lambda's parameter). Source: mutex-heap-measure PR (#1359). Confidence: sure (reproduced with the shared seed on origin/main, 2026-12-13).
+
 - [ ] **changing a list two fields down copies the whole list.** With `type Table = { block: usize, stamps: []usize }` and `type Outer = { name: usize, table: Table, flat: []usize }`, `fn f(mut outer: Outer, at: usize) { mut outer.table.stamps.put(index: at, item: 1) }` copies `stamps` on each call: 400 thousand puts on a 20 thousand item list take 85 G instructions, against 77 M for `mut outer.flat.put(…)` one field down. Every `mut` method on a list or dict inside a record inside a record (or a `mut` parameter's record field's record) is quadratic.
   Where: compiler lowering of a nested `mut` place (the inner record is taken out, so the list is held twice when `put` checks `held_once`). Source: big-structures (count `Rewrite`). Confidence: sure (timed on main at f6c75116).
 
