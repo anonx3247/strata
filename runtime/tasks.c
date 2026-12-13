@@ -1745,9 +1745,9 @@ static int heap_compacted(Heap *heap, word value, word copy, Message *message) {
 }
 
 // Whether a task's heap is worth compacting before it is given away with its value: the words of its pages are
-// more than half as many again as the live ones, and the free blocks among them would stay with the awaiter's heap.
+// more than eight times the live ones, and the free blocks among them would stay with the awaiter's heap.
 static int heap_worth_compacting(Heap *heap) {
-  return 2 * TALLY(heap, PAGE_WORDS_HELD) > 3 * TALLY(heap, LIVE_WORDS);
+  return TALLY(heap, PAGE_WORDS_HELD) > 8 * TALLY(heap, LIVE_WORDS);
 }
 
 // The value a task ends with, as the message its awaiter takes, the task holding it no more: the task's heap itself
