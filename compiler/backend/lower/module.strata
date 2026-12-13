@@ -7487,8 +7487,20 @@ fn lower_form(
     Race { arms } => lower_race(mut l, mut f, arms),
     Allocated { allocator, body } => {
       given := lower_expression(mut l, mut f, expression: allocator)
-      subject := concrete(l, type_: allocator.type_)
-      lowered_under(mut l, mut f, given, subject, body)
+      named := concrete(l, type_: allocator.type_)
+      subject := match named.form {
+        FunctionType { parameters, result } => if parameters.len() == 0 {
+          concrete(l, type_: result)
+        } else {
+          named
+        },
+        _ => named,
+      }
+      if counts_atomically(l, subject) {
+        lowered_atomically(mut l, mut f, body)
+      } else {
+        lowered_under(mut l, mut f, given, subject, body)
+      }
     },
     Arena { inputs, size: limit_given, body } => {
       size_slot := match limit_given {
@@ -12052,6 +12064,34 @@ fn owns_heap(l: Lowering, subject: Expression) -> Bool {
     Some(key) => has_impl(l, implemented: key, subject),
     None => false,
   }
+}
+
+/// Whether an allocator's block gives its value counted atomically (`AtomicHeap`, SPEC.md 10.5): `arc`.
+fn counts_atomically(l: Lowering, subject: Expression) -> Bool {
+  match core_key(index: l.index, module: "allocator", name: "AtomicHeap") {
+    Some(key) => has_impl(l, implemented: key, subject),
+    None => false,
+  }
+}
+
+/// `arc { body }` (SPEC.md 10.5): the body run in the task's heap, then its value copied once into the `arc` heap by `arc_sealed`, counted atomically.
+fn lowered_atomically(
+  mut l: Lowering,
+  mut f: Frame,
+  body: Expression,
+) -> ValueIndex {
+  value := lower_expression(mut l, mut f, expression: body)
+  sealed_type := concrete(l, type_: body.type_)
+  sealed := core_routine(
+    mut l,
+    module: "memory",
+    name: "arc_sealed",
+    arguments: [sealed_type],
+  )
+  word(
+    b: mut f.builder,
+    operation: CallNamed { function: sealed, arguments: [value] },
+  )
 }
 
 /// `allocator { body }` (SPEC.md 10.3): the allocator made the running one, and the body between the markers `allocations_under` (backend.mir.under) changes into allocations by the type's `allocate_counted_under` (a heap of its own) or `allocate_under` (none).

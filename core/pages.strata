@@ -192,6 +192,9 @@ let REGION_POOLED: s64 = 2
 /// What to watch for: `POISON_FREED` or 0.
 let REGION_FLAGS: s64 = 3
 
+/// The table of `arc`'s heaps, one for each thread (`thread_heap`), 0 before the first.
+let REGION_ARC_HEAPS: s64 = 25
+
 /// The cell heap (`cell_allocate`), 0 before the first cell, and its lock: 1 while a task allocates in it.
 let REGION_CELLS: s64 = 4
 
@@ -1275,6 +1278,76 @@ pub fn site_heaps(site: s64 where it >= 1) -> s64 {
 
 /// The threads a site's table holds a heap for.
 pub let SITE_THREADS: s64 = 256
+
+extern c fn pthread_self() -> s64
+
+/// The heap of a table of heaps, one for each thread, for the running thread, made the first time with `counting`: `site_heaps`' and `arc_heap`'s. Only one thread allocates in each, with no lock, since nothing here polls; a block of it freed by another thread goes on its page's list of blocks freed by others.
+pub fn thread_heap(table, counting: s64) -> s64 {
+  thread := pthread_self()
+  mut at := thread / 8 % SITE_THREADS
+  if at < 0 {
+    at = 0 - at
+  }
+  mut tried: s64 = 0
+  while tried < SITE_THREADS {
+    owner := runtime_atomic_load(address: table, offset: at * 2)
+    if owner == thread {
+      return get(address: table, offset: at * 2 + 1)
+    }
+    if owner == 0
+      && runtime_atomic_compare_exchange(
+        address: table,
+        offset: at * 2,
+        expected: 0,
+        replacement: thread,
+      )
+        == 0 {
+      heap := heap_start(near: running_heap(), outer: 0)
+      put(address: heap, offset: HEAP_COUNTING, value: counting)
+      put(address: table, offset: at * 2 + 1, value: heap)
+      return heap
+    }
+    at = (at + 1) % SITE_THREADS
+    tried += 1
+  }
+  _ := runtime_panic(word_of("more threads than a table of heaps holds"))
+  0
+}
+
+/// The running thread's heap of `arc` (SPEC.md 10.5): its blocks are counted atomically, by any thread, and freed from any.
+pub fn arc_heap() -> s64 {
+  near := running_heap()
+  if near == 0 {
+    _ := runtime_panic(word_of("an `arc` block with no heap"))
+  }
+  region := get(address: near, offset: HEAP_REGION)
+  mut table := runtime_atomic_load(address: region, offset: REGION_ARC_HEAPS)
+  if table == 0 {
+    while runtime_atomic_compare_exchange(
+      address: region,
+      offset: REGION_CELLS_LOCK,
+      expected: 0,
+      replacement: 1,
+    )
+      != 0 {}
+    table = get(address: region, offset: REGION_ARC_HEAPS)
+    if table == 0 {
+      table = run_take(region, pages: 1)
+      zero_words(address: table, count: SITE_THREADS * 2)
+      _ := runtime_atomic_exchange(
+        address: region,
+        offset: REGION_ARC_HEAPS,
+        value: table,
+      )
+    }
+    _ := runtime_atomic_exchange(
+      address: region,
+      offset: REGION_CELLS_LOCK,
+      value: 0,
+    )
+  }
+  thread_heap(table, counting: COUNTED_ATOMIC)
+}
 
 /// The heap the running code allocates in: its task's, an arena's, or a `Mutex`'s while it holds the lock.
 pub fn allocation_heap() -> s64 {

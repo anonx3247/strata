@@ -28,6 +28,7 @@ use pages.{
   HEAP_DEPTH,
   HEAP_COUNTING,
   COUNTED_PLAIN,
+  arc_heap,
 }
 
 /// How an allocator's blocks are counted: each page keeps its allocator's choice, and a count operation does what it says.
@@ -97,6 +98,48 @@ impl OwnHeap for Pool
 
 /// An allocator whose `allocate` gives counted blocks of a heap of its own, freed into it through their page wherever their last holder lets go (SPEC.md 10.3). An allocator without one gives raw memory: its blocks are never counted, and are given back by its `free` when the block they were made in ends.
 pub contract OwnHeap {}
+
+/// An allocator whose block gives its value counted atomically, in the running thread's heap of `arc` (SPEC.md 10.5): the block's value is copied there once at its end (`arc_sealed`), and from then on any number of tasks capture, send and receive it with no copy, and the last release frees it from any thread.
+pub contract AtomicHeap {}
+
+/// The global atomically counted allocator (SPEC.md 10.5): `arc { body }` builds a value any task may hold.
+pub type Arc = { heap: s64 }
+
+/// The `Arc`: `arc { body }`.
+pub fn arc() -> Arc {
+  Arc { heap: 0 }
+}
+
+impl Allocator for Arc {
+  fn counting(self) -> Counting {
+    Atomic
+  }
+  fn allocate(mut self, words: s64 where it >= 0) -> s64 where it != 0 {
+    block := allocate_in(heap: arc_heap(), words, packed: false)
+    _ := runtime_store(
+      address: block - 8,
+      offset: 0,
+      value: runtime_load(address: block - 8, offset: 0) & 4294967295
+        | ARC_ONE_COUNT,
+    )
+    block
+  }
+  fn free(mut self, block: s64 where it > 16) {
+    free_from(running: running_heap(), block)
+  }
+  fn live(self) -> s64 where it >= 0 {
+    0
+  }
+  fn close(mut self)
+    requires self.live() == 0 {}
+}
+
+impl OwnHeap for Arc
+
+impl AtomicHeap for Arc
+
+/// The header's high half of an atomically counted block held once: the C runtime's `ARC_ZERO + 1`, shifted up 32 bits.
+let ARC_ONE_COUNT: s64 = -9223372032559808512
 
 /// Makes `allocator` the one the running code allocates with (`allocator { body }`, SPEC.md 10.3), and gives the word of the one it was, 0 for none.
 pub fn allocator_entered[A: Allocator](allocator: A) -> s64 {

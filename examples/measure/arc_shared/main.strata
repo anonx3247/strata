@@ -1,0 +1,67 @@
+//! What sharing one large value with four tasks costs (SPEC.md 10.4, 10.5): sent to each on a channel as it is (a copy each), frozen and captured, or built in `arc` and sent (no copy). Run under `/usr/bin/time -l` for instructions and peak RSS, and with `strata run --copies` for the bytes copied.
+
+use std.io.Console
+use std.process.Process
+use core.allocator.arc
+
+/// `count` words, the index of each in it.
+fn words(count: usize) -> []String {
+  [f"word {index}" for index in 0..count]
+}
+
+/// The bytes of every word.
+fn bytes_of(words: []String) -> usize {
+  mut total: usize = 0
+  for word in words {
+    total += word.byte_len()
+  }
+  total
+}
+
+/// The bytes of the words received.
+fn received(words: Receiver[[]String]) -> usize {
+  bytes_of(words: words.recv() or [])
+}
+
+/// Sends `value` to four tasks, each on a channel of its own, and gives the sum of what they read.
+fn sent_to_four(value: []String) -> usize {
+  scope {
+    mut tasks: []Task[usize] = []
+    for _ in 0..4 {
+      (sender, receiver) := channel()
+      mut tasks.push(spawn received(words: receiver))
+      sender.send(value) except {}
+      sender.close()
+    }
+    mut total: usize = 0
+    for task in tasks {
+      total += await task
+    }
+    total
+  }
+}
+
+fn main(cap console: Console, cap process: Process) {
+  what := process.arguments()[0]
+  count: usize = 1000000
+  total: usize = if what == "copy" {
+    sent_to_four(value: words(count))
+  } else if what == "arc" {
+    sent_to_four(value: arc {
+      words(count)
+    })
+  } else {
+    built := words(count)
+    frozen (built) {
+      scope {
+        tasks: []Task[usize] = [(spawn bytes_of(words: built)) for _ in 0..4]
+        mut sum: usize = 0
+        for task in tasks {
+          sum += await task
+        }
+        sum
+      }
+    }
+  }
+  console.print(f"{what}: {total} bytes read")
+}

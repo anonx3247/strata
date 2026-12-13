@@ -10635,7 +10635,7 @@ fn refused_under(state: State, counted: Bool, declared: Type) -> String? {
   }
 }
 
-/// `allocator { body }` (SPEC.md 10.3): the body run with each allocation made by the allocator's `allocate`. The body can't wait on another task nor jump out, nor open another allocator's block, and doesn't run inside an arena; under an allocator with no heap of its own it is sealed as an arena and gives a value that holds no block.
+/// `allocator { body }` (SPEC.md 10.3), where `allocator` may name a function of no parameters giving an `AtomicHeap` one (`arc`): the body run with each allocation made by the allocator's `allocate`. The body can't wait on another task nor jump out, nor open another allocator's block, and doesn't run inside an arena; under an allocator with no heap of its own it is sealed as an arena and gives a value that holds no block.
 fn allocator_block(
   mut state: State,
   position: usize,
@@ -10650,9 +10650,22 @@ fn allocator_block(
     )
   }
   given := infer(mut state, written: allocator, expected: None)
+  allocator_type := match top(state, declared: given.type_) {
+    TypeFunction { parameters, result } => if parameters.len() == 0
+      && implements(
+        state,
+        declared: top(state, declared: result),
+        contract_: state.core.atomic_heap,
+      ) {
+      result
+    } else {
+      given.type_
+    },
+    _ => given.type_,
+  }
   if !implements(
     state,
-    declared: top(state, declared: given.type_),
+    declared: top(state, declared: allocator_type),
     contract_: state.core.allocator_close.contract_,
   ) {
     message_ := f"a block runs under an allocator, a value whose type implements `Allocator`, and `{show(state, declared: given.type_)}` doesn't (SPEC.md 10.3)"
@@ -10660,7 +10673,7 @@ fn allocator_block(
   }
   own_heap := implements(
     state,
-    declared: top(state, declared: given.type_),
+    declared: top(state, declared: allocator_type),
     contract_: state.core.own_heap,
   )
   saved_loops := state.loops

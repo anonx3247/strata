@@ -94,6 +94,7 @@ pub type CoreKeys = {
   pub resource_close: OperatorMethod, // `Resource.close`: what a value with a duty is closed by
   pub allocator_close: OperatorMethod, // `Allocator.close`: an allocator carries the duty to close it too (SPEC.md 10.3)
   pub own_heap: Id, // `OwnHeap`: an allocator whose block switches the running heap; one without is called for each block (SPEC.md 10.3)
+  pub atomic_heap: Id, // `AtomicHeap`: an allocator whose block gives its value counted atomically, named by a function of no parameters (`arc`, SPEC.md 10.5)
   pub owned: Id, // `Owned`: a value moved, never copied
   /// `Ref` and `Weak` (SPEC.md 10.6): handles with identity, with no `==` or hash, that don't cross tasks.
   pub reference: Id,
@@ -273,6 +274,12 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
     world: _world,
     module: "allocator",
     name: "OwnHeap",
+    mut missing,
+  )
+  atomic_heap := lookup(
+    world: _world,
+    module: "allocator",
+    name: "AtomicHeap",
     mut missing,
   )
   owned := lookup(world: _world, module: "memory", name: "Owned", mut missing)
@@ -604,6 +611,7 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
     resource_close,
     allocator_close,
     own_heap,
+    atomic_heap,
     owned,
     reference,
     mutex,
