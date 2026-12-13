@@ -102,8 +102,8 @@
 //   - A task gives its heap back (`heap_end`) before it is marked done under the run's lock (`task_end`).
 //   - A task's value is copied at its end, unless the value is all its heap holds (`heap_is_value`): then the
 //     heap's memory is the message (`heap_handed`), with no copy, and the awaiter's heap takes it in (`handed_join`).
-//     A heap whose pages are mostly free is compacted instead: the value is copied into fresh pages as it is
-//     surveyed (`heap_compacted`), and the heap's memory goes back at the task's end.
+//     First its pages with no live block go to the pool and the system pages with no live block in the
+//     others go back to the system (`heap_trim` in core.pages).
 //   - A helper thread marks its call done and unparks the task under the task's carrier's lock.
 // ---------------------------------------------------------------------------
 
@@ -1699,66 +1699,14 @@ static void handed_free(Handed *handed) {
 
 static Message message_of(word value, word copy, const char *what);
 
-// Whether `value` is all `heap` holds, as `heap_is_value` says, found by copying it with its type's routine `copy`
-// into a fresh heap of pages, with no free slot between its blocks: then the copy is the message, its pages given away
-// as a heap's are, and the heap holds nothing live from here (its pages go back to the pool when it ends). Else the heap is as it was.
-static int heap_compacted(Heap *heap, word value, word copy, Message *message) {
-  if (heap->aside_count || heap->depth != 0) return 0;
-  Now *n = now();
-  Handed *handed = calloc(1, sizeof *handed);
-  if (!handed) out_of_memory();
-  word pages = strata_heap_start(heap->pages, 0);
-  n->compact_to = handed;
-  n->compact_pages = pages;
-  n->survey_failed = 0;
-  n->survey_blocks = n->survey_words = 0;
-  n->survey_shared_count = 0;
-  word root = ((word (*)(word))copy)(value);
-  n->compact_to = NULL;
-  n->compact_pages = 0;
-  if (n->survey_failed || n->survey_blocks != (size_t)TALLY(heap, LIVE_BLOCKS) || n->survey_words != (size_t)TALLY(heap, LIVE_WORDS)) {
-    for (size_t at = 0; at < n->survey_blocks; at++) {
-      word *block = (word *)n->survey_reached[2 * at];
-      block[-1] = n->survey_reached[2 * at + 1];
-    }
-    handed_free(handed);
-    strata_heap_end(pages);
-    return 0;
-  }
-  if (n->survey_shared_count) {
-    handed->shared = malloc(n->survey_shared_count * sizeof *handed->shared);
-    if (!handed->shared) out_of_memory();
-    memcpy(handed->shared, n->survey_shared, n->survey_shared_count * sizeof *handed->shared);
-    handed->shared_count = n->survey_shared_count;
-  }
-  *message = (Message){0};
-  message->root = root;
-  message->handed = handed;
-  message->pages = pages;
-  message->blocks = (size_t)TALLY(heap, LIVE_BLOCKS);
-  message->words = (size_t)TALLY(heap, LIVE_WORDS);
-  TALLY(heap, LIVE_BLOCKS) = TALLY(heap, LIVE_WORDS) = 0;
-  return 1;
-}
-
-// Whether a task's heap is worth compacting before it is given away with its value: the words of its pages are
-// more than eight times the live ones, and the free blocks among them would stay with the awaiter's heap.
-static int heap_worth_compacting(Heap *heap) {
-  return TALLY(heap, PAGE_WORDS_HELD) > 8 * (TALLY(heap, LIVE_WORDS) + TALLY(heap, LIVE_BLOCKS));
-}
-
 // The value a task ends with, as the message its awaiter takes, the task holding it no more: the task's heap itself
-// when the value is all the heap holds (compacted first when the heap is mostly free blocks), else a copy.
+// when the value is all the heap holds, else a copy.
 static Message task_value_message(Task *me, word value) {
   Now *n = now();
   int movable = me->result_copy && n->heap == me->heap && !listing_leaks;
-  if (movable && !poisoning && heap_worth_compacting(me->heap)) {
-    Message message;
-    if (heap_compacted(me->heap, value, me->result_copy, &message)) {
-      if (copies_on) copy_note("the end of a task", me->result_copy, message.words * 8, 0);
-      return message;
-    }
-  } else if (movable && heap_is_value(me->heap, value, me->result_copy)) {
+  if (movable && heap_is_value(me->heap, value, me->result_copy)) {
+    // no taker: the heap trimmed (`heap_trim`)
+    strata_heap_adopt(0, me->heap->pages);
     Message message = {0};
     message.root = value;
     message.handed = heap_handed(me->heap, &message);

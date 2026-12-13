@@ -124,7 +124,7 @@ typedef struct {
   size_t survey_blocks, survey_words;
   word *survey_reached;  // the blocks the survey went into, marked `SURVEYED` until it ends
   size_t survey_reached_room;
-  // a copy of a value that is all its heap holds into fresh pages (`heap_compacted`, tasks.c), which surveys it as it
+  // a copy of a value that is all its heap holds into fresh pages (`compact_step`, tasks.c), which surveys it as it
   // goes: each block it went into is marked `SURVEYED`, its count word the address of its copy, and its count kept
   // in `survey_reached` beside it, to put back when the copy is given up
   struct Handed *compact_to;
