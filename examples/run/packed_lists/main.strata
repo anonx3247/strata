@@ -1,6 +1,8 @@
 //! Lists of small machine integers, held at their own size: pushes, literals, copies, slices, equality, and bytes to text and back.
 
 use std.io.Console
+use core.collections.bytes_word
+use core.text.append_text
 
 fn signed_bytes() -> []s8 {
   mut made: []s8 = []
@@ -45,4 +47,16 @@ fn main(cap console: Console) {
   console.print(f"{seen.len()} {[b for b in kept where b > 25].len()}")
   popped := mut bytes.pop()
   console.print(f"{popped} {bytes.len()} {bytes.reversed().get(0)}")
+  mut joined: []u8 = [9]
+  mut joined.append(text.bytes())
+  again := joined
+  mut joined.append(again)
+  console.print(
+    f"{joined.len()} {joined[1]} {joined[15]} {bytes_word(bytes: joined, offset: 1)}",
+  )
+  append_text(bytes: mut joined, text: "!")
+  console.print(f"{joined.len()} {joined[30]}")
+  mut names := ["a"]
+  mut names.append(["b", "c"])
+  console.print(f"{names + names}")
 }

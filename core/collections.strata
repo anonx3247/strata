@@ -195,6 +195,37 @@ pub fn store_list_bytes(_bytes: []u8, address: s64 where it != 0) {
   )
 }
 
+/// Adds the `count` bytes at `address` at the end of a list, in one copy.
+pub fn append_bytes_at(
+  mut bytes: []u8,
+  address: s64 where it != 0,
+  count: s64 where 0 <= it < MEMORY_BOUND,
+)
+  ensures bytes.len() == old bytes.len() + value_of(count) {
+  if count == 0 {
+    return
+  }
+  start := bytes.length
+  mut bytes.make_room(total: start + count)
+  _ := runtime_copy_bytes(
+    to: word_of(bytes.buffer) + HEADER_WORDS * 8 + start,
+    from: address,
+    count,
+  )
+  mut bytes.set_length(start + count)
+}
+
+/// The eight bytes of a list from `offset` on as one word, the first the lowest: a list holds its bytes one after another (`item_size`).
+pub fn bytes_word(bytes: []u8, offset: usize) -> u64
+  requires offset + 8 <= bytes.len() {
+  value_of(
+    runtime_load(
+      address: word_of(bytes.buffer) + HEADER_WORDS * 8 + word_of(offset),
+      offset: 0,
+    ),
+  )
+}
+
 /// The dict of no entries.
 pub fn empty_dict[K, V]() -> Dict[K, V] {
   DictOf {
@@ -402,6 +433,61 @@ impl[T] []T {
       value: count + 1,
     )
     self.length = count + 1
+  }
+  /// Adds the items of `_items` at the end, in order: their bytes moved in one copy.
+  pub fn append(mut self, _items: []T)
+    ensures self.len() == old self.len() + _items.len() {
+    added := _items.length
+    if added == 0 {
+      return
+    }
+    count := self.length
+    mut self.make_room(total: count + added)
+    size := item_size(self.buffer)
+    _ := runtime_copy_bytes(
+      to: word_of(self.buffer) + HEADER_WORDS * 8 + count * size,
+      from: word_of(_items.buffer) + HEADER_WORDS * 8,
+      count: added * size,
+    )
+    mut at: s64 = 0
+    while at < added
+      invariant at >= 0 {
+      retain_item(_items, item: item_load(buffer: _items.buffer, index: at))
+      at += 1
+    }
+    mut self.set_length(count + added)
+  }
+  /// Makes the list's buffer its own, written up to the list's end, with room for `total` items: grown or copied when it is not.
+  fn make_room(
+    mut self,
+    total: s64 where it >= 0 && it <= 4611686018427387903,
+  ) {
+    count := self.length
+    if count == 0
+      || !owned_here(word_of(self.buffer))
+      || runtime_load(address: word_of(self.buffer), offset: 0) != count
+      || runtime_load(address: word_of(self.buffer), offset: 1) < total {
+      room: s64 = if total < 8 {
+        8
+      } else if total < count * 2 {
+        count * 2
+      } else {
+        total
+      }
+      if count > 0
+        && held_once(self)
+        && held_once(self.buffer)
+        && runtime_load(address: word_of(self.buffer), offset: 0) == count {
+        self = grown(list: self, count, room)
+      } else {
+        self = copied(list: self, count, room)
+      }
+    }
+  }
+  /// Sets the length of a list whose buffer `make_room` made its own, to items written there.
+  fn set_length(mut self, _total: s64) {
+    _ := runtime_store(address: word_of(self.buffer), offset: 0, value: _total)
+    self.length = _total
   }
   /// Takes the last item off, if there is one.
   pub fn pop(mut self) -> T? {
