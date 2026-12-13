@@ -789,6 +789,21 @@ extern c "LLVMBuildSelect" fn llvm_build_select(
   name: CString,
 ) -> Ptr
 
+/// The vector type of `count` lanes of `element`.
+extern c "LLVMVectorType" fn llvm_vector_type(element: Ptr, count: u32) -> Ptr
+
+/// The lane `index` of `vector`.
+extern c "LLVMBuildExtractElement" fn llvm_build_extract_element(
+  builder, vector, index: Ptr,
+  name: CString,
+) -> Ptr
+
+/// `vector` with `element` in the lane `index`.
+extern c "LLVMBuildInsertElement" fn llvm_build_insert_element(
+  builder, vector, element, index: Ptr,
+  name: CString,
+) -> Ptr
+
 extern c "LLVMBuildExtractValue" fn llvm_build_extract_value(
   argument_0, agg_val: Ptr,
   index: u32,
@@ -1362,6 +1377,60 @@ pub fn insert_value(
   }
 }
 
+/// `<count x element>`.
+pub fn vector_type(element: LlvmType, count: Int) -> LlvmType {
+  LlvmType {
+    pointer: llvm_vector_type(element: element.pointer, count: u32(count) except 1),
+  }
+}
+
+/// The lane `index` of `vector`.
+pub fn extract_element(
+  builder: LlvmBuilder,
+  vector, index: LlvmValue,
+) -> LlvmValue {
+  LlvmValue {
+    pointer: llvm_build_extract_element(
+      builder: builder.pointer,
+      vector: vector.pointer,
+      index: index.pointer,
+      name: "",
+    ),
+  }
+}
+
+/// `vector` with `element` in the lane `index`.
+pub fn insert_element(
+  builder: LlvmBuilder,
+  vector, element, index: LlvmValue,
+) -> LlvmValue {
+  LlvmValue {
+    pointer: llvm_build_insert_element(
+      builder: builder.pointer,
+      vector: vector.pointer,
+      element: element.pointer,
+      index: index.pointer,
+      name: "",
+    ),
+  }
+}
+
+/// `condition ? then : otherwise`, lane by lane for vectors.
+pub fn select_value(
+  builder: LlvmBuilder,
+  condition, then, otherwise: LlvmValue,
+) -> LlvmValue {
+  LlvmValue {
+    pointer: llvm_build_select(
+      argument_0: builder.pointer,
+      if_: condition.pointer,
+      then: then.pointer,
+      else_: otherwise.pointer,
+      name: "",
+    ),
+  }
+}
+
 /// The element of `aggregate` at `index`.
 pub fn extract_value(
   builder: LlvmBuilder,
@@ -1619,6 +1688,17 @@ pub contract LLVM: Capability {
   fn llvm_build_select(
     self,
     argument_0, if_, then, else_: Ptr,
+    name: CString,
+  ) -> Ptr
+  fn llvm_vector_type(self, element: Ptr, count: u32) -> Ptr
+  fn llvm_build_extract_element(
+    self,
+    builder, vector, index: Ptr,
+    name: CString,
+  ) -> Ptr
+  fn llvm_build_insert_element(
+    self,
+    builder, vector, element, index: Ptr,
     name: CString,
   ) -> Ptr
   fn llvm_build_extract_value(
@@ -1899,6 +1979,23 @@ impl LLVM for LinkedLLVM {
     name: CString,
   ) -> Ptr {
     llvm_build_select(argument_0, if_, then, else_, name)
+  }
+  fn llvm_vector_type(self, element: Ptr, count: u32) -> Ptr {
+    llvm_vector_type(element, count)
+  }
+  fn llvm_build_extract_element(
+    self,
+    builder, vector, index: Ptr,
+    name: CString,
+  ) -> Ptr {
+    llvm_build_extract_element(builder, vector, index, name)
+  }
+  fn llvm_build_insert_element(
+    self,
+    builder, vector, element, index: Ptr,
+    name: CString,
+  ) -> Ptr {
+    llvm_build_insert_element(builder, vector, element, index, name)
   }
   fn llvm_build_extract_value(
     self,

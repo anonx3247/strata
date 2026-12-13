@@ -29,6 +29,7 @@ use backend.mir.{
   FloatRounded,
   FloatFunction,
   BitWord,
+  OnVectors,
   Load,
   Store,
   Replace,
@@ -531,6 +532,10 @@ fn shifted_operation(
       function,
     },
     BitWord(value) => BitWord(shift(value)),
+    OnVectors { operator, operands } => OnVectors {
+      operator,
+      operands: [shift(operand) for operand in operands],
+    },
     Load { address, offset, width } => Load {
       address: shift(address),
       offset,
