@@ -67,7 +67,6 @@ use run_model.{
   held_only_within,
   frozen_end,
   count_at,
-  is_scope_shared,
 }
 
 /// A value with one owner and no count: never copied, only moved with `move`.
@@ -860,13 +859,13 @@ law arena_counts_nothing(run: Run, region: ArenaId, made: Block, at: Time)
   requires inside(run, block: made, arena_: region)
   holds !count_changed(run, block: made, at)
 
-/// Frozen blocks reach only frozen, static and scope-shared blocks.
+/// Frozen blocks reach only frozen and static blocks.
 law frozen_closed(run: Run, shared, target: Block, at: Time)
   requires is_frozen(run, block: shared)
     && points_to(run, from: shared, to: target, at)
   holds is_frozen(run, block: target)
     || is_static(run, block: target)
-    || is_scope_shared(run, block: target, at)
+   
 
 /// SPEC.md 10.8 `weak_never_keeps`: a `Weak` never keeps a value alive: its link reads 0 once the `Ref`'s block is freed.
 law weak_never_keeps(run: Run, link: WeakLink, at: Time)

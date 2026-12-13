@@ -311,11 +311,6 @@ pub fn held_only_within(run: Run, block: Block, at: Time) -> Bool {
   ?primitive
 }
 
-/// Whether a block is shared by a scope with its tasks at a time (SPEC.md 10.5): only the scope's own task counts it.
-pub fn is_scope_shared(run: Run, block: Block, at: Time) -> Bool {
-  ?primitive
-}
-
 /// The time a `frozen` block that began at a time ends.
 pub fn frozen_end(run: Run, began: Time) -> Time {
   ?primitive

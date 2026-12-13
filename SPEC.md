@@ -2697,7 +2697,7 @@ frozen (routes) {
 - Blocks of a frozen region are never counted. Any task may read a frozen name: a `spawn` captures it, and a channel sends it, without a copy.
 - A frozen name can't leave the block: it can't be returned, stored in a value made outside, or kept by a task that outlives the block. The checker refuses each, so no copy is hidden. (The lab copies such a value out at the block's end instead; that stays only as a safety net until the check is built.) The region is freed when the block ends, after its result is copied out.
 - A value holding a channel end, a task handle or a `Ref` can't be frozen. A `global` or `global mut` may be named: `frozen (session) { … }` freezes its value at that moment.
-- A frozen region's blocks reach only frozen, static and scope-shared blocks (10.5): a block a scope shares outlives the frozen block, and only the scope's own task counts it.
+- A frozen region's blocks reach only frozen and static blocks.
 - **Freezing in place** (`frozen_in_place`, core.memory). When every holder of each counted block the value reaches is within the value, the value is frozen where it is, with no copy: its blocks are marked frozen and never counted, and the block's end gives them back their counts. Any other value is copied.
 
 ### 10.5 Values between tasks
@@ -2820,10 +2820,10 @@ law arenas_closed(run: Run, a: ArenaId, b: Block, at: Time)
   requires !inside(run, b, a)
   holds !points_into(run, b, a, at)
 
-// frozen blocks reach only frozen, static and scope-shared blocks
+// frozen blocks reach only frozen and static blocks
 law frozen_closed(run: Run, b: Block where is_frozen(it), c: Block, at: Time)
   requires points_to(run, b, c, at)
-  holds is_frozen(c) || is_static(c) || is_scope_shared(run, c, at)
+  holds is_frozen(c) || is_static(c)
 
 // an arena's body writes no place outside it
 law arena_sealed(run: Run, a: ArenaId, p: Place, at: Time)

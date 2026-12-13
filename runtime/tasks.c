@@ -1527,12 +1527,10 @@ static word compact_step(Now *n, word value) {
 }
 
 // A step of a freezing survey: a block counted at the depth 0 is gone into once, and each reach of it tallied as a
-// holder within the value; a static, frozen or scope-shared block is left as it is; any other block (a cell, an arena's) fails it.
+// holder within the value; a static or frozen block is left as it is; any other block (a cell, a scope's, an arena's) fails it.
 static word freeze_step(Now *n, word value) {
   word *block = (word *)value;
   if (COUNT_OF(block) == IMMORTAL && (in_program_image(value) || (DEPTH_OF(HEADER_OF(block)) == 0 && !(HEADER_OF(block) & PLACED)))) return 0;
-  // a block a scope shares outlives the frozen block, and no task but the scope's own counts it: read where it is
-  if (IS_SHARED(COUNT_OF(block))) return 0;
   if (COUNT_OF(block) <= 0 || DEPTH_OF(HEADER_OF(block)) != 0) {
     n->survey_failed = 1;
     return 0;
