@@ -87,8 +87,12 @@ pub type State = {
   pub lent: []Lent,
 }
 
-/// An arena open around the code (SPEC.md 10.3): the binders its inputs name, and the `scope` blocks open where it starts.
-pub type OpenArena = { pub inputs: []usize, pub scopes: Int }
+/// An arena open around the code (SPEC.md 10.3): the binders its inputs name, the `scope` blocks open where it starts, and whether it is the block of an allocator with no heap of its own, sealed as an arena is.
+pub type OpenArena = {
+  pub inputs: []usize,
+  pub scopes: Int,
+  pub allocator: Bool = false,
+}
 
 /// A name a `frozen` block binds: it can't leave the block.
 pub type FrozenName = { pub binder: usize, pub scopes: Int }

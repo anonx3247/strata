@@ -10179,6 +10179,18 @@ fn captured_by_task(mut state: State, position: usize, binding: LocalBinding) {
       message: f"a task's handle can't be captured by another task: `{binding.name}` holds a `Task`",
     )
   }
+  if top(state, declared: binding.type_) is (TypeNamed { .. })
+    && implements(
+      state,
+      declared: top(state, declared: binding.type_),
+      contract_: state.core.allocator_close.contract_,
+    ) {
+    report(
+      mut state,
+      position,
+      message: f"a task can't capture `{binding.name}`, an allocator: its memory is its task's (SPEC.md 10.3)",
+    )
+  }
   if holds_identity(state, declared: binding.type_) {
     report(
       mut state,
@@ -10623,7 +10635,7 @@ fn refused_under(state: State, counted: Bool, declared: Type) -> String? {
   }
 }
 
-/// `allocator { body }` (SPEC.md 10.3): the body run with the allocator's heap as the running heap; its value is made there and stays there. The body can't wait on another task nor jump out, and doesn't run inside an arena.
+/// `allocator { body }` (SPEC.md 10.3): the body run with each allocation made by the allocator's `allocate`. The body can't wait on another task nor jump out, nor open another allocator's block, and doesn't run inside an arena; under an allocator with no heap of its own it is sealed as an arena and gives a value that holds no block.
 fn allocator_block(
   mut state: State,
   position: usize,
@@ -10646,9 +10658,26 @@ fn allocator_block(
     message_ := f"a block runs under an allocator, a value whose type implements `Allocator`, and `{show(state, declared: given.type_)}` doesn't (SPEC.md 10.3)"
     report(mut state, position: allocator.position, message: message_)
   }
+  own_heap := implements(
+    state,
+    declared: top(state, declared: given.type_),
+    contract_: state.core.own_heap,
+  )
   saved_loops := state.loops
   state.loops = 0
+  if !own_heap {
+    mut state.arenas.push(
+      OpenArena {
+        inputs: [binding.binder for binding in state.locals],
+        scopes: state.scopes,
+        allocator: true,
+      },
+    )
+  }
   typed := infer(mut state, written: body, expected)
+  if !own_heap {
+    state.arenas = state.arenas.take(state.arenas.len() - 1)
+  }
   state.loops = saved_loops
   value := match expected {
     Some(wanted) => coerce(
@@ -10660,6 +10689,10 @@ fn allocator_block(
     None => typed.expression,
   }
   declared := expected or typed.type_
+  if !own_heap && !plain_value(state, declared) {
+    message_ := f"the block of an allocator with no heap of its own gives a value that holds no block, a number, a `Bool` or a tuple of them: its blocks are given back when the block ends (SPEC.md 10.3); `{show(state, declared)}` may hold one"
+    report(mut state, position, message: message_)
+  }
   mut found: []String = []
   mut calls: []Id = []
   lock_body_scan(
@@ -10669,18 +10702,16 @@ fn allocator_block(
     mut calls,
   )
   for what in found {
-    if what != "open an allocator's block" {
-      report(
-        mut state,
-        position,
-        message: f"an allocator's block can't {what}: its task runs in the allocator's heap until the block ends, and never waits nor leaves meanwhile (SPEC.md 10.3); do it before or after the block",
-      )
-    }
+    report(
+      mut state,
+      position,
+      message: f"an allocator's block can't {what}: the allocator is the running one until the block ends, which nothing waits for nor skips (SPEC.md 10.3); do it before or after the block",
+    )
   }
   mut state.lock_bodies.push(
     LockBody { position, calls, form: "an allocator's block", section: "10.3" },
   )
-  match refused_under(state, counted: true, declared) {
+  match refused_under(state, counted: own_heap, declared) {
     Some(why) => report(
       mut state,
       position,
@@ -10696,6 +10727,21 @@ fn allocator_block(
       form: tree.Allocated { allocator: given.expression, body: value },
     ),
     type_: declared,
+  }
+}
+
+/// Whether a value of a type is held in words alone, with no block: a `Bool`, a machine integer or a float, or a tuple of them.
+fn plain_value(state: State, declared: Type) -> Bool {
+  match top(state, declared) {
+    TypeNamed { key, .. } => key == state.core.bool
+      || key == state.core.signed_integer
+      || key == state.core.unsigned_integer
+      || key == state.core.usize
+      || state.core.floats.contains(key),
+    TypeTuple { elements } => elements.all(
+      element -> plain_value(state, declared: element),
+    ),
+    _ => false,
   }
 }
 
@@ -10761,6 +10807,11 @@ fn record_root(expression: Expression) -> usize? {
 /// A variable changed in an arena (SPEC.md 10.3): only one bound inside it.
 fn arena_writes(mut state: State, position: usize, binding: LocalBinding) {
   if binding.arenas_around < state.arenas.len() {
+    if state.arenas.any(open -> open.allocator) {
+      message_ := f"the block of an allocator with no heap of its own changes nothing outside it: `{binding.name}` is bound outside the block; give the new value as the block's (SPEC.md 10.3)"
+      report(mut state, position, message: message_)
+      return
+    }
     report(
       mut state,
       position,

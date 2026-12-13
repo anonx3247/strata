@@ -1,17 +1,21 @@
-//! Sticky growth (SPEC.md 10.1): a list, a dict and a text made in a pool and grown outside `Pool.run` get their new blocks from the pool (`Pool.live` is `heap_live_blocks` of its heap), not from the running heap.
+//! Sticky growth (SPEC.md 10.1): a list, a dict and a text made in a pool and grown outside its block `p { … }` get their new blocks from the pool (`Pool.live` is `heap_live_blocks` of its heap), not from the running heap.
 
 use std.io.Console
 use core.allocator.{pool, Pool}
 
 /// Grows a list, a dict and a text made in `p` and gives the pool's live blocks before and after.
 fn grown_in(p: Pool) -> (s64, s64) {
-  mut numbers: []s64 = p.run(body: () -> [1, 2, 3])
-  mut doubles: Dict[s64, s64] = p.run(body: () -> Dict { 0: 0 })
-  mut words := p.run(body: () -> {
+  mut numbers: []s64 = p {
+    [1, 2, 3]
+  }
+  mut doubles: Dict[s64, s64] = p {
+    Dict { 0: 0 }
+  }
+  mut words: TextBuilder = p {
     mut made: TextBuilder = TextBuilder.empty()
     mut made.append("pool")
     made
-  })
+  }
   before := p.live()
   mut index: s64 = 1
   while index < 1000 {

@@ -439,7 +439,7 @@ fn lock_waits(
             Problem {
               module: work.path,
               position: body.position,
-              message: f"{body.form} can't call `{world.names.get(called) or "?"}`, which may wait on another task (it receives, selects, awaits, spawns or locks): a task never waits while it runs in a heap not its own (SPEC.md {body.section})",
+              message: f"{body.form} can't call `{world.names.get(called) or "?"}`, which may wait on another task (it receives, selects, awaits, spawns or locks): it never waits on another task (SPEC.md {body.section})",
             },
           )
           break

@@ -144,8 +144,23 @@ pub let HEAP_MUTEX_CELL: s64 = 62
 /// An arena's staging heap: where what builds the arena's value is made (0: none, as outside an arena).
 pub let HEAP_DESTINATION: s64 = 63
 
+/// The allocator with no heap of its own that the running code allocates with (`allocator { body }`, SPEC.md 10.3), as its word: 0 when none.
+pub let HEAP_UNDER: s64 = 64
+
+/// The first of the pools opened in this task's heap and not yet ended, which end with it (SPEC.md 10.3), linked by `HEAP_POOL_NEXT`.
+let HEAP_POOLS: s64 = 65
+
+/// The next pool in its task heap's list (`HEAP_POOLS`).
+let HEAP_POOL_NEXT: s64 = 66
+
+/// The task heap whose list holds this pool: 0 for any other heap.
+let HEAP_POOL_OUTER: s64 = 67
+
+/// The last block made under the running allocator with no heap of its own (`HEAP_UNDER`), as the address its allocator gave; its first word links to the one made before it.
+pub let HEAP_UNDER_MADE: s64 = 68
+
 /// The words of a heap.
-let HEAP_WORDS: s64 = 64
+let HEAP_WORDS: s64 = 69
 
 /// The region, its first page: the address of its first page never used, and its end.
 let REGION_BUMP: s64 = 0
@@ -419,8 +434,46 @@ pub fn heap_limit(heap, words: s64) {
   put(address: heap, offset: HEAP_LIMIT_WORDS, value: words)
 }
 
-/// Gives back every page a heap holds, and the heap's own: what is still live in it is gone.
+/// Puts the pool heap `pool` in the list of its task's heap `task_heap`, so that it ends with it if it is not closed first.
+pub fn pool_linked(task_heap, pool: s64) {
+  put(
+    address: pool,
+    offset: HEAP_POOL_NEXT,
+    value: get(address: task_heap, offset: HEAP_POOLS),
+  )
+  put(address: pool, offset: HEAP_POOL_OUTER, value: task_heap)
+  put(address: task_heap, offset: HEAP_POOLS, value: pool)
+}
+
+/// Takes a pool heap out of its task heap's list.
+fn pool_unlinked(pool: s64) {
+  outer := get(address: pool, offset: HEAP_POOL_OUTER)
+  if outer == 0 {
+    return
+  }
+  next := get(address: pool, offset: HEAP_POOL_NEXT)
+  mut previous: s64 = 0
+  mut at := get(address: outer, offset: HEAP_POOLS)
+  while at != 0 && at != pool {
+    previous = at
+    at = get(address: at, offset: HEAP_POOL_NEXT)
+  }
+  if at == pool {
+    if previous == 0 {
+      put(address: outer, offset: HEAP_POOLS, value: next)
+    } else {
+      put(address: previous, offset: HEAP_POOL_NEXT, value: next)
+    }
+  }
+  put(address: pool, offset: HEAP_POOL_OUTER, value: 0)
+}
+
+/// Gives back every page a heap holds, and the heap's own: what is still live in it is gone. The pools its list holds end first.
 pub fn heap_end(heap: s64) {
+  while get(address: heap, offset: HEAP_POOLS) != 0 {
+    heap_end(heap: get(address: heap, offset: HEAP_POOLS))
+  }
+  pool_unlinked(pool: heap)
   region := get(address: heap, offset: HEAP_REGION)
   mut class: s64 = 3
   while class < CLASS_COUNT
@@ -466,6 +519,13 @@ fn run_given_back(region, run: s64) {
 
 /// The heap `taker` takes in every page of `giver` that holds a live block, and its tallies; `giver`'s empty pages and its own go to the shared pool. A block of `giver` is from then on `taker`'s: freed into `taker`'s lists. O(pages), no work per block.
 pub fn heap_adopt(taker, giver: s64) {
+  mut pool := get(address: giver, offset: HEAP_POOLS)
+  while pool != 0 {
+    next := get(address: pool, offset: HEAP_POOL_NEXT)
+    pool_linked(task_heap: taker, pool)
+    pool = next
+  }
+  put(address: giver, offset: HEAP_POOLS, value: 0)
   mut class: s64 = 3
   while class < CLASS_COUNT
     invariant class >= 3 {
@@ -1093,6 +1153,34 @@ pub fn strata_allocate(words: s64) -> s64 {
   allocate_in(heap, words, packed: false)
 }
 
+/// The words to ask an allocator with no heap of its own for, to make a block of `words` words: the block's, its header's, and a link to the block made before it.
+pub fn foreign_words(words: s64 where it >= 0) -> s64 {
+  if words < 1 {
+    2 + HEADER_WORDS
+  } else {
+    words + 1 + HEADER_WORDS
+  }
+}
+
+/// A block of `words` words in `raw`, memory of `foreign_words(words)` words an allocator with no heap of its own gave: linked after the running heap's last such block (`HEAP_UNDER_MADE`), its header written, never counted, so count operations leave it alone and nothing frees it but its allocator.
+pub fn foreign_block(raw: s64 where it != 0, words: s64 where it >= 0) -> s64 {
+  size: s64 = if words < 1 {
+    1
+  } else {
+    words
+  }
+  heap := running_heap()
+  put(
+    address: raw,
+    offset: 0,
+    value: get(address: heap, offset: HEAP_UNDER_MADE),
+  )
+  put(address: heap, offset: HEAP_UNDER_MADE, value: raw)
+  put(address: raw, offset: 1, value: size)
+  put(address: raw, offset: 2, value: NEVER_COUNTED)
+  raw.wrapping_add((1 + HEADER_WORDS) * 8)
+}
+
 /// The heap what grows `block` in place is made in (SPEC.md 10.1, sticky growth): the heap that owns `block` when it is a block held once, counted plainly, of one of the running task's heaps other than the running one (a pool's); else 0, for the running heap.
 pub fn growth_heap(block: s64) -> s64 {
   if block > 16 && get(address: block.wrapping_sub(8), offset: 0) == 1 {
@@ -1346,6 +1434,11 @@ pub fn strata_copy_block_placed(block: s64) -> s64 {
     at += 1
   }
   copy
+}
+
+/// The words of a block, past its header.
+pub fn block_words(block: s64 where it > 16) -> s64 {
+  get(address: block - 16, offset: 0) & SIZE_MASK
 }
 
 /// The heap whose page holds `block`.
