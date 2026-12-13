@@ -1447,6 +1447,14 @@ pub fn strata_allocate_in(heap, words: s64) -> s64 {
   allocate_in(heap, words, packed: true)
 }
 
+/// `words` words, not written, held once, in `heap`: a block for what grows a block of `heap` in place (`growth_heap`).
+pub fn strata_allocate_grown(heap, words: s64) -> s64 {
+  if heap == 0 || words < 0 {
+    _ := runtime_panic(word_of("allocating with no heap"))
+  }
+  allocate_in(heap, words, packed: false)
+}
+
 /// Gives back a block nothing holds.
 pub fn strata_free(block: s64) -> s64 {
   heap := running_heap()

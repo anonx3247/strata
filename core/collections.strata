@@ -14,6 +14,7 @@ use runtime.{
   held_once,
   owned_here,
   runtime_allocate,
+  runtime_allocate_grown,
   runtime_fail,
   runtime_load,
   runtime_store,
@@ -24,7 +25,7 @@ use runtime.{
   MEMORY_BOUND,
 }
 use numbers.int_word
-use pages.{growth_heap, allocate_in, slot_words}
+use pages.{growth_heap, slot_words}
 
 /// The block a list keeps its items in: the count of items written, its room, then the items, `item_bits` bits each, item `i` from bit `i` times that on. A table of a dict is one of plain words: its room, the count of slots filled, then the slots. A buffer is made and read through the runtime, never as a record; the word 0 is no buffer.
 pub type Buffer[T] = { first: T }
@@ -372,13 +373,13 @@ fn copied[T](
   List { buffer: owned_of(buffer), length: count }
 }
 
-/// `words` words, not written, held once, for what grows `block` in place: in `block`'s heap (`growth_heap`), else as `runtime_allocate`, which an arena's destinations place.
+/// `words` words, not written, held once, for what grows `block` in place: in `block`'s heap (`growth_heap`, through the allocator's C name, which ends as `runtime_allocate` does), else as `runtime_allocate`, which an arena's destinations place.
 pub fn allocate_beside(block, words: s64 where it >= 0) -> s64 {
   heap := growth_heap(block)
   if heap == 0 {
     runtime_allocate(words)
   } else {
-    allocate_in(heap, words, packed: false)
+    runtime_allocate_grown(heap, words)
   }
 }
 

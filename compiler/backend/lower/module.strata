@@ -8635,6 +8635,7 @@ fn allocator_requested(mut l: Lowering) {
   for name in [
     "strata_allocate",
     "strata_allocate_in",
+    "strata_allocate_grown",
     "strata_free",
     "strata_free_in",
     "strata_pages_start",
