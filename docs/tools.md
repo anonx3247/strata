@@ -20,6 +20,7 @@ core and std are found through `--core`/`--std`, else `$STRATA_CORE`/`$STRATA_ST
 - `holes FOLDER [SELECTOR]`: each `?name` hole with its goal, the names in scope with their types, and its definition's interface.
 - `edit FOLDER MODULE`: the text piped in replaces or adds definitions by name; `--rm NAME` removes one. The module is written only when the result checks.
 - `rename FOLDER MODULE.NAME NEW`: rename a definition and every use; its id stays, so nothing is checked again.
+- `advise FOLDER [WORDS]`: where the package's routines copy a value or hold it twice where they need not, read off the counts of its lowered program: each finding's place, cause, fix and estimated cost (its weight, a copy on write 64 and a second holder 1, times 10 for each loop around it), the costliest first. `--top N` keeps the first N, `--all` adds core's and std's routines, `--json` prints one object a finding. It lowers the whole program, so it takes about as long as a build's front half (17 s on `compiler`).
 - `fmt FOLDER [--check]`: reprint modules not in canonical form.
 - `fix FOLDER`: write each function that only builds a value as its literal; `--invariants` searches loops for invariants that prove more and writes them.
 

@@ -323,6 +323,7 @@ pub fn valued_flags() -> []String {
     "--indent",
     "--split",
     "--after",
+    "--top",
   ]
 }
 
@@ -354,6 +355,7 @@ pub fn plain_flags() -> []String {
     "--used-by",
     "--no-pager",
     "--jit",
+    "--all",
   ]
 }
 
@@ -403,6 +405,9 @@ pub fn usage() -> String {
       "                          name, first line, doc's first line and place, read from the files without loading",
       "  refs FOLDER MODULE.NAME every use of a definition in the package, each under the definition that makes it,",
       "                          with its lines that name it; --used-by lists the definitions only",
+      "  advise FOLDER [WORDS]   where the package's routines (those whose names hold WORDS) copy a value or hold it",
+      "                          twice where they need not: place, why, a fix and an estimated cost, the costliest first;",
+      "                          --all core's and std's too, --top N the first N, --json one object a finding",
       "  repl [FOLDER]           read and run Strata line by line at a terminal: definitions are kept, an",
       "                          expression's value is printed under it; :help lists the commands",
       "  doc FOLDER [SELECTOR]   docs as a reader of the API wants them: a module's doc and its public definitions'",
