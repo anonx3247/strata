@@ -35,15 +35,98 @@ pub fn simplified_control(program: Program) -> Program {
   simplified
 }
 
-/// A routine with its constant branches folded, its jumps taken past blocks that only jump, the blocks jumped to from one block alone joined to it, and no block nothing reaches. The first block stays the first.
+/// A routine with its constant branches folded, its jumps taken past blocks that only jump, the blocks jumped to from one block alone joined to it, and no block nothing reaches. The first block stays the first. Its blocks are changed in place and the list rebuilt once, at the end.
 pub fn simplified_routine(routine: Routine) -> Routine {
-  unreached_removed(
-    routine: single_jumps_joined(
-      routine: unreached_removed(
-        routine: jumps_past_empty(routine: constant_branches_folded(routine)),
+  mut simplified := routine
+  count := simplified.blocks.len()
+  mut index: usize = 0
+  while index < count {
+    block := simplified.blocks.item(index)
+    end := folded_end(block)
+    if end != block.end {
+      mut simplified.blocks.put(
+        index,
+        item: BasicBlock { instructions: block.instructions, end },
+      )
+    }
+    index += 1
+  }
+  ends := [end_past_empty(
+    routine: simplified,
+    end: block.end,
+  ) for block in simplified.blocks]
+  index = 0
+  while index < count {
+    block := simplified.blocks.item(index)
+    end := ends.item(index)
+    if end != block.end {
+      mut simplified.blocks.put(
+        index,
+        item: BasicBlock { instructions: block.instructions, end },
+      )
+    }
+    index += 1
+  }
+  reached := reached_blocks(routine: simplified)
+  joined_in_place(mut simplified, reached)
+  unreached_removed(routine: simplified)
+}
+
+/// Law: simplifying in place gives what the passes one after the other give.
+law simplified_routine_is_the_passes(routine: Routine)
+  holds simplified_routine(routine)
+    == unreached_removed(
+      routine: single_jumps_joined(
+        routine: unreached_removed(
+          routine: jumps_past_empty(routine: constant_branches_folded(routine)),
+        ),
       ),
-    ),
-  )
+    )
+
+/// `single_jumps_joined` on the blocks `reached` names, in place: a block that joins another takes the other's instructions at its end and its end; the joined block is left unreached.
+fn joined_in_place(mut simplified: Routine, reached: Set[usize]) {
+  arriving := arrivals_from(routine: simplified, reached)
+  mut joined: Set[usize] = Set {}
+  count := simplified.blocks.len()
+  mut index: usize = 0
+  while index < count {
+    if reached.contains(index) && !joined.contains(index) {
+      mut going := true
+      while going {
+        going = false
+        first_end := simplified.blocks.item(index).end
+        match first_end {
+          Jump(target) => {
+            next := target.value
+            if next != 0
+              && next != index
+              && next < count
+              && !joined.contains(next)
+              && (arriving.get(next) or 0) == 1
+              && simplified.uncounted.contains(index)
+                == simplified.uncounted.contains(next) {
+              second := simplified.blocks.item(next)
+              if !holds_drop(block: simplified.blocks.item(index))
+                || only_drops(block: second) {
+                mut first := simplified.blocks.item(index)
+                mut simplified.blocks.put(
+                  index,
+                  item: BasicBlock { instructions: [], end: Unreachable },
+                )
+                mut first.instructions.append(second.instructions)
+                first.end = second.end
+                mut simplified.blocks.put(index, item: first)
+                mut joined.insert(next)
+                going = true
+              }
+            }
+          },
+          _ => {},
+        }
+      }
+    }
+    index += 1
+  }
 }
 
 /// A routine whose branches on a condition its block computes from two constants are jumps to the side the condition takes, and whose branches to one block on both sides are jumps to it.
@@ -278,6 +361,23 @@ fn arrivals(routine: Routine) -> Dict[usize, Int] {
       now := (arriving.get(target.value) or 0) + 1
       mut arriving.insert(key: target.value, value: now)
     }
+  }
+  arriving
+}
+
+/// `arrivals` counting only the ends of the blocks `reached` names.
+fn arrivals_from(routine: Routine, reached: Set[usize]) -> Dict[usize, Int] {
+  mut arriving: Dict[usize, Int] = Dict {}
+  mut arriving.insert(key: 0, value: 1)
+  mut index: usize = 0
+  for block in routine.blocks {
+    if reached.contains(index) {
+      for target in successors(block.end) {
+        now := (arriving.get(target.value) or 0) + 1
+        mut arriving.insert(key: target.value, value: now)
+      }
+    }
+    index += 1
   }
   arriving
 }
