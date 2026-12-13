@@ -15,6 +15,7 @@ use runtime.{
   runtime_unmap_pages,
   runtime_give_back_pages,
   runtime_panic,
+  MEMORY_BOUND,
 }
 
 /// The size of a page in bytes, and its alignment.
@@ -321,6 +322,39 @@ fn class_stride(
   step := 4 << doubling
   (16 << doubling) + (class - 16 - doubling * 4) * step
 }
+
+/// The words a block asked for with `words` words is given room for, as Go's `roundupsize`: the rest of its size class's slot after the header for a small block, the rest of its whole pages for a run.
+pub fn slot_words(
+  words: s64 where 0 <= it < MEMORY_BOUND,
+) -> s64 where it >= words {
+  size: s64 = if words < 1 {
+    1
+  } else {
+    words
+  }
+  total := size + HEADER_WORDS
+  if total <= SMALL_LIMIT_WORDS {
+    slot := if total < 3 {
+      3
+    } else {
+      total
+    }
+    return class_stride(class: class_of(total: slot)) - HEADER_WORDS
+  }
+  pages := (size + 2 + PAGE_DESCRIPTOR_WORDS + PAGE_WORDS - 1) / PAGE_WORDS
+  given := pages * PAGE_WORDS - PAGE_DESCRIPTOR_WORDS - HEADER_WORDS
+  if given >= ESCAPED_SIZE {
+    given - 1
+  } else {
+    given
+  }
+}
+
+/// Asking for the words `slot_words` gives makes a block of the same class.
+law slot_words_keep_the_class(words: s64)
+  requires 2 <= words && words + HEADER_WORDS <= SMALL_LIMIT_WORDS
+  holds class_of(total: slot_words(words) + HEADER_WORDS)
+    == class_of(total: words + HEADER_WORDS)
 
 /// A slot of a class holds a block of its total words.
 law class_holds(total: s64)
