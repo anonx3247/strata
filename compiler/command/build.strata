@@ -341,15 +341,17 @@ pub fn command(
   cap process: Process,
   cap clock: Clock,
 ) -> Int {
-  scope {
-    warming: Task[()] = spawn warmed_runtime(options, cap disk, cap process)
-    built_with_runtime(
-      options: with_store(options, cap disk, cap process),
-      cap console,
-      cap disk,
-      cap process,
-      cap clock,
-    )
+  frozen (options) {
+    scope {
+      warming: Task[()] = spawn warmed_runtime(options, cap disk, cap process)
+      built_with_runtime(
+        options: with_store(options, cap disk, cap process),
+        cap console,
+        cap disk,
+        cap process,
+        cap clock,
+      )
+    }
   }
 }
 
@@ -452,16 +454,18 @@ fn built_with_runtime(
     }
   }
   store := store_of(options, cap disk, cap process)
-  scope {
-    storing: Task[()] = spawn kept(store, packages: loaded.packages, cap disk)
-    build_through_llvm(
-      options,
-      loaded,
-      cap console,
-      cap disk,
-      cap process,
-      cap clock,
-    )
+  frozen (loaded) {
+    scope {
+      storing: Task[()] = spawn kept(store, packages: loaded.packages, cap disk)
+      build_through_llvm(
+        options,
+        loaded,
+        cap console,
+        cap disk,
+        cap process,
+        cap clock,
+      )
+    }
   }
 }
 
