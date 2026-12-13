@@ -4,7 +4,7 @@
 use syntax.tree.{Id, Module, Definition, Expression, NodeIndex}
 use syntax.walk.{Node, DefinitionNode, ExpressionNode}
 use storage.nodes.{
-  interface_children,
+  push_interface_children,
   bodies,
   stored_type,
   declared_ids,
@@ -78,13 +78,28 @@ fn add_id(mut table: IdTable, id: Id, owner: usize) {
 
 /// Adds the ids declared at and below a node, and in their types.
 fn add_ids(mut table: IdTable, node: Node, owner: usize) {
-  for child in interface_children(node) {
-    add_ids(mut table, node: child, owner)
+  mut pending: []Node = []
+  add_ids_below(mut table, node, owner, mut pending)
+}
+
+/// `add_ids`, with `pending` a list of nodes shared by the whole walk: the node's children are pushed on its end.
+fn add_ids_below(
+  mut table: IdTable,
+  node: Node,
+  owner: usize,
+  mut pending: []Node,
+) {
+  start := pending.len()
+  push_interface_children(node, into: mut pending)
+  end := pending.len()
+  for at in start..end {
+    child := pending.item(at)
+    add_ids_below(mut table, node: child, owner, mut pending)
   }
   match stored_type(node) {
     Some(stored) => if !table.seen_types.contains(stored) {
       mut table.seen_types.insert(key: stored, value: true)
-      add_ids(mut table, node: ExpressionNode(stored), owner)
+      add_ids_below(mut table, node: ExpressionNode(stored), owner, mut pending)
     },
     None => (),
   }
