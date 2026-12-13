@@ -127,6 +127,17 @@ constructors() {
   diff -u "$root/examples/fix/constructors/expected.txt" "$out/fixed.txt"
 }
 
+# `strata advise` on the arena_copies example, as text and as JSON: expected.txt.
+advised() {
+  local folder="$root/examples/advise/arena_copies" out="$root/target/advise"
+  rm -rf "$out" && mkdir -p "$out" || return 1
+  {
+    (cd "$root" && run 3000 300 "$next" advise examples/advise/arena_copies --core "$core" --std "$std" 2>&1)
+    (cd "$root" && run 3000 300 "$next" advise examples/advise/arena_copies --core "$core" --std "$std" --json 2>&1)
+  } > "$out/advised.txt"
+  diff -u "$folder/expected.txt" "$out/advised.txt"
+}
+
 # `strata verify` on a copy of the fuzz example: its lines, the traces of the
 # failed cases left out, are those of expected.txt (a failed check refuted, a
 # case stopped at its one second), and it exits with 1.
@@ -707,7 +718,8 @@ for part in $parts; do
           *" $(basename "$folder") "*) echo "gap   example $(basename "$folder"): the LLVM backend does not build it yet" ;;
           *) step "example $(basename "$folder")" example "$folder" ;;
         esac
-      done ;;
+      done
+      step "advise reports arena copies" advised ;;
     invariants)
       step "fix --invariants" invariants
       step "fix writes constructors as literals" constructors ;;

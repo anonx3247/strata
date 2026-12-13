@@ -4479,30 +4479,44 @@ fn lower_dynamic_instance(
     end: Branch { condition: is_mock, then: nothing, otherwise: real },
     next: nothing,
   )
-  given := match interface_at(instance.home) {
-    Some(interface) => {
-      wanted_type := without_names(index: l.index, type_: interface.result)
-      zero_value(mut l, mut f, type_: wanted_type)
-    },
-    None => None,
+  gives_never := match interface_at(instance.home) {
+    Some(interface) => is_core(
+      l,
+      type_: without_names(index: l.index, type_: interface.result),
+      module: "types",
+      name: "Never",
+    ),
+    None => false,
   }
-  nothing_value := match given {
-    Some(zero) => zero,
-    None => {
-      report(
-        mut l,
-        message: f"a mock's `{method}`: its result type has no zero for a do-nothing method to give",
-      )
-      constant(b: mut f.builder, value: 0)
-    },
+  if gives_never {
+    panic(mut l, mut f, message: f"a mock's `{method}` was called")
+    end_block(b: mut f.builder, end: Unreachable, next: real)
+  } else {
+    given := match interface_at(instance.home) {
+      Some(interface) => {
+        wanted_type := without_names(index: l.index, type_: interface.result)
+        zero_value(mut l, mut f, type_: wanted_type)
+      },
+      None => None,
+    }
+    nothing_value := match given {
+      Some(zero) => zero,
+      None => {
+        report(
+          mut l,
+          message: f"a mock's `{method}`: its result type has no zero for a do-nothing method to give",
+        )
+        constant(b: mut f.builder, value: 0)
+      },
+    }
+    result_slot := f.result_slot
+    exit_block := f.exit_block
+    effect(
+      b: mut f.builder,
+      operation: WriteSlot { slot: result_slot, value: nothing_value },
+    )
+    end_block(b: mut f.builder, end: Jump(exit_block), next: real)
   }
-  result_slot := f.result_slot
-  exit_block := f.exit_block
-  effect(
-    b: mut f.builder,
-    operation: WriteSlot { slot: result_slot, value: nothing_value },
-  )
-  end_block(b: mut f.builder, end: Jump(exit_block), next: real)
   for candidate in l.index.impls.get(implemented) or [] {
     subject := substituted(bindings: Dict {}, type_: candidate.target)
     note_tagged(mut l, type_: subject)
@@ -8669,6 +8683,7 @@ fn allocator_requested(mut l: Lowering) {
     "strata_block_heap",
     "strata_placed_freed",
     "strata_copy_block_placed",
+    "strata_copy_block",
   ] {
     _ := core_routine(mut l, module: "pages", name, arguments: [])
   }
@@ -8857,7 +8872,7 @@ fn scope_slot(_f: Frame) -> SlotIndex? {
   }
 }
 
-/// The routine a supervised task's panic is made a value by: core's `panicked`, which gives `Err(Panic { message, trace })` from the runtime's message and trace.
+/// The routine a supervised task's panic is made a value by: core's `panicked`, which gives `Err(Panic { message, trace })` from the addresses and lengths of the runtime's message and trace.
 fn panicked_routine(mut _l: Lowering) -> String {
   unit := Expression { type_: None, form: TupleType { elements: [] } }
   core_routine(l: mut _l, module: "task", name: "panicked", arguments: [unit])
@@ -11164,6 +11179,10 @@ fn lower_match(
     Some(value) => return value,
     None => {},
   }
+  match tuple_subject(subject, name, arms) {
+    Some(elements) => return lower_tuple_match(mut l, mut f, elements, arms),
+    None => {},
+  }
   value := lower_expression(mut l, mut f, expression: subject)
   subject_ := kept(mut f, value)
   note_subject(l, mut f, slot: subject_, type_: subject.type_)
@@ -11192,6 +11211,97 @@ fn lower_match(
       ),
       None => lower_arm(mut l, mut f, subject, subject_, result, done, arm),
     }
+    _ := take(mut l)
+  }
+  panic(mut l, mut f, message: "no arm of a match takes the value")
+  end_block(b: mut f.builder, end: Unreachable, next: done)
+  read_slot(mut f, slot: result)
+}
+
+/// The elements of a `match` subject written as a tuple, when no arm needs the tuple as one value: no name for the subject, and each arm a tuple pattern of as many elements or `_`, with no condition and no generator. Such a match tests each element where it is, and makes no tuple.
+fn tuple_subject(
+  subject: Expression,
+  name: Pattern?,
+  arms: []Arm,
+) -> ([]Expression)? {
+  if name is Some(_) {
+    return None
+  }
+  match subject.form {
+    Tuple { elements } => {
+      if elements.len() < 2 {
+        return None
+      }
+      for arm in arms {
+        if arm.condition is Some(_) || arm.generator is Some(_) {
+          return None
+        }
+        match arm.pattern.form {
+          TuplePattern { elements: wanted } => if wanted.len()
+            != elements.len() {
+            return None
+          },
+          Wildcard => {},
+          _ => return None,
+        }
+      }
+      elements
+    },
+    _ => None,
+  }
+}
+
+/// A `match` on a tuple written in place (`tuple_subject`): each element kept in a slot of its own and each arm's element patterns tested on those slots, in the order a tuple's would be.
+fn lower_tuple_match(
+  mut l: Lowering,
+  mut f: Frame,
+  elements: []Expression,
+  arms: []Arm,
+) -> ValueIndex {
+  values := lower_operands(mut l, mut f, expressions: elements)
+  _ := take(mut l)
+  mut slots: []SlotIndex = []
+  mut position: usize = 0
+  for value in values {
+    slot := kept(mut f, value)
+    note_subject(
+      l,
+      mut f,
+      slot,
+      type_: match elements.get(position) {
+        Some(element) => element.type_,
+        None => None,
+      },
+    )
+    mut slots.push(slot)
+    position += 1
+  }
+  result := new_slot(mut f.builder)
+  done := new_block(mut f.builder)
+  for arm in arms {
+    next_arm := new_block(mut f.builder)
+    match arm.pattern.form {
+      TuplePattern { elements: wanted } => {
+        mut at: usize = 0
+        for pattern in wanted {
+          lower_pattern(
+            mut l,
+            mut f,
+            slot: slots.get(at) or SlotIndex(0),
+            pattern,
+            fail: next_arm,
+          )
+          at += 1
+        }
+        _ := take(mut l)
+      },
+      _ => {
+        _ := take(mut l)
+      },
+    }
+    body := lower_expression(mut l, mut f, expression: arm.body)
+    effect(b: mut f.builder, operation: WriteSlot { slot: result, value: body })
+    end_block(b: mut f.builder, end: Jump(done), next: next_arm)
     _ := take(mut l)
   }
   panic(mut l, mut f, message: "no arm of a match takes the value")

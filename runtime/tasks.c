@@ -19,7 +19,7 @@
 //                                     that calls the closure (a block [0, routine, release, copy,
 //                                     captures…], copied for it): its handle, good until the scope ends.
 //                                     result_copy and result_release are its result type's routines (0: plain);
-//                                     on_panic(message, trace) makes a supervised task's `Err` (0: not supervised);
+//                                     on_panic(message, its length, trace, its length) makes a supervised task's `Err`, the texts made in core (0: not supervised);
 //                                     stack is in bytes (0: the program's); placement is -1 anywhere, -2 here,
 //                                     -3 a thread of its own, else a carrier's number
 //   word strata_task_await(task)      waits for the task: its value, lent (the task's record holds it)
@@ -2766,10 +2766,7 @@ word strata_task_await(word given) {
   } else if (task->outcome == PANICKED && task->on_panic) {
     const char *message = task->panic_text ? task->panic_text : "";
     const char *trace = task->panic_trace ? task->panic_trace : "";
-    word message_text = text_of(message, strlen(message)), trace_text = text_of(trace, strlen(trace));
-    task->value = ((word (*)(word, word))task->on_panic)(message_text, trace_text);
-    strata_drop(message_text);
-    strata_drop(trace_text);
+    task->value = ((word (*)(word, word, word, word))task->on_panic)((word)message, (word)strlen(message), (word)trace, (word)strlen(trace));
   } else {
     n->heap = running;
     strata_heap_set(n->heap->pages);

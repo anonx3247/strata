@@ -385,11 +385,18 @@ pub fn text_of_kept(_kept: s64) -> s64 {
   if _kept == 0 {
     0
   } else {
-    length := strata_load(address: _kept, offset: 1)
-    text := runtime_text_new(length)
-    _ := strata_copy_bytes(to: text + 16, from: _kept + 16, count: length)
-    text
+    runtime_text_of_bytes(
+      address: _kept + 16,
+      length: strata_load(address: _kept, offset: 1),
+    )
   }
+}
+
+/// A text allocated where core allocates, with the `length` bytes at `address`, memory the C runtime holds.
+pub fn runtime_text_of_bytes(address: s64, length: s64 where it >= 0) -> s64 {
+  text := runtime_text_new(length)
+  _ := strata_copy_bytes(to: text + 16, from: address, count: length)
+  text
 }
 
 extern c fn strata_text_equal(left, right: s64) -> s64 where it == 0 || it == 1
@@ -607,7 +614,7 @@ extern c fn strata_task_spawn(
   supervised_: s64 where it == 0 || it == 1,
 ) -> s64 where it != 0
 
-/// Starts a task that calls a closure of no parameter, copied for it. `scope` is the scope's handle, or 0 for the innermost one the running task has open. `result_copy` and `result_release` are the routines of the result's type (0 for a plain type); `on_panic` makes a supervised task's `Err` from a message and a trace (0 when it is not supervised); `stack` is the stack's size in bytes or 0 for the program's; `placement` is -1 anywhere, -2 here, -3 a thread of its own, else a carrier's number. Gives the task's handle, good until its scope ends.
+/// Starts a task that calls a closure of no parameter, copied for it. `scope` is the scope's handle, or 0 for the innermost one the running task has open. `result_copy` and `result_release` are the routines of the result's type (0 for a plain type); `on_panic` makes a supervised task's `Err` from the address and length of a message and of a trace (0 when it is not supervised); `stack` is the stack's size in bytes or 0 for the program's; `placement` is -1 anywhere, -2 here, -3 a thread of its own, else a carrier's number. Gives the task's handle, good until its scope ends.
 pub fn runtime_task_spawn(
   scope_: s64,
   closure: s64 where it != 0,

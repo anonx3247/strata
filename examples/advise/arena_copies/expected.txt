@@ -1,0 +1,11 @@
+64  examples/advise/arena_copies/main.strata:11  main.kept_input: copied out of an arena
+    why: the arena's value holds one of its inputs, or a part read out of one: it was made before the arena, so it is copied out when the arena ends
+    fix: build the value inside the arena, or use what it holds after the arena instead of giving it as the arena's value
+    11: arena (names) {
+64  examples/advise/arena_copies/main.strata:18  main.made_through: copied out of an arena
+    why: the arena's value holds the result of a call through a value, which destinations can't follow: it is made in the arena and copied out when the arena ends
+    fix: call the routine by its name, so a placed copy of it builds the value in the outer heap
+    18: arena (make) {
+2 findings
+{"cost": 64, "file": "examples/advise/arena_copies/main.strata", "line": 11, "module": "main", "definition": "kept_input", "routine": "arena_copies:main.kept_input#2", "block": 2, "slot": 0, "kind": "copied out of an arena", "loop_depth": 0, "why": "the arena's value holds one of its inputs, or a part read out of one: it was made before the arena, so it is copied out when the arena ends", "fix": "build the value inside the arena, or use what it holds after the arena instead of giving it as the arena's value", "code": "arena (names) {"}
+{"cost": 64, "file": "examples/advise/arena_copies/main.strata", "line": 18, "module": "main", "definition": "made_through", "routine": "arena_copies:main.made_through#3", "block": 2, "slot": 0, "kind": "copied out of an arena", "loop_depth": 0, "why": "the arena's value holds the result of a call through a value, which destinations can't follow: it is made in the arena and copied out when the arena ends", "fix": "call the routine by its name, so a placed copy of it builds the value in the outer heap", "code": "arena (make) {"}

@@ -14,6 +14,14 @@
   } while (0)
 
 // A closure as compiled code makes one: [0, routine, release, copy, ends, the ends…, plain words…].
+// A text of `length` bytes, for the tests: the runtime itself makes no text.
+static word text_of(const char *bytes, size_t length) {
+  word text = strata_allocate(2 + ((word)length + 7) / 8);
+  ((word *)text)[1] = (word)length;
+  memcpy(text_bytes(text), bytes, length);
+  return text;
+}
+
 static word closure_release(word closure) {
   word *c = (word *)closure;
   for (word at = 0; at < c[4]; at++) strata_resource_drop(c[5 + at]);
@@ -55,9 +63,10 @@ static word spawn_with(word scope, word c, word placement, word stack) {
 
 static word spawn(word scope, word c) { return spawn_with(scope, c, ANYWHERE, 0); }
 
-static word supervised_failure(word message, word trace) {
+static word supervised_failure(word message, word length, word trace, word trace_length) {
   (void)trace;
-  printf("supervised: %.*s\n", (int)text_length(message), text_bytes(message));
+  (void)trace_length;
+  printf("supervised: %.*s\n", (int)length, (const char *)message);
   return -1;
 }
 
@@ -765,7 +774,7 @@ static void test_memory_regions(void) {
   word reader = strata_task_spawn(scope, closure(reads_frozen, 0, 1, frozen), 0, 0, 0, 0, ANYWHERE, 0);
   printf("frozen: read %lld, one block %d, never counted %d\n", (long long)strata_task_await(reader), ((word *)frozen)[0] == ((word *)frozen)[2], COUNT_OF(frozen) == IMMORTAL);
   strata_scope_end(scope);
-  strata_frozen_end(region);
+  strata_frozen_end(region, 0);
   strata_drop(((word *)list)[0]);
   strata_drop(((word *)list)[1]);
   strata_drop(((word *)list)[2]);

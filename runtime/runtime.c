@@ -686,15 +686,6 @@ static void drop_by(word value, word release) {
   ((word (*)(word))release)(value);
 }
 
-// A block of its own with the words of another, held once.
-word strata_copy_block(word value) {
-  word *block = (word *)value;
-  size_t size = SIZE_OF(block);
-  word copy = strata_allocate((word)size);
-  memcpy((word *)copy, block, size * 8);
-  return copy;
-}
-
 // 1 when one place holds a block, so that it can be changed where it is: its count is 1, or it is a block of the
 // running arena that no second place took (10.3).
 word strata_held_once(word value) {
@@ -710,19 +701,6 @@ word strata_held_once(word value) {
 
 static word text_length(word text) { return ((word *)text)[1]; }
 static char *text_bytes(word text) { return (char *)text + 16; }
-
-// A new text of `length` bytes, zeroed.
-static word new_text(word length) {
-  word text = strata_allocate(2 + (length + 7) / 8);
-  ((word *)text)[1] = length;
-  return text;
-}
-
-static word text_of(const char *bytes, size_t length) {
-  word text = new_text((word)length);
-  memcpy(text_bytes(text), bytes, length);
-  return text;
-}
 
 // A text as a C string, for a call that needs one.
 static char *c_string(word text) {
@@ -773,7 +751,6 @@ word strata_write(word descriptor, word address, word length) {
 // Texts.
 word strata_text_address(word text) { return text + 16; }
 word strata_text_length(word text) { return text_length(text); }
-word strata_text_new(word length) { return new_text(length); }
 
 word strata_text_equal(word left, word right) {
   return text_length(left) == text_length(right) && memcmp(text_bytes(left), text_bytes(right), (size_t)text_length(left)) == 0;
