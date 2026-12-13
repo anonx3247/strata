@@ -117,7 +117,7 @@ impl AtomicWord for usize
 /// One word several tasks read and change, each operation one indivisible instruction (SPEC.md 10.8): a handle to a cell, a block of the region's cell heap that any thread counts. The cell is a buffer of no element, so its release lets go of nothing: its words are the element count 0, the room 0, the holders (`CELL_HOLDERS`) and the value (`CELL_VALUE`).
 pub type Atomic[T] = { cell: Buffer[T] }
 
-/// The count word of a cell: its holders are counted at its word `CELL_HOLDERS`, with atomic adds (the C runtime's `CELL`).
+/// The count of a cell, in its header's high half: its holders are counted at its word `CELL_HOLDERS`, with atomic adds (the C runtime's `CELL`).
 let CELL_COUNT: s64 = -4611686018427387904
 
 /// The word of a cell its holders are counted in (the C runtime's `CELL_HOLDERS`).
@@ -133,7 +133,11 @@ fn cell_made(value: s64) -> s64 where it != 0 {
   _ := runtime_store(address: block, offset: 1, value: 0)
   _ := runtime_store(address: block, offset: CELL_HOLDERS, value: 1)
   _ := runtime_store(address: block, offset: CELL_VALUE, value)
-  _ := runtime_store(address: block - 8, offset: 0, value: CELL_COUNT)
+  _ := runtime_store(
+    address: block - 8,
+    offset: 0,
+    value: runtime_load(address: block - 8, offset: 0) & 4294967295 | CELL_COUNT,
+  )
   block
 }
 
@@ -390,7 +394,11 @@ pub fn mutex[T](_value: T) -> Mutex[T] {
     _ := runtime_store(address: block, offset: word, value: 0)
     word += 1
   }
-  _ := runtime_store(address: block - 8, offset: 0, value: CELL_COUNT)
+  _ := runtime_store(
+    address: block - 8,
+    offset: 0,
+    value: runtime_load(address: block - 8, offset: 0) & 4294967295 | CELL_COUNT,
+  )
   _ := runtime_store(address: block, offset: CELL_HOLDERS, value: 1)
   heap := mutex_heap_made(cell: block)
   _ := runtime_store(address: block, offset: MUTEX_HEAP, value: heap)
@@ -787,13 +795,13 @@ pub fn arena_inputs_start() -> s64 {
   saved
 }
 
-/// Takes a block of an arena's input out of counting until the arena's end, its count kept in `saved`: 1 when its words are to be walked; 0 for a word that is no block and a block counted nowhere (static, frozen, shared, an arena's, or taken already).
+/// Takes a block of an arena's input out of counting until the arena's end, its header kept in `saved`: 1 when its words are to be walked; 0 for a word that is no block and a block counted nowhere (static, frozen, shared, an arena's, or taken already).
 pub fn arena_input_block(value: s64, saved: s64 where it != 0) -> s64 {
   if value % 2 != 0 || value < 1048576 {
     return 0
   }
-  count := runtime_load(address: value - 8, offset: 0)
-  if count <= 0 {
+  header := runtime_load(address: value - 8, offset: 0)
+  if header >> 32 <= 0 {
     return 0
   }
   used := runtime_load(address: saved, offset: 0)
@@ -807,9 +815,13 @@ pub fn arena_input_block(value: s64, saved: s64 where it != 0) -> s64 {
     buffer = larger
   }
   _ := runtime_store(address: buffer, offset: used, value)
-  _ := runtime_store(address: buffer, offset: used + 1, value: count)
+  _ := runtime_store(address: buffer, offset: used + 1, value: header)
   _ := runtime_store(address: saved, offset: 0, value: used + 2)
-  _ := runtime_store(address: value - 8, offset: 0, value: -1)
+  _ := runtime_store(
+    address: value - 8,
+    offset: 0,
+    value: header & 4294967295 | -4294967296,
+  )
   1
 }
 

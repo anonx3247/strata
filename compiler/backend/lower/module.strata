@@ -13294,11 +13294,18 @@ fn lower_release_instance(
   }
   if holds_nothing_counted(mut l, subject) {
     minus_one := constant(b: mut f.builder, value: -1)
-    count := foreign_call(
+    header := foreign_call(
       mut l,
       mut f,
       symbol: "strata_load",
       arguments: [0, minus_one],
+    )
+    half := constant(b: mut f.builder, value: 32)
+    count := operate(
+      mut f,
+      operator: ShiftRightSigned,
+      left: header,
+      right: half,
     )
     one := constant(b: mut f.builder, value: 1)
     held_once := emit(

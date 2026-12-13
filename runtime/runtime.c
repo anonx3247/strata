@@ -416,9 +416,10 @@ static void list_sites(void) {
   }
 }
 
-// Memory (SPEC.md 10.1): every block is counted. A block is a word holding
-// its size in words and its marks, a word holding the count of the places that
-// hold it, then its words; a value is the address of the first of those.
+// Memory (SPEC.md 10.1): every block is counted. A block is one header word, then its words; a value is the address
+// of the first of those. The header's low half holds the size in words (bits 0 to 15; SIZE_ESCAPE says the size is
+// the word before the header, for blocks of SIZE_ESCAPE words or more), the depth (bits 16 to 23) and the marks;
+// its high half is the count of the places that hold the block, a signed 32-bit word (`COUNT_OF`).
 // Compiled code adds to a count where a place takes a value (`strata_dup`) and
 // takes from it where a place lets one go; the block is freed when its count
 // reaches 0. One task counts a block, so a count is a plain word. A count of
@@ -431,31 +432,39 @@ static void list_sites(void) {
 // freed;
 // STRATA_POISON=1 fills each freed block with a word that is no value, never
 // uses it again, and stops the program when a count of it is touched.
-#define IMMORTAL ((word)-1)
-#define FREED ((word)-2)
-// The count words of blocks a scope shares with its tasks (10.5) are SHARED and below, one for each scope: the tasks
+#define COUNT_OF(value) (((int32_t *)(value))[-1])
+#define HEADER_OF(value) (((uint32_t *)(value))[-2])
+#define IMMORTAL (-1)
+#define FREED (-2)
+// The counts of blocks a scope shares with its tasks (10.5) are SHARED and below, one for each scope: the tasks
 // read such a block and count nothing; the scope's own task counts it in the scope's table (tasks.c).
-#define SHARED ((word)-3)
+#define SHARED (-3)
 #define IS_SHARED(count) ((count) <= SHARED && (count) != CELL)
-// The count word of an `Atomic`'s or a `Mutex`'s cell (SPEC.md 10.8; core.memory's `CELL_COUNT`): its holders are
+// The count of an `Atomic`'s or a `Mutex`'s cell (SPEC.md 10.8; core.memory's `CELL_COUNT`): its holders are
 // counted at its word CELL_HOLDERS with atomic adds, by any thread, and it is never copied. Cells are allocated in
 // the region's cell heap (core.pages), which outlives every task; the region's word REGION_CELLS_LIVE counts them.
-#define CELL ((word)-4611686018427387904LL)
+#define CELL (-1073741824)
 #define CELL_HOLDERS 2
 #define REGION_CELLS_LIVE 6
 #define POISON ((word)0xDEADBEEFDEADBEE0ull)
 #define BLOCK_LIMIT ((uint64_t)1 << 20)
-#define SIZE_MASK (((word)1 << 40) - 1)
-// A block of a frozen region (its count is IMMORTAL, as a static block's is).
-#define FROZEN ((word)1 << 61)
-// A block a survey went into (`heap_is_value`, tasks.c), marked only while the survey runs; or one a compacting copy
-// went into, whose heap is given back once the copy is made (`heap_compacted`).
-#define SURVEYED ((word)((uint64_t)1 << 63))
-#define DEPTH_SHIFT 48
+#define SIZE_FIELD 0xFFFFu
+// The size field of a block whose size is the word before its header.
+#define SIZE_ESCAPE 0xFFFFu
+// The size field of a block a compacting copy went into: the header word is its copy's address over 8, shifted by 16.
+#define FORWARDED 0xFFFEu
+#define SIZE_OF(value) ((HEADER_OF(value) & SIZE_FIELD) == SIZE_ESCAPE ? (size_t)((uint64_t)((word *)(value))[-2] >> 16) : (size_t)(HEADER_OF(value) & SIZE_FIELD))
+#define HEADER_WORDS_OF(value) ((HEADER_OF(value) & SIZE_FIELD) == SIZE_ESCAPE ? 2 : 1)
+#define DEPTH_SHIFT 16
 // A block of an arena that a second place took (10.3): never changed where it is again. Set by a dup of the block.
-#define HELD_TWICE ((word)1 << 56)
+#define HELD_TWICE (1u << 24)
 // A block an arena placed where its value goes (core.pages' PLACED_BIT): never counted until the arena's end counts it.
-#define PLACED ((word)1 << 57)
+#define PLACED (1u << 25)
+// A block of a frozen region (its count is IMMORTAL, as a static block's is).
+#define FROZEN (1u << 26)
+// A block a survey went into (`heap_is_value`, tasks.c), marked only while the survey runs.
+#define SURVEYED (1u << 27)
+// Bit 28 is kept for blocks freed through an allocator's own free.
 #define DEPTH_OF(header) (((header) >> DEPTH_SHIFT) & 0xFF)
 
 #include <pthread.h>
@@ -579,18 +588,18 @@ static void heap_end(Heap *heap, int clean) {
 // One more place holds a value. A word that is no block's address is left alone.
 void strata_dup(word value) {
   if (!is_block(value)) return;
-  word *count = (word *)value - 1;
+  int32_t *count = &COUNT_OF(value);
   if (*count > 0) ++*count;
   else if (*count == CELL) __atomic_add_fetch(&((word *)value)[CELL_HOLDERS], 1, __ATOMIC_SEQ_CST);
   else if (IS_SHARED(*count)) shared_count(value, 1);
   else if (*count != IMMORTAL) freed_block_used(value);
-  else if (DEPTH_OF(count[-1]) != 0 || (count[-1] & PLACED)) count[-1] |= HELD_TWICE;
+  else if (DEPTH_OF(HEADER_OF(value)) != 0 || (HEADER_OF(value) & PLACED)) HEADER_OF(value) |= HELD_TWICE;
 }
 
 // One place fewer holds a value: 1 when none is left, and the caller lets go of what the block holds and frees it.
 word strata_release(word value) {
   if (!is_block(value)) return 0;
-  word *count = (word *)value - 1;
+  int32_t *count = &COUNT_OF(value);
   if (*count > 1) {
     --*count;
     return 0;
@@ -667,7 +676,7 @@ static void drop_by(word value, word release) {
 // A block of its own with the words of another, held once.
 word strata_copy_block(word value) {
   word *block = (word *)value;
-  size_t size = (size_t)(block[-2] & SIZE_MASK);
+  size_t size = SIZE_OF(block);
   word copy = strata_allocate((word)size);
   memcpy((word *)copy, block, size * 8);
   return copy;
@@ -677,11 +686,11 @@ word strata_copy_block(word value) {
 // running arena that no second place took (10.3).
 word strata_held_once(word value) {
   if (!is_block(value)) return 0;
-  word count = ((word *)value)[-1];
+  int32_t count = COUNT_OF(value);
   if (count == FREED) freed_block_used(value);
   if (count == 1) return 1;
   if (count != IMMORTAL) return 0;
-  word header = ((word *)value)[-2];
+  uint32_t header = HEADER_OF(value);
   if (header & HELD_TWICE) return 0;
   return (header & PLACED) || (DEPTH_OF(header) != 0 && DEPTH_OF(header) == now()->heap->depth);
 }

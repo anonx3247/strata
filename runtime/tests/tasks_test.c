@@ -665,7 +665,7 @@ static void test_value_handed(void) {
   word taken = strata_task_take(alone);
   word awaited = strata_task_await(beside);
   word *list = (word *)taken;
-  printf("all its heap held: no copy %d, held once %d, one block %d, %.*s\n", taken == made_list[0], list[-1] == 1, list[0] == list[2], (int)text_length(list[1]), text_bytes(list[1]));
+  printf("all its heap held: no copy %d, held once %d, one block %d, %.*s\n", taken == made_list[0], COUNT_OF(list) == 1, list[0] == list[2], (int)text_length(list[1]), text_bytes(list[1]));
   printf("a block beside it: copied %d\n", awaited != made_list[1]);
   strata_drop(taken);
   strata_scope_end(scope);
@@ -708,13 +708,13 @@ static void test_value_compacted(void) {
   strata_drop_closure(compacted_closure);
   word first = strata_task_take(handed), second = strata_task_take(compacted);
   word *a = (word *)first, *b = (word *)second;
-  printf("given: no copy %d, holds the capture %d; compacted: copied %d, holds the capture %d, held once %d, %.*s\n", first == made_list[0], a[0] == shared && a[2] == shared, second != made_list[1], b[0] == shared && b[2] == shared, b[-1] == 1, (int)text_length(b[1]), text_bytes(b[1]));
-  printf("while shared: not counted by the tasks %d\n", IS_SHARED(((word *)shared)[-1]));
+  printf("given: no copy %d, holds the capture %d; compacted: copied %d, holds the capture %d, held once %d, %.*s\n", first == made_list[0], a[0] == shared && a[2] == shared, second != made_list[1], b[0] == shared && b[2] == shared, COUNT_OF(b) == 1, (int)text_length(b[1]), text_bytes(b[1]));
+  printf("while shared: not counted by the tasks %d\n", IS_SHARED(COUNT_OF(shared)));
   strata_scope_end(scope);
-  printf("after the scope: holders %lld\n", (long long)((word *)shared)[-1]);
+  printf("after the scope: holders %lld\n", (long long)COUNT_OF(shared));
   release_list(first);
   release_list(second);
-  printf("after the values: holders %lld\n", (long long)((word *)shared)[-1]);
+  printf("after the values: holders %lld\n", (long long)COUNT_OF(shared));
   strata_drop(shared);
 }
 
@@ -728,12 +728,12 @@ static void test_nested_sharing(void) {
   word inner = strata_scope_begin();
   word two = spawn(inner, sharing_closure(reads_text, inner_text, 0));
   word outer_held = held(outer_text), inner_held = held(inner_text);
-  printf("two marks %d; read %lld\n", ((word *)outer_text)[-1] != ((word *)inner_text)[-1], (long long)strata_task_await(two));
+  printf("two marks %d; read %lld\n", COUNT_OF(outer_text) != COUNT_OF(inner_text), (long long)strata_task_await(two));
   strata_scope_end(inner);
-  printf("inner ended: inner holders %lld, outer still shared %d\n", (long long)((word *)inner_text)[-1], IS_SHARED(((word *)outer_text)[-1]));
+  printf("inner ended: inner holders %lld, outer still shared %d\n", (long long)COUNT_OF(inner_text), IS_SHARED(COUNT_OF(outer_text)));
   printf("read %lld\n", (long long)strata_task_await(one));
   strata_scope_end(outer);
-  printf("outer ended: outer holders %lld\n", (long long)((word *)outer_text)[-1]);
+  printf("outer ended: outer holders %lld\n", (long long)COUNT_OF(outer_text));
   strata_drop(outer_held);
   strata_drop(inner_held);
   strata_drop(outer_text);
@@ -763,7 +763,7 @@ static void test_memory_regions(void) {
   word frozen = strata_frozen_value(region);
   word scope = strata_scope_begin();
   word reader = strata_task_spawn(scope, closure(reads_frozen, 0, 1, frozen), 0, 0, 0, 0, ANYWHERE, 0);
-  printf("frozen: read %lld, one block %d, never counted %d\n", (long long)strata_task_await(reader), ((word *)frozen)[0] == ((word *)frozen)[2], ((word *)frozen)[-1] == IMMORTAL);
+  printf("frozen: read %lld, one block %d, never counted %d\n", (long long)strata_task_await(reader), ((word *)frozen)[0] == ((word *)frozen)[2], COUNT_OF(frozen) == IMMORTAL);
   strata_scope_end(scope);
   strata_frozen_end(region);
   strata_drop(((word *)list)[0]);

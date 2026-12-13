@@ -685,8 +685,7 @@ fn built(part: ModulePlan, context: LlvmContext, module: LlvmModule) {
         initial: constant_struct(
           context,
           values: [
-            zeros(types.word),
-            constant_integer(integer: types.word, value: -1),
+            constant_integer(integer: types.word, value: -4294967296),
             zeros(types.word),
             constant_integer(integer: types.word, value: Int(length)),
             constant_bytes(context, text: text_),
@@ -720,8 +719,7 @@ fn built(part: ModulePlan, context: LlvmContext, module: LlvmModule) {
         initial: constant_struct(
           context,
           values: [
-            zeros(types.word),
-            constant_integer(integer: types.word, value: -1),
+            constant_integer(integer: types.word, value: -4294967296),
             zeros(types.word),
             zeros(types.word),
             constant_integer(integer: types.word, value: Int(limbs.len())),
@@ -1201,7 +1199,7 @@ fn as_pointer(place: Place, value: LlvmValue) -> LlvmValue {
   )
 }
 
-/// The address of a constant's block: 16 bytes after its global, past the block header and the count.
+/// The address of a constant's block: 8 bytes after its global, past its header word (count -1, never counted).
 fn block_address(place: Place, global: LlvmValue) -> LlvmValue {
   cast(
     builder: place.builder,
@@ -1210,7 +1208,7 @@ fn block_address(place: Place, global: LlvmValue) -> LlvmValue {
       builder: place.builder,
       unit: place.types.byte,
       pointer: global,
-      index: constant_integer(integer: place.types.word, value: 16),
+      index: constant_integer(integer: place.types.word, value: 8),
     ),
     target: place.types.word,
   )
