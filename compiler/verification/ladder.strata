@@ -26,6 +26,7 @@ use verification.smt.verdict.{
   Fuzz,
   NoRungAsked,
   KeptUnknown,
+  KernelTimedOut,
   verdict_of,
 }
 use verification.proof_cache.{
@@ -109,7 +110,13 @@ pub fn kept_verdict(_entry: CachedVerdict) -> Verdict? {
       rung: rung_of(_entry.rung)?,
       core: _entry.core,
     },
-    CachedUnknown => Unknown { reason: KeptUnknown },
+    CachedUnknown => Unknown {
+      reason: if _entry.core.get(0) == Some(kernel_timeout_mark()) {
+        KernelTimedOut { seconds: Int(kernel_seconds()) }
+      } else {
+        KeptUnknown
+      },
+    },
     CachedFuzzed => Fuzzed,
     CachedRefuted => Refuted {
       rung: if _entry.rung == 4 {
@@ -125,6 +132,16 @@ pub fn kept_verdict(_entry: CachedVerdict) -> Verdict? {
       reason: _entry.core.get(2)?,
     },
   }
+}
+
+/// The seconds a kernel proof may take before `verify` stops it: proofs are meant to be fast, so a slower one is a proof-encoding problem, kept as unknown.
+pub fn kernel_seconds() -> s64 where it > 0 {
+  30
+}
+
+/// What a cached unknown verdict keeps when the kernel was stopped.
+fn kernel_timeout_mark() -> String {
+  "timed out"
 }
 
 /// A counterexample's values written as texts, a name then its value.
@@ -167,7 +184,14 @@ pub fn kept_form(_verdict: Verdict) -> (CachedKind, Int, []String) {
       model_texts(model),
     ),
     Fuzzed => (CachedFuzzed, 0, []),
-    Unknown { .. } => (CachedUnknown, 0, []),
+    Unknown { reason } => (
+      CachedUnknown,
+      0,
+      match reason {
+        KernelTimedOut { .. } => [kernel_timeout_mark()],
+        _ => [],
+      },
+    ),
     FailedProof { step, goal, reason } => (
       CachedFailedProof,
       3,

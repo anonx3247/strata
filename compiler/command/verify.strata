@@ -1,8 +1,9 @@
-//! `strata verify DIR [SELECTOR] [--rung static|z3|kernel|1|2|3] [--require proven] [--assumed] [--no-cache] [--workers N] [--times] [--scripts] [--z3 PATH]`, and `--samples` for the prover's parts on sample terms (SPEC.md 14.4): walks each function and law of the package, sends each obligation up the ladder, prints a line for each as it is decided, then the count for each verdict. `strata.proofs` keeps each definition's verdicts for its code hash and the hashes of what its proofs read, unless `--no-cache`; it is written after each kernel proof and at the end.
+//! `strata verify DIR [SELECTOR] [--rung static|z3|kernel|1|2|3] [--require proven] [--assumed] [--no-cache] [--retry-unknown] [--workers N] [--times] [--scripts] [--z3 PATH]`, and `--samples` for the prover's parts on sample terms (SPEC.md 14.4): walks each function and law of the package, sends each obligation up the ladder, prints a line for each as it is decided, then the count for each verdict. `strata.proofs` keeps each definition's verdicts for its code hash and the hashes of what its proofs read, unless `--no-cache`; it is written after each kernel proof and at the end. A kernel proof runs against `kernel_seconds()` and is kept as unknown when stopped; `--retry-unknown` asks every kept unknown again.
 
 use std.fs.Files
 use std.process.Process
 use std.io.Console
+use std.time.{Clock, seconds}
 use syntax.tree.{
   Definition,
   Function,
@@ -12,6 +13,7 @@ use syntax.tree.{
   Ensures,
   Refinement,
   Law,
+  Id,
 }
 use syntax.program.{Package, modules_of}
 use command.line as command_line
@@ -31,6 +33,8 @@ use verification.smt.verdict.{
   Unknown,
   NotEncoded,
   KeptUnknown,
+  KernelTimedOut,
+  Verdict,
 }
 use verification.smt.facts.{OriginStamp, origin_stamps}
 use verification.proof_cache.{
@@ -56,6 +60,7 @@ use verification.ladder.{
   FromCache,
   kept_verdict,
   kept_form,
+  kernel_seconds,
   rung_number,
 }
 use verification.kernel.translate.{
@@ -355,8 +360,12 @@ fn kept_lines(
   key: String,
   kept: CachedDefinition?,
   entries: []CachedVerdict,
+  retry_unknown: Bool,
 ) -> ([]Line)? {
   found := kept?
+  if retry_unknown && entries.any(entry -> entry.kind == CachedUnknown) {
+    return None
+  }
   if found.code_hash != code_hash_of(mut walk, placed) {
     return None
   }
@@ -369,7 +378,7 @@ fn kept_lines(
   for entry in entries {
     kind := kind_from(number: entry.what, named: entry.named)?
     says_something := is_vacuity_check(kind) && entry.kind != CachedProven
-    verdict := if says_something {
+    verdict: Verdict = if says_something {
       Unknown { reason: KeptUnknown }
     } else {
       kept_verdict(entry)?
@@ -564,6 +573,7 @@ pub fn verify_packages(
   cap console: Console,
   cap disk: Files,
   cap process: Process,
+  cap clock: Clock,
 ) -> Int {
   given := with_rung_names(arguments)
   replaying := certificate is Some
@@ -708,6 +718,7 @@ pub fn verify_packages(
         key: own_key,
         kept: kept_definitions.get(own_key),
         entries: kept_entries.get(own_key) or [],
+        retry_unknown: given.contains("--retry-unknown"),
       )
     } else {
       None
@@ -889,21 +900,32 @@ pub fn verify_packages(
         }
         match found {
           Ok(ready) => {
-            mut prover := ready
-            proven := match assert_node {
-              Some(node) => prove_assert_with(t: mut prover, key: own, node),
-              None => prove_with(t: mut prover, key: own),
+            in_time := proven_in_time(
+              prover: ready,
+              key: own,
+              assert_node,
+              cap clock,
+            )
+            proven := match in_time {
+              Some(done) => done.verdict,
+              None => Unknown {
+                reason: KernelTimedOut { seconds: Int(kernel_seconds()) },
+              },
             }
-            reads := match assert_node {
-              Some(node) => read_for_assert(t: prover, key: own, node),
-              None => read_for_law(t: prover, key: own),
+            reads := match in_time {
+              Some(done) => done.reads,
+              None => [],
+            }
+            after := match in_time {
+              Some(done) => Some(done.prover),
+              None => Some(ready),
             }
             for read in reads {
               origin := "definition:" + key_text(read, table)
               stamp_now := current_hash(mut walk, origin)
               mut walk.depends.insert(key: origin, value: stamp_now)
             }
-            translator = Some(prover)
+            translator = after
             if auto_first && !(proven is Proven { .. }) {
               mut decided.push(line)
             } else {
@@ -1274,6 +1296,40 @@ pub fn verify_packages(
   }
 }
 
+/// A kernel proof that ended in time: its verdict, the definitions it read, and the translator it left.
+type KernelProof = { verdict: Verdict, reads: []Id, prover: Translator }
+
+/// The kernel's proof of the law `key`, or of its assertion at `assert_node`, run against `kernel_seconds()`: none when the time ran out.
+fn proven_in_time(
+  prover: Translator,
+  key: Id,
+  assert_node: usize?,
+  cap clock: Clock,
+) -> KernelProof? {
+  race {
+    kernel_proof(prover, key, assert_node) as done => Some(done),
+    clock.after(seconds(kernel_seconds())) => None,
+  }
+}
+
+/// The kernel's proof of the law `key`, or of its assertion at `assert_node`.
+fn kernel_proof(
+  prover: Translator,
+  key: Id,
+  assert_node: usize?,
+) -> KernelProof {
+  mut working := prover
+  verdict := match assert_node {
+    Some(node) => prove_assert_with(t: mut working, key, node),
+    None => prove_with(t: mut working, key),
+  }
+  reads := match assert_node {
+    Some(node) => read_for_assert(t: working, key, node),
+    None => read_for_law(t: working, key),
+  }
+  KernelProof { verdict, reads, prover: working }
+}
+
 /// Writes `strata.proofs` with every definition's verdicts kept so far, under the stable keys, so a run cut short keeps what it decided.
 fn saved_cache(
   folder: String,
@@ -1309,6 +1365,7 @@ pub fn command(
   cap console: Console,
   cap disk: Files,
   cap process: Process,
+  cap clock: Clock,
 ) -> Int {
   loaded := command_line.load(options, cap disk, cap process) except messages {
     return command_line.report_problems(problems: messages, cap console)
@@ -1328,6 +1385,7 @@ pub fn command(
     cap console,
     cap disk,
     cap process,
+    cap clock,
   )
 }
 

@@ -6,6 +6,7 @@ use syntax.program.{Report, without_place}
 use std.io.Console
 use std.fs.Files
 use std.process.Process
+use std.time.Clock
 use backend.{build_llvm, run_llvm_jit, precompiled_library}
 use backend.llvm.link.{program_path, toolchain, runtime_object}
 use verification.proven_checks.proven_checks
@@ -61,6 +62,7 @@ fn build_through_llvm(
   cap console: Console,
   cap disk: Files,
   cap process: Process,
+  cap clock: Clock,
 ) -> Int {
   if options.command != "build" && options.command != "run" {
     return mistaken(
@@ -89,6 +91,7 @@ fn build_through_llvm(
       cap console,
       cap disk,
       cap process,
+      cap clock,
     )
   }
   left_out: Set[String] = if options.flags.contains("--no-verify") {
@@ -337,6 +340,7 @@ pub fn command(
   cap console: Console,
   cap disk: Files,
   cap process: Process,
+  cap clock: Clock,
 ) -> Int {
   scope {
     warming: Task[()] = spawn warmed_runtime(options, cap disk, cap process)
@@ -345,6 +349,7 @@ pub fn command(
       cap console,
       cap disk,
       cap process,
+      cap clock,
     )
   }
 }
@@ -386,6 +391,7 @@ fn built_with_runtime(
   cap console: Console,
   cap disk: Files,
   cap process: Process,
+  cap clock: Clock,
 ) -> Int {
   loaded := load(options, cap disk, cap process) except messages {
     return not_built(options, messages, cap console)
@@ -449,7 +455,14 @@ fn built_with_runtime(
   store := store_of(options, cap disk, cap process)
   scope {
     storing: Task[()] = spawn kept(store, packages: loaded.packages, cap disk)
-    build_through_llvm(options, loaded, cap console, cap disk, cap process)
+    build_through_llvm(
+      options,
+      loaded,
+      cap console,
+      cap disk,
+      cap process,
+      cap clock,
+    )
   }
 }
 
