@@ -243,7 +243,7 @@ pub fn end_block(mut b: Builder, end: Terminator, next: BlockIndex) {
 
 /// The function built: the open block ends as unreachable, as does a block never opened; a block no path from the first reaches is left empty and unreachable.
 pub fn finish(_builder: Builder) -> Routine {
-  mut opened: []BasicBlock = []
+  mut opened: []BasicBlock = list_with_room(room: _builder.blocks)
   for index in 0.._builder.blocks {
     if index == _builder.current.value {
       mut opened.push(
@@ -261,7 +261,7 @@ pub fn finish(_builder: Builder) -> Routine {
   mut values := _builder.values
   mut blocks := without_unreached(blocks: opened)
   if _builder.slot_types.len() > 0 {
-    mut written: []BasicBlock = []
+    mut written: []BasicBlock = list_with_room(room: blocks.len())
     for block in blocks {
       mut written.push(
         with_slot_words(
@@ -289,6 +289,7 @@ pub fn finish(_builder: Builder) -> Routine {
   }
   mut value_kinds: []Kind = []
   if _builder.kinds.len() > 0 {
+    value_kinds = list_with_room(room: _builder.values)
     for value in 0.._builder.values {
       mut value_kinds.push(_builder.kinds.get(ValueIndex(value)) or Plain)
     }
@@ -313,30 +314,28 @@ pub fn finish(_builder: Builder) -> Routine {
 /// `blocks` with each block that no path from the first reaches emptied and ended as unreachable: the code after a `return`, `break` or `continue`, whose values were made for no use and need not fit the slots they are written to.
 fn without_unreached(blocks: []BasicBlock) -> []BasicBlock
   ensures it.len() == blocks.len() {
-  mut reached: Set[usize] = Set {}
-  mut waiting: []usize = []
-  if blocks.len() > 0 {
-    mut reached.insert(0)
+  count := blocks.len()
+  mut reached := filled_list(count, item: false)
+  mut waiting: []usize = list_with_room(room: count)
+  if count > 0 {
+    reached[0] = true
     mut waiting.push(0)
   }
   while waiting.len() > 0 {
     at := mut waiting.pop() or 0
-    match blocks.get(at) {
-      Some(block) => {
-        for next in successors(block.end) {
-          if !reached.contains(next.value) {
-            mut reached.insert(next.value)
-            mut waiting.push(next.value)
-          }
+    if at < count {
+      for next in successors(blocks.item(at).end) {
+        if next.value < count && !reached.item(next.value) {
+          reached[next.value] = true
+          mut waiting.push(next.value)
         }
-      },
-      None => {},
+      }
     }
   }
-  mut kept: []BasicBlock = []
+  mut kept: []BasicBlock = list_with_room(room: count)
   mut index: usize = 0
   for block in blocks {
-    if reached.contains(index) {
+    if reached.item(index) {
       mut kept.push(block)
     } else {
       mut kept.push(BasicBlock { instructions: [], end: Unreachable })
@@ -353,7 +352,9 @@ fn with_slot_words(
   types: IndexDict[ValueIndex, ValueType],
   mut values: usize,
 ) -> BasicBlock {
-  mut instructions: []Instruction = []
+  mut instructions: []Instruction = list_with_room(
+    room: block.instructions.len(),
+  )
   for instruction in block.instructions {
     match instruction.operation {
       WriteSlot { slot, value } => {
