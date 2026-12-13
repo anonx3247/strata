@@ -8836,7 +8836,7 @@ fn scope_slot(_f: Frame) -> SlotIndex? {
   }
 }
 
-/// The routine a supervised task's panic is made a value by: core's `panicked`, which gives `Err(Panic { message, trace })` from the runtime's message and trace.
+/// The routine a supervised task's panic is made a value by: core's `panicked`, which gives `Err(Panic { message, trace })` from the addresses and lengths of the runtime's message and trace.
 fn panicked_routine(mut _l: Lowering) -> String {
   unit := Expression { type_: None, form: TupleType { elements: [] } }
   core_routine(l: mut _l, module: "task", name: "panicked", arguments: [unit])

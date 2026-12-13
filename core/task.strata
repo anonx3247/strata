@@ -4,6 +4,7 @@ use runtime.{
   word_of,
   value_of,
   owned_of,
+  runtime_text_of_bytes,
   runtime_task_carriers,
   runtime_task_await,
   runtime_task_take,
@@ -123,8 +124,19 @@ pub fn panic_of(message, trace: String) -> Panic {
   Panic { message, trace: trace_ }
 }
 
-/// A supervised task's value when it panicked: `Err` of the panic.
-pub fn panicked[T](message, trace: String) -> T ! Panic {
+/// A supervised task's value when it panicked: `Err` of the panic, whose message and trace are the bytes the C runtime holds at their addresses, made into texts here so that the C runtime allocates no block.
+pub fn panicked[T](
+  message_address: s64,
+  message_length: s64 where it >= 0,
+  trace_address: s64,
+  trace_length: s64 where it >= 0,
+) -> T ! Panic {
+  message: String = owned_of(
+    runtime_text_of_bytes(address: message_address, length: message_length),
+  )
+  trace: String = owned_of(
+    runtime_text_of_bytes(address: trace_address, length: trace_length),
+  )
   Err(panic_of(message, trace))
 }
 
