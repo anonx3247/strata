@@ -281,6 +281,7 @@ pub fn build_plan(
     context: (),
     items: program.functions,
     run: routine_pieces,
+    extra: (),
   )
   mut identity := TextHash { hash: 0 }
   for text in program.texts {
@@ -1584,6 +1585,7 @@ fn routine_pieces(
   nothing: (),
   functions: []Routine,
   from, to: usize,
+  nothing_more: (),
 ) -> []RoutinePiece {
   arena (functions, from, to) {
     mut pieces: []RoutinePiece = []

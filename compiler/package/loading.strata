@@ -140,6 +140,7 @@ pub fn written_package(_source: SourcePackage) -> ReadPackage ! []Report {
     context: (),
     items: _source.modules,
     run: modules_read,
+    extra: (),
   )
   mut messages: []Report = []
   mut modules: []WrittenPackageModule = []
@@ -497,6 +498,7 @@ fn modules_read(
   nothing: (),
   modules: []SourceModule,
   from, to: usize,
+  nothing_more: (),
 ) -> []ReadModule {
   arena (modules, from, to) {
     mut read: []ReadModule = []

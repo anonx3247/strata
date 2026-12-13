@@ -1501,7 +1501,7 @@ fn make_record_block(
   make_block(mut l, mut f, tag, values: ordered)
 }
 
-/// The word an atom of a sum is compared with: the value, or its first word in an option held in place.
+/// The word an atom of a sum is compared extra: the value, or its first word in an option held in place.
 fn head_word(mut f: Frame, value: ValueIndex) -> ValueIndex {
   if is_aggregate(value_type(b: f.builder, value)) {
     word(b: mut f.builder, operation: ExtractWord { aggregate: value, word: 0 })
@@ -13607,7 +13607,7 @@ fn lower_walk_instance(
   return_frame(mut l, mut f)
 }
 
-/// The routine a program starts with: it runs `main` and gives the exit code. An `Int` is the code itself; an `Err` is 1, after its text on standard error; anything else is 0.
+/// The routine a program starts extra: it runs `main` and gives the exit code. An `Int` is the code itself; an `Err` is 1, after its text on standard error; anything else is 0.
 fn lower_entry(mut l: Lowering, main: String, home: Home) {
   l.instance = "strata$entry"
   mut f := new_frame(name: "strata$entry", parameters: 0)
@@ -13789,6 +13789,7 @@ fn lower_pending(mut _l: Lowering) {
       context,
       items: wave,
       run: instances_lowered,
+      extra: (),
       start: _l,
       combine: merged,
     )
@@ -16087,6 +16088,7 @@ fn instances_lowered(
   context: Lowering,
   instances: []Instance,
   from, to: usize,
+  nothing_more: (),
 ) -> []InstanceLowered {
   arena (context, instances, from, to) {
     mut lowered: []InstanceLowered = []
