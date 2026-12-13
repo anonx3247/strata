@@ -68,8 +68,7 @@ fn is_moving_instance(name: String) -> Bool {
 /// A program in which each class of routines alike but for the names they hold (`shape_of`), of at least two routines of `family` and where sharing makes fewer instructions (`worth_sharing`), is one body (`shared_body`) and an instance per routine (`instance_of`). The body is made from a routine of the class named in `hot` when there is one, else from its first.
 pub fn bodies_shared(
   program: Program,
-  hot: (String) -> Bool,
-  family: (String) -> Bool,
+  hot, family: (String) -> Bool,
 ) -> Program {
   mut routines: Set[String] = Set {}
   for routine in program.functions {
@@ -95,14 +94,16 @@ pub fn bodies_shared(
     }
     position += 1
   }
-  members := [by_class.get(class) or [] for class in 0..class_of_shape.len()]
+  members: [][]usize = [by_class.get(
+    class,
+  ) or [] for class in 0..class_of_shape.len()]
   mut replaced: Dict[usize, Routine] = Dict {}
   mut bodies: []Routine = []
   for class in members {
     if class.len() < 2 {
       continue
     }
-    mut chosen: []Routine = [program.functions[at] for at in class]
+    mut chosen := [program.functions[at] for at in class]
     mut first: usize = 0
     mut at: usize = 0
     for routine in chosen {
@@ -205,7 +206,7 @@ fn addresses_of(names: []String, columns: Columns) -> []String {
 }
 
 /// Whether `count` routines of `size` instructions each are fewer instructions as one body and `count` instances that pass `parameters` addresses.
-fn worth_sharing(size: usize, count: usize, parameters: usize) -> Bool {
+fn worth_sharing(size, count, parameters: usize) -> Bool {
   size + count * (parameters + 2) < size * count
 }
 
@@ -244,7 +245,10 @@ fn shape_of(routine: Routine, routines: Set[String]) -> Shape {
       mut instructions.push(
         Instruction {
           ...instruction,
-          operation: hidden_operation(operation: instruction.operation, routines),
+          operation: hidden_operation(
+            operation: instruction.operation,
+            routines,
+          ),
         },
       )
     }
@@ -258,7 +262,9 @@ fn shape_of(routine: Routine, routines: Set[String]) -> Shape {
     blocks,
     value_kinds: unnamed_kinds(kinds: routine.value_kinds),
     slot_kinds: unnamed_kinds(kinds: routine.slot_kinds),
-    slot_types: [routine.slot_types.get(SlotIndex(at)) or Word for at in 0..routine.slots],
+    slot_types: [routine.slot_types.get(
+      SlotIndex(at),
+    ) or Word for at in 0..routine.slots],
     result_kind: unnamed_kind(kind: routine.result_kind),
     by_hand: routine.by_hand,
     lends: routine.lends,
@@ -358,7 +364,7 @@ fn shared_body(
         match parameter {
           Some(index) => by_address(
             operation: moved.operation,
-            address: ValueIndex(own + index),
+            address: own + index,
           ),
           None => moved.operation,
         }
@@ -422,7 +428,7 @@ fn instance_of(routine: Routine, body: String, addresses: []String) -> Routine {
   for address in addresses {
     mut instructions.push(
       Instruction {
-        defines: ValueIndex(next),
+        defines: next,
         gives: Word,
         operation: FunctionAddress(address),
       },
@@ -438,7 +444,7 @@ fn instance_of(routine: Routine, body: String, addresses: []String) -> Routine {
       operation: CallNamed { function: body, arguments },
     },
   )
-  end := if routine.result == Nothing {
+  end: Terminator = if routine.result == Nothing {
     ReturnNothing
   } else {
     ReturnValue(result)
@@ -457,7 +463,10 @@ fn instance_of(routine: Routine, body: String, addresses: []String) -> Routine {
 }
 
 /// A terminator with each value it reads changed by `shift`.
-fn shifted_end(end: Terminator, shift: (ValueIndex) -> ValueIndex) -> Terminator {
+fn shifted_end(
+  end: Terminator,
+  shift: (ValueIndex) -> ValueIndex,
+) -> Terminator {
   match end {
     Branch { condition, then, otherwise } => Branch {
       condition: shift(condition),
@@ -566,13 +575,17 @@ fn shifted_operation(
 /// Sharing bodies changes no result: an instance runs its body with the routines it named passed as addresses, which do what calling them by name does.
 law sharing_keeps_results(
   program: Program,
-  hot: (String) -> Bool,
-  family: (String) -> Bool,
+  hot, family: (String) -> Bool,
   world: World,
   steps: Int where it >= 0,
 )
   holds agree(
-    first: run(program: bodies_shared(program, hot, family), world, counts: Ignored, steps),
+    first: run(
+      program: bodies_shared(program, hot, family),
+      world,
+      counts: Ignored,
+      steps,
+    ),
     second: run(program, world, counts: Ignored, steps),
   )
   by ?proof_of_sharing_keeps_results
