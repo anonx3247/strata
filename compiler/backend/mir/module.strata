@@ -286,6 +286,8 @@ pub type Routine = {
   pub looped_callees: Set[String] = Set {},
   /// For a lambda run a bounded number of times each time the routine named runs (a spawned body, or one given with a small literal), outside a loop that may run without bound: that routine.
   pub bounded_in: String? = None,
+  /// Whether the routine is copied into every part that calls it, whatever its size, so its calls may be inlined there: an allocator's own routines, which every allocation under it calls (SPEC.md 10.3).
+  pub shared: Bool = false,
 }
 
 /// A C function the program calls. What it gives is a plain word: code that knows the word holds a count says so with a `Take`. With a `crossing`, `name` is a routine taking and giving words that converts them to and from the C types of the function `crossing.symbol` (SPEC.md 11.1); without one, `name` is the C function, which takes and gives words.
