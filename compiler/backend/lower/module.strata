@@ -11917,11 +11917,11 @@ fn lowered_under(
   }
   mut marks.push(constant(b: mut f.builder, value: 0))
   if counted {
-    for _ in 0..2 {
+    for _ in 0..3 {
       mut marks.push(constant(b: mut f.builder, value: 0))
     }
   } else {
-    for name in ["free_under", "free_last_under"] {
+    for name in ["free_under", "free_last_under", "drop_under"] {
       routine := core_routine(
         mut l,
         module: "allocator",

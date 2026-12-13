@@ -79,7 +79,7 @@ fn main(cap console: Console) {
     (joined_length(count: 100), b.live())
   }
   console.print(
-    f"under the bump allocator: {first}; it made blocks: {made > 0}",
+    f"under the bump allocator: {first}; live inside the block: {made}",
   )
   console.print(f"live after the block: {b.live()}")
   second: s64 = b {

@@ -62,6 +62,9 @@ let COPY_BLOCK: String = "strata_copy_block"
 /// The free of a block nothing holds, changed into the allocator's freer.
 let FREE: String = "strata_free"
 
+/// The release routine of a block that holds no counted word (a text), changed into the allocator's dropper.
+let DROP: String = "strata_drop"
+
 /// The free a release routine ends with, changed into the allocator's last freer.
 let FREE_LAST: String = "strata_free_last"
 
@@ -89,6 +92,7 @@ pub fn allocations_under(program: Program) -> Program {
     fillers: marker_routines(program, position: 3),
     freers: marker_routines(program, position: 5),
     last_freers: marker_routines(program, position: 6),
+    droppers: marker_routines(program, position: 7),
   }
   mut functions: []Routine = []
   mut wanted: []Wanted = []
@@ -412,6 +416,7 @@ type Marked = {
   fillers: Dict[String, String],
   freers: Dict[String, String],
   last_freers: Dict[String, String],
+  droppers: Dict[String, String],
 }
 
 /// The routine a begin marker names at `position`, by the allocation routine it names first.
@@ -658,13 +663,22 @@ fn allocating_by(
         copy: under_name(name: copy, allocate, given: false),
       }
     },
-    FunctionAddress(function) => if wants_copy(name: function, by_name) {
+    FunctionAddress(function) => if wants_copy(name: function, by_name)
+      || freed_by_allocator(allocate, marked)
+      && function.starts_with(RELEASE_PREFIX)
+      && by_name.get(function) is Some(_) {
       mut wanted.push(Wanted { name: function, allocate, given: false })
       changed.operation = FunctionAddress(
         under_name(name: function, allocate, given: false),
       )
     },
-    Drop { value, release } => if freed_by_allocator(allocate, marked)
+    Drop { value, release } => if release == DROP
+      && marked.droppers.get(allocate) is Some(_) {
+      changed.operation = Drop {
+        value,
+        release: marked.droppers.get(allocate) or DROP,
+      }
+    } else if freed_by_allocator(allocate, marked)
       && by_name.get(release) is Some(_)
       && release.starts_with(RELEASE_PREFIX) {
       mut wanted.push(Wanted { name: release, allocate, given: false })
@@ -673,7 +687,13 @@ fn allocating_by(
         release: under_name(name: release, allocate, given: false),
       }
     },
-    Release { value, release } => if freed_by_allocator(allocate, marked)
+    Release { value, release } => if release == DROP
+      && marked.droppers.get(allocate) is Some(_) {
+      changed.operation = Release {
+        value,
+        release: marked.droppers.get(allocate) or DROP,
+      }
+    } else if freed_by_allocator(allocate, marked)
       && by_name.get(release) is Some(_)
       && release.starts_with(RELEASE_PREFIX) {
       mut wanted.push(Wanted { name: release, allocate, given: false })

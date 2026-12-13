@@ -7,6 +7,7 @@ use runtime.{
   runtime_load,
   runtime_store,
   runtime_free_last,
+  runtime_drop,
 }
 use pages.{
   is_foreign,
@@ -141,6 +142,19 @@ pub fn free_under[A: Allocator](block: s64 where it > 16) -> s64 {
     runtime_load(address: running_heap(), offset: HEAP_UNDER),
   )
   mut allocator.free(block: foreign_unlinked(block))
+  0
+}
+
+/// One place fewer holds `value`, a block holding no counted word, under an allocator of type `A` with no heap of its own: `free_under` when none is left.
+pub fn drop_under[A: Allocator](value: s64 where it > 16) -> s64 {
+  if runtime_load(address: value - 8, offset: 0) >> 32 != 1
+    || !is_foreign(block: value) {
+    return runtime_drop(value)
+  }
+  mut allocator: A = value_of(
+    runtime_load(address: running_heap(), offset: HEAP_UNDER),
+  )
+  mut allocator.free(block: foreign_unlinked(block: value))
   0
 }
 

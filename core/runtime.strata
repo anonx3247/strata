@@ -46,6 +46,13 @@ pub fn runtime_free(_block: s64 where it != 0) -> s64 {
   strata_free(_block)
 }
 
+extern c fn strata_drop(_value: s64) -> s64
+
+/// One place fewer holds a value whose block holds no counted word, freed when none is left.
+pub fn runtime_drop(_value: s64) -> s64 {
+  strata_drop(_value)
+}
+
 extern c fn strata_free_last(_value: s64) -> s64
 
 /// Frees the block a release routine is done with (0: one freed already), then releases the blocks put aside when no release routine is under way.
