@@ -1,0 +1,55 @@
+//! What arenas cost (SPEC.md 10.3), for comparing builds by their instructions (`/usr/bin/time -l`): `tree` builds a tree of 100,000 nodes in an arena 20 times; `number` and `list` run 1,000,000 tiny arenas.
+
+use std.io.Console
+use std.process.Process
+
+type Tree =
+  | Leaf
+  | Node { left: Tree, key: s64, right: Tree }
+
+fn built(low, high: s64) -> Tree {
+  if low >= high {
+    return Leaf
+  }
+  middle := low + (high - low) / 2
+  Node {
+    left: built(low, high: middle),
+    key: middle,
+    right: built(low: middle + 1, high),
+  }
+}
+
+fn size(tree: Tree) -> s64 {
+  match tree {
+    Leaf => 0,
+    Node { left, right, .. } => size(tree: left) + 1 + size(tree: right),
+  }
+}
+
+fn main(cap console: Console, cap process: Process) {
+  what := process.arguments()[0]
+  mut total: s64 = 0
+  if what == "tree" {
+    for round in 0..20 {
+      tree: Tree = arena (round) {
+        built(low: 0, high: 100000 + round)
+      }
+      total += size(tree)
+    }
+  } else if what == "number" {
+    for round in 0..1000000 {
+      n: s64 = arena (round) {
+        round * 2
+      }
+      total += n
+    }
+  } else {
+    for round in 0..1000000 {
+      xs: []s64 = arena (round) {
+        [round]
+      }
+      total += xs[0]
+    }
+  }
+  console.print(f"{what}: {total}")
+}
