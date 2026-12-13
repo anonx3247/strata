@@ -1,0 +1,140 @@
+//! Options held in place as two words, held by tuples, sums and nested options (SPEC.md 10.2): built, read, matched, compared, hashed, ordered and shown.
+
+use std.io.Console
+
+type Mark = { at: s64 }
+
+type Node =
+  | Leaf { parent: s64?, name: String }
+  | Branch(s64?)
+  | Empty
+
+fn found(_number: s64) -> s64? {
+  if _number % 3 == 0 {
+    None
+  } else {
+    _number * 10
+  }
+}
+
+fn named(_number: s64) -> (String, s64?) {
+  (f"n{_number}", found(_number))
+}
+
+fn nested(_number: s64) -> s64?? {
+  if _number % 4 == 0 {
+    None
+  } else {
+    found(_number)
+  }
+}
+
+fn checked(_number: s64) -> s64? ! String {
+  if _number % 5 == 0 {
+    f"no {_number}"
+  } else {
+    found(_number)
+  }
+}
+
+fn node(_number: s64) -> Node {
+  if _number % 2 == 0 {
+    Leaf { parent: found(_number), name: f"leaf {_number}" }
+  } else if _number % 7 == 0 {
+    Empty
+  } else {
+    Branch(found(_number))
+  }
+}
+
+fn shown(_value: s64?) -> String {
+  match _value {
+    Some(n) => f"{n}",
+    None => "-",
+  }
+}
+
+/// Whether a list holds `wanted`, compared in a closure that captures it.
+fn contains_wanted(numbers: []s64, wanted: s64?) -> Bool {
+  numbers.any(n -> Some(n) == wanted)
+}
+
+/// The numbers equal to `wanted`, with a word captured after it.
+fn equal_to(numbers: []s64, wanted: s64?, label: String) -> []String {
+  [f"{label} {n}" for n in numbers where Some(n) == wanted]
+}
+
+fn main(cap console: Console) {
+  mut total: s64 = 0
+  for number in 0..8 {
+    pair := named(number)
+    (text, value) := pair
+    console.print(f"{text} {shown(value)} {shown(pair.1)}")
+    match nested(number) {
+      Some(Some(n)) => console.print(f"nested {n}"),
+      Some(None) => console.print("nested none"),
+      None => console.print("none"),
+    }
+    match checked(number) {
+      Ok(value_) => console.print(f"ok {shown(value_)}"),
+      Err(problem) => console.print(problem),
+    }
+    match node(number) {
+      Leaf { parent, name } => console.print(f"{name} {shown(parent)}"),
+      Branch(parent) => console.print(f"branch {shown(parent)}"),
+      Empty => console.print("empty"),
+    }
+    total += match pair.1 {
+      Some(n) => n,
+      None => 0,
+    }
+  }
+  console.print(f"{total}")
+  console.print(
+    f"{named(1) == named(1)} {named(1) == named(2)} {nested(1) == nested(1)}",
+  )
+  console.print(f"{named(2)} {nested(5)} {nested(3)} {checked(4)}")
+  console.print(f"{named(1).hash() == named(1).hash()}")
+  mut seen: Dict[(String, s64?), s64] = Dict {}
+  mut kinds: Set[s64??] = Set {}
+  mut results: Dict[s64? ! String, s64] = Dict {}
+  for number in 0..12 {
+    mut seen.insert(key: (f"k{number % 4}", found(number % 4)), value: number)
+    mut kinds.insert(nested(number))
+    mut results.insert(key: checked(number), value: number)
+  }
+  console.print(f"{seen.len()} {kinds.len()} {results.len()}")
+  console.print(
+    f"{seen.get(("k1", found(1))) or -1} {seen.get(("k1", None)) or -1}",
+  )
+  console.print(
+    f"{kinds.contains(Some(None))} {kinds.contains(Some(Some(10)))} {kinds.contains(Some(Some(30)))}",
+  )
+  console.print(
+    f"{results.get(Ok(None)) or -1} {results.get(Err("no 5")) or -1}",
+  )
+  scope {
+    worker: Task[(String, s64?)] = spawn named(7)
+    other: Task[s64??] = spawn nested(6)
+    node_task: Task[Node] = spawn node(4)
+    console.print(f"{await worker} {await other}")
+    match await node_task {
+      Leaf { parent, name } => console.print(f"{name} {shown(parent)}"),
+      _ => console.print("other"),
+    }
+  }
+  console.print(
+    f"{contains_wanted(numbers: [1, 4, 3], wanted: 4)} {contains_wanted(numbers: [1, 4, 3], wanted: None)}",
+  )
+  console.print(f"{equal_to(numbers: [4, 1, 4], wanted: 4, label: "four")}")
+  scope {
+    wanted := found(2)
+    numbers: []s64 = [1, 20, 20]
+    counted: Task[usize] = spawn equal_to(numbers, wanted, label: "").len()
+    console.print(f"{await counted}")
+  }
+  marks := [(found(1), Mark { at: 1 }), (found(3), Mark { at: 3 })]
+  for (value, mark) in marks {
+    console.print(f"{shown(value)} {mark.at}")
+  }
+}
