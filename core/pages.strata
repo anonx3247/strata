@@ -186,7 +186,7 @@ pub let HEAP_HOLDS_ARC: s64 = 68
 pub let HEAP_UNDER_DROP: s64 = 69
 
 /// The words of a heap.
-let HEAP_WORDS: s64 = 71
+let HEAP_WORDS: s64 = 72
 
 /// The region, its first page: the address of its first page never used, and its end.
 let REGION_BUMP: s64 = 0
@@ -514,7 +514,13 @@ fn heap_made(region, outer: s64) -> s64 {
   )
   if outer == 0 {
     put(address: heap, offset: HEAP_FAMILY, value: heap)
+    put(address: heap, offset: HEAP_TASK, value: heap)
   } else {
+    put(
+      address: heap,
+      offset: HEAP_TASK,
+      value: get(address: outer, offset: HEAP_TASK),
+    )
     put(address: heap, offset: HEAP_COUNTING, value: COUNTED_NEVER)
     put(
       address: heap,
@@ -1722,6 +1728,22 @@ let HEAP_WALK: s64 = 69
 
 /// A walk record no walk uses, kept for the next walk on this heap (0 when none): given to the region's list when the heap ends.
 let HEAP_SPARE_WALK: s64 = 70
+
+/// The heap of the task whose code runs while this heap is the running one: itself for a task's heap, the task's for an arena's, and for a `Mutex`'s the heap of the task that holds its lock (`heap_switched`, core.memory).
+pub let HEAP_TASK: s64 = 71
+
+/// The running task's own heap (`HEAP_TASK`): what outlives any arena, pool or lock the task is in.
+pub fn task_heap() -> s64 {
+  get(address: running_heap(), offset: HEAP_TASK)
+}
+
+/// The words of a channel's end, or of a value its task closes when it ends (the C runtime's `End`).
+pub let END_WORDS: s64 = 6
+
+/// A block for a channel's end, or for a value the running task closes when it ends, held once: in the task's own heap, since the task's list of them outlives any arena, pool or lock it is in.
+pub fn end_record_made() -> s64 {
+  allocate_in(heap: task_heap(), words: END_WORDS, packed: true)
+}
 
 /// A walk record's words, one page taken from the shared pools (`strata_walk_begin`): the record the walk ran inside of (0 when none), and how it goes (`WALK_COPY` …).
 pub let WALK_OUTER: s64 = 0

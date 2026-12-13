@@ -12768,11 +12768,15 @@ fn hold_resource(
     Plain => {},
   }
   close := word(b: mut f.builder, operation: FunctionAddress(routine))
-  added := foreign_call(
+  hold := core_routine(
     mut l,
-    mut f,
-    symbol: "strata_resource_hold",
-    arguments: [value, close],
+    module: "memory",
+    name: "resource_held",
+    arguments: [],
+  )
+  added := word(
+    b: mut f.builder,
+    operation: CallNamed { function: hold, arguments: [value, close] },
   )
   release_when(mut f, flag: added, set: false, value, kind)
 }
@@ -12784,11 +12788,15 @@ fn let_go_resource(
   value: ValueIndex,
   kind: Kind,
 ) {
-  removed := foreign_call(
+  let_go := core_routine(
     mut l,
-    mut f,
-    symbol: "strata_resource_let_go",
-    arguments: [value],
+    module: "runtime",
+    name: "runtime_resource_let_go",
+    arguments: [],
+  )
+  removed := word(
+    b: mut f.builder,
+    operation: CallNamed { function: let_go, arguments: [value] },
   )
   release_when(mut f, flag: removed, set: true, value, kind)
 }

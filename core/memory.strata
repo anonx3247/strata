@@ -15,7 +15,6 @@ use runtime.{
   runtime_channel_new,
   runtime_channel_send,
   runtime_channel_receive,
-  runtime_channel_receiver,
   runtime_arena_copy,
   copy_routine_of,
   runtime_atomic_load,
@@ -25,6 +24,10 @@ use runtime.{
   runtime_atomic_add,
 }
 use pages.{
+  end_record_made,
+  task_heap,
+  HEAP_TASK,
+  END_WORDS,
   cell_allocate,
   mutex_heap_made,
   site_heaps,
@@ -389,9 +392,7 @@ let MUTEX_WAITER: s64 = 4
 /// The state's mark of a `Mutex` whose holder ended holding it (the C runtime's `MUTEX_POISONED`).
 let MUTEX_POISONED: s64 = 4611686018427387904
 
-/// The words of an end of a channel (the C runtime's `End`), and its words of links to its task's other ends.
-let END_WORDS: s64 = 6
-
+/// The words of an end of a channel's links to its task's other ends.
 let END_BEFORE: s64 = 3
 
 let END_AFTER: s64 = 4
@@ -401,6 +402,7 @@ extern c fn pthread_setspecific(key, value: s64) -> s64
 /// Makes `heap` the heap the running code allocates in and frees into, and gives the one it was: what a `Mutex`'s `lock` runs its body in, undone by switching back to the heap given. The C runtime keeps a task from yielding or stopping while its running heap is not its own (`strata_attend`), and poisons the `Mutex` of the heap a task ends in (`task_end`).
 pub fn heap_switched(heap: s64 where it != 0) -> s64 {
   before := allocation_heap()
+  _ := runtime_store(address: heap, offset: HEAP_TASK, value: task_heap())
   _ := pthread_setspecific(key: heap_key(), value: heap)
   before
 }
@@ -417,8 +419,13 @@ pub fn mutex[T](_value: T) -> Mutex[T] {
 
 /// A new `Mutex` holding `_value`, copied into its heap: one of its own for `site` 0, else the heap the `Mutex`es of `site` share.
 fn mutex_at[T](_value: T, site: s64 where it >= 0) -> Mutex[T] {
-  sender := runtime_channel_new(capacity: 1, reply: 0)
-  receiver := runtime_channel_receiver()
+  receiver := end_record_made()
+  sender := runtime_channel_new(
+    capacity: 1,
+    reply: 0,
+    sender: end_record_made(),
+    receiver,
+  )
   block := cell_allocate(words: MUTEX_WORDS)
   mut word: s64 = 0
   while word < MUTEX_WORDS {
@@ -483,6 +490,20 @@ fn mutex_filled[T](block: s64 where it != 0, value: T) {
     offset: MUTEX_VALUE,
     value: word_of(buffer),
   )
+}
+
+extern c fn strata_resource_hold(
+  value, close, record: s64,
+) -> s64 where it == 0 || it == 1
+
+/// Has the running task close `value` by the routine `close` when it ends (SPEC.md 9.3), its entry a block of the task's own heap: 1, or 0 when it holds it already.
+pub fn resource_held(value, close: s64) -> s64 {
+  record := end_record_made()
+  held := strata_resource_hold(value, close, record)
+  if held == 0 {
+    _ := runtime_free(record)
+  }
+  held
 }
 
 /// A copy of a channel's end in the running heap, held once, in no task's list of ends: no task's end closes it.
