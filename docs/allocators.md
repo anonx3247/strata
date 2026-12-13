@@ -10,7 +10,7 @@ None of them makes an allocation cheaper. An arena's and a pool's blocks come fr
 
 | | arena | pool | your own allocator |
 |---|---|---|---|
-| form | `arena (inputs) { body }` | `p { body }` | `a { body }` |
+| form | `arena (inputs) { body }` | `p { body }`, `p (inputs) { body }` | `a { body }`, `a (inputs) { body }` |
 | counted | no | yes | yes |
 | freed | all at once when the body ends | each block when its count reaches zero | each block by your `free`, when its count reaches zero |
 | the value that leaves | any value | any value, kept in the pool | any value, built on the task's heap |
@@ -33,7 +33,7 @@ From `examples/run/arena_in_place`. The body sees only the variables named in it
 
 **How it is built.** The arena's heap takes 64 KiB pages from the shared page pools and gives them all back in one step at its end. Its blocks keep their count word but are never counted: inside the body there are no count operations on them and no frees. A list grown by `push` in a loop grows in place.
 
-**Destinations.** The value the body gives back is not copied out. The compiler finds each allocation whose block reaches the value, and makes that block in the arena's outer heap from the start: the task's heap, or the enclosing arena's. At the end, one walk over the value counts those blocks, and any of them the value doesn't reach is freed.
+**Destinations.** The value the body gives back is not copied out. The compiler finds each allocation whose block reaches the value, and makes that block in the arena's outer heap from the start: the task's heap, or the enclosing arena's. At the end, one walk over the value counts those blocks, and any of them the value doesn't reach is freed. A block the compiler can't follow to the value (one read from an input, a call through a value, a block made by the C runtime) is copied out when the arena ends; `strata advise` lists each such place and why.
 
 **What it costs.**
 - About 2,200 instructions for an arena that returns a number.
@@ -114,6 +114,8 @@ An allocator with no heap of its own gives raw memory. Its blocks are counted li
 To give counted blocks that may leave the body, as `Pool` does, an allocator also implements `OwnHeap`, and its `allocate` gives blocks of a heap of its own (`allocate_in`).
 
 ## Rules for every allocator block
+
+- `a (x, y) { body }` names what the body reads, as an arena's list does: the body sees only those variables, read-only, and changes nothing outside. Write the `(` apart from the name: `a(x)` is a call.
 
 - The body can't wait or leave: no `await`, `spawn`, `select`, `race`, no arena or other allocator block inside it, and no `return`, `?`, `!`, `break` or `continue` out of it. A function it calls may open a block of its own.
 - An allocator block can't open inside an arena.

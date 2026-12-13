@@ -1,4 +1,4 @@
-//! An allocator's block (SPEC.md 10.3): `p { … }` makes everything its body makes in the pool `p`, whose duty to close is met once nothing it holds is live.
+//! An allocator's block (SPEC.md 10.3): `p { … }` makes everything its body makes in the pool `p`, whose duty to close is met once nothing it holds is live. `p (made) { … }` names what the body reads.
 
 use std.io.Console
 use core.allocator.pool
@@ -14,7 +14,7 @@ fn main(cap console: Console) {
   }
   console.print(f"made {made.len()} words, the last {made.get(99) or ""}")
   console.print(f"live in the pool: {p.live() > 0}")
-  total: usize = p {
+  total: usize = p (made) {
     mut sum: usize = 0
     for word in made {
       sum += word.byte_len()
