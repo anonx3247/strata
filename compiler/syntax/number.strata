@@ -9,6 +9,10 @@ use syntax.tree.{
   LawProof,
   Expression,
   Id,
+  Module,
+  NodeKey,
+  Named,
+  Atom,
 }
 use syntax.walk.{
   Node,
@@ -16,6 +20,7 @@ use syntax.walk.{
   ExpressionNode,
   ParameterNode,
   TypeParameterNode,
+  FieldNode,
   children,
   push_children,
 }
@@ -291,4 +296,29 @@ pub fn parameter_indices(_ordered: []Node) -> Dict[Id, usize] {
     index += 1
   }
   indices
+}
+
+/// The `///` text of a definition, of each member it declares and of each field, by key: its lines in `module` joined by newlines.
+pub fn declared_docs_of(
+  module: Module,
+  definition: Definition,
+) -> Dict[Id, String] {
+  mut found: Dict[Id, String] = Dict {}
+  for (index, node) in nodes(definition).enumerate() {
+    lines := module.docs.get(
+      NodeKey { definition: definition.id, node: index },
+    ) or continue
+    key := match node {
+      DefinitionNode(own) => own.id,
+      FieldNode(field) => field.id,
+      ExpressionNode(member) => match member.form {
+        Named { id, .. } => id,
+        Atom { id } => id,
+        _ => continue,
+      },
+      _ => continue,
+    }
+    mut found.insert(key, value: join(parts: lines, separator: "\n"))
+  }
+  found
 }

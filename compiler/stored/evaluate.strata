@@ -71,7 +71,9 @@ use syntax.tree.{
   Large,
   Mutable,
   Capability,
+  Definition,
 }
+use syntax.number.declared_docs_of
 use syntax.walk.{
   Node,
   ExpressionNode,
@@ -542,7 +544,9 @@ fn evaluate(mut e: Evaluation, expression: Expression, start: usize) -> Flow {
         TypeValue(read) => type_read(e, read, field),
         _ => match field_of(record: found, field) {
           Some(value) => Gave(value),
-          None => if is_key_field(e, field) {
+          None => if is_view_field(e, field, name: "doc") {
+            Gave(core_text(e, text_: ""))
+          } else if is_key_field(e, field) {
             Stopped(
               Panicked {
                 what: "this `Field` was built by the program, and has no key until its type is made (SPEC.md 12.10)",
@@ -2192,22 +2196,30 @@ fn type_read(e: Evaluation, read: Expression, field: Id) -> Flow {
     return core_type_read(e, key, field)
   }
   mut origin := DeclaredType
+  mut docs: Dict[Id, String] = Dict {}
   value := match entry_of(index: e.index, key) {
     Some(entry) => match entry {
       TypeEntry { module, definition, .. } => match definition.form {
-        TypeDefinition { value, .. } => value,
+        TypeDefinition { value, .. } => {
+          docs = declared_docs(e, module, definition)
+          value
+        },
         _ => return Stopped(
           NotYet { what: "a type whose definition was not found" },
         ),
       },
-      MemberEntry { inner, .. } => match inner.form {
-        RecordType { .. } => inner,
-        _ => {
-          origin = WrapperMember
-          Expression { type_: None, form: Tuple { elements: [] } }
-        },
+      MemberEntry { module, owner, inner, .. } => {
+        docs = declared_docs(e, module, definition: owner)
+        match inner.form {
+          RecordType { .. } => inner,
+          _ => {
+            origin = WrapperMember
+            Expression { type_: None, form: Tuple { elements: [] } }
+          },
+        }
       },
-      AtomEntry { .. } => {
+      AtomEntry { module, owner, .. } => {
+        docs = declared_docs(e, module, definition: owner)
         origin = AtomMember
         Expression { type_: None, form: Tuple { elements: [] } }
       },
@@ -2219,9 +2231,11 @@ fn type_read(e: Evaluation, read: Expression, field: Id) -> Flow {
     e,
     module: key_module(index: e.index, key),
     value,
+    docs,
   ) except reason { return Stopped(reason) }
   given := match declared_name_of(e, key: field) {
     "name" => core_text(e, text_: declared_name_of(e, key)),
+    "doc" => core_text(e, text_: docs.get(key) or ""),
     "parameters" => core_list(e, element: "Type", values: []),
     "fields" => fields,
     "members" => members_of_type(e, value),
@@ -2270,6 +2284,9 @@ fn made_type_read(
     ),
   }
   key_field := view_key_field(e) except reason { return Stopped(reason) }
+  doc_field := view_field(e, name: "doc") except reason {
+    return Stopped(reason)
+  }
   mut field_values: []Value = []
   match made_type(index: e.index, function, arguments) {
     Ok(MadeRecord(made)) => {
@@ -2286,13 +2303,18 @@ fn made_type_read(
             truth_value_of(e, true_: made_field.public),
           ],
         ) except reason { return Stopped(reason) }
+        keyed := with_key(
+          read,
+          key_field,
+          key: key_value(e, key: made_field.id) except reason {
+            return Stopped(reason)
+          },
+        )
         mut field_values.push(
           with_key(
-            read,
-            key_field,
-            key: key_value(e, key: made_field.id) except reason {
-              return Stopped(reason)
-            },
+            read: keyed,
+            key_field: doc_field,
+            key: core_text(e, text_: ""),
           ),
         )
       }
@@ -2302,6 +2324,7 @@ fn made_type_read(
   fields := core_list(e, element: "Field", values: field_values)
   given := match declared_name_of(e, key: field) {
     "name" => core_text(e, text_: declared_name_of(e, key: function)),
+    "doc" => core_text(e, text_: ""),
     "parameters" => core_list(e, element: "Type", values: []),
     "fields" => fields,
     "members" => members_of_type(e, value),
@@ -2316,17 +2339,19 @@ fn made_type_read(
   Gave(given)
 }
 
-/// The `Field` values of a type's definition: its fields when it is a record, none otherwise.
+/// The `Field` values of a type's definition: its fields when it is a record, none otherwise, each with its doc from `docs`.
 fn fields_of_type(
   e: Evaluation,
   module: ModulePath,
   value: Expression,
+  docs: Dict[Id, String],
 ) -> Value ! Unevaluated {
   names := match e.index.modules.get(module_text(module)) {
     Some(found) => found.names,
     None => return NotYet { what: "a type's module the program does not hold" },
   }
   key_field := view_key_field(e)!
+  doc_field := view_field(e, name: "doc")!
   mut values: []Value = []
   match value.form {
     RecordType { fields, .. } => {
@@ -2340,8 +2365,13 @@ fn fields_of_type(
             truth_value_of(e, true_: field.public),
           ],
         )!
+        keyed := with_key(read, key_field, key: key_value(e, key: field.id)!)
         mut values.push(
-          with_key(read, key_field, key: key_value(e, key: field.id)!),
+          with_key(
+            read: keyed,
+            key_field: doc_field,
+            key: core_text(e, text_: docs.get(field.id) or ""),
+          ),
         )
       }
     },
@@ -2440,6 +2470,7 @@ fn core_type_read(e: Evaluation, key, field: Id) -> Flow {
   empty := Expression { type_: None, form: Tuple { elements: [] } }
   given := match declared_name_of(e, key: field) {
     "name" => core_text(e, text_: declared_name_of(e, key)),
+    "doc" => core_text(e, text_: ""),
     "parameters" => core_list(e, element: "Type", values: []),
     "fields" => core_list(e, element: "Field", values: []),
     "members" => core_list(e, element: "Type", values: []),
@@ -3088,6 +3119,31 @@ fn core_member_in(
 
 /// The key of `TypeView`'s field `key`: a `Field` read from a type holds its key under it, which `f.key` reads (SPEC.md 12.10).
 fn view_key_field(e: Evaluation) -> Id ! Unevaluated {
+  view_field(e, name: "key")
+}
+
+/// Whether a field is `TypeView`'s field `name`.
+fn is_view_field(e: Evaluation, field: Id, name: String) -> Bool {
+  match view_field(e, name) {
+    Ok(found) => found == field,
+    Err(_) => false,
+  }
+}
+
+/// The `///` text of a type definition, of each member it declares and of each field, by key (`number.declared_docs`).
+fn declared_docs(
+  e: Evaluation,
+  module: ModulePath,
+  definition: Definition,
+) -> Dict[Id, String] {
+  match e.index.modules.get(module_text(module)) {
+    Some(source) => declared_docs_of(module: source, definition),
+    None => Dict {},
+  }
+}
+
+/// The key of `TypeView`'s field `name`: a `Field` read from a type holds its key and its doc under theirs, which `f.key` and `f.doc` read.
+fn view_field(e: Evaluation, name: String) -> Id ! Unevaluated {
   view := match core_key(index: e.index, module: "types", name: "TypeView") {
     Some(found) => found,
     None => return NotYet { what: "core's `TypeView`" },
@@ -3099,7 +3155,7 @@ fn view_key_field(e: Evaluation) -> Id ! Unevaluated {
           RecordType { fields, .. } => {
             for field in fields {
               found := field.id
-              if declared_name_of(e, key: found) == "key" {
+              if declared_name_of(e, key: found) == name {
                 return found
               }
             }
@@ -3112,7 +3168,7 @@ fn view_key_field(e: Evaluation) -> Id ! Unevaluated {
     },
     None => (),
   }
-  NotYet { what: "core's `TypeView.key`" }
+  NotYet { what: f"core's `TypeView.{name}`" }
 }
 
 /// A `Field` value read from a type, holding its key.

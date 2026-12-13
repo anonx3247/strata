@@ -379,13 +379,17 @@ fn function_interface(
       if written.name == "main"
         && method == None
         && state.module_scope.path.path == ["main"] {
+        mut options := 0
         for parameter in written_parameters {
           if parameter.mode != Capability {
-            report(
-              mut state,
-              position: parameter.position,
-              message: f"`main` takes capabilities, which the runtime gives it: `{parameter.name}` is none",
-            )
+            options += 1
+            if options > 1 || parameter.mode != Plain {
+              report(
+                mut state,
+                position: parameter.position,
+                message: f"`main` takes capabilities, which the runtime gives it, and at most one parameter of a type deriving `CommandLine`, its options: `{parameter.name}` is neither",
+              )
+            }
           }
         }
       }
