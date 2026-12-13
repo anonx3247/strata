@@ -5891,7 +5891,8 @@ fn place_word(mut l: Lowering, mut f: Frame, place: Expression) -> PlaceWord {
     FieldAccess { record, field } => {
       slot := field_place(mut l, record, field)
       if slot.inline {
-        match field_of_lent_record(mut f, record, slot) {
+        counted := kind_read(mut l, type_: place.type_) is Counted
+        match field_of_lent_record(mut l, mut f, record, slot, counted) {
           Some(address) => return AtAddress { address, offset: 0 },
           None => {},
         }
@@ -5931,32 +5932,73 @@ fn place_word(mut l: Lowering, mut f: Frame, place: Expression) -> PlaceWord {
   }
 }
 
-/// The address of a whole-word field of a record held inline in a `mut` parameter's place: the field is changed where it is, so its value is never held twice while a callee changes it.
+/// The address of a whole-word field of a record held inline at a place that has an address (`inline_record_address`): the field is changed where it is, so its value is never held twice while a callee changes it. A variable's slot gives its address only for a `counted` field: a plain one is written in the slot's value, which stays out of memory.
 fn field_of_lent_record(
+  mut l: Lowering,
   mut f: Frame,
   record: Expression,
   slot: FieldSlot,
+  counted: Bool,
 ) -> ValueIndex? {
   if slot.width < 64 || slot.aggregate {
     return None
   }
+  match inline_record_address(mut l, mut f, record, slots: counted) {
+    Some(address) => word_after(mut f, address, words: slot.word - 1),
+    None => None,
+  }
+}
+
+/// The address of the first word of a record held inline, any number of fields down: a `mut` parameter's place or, with `slots`, a variable's slot, or a field held inline in such a record or in a block made held once (`unique_block`).
+fn inline_record_address(
+  mut l: Lowering,
+  mut f: Frame,
+  record: Expression,
+  slots: Bool,
+) -> ValueIndex? {
   match record.form {
     Local { binder } => match f.variables.get(binder) {
-      Some(AddressVariable { slot: place }) => {
-        address := word(b: mut f.builder, operation: ReadSlot(place))
-        if slot.word == 1 {
-          address
-        } else {
-          word(
-            b: mut f.builder,
-            operation: PartAddress { block: address, offset: slot.word - 1 },
-          )
-        }
+      Some(AddressVariable { slot: place }) => word(
+        b: mut f.builder,
+        operation: ReadSlot(place),
+      ),
+      Some(SlotVariable { slot }) => if slots {
+        word(b: mut f.builder, operation: SlotAddress(slot))
+      } else {
+        None
       },
-      _ => None,
+      None => None,
+    },
+    FieldAccess { record: outer, field } => {
+      slot := field_place(mut l, record: outer, field)
+      if !slot.aggregate {
+        return None
+      }
+      if slot.inline {
+        match inline_record_address(mut l, mut f, record: outer, slots) {
+          Some(address) => word_after(mut f, address, words: slot.word - 1),
+          None => None,
+        }
+      } else {
+        match unique_block(mut l, mut f, place: outer) {
+          Some(block) => word_after(mut f, address: block, words: slot.word),
+          None => None,
+        }
+      }
     },
     _ => None,
   }
+}
+
+/// The address `words` words after `address`.
+fn word_after(mut f: Frame, address: ValueIndex, words: usize) -> ValueIndex {
+  if words == 0 {
+    return address
+  }
+  word(
+    b: mut f.builder,
+    operation: PartAddress { block: address, offset: words },
+  )
 }
 
 /// `move x` (SPEC.md 10.7): the counted word of a local's slot taken out, the slot holding nothing after it; the routine holds the word and gives it to what takes the move, with no second holder.

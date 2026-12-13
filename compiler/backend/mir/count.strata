@@ -132,7 +132,7 @@ law counting_keeps_the_work(program: Program, routine: Routine)
     ),
   )
 
-/// A word inside a block is replaced, and its address given out, only for a block held once: the result of a `Unique` of the same basic block; a parameter's place gives out the addresses of the fields held inline in it. The pass keeps each `Unique` where lowering put it.
+/// A word inside a block is replaced, and its address given out, only for a block held once: the result of a `Unique` of the same basic block; a parameter's place and a slot give out the addresses of the fields held inline in them, and of the fields of the records held inline in those, any number of records down. The pass keeps each `Unique` where lowering put it.
 law in_place_only_when_held_once(program: Program, routine: Routine)
   requires program.functions.contains(routine)
   holds changes_only_unique(
@@ -319,7 +319,7 @@ pub fn drops_no_parameter(_routine: Routine) -> Bool {
   true
 }
 
-/// Whether every `Replace` inside a block and every `PartAddress` is on the result of a `Unique` of its basic block, or, for a `PartAddress`, on a parameter's place: a read of a slot written with a parameter, the address of a field held inline in that place.
+/// Whether every `Replace` inside a block and every `PartAddress` is on the result of a `Unique` of its basic block, or, for a `PartAddress`, on a parameter's place (a read of a slot written with a parameter) or on a slot's own address, the address of a field held inline in that place. A `PartAddress` on such a place is one too, so a field held inline any number of records down is changed where it is.
 pub fn changes_only_unique(_routine: Routine) -> Bool {
   parameter_slots := parameter_places(_routine)
   for block in _routine.blocks {
@@ -332,6 +332,9 @@ pub fn changes_only_unique(_routine: Routine) -> Bool {
         ReadSlot(slot) => if parameter_slots.contains(slot) {
           mut unique.insert(instruction.defines)
         },
+        SlotAddress(_) => {
+          mut unique.insert(instruction.defines)
+        },
         Replace { address, offset, .. } => {
           if offset != 0 && !unique.contains(address) {
             return false
@@ -341,6 +344,7 @@ pub fn changes_only_unique(_routine: Routine) -> Bool {
           if !unique.contains(changed) {
             return false
           }
+          mut unique.insert(instruction.defines)
         },
         _ => {},
       }
