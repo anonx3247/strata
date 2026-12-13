@@ -476,20 +476,38 @@ fn slots_forwarded(
     stamp += 1
     mut forwarded_here := false
     mut changed := false
-    mut instructions: []Instruction = list_with_room(
-      room: block.instructions.len(),
-    )
+    mut instructions: []Instruction = []
+    mut position: usize = 0
     for instruction in block.instructions {
-      mut operation := instruction.operation
-      mut rebuilt := false
-      if forwarded_here && reads_replaced(_operation: operation, replace: forward) {
-        operation = values_replaced(_operation: operation, replace: forward)
-        rebuilt = true
-        changed = true
-      }
-      match operation {
-        ReadSlot(slot) => if slot.value < slots && plain.item(slot.value) {
-          if known_stamp.item(slot.value) == stamp {
+      if forwarded_here
+        && reads_replaced(_operation: instruction.operation, replace: forward) {
+        if !changed {
+          instructions = prefix_of(block, count: position)
+          changed = true
+        }
+        rebuilt := Instruction {
+          defines: instruction.defines,
+          gives: instruction.gives,
+          operation: values_replaced(
+            _operation: instruction.operation,
+            replace: forward,
+          ),
+        }
+        note_slot(
+          instruction: rebuilt,
+          plain,
+          stamp,
+          mut known_value,
+          mut known_stamp,
+          mut read_left,
+          mut written_plain,
+        )
+        mut instructions.push(rebuilt)
+      } else {
+        match instruction.operation {
+          ReadSlot(slot) => if slot.value < slots
+            && plain.item(slot.value)
+            && known_stamp.item(slot.value) == stamp {
             if forward.len() == 0 {
               forward = list_with_room(room: values)
               for index in 0..values {
@@ -501,38 +519,29 @@ fn slots_forwarded(
               ()
             }
             forwarded_here = true
-            changed = true
+            if !changed {
+              instructions = prefix_of(block, count: position)
+              changed = true
+            }
+            position += 1
             continue
-          }
-          known_stamp[slot.value] = stamp
-          known_value[slot.value] = instruction.defines
-          read_left[slot.value] = true
-        },
-        WriteSlot { slot, value } => if slot.value < slots {
-          known_stamp[slot.value] = stamp
-          known_value[slot.value] = value
-          if plain.item(slot.value) {
-            written_plain = true
-          }
-        },
-        SwapSlot { slot, value } => if slot.value < slots {
-          known_stamp[slot.value] = stamp
-          known_value[slot.value] = value
-          read_left[slot.value] = true
-        },
-        _ => {},
-      }
-      if rebuilt {
-        mut instructions.push(
-          Instruction {
-            defines: instruction.defines,
-            gives: instruction.gives,
-            operation,
           },
+          _ => {},
+        }
+        note_slot(
+          instruction,
+          plain,
+          stamp,
+          mut known_value,
+          mut known_stamp,
+          mut read_left,
+          mut written_plain,
         )
-      } else {
-        mut instructions.push(instruction)
+        if changed {
+          mut instructions.push(instruction)
+        }
       }
+      position += 1
     }
     if !changed {
       mut kept.push(block)
@@ -567,6 +576,49 @@ fn slots_forwarded(
     }
   }
   written
+}
+
+/// The first `count` instructions of a block, in a list with room for all of them.
+fn prefix_of(block: BasicBlock, count: usize) -> []Instruction {
+  mut prefix: []Instruction = list_with_room(room: block.instructions.len())
+  for index in 0..count {
+    mut prefix.push(block.instructions.item(index))
+  }
+  prefix
+}
+
+/// Notes what an instruction kept by `slots_forwarded` does to the slots: the word a slot holds in the block from here on, which slots are read, and whether a plain slot is written.
+fn note_slot(
+  instruction: Instruction,
+  plain: []Bool,
+  stamp: usize,
+  mut known_value: []ValueIndex,
+  mut known_stamp: []usize,
+  mut read_left: []Bool,
+  mut written_plain: Bool,
+) {
+  match instruction.operation {
+    ReadSlot(slot) => if slot.value < plain.len() {
+      known_stamp[slot.value] = stamp
+      known_value[slot.value] = instruction.defines
+      read_left[slot.value] = true
+      ()
+    },
+    WriteSlot { slot, value } => if slot.value < plain.len() {
+      known_stamp[slot.value] = stamp
+      known_value[slot.value] = value
+      if plain.item(slot.value) {
+        written_plain = true
+      }
+    },
+    SwapSlot { slot, value } => if slot.value < plain.len() {
+      known_stamp[slot.value] = stamp
+      known_value[slot.value] = value
+      read_left[slot.value] = true
+      ()
+    },
+    _ => {},
+  }
 }
 
 /// Whether an instruction writes a plain slot that no read is left of.
