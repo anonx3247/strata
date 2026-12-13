@@ -18,7 +18,7 @@ Measure before and after with instructions (`/usr/bin/time -l`, median of severa
 - `pool_world pool` (300,000 tree inserts among churn): 10.94 G with each allocation calling `Pool.allocate`, 10.68 G with the earlier heap switch (+2.4%). Lookups the same.
 - `bump_cost` (text and list built 20,000 times), `--release`: 1.49 G on the task heap, 1.42 G under a bump allocator (-4%). Dev build: 1.79 G and 2.06 G, since the allocator's `allocate` is in another part and not inlined. Measure allocators in release builds.
 - `pool_world` under a pool, `--release`: 0.7% less than on the task heap.
-- The mark check in core's `strata_free` costs every heap free about +1.7%.
+- Frees on the task heap pay no mark check: only the copies specialised to an allocator check the mark.
 - `mutex_heaps`, many `Mutex`es from a loop: 1164 M → 216 M instructions, 787 MB → 8.2 MB with one heap per site per thread. Few `Mutex`es: unchanged.
 - Sticky growth (2000 × 2000 push, append, insert): +0.11%.
 - Task heaps handed over unless pages hold over 8× live words: cold `build compiler` copies at task ends 1.51 GB → 0.46 GB, same instructions, no RSS cost. Handing over always: 0 copied but +0.9 GB peak RSS.

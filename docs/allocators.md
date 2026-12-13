@@ -109,7 +109,7 @@ An allocator with no heap of its own gives raw memory. Its blocks are counted li
 
 **The value that leaves.** The body's value may hold blocks. The instructions that build the value allocate on the task's heap, not under the allocator, so the value outlives the block. A marked block still held when the block ends belongs to the allocator, and `close` checks for it (`live() == 0`).
 
-**What it costs.** On `examples/measure/bump_cost` (a function building a text and a list, 20,000 times), in a `--release` build, the bump allocator takes 1.42 G instructions, the task's heap 1.49 G (-4%). A pool on `pool_world` costs 0.7% less than the task's heap there. A dev build is slower under the allocator (2.06 G against 1.79 G), because the allocator's `allocate` sits in another part and is not inlined. Every program pays one mark check in each free of the task's heap: about +1.7% on these two measures.
+**What it costs.** On `examples/measure/bump_cost` (a function building a text and a list, 20,000 times), in a `--release` build, the bump allocator takes 1.42 G instructions, the task's heap 1.49 G (-4%). A pool on `pool_world` costs 0.7% less than the task's heap there. A dev build is slower under the allocator (2.06 G against 1.79 G), because the allocator's `allocate` sits in another part and is not inlined.
 
 To give counted blocks that may leave the body, as `Pool` does, an allocator also implements `OwnHeap`, and its `allocate` gives blocks of a heap of its own (`allocate_in`).
 
