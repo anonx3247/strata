@@ -6,17 +6,19 @@ pub fn spread[C, T, R](
   items: []T,
   work: (C, usize, T) -> R,
 ) -> []R {
-  spread_fold(context, items, work, start: [], combine: pushed)
+  mut results: []R = []
+  spread_fold(context, items, work, into: mut results, combine: push_result)
+  results
 }
 
-/// The results of `spread`, each given to `combine` in the items' order as soon as it and every result before it are in: the root task combines while the carriers still work. `context` and `items` are shared with the tasks, not copied (SPEC.md 10.5); each run is a task of its own, started as a carrier comes free, and its results come to the root task as the run ends, with the run's heap and no copy when they are all it holds (SPEC.md 10.5).
+/// The results of `spread`, each given to `combine` with `into` in the items' order as soon as it and every result before it are in: the root task combines while the carriers still work. `context` and `items` are shared with the tasks, not copied (SPEC.md 10.5); each run is a task of its own, started as a carrier comes free, and its results come to the root task as the run ends, with the run's heap and no copy when they are all it holds (SPEC.md 10.5).
 pub fn spread_fold[C, T, R, A](
   context: C,
   items: []T,
   work: (C, usize, T) -> R,
-  start: A,
-  combine: (A, R) -> A,
-) -> A {
+  mut into: A,
+  combine: (mut A, R) -> (),
+) {
   workers := match usize(carrier_count()) {
     Ok(carried) => carried,
     Err(_) => 1,
@@ -25,7 +27,7 @@ pub fn spread_fold[C, T, R, A](
     context,
     items,
     work,
-    start,
+    mut into,
     combine,
     workers,
     length: run_length(count: items.len(), workers),
@@ -51,10 +53,10 @@ fn queued_fold[C, T, R, A](
   context: C,
   items: []T,
   work: (C, usize, T) -> R,
-  start: A,
-  combine: (A, R) -> A,
+  mut into: A,
+  combine: (mut A, R) -> (),
   workers, length: usize,
-) -> A {
+) {
   count := items.len()
   step := if length == 0 {
     1
@@ -68,7 +70,8 @@ fn queued_fold[C, T, R, A](
     workers
   }
   if tasks < 2 {
-    return folded_run(context, items, from: 0, to: count, work, start, combine)
+    folded_run(context, items, from: 0, to: count, work, mut into, combine)
+    return
   }
   scope {
     (finished, done) := runs_ended(capacity: Int(runs))
@@ -78,13 +81,12 @@ fn queued_fold[C, T, R, A](
     }
     mut waiting: Dict[usize, []R] = Dict {}
     mut next: usize = 0
-    mut folded := start
     while next < runs {
       match waiting.get(next) {
         Some(results) => {
           mut waiting.remove(next)
           for result in results {
-            folded = combine(folded, result)
+            combine(mut into, result)
           }
           next += 1
         },
@@ -111,7 +113,6 @@ fn queued_fold[C, T, R, A](
       }
     }
     finished.close()
-    folded
   }
 }
 
@@ -216,26 +217,20 @@ fn folded_run[C, T, R, A](
   items: []T,
   from, to: usize,
   work: (C, usize, T) -> R,
-  start: A,
-  combine: (A, R) -> A,
-) -> A {
-  mut folded := start
+  mut into: A,
+  combine: (mut A, R) -> (),
+) {
   for at in from..to {
     match items.get(at) {
-      Some(item) => {
-        folded = combine(folded, work(context, at, item))
-      },
+      Some(item) => combine(mut into, work(context, at, item)),
       None => {},
     }
   }
-  folded
 }
 
-/// The list with one more item at its end.
-fn pushed[R](before: []R, result: R) -> []R {
-  mut after := before
-  mut after.push(result)
-  after
+/// Adds `result` at the end of `results`.
+fn push_result[R](mut results: []R, result: R) {
+  mut results.push(result)
 }
 
 /// Spreading changes nothing but where the work runs: its results are the items' results, in their order.
@@ -258,19 +253,32 @@ law queued_fold_is_sequential[C, T, R, A: Eq](
   items: []T,
   work: (C, usize, T) -> R,
   start: A,
-  combine: (A, R) -> A,
+  combine: (mut A, R) -> (),
   workers, length: usize,
 )
-  holds queued_fold(context, items, work, start, combine, workers, length)
-    == folded_run(
+  holds {
+    mut queued := start
+    queued_fold(
+      context,
+      items,
+      work,
+      into: mut queued,
+      combine,
+      workers,
+      length,
+    )
+    mut sequential := start
+    folded_run(
       context,
       items,
       from: 0,
       to: items.len(),
       work,
-      start,
+      into: mut sequential,
       combine,
     )
+    queued == sequential
+  }
 
 /// Every `step`-th item from position `first` on, in their order.
 pub fn strided[T](items: []T, first, step: usize) -> []T {
