@@ -28,7 +28,7 @@ use runtime.{
 }
 use numbers.int_word
 use pages.{growth_heap, slot_words}
-use simd.{Vector, Mask, Chunk, lanes_below, vector_load, vector_store}
+use simd.{Vector, Mask, Chunk, lanes_below, vector_load, vector_store, fills}
 
 /// The block an array keeps its elements in, and a list's block seen as its items (`items_of`): the count of items written, its room, then the items, `item_bits` bits each, item `i` from bit `i` times that on. A table of a dict is one of plain words: its room, the count of slots filled, then the slots. A buffer is made and read through the runtime, never as a record; the word 0 is no buffer.
 pub type Buffer[T] = { first: T }
@@ -1306,8 +1306,13 @@ fn element_address[T](array: [..]T, index: usize) -> s64 {
 impl[S: MachineScalar] Index[Chunk, Vector[S]] for [..]S {
   fn at(self, key: Chunk) -> Vector[S]
     requires key.end() <= self.len() {
+    address := element_address(array: self, index: key.start())
+    full: Mask[S] = lanes_below(255)
+    if fills(vector_load(address, on: full), count: key.count()) {
+      return vector_load(address, on: full)
+    }
     on: Mask[S] = lanes_below(key.count())
-    vector_load(address: element_address(array: self, index: key.start()), on)
+    vector_load(address, on)
   }
   fn set(mut self, key: Chunk, value: Vector[S])
     requires key.end() <= self.len()
@@ -1316,12 +1321,13 @@ impl[S: MachineScalar] Index[Chunk, Vector[S]] for [..]S {
       && runtime_counted_once(word_of(self.buffer))) {
       unshare(array: mut self)
     }
-    on: Mask[S] = lanes_below(key.count())
-    vector_store(
-      address: element_address(array: self, index: key.start()),
-      on,
-      value,
-    )
+    address := element_address(array: self, index: key.start())
+    on: Mask[S] = if fills(value, count: key.count()) {
+      lanes_below(255)
+    } else {
+      lanes_below(key.count())
+    }
+    vector_store(address, on, value)
   }
 }
 

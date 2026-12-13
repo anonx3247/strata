@@ -1,0 +1,80 @@
+//! SIMD (SPEC.md 12.13): vectors worked on lane by lane, masks from comparisons, sums across lanes, and a loop over an array by chunks whose last one turns off the lanes past the end.
+
+use std.io.Console
+use core.simd.{
+  Vector,
+  Mask,
+  Chunks,
+  splat,
+  sum,
+  min_of,
+  max_of,
+  select_,
+  width,
+  chunks,
+  chunk,
+}
+
+/// Adds `amount` to every element, a vector at a time.
+fn raise(mut values: [..]s32, amount: s32) {
+  mut steps := chunks_like(values)
+  while steps.len() > 0 {
+    c := mut steps.next() or chunk(start: 0, count: 0)
+    values[c] = values[c] + amount
+    ()
+  }
+}
+
+/// The chunks of an array of `s32`.
+fn chunks_like(values: [..]s32) -> Chunks[s32] {
+  chunks(length: values.len())
+}
+
+/// The sum of the elements, a vector at a time.
+fn total(values: [..]s32) -> s32 {
+  mut running: Vector[s32] = splat(0)
+  mut steps := chunks_like(values)
+  while steps.len() > 0 {
+    c := mut steps.next() or chunk(start: 0, count: 0)
+    running += values[c]
+  }
+  sum(running)
+}
+
+/// The dot product of two arrays of the same length.
+fn dot(left, right: [..]f64) -> f64
+  requires left.len() == right.len() {
+  mut running: Vector[f64] = splat(0.0)
+  mut steps: Chunks[f64] = chunks(length: left.len())
+  while steps.len() > 0 {
+    c := mut steps.next() or chunk(start: 0, count: 0)
+    running += left[c] * right[c]
+  }
+  sum(running)
+}
+
+fn main(cap console: Console) {
+  four: Vector[s32] = splat(4)
+  three: Vector[s32] = splat(3)
+  console.print(
+    f"lanes of s32: {width(four)}, of u8: {width((splat((1: u8)): Vector[u8]))}, of f64: {width((splat((1.0: f64)): Vector[f64]))}",
+  )
+  console.print(
+    f"sum {sum(four * three - three)}, min {min_of(four.min(three))}, max {max_of(four.max(three))}",
+  )
+  roots: Vector[f32] = splat(2.0)
+  console.print(
+    f"sqrt {roots.sqrt().lane(0)}, abs {(three - four).abs().lane(3)}, div {(four * 6 / three).lane(1)}",
+  )
+  less: Mask[s32] = three.less(four)
+  console.print(
+    f"less all {less.all()}, equal any {three.equal(four).any()}, select {sum(select_(mask: less, then: four, otherwise: three))}",
+  )
+  listed: []s32 = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+  mut values := listed.to_array()
+  raise(mut values, amount: 100)
+  console.print(f"raised {values[0]} {values[9]} total {total(values)}")
+  left: []f64 = [1.0, 2.0, 3.0]
+  right: []f64 = [4.0, 5.0, 6.0]
+  console.print(f"dot {dot(left: left.to_array(), right: right.to_array())}")
+}

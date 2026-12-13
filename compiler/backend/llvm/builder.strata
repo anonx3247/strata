@@ -664,7 +664,10 @@ fn value_type(types: Types, held: ValueType) -> LlvmType {
 /// The LLVM type of one lane.
 fn lane_type(types: Types, lane: Lane) -> LlvmType {
   match lane {
-    IntegerLane { width, .. } => integer_type(context: types.context, width: Int(width)),
+    IntegerLane { width, .. } => integer_type(
+      context: types.context,
+      width: Int(width),
+    ),
     FloatLane { width } => if width == 32 {
       types.float
     } else {
@@ -1042,7 +1045,10 @@ fn body(
         mut wide.insert(instruction.defines.value)
       }
       if is_vector(instruction.gives) {
-        mut vectors.insert(key: instruction.defines.value, value: instruction.gives)
+        mut vectors.insert(
+          key: instruction.defines.value,
+          value: instruction.gives,
+        )
       }
     }
   }
@@ -1379,7 +1385,12 @@ fn intrinsic(
 }
 
 /// The vector of `lanes` lanes, each `value`.
-fn splat_of(place: Place, given: LlvmType, value: LlvmValue, lanes: usize) -> LlvmValue {
+fn splat_of(
+  place: Place,
+  given: LlvmType,
+  value: LlvmValue,
+  lanes: usize,
+) -> LlvmValue {
   mut made := poison(given)
   for at in 0..lanes {
     made = insert_element(
@@ -1480,10 +1491,17 @@ fn lanes_in(_type: ValueType) -> usize {
 }
 
 /// The vector of a float type's lanes each holding `bits` as their bits: infinity's, or `-0.0`'s.
-fn float_bits_vector(place: Place, vector: ValueType, bits32, bits64: Int) -> LlvmValue {
+fn float_bits_vector(
+  place: Place,
+  vector: ValueType,
+  bits32, bits64: Int,
+) -> LlvmValue {
   lane := lane_in(vector)
   width := lane_bits_of(lane)
-  integers := Vector { lane: IntegerLane { width: width, signed: false }, lanes: lanes_in(vector) }
+  integers := Vector {
+    lane: IntegerLane { width, signed: false },
+    lanes: lanes_in(vector),
+  }
   integer_lane := integer_type(context: place.types.context, width: Int(width))
   one := constant_integer(
     integer: integer_lane,
@@ -1634,16 +1652,34 @@ fn vector_value(
       result: given,
       arguments: [first, second],
     ),
-    VectorAndBits => binary(builder, opcode: number(LLVMAND), left: first, right: second),
-    VectorOrBits => binary(builder, opcode: number(LLVMOR), left: first, right: second),
-    VectorXorBits => binary(builder, opcode: number(LLVMXOR), left: first, right: second),
+    VectorAndBits => binary(
+      builder,
+      opcode: number(LLVMAND),
+      left: first,
+      right: second,
+    ),
+    VectorOrBits => binary(
+      builder,
+      opcode: number(LLVMOR),
+      left: first,
+      right: second,
+    ),
+    VectorXorBits => binary(
+      builder,
+      opcode: number(LLVMXOR),
+      left: first,
+      right: second,
+    ),
     VectorOverflows(overflow) => {
       name := match overflow {
         AddOverflows => "add",
         SubtractOverflows => "sub",
         MultiplyOverflows => "mul",
       }
-      pair := struct_type(context: types.context, elements: [type_of(value: first), given])
+      pair := struct_type(
+        context: types.context,
+        elements: [type_of(value: first), given],
+      )
       extract_value(
         builder,
         aggregate: intrinsic(
@@ -1796,7 +1832,12 @@ fn vector_value(
         arguments: [first],
       ),
     ),
-    LaneSelect => select_value(builder, condition: first, then: second, otherwise: third),
+    LaneSelect => select_value(
+      builder,
+      condition: first,
+      then: second,
+      otherwise: third,
+    ),
     LaneOf => word_of_lane(
       place,
       lane: lane_in(first_type),

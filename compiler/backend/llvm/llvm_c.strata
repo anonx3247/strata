@@ -1380,7 +1380,10 @@ pub fn insert_value(
 /// `<count x element>`.
 pub fn vector_type(element: LlvmType, count: Int) -> LlvmType {
   LlvmType {
-    pointer: llvm_vector_type(element: element.pointer, count: u32(count) except 1),
+    pointer: llvm_vector_type(
+      element: element.pointer,
+      count: u32(count) except 1,
+    ),
   }
 }
 

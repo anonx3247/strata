@@ -667,7 +667,11 @@ fn instruction_fits(
       && usable(function, defined, index: bit, wanted: Bit),
     OnVectors { operator, operands } => vector_operation_fits(
       operator,
-      operand_types: [type_of_value(function, defined, index: operand) for operand in operands],
+      operand_types: [type_of_value(
+        function,
+        defined,
+        index: operand,
+      ) for operand in operands],
       gives: instruction.gives,
     ),
     Load { address, width, .. } => (is_integer_type(instruction.gives)

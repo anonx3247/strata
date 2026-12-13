@@ -1294,15 +1294,15 @@ fn vector_value_type(l: Lowering, type_: Expression) -> ValueType? {
   arguments := type_arguments(type_)
   scalar := without_names(
     index: l.index,
-    type_: concrete(l, type_: arguments.get(0) or unknown_type()),
+    type_: concrete(l, type_: arguments.get(0) or Some(unknown_type())),
   )
   lane := scalar_lane(l, type_: scalar)?
-  lane_width: usize = match lane {
+  lane_width := match lane {
     IntegerLane { width, .. } => width,
     FloatLane { width } => width,
     MaskLane => 8,
   }
-  lanes: usize = match arguments.get(1) {
+  lanes := match arguments.get(1) {
     Some(given) => match given.form {
       Integer { value: Small(number) } => match usize(number) {
         Ok(count) => if count >= 1 && count <= 64 {
@@ -1364,7 +1364,11 @@ fn on_vectors(
 }
 
 /// The mask of the lanes of `left` and `right` that are equal.
-fn lanes_equal(mut f: Frame, vector: ValueType, left, right: ValueIndex) -> ValueIndex {
+fn lanes_equal(
+  mut f: Frame,
+  vector: ValueType,
+  left, right: ValueIndex,
+) -> ValueIndex {
   on_vectors(
     mut f,
     gives: mask_like(vector),
@@ -1388,7 +1392,12 @@ fn lanes_fail(
 ) -> ValueIndex {
   match vector {
     Vector { lane: FloatLane { .. }, .. } => {
-      result := on_vectors(mut f, gives: vector, operator, operands: [left, right])
+      result := on_vectors(
+        mut f,
+        gives: vector,
+        operator,
+        operands: [left, right],
+      )
       finite := on_vectors(
         mut f,
         gives: mask_like(vector),
@@ -1423,10 +1432,15 @@ fn lanes_fail(
           zero := splat_word(mut f, vector, value: 0)
           by_zero := lanes_equal(mut f, vector, left: right, right: zero)
           if signed {
-            least := splat_word(mut f, vector, value: -((2: Int) ** Int(width - 1)))
+            least := splat_word(mut f, vector, value: -2 ** Int(width - 1))
             minus_one := splat_word(mut f, vector, value: -1)
             at_least := lanes_equal(mut f, vector, left, right: least)
-            by_minus_one := lanes_equal(mut f, vector, left: right, right: minus_one)
+            by_minus_one := lanes_equal(
+              mut f,
+              vector,
+              left: right,
+              right: minus_one,
+            )
             both := on_vectors(
               mut f,
               gives: mask_like(vector),
@@ -1624,12 +1638,7 @@ fn vector_primitive(
       right: second,
     )
   }
-  on_vectors(
-    mut f,
-    gives: first_type,
-    operator,
-    operands: [first, second],
-  )
+  on_vectors(mut f, gives: first_type, operator, operands: [first, second])
 }
 
 /// How an array's buffer holds one element: the width a `Load` or `Store` of it moves, and the bytes it takes.
@@ -10390,7 +10399,10 @@ fn lower_call(
               mut f,
               name,
               values,
-              operands: [machine_type(l, type_: argument.value.type_) for argument in arguments],
+              operands: [machine_type(
+                l,
+                type_: argument.value.type_,
+              ) for argument in arguments],
               result: machine_type(l, type_: expression.type_),
             ) {
               Some(made) => made,

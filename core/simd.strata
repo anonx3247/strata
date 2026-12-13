@@ -1,7 +1,7 @@
 //! SIMD (SPEC.md 12.13): `Vector`, lanes of a machine number worked on lane by lane; `Mask`, what comparing two gives; and `Chunk`s, by which one loop covers an array a vector at a time. Each `?primitive` is LLVM's vector code, which the backend gives for the lanes' type.
 
 use errors.panic
-use runtime.value_of
+use runtime.{value_of, word_of}
 
 /// SIMD lanes of a machine number, LLVM's `<lanes x S>`. With `lanes` left out, the target's width for `S` (`width`): 128 bits on arm64. Lanes are integers of 8, 16, 32 or 64 bits, `f32` or `f64`.
 pub type Vector[S: MachineScalar, lanes: usize?] = ?primitive
@@ -10,13 +10,23 @@ pub type Vector[S: MachineScalar, lanes: usize?] = ?primitive
 pub type Mask[S: MachineScalar, lanes: usize?] = ?primitive
 
 /// The lane count of a vector's type: with `lanes` left out, the target's width for `S`, 128 bits over `S`'s width.
-pub fn width[S: MachineScalar, lanes: usize?](_vector: Vector[S, lanes]) -> usize {
+pub fn width[S: MachineScalar, lanes: usize?](
+  _vector: Vector[S, lanes],
+) -> usize {
   ?primitive
 }
 
 /// `value` in every lane.
 pub fn splat[S: MachineScalar, lanes: usize?](_value: S) -> Vector[S, lanes] {
   ?primitive
+}
+
+/// Whether `count` lanes are all of a vector's.
+pub fn fills[S: MachineScalar, lanes: usize?](
+  _vector: Vector[S, lanes],
+  count: usize,
+) -> Bool {
+  count == width(_vector)
 }
 
 /// The sum of the lanes: integers wrap, floats are added in lane order.
@@ -273,24 +283,24 @@ impl[S: MachineScalar, lanes: usize?] Div[S] for Vector[S, lanes] {
 
 impl[S: MachineScalar, lanes: usize?] Vector[S, lanes] {
   /// `+` lane by lane, an integer lane keeping the low bits of a result out of range.
-  pub fn wrapping_add(self, other: Vector[S, lanes]) -> Vector[S, lanes] {
-    vector_add(self, other)
+  pub fn wrapping_add(self, _other: Vector[S, lanes]) -> Vector[S, lanes] {
+    vector_add(self, _other)
   }
   /// `-` lane by lane, wrapping.
-  pub fn wrapping_sub(self, other: Vector[S, lanes]) -> Vector[S, lanes] {
-    vector_sub(self, other)
+  pub fn wrapping_sub(self, _other: Vector[S, lanes]) -> Vector[S, lanes] {
+    vector_sub(self, _other)
   }
   /// `*` lane by lane, wrapping.
-  pub fn wrapping_mul(self, other: Vector[S, lanes]) -> Vector[S, lanes] {
-    vector_mul(self, other)
+  pub fn wrapping_mul(self, _other: Vector[S, lanes]) -> Vector[S, lanes] {
+    vector_mul(self, _other)
   }
   /// The smaller of each pair of lanes.
-  pub fn min(self, other: Vector[S, lanes]) -> Vector[S, lanes] {
-    vector_min(self, other)
+  pub fn min(self, _other: Vector[S, lanes]) -> Vector[S, lanes] {
+    vector_min(self, _other)
   }
   /// The larger of each pair of lanes.
-  pub fn max(self, other: Vector[S, lanes]) -> Vector[S, lanes] {
-    vector_max(self, other)
+  pub fn max(self, _other: Vector[S, lanes]) -> Vector[S, lanes] {
+    vector_max(self, _other)
   }
   /// Each lane's square root; a negative lane breaks the float's obligation.
   pub fn sqrt(self) -> Vector[S, lanes] {
@@ -305,33 +315,33 @@ impl[S: MachineScalar, lanes: usize?] Vector[S, lanes] {
     vector_abs(self)
   }
   /// The lane `index`.
-  pub fn lane(self, index: usize) -> S
-    requires index < width(self) {
-    vector_lane(self, index)
+  pub fn lane(self, _index: usize) -> S
+    requires _index < width(self) {
+    vector_lane(self, _index)
   }
-  /// The lanes where `self` is below `other`.
-  pub fn less(self, other: Vector[S, lanes]) -> Mask[S, lanes] {
-    vector_less(self, other)
+  /// The lanes where `self` is below `_other`.
+  pub fn less(self, _other: Vector[S, lanes]) -> Mask[S, lanes] {
+    vector_less(self, _other)
   }
-  /// The lanes where `self` is at most `other`.
-  pub fn at_most(self, other: Vector[S, lanes]) -> Mask[S, lanes] {
-    vector_at_most(self, other)
+  /// The lanes where `self` is at most `_other`.
+  pub fn at_most(self, _other: Vector[S, lanes]) -> Mask[S, lanes] {
+    vector_at_most(self, _other)
   }
-  /// The lanes where `self` is above `other`.
-  pub fn greater(self, other: Vector[S, lanes]) -> Mask[S, lanes] {
-    vector_less(other, self)
+  /// The lanes where `self` is above `_other`.
+  pub fn greater(self, _other: Vector[S, lanes]) -> Mask[S, lanes] {
+    vector_less(_other, self)
   }
-  /// The lanes where `self` is at least `other`.
-  pub fn at_least(self, other: Vector[S, lanes]) -> Mask[S, lanes] {
-    vector_at_most(other, self)
+  /// The lanes where `self` is at least `_other`.
+  pub fn at_least(self, _other: Vector[S, lanes]) -> Mask[S, lanes] {
+    vector_at_most(_other, self)
   }
-  /// The lanes where `self` equals `other`.
-  pub fn equal(self, other: Vector[S, lanes]) -> Mask[S, lanes] {
-    vector_equal(self, other)
+  /// The lanes where `self` equals `_other`.
+  pub fn equal(self, _other: Vector[S, lanes]) -> Mask[S, lanes] {
+    vector_equal(self, _other)
   }
-  /// The lanes where `self` differs from `other`.
-  pub fn not_equal(self, other: Vector[S, lanes]) -> Mask[S, lanes] {
-    vector_not_equal(self, other)
+  /// The lanes where `self` differs from `_other`.
+  pub fn not_equal(self, _other: Vector[S, lanes]) -> Mask[S, lanes] {
+    vector_not_equal(self, _other)
   }
 }
 
@@ -362,17 +372,17 @@ impl[S: MachineScalar, lanes: usize?] BitOr for Mask[S, lanes] {
   }
 }
 
-/// Consecutive indices `start` to `start + count`, at most a vector's width: `xs[c]` reads the lanes of those (SPEC.md 12.13). Packed in one word, `start * 256 + count`, so that a loop over chunks allocates nothing.
-pub distinct type Chunk = usize
+/// Consecutive indices `start` to `start + count`, at most a vector's width: `xs[c]` reads the lanes of those (SPEC.md 12.13). Held as one word, `start * 256 + count`, so that a chunk is never a block.
+pub type Chunk = ?primitive
 
 impl Chunk {
   /// The first index.
   pub fn start(self) -> usize {
-    self.value / 256
+    value_of(word_of(self) / 256)
   }
   /// How many indices: the lanes on.
   pub fn count(self) -> usize {
-    self.value % 256
+    value_of(word_of(self) % 256)
   }
   /// One past the last index.
   pub fn end(self) -> usize {
@@ -381,15 +391,17 @@ impl Chunk {
 }
 
 /// The chunk of `count` indices from `start`.
-pub fn chunk(start: usize, count: usize where it < 256) -> Chunk
-  requires start < 72057594037927936 {
-  Chunk(start * 256 + count)
+pub fn chunk(
+  start: usize where it < 72057594037927936,
+  count: usize where it < 256,
+) -> Chunk {
+  value_of(word_of(start * 256 + count))
 }
 
 /// A chunk's indices lie `offset` further, its lanes on kept: another row of a flat matrix.
 impl Add[usize] for Chunk {
   fn add(self, other: usize) -> Chunk {
-    Chunk(self.value + other * 256)
+    value_of(word_of(self) + word_of(other) * 256)
   }
 }
 
@@ -409,7 +421,8 @@ impl[S: MachineScalar] Iterator[Chunk] for Chunks[S] {
       self.step
     }
     self.next = start + count
-    Some(Chunk(start * 256 + count))
+    made: Chunk = value_of(word_of(start * 256 + count))
+    made
   }
 }
 
@@ -423,7 +436,7 @@ impl[S: MachineScalar] Finite for Chunks[S] {
   }
 }
 
-impl[S: MachineScalar] FiniteIterator[Chunk] for Chunks[S] {}
+impl[S: MachineScalar] FiniteIterator[Chunk] for Chunks[S]
 
 /// The chunks of `S`'s width that cover `0..length`: every one full but perhaps the last, whose lanes past `length` are off. `S` comes from the type expected: `(simd.chunks(n): Chunks[f32])`.
 pub fn chunks[S: MachineScalar](length: usize) -> Chunks[S] {
