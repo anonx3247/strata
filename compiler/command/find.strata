@@ -7,7 +7,7 @@ use std.fs.Files
 use std.process.Process
 use std.term.Terminal
 use std.term.style.Paint
-use storage.store.read_files
+use package.current.package_texts
 use storage.files.SourceModule
 use package.planning.dotted
 use syntax.lex.is_word_byte
@@ -105,8 +105,8 @@ pub fn found_lines(
   for (folder, name) in folders {
     if !seen.contains(folder) {
       mut seen.push(folder)
-      files := read_files(folder, name, cap disk)!
-      for source in files.texts {
+      texts := package_texts(folder, name, cap disk)!
+      for source in texts {
         for found in found_in(source) {
           if found.name.lowercase().contains(wanted) {
             mut lines.push(found_line(found, paint))

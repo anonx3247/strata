@@ -539,6 +539,7 @@ pub fn load_dependencies(
     given,
     chain: [],
     numbering: modules,
+    store,
     mut known,
     mut sources,
     mut packages,
@@ -612,11 +613,13 @@ fn listed_paths(
 /// Loads the packages the package in `folder` lists, those not loaded yet,
 /// each after its own; gives the listed ones. `chain` is the folders being
 /// loaded, from the command's package down: one met again is a cycle.
+/// Each is read through `store` when there is one, as core and std are.
 fn load_listed(
   folder: String,
   given: []Package,
   chain: []String,
   numbering: Modules,
+  store: Store?,
   mut known: []Known,
   mut sources: []SourcePackage,
   mut packages: []Package,
@@ -753,6 +756,7 @@ fn load_listed(
           given,
           chain: chain_,
           numbering,
+          store,
           mut known,
           mut sources,
           mut packages,
@@ -765,6 +769,7 @@ fn load_listed(
           name: None,
           dependencies: given + theirs,
           numbering: numbering,
+          store,
           cap disk,
         )!
         if made.package.name != dependency.name {

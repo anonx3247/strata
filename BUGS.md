@@ -31,13 +31,6 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 - [ ] **a law over `(0..8).any(at -> …)` with shifts gets the wrong node count.** `law l(word: u64) holds f(word) == (0..8).any(at -> (word >> (at * 8)) & 255 == 10)` stops `build` with "internal: `l` was given 25 node indices and has 27 nodes". A helper function with a loop in its place works (`compiler/package/ranges.strata`, `has_byte_ten`).
   Where: compiler elaborate, node numbering of a lambda in a law's `holds`. Source: front-range PR. Confidence: sure.
 
-## Check
-
-- [ ] **with the store on, a second `strata check` of a package with a foreign binding fails.** The first `strata check` passes; the second, reading the store, gives "core has no core.ops.Ord". With `STRATA_STORE=off` both pass.
-  Where: compiler storage (the store's entries for a package with a `[foreign]` binding). Source: reported to the seed-and-o0 stream, 2026-12-12. Confidence: reported, not reproduced here.
-- [ ] **the money sample fails with "`Amount` is not a record".** Its check stops there.
-  Where: compiler elaborate. Source: reported to the seed-and-o0 stream, 2026-12-12. Confidence: reported, not reproduced here.
-
 ## Printer
 
 - [ ] **The printer drops the type of a static call on `usize`.** `strata fmt` on a package with `fn main(cap console: Console) { console.print(f"{usize.maximum()}") }` refuses to write it: the printed text gives "no `maximum` is in scope" (`examples/run/word_sizes` shows it). `usize.exact(x)` likewise becomes "no `exact` is in scope, and `Int` has no method `exact`".

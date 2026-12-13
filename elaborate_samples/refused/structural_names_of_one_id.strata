@@ -1,9 +1,9 @@
-// expect: `bvdp` and `vls` get the same structural id: rename one
-fn first() -> s64 {
-  point := { vls: 1 }
-  point.vls
+// expect: `dqai` and `cvsh` get the same structural id: rename one
+fn first() -> Int {
+  point := { cvsh: 1 }
+  point.cvsh
 }
-fn second() -> s64 {
-  point := { bvdp: 2 }
-  point.bvdp
+fn second() -> Int {
+  point := { dqai: 2 }
+  point.dqai
 }
