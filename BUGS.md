@@ -38,6 +38,9 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 - [ ] **pushing a range's variable onto a `[]u8` pushes nothing.** `mut bytes: []u8 = [1, 2, 255]; for at in 0..30 { mut bytes.push(at) }` leaves `bytes.len()` at 3 (also with `b: u8 = at; mut bytes.push(b)`); the same loop onto a `[]s64` gives 33, and `for at in 0..30 { mut bytes.push(7) }` gives 33. Reproduced on main c8aef1b7, before lists of `u8` were packed.
   Where: elaboration or lowering of a `for` over a range whose variable's type is inferred as `u8` (the loop seems to run no time). Source: packed-lists PR. Confidence: sure of the symptom, not of the place.
 
+- [ ] **`STRATA_ALLOCATIONS` counts nothing.** It is meant to list the routines that allocate most, but a cold `build compiler` run with it prints only "allocated 0 MB in all; the routines that allocated most:". `runtime.c` sets `count_sites` when the variable is set,, and nothing reads it.
+  Where: runtime (`count_sites`, `list_sites`) and the Strata allocator in core. Source: inline-records step B (#1387). Confidence: sure (on origin/main at 14041709, 2026-12-13).
+
 ## Elaborate
 
 - [ ] **a law over `(0..8).any(at -> …)` with shifts gets the wrong node count.** `law l(word: u64) holds f(word) == (0..8).any(at -> (word >> (at * 8)) & 255 == 10)` stops `build` with "internal: `l` was given 25 node indices and has 27 nodes". A helper function with a loop in its place works (`compiler/package/ranges.strata`, `has_byte_ten`).
