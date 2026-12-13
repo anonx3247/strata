@@ -1230,12 +1230,12 @@ pub fn strata_allocate(words: s64) -> s64 {
   allocate_in(heap, words, packed: false)
 }
 
-/// The words to ask an allocator with no heap of its own for, to make a block of `words` words: the block's, its header's, and a link to the block made before it.
+/// The words to ask an allocator with no heap of its own for, to make a block of `words` words: the block's, two for its header (with the size word of an escaped size), and a link to the block made before it.
 pub fn foreign_words(words: s64 where it >= 0) -> s64 {
   if words < 1 {
-    2 + HEADER_WORDS
+    4
   } else {
-    words + 1 + HEADER_WORDS
+    words + 3
   }
 }
 
@@ -1253,9 +1253,14 @@ pub fn foreign_block(raw: s64 where it != 0, words: s64 where it >= 0) -> s64 {
     value: get(address: heap, offset: HEAP_UNDER_MADE),
   )
   put(address: heap, offset: HEAP_UNDER_MADE, value: raw)
-  put(address: raw, offset: 1, value: size)
-  put(address: raw, offset: 2, value: NEVER_COUNTED)
-  raw.wrapping_add((1 + HEADER_WORDS) * 8)
+  if size >= ESCAPED_SIZE {
+    put(address: raw, offset: 1, value: size_word(size))
+    put(address: raw, offset: 2, value: SIZE_ESCAPE | NEVER_COUNTED)
+  } else {
+    put(address: raw, offset: 1, value: 0)
+    put(address: raw, offset: 2, value: size | NEVER_COUNTED)
+  }
+  raw.wrapping_add(24)
 }
 
 /// The heap what grows `block` in place is made in (SPEC.md 10.1, sticky growth): the heap that owns `block` when it is a block held once, counted plainly, of one of the running task's heaps other than the running one (a pool's); else 0, for the running heap.
@@ -1516,7 +1521,7 @@ pub fn strata_copy_block_placed(block: s64) -> s64 {
 
 /// The words of a block, past its header.
 pub fn block_words(block: s64 where it > 16) -> s64 {
-  get(address: block - 16, offset: 0) & SIZE_MASK
+  block_size(block)
 }
 
 /// The heap whose page holds `block`.
