@@ -4,6 +4,7 @@
 //! is kept between runs; it is no defence against a forged input.
 
 use bytes.low_byte
+use core.collections.bytes_word
 
 /// xxHash64's first prime.
 let PRIME_1: u64 = 11400714785074694791
@@ -48,22 +49,22 @@ pub fn take(mut _hash: WordHash, word: u64) {
 pub fn take_text(mut _hash: WordHash, text: String) {
   length := text.byte_len()
   take(mut _hash, word: u64(length))
-  mut word: u64 = 0
-  mut shift: u64 = 0
   mut index: usize = 0
-  while index < length
-    invariant shift < 64 && shift % 8 == 0
+  while index + 8 <= length
     decreases length - index {
-    word = word | u64(text.byte_at(index)) << shift
-    shift += 8
-    index += 1
-    if shift == 64 {
-      take(mut _hash, word)
-      word = 0
-      shift = 0
-    }
+    take(mut _hash, word: text.word_at(index))
+    index += 8
   }
-  if shift > 0 {
+  if index < length {
+    mut word: u64 = 0
+    mut shift: u64 = 0
+    while index < length
+      invariant shift < 64 && shift % 8 == 0
+      decreases length - index {
+      word = word | u64(text.byte_at(index)) << shift
+      shift += 8
+      index += 1
+    }
     take(mut _hash, word)
   }
 }
@@ -73,22 +74,22 @@ pub fn take_text(mut _hash: WordHash, text: String) {
 pub fn take_bytes(mut _hash: WordHash, bytes: []u8) {
   length := bytes.len()
   take(mut _hash, word: u64(length))
-  mut word: u64 = 0
-  mut shift: u64 = 0
   mut index: usize = 0
-  while index < length
-    invariant shift < 64 && shift % 8 == 0
+  while index + 8 <= length
     decreases length - index {
-    word = word | u64(bytes[index]) << shift
-    shift += 8
-    index += 1
-    if shift == 64 {
-      take(mut _hash, word)
-      word = 0
-      shift = 0
-    }
+    take(mut _hash, word: bytes_word(bytes, offset: index))
+    index += 8
   }
-  if shift > 0 {
+  if index < length {
+    mut word: u64 = 0
+    mut shift: u64 = 0
+    while index < length
+      invariant shift < 64 && shift % 8 == 0
+      decreases length - index {
+      word = word | u64(bytes[index]) << shift
+      shift += 8
+      index += 1
+    }
     take(mut _hash, word)
   }
 }
@@ -96,23 +97,24 @@ pub fn take_bytes(mut _hash: WordHash, bytes: []u8) {
 /// Bytes as words, eight to a word, the first the lowest; the last word
 /// holds what is left.
 pub fn bytes_words(_bytes: []u8) -> []u64 {
+  length := _bytes.len()
   mut words: []u64 = []
-  mut word: u64 = 0
-  mut shift: u64 = 0
   mut index: usize = 0
-  while index < _bytes.len()
-    invariant shift < 64 && shift % 8 == 0
-    decreases _bytes.len() - index {
-    word = word | u64(_bytes[index]) << shift
-    shift += 8
-    index += 1
-    if shift == 64 {
-      mut words.push(word)
-      word = 0
-      shift = 0
-    }
+  while index + 8 <= length
+    decreases length - index {
+    mut words.push(bytes_word(bytes: _bytes, offset: index))
+    index += 8
   }
-  if shift > 0 {
+  if index < length {
+    mut word: u64 = 0
+    mut shift: u64 = 0
+    while index < length
+      invariant shift < 64 && shift % 8 == 0
+      decreases length - index {
+      word = word | u64(_bytes[index]) << shift
+      shift += 8
+      index += 1
+    }
     mut words.push(word)
   }
   words

@@ -26,6 +26,9 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 - [ ] **a `main` that returns `() ! String` often does not link.** `use std.io.Console` / `fn main(cap console: Console) -> () ! String { console.print("x") }` fails `strata build` at `opt`: "use of undefined value '@core:text.text#45'", called from `strata$entry` (the entry's handling of `main`'s `Err`). The same `main` returning `()` builds; some larger programs with `! String` build (they reach that core function some other way).
   Where: compiler backend, the entry's call of a core text function that the build does not emit. Source: fast-bytes stream. Confidence: sure (reproduced with the shared seed and with a stage built from origin/main, 2026-12-12).
 
+- [ ] **pushing a range's variable onto a `[]u8` pushes nothing.** `mut bytes: []u8 = [1, 2, 255]; for at in 0..30 { mut bytes.push(at) }` leaves `bytes.len()` at 3 (also with `b: u8 = at; mut bytes.push(b)`); the same loop onto a `[]s64` gives 33, and `for at in 0..30 { mut bytes.push(7) }` gives 33. Reproduced on main c8aef1b7, before lists of `u8` were packed.
+  Where: elaboration or lowering of a `for` over a range whose variable's type is inferred as `u8` (the loop seems to run no time). Source: packed-lists PR. Confidence: sure of the symptom, not of the place.
+
 ## Elaborate
 
 - [ ] **a law over `(0..8).any(at -> …)` with shifts gets the wrong node count.** `law l(word: u64) holds f(word) == (0..8).any(at -> (word >> (at * 8)) & 255 == 10)` stops `build` with "internal: `l` was given 25 node indices and has 27 nodes". A helper function with a loop in its place works (`compiler/package/ranges.strata`, `has_byte_ten`).

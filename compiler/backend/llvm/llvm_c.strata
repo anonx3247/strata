@@ -1030,6 +1030,18 @@ fn word_range() -> Int {
 
 /// The integer constant of `integer` (64 bits or fewer) whose bits are `value`'s modulo 2 to the 64.
 pub fn constant_integer(integer: LlvmType, value: Int) -> LlvmValue {
+  if value >= 0 {
+    match u64(value) {
+      Ok(small) => return LlvmValue {
+        pointer: llvm_const_int(
+          int_ty: integer.pointer,
+          n: small,
+          sign_extend: 0,
+        ),
+      },
+      Err(_) => {},
+    }
+  }
   remainder := value % word_range()
   low := if remainder < 0 {
     remainder + word_range()

@@ -197,13 +197,7 @@ pub fn write_count[N: Integer](mut out: []u8, value: N) {
 /// Adds each element of `part` to the buffer.
 pub fn write_all(mut out: []u8, part: []u8)
   ensures out.len() == old out.len() + part.len() {
-  start := out.len()
-  mut index: usize = 0
-  while index < part.len()
-    invariant index >= 0 && index <= part.len() && out.len() == start + index {
-    mut out.push(part[index])
-    index += 1
-  }
+  mut out.append(part)
 }
 
 /// A buffer that holds an `int` from `at` reads as its value.

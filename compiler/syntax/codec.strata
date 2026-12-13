@@ -2,6 +2,7 @@
 
 use bytes.{write_unsigned, read_unsigned}
 use syntax.tree.Expression
+use core.text.append_text
 
 /// What a tree is written to: the bytes, and what names the keys of the run it was read in.
 pub type TreeWriter = {
@@ -83,19 +84,13 @@ pub fn take_number(mut reader: TreeReader) -> u64 ! TreeDecodeError {
 
 /// Writes bytes as they are, in place at the end of the writer's bytes.
 pub fn put_bytes(mut writer: TreeWriter, bytes: []u8) {
-  for byte in bytes {
-    mut writer.out.push(byte)
-  }
+  mut writer.out.append(bytes)
 }
 
 /// Writes a text: its length, then its bytes.
 pub fn put_text(mut writer: TreeWriter, text: String) {
   put_number(mut writer, value: u64(text.byte_len()))
-  mut index: usize = 0
-  while index < text.byte_len() {
-    mut writer.out.push(text.byte_at(index))
-    index += 1
-  }
+  append_text(bytes: mut writer.out, text)
 }
 
 /// Reads a text written by `put_text`.

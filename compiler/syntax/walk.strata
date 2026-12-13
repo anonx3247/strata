@@ -1423,10 +1423,13 @@ fn all_held_through[T: Holder](change: (Node) -> Node, items: []T) -> []T {
 
 /// The nodes the holders of a list hold, in order.
 fn all_held[T: Holder](_items: []T) -> []Node {
-  match _items {
-    [] => [],
-    [first, ..rest] => first.held() + all_held(rest),
+  mut nodes: []Node = []
+  for item in _items {
+    for node in item.held() {
+      mut nodes.push(node)
+    }
   }
+  nodes
 }
 
 /// The holders of a list passed through the identity are themselves, for every kind of holder.

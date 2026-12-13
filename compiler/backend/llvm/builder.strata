@@ -92,7 +92,7 @@ use backend.mir.{
   ReturnNothing,
   Unreachable,
 }
-use backend.mir.text.{routine_lines, type_text}
+use backend.mir.text.type_text
 use bytes.sha256.{sha256, hexadecimal}
 use backend.llvm.text.{
   llvm_name,
@@ -217,7 +217,7 @@ pub type BuildPlan = {
   declared: String,
   exported: []String,
   uses: []FunctionUses,
-  /// The SHA-256 of each function's mid-level IR as text, in hexadecimal, as `program.functions` orders them.
+  /// The hash of each function's mid-level IR (`hash`), in decimal, as `program.functions` orders them.
   digests: []String,
   placement: Placement,
   /// How many modules the parts are: 0 for the whole module alone.
@@ -231,7 +231,7 @@ pub type BuildPlan = {
   shares_instances: Bool = false,
 }
 
-/// A function's uses, the hash of its mid-level IR as text (`routine_lines`), a piece of the program's identity, and that text's SHA-256 in hexadecimal, a piece of its part's key (`part_key`).
+/// A function's uses, the hash of its mid-level IR (`hash`, fed from its fields), a piece of the program's identity, and that hash in decimal, a piece of its part's key (`part_key`).
 type RoutinePiece = { uses: FunctionUses, hash: HashedText, digest: String }
 
 /// The piece of `function`, the `position`th.
@@ -240,14 +240,12 @@ fn routine_piece(
   position: usize,
   function: Routine,
 ) -> RoutinePiece {
-  mut lines: []String = []
-  routine_lines(function, mut lines)
-  joined := join(parts: lines, separator: "\n")
-  text := hashed(joined)
+  digest := f"{function.hash()}"
+  text := hashed(digest)
   RoutinePiece {
     uses: function_uses(function),
     hash: HashedText { text: "", hash: text.hash, power: text.power },
-    digest: hexadecimal(sha256(joined.bytes())),
+    digest,
   }
 }
 
@@ -341,7 +339,7 @@ pub type ModulePlan = {
   integer_count: usize,
   declared: [](String, Signature),
   functions: []Routine,
-  /// The SHA-256 of each function's mid-level IR as text before its constants were numbered for the part, in hexadecimal, as `functions` orders them.
+  /// The hash of each function's mid-level IR (`hash`) before its constants were numbered for the part, in decimal, as `functions` orders them.
   digests: []String,
   /// The program's index of each of `texts` and of each of `integers`, in their order: with `digests` they give the functions as numbered.
   text_sources: []usize,

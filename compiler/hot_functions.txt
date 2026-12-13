@@ -8,6 +8,10 @@ core:collections.contains<core:text>
 core:collections.contains<strata:backend.mir>
 core:collections.contains<strata:syntax.tree>
 core:collections.copied<class p>
+core:collections.copied<class p1u>
+core:collections.copied<class p4u>
+core:collections.grown<class p1u>
+core:collections.grown<class p4u>
 core:collections.copied<class strata$release<(core:numbers,core:types)>;>
 core:collections.copied<class strata$release<strata:backend.lower>;>
 core:collections.copied<class strata$release<strata:backend.mir>;>
@@ -36,6 +40,8 @@ core:collections.insert<strata:backend.mir,strata:backend.mir>
 core:collections.insert<strata:backend.mir>
 core:collections.item<class c>
 core:collections.item<class p>
+core:collections.item<class p1u>
+core:collections.item<class p4u>
 core:collections.list_of_bytes
 core:collections.map<core:numbers,strata:backend.llvm.llvm_c>
 core:collections.map<strata:backend.mir,strata:backend.mir>
@@ -54,6 +60,8 @@ core:collections.place_of<strata:backend.mir>
 core:collections.place_of<strata:stored.identity>
 core:collections.place_of<strata:syntax.tree>
 core:collections.push<class p>
+core:collections.push<class p1u>
+core:collections.push<class p4u>
 core:collections.push<class strata$release<(core:numbers,core:types)>;>
 core:collections.push<class strata$release<core:collections<core:text>>;>
 core:collections.push<class strata$release<core:collections<strata:backend.mir>>;>
