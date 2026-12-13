@@ -618,17 +618,28 @@ fn integer_text(_word: s64, signed: Bool) -> String {
   } else {
     _word
   })
-  billion: u64 = 1000000000
-  mut groups: []u64 = []
-  mut left := magnitude
-  while left != 0 {
-    mut groups.push(left % billion)
-    left /= billion
+  sign: s64 = if negative {
+    1
+  } else {
+    0
   }
-  decimal_text(negative, groups)
+  length := sign + group_digits(magnitude)
+  made := runtime_text_new(length)
+  address := runtime_text_address(made)
+  if negative {
+    _ := runtime_store_byte(address, offset: 0, value: 45)
+  }
+  mut at := length
+  mut left := magnitude
+  while at > sign {
+    at -= 1
+    _ := runtime_store_byte(address, offset: at, value: word_of(left % 10) + 48)
+    left /= 10
+  }
+  owned_of(made)
 }
 
-/// The number of decimal digits of a group: 1 for 0.
+/// The number of decimal digits of a magnitude: 1 for 0.
 fn group_digits(_group: u64) -> s64 {
   mut count: s64 = 1
   mut left := _group / 10
