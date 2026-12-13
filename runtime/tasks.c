@@ -329,6 +329,8 @@ enum { COUNTED = 1, OUTSIDE = 2 };
 // A frozen region (10.4) open in a task.
 typedef struct Region {
   Message message;
+  word *thawed;  // for a value frozen in place: pairs of a block and the count it is given back at the region's end
+  size_t thawed_count;
   struct Region *outer;
 } Region;
 
@@ -1523,11 +1525,44 @@ static word compact_step(Now *n, word value) {
   return (word)copy;
 }
 
+// A step of a freezing survey: a block counted at the depth 0 is gone into once, and each reach of it tallied as a
+// holder within the value; a static, frozen or scope-shared block is left as it is; any other block (a cell, an arena's) fails it.
+static word freeze_step(Now *n, word value) {
+  word *block = (word *)value;
+  if (COUNT_OF(block) == IMMORTAL && (in_program_image(value) || (DEPTH_OF(HEADER_OF(block)) == 0 && !(HEADER_OF(block) & PLACED)))) return 0;
+  // a block a scope shares outlives the frozen block, and no task but the scope's own counts it: read where it is
+  if (IS_SHARED(COUNT_OF(block))) return 0;
+  if (COUNT_OF(block) <= 0 || DEPTH_OF(HEADER_OF(block)) != 0) {
+    n->survey_failed = 1;
+    return 0;
+  }
+  Memo *memo = n->copy_memo;
+  if (memo->room) {
+    size_t slot = memo_slot(memo, value);
+    if (memo->from[slot]) {
+      n->survey_reached[3 * memo->to[slot] + 2]++;
+      return 0;
+    }
+  }
+  if (3 * n->survey_blocks + 3 > n->survey_reached_room) {
+    n->survey_reached_room = n->survey_reached_room ? n->survey_reached_room * 2 : 1536;
+    n->survey_reached = realloc(n->survey_reached, n->survey_reached_room * sizeof *n->survey_reached);
+    if (!n->survey_reached) out_of_memory();
+  }
+  n->survey_reached[3 * n->survey_blocks] = value;
+  n->survey_reached[3 * n->survey_blocks + 1] = COUNT_OF(block);
+  n->survey_reached[3 * n->survey_blocks + 2] = 1;
+  memo_add(memo, value, (word)n->survey_blocks);
+  n->survey_blocks++;
+  n->survey_last = value;
+  return value;
+}
+
 word strata_copy_start(word value) {
   Now *n = now();
   n->copy_answer = value;
   if (!is_block(value)) return 0;
-  if (n->surveying) return survey_step(n, value);
+  if (n->surveying) return n->freezing ? freeze_step(n, value) : survey_step(n, value);
   if (n->compact_to) return compact_step(n, value);
   word *block = (word *)value;
   // a cell is never copied: a copy is one more holder of it, and a capture the scope shares holds none of its own
@@ -2474,6 +2509,7 @@ static void task_stop(Task *me) {
   while (me->regions) {
     Region *region = me->regions;
     me->regions = region->outer;
+    free(region->thawed);
     message_drop(&region->message);
     free(region);
   }
@@ -2985,20 +3021,59 @@ word strata_arena_end(word given) {
   return 0;
 }
 
+// Freezes a value where it is when every holder of each block it reaches is within it (`frozen_in_place`, core.memory):
+// its blocks are never counted until the region's end gives their counts back; else it is copied into the region.
+static int frozen_in_place(Region *region, word value, word copy) {
+  if (!is_block(value) || poisoning) return 0;
+  Now *n = now();
+  Memo memo = {0};
+  Memo *outer_memo = n->copy_memo;
+  n->copy_memo = &memo;
+  n->surveying = n->freezing = 1;
+  n->survey_failed = 0;
+  n->survey_blocks = 0;
+  n->survey_owned_count = 0;
+  n->survey_shared_count = 0;
+  ((word (*)(word))copy)(value);
+  n->surveying = n->freezing = 0;
+  n->copy_memo = outer_memo;
+  free(memo.from);
+  free(memo.to);
+  for (size_t at = 0; at < n->survey_owned_count; at += 2) ((word *)n->survey_owned[at])[1] = n->survey_owned[at + 1];
+  int held_within = !n->survey_failed && n->survey_owned_count == 0;
+  for (size_t at = 0; held_within && at < n->survey_blocks; at++) held_within = n->survey_reached[3 * at + 1] == n->survey_reached[3 * at + 2];
+  if (!held_within) return 0;
+  region->thawed = malloc(2 * n->survey_blocks * sizeof *region->thawed);
+  if (!region->thawed) out_of_memory();
+  region->thawed_count = n->survey_blocks;
+  for (size_t at = 0; at < n->survey_blocks; at++) {
+    word block = n->survey_reached[3 * at];
+    region->thawed[2 * at] = block;
+    region->thawed[2 * at + 1] = n->survey_reached[3 * at + 1];
+    COUNT_OF(block) = IMMORTAL;
+    HEADER_OF(block) |= FROZEN;
+  }
+  region->message.root = value;
+  if (copies_on) copy_note("`frozen`", copy, 0, 0);
+  return 1;
+}
+
 word strata_freeze(word value, word copy) {
   Task *me = me_now();
   Region *region = calloc(1, sizeof *region);
   Now *n = now();
-  Memo memo = {0};
-  Memo *outer_memo = n->copy_memo;
-  int outer_frozen = n->copy_frozen;
-  n->copy_memo = &memo;
-  n->copy_frozen = 1;
-  region->message = message_of(value, copy, "`frozen`");
-  n->copy_memo = outer_memo;
-  n->copy_frozen = outer_frozen;
-  free(memo.from);
-  free(memo.to);
+  if (!copy || !frozen_in_place(region, value, copy)) {
+    Memo memo = {0};
+    Memo *outer_memo = n->copy_memo;
+    int outer_frozen = n->copy_frozen;
+    n->copy_memo = &memo;
+    n->copy_frozen = 1;
+    region->message = message_of(value, copy, "`frozen`");
+    n->copy_memo = outer_memo;
+    n->copy_frozen = outer_frozen;
+    free(memo.from);
+    free(memo.to);
+  }
   region->outer = me->regions;
   me->regions = region;
   return (word)region;
@@ -3026,6 +3101,12 @@ word strata_frozen_end(word given) {
       break;
     }
   }
+  for (size_t at = 0; at < region->thawed_count; at++) {
+    word block = region->thawed[2 * at];
+    HEADER_OF(block) &= ~FROZEN;
+    COUNT_OF(block) = (int32_t)region->thawed[2 * at + 1];
+  }
+  free(region->thawed);
   message_drop(&region->message);
   free(region);
   return 0;

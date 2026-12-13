@@ -121,6 +121,7 @@ typedef struct {
   struct Scope *share_scope;
   // a survey of a value by its copy routine (`heap_is_value`, tasks.c): it copies nothing
   int surveying, survey_failed;
+  int freezing;  // the survey checks a value may be frozen in place (`strata_freeze`, tasks.c): `survey_reached` holds triples of a block, its count and its holders within the value
   size_t survey_blocks, survey_words;
   word *survey_reached;  // the blocks the survey went into, marked `SURVEYED` until it ends
   size_t survey_reached_room;

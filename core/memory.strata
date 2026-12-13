@@ -64,6 +64,10 @@ use run_model.{
   link_address,
   frozen_copy,
   words_reached,
+  held_only_within,
+  frozen_end,
+  count_at,
+  is_scope_shared,
 }
 
 /// A value with one owner and no count: never copied, only moved with `move`.
@@ -856,16 +860,26 @@ law arena_counts_nothing(run: Run, region: ArenaId, made: Block, at: Time)
   requires inside(run, block: made, arena_: region)
   holds !count_changed(run, block: made, at)
 
-/// Frozen blocks reach only frozen and static blocks.
+/// Frozen blocks reach only frozen, static and scope-shared blocks.
 law frozen_closed(run: Run, shared, target: Block, at: Time)
   requires is_frozen(run, block: shared)
     && points_to(run, from: shared, to: target, at)
-  holds is_frozen(run, block: target) || is_static(run, block: target)
+  holds is_frozen(run, block: target) || is_static(run, block: target) || is_scope_shared(run, block: target, at)
 
 /// SPEC.md 10.8 `weak_never_keeps`: a `Weak` never keeps a value alive: its link reads 0 once the `Ref`'s block is freed.
 law weak_never_keeps(run: Run, link: WeakLink, at: Time)
   requires freed(run, block: link_target(run, link), at)
   holds link_address(run, link, at) == 0
+
+/// Freezing in place: a value held only within itself is frozen where it is, with no copy.
+law frozen_in_place(run: Run, original: Block, at: Time)
+  requires held_only_within(run, block: original, at)
+  holds frozen_copy(run, original, at) == original
+
+/// A value frozen in place is counted again from the end of its `frozen` block, with the counts it had when frozen.
+law frozen_in_place_thaws(run: Run, original: Block, at: Time)
+  requires held_only_within(run, block: original, at)
+  holds count_at(run, block: original, at: frozen_end(run, began: at)) == count_at(run, block: original, at)
 
 /// SPEC.md 10.8 `freezing_keeps_values`: freezing keeps the value, and its size.
 law freezing_keeps_values[T: Eq](value: T, run: Run, original: Block, at: Time)
