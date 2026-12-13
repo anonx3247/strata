@@ -38,27 +38,9 @@ pub fn simplified_control(program: Program) -> Program {
 /// A routine with its constant branches folded, its jumps taken past blocks that only jump, the blocks jumped to from one block alone joined to it, and no block nothing reaches. The first block stays the first. Its blocks are changed in place and the list rebuilt once, at the end.
 pub fn simplified_routine(routine: Routine) -> Routine {
   mut simplified := routine
-  count := simplified.blocks.len()
   mut index: usize = 0
-  while index < count {
-    block := simplified.blocks.item(index)
-    end := folded_end(block)
-    if end != block.end {
-      mut simplified.blocks.put(
-        index,
-        item: BasicBlock { instructions: block.instructions, end },
-      )
-    }
-    index += 1
-  }
-  ends := [end_past_empty(
-    routine: simplified,
-    end: block.end,
-  ) for block in simplified.blocks]
-  index = 0
-  while index < count {
-    block := simplified.blocks.item(index)
-    end := ends.item(index)
+  for block in routine.blocks {
+    end := end_past_empty(routine, end: folded_end(block))
     if end != block.end {
       mut simplified.blocks.put(
         index,
@@ -311,28 +293,42 @@ fn constant_condition(block: BasicBlock, condition: ValueIndex) -> Bool? {
 
 /// The block where a chain of blocks that hold no instruction and only jump, from `block`, ends; `block` when the chain comes back to a block it passed.
 fn past_empty(routine: Routine, block: BlockIndex) -> BlockIndex {
+  match only_jump(routine, at: block) {
+    None => return block,
+    Some(_) => {},
+  }
   mut at := block
   mut passed: Set[usize] = Set {}
   loop {
     mut passed.insert(at.value)
-    match routine.blocks.get(at.value) {
-      Some(found) => if found.instructions.len() == 0 {
-        match found.end {
-          Jump(next) => {
-            if passed.contains(next.value) {
-              return block
-            }
-            at = next
-          },
-          _ => return at,
+    match only_jump(routine, at) {
+      Some(next) => {
+        if passed.contains(next.value) {
+          return block
         }
-      } else {
-        return at
+        at = next
       },
       None => return at,
     }
   }
   at
+}
+
+/// Where the block at `at` goes when it holds no instruction and only jumps (or branches to one block on both sides, which folding makes a jump).
+fn only_jump(routine: Routine, at: BlockIndex) -> BlockIndex? {
+  found := routine.blocks.get(at.value) or { return None }
+  if found.instructions.len() != 0 {
+    return None
+  }
+  match found.end {
+    Jump(next) => next,
+    Branch { then, otherwise, .. } => if then == otherwise {
+      then
+    } else {
+      None
+    },
+    _ => None,
+  }
 }
 
 /// A block's end with each block it goes to taken past the blocks that only jump, a branch to one block on both sides made a jump.
