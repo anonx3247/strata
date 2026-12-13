@@ -12,6 +12,7 @@ use command.find.found_lines
 use command.pick.{picks, with_picked_target}
 use command.line.{parse_options, mistaken, usage}
 use command.{
+  advise,
   check,
   view,
   repl,
@@ -70,6 +71,13 @@ fn main(
       cap terminal,
     ),
     "find" => find.command(
+      options,
+      cap console,
+      cap disk,
+      cap process,
+      cap terminal,
+    ),
+    "advise" => advise.command(
       options,
       cap console,
       cap disk,

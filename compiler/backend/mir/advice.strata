@@ -1,0 +1,642 @@
+//! Advice on a counted program: the places where a routine copies a value or holds it twice where it need not, each with its cause, a fix and an estimated cost, read off the counts the counting pass gave it (`backend.mir.count`).
+
+use backend.mir.{
+  Program,
+  Routine,
+  BasicBlock,
+  Operation,
+  ValueIndex,
+  Plain,
+  SlotIndex,
+  ReadSlot,
+  WriteSlot,
+  SwapSlot,
+  SlotAddress,
+  Load,
+  CallNamed,
+  Dup,
+  is_counted,
+  successors,
+}
+
+/// What a finding says happens.
+pub type Happening =
+  /// A block is changed in place while another holder has it: the change copies the whole block first.
+  | CopiedOnWrite
+  /// A value is given one more holder read from a slot that is not read again: the slot's holder could move instead.
+  | HeldTwice
+
+/// Why it happens.
+pub type Cause =
+  /// The value is a parameter the routine borrows (`position` from 0): its caller still holds it.
+  | BorrowedParameter { pub position: usize }
+  /// The value is read from a slot that is read again later: two slots hold it.
+  | StillRead
+  /// The value is read out of a block (an item, a field) that keeps it.
+  | ReadOutOfBlock
+  /// The value is a call's result, kept in a second place before it is changed.
+  | KeptTwice
+  /// The slot is read for the last time, and keeps its holder until its basic block ends.
+  | HeldPastLastUse
+
+/// What would avoid it.
+pub type Fix =
+  /// Give the value over at its last use: the place read last stops holding it.
+  | MoveInstead
+  /// Take the parameter as `mut`: the caller's value is changed where it is.
+  | TakeMutable
+  /// Let the routine own the value (the caller gives it up), or change a value the routine made itself.
+  | OwnValue
+  /// Read the value where it is (a borrow), or take it out of its block (`swap`) before changing it.
+  | BorrowInstead
+
+/// One place a routine copies a value or holds it twice. `changed_by` names the routine a `CopiedOnWrite` change calls (`push`, `insert`, …); `slot` is the slot the value is held in.
+pub type Finding = {
+  pub routine: String,
+  pub block: usize,
+  pub slot: usize,
+  pub happening: Happening,
+  pub cause: Cause,
+  pub fix: Fix,
+  pub changed_by: String,
+  /// How many calls of `changed_by` the routine makes before the change, in the order of its blocks.
+  pub earlier_calls: usize,
+  pub loop_depth: usize,
+  pub cost: Int,
+}
+
+/// What a value of a routine was read from, following slots written once.
+type Origin =
+  | FromParameter(usize)
+  | FromSlot(SlotIndex)
+  | FromBlock
+  | FromCall(String)
+
+/// The weight of one finding outside any loop: a copy on write copies a block, a second holder is a count added and taken away.
+pub fn weight(_happening: Happening) -> Int {
+  match _happening {
+    CopiedOnWrite => 64,
+    HeldTwice => 1,
+  }
+}
+
+/// The estimated cost of a finding: its weight times 10 for each loop around it, counting at most 4 loops.
+pub fn cost(happening: Happening, loop_depth: usize) -> Int {
+  mut total := weight(happening)
+  mut depth: usize = 0
+  while depth < loop_depth && depth < 4 {
+    total *= 10
+    depth += 1
+  }
+  total
+}
+
+/// A finding inside one more loop costs more, up to 4 loops.
+law deeper_costs_more(happening: Happening, loop_depth: usize)
+  requires loop_depth < 4
+  holds cost(happening, loop_depth)
+    < cost(happening, loop_depth: loop_depth + 1)
+
+/// A copy on write costs more than a second holder in the same loops.
+law copies_cost_more(loop_depth: usize)
+  holds cost(happening: HeldTwice, loop_depth)
+    < cost(happening: CopiedOnWrite, loop_depth)
+
+/// The fix for a cause.
+pub fn fix_for(_cause: Cause) -> Fix {
+  match _cause {
+    BorrowedParameter { .. } => TakeMutable,
+    StillRead => MoveInstead,
+    ReadOutOfBlock => BorrowInstead,
+    KeptTwice => OwnValue,
+    HeldPastLastUse => MoveInstead,
+  }
+}
+
+/// The findings of the routines whose names start with `prefix`, the costliest first.
+pub fn advice(program: Program, prefix: String) -> []Finding {
+  mut lending: Set[String] = Set {}
+  for routine in program.functions {
+    if routine.lends {
+      mut lending.insert(routine.name)
+    }
+  }
+  mut found: []Finding = []
+  for routine in program.functions {
+    if routine.name.starts_with(prefix) && !routine.by_hand {
+      for finding in routine_findings(routine, lending) {
+        mut found.push(finding)
+      }
+    }
+  }
+  ranked(found)
+}
+
+/// Findings, the costliest first; of equal cost, in the order given.
+pub fn ranked(_findings: []Finding) -> []Finding {
+  _findings.sorted_by((first, second) -> first.cost > second.cost)
+}
+
+/// Ranked findings are in order of cost.
+law ranked_by_cost(findings: []Finding, index: usize)
+  requires index + 1 < ranked(findings).len()
+  holds ranked(findings)[index].cost >= ranked(findings)[index + 1].cost
+
+/// The findings of one counted routine, `lending` naming the routines whose results are lent: each `Dup` of a value written to a slot a call changes through its address (a copy on write), else each `Dup` of a slot's value where the slot is not read again (held past its last use).
+pub fn routine_findings(routine: Routine, lending: Set[String]) -> []Finding {
+  defined := defining_operations(routine)
+  writes := slot_writes(routine)
+  changes := changed_slots(routine, defined)
+  depths := loop_depths(routine)
+  mut found: []Finding = []
+  mut block_index: usize = 0
+  for block in routine.blocks {
+    depth := depths.get(block_index) or 0
+    mut position: usize = 0
+    for instruction in block.instructions {
+      match instruction.operation {
+        Dup(value) => {
+          match written_to(block, after: position, value) {
+            Some(slot) => {
+              if is_counted(routine.slot_kinds.get(slot.position()) or Plain)
+                && changes.contains(slot) {
+                change := changes.get(slot) or Change {
+                  name: "",
+                  earlier_calls: 0,
+                }
+                cause := cause_of(
+                  routine,
+                  lending,
+                  origin: origin_of(routine, defined, writes, value),
+                  block_index,
+                  position,
+                )
+                mut found.push(
+                  Finding {
+                    routine: routine.name,
+                    block: block_index,
+                    slot: slot.position(),
+                    happening: CopiedOnWrite,
+                    cause,
+                    fix: fix_for(cause),
+                    changed_by: change.name,
+                    earlier_calls: change.earlier_calls,
+                    loop_depth: depth,
+                    cost: cost(happening: CopiedOnWrite, loop_depth: depth),
+                  },
+                )
+              } else {
+                match defined.get(value) {
+                  Some(ReadSlot(read)) => {
+                    if !read_later(
+                      routine,
+                      block_index,
+                      after: position,
+                      slot: read,
+                    ) {
+                      mut found.push(
+                        Finding {
+                          routine: routine.name,
+                          block: block_index,
+                          slot: read.position(),
+                          happening: HeldTwice,
+                          cause: HeldPastLastUse,
+                          fix: MoveInstead,
+                          changed_by: "",
+                          earlier_calls: 0,
+                          loop_depth: depth,
+                          cost: cost(happening: HeldTwice, loop_depth: depth),
+                        },
+                      )
+                    }
+                  },
+                  _ => {},
+                }
+              }
+            },
+            None => {},
+          }
+        },
+        _ => {},
+      }
+      position += 1
+    }
+    block_index += 1
+  }
+  found
+}
+
+/// The operation that defines each value an instruction defines.
+fn defining_operations(_routine: Routine) -> Dict[ValueIndex, Operation] {
+  mut defined: Dict[ValueIndex, Operation] = Dict {}
+  for block in _routine.blocks {
+    for instruction in block.instructions {
+      mut defined.insert(key: instruction.defines, value: instruction.operation)
+    }
+  }
+  defined
+}
+
+/// The values written to each slot, by `WriteSlot` or `SwapSlot`.
+fn slot_writes(_routine: Routine) -> Dict[SlotIndex, []ValueIndex] {
+  mut writes: Dict[SlotIndex, []ValueIndex] = Dict {}
+  for block in _routine.blocks {
+    for instruction in block.instructions {
+      match instruction.operation {
+        WriteSlot { slot, value } | SwapSlot { slot, value } => {
+          mut values := writes.get(slot) or []
+          mut values.push(value)
+          mut writes.insert(key: slot, value: values)
+        },
+        _ => {},
+      }
+    }
+  }
+  writes
+}
+
+/// A call that changes a slot: the name its source writes, and how many calls of that name come before it.
+type Change = { name: String, earlier_calls: usize }
+
+/// The slots whose address a call is given, each with the first such call: the slots changed in place.
+fn changed_slots(
+  routine: Routine,
+  defined: Dict[ValueIndex, Operation],
+) -> Dict[SlotIndex, Change] {
+  mut changed: Dict[SlotIndex, Change] = Dict {}
+  mut calls: Dict[String, usize] = Dict {}
+  for block in routine.blocks {
+    for instruction in block.instructions {
+      match instruction.operation {
+        CallNamed { function, arguments } => {
+          name := short_name(function)
+          earlier := calls.get(name) or 0
+          for argument in arguments {
+            match defined.get(argument) {
+              Some(SlotAddress(slot)) => {
+                if !changed.contains(slot) {
+                  mut changed.insert(
+                    key: slot,
+                    value: Change { name, earlier_calls: earlier },
+                  )
+                }
+              },
+              _ => {},
+            }
+          }
+          mut calls.insert(key: name, value: earlier + 1)
+        },
+        _ => {},
+      }
+    }
+  }
+  changed
+}
+
+/// A routine's name as its source writes it: without its package, module, number and type arguments.
+pub fn short_name(_routine: String) -> String {
+  plain := _routine.split("#").first() or _routine
+  bare := plain.split("<").first() or plain
+  bare.split(".").last() or bare
+}
+
+/// The slot an instruction of a block after `after` writes `value` to.
+fn written_to(
+  block: BasicBlock,
+  after: usize,
+  value: ValueIndex,
+) -> SlotIndex? {
+  mut position: usize = 0
+  for instruction in block.instructions {
+    if position > after {
+      match instruction.operation {
+        WriteSlot { slot, value: written } | SwapSlot { slot, value: written } => {
+          if written == value {
+            return slot
+          }
+        },
+        _ => {},
+      }
+    }
+    position += 1
+  }
+  None
+}
+
+/// Where a value was read from: a parameter, a slot written more than once, a block, or a call; a slot written once is followed to the value written, at most `routine.slots` times.
+fn origin_of(
+  routine: Routine,
+  defined: Dict[ValueIndex, Operation],
+  writes: Dict[SlotIndex, []ValueIndex],
+  value: ValueIndex,
+) -> Origin {
+  mut current := value
+  mut steps: usize = 0
+  while steps <= routine.slots {
+    if current.position() < routine.parameters.len() {
+      return FromParameter(current.position())
+    }
+    match defined.get(current) {
+      Some(ReadSlot(slot)) => {
+        written := writes.get(slot) or []
+        if written.len() != 1 {
+          return FromSlot(slot)
+        }
+        current = written[0]
+      },
+      Some(Load { .. }) => return FromBlock,
+      Some(CallNamed { function, .. }) => return FromCall(function),
+      _ => return FromCall(""),
+    }
+    steps += 1
+  }
+  FromCall("")
+}
+
+/// The cause of a copy on write of a value with this origin, read at `position` of block `block_index`.
+fn cause_of(
+  routine: Routine,
+  lending: Set[String],
+  origin: Origin,
+  block_index, position: usize,
+) -> Cause {
+  match origin {
+    FromParameter(index) => if routine.kept.contains(ValueIndex(index)) {
+      StillRead
+    } else {
+      BorrowedParameter { position: index }
+    },
+    FromSlot(slot) => if read_later(
+      routine,
+      block_index,
+      after: position,
+      slot,
+    ) {
+      StillRead
+    } else {
+      HeldPastLastUse
+    },
+    FromBlock => ReadOutOfBlock,
+    FromCall(function) => if lending.contains(function) {
+      ReadOutOfBlock
+    } else {
+      KeptTwice
+    },
+  }
+}
+
+/// Whether a slot is read (or its address taken) after `after` in block `block_index`, or in a block reachable from its end.
+fn read_later(
+  routine: Routine,
+  block_index, after: usize,
+  slot: SlotIndex,
+) -> Bool {
+  block := routine.blocks.get(block_index) or { return false }
+  mut position: usize = 0
+  for instruction in block.instructions {
+    if position > after && reads_slot(operation: instruction.operation, slot) {
+      return true
+    }
+    position += 1
+  }
+  for reached in reachable(routine, from: block_index) {
+    later := routine.blocks.get(reached) or { return false }
+    for instruction in later.instructions {
+      if reads_slot(operation: instruction.operation, slot) {
+        return true
+      }
+    }
+  }
+  false
+}
+
+/// Whether an operation reads a slot's value or takes its address.
+fn reads_slot(operation: Operation, slot: SlotIndex) -> Bool {
+  match operation {
+    ReadSlot(read) => read == slot,
+    SlotAddress(read) => read == slot,
+    _ => false,
+  }
+}
+
+/// The blocks reachable from the end of block `from` (itself when a loop returns to it).
+pub fn reachable(routine: Routine, from: usize) -> Set[usize] {
+  mut seen: Set[usize] = Set {}
+  mut waiting: []usize = []
+  start := routine.blocks.get(from) or { return seen }
+  for next in successors(start.end) {
+    mut waiting.push(next.position())
+  }
+  while waiting.len() > 0 {
+    current := mut waiting.pop() or { return seen }
+    if !seen.contains(current) {
+      mut seen.insert(current)
+      match routine.blocks.get(current) {
+        Some(block) => {
+          for next in successors(block.end) {
+            mut waiting.push(next.position())
+          }
+        },
+        None => {},
+      }
+    }
+  }
+  seen
+}
+
+/// The number of loops around each block: a loop is a header with the blocks of each back edge to it (an edge from a block the header dominates), those that reach the edge's source without passing the header.
+pub fn loop_depths(routine: Routine) -> []usize {
+  count := routine.blocks.len()
+  mut depths: []usize = filled_list(count, item: 0)
+  dominators := immediate_dominators(routine)
+  before := predecessors(routine)
+  mut bodies: Dict[usize, Set[usize]] = Dict {}
+  mut index: usize = 0
+  for block in routine.blocks {
+    for next in successors(block.end) {
+      header := next.position()
+      if dominates(dominator: dominators, above: header, below: index) {
+        mut body := bodies.get(header) or { Set { header } }
+        mut waiting := [index]
+        while waiting.len() > 0 {
+          current := mut waiting.pop() or break
+          if !body.contains(current) {
+            mut body.insert(current)
+            for earlier in before.get(current) or [] {
+              mut waiting.push(earlier)
+            }
+          }
+        }
+        mut bodies.insert(key: header, value: body)
+      }
+    }
+    index += 1
+  }
+  for header in bodies.keys() {
+    body: Set[usize] = bodies.get(header) or { Set {} }
+    for member in body {
+      if member < count {
+        deeper := (depths.get(member) or 0) + 1
+        mut depths.put(index: member, item: deeper)
+      }
+    }
+  }
+  depths
+}
+
+/// The blocks that jump to each block.
+fn predecessors(_routine: Routine) -> [][]usize {
+  mut before: [][]usize = filled_list(count: _routine.blocks.len(), item: [])
+  mut index: usize = 0
+  for block in _routine.blocks {
+    for next in successors(block.end) {
+      at := next.position()
+      if at < before.len() {
+        mut sources := before.get(at) or []
+        mut sources.push(index)
+        mut before.put(index: at, item: sources)
+      }
+    }
+    index += 1
+  }
+  before
+}
+
+/// The immediate dominator of each block reached from the first (the first's is itself), by the iteration of Cooper, Harvey and Kennedy over the blocks in reverse postorder; `routine.blocks.len()` for a block not reached.
+pub fn immediate_dominators(routine: Routine) -> []usize {
+  count := routine.blocks.len()
+  order := reverse_postorder(routine)
+  mut rank := filled_list(count, item: count)
+  mut position: usize = 0
+  for block in order {
+    mut rank.put(index: block, item: position)
+    position += 1
+  }
+  before := predecessors(routine)
+  mut dominator := filled_list(count, item: count)
+  if count == 0 {
+    return dominator
+  }
+  mut dominator.put(index: 0, item: 0)
+  mut changed := true
+  while changed {
+    changed = false
+    for block in order {
+      if block != 0 {
+        mut chosen := count
+        for earlier in before.get(block) or [] {
+          if (dominator.get(earlier) or count) < count {
+            chosen = if chosen == count {
+              earlier
+            } else {
+              meeting(dominator, rank, first: chosen, second: earlier)
+            }
+          }
+        }
+        if chosen != (dominator.get(block) or count) {
+          mut dominator.put(index: block, item: chosen)
+          changed = true
+        }
+      }
+    }
+  }
+  dominator
+}
+
+/// The nearest block that dominates both blocks, walking up the dominators by reverse-postorder rank.
+fn meeting(dominator, rank: []usize, first, second: usize) -> usize {
+  mut one := first
+  mut other := second
+  while one != other {
+    while (rank.get(one) or 0) > (rank.get(other) or 0) {
+      one = dominator.get(one) or 0
+    }
+    while (rank.get(other) or 0) > (rank.get(one) or 0) {
+      other = dominator.get(other) or 0
+    }
+  }
+  one
+}
+
+/// The blocks reached from the first, in reverse postorder.
+fn reverse_postorder(_routine: Routine) -> []usize {
+  count := _routine.blocks.len()
+  mut seen := filled_list(count, item: false)
+  mut order: []usize = []
+  if count == 0 {
+    return order
+  }
+  mut stack: [](usize, usize) = [(0, 0)]
+  mut seen.put(index: 0, item: true)
+  while stack.len() > 0 {
+    top := mut stack.pop() or break
+    block := _routine.blocks.get(top.0) or break
+    nexts := successors(block.end)
+    match nexts.get(top.1) {
+      Some(next) => {
+        mut stack.push((top.0, top.1 + 1))
+        at := next.position()
+        if at < count && !seen.get(at) or true {
+          mut seen.put(index: at, item: true)
+          mut stack.push((at, 0))
+        }
+      },
+      None => {
+        mut order.push(top.0)
+      },
+    }
+  }
+  [order[order.len() - 1 - index] for index in 0..order.len()]
+}
+
+/// Whether block `above` dominates block `below`: it is on the dominator chain from `below` up to the first block.
+fn dominates(dominator: []usize, above, below: usize) -> Bool {
+  mut current := below
+  mut steps: usize = 0
+  while steps <= dominator.len() {
+    if current == above {
+      return true
+    }
+    next := dominator.get(current) or { return false }
+    if next == current || next >= dominator.len() {
+      return false
+    }
+    current = next
+    steps += 1
+  }
+  false
+}
+
+/// What a finding says happens, in words.
+pub fn happening_text(_happening: Happening) -> String {
+  match _happening {
+    CopiedOnWrite => "copy on write",
+    HeldTwice => "held twice",
+  }
+}
+
+/// Why a finding happens, in words; `changed_by` names the call that changes the value.
+pub fn cause_text(cause: Cause, changed_by: String) -> String {
+  change := if changed_by == "" {
+    "it is changed"
+  } else {
+    f"`{changed_by}` changes it"
+  }
+  match cause {
+    BorrowedParameter { position } => f"the value is parameter {position + 1}, which the routine borrows: its caller still holds it when {change}, so the change copies it first",
+    StillRead => f"the value is read again from the place it came from: two places hold it when {change}, so the change copies it first",
+    ReadOutOfBlock => f"the value is read out of a block (an item or a field) that keeps it: {change} on a copy",
+    KeptTwice => f"the value is kept in a second place before {change}, so the change copies it first",
+    HeldPastLastUse => "the place it is read from is not read again, yet keeps its holder until the end of its block",
+  }
+}
+
+/// A fix, in words.
+pub fn fix_text(_fix: Fix) -> String {
+  match _fix {
+    MoveInstead => "move it: read the place for the last time here, or assign it out of the place instead of copying it",
+    TakeMutable => "take the parameter as `mut` so the caller's value is changed where it is, or let the routine own it",
+    OwnValue => "own one value: change the call's result before keeping it, or keep only one of the two",
+    BorrowInstead => "borrow it where it is, or take it out of its block (`swap`) before changing it and put it back",
+  }
+}

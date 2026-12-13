@@ -1,0 +1,271 @@
+//! `advise`: where the package's code copies a value or holds it twice where it need not, read off the counts the counting pass gives its lowered program, each finding with its place, its cause, a fix and an estimated cost, the costliest first.
+
+use std.io.Console
+use std.fs.Files
+use std.process.Process
+use std.term.Terminal
+use std.term.style.Paint
+use syntax.program.without_place
+use syntax.lex.is_word_byte
+use storage.files.SourceModule
+use package.planning.dotted
+use backend.lower.lower_program
+use backend.mir.count.counted_program
+use backend.mir.advice.{
+  Finding,
+  advice,
+  short_name,
+  happening_text,
+  cause_text,
+  fix_text,
+}
+use print.highlight.highlighted
+use command.edit.json_text
+use command.line.{Options, load, report_problems, mistaken, paint_of, shown}
+
+/// Where a finding's routine is written: its module, its definition, the file and the line of the definition, and the line of the change it names (the definition's line when no line names it).
+pub type Place = {
+  pub module: String,
+  pub definition: String,
+  pub file: String,
+  pub line: usize,
+  pub text: String,
+}
+
+/// A finding with its place, one for each definition, block and slot: the instances of a generic routine give one.
+pub type Placed = { pub finding: Finding, pub place: Place }
+
+/// `strata advise FOLDER [WORDS] [--json] [--all] [--top N]`: the findings of the package's routines whose names hold `WORDS`, the costliest first: with `--all` core's and std's too, with `--top N` the first N. Exit code 0, with findings or none.
+pub fn command(
+  options: Options,
+  cap console: Console,
+  cap disk: Files,
+  cap process: Process,
+  cap terminal: Terminal,
+) -> Int {
+  top: Int? = match options.values.get("--top") {
+    Some(written) => match written.parse_int() {
+      Some(number) => if number > 0 {
+        number
+      } else {
+        None
+      },
+      None => {
+        return mistaken(
+          messages: ["strata advise: `--top` takes a positive number"],
+          cap console,
+        )
+      },
+    },
+    None => None,
+  }
+  loaded := load(options, cap disk, cap process) except messages {
+    return report_problems(problems: messages, cap console)
+  }
+  own := loaded.packages.last() or { return 2 }
+  lowered := match lower_program(packages: loaded.packages, left_out: Set {}) {
+    Ok(found) => found,
+    Err(problems) => {
+      return report_problems(
+        problems: [without_place(problem) for problem in problems],
+        cap console,
+      )
+    },
+  }
+  prefix := if options.flags.contains("--all") {
+    ""
+  } else {
+    own.name + ":"
+  }
+  texts := match loaded.files.last() {
+    Some(files) => files.texts,
+    None => [],
+  }
+  mut placed: []Placed = []
+  mut seen: Set[String] = Set {}
+  for finding in advice(program: counted_program(lowered), prefix) {
+    if finding.routine.contains(options.filter) {
+      place := place_of(texts, finding)
+      key := f"{place.file}:{place.line} {finding.changed_by} "
+        + happening_text(finding.happening)
+      if !seen.contains(key) {
+        mut seen.insert(key)
+        mut placed.push(Placed { finding, place })
+      }
+    }
+  }
+  kept: []Placed = match top {
+    Some(number) => placed.take(number),
+    None => placed,
+  }
+  if options.flags.contains("--json") {
+    for one in kept {
+      console.print(finding_json(placed: one))
+    }
+    return 0
+  }
+  paint := paint_of(options, cap terminal, cap process)
+  mut lines: []String = []
+  for one in kept {
+    for line in finding_lines(placed: one, paint) {
+      mut lines.push(line)
+    }
+  }
+  mut lines.push(if kept.len() == 1 {
+    "1 finding"
+  } else {
+    f"{kept.len()} findings"
+  })
+  shown(lines, options, cap console, cap process, cap terminal)
+}
+
+/// A finding as lines: its cost, place and what happens, then why, the fix and the line of code.
+pub fn finding_lines(placed: Placed, paint: Paint) -> []String {
+  finding := placed.finding
+  place := placed.place
+  [
+    f"{finding.cost}  {place.file}:{place.line}  {place.module}.{place.definition}: "
+      + happening_text(finding.happening)
+      + loop_text(finding.loop_depth),
+    "    why: "
+      + cause_text(cause: finding.cause, changed_by: finding.changed_by),
+    "    fix: " + fix_text(finding.fix),
+    f"    {place.line}: " + highlighted(place.text.trimmed(), paint),
+  ]
+}
+
+/// How many loops a finding is in, in words: nothing outside any.
+fn loop_text(_depth: usize) -> String {
+  if _depth == 0 {
+    ""
+  } else if _depth == 1 {
+    " (in a loop)"
+  } else {
+    f" (in {_depth} loops)"
+  }
+}
+
+/// A finding as one JSON object.
+pub fn finding_json(placed: Placed) -> String {
+  finding := placed.finding
+  place := placed.place
+  "{\"cost\": "
+    + f"{finding.cost}"
+    + ", \"file\": "
+    + json_text(place.file)
+    + ", \"line\": "
+    + f"{place.line}"
+    + ", \"module\": "
+    + json_text(place.module)
+    + ", \"definition\": "
+    + json_text(place.definition)
+    + ", \"routine\": "
+    + json_text(finding.routine)
+    + ", \"block\": "
+    + f"{finding.block}"
+    + ", \"slot\": "
+    + f"{finding.slot}"
+    + ", \"kind\": "
+    + json_text(happening_text(finding.happening))
+    + ", \"loop_depth\": "
+    + f"{finding.loop_depth}"
+    + ", \"why\": "
+    + json_text(
+      cause_text(cause: finding.cause, changed_by: finding.changed_by),
+    )
+    + ", \"fix\": "
+    + json_text(fix_text(finding.fix))
+    + ", \"code\": "
+    + json_text(place.text.trimmed())
+    + "}"
+}
+
+/// Where a finding's routine is written: the module whose dotted path is the longest that starts its name after the package, and in that module's text the line that declares the definition, or after it the first line that calls the change the finding names.
+pub fn place_of(texts: []SourceModule, finding: Finding) -> Place {
+  after_package := finding.routine.split(":").get(1) or finding.routine
+  definition := short_name(finding.routine)
+  mut best: SourceModule? = None
+  mut best_length: usize = 0
+  for source in texts {
+    name := dotted(source.path)
+    if after_package.starts_with(name + ".") && name.byte_len() >= best_length {
+      best = Some(source)
+      best_length = name.byte_len()
+    }
+  }
+  source := best or {
+    return Place {
+      module: after_package.slice(
+        from: 0,
+        to: after_package.byte_len() - definition.byte_len() - 1,
+      ),
+      definition,
+      file: "",
+      line: 0,
+      text: "",
+    }
+  }
+  found := line_in(
+    text: source.text,
+    definition,
+    called: finding.changed_by,
+    earlier_calls: finding.earlier_calls,
+  )
+  Place {
+    module: dotted(source.path),
+    definition,
+    file: source.file,
+    line: found.0,
+    text: found.1,
+  }
+}
+
+/// The line, numbered from 1, that declares `definition` (`fn definition`), or the line after it, before the next top-level line, that makes the call of `called` with `earlier_calls` calls of it before (the last such line when there are fewer); (0, "") when no line declares it.
+pub fn line_in(
+  text, definition, called: String,
+  earlier_calls: usize,
+) -> (usize, String) {
+  mut seen: usize = 0
+  mut declared: (usize, String) = (0, "")
+  mut number: usize = 0
+  mut inside := false
+  for line in text.split("\n") {
+    number += 1
+    if inside {
+      if line.byte_len() > 0 && is_word_byte(line.byte_at(0)) {
+        return declared
+      }
+      if called != "" && calls(line, name: called) {
+        declared = (number, line)
+        if seen == earlier_calls {
+          return declared
+        }
+        seen += 1
+      }
+    } else if declares(line, definition) {
+      declared = (number, line)
+      inside = true
+    }
+  }
+  declared
+}
+
+/// Whether a line calls `name`: `name(` with no name byte before it.
+fn calls(line, name: String) -> Bool {
+  mut from: usize = 0
+  written := name + "("
+  while from + written.byte_len() <= line.byte_len() {
+    if line.slice(from, to: from + written.byte_len()) == written
+      && (from == 0 || !is_word_byte(line.byte_at(from - 1))) {
+      return true
+    }
+    from += 1
+  }
+  false
+}
+
+/// Whether a line declares the function `definition`.
+fn declares(line, definition: String) -> Bool {
+  line.contains("fn " + definition + "(")
+    || line.contains("fn " + definition + "[")
+}
