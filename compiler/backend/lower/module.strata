@@ -106,7 +106,7 @@ use syntax.tree.{
   Old,
   Mock,
 }
-use parallel.spread.spread_fold
+use parallel.spread.spread_runs_fold
 use syntax.program.{Package, Problem}
 use storage.hashes.definitions_hash
 use bytes.sha256.hexadecimal
@@ -13785,10 +13785,10 @@ fn lower_pending(mut _l: Lowering) {
       needs_tag: Set {},
       made: Set {},
     }
-    _l = spread_fold(
+    _l = spread_runs_fold(
       context,
       items: wave,
-      work: lower_apart,
+      run: instances_lowered,
       start: _l,
       combine: merged,
     )
@@ -16081,3 +16081,23 @@ fn check_invariants(
 law same_key_same_text(left, right: Id, table: Modules)
   requires same_key(left: left, right: right)
   holds key_text(left, table) == key_text(right, table)
+
+/// The instances from position `from` up to `to` lowered apart, in an arena of their own.
+fn instances_lowered(
+  context: Lowering,
+  instances: []Instance,
+  from, to: usize,
+) -> []InstanceLowered {
+  arena (context, instances, from, to) {
+    mut lowered: []InstanceLowered = []
+    for at in from..to {
+      match instances.get(at) {
+        Some(instance) => mut lowered.push(
+          lower_apart(context, position: at, instance),
+        ),
+        None => {},
+      }
+    }
+    lowered
+  }
+}

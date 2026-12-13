@@ -1,6 +1,6 @@
 //! LLVM modules built from the mid-level IR through LLVM's C API (`llvm_c`), with no IR text but the declarations every module begins with (`declarations_text`), parsed: the same functions `text.strata` writes, in the same parts, every value an `i64`, an `i128`, an `i1` or nothing. A slot is an `alloca` (made SSA by `mem2reg`), a constant is an operand, and a copy of a value (`Same`, `Take`, `Move`) is that value.
 
-use parallel.spread.spread
+use parallel.spread.spread_runs
 use backend.mir.{
   Whole,
   Narrow,
@@ -277,10 +277,10 @@ pub fn build_plan(
     declarations.text
   }
     + running_heap_lines()
-  pieces: []RoutinePiece = spread(
+  pieces: []RoutinePiece = spread_runs(
     context: (),
     items: program.functions,
-    work: routine_piece,
+    run: routine_pieces,
   )
   mut identity := TextHash { hash: 0 }
   for text in program.texts {
@@ -1576,5 +1576,25 @@ fn block_end(
     ),
     ReturnNothing => return_nothing(builder),
     Unreachable => unreachable(builder),
+  }
+}
+
+/// The routines from position `from` up to `to` as pieces, in an arena of their own.
+fn routine_pieces(
+  nothing: (),
+  functions: []Routine,
+  from, to: usize,
+) -> []RoutinePiece {
+  arena (functions, from, to) {
+    mut pieces: []RoutinePiece = []
+    for at in from..to {
+      match functions.get(at) {
+        Some(function) => mut pieces.push(
+          routine_piece(nothing: (), position: at, function),
+        ),
+        None => {},
+      }
+    }
+    pieces
   }
 }

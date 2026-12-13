@@ -17,6 +17,23 @@ pub fn spread_fold[C, T, R, A](
   start: A,
   combine: (A, R) -> A,
 ) -> A {
+  spread_runs_fold(
+    context: Worked { context, work },
+    items,
+    run: worked_run,
+    start,
+    combine,
+  )
+}
+
+/// `spread_fold` where each task's whole run is `run` given the context, the items and the run's bounds: a run that makes its results in an arena of its own builds them in the task's heap.
+pub fn spread_runs_fold[C, T, R, A](
+  context: C,
+  items: []T,
+  run: (C, []T, usize, usize) -> []R,
+  start: A,
+  combine: (A, R) -> A,
+) -> A {
   workers := match usize(carrier_count()) {
     Ok(carried) => carried,
     Err(_) => 1,
@@ -24,12 +41,33 @@ pub fn spread_fold[C, T, R, A](
   queued_fold(
     context,
     items,
-    work,
+    run,
     start,
     combine,
     workers,
     length: run_length(count: items.len(), workers),
   )
+}
+
+/// `spread` where each task's whole run is `run` (`spread_runs_fold` keeping each result).
+pub fn spread_runs[C, T, R](
+  context: C,
+  items: []T,
+  run: (C, []T, usize, usize) -> []R,
+) -> []R {
+  spread_runs_fold(context, items, run, start: [], combine: pushed)
+}
+
+/// A context with the work to do on each item.
+type Worked[C, T, R] = { context: C, work: (C, usize, T) -> R }
+
+/// `run_of` with the context and work held together.
+fn worked_run[C, T, R](
+  worked: Worked[C, T, R],
+  items: []T,
+  from, to: usize,
+) -> []R {
+  run_of(context: worked.context, items, from, to, work: worked.work)
 }
 
 /// How many items a run holds: about `runs_a_worker` runs for each worker, so that a carrier that comes free starts another while the slowest run ends.
@@ -50,7 +88,7 @@ fn runs_a_worker() -> usize {
 fn queued_fold[C, T, R, A](
   context: C,
   items: []T,
-  work: (C, usize, T) -> R,
+  run: (C, []T, usize, usize) -> []R,
   start: A,
   combine: (A, R) -> A,
   workers, length: usize,
@@ -68,13 +106,19 @@ fn queued_fold[C, T, R, A](
     workers
   }
   if tasks < 2 {
-    return folded_run(context, items, from: 0, to: count, work, start, combine)
+    mut folded := start
+    for result in run(context, items, 0, count) {
+      folded = combine(folded, result)
+    }
+    return folded
   }
   scope {
     (finished, done) := runs_ended(capacity: Int(runs))
     mut handles: []Task[[]R] = []
-    for run in 0..tasks {
-      mut handles.push(spawn ran(context, items, work, finished, run, step))
+    for number in 0..tasks {
+      mut handles.push(
+        spawn ran(context, items, run, finished, at: number, step),
+      )
     }
     mut waiting: Dict[usize, []R] = Dict {}
     mut next: usize = 0
@@ -100,7 +144,7 @@ fn queued_fold[C, T, R, A](
             started := handles.len()
             if started < runs {
               mut handles.push(
-                spawn ran(context, items, work, finished, run: started, step),
+                spawn ran(context, items, run, finished, at: started, step),
               )
             }
           },
@@ -178,18 +222,18 @@ pub fn results_in_order[R](done: Receiver[RunDone[R]], runs: usize) -> []R {
 fn ran[C, T, R](
   context: C,
   items: []T,
-  work: (C, usize, T) -> R,
+  run: (C, []T, usize, usize) -> []R,
   finished: Sender[usize],
-  run, step: usize,
+  at, step: usize,
 ) -> []R {
-  from := run * step
+  from := at * step
   to := if from + step < items.len() {
     from + step
   } else {
     items.len()
   }
-  results := run_of(context, items, from, to, work)
-  _ := finished.send(run)
+  results: []R = run(context, items, from, to)
+  _ := finished.send(at)
   results
 }
 
@@ -261,7 +305,15 @@ law queued_fold_is_sequential[C, T, R, A: Eq](
   combine: (A, R) -> A,
   workers, length: usize,
 )
-  holds queued_fold(context, items, work, start, combine, workers, length)
+  holds queued_fold(
+    context: Worked { context, work },
+    items,
+    run: worked_run,
+    start,
+    combine,
+    workers,
+    length,
+  )
     == folded_run(
       context,
       items,

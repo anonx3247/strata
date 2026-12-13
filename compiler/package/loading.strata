@@ -26,7 +26,7 @@ use syntax.written.WrittenModule
 use elaborate.elaborate_package
 use storage.renumber.{kept_ids, renumbered}
 use storage.store.PackageFiles
-use parallel.spread.spread
+use parallel.spread.spread_runs
 use std.fs.Files
 use package.tree_store.{
   Store,
@@ -136,10 +136,10 @@ pub fn paths_of(_modules: []PackageModule) -> []ModulePath {
 /// each at its place. The modules are read apart, spread over the carriers;
 /// problems and conflicts come in the modules' order.
 pub fn written_package(_source: SourcePackage) -> ReadPackage ! []Report {
-  read: []ReadModule = spread(
+  read: []ReadModule = spread_runs(
     context: (),
     items: _source.modules,
-    work: read_module_text,
+    run: modules_read,
   )
   mut messages: []Report = []
   mut modules: []WrittenPackageModule = []
@@ -489,5 +489,25 @@ pub fn load_parsed_stored(
       ...loaded.package,
       stored: StoreMark { files_hash: hash, key, from_store: false },
     },
+  }
+}
+
+/// The modules from position `from` up to `to` read, in an arena of their own.
+fn modules_read(
+  nothing: (),
+  modules: []SourceModule,
+  from, to: usize,
+) -> []ReadModule {
+  arena (modules, from, to) {
+    mut read: []ReadModule = []
+    for at in from..to {
+      match modules.get(at) {
+        Some(module) => mut read.push(
+          read_module_text(nothing: (), at, module),
+        ),
+        None => {},
+      }
+    }
+    read
   }
 }
