@@ -1093,6 +1093,22 @@ pub fn strata_allocate(words: s64) -> s64 {
   allocate_in(heap, words, packed: false)
 }
 
+/// The heap what grows `block` in place is made in (SPEC.md 10.1, sticky growth): the heap that owns `block` when it is a block held once, counted plainly, of one of the running task's heaps other than the running one (a pool's); else 0, for the running heap.
+pub fn growth_heap(block: s64) -> s64 {
+  if block > 16 && get(address: block.wrapping_sub(8), offset: 0) == 1 {
+    owner := get(address: page_of(block), offset: PAGE_OWNER)
+    running := running_heap()
+    if owner != running
+      && running != 0
+      && get(address: owner, offset: HEAP_COUNTING) == COUNTED_PLAIN
+      && get(address: owner, offset: HEAP_FAMILY)
+        == get(address: running, offset: HEAP_FAMILY) {
+      return owner
+    }
+  }
+  0
+}
+
 /// `words` words, not written,, held once, in `heap`, packed after the last ones: a copy for a message.
 pub fn strata_allocate_in(heap, words: s64) -> s64 {
   if heap == 0 || words < 0 {

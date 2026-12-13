@@ -26,6 +26,7 @@ use runtime.{
   MEMORY_BOUND,
 }
 use numbers.int_word
+use pages.{growth_heap, allocate_in}
 
 /// The block a list keeps its items in: the count of items written, its room, then the items. A table of a dict is one of plain words: its room, the count of slots filled, then the slots. A buffer is made and read through the runtime, never as a record; the word 0 is no buffer.
 pub type Buffer[T] = { first: T }
@@ -326,14 +327,27 @@ fn copied[T](
   List { buffer: owned_of(buffer), length: count }
 }
 
-/// A list of the `count` items of `list`, held once with its buffer held once, moved to a buffer of its own with room for `room`: the items keep their counts, and the old buffer, emptied, holds none.
+/// `words` words, not written, held once, for what grows `block` in place: in `block`'s heap (`growth_heap`), else as `runtime_allocate`, which an arena's destinations place.
+pub fn allocate_beside(block, words: s64 where it >= 0) -> s64 {
+  heap := growth_heap(block)
+  if heap == 0 {
+    runtime_allocate(words)
+  } else {
+    allocate_in(heap, words, packed: false)
+  }
+}
+
+/// A list of the `count` items of `list`, held once with its buffer held once, moved to a buffer of its own with room for `room`: the items keep their counts, and the old buffer, emptied, holds none. The new buffer is made beside the old one (`allocate_beside`).
 fn grown[T](
   list: []T,
   count: s64,
   room: s64 where it >= 0 && it <= 9223372036854775805,
 ) -> []T {
   words := item_words(list.buffer)
-  buffer := runtime_allocate(room * words + HEADER_WORDS)
+  buffer := allocate_beside(
+    block: word_of(list.buffer),
+    words: room * words + HEADER_WORDS,
+  )
   _ := runtime_copy_words(
     to: buffer + HEADER_WORDS * 8,
     from: word_of(list.buffer) + HEADER_WORDS * 8,
@@ -365,12 +379,15 @@ fn fill_slot(slots: Buffer[s64] where word_of(it) != 0, hash, index: s64) {
   )
 }
 
-/// A new table of `room` slots holding the place of each of `keys`.
+/// A new table of `room` slots holding the place of each of `keys`, made beside the keys' buffer (`allocate_beside`).
 fn table_of[T](
   keys: []T,
   room: s64 where it >= 0 && it <= 9223372036854775805,
 ) -> Buffer[s64] {
-  made := runtime_allocate(room + HEADER_WORDS)
+  made := allocate_beside(
+    block: word_of(keys.buffer),
+    words: room + HEADER_WORDS,
+  )
   _ := runtime_store(address: made, offset: 0, value: room)
   _ := runtime_store_zeros(address: made, offset: 1, count: room + 1)
   table: Buffer[s64] = owned_of(made)
