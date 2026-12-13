@@ -1784,7 +1784,7 @@ type Patch[T: Record] = Record {
 
 ### 6.10 Mocks
 
-- `mock T`, in a test, makes a value implementing the contract `T` whose methods do nothing: each returns `()`, `None`, `Ok(())` for a `Result[(), E]`, the `Err` of its error type's do-nothing member for any other `Result` (the one the type names, else the first whose fields all have zeros), or the zero of its result type (numbers 0, `false`, `""`, empty collections, records of their defaults and zeros). A method whose result has no zero (a sum outside `Err`, a contract, a type parameter, a function, a refinement the zero doesn't meet) is an error naming it.
+- `mock T`, in a test, makes a value implementing the contract `T` whose methods do nothing: each returns `()`, `None`, `Ok(())` for a `Result[(), E]`, the `Err` of its error type's do-nothing member for any other `Result` (the one the type names, else the first whose fields all have zeros), or the zero of its result type (numbers 0, `false`, `""`, empty collections, records of their defaults and zeros). A method whose result has no zero (a sum outside `Err`, a contract, a type parameter, a function, a refinement the zero doesn't meet) is an error naming it. A method that returns `Never` can't return: called on the mock, it panics ("a mock's `exit` was called").
 - A test's capability parameters get a do-nothing mock of their type, unless the type is a concrete capability the runtime gives tests (`Files` gets a temporary folder, `Clock` a `VirtualClock`, `Random` a `SeededRandom`: section 13.1; a folder).
 - Each do-nothing method's contracts and the contract's laws are proven at the mock (section 8). One that fails is an error naming the method and the clause.
 

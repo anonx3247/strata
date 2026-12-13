@@ -4479,30 +4479,44 @@ fn lower_dynamic_instance(
     end: Branch { condition: is_mock, then: nothing, otherwise: real },
     next: nothing,
   )
-  given := match interface_at(instance.home) {
-    Some(interface) => {
-      wanted_type := without_names(index: l.index, type_: interface.result)
-      zero_value(mut l, mut f, type_: wanted_type)
-    },
-    None => None,
+  gives_never := match interface_at(instance.home) {
+    Some(interface) => is_core(
+      l,
+      type_: without_names(index: l.index, type_: interface.result),
+      module: "types",
+      name: "Never",
+    ),
+    None => false,
   }
-  nothing_value := match given {
-    Some(zero) => zero,
-    None => {
-      report(
-        mut l,
-        message: f"a mock's `{method}`: its result type has no zero for a do-nothing method to give",
-      )
-      constant(b: mut f.builder, value: 0)
-    },
+  if gives_never {
+    panic(mut l, mut f, message: f"a mock's `{method}` was called")
+    end_block(b: mut f.builder, end: Unreachable, next: real)
+  } else {
+    given := match interface_at(instance.home) {
+      Some(interface) => {
+        wanted_type := without_names(index: l.index, type_: interface.result)
+        zero_value(mut l, mut f, type_: wanted_type)
+      },
+      None => None,
+    }
+    nothing_value := match given {
+      Some(zero) => zero,
+      None => {
+        report(
+          mut l,
+          message: f"a mock's `{method}`: its result type has no zero for a do-nothing method to give",
+        )
+        constant(b: mut f.builder, value: 0)
+      },
+    }
+    result_slot := f.result_slot
+    exit_block := f.exit_block
+    effect(
+      b: mut f.builder,
+      operation: WriteSlot { slot: result_slot, value: nothing_value },
+    )
+    end_block(b: mut f.builder, end: Jump(exit_block), next: real)
   }
-  result_slot := f.result_slot
-  exit_block := f.exit_block
-  effect(
-    b: mut f.builder,
-    operation: WriteSlot { slot: result_slot, value: nothing_value },
-  )
-  end_block(b: mut f.builder, end: Jump(exit_block), next: real)
   for candidate in l.index.impls.get(implemented) or [] {
     subject := substituted(bindings: Dict {}, type_: candidate.target)
     note_tagged(mut l, type_: subject)
