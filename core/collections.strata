@@ -6,6 +6,7 @@
 
 use runtime.{
   word_of,
+  runtime_counted_once,
   value_of,
   owned_of,
   lent,
@@ -238,7 +239,8 @@ pub fn list_with_room[T](room: usize) -> []T {
 }
 
 /// A list of `count` items, each `item`, made in one buffer of its full size.
-pub fn filled_list[T](count: usize, item: T) -> []T {
+pub fn filled_list[T](count: usize, item: T) -> []T
+  ensures it.len() == count {
   mut made: []T = list_with_room(room: count)
   for _ in 0..count {
     mut made.push(item)
@@ -1064,26 +1066,31 @@ fn element_at[T, size: usize?](array: [size]T, index: s64) -> T {
 
 /// Sets the element at an index inside an array: where it is when nothing else holds the array, and nothing else its buffer or the array is a view lent to a `mut` parameter; else in a copy.
 fn put_at[T, size: usize?](mut array: [size]T, index: s64, element: T) {
-  if !(held_once(array)
-    && (held_once(array.buffer) || lent_out(buffer: array.buffer))) {
-    copy: [..]T = copied_array(
-      array: Array {
-        buffer: array.buffer,
-        start: array.start,
-        length: array.length,
-      },
-    )
-    array = Array {
-      buffer: copy.buffer,
-      start: copy.start,
-      length: copy.length,
-    }
+  if !(runtime_counted_once(word_of(array))
+    && runtime_counted_once(word_of(array.buffer))) {
+    unshare(mut array)
   }
   place := array.start + index
   before := packed_load(buffer: array.buffer, index: place)
   retain(element)
   packed_store(buffer: array.buffer, index: place, value: element)
   release(before)
+}
+
+/// Makes an array changeable where it is, by a copy in a buffer of its own unless one place holds it and its buffer (or the buffer is lent to a `mut` parameter): `put_at`'s rare path, a function of its own so that `put_at` stays small enough to inline.
+fn unshare[T, size: usize?](mut array: [size]T) {
+  if held_once(array)
+    && (held_once(array.buffer) || lent_out(buffer: array.buffer)) {
+    return
+  }
+  copy: [..]T = copied_array(
+    array: Array {
+      buffer: array.buffer,
+      start: array.start,
+      length: array.length,
+    },
+  )
+  array = Array { buffer: copy.buffer, start: copy.start, length: copy.length }
 }
 
 /// The elements of an array, in order, as a list.
@@ -1236,7 +1243,8 @@ impl[T, n: usize] Eq for [n]T {
 
 impl[T] []T {
   /// The items, in order, as an array.
-  pub fn to_array(self) -> [..]T {
+  pub fn to_array(self) -> [..]T
+    ensures it.len() == self.len() {
     made: [..]T = blank_array(count: self.length)
     mut at: s64 = 0
     for item in self {
@@ -1259,7 +1267,8 @@ impl[I: Integer, T] Index[I, T] for [..]T {
     lent(self.element(key.as_index()))
   }
   fn set(mut self, key: I where 0 <= it.to_int(), value: T)
-    requires key.to_int() < self.len().to_int() {
+    requires key.to_int() < self.len().to_int()
+    ensures self.len() == old self.len() {
     mut self.put(index: key.as_index(), element: value)
   }
 }

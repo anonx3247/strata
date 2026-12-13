@@ -5561,6 +5561,27 @@ fn refines(l: Lowering, declared: Expression) -> Bool {
   declared.form is Refinement || refinement_home(l, declared) is Some
 }
 
+/// Whether an argument of `declared` is checked where its function starts: a refinement written on the parameter, or the name of a refinement of another type. A type its own definition makes (a record written in place, refined by its `where`) holds its refinement wherever a value has that type (SPEC.md 8.3), so it is checked where the value is made, not again at each call.
+fn argument_refines(l: Lowering, declared: Expression) -> Bool {
+  if declared.form is Refinement {
+    return true
+  }
+  key := head_key(declared) or { return false }
+  match refinement_home(l, declared) {
+    Some(_) => match entry_of(index: l.index, key) {
+      Some(TypeEntry { definition, .. }) => match definition.form {
+        TypeDefinition { value, .. } => match value.form {
+          Refinement { base, .. } => !(base.form is RecordType),
+          _ => true,
+        },
+        _ => true,
+      },
+      _ => true,
+    },
+    None => false,
+  }
+}
+
 /// `check_refinement` for a type written in another definition: a field's.
 fn check_in_definition(
   mut l: Lowering,
@@ -10783,7 +10804,16 @@ fn lower_count_operation(
     f.builder.lends = true
     word(b: mut f.builder, operation: Same(value))
   } else if name == "held_once" {
-    foreign_call(mut l, mut f, symbol: "strata_held_once", arguments: [value])
+    routine := core_routine(
+      mut l,
+      module: "runtime",
+      name: "runtime_held_once",
+      arguments: [],
+    )
+    word(
+      b: mut f.builder,
+      operation: CallNamed { function: routine, arguments: [value] },
+    )
   } else {
     word(b: mut f.builder, operation: Take(value))
   }
@@ -12991,7 +13021,7 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
   }
   position = 0
   for parameter in interface.parameters {
-    if checked && refines(l, declared: parameter.type_) {
+    if checked && argument_refines(l, declared: parameter.type_) {
       given := if parameter.mode is Mutable {
         loaded := word(
           b: mut f.builder,

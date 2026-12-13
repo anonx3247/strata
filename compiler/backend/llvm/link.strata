@@ -78,6 +78,11 @@ fn inline_limit() -> Int {
   25
 }
 
+/// The inlining threshold of a release build: LLVM's own default, so the small functions of core (an element read, `min`) disappear into their callers.
+fn release_inline_limit() -> Int {
+  225
+}
+
 /// Builds the modules of `plan` and compiles them in process, at the same time, to the objects `llvm_paths` with `.o` (`module_object`), with frame pointers kept: the runtime reads a parked task's calls from them; `optimized_last`: the last is core's page allocator alone, compiled with LLVM's `default<O2>` passes and `-O2` code generation; the others with code generation at `-O0`, or `-O1` with `optimizes_code` or for a part of hot functions (`part_optimized`), both with the fast instruction selector. `clang` compiles the runtime (`runtime_object`) and links, under `linked_name` in `linking_folder`, then renamed to `output`. With `emits_llvm`, each module is written as IR text to its path in `llvm_paths` once built, before the passes. With `release`, the module and the runtime's bitcode are one object (`whole_program_passes`) and the linker drops what nothing reaches. `task_stack` is the size in bytes of a task's stack that the program's strata.toml gives, or 0: the runtime is compiled with it as its own (SPEC.md 9.10). `libraries` are linked too, each as `-l` (SPEC.md 11.2).
 pub fn link(
   llvm_paths: []String,
@@ -108,7 +113,11 @@ pub fn link(
     Err(problem) => return problem,
   }
   mut objects: []String = []
-  prepare_in_process(inline_limit: inline_limit())
+  prepare_in_process(inline_limit: if release {
+    release_inline_limit()
+  } else {
+    inline_limit()
+  })
   if release {
     problem := module_object(
       part: module_plan(plan, position: 0),

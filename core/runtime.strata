@@ -27,6 +27,24 @@ pub fn held_once[T](_value: T) -> Bool {
   word_of(_value) != word_of(_value)
 }
 
+extern c fn strata_held_once(_value: s64) -> s64
+
+/// Whether `_value` is a block whose count is 1: `held_once`'s common case, read inline.
+pub fn runtime_counted_once(_value: s64) -> Bool {
+  _value & 1 == 0
+    && _value >= 1048576
+    && strata_load(address: _value, offset: -1) >> 32 == 1
+}
+
+/// `held_once`'s code: 1 when one place holds the block at `_value`, read from its count when that is 1, else the runtime's answer (an arena's block, a placed one); 0 for a word that is no block.
+pub fn runtime_held_once(_value: s64) -> s64 {
+  if runtime_counted_once(_value) {
+    1
+  } else {
+    strata_held_once(_value)
+  }
+}
+
 /// Whether the running task may change the block at `_block` where it is: a block it counts (the high half of its header word, before it, is positive) or one of an arena of its own (never counted, its depth not 0 or its placed bit set, bit 25). A block a scope shares with its tasks (SPEC.md 10.5), a frozen block and a static one are copied before a change.
 pub fn owned_here(_block: s64 where it != 0) -> Bool {
   header := strata_load(address: _block, offset: -1)
