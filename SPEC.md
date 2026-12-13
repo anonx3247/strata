@@ -2701,6 +2701,7 @@ frozen (routes) {
 - A value holding a channel end, a task handle or a `Ref` can't be frozen. A `global` or `global mut` may be named: `frozen (session) { … }` freezes its value at that moment.
 - A frozen region's blocks reach only frozen and static blocks.
 - **Freezing in place** (`frozen_in_place`, core.memory). When every holder of each counted block the value reaches is within the value, the value is frozen where it is, with no copy: its blocks are marked frozen and never counted, and the block's end gives them back their counts. Any other value is copied.
+- **Leaving with no copy** (`frozen_leaves_in_place`, core.memory). A value given out of a `frozen` block (its result, or a variable it changed) that reaches no block of the region's copy leaves with no copy: each word of it that holds a block frozen in place holds it once more from the block's end. A value reaching the region's copy is copied.
 
 ### 10.5 Values between tasks
 

@@ -67,6 +67,8 @@ use run_model.{
   held_only_within,
   frozen_end,
   count_at,
+  frozen_leave,
+  reaches_frozen_copy,
 }
 
 /// A value with one owner and no count: never copied, only moved with `move`.
@@ -880,6 +882,11 @@ law frozen_in_place_thaws(run: Run, original: Block, at: Time)
   requires held_only_within(run, block: original, at)
   holds count_at(run, block: original, at: frozen_end(run, began: at))
     == count_at(run, block: original, at)
+
+/// A value leaving a `frozen` block with no block of the region's copy leaves with no copy: each of its words reaching a block frozen in place holds it from the block's end.
+law frozen_leaves_in_place(run: Run, left: Block, at: Time)
+  requires !reaches_frozen_copy(run, block: left, at)
+  holds frozen_leave(run, left, at) == left
 
 /// SPEC.md 10.8 `freezing_keeps_values`: freezing keeps the value, and its size.
 law freezing_keeps_values[T: Eq](value: T, run: Run, original: Block, at: Time)
