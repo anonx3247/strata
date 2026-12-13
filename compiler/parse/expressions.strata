@@ -617,15 +617,16 @@ pub fn parse_postfix(
         subject: marked(position, mark: pending, value),
       )!
       pending = Unmarked
-    } else if at_punctuation(p, mark: MarkOpenBrace)
+    } else if (at_punctuation(p, mark: MarkOpenBrace) && !opens_fields(p)
+      || at_punctuation(p, mark: MarkOpenParenthesis) && opens_inputs(p))
       && !p.head
       && names_an_allocator(written: value)
-      && !opens_fields(p)
       && !(grouped && links == 0) {
+      inputs := parse_arena_inputs(mut p)!
       body := parse_block(mut p)!
       value = expression(
         position,
-        form: WrittenAllocated { allocator: value, body },
+        form: WrittenAllocated { allocator: value, inputs, body },
       )
     } else if at_punctuation(p, mark: MarkOpenBrace)
       && !p.head
@@ -977,7 +978,7 @@ fn parse_keyword_form(
   }
 }
 
-/// The names an arena reads or a `frozen` block freezes (SPEC.md 10.3): `(a, b, …)`, each a name the body reads; none when the list is left out.
+/// The names an arena or an allocator's block reads, or a `frozen` block freezes (SPEC.md 10.3): `(a, b, …)`, each a name the body reads; none when the list is left out.
 fn parse_arena_inputs(mut p: Parser) -> []WrittenExpression ! ParseError {
   if !at_punctuation(p, mark: MarkOpenParenthesis) {
     return Ok([])
@@ -988,7 +989,7 @@ fn parse_arena_inputs(mut p: Parser) -> []WrittenExpression ! ParseError {
     position := here(p)
     given := expect_identifier(
       mut p,
-      what: "the name of a value the arena reads",
+      what: "the name of a value the block reads",
     )!
     mut inputs.push(expression(position, form: WrittenName { name: given }))
     if !at_punctuation(p, mark: MarkCloseParenthesis) {
@@ -1559,6 +1560,22 @@ fn names_an_allocator(written: WrittenExpression) -> Bool {
       && names_an_allocator(written: base),
     _ => false,
   }
+}
+
+/// Whether the `(` at hand, apart from what comes before it, opens an allocator block's inputs: names between commas, then `)` and `{`.
+fn opens_inputs(p: Parser) -> Bool {
+  if touching(p) {
+    return false
+  }
+  mut offset: usize = 1
+  while identifier_ahead(p, offset) {
+    offset += 1
+    if punctuation_ahead(p, offset, mark: MarkComma) {
+      offset += 1
+    }
+  }
+  punctuation_ahead(p, offset, mark: MarkCloseParenthesis)
+    && punctuation_ahead(p, offset: offset + 1, mark: MarkOpenBrace)
 }
 
 /// Whether the `{` at hand opens fields, `{ f: v, … }`, `{ a, b }`, `{ ...r }` or `{}`, rather than a block.

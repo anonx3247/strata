@@ -568,8 +568,9 @@ fn map_expression(
       size: through_optional(change, item: size),
       body: through(change, item: body),
     },
-    Allocated { allocator, body } => Allocated {
+    Allocated { allocator, inputs, body } => Allocated {
       allocator: through(change, item: allocator),
+      inputs: through_all(change, items: inputs),
       body: through(change, item: body),
     },
     Frozen { inputs, bindings, body } => Frozen {
@@ -1070,8 +1071,9 @@ fn push_expression_children(_expression: Expression, mut into: []Node) {
       push_optional(item: size, mut into)
       mut into.push(ExpressionNode(body))
     },
-    Allocated { allocator, body } => {
+    Allocated { allocator, inputs, body } => {
       mut into.push(ExpressionNode(allocator))
+      push_nodes(items: inputs, mut into)
       mut into.push(ExpressionNode(body))
     },
     Frozen { inputs, bindings, body } => {
