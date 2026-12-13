@@ -305,20 +305,30 @@ pub fn declared_docs_of(
 ) -> Dict[Id, String] {
   mut found: Dict[Id, String] = Dict {}
   for (index, node) in nodes(definition).enumerate() {
-    lines := module.docs.get(
-      NodeKey { definition: definition.id, node: index },
-    ) or continue
-    key := match node {
-      DefinitionNode(own) => own.id,
-      FieldNode(field) => field.id,
-      ExpressionNode(member) => match member.form {
-        Named { id, .. } => id,
-        Atom { id } => id,
-        _ => continue,
-      },
-      _ => continue,
+    match (
+      module.docs.get(NodeKey { definition: definition.id, node: index }),
+      declared_key(node),
+    ) {
+      (Some(lines), Some(key)) => mut found.insert(
+        key,
+        value: join(parts: lines, separator: "\n"),
+      ),
+      _ => (),
     }
-    mut found.insert(key, value: join(parts: lines, separator: "\n"))
   }
   found
+}
+
+/// The key a node declares, when it is a definition, a field or a member of a sum.
+fn declared_key(node: Node) -> Id? {
+  match node {
+    DefinitionNode(own) => own.id,
+    FieldNode(field) => field.id,
+    ExpressionNode(member) => match member.form {
+      Named { id, .. } => id,
+      Atom { id } => id,
+      _ => None,
+    },
+    _ => None,
+  }
 }
