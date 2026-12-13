@@ -1,0 +1,97 @@
+//! A closure made under an allocator's block comes from that allocator, and its last holder gives it back through the allocator's `free` (SPEC.md 10.3): the C runtime neither makes nor frees it.
+
+use std.io.Console
+use core.allocator.{
+  Allocator,
+  Counting,
+  Uncounted,
+  raw_words,
+  raw_free,
+  raw_load,
+  raw_store,
+}
+
+/// A buffer handed out front to back: its first words are the next free word, the buffer's size, the blocks live and the blocks made.
+type Bump = { buffer: s64 }
+
+let NEXT: s64 = 0
+
+let SIZE: s64 = 1
+
+let LIVE: s64 = 2
+
+let MADE: s64 = 3
+
+let FIRST: s64 = 4
+
+/// A bump allocator over a buffer of `words` words.
+fn bump(words: s64 where it > 0) -> Bump {
+  buffer := raw_words(words: words + FIRST)
+  raw_store(address: buffer, offset: NEXT, value: FIRST)
+  raw_store(address: buffer, offset: SIZE, value: words + FIRST)
+  raw_store(address: buffer, offset: LIVE, value: 0)
+  raw_store(address: buffer, offset: MADE, value: 0)
+  Bump { buffer }
+}
+
+impl Allocator for Bump {
+  fn counting(self) -> Counting {
+    Uncounted
+  }
+  fn allocate(mut self, words: s64 where it >= 0) -> s64 where it != 0 {
+    next := raw_load(address: self.buffer, offset: NEXT)
+    if next + words > raw_load(address: self.buffer, offset: SIZE) {
+      panic("the bump allocator's buffer is full")
+    }
+    raw_store(address: self.buffer, offset: NEXT, value: next + words)
+    raw_store(
+      address: self.buffer,
+      offset: LIVE,
+      value: raw_load(address: self.buffer, offset: LIVE) + 1,
+    )
+    raw_store(
+      address: self.buffer,
+      offset: MADE,
+      value: raw_load(address: self.buffer, offset: MADE) + 1,
+    )
+    self.buffer + next * 8
+  }
+  fn free(mut self, block: s64 where it > 16) {
+    live := raw_load(address: self.buffer, offset: LIVE) - 1
+    raw_store(address: self.buffer, offset: LIVE, value: live)
+    if live == 0 {
+      raw_store(address: self.buffer, offset: NEXT, value: FIRST)
+    }
+  }
+  fn live(self) -> s64 where it >= 0 {
+    raw_load(address: self.buffer, offset: LIVE)
+  }
+  fn close(mut self)
+    requires self.live() == 0 {
+    raw_free(block: self.buffer)
+  }
+}
+
+/// How many blocks `b` has made.
+fn made(b: Bump) -> s64 {
+  raw_load(address: b.buffer, offset: MADE)
+}
+
+/// A closure capturing `step`, called `count` times.
+fn stepped(step, count: s64) -> s64 {
+  add := (total: s64) -> total + step
+  mut total: s64 = 0
+  for _ in 0..count {
+    total = add(total)
+  }
+  total
+}
+
+fn main(cap console: Console) {
+  mut b := bump(words: 100000)
+  b {
+    _ := stepped(step: 3, count: 10)
+  }
+  console.print(f"blocks the allocator made: {made(b)}, live {b.live()}")
+  mut b.close()
+}
