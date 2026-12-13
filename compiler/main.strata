@@ -35,7 +35,7 @@ use command.{
 
 /// The compiler's version, the one place it is written: `strata --version` prints it, a release is named by it.
 fn version() -> String {
-  "0.6.1"
+  "0.7.0"
 }
 
 fn main(
