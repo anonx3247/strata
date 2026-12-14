@@ -281,7 +281,15 @@ use elaborate.builtin_keys.{
   operator_method,
   range_literal,
 }
-use elaborate.types.{Solver, resolve, settled, has_variable, head, as_sum}
+use elaborate.types.{
+  Solver,
+  SolverChange,
+  resolve,
+  settled,
+  has_variable,
+  head,
+  as_sum,
+}
 use elaborate.patterns.{
   Shape,
   ShapeAny,
@@ -351,12 +359,13 @@ type Wrapping = { key: Id, inner: Type, through_distinct: Bool }
 type Underlying = { key: Id, underlying: Type }
 
 /// A method found for a call: what it is, its type arguments, what the call
-/// runs, and the solver after the receiver's type was matched.
+/// runs, and the changes matching the receiver's type made to the solver,
+/// taken back until it is chosen.
 type MethodChoice = {
   info: FunctionInfo,
   instantiation: []Type,
   target: Target,
-  solver: Solver,
+  changes: []SolverChange,
 }
 
 /// A contract a type is known to implement, with its type arguments after
@@ -364,13 +373,13 @@ type MethodChoice = {
 type BoundContract = { contract_: Id, arguments: []Type }
 
 /// An impl chosen for an operator, a conversion or `Display.text`: the method
-/// that runs, its parameters' keys, its result's type, and the solver after
-/// the operands were matched.
+/// that runs, its parameters' keys, its result's type, and the changes
+/// matching the operands made to the solver, taken back until it is chosen.
 type ImplChoice = {
   definition: Id,
   parameters: []Id,
   result: Type,
-  solver: Solver,
+  changes: []SolverChange,
 }
 
 /// Where each parameter's argument comes from: the index of a written
@@ -434,8 +443,7 @@ pub fn finish_types(mut _state: State) -> []Type {
       _ => (),
     }
     if !meets(
-      state: _state,
-      solver: _state.solver,
+      state: mut _state,
       declared: obligation.type_,
       bound: obligation.bound,
       depth: 0,
@@ -483,7 +491,7 @@ pub fn finish_types(mut _state: State) -> []Type {
           count += 1
         }
         choices := impls_taking(
-          state: _state,
+          state: mut _state,
           method: deferred.method,
           target: operand,
           operands,
@@ -588,19 +596,68 @@ fn default_literals(mut state: State, declared: Type) {
 }
 
 fn unify(mut state: State, left, right: Type) -> Bool {
-  mut trial := state.solver
+  known := state.world
+  core_keys := state.core
+  at := types.mark(solver: mut state.solver)
   if types.unify(
-    solver: mut trial,
-    world: state.world,
-    core: state.core,
+    solver: mut state.solver,
+    world: known,
+    core: core_keys,
     left,
     right,
   ) {
-    state.solver = trial
+    types.commit(solver: mut state.solver, at)
     true
   } else {
+    types.undo(solver: mut state.solver, to: at)
     false
   }
+}
+
+/// Whether `actual` fits `expected`, the solver left as it was.
+fn would_fit(mut state: State, actual, expected: Type) -> Bool {
+  known := state.world
+  core_keys := state.core
+  at := types.mark(solver: mut state.solver)
+  fitting := types.fits(
+    solver: mut state.solver,
+    world: known,
+    core: core_keys,
+    actual,
+    expected,
+  )
+  types.undo(solver: mut state.solver, to: at)
+  fitting
+}
+
+/// Whether two types unify, the solver left as it was.
+fn would_unify(mut state: State, left, right: Type) -> Bool {
+  known := state.world
+  core_keys := state.core
+  at := types.mark(solver: mut state.solver)
+  unifying := types.unify(
+    solver: mut state.solver,
+    world: known,
+    core: core_keys,
+    left,
+    right,
+  )
+  types.undo(solver: mut state.solver, to: at)
+  unifying
+}
+
+/// What `declared` settles to once `changes` are made, the solver left as it
+/// was.
+fn settled_with(
+  mut state: State,
+  changes: []SolverChange,
+  declared: Type,
+) -> Type {
+  at := types.mark(solver: mut state.solver)
+  types.replay(solver: mut state.solver, changes)
+  found := settled(solver: state.solver, declared)
+  types.undo(solver: mut state.solver, to: at)
+  found
 }
 
 fn named(_key: Id) -> Type {
@@ -695,13 +752,12 @@ fn literal_text(value: LiteralNumber, negative: Bool) -> String {
 /// own bounds, a type by an impl, and every type but a function for the
 /// contracts with a structural impl. A type not found yet is taken to meet it.
 fn meets(
-  state: State,
-  solver: Solver,
+  mut state: State,
   declared: Type,
   bound: world.Bound,
   depth: Int,
 ) -> Bool {
-  subject := head(solver, world: state.world, declared)
+  subject := head(solver: state.solver, world: state.world, declared)
   match bound {
     world.ConditionBound { .. } => true,
     world.PresentBound => !is_left_out(core: state.core, declared: subject),
@@ -710,12 +766,7 @@ fn meets(
       declared: subject,
       contract_key: derived_contract,
     ),
-    world.MemberBound { members } => is_one_member(
-      state,
-      solver,
-      subject,
-      members,
-    ),
+    world.MemberBound { members } => is_one_member(mut state, subject, members),
     world.SumBound => match subject {
       TypeGeneric { index } => generic_is_sum(state, index),
       TypeVariable { .. } => true,
@@ -728,18 +779,11 @@ fn meets(
         },
         _ => (),
       }
-      mut trial := solver
-      types.fits(
-        solver: mut trial,
-        world: state.world,
-        core: state.core,
-        actual: subject,
-        expected: wanted,
-      )
+      would_fit(mut state, actual: subject, expected: wanted)
     },
     world.ContractBound { contract_: implemented, .. } => match subject {
       TypeVariable { .. } => true,
-      TypeGeneric { index } => bound_contracts(state, index).any(
+      TypeGeneric { index } => bound_contracts(mut state, index).any(
         through -> through.contract_ == implemented,
       ),
       TypeFunction { .. } => false,
@@ -750,7 +794,12 @@ fn meets(
         }
         if (implemented == state.core.equal.contract_
           || implemented == state.core.hash.contract_)
-          && !holds_function(state, solver, declared: subject, seen: [])
+          && !holds_function(
+            state,
+            solver: state.solver,
+            declared: subject,
+            seen: [],
+          )
           && !holds_identity(state, declared: subject) {
           return true
         }
@@ -768,14 +817,13 @@ fn meets(
         for place in state.world.impls_of.get(implemented) or [] {
           match state.world.impls.get(place) {
             Some(implementation) => {
-              mut trial := solver
+              at := types.mark(solver: mut state.solver)
               instantiation := fresh_in(
-                solver: mut trial,
+                solver: mut state.solver,
                 count: implementation.generics,
               )
-              if targets(
-                solver: mut trial,
-                state,
+              met := targets(
+                mut state,
                 receiver: subject,
                 target: substitute(
                   declared: implementation.target,
@@ -784,12 +832,13 @@ fn meets(
               )
                 && (depth > 2
                   || bounds_met(
-                    state,
-                    solver: trial,
+                    mut state,
                     bounds: implementation.bounds,
                     instantiation,
                     depth: depth + 1,
-                  )) {
+                  ))
+              types.undo(solver: mut state.solver, to: at)
+              if met {
                 return true
               }
             },
@@ -803,33 +852,40 @@ fn meets(
 }
 
 /// Whether a type is one of a sum bound's members (SPEC.md 6.7): the member itself, never a sum of members. A type parameter is when each member of its own sum bound is one of them; a type still unknown may be.
-fn is_one_member(
-  state: State,
-  solver: Solver,
-  subject: Type,
-  members: []Type,
-) -> Bool {
+fn is_one_member(mut state: State, subject: Type, members: []Type) -> Bool {
   match subject {
     TypeVariable { .. } => true,
     TypeGeneric { index } => match state.generics.get(index) {
-      Some(generic) => generic.bounds.any(bound -> match bound {
-        world.MemberBound { members: own } => own.all(
-          member -> is_one_member(state, solver, subject: member, members),
-        ),
-        _ => false,
-      }),
+      Some(generic) => {
+        for bound in generic.bounds {
+          match bound {
+            world.MemberBound { members: own } => {
+              mut every := true
+              for member in own {
+                if every
+                  && !is_one_member(mut state, subject: member, members) {
+                  every = false
+                }
+              }
+              if every {
+                return true
+              }
+            },
+            _ => (),
+          }
+        }
+        false
+      },
       None => false,
     },
-    _ => members.any(member -> {
-      mut trial := solver
-      types.unify(
-        solver: mut trial,
-        world: state.world,
-        core: state.core,
-        left: subject,
-        right: member,
-      )
-    }),
+    _ => {
+      for member in members {
+        if would_unify(mut state, left: subject, right: member) {
+          return true
+        }
+      }
+      false
+    },
   }
 }
 
@@ -854,19 +910,23 @@ fn fits(mut state: State, actual, expected: Type) -> Bool {
     },
     _ => (),
   }
-  mut trial := state.solver
+  known := state.world
+  core_keys := state.core
+  at := types.mark(solver: mut state.solver)
   if types.fits(
-    solver: mut trial,
-    world: state.world,
-    core: state.core,
+    solver: mut state.solver,
+    world: known,
+    core: core_keys,
     actual,
     expected,
   ) {
-    state.solver = trial
+    types.commit(solver: mut state.solver, at)
     true
   } else {
-    if trial.cyclic {
-      state.solver.cyclic = true
+    cyclic := state.solver.cyclic
+    types.undo(solver: mut state.solver, to: at)
+    if cyclic {
+      types.set_cyclic(solver: mut state.solver, value: true)
     }
     false
   }
@@ -874,7 +934,7 @@ fn fits(mut state: State, actual, expected: Type) -> Bool {
 
 /// The contracts the type parameter at `index` is known to implement: those its
 /// bounds name, and those above them.
-fn bound_contracts(state: State, index: usize) -> []BoundContract {
+fn bound_contracts(mut state: State, index: usize) -> []BoundContract {
   mut found: []BoundContract = []
   match state.generics.get(index) {
     Some(generic) => {
@@ -898,7 +958,7 @@ fn bound_contracts(state: State, index: usize) -> []BoundContract {
           world.PresentBound => (),
           world.DeriveBound { .. } => (),
           world.MemberBound { members } => {
-            for shared in contracts_of_every_member(state, members) {
+            for shared in contracts_of_every_member(mut state, members) {
               if !found.any(earlier -> earlier.contract_ == shared.contract_) {
                 mut found.push(shared)
               }
@@ -913,22 +973,23 @@ fn bound_contracts(state: State, index: usize) -> []BoundContract {
 }
 
 /// The contracts each of a sum bound's members implements: what a body over the bound may use, as it is checked for each member (SPEC.md 6.7).
-fn contracts_of_every_member(state: State, members: []Type) -> []BoundContract {
+fn contracts_of_every_member(
+  mut state: State,
+  members: []Type,
+) -> []BoundContract {
   mut shared: []BoundContract = []
   if members.len() == 0 {
     return shared
   }
   for contract_info in state.world.contracts.values() {
     bound := world.ContractBound { contract_: contract_info.key, arguments: [] }
-    if members.all(
-      member -> meets(
-        state,
-        solver: state.solver,
-        declared: member,
-        bound,
-        depth: 0,
-      ),
-    ) {
+    mut every := true
+    for member in members {
+      if every && !meets(mut state, declared: member, bound, depth: 0) {
+        every = false
+      }
+    }
+    if every {
       mut shared.push(
         BoundContract { contract_: contract_info.key, arguments: [] },
       )
@@ -988,39 +1049,37 @@ fn fresh_in(mut solver: Solver, count: usize) -> []Type {
 
 /// Whether a value of type `receiver` is one of the impl's target type,
 /// giving the impl's type parameters their types.
-fn targets(mut solver: Solver, state: State, receiver, target: Type) -> Bool {
-  mut trial := solver
+fn targets(mut state: State, receiver, target: Type) -> Bool {
+  known := state.world
+  core_keys := state.core
+  at := types.mark(solver: mut state.solver)
   if types.unify(
-    solver: mut trial,
-    world: state.world,
-    core: state.core,
+    solver: mut state.solver,
+    world: known,
+    core: core_keys,
     left: receiver,
     right: target,
   ) {
-    solver = trial
+    types.commit(solver: mut state.solver, at)
     return true
   }
+  types.undo(solver: mut state.solver, to: at)
   wide := as_sum(
-    world: state.world,
-    declared: head(solver, world: state.world, declared: receiver),
+    world: known,
+    declared: head(solver: state.solver, world: known, declared: receiver),
   )
-  if types.unify(
-    mut solver,
-    world: state.world,
-    core: state.core,
+  types.unify(
+    solver: mut state.solver,
+    world: known,
+    core: core_keys,
     left: wide,
     right: target,
-  ) {
-    true
-  } else {
-    false
-  }
+  )
 }
 
 /// Whether each type argument meets the bounds of its type parameter.
 fn bounds_met(
-  state: State,
-  solver: Solver,
+  mut state: State,
   bounds: [][]world.Bound,
   instantiation: []Type,
   depth: Int,
@@ -1030,13 +1089,13 @@ fn bounds_met(
     match instantiation.get(index) {
       Some(argument) => {
         for bound in of_parameter {
-          if !meets(state, solver, declared: argument, bound, depth) {
+          if !meets(mut state, declared: argument, bound, depth) {
             return false
           }
           match bound {
             world.ConditionBound { condition, binders } => if !condition_allows(
               state,
-              solver,
+              solver: state.solver,
               condition,
               binders,
               instantiation,
@@ -1093,7 +1152,7 @@ fn condition_allows(
 /// The impls of a contract of core whose target is `target` and whose method
 /// takes the operands.
 fn impls_taking(
-  state: State,
+  mut state: State,
   method: OperatorMethod,
   target: Type,
   operands: []Type,
@@ -1104,6 +1163,8 @@ fn impls_taking(
     None => return found,
   }
   receiver := head(solver: state.solver, world: state.world, declared: target)
+  known := state.world
+  core_keys := state.core
   for place in state.world.impls_of.get(method.contract_) or [] {
     match state.world.impls.get(place) {
       Some(implementation) => match method_named(
@@ -1117,11 +1178,13 @@ fn impls_taking(
               receiver,
               target: implementation.target,
             )) {
-            mut solver := state.solver
-            instantiation := fresh_in(mut solver, count: info.generics)
+            mut at := types.mark(solver: mut state.solver)
+            instantiation := fresh_in(
+              solver: mut state.solver,
+              count: info.generics,
+            )
             mut taken := targets(
-              mut solver,
-              state,
+              mut state,
               receiver: target,
               target: substitute(
                 declared: implementation.target,
@@ -1136,9 +1199,9 @@ fn impls_taking(
               if taken {
                 operand := operands.get(index) or target
                 taken = types.fits(
-                  mut solver,
-                  world: state.world,
-                  core: state.core,
+                  solver: mut state.solver,
+                  world: known,
+                  core: core_keys,
                   actual: operand,
                   expected: substitute(
                     declared: parameter.type_,
@@ -1151,8 +1214,12 @@ fn impls_taking(
             if !taken
               && info.parameters.len() == operands.len()
               && operands.len() > 1 {
-              solver = state.solver
-              backwards := fresh_in(mut solver, count: info.generics)
+              types.undo(solver: mut state.solver, to: at)
+              at = types.mark(solver: mut state.solver)
+              backwards := fresh_in(
+                solver: mut state.solver,
+                count: info.generics,
+              )
               mut operand_place := operands.len()
               mut fitted := true
               while operand_place > 0 {
@@ -1174,9 +1241,9 @@ fn impls_taking(
                 match wanted {
                   Some(declared_wanted) => if fitted {
                     fitted = types.fits(
-                      mut solver,
-                      world: state.world,
-                      core: state.core,
+                      solver: mut state.solver,
+                      world: known,
+                      core: core_keys,
                       actual: operands.get(operand_place) or target,
                       expected: declared_wanted,
                     )
@@ -1188,8 +1255,7 @@ fn impls_taking(
               }
               if fitted
                 && bounds_met(
-                  state,
-                  solver,
+                  mut state,
                   bounds: implementation.bounds,
                   instantiation: backwards,
                   depth: 0,
@@ -1202,15 +1268,14 @@ fn impls_taking(
                       declared: info.result,
                       arguments: backwards,
                     ),
-                    solver,
+                    changes: types.changes_since(solver: state.solver, at),
                   },
                 )
               }
             }
             if taken
               && bounds_met(
-                state,
-                solver,
+                mut state,
                 bounds: implementation.bounds,
                 instantiation,
                 depth: 0,
@@ -1223,10 +1288,11 @@ fn impls_taking(
                     declared: info.result,
                     arguments: instantiation,
                   ),
-                  solver,
+                  changes: types.changes_since(solver: state.solver, at),
                 },
               )
             }
+            types.undo(solver: mut state.solver, to: at)
           },
           None => (),
         },
@@ -2536,7 +2602,7 @@ fn infer_form(
       }
       match find_global(mut state, name) {
         Some(entry) => global_value(mut state, position, entry, expected),
-        None => match bound_law(state, name, only: None) {
+        None => match bound_law(mut state, name, only: None) {
           Some(stated) => law_value(mut state, position, stated),
           None => refuse(
             mut state,
@@ -3385,7 +3451,7 @@ fn member_value(
       match find_global(mut state, name: base_name) {
         Some(entry) => if entry.kind == TypeEntry
           || entry.kind == ContractEntry {
-          match bound_law(state, name, only: entry.key) {
+          match bound_law(mut state, name, only: entry.key) {
             Some(stated) => return law_value(mut state, position, stated),
             None => (),
           }
@@ -3646,7 +3712,7 @@ fn ghost_of(
   mut candidates: []Id = []
   match subject {
     TypeGeneric { index } => {
-      for through in bound_contracts(state, index) {
+      for through in bound_contracts(mut state, index) {
         mut candidates.push(through.contract_)
       }
     },
@@ -3654,8 +3720,7 @@ fn ghost_of(
       for contract_info in state.world.contracts.values() {
         if contract_info.models.any(model -> model.name == name)
           && meets(
-            state,
-            solver: state.solver,
+            mut state,
             declared: subject,
             bound: world.ContractBound {
               contract_: contract_info.key,
@@ -3870,7 +3935,7 @@ fn apply(
           call_mark,
           expected,
         ),
-        None => match bound_law(state, name, only: None) {
+        None => match bound_law(mut state, name, only: None) {
           Some(stated) => apply_entry(
             mut state,
             position,
@@ -3977,7 +4042,7 @@ fn apply(
                   Some(called) => return called,
                   None => (),
                 }
-                match bound_law(state, name, only: entry.key) {
+                match bound_law(mut state, name, only: entry.key) {
                   Some(stated) => return apply_entry(
                     mut state,
                     position,
@@ -4176,14 +4241,7 @@ fn call_function(
           declared: self_parameter.type_,
           arguments: instantiation,
         )
-        mut trial := state.solver
-        if !types.fits(
-          solver: mut trial,
-          world: state.world,
-          core: state.core,
-          actual: given.type_,
-          expected: declared,
-        ) {
+        if !would_fit(mut state, actual: given.type_, expected: declared) {
           wide := as_sum(
             world: state.world,
             declared: top(state, declared: given.type_),
@@ -4191,7 +4249,7 @@ fn call_function(
           _ := fits(mut state, actual: wide, expected: declared)
         }
         value := coerce(mut state, typed: given, expected: declared, position)
-        if is_capability(state, declared: given.type_) {
+        if is_capability(mut state, declared: given.type_) {
           if call_mark == MarkedCapability || call_mark == MarkedMove {
             report(
               mut state,
@@ -4546,14 +4604,7 @@ pub fn coerce(
   }
   mut accepting: []Wrapping = []
   for wrapping in wrapping_members(state, wanted) {
-    mut trial := state.solver
-    if types.fits(
-      solver: mut trial,
-      world: state.world,
-      core: state.core,
-      actual: typed.type_,
-      expected: wrapping.inner,
-    ) {
+    if would_fit(mut state, actual: typed.type_, expected: wrapping.inner) {
       mut accepting.push(wrapping)
     } else {
       match distinct_underlying(
@@ -4561,11 +4612,8 @@ pub fn coerce(
         wanted: top(state, declared: wrapping.inner),
       ) {
         Some(over) => {
-          mut second := state.solver
-          if types.fits(
-            solver: mut second,
-            world: state.world,
-            core: state.core,
+          if would_fit(
+            mut state,
             actual: typed.type_,
             expected: over.underlying,
           ) {
@@ -4667,13 +4715,16 @@ fn wrapping_members(state: State, wanted: Type) -> []Wrapping {
 /// `Capability`, a type that implements one, an `Option` or a `Result` of
 /// one, a structural record holding nothing but capabilities, or a type
 /// parameter bounded by such a contract.
-pub fn is_capability(state: State, declared: Type) -> Bool {
+pub fn is_capability(mut state: State, declared: Type) -> Bool {
   match top(state, declared) {
     TypeNamed { key, arguments } => {
       if key == state.core.option || key == state.core.result {
-        return arguments.any(
-          argument -> is_capability(state, declared: argument),
-        )
+        for argument in arguments {
+          if is_capability(mut state, declared: argument) {
+            return true
+          }
+        }
+        return false
       }
       named_capability(
         world: state.world,
@@ -4681,11 +4732,18 @@ pub fn is_capability(state: State, declared: Type) -> Bool {
         key,
       )
     },
-    TypeRecord { fields, .. } => fields.len() > 0
-      && fields.all(field -> is_capability(state, declared: field.type_)),
-    TypeGeneric { index } => bound_contracts(state, index).any(
-      bound -> under_capability(state, key: bound.contract_),
-    ),
+    TypeRecord { fields, .. } => {
+      for field in fields {
+        if !is_capability(mut state, declared: field.type_) {
+          return false
+        }
+      }
+      fields.len() > 0
+    },
+    TypeGeneric { index } => {
+      contracts := bound_contracts(mut state, index)
+      contracts.any(bound -> under_capability(state, key: bound.contract_))
+    },
     _ => false,
   }
 }
@@ -5421,26 +5479,19 @@ fn type_call(
       given = Some(infer(mut state, written: argument.value, expected: own))
     }
     value := given or { return failed(mut state, position) }
-    mut trial := state.solver
-    if types.unify(
-      solver: mut trial,
-      world: state.world,
-      core: state.core,
-      left: value.type_,
-      right: own,
-    ) {
-      state.solver = trial
+    if unify(mut state, left: value.type_, right: own) {
       return Typed { expression: value.expression, type_: own }
     }
+    convert := state.core.convert
     choices := impls_taking(
-      state,
-      method: state.core.convert,
+      mut state,
+      method: convert,
       target: own,
       operands: [value.type_],
     )
     if choices.len() == 1 {
       for choice in choices {
-        state.solver = choice.solver
+        types.replay(solver: mut state.solver, changes: choice.changes)
         written_as := state.core.convert.method
         return call_of(
           mut state,
@@ -5617,7 +5668,7 @@ fn methods_of(
         Some(generic) => generic.binder,
         None => 0,
       }
-      for through in bound_contracts(state, index) {
+      for through in bound_contracts(mut state, index) {
         if (only is None || only == Some(through.contract_))
           && found.len() == 0 {
           match state.world.contracts.get(through.contract_) {
@@ -5627,16 +5678,16 @@ fn methods_of(
             ) {
               Some(method) => match state.world.functions.get(method) {
                 Some(info) => {
-                  mut solver := state.solver
+                  at := types.mark(solver: mut state.solver)
                   of_contract := bound_instantiation(
-                    mut solver,
+                    solver: mut state.solver,
                     info: contract_info,
                     subject,
                     through,
                   )
                   instantiation := of_contract
                     + fresh_in(
-                      mut solver,
+                      solver: mut state.solver,
                       count: info.generics - of_contract.len(),
                     )
                   if binder >= 0 && binder < 4294967296 {
@@ -5645,10 +5696,11 @@ fn methods_of(
                         info,
                         instantiation,
                         target: Bound { type_parameter: binder, method },
-                        solver,
+                        changes: types.changes_since(solver: state.solver, at),
                       },
                     )
                   }
+                  types.undo(solver: mut state.solver, to: at)
                 },
                 None => (),
               },
@@ -5671,16 +5723,16 @@ fn methods_of(
               ) {
                 Some(method) => match state.world.functions.get(method) {
                   Some(info) => {
-                    mut solver := state.solver
+                    at := types.mark(solver: mut state.solver)
                     of_contract := bound_instantiation(
-                      mut solver,
+                      solver: mut state.solver,
                       info: contract_info,
                       subject,
                       through: above,
                     )
                     instantiation := of_contract
                       + fresh_in(
-                        mut solver,
+                        solver: mut state.solver,
                         count: info.generics - of_contract.len(),
                       )
                     mut found.push(
@@ -5688,9 +5740,10 @@ fn methods_of(
                         info,
                         instantiation,
                         target: Dynamic { method },
-                        solver,
+                        changes: types.changes_since(solver: state.solver, at),
                       },
                     )
+                    types.undo(solver: mut state.solver, to: at)
                   },
                   None => (),
                 },
@@ -5713,11 +5766,13 @@ fn methods_of(
       match state.world.impls.get(own.implementation) {
         Some(implementation) => match state.world.functions.get(own.method) {
           Some(info) => {
-            mut solver := state.solver
-            instantiation := fresh_in(mut solver, count: info.generics)
+            at := types.mark(solver: mut state.solver)
+            instantiation := fresh_in(
+              solver: mut state.solver,
+              count: info.generics,
+            )
             if targets(
-              mut solver,
-              state,
+              mut state,
               receiver: subject,
               target: substitute(
                 declared: implementation.target,
@@ -5725,8 +5780,7 @@ fn methods_of(
               ),
             )
               && bounds_met(
-                state,
-                solver,
+                mut state,
                 bounds: implementation.bounds,
                 instantiation,
                 depth: 0,
@@ -5736,10 +5790,11 @@ fn methods_of(
                   info,
                   instantiation,
                   target: Static { definition: own.method, written_as: None },
-                  solver,
+                  changes: types.changes_since(solver: state.solver, at),
                 },
               )
             }
+            types.undo(solver: mut state.solver, to: at)
           },
           None => (),
         },
@@ -5752,14 +5807,16 @@ fn methods_of(
       for place in state.world.impls_of.get(contract_method.contract_) or [] {
         match state.world.impls.get(place) {
           Some(implementation) => {
-            mut solver := state.solver
+            at := types.mark(solver: mut state.solver)
             match method_named(methods: implementation.methods, name) {
               Some(own_method) => match state.world.functions.get(own_method) {
                 Some(info) => {
-                  instantiation := fresh_in(mut solver, count: info.generics)
+                  instantiation := fresh_in(
+                    solver: mut state.solver,
+                    count: info.generics,
+                  )
                   if targets(
-                    mut solver,
-                    state,
+                    mut state,
                     receiver: subject,
                     target: substitute(
                       declared: implementation.target,
@@ -5767,8 +5824,7 @@ fn methods_of(
                     ),
                   )
                     && bounds_met(
-                      state,
-                      solver,
+                      mut state,
                       bounds: implementation.bounds,
                       instantiation,
                       depth: 0,
@@ -5781,7 +5837,7 @@ fn methods_of(
                           definition: own_method,
                           written_as: contract_method.method,
                         },
-                        solver,
+                        changes: types.changes_since(solver: state.solver, at),
                       },
                     )
                   }
@@ -5791,7 +5847,7 @@ fn methods_of(
               None => match state.world.functions.get(contract_method.method) {
                 Some(info) => {
                   impl_arguments := fresh_in(
-                    mut solver,
+                    solver: mut state.solver,
                     count: implementation.generics,
                   )
                   target := substitute(
@@ -5799,17 +5855,16 @@ fn methods_of(
                     arguments: impl_arguments,
                   )
                   if info.has_body
-                    && targets(mut solver, state, receiver: subject, target) {
+                    && targets(mut state, receiver: subject, target) {
                     of_contract := contract_arguments(
-                      mut solver,
-                      state,
+                      mut state,
                       implementation,
                       target,
                       instantiation: impl_arguments,
                     )
                     instantiation := of_contract
                       + fresh_in(
-                        mut solver,
+                        solver: mut state.solver,
                         count: info.generics - of_contract.len(),
                       )
                     mut found.push(
@@ -5820,7 +5875,7 @@ fn methods_of(
                           definition: contract_method.method,
                           written_as: contract_method.method,
                         },
-                        solver,
+                        changes: types.changes_since(solver: state.solver, at),
                       },
                     )
                   }
@@ -5828,6 +5883,7 @@ fn methods_of(
                 None => (),
               },
             }
+            types.undo(solver: mut state.solver, to: at)
           },
           None => (),
         }
@@ -5835,7 +5891,7 @@ fn methods_of(
     }
   }
   if found.len() == 0 {
-    return structural_methods(state, subject, name, only)
+    return structural_methods(mut state, subject, name, only)
   }
   found
 }
@@ -5867,8 +5923,7 @@ fn bound_instantiation(
 /// The type arguments an impl gives its contract after `Self`: those written,
 /// then each default.
 fn contract_arguments(
-  mut solver: Solver,
-  state: State,
+  mut state: State,
   implementation: ImplInfo,
   target: Type,
   instantiation: []Type,
@@ -5889,7 +5944,9 @@ fn contract_arguments(
               value := substitute(declared: default, arguments)
               mut arguments.push(value)
             },
-            _ => mut arguments.push(types.fresh(mut solver, integer: false)),
+            _ => mut arguments.push(
+              types.fresh(solver: mut state.solver, integer: false),
+            ),
           }
           index += 1
         }
@@ -5904,7 +5961,7 @@ fn contract_arguments(
 /// The methods every type has with no impl written: `Eq.eq`, `Display.text`
 /// and `Debug.debug`, each stored as its contract's own method (SPEC.md 6.6).
 fn structural_methods(
-  state: State,
+  mut state: State,
   subject: Type,
   name: String,
   only: Id?,
@@ -5919,9 +5976,9 @@ fn structural_methods(
     if only is None || only == Some(method.contract_) {
       match state.world.functions.get(method.method) {
         Some(info) => if info.name == name {
-          mut solver := state.solver
+          at := types.mark(solver: mut state.solver)
           instantiation := [subject]
-            + fresh_in(mut solver, count: info.generics - 1)
+            + fresh_in(solver: mut state.solver, count: info.generics - 1)
           mut found.push(
             MethodChoice {
               info,
@@ -5930,9 +5987,10 @@ fn structural_methods(
                 definition: method.method,
                 written_as: method.method,
               },
-              solver,
+              changes: types.changes_since(solver: state.solver, at),
             },
           )
+          types.undo(solver: mut state.solver, to: at)
         },
         None => (),
       }
@@ -6222,7 +6280,7 @@ fn field_get(
   )
   choices := methods_of(mut state, receiver: receiver.type_, name: "get", only)
   for choice in choices {
-    state.solver = choice.solver
+    types.replay(solver: mut state.solver, changes: choice.changes)
     called := call_function(
       mut state,
       position,
@@ -6261,7 +6319,7 @@ fn method_call(
     mut taken: []MethodChoice = []
     for choice in methods_of(mut state, receiver: receiver.type_, name, only) {
       mut trial := state
-      trial.solver = choice.solver
+      types.replay(solver: mut trial.solver, changes: choice.changes)
       _ := call_function(
         state: mut trial,
         position,
@@ -6279,9 +6337,17 @@ fn method_call(
     if taken.len() > 1 {
       mut plain: []MethodChoice = []
       for choice in taken {
-        if settled(solver: choice.solver, declared: receiver.type_)
+        if settled_with(
+          mut state,
+          changes: choice.changes,
+          declared: receiver.type_,
+        )
           == named(state.core.int)
-          || settled(solver: choice.solver, declared: receiver.type_)
+          || settled_with(
+            mut state,
+            changes: choice.changes,
+            declared: receiver.type_,
+          )
             == named(state.core.real) {
           mut plain.push(choice)
         }
@@ -6292,7 +6358,7 @@ fn method_call(
     }
     if taken.len() == 1 {
       for choice in taken {
-        state.solver = choice.solver
+        types.replay(solver: mut state.solver, changes: choice.changes)
         return call_function(
           mut state,
           position,
@@ -6335,7 +6401,7 @@ fn method_call(
     return refuse(mut state, position, message)
   }
   for choice in choices {
-    state.solver = choice.solver
+    types.replay(solver: mut state.solver, changes: choice.changes)
     if !choice.info.has_self {
       return refuse(
         mut state,
@@ -6522,10 +6588,15 @@ fn display(
     ),
     _ => (),
   }
-  choices := impls_taking(state, method, target: subject, operands: [subject])
+  choices := impls_taking(
+    mut state,
+    method,
+    target: subject,
+    operands: [subject],
+  )
   if choices.len() == 1 {
     for choice in choices {
-      state.solver = choice.solver
+      types.replay(solver: mut state.solver, changes: choice.changes)
       return call_of(
         mut state,
         position,
@@ -6573,7 +6644,7 @@ fn operator_call(
   }
   match top(state, declared: first) {
     TypeGeneric { index } => {
-      for through in bound_contracts(state, index) {
+      for through in bound_contracts(mut state, index) {
         if through.contract_ == method.contract_ {
           match state.world.contracts.get(through.contract_) {
             Some(contract_info) => match state.world.functions.get(
@@ -6651,10 +6722,10 @@ fn operator_call(
     },
     _ => (),
   }
-  choices := impls_taking(state, method, target: first, operands: declared)
+  choices := impls_taking(mut state, method, target: first, operands: declared)
   if choices.len() == 1 {
     for choice in choices {
-      state.solver = choice.solver
+      types.replay(solver: mut state.solver, changes: choice.changes)
       return call_of(
         mut state,
         position,
@@ -6717,7 +6788,11 @@ fn operator_call(
       mut plain := true
       for operand in declared {
         if is_open_literal(state, declared: operand) {
-          found := settled(solver: choice.solver, declared: operand)
+          found := settled_with(
+            mut state,
+            changes: choice.changes,
+            declared: operand,
+          )
           if found != named(state.core.int) && found != named(state.core.real) {
             plain = false
           }
@@ -6729,7 +6804,7 @@ fn operator_call(
     }
     if preferred.len() == 1 {
       for choice in preferred {
-        state.solver = choice.solver
+        types.replay(solver: mut state.solver, changes: choice.changes)
         return call_of(
           mut state,
           position,
@@ -6909,7 +6984,7 @@ fn chosen_by_expected(
   }
   choices := methods_of(mut state, receiver: subject, name, only: contract_)
   for choice in choices {
-    state.solver = choice.solver
+    types.replay(solver: mut state.solver, changes: choice.changes)
     called := call_function(
       mut state,
       position,
@@ -6949,7 +7024,7 @@ fn static_call(
         arguments,
       )
     }
-    state.solver = choice.solver
+    types.replay(solver: mut state.solver, changes: choice.changes)
     return call_function(
       mut state,
       position,
@@ -7387,7 +7462,7 @@ fn element_type(mut state: State, position: usize, iterable: Type) -> Type {
   }
   match subject {
     TypeGeneric { index } => {
-      for through in bound_contracts(state, index) {
+      for through in bound_contracts(mut state, index) {
         if through.contract_ == state.core.iterable
           || through.contract_ == state.core.iterator {
           match through.arguments.get(0) {
@@ -7404,22 +7479,27 @@ fn element_type(mut state: State, position: usize, iterable: Type) -> Type {
   for place in places {
     match state.world.impls.get(place) {
       Some(implementation) => {
-        mut trial := state.solver
+        at := types.mark(solver: mut state.solver)
         instantiation := fresh_in(
-          solver: mut trial,
+          solver: mut state.solver,
           count: implementation.generics,
         )
-        if types.unify(
-          solver: mut trial,
-          world: state.world,
-          core: state.core,
+        known := state.world
+        core_keys := state.core
+        unifying := types.unify(
+          solver: mut state.solver,
+          world: known,
+          core: core_keys,
           left: subject,
           right: substitute(
             declared: implementation.target,
             arguments: instantiation,
           ),
-        ) {
-          state.solver = trial
+        )
+        if !unifying {
+          types.undo(solver: mut state.solver, to: at)
+        } else {
+          types.commit(solver: mut state.solver, at)
           match implementation.arguments.get(0) {
             Some(element) => return substitute(
               declared: element,
@@ -10180,11 +10260,13 @@ fn captured_by_task(mut state: State, position: usize, binding: LocalBinding) {
       message: f"a task's handle can't be captured by another task: `{binding.name}` holds a `Task`",
     )
   }
-  if top(state, declared: binding.type_) is (TypeNamed { .. })
+  captured_type := top(state, declared: binding.type_)
+  allocator_contract := state.core.allocator_close.contract_
+  if captured_type is (TypeNamed { .. })
     && implements(
-      state,
-      declared: top(state, declared: binding.type_),
-      contract_: state.core.allocator_close.contract_,
+      mut state,
+      declared: captured_type,
+      contract_: allocator_contract,
     ) {
     report(
       mut state,
@@ -10653,18 +10735,21 @@ fn allocator_block(
     )
   }
   given := infer(mut state, written: allocator, expected: None)
+  given_type := top(state, declared: given.type_)
+  allocator_contract := state.core.allocator_close.contract_
+  own_heap_contract := state.core.own_heap
   if !implements(
-    state,
-    declared: top(state, declared: given.type_),
-    contract_: state.core.allocator_close.contract_,
+    mut state,
+    declared: given_type,
+    contract_: allocator_contract,
   ) {
     message_ := f"a block runs under an allocator, a value whose type implements `Allocator`, and `{show(state, declared: given.type_)}` doesn't (SPEC.md 10.3)"
     report(mut state, position: allocator.position, message: message_)
   }
   own_heap := implements(
-    state,
-    declared: top(state, declared: given.type_),
-    contract_: state.core.own_heap,
+    mut state,
+    declared: given_type,
+    contract_: own_heap_contract,
   )
   mut read: []Expression = []
   mut binders: []usize = []
@@ -10986,7 +11071,7 @@ fn frozen_block(
 }
 
 /// Whether a value of a type carries the duty to close it (SPEC.md 9.3, 10.3): it holds a `Sender`, or its type implements `Resource` or `Allocator`. A `Reply` and a `Mutex` carry none, nor does what holds a `Sender` only inside one.
-fn has_duty(state: State, declared: Type) -> Bool {
+fn has_duty(mut state: State, declared: Type) -> Bool {
   subject := top(state, declared)
   match subject {
     TypeNamed { key, .. } => {
@@ -11006,26 +11091,27 @@ fn has_duty(state: State, declared: Type) -> Bool {
   ) {
     return true
   }
+  resource_contract := state.core.resource_close.contract_
+  allocator_contract := state.core.allocator_close.contract_
   match subject {
     TypeNamed { .. } => implements(
-      state,
+      mut state,
       declared: subject,
-      contract_: state.core.resource_close.contract_,
+      contract_: resource_contract,
     )
       || implements(
-        state,
+        mut state,
         declared: subject,
-        contract_: state.core.allocator_close.contract_,
+        contract_: allocator_contract,
       ),
     _ => false,
   }
 }
 
 /// Whether a type implements a contract that takes no arguments.
-fn implements(state: State, declared: Type, contract_: Id) -> Bool {
+fn implements(mut state: State, declared: Type, contract_: Id) -> Bool {
   meets(
-    state,
-    solver: state.solver,
+    mut state,
     declared,
     bound: world.ContractBound { contract_, arguments: [] },
     depth: 0,
@@ -11103,7 +11189,7 @@ fn hold_linear(
 ) {
   mut place := locals_before
   for binding in state.locals.drop(locals_before) {
-    duty := has_duty(state, declared: binding.type_)
+    duty := has_duty(mut state, declared: binding.type_)
       && state.task_depth == 0
       && !is_borrowed(state, value)
     reply := is_reply(state, declared: binding.type_)
@@ -11233,7 +11319,7 @@ pub fn hold_parameters(mut state: State) {
           local: place,
         },
       )
-    } else if has_duty(state, declared: binding.type_) {
+    } else if has_duty(mut state, declared: binding.type_) {
       mut state.linear.push(
         Linear {
           binder: binding.binder,
@@ -11319,28 +11405,14 @@ fn lent_inner(mut state: State, actual, expected: Type) -> Type? {
   if !is_owned(state, declared: actual) {
     return None
   }
-  mut whole := state.solver
-  if types.fits(
-    solver: mut whole,
-    world: state.world,
-    core: state.core,
-    actual,
-    expected,
-  ) {
+  if would_fit(mut state, actual, expected) {
     return None
   }
   inner := match top(state, declared: actual) {
     TypeNamed { arguments, .. } => arguments.get(0)?,
     _ => return None,
   }
-  mut trial := state.solver
-  if types.fits(
-    solver: mut trial,
-    world: state.world,
-    core: state.core,
-    actual: inner,
-    expected,
-  ) {
+  if would_fit(mut state, actual: inner, expected) {
     inner
   } else {
     None
@@ -11674,14 +11746,14 @@ fn duties_at_return(
 }
 
 /// The law named `name` of a contract: of the one given, or of a contract some type parameter in scope is bound by (SPEC.md 8.4: a generic law follows from its bounds' laws).
-fn bound_law(state: State, name: String, only: Id?) -> Id? {
+fn bound_law(mut state: State, name: String, only: Id?) -> Id? {
   mut contracts: []Id = []
   match only {
     Some(key) => mut contracts.push(key),
     None => {
       mut index: usize = 0
       for _ in state.generics {
-        for through in bound_contracts(state, index) {
+        for through in bound_contracts(mut state, index) {
           mut contracts.push(through.contract_)
         }
         index += 1
@@ -11825,7 +11897,7 @@ fn law_value(mut state: State, position: usize, stated: Id) -> Typed {
   mut instantiation: []Type = []
   mut index: usize = 0
   for _ in state.generics {
-    for through in bound_contracts(state, index) {
+    for through in bound_contracts(mut state, index) {
       if instantiation.len() == 0 {
         match state.world.contracts.get(through.contract_) {
           Some(contract_info) => if contract_info.laws.any(
@@ -11900,31 +11972,38 @@ law sender_holds_sender(state: State, arguments: []Type)
 law resource_duty_met(state: State, declared: Type)
   requires match top(state, declared) {
     TypeNamed { key, .. } => key != state.core.reply
-      && meets(
+      && implements_unchanged(
         state,
-        solver: state.solver,
         declared: top(state, declared),
-        bound: world.ContractBound {
-          contract_: state.core.resource_close.contract_,
-          arguments: [],
-        },
-        depth: 0,
+        contract_: state.core.resource_close.contract_,
       ),
     _ => false,
   }
-  holds has_duty(state, declared)
+  holds has_duty_unchanged(state, declared)
 
 /// SPEC.md 10.3: a value whose type implements `Allocator` carries the duty to close it, as a `Resource` does.
 law allocator_duty_met(state: State, declared: Type)
   requires match top(state, declared) {
-    TypeNamed { .. } => implements(
+    TypeNamed { .. } => implements_unchanged(
       state,
       declared: top(state, declared),
       contract_: state.core.allocator_close.contract_,
     ),
     _ => false,
   }
-  holds has_duty(state, declared)
+  holds has_duty_unchanged(state, declared)
+
+/// `implements`, for a law: on a state no one sees changed.
+fn implements_unchanged(state: State, declared: Type, contract_: Id) -> Bool {
+  mut seen := state
+  implements(state: mut seen, declared, contract_)
+}
+
+/// `has_duty`, for a law: on a state no one sees changed.
+fn has_duty_unchanged(state: State, declared: Type) -> Bool {
+  mut seen := state
+  has_duty(state: mut seen, declared)
+}
 
 /// SPEC.md 9.16 `no_sender_in_messages`: a `send` whose message's type holds a `Sender` is refused; a `Reply` holds none.
 law no_sender_in_messages(
@@ -12006,7 +12085,7 @@ fn loop_duty(
   }
   mut place := locals_before
   for binding in state.locals.drop(locals_before) {
-    if has_duty(state, declared: binding.type_) {
+    if has_duty(mut state, declared: binding.type_) {
       mut state.linear.push(
         Linear {
           binder: binding.binder,
@@ -12274,11 +12353,21 @@ fn spawns(written: WrittenExpression) -> Bool {
 /// Reports a capability made where none may be (SPEC.md 6.9): a literal of a
 /// type that implements a capability, outside the methods of a capability's
 /// own type; and a list or a tuple that holds one.
+fn any_capability(mut state: State, members: []Type) -> Bool {
+  for declared in members {
+    if is_capability(mut state, declared) {
+      return true
+    }
+  }
+  false
+}
+
 fn refuse_made_capability(mut state: State, typed: Typed, position: usize) {
   match typed.expression.form {
     ListLiteral { .. } => match top(state, declared: typed.type_) {
-      TypeNamed { arguments, .. } => if arguments.any(
-        argument -> is_capability(state, declared: argument),
+      TypeNamed { arguments, .. } => if any_capability(
+        mut state,
+        members: arguments,
       ) {
         report(
           mut state,
@@ -12289,8 +12378,9 @@ fn refuse_made_capability(mut state: State, typed: Typed, position: usize) {
       _ => (),
     },
     Tuple { .. } => match top(state, declared: typed.type_) {
-      TypeTuple { elements } => if elements.any(
-        element -> is_capability(state, declared: element),
+      TypeTuple { elements } => if any_capability(
+        mut state,
+        members: elements,
       ) {
         report(
           mut state,
@@ -12321,11 +12411,14 @@ fn refuse_literal_of_capability(mut state: State, named: Id, position: usize) {
     Some(member) => member.sum,
     None => named,
   }
-  if !is_capability(state, declared: TypeNamed { key: owner, arguments: [] }) {
+  if !is_capability(
+    mut state,
+    declared: TypeNamed { key: owner, arguments: [] },
+  ) {
     return
   }
   inside := match state.self_type {
-    Some(own) => is_capability(state, declared: own),
+    Some(own) => is_capability(mut state, declared: own),
     None => false,
   }
   given_by_std := state.module_scope.path.package == "std"

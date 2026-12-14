@@ -57,26 +57,283 @@ use elaborate.builtin_keys.{CoreKeys, integer_type}
 use elaborate.value_arguments.{left_out, is_left_out}
 
 /// What unification has found: the type of each variable that has one, and
-/// which variables stand for an integer literal's type.
+/// which variables stand for an integer literal's type. Every change goes
+/// through `logged` while a mark is open, so `undo` can take it back.
 pub type Solver = {
   pub bindings: []Type?,
   pub integer: []Bool,
   pub decimal: []Bool,
   pub cyclic: Bool,
+  /// The old value of each change made since the oldest open mark.
+  log: []SolverChange,
+  /// The marks not yet undone or committed.
+  open: usize,
 }
 
+/// One change to a solver: in the log, the value it replaced; in a replay,
+/// the value it gave.
+pub type SolverChange =
+  | BindingChange { index: usize, value: Type? }
+  | IntegerChange { index: usize, value: Bool }
+  | DecimalChange { index: usize, value: Bool }
+  | CyclicChange { value: Bool }
+  | VariableAdded { integer: Bool, decimal: Bool }
+
 pub fn empty_solver() -> Solver {
-  Solver { bindings: [], integer: [], decimal: [], cyclic: false }
+  Solver {
+    bindings: [],
+    integer: [],
+    decimal: [],
+    cyclic: false,
+    log: [],
+    open: 0,
+  }
+}
+
+/// Opens a trial: the changes from here on can be taken back with `undo` or
+/// kept with `commit`. Gives the log's length.
+pub fn mark(mut solver: Solver) -> usize {
+  solver.open += 1
+  solver.log.len()
+}
+
+/// Takes back every change made since `to`, and closes that mark.
+pub fn undo(mut solver: Solver, to: usize) {
+  while solver.log.len() > to {
+    change := mut solver.log.pop() or break
+    match change {
+      BindingChange { index, value } => {
+        solver.bindings[index] = value
+        ()
+      },
+      IntegerChange { index, value } => {
+        solver.integer[index] = value
+        ()
+      },
+      DecimalChange { index, value } => {
+        solver.decimal[index] = value
+        ()
+      },
+      CyclicChange { value } => {
+        solver.cyclic = value
+      },
+      VariableAdded { .. } => {
+        _ := mut solver.bindings.pop()
+        _ := mut solver.integer.pop()
+        _ := mut solver.decimal.pop()
+      },
+    }
+  }
+  close_mark(mut solver)
+}
+
+/// Keeps the changes made since `at`, and closes that mark.
+pub fn commit(mut solver: Solver, at: usize) {
+  close_mark(mut solver)
+}
+
+fn close_mark(mut solver: Solver) {
+  if solver.open > 0 {
+    solver.open -= 1
+  }
+  if solver.open == 0 && solver.log.len() > 0 {
+    solver.log = []
+  }
+}
+
+/// The changes made since `at`, each with the value it gave: what `replay`
+/// makes again on the solver as it was at the mark.
+pub fn changes_since(solver: Solver, at: usize) -> []SolverChange {
+  added := solver.log.slice(from: at, to: solver.log.len()).filter(
+    change -> change is VariableAdded { .. },
+  )
+  mut next_variable := solver.bindings.len() - added.len()
+  mut made: []SolverChange = []
+  for change in solver.log.slice(from: at, to: solver.log.len()) {
+    mut made.push(match change {
+      BindingChange { index, .. } => BindingChange {
+        index,
+        value: solver.bindings.get(index) or None,
+      },
+      IntegerChange { index, .. } => IntegerChange {
+        index,
+        value: solver.integer.get(index) or false,
+      },
+      DecimalChange { index, .. } => DecimalChange {
+        index,
+        value: solver.decimal.get(index) or false,
+      },
+      CyclicChange { .. } => CyclicChange { value: solver.cyclic },
+      VariableAdded { .. } => {
+        variable := next_variable
+        next_variable += 1
+        VariableAdded {
+          integer: solver.integer.get(variable) or false,
+          decimal: solver.decimal.get(variable) or false,
+        }
+      },
+    })
+  }
+  made
+}
+
+/// Makes again the changes `changes_since` gave, on the solver as it was at
+/// that mark.
+pub fn replay(mut solver: Solver, changes: []SolverChange) {
+  for change in changes {
+    match change {
+      BindingChange { index, value } => set_binding(mut solver, index, value),
+      IntegerChange { index, value } => set_integer(mut solver, index, value),
+      DecimalChange { index, value } => set_decimal(mut solver, index, value),
+      CyclicChange { value } => set_cyclic(mut solver, value),
+      VariableAdded { integer, decimal } => {
+        _ := added_variable(mut solver, integer, decimal)
+      },
+    }
+  }
+}
+
+fn logged(mut solver: Solver, change: SolverChange) {
+  if solver.open > 0 {
+    mut solver.log.push(change)
+  }
+}
+
+fn set_binding(mut solver: Solver, index: usize, value: Type?) {
+  replaced := solver.bindings.get(index) or None
+  logged(mut solver, change: BindingChange { index, value: replaced })
+  solver.bindings[index] = value
+  ()
+}
+
+fn set_integer(mut solver: Solver, index: usize, value: Bool) {
+  replaced := solver.integer.get(index) or false
+  logged(mut solver, change: IntegerChange { index, value: replaced })
+  solver.integer[index] = value
+  ()
+}
+
+fn set_decimal(mut solver: Solver, index: usize, value: Bool) {
+  replaced := solver.decimal.get(index) or false
+  logged(mut solver, change: DecimalChange { index, value: replaced })
+  solver.decimal[index] = value
+  ()
+}
+
+/// Records whether a variable was found inside the type it would be bound to.
+pub fn set_cyclic(mut solver: Solver, value: Bool) {
+  replaced := solver.cyclic
+  logged(mut solver, change: CyclicChange { value: replaced })
+  solver.cyclic = value
+}
+
+fn added_variable(mut solver: Solver, integer, decimal: Bool) -> Type {
+  index := solver.bindings.len()
+  logged(mut solver, change: VariableAdded { integer, decimal })
+  mut solver.bindings.push(None)
+  mut solver.integer.push(integer)
+  mut solver.decimal.push(decimal)
+  TypeVariable { index }
+}
+
+/// The solver after a variable is made, bound and found cyclic, then taken
+/// back: what `undo_restores` compares.
+fn undone_after(
+  solver: Solver,
+  core: CoreKeys,
+  index: usize,
+  bound: Type,
+  integer: Bool,
+) -> Solver {
+  mut changed := solver
+  at := mark(solver: mut changed)
+  _ := fresh(solver: mut changed, integer)
+  _ := bind(solver: mut changed, core, index, bound)
+  set_cyclic(solver: mut changed, value: true)
+  undo(solver: mut changed, to: at)
+  changed
+}
+
+/// The solver after the same changes, kept, with a mark (`marked`) or none.
+fn changed_after(
+  solver: Solver,
+  core: CoreKeys,
+  index: usize,
+  bound: Type,
+  integer, marked: Bool,
+) -> Solver {
+  mut changed := solver
+  at := mark(solver: mut changed)
+  _ := fresh(solver: mut changed, integer)
+  _ := bind(solver: mut changed, core, index, bound)
+  set_cyclic(solver: mut changed, value: true)
+  if marked {
+    commit(solver: mut changed, at)
+  } else {
+    undo(solver: mut changed, to: at)
+    _ := fresh(solver: mut changed, integer)
+    _ := bind(solver: mut changed, core, index, bound)
+    set_cyclic(solver: mut changed, value: true)
+  }
+  changed
+}
+
+/// Undoing to a mark gives back the solver seen at the mark.
+law undo_restores(
+  solver: Solver,
+  core: CoreKeys,
+  index: usize,
+  bound: Type,
+  integer: Bool,
+)
+  holds undone_after(solver, core, index, bound, integer) == solver
+
+/// Committing keeps what the changes made, as making them with no mark does.
+law commit_keeps(
+  solver: Solver,
+  core: CoreKeys,
+  index: usize,
+  bound: Type,
+  integer: Bool,
+)
+  requires solver.open == 0
+  holds changed_after(solver, core, index, bound, integer, marked: true)
+    == changed_after(solver, core, index, bound, integer, marked: false)
+
+/// Replaying the changes since a mark, after undoing them, gives the solver
+/// they made.
+law replay_remakes(
+  solver: Solver,
+  core: CoreKeys,
+  index: usize,
+  bound: Type,
+  integer: Bool,
+)
+  holds replayed_after(solver, core, index, bound, integer).bindings
+    == changed_after(solver, core, index, bound, integer, marked: true).bindings
+
+fn replayed_after(
+  solver: Solver,
+  core: CoreKeys,
+  index: usize,
+  bound: Type,
+  integer: Bool,
+) -> Solver {
+  mut changed := solver
+  at := mark(solver: mut changed)
+  _ := fresh(solver: mut changed, integer)
+  _ := bind(solver: mut changed, core, index, bound)
+  set_cyclic(solver: mut changed, value: true)
+  made := changes_since(solver: changed, at)
+  undo(solver: mut changed, to: at)
+  replay(solver: mut changed, changes: made)
+  changed
 }
 
 /// A new type variable for a decimal literal's type: it can only become a
 /// float type or `Real`.
 pub fn fresh_decimal(mut _solver: Solver) -> Type {
-  index := _solver.bindings.len()
-  mut _solver.bindings.push(None)
-  mut _solver.integer.push(false)
-  mut _solver.decimal.push(true)
-  TypeVariable { index }
+  added_variable(solver: mut _solver, integer: false, decimal: true)
 }
 
 /// The type both types fit, when one fits the other or both are members of
@@ -93,23 +350,26 @@ pub fn joined(
   if is_never(solver, world, core, declared: right) {
     return left
   }
-  mut trial := solver
-  if fits(solver: mut trial, world, core, actual: right, expected: left) {
-    solver = trial
+  mut at := mark(mut solver)
+  if fits(mut solver, world, core, actual: right, expected: left) {
+    commit(mut solver, at)
     return left
   }
-  trial = solver
-  if fits(solver: mut trial, world, core, actual: left, expected: right) {
-    solver = trial
+  undo(mut solver, to: at)
+  at = mark(mut solver)
+  if fits(mut solver, world, core, actual: left, expected: right) {
+    commit(mut solver, at)
     return right
   }
+  undo(mut solver, to: at)
   wide := as_sum(world, declared: head(solver, world, declared: left))
-  trial = solver
-  if fits(solver: mut trial, world, core, actual: left, expected: wide)
-    && fits(solver: mut trial, world, core, actual: right, expected: wide) {
-    solver = trial
+  at = mark(mut solver)
+  if fits(mut solver, world, core, actual: left, expected: wide)
+    && fits(mut solver, world, core, actual: right, expected: wide) {
+    commit(mut solver, at)
     return wide
   }
+  undo(mut solver, to: at)
   None
 }
 
@@ -259,18 +519,16 @@ fn bind(mut solver: Solver, core: CoreKeys, index: usize, bound: Type) -> Bool {
           return false
         }
         if is_integer {
-          solver.integer[other] = true
-          ()
+          set_integer(mut solver, index: other, value: true)
         }
         if is_decimal {
-          solver.decimal[other] = true
-          ()
+          set_decimal(mut solver, index: other, value: true)
         }
       }
     },
     _ => {
       if occurs(solver, index, declared: bound) {
-        solver.cyclic = true
+        set_cyclic(mut solver, value: true)
         return false
       }
       if is_integer || is_decimal {
@@ -293,7 +551,7 @@ fn bind(mut solver: Solver, core: CoreKeys, index: usize, bound: Type) -> Bool {
     },
   }
   if index >= 0 && index < solver.bindings.len() {
-    solver.bindings[index] = Some(bound)
+    set_binding(mut solver, index, value: bound)
     true
   } else {
     false
@@ -651,12 +909,13 @@ fn fits_a_member(
   members: []Type,
 ) -> Bool {
   for member in members {
-    mut trial := solver
-    wanted := head(solver: trial, world, declared: member)
-    if fits_plain(solver: mut trial, world, core, given, wanted) {
-      solver = trial
+    at := mark(mut solver)
+    wanted := head(solver, world, declared: member)
+    if fits_plain(mut solver, world, core, given, wanted) {
+      commit(mut solver, at)
       return true
     }
+    undo(mut solver, to: at)
   }
   false
 }
@@ -816,15 +1075,15 @@ pub fn implements(
   for place in world.impls_of.get(wanted) or [] {
     match world.impls.get(place) {
       Some(implementation) => {
-        mut trial := solver
+        mut at := mark(mut solver)
         mut instantiation: []Type = []
         mut count: usize = 0
         while count < implementation.generics {
-          mut instantiation.push(fresh(solver: mut trial, integer: false))
+          mut instantiation.push(fresh(mut solver, integer: false))
           count += 1
         }
         if unify(
-          solver: mut trial,
+          mut solver,
           world,
           core,
           left: given,
@@ -834,7 +1093,7 @@ pub fn implements(
           ),
         )
           && same_arguments(
-            solver: mut trial,
+            mut solver,
             world,
             core,
             given: implementation.arguments,
@@ -842,24 +1101,25 @@ pub fn implements(
             wanted: wanted_arguments,
           )
           && instance_allowed(
-            solver: trial,
+            solver,
             world,
             core,
             bounds: implementation.bounds,
             arguments: instantiation,
           ) {
-          solver = trial
+          commit(mut solver, at)
           return true
         }
-        mut wide := solver
+        undo(mut solver, to: at)
+        at = mark(mut solver)
         mut wide_instantiation: []Type = []
         count = 0
         while count < implementation.generics {
-          mut wide_instantiation.push(fresh(solver: mut wide, integer: false))
+          mut wide_instantiation.push(fresh(mut solver, integer: false))
           count += 1
         }
         if unify(
-          solver: mut wide,
+          mut solver,
           world,
           core,
           left: as_sum(world, declared: given),
@@ -869,7 +1129,7 @@ pub fn implements(
           ),
         )
           && same_arguments(
-            solver: mut wide,
+            mut solver,
             world,
             core,
             given: implementation.arguments,
@@ -877,15 +1137,16 @@ pub fn implements(
             wanted: wanted_arguments,
           )
           && instance_allowed(
-            solver: wide,
+            solver,
             world,
             core,
             bounds: implementation.bounds,
             arguments: wide_instantiation,
           ) {
-          solver = wide
+          commit(mut solver, at)
           return true
         }
+        undo(mut solver, to: at)
       },
       None => (),
     }
@@ -896,11 +1157,7 @@ pub fn implements(
 /// A new type variable. An `integer` one can only become a machine integer
 /// type.
 pub fn fresh(mut solver: Solver, integer: Bool) -> Type {
-  index := solver.bindings.len()
-  mut solver.bindings.push(None)
-  mut solver.integer.push(integer)
-  mut solver.decimal.push(false)
-  TypeVariable { index }
+  added_variable(mut solver, integer, decimal: false)
 }
 
 /// Whether the type arguments an impl gives its contract are those wanted, as
