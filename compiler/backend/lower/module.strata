@@ -2292,7 +2292,7 @@ fn held_words(l: Lowering, type_: Expression, depth: usize) -> usize where it <=
   match type_.form {
     Global { key } => match l.held.get(depth) {
       Some(table) => match table.get(key) {
-        Some(words) => if words <= inline_limit() {
+        Some(words) => if words <= record_limit() {
           return words
         },
         None => {},
@@ -2367,7 +2367,7 @@ fn held_words(l: Lowering, type_: Expression, depth: usize) -> usize where it <=
   }
   words := slot_words(pack_slots(kinds))
   if fields.len() == 0
-    || words > inline_limit()
+    || words > record_limit()
     || counted_held(l, type_, depth) > counted_limit() {
     return 0
   }
@@ -2600,9 +2600,14 @@ fn boxes_aggregate(mut l: Lowering, release: String) -> Bool {
   true
 }
 
-/// The most words a record held in place takes; a larger record is a block.
+/// The most words an `[n]T` held in place takes.
 fn inline_limit() -> usize {
   8
+}
+
+/// The most words a record held in place takes, as the platform's calls pass in registers; a larger record is a block.
+fn record_limit() -> usize where it <= inline_limit() {
+  4
 }
 
 /// How many elements a `[n]T` holds in place, one word each (SPEC.md 12.6): `n` when `T` is one plain word (`plain_element`), `n` is from 2 to `inline_limit`, and no generic type, tuple, function or sum of the program holds the array (`boxed`); 0 for any other type, whose values are records in blocks.

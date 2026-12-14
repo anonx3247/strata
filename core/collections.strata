@@ -136,7 +136,7 @@ let TAPER_ROOM: s64 = 256
 fn tapered_room(
   count: s64 where it >= TAPER_ROOM,
   total: s64 where it >= 0 && it <= 4611686018427387903,
-  width: s64 where 1 <= it <= 128,
+  width: s64 where 1 <= it <= 512,
 ) -> s64 where it >= total {
   mut room := count
   while room < total
