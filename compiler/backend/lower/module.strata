@@ -3042,7 +3042,7 @@ fn with_word_at(
   emit(b: mut f.builder, gives: Aggregate { words }, operation: Assemble(parts))
 }
 
-/// The code of core's `fixed_load`, `fixed_store`, `fixed_of` and `filled_array` for an array whose elements are held in place (`inline_array_length`): what the routine gives, or nothing for any other function or array.
+/// The code of core's `fixed_load`, `fixed_store`, `fixed_of`, `filled_array` and `length_of` (its `n`) for an array whose elements are held in place (`inline_array_length`): what the routine gives, or nothing for any other function or array.
 fn lower_inline_array_function(
   mut l: Lowering,
   mut f: Frame,
@@ -3054,7 +3054,13 @@ fn lower_inline_array_function(
     return None
   }
   name := name_of(index: l.index, key)
-  if !["fixed_load", "fixed_store", "fixed_of", "filled_array"].contains(name) {
+  if ![
+    "fixed_load",
+    "fixed_store",
+    "fixed_of",
+    "filled_array",
+    "length_of",
+  ].contains(name) {
     return None
   }
   first := interface.parameters.get(0)?
@@ -3072,6 +3078,9 @@ fn lower_inline_array_function(
   words := inline_array_length(l, type_: array_type)
   if words == 0 {
     return None
+  }
+  if name == "length_of" {
+    return constant(b: mut f.builder, value: words)
   }
   if name == "fixed_load" {
     return word_at(mut f, aggregate: 0, words, position: 1)
