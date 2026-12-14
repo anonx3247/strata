@@ -2823,10 +2823,9 @@ fn eval_call(
     }
   }
   mut asking: []String = []
-  all_plain := signature.parameters.all(parameter -> parameter.mode != Mutable)
+  mut changed_inside: Dict[usize, Int] = Dict {}
   match signature.body {
-    Some(body) => if all_plain
-      && !is_primitive(body)
+    Some(body) => if !is_primitive(body)
       && frame.depth < 2
       && layout.body is Some
       && ends_plainly(mut walk, key: name, mut asking) {
@@ -2874,10 +2873,38 @@ fn eval_call(
       for fact in inside.facts {
         mut frame.facts.push(fact)
       }
+      if inside.returned.len() == 0 {
+        mut at: usize = 0
+        for parameter in signature.parameters {
+          if parameter.mode == Mutable && at < layout.parameters.len() {
+            match (inside.env.get(layout.parameters[at]), parameter.id) {
+              (Some(after), Some(id)) => {
+                mut given: usize = 0
+                for argument in arguments {
+                  if argument.parameter == id {
+                    mut changed_inside.insert(key: given, value: after)
+                  }
+                  given += 1
+                }
+              },
+              _ => (),
+            }
+          }
+          at += 1
+        }
+      }
     },
     None => (),
   }
-  havoc_arguments(mut walk, mut frame, target, arguments, node, by_contract)
+  havoc_arguments(
+    mut walk,
+    mut frame,
+    target,
+    arguments,
+    node,
+    by_contract,
+    known: changed_inside,
+  )
   place = 0
   for parameter in signature.parameters {
     if parameter.mode == Mutable && place < layout.parameters.len() {
@@ -3068,7 +3095,7 @@ fn root_of_argument(arguments: []Argument, place: usize) -> Int? {
   }
 }
 
-/// Gives each local passed to a `mut` parameter a value nothing is known of. With `by_contract` the callee has no body to read (an extern, a `?primitive`).
+/// Gives each place passed to a `mut` parameter its value after the call: the one `known` holds at the argument's position (the callee's body run), else a value nothing is known of. With `by_contract` the callee has no body to read (an extern, a `?primitive`). A field of a local is written alone: the local's other fields keep their values.
 fn havoc_arguments(
   mut walk: Walk,
   mut frame: Frame,
@@ -3076,33 +3103,161 @@ fn havoc_arguments(
   arguments: []Argument,
   node: usize?,
   by_contract: Bool,
+  known: Dict[usize, Int] = Dict {},
 ) {
-  mut place := 0
+  mut place: usize = 0
   for argument in arguments {
     if takes_mutably(walk, target, parameter: argument.parameter) {
-      match root_local(argument.value) {
-        Some(binder) => match frame.env.get(binder) {
-          Some(current) => {
-            sort := sort_at(walk, term: current)
-            after := fresh(
-              mut walk,
-              frame,
-              node,
-              role: if by_contract {
-                f"result of {place}"
-              } else {
-                f"after {place}"
-              },
-              sort,
-            )
-            mut frame.env.insert(key: binder, value: after)
+      role := if by_contract {
+        f"result of {place}"
+      } else {
+        f"after {place}"
+      }
+      written := match known.get(place) {
+        Some(after) => written_part(
+          mut walk,
+          mut frame,
+          place: argument.value,
+          value: after,
+          node,
+          role,
+        ),
+        None => false,
+      }
+      if !written
+        && !written_part(
+          mut walk,
+          mut frame,
+          place: argument.value,
+          value: None,
+          node,
+          role,
+        ) {
+        match root_local(argument.value) {
+          Some(binder) => match frame.env.get(binder) {
+            Some(current) => {
+              sort := sort_at(walk, term: current)
+              after := fresh(mut walk, frame, node, role, sort)
+              mut frame.env.insert(key: binder, value: after)
+            },
+            None => (),
           },
           None => (),
-        },
-        None => (),
+        }
       }
     }
     place += 1
+  }
+}
+
+/// Writes `value` (else a fresh unknown) to a place that is a local or a field of a field of a local, the rest of the local kept; whether the place was of that form and the value of its sort.
+fn written_part(
+  mut walk: Walk,
+  mut frame: Frame,
+  place: Expression,
+  value: Int?,
+  node: usize?,
+  role: String,
+) -> Bool {
+  match place.form {
+    Local { binder } => match frame.env.get(binder.to_int()) {
+      Some(current) => {
+        sort := sort_at(walk, term: current)
+        given := value or fresh(mut walk, frame, node, role, sort)
+        if sort_at(walk, term: given) != sort {
+          return false
+        }
+        mut frame.env.insert(key: binder.to_int(), value: given)
+        true
+      },
+      None => false,
+    },
+    FieldAccess { record, field } => {
+      whole := current_of(mut walk, frame, place: record) or { return false }
+      datatype := datatype_at(walk, term: whole) or { return false }
+      declaration := datatype_named(
+        terms: walk.logic.terms,
+        name: datatype,
+      ) or { return false }
+      if declaration.constructors.len() != 1 {
+        return false
+      }
+      constructor := declaration.constructors[0]
+      if constructor.name != whole_constructor() {
+        return false
+      }
+      name := f"{field.id}"
+      declared := constructor.fields.find(part -> part.name == name) or {
+        return false
+      }
+      given := value or fresh(mut walk, frame, node, role, sort: declared.sort)
+      if sort_at(walk, term: given) != declared.sort {
+        return false
+      }
+      mut parts: []Int = []
+      for part in constructor.fields {
+        if part.name == name {
+          mut parts.push(given)
+        } else {
+          read := apply(
+            terms: mut walk.logic.terms,
+            operator: smt_terms.FieldOf {
+              datatype,
+              constructor: constructor.name,
+              field: part.name,
+            },
+            arguments: [whole],
+          ) except { return false }
+          mut parts.push(read)
+        }
+      }
+      rebuilt := apply(
+        terms: mut walk.logic.terms,
+        operator: smt_terms.Construct {
+          datatype,
+          constructor: constructor.name,
+        },
+        arguments: parts,
+      ) except { return false }
+      written_part(
+        mut walk,
+        mut frame,
+        place: record,
+        value: rebuilt,
+        node,
+        role,
+      )
+    },
+    _ => false,
+  }
+}
+
+/// The current term of a place that is a local or a field of a field of a local.
+fn current_of(mut walk: Walk, frame: Frame, place: Expression) -> Int? {
+  match place.form {
+    Local { binder } => frame.env.get(binder.to_int()),
+    FieldAccess { record, field } => {
+      whole := current_of(mut walk, frame, place: record)?
+      datatype := datatype_at(walk, term: whole)?
+      declaration := datatype_named(terms: walk.logic.terms, name: datatype)?
+      constructor := declaration.constructors.first()?
+      if declaration.constructors.len() != 1
+        || constructor.name != whole_constructor() {
+        return None
+      }
+      name := f"{field.id}"
+      _ := constructor.fields.find(part -> part.name == name)?
+      apply(
+        terms: mut walk.logic.terms,
+        operator: smt_terms.FieldOf {
+          datatype,
+          constructor: constructor.name,
+          field: name,
+        },
+        arguments: [whole],
+      ) except None
+    },
+    _ => None,
   }
 }
 
