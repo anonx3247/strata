@@ -856,7 +856,7 @@ law sugar_pairs(form: Sugar, n: Node)
   holds build(form, read(form, n)) == n
 ```
 
-`stored_round_trip` follows from `sugar_choice` by induction over the tree. Text back to the same text does not hold and isn't wanted: layout, a written constructor the types decide, a written type inference gives, and a hand-written handler-shaped `match` are all printed in their one canonical form.
+`sugar_choice` follows from `stored_round_trip`: the node read back at the same place is the node printed (the user, 2026-12-14: no elaboration of one node in its scope). Text back to the same text does not hold and isn't wanted: layout, a written constructor the types decide, a written type inference gives, and a hand-written handler-shaped `match` are all printed in their one canonical form.
 
 ## 3. The tree
 
