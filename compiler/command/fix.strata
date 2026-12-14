@@ -51,10 +51,7 @@ pub fn command(
       dependencies: around.packages,
       cap disk,
     ) except problem {
-      return report_problems(
-        problems: [Unplaced { message: problem }],
-        cap console,
-      )
+      return report_problems(problems: [Unplaced { message: problem }], cap console)
     }
     for one in taken {
       console.print(one.text())

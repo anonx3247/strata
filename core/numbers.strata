@@ -69,13 +69,7 @@ pub contract Hash: Eq {
 pub type FixedWidth = Signed[_] | Unsigned[_] | usize
 
 /// The machine numbers: each machine integer and each float (SPEC.md 12). As a bound, one of them (`T: MachineScalar`, SPEC.md 6.7).
-pub type MachineScalar = Signed[_]
-  | Unsigned[_]
-  | usize
-  | f16
-  | bf16
-  | f32
-  | f64
+pub type MachineScalar = Signed[_] | Unsigned[_] | usize | f16 | bf16 | f32 | f64
 
 /// Every number: the machine numbers, `Int` and `Real`. As a bound, one of them.
 pub type Scalar = MachineScalar | Int | Real
@@ -198,8 +192,7 @@ impl Int {
 impl Add for Real {
   fn add(self, other: Real) -> Real {
     ratio(
-      numerator: self.numerator * other.denominator
-        + other.numerator * self.denominator,
+      numerator: self.numerator * other.denominator + other.numerator * self.denominator,
       denominator: self.denominator * other.denominator,
     )
   }
@@ -208,8 +201,7 @@ impl Add for Real {
 impl Sub for Real {
   fn sub(self, other: Real) -> Real {
     ratio(
-      numerator: self.numerator * other.denominator -
-        other.numerator * self.denominator,
+      numerator: self.numerator * other.denominator - other.numerator * self.denominator,
       denominator: self.denominator * other.denominator,
     )
   }
@@ -590,53 +582,42 @@ impl[m: u8, n: u8] Conversion[Signed[m], Signed[n]] for Signed[n] where m <= n {
 }
 
 /// A `Signed` value in a narrower type: `OutOfRange` when it does not fit.
-impl[m: u8, n: u8] Conversion[Signed[m], Signed[n] ! OutOfRange] for Signed[
-  n,
-] where m > n {
+impl[m: u8, n: u8] Conversion[Signed[m], Signed[n] ! OutOfRange] for Signed[n] where m > n {
   fn convert(_value: Signed[m]) -> Signed[n] ! OutOfRange {
     ?primitive
   }
 }
 
 /// A `Unsigned` value in a type at least as wide: every value fits.
-impl[m: u8, n: u8] Conversion[Unsigned[m], Unsigned[n]] for Unsigned[n] where m
-  <= n {
+impl[m: u8, n: u8] Conversion[Unsigned[m], Unsigned[n]] for Unsigned[n] where m <= n {
   fn convert(_value: Unsigned[m]) -> Unsigned[n] {
     ?primitive
   }
 }
 
 /// A `Unsigned` value in a narrower type: `OutOfRange` when it does not fit.
-impl[m: u8, n: u8] Conversion[
-  Unsigned[m],
-  Unsigned[n] ! OutOfRange,
-] for Unsigned[n] where m > n {
+impl[m: u8, n: u8] Conversion[Unsigned[m], Unsigned[n] ! OutOfRange] for Unsigned[n] where m > n {
   fn convert(_value: Unsigned[m]) -> Unsigned[n] ! OutOfRange {
     ?primitive
   }
 }
 
 /// An unsigned value in a wider signed type: every value fits.
-impl[m: u8, n: u8] Conversion[Unsigned[m], Signed[n]] for Signed[n] where m
-  < n {
+impl[m: u8, n: u8] Conversion[Unsigned[m], Signed[n]] for Signed[n] where m < n {
   fn convert(_value: Unsigned[m]) -> Signed[n] {
     ?primitive
   }
 }
 
 /// An unsigned value in a signed type no wider: `OutOfRange` when it does not fit.
-impl[m: u8, n: u8] Conversion[Unsigned[m], Signed[n] ! OutOfRange] for Signed[
-  n,
-] where m >= n {
+impl[m: u8, n: u8] Conversion[Unsigned[m], Signed[n] ! OutOfRange] for Signed[n] where m >= n {
   fn convert(_value: Unsigned[m]) -> Signed[n] ! OutOfRange {
     ?primitive
   }
 }
 
 /// A signed value in an unsigned type: `OutOfRange` for a negative value or one that does not fit.
-impl[m: u8, n: u8] Conversion[Signed[m], Unsigned[n] ! OutOfRange] for Unsigned[
-  n,
-] {
+impl[m: u8, n: u8] Conversion[Signed[m], Unsigned[n] ! OutOfRange] for Unsigned[n] {
   fn convert(_value: Signed[m]) -> Unsigned[n] ! OutOfRange {
     ?primitive
   }
@@ -664,8 +645,7 @@ impl[n: u8] Conversion[usize, Unsigned[n]] for Unsigned[n] where n >= 64 {
 }
 
 /// A `usize` in an unsigned type of fewer than 64 bits: `OutOfRange` when it does not fit.
-impl[n: u8] Conversion[usize, Unsigned[n] ! OutOfRange] for Unsigned[n] where n
-  < 64 {
+impl[n: u8] Conversion[usize, Unsigned[n] ! OutOfRange] for Unsigned[n] where n < 64 {
   fn convert(_value: usize) -> Unsigned[n] ! OutOfRange {
     ?primitive
   }
@@ -982,8 +962,7 @@ pub contract MachineInteger: Integer + Eq {
   }
   /// The value nearest an integer.
   fn saturated(_value: Int) -> Self
-    ensures it.to_int()
-      == _value.max(Self.minimum().to_int()).min(Self.maximum().to_int()) {
+    ensures it.to_int() == _value.max(Self.minimum().to_int()).min(Self.maximum().to_int()) {
     Self.exact(_value.max(Self.minimum().to_int()).min(Self.maximum().to_int()))
   }
   /// `+` that gives the nearest value when the sum is out of range.
@@ -1058,9 +1037,7 @@ law saturated_keeps[T: MachineInteger](a: T)
 /// A saturating sum is the exact sum, held to the type's range.
 law saturating_add_is_nearest[T: MachineInteger](a, b: T)
   holds a.saturating_add(b).to_int()
-    == (a.to_int() + b.to_int()).max(T.minimum().to_int()).min(
-      T.maximum().to_int(),
-    )
+    == (a.to_int() + b.to_int()).max(T.minimum().to_int()).min(T.maximum().to_int())
 
 /// A checked sum is the exact sum when the type holds it, and `None` otherwise.
 law checked_add_is_exact[T: MachineInteger](a, b: T)
@@ -1161,7 +1138,9 @@ law euclidean(a: Int, b: Int where it != 0)
 pub fn gcd(_a, _b: Int) -> Natural {
   mut left := _a.abs()
   mut right := _b.abs()
-  while right != 0 {
+  while right != 0
+    invariant left >= 0 && right >= 0
+    decreases right {
     rest := left % right
     left = right
     right = rest
@@ -1195,15 +1174,9 @@ impl Pow[Int, Real] for Real {
   fn pow(self, other: Int) -> Real
     requires other >= 0 || self.numerator != 0 {
     if other >= 0 {
-      Real {
-        numerator: self.numerator ** other,
-        denominator: self.denominator ** other,
-      }
+      Real { numerator: self.numerator ** other, denominator: self.denominator ** other }
     } else {
-      ratio(
-        numerator: self.denominator ** -other,
-        denominator: self.numerator ** -other,
-      )
+      ratio(numerator: self.denominator ** -other, denominator: self.numerator ** -other)
     }
   }
 }
@@ -1214,11 +1187,15 @@ impl Display for Real {
     mut twos := 0
     mut fives := 0
     mut rest := self.denominator
-    while rest % 2 == 0 {
+    while rest % 2 == 0
+      invariant rest > 0
+      decreases rest {
       rest /= 2
       twos += 1
     }
-    while rest % 5 == 0 {
+    while rest % 5 == 0
+      invariant rest > 0
+      decreases rest {
       rest /= 5
       fives += 1
     }
@@ -1237,8 +1214,10 @@ impl Display for Real {
       return f"{sign}{shifted}.0"
     }
     mut fraction := f"{shifted % unit}"
-    while fraction.byte_len().to_int() < places {
+    mut missing := places - fraction.byte_len().to_int()
+    while missing > 0 {
       fraction = "0" + fraction
+      missing -= 1
     }
     f"{sign}{shifted / unit}.{fraction}"
   }
@@ -1255,8 +1234,7 @@ law real_in_lowest_terms(a: Real)
 
 /// `ratio` gives the quotient of its arguments.
 law ratio_is_the_quotient(numerator: Int, denominator: NonZero)
-  holds ratio(numerator, denominator)
-    * ratio(numerator: denominator, denominator: 1)
+  holds ratio(numerator, denominator) * ratio(numerator: denominator, denominator: 1)
     == ratio(numerator, denominator: 1)
 
 law real_add_commutes(a, b: Real)
@@ -1357,10 +1335,7 @@ pub contract Float {
   /// The greatest value: `(2 ** precision - 1) * 2 ** (greatest_exponent - precision + 1)`.
   fn largest() -> Self {
     value_of(
-      scaled_double(
-        2 ** Self.precision() - 1,
-        Self.greatest_exponent() - Self.precision() + 1,
-      ),
+      scaled_double(2 ** Self.precision() - 1, Self.greatest_exponent() - Self.precision() + 1),
     )
   }
   /// The value nearest a rational, ties to the even one; `OutOfRange` for a rational that rounds past `largest()`.
@@ -1486,11 +1461,7 @@ fn scaled_quotient(size, denominator, exponent: Int) -> ScaledQuotient {
   } else {
     denominator * 2 ** exponent
   }
-  ScaledQuotient {
-    whole: top / divisor,
-    twice_rest: 2 * (top % divisor),
-    divisor,
-  }
+  ScaledQuotient { whole: top / divisor, twice_rest: 2 * (top % divisor), divisor }
 }
 
 /// `10 ** _power` as a rational, for a power of either sign.
@@ -1510,10 +1481,12 @@ fn float_text[T: Float](_value: T) -> String {
     return f"{shortest}"
   }
   mut power := 0
-  while size >= tenth_power(power + 1) {
+  while power < 400 && size >= tenth_power(power + 1)
+    decreases 400 - power {
     power += 1
   }
-  while size < tenth_power(power) {
+  while power > -400 && size < tenth_power(power)
+    decreases power + 400 {
     power -= 1
   }
   mantissa := f"{shortest * tenth_power(-power)}"
@@ -1556,31 +1529,19 @@ fn fitting[T: MachineInteger](_value: Int) -> T ! OutOfRange {
 }
 
 fn float_add[T: Float](_left, _right: T) -> T {
-  word_of(_left)
-    |> double_add(word_of(_right))
-    |> finite_in(T.format())
-    |> value_of
+  word_of(_left) |> double_add(word_of(_right)) |> finite_in(T.format()) |> value_of
 }
 
 fn float_sub[T: Float](_left, _right: T) -> T {
-  word_of(_left)
-    |> double_sub(word_of(_right))
-    |> finite_in(T.format())
-    |> value_of
+  word_of(_left) |> double_sub(word_of(_right)) |> finite_in(T.format()) |> value_of
 }
 
 fn float_mul[T: Float](_left, _right: T) -> T {
-  word_of(_left)
-    |> double_mul(word_of(_right))
-    |> finite_in(T.format())
-    |> value_of
+  word_of(_left) |> double_mul(word_of(_right)) |> finite_in(T.format()) |> value_of
 }
 
 fn float_div[T: Float](_left, _right: T) -> T {
-  word_of(_left)
-    |> double_div(word_of(_right))
-    |> finite_in(T.format())
-    |> value_of
+  word_of(_left) |> double_div(word_of(_right)) |> finite_in(T.format()) |> value_of
 }
 
 /// A float to the power of an integer, by squaring: each product rounded to the type; a negative power is 1 divided by the positive one.
@@ -1640,7 +1601,9 @@ fn scaled_double(_mantissa, _exponent: Int) -> s64 {
   }
   mut size := _mantissa.abs()
   mut exponent := _exponent
-  while size < 2 ** 52 {
+  while size < 2 ** 52
+    invariant size > 0
+    decreases 2 ** 52 - size {
     size *= 2
     exponent -= 1
   }
@@ -2666,9 +2629,7 @@ fn both_small(left, right: s64) -> Bool {
 }
 
 /// The integer of a word that is in the range of a small one.
-fn small_int(
-  _value: s64 where it >= -4611686018427387904 && it < 4611686018427387904,
-) -> Int {
+fn small_int(_value: s64 where it >= -4611686018427387904 && it < 4611686018427387904) -> Int {
   value_of(_value * 2 + 1)
 }
 
@@ -2687,22 +2648,13 @@ pub fn int_add(left, right: Int) -> Int {
 /// The sum of two signed magnitudes.
 fn signed_sum(a, b: SignedLimbs) -> Int {
   if a.negative == b.negative {
-    return signed_int(
-      negative: a.negative,
-      limbs: add_magnitudes(left: a.limbs, right: b.limbs),
-    )
+    return signed_int(negative: a.negative, limbs: add_magnitudes(left: a.limbs, right: b.limbs))
   }
   order := compare_magnitudes(left: a.limbs, right: b.limbs)
   if order >= 0 {
-    signed_int(
-      negative: a.negative,
-      limbs: subtract_magnitudes(left: a.limbs, right: b.limbs),
-    )
+    signed_int(negative: a.negative, limbs: subtract_magnitudes(left: a.limbs, right: b.limbs))
   } else {
-    signed_int(
-      negative: b.negative,
-      limbs: subtract_magnitudes(left: b.limbs, right: a.limbs),
-    )
+    signed_int(negative: b.negative, limbs: subtract_magnitudes(left: b.limbs, right: a.limbs))
   }
 }
 
@@ -2714,10 +2666,7 @@ pub fn int_subtract(left, right: Int) -> Int {
     return int_of((given >> 1) - (other >> 1))
   }
   b := int_limbs(right)
-  signed_sum(
-    a: int_limbs(left),
-    b: SignedLimbs { negative: !b.negative, limbs: b.limbs },
-  )
+  signed_sum(a: int_limbs(left), b: SignedLimbs { negative: !b.negative, limbs: b.limbs })
 }
 
 /// `left * right`.
@@ -2749,14 +2698,8 @@ fn euclidean_parts(left, right: Int) -> (Int, Int) {
   (whole, rest) := divide_magnitudes(left: a.limbs, right: b.limbs)
   if a.negative && rest.len() > 0 {
     (
-      signed_int(
-        negative: !b.negative,
-        limbs: add_magnitudes(left: whole, right: [1]),
-      ),
-      signed_int(
-        negative: false,
-        limbs: subtract_magnitudes(left: b.limbs, right: rest),
-      ),
+      signed_int(negative: !b.negative, limbs: add_magnitudes(left: whole, right: [1])),
+      signed_int(negative: false, limbs: subtract_magnitudes(left: b.limbs, right: rest)),
     )
   } else {
     (
@@ -3032,10 +2975,7 @@ pub fn int_shift_left(_value, count: Int) -> Int {
     }
   }
   given := int_limbs(_value)
-  signed_int(
-    negative: given.negative,
-    limbs: shifted_left(given.limbs, places: limb_bits(places)),
-  )
+  signed_int(negative: given.negative, limbs: shifted_left(given.limbs, places: limb_bits(places)))
 }
 
 /// `value / 2^count` rounded down, as a shift of a negative number in two's complement is; a count of 0 or below gives the value.
@@ -3208,7 +3148,11 @@ pub fn int_decimal_groups(_value: Int) -> SignedLimbs {
   form := int_limbs(_value)
   mut left := form.limbs
   mut groups: []u64 = []
-  while left.len() > 0 {
+  passes := form.limbs.len().to_int() * 3 + 1
+  mut passed := 0
+  while passed < passes && left.len() > 0
+    decreases passes - passed {
+    passed += 1
     (quotient, rest) := divide_by_half_limb(left, divisor: 1000000000)
     mut groups.push(rest)
     left = quotient

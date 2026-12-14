@@ -39,12 +39,7 @@ pub fn proven_checks(
   mut definitions: []CachedDefinition = []
   mut entries: Dict[String, []CachedVerdict] = Dict {}
   for package in files {
-    cache := read_run_cache(
-      folder: package.folder,
-      prover: prover_version(),
-      packages,
-      cap disk,
-    )
+    cache := read_run_cache(folder: package.folder, prover: prover_version(), packages, cap disk)
     for kept in cache.definitions {
       mut definitions.push(kept)
     }
@@ -72,11 +67,7 @@ pub fn proven_checks(
     if !stands {
       continue
     }
-    for check in checks_left_out(
-      definition: kept.definition,
-      found,
-      checks_invariants,
-    ) {
+    for check in checks_left_out(definition: kept.definition, found, checks_invariants) {
       mut left_out.insert(check)
     }
   }
@@ -91,10 +82,7 @@ pub fn checks_left_out(
 ) -> []String {
   mut left_out: []String = []
   if !checks_invariants
-    && found.any(
-      entry -> (entry.what == 4 || entry.what == 5)
-        && entry.kind != CachedProven,
-    ) {
+    && found.any(entry -> (entry.what == 4 || entry.what == 5) && entry.kind != CachedProven) {
     return left_out
   }
   mut ensured := 0
@@ -231,12 +219,7 @@ pub fn standing_verdicts_in(
 ) -> []CachedVerdict {
   mut standing: []CachedVerdict = []
   for package in files {
-    cache := read_run_cache(
-      folder: package.folder,
-      prover: prover_version(),
-      packages,
-      cap disk,
-    )
+    cache := read_run_cache(folder: package.folder, prover: prover_version(), packages, cap disk)
     for kept in cache.definitions {
       placed := walk.places.get(kept.definition) or continue
       if code_hash_of(mut walk, placed) != kept.code_hash {
@@ -252,8 +235,7 @@ pub fn standing_verdicts_in(
         continue
       }
       for entry in cache.verdicts {
-        if entry.definition == kept.definition
-          && entry.code_hash == kept.code_hash {
+        if entry.definition == kept.definition && entry.code_hash == kept.code_hash {
           mut standing.push(entry)
         }
       }

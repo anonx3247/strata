@@ -5,14 +5,7 @@ use std.fs.Files
 use std.process.{Process, Finished}
 use std.io.IoError
 use backend.build_tests_llvm
-use command.line.{
-  Options,
-  LoadedProgram,
-  load,
-  failed,
-  report_problems,
-  home_path,
-}
+use command.line.{Options, LoadedProgram, load, failed, report_problems, home_path}
 use backend.llvm.link.program_path
 use command.edit.json_text
 use storage.files.{task_stack, linked_libraries}
@@ -34,10 +27,7 @@ fn run_tests_llvm(
   }
   output := options.output or { options.folder + "/.strata/tests" }
   runtime := options.runtime or {
-    process.variable("STRATA_RUNTIME") or home_path(
-      name: "runtime/runtime.c",
-      cap process,
-    )
+    process.variable("STRATA_RUNTIME") or home_path(name: "runtime/runtime.c", cap process)
   }
   settings := match disk.read(options.folder + "/strata.toml") {
     Ok(found) => found,
@@ -56,10 +46,9 @@ fn run_tests_llvm(
     cap disk,
     cap process,
   ) except messages { return report_problems(problems: messages, cap console) }
-  seeds := drawn_seeds(
-    given: options.values.get("--seed"),
-    cap process,
-  ) except problem { return failed(messages: [problem], cap console) }
+  seeds := drawn_seeds(given: options.values.get("--seed"), cap process) except problem {
+    return failed(messages: [problem], cap console)
+  }
   mut passed := 0
   mut failures := 0
   mut skipped := 0
@@ -188,11 +177,7 @@ fn run_test(
   match seed {
     Some(number) => process.run(
       program: "/usr/bin/env",
-      arguments: [
-        "STRATA_DETERMINISTIC_SCHEDULE=" + number.text(),
-        program,
-        position.text(),
-      ],
+      arguments: ["STRATA_DETERMINISTIC_SCHEDULE=" + number.text(), program, position.text()],
       input: "",
     ),
     None => process.run(program, arguments: [position.text()], input: ""),
@@ -254,9 +239,7 @@ fn say_test(
     return
   }
   if verdict == "failed" && seeded != "" {
-    mut lines.push(
-      "the seed is " + seeded + ": `--seed " + seeded + "` replays this order",
-    )
+    mut lines.push("the seed is " + seeded + ": `--seed " + seeded + "` replays this order")
   }
   title := match description.get(0) {
     Some(line) => name + ": " + line,
@@ -276,11 +259,7 @@ fn say_test(
 }
 
 /// The counts of a run.
-fn say_summary(
-  options: Options,
-  passed, failures, skipped: Int,
-  cap console: Console,
-) {
+fn say_summary(options: Options, passed, failures, skipped: Int, cap console: Console) {
   if options.flags.contains("--json") {
     console.print(
       "{\"passed\": "

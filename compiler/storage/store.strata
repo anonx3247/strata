@@ -10,22 +10,14 @@ use storage.files.{SourceModule, package_name}
 
 /// A package as its folder holds it: its name, its folder and each module's
 /// text.
-pub type PackageFiles = {
-  pub name: String,
-  pub folder: String,
-  pub texts: []SourceModule,
-}
+pub type PackageFiles = { pub name: String, pub folder: String, pub texts: []SourceModule }
 
 /// A file to write: its place and its text.
 pub type FileText = { pub file: String, pub text: String }
 
 /// The package in `folder`: named `name`, or else by its strata.toml. An
 /// edit that stopped half-way is finished or undone first.
-pub fn read_files(
-  folder: String,
-  name: String?,
-  cap disk: Files,
-) -> PackageFiles ! String {
+pub fn read_files(folder: String, name: String?, cap disk: Files) -> PackageFiles ! String {
   package := name_of(folder, name, cap disk)!
   settle_journal(folder, cap disk)!
   mut files := PackageFiles { name: package, folder, texts: [] }
@@ -34,11 +26,7 @@ pub fn read_files(
 }
 
 /// The paths of the modules of the package in `folder`, its files listed and not read.
-pub fn module_paths(
-  folder: String,
-  name: String?,
-  cap disk: Files,
-) -> []ModulePath ! String {
+pub fn module_paths(folder: String, name: String?, cap disk: Files) -> []ModulePath ! String {
   package := name_of(folder, name, cap disk)!
   mut files := PackageFiles { name: package, folder, texts: [] }
   read_folder(folder, inside: [], depth: 16, texts: false, mut files, cap disk)!
@@ -61,18 +49,14 @@ fn read_folder(
   mut files: PackageFiles,
   cap disk: Files,
 ) -> () ! String {
-  names := disk.list(folder) except problem {
-    return folder + ": " + problem.message
-  }
+  names := disk.list(folder) except problem { return folder + ": " + problem.message }
   for name in names {
     file := folder + "/" + name
     if name.starts_with(".") {
       continue
     }
     if disk.is_folder(file) {
-      if inside.len() == 0
-        && name == "c_bindings"
-        && holds_c_bindings(folder, cap disk) {
+      if inside.len() == 0 && name == "c_bindings" && holds_c_bindings(folder, cap disk) {
         continue
       }
       if names.contains(name + ".strata") {
@@ -91,21 +75,14 @@ fn read_folder(
     } else if name.ends_with(".strata") {
       path := numbered_path(
         package: files.name,
-        path: module_path(
-          inside,
-          stem: name.slice(from: 0, to: name.byte_len() - 7),
-        ),
+        path: module_path(inside, stem: name.slice(from: 0, to: name.byte_len() - 7)),
       )
       if !texts {
-        mut files.texts.push(
-          SourceModule { path, folder: inside, file, text: "" },
-        )
+        mut files.texts.push(SourceModule { path, folder: inside, file, text: "" })
         continue
       }
       match disk.read(file) {
-        Ok(text) => mut files.texts.push(
-          SourceModule { path, folder: inside, file, text },
-        ),
+        Ok(text) => mut files.texts.push(SourceModule { path, folder: inside, file, text }),
         Err(problem) => return file + ": " + problem.message,
       }
     }
@@ -125,11 +102,7 @@ fn module_path(inside: []String, stem: String) -> []String {
 }
 
 /// The name of the package in `folder`: `name`, or else its strata.toml's.
-pub fn name_of(
-  folder: String,
-  name: String?,
-  cap disk: Files,
-) -> String ! String {
+pub fn name_of(folder: String, name: String?, cap disk: Files) -> String ! String {
   match name {
     Some(given) => return Ok(given),
     None => (),
@@ -146,11 +119,7 @@ pub fn name_of(
 /// The file of a module of the package in `folder`: `NAME.strata`, or
 /// `module.strata` in the folder of its name when there is one, and for the
 /// package's root module.
-pub fn module_file(
-  folder: String,
-  path: ModulePath,
-  cap disk: Files,
-) -> String {
+pub fn module_file(folder: String, path: ModulePath, cap disk: Files) -> String {
   own := folder + "/" + join(parts: path.path, separator: "/")
   if path.path.len() == 0 {
     folder + "/module.strata"
@@ -237,10 +206,7 @@ pub fn write_steps(
   }
   // the journal is whole or absent: written beside its place, then renamed
   journal := journal_file(folder)
-  match disk.write(
-    path: journal + ".new",
-    text: join(parts: lines, separator: "\n") + "\n",
-  ) {
+  match disk.write(path: journal + ".new", text: join(parts: lines, separator: "\n") + "\n") {
     Ok(_) => (),
     Err(problem) => {
       discard(files, cap disk)
@@ -293,11 +259,7 @@ pub fn settle_journal(folder: String, cap disk: Files) -> () ! String {
 /// The renames and removals a journal lists, then the journal's removal.
 /// Each is done once, by whoever gets to it: a step another process did
 /// first, the writer or a reader, is no error.
-fn finish_journal(
-  folder: String,
-  mut steps: Steps,
-  cap disk: Files,
-) -> () ! String {
+fn finish_journal(folder: String, mut steps: Steps, cap disk: Files) -> () ! String {
   journal := journal_file(folder)
   if !disk.exists(journal) {
     return ()
@@ -364,31 +326,19 @@ fn lock_file(_folder: String) -> String {
 /// Takes the lock of the package in `folder` (SPEC.md 14.3): one `edit`
 /// runs at a time, a second waits. The lock of a process that is gone is
 /// removed. Waiting ends as an error after ten minutes.
-pub fn lock_package(
-  folder: String,
-  cap disk: Files,
-  cap process: Process,
-) -> Lock ! String {
+pub fn lock_package(folder: String, cap disk: Files, cap process: Process) -> Lock ! String {
   match disk.make_folder(folder + "/.strata") {
     Ok(_) => (),
     Err(problem) => return folder + "/.strata: " + problem.message,
   }
-  owner := match process.run(
-    program: "/bin/sh",
-    arguments: ["-c", "echo $PPID"],
-    input: "",
-  ) {
+  owner := match process.run(program: "/bin/sh", arguments: ["-c", "echo $PPID"], input: "") {
     Ok(finished) => first_line(finished.output),
     Err(problem) => return "the lock: " + problem.message,
   }
   file := lock_file(folder)
   mut waited := 0
   while waited < 6000 {
-    match process.run(
-      program: "/bin/ln",
-      arguments: ["-s", owner, file],
-      input: "",
-    ) {
+    match process.run(program: "/bin/ln", arguments: ["-s", owner, file], input: "") {
       Ok(finished) => if finished.code == 0 {
         return Lock { file, owner }
       },
@@ -405,10 +355,7 @@ pub fn lock_package(
       waited += 1
     }
   }
-  file
-    + ": another edit holds the package's lock (process "
-    + holder_of(file, cap process)
-    + ")"
+  file + ": another edit holds the package's lock (process " + holder_of(file, cap process) + ")"
 }
 
 /// Gives a lock back.
@@ -420,11 +367,7 @@ pub fn unlock_package(lock: Lock, cap disk: Files, cap process: Process) {
 
 /// The process a lock names, or `""` when no lock is there.
 fn holder_of(file: String, cap process: Process) -> String {
-  match process.run(
-    program: "/usr/bin/readlink",
-    arguments: [file],
-    input: "",
-  ) {
+  match process.run(program: "/usr/bin/readlink", arguments: [file], input: "") {
     Ok(finished) => if finished.code == 0 {
       first_line(finished.output)
     } else {

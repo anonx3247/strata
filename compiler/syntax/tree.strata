@@ -38,9 +38,7 @@ type ModulePath = { pub package: String, pub path: []String, pub number: u64 }
 
 /// The path of a module of a package, with its number.
 pub fn numbered_path(package: String, path: []String) -> ModulePath
-  ensures it.package == package
-    && it.path == path
-    && it.number == path_number(package, path) {
+  ensures it.package == package && it.path == path && it.number == path_number(package, path) {
   ModulePath { package, path, number: path_number(package, path) }
 }
 
@@ -51,9 +49,7 @@ pub fn path_number(package: String, path: []String) -> u64 {
 
 impl Eq for ModulePath {
   fn eq(self, other: ModulePath) -> Bool {
-    self.number == other.number
-      && self.package == other.package
-      && self.path == other.path
+    self.number == other.number && self.package == other.package && self.path == other.path
   }
 }
 
@@ -111,10 +107,7 @@ pub let DEFERRED_MODULE: u32 = 4294967294
 pub let STRUCTURAL_MODULE: u32 = 4294967293
 
 /// The modules of a build, each at its number (SPEC.md 3.1): the `main` module of the command's package 0 (the empty path when there is none), then the others by package and path, then any a command adds later.
-pub type Modules = {
-  pub paths: []ModulePath,
-  pub numbers: Dict[ModulePath, u32],
-}
+pub type Modules = { pub paths: []ModulePath, pub numbers: Dict[ModulePath, u32] }
 
 /// The numbers of these modules: `main` 0, when it is one of them and `main_package` is its package, the others after it in the order of their package and path.
 pub fn numbered_modules(paths: []ModulePath, main_package: String) -> Modules {
@@ -232,11 +225,7 @@ type DefinitionForm =
     pub methods: []Definition,
   }
   // `integration_`: an `integration test`, whose capability parameters are the real ones
-  | Test {
-    pub integration_: Bool,
-    pub parameters: []Parameter,
-    pub body: Expression,
-  }
+  | Test { pub integration_: Bool, pub parameters: []Parameter, pub body: Expression }
   | Conflict { pub ours: Definition, pub theirs: Definition }
   | Constant { pub type_: Expression, pub value: Expression }
   | Law {
@@ -284,12 +273,7 @@ pub fn put_type(mut writer: TreeWriter, type_: Expression?) {
   match type_ {
     None => put_number(mut writer, value: 0),
     Some(held) => {
-      mut whole := TreeWriter {
-        ...writer,
-        out: [],
-        types: Dict {},
-        by_place: false,
-      }
+      mut whole := TreeWriter { ...writer, out: [], types: Dict {}, by_place: false }
       held.encode(writer: mut whole)
       match writer.types.get(whole.out) {
         Some(place) => {
@@ -350,11 +334,7 @@ type ExpressionForm =
   | FieldAccess { pub record: Expression, pub field: Id }
   | TupleElement { pub tuple: Expression, pub index: usize }
   | Block { pub statements: []Statement, pub result: Expression }
-  | If {
-    pub condition: Expression,
-    pub then: Expression,
-    pub otherwise: Expression,
-  }
+  | If { pub condition: Expression, pub then: Expression, pub otherwise: Expression }
   | Match { pub subject: Expression, pub name: Pattern?, pub arms: []Arm }
   | Return { pub value: Expression }
   | Break { pub loops: usize }
@@ -375,16 +355,8 @@ type ExpressionForm =
   | Await { pub tasks: Expression }
   | Select { pub arms: []SelectArm }
   | Race { pub arms: []RaceArm }
-  | Allocated {
-    pub allocator: Expression,
-    pub inputs: []Expression,
-    pub body: Expression,
-  }
-  | Frozen {
-    pub inputs: []Expression,
-    pub bindings: []Pattern,
-    pub body: Expression,
-  }
+  | Allocated { pub allocator: Expression, pub inputs: []Expression, pub body: Expression }
+  | Frozen { pub inputs: []Expression, pub bindings: []Pattern, pub body: Expression }
   // `move e`: an `Owned` value given away (SPEC.md 10.7, to try)
   | Move { pub value: Expression }
   | It
@@ -522,11 +494,7 @@ pub derive TreeEncode, TreeDecode for
 type FieldPattern = { pub field: Id, pub pattern: Pattern }
 
 pub derive TreeEncode, TreeDecode for
-type CalcStep = {
-  pub relation: Id,
-  pub value: Expression,
-  pub proof: Expression?,
-}
+type CalcStep = { pub relation: Id, pub value: Expression, pub proof: Expression? }
 
 pub derive TreeEncode, TreeDecode for
 type Procedure =
@@ -550,11 +518,7 @@ pub derive TreeEncode, TreeDecode for
 type ArmGenerator = { pub pattern: Pattern, pub iterable: Expression }
 
 pub derive TreeEncode, TreeDecode for
-type SelectArm = {
-  pub operation: Expression,
-  pub binding: Pattern?,
-  pub body: Expression,
-}
+type SelectArm = { pub operation: Expression, pub binding: Pattern?, pub body: Expression }
 
 pub derive TreeEncode, TreeDecode for
 type RaceArm = {
@@ -565,12 +529,7 @@ type RaceArm = {
 }
 
 pub derive TreeEncode, TreeDecode for
-type Field = {
-  pub id: Id,
-  pub public: Bool,
-  pub type_: Expression,
-  pub default: Expression?,
-}
+type Field = { pub id: Id, pub public: Bool, pub type_: Expression, pub default: Expression? }
 
 pub derive TreeEncode, TreeDecode for
 type Variance =

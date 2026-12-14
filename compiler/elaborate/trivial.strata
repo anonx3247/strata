@@ -120,9 +120,7 @@ fn parts(world: World, literal: Expression) -> ([]Expression)? {
 /// Whether every field of the record a literal builds is public: a public function is then no more than the literal.
 fn callers_can_write(world: World, literal: Expression) -> Bool {
   match literal.form {
-    Construct { named, .. } => fields_of(world, named).all(
-      field -> field.public,
-    ),
+    Construct { named, .. } => fields_of(world, named).all(field -> field.public),
     _ => true,
   }
 }
@@ -157,10 +155,7 @@ pub fn literal_text(world: World, literal: Expression) -> String {
         _ => name + "(…)",
       }
     },
-    RecordLiteral { fields, .. } => record_text(
-      world,
-      fields: [field.field for field in fields],
-    ),
+    RecordLiteral { fields, .. } => record_text(world, fields: [field.field for field in fields]),
     _ => "the literal",
   }
 }

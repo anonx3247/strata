@@ -74,8 +74,7 @@ fn reaching_nothing(packages: []Package, trusting: Bool) -> []Id {
   while changed {
     changed = false
     for reach in reaches {
-      if !impure.contains(reach.key)
-        && reach.calls.any(called -> impure.contains(called)) {
+      if !impure.contains(reach.key) && reach.calls.any(called -> impure.contains(called)) {
         mut impure.push(reach.key)
         changed = true
       }
@@ -98,8 +97,7 @@ pub fn ref_writers(_packages: []Package, mutate: Id) -> []Id {
   while changed {
     changed = false
     for reach in reaches {
-      if !writers.contains(reach.key)
-        && reach.calls.any(called -> writers.contains(called)) {
+      if !writers.contains(reach.key) && reach.calls.any(called -> writers.contains(called)) {
         mut writers.push(reach.key)
         changed = true
       }
@@ -125,9 +123,7 @@ pub fn waiting_functions(_packages: []Package) -> Set[Id] {
     for module in package.modules {
       for definition in module.module.definitions {
         match definition.form {
-          Extern { .. } => if waits_on_a_task(
-            module.module.names.get(definition.id) or "",
-          ) {
+          Extern { .. } => if waits_on_a_task(module.module.names.get(definition.id) or "") {
             mut waiting.insert(definition.id)
           },
           _ => (),
@@ -152,8 +148,7 @@ pub fn waiting_functions(_packages: []Package) -> Set[Id] {
   while changed {
     changed = false
     for reach in reaches {
-      if !waiting.contains(reach.key)
-        && reach.calls.any(called -> waiting.contains(called)) {
+      if !waiting.contains(reach.key) && reach.calls.any(called -> waiting.contains(called)) {
         mut waiting.insert(reach.key)
         changed = true
       }
@@ -232,9 +227,7 @@ fn reach_of(
     match node {
       DefinitionNode(inner) => match inner.form {
         Function { parameters, body, .. } => {
-          mut impure := parameters.any(
-            parameter -> parameter.mode == Capability,
-          )
+          mut impure := parameters.any(parameter -> parameter.mode == Capability)
           mut calls: []Id = []
           match body {
             Some(expression) => {
@@ -342,8 +335,7 @@ fn known_reaches(_packages: []Package, trusting: Bool) -> ([]Reach, []Id) {
 /// or races.
 pub fn impure_by_itself(packages: []Package, key: Id) -> Bool {
   known := known_reaches(packages, trusting: false)
-  known.1.contains(key)
-    || known.0.any(reach -> reach.key == key && reach.impure)
+  known.1.contains(key) || known.0.any(reach -> reach.key == key && reach.impure)
 }
 
 /// A function and every function it reaches through its calls.
@@ -376,8 +368,7 @@ law pure_is_pure(packages: []Package, shown, reached: Id)
 /// Whether a function leaves the program by itself: as `impure_by_itself`, but the runtime's declarations for memory, integers and texts stay inside.
 pub fn leaves_the_program(packages: []Package, key: Id) -> Bool {
   known := known_reaches(packages, trusting: true)
-  known.1.contains(key)
-    || known.0.any(reach -> reach.key == key && reach.impure)
+  known.1.contains(key) || known.0.any(reach -> reach.key == key && reach.impure)
 }
 
 /// SPEC.md 11.4 `fuzz_only_pure`: a function `verify` runs reaches nothing that leaves the program, by its calls, by the functions it names as values, or by the methods a bound or a contract value may stand for.

@@ -66,11 +66,7 @@ type Move = { from: usize, count: usize, to: usize }
 type Rewritten = { module: Module, calls: usize }
 
 /// A definition with the calls written as the literal, the number of calls, and the steps of each round, in order.
-type RewrittenDefinition = {
-  definition: Definition,
-  calls: usize,
-  rounds: [][]Step,
-}
+type RewrittenDefinition = { definition: Definition, calls: usize, rounds: [][]Step }
 
 /// Takes out each function of `functions` from the package in `folder`, writes its calls as its literal, and writes the modules changed.
 pub fn fix(
@@ -85,9 +81,7 @@ pub fn fix(
     Some(first) => first.path.package,
     None => return Ok([]),
   }
-  read := written_package(
-    SourcePackage { name: package_name, modules: texts },
-  ) except reports {
+  read := written_package(SourcePackage { name: package_name, modules: texts }) except reports {
     return Err(
       match reports.get(0) {
         Some(report) => report.text(),
@@ -132,9 +126,7 @@ pub fn fix(
       }
     }
     modules = next
-    mut taken.push(
-      TakenOut { file: file_of(texts, path: home), name: name_, calls },
-    )
+    mut taken.push(TakenOut { file: file_of(texts, path: home), name: name_, calls })
   }
   program := dependencies + [Package { name: package_name, modules }]
   for member in modules {
@@ -142,11 +134,7 @@ pub fn fix(
       file := file_of(texts, path: member.path)
       disk.write(
         path: file,
-        text: print_module(
-          module: member,
-          program,
-          settings: default_settings(),
-        ),
+        text: print_module(module: member, program, settings: default_settings()),
       ) except { return file + ": cannot be written" }
     }
   }
@@ -194,13 +182,7 @@ fn builder_of(key: Id, definition: Definition) -> Builder? {
           _ => return None,
         }
       }
-      Builder {
-        key,
-        literal,
-        binders,
-        order,
-        generic: type_parameters.len() > 0,
-      }
+      Builder { key, literal, binders, order, generic: type_parameters.len() > 0 }
     },
     _ => None,
   }
@@ -240,11 +222,7 @@ fn parts(literal: Expression) -> ([]Expression)? {
 }
 
 /// A module with each call of the builder written as its literal, the builder taken out of its own module, its import taken out, and the type its literal names imported where a call was written.
-fn without_builder(
-  member: PackageModule,
-  made: Builder,
-  program: []Package,
-) -> Rewritten {
+fn without_builder(member: PackageModule, made: Builder, program: []Package) -> Rewritten {
   mut module := member.module
   mut definitions: []Definition = []
   mut calls: usize = 0
@@ -257,17 +235,9 @@ fn without_builder(
     for steps in result.rounds {
       module = Module {
         ...module,
-        local_names: moved_keys(
-          table: module.local_names,
-          definition: definition.id,
-          steps,
-        ),
+        local_names: moved_keys(table: module.local_names, definition: definition.id, steps),
         docs: moved_keys(table: module.docs, definition: definition.id, steps),
-        comments: moved_keys(
-          table: module.comments,
-          definition: definition.id,
-          steps,
-        ),
+        comments: moved_keys(table: module.comments, definition: definition.id, steps),
       }
     }
     mut definitions.push(result.definition)
@@ -284,10 +254,7 @@ fn without_builder(
           module,
           path: member.path,
           key: named,
-          home: path_of(
-            modules: modules_of(program),
-            module_id: named.module_id,
-          ),
+          home: path_of(modules: modules_of(program), module_id: named.module_id),
           name: name_in(program, key: named),
         )
       },
@@ -415,28 +382,18 @@ fn replaced_in(node: Node, call, replacement: Expression) -> Node {
   if is_same(node, call) {
     return ExpressionNode(replacement)
   }
-  map_children(
-    node,
-    change: child -> replaced_in(node: child, call, replacement),
-  )
+  map_children(node, change: child -> replaced_in(node: child, call, replacement))
 }
 
 /// The steps of a round whose calls end at the indices `ends`, in order.
-fn steps_of(
-  call, replacement: Expression,
-  made: Builder,
-  ends: []usize,
-) -> []Step {
+fn steps_of(call, replacement: Expression, made: Builder, ends: []usize) -> []Step {
   arguments := match call.form {
     Call { arguments, .. } => arguments,
     _ => [],
   }
   mut counts: Dict[Id, usize] = Dict {}
   for argument in arguments {
-    mut counts.insert(
-      key: argument.parameter,
-      value: size(ExpressionNode(argument.value)),
-    )
+    mut counts.insert(key: argument.parameter, value: size(ExpressionNode(argument.value)))
   }
   mut moves: []Move = []
   mut from: usize = 0
@@ -487,9 +444,7 @@ fn renumbered(node: Node, steps: []Step) -> Node {
       Local { binder } => ExpressionNode(
         Expression {
           type_: expression.type_,
-          form: Local {
-            binder: node_index(moved(binder, steps) or binder.to_int()),
-          },
+          form: Local { binder: node_index(moved(binder, steps) or binder.to_int()) },
         },
       ),
       Call { target, arguments } => match target {
@@ -498,9 +453,7 @@ fn renumbered(node: Node, steps: []Step) -> Node {
             type_: expression.type_,
             form: Call {
               target: Bound {
-                type_parameter: node_index(
-                  moved(type_parameter, steps) or type_parameter.to_int(),
-                ),
+                type_parameter: node_index(moved(type_parameter, steps) or type_parameter.to_int()),
                 method,
               },
               arguments,
@@ -516,11 +469,7 @@ fn renumbered(node: Node, steps: []Step) -> Node {
 }
 
 /// A table by node with the nodes of one definition moved as a round's steps say; an entry of a node taken out is dropped.
-fn moved_keys[T](
-  table: Dict[NodeKey, T],
-  definition: Id,
-  steps: []Step,
-) -> Dict[NodeKey, T] {
+fn moved_keys[T](table: Dict[NodeKey, T], definition: Id, steps: []Step) -> Dict[NodeKey, T] {
   mut kept: Dict[NodeKey, T] = Dict {}
   for key in table.keys() {
     value := table.get(key) or continue
@@ -528,10 +477,7 @@ fn moved_keys[T](
       mut kept.insert(key, value)
     } else {
       match moved(key.node, steps) {
-        Some(index) => mut kept.insert(
-          key: NodeKey { definition, node: node_index(index) },
-          value,
-        ),
+        Some(index) => mut kept.insert(key: NodeKey { definition, node: node_index(index) }, value),
         None => (),
       }
     }
@@ -577,12 +523,7 @@ fn name_in(program: []Package, key: Id) -> String {
 }
 
 /// Whether a module can write a key: its own, core's, imported by name, or of a module it imports.
-fn names_key(
-  module: Module,
-  path: ModulePath,
-  key: Id,
-  home: ModulePath,
-) -> Bool {
+fn names_key(module: Module, path: ModulePath, key: Id, home: ModulePath) -> Bool {
   if home == path || home.package == "core" {
     return true
   }
@@ -610,13 +551,7 @@ fn names_key(
 }
 
 /// A module that can write the key: it imports the key by name, or its module whole where the module has a name of its own spelled the same.
-fn with_name(
-  module: Module,
-  path: ModulePath,
-  key: Id,
-  home: ModulePath,
-  name: String,
-) -> Module {
+fn with_name(module: Module, path: ModulePath, key: Id, home: ModulePath, name: String) -> Module {
   if names_key(module, path, key, home) {
     return module
   }
@@ -634,10 +569,7 @@ fn with_name(
       Names { module: from, names } => if from == home && !added {
         added = true
         mut imports.push(
-          Names {
-            module: from,
-            names: names + [ImportedDefinition { key, alias: None }],
-          },
+          Names { module: from, names: names + [ImportedDefinition { key, alias: None }] },
         )
       } else {
         mut imports.push(imported)
@@ -646,9 +578,7 @@ fn with_name(
     }
   }
   if !added {
-    mut imports.push(
-      Names { module: home, names: [ImportedDefinition { key, alias: None }] },
-    )
+    mut imports.push(Names { module: home, names: [ImportedDefinition { key, alias: None }] })
   }
   Module { ...module, imports }
 }

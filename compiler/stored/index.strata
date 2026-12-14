@@ -37,11 +37,7 @@ use syntax.program.{Package, modules_of}
 use stored.identity.TypeIdentity
 
 /// Where a function is: its module, the top-level definition holding it, and its place among an impl's methods (0 for a function of its own).
-pub type Home = {
-  pub module: ModulePath,
-  pub top: Definition,
-  pub method: usize,
-}
+pub type Home = { pub module: ModulePath, pub top: Definition, pub method: usize }
 
 pub type Entry =
   /// A function or a method with a body.
@@ -65,11 +61,7 @@ pub type Entry =
     pub has_body: Bool,
   }
   /// A type definition. Its values hold `tag` when it is a record, a tuple or `distinct`.
-  | TypeEntry {
-    pub module: ModulePath,
-    pub definition: Definition,
-    pub tag: Int,
-  }
+  | TypeEntry { pub module: ModulePath, pub definition: Definition, pub tag: Int }
   /// A member a sum declares over `inner`.
   | MemberEntry {
     pub module: ModulePath,
@@ -82,12 +74,7 @@ pub type Entry =
   | ConstantEntry { pub home: Home }
 
 /// A field of a record type a type function makes (SPEC.md 6.7): its id is derived from its name, as a structural record's is.
-pub type MadeField = {
-  pub id: Id,
-  pub name: String,
-  pub type_: Expression,
-  pub public: Bool,
-}
+pub type MadeField = { pub id: Id, pub name: String, pub type_: Expression, pub public: Bool }
 
 /// The type a type function makes for its arguments: a record with these fields, or a sum of these members.
 pub type MadeType =
@@ -184,8 +171,7 @@ noalloc fn hole_body(_body: Expression?) -> Bool {
   match _body {
     Some(expression) => match expression.form {
       Hole { .. } => true,
-      Block { statements, result } => statements.len() == 0
-        && result.form is Hole,
+      Block { statements, result } => statements.len() == 0 && result.form is Hole,
       _ => false,
     },
     None => true,
@@ -230,11 +216,7 @@ fn add_function(
 }
 
 /// A type definition as the backend lowers it: core's `usize`, a `distinct` type over `Unsigned[64]` (SPEC.md 7.3), is a primitive word as the machine integers are, never a wrapper.
-fn as_lowered(
-  core: Bool,
-  source: Module,
-  definition: Definition,
-) -> Definition {
+fn as_lowered(core: Bool, source: Module, definition: Definition) -> Definition {
   if !core || (source.names.get(definition.id) or "") != "usize" {
     return definition
   }
@@ -278,10 +260,7 @@ fn add_type(
           Named { id, inner } => {
             member_name := source.names.get(id) or ""
             member_key := id
-            mut index.named.insert(
-              key: module_text(path) + "." + member_name,
-              value: member_key,
-            )
+            mut index.named.insert(key: module_text(path) + "." + member_name, value: member_key)
             mut index.names.insert(key: member_key, value: member_name)
             mut index.entries.insert(
               key: member_key,
@@ -296,10 +275,7 @@ fn add_type(
           Atom { id } => {
             member_name := source.names.get(id) or ""
             member_key := id
-            mut index.named.insert(
-              key: module_text(path) + "." + member_name,
-              value: member_key,
-            )
+            mut index.named.insert(key: module_text(path) + "." + member_name, value: member_key)
             mut index.names.insert(key: member_key, value: member_name)
             mut index.entries.insert(
               key: member_key,
@@ -491,28 +467,15 @@ fn add_definition(
       head_key(target),
     ) {
       (Some(derived_contract), Some(deriving)) => {
-        mut index.derives.insert(
-          derive_text(contract_: derived_contract, type_: deriving),
-        )
+        mut index.derives.insert(derive_text(contract_: derived_contract, type_: deriving))
       },
-      _ => add_impl(
-        mut index,
-        contract_,
-        target,
-        methods,
-        path,
-        source,
-        definition,
-        for_derives,
-      ),
+      _ => add_impl(mut index, contract_, target, methods, path, source, definition, for_derives),
     },
     Constant { .. } => {
       mut index.named.insert(key: qualified, value: key)
       mut index.entries.insert(
         key,
-        value: ConstantEntry {
-          home: Home { module: path, top: definition, method: 0 },
-        },
+        value: ConstantEntry { home: Home { module: path, top: definition, method: 0 } },
       )
     },
     Law { .. } => {},
@@ -689,11 +652,7 @@ pub fn type_name(index: Index, type_: Expression) -> String {
 }
 
 /// Whether the bounds of an impl's type parameters admit `subject`: a bound naming a sum admits only its members.
-pub fn bounds_admit(
-  index: Index,
-  candidate: ImplEntry,
-  subject: Expression,
-) -> Bool {
+pub fn bounds_admit(index: Index, candidate: ImplEntry, subject: Expression) -> Bool {
   match candidate.home.top.form {
     Impl { type_parameters, .. } => type_parameters.all(parameter -> parameter.bounds.all(bound -> match bound.form {
       Global { key } => in_named_sum(index, key, subject),
@@ -731,11 +690,7 @@ fn sum_members(index: Index, key: Id) -> ([]Expression)? {
 }
 
 /// The name of a primitive of an impl for `Signed[n]`, `Unsigned[n]` or a `FixedWidth` type parameter (`Add.Signed.add`, `.Unsigned.min`, `Add..add`) with the type `subject` of its call in its place: `Add.s8.add`. Any other name is as written.
-pub fn primitive_for_subject(
-  index: Index,
-  written: String,
-  subject: Expression,
-) -> String {
+pub fn primitive_for_subject(index: Index, written: String, subject: Expression) -> String {
   parts := written.split(".")
   if parts.len() == 5 && (parts.get(0) or "") == "Conversion" {
     return conversion_for(index, written, source: subject, result: subject)
@@ -748,21 +703,13 @@ pub fn primitive_for_subject(
     return written
   }
   match integer_name(index, type_: subject) {
-    Some(spelled) => (parts.get(0) or "")
-      + "."
-      + spelled
-      + "."
-      + (parts.get(2) or ""),
+    Some(spelled) => (parts.get(0) or "") + "." + spelled + "." + (parts.get(2) or ""),
     None => written,
   }
 }
 
 /// The name of a conversion's primitive written once over `Signed[n]` or `Unsigned[n]` (`Conversion.Signed.Signed.Result.convert`) with the widths of its call in place: the source from the argument's type `source`, the target from the call's type `result` (an `Ok`'s type for a `Result`): `Conversion.s16.s8.Result.convert`. Any other name is as written.
-pub fn conversion_for(
-  index: Index,
-  written: String,
-  source, result: Expression,
-) -> String {
+pub fn conversion_for(index: Index, written: String, source, result: Expression) -> String {
   parts := written.split(".")
   if parts.len() != 5 {
     return written
@@ -779,10 +726,7 @@ pub fn conversion_for(
   }
   if (parts.get(2) or "") == "Signed" || (parts.get(2) or "") == "Unsigned" {
     target := match result.form {
-      TypeApplication { arguments, .. } => if integer_name(
-        index,
-        type_: result,
-      ) is Some(_) {
+      TypeApplication { arguments, .. } => if integer_name(index, type_: result) is Some(_) {
         result
       } else {
         arguments.get(0) or result

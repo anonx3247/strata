@@ -146,18 +146,8 @@ pub type OperatorMethod = { pub contract_: Id, pub method: Id }
 /// lists what core lacks.
 pub fn find_builtin_keys(_world: World) -> CoreKeys {
   mut missing: []String = []
-  signed_integer := lookup(
-    world: _world,
-    module: "numbers",
-    name: "Signed",
-    mut missing,
-  )
-  unsigned_integer := lookup(
-    world: _world,
-    module: "numbers",
-    name: "Unsigned",
-    mut missing,
-  )
+  signed_integer := lookup(world: _world, module: "numbers", name: "Signed", mut missing)
+  unsigned_integer := lookup(world: _world, module: "numbers", name: "Unsigned", mut missing)
   usize := lookup(world: _world, module: "numbers", name: "usize", mut missing)
   int := lookup(world: _world, module: "numbers", name: "Int", mut missing)
   real := lookup(world: _world, module: "numbers", name: "Real", mut missing)
@@ -173,18 +163,8 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
     name: "RangeInclusive",
     mut missing,
   )
-  range_to_type := lookup(
-    world: _world,
-    module: "collections",
-    name: "RangeTo",
-    mut missing,
-  )
-  range_from_type := lookup(
-    world: _world,
-    module: "collections",
-    name: "RangeFrom",
-    mut missing,
-  )
+  range_to_type := lookup(world: _world, module: "collections", name: "RangeTo", mut missing)
+  range_from_type := lookup(world: _world, module: "collections", name: "RangeFrom", mut missing)
   debug_text := find_method(
     world: _world,
     module: "text",
@@ -192,70 +172,19 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
     method: "debug",
     mut missing,
   )
-  capability := lookup(
-    world: _world,
-    module: "resource",
-    name: "Capability",
-    mut missing,
-  )
-  iterable := lookup(
-    world: _world,
-    module: "iter",
-    name: "Iterable",
-    mut missing,
-  )
-  iterator := lookup(
-    world: _world,
-    module: "iter",
-    name: "Iterator",
-    mut missing,
-  )
-  hash := find_method(
-    world: _world,
-    module: "numbers",
-    name: "Hash",
-    method: "hash",
-    mut missing,
-  )
+  capability := lookup(world: _world, module: "resource", name: "Capability", mut missing)
+  iterable := lookup(world: _world, module: "iter", name: "Iterable", mut missing)
+  iterator := lookup(world: _world, module: "iter", name: "Iterator", mut missing)
+  hash := find_method(world: _world, module: "numbers", name: "Hash", method: "hash", mut missing)
   task := lookup(world: _world, module: "task", name: "Task", mut missing)
-  panic_type := lookup(
-    world: _world,
-    module: "task",
-    name: "Panic",
-    mut missing,
-  )
-  placement := lookup(
-    world: _world,
-    module: "task",
-    name: "Placement",
-    mut missing,
-  )
+  panic_type := lookup(world: _world, module: "task", name: "Panic", mut missing)
+  placement := lookup(world: _world, module: "task", name: "Placement", mut missing)
   bytes := lookup(world: _world, module: "task", name: "Bytes", mut missing)
-  sender := lookup(
-    world: _world,
-    module: "channel",
-    name: "Sender",
-    mut missing,
-  )
-  receiver := lookup(
-    world: _world,
-    module: "channel",
-    name: "Receiver",
-    mut missing,
-  )
+  sender := lookup(world: _world, module: "channel", name: "Sender", mut missing)
+  receiver := lookup(world: _world, module: "channel", name: "Receiver", mut missing)
   reply := lookup(world: _world, module: "channel", name: "Reply", mut missing)
-  deadline := lookup(
-    world: _world,
-    module: "channel",
-    name: "Deadline",
-    mut missing,
-  )
-  no_receiver := lookup(
-    world: _world,
-    module: "channel",
-    name: "NoReceiver",
-    mut missing,
-  )
+  deadline := lookup(world: _world, module: "channel", name: "Deadline", mut missing)
+  no_receiver := lookup(world: _world, module: "channel", name: "NoReceiver", mut missing)
   resource_close := find_method(
     world: _world,
     module: "resource",
@@ -270,83 +199,28 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
     method: "close",
     mut missing,
   )
-  own_heap := lookup(
-    world: _world,
-    module: "allocator",
-    name: "OwnHeap",
-    mut missing,
-  )
-  sealed_heap := lookup(
-    world: _world,
-    module: "allocator",
-    name: "SealedHeap",
-    mut missing,
-  )
+  own_heap := lookup(world: _world, module: "allocator", name: "OwnHeap", mut missing)
+  sealed_heap := lookup(world: _world, module: "allocator", name: "SealedHeap", mut missing)
   owned := lookup(world: _world, module: "memory", name: "Owned", mut missing)
   reference := lookup(world: _world, module: "memory", name: "Ref", mut missing)
   mutex := lookup(world: _world, module: "memory", name: "Mutex", mut missing)
   atomic := lookup(world: _world, module: "memory", name: "Atomic", mut missing)
-  mutex_token := lookup(
-    world: _world,
-    module: "memory",
-    name: "MutexToken",
-    mut missing,
-  )
-  make_atomic := lookup(
-    world: _world,
-    module: "memory",
-    name: "atomic",
-    mut missing,
-  )
-  make_mutex := lookup(
-    world: _world,
-    module: "memory",
-    name: "mutex",
-    mut missing,
-  )
+  mutex_token := lookup(world: _world, module: "memory", name: "MutexToken", mut missing)
+  make_atomic := lookup(world: _world, module: "memory", name: "atomic", mut missing)
+  make_mutex := lookup(world: _world, module: "memory", name: "mutex", mut missing)
   weak := lookup(world: _world, module: "memory", name: "Weak", mut missing)
-  type_of_types := lookup(
-    world: _world,
-    module: "types",
-    name: "Type",
-    mut missing,
-  )
-  type_view := lookup(
-    world: _world,
-    module: "types",
-    name: "TypeView",
-    mut missing,
-  )
+  type_of_types := lookup(world: _world, module: "types", name: "Type", mut missing)
+  type_view := lookup(world: _world, module: "types", name: "TypeView", mut missing)
   type_kind := lookup(world: _world, module: "types", name: "Kind", mut missing)
-  member_kind := lookup(
-    world: _world,
-    module: "types",
-    name: "MemberKind",
-    mut missing,
-  )
-  type_field := lookup(
-    world: _world,
-    module: "types",
-    name: "Field",
-    mut missing,
-  )
-  record_kind := lookup(
-    world: _world,
-    module: "types",
-    name: "Record",
-    mut missing,
-  )
+  member_kind := lookup(world: _world, module: "types", name: "MemberKind", mut missing)
+  type_field := lookup(world: _world, module: "types", name: "Field", mut missing)
+  record_kind := lookup(world: _world, module: "types", name: "Record", mut missing)
   sum_kind := lookup(world: _world, module: "types", name: "Sum", mut missing)
   key_type := lookup(world: _world, module: "keys", name: "Key", mut missing)
   never := lookup(world: _world, module: "types", name: "Never", mut missing)
   bool := lookup(world: _world, module: "types", name: "Bool", mut missing)
   true_atom := lookup(world: _world, module: "types", name: "True", mut missing)
-  false_atom := lookup(
-    world: _world,
-    module: "types",
-    name: "False",
-    mut missing,
-  )
+  false_atom := lookup(world: _world, module: "types", name: "False", mut missing)
   option := lookup(world: _world, module: "types", name: "Option", mut missing)
   some := lookup(world: _world, module: "types", name: "Some", mut missing)
   none := lookup(world: _world, module: "types", name: "None", mut missing)
@@ -354,120 +228,24 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
   ok := lookup(world: _world, module: "types", name: "Ok", mut missing)
   err := lookup(world: _world, module: "types", name: "Err", mut missing)
   string := lookup(world: _world, module: "text", name: "String", mut missing)
-  c_string := lookup(
-    world: _world,
-    module: "foreign",
-    name: "CString",
-    mut missing,
-  )
-  foreign_error := lookup(
-    world: _world,
-    module: "foreign",
-    name: "ForeignError",
-    mut missing,
-  )
-  list := lookup(
-    world: _world,
-    module: "collections",
-    name: "List",
-    mut missing,
-  )
-  array := lookup(
-    world: _world,
-    module: "collections",
-    name: "Array",
-    mut missing,
-  )
-  dict := lookup(
-    world: _world,
-    module: "collections",
-    name: "Dict",
-    mut missing,
-  )
+  c_string := lookup(world: _world, module: "foreign", name: "CString", mut missing)
+  foreign_error := lookup(world: _world, module: "foreign", name: "ForeignError", mut missing)
+  list := lookup(world: _world, module: "collections", name: "List", mut missing)
+  array := lookup(world: _world, module: "collections", name: "Array", mut missing)
+  dict := lookup(world: _world, module: "collections", name: "Dict", mut missing)
   set := lookup(world: _world, module: "collections", name: "Set", mut missing)
-  range_type := lookup(
-    world: _world,
-    module: "collections",
-    name: "Range",
-    mut missing,
-  )
-  add := find_method(
-    world: _world,
-    module: "ops",
-    name: "Add",
-    method: "add",
-    mut missing,
-  )
-  subtract := find_method(
-    world: _world,
-    module: "ops",
-    name: "Sub",
-    method: "sub",
-    mut missing,
-  )
-  multiply := find_method(
-    world: _world,
-    module: "ops",
-    name: "Mul",
-    method: "mul",
-    mut missing,
-  )
-  divide := find_method(
-    world: _world,
-    module: "ops",
-    name: "Div",
-    method: "div",
-    mut missing,
-  )
-  remainder := find_method(
-    world: _world,
-    module: "ops",
-    name: "Rem",
-    method: "rem",
-    mut missing,
-  )
-  power := find_method(
-    world: _world,
-    module: "ops",
-    name: "Pow",
-    method: "pow",
-    mut missing,
-  )
-  negate := find_method(
-    world: _world,
-    module: "ops",
-    name: "Neg",
-    method: "neg",
-    mut missing,
-  )
-  equal := find_method(
-    world: _world,
-    module: "ops",
-    name: "Eq",
-    method: "eq",
-    mut missing,
-  )
-  less := find_method(
-    world: _world,
-    module: "ops",
-    name: "Ord",
-    method: "lt",
-    mut missing,
-  )
-  less_or_equal := find_method(
-    world: _world,
-    module: "ops",
-    name: "Ord",
-    method: "le",
-    mut missing,
-  )
-  greater := find_method(
-    world: _world,
-    module: "ops",
-    name: "Ord",
-    method: "gt",
-    mut missing,
-  )
+  range_type := lookup(world: _world, module: "collections", name: "Range", mut missing)
+  add := find_method(world: _world, module: "ops", name: "Add", method: "add", mut missing)
+  subtract := find_method(world: _world, module: "ops", name: "Sub", method: "sub", mut missing)
+  multiply := find_method(world: _world, module: "ops", name: "Mul", method: "mul", mut missing)
+  divide := find_method(world: _world, module: "ops", name: "Div", method: "div", mut missing)
+  remainder := find_method(world: _world, module: "ops", name: "Rem", method: "rem", mut missing)
+  power := find_method(world: _world, module: "ops", name: "Pow", method: "pow", mut missing)
+  negate := find_method(world: _world, module: "ops", name: "Neg", method: "neg", mut missing)
+  equal := find_method(world: _world, module: "ops", name: "Eq", method: "eq", mut missing)
+  less := find_method(world: _world, module: "ops", name: "Ord", method: "lt", mut missing)
+  less_or_equal := find_method(world: _world, module: "ops", name: "Ord", method: "le", mut missing)
+  greater := find_method(world: _world, module: "ops", name: "Ord", method: "gt", mut missing)
   greater_or_equal := find_method(
     world: _world,
     module: "ops",
@@ -482,13 +260,7 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
     method: "bit_and",
     mut missing,
   )
-  bit_or := find_method(
-    world: _world,
-    module: "ops",
-    name: "BitOr",
-    method: "bit_or",
-    mut missing,
-  )
+  bit_or := find_method(world: _world, module: "ops", name: "BitOr", method: "bit_or", mut missing)
   bit_xor := find_method(
     world: _world,
     module: "ops",
@@ -496,34 +268,10 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
     method: "bit_xor",
     mut missing,
   )
-  shift_left := find_method(
-    world: _world,
-    module: "ops",
-    name: "Shl",
-    method: "shl",
-    mut missing,
-  )
-  shift_right := find_method(
-    world: _world,
-    module: "ops",
-    name: "Shr",
-    method: "shr",
-    mut missing,
-  )
-  index_at := find_method(
-    world: _world,
-    module: "ops",
-    name: "Index",
-    method: "at",
-    mut missing,
-  )
-  index_set := find_method(
-    world: _world,
-    module: "ops",
-    name: "Index",
-    method: "set",
-    mut missing,
-  )
+  shift_left := find_method(world: _world, module: "ops", name: "Shl", method: "shl", mut missing)
+  shift_right := find_method(world: _world, module: "ops", name: "Shr", method: "shr", mut missing)
+  index_at := find_method(world: _world, module: "ops", name: "Index", method: "at", mut missing)
+  index_set := find_method(world: _world, module: "ops", name: "Index", method: "set", mut missing)
   display_text := find_method(
     world: _world,
     module: "text",
@@ -539,25 +287,10 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
     mut missing,
   )
   concat := lookup(world: _world, module: "text", name: "concat", mut missing)
-  dict_function := lookup(
-    world: _world,
-    module: "collections",
-    name: "dict",
-    mut missing,
-  )
-  set_function := lookup(
-    world: _world,
-    module: "collections",
-    name: "set",
-    mut missing,
-  )
+  dict_function := lookup(world: _world, module: "collections", name: "dict", mut missing)
+  set_function := lookup(world: _world, module: "collections", name: "set", mut missing)
   panic := lookup(world: _world, module: "errors", name: "panic", mut missing)
-  out_of_range := lookup(
-    world: _world,
-    module: "numbers",
-    name: "OutOfRange",
-    mut missing,
-  )
+  out_of_range := lookup(world: _world, module: "numbers", name: "OutOfRange", mut missing)
   CoreKeys {
     type_of_types,
     type_view,
@@ -680,10 +413,7 @@ fn find_method(
     Some(info) => {
       for candidate in info.methods {
         if candidate.name == method {
-          return OperatorMethod {
-            contract_: implemented,
-            method: candidate.key,
-          }
+          return OperatorMethod { contract_: implemented, method: candidate.key }
         }
       }
       mut missing.push(f"core.{module}.{name}.{method}")
@@ -729,15 +459,9 @@ pub fn operator_method(core: CoreKeys, operator: Operator) -> OperatorMethod? {
 pub fn range_literal(operator: Operator) -> RangeLiteral? {
   match operator {
     OperatorRange => RangeLiteral { item: CoreRange, fields: ["start", "end"] },
-    OperatorRangeInclusive => RangeLiteral {
-      item: CoreRangeInclusive,
-      fields: ["start", "last"],
-    },
+    OperatorRangeInclusive => RangeLiteral { item: CoreRangeInclusive, fields: ["start", "last"] },
     OperatorRangeTo => RangeLiteral { item: CoreRangeTo, fields: ["end"] },
-    OperatorRangeFrom => RangeLiteral {
-      item: CoreRangeFrom,
-      fields: ["start"],
-    },
+    OperatorRangeFrom => RangeLiteral { item: CoreRangeFrom, fields: ["start"] },
     _ => None,
   }
 }
@@ -752,9 +476,7 @@ pub fn is_number(core: CoreKeys, declared: Type) -> Bool {
     return true
   }
   match declared {
-    TypeNamed { key, .. } => key == core.int
-      || key == core.real
-      || core.floats.contains(key),
+    TypeNamed { key, .. } => key == core.int || key == core.real || core.floats.contains(key),
     _ => false,
   }
 }
