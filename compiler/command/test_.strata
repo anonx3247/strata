@@ -14,6 +14,7 @@ use backend.{
 use command.line.{Options, LoadedProgram, load, failed, report_problems, home_path}
 use command.edit.json_text
 use storage.files.{task_stack, linked_libraries}
+use parallel.spread.{run_queue, runs_done, results_in_order, RunDone}
 
 /// `strata test FOLDER [FILTER]` through the JIT: the package's tests whose
 /// names hold FILTER compiled once, then each run by `strata test-run`; each
@@ -60,67 +61,62 @@ fn run_tests_jit(
   seeds := drawn_seeds(given: options.values.get("--seed"), cap process) except problem {
     return failed(messages: [problem], cap console)
   }
+  mut seeds_given: []Int? = []
+  mut chosen: []usize = []
+  mut position: usize = 0
+  for case in tests {
+    mut seeds_given.push(if case.integration_ {
+      None
+    } else {
+      Some(seed_at(seeds, position))
+    })
+    if !options.skip.any(part -> case.name.contains(part)) {
+      mut chosen.push(position)
+    }
+    position += 1
+  }
+  failed_outputs := outcomes(
+    program,
+    place,
+    chosen,
+    seeds: seeds_given,
+    count: tests.len(),
+    cap process,
+  )
   mut passed := 0
   mut failures := 0
   mut skipped := 0
-  mut position: usize = 0
+  position = 0
   for case in tests {
-    if options.skip.any(part -> case.name.contains(part)) {
+    seed := seeds_given.get(position) or None
+    (verdict, printed_lines) := if !chosen.contains(position) {
       skipped += 1
-      say_test(
-        options,
-        verdict:     "skipped",
-        name:        case.name,
-        description: case.description,
-        seed:        None,
-        output:      [],
-        cap console,
-      )
-      position += 1
-      continue
-    }
-    seed: Int? = if case.integration_ {
-      None
+      ("skipped", [])
     } else {
-      seed_at(seeds, position)
+      match failed_outputs.get(position) or None {
+        None => {
+          passed += 1
+          ("ok", [])
+        },
+        Some(failure) => {
+          failures += 1
+          ("failed", failure.printed)
+        },
+      }
     }
-    match run_test(program, place, position, seed, cap process) {
-      Ok(finished) => if finished.code == 0 {
-        passed += 1
-        say_test(
-          options,
-          verdict:     "ok",
-          name:        case.name,
-          description: case.description,
-          seed,
-          output: [],
-          cap console,
-        )
+    say_test(
+      options,
+      verdict,
+      name:        case.name,
+      description: case.description,
+      seed:        if verdict == "skipped" {
+        None
       } else {
-        failures += 1
-        say_test(
-          options,
-          verdict:     "failed",
-          name:        case.name,
-          description: case.description,
-          seed,
-          output: (finished.output + finished.errors).split("\n"),
-          cap console,
-        )
+        seed
       },
-      Err(problem) => {
-        failures += 1
-        say_test(
-          options,
-          verdict:     "failed",
-          name:        case.name,
-          description: case.description,
-          seed,
-          output: [problem.message],
-          cap console,
-        )
-      },
-    }
+      output:      printed_lines,
+      cap console,
+    )
     position += 1
   }
   say_summary(options, passed, failures, skipped, cap console)
@@ -175,6 +171,99 @@ fn seed_at(_seeds: Seeds, position: usize) -> Int {
   match _seeds {
     Given { seed } => seed,
     Drawn { first } => first + position.to_int(),
+  }
+}
+
+/// What the failed run of each test at a position of `chosen` printed, None for one that passed or was not run, by position up to `count`: the tests run at the same time, as many as there are carriers, each taking the next test when one ends, each in a process of its own (`run_test`) with its seed of `seeds`.
+fn outcomes(
+  program, place: String,
+  chosen: []usize,
+  seeds: []Int?,
+  count: usize,
+  cap process: Process,
+) -> []Failure? {
+  width := match usize(carrier_count()) {
+    Ok(found) => found.max(1),
+    Err(_) => 1,
+  }
+  workers := width.min(chosen.len())
+  ran: []Failure? = scope {
+    (queue, taken) := run_queue(capacity: Int(chosen.len() + workers))
+    (finished, done) := runs_done(capacity: Int(chosen.len()))
+    for at in 0..chosen.len() {
+      _ := queue.send(at)
+    }
+    for _ in 0..workers {
+      _ := queue.send(chosen.len())
+    }
+    queue.close()
+    for _ in 0..workers {
+      spawn failures_from_queue(program, place, chosen, seeds, taken, finished, cap process)
+    }
+    finished.close()
+    results_in_order(done, runs: chosen.len())
+  }
+  mut found: []Failure? = [None for _ in 0..count]
+  mut index: usize = 0
+  for at in chosen {
+    found[at] = ran.get(index) or None
+    index += 1
+  }
+  found
+}
+
+/// A worker of `outcomes`: takes indices of `chosen` from `taken` until one past the last, and sends what each test's run printed when it failed (`failure_of`) to `finished`.
+fn failures_from_queue(
+  program, place: String,
+  chosen: []usize,
+  seeds: []Int?,
+  taken: Receiver[usize],
+  finished: Sender[RunDone[Failure?]],
+  cap process: Process,
+) {
+  mut going := true
+  while going {
+    match taken.recv() {
+      Some(index) => match chosen.get(index) {
+        Some(position) => {
+          _ := finished.send(
+            RunDone {
+              run: index,
+              results: [
+                failure_of(program, place, position, seed: seeds.get(position) or None, cap process),
+              ],
+            },
+          )
+        },
+        None => {
+          going = false
+        },
+      },
+      None => {
+        going = false
+      },
+    }
+  }
+  finished.close()
+}
+
+/// What a failed test's run printed.
+type Failure = { printed: []String }
+
+/// What the failed run of the test at `position` printed, or None when it passed.
+fn failure_of(
+  program, place: String,
+  position: usize,
+  seed: Int?,
+  cap process: Process,
+) -> Failure? {
+  match run_test(program, place, position, seed, cap process) {
+    Ok(finished) => if finished.code == 0 {
+      None
+    } else {
+      Failure { printed: (finished.output + finished.errors).split("\n") }
+    },
+    Err(problem) => Failure { printed: [problem.message] },
   }
 }
 
