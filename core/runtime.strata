@@ -887,3 +887,52 @@ extern c fn strata_run_limit(_milliseconds: s64) -> s64
 pub fn runtime_run_limit(_milliseconds: s64) -> s64 {
   strata_run_limit(_milliseconds)
 }
+
+/// A word stored is the word loaded back from the same place.
+law store_then_load(address, value: s64)
+  holds {
+    _ := runtime_store(address, offset: 2, value)
+    runtime_load(address, offset: 2) == value
+  }
+  by simplify
+
+/// Stores 5 and 7 at the first two words from `address`.
+fn store_twice(address: s64) {
+  _ := runtime_store(address, offset: 0, value: 5)
+  _ := runtime_store(address, offset: 1, value: 7)
+}
+
+/// A store to another word keeps the first: through a call that writes memory.
+law stores_kept(address: s64)
+  holds {
+    store_twice(address)
+    runtime_load(address, offset: 0) == 5 && runtime_load(address, offset: 1) == 7
+  }
+  by simplify
+
+/// Stores 10, 11 and 12 at the first three words from `address`, in a loop.
+fn stored_in_order(address: s64) {
+  mut at: s64 = 0
+  while at < 3
+    decreases 3 - at {
+    _ := runtime_store(address, offset: at, value: at + 10)
+    at += 1
+  }
+}
+
+/// A loop that writes memory gives the memory it ends with.
+law loop_stores(address: s64)
+  holds {
+    stored_in_order(address)
+    runtime_load(address, offset: 1) == 11
+  }
+  by simplify
+
+/// Zeros written over a word replace it.
+law zeros_then_load(address: s64)
+  holds {
+    _ := runtime_store(address, offset: 4, value: 9)
+    _ := runtime_store_zeros(address, offset: 3, count: 2)
+    runtime_load(address, offset: 4) == 0
+  }
+  by simplify
