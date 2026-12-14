@@ -1103,6 +1103,10 @@ fn kind_of(mut l: Lowering, given: Expression) -> Kind {
     },
     None => {},
   }
+  if holds_items(l, type_) {
+    // a list's kind asks its item's, which may hold the list: counted until found
+    mut l.kinds.insert(key, value: released_kind(mut l, type_))
+  }
   kind := find_kind(mut l, type_)
   mut l.kinds.insert(key, value: kind)
   kind
