@@ -68,7 +68,7 @@ type Reader = { bytes: []Int, at: usize }
 
 /// The version of this prover with the solver's budget: a cache made by another, or under another budget, is not read.
 pub fn prover_version() -> String {
-  f"next-prover 5, budget {default_budget()}"
+  f"next-prover 6, budget {default_budget()}"
 }
 
 /// A cache with no verdict.
