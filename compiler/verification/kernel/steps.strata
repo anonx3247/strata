@@ -560,6 +560,7 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
         return run(library, goal, steps: lemmas + steps)
       }
       mut statement := goal.statement
+      mut context := goal.context
       for function in functions {
         constant := library_term(library, name: function, goal)!
         match constant {
@@ -570,6 +571,11 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
             match value {
               Some(body) => {
                 statement = replaced(term: statement, target: constant, value: body)
+                context = [replaced(
+                  term:   entry,
+                  target: constant,
+                  value:  body,
+                ) for entry in context]
               },
               None => {
                 return failed(library, step: "unfold", goal, reason: f"`{function}` has no body")
@@ -586,7 +592,7 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
           },
         }
       }
-      run(library, goal: Goal { ...goal, statement }, steps: rest)
+      run(library, goal: Goal { ...goal, context, statement }, steps: rest)
     },
     Witness { value } => {
       reduced := weak_head(environment, term: goal.statement, fuel: DEFAULT_FUEL) except error {
@@ -703,7 +709,34 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
         }
         match alike(library, goal) {
           Some(proof) => proof,
-          None => direct,
+          None => {
+            if spine(goal.statement).0 == LessEqual {
+              return direct
+            }
+            match equality_sides(goal.statement) {
+              Some(sides) => if sides.0 == Integer {
+                return direct
+              },
+              None => {},
+            }
+            bound := linear(
+              library,
+              goal: Goal {
+                ...goal,
+                statement: less_equal(left: IntegerLiteral(1), right: IntegerLiteral(0)),
+              },
+            ) except error { return direct }
+            falsity := library_term(library, name: "False", goal)!
+            eliminate := library_term(library, name: "False.recursor", goal)!
+            absurd := library_term(library, name: "Integer.one_below_zero_absurd", goal)!
+            apply(
+              function:  eliminate,
+              arguments: [
+                Lambda { domain: falsity, body: lift(term: goal.statement, amount: 1, cutoff: 0) },
+                Apply { function: absurd, argument: bound },
+              ],
+            )
+          },
         }
       },
       Nonlinear => failed(
@@ -983,6 +1016,22 @@ fn facts_of(library: Library, goal: Goal, statement, proof: Term, depth: Int) ->
       },
       _ => {},
     }
+  }
+  if arguments.len() == 2 && sides.2 == falsity && Some(head) == table.get("Bool.or") {
+    left := table.get("Bool.or_fails_left") or { return [] }
+    right := table.get("Bool.or_fails_right") or { return [] }
+    first := (
+      equal(level: 0, carrier: bool, left: arguments[0], right: falsity),
+      apply(function: left, arguments: arguments + [proof]),
+    )
+    second := (
+      equal(level: 0, carrier: bool, left: arguments[1], right: falsity),
+      apply(function: right, arguments: arguments + [proof]),
+    )
+    found = [first, second]
+    found += facts_of(library, goal, statement: first.0, proof: first.1, depth: depth - 1)
+    found += facts_of(library, goal, statement: second.0, proof: second.1, depth: depth - 1)
+    return found
   }
   if arguments.len() == 2 && Some(head) == table.get("Integer.at_most_value") {
     if sides.2 == truth {

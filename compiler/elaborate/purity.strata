@@ -62,12 +62,19 @@ fn stays_inside(_name: String) -> Bool {
 
 /// The functions that reach nothing outside; `trusting` counts the runtime's own memory declarations as pure.
 fn reaching_nothing(packages: []Package, trusting: Bool) -> []Id {
-  known := known_reaches(packages, trusting)
+  pure_among(known: known_reaches(packages, trusting))
+}
+
+/// The functions of known reaches that reach nothing outside: no impure function or extern among what they call, by themselves or through what those call.
+fn pure_among(known: ([]Reach, []Id)) -> []Id {
   reaches := known.0
-  mut impure := known.1
+  mut impure: Set[Id] = Set {}
+  for key in known.1 {
+    mut impure.insert(key)
+  }
   for reach in reaches {
     if reach.impure {
-      mut impure.push(reach.key)
+      mut impure.insert(reach.key)
     }
   }
   mut changed := true
@@ -75,14 +82,16 @@ fn reaching_nothing(packages: []Package, trusting: Bool) -> []Id {
     changed = false
     for reach in reaches {
       if !impure.contains(reach.key) && reach.calls.any(called -> impure.contains(called)) {
-        mut impure.push(reach.key)
+        mut impure.insert(reach.key)
         changed = true
       }
     }
   }
   mut pure_keys: []Id = []
+  mut listed: Set[Id] = Set {}
   for reach in reaches {
-    if !impure.contains(reach.key) && !pure_keys.contains(reach.key) {
+    if !impure.contains(reach.key) && !listed.contains(reach.key) {
+      mut listed.insert(reach.key)
       mut pure_keys.push(reach.key)
     }
   }
@@ -91,7 +100,21 @@ fn reaching_nothing(packages: []Package, trusting: Bool) -> []Id {
 
 /// The functions that may write a `Ref` (SPEC.md 10.6): `mutate` itself, and those that call it, by themselves or through what they call or name. A call through a function value they are given is not among what they call: the caller of such a function counts it as a write.
 pub fn ref_writers(_packages: []Package, mutate: Id) -> []Id {
-  reaches := known_reaches(_packages, trusting: true).0
+  writers_among(reaches: known_reaches(_packages, trusting: true).0, mutate)
+}
+
+/// The pure functions (`pure_functions`) and the `Ref` writers (`ref_writers`, when core has `mutate`), from one reading of the packages.
+pub fn pure_functions_and_ref_writers(_packages: []Package, mutate: Id?) -> ([]Id, []Id) {
+  known := known_reaches(_packages, trusting: false)
+  writers := match mutate {
+    Some(key) => writers_among(reaches: known.0, mutate: key),
+    None => [],
+  }
+  (pure_among(known), writers)
+}
+
+/// The functions among reaches that call `mutate`, by themselves or through what they call; `mutate` too.
+fn writers_among(reaches: []Reach, mutate: Id) -> []Id {
   mut writers := [mutate]
   mut changed := true
   while changed {

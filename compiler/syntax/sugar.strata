@@ -1046,6 +1046,11 @@ law propagate_error_reads_back(position: usize, subject: WrittenExpression)
   holds read_propagate_error(propagate_error(position, subject)) == Some(subject)
   by simplify
 
+/// What `propagate_error` builds is a match on its subject.
+law propagate_error_subject(position: usize, subject: WrittenExpression)
+  holds subject_of(propagate_error(position, subject)) == Some(subject)
+  by simplify
+
 /// SPEC.md 2.11 `sugar_pairs` for `x?`: reading what `propagate_none` built gives its parts back.
 law propagate_none_reads_back(position: usize, subject: WrittenExpression)
   holds read_propagate_none(propagate_none(position, subject)) == Some(subject)

@@ -1,0 +1,23 @@
+//! A record built with a generic sum's atom, a field left to its default, and a spread: each field's value is read in the order the type declares.
+
+type Entry = { key: Int, note: Int? = None, tag: Int? }
+
+/// A fresh entry has the note of an entry with none.
+fn fresh(key: Int, empty: Entry where it.note is None) -> Entry
+  ensures it.key == key && it.note == empty.note {
+  Entry { key, tag: None }
+}
+
+/// Retagging keeps the key and the note.
+fn retagged(entry: Entry, tag: Int) -> Entry
+  ensures it.key == entry.key && it.note == entry.note && it.tag == Some(tag) {
+  Entry { ...entry, tag: tag }
+}
+
+/// Refuted: retagging keeps no old tag.
+fn kept_tag(entry: Entry, tag: Int) -> Entry
+  ensures it.tag == entry.tag {
+  Entry { ...entry, tag: tag }
+}
+
+fn main() {}

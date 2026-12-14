@@ -70,7 +70,7 @@ use syntax.tree.{
 }
 use syntax.tree
 use syntax.program.Package
-use elaborate.purity.ref_writers
+use elaborate.purity.pure_functions_and_ref_writers
 use syntax.walk.{
   size,
   children,
@@ -161,6 +161,7 @@ use verification.smt.logic_sorts.{
   whole_constructor,
   type_definition_of,
   is_atom,
+  equality_is_structural,
 }
 
 /// A function among a program's definitions: its module, the top-level definition that holds it, the function itself, and where it starts among the top's nodes.
@@ -207,6 +208,8 @@ pub type Walk = {
   pub read_once: Dict[String, Int],
   /// The key of each atom read where its own type is known, by its term: an unknown of the atom's sort, which the member of a sum's datatype stands for where the sum is expected.
   pub atoms: Dict[Int, Id],
+  /// The pure functions of the program by key text (SPEC.md 6.9): a call of one known by its contract alone is one function of the logic applied to its arguments, so equal arguments give equal results.
+  pub pure_callees: Set[String],
   /// The range of each unknown of a machine integer type made in the definition being walked: a fact of every obligation, for a value of such a type is in its range.
   pub unknown_ranges: [](Int, Fact),
   /// The methods the impls give for each trait method, by the trait's key and the method's name; filled when first asked.
@@ -289,14 +292,14 @@ pub fn start_walk(packages: []Package, hashing: Bool) -> Walk {
     }
   }
   keys := find_logic_keys(index)
+  (pure_keys, writer_keys) := pure_functions_and_ref_writers(packages, mutate: keys.ref_mutate)
+  mut pure_callees: Set[String] = Set {}
+  for key in pure_keys {
+    mut pure_callees.insert(key_text(key, table: index.table))
+  }
   mut writers: Set[String] = Set {}
-  match keys.ref_mutate {
-    Some(mutate) => {
-      for key in ref_writers(packages, mutate) {
-        mut writers.insert(key_text(key, table: index.table))
-      }
-    },
-    None => (),
+  for key in writer_keys {
+    mut writers.insert(key_text(key, table: index.table))
   }
   Walk {
     logic: Logic {
@@ -328,6 +331,7 @@ pub fn start_walk(packages: []Package, hashing: Bool) -> Walk {
     made_unknowns: 0,
     read_once: Dict {},
     atoms: Dict {},
+    pure_callees,
     unknown_ranges: [],
     impl_methods: Dict {},
     impl_methods_listed: false,
@@ -803,10 +807,66 @@ fn made(
   expression: Expression,
   node: usize?,
 ) -> Int {
-  match apply(terms: mut walk.logic.terms, operator, arguments) {
+  fitted := fitted_arguments(mut walk, operator, arguments)
+  match apply(terms: mut walk.logic.terms, operator, arguments: fitted) {
     Ok(term) => term,
     Err(error) => unread(mut walk, frame, expression, node, role: "value: " + refusal_name(error)),
   }
+}
+
+/// The arguments of an operator, each atom read at its own sort lifted to the sort of a sum the operator expects in its place (`as_member`): a constructor's field, or the sort the other sides of `=`, `distinct` or the branches of `ite` share.
+fn fitted_arguments(mut walk: Walk, operator: Operator, arguments: []Int) -> []Int {
+  expected := expected_sorts(walk, operator, arguments)
+  mut fitted: []Int = []
+  for position in 0..arguments.len() {
+    given := arguments[position]
+    lifted := match expected.get(position) {
+      Some(Some(sort)) => if sort_at(walk, term: given) == sort {
+        given
+      } else {
+        as_member(mut walk, term: given, sort) or given
+      },
+      _ => given,
+    }
+    mut fitted.push(lifted)
+  }
+  fitted
+}
+
+/// The sort an operator expects at each place of its arguments, where it is one sort known apart from the atoms given: None at a place with no such sort.
+fn expected_sorts(walk: Walk, operator: Operator, arguments: []Int) -> []Sort? {
+  match operator {
+    smt_terms.Construct { datatype, constructor } => {
+      declared := datatype_named(terms: walk.logic.terms, name: datatype) or { return [] }
+      found := declared.constructors.find(candidate -> candidate.name == constructor) or {
+        return []
+      }
+      [Some(field.sort) for field in found.fields]
+    },
+    smt_terms.Equal => shared_sorts(walk, arguments, first: 0),
+    smt_terms.Distinct => shared_sorts(walk, arguments, first: 0),
+    smt_terms.IfThenElse => shared_sorts(walk, arguments, first: 1),
+    _ => [],
+  }
+}
+
+/// For the places from `first` on, the sort of the first argument there that is no atom; None before `first`, and everywhere when every argument there is an atom.
+fn shared_sorts(walk: Walk, arguments: []Int, first: usize) -> []Sort? {
+  mut shared: Sort? = None
+  for position in first..arguments.len() {
+    if shared is None && walk.atoms.get(arguments[position]) is None {
+      shared = Some(sort_at(walk, term: arguments[position]))
+    }
+  }
+  mut sorts: []Sort? = []
+  for position in 0..arguments.len() {
+    mut sorts.push(if position < first {
+      None
+    } else {
+      shared
+    })
+  }
+  sorts
 }
 
 /// The kind of an operator named by the logic, without the datatype and constructor it names.
@@ -1419,6 +1479,78 @@ fn has_constructor(walk: Walk, datatype, constructor: String) -> Bool {
   }
 }
 
+/// The values of a record literal's fields in the order its constructor declares them: a field the literal leaves out is read from the spread value (`{ ...spread, … }`) when it has one of the same datatype, else takes its declared default. A field with neither is left out, so the constructor refuses the count.
+fn in_declared_order(
+  mut walk: Walk,
+  mut frame: Frame,
+  datatype, constructor: String,
+  named: Id,
+  given_by_field: Dict[String, Int],
+  spread: Int?,
+) -> []Int {
+  same_spread: Int? = match spread {
+    Some(whole) => if datatype_at(walk, term: whole) == Some(datatype) {
+      whole
+    } else {
+      None
+    },
+    None => None,
+  }
+  declaration := datatype_named(terms: walk.logic.terms, name: datatype) or { return [] }
+  declared := declaration.constructors.find(candidate -> candidate.name == constructor) or {
+    return []
+  }
+  defaults := declared_field_defaults(walk, named)
+  mut found: []Int = []
+  for field in declared.fields {
+    match given_by_field.get(field.name) {
+      Some(given) => mut found.push(given),
+      None => match same_spread {
+        Some(whole) => match apply(
+          terms:     mut walk.logic.terms,
+          operator:  smt_terms.FieldOf { datatype, constructor, field: field.name },
+          arguments: [whole],
+        ) {
+          Ok(read) => mut found.push(read),
+          Err(_) => (),
+        },
+        None => match defaults.get(field.name) {
+          Some(default) => mut found.push(
+            eval(mut walk, mut frame, expression: default, start: None),
+          ),
+          None => (),
+        },
+      },
+    }
+  }
+  found
+}
+
+/// The default of each field of a record type or a sum's member that declares one, by the field's id.
+fn declared_field_defaults(walk: Walk, named: Id) -> Dict[String, Expression] {
+  shape := match entry_of(index: walk.logic.index, key: named) {
+    Some(lower_index.TypeEntry { definition, .. }) => match definition.form {
+      TypeDefinition { value, .. } => value,
+      _ => return Dict {},
+    },
+    Some(lower_index.MemberEntry { inner, .. }) => inner,
+    _ => return Dict {},
+  }
+  mut defaults: Dict[String, Expression] = Dict {}
+  match unrefined(shape).form {
+    tree.RecordType { fields, .. } => {
+      for field in fields {
+        match field.default {
+          Some(default) => mut defaults.insert(key: f"{field.id}", value: default),
+          None => (),
+        }
+      }
+    },
+    _ => (),
+  }
+  defaults
+}
+
 /// The constructor a key names among a datatype's: a member declared in the sum, or a type declared elsewhere that the sum lists.
 fn constructor_of(walk: Walk, datatype: String, named: Id) -> String? {
   if has_constructor(walk, datatype, constructor: f"{named.id}") {
@@ -1744,6 +1876,15 @@ fn takes_mutably(walk: Walk, target: Target, parameter: Id) -> Bool {
           parameter_ -> parameter_.id == Some(parameter) && parameter_.mode == Mutable,
         ),
         None => true,
+      },
+      None => true,
+    },
+    Value { function } => match function.type_ {
+      Some(declared) => match unrefined(declared).form {
+        tree.FunctionType { parameters, .. } => parameters.any(
+          parameter_ -> parameter_.mode == Mutable,
+        ),
+        _ => true,
       },
       None => true,
     },
@@ -2156,6 +2297,35 @@ fn written_as_equal(walk: Walk, target: Target) -> Bool {
   }
 }
 
+/// Whether a call written as `==` calls core's `Eq.eq` itself: the structural impl of a type with no `Eq` of its own, which checks nothing on entry.
+fn structural_equal_call(walk: Walk, target: Target, definition: Id) -> Bool {
+  match target {
+    Static { written_as, .. } => written_as == Some(definition),
+    _ => false,
+  }
+}
+
+/// How deep `equality_is_structural` reads the types inside a type, two steps for each type it enters, before it takes `==` as a call: deep enough for the compiler's own tree types.
+fn structural_depth_limit() -> usize {
+  512
+}
+
+/// Whether the operands of a call written as `==` are of a type whose `==` is the logic's equality (`equality_is_structural`).
+fn compared_structurally(walk: Walk, arguments: []Argument) -> Bool {
+  match arguments.first() {
+    Some(first) => match first.value.type_ {
+      Some(type_) => equality_is_structural(
+        logic: walk.logic,
+        type_,
+        seen:  [],
+        limit: structural_depth_limit(),
+      ),
+      None => false,
+    },
+    None => false,
+  }
+}
+
 /// A call's value, with the obligations it carries and the facts it gives.
 fn eval_call(
   mut walk: Walk,
@@ -2381,8 +2551,9 @@ fn eval_call(
     _ => (),
   }
   plain := !checks_on_entry(walk, key: name)
-  if plain
+  if (plain || structural_equal_call(walk, target, definition))
     && written_as_equal(walk, target)
+    && compared_structurally(walk, arguments)
     && values.len() == 2
     && sort_at(walk, term: values[0]) == sort_at(walk, term: values[1]) {
     return made(mut walk, frame, operator: smt_terms.Equal, arguments: values, expression, node)
@@ -2404,6 +2575,19 @@ fn eval_call(
         claim := range_claim(mut walk, kind: IntegerKind { width: 64, signed: 0 }, value: length)
         stamp := frame.stamp
         take_fact(mut walk, mut frame, origin: claim.0, stamp, term: claim.1)
+        bound := integer(terms: mut walk.logic.terms, value: 281474976710656)
+        below := apply(
+          terms:     mut walk.logic.terms,
+          operator:  smt_terms.Less,
+          arguments: [length, bound],
+        ) except walk.yes
+        take_fact(
+          mut walk,
+          mut frame,
+          origin: EncodingAxiom { axiom: "a length is below the memory bound" },
+          stamp,
+          term: below,
+        )
         return length
       },
       _ => (),
@@ -2413,8 +2597,8 @@ fn eval_call(
     oblige_constant(mut walk, frame, kind: PanicUnreachable, node, holds_: false, blocked: None)
   }
   if plain && Some(definition) == walk.logic.keys.list_push && values.len() == 2 {
-    match root_of_argument(arguments, place: 0) {
-      Some(binder) => {
+    match arguments.get(0) {
+      Some(first) => {
         unit := apply(
           terms:     mut walk.logic.terms,
           operator:  smt_terms.SequenceUnit,
@@ -2425,8 +2609,14 @@ fn eval_call(
           operator:  smt_terms.SequenceConcat,
           arguments: [values[0], unit],
         ) {
-          Ok(longer) => {
-            mut frame.env.insert(key: binder, value: longer)
+          Ok(longer) => if written_part(
+            mut walk,
+            mut frame,
+            place: first.value,
+            value: longer,
+            node,
+            role: "after 0",
+          ) {
             return walk.yes
           },
           Err(_) => (),
@@ -2652,10 +2842,9 @@ fn eval_call(
   mut result := result_unknown(mut walk, frame, expression, node, role: shown_role)
   pure_callee := match placed.function.form {
     Extern { pure_: pure_extern, .. } => pure_extern,
-    _ => by_contract,
+    _ => by_contract || walk.pure_callees.contains(name),
   }
-  if by_contract
-    && pure_callee
+  if pure_callee
     && signature.type_parameters.len() == 0
     && signature.parameters.all(
       parameter -> parameter.mode != Mutable && parameter.mode != tree.Capability,
@@ -3974,7 +4163,7 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
           datatype,
           constructor: f"{key.id}",
         ) {
-          return made(
+          atom := made(
             mut walk,
             frame,
             operator:  smt_terms.Construct { datatype, constructor: f"{key.id}" },
@@ -3982,6 +4171,8 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
             expression,
             node,
           )
+          mut walk.atoms.insert(key: atom, value: key)
+          return atom
         },
         _ => (),
       }
@@ -4058,9 +4249,17 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
         )
       }
       parts := match value.form {
-        RecordLiteral { base, fields } => if base is None {
+        RecordLiteral { base, fields } => {
           mut next := start
-          mut found: []Int = []
+          spread: Int? = match base {
+            Some(spread_value) => {
+              whole := eval(mut walk, mut frame, expression: spread_value, start: next)
+              next = past(next, count: size(ExpressionNode(spread_value)))
+              whole
+            },
+            None => None,
+          }
+          mut given_by_field: Dict[String, Int] = Dict {}
           for field in fields {
             given := eval(mut walk, mut frame, expression: field.value, start: next)
             match declared_field_type(walk, whole: expression.type_, named, field: field.field) {
@@ -4075,12 +4274,18 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
               ),
               None => (),
             }
-            mut found.push(given)
+            mut given_by_field.insert(key: f"{field.field}", value: given)
             next = past(next, count: size(ExpressionNode(field.value)))
           }
-          found
-        } else {
-          [eval(mut walk, mut frame, expression: value, start)]
+          in_declared_order(
+            mut walk,
+            mut frame,
+            datatype,
+            constructor,
+            named,
+            given_by_field,
+            spread,
+          )
         },
         Tuple { elements } => {
           mut next := start
@@ -4342,6 +4547,10 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
       mut guard := walk.no
       mut index := arms.len().to_int() - 1
       while index >= 0 {
+        if ends[index] == walk.no && arms.len() > 1 {
+          index -= 1
+          continue
+        }
         (arm_value, later_value) := if result < 0 {
           (results[index], result)
         } else {
@@ -4986,6 +5195,15 @@ fn run_loop(
     None => head,
   }
   first_invariant := invariant_start
+  ranged := if invariants.len() > 0 {
+    range_binding(mut walk, statement, start, iterated)
+  } else {
+    None
+  }
+  match ranged {
+    Some((binder, first, _)) => mut frame.env.insert(key: binder, value: first),
+    None => (),
+  }
   for stated_invariant in invariants {
     if !is_skipped(walk, node: node_at(expression: stated_invariant, start: invariant_start)) {
       goal := eval(mut walk, mut frame, expression: stated_invariant, start: invariant_start)
@@ -5078,6 +5296,21 @@ fn run_loop(
     None => None,
   }
   _ := eval(mut walk, mut frame, expression: body, start: body_start)
+  match ranged {
+    Some((binder, _, _)) => match loop_env.get(binder) {
+      Some(this_pass) => {
+        one := integer(terms: mut walk.logic.terms, value: 1)
+        next := apply(
+          terms:     mut walk.logic.terms,
+          operator:  smt_terms.Add,
+          arguments: [this_pass, one],
+        ) except this_pass
+        mut frame.env.insert(key: binder, value: next)
+      },
+      None => (),
+    },
+    None => (),
+  }
   at = first_invariant
   for stated_invariant in invariants {
     if !is_skipped(walk, node: node_at(expression: stated_invariant, start: at)) {
@@ -5192,6 +5425,10 @@ fn run_loop(
   if breaks(ExpressionNode(body)) {
     return
   }
+  match ranged {
+    Some((binder, _, ending)) => mut frame.env.insert(key: binder, value: ending),
+    None => (),
+  }
   at = first_invariant
   for stated_invariant in invariants {
     if !is_skipped(walk, node: node_at(expression: stated_invariant, start: at)) {
@@ -5212,6 +5449,77 @@ fn run_loop(
     },
     None => (),
   }
+}
+
+/// The first and the last-or-end values of a range of integers, and whether it is inclusive (`a..=b`): None for anything else.
+fn range_ends(mut walk: Walk, iterated: Int) -> (Int, Int, Bool)? {
+  datatype := match sort_at(walk, term: iterated) {
+    DatatypeSort { name } => name,
+    _ => return None,
+  }
+  inclusive := datatype.starts_with(walk.logic.range_inclusive_name)
+  if !(inclusive || datatype.starts_with(walk.logic.range_name)) {
+    return None
+  }
+  declaration := datatype_named(terms: walk.logic.terms, name: datatype)?
+  whole := declaration.constructors.first()?
+  if whole.fields.len() != 2 {
+    return None
+  }
+  first := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.FieldOf { datatype, constructor: whole.name, field: whole.fields[0].name },
+    arguments: [iterated],
+  ) except { return None }
+  second := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.FieldOf { datatype, constructor: whole.name, field: whole.fields[1].name },
+    arguments: [iterated],
+  ) except { return None }
+  (first, second, inclusive)
+}
+
+/// The local a `for` over a range of integers binds, with the value it has before the first pass and the one past the last (SPEC.md 8.3: `for i in a..b invariant P` holds `P` with `i = a` before the first pass, with `i` one higher after each, and with `i = b` after the loop when `a <= b`).
+fn range_binding(
+  mut walk: Walk,
+  statement: Statement,
+  start: usize?,
+  iterated: Int,
+) -> (Int, Int, Int)? {
+  pattern := match statement {
+    For { pattern, .. } => pattern,
+    _ => return None,
+  }
+  if !(pattern.form is Binding { .. }) {
+    return None
+  }
+  binder := last_node(start, count: size(PatternNode(pattern)))?
+  (first, second, inclusive) := range_ends(mut walk, iterated)?
+  if sort_at(walk, term: first) != IntegerSort {
+    return None
+  }
+  one := integer(terms: mut walk.logic.terms, value: 1)
+  after_second := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.Add,
+    arguments: [second, one],
+  ) except { return None }
+  past_last := if inclusive {
+    after_second
+  } else {
+    second
+  }
+  ordered := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.LessEqual,
+    arguments: [first, past_last],
+  ) except { return None }
+  ending := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.IfThenElse,
+    arguments: [ordered, past_last, first],
+  ) except { return None }
+  (binder.to_int(), first, ending)
 }
 
 /// What a loop's item is known to be from what the loop goes through (an instance the encoder makes, SPEC.md 8.2): an item of a list is the list's value at some place in range; an item of a range of integers lies in the range.
@@ -5255,35 +5563,11 @@ fn take_item_facts(mut walk: Walk, mut frame: Frame, iterated, item: Int, node: 
       take_fact(mut walk, mut frame, origin, stamp: code, term: same)
       mut walk.items.insert(key: item, value: iterated)
     },
-    DatatypeSort { name: datatype } => {
-      inclusive := datatype.starts_with(walk.logic.range_inclusive_name)
-      if sort_at(walk, term: item) != IntegerSort
-        || !(inclusive || datatype.starts_with(walk.logic.range_name)) {
+    DatatypeSort { .. } => {
+      if sort_at(walk, term: item) != IntegerSort {
         return
       }
-      declaration := datatype_named(terms: walk.logic.terms, name: datatype) or return
-      whole := declaration.constructors.first() or return
-      if whole.fields.len() != 2 {
-        return
-      }
-      first := apply(
-        terms:     mut walk.logic.terms,
-        operator:  smt_terms.FieldOf {
-          datatype,
-          constructor: whole.name,
-          field: whole.fields[0].name,
-        },
-        arguments: [iterated],
-      ) except item
-      second := apply(
-        terms:     mut walk.logic.terms,
-        operator:  smt_terms.FieldOf {
-          datatype,
-          constructor: whole.name,
-          field: whole.fields[1].name,
-        },
-        arguments: [iterated],
-      ) except item
+      (first, second, inclusive) := range_ends(mut walk, iterated) or return
       low := apply(
         terms:     mut walk.logic.terms,
         operator:  smt_terms.LessEqual,

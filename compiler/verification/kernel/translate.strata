@@ -1,6 +1,7 @@
 //! The translation from the stored tree to the kernel (SPEC.md section 8.5): type definitions to inductive types, terminating functions to definitions through recursors, laws to statements, written proofs to the kernel's steps. Untrusted: every type, definition and proof it makes is checked by `kernel_core` as it is added, and a law is proven only when `kernel_core.prove` gives its theorem.
 
 use syntax.tree.{
+  Field,
   Modules,
   SelfValue,
   node_index,
@@ -50,6 +51,7 @@ use syntax.tree.{
   Implies,
   Iff,
   Not,
+  Is,
   It,
   RecordType,
   TupleType,
@@ -95,6 +97,7 @@ use verification.smt.verdict.{Verdict, Proven, FailedProof, Unknown, NotEncoded,
 use syntax.walk.{
   Node,
   ExpressionNode,
+  DefinitionNode,
   PatternNode,
   StatementNode,
   ParameterNode,
@@ -107,6 +110,7 @@ use stored.index.{
   key_module,
   Index,
   FunctionEntry,
+  PrimitiveEntry,
   ImplEntry,
   Home,
   build_index,
@@ -222,6 +226,10 @@ pub type Translator = {
   outside: Dict[String, NamedTerm],
   /// The containers of a group whose conversions are not made yet, by library name, with the container and the held type's key: made when a value of that field is first built or read.
   waiting_conversions: Dict[String, (String, Id)],
+  /// For each container whose conversions are made, whether a value of it was built (its `in` asked) and read (its `out` asked): the two lemmas that each conversion undoes the other are made once both were asked, and kept waiting until then.
+  conversion_uses: Dict[String, (Bool, Bool)],
+  /// The containers whose two conversion lemmas are made, which every `simplify` knows.
+  conversion_lemmas: []String,
   /// For each function over bounds, by its key: which of its type parameters and dictionary methods it takes, in order. A method its body never calls is left out, so a call of the function shows every argument it has.
   taken: Dict[String, []Bool],
   /// The `Bool`-valued equality of each type it was asked at: the type's text, and the library name of the function.
@@ -244,6 +252,10 @@ pub type Translator = {
   loop_refusals_of: Dict[String, []String],
   /// The parts of the function just read as one that calls itself at its integer minus 1.
   integer_recursion: IntegerRecursion?,
+  /// While a law is proven over the members it names: the key texts of every definition and member its definitions name, through any number of definitions. A sum then keeps only the members named, and one more member holding a value of an opaque type for the others (SPEC.md 8.5).
+  named: Dict[String, Bool]?,
+  /// How each function uses memory, by its key text: 0 not at all, 1 it reads it, 2 it writes it (`memory_use`).
+  memory_uses: Dict[String, Int],
 }
 
 /// A function that calls itself at its integer parameter `counted` minus 1: its value when `counted <= 0`, and otherwise, with each call of itself as `again` at the same arguments.
@@ -289,6 +301,8 @@ type Frame = {
   self_applied: NamedTerm?,
   /// Whether the expression read now is in the function's last place, where a `return` gives the function's value.
   may_return: Bool,
+  /// Whether a function's body is read for the values its `mut` parameters end with: a value its last place gives is not read.
+  discards_result: Bool,
 }
 
 fn unsupported(_what: String) -> ProofError {
@@ -322,6 +336,7 @@ fn frame_of(module: Module, path: ModulePath, definition: Id) -> Frame {
     self_name: "Self",
     self_applied: None,
     may_return: false,
+    discards_result: false,
   }
 }
 
@@ -397,6 +412,8 @@ pub fn translator_for(_packages: []Package) -> Translator ! ProofError {
     specialized: Dict {},
     outside: Dict {},
     waiting_conversions: Dict {},
+    conversion_uses: Dict {},
+    conversion_lemmas: [],
     taken: Dict {},
     sames: Dict {},
     unequal: [],
@@ -408,6 +425,8 @@ pub fn translator_for(_packages: []Package) -> Translator ! ProofError {
     loop_refusals: [],
     loop_refusals_of: Dict {},
     integer_recursion: None,
+    named: None,
+    memory_uses: Dict {},
   }
 }
 
@@ -482,6 +501,58 @@ fn end_reading(mut t: Translator, item: String, outer: []Id, made: Bool) {
 /// The definitions the kernel read to prove the law `key`: the law, and every function, type, contract, impl and law its statement and proof reach. Empty for a law not proven here.
 pub fn read_for_law(t: Translator, key: Id) -> []Id {
   t.read_for.get("law:" + key_text(key, table: t.index.table)) or []
+}
+
+/// The other laws the proof of the law `key` names, each once, in the order the proof names them.
+pub fn laws_called(t: Translator, key: Id) -> []Id {
+  mut found: []Id = []
+  match top_definition(t, key) {
+    Some(definition) => match definition.1.form {
+      Law { proof, .. } => match proof {
+        Some(written) => {
+          mut waiting: []Node = [ExpressionNode(written)]
+          while waiting.len() > 0 {
+            node := mut waiting.pop() or ExpressionNode(written)
+            named := match node {
+              ExpressionNode(e) => match e.form {
+                Global { key: named } => Some(named),
+                Call { target, .. } => match target {
+                  Static { definition: named, .. } => Some(named),
+                  _ => None,
+                },
+                _ => None,
+              },
+              _ => None,
+            }
+            match named {
+              Some(other) => if other != key && !found.contains(other) && is_law(t, key: other) {
+                mut found.push(other)
+              },
+              None => (),
+            }
+            waiting += children(node).reversed()
+          }
+        },
+        None => (),
+      },
+      _ => (),
+    },
+    None => (),
+  }
+  found
+}
+
+/// Whether `key` names a law of a module.
+fn is_law(t: Translator, key: Id) -> Bool {
+  match top_definition(t, key) {
+    Some(found) => found.1.form is Law { .. },
+    None => false,
+  }
+}
+
+/// Whether the law `key` was proven earlier in this run, so a proof that names it uses its theorem as made then.
+pub fn law_known(t: Translator, key: Id) -> Bool {
+  t.laws.contains(key_text(key, table: t.index.table))
 }
 
 fn top_definition(t: Translator, key: Id) -> (Module, Definition)? {
@@ -668,13 +739,18 @@ fn named_type_made(mut t: Translator, key: Id) -> NamedTerm ! ProofError {
           if plan.0.len() > 1 || plan.1.len() > 0 {
             added_group(mut t, members: plan.0, uses: plan.1)!
           } else {
+            kept := if type_parameters.len() == 0 {
+              kept_members(t, members)
+            } else {
+              members
+            }
             added_type(
               mut t,
               module: found.0,
               key,
               definition: found.1.id,
               type_parameters,
-              members,
+              members: kept,
             )!
           }
           Name(name)
@@ -868,7 +944,89 @@ fn constructors_of(
     mut infos.push(ConstructorInfo { name: constructor, fields: field_names, recursive, raw })
     position += 1
   }
+  if members.len() < all_members(t, key).len() {
+    rest := name + ".rest"
+    library := with_declaration(library: t.library, name: rest, statement: Name("Type"))!
+    t.library = library
+    mut constructors.push((name + ".other", [("rest", Name(rest))]))
+    mut infos.push(
+      ConstructorInfo { name: name + ".other", fields: ["rest"], recursive: [false], raw: [""] },
+    )
+  }
   (constructors, infos)
+}
+
+/// The members a sum type is declared with; none for another definition.
+fn all_members(t: Translator, key: Id) -> []Expression {
+  match top_definition(t, key) {
+    Some(found) => match found.1.form {
+      TypeDefinition { value, .. } => match value.form {
+        SumType { members } => members,
+        _ => [],
+      },
+      _ => [],
+    },
+    None => [],
+  }
+}
+
+/// The members of a sum that the law being proven names, all of them when no law restricts.
+fn kept_members(t: Translator, members: []Expression) -> []Expression {
+  match t.named {
+    Some(named) => members.filter(member -> match member.form {
+      Named { id, .. } => named.contains(key_text(id, table: t.index.table)),
+      Atom { id } => named.contains(key_text(id, table: t.index.table)),
+      _ => true,
+    }),
+    None => members,
+  }
+}
+
+/// The key texts of the definitions and members that `key`'s definition names, and theirs, through any number of definitions.
+fn names_reached(t: Translator, key: Id) -> Dict[String, Bool] {
+  mut found: Dict[String, Bool] = Dict {}
+  mut definitions := [key]
+  mut found.insert(key: key_text(key, table: t.index.table), value: true)
+  while definitions.len() > 0 {
+    next := mut definitions.pop() or key
+    match top_definition(t, key: next) {
+      Some(definition) => {
+        mut waiting: []Node = [DefinitionNode(definition.1)]
+        while waiting.len() > 0 {
+          node := mut waiting.pop() or DefinitionNode(definition.1)
+          named := match node {
+            ExpressionNode(e) => match e.form {
+              Global { key: named } => Some(named),
+              Construct { named, .. } => Some(named),
+              Call { target, .. } => match target {
+                Static { definition: named, .. } => Some(named),
+                _ => None,
+              },
+              _ => None,
+            },
+            PatternNode(pattern) => match pattern.form {
+              NamedPattern { named, .. } => Some(named),
+              _ => None,
+            },
+            _ => None,
+          }
+          match named {
+            Some(other) => {
+              text := key_text(other, table: t.index.table)
+              if !found.contains(text) {
+                mut found.insert(key: text, value: true)
+                mut definitions.push(other)
+              }
+            },
+            None => (),
+          }
+          waiting += children(node)
+        }
+      },
+      None => (),
+    }
+  }
+  found
 }
 
 /// Core's container a type is, at one named type: `List` or `Option`, and that type's key.
@@ -904,6 +1062,38 @@ fn special_key(container: String, key: Id, table: Modules) -> String {
   f"{container}<{key_text(key, table)}>"
 }
 
+/// The declared fields of the record type or record member `member`, with the module and definition they are written in.
+fn declared_fields(t: Translator, member: Id) -> (Module, Id, []Field)? {
+  module := t.index.modules.get(module_text(key_module(index: t.index, key: member)))?
+  for definition in module.definitions {
+    match definition.form {
+      TypeDefinition { value, .. } => match value.form {
+        RecordType { fields, .. } => if definition.id == member {
+          return (module, definition.id, fields)
+        },
+        SumType { members } => {
+          for one in members {
+            match one.form {
+              Named { id, inner } => if id == member {
+                match inner.form {
+                  RecordType { fields, .. } => {
+                    return (module, definition.id, fields)
+                  },
+                  _ => (),
+                }
+              },
+              _ => (),
+            }
+          }
+        },
+        _ => (),
+      },
+      _ => (),
+    }
+  }
+  None
+}
+
 /// The members of a sum or record type definition with no type parameters.
 fn plain_members(t: Translator, key: Id) -> (Module, Definition, []Expression)? {
   found := top_definition(t, key)?
@@ -913,7 +1103,7 @@ fn plain_members(t: Translator, key: Id) -> (Module, Definition, []Expression)? 
         return None
       }
       match value.form {
-        SumType { members } => (found.0, found.1, members),
+        SumType { members } => (found.0, found.1, kept_members(t, members)),
         RecordType { .. } => (found.0, found.1, [value]),
         _ => None,
       }
@@ -1177,29 +1367,43 @@ fn added_group_inside(mut t: Translator, members: []Id, uses: [](String, Id)) ->
   ()
 }
 
-/// Makes the conversions of each container field of `constructor` not made yet.
-fn conversions_ready(mut t: Translator, constructor: ConstructorInfo) -> () ! ProofError {
+/// Makes the conversions of each container field of `constructor` not made yet, for a value of it built, or read when `read`.
+fn conversions_ready(
+  mut t: Translator,
+  constructor: ConstructorInfo,
+  read: Bool,
+) -> () ! ProofError {
   for raw in constructor.raw {
-    conversion_ready(mut t, raw)!
+    conversion_ready(mut t, raw, read)!
   }
   ()
 }
 
-/// Makes the conversions of the container `raw` (a library name, or "" for none) if they are not made yet.
-fn conversion_ready(mut t: Translator, raw: String) -> () ! ProofError {
+/// Makes the conversions of the container `raw` (a library name, or "" for none) if they are not made yet, for a value of it built, or read when `read`; and their lemmas once it was both built and read.
+fn conversion_ready(mut t: Translator, raw: String, read: Bool) -> () ! ProofError {
   match t.waiting_conversions.get(raw) {
     Some(usage) => {
-      mut t.waiting_conversions.remove(raw)
-      conversions_added(mut t, container: usage.0, key: usage.1)
+      before := t.conversion_uses.get(raw) or (false, false)
+      built_now := before.0 || !read
+      read_now := before.1 || read
+      if built_now == before.0 && read_now == before.1 && t.outside.contains(raw) {
+        return ()
+      }
+      mut t.conversion_uses.insert(key: raw, value: (built_now, read_now))
+      lemmas := built_now && read_now
+      if lemmas {
+        mut t.waiting_conversions.remove(raw)
+      }
+      conversions_added(mut t, container: usage.0, key: usage.1, lemmas)
     },
     None => (),
   }
 }
 
-/// Makes every conversion not made yet.
+/// Makes every conversion not made yet, for values of them read.
 fn all_conversions_ready(mut t: Translator) -> () ! ProofError {
   for raw in t.waiting_conversions.keys() {
-    conversion_ready(mut t, raw)!
+    conversion_ready(mut t, raw, read: true)!
   }
   ()
 }
@@ -2040,7 +2244,7 @@ fn known_rewrites(_t: Translator) -> []NamedTerm {
   for name in _t.sames.values() {
     mut found.push(Name(f"{name}_reflexive"))
   }
-  for name in _t.outside.keys() {
+  for name in _t.conversion_lemmas {
     mut found.push(Name(f"{name}.out_in"))
     mut found.push(Name(f"{name}.in_out"))
   }
@@ -2247,6 +2451,360 @@ fn values(mut t: Translator, mut f: Frame, arguments: []Argument) -> []NamedTerm
     mut translated.push(one)
   }
   translated
+}
+
+/// The places of a function's `mut` parameters, in order.
+fn mutable_positions(t: Translator, key: Id) -> []usize {
+  match entry_of(index: t.index, key) {
+    Some(FunctionEntry { home }) => {
+      shapes := interfaces(home.top)
+      if home.method >= shapes.len() {
+        return []
+      }
+      mutable_places(parameters: shapes[home.method].parameters)
+    },
+    _ => [],
+  }
+}
+
+/// The places of the `mut` parameters among `parameters`, in order.
+fn mutable_places(parameters: []Parameter) -> []usize {
+  mut places: []usize = []
+  for position in 0..parameters.len() {
+    if parameters[position].mode == Mutable {
+      mut places.push(position)
+    }
+  }
+  places
+}
+
+/// The type arguments and dictionary methods a call of a function passes before its arguments: those the function takes (`taken`).
+fn call_items(
+  mut t: Translator,
+  f: Frame,
+  definition: Id,
+  arguments: []Argument,
+  type_: Expression?,
+) -> []NamedTerm ! ProofError {
+  mut items: []NamedTerm = []
+  match entry_of(index: t.index, key: definition) {
+    Some(FunctionEntry { home }) => {
+      layouts := function_layouts(home.top)
+      shapes := interfaces(home.top)
+      if home.method < layouts.len() && home.method < shapes.len() {
+        shape := shapes[home.method]
+        generics := match home.top.form {
+          Impl { type_parameters: outer, .. } => outer + shape.type_parameters,
+          _ => shape.type_parameters,
+        }
+        actuals := call_types(
+          type_parameters: [node.to_int() for node in layouts[home.method].type_parameters],
+          parameters:      shape.parameters,
+          arguments,
+          result:    shape.result,
+          call_type: type_,
+        )!
+        if generics.len() == actuals.len() {
+          given := generic_arguments(mut t, f, generics, actuals, with_laws: false)!
+          taken := t.taken.get(key_text(definition, table: t.index.table)) or []
+          for position in 0..given.len() {
+            if position >= taken.len() || taken[position] {
+              mut items.push(given[position])
+            }
+          }
+        }
+      }
+    },
+    _ => {},
+  }
+  items
+}
+
+/// A call of a function with `mut` parameters: its value, the values its `mut` arguments have after it (`after_name`), and those arguments, each a variable.
+fn changing_call(
+  mut t: Translator,
+  mut f: Frame,
+  definition: Id,
+  arguments: []Argument,
+  type_: Expression?,
+) -> (NamedTerm, NamedTerm, []Changed) ! ProofError {
+  use_ := memory_use(mut t, key: definition)
+  if is_memory_write(t, key: definition) {
+    memory_ready(mut t)!
+    operands := values(mut t, mut f, arguments)!
+    if operands.len() != 3 {
+      return unsupported("a write to memory of another shape")
+    }
+    operation_name := if memory_primitive(t, key: definition) == "store" {
+      "Memory.store"
+    } else {
+      "Memory.store_zeros"
+    }
+    return Ok((
+      Name("trivial"),
+      call(function: operation_name, arguments: [Name(MEMORY)] + operands),
+      [memory_changed()],
+    ))
+  }
+  name := function_added(mut t, key: definition)!
+  mut changed: []Changed = []
+  if use_ == 2 {
+    mut changed.push(memory_changed())
+  }
+  for position in mutable_positions(t, key: definition) {
+    if position >= arguments.len() {
+      return unsupported("a call that leaves out a `mut` argument")
+    }
+    given := unmoved(arguments[position].value)
+    match given.form {
+      Local { binder } => {
+        domain := type_term(mut t, frame: f, type_: given.type_ or given)!
+        mut changed.push(
+          Changed {
+            binder: binder.to_int(),
+            name: bound_name(frame: f, binder: binder.to_int()),
+            domain,
+          },
+        )
+      },
+      _ => {
+        return unsupported("a `mut` argument that is no variable")
+      },
+    }
+  }
+  items := call_items(mut t, f, definition, arguments, type_)!
+  operands := values(mut t, mut f, arguments)!
+  memory := memory_operands(use_)
+  (
+    Applied { function: Name(name), arguments: items + memory + operands },
+    Applied { function: Name(after_name(name)), arguments: items + memory + operands },
+    changed,
+  )
+}
+
+/// The name of the memory the translation threads as a hidden variable: a function that reads memory takes it first among its parameters, and one that writes it gives its new value as a `mut` parameter does.
+let MEMORY: String = "memory"
+
+/// The memory as a variable a statement changes.
+fn memory_changed() -> Changed {
+  Changed { binder: -2, name: MEMORY, domain: Name("Memory") }
+}
+
+/// The memory a call passes before its arguments: none to a function that does not use it.
+fn memory_operands(use_: Int) -> []NamedTerm {
+  if use_ > 0 {
+    [Name(MEMORY)]
+  } else {
+    []
+  }
+}
+
+/// Which of core's memory operations a function is: "load", "store", "store_zeros", or "".
+fn memory_primitive(t: Translator, key: Id) -> String {
+  name := qualified(t, key)
+  if name == "core:runtime.runtime_load" {
+    "load"
+  } else if name == "core:runtime.runtime_store" {
+    "store"
+  } else if name == "core:runtime.runtime_store_zeros" {
+    "store_zeros"
+  } else {
+    ""
+  }
+}
+
+/// Whether a function is one of core's writes to memory.
+fn is_memory_write(t: Translator, key: Id) -> Bool {
+  primitive := memory_primitive(t, key)
+  primitive == "store" || primitive == "store_zeros"
+}
+
+/// How a function uses memory, through every function it calls: 2 when one of them writes it, else 1 when one reads it, else 0.
+fn memory_use(mut t: Translator, key: Id) -> Int {
+  text := key_text(key, table: t.index.table)
+  match t.memory_uses.get(text) {
+    Some(known) => {
+      return known
+    },
+    None => {},
+  }
+  mut most := 0
+  mut seen := [text]
+  mut waiting := [key]
+  while waiting.len() > 0 && most < 2 {
+    next := mut waiting.pop() or key
+    primitive := memory_primitive(t, key: next)
+    if primitive == "load" {
+      most = 1
+    } else if primitive != "" {
+      most = 2
+    } else {
+      for callee in callees(t, key: next) {
+        callee_text := key_text(callee, table: t.index.table)
+        if !seen.contains(callee_text) {
+          mut seen.push(callee_text)
+          mut waiting.push(callee)
+        }
+      }
+    }
+  }
+  mut t.memory_uses.insert(key: text, value: most)
+  most
+}
+
+/// The functions a function's body calls by name: none for a method of an impl, which the kernel reads at the level of its values (a list's `push`, a dict's `insert`), whatever memory its body touches.
+fn callees(t: Translator, key: Id) -> []Id {
+  mut called: []Id = []
+  match entry_of(index: t.index, key) {
+    Some(FunctionEntry { home }) => {
+      match home.top.form {
+        Impl { .. } => {
+          return []
+        },
+        _ => {},
+      }
+      shapes := interfaces(home.top)
+      if home.method < shapes.len() {
+        match shapes[home.method].body {
+          Some(body) => calls_in(node: ExpressionNode(body), mut called),
+          None => {},
+        }
+      }
+    },
+    _ => {},
+  }
+  called
+}
+
+/// The functions a node calls by name, each as often as it is called.
+fn calls_in(node: Node, mut called: []Id) {
+  match node {
+    ExpressionNode(expression) => match expression.form {
+      Call { target: Static { definition, .. }, .. } => {
+        mut called.push(definition)
+      },
+      _ => {},
+    },
+    _ => {},
+  }
+  for child in children(node) {
+    calls_in(node: child, mut called)
+  }
+}
+
+/// The library with memory, a function from addresses in bytes to the words there, and its reads and writes: `Memory.load m a o` is the word at `a` plus `o` words, `Memory.store m a o v` is `m` with `v` there, `Memory.store_zeros m a o c` is `m` with 0 at the `c` words from there.
+fn memory_ready(mut t: Translator) -> () ! ProofError {
+  if t.library.table.get("Memory.store_zeros") is Some(_) {
+    return ()
+  }
+  integer := Name("Integer")
+  memory := Name("Memory")
+  place := plus(
+    left:  Name("address"),
+    right: call(function: "Integer.multiply", arguments: [Number(8), Name("offset")]),
+  )
+  word := Name("word")
+  old_word := Applied { function: Name("old"), arguments: [word] }
+  t.library = with_definition(
+    library:   t.library,
+    name:      "Memory",
+    statement: Name("Type"),
+    value:     for_all(binders: [("_", integer)], body: integer),
+  )!
+  t.library = with_definition(
+    library:   t.library,
+    name:      "Memory.load",
+    statement: for_all(
+      binders: [("old", memory), ("address", integer), ("offset", integer)],
+      body:    integer,
+    ),
+    value:     function_of(
+      binders: [("old", memory), ("address", integer), ("offset", integer)],
+      body:    Applied { function: Name("old"), arguments: [place] },
+    ),
+  )!
+  t.library = with_definition(
+    library:   t.library,
+    name:      "Memory.store",
+    statement: for_all(
+      binders: [("old", memory), ("address", integer), ("offset", integer), ("value", integer)],
+      body:    memory,
+    ),
+    value:     function_of(
+      binders: [
+        ("old", memory),
+        ("address", integer),
+        ("offset", integer),
+        ("value", integer),
+        ("word", integer),
+      ],
+      body:    bool_choice(
+        subject: call(function: "Integer.same_value", arguments: [word, place]),
+        result:  integer,
+        yes:     Name("value"),
+        no:      old_word,
+      ),
+    ),
+  )!
+  t.library = with_definition(
+    library:   t.library,
+    name:      "Memory.store_zeros",
+    statement: for_all(
+      binders: [("old", memory), ("address", integer), ("offset", integer), ("count", integer)],
+      body:    memory,
+    ),
+    value:     function_of(
+      binders: [
+        ("old", memory),
+        ("address", integer),
+        ("offset", integer),
+        ("count", integer),
+        ("word", integer),
+      ],
+      body:    bool_choice(
+        subject: call(
+          function:  "Bool.and",
+          arguments: [
+            at_most_value(left: place, right: word),
+            at_most_value(
+              left:  plus(left: word, right: Number(1)),
+              right: plus(
+                left:  place,
+                right: call(function: "Integer.multiply", arguments: [Number(8), Name("count")]),
+              ),
+            ),
+          ],
+        ),
+        result:  integer,
+        yes:     Number(0),
+        no:      old_word,
+      ),
+    ),
+  )!
+  ()
+}
+
+/// The function and arguments of a call of a function with `mut` parameters, other than core's own operations on collections.
+fn changing_target(mut t: Translator, e: Expression) -> (Id, []Argument)? {
+  match unmoved(e).form {
+    Call { target: Static { definition, .. }, arguments } => if (mutable_positions(
+      t,
+      key: definition,
+    ).len()
+      > 0
+      || memory_use(mut t, key: definition) == 2)
+      && !is_push(t, key: definition) {
+      (definition, arguments)
+    } else {
+      None
+    },
+    _ => None,
+  }
+}
+
+/// The library name of the function that gives the values of a function's `mut` parameters after it.
+fn after_name(name: String) -> String {
+  name + ".after"
 }
 
 fn operation(
@@ -2671,40 +3229,22 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
           }
           return unsupported("a recursive call on a value that is no field of the matched one")
         }
-        name := function_added(mut t, key: definition)!
-        mut items: []NamedTerm = []
-        match entry_of(index: t.index, key: definition) {
-          Some(FunctionEntry { home }) => {
-            layouts := function_layouts(home.top)
-            shapes := interfaces(home.top)
-            if home.method < layouts.len() && home.method < shapes.len() {
-              shape := shapes[home.method]
-              generics := match home.top.form {
-                Impl { type_parameters: outer, .. } => outer + shape.type_parameters,
-                _ => shape.type_parameters,
-              }
-              actuals := call_types(
-                type_parameters: [node.to_int() for node in layouts[home.method].type_parameters],
-                parameters:      shape.parameters,
-                arguments,
-                result:    shape.result,
-                call_type: e.type_,
-              )!
-              if generics.len() == actuals.len() {
-                given := generic_arguments(mut t, f, generics, actuals, with_laws: false)!
-                taken := t.taken.get(key_text(definition, table: t.index.table)) or []
-                for position in 0..given.len() {
-                  if position >= taken.len() || taken[position] {
-                    mut items.push(given[position])
-                  }
-                }
-              }
-            }
-          },
-          _ => {},
+        if memory_primitive(t, key: definition) == "load" {
+          memory_ready(mut t)!
+          operands := values(mut t, mut f, arguments)!
+          return call(function: "Memory.load", arguments: [Name(MEMORY)] + operands)
         }
+        use_ := memory_use(mut t, key: definition)
+        if mutable_positions(t, key: definition).len() > 0 || use_ == 2 {
+          if !f.may_return {
+            return unsupported("a call that changes an argument inside an expression")
+          }
+          return changing_call(mut t, mut f, definition, arguments, type_: e.type_)!.0
+        }
+        name := function_added(mut t, key: definition)!
+        items := call_items(mut t, f, definition, arguments, type_: e.type_)!
         operands := values(mut t, mut f, arguments)!
-        Applied { function: Name(name), arguments: items + operands }
+        Applied { function: Name(name), arguments: items + memory_operands(use_) + operands }
       },
       Bound { type_parameter, method } => {
         operator := operator_of(t, key: method)
@@ -2763,7 +3303,8 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
                 mut names.push(f"field{position}")
                 mut parts.push(Name(f"field{position}"))
               }
-              conversions_ready(mut t, constructor)!
+              conversions_ready(mut t, constructor, read: true)!
+              conversions_ready(mut t, constructor, read: false)!
               for field in given {
                 one := value(mut t, mut f, e: field.value)!
                 wanted := field_name(t, field: field.field)
@@ -2790,9 +3331,43 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
             },
             None => {},
           }
-          for field in given {
-            one := value(mut t, mut f, e: field.value)!
-            mut fields.push(one)
+          match declared_fields(t, member: named) {
+            Some(declared) => {
+              for field in declared.2 {
+                mut written: Expression? = None
+                for one in given {
+                  if one.field == field.id {
+                    written = Some(one.value)
+                  }
+                }
+                match written {
+                  Some(one) => {
+                    made := value(mut t, mut f, e: one)!
+                    mut fields.push(made)
+                  },
+                  None => match field.default {
+                    Some(default) => {
+                      mut home := frame_of(
+                        module:     declared.0,
+                        path:       key_module(index: t.index, key: declared.1),
+                        definition: declared.1,
+                      )
+                      made := value(mut t, f: mut home, e: default)!
+                      mut fields.push(made)
+                    },
+                    None => {
+                      return unsupported("a record literal that leaves out a field with no default")
+                    },
+                  },
+                }
+              }
+            },
+            None => {
+              for field in given {
+                one := value(mut t, mut f, e: field.value)!
+                mut fields.push(one)
+              }
+            },
           }
         },
         Tuple { elements } => {
@@ -2807,7 +3382,7 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
         },
       }
       made := constructor_of(info, position: member.position)!
-      conversions_ready(mut t, constructor: made)!
+      conversions_ready(mut t, constructor: made, read: false)!
       mut given_fields: []NamedTerm = []
       for position in 0..fields.len() {
         mut given_fields.push(
@@ -2840,7 +3415,7 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
         for position in 0..constructor.fields.len() {
           if constructor.fields[position] == wanted {
             raw := raw_of(constructor, position: position.to_int())
-            conversion_ready(mut t, raw)!
+            conversion_ready(mut t, raw, read: true)!
             chosen = if raw == "" {
               Name(f"field{position}")
             } else {
@@ -2944,6 +3519,21 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
               }
             },
           }
+        },
+      }
+    },
+    Is { subject, pattern } => {
+      matched := value(mut t, mut f, e: subject)!
+      domain := type_term(mut t, frame: f, type_: subject.type_ or subject)!
+      tested := read_pattern(mut t, mut f, pattern)!
+      all_conversions_ready(mut t)!
+      arms: [](Tested, NamedTerm) = [(tested, Name("true")), (Anything, Name("false"))]
+      match matched {
+        Name(root) => decided(t, known: [], root, arms, from: 0, result: Name("Bool")),
+        _ => {
+          root := f"matched{f.next}"
+          tree := decided(t, known: [], root, arms, from: 0, result: Name("Bool"))!
+          Applied { function: FunctionOf { name: root, domain, body: tree }, arguments: [matched] }
         },
       }
     },
@@ -3476,6 +4066,9 @@ fn changed_by(
           Evaluate { value: inner } => {
             changed_by(mut t, f, e: inner, before, mut found)!
           },
+          Bind { value: given, .. } => {
+            changed_by(mut t, f, e: given, before, mut found)!
+          },
           For { body, .. } => {
             changed_by(mut t, f, e: body, before, mut found)!
           },
@@ -3500,6 +4093,15 @@ fn changed_by(
           || is_list_put(mut t, f, key: definition, arguments)
           || dict_method(mut t, f, key: definition, arguments) == "insert" {
           note_changed(mut t, f, place: arguments[0].value, before, mut found)!
+        } else {
+          if memory_use(mut t, key: definition) == 2 && !found.any(one -> one.name == MEMORY) {
+            mut found.push(memory_changed())
+          }
+          for position in mutable_positions(t, key: definition) {
+            if position < arguments.len() {
+              note_changed(mut t, f, place: unmoved(arguments[position].value), before, mut found)!
+            }
+          }
         }
         ()
       },
@@ -3632,7 +4234,8 @@ fn effect_inside(
   start: Int,
 ) -> []Entry ! ProofError {
   match e.form {
-    Tuple { elements } => if elements.len() == 0 {
+    Tuple { elements } => if elements.len() == 0
+      || f.discards_result && quiet(mut t, f, e, start)! {
       Ok([])
     } else {
       unsupported("a value thrown away in a function's body")
@@ -3678,7 +4281,16 @@ fn effect_inside(
             _ => unsupported("an assignment to an item of a list that is no variable"),
           }
         }
+        if !is_push(t, key: definition)
+          && (mutable_positions(t, key: definition).len() > 0
+            || memory_use(mut t, key: definition) == 2) {
+          (_, after, changed) := changing_call(mut t, mut f, definition, arguments, type_: e.type_)!
+          return rebound(mut t, changed, term: after)
+        }
         if !is_push(t, key: definition) || arguments.len() != 2 {
+          if f.discards_result && quiet(mut t, f, e, start)! {
+            return Ok([])
+          }
           return unsupported("a call in a statement's place that is no push onto a list")
         }
         listed := arguments[0].value.type_
@@ -3709,7 +4321,11 @@ fn effect_inside(
           _ => unsupported("a push onto a list that is no variable"),
         }
       },
-      _ => unsupported("a call in a statement's place that is no push onto a list"),
+      _ => if f.discards_result && quiet(mut t, f, e, start)! {
+        Ok([])
+      } else {
+        unsupported("a call in a statement's place that is no push onto a list")
+      },
     },
     If { condition, then, otherwise } => {
       mut changed: []Changed = []
@@ -3790,10 +4406,25 @@ fn effect_inside(
         ],
       )
     },
-    _ => unsupported(
-      "a statement other than a binding, an assignment, a push, an `if` or a `for` over a list, in a function's body,",
-    ),
+    _ => if f.discards_result && quiet(mut t, f, e, start)! {
+      Ok([])
+    } else {
+      unsupported(
+        "a statement other than a binding, an assignment, a push, an `if` or a `for` over a list, in a function's body,",
+      )
+    },
   }
+}
+
+/// Whether an expression changes no variable declared before the node `start` and leaves by no `return`, `break` or `continue`: its value alone is what it gives.
+fn quiet(mut t: Translator, f: Frame, e: Expression, start: Int) -> Bool ! ProofError {
+  mut changed: []Changed = []
+  changed_by(mut t, f, e, before: start, found: mut changed)!
+  node := ExpressionNode(e)
+  changed.len() == 0
+    && !holds_return(node)
+    && !holds_escape(node, breaks: true)
+    && !holds_escape(node, breaks: false)
 }
 
 /// `changed` with `loop.returned` when a `return` inside the loop read now may set it.
@@ -4416,7 +5047,7 @@ fn repeat_of(
   changed_by(mut t, f, e: body, before: start, found: mut changed)!
   changed = changed.filter(one -> one.name != "loop.broken" && one.name != "loop.skipped")
   state := together(mut t, changed)!
-  f.next = start + 1
+  f.next = start
   tested := value(mut t, mut f, e: condition)!
   for hint in invariants {
     f.next += size(ExpressionNode(hint)).to_int()
@@ -4535,13 +5166,45 @@ fn entries_of(
       end := start + size(StatementNode(statements[position])).to_int()
       match statements[position] {
         Bind { pattern, value: given } => match pattern.form {
+          Wildcard where changing_target(mut t, e: given) is Some(_) => {
+            (definition, arguments) := changing_target(mut t, e: given) or {
+              return unsupported("a call that changes memory")
+            }
+            f.next += 1
+            (_, after, changed) := changing_call(
+              mut t,
+              mut f,
+              definition,
+              arguments,
+              type_: given.type_,
+            )!
+            entries += rebound(mut t, changed, term: after)!
+          },
           Binding { .. } => {
+            if changing_target(mut t, e: given) is Some((definition, _))
+              && is_memory_write(t, key: definition) {
+              return unsupported("a write to memory whose result is read")
+            }
             name := local_name(frame: f, index: f.next)
             mut f.binders.insert(key: f.next, value: name)
             f.next += 1
             domain := type_term(mut t, frame: f, type_: pattern.type_ or { given.type_ or given })!
             if pattern.type_ is Some(_) {
               mut f.declared.insert(key: f.next - 1, value: domain)
+            }
+            if changing_target(mut t, e: given) is Some((definition, arguments)) {
+              (made, after, changed) := changing_call(
+                mut t,
+                mut f,
+                definition,
+                arguments,
+                type_: given.type_,
+              )!
+              mut entries.push(Entry { name, domain, term: made, parts: None })
+              entries += rebound(mut t, changed, term: after)!
+              f.next = end
+              position += 1
+              continue
             }
             one := match (domain, given.form) {
               (Applied { function: Name(family), arguments }, Construct { named, .. }) => if family
@@ -4565,7 +5228,11 @@ fn entries_of(
             items := type_arguments(mut t, frame: f, type_: pattern.type_)!
             read := shape_of(t, mut f, info, pattern)!
             shape := if read.position is Some(place) {
-              conversions_ready(mut t, constructor: constructor_of(info, position: place)!)!
+              conversions_ready(
+                mut t,
+                constructor: constructor_of(info, position: place)!,
+                read:        true,
+              )!
               outward_shape(mut f, constructor: constructor_of(info, position: place)!, shape: read)
             } else {
               read
@@ -5217,7 +5884,7 @@ fn arms_of(
     }
     names := if shape.position is Some(place) {
       constructor := constructor_of(info, position: place)!
-      conversions_ready(mut t, constructor)!
+      conversions_ready(mut t, constructor, read: true)!
       arm_names(mut f, constructor, shape)
     } else {
       []
@@ -5999,7 +6666,7 @@ fn proof_inside(mut t: Translator, mut f: Frame, e: Expression) -> []Step ! Proo
           shape := shape_of(t, mut f, info, pattern: arm.pattern)!
           names := if shape.position is Some(place) {
             constructor := constructor_of(info, position: place)!
-            conversions_ready(mut t, constructor)!
+            conversions_ready(mut t, constructor, read: true)!
             arm_names(mut f, constructor, shape)
           } else {
             []
@@ -6217,6 +6884,19 @@ fn with_loop_refusals(t: Translator, reason: String) -> String {
 
 /// The kernel's verdict on the law `key`, with the translator kept for the laws after it.
 pub fn prove_with(mut t: Translator, key: Id) -> Verdict {
+  if t.named is None {
+    mut restricted := t
+    restricted.named = Some(names_reached(t, key))
+    match law_proven(t: mut restricted, key) {
+      Ok(theorem) => {
+        t.read_for = restricted.read_for
+        return Proven { rung: Kernel, core: basis_of(theorem), facts_contradict: false }
+      },
+      Err(error) => if error.step != "translate" {
+        return FailedProof { step: error.step, goal: error.goal, reason: error.reason }
+      },
+    }
+  }
   match law_proven(mut t, key) {
     Ok(theorem) => Proven { rung: Kernel, core: basis_of(theorem), facts_contradict: false },
     Err(error) => if error.step == "translate" {
@@ -6471,8 +7151,13 @@ fn local_value(f: Frame, binder: Int) -> NamedTerm {
   }
 }
 
-/// The functions between a container held inside its own type's group (`List<T>`, `Option<T>`) and the library's container of that type, with the two lemmas that each undoes the other, which every `simplify` knows.
-fn conversions_added(mut t: Translator, container: String, key: Id) -> () ! ProofError {
+/// The functions between a container held inside its own type's group (`List<T>`, `Option<T>`) and the library's container of that type, unless made already; with `lemmas`, also the two lemmas that each undoes the other, which every `simplify` knows.
+fn conversions_added(
+  mut t: Translator,
+  container: String,
+  key: Id,
+  lemmas: Bool,
+) -> () ! ProofError {
   held := Name(qualified(t, key))
   name := f"{container}<{qualified(t, key)}>"
   inside := Name(name)
@@ -6558,40 +7243,47 @@ fn conversions_added(mut t: Translator, container: String, key: Id) -> () ! Proo
       ProofArm { names: [], proof: [step_decide(3)] },
     ]
   }
-  first := with_definition(
-    library:   t.library,
-    name:      outward,
-    statement: implies(condition: inside, conclusion: outside),
-    value:     function_of(
-      binders: [("inner", inside)],
-      body:    MatchOn {
-        others: [],
-        inductive: name,
-        parameters: [],
-        motive: function_of(binders: [("_", inside)], body: outside),
-        subject: Name("inner"),
-        arms: outward_arms,
-      },
-    ),
-  )!
-  second := with_definition(
-    library:   first,
-    name:      inward,
-    statement: implies(condition: outside, conclusion: inside),
-    value:     function_of(
-      binders: [("outer", outside)],
-      body:    MatchOn {
-        others: [],
-        inductive: library_name,
-        parameters: [held],
-        motive: function_of(binders: [("_", outside)], body: inside),
-        subject: Name("outer"),
-        arms: inward_arms,
-      },
-    ),
-  )!
+  if !t.outside.contains(name) {
+    first := with_definition(
+      library:   t.library,
+      name:      outward,
+      statement: implies(condition: inside, conclusion: outside),
+      value:     function_of(
+        binders: [("inner", inside)],
+        body:    MatchOn {
+          others: [],
+          inductive: name,
+          parameters: [],
+          motive: function_of(binders: [("_", inside)], body: outside),
+          subject: Name("inner"),
+          arms: outward_arms,
+        },
+      ),
+    )!
+    second := with_definition(
+      library:   first,
+      name:      inward,
+      statement: implies(condition: outside, conclusion: inside),
+      value:     function_of(
+        binders: [("outer", outside)],
+        body:    MatchOn {
+          others: [],
+          inductive: library_name,
+          parameters: [held],
+          motive: function_of(binders: [("_", outside)], body: inside),
+          subject: Name("outer"),
+          arms: inward_arms,
+        },
+      ),
+    )!
+    t.library = second
+    mut t.outside.insert(key: name, value: outside)
+  }
+  if !lemmas {
+    return ()
+  }
   third := proven(
-    library:   second,
+    library:   t.library,
     name:      f"{name}.out_in",
     statement: for_all(
       binders: [("outer", outside)],
@@ -6623,7 +7315,7 @@ fn conversions_added(mut t: Translator, container: String, key: Id) -> () ! Proo
     steps:     [kernel_steps.Match { subject: "inner", arms: inner_proofs }],
   )!
   t.library = fourth.0
-  mut t.outside.insert(key: name, value: outside)
+  mut t.conversion_lemmas.push(name)
   ()
 }
 
@@ -7051,6 +7743,17 @@ fn instance_facts(mut t: Translator, used: Expression) -> []Step {
   steps
 }
 
+/// The kernel's function for a primitive of core's `Int` that has one, by the name core declares it with.
+fn integer_primitive(_primitive: String) -> String? {
+  if _primitive == "Div.Int.div" {
+    "Integer.divide"
+  } else if _primitive == "Rem.Int.rem" {
+    "Integer.remainder"
+  } else {
+    None
+  }
+}
+
 /// Whether a term names `name`.
 fn mentions(_term: NamedTerm, name: String) -> Bool {
   match _term {
@@ -7088,6 +7791,16 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
   }
   home := match entry_of(index: t.index, key) {
     Some(FunctionEntry { home: found }) => found,
+    Some(PrimitiveEntry { name: primitive }) => {
+      match integer_primitive(primitive) {
+        Some(function) => {
+          return function
+        },
+        None => {
+          return unsupported(f"`{name}` ({primitive}), which is no function with a body,")
+        },
+      }
+    },
     _ => {
       return unsupported(f"`{name}`, which is no function with a body,")
     },
@@ -7176,6 +7889,33 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
       if opaque_owner is Some(_) {
         return unsupported(f"the method `{name}` of a collection")
       }
+      mutable := mutable_places(parameters)
+      use_ := memory_use(mut t, key)
+      recursive := calls(node: ExpressionNode(given), key: text, table: t.index.table)
+      if mutable.len() > 0 && recursive {
+        return unsupported(f"`{name}`, which calls itself and changes a parameter,")
+      }
+      if use_ > 0 && recursive {
+        return unsupported(f"`{name}`, which calls itself and uses memory,")
+      }
+      mut full := plain
+      mut changes: []Changed = []
+      if use_ > 0 {
+        memory_ready(mut t)!
+        full = [(MEMORY, Name("Memory"))] + plain
+      }
+      if use_ == 2 {
+        mut changes.push(memory_changed())
+      }
+      for position in mutable {
+        mut changes.push(
+          Changed {
+            binder: layout.parameters[position].to_int(),
+            name: plain[position].0,
+            domain: plain[position].1,
+          },
+        )
+      }
       mut t.busy.push(text)
       outer_lemmas := t.loop_lemmas
       t.loop_lemmas = []
@@ -7183,8 +7923,9 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
       t.loop_refusals = []
       frame.next = layout.body.to_int()
       frame.may_return = true
+      start_frame := frame
       t.integer_recursion = None
-      attempt := if calls(node: ExpressionNode(given), key: text, table: t.index.table) {
+      attempt := if recursive {
         recursive_value(
           mut t,
           f:               mut frame,
@@ -7197,20 +7938,30 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
       } else {
         value(mut t, f: mut frame, e: given)
       }
-      _ := mut t.busy.pop()
       mut lemmas := t.loop_lemmas
       recursion := t.integer_recursion
       t.integer_recursion = None
+      t.loop_lemmas = []
+      after_attempt: NamedTerm ! ProofError = if changes.len() > 0 && attempt is Ok(_) {
+        after_value(mut t, f: start_frame, body: given, changed: changes, result: result_type)
+      } else {
+        Name("trivial")
+      }
+      after_lemmas := t.loop_lemmas
+      _ := mut t.busy.pop()
       t.loop_lemmas = outer_lemmas
       if t.loop_refusals.len() > 0 {
         mut t.loop_refusals_of.insert(key: text, value: t.loop_refusals)
       }
       t.loop_refusals = outer_refusals + t.loop_refusals
       translated := attempt!
+      after_translated := after_attempt!
       mut used: [](String, NamedTerm) = []
       mut taken: []Bool = []
       for binder in binders {
-        keep := binder.1 == Name("Type") || mentions(translated, name: binder.0)
+        keep := binder.1 == Name("Type")
+          || mentions(translated, name: binder.0)
+          || changes.len() > 0 && mentions(after_translated, name: binder.0)
         mut taken.push(keep)
         if keep {
           mut used.push(binder)
@@ -7220,10 +7971,30 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
       library := with_definition(
         library:   t.library,
         name:      name_,
-        statement: for_all(binders: used + plain, body: result_type),
-        value:     function_of(binders: used + plain, body: translated),
+        statement: for_all(binders: used + full, body: result_type),
+        value:     function_of(binders: used + full, body: translated),
       )!
       t.library = library
+      if changes.len() > 0 {
+        mutated := [one.domain for one in changes]
+        after_type: NamedTerm = if mutated.len() == 1 {
+          mutated[0]
+        } else {
+          Applied {
+            function: Name(tuple_info(mut t, count: mutated.len().to_int())!.name),
+            arguments: mutated,
+          }
+        }
+        t.library = with_definition(
+          library:   t.library,
+          name:      after_name(name: name_),
+          statement: for_all(binders: used + full, body: after_type),
+          value:     function_of(binders: used + full, body: after_translated),
+        )!
+        if after_lemmas.len() > 0 {
+          mut t.library.loop_lemmas.insert(key: after_name(name: name_), value: after_lemmas)
+        }
+      }
       match recursion {
         Some(parts) => {
           used_names := [Name(binder.0) for binder in used]
@@ -7255,6 +8026,38 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
   }
 }
 
+/// The values a function's `mut` parameters (`changed`) end with, its body read from the frame at its start: a `return` leaves the rest of the body, as one in a loop leaves the loop.
+fn after_value(
+  mut t: Translator,
+  f: Frame,
+  body: Expression,
+  changed: []Changed,
+  result: NamedTerm,
+) -> NamedTerm ! ProofError {
+  mut frame := f
+  frame.may_return = false
+  frame.discards_result = true
+  frame.loop_returns = Some(result)
+  mut with_escapes := changed
+  with_returned(mut t, f: frame, changed: mut with_escapes)!
+  option := option_parts(mut t)!
+  read := after_block(mut t, f: mut frame, body, changed: with_escapes)!
+  kept := together(mut t, changed)!
+  wrapped(
+    entries: [
+      Entry {
+        name: "loop.returned",
+        domain: call(function: option.0, arguments: [result]),
+        term: call(function: option.2, arguments: [result]),
+        parts: None,
+      },
+    ]
+      + rebound(mut t, changed: with_escapes, term: read)!,
+    inner:   kept.0,
+    whole:   kept.1,
+  )
+}
+
 /// Whether `name` is a collection the kernel holds as a type with no definition: its methods are declared, each a function of its arguments that the kernel knows nothing more of.
 fn is_opaque_family(name: String) -> Bool {
   name == "core:collections.Dict" || name == "core:collections.Set"
@@ -7272,9 +8075,14 @@ fn option_name(mut t: Translator) -> String ! ProofError {
   info.name
 }
 
+/// The theorem of the law `text` that a proof may use without proving it again: one proven earlier in this run (SPEC 8.7).
+fn cached_law_theorem(t: Translator, text: String) -> Theorem? {
+  t.laws.get(text)
+}
+
 fn law_made(mut t: Translator, key: Id) -> Theorem ! ProofError {
   text := key_text(key, table: t.index.table)
-  match t.laws.get(text) {
+  match cached_law_theorem(t, text) {
     Some(theorem) => {
       return theorem
     },
@@ -7327,6 +8135,10 @@ fn law_made(mut t: Translator, key: Id) -> Theorem ! ProofError {
         None => {},
       }
       statement := proposition(mut t, f: mut frame, e: held)!
+      if mentions(statement, name: MEMORY)
+        || binders.any(binder -> mentions(binder.1, name: MEMORY)) {
+        binders = [(MEMORY, Name("Memory"))] + binders
+      }
       frame.next += 1
       frame.own = text
       mut t.busy.push(text)

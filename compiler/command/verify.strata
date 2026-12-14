@@ -61,6 +61,8 @@ use verification.kernel.translate.{
   translator_for,
   prove_with,
   read_for_law,
+  laws_called,
+  law_known,
   prove_assert_with,
   read_for_assert,
 }
@@ -900,7 +902,8 @@ pub fn verify_packages(
           None => translator_for(packages),
         }
         match found {
-          Ok(ready) => {
+          Ok(found_ready) => {
+            ready := with_callees_proven(prover: found_ready, key: own, cap clock)
             in_time := proven_in_time(prover: ready, key: own, assert_node, cap clock)
             proven := match in_time {
               Some(done) => done.verdict,
@@ -1283,6 +1286,35 @@ fn proven_in_time(
     kernel_proof(prover, key, assert_node) as done => Some(done),
     clock.after(seconds(kernel_seconds())) => None,
   }
+}
+
+/// `prover` with the laws that the proof of `key` names proven first, callees before callers, each in its own race against `kernel_seconds()`; a law proven earlier is not proven again. A callee left unproven is proven again, and fails again, inside its caller's race.
+fn with_callees_proven(prover: Translator, key: Id, cap clock: Clock) -> Translator {
+  mut working := prover
+  mut visited := [key]
+  mut pending: [](Id, Bool) = [(key, false)]
+  while pending.len() > 0 {
+    top := mut pending.pop() or (key, true)
+    if top.1 {
+      if top.0 != key && !law_known(t: working, key: top.0) {
+        match proven_in_time(prover: working, key: top.0, assert_node: None, cap clock) {
+          Some(done) => {
+            working = done.prover
+          },
+          None => (),
+        }
+      }
+    } else {
+      mut pending.push((top.0, true))
+      for callee in laws_called(t: working, key: top.0) {
+        if !visited.contains(callee) && !law_known(t: working, key: callee) {
+          mut visited.push(callee)
+          mut pending.push((callee, false))
+        }
+      }
+    }
+  }
+  working
 }
 
 /// The kernel's proof of the law `key`, or of its assertion at `assert_node`.

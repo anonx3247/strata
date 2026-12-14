@@ -43,6 +43,9 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 ## Elaborate
 
+- [ ] **`xs.sorted()` is accepted when the element type has no `Ord`.** `distinct type Index = usize` / `fn earlier(items: []Index) -> []Index { items.sorted() }` checks ("ok"), then `build` fails in the backend: "no impl of `Ord` gives `lt` for the type …, in strata$less<…>". `first < second` on two `Index` is refused correctly ("no impl of `Ord` takes `Index` and `Index`"); the gap is `List.sorted`, which has no bound on `T` (its doc: "bounds are not built yet") and which lowering turns into `sorted_by` with `<`. By SPEC §6.6 a distinct type has no `Ord`, so the checker should refuse the call. Needs bounds on a method of a generic type (`fn sorted(self) -> []T where T: Ord`), or the checker requiring `Ord` on `T` at a `sorted` call. Seen in #1488 (`mir` `kept: Set[ValueIndex]` sorted).
+  Where: compiler elaborate (method bounds), core/collections.strata `List.sorted`. Confidence: sure (reproduced with the shared seed, 2026-12-14).
+
 - [ ] **a law over `(0..8).any(at -> …)` with shifts gets the wrong node count.** `law l(word: u64) holds f(word) == (0..8).any(at -> (word >> (at * 8)) & 255 == 10)` stops `build` with "internal: `l` was given 25 node indices and has 27 nodes". A helper function with a loop in its place works (`compiler/package/ranges.strata`, `has_byte_ten`).
   Where: compiler elaborate, node numbering of a lambda in a law's `holds`. Source: front-range PR. Confidence: sure.
 
@@ -56,6 +59,19 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
   Where: compiler print (expressions, sugar). Source: compiler-reorg PR #979. Confidence: confirmed.
 
 ## Core and verify
+
+- [ ] **a law's walk inlines a callee whose body has a loop instead of using its proven result refinement.** `law fixed_length[T, n: usize](element: T) holds length_of((filled_array(element): [n]T)) == word_of(n)` stays unknown ("a form the encoder does not read (local: a local bound where the walk does not reach)"), though `filled_array` returns `([n]T) where length_of(it) == word_of(n)`, proven. The walk goes into `filled_array`'s body, whose loop it cannot follow, and does not fall back to the callee's contract. The same happens for `to_fixed_array`'s call of `to_array` ("a loop in a callee's body").
+  Where: compiler/verification/obligation/walk.strata, the call path (`frame.depth < 2` inlining). Source: arrays-one-block (#1443). Confidence: sure (reproduced with the compiler of #1443, 2026-12-14).
+
+- [ ] **the kernel times out on `loops.halving_eight`.** `strata verify examples/laws` gives `loops.halving_eight: unknown (timed out): the kernel was stopped after 30 s`, on main as built by the seed (2026-12-14), so `tools/check.sh kernel` fails. `halving_nine` on the same function is proven. Where: the kernel's evaluation of a `while` with a `break` (`repeat_of`). Confidence: sure.
+
+- [ ] **the kernel refuses a call that changes a `mut` argument inside a larger expression, and a function that calls itself and changes a parameter.** `y := 1 + f(mut x)` and `while g(mut x) { … }` are refused ("a call that changes an argument inside an expression"); a recursive function with a `mut` parameter is refused. A call in a statement's place, bound by `v := f(mut x)`, or in a function's last place is read (#1478). Where: compiler/verification/kernel/translate.strata (`changing_call`, `function_made`). Confidence: sure.
+
+- [ ] **a record that holds a list of itself has no datatype z3 accepts.** For `type Tree = { label: String, kids: []Tree }`, z3 refuses the declared datatype as "not well-founded": the list's sort is a sequence of `Tree`, and z3 takes no datatype through a sequence. Laws over such a record are unknown.
+  Where: compiler verification.smt.logic_sorts (the datatype declarations; a list of the type itself needs a datatype list of its own in the logic). Source: encoder-gaps-2. Confidence: sure (z3's message, 2026-12-14).
+
+- [ ] **`strata verify` can't select a method by name.** `strata verify core collections.Dict.remove`, `collections.remove`, `collections.swap_remove` and `collections.List.swap_remove` all match nothing (0 of each verdict, exit 0). Only top-level functions and laws are selected, so a changed method can be verified only by verifying its whole module.
+  Where: verify's selector matching (compiler/command/verify). Source: dict-in-place. Confidence: sure.
 
 - [ ] **a parked task holds 40 to 53 KB.** `runtime/tests/run.sh`'s `many` parks 100000 tasks on a channel under a 3000 MB cap, and is killed at 3555 MB. `MEASURE=1 STRATA_CARRIERS=4 TASKS=N test-plain many` (the test linked against each commit's own core, runtime and compiler seed) gives the same sizes before the tasks.c port and after it, so this is not a regression of #1414-#1430 or #1439:
   - d6c152b96 (before #1414): 52.8 KB each at N=10000, 40.1 KB each at N=20000.

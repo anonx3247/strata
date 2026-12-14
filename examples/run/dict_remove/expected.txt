@@ -1,0 +1,2 @@
+removes agree: true, left 51, copy kept 300
+swapped lists: 334 333

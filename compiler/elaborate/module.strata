@@ -734,7 +734,7 @@ fn folder_cycles(written: WrittenPackage, known: []ModulePath, works: []Work) ->
   for edge in edges {
     if !joined.contains((edge.from, edge.to)) {
       mut joined.insert((edge.from, edge.to))
-      mut ends := onward.get(edge.from) or []
+      mut ends := mut onward.swap(key: edge.from, value: []) or []
       mut ends.push(edge.to)
       mut onward.insert(key: edge.from, value: ends)
       mut firsts.push(edge)
@@ -2077,7 +2077,7 @@ fn method_name_clashes(world: World, core: CoreKeys, works: []Work) -> []Problem
       mut every_contract_impl.push(place)
       match implementation.target {
         TypeNamed { key, .. } => {
-          mut found := by_head.get(key) or []
+          mut found := mut by_head.swap(key, value: []) or []
           mut found.push(place)
           mut by_head.insert(key, value: found)
         },

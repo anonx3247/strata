@@ -160,31 +160,6 @@ fn narrowed(low, high: Int) -> Int {
   high - low
 }
 
-/// A record whose `==` is its own: any two are equal.
-type Loose = { tag: Int }
-
-impl Eq for Loose {
-  fn eq(self, other: Loose) -> Bool {
-    true
-  }
-}
-
-fn agree(a, b: Loose) -> Bool {
-  a == b
-}
-
-/// False: `==` on `Loose` says nothing of the tags.
-law loose_equal_tags(a, b: Loose)
-  requires a == b
-  holds a.tag == b.tag
-  by simplify
-
-/// False, through `==` as a value: the structural equality is not `Loose`'s.
-law loose_agree_tags(a, b: Loose)
-  requires agree(a, b)
-  holds a.tag == b.tag
-  by simplify
-
 /// False at run time: a float that is no number differs from itself.
 law float_equals_itself(x: f64)
   holds x == x
@@ -379,3 +354,62 @@ type Holder = { small: Small, other: Int }
 /// False: `x + 1` is 10 when `x` is 9, so the `Holder` built here breaks its field's refinement, and a read of the field may not take it as a fact.
 law built_small_field(x: Int)
   holds Holder { small: x + 1, other: 0 }.small < 10
+
+/// Three shades; the law below names only two of them.
+type Shade = | Red | Green | Blue
+
+/// 1 for red, 2 for green, 3 for any other shade.
+fn shade_rank(shade: Shade) -> Int {
+  match shade {
+    Red => 1,
+    Green => 2,
+    _ => 3,
+  }
+}
+
+/// False: `Blue`, a member no definition here names, ranks 3. Proven over only the named members, the rest stays one opaque member that ranks 3 too, so it stays refused.
+law named_shades_only(shade: Shade)
+  holds shade_rank(shade) <= 2
+  by {
+    match shade {
+      Red => simplify,
+      Green => simplify,
+      _ => simplify,
+    }
+  }
+
+/// A false law over a function that changes a `mut` parameter: the call's change is not lost.
+fn bump_once(mut _count: Int) {
+  _count += 1
+}
+
+fn bumped_once(_start: Int) -> Int {
+  mut n := _start
+  bump_once(mut n)
+  n
+}
+
+law bumped_once_unchanged()
+  holds bumped_once(3) == 3
+  by simplify
+
+fn raise_to_zero(mut _value: Int) -> Bool {
+  if _value >= 0 {
+    return false
+  }
+  _value = 0
+  true
+}
+
+/// A false law over a changing call bound to a name inside an `if`: the change reaches past the `if`.
+fn raised_inside(_start: Int) -> Int {
+  mut held := _start
+  if _start < 10 {
+    changed := raise_to_zero(mut held)
+  }
+  held
+}
+
+law raised_inside_unchanged()
+  holds raised_inside(-4) == -4
+  by simplify

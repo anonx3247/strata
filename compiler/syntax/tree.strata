@@ -47,18 +47,6 @@ pub fn path_number(package: String, path: []String) -> u64 {
   ([package] + path).hash()
 }
 
-impl Eq for ModulePath {
-  fn eq(self, other: ModulePath) -> Bool {
-    self.number == other.number && self.package == other.package && self.path == other.path
-  }
-}
-
-impl Hash for ModulePath {
-  fn hash(self) -> u64 {
-    self.number
-  }
-}
-
 /// A name an import lists: a definition of the module, or a module below it.
 pub derive TreeEncode, TreeDecode for
 type ImportedName =

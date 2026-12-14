@@ -38,7 +38,6 @@ use pages.{
   heap_reserved,
   heap_reset,
   HEAP_TAKEN_WORDS,
-  HEAP_ARENA_RUNNING,
   strata_staging_start,
   strata_placed_freed,
   task_heap,
@@ -185,10 +184,6 @@ pub fn arena_entered(scratch: Arena) -> s64 {
   task := task_heap()
   before := runtime_load(address: task, offset: HEAP_ARENA)
   _ := runtime_store(address: task, offset: HEAP_ARENA, value: arena_heap)
-  if before != 0 {
-    _ := runtime_store(address: before, offset: HEAP_ARENA_RUNNING, value: 0)
-  }
-  _ := runtime_store(address: arena_heap, offset: HEAP_ARENA_RUNNING, value: 1)
   _ := strata_staging_start(
     arena_heap,
     outer: runtime_load(address: arena_heap, offset: HEAP_OUTER),
@@ -270,10 +265,6 @@ pub fn arena_left(scratch: Arena, value, copy, before, held: s64) -> s64 {
   heap_reset(heap: arena_heap)
   task := task_heap()
   _ := runtime_store(address: task, offset: HEAP_ARENA, value: before)
-  _ := runtime_store(address: arena_heap, offset: HEAP_ARENA_RUNNING, value: 0)
-  if before != 0 {
-    _ := runtime_store(address: before, offset: HEAP_ARENA_RUNNING, value: 1)
-  }
   left
 }
 

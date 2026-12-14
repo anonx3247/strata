@@ -1,0 +1,65 @@
+//! `Dict.remove` and `Set.remove` in place, beside a copy that keeps its entries, checked against a list of the keys left; `Dict.swap` taking a list out to grow it.
+
+use std.io.Console
+
+/// Whether `d` holds exactly the keys of `left`, each with its square.
+fn agrees(d: Dict[Int, Int], s: Set[Int], left: []Int, limit: Int) -> Bool {
+  if d.len() != left.len() || s.len() != left.len() {
+    return false
+  }
+  mut key := 0
+  while key < limit {
+    expected: Int? = if left.contains(key) {
+      key * key
+    } else {
+      None
+    }
+    if d.get(key) != expected || s.contains(key) != left.contains(key) {
+      return false
+    }
+    key += 1
+  }
+  true
+}
+
+fn main(cap console: Console) {
+  limit := 300
+  mut d: Dict[Int, Int] = Dict {}
+  mut s: Set[Int] = Set {}
+  mut left: []Int = []
+  for key in 0..limit {
+    mut d.insert(key, value: key * key)
+    mut s.insert(key)
+    mut left.push(key)
+  }
+  kept := d
+  mut good := true
+  mut step := 0
+  while step < 400 {
+    key := (step * 37 + 11) % limit
+    mut d.remove(key)
+    mut s.remove(key)
+    left = left.filter(other -> other != key)
+    if step % 3 == 0 {
+      back := (step * 53 + 7) % limit
+      if !left.contains(back) {
+        mut d.insert(key: back, value: back * back)
+        mut s.insert(back)
+        mut left.push(back)
+      }
+    }
+    if !agrees(d, s, left, limit) {
+      good = false
+    }
+    step += 1
+  }
+  console.print(f"removes agree: {good}, left {d.len()}, copy kept {kept.len()}")
+  mut lists: Dict[String, []Int] = Dict {}
+  for at in 0..1000 {
+    name := f"k{at % 3}"
+    mut listed := mut lists.swap(key: name, value: []) or []
+    mut listed.push(at)
+    mut lists.insert(key: name, value: listed)
+  }
+  console.print(f"swapped lists: {(lists.get("k0") or []).len()} {(lists.get("k2") or []).len()}")
+}

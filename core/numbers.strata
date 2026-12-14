@@ -1490,7 +1490,7 @@ fn float_text[T: Float](_value: T) -> String {
     power -= 1
   }
   mantissa := f"{shortest * tenth_power(-power)}"
-  if mantissa.ends_with(".0") {
+  if mantissa.byte_len() >= 2 && mantissa.ends_with(".0") {
     f"{mantissa.slice(from: 0, to: mantissa.byte_len() - 2)}e{power}"
   } else {
     f"{mantissa}e{power}"

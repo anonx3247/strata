@@ -456,7 +456,7 @@ pub fn build_tests_llvm(
   }
 }
 
-/// A lowered program built as one LLVM module a carrier, compiled at the same time and linked as `output` (with `release`, one module, linked whole); with `checks_mir`, checked well formed first; with `optimizes_code`, its code generated at `-O1`, else that of `hot_functions` alone; with `emits_llvm`, the modules also written as `output.ll`. Gives the finished program.
+/// A lowered program built as one LLVM module a carrier, compiled at the same time and linked as `output` (with `release`, one module, linked whole, its alike routines, shared bodies and panic blocks merged); with `checks_mir`, checked well formed first; with `optimizes_code`, its code generated at `-O1`, else that of `hot_functions` alone; with `emits_llvm`, the modules also written as `output.ll`. Gives the finished program.
 fn write_and_link(
   lowered: Program,
   runtime_path, output: String,
@@ -476,16 +476,19 @@ fn write_and_link(
     Err(_) => 1,
   }
   hot_set := set(hot_functions)
-  finished := panics_merged(
-    program: bodies_shared(
-      program: alike_merged(
-        program: mutexes_placed(
-          program: allocations_under(program: destinations_placed(program: counted)),
-        ),
-      ),
-      hot:     name -> is_hot(name, hot: hot_set),
-    ),
+  placed := mutexes_placed(
+    program: allocations_under(program: destinations_placed(program: counted)),
   )
+  finished := if release {
+    panics_merged(
+      program: bodies_shared(
+        program: alike_merged(program: placed),
+        hot:     name -> is_hot(name, hot: hot_set),
+      ),
+    )
+  } else {
+    placed
+  }
   plan := build_plan(
     finished,
     parts: if release {

@@ -851,7 +851,11 @@ pub fn arena_input_block(value: s64, saved: s64 where it != 0) -> s64 {
     return 0
   }
   header := runtime_load(address: value - 8, offset: 0)
-  if header >> 32 <= 0 {
+  // a block of an outer arena, or one it placed, is held twice until the block ends, so `held_once_word` leaves it unchanged
+  never_counted_own := header >> 32 == -1
+    && header & HELD_TWICE_MARK == 0
+    && (header & PLACED_MARK != 0 || header >> 16 & 255 != 0)
+  if header >> 32 <= 0 && !never_counted_own {
     return 0
   }
   used := runtime_load(address: saved, offset: 0)
@@ -868,9 +872,18 @@ pub fn arena_input_block(value: s64, saved: s64 where it != 0) -> s64 {
   _ := runtime_store(address: buffer, offset: used, value)
   _ := runtime_store(address: buffer, offset: used + 1, value: header)
   _ := runtime_store(address: saved, offset: 0, value: used + 2)
-  _ := runtime_store(address: value - 8, offset: 0, value: header & 4294967295 | -4294967296)
+  _ := runtime_store(
+    address: value - 8,
+    offset:  0,
+    value:   header & 4294967295 | -4294967296 | HELD_TWICE_MARK,
+  )
   1
 }
+
+/// The header bits `held_once_word` reads: held twice (24) and placed (25).
+let HELD_TWICE_MARK: s64 = 16777216
+
+let PLACED_MARK: s64 = 33554432
 
 /// Gives each block an arena's inputs reach the count it had before the arena began.
 pub fn arena_inputs_restore(saved: s64 where it != 0) -> s64 {

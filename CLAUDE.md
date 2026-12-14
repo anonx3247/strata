@@ -19,7 +19,7 @@ Where things are tracked:
 - Specification first: types, signatures with contracts, laws and invariants, with `?hole` bodies; `strata check` until they fit; then fill each hole (`strata holes` gives its goal and context; a smaller model can fill one) and `verify`.
 - Prove instead of testing: properties as contracts, laws and lemmas proven by `verify`; tests only for what touches the outside world.
 
-Strata is written in Strata: the `strata` command is the `compiler/` package, built by a `strata` before it. The previous implementation (the lab) was removed after L7 (tag `last-lab`); its std is kept as text in `old/std/` for porting. There is no Rust (tag `last-rust`).
+Strata is written in Strata: the `strata` command is the `compiler/` package, built by a `strata` before it. The previous implementation (the lab) was removed after L7 (tag `last-lab`). There is no Rust (tag `last-rust`).
 
 ## Conventions
 
@@ -31,6 +31,6 @@ Strata is written in Strata: the `strata` command is the `compiler/` package, bu
 - Module files are canonical text: `strata fmt FOLDER` reprints them, `strata fmt FOLDER --check` refuses one that isn't (check.sh runs it on core, std and compiler). A change to the printer comes with its reprint.
 - Merging branches: `strata setup-git` makes git merge module files definition by definition (`strata merge-file`); after a merge, diff each touched file against origin/main and run `tools/check.sh check`.
 - Releases: `tools/release.sh` assembles `target/release-dist/strata-macos-arm64.tar.gz` (the compiler from `target/strata`, core, std, the runtime's source, z3); `tools/release-check.sh` checks it unpacked in a fresh folder with a fresh HOME. `site/install.sh` installs the latest GitHub release.
-- Layout: `compiler/` (the `strata` command), `core/`, `std/`, `runtime/` (the C runtime: `runtime.c`, `tasks.c`; no new C functions), `examples/` (programs `check.sh` builds and runs, laws, samples), `elaborate_samples/`, `kernel-check/`, `tools/`, `old/std/` (the lab's std as text), `docs/`, `site/` and `editors/` (the tree-sitter grammar, Helix and VS Code).
+- Layout: `compiler/` (the `strata` command), `core/`, `std/`, `runtime/` (the C runtime: `runtime.c`, `tasks.c`; no new C functions), `examples/` (programs `check.sh` builds and runs, laws, samples), `elaborate_samples/`, `kernel-check/`, `tools/`, `docs/`, `site/` and `editors/` (the tree-sitter grammar, Helix and VS Code).
 - Verify UI changes (the site) with headless Chrome screenshots: `"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --disable-gpu --hide-scrollbars --window-size=1700,1000 --virtual-time-budget=4000 --screenshot=out.png "http://127.0.0.1:PORT/"`; serve `site/` with `python3 -m http.server PORT` in the background, and kill **only that port** afterwards (`kill $(lsof -ti tcp:PORT)`).
 - Run long commands under a time limit (macOS has no `timeout`: `perl -e 'alarm N; exec @ARGV' cmd`), and BSD `sed`.

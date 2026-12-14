@@ -674,10 +674,226 @@ pub fn decision_library() -> Library ! ProofError {
   integers := full_library()!
   booleans := with_bool_lemmas(integers)!
   decisions := with_integer_decisions(booleans)!
-  listed := with_list_functions(decisions)!
+  divided := with_division(decisions)!
+  listed := with_list_functions(divided)!
   counted := with_counting(listed)!
   appended := with_count_append(library: counted)!
   with_append_places(library: appended)
+}
+
+fn plus(left, right: NamedTerm) -> NamedTerm {
+  call(function: "Integer.add", arguments: [left, right])
+}
+
+fn times(left, right: NamedTerm) -> NamedTerm {
+  call(function: "Integer.multiply", arguments: [left, right])
+}
+
+fn negated(_value: NamedTerm) -> NamedTerm {
+  times(left: Number(-1), right: _value)
+}
+
+/// `value`'s distance from 0.
+fn distance(_value: NamedTerm) -> NamedTerm {
+  call(function: "Integer.distance", arguments: [_value])
+}
+
+/// The proof that `value`'s distance from 0 is not negative.
+fn distance_bound(_value: NamedTerm) -> NamedTerm {
+  call(function: "Integer.distance_nonnegative", arguments: [_value])
+}
+
+/// `Integer.floor(a, m)`, the greatest `q` with `q * m <= a` when `m > 0`.
+fn floor_of(a, m: NamedTerm) -> NamedTerm {
+  call(function: "Integer.floor", arguments: [a, m])
+}
+
+/// Euclid's division of integers, as core's `/` and `%` on `Int`: `Integer.distance`, `Integer.counted_quotient` (the quotient of a count: the greatest `k <= n` with `k * m <= n`, by recursion on `k` down from `n`, each round reading the one below once), `Integer.floor`, `Integer.divide` and `Integer.remainder`, with the division identity `a == b * (a / b) + a % b`.
+fn with_division(_library: Library) -> Library ! ProofError {
+  a := Name("a")
+  b := Name("b")
+  m := Name("m")
+  n := Name("n")
+  two := [("a", integer()), ("b", integer())]
+  unary := implies(condition: integer(), conclusion: integer())
+  binary := implies(condition: integer(), conclusion: unary)
+  mut library := with_definition(
+    library:   _library,
+    name:      "Integer.distance",
+    statement: unary,
+    value:     function_of(
+      binders: [("a", integer())],
+      body:    call(function: "Integer.choose", arguments: [integer(), Number(0), a, a, negated(a)]),
+    ),
+  )!
+  library = added(
+    library,
+    name:      "Integer.distance_nonnegative",
+    statement: for_all(
+      binders: [("a", integer())],
+      body:    call(function: "Integer.less_equal", arguments: [Number(0), distance(a)]),
+    ),
+    steps:     [
+      Unfold { functions: ["Integer.distance"] },
+      Cases {
+        condition: at_most_value(left: Number(0), right: a),
+        name: "decided",
+        holds_proof: [
+          Fact {
+            name: "below",
+            proof: call(
+              function:  "Integer.at_most_value_gives",
+              arguments: [Number(0), a, Name("decided")],
+            ),
+          },
+          Fact {
+            name: "chosen",
+            proof: call(
+              function:  "Integer.choose_at_most",
+              arguments: [integer(), Number(0), a, a, negated(a), Name("below")],
+            ),
+          },
+          Decide(Arithmetic),
+        ],
+        fails_proof: [
+          Fact {
+            name: "above",
+            proof: call(
+              function:  "Integer.at_most_value_denies",
+              arguments: [Number(0), a, Name("decided")],
+            ),
+          },
+          Fact {
+            name: "chosen",
+            proof: call(
+              function:  "Integer.choose_above",
+              arguments: [integer(), Number(0), a, a, negated(a), Name("above")],
+            ),
+          },
+          Decide(Arithmetic),
+        ],
+      },
+    ],
+  )!
+  library = with_definition(
+    library,
+    name:      "Integer.counted_quotient",
+    statement: for_all(
+      binders: [
+        ("m", integer()),
+        ("n", integer()),
+        ("bound", call(function: "Integer.less_equal", arguments: [Number(0), n])),
+      ],
+      body:    integer(),
+    ),
+    value:     function_of(
+      binders: [
+        ("m", integer()),
+        ("n", integer()),
+        ("bound", call(function: "Integer.less_equal", arguments: [Number(0), n])),
+      ],
+      body:    call(
+        function:  "Integer.recursor",
+        arguments: [
+          function_of(binders: [("_", integer())], body: integer()),
+          Number(0),
+          function_of(
+            binders: [
+              ("k", integer()),
+              ("k.bound", call(function: "Integer.less_equal", arguments: [Number(0), Name("k")])),
+              ("q", integer()),
+            ],
+            body:    call(
+              function:  "Integer.choose",
+              arguments: [
+                integer(),
+                times(left: plus(left: Name("k"), right: Number(1)), right: m),
+                n,
+                plus(left: Name("k"), right: Number(1)),
+                Name("q"),
+              ],
+            ),
+          ),
+          n,
+          Name("bound"),
+        ],
+      ),
+    ),
+  )!
+  above_zero := plus(left: a, right: Number(1))
+  library = with_definition(
+    library,
+    name:      "Integer.floor",
+    statement: binary,
+    value:     function_of(
+      binders: [("a", integer()), ("m", integer())],
+      body:    call(
+        function:  "Integer.choose",
+        arguments: [
+          integer(),
+          Number(0),
+          a,
+          call(
+            function:  "Integer.counted_quotient",
+            arguments: [m, distance(a), distance_bound(a)],
+          ),
+          plus(
+            left:  Number(-1),
+            right: negated(
+              call(
+                function:  "Integer.counted_quotient",
+                arguments: [m, distance(above_zero), distance_bound(above_zero)],
+              ),
+            ),
+          ),
+        ],
+      ),
+    ),
+  )!
+  library = with_definition(
+    library,
+    name:      "Integer.divide",
+    statement: binary,
+    value:     function_of(
+      binders: two,
+      body:    call(
+        function:  "Integer.choose",
+        arguments: [
+          integer(),
+          Number(0),
+          b,
+          floor_of(a, m: b),
+          negated(floor_of(a, m: negated(b))),
+        ],
+      ),
+    ),
+  )!
+  divided := call(function: "Integer.divide", arguments: [a, b])
+  library = with_definition(
+    library,
+    name:      "Integer.remainder",
+    statement: binary,
+    value:     function_of(
+      binders: two,
+      body:    plus(left: a, right: negated(times(left: b, right: divided))),
+    ),
+  )!
+  added(
+    library,
+    name:      "Integer.division_identity",
+    statement: for_all(
+      binders: two,
+      body:    equals(
+        carrier: integer(),
+        left:    a,
+        right:   plus(
+          left:  times(left: b, right: divided),
+          right: call(function: "Integer.remainder", arguments: [a, b]),
+        ),
+      ),
+    ),
+    steps:     [Unfold { functions: ["Integer.remainder"] }, Decide(Arithmetic)],
+  )
 }
 
 /// `List.count_append`: the count of two lists appended is the sum of their counts.
@@ -2512,6 +2728,93 @@ fn range_members(library: Library) -> Library ! ProofError {
         ],
       },
     ],
+  )!
+  known = added(
+    library:   known,
+    name:      "Bool.or_fails_left",
+    statement: for_all(
+      binders: [
+        ("x", bool()),
+        ("y", bool()),
+        ("held", is_false(call(function: "Bool.or", arguments: [x, y]))),
+      ],
+      body:    is_false(x),
+    ),
+    steps:     [
+      Match {
+        subject: "x",
+        arms: [
+          ProofArm {
+            names: [],
+            proof: [
+              Fact {
+                name: "known",
+                proof: absurd(
+                  goal:   is_false(Name("true")),
+                  value:  Name("true"),
+                  holds_: call(function: "Reflexive", arguments: [bool(), Name("true")]),
+                  fails:  Name("held"),
+                ),
+              },
+            ],
+          },
+          ProofArm {
+            names: [],
+            proof: [
+              Fact {
+                name: "known",
+                proof: call(function: "Reflexive", arguments: [bool(), Name("false")]),
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  )!
+  known = added(
+    library:   known,
+    name:      "Bool.or_fails_right",
+    statement: for_all(
+      binders: [
+        ("x", bool()),
+        ("y", bool()),
+        ("held", is_false(call(function: "Bool.or", arguments: [x, y]))),
+      ],
+      body:    is_false(y),
+    ),
+    steps:     [
+      Match {
+        subject: "x",
+        arms: [
+          ProofArm {
+            names: [],
+            proof: [
+              Fact {
+                name: "known",
+                proof: absurd(
+                  goal:   is_false(y),
+                  value:  Name("true"),
+                  holds_: call(function: "Reflexive", arguments: [bool(), Name("true")]),
+                  fails:  Name("held"),
+                ),
+              },
+            ],
+          },
+          ProofArm { names: [], proof: [Fact { name: "known", proof: Name("held") }] },
+        ],
+      },
+    ],
+  )!
+  known = added(
+    library:   known,
+    name:      "Integer.one_below_zero_absurd",
+    statement: for_all(
+      binders: [
+        ("bound", call(function: "Integer.less_equal", arguments: [Number(1), Number(0)])),
+      ],
+      body:    Name("False"),
+    ),
+    steps:     from_integer_contradiction(goal: Name("False")),
   )!
   known = added(
     library:   known,

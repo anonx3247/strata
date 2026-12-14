@@ -218,6 +218,18 @@ fn note_all(environment: Environment, term: Term, mut foldings: []Folding) -> ()
   ()
 }
 
+/// The functions `simplify` never opens to decide a choice inside: division, known by the division identity and the remainder's bounds. On literals they compute.
+fn kept_folded(library: Library) -> []Term {
+  mut kept: []Term = []
+  for name in ["Integer.divide"] {
+    match library.table.get(name) {
+      Some(constant) => mut kept.push(constant),
+      None => (),
+    }
+  }
+  kept
+}
+
 /// The heads of the comparisons of integers as values, which `simplify` decides by arithmetic.
 pub fn decision_heads(library: Library) -> [](Term, Int) {
   mut heads: [](Term, Int) = [(IntegerChoose, -1)]
@@ -1095,7 +1107,7 @@ pub fn simplified(
       },
     }
   }
-  mut closed: []Term = []
+  mut closed := kept_folded(library)
   for (function, lemmas) in library.loop_lemmas.items() {
     if lemmas.contains(f"{function}.step") {
       match library.table.get(function) {

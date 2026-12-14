@@ -243,7 +243,7 @@ law view_then_edit_is_the_module(files: PackageFiles, dependencies: []Package, p
 pub fn ids_by_name(_stored: PackageModule) -> Dict[String, []Id] {
   mut found: Dict[String, []Id] = Dict {}
   for (id, name) in _stored.module.names.items() {
-    mut known := found.get(name) or []
+    mut known := mut found.swap(key: name, value: []) or []
     mut known.push(id)
     mut found.insert(key: name, value: known)
   }

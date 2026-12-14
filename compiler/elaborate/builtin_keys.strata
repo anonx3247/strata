@@ -515,3 +515,17 @@ pub fn integer_of_width(core: CoreKeys, signed: Bool, width: Int) -> Type {
     arguments: [TypeValue { value: width }],
   }
 }
+
+/// Whether `key` is one of core's contracts whose impls are built in and can't be written outside core: `Eq`, `Hash`, `Debug` and `Ord` (SPEC §6.6).
+pub fn is_built_in_contract(world: World, key: Id) -> Bool {
+  [("ops", "Eq"), ("ops", "Ord"), ("numbers", "Hash"), ("text", "Debug")].any(entry -> {
+    (module, name) := entry
+    match world.module_names.get(core_module(module)) {
+      Some(names) => match names.get(name) {
+        Some(found) => found.key == key,
+        None => false,
+      },
+      None => false,
+    }
+  })
+}

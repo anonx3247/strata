@@ -825,10 +825,11 @@ fn released_kind(mut l: Lowering, type_: Expression) -> Kind {
   Counted { release }
 }
 
-/// Whether a type is core's `List[T]` or `Buffer[T]`: one block of a count of items, a room and the items, its release letting go of the items up to the count.
+/// Whether a type is core's `List[T]`, `Buffer[T]` or `Array[T, size]`: one block of a count of items, a room (an array's length) and the items, its release letting go of the items up to the count.
 fn holds_items(l: Lowering, type_: Expression) -> Bool {
   is_core(l, type_, name: "core:collections.List")
     || is_core(l, type_, name: "core:collections.Buffer")
+    || is_core(l, type_, name: "core:collections.Array")
 }
 
 /// The type the release routine `release` is of, when a type asked for it.
@@ -2653,7 +2654,7 @@ fn with_word_at(
   emit(b: mut f.builder, gives: Aggregate { words }, operation: Assemble(parts))
 }
 
-/// The code of core's `fixed_load`, `fixed_store`, `fixed_of` and `filled_array` for an array whose elements are held in place (`inline_array_length`): what the routine gives, or nothing for any other function or array.
+/// The code of core's `fixed_load`, `fixed_store`, `fixed_of`, `filled_array` and `length_of` (its `n`) for an array whose elements are held in place (`inline_array_length`): what the routine gives, or nothing for any other function or array.
 fn lower_inline_array_function(
   mut l: Lowering,
   mut f: Frame,
@@ -2665,7 +2666,7 @@ fn lower_inline_array_function(
     return None
   }
   name := name_of(index: l.index, key)
-  if !["fixed_load", "fixed_store", "fixed_of", "filled_array"].contains(name) {
+  if !["fixed_load", "fixed_store", "fixed_of", "filled_array", "length_of"].contains(name) {
     return None
   }
   first := interface.parameters.get(0)?
@@ -2683,6 +2684,9 @@ fn lower_inline_array_function(
   words := inline_array_length(l, type_: array_type)
   if words == 0 {
     return None
+  }
+  if name == "length_of" {
+    return constant(b: mut f.builder, value: words)
   }
   if name == "fixed_load" {
     return word_at(mut f, aggregate: 0, words, position: 1)
@@ -2704,19 +2708,11 @@ fn lower_inline_array_function(
       operation: Assemble([ValueIndex(0) for _ in 0..words]),
     )
   }
-  source_type := without_names(index: l.index, type_: concrete(l, type_: first.type_))
-  fields := record_fields(index: l.index, source: l.source, type_: source_type)?
-  slots := slots_of_fields(l, fields)
-  buffer := load_slot(mut f, address: 0, slot: slots.get(0)?)
-  start := load_slot(mut f, address: 0, slot: slots.get(1)?)
   element := type_arguments(array_type).get(0) or unknown_type()
   mut parts: []ValueIndex = []
   for at in 0..words {
-    offset := constant(b: mut f.builder, value: at)
-    place := operate(mut f, operator: WrappingAdd, left: start, right: offset)
-    mut parts.push(
-      lower_packed(mut l, mut f, name: "packed_load", element, values: [buffer, place]),
-    )
+    place := constant(b: mut f.builder, value: at)
+    mut parts.push(lower_packed(mut l, mut f, name: "packed_load", element, values: [0, place]))
   }
   emit(b: mut f.builder, gives: Aggregate { words }, operation: Assemble(parts))
 }
@@ -8797,6 +8793,17 @@ fn lower_call(
                 arguments: [values.get(0) or ValueIndex(0), closure],
               },
             )
+          } else if name == "count_of" || name == "set_count" {
+            routine := core_routine(
+              mut l,
+              name:      if name == "count_of" {
+                "core:collections.block_count"
+              } else {
+                "core:collections.store_count"
+              },
+              arguments: [],
+            )
+            word(b: mut f.builder, operation: CallNamed { function: routine, arguments: values })
           } else if name == "item_bits" || name == "item_load" || name == "item_store" {
             lower_item(
               mut l,
@@ -9720,6 +9727,12 @@ fn lower_primitive(
   if name == "word_of" || name == "value_of" {
     return word(b: mut f.builder, operation: Same(first))
   }
+  if name == "length_written" {
+    return constant(b: mut f.builder, value: 0)
+  }
+  if name == "block_length" {
+    return word(b: mut f.builder, operation: Load { address: first, offset: 1 })
+  }
   match double_primitive(mut f, name, values) {
     Some(value) => {
       return value
@@ -10022,7 +10035,7 @@ fn lower_count_operation(
     f.builder.lends = true
     word(b: mut f.builder, operation: Same(value))
   } else if name == "held_once" {
-    routine := core_routine(mut l, name: "core:runtime.runtime_held_once", arguments: [])
+    routine := core_routine(mut l, name: "core:pages.held_once_word", arguments: [])
     word(b: mut f.builder, operation: CallNamed { function: routine, arguments: [value] })
   } else {
     word(b: mut f.builder, operation: Take(value))
@@ -13234,7 +13247,7 @@ fn lower_unique_instance(mut l: Lowering, instance: Instance, subject: Expressio
   slot := f.result_slot
   exit := f.exit_block
   effect(b: mut f.builder, operation: WriteSlot { slot, value: 0 })
-  held_once := core_routine(mut l, name: "core:runtime.runtime_held_once", arguments: [])
+  held_once := core_routine(mut l, name: "core:pages.held_once_word", arguments: [])
   alone := word(b: mut f.builder, operation: CallNamed { function: held_once, arguments: [0] })
   bit := truth(b: mut f.builder, word: alone)
   shared := new_block(mut f.builder)
@@ -13872,8 +13885,8 @@ fn merge_lowered(mut l: Lowering, lowered: InstanceLowered) {
       mut l.earlier.released.insert(key: release, value: type_)
     }
   }
-  l.confused = l.confused.union(lowered.confused)
-  l.needs_tag = l.needs_tag.union(lowered.needs_tag)
+  mut l.confused.insert_all(lowered.confused)
+  mut l.needs_tag.insert_all(lowered.needs_tag)
 }
 
 /// The name of the generic function an instance is made of: its name without its type arguments, so that a message of its code is the same in every instance.

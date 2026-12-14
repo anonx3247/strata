@@ -402,7 +402,7 @@ pub fn given_by(program: String, words: []String, specs: []Spec, usage: String) 
 
 /// `given` with one more value of a valued option.
 fn given_value(mut given: Given, spec: Spec, value: String) {
-  mut held := given.values.get(spec.name) or []
+  mut held := mut given.values.swap(key: spec.name, value: []) or []
   mut held.push(value)
   mut given.values.insert(key: spec.name, value: held)
 }
