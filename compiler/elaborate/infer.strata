@@ -6829,16 +6829,21 @@ fn operator_call(
   if choices.len() > 1 {
     mut alike: []ImplChoice = []
     for choice in choices {
-      own := settled(solver: choice.solver, declared: first)
-      if declared.all(
-        operand -> settled(solver: choice.solver, declared: operand) == own,
-      ) {
+      own := settled_with(mut state, changes: choice.changes, declared: first)
+      mut same := true
+      for operand in declared {
+        if settled_with(mut state, changes: choice.changes, declared: operand)
+          != own {
+          same = false
+        }
+      }
+      if same {
         mut alike.push(choice)
       }
     }
     if alike.len() == 1 {
       for choice in alike {
-        state.solver = choice.solver
+        types.replay(solver: mut state.solver, changes: choice.changes)
         return call_of(
           mut state,
           position,
