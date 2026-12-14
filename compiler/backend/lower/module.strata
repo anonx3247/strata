@@ -10229,7 +10229,10 @@ fn masked_call(
   arguments: []Argument,
 ) -> ValueIndex? {
   name := masked_operation(l, definition, arguments)?
-  if !arguments.any(argument -> bears_mask(l, f, expression: argument.value)) {
+  proven := ["add", "sub", "mul", "div"].contains(name)
+    && l.left_out.contains(f"{l.function} lanes {l.next + size(ExpressionNode(expression)) - 1}")
+  masked := arguments.any(argument -> bears_mask(l, f, expression: argument.value))
+  if !masked && !proven {
     return None
   }
   mut vector_expression: Expression? = None
@@ -10280,20 +10283,32 @@ fn masked_call(
     }
     position += 1
   }
-  on := mask?
+  (routine_name, given) := match mask {
+    Some(on) => if proven && name == "div" {
+      ("div_proven_on", operands + [on])
+    } else if proven {
+      (name + "_proven", operands)
+    } else {
+      (name + "_on", operands + [on])
+    },
+    None => (name + "_proven", operands),
+  }
   routine := core_routine(
     mut l,
-    name:      "core:simd." + name + "_on",
+    name:      "core:simd." + routine_name,
     arguments: type_arguments(vector_type),
   )
   result := machine_type(l, type_: expression.type_)
   made := emit(
     b:         mut f.builder,
     gives:     result,
-    operation: CallNamed { function: routine, arguments: operands + [on] },
+    operation: CallNamed { function: routine, arguments: given },
   )
-  if is_vector(result) {
-    mut f.lane_masks.insert(key: made, value: on)
+  match mask {
+    Some(on) => if is_vector(result) {
+      mut f.lane_masks.insert(key: made, value: on)
+    },
+    None => {},
   }
   made
 }
