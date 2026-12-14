@@ -119,7 +119,7 @@ pub type RangeTo[T] = { pub end: T }
 pub type RangeFrom[T] = { pub start: T }
 
 /// The bytes one element of `T` takes in an array's buffer: its own size (SPEC.md 10.2) rounded up to 1, 2, 4, 8 or 16 bytes, and a word for a counted value. `_buffer` only names `T`. The backend gives its code.
-pub fn packed_size[T](_buffer: Buffer[T]) -> s64 {
+pub fn packed_size[T](_buffer: Buffer[T]) -> s64 where 0 < it <= 16 {
   ?primitive
 }
 
@@ -1193,6 +1193,41 @@ fn changeable_array[T, size: usize?](mut array: [size]T)
   unshare(mut array)
 }
 
+/// `unshare` on entering a function whose `mut` parameter `array` stays unshared (SPEC.md 10.1, a `mut` array parameter): lowering calls it once, before the body, and each `array[index] = element` in the body then takes `put_in_place`.
+fn unshare_parameter[T, size: usize?](mut array: [size]T)
+  ensures length_of(array) == old length_of(array) {
+  unshare(mut array)
+}
+
+/// `array[index] = element` for a `mut` parameter that `unshare_parameter` made changeable where it is and that its function shares with nothing: no test of its counts.
+fn put_in_place[T, I: Integer, size: usize?](
+  mut array: [size]T,
+  index: I where 0 <= it.to_int(),
+  element: T,
+)
+  requires index.to_int() < length_of(array).to_int()
+  ensures length_of(array) == old length_of(array) {
+  stored(array, index: word_of(index.as_index()), element)
+}
+
+/// `array[index] = element` written where the array is, for a caller that knows one place holds it (`held_once`): a column of a `ROA` written back through its row (core.simd).
+pub fn written_in_place[T](array: [..]T, index: usize, element: T)
+  requires index < array.len() {
+  stored(array, index: word_of(index), element)
+}
+
+/// `array[key] = value` of a chunk written where the array is, the lanes on stored, for a caller that knows one place holds it (`held_once`).
+pub fn chunk_written_in_place[S: MachineScalar](array: [..]S, key: Chunk, value: Vector[S])
+  requires key.end() <= array.len() {
+  address := element_address(array, index: key.start())
+  on: Mask[S] = if fills(value, count: key.count()) {
+    lanes_below(255)
+  } else {
+    lanes_below(key.count())
+  }
+  vector_store(address, on, value)
+}
+
 /// Puts an element at an index inside an array changeable where it is, letting go of the one it replaces.
 fn stored[T, size: usize?](array: [size]T, index: s64, element: T) {
   before := packed_load(buffer: elements_of(array), index)
@@ -1394,22 +1429,25 @@ impl[T] [..]T {
   }
 }
 
-/// The byte address of the element `index` of an array's elements.
-fn element_address[T](array: [..]T, index: usize) -> s64 {
-  word_of(array) + HEADER_WORDS * 8 + word_of(index) * packed_size(elements_of(array))
+/// The byte address of the element `index` of an array's elements: the offset is an integer in range, the block's address a word it is added to, wrapping.
+fn element_address[T](array: [..]T, index: usize) -> s64
+  requires index <= array.len() {
+  offset := HEADER_WORDS * 8 + word_of(index) * packed_size(elements_of(array))
+  word_of(array).wrapping_add(offset)
 }
 
 /// `xs[c]`: a chunk's elements as a vector, the lanes past its count off (they read 0); `xs[c] = v` writes only the lanes on (SPEC.md 12.13).
 impl[S: MachineScalar] [..]S {
   /// The chunks that cover the indices, `S`'s width each but perhaps the last (SPEC.md 12.13): `for c in xs.chunks()`.
-  pub fn chunks(self) -> Chunks[S] {
+  pub fn chunks(self) -> Chunks[S]
+    ensures it.length == self.len() {
     chunks(length: self.len())
   }
 }
 
 impl[S: MachineScalar] Index[Chunk, Vector[S]] for [..]S {
   fn at(self, key: Chunk) -> Vector[S]
-    requires key.end() <= self.len() {
+    requires key.start() + key.count() <= self.len() {
     address := element_address(array: self, index: key.start())
     full: Mask[S] = lanes_below(255)
     if fills(vector_load(address, on: full), count: key.count()) {
@@ -1419,17 +1457,24 @@ impl[S: MachineScalar] Index[Chunk, Vector[S]] for [..]S {
     vector_load(address, on)
   }
   fn set(mut self, key: Chunk, value: Vector[S])
-    requires key.end() <= self.len()
+    requires key.start() + key.count() <= self.len()
     ensures self.len() == old self.len() {
     changeable_array(array: mut self)
-    address := element_address(array: self, index: key.start())
-    on: Mask[S] = if fills(value, count: key.count()) {
-      lanes_below(255)
-    } else {
-      lanes_below(key.count())
-    }
-    vector_store(address, on, value)
+    chunk_stored(array: mut self, key, value)
   }
+}
+
+/// `array[key] = value` of a chunk inside an array changeable where it is: the lanes on stored. Lowering calls it for a `mut` parameter that `unshare_parameter` made changeable where it is and that its function shares with nothing, with no test of counts.
+fn chunk_stored[S: MachineScalar](mut array: [..]S, key: Chunk, value: Vector[S])
+  requires key.end() <= array.len()
+  ensures array.len() == old array.len() {
+  address := element_address(array, index: key.start())
+  on: Mask[S] = if fills(value, count: key.count()) {
+    lanes_below(255)
+  } else {
+    lanes_below(key.count())
+  }
+  vector_store(address, on, value)
 }
 
 impl[I: Integer, T] Index[Range[I], [..]T] for [..]T {

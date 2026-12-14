@@ -556,6 +556,8 @@ type Command =
     certify: Bool,
     /// Keep every run-time check: without it a check proven in strata.proofs is left out.
     no_verify: Bool,
+    /// Leave out every run-time check, proven or not, as `checks = "none"` in strata.toml does.
+    unchecked: Bool,
     /// Check at run time each loop invariant not proven.
     check_invariants: Bool,
     /// Check the lowered program is well formed, a check of the compiler.
@@ -596,6 +598,8 @@ type Command =
     output: String?,
     /// Keep every run-time check: without it a check proven in strata.proofs is left out.
     no_verify: Bool,
+    /// Leave out every run-time check, proven or not, as `checks = "none"` in strata.toml does.
+    unchecked: Bool,
     /// Check at run time each loop invariant not proven.
     check_invariants: Bool,
     /// Check the lowered program is well formed, a check of the compiler.

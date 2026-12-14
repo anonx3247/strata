@@ -17,7 +17,14 @@ use backend.mir.{
   well_formed,
   first_misfit,
 }
-use backend.lower.{lower_program, lower_tests, LoweredTest, lower_library, library_mismatch}
+use backend.lower.{
+  lower_program,
+  lower_tests,
+  LoweredTest,
+  lower_library,
+  library_mismatch,
+  every_check,
+}
 use backend.mir.count.{counted_program, library_misuse, finished_routine}
 use backend.mir.library.{
   LibraryFacts,
@@ -333,7 +340,8 @@ pub fn precompiled_library(
     || package.name == "std"]
   library_left_out := set(
     [check for check in left_out.to_list() where check.starts_with("core:")
-      || check.starts_with("std:")],
+      || check.starts_with("std:")
+      || check == every_check()],
   )
   home := process.variable("HOME") or { return "precompiled: no HOME" }
   folder := home

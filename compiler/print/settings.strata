@@ -4,6 +4,7 @@ use syntax.tree.numbered_path
 use syntax.sugar.{IntegerSpelling, integer_spelled}
 use syntax.tree.{
   Integer,
+  KnownType,
   AnyValue,
   Small,
   Module,
@@ -1028,6 +1029,7 @@ pub fn mentions_kept(site: Site, written: Expression) -> Bool {
 pub fn mentions_unnamed(site: Site, written: Expression) -> Bool {
   match written.form {
     Global { key } => !has_written_name(site, key),
+    KnownType { .. } => true,
     _ => {
       for child in children(ExpressionNode(written)) {
         match child {
