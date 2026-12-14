@@ -73,7 +73,7 @@ fn changeable[T](_list: []T) -> Bool {
   word_of(_list) != 0 && (counted_once(word_of(_list)) || held_once(_list))
 }
 
-/// An array (SPEC.md 12.6): `[..]T` (`size` left out) has a length known while running, `[n]T` (`size` is `Some(n)`) exactly `n` elements: its makers `filled_array` and `fixed_of` ensure a block's length is `n`. One block in `Buffer`'s layout: the count of elements written, the length, then the elements packed at their own size (`packed_size`); the word 0 is the array of no elements. A part `a[i..j]` is a copy in a block of its own. Made and read through the runtime, never as a record.
+/// An array (SPEC.md 12.6): `[..]T` (`size` left out) has a length known while running, `[n]T` (`size` is `Some(n)`) exactly `n` elements: its makers `filled_array` and `fixed_of` ensure a block's length is `n`. One block in `Buffer`'s layout: the count of elements written, the length, then the elements packed at their own size (`packed_size`); the word 0 is the array of no elements. A part `a[i..j]` bound to a name is a copy in a block of its own; given to a call it is a view (`range_view_start`). Made and read through the runtime, never as a record.
 pub type Array[T, size: usize?] = { first: T }
 
 /// An array's block as its elements, lent: what `packed_load` and `packed_store` read and write.
@@ -1422,7 +1422,7 @@ impl[I: Integer, T] Index[I, T] for [..]T {
 }
 
 impl[T] [..]T {
-  /// The part `self[key]` lent to a `mut` parameter: a copy, which `set` writes back over the same elements.
+  /// The part `self[key]` lent to a `mut` parameter that keeps it: a copy, which `set` writes back over the same elements. Where the callee takes a view, lowering lends the elements in place.
   pub fn lend_range[I: Integer](mut self, _key: Range[I]) -> [..]T
     requires 0 <= _key.start.to_int() <= _key.end.to_int() <= self.len().to_int() {
     self[_key]
@@ -1434,6 +1434,32 @@ fn element_address[T](array: [..]T, index: usize) -> s64
   requires index <= array.len() {
   offset := HEADER_WORDS * 8 + word_of(index) * packed_size(elements_of(array))
   word_of(array).wrapping_add(offset)
+}
+
+/// The word a view of a whole array starts at (SPEC.md 12.6, a view): the array's own.
+fn array_word[T](array: [..]T) -> s64 {
+  word_of(array)
+}
+
+/// The length a view of a whole array has: the array's.
+fn array_length[T](array: [..]T) -> s64 {
+  length_of(array)
+}
+
+/// The index of the first element of the view `array[key]`, `key.start`. Lowering calls it in place of `at` where `array[key]` is given as a view, with `at`'s `requires`, and moves `array`'s word on by that many elements (`element_size`).
+fn range_view_start[I: Integer, T](array: [..]T, key: Range[I]) -> s64
+  requires 0 <= key.start.to_int() <= key.end.to_int() <= array.len().to_int() {
+  word_of(key.start.as_index())
+}
+
+/// The index past the last element of the view `array[key]`, `key.end`: the view's length is it less `range_view_start`.
+fn range_view_end[I: Integer](key: Range[I]) -> s64 {
+  word_of(key.end.as_index())
+}
+
+/// The bytes each element of an array takes.
+fn element_size[T](array: [..]T) -> s64 {
+  packed_size(elements_of(array))
 }
 
 /// `xs[c]`: a chunk's elements as a vector, the lanes past its count off (they read 0); `xs[c] = v` writes only the lanes on (SPEC.md 12.13).
