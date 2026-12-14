@@ -14231,14 +14231,17 @@ fn lower_for(
   end_block(b: mut f.builder, end: Jump(advance), next: advance)
   before := read_slot(mut f, slot: counter)
   next := match stride {
-    Some(taken) => word(
-      b: mut f.builder,
-      operation: WordArithmetic {
-        operator: WrappingAdd,
-        left: before,
-        right: read_slot(mut f, slot: taken),
-      },
-    ),
+    Some(taken) => {
+      step := read_slot(mut f, slot: taken)
+      word(
+        b: mut f.builder,
+        operation: WordArithmetic {
+          operator: WrappingAdd,
+          left: before,
+          right: step,
+        },
+      )
+    },
     None => counter_step(mut l, mut f, int_counter, value: before),
   }
   effect(b: mut f.builder, operation: WriteSlot { slot: counter, value: next })
