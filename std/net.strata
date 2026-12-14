@@ -370,8 +370,8 @@ impl Net for SystemNet {
     posix := TheLinkedPosix
     if runtime_descriptor_wait(
       descriptor: listener.descriptor,
-      writing: 0,
-      until: until_time(until),
+      writing:    0,
+      until:      until_time(until),
     )
       == 0 {
       return TimedOut
@@ -402,8 +402,8 @@ impl Net for SystemNet {
     while count < 0 {
       if runtime_descriptor_wait(
         descriptor: connection.descriptor,
-        writing: 0,
-        until: until_time(until),
+        writing:    0,
+        until:      until_time(until),
       )
         == 0 {
         _ := runtime_free(buffer)
@@ -451,8 +451,8 @@ impl Net for SystemNet {
         }
         if runtime_descriptor_wait(
           descriptor: connection.descriptor,
-          writing: 1,
-          until: until_time(until),
+          writing:    1,
+          until:      until_time(until),
         )
           == 0 {
           return TimedOut

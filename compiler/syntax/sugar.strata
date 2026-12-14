@@ -90,8 +90,8 @@ pub type HandledNone = { pub subject: WrittenExpression, pub fallback: WrittenEx
 /// The parts of `x except e { b }`: the subject, the binder when one is
 /// written, and the fallback.
 pub type HandledError = {
-  pub subject: WrittenExpression,
-  pub binder: String?,
+  pub subject:  WrittenExpression,
+  pub binder:   String?,
   pub fallback: WrittenExpression,
 }
 
@@ -100,10 +100,10 @@ pub type Sides = { pub left: WrittenExpression, pub right: WrittenExpression }
 
 /// The parts of `place op= value`.
 pub type Compound = {
-  pub marked: Bool,
-  pub place: WrittenExpression,
+  pub marked:  Bool,
+  pub place:   WrittenExpression,
   pub applied: Operator,
-  pub value: WrittenExpression,
+  pub value:   WrittenExpression,
 }
 
 /// `x except { P => b, … }`: `match x { Ok(v) => v, Err(e) => match e { P =>
@@ -121,12 +121,12 @@ pub fn handle_error_arms(
   two_arm_match(
     position,
     subject,
-    first: unwrapping_arm(position, item: CoreOk),
+    first:  unwrapping_arm(position, item: CoreOk),
     second: arm(
       position,
       matched: core_pattern(
         position,
-        item: CoreErr,
+        item:  CoreErr,
         inner: binding(position, text: error_binder()),
       ),
       body: inner,
@@ -242,7 +242,7 @@ fn unwrapping_arm(position: usize, item: CoreItem) -> WrittenArm {
   arm(
     position,
     matched: core_pattern(position, item, inner: binding(position, text: value_binder())),
-    body: name(position, text: value_binder()),
+    body:    name(position, text: value_binder()),
   )
 }
 
@@ -322,7 +322,7 @@ pub fn comparison_chain(
       mut bound.push(
         statement(
           position: operand.position,
-          form: WrittenBind {
+          form:     WrittenBind {
             pattern: binding(position: operand.position, text: middle_binder(place)),
             value: operand,
           },
@@ -396,7 +396,7 @@ pub fn dict_literal(
   apply(
     position,
     function: core(position, item: CoreDict),
-    values: [
+    values:   [
       expression(
         position,
         form: WrittenList { elements: [entry_tuple(entry) for entry in entries] },
@@ -435,7 +435,7 @@ pub fn bare_argument(_value: WrittenExpression) -> WrittenArgument where it.name
 fn entry_tuple(_entry: Entry) -> WrittenExpression {
   expression(
     position: _entry.key.position,
-    form: WrittenTuple { elements: [_entry.key, _entry.value] },
+    form:     WrittenTuple { elements: [_entry.key, _entry.value] },
   )
 }
 
@@ -449,7 +449,7 @@ pub fn dict_comprehension(
   apply(
     position,
     function: core(position, item: CoreDict),
-    values: [list_comprehension(position, element: entry_tuple(entry), clauses, condition)],
+    values:   [list_comprehension(position, element: entry_tuple(entry), clauses, condition)],
   )
 }
 
@@ -479,7 +479,7 @@ fn comprehension_from(
       source := match condition {
         Some(kept) => method_apply(
           position,
-          base: clause.iterable,
+          base:   clause.iterable,
           method: "filter",
           values: [lambda_over(taken: clause.pattern, body: kept)],
         ),
@@ -487,19 +487,19 @@ fn comprehension_from(
       }
       method_apply(
         position,
-        base: source,
+        base:   source,
         method: "map",
         values: [lambda_over(taken: clause.pattern, body: element)],
       )
     } else {
       method_apply(
         position,
-        base: clause.iterable,
+        base:   clause.iterable,
         method: "flat_map",
         values: [
           lambda_over(
             taken: clause.pattern,
-            body: comprehension_from(position, element, clauses, index: index + 1, condition),
+            body:  comprehension_from(position, element, clauses, index: index + 1, condition),
           ),
         ],
       )
@@ -539,7 +539,7 @@ pub fn lambda_over(
         parameters: [lambda_parameter(position, text: item_binder())],
         body: expression(
           position: body.position,
-          form: WrittenBlock {
+          form:     WrittenBlock {
             statements: [
               statement(
                 position,
@@ -581,7 +581,7 @@ pub fn set_literal(
   apply(
     position,
     function: core(position, item: CoreSet),
-    values: [expression(position, form: WrittenList { elements })],
+    values:   [expression(position, form: WrittenList { elements })],
   )
 }
 
@@ -593,7 +593,7 @@ pub fn format_text(
   apply(
     position,
     function: core(position, item: CoreConcat),
-    values: [
+    values:   [
       expression(
         position,
         form: WrittenList { elements: [piece_text(position, piece) for piece in pieces] },
@@ -610,7 +610,7 @@ fn piece_text(position: usize, piece: FormatPiece) -> WrittenExpression {
     ValuePiece(value) => apply(
       position: value.position,
       function: core(position: value.position, item: CoreDisplayText),
-      values: [value],
+      values:   [value],
     ),
   }
 }
@@ -628,7 +628,7 @@ pub fn pipe_into(
     } else {
       expression(
         position: step.position,
-        form: WrittenApply { function, arguments: [bare_argument(value)] + arguments },
+        form:     WrittenApply { function, arguments: [bare_argument(value)] + arguments },
       )
     },
     _ => apply(position: step.position, function: step, values: [value]),
@@ -754,11 +754,11 @@ pub fn refined(
   match base.form {
     WrittenRefinement { base: inner, predicate: earlier } => expression(
       position: base.position,
-      form: WrittenRefinement {
+      form:     WrittenRefinement {
         base: inner,
         predicate: expression(
           position: earlier.position,
-          form: WrittenAnd { left: earlier, right: predicate },
+          form:     WrittenAnd { left: earlier, right: predicate },
         ),
       },
     ),
@@ -806,8 +806,8 @@ pub fn read_handle_error(_written: WrittenExpression) -> HandledError?
   ensures match it {
     Some(parts) => handle_error(
       position: _written.position,
-      subject: parts.subject,
-      binder: parts.binder,
+      subject:  parts.subject,
+      binder:   parts.binder,
       fallback: parts.fallback,
     )
       == _written,
@@ -846,11 +846,11 @@ pub fn handle_error(
   two_arm_match(
     position,
     subject,
-    first: unwrapping_arm(position, item: CoreOk),
+    first:  unwrapping_arm(position, item: CoreOk),
     second: arm(
       position,
       matched: core_pattern(position, item: CoreErr, inner: caught),
-      body: fallback,
+      body:    fallback,
     ),
   )
 }
@@ -877,10 +877,10 @@ fn caught_name(_caught: WrittenArm) -> String? {
 pub fn read_compound_assignment(_written: WrittenStatementForm) -> Compound?
   ensures match it {
     Some(parts) => compound_assignment(
-      marked: parts.marked,
-      place: parts.place,
+      marked:  parts.marked,
+      place:   parts.place,
       applied: parts.applied,
-      value: parts.value,
+      value:   parts.value,
     )
       == _written,
     None => true,
@@ -955,7 +955,7 @@ pub fn rebuilt(form: Sugar, written: WrittenExpression) -> WrittenExpression? {
     HandledNoneSugar => match read_handle_none(written) {
       Some(parts) => handle_none(
         position: written.position,
-        subject: parts.subject,
+        subject:  parts.subject,
         fallback: parts.fallback,
       ),
       None => None,
@@ -963,8 +963,8 @@ pub fn rebuilt(form: Sugar, written: WrittenExpression) -> WrittenExpression? {
     HandledErrorSugar => match read_handle_error(written) {
       Some(parts) => handle_error(
         position: written.position,
-        subject: parts.subject,
-        binder: parts.binder,
+        subject:  parts.subject,
+        binder:   parts.binder,
         fallback: parts.fallback,
       ),
       None => None,
@@ -988,8 +988,8 @@ pub fn rebuilt(form: Sugar, written: WrittenExpression) -> WrittenExpression? {
     FixedArrayTypeSugar => match read_fixed_array_type(written) {
       Some(sides) => fixed_array_type(
         position: written.position,
-        inner: sides.left,
-        size: sides.right,
+        inner:    sides.left,
+        size:     sides.right,
       ),
       None => None,
     },
@@ -1009,10 +1009,10 @@ pub fn rebuilt_statement(
   match form {
     CompoundAssignment => match read_compound_assignment(written) {
       Some(parts) => compound_assignment(
-        marked: parts.marked,
-        place: parts.place,
+        marked:  parts.marked,
+        place:   parts.place,
         applied: parts.applied,
-        value: parts.value,
+        value:   parts.value,
       ),
       None => None,
     },
@@ -1147,19 +1147,19 @@ pub fn propagate_error(position: usize, subject: WrittenExpression) -> WrittenEx
       value: apply(
         position,
         function: core(position, item: CoreErr),
-        values: [name(position, text: error_binder())],
+        values:   [name(position, text: error_binder())],
       ),
     },
   )
   two_arm_match(
     position,
     subject,
-    first: unwrapping_arm(position, item: CoreOk),
+    first:  unwrapping_arm(position, item: CoreOk),
     second: arm(
       position,
       matched: core_pattern(
         position,
-        item: CoreErr,
+        item:  CoreErr,
         inner: binding(position, text: error_binder()),
       ),
       body: returned,
@@ -1192,7 +1192,7 @@ pub fn propagate_none(position: usize, subject: WrittenExpression) -> WrittenExp
   two_arm_match(
     position,
     subject,
-    first: unwrapping_arm(position, item: CoreSome),
+    first:  unwrapping_arm(position, item: CoreSome),
     second: none_arm(position, body: returned),
   )
 }
@@ -1215,7 +1215,7 @@ pub fn read_handle_none(_written: WrittenExpression) -> HandledNone?
   ensures match it {
     Some(parts) => handle_none(
       position: _written.position,
-      subject: parts.subject,
+      subject:  parts.subject,
       fallback: parts.fallback,
     )
       == _written,
@@ -1241,7 +1241,7 @@ pub fn handle_none(position: usize, subject, fallback: WrittenExpression) -> Wri
   two_arm_match(
     position,
     subject,
-    first: unwrapping_arm(position, item: CoreSome),
+    first:  unwrapping_arm(position, item: CoreSome),
     second: none_arm(position, body: fallback),
   )
 }
@@ -1371,8 +1371,8 @@ pub fn read_fixed_array_type(_written: WrittenExpression) -> Sides?
   ensures match it {
     Some(sides) => fixed_array_type(
       position: _written.position,
-      inner: sides.left,
-      size: sides.right,
+      inner:    sides.left,
+      size:     sides.right,
     )
       == _written,
     None => true,

@@ -96,8 +96,8 @@ pub type Step =
   | Decide(Procedure)
   /// Splits on the `Bool` value `condition`: `name` is the hypothesis that it is `true` in the first proof and `false` in the second.
   | Cases {
-    pub condition: NamedTerm,
-    pub name: String,
+    pub condition:   NamedTerm,
+    pub name:        String,
     pub holds_proof: []Step,
     pub fails_proof: []Step,
   }
@@ -147,7 +147,7 @@ fn settled_premise(library: Library, goal: Goal, premise: Term, laws: []NamedTer
   if domains.len() == 0 {
     return match run(
       library,
-      goal: Goal { ...goal, statement: premise },
+      goal:  Goal { ...goal, statement: premise },
       steps: [Decide(Arithmetic)],
     ) {
       Ok(proof) => proof,
@@ -229,9 +229,9 @@ fn computed(library: Library, goal: Goal, step: String) -> Term ! ProofError {
     Some(sides) => {
       same := convertible(
         environment,
-        left: sides.1,
+        left:  sides.1,
         right: sides.2,
-        fuel: DEFAULT_FUEL,
+        fuel:  DEFAULT_FUEL,
       ) except error { return refused_goal(library, step, goal, error) }
       if same {
         apply(function: Reflexive(0), arguments: [sides.0, sides.1])
@@ -346,10 +346,10 @@ pub fn with_conjunct_parts(library: Library, name: String) -> (Library, []String
   }
   leaves := conjuncts(
     library,
-    goal: Goal { context: domains, names: ["_" for _ in domains], statement: body },
+    goal:      Goal { context: domains, names: ["_" for _ in domains], statement: body },
     statement: body,
-    proof: whole,
-    depth: 8,
+    proof:     whole,
+    depth:     8,
   )
   if leaves.len() <= 1 {
     return Ok((library, []))
@@ -359,10 +359,10 @@ pub fn with_conjunct_parts(library: Library, name: String) -> (Library, []String
   for place in 0..leaves.len() {
     part := f"{name}.part.{place}"
     larger = with_constant(
-      library: larger,
-      name: part,
+      library:   larger,
+      name:      part,
       statement: pis(domains, body: leaves[place].0),
-      value: lambdas(domains, body: leaves[place].1),
+      value:     lambdas(domains, body: leaves[place].1),
     )!
     mut names.push(part)
   }
@@ -374,8 +374,8 @@ fn conjunction_sides(library: Library, goal: Goal) -> ([]Term)? ! ProofError {
   conjunction := library_term(library, name: "And", goal)!
   reduced := weak_head(
     environment: library.environment,
-    term: goal.statement,
-    fuel: DEFAULT_FUEL,
+    term:        goal.statement,
+    fuel:        DEFAULT_FUEL,
   ) except error { return refused_goal(library, step: "arithmetic", goal, error) }
   (head, sides) := spine(reduced)
   if head == conjunction && sides.len() == 2 {
@@ -393,8 +393,8 @@ fn by_hypothesis(library: Library, goal: Goal) -> Term? {
       library,
       goal,
       statement: lift(term: goal.context[position], amount: size - position, cutoff: 0),
-      proof: Variable(size - 1 - position),
-      depth: 8,
+      proof:     Variable(size - 1 - position),
+      depth:     8,
     ) {
       match normalize(environment: library.environment, term: leaf.0, fuel: 1000) {
         Ok(normal) => {
@@ -417,8 +417,8 @@ fn by_hypothesis(library: Library, goal: Goal) -> Term? {
   for position in 0..size {
     match hypothesis_instance(
       library,
-      context: goal.context,
-      proof: Variable(size - 1 - position),
+      context:   goal.context,
+      proof:     Variable(size - 1 - position),
       statement: goal.statement,
       known,
     ) {
@@ -493,8 +493,8 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
             level := sort_of(
               environment,
               context: goal.context,
-              term: goal.statement,
-              fuel: DEFAULT_FUEL,
+              term:    goal.statement,
+              fuel:    DEFAULT_FUEL,
             ) except error { return refused_goal(library, step: "simplify", goal, error) }
             match rewrite_with(library, goal, statement, equation, level)! {
               Some(step) => {
@@ -537,9 +537,9 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
       if rest.len() == 0 {
         same := convertible(
           environment,
-          left: resolved.1,
+          left:  resolved.1,
           right: goal.statement,
-          fuel: DEFAULT_FUEL,
+          fuel:  DEFAULT_FUEL,
         ) except error { return refused_goal(library, step: "a fact", goal, error) }
         if !same {
           return failed(
@@ -600,7 +600,7 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
       given := resolve(library, scope_: goal.names, named: value)!
       inner := run(
         library,
-        goal: Goal { ...goal, statement: Apply { function: arguments[1], argument: given } },
+        goal:  Goal { ...goal, statement: Apply { function: arguments[1], argument: given } },
         steps: rest,
       )!
       witnessed := library_term(library, name: "witnessed", goal)!
@@ -615,9 +615,9 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
         Pi { domain, body } => {
           same := convertible(
             environment,
-            left: domain,
+            left:  domain,
             right: given,
-            fuel: DEFAULT_FUEL,
+            fuel:  DEFAULT_FUEL,
           ) except error { return refused_goal(library, step: "assume", goal, error) }
           if !same {
             return failed(
@@ -651,9 +651,9 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
       resolved := resolve(library, scope_: goal.names, named: statement)!
       lemma_proof := introduced(
         library,
-        goal: Goal { ...goal, statement: resolved },
+        goal:    Goal { ...goal, statement: resolved },
         binders: binder_names(statement),
-        steps: proof,
+        steps:   proof,
       )!
       inner := run(library, goal: extended(goal, name, statement: resolved), steps: rest)!
       Apply { function: Lambda { domain: resolved, body: inner }, argument: lemma_proof }
@@ -663,9 +663,9 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
       if rest.len() == 0 {
         same := convertible(
           environment,
-          left: chain.1,
+          left:  chain.1,
           right: goal.statement,
-          fuel: DEFAULT_FUEL,
+          fuel:  DEFAULT_FUEL,
         ) except error { return refused_goal(library, step: "calc", goal, error) }
         if !same {
           return failed(
@@ -737,7 +737,7 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
             library,
             goal,
             subject: goal.names[position],
-            steps: [Simplify { laws: [], once_only: false }],
+            steps:   [Simplify { laws: [], once_only: false }],
           )
           if by_cases is Ok {
             return by_cases
@@ -760,8 +760,8 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
       (subject_head, subject_arguments) := spine(normal_subject)
       normal_goal := normalize_for(
         environment,
-        term: goal.statement,
-        fuel: 1000,
+        term:   goal.statement,
+        fuel:   1000,
         wanted: wanted_heads([(subject_head, subject_arguments.len().to_int())]),
       ) except error { return refused_goal(library, step: "match", goal, error) }
       opened := weak_head(environment, term: normal_subject, fuel: DEFAULT_FUEL) except error {
@@ -777,8 +777,8 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
           library,
           goal,
           statement: lift(term: goal.context[position], amount: size - position, cutoff: 0),
-          proof: Variable(size - 1 - position),
-          depth: 8,
+          proof:     Variable(size - 1 - position),
+          depth:     8,
         ) {
           (statement, proof) := at_last_variables(library, goal, fact: leaf)
           normal := normalize_for(environment, term: statement, fuel: 1000, wanted) except error {
@@ -819,8 +819,8 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
       level := sort_of(
         environment,
         context: goal.context,
-        term: goal.statement,
-        fuel: DEFAULT_FUEL,
+        term:    goal.statement,
+        fuel:    DEFAULT_FUEL,
       ) except error { return refused_goal(library, step: "if", goal, error) }
       mut cases: []Term = []
       for value in ["true", "false"] {
@@ -838,10 +838,10 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
         domain: bool,
         body: Pi {
           domain: equal(
-            level: 0,
+            level:   0,
             carrier: bool,
-            left: lift(term: resolved.0, amount: 1, cutoff: 0),
-            right: Variable(0),
+            left:    lift(term: resolved.0, amount: 1, cutoff: 0),
+            right:   Variable(0),
           ),
           body: lift(term: goal.statement, amount: 2, cutoff: 0),
         },
@@ -851,7 +851,7 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
         _ => recursor,
       }
       apply(
-        function: leveled,
+        function:  leveled,
         arguments: [
           motive,
           cases[0],
@@ -969,9 +969,9 @@ fn facts_of(library: Library, goal: Goal, statement, proof: Term, depth: Int) ->
           gives := table.get(f"{name}_gives") or { return [] }
           carrier := infer(
             environment: library.environment,
-            context: goal.context,
-            term: arguments[0],
-            fuel: DEFAULT_FUEL,
+            context:     goal.context,
+            term:        arguments[0],
+            fuel:        DEFAULT_FUEL,
           ) except error { return [] }
           return [
             (
@@ -1060,7 +1060,7 @@ fn facts_of(library: Library, goal: Goal, statement, proof: Term, depth: Int) ->
           mut found.push(
             (
               less_equal(
-                left: add(left: arguments[2], right: IntegerLiteral(1)),
+                left:  add(left: arguments[2], right: IntegerLiteral(1)),
                 right: arguments[1],
               ),
               apply(function: denies, arguments: [arguments[1], arguments[2], proof]),
@@ -1139,8 +1139,8 @@ fn dict_facts(library: Library, goal: Goal) -> [](Term, Term) {
   truth := table.get("true") or { return [] }
   read := normalize(
     environment: library.environment,
-    term: goal.statement,
-    fuel: 1000,
+    term:        goal.statement,
+    fuel:        1000,
   ) except error { return [] }
   lookups := lookups_of(term: read, find)
   if lookups.len() == 0 {
@@ -1165,7 +1165,7 @@ fn dict_facts(library: Library, goal: Goal) -> [](Term, Term) {
       }
       gives := same_gives(library, same: looked[2]) or continue
       partial := apply(
-        function: every_found,
+        function:  every_found,
         arguments: [
           looked[0],
           looked[1],
@@ -1180,9 +1180,9 @@ fn dict_facts(library: Library, goal: Goal) -> [](Term, Term) {
       )
       stated := infer(
         environment: library.environment,
-        context: goal.context,
-        term: partial,
-        fuel: DEFAULT_FUEL,
+        context:     goal.context,
+        term:        partial,
+        fuel:        DEFAULT_FUEL,
       ) except error { continue }
       premise := match stated {
         Pi { domain, .. } => domain,
@@ -1192,7 +1192,7 @@ fn dict_facts(library: Library, goal: Goal) -> [](Term, Term) {
       }
       otherwise := run(
         library,
-        goal: Goal { ...goal, statement: premise },
+        goal:  Goal { ...goal, statement: premise },
         steps: [
           Simplify {
             laws: [
@@ -1209,9 +1209,9 @@ fn dict_facts(library: Library, goal: Goal) -> [](Term, Term) {
       whole := apply(function: partial, arguments: [otherwise])
       conclusion := infer(
         environment: library.environment,
-        context: goal.context,
-        term: whole,
-        fuel: DEFAULT_FUEL,
+        context:     goal.context,
+        term:        whole,
+        fuel:        DEFAULT_FUEL,
       ) except error { continue }
       mut found.push((conclusion, whole))
     }
@@ -1288,8 +1288,8 @@ fn with_facts(goal: Goal, facts: [](Term, Term)) -> Goal {
   mut goal_ := goal
   for index in 0..facts.len() {
     goal_ = extended(
-      goal: goal_,
-      name: f"known.{goal.context.len() + index}",
+      goal:      goal_,
+      name:      f"known.{goal.context.len() + index}",
       statement: lift(term: facts[index].0, amount: index, cutoff: 0),
     )
   }
@@ -1354,7 +1354,7 @@ fn decided_equation(library: Library, goal: Goal, term: Term) -> Term? {
       goal: Goal {
         ...goal,
         statement: less_equal(
-          left: add(left: arguments[2], right: IntegerLiteral(1)),
+          left:  add(left: arguments[2], right: IntegerLiteral(1)),
           right: arguments[1],
         ),
       },
@@ -1382,7 +1382,7 @@ fn decided_equation(library: Library, goal: Goal, term: Term) -> Term? {
       goal: Goal {
         ...goal,
         statement: less_equal(
-          left: add(left: arguments[1], right: IntegerLiteral(1)),
+          left:  add(left: arguments[1], right: IntegerLiteral(1)),
           right: arguments[0],
         ),
       },
@@ -1409,9 +1409,9 @@ fn differences(
   }
   match infer(
     environment: library.environment,
-    context: goal.context,
-    term: left,
-    fuel: DEFAULT_FUEL,
+    context:     goal.context,
+    term:        left,
+    fuel:        DEFAULT_FUEL,
   ) {
     Ok(found_type) => {
       if found_type == Integer {
@@ -1434,7 +1434,7 @@ fn differences(
     found_ = differences(
       library,
       goal,
-      left: left_arguments[index],
+      left:  left_arguments[index],
       right: right_arguments[index],
       found: found_,
     )?
@@ -1456,8 +1456,8 @@ fn alike(library: Library, goal: Goal) -> Term? {
   level := match sort_of(
     environment,
     context: goal.context,
-    term: goal.statement,
-    fuel: DEFAULT_FUEL,
+    term:    goal.statement,
+    fuel:    DEFAULT_FUEL,
   ) {
     Ok(found) => found,
     Err(_) => {
@@ -1509,8 +1509,8 @@ fn split_alike(library: Library, goal: Goal, subject: String, steps: []Step) -> 
   }
   reduced := weak_head(
     environment: library.environment,
-    term: goal.context[position],
-    fuel: DEFAULT_FUEL,
+    term:        goal.context[position],
+    fuel:        DEFAULT_FUEL,
   ) except error { return refused_goal(library, step: "match", goal, error) }
   (head, _) := spine(reduced)
   match head {
@@ -1593,8 +1593,8 @@ fn every_held(
   mut remaining := infer(
     environment,
     context: [],
-    term: recursor,
-    fuel: DEFAULT_FUEL,
+    term:    recursor,
+    fuel:    DEFAULT_FUEL,
   ) except error { return refused_goal(library, step: "match", goal, error) }
   for parameter in parameters {
     match remaining {
@@ -1679,7 +1679,7 @@ fn conjoined(truth, conjunction: Term, parts: []Term) -> Term {
     return parts[0]
   }
   apply(
-    function: conjunction,
+    function:  conjunction,
     arguments: [parts[0], conjoined(truth, conjunction, parts: parts.drop(1))],
   )
 }
@@ -1697,7 +1697,7 @@ fn conjunction_proof(library: Library, goal: Goal, proven: [](Term, Term)) -> Te
   both := library_term(library, name: "both", goal)!
   rest: [](Term, Term) = proven.drop(1)
   apply(
-    function: both,
+    function:  both,
     arguments: [
       proven[0].0,
       conjoined(truth, conjunction, parts: [part.0 for part in rest]),
@@ -1746,8 +1746,8 @@ fn split(library: Library, goal: Goal, subject: String, arms: []ProofArm) -> Ter
       level := sort_of(
         environment,
         context: outer + [subject_type],
-        term: motive_body,
-        fuel: DEFAULT_FUEL,
+        term:    motive_body,
+        fuel:    DEFAULT_FUEL,
       ) except error { return refused_goal(library, step: "match", goal, error) }
       group := group_of(environment, id) except error {
         return refused_goal(library, step: "match", goal, error)
@@ -1758,8 +1758,8 @@ fn split(library: Library, goal: Goal, subject: String, arms: []ProofArm) -> Ter
       mut remaining := infer(
         environment,
         context: [],
-        term: Recursor { inductive: id, level },
-        fuel: DEFAULT_FUEL,
+        term:    Recursor { inductive: id, level },
+        fuel:    DEFAULT_FUEL,
       ) except error { return refused_goal(library, step: "match", goal, error) }
       for parameter in parameters {
         match remaining {
@@ -1935,8 +1935,8 @@ fn conjuncts(library: Library, goal: Goal, statement, proof: Term, depth: usize)
   }
   reduced := weak_head(
     environment: library.environment,
-    term: statement,
-    fuel: DEFAULT_FUEL,
+    term:        statement,
+    fuel:        DEFAULT_FUEL,
   ) except error { return [(statement, proof)] }
   (head, sides) := spine(reduced)
   if depth == 0 || head != Inductive(conjunction_id) || sides.len() != 2 {
@@ -1945,7 +1945,7 @@ fn conjuncts(library: Library, goal: Goal, statement, proof: Term, depth: usize)
   mut found: [](Term, Term) = []
   for chosen in 0..2 {
     projection := apply(
-      function: Recursor { inductive: conjunction_id, level: 0 },
+      function:  Recursor { inductive: conjunction_id, level: 0 },
       arguments: [
         sides[0],
         sides[1],
@@ -1970,7 +1970,7 @@ fn abstracted_forms(term: Term, forms: []Term) -> Term {
   mut result := abstracted(term, target: forms[0], depth: 0)
   for form in forms.drop(1) {
     result = instantiate(
-      body: abstracted(term: result, target: lift(term: form, amount: 1, cutoff: 0), depth: 0),
+      body:  abstracted(term: result, target: lift(term: form, amount: 1, cutoff: 0), depth: 0),
       value: Variable(0),
       depth: 0,
     )
@@ -2148,8 +2148,8 @@ fn state_generalized_split(
   fold := library_term(library, name: "fold_until", goal)!
   normal := normalize(
     environment: library.environment,
-    term: goal.statement,
-    fuel: 1000,
+    term:        goal.statement,
+    fuel:        1000,
   ) except error { return refused_goal(library, step: "match", goal, error) }
   match fold_start(term: normal, fold, subject: index, depth: 0) {
     None => split(library, goal, subject, arms),
@@ -2157,9 +2157,9 @@ fn state_generalized_split(
       statement := starts_generalized(
         term: lift(term: normal, amount: 1, cutoff: 0),
         fold,
-        start: lift(term: start, amount: 1, cutoff: 0),
+        start:   lift(term: start, amount: 1, cutoff: 0),
         subject: index + 1,
-        depth: 0,
+        depth:   0,
       )
       inner := split(
         library,
@@ -2210,21 +2210,21 @@ fn chained(
             domain: Integer,
             body: Lambda {
               domain: equal(
-                level: 0,
+                level:   0,
                 carrier: Integer,
-                left: lift(term: previous, amount: 1, cutoff: 0),
-                right: Variable(0),
+                left:    lift(term: previous, amount: 1, cutoff: 0),
+                right:   Variable(0),
               ),
               body: less_equal(left: lift(term: start.0, amount: 2, cutoff: 0), right: Variable(1)),
             },
           }
           proof = apply(
-            function: EqualRecursor { level: 0, motive_level: 0 },
+            function:  EqualRecursor { level: 0, motive_level: 0 },
             arguments: [Integer, previous, motive, proof, value, link_proof],
           )
         } else {
           proof = apply(
-            function: transitive,
+            function:  transitive,
             arguments: [carrier, start.0, previous, value, proof, link_proof],
           )
         }
@@ -2232,7 +2232,7 @@ fn chained(
       IsLessEqual => {
         if strict {
           proof = apply(
-            function: Axiom(LessEqualTransitive),
+            function:  Axiom(LessEqualTransitive),
             arguments: [start.0, previous, value, proof, link_proof],
           )
         } else {
@@ -2241,16 +2241,16 @@ fn chained(
             domain: Integer,
             body: Lambda {
               domain: equal(
-                level: 0,
+                level:   0,
                 carrier: Integer,
-                left: lift(term: previous, amount: 1, cutoff: 0),
-                right: Variable(0),
+                left:    lift(term: previous, amount: 1, cutoff: 0),
+                right:   Variable(0),
               ),
               body: less_equal(left: Variable(1), right: lift(term: value, amount: 2, cutoff: 0)),
             },
           }
           proof = apply(
-            function: EqualRecursor { level: 0, motive_level: 0 },
+            function:  EqualRecursor { level: 0, motive_level: 0 },
             arguments: [
               Integer,
               previous,
@@ -2289,7 +2289,7 @@ pub fn proven(
         library,
         name,
         statement: statement_of(theorem),
-        value: proof_of(theorem),
+        value:     proof_of(theorem),
       )!
       (library_, theorem)
     },
@@ -2323,10 +2323,10 @@ law run_is_checked(
   requires proven(library, name, statement, steps) == Ok((larger, theorem))
   holds check(
     environment: library.environment,
-    context: [],
-    term: proof_of(theorem),
-    expected: statement_of(theorem),
-    fuel: DEFAULT_FUEL,
+    context:     [],
+    term:        proof_of(theorem),
+    expected:    statement_of(theorem),
+    fuel:        DEFAULT_FUEL,
   ) is Ok
 
 /// A link of a chain: `==` when `is_equal`, else `<=`.
@@ -2362,8 +2362,8 @@ fn conditions_met(library: Library, goal: Goal, term, statement: Term) -> (Term,
     rounds += 1
     reduced := match weak_head(
       environment: library.environment,
-      term: current,
-      fuel: DEFAULT_FUEL,
+      term:        current,
+      fuel:        DEFAULT_FUEL,
     ) {
       Ok(found) => found,
       Err(_) => {

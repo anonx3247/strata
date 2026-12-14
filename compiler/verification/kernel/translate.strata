@@ -190,8 +190,8 @@ use stored.layout.interfaces
 
 /// A constructor as the translation knows it: its name in the library, its fields' names, and which fields are of the type itself.
 type ConstructorInfo = {
-  name: String,
-  fields: []String,
+  name:      String,
+  fields:    []String,
   recursive: []Bool,
   /// For each field held as a container of its own type's group, that container's library name; "" for any other field. Empty when no field is.
   raw: []String,
@@ -206,12 +206,12 @@ type MemberInfo = { owner: String, position: usize }
 /// What has been translated so far: the library, and what each key became.
 pub type Translator = {
   pub library: Library,
-  index: Index,
-  types: Dict[String, TypeInfo],
-  members: Dict[String, MemberInfo],
-  functions: Dict[String, String],
-  laws: Dict[String, Theorem],
-  busy: []String,
+  index:       Index,
+  types:       Dict[String, TypeInfo],
+  members:     Dict[String, MemberInfo],
+  functions:   Dict[String, String],
+  laws:        Dict[String, Theorem],
+  busy:        []String,
   /// The types being made, the innermost last.
   making: []String,
   /// The types being made together, as one group.
@@ -249,14 +249,14 @@ type IntegerRecursion = { counted: String, base: NamedTerm, step: NamedTerm, aga
 
 /// Where the translation is in one definition: the next node's index (SPEC.md 3.1), the kernel name of each binder passed, the induction hypothesis each matched field brings, the function or law that may call itself, and what `it` and `Self` stand for.
 type Frame = {
-  module: Module,
-  path: ModulePath,
+  module:     Module,
+  path:       ModulePath,
   definition: Id,
-  next: Int,
-  binders: Dict[Int, String],
+  next:       Int,
+  binders:    Dict[Int, String],
   /// The binders of fields held as a container of their own type's group: the function that gives the library's container.
   outward: Dict[Int, String],
-  again: Dict[Int, String],
+  again:   Dict[Int, String],
   /// The binders of fields held as a list of their own type's group in a function that calls itself: the hypothesis that gives the function's value for each element, as a list.
   each: Dict[Int, String],
   /// The element binder of a comprehension over such a field, and that field's hypothesis.
@@ -270,19 +270,19 @@ type Frame = {
   loop_returns: NamedTerm?,
   /// In a loop step whose body may `break` or `continue` out of this loop: `loop.broken` and `loop.skipped` are set by them, and the rest of the step is skipped once either is.
   loop_breaks: Bool,
-  loop_skips: Bool,
+  loop_skips:  Bool,
   /// While reading the list of a call of `all` or `any`: a dict's `items` there is its entries, whose order these do not read.
   dict_items: Bool,
   /// The written types of the variables bound with one, as kernel terms, by binder.
   declared: Dict[Int, NamedTerm],
   /// The parameters read so far, in order, each with its type as a kernel term.
   parameter_types: [](String, NamedTerm),
-  own: String,
-  subject: usize?,
+  own:             String,
+  subject:         usize?,
   /// In a function that calls itself at its integer minus 1: the name its calls of itself are read as (none where they are refused) and that integer minus 1.
   integer_again: (String, NamedTerm)?,
-  it_name: String,
-  self_name: String,
+  it_name:       String,
+  self_name:     String,
   /// `Self` as a type applied to others, in a method of an impl for a collection held with no definition.
   self_applied: NamedTerm?,
   /// Whether the expression read now is in the function's last place, where a `return` gives the function's value.
@@ -332,7 +332,7 @@ pub fn translator_for(_packages: []Package) -> Translator ! ProofError {
   match core_key(index, name: "core:types.Bool") {
     Some(key) => {
       mut types.insert(
-        key: key_text(key, table: index.table),
+        key:   key_text(key, table: index.table),
         value: TypeInfo {
           name: "Bool",
           constructors: [
@@ -344,7 +344,7 @@ pub fn translator_for(_packages: []Package) -> Translator ! ProofError {
       match core_key(index, name: "core:types.True") {
         Some(member) => {
           mut members.insert(
-            key: key_text(member, table: index.table),
+            key:   key_text(member, table: index.table),
             value: MemberInfo { owner: key_text(key, table: index.table), position: 0 },
           )
         },
@@ -353,7 +353,7 @@ pub fn translator_for(_packages: []Package) -> Translator ! ProofError {
       match core_key(index, name: "core:types.False") {
         Some(member) => {
           mut members.insert(
-            key: key_text(member, table: index.table),
+            key:   key_text(member, table: index.table),
             value: MemberInfo { owner: key_text(key, table: index.table), position: 1 },
           )
         },
@@ -365,7 +365,7 @@ pub fn translator_for(_packages: []Package) -> Translator ! ProofError {
   match core_key(index, name: "core:collections.List") {
     Some(key) => {
       mut types.insert(
-        key: key_text(key, table: index.table),
+        key:   key_text(key, table: index.table),
         value: TypeInfo {
           name: "List",
           constructors: [
@@ -575,7 +575,7 @@ fn named_type_read(mut t: Translator, key: Id) -> NamedTerm ! ProofError {
       library := with_declaration(library: t.library, name, statement)!
       t.library = library
       mut t.types.insert(
-        key: key_text(key, table: t.index.table),
+        key:   key_text(key, table: t.index.table),
         value: TypeInfo { name, constructors: [] },
       )
       mut t.unequal.push(name)
@@ -636,17 +636,17 @@ fn named_type_made(mut t: Translator, key: Id) -> NamedTerm ! ProofError {
   }
   if name == "core:text.String" {
     library := with_inductive(
-      library: t.library,
-      name: "String",
-      parameters: [],
-      level: 0,
+      library:      t.library,
+      name:         "String",
+      parameters:   [],
+      level:        0,
       constructors: [
         ("String.of", [("bytes", call(function: "List", arguments: [Name("Integer")]))]),
       ],
     )!
     t.library = library
     mut t.types.insert(
-      key: text,
+      key:   text,
       value: TypeInfo {
         name: "String",
         constructors: [
@@ -788,7 +788,7 @@ fn constructors_of(
         member_key := id
         constructor = qualified(t, key: member_key)
         mut t.members.insert(
-          key: key_text(member_key, table: t.index.table),
+          key:   key_text(member_key, table: t.index.table),
           value: MemberInfo { owner: text, position },
         )
         match inner.form {
@@ -813,7 +813,7 @@ fn constructors_of(
         member_key := id
         constructor = qualified(t, key: member_key)
         mut t.members.insert(
-          key: key_text(member_key, table: t.index.table),
+          key:   key_text(member_key, table: t.index.table),
           value: MemberInfo { owner: text, position },
         )
       },
@@ -1048,7 +1048,7 @@ fn added_group(mut t: Translator, members: []Id, uses: [](String, Id)) -> () ! P
   for member in members {
     text := key_text(member, table: t.index.table)
     mut t.types.insert(
-      key: text,
+      key:   text,
       value: TypeInfo { name: qualified(t, key: member), constructors: [] },
     )
     mut t.making.push(text)
@@ -1056,7 +1056,7 @@ fn added_group(mut t: Translator, members: []Id, uses: [](String, Id)) -> () ! P
   }
   for usage in uses {
     mut t.specialized.insert(
-      key: special_key(container: usage.0, key: usage.1, table: t.index.table),
+      key:   special_key(container: usage.0, key: usage.1, table: t.index.table),
       value: f"{usage.0}<{qualified(t, key: usage.1)}>",
     )
   }
@@ -1096,11 +1096,11 @@ fn added_group_inside(mut t: Translator, members: []Id, uses: [](String, Id)) ->
     key_home := key_module(index: t.index, key: member)
     made := constructors_of(
       mut t,
-      module: definition.0,
-      key: member,
-      frame: frame_of(module: definition.0, path: key_home, definition: definition.1.id),
+      module:  definition.0,
+      key:     member,
+      frame:   frame_of(module: definition.0, path: key_home, definition: definition.1.id),
       members: definition.2,
-      group: names,
+      group:   names,
     )!
     name := qualified(t, key: member)
     mut declared.push((name, made.0))
@@ -1238,7 +1238,7 @@ fn tuple_info(mut t: Translator, count: Int) -> TypeInfo ! ProofError {
     library: t.library,
     name,
     parameters,
-    level: 0,
+    level:        0,
     constructors: [(f"{name}.make", fields)],
   )!
   t.library = library
@@ -1279,7 +1279,7 @@ fn same_of(mut t: Translator, carrier: NamedTerm) -> NamedTerm ! ProofError {
   a := Name("a")
   b := Name("b")
   function_type := implies(
-    condition: carrier,
+    condition:  carrier,
     conclusion: implies(condition: carrier, conclusion: Name("Bool")),
   )
   first := if carrier == Name("String") {
@@ -1292,27 +1292,27 @@ fn same_of(mut t: Translator, carrier: NamedTerm) -> NamedTerm ! ProofError {
   second := with_admitted(
     library: first,
     oracle,
-    name: f"{name}_reflexive",
+    name:      f"{name}_reflexive",
     statement: for_all(
       binders: [("a", carrier)],
-      body: equals(
+      body:    equals(
         carrier: Name("Bool"),
-        left: call(function: name, arguments: [a, a]),
-        right: Name("true"),
+        left:    call(function: name, arguments: [a, a]),
+        right:   Name("true"),
       ),
     ),
   )!
   third := with_admitted(
     library: second,
     oracle,
-    name: f"{name}_gives",
+    name:      f"{name}_gives",
     statement: for_all(
       binders: [("a", carrier), ("b", carrier)],
-      body: implies(
+      body:    implies(
         condition: equals(
           carrier: Name("Bool"),
-          left: call(function: name, arguments: [a, b]),
-          right: Name("true"),
+          left:    call(function: name, arguments: [a, b]),
+          right:   Name("true"),
         ),
         conclusion: equals(carrier, left: a, right: b),
       ),
@@ -1330,8 +1330,8 @@ fn with_string_starts_with(library: Library) -> Library ! ProofError {
   to_bool := implies(condition: integers, conclusion: bool)
   prepended_is := function_of(
     binders: [("head", Name("Integer")), ("tail", integers), ("rest", to_bool), ("xs", integers)],
-    body: call(
-      function: "List.recursor",
+    body:    call(
+      function:  "List.recursor",
       arguments: [
         Name("Integer"),
         function_of(binders: [("_", integers)], body: bool),
@@ -1343,7 +1343,7 @@ fn with_string_starts_with(library: Library) -> Library ! ProofError {
             ("other_rest", bool),
           ],
           body: call(
-            function: "Bool.and",
+            function:  "Bool.and",
             arguments: [
               call(function: "Integer.same_value", arguments: [Name("other_head"), Name("head")]),
               call(function: "rest", arguments: [Name("other_tail")]),
@@ -1356,12 +1356,12 @@ fn with_string_starts_with(library: Library) -> Library ! ProofError {
   )
   lists := with_definition(
     library,
-    name: "List.prefix_integers",
+    name:      "List.prefix_integers",
     statement: implies(condition: integers, conclusion: to_bool),
-    value: function_of(
+    value:     function_of(
       binders: [("part", integers)],
-      body: call(
-        function: "List.recursor",
+      body:    call(
+        function:  "List.recursor",
         arguments: [
           Name("Integer"),
           function_of(binders: [("_", integers)], body: to_bool),
@@ -1374,28 +1374,28 @@ fn with_string_starts_with(library: Library) -> Library ! ProofError {
   )!
   string_motive := function_of(binders: [("_", Name("String"))], body: bool)
   with_definition(
-    library: lists,
-    name: "String.starts_with",
+    library:   lists,
+    name:      "String.starts_with",
     statement: implies(
-      condition: Name("String"),
+      condition:  Name("String"),
       conclusion: implies(condition: Name("String"), conclusion: bool),
     ),
     value: function_of(
       binders: [("whole", Name("String")), ("part", Name("String"))],
-      body: call(
-        function: "String.recursor",
+      body:    call(
+        function:  "String.recursor",
         arguments: [
           string_motive,
           function_of(
             binders: [("whole_bytes", integers)],
-            body: call(
-              function: "String.recursor",
+            body:    call(
+              function:  "String.recursor",
               arguments: [
                 string_motive,
                 function_of(
                   binders: [("part_bytes", integers)],
-                  body: call(
-                    function: "List.prefix_integers",
+                  body:    call(
+                    function:  "List.prefix_integers",
                     arguments: [Name("part_bytes"), Name("whole_bytes")],
                   ),
                 ),
@@ -1417,15 +1417,15 @@ fn with_string_same(library: Library, name: String, statement: NamedTerm) -> Lib
   to_bool := implies(condition: integers, conclusion: bool)
   empty_is := function_of(
     binders: [("ys", integers)],
-    body: call(
-      function: "List.recursor",
+    body:    call(
+      function:  "List.recursor",
       arguments: [
         Name("Integer"),
         function_of(binders: [("_", integers)], body: bool),
         Name("true"),
         function_of(
           binders: [("h", Name("Integer")), ("t", integers), ("r", bool)],
-          body: Name("false"),
+          body:    Name("false"),
         ),
         Name("ys"),
       ],
@@ -1433,8 +1433,8 @@ fn with_string_same(library: Library, name: String, statement: NamedTerm) -> Lib
   )
   prepended_is := function_of(
     binders: [("head", Name("Integer")), ("tail", integers), ("rest", to_bool), ("ys", integers)],
-    body: call(
-      function: "List.recursor",
+    body:    call(
+      function:  "List.recursor",
       arguments: [
         Name("Integer"),
         function_of(binders: [("_", integers)], body: bool),
@@ -1446,7 +1446,7 @@ fn with_string_same(library: Library, name: String, statement: NamedTerm) -> Lib
             ("other_rest", bool),
           ],
           body: call(
-            function: "Bool.and",
+            function:  "Bool.and",
             arguments: [
               call(function: "Integer.same_value", arguments: [Name("head"), Name("other_head")]),
               call(function: "rest", arguments: [Name("other_tail")]),
@@ -1459,12 +1459,12 @@ fn with_string_same(library: Library, name: String, statement: NamedTerm) -> Lib
   )
   lists := with_definition(
     library,
-    name: "List.same_integers",
+    name:      "List.same_integers",
     statement: implies(condition: integers, conclusion: to_bool),
-    value: function_of(
+    value:     function_of(
       binders: [("xs", integers)],
-      body: call(
-        function: "List.recursor",
+      body:    call(
+        function:  "List.recursor",
         arguments: [
           Name("Integer"),
           function_of(binders: [("_", integers)], body: to_bool),
@@ -1482,20 +1482,20 @@ fn with_string_same(library: Library, name: String, statement: NamedTerm) -> Lib
     statement,
     value: function_of(
       binders: [("a", Name("String")), ("b", Name("String"))],
-      body: call(
-        function: "String.recursor",
+      body:    call(
+        function:  "String.recursor",
         arguments: [
           string_motive,
           function_of(
             binders: [("left", integers)],
-            body: call(
-              function: "String.recursor",
+            body:    call(
+              function:  "String.recursor",
               arguments: [
                 string_motive,
                 function_of(
                   binders: [("right", integers)],
-                  body: call(
-                    function: "List.same_integers",
+                  body:    call(
+                    function:  "List.same_integers",
                     arguments: [Name("left"), Name("right")],
                   ),
                 ),
@@ -1522,10 +1522,10 @@ fn less_at(mut t: Translator, frame: Frame, type_: Expression) -> NamedTerm ! Pr
   }
   t.library = with_admitted(
     library: t.library,
-    oracle: "string order",
+    oracle:  "string order",
     name,
     statement: implies(
-      condition: carrier,
+      condition:  carrier,
       conclusion: implies(condition: carrier, conclusion: Name("Bool")),
     ),
   )!
@@ -1572,19 +1572,22 @@ fn dict_model(mut t: Translator, name: String, statement: NamedTerm) -> Library 
   }
   library = with_definition(
     library,
-    name: "Dict.find",
-    statement: for_all(binders: types + [same, ("entries", entries), ("wanted", key)], body: found),
+    name:      "Dict.find",
+    statement: for_all(
+      binders: types + [same, ("entries", entries), ("wanted", key)],
+      body:    found,
+    ),
     value: function_of(
       binders: types + [same, ("entries", entries), ("wanted", key)],
-      body: call(
-        function: "List.recursor",
+      body:    call(
+        function:  "List.recursor",
         arguments: [
           entry,
           function_of(binders: [("_", entries)], body: found),
           call(function: option.2, arguments: [value_]),
           function_of(
             binders: [("head", entry), ("tail", entries), ("rest", found)],
-            body: MatchOn {
+            body:    MatchOn {
               others: [],
               inductive: pair.name,
               parameters: [key, value_],
@@ -1595,9 +1598,9 @@ fn dict_model(mut t: Translator, name: String, statement: NamedTerm) -> Library 
                   names: ["held.key", "held.value"],
                   body: bool_choice(
                     subject: call(function: "same", arguments: [Name("held.key"), Name("wanted")]),
-                    result: found,
-                    yes: call(function: option.1, arguments: [value_, Name("held.value")]),
-                    no: Name("rest"),
+                    result:  found,
+                    yes:     call(function: option.1, arguments: [value_, Name("held.value")]),
+                    no:      Name("rest"),
                   ),
                 },
               ],
@@ -1610,23 +1613,23 @@ fn dict_model(mut t: Translator, name: String, statement: NamedTerm) -> Library 
   )!
   library = with_definition(
     library,
-    name: "Dict.put",
+    name:      "Dict.put",
     statement: for_all(
       binders: types + [same, ("entries", entries), ("wanted", key), ("given", value_)],
-      body: entries,
+      body:    entries,
     ),
     value: function_of(
       binders: types + [same, ("entries", entries), ("wanted", key), ("given", value_)],
-      body: call(
-        function: "prepend",
+      body:    call(
+        function:  "prepend",
         arguments: [
           entry,
           call(
-            function: pair.constructors[0].name,
+            function:  pair.constructors[0].name,
             arguments: [key, value_, Name("wanted"), Name("given")],
           ),
           call(
-            function: "List.filter",
+            function:  "List.filter",
             arguments: [
               entry,
               Name("entries"),
@@ -1652,48 +1655,48 @@ fn with_find_or_all(
   entry := call(function: pair.name, arguments: [key, value_])
   entries := call(function: "List", arguments: [entry])
   made := (first: NamedTerm, second: NamedTerm) -> call(
-    function: pair.constructors[0].name,
+    function:  pair.constructors[0].name,
     arguments: [key, value_, first, second],
   )
   holds_at := (first: NamedTerm, second: NamedTerm) -> equals(
     carrier: Name("Bool"),
-    left: call(function: "holds_for", arguments: [made(first, second)]),
-    right: Name("true"),
+    left:    call(function: "holds_for", arguments: [made(first, second)]),
+    right:   Name("true"),
   )
   same_true := (first: NamedTerm, second: NamedTerm) -> equals(
     carrier: Name("Bool"),
-    left: call(function: "same", arguments: [first, second]),
-    right: Name("true"),
+    left:    call(function: "same", arguments: [first, second]),
+    right:   Name("true"),
   )
   found_or := (list: NamedTerm) -> option_match(
     option,
-    held: value_,
+    held:    value_,
     subject: call(
-      function: "Dict.find",
+      function:  "Dict.find",
       arguments: [key, value_, Name("same"), list, Name("wanted")],
     ),
     result: value_,
-    some: NamedArm { names: ["found.value"], body: Name("found.value") },
-    none: NamedArm { names: [], body: Name("fallback") },
+    some:   NamedArm { names: ["found.value"], body: Name("found.value") },
+    none:   NamedArm { names: [], body: Name("fallback") },
   )
   all_of := (list: NamedTerm) -> equals(
     carrier: Name("Bool"),
-    left: call(function: "List.all", arguments: [entry, list, Name("holds_for")]),
-    right: Name("true"),
+    left:    call(function: "List.all", arguments: [entry, list, Name("holds_for")]),
+    right:   Name("true"),
   )
   gives := (
     "gives",
     for_all(
       binders: [("a", key), ("b", key)],
-      body: implies(
-        condition: same_true(first: Name("a"), second: Name("b")),
+      body:    implies(
+        condition:  same_true(first: Name("a"), second: Name("b")),
         conclusion: equals(carrier: key, left: Name("a"), right: Name("b")),
       ),
     ),
   )
   made_lemma := proven(
     library,
-    name: "Dict.find_or_all",
+    name:      "Dict.find_or_all",
     statement: for_all(
       binders: [("key", Name("Type")), ("value", Name("Type")), same, gives]
         + [
@@ -1717,7 +1720,7 @@ fn with_find_or_all(
               kernel_steps.Fact {
                 name: "head.holds",
                 proof: call(
-                  function: "Bool.and_left",
+                  function:  "Bool.and_left",
                   arguments: [
                     call(function: "holds_for", arguments: [Name("head")]),
                     call(function: "List.all", arguments: [entry, Name("tail"), Name("holds_for")]),
@@ -1728,7 +1731,7 @@ fn with_find_or_all(
               kernel_steps.Fact {
                 name: "tail.holds",
                 proof: call(
-                  function: "Bool.and_right",
+                  function:  "Bool.and_right",
                   arguments: [
                     call(function: "holds_for", arguments: [Name("head")]),
                     call(function: "List.all", arguments: [entry, Name("tail"), Name("holds_for")]),
@@ -1739,7 +1742,7 @@ fn with_find_or_all(
               kernel_steps.Fact {
                 name: "tail.found",
                 proof: call(
-                  function: "again",
+                  function:  "again",
                   arguments: [
                     Name("holds_for"),
                     Name("wanted"),
@@ -1757,7 +1760,7 @@ fn with_find_or_all(
                     proof: [
                       Cases {
                         condition: call(
-                          function: "same",
+                          function:  "same",
                           arguments: [Name("held.key"), Name("wanted")],
                         ),
                         name: "held.found",
@@ -1765,14 +1768,14 @@ fn with_find_or_all(
                           kernel_steps.Fact {
                             name: "held.equal",
                             proof: call(
-                              function: "gives",
+                              function:  "gives",
                               arguments: [Name("held.key"), Name("wanted"), Name("held.found")],
                             ),
                           },
                           kernel_steps.Fact {
                             name: "held.holds",
                             proof: call(
-                              function: "Equal.recursor",
+                              function:  "Equal.recursor",
                               arguments: [
                                 key,
                                 Name("held.key"),
@@ -1783,24 +1786,27 @@ fn with_find_or_all(
                                       "_",
                                       equals(
                                         carrier: key,
-                                        left: Name("held.key"),
-                                        right: Name("held.at"),
+                                        left:    Name("held.key"),
+                                        right:   Name("held.at"),
                                       ),
                                     ),
                                   ],
-                                  body: holds_at(first: Name("held.at"), second: Name("held.value")),
+                                  body: holds_at(
+                                    first:  Name("held.at"),
+                                    second: Name("held.value"),
+                                  ),
                                 ),
                                 call(
-                                  function: "Bool.and_left",
+                                  function:  "Bool.and_left",
                                   arguments: [
                                     call(
-                                      function: "holds_for",
+                                      function:  "holds_for",
                                       arguments: [
                                         made(first: Name("held.key"), second: Name("held.value")),
                                       ],
                                     ),
                                     call(
-                                      function: "List.all",
+                                      function:  "List.all",
                                       arguments: [entry, Name("tail"), Name("holds_for")],
                                     ),
                                     Name("every"),
@@ -1959,11 +1965,11 @@ fn dict_call(
   option := option_parts(mut t)!
   option_match(
     option,
-    held: items[1],
+    held:    items[1],
     subject: found,
-    result: Name("Bool"),
-    some: NamedArm { names: ["_"], body: Name("true") },
-    none: NamedArm { names: [], body: Name("false") },
+    result:  Name("Bool"),
+    some:    NamedArm { names: ["_"], body: Name("true") },
+    none:    NamedArm { names: [], body: Name("false") },
   )
 }
 
@@ -2106,7 +2112,7 @@ fn bind_types(declared, actual: Expression, mut found: Dict[Int, Expression]) {
           if position < given.len() {
             bind_types(
               declared: parameters[position].type_,
-              actual: given[position].type_,
+              actual:   given[position].type_,
               mut found,
             )
           }
@@ -2231,7 +2237,7 @@ fn operation(
     }
     if operator == "sub" && operands.len() == 2 {
       return plus(
-        left: operands[0],
+        left:  operands[0],
         right: call(function: "Integer.multiply", arguments: [Number(-1), operands[1]]),
       )
     }
@@ -2368,7 +2374,7 @@ fn list_call(
         parameters: items,
         motive: function_of(
           binders: [("_", domain)],
-          body: implies(condition: Name("Integer"), conclusion: result),
+          body:    implies(condition: Name("Integer"), conclusion: result),
         ),
         subject: operands[0],
         arms: [
@@ -2380,15 +2386,15 @@ fn list_call(
             names,
             body: function_of(
               binders: [("get.index", Name("Integer"))],
-              body: call(
-                function: "Integer.choose",
+              body:    call(
+                function:  "Integer.choose",
                 arguments: [
                   result,
                   index,
                   Number(-1),
                   nothing,
                   call(
-                    function: "Integer.choose",
+                    function:  "Integer.choose",
                     arguments: [
                       result,
                       index,
@@ -2426,13 +2432,13 @@ fn list_call(
     }
     same := same_at(mut t, frame: f, type_: item_type)!
     return call(
-      function: "List.any",
+      function:  "List.any",
       arguments: items
         + [
           operands[0],
           function_of(
             binders: [("contains.item", items[0])],
-            body: Applied { function: same, arguments: [Name("contains.item"), operands[1]] },
+            body:    Applied { function: same, arguments: [Name("contains.item"), operands[1]] },
           ),
         ],
     )
@@ -2462,7 +2468,7 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
       while position > 0 {
         position -= 1
         bytes = call(
-          function: "prepend",
+          function:  "prepend",
           arguments: [Name("Integer"), Number(Int(text.byte_at(position))), bytes],
         )
       }
@@ -2648,9 +2654,9 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
               }
               actuals := call_types(
                 type_parameters: [node.to_int() for node in layouts[home.method].type_parameters],
-                parameters: shape.parameters,
+                parameters:      shape.parameters,
                 arguments,
-                result: shape.result,
+                result:    shape.result,
                 call_type: e.type_,
               )!
               if generics.len() == actuals.len() {
@@ -2814,12 +2820,12 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
         projection := f"{info.name}.{wanted}"
         if !t.functions.contains(projection) {
           library := with_definition(
-            library: t.library,
-            name: projection,
+            library:   t.library,
+            name:      projection,
             statement: implies(condition: domain, conclusion: result),
-            value: function_of(
+            value:     function_of(
               binders: [("projected", domain)],
-              body: MatchOn {
+              body:    MatchOn {
                 others: [],
                 inductive: info.name,
                 parameters: [],
@@ -2974,10 +2980,10 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
 
 /// What one statement of a block binds for the statements after it: a name and its value, or the names a value taken apart gives.
 type Entry = {
-  name: String,
+  name:   String,
   domain: NamedTerm,
-  term: NamedTerm,
-  parts: (TypeInfo, []NamedTerm, []String)?,
+  term:   NamedTerm,
+  parts:  (TypeInfo, []NamedTerm, []String)?,
 }
 
 /// `inner` after the bindings of `entries`, the first outermost. `whole` is `inner`'s type, read when a value is taken apart.
@@ -3091,7 +3097,7 @@ fn block_value(
             parameters,
             motive: function_of(
               binders: [("_", Name("Bool"))],
-              body: type_term(mut t, frame: f, type_)!,
+              body:    type_term(mut t, frame: f, type_)!,
             ),
             subject,
             arms: [arms[0], NamedArm { names: arms[1].names, body: rest }],
@@ -3174,11 +3180,11 @@ fn returning_loop_value(
   )!
   inner := option_match(
     option,
-    held: returned,
+    held:    returned,
     subject: Name("loop.returned"),
-    result: returned,
-    some: NamedArm { names: ["loop.value"], body: Name("loop.value") },
-    none: NamedArm { names: [], body: rest },
+    result:  returned,
+    some:    NamedArm { names: ["loop.value"], body: Name("loop.value") },
+    none:    NamedArm { names: [], body: rest },
   )
   wrapped(entries, inner, whole: returned)
 }
@@ -3480,7 +3486,7 @@ fn together(mut t: Translator, changed: []Changed) -> (NamedTerm, NamedTerm) ! P
   domains := [one.domain for one in changed]
   Ok((
     call(
-      function: info.constructors[0].name,
+      function:  info.constructors[0].name,
       arguments: domains + [Name(one.name) for one in changed],
     ),
     Applied { function: Name(info.name), arguments: domains },
@@ -3542,7 +3548,7 @@ fn after_block(
           mut t,
           mut f,
           statements: statements.take(split + 1),
-          result: last,
+          result:     last,
         )!
         left := escaped(mut t, f)!
         mut rest := entries_of(mut t, mut f, statements: statements.drop(split + 1), result: last)!
@@ -3553,9 +3559,9 @@ fn after_block(
           changed,
           term: bool_choice(
             subject: left,
-            result: state.1,
-            yes: state.0,
-            no: wrapped(entries: rest, inner: state.0, whole: state.1),
+            result:  state.1,
+            yes:     state.0,
+            no:      wrapped(entries: rest, inner: state.0, whole: state.1),
           ),
         )!
         f.next = end
@@ -3651,12 +3657,12 @@ fn effect_inside(
                 name,
                 domain,
                 term: call(
-                  function: "List.append",
+                  function:  "List.append",
                   arguments: items
                     + [
                       operands[0],
                       call(
-                        function: "prepend",
+                        function:  "prepend",
                         arguments: items + [operands[1], call(function: "empty", arguments: items)],
                       ),
                     ],
@@ -3833,11 +3839,11 @@ fn escaped(mut t: Translator, f: Frame) -> NamedTerm ! ProofError {
     mut parts.push(
       option_match(
         option,
-        held: returned,
+        held:    returned,
         subject: Name("loop.returned"),
-        result: Name("Bool"),
-        some: NamedArm { names: ["_"], body: Name("true") },
-        none: NamedArm { names: [], body: Name("false") },
+        result:  Name("Bool"),
+        some:    NamedArm { names: ["_"], body: Name("true") },
+        none:    NamedArm { names: [], body: Name("false") },
       ),
     )
   }
@@ -3897,7 +3903,7 @@ fn option_match(
     parameters: [held],
     motive: function_of(
       binders: [("_", call(function: option.0, arguments: [held]))],
-      body: result,
+      body:    result,
     ),
     subject,
     arms: if option.3 {
@@ -4042,10 +4048,10 @@ fn fold_of(
   stepped := if f.loop_returns is Some(returned) {
     ended := option_match(
       option,
-      held: returned,
+      held:    returned,
       subject: Name("loop.returned"),
-      result: step_type,
-      some: NamedArm {
+      result:  step_type,
+      some:    NamedArm {
         names: ["loop.value"],
         body: call(function: "Stop", arguments: [state.1, stopped, Name("loop.value")]),
       },
@@ -4068,12 +4074,12 @@ fn fold_of(
   } else {
     wrapped(
       entries: starts + rebound(mut t, changed: with_return, term: read_after)!,
-      inner: if breaks {
+      inner:   if breaks {
         bool_choice(
           subject: Name("loop.broken"),
-          result: step_type,
-          yes: call(function: "Stop", arguments: [state.1, stopped, state.0]),
-          no: go_on,
+          result:  step_type,
+          yes:     call(function: "Stop", arguments: [state.1, stopped, state.0]),
+          no:      go_on,
         )
       } else {
         go_on
@@ -4084,7 +4090,7 @@ fn fold_of(
   taken_apart := rebound(mut t, changed, term: Name("fold.state"))!
   step := function_of(
     binders: [("fold.state", state.1), (item, item_type)],
-    body: wrapped(entries: taken_apart, inner: stepped, whole: step_type),
+    body:    wrapped(entries: taken_apart, inner: stepped, whole: step_type),
   )
   match bounds {
     Some((first, last)) => if invariants_read
@@ -4092,10 +4098,10 @@ fn fold_of(
       kept := !breaks && f.loop_returns is None
       holds_at := function_of(
         binders: [(item, Name("Integer")), ("fold.state", state.1)],
-        body: wrapped(
+        body:    wrapped(
           entries: taken_apart,
-          inner: all_hold(terms: invariant_terms),
-          whole: Name("Type"),
+          inner:   all_hold(terms: invariant_terms),
+          whole:   Name("Type"),
         ),
       )
       read_lemma(
@@ -4113,7 +4119,7 @@ fn fold_of(
           step,
           stopped: function_of(
             binders: [("loop.stop", stopped)],
-            body: if kept {
+            body:    if kept {
               Applied { function: holds_at, arguments: [last, Name("loop.stop")] }
             } else {
               Name("True")
@@ -4124,7 +4130,7 @@ fn fold_of(
         last,
         kept,
         item,
-        returning: !breaks && f.loop_returns is Some(_),
+        returning:     !breaks && f.loop_returns is Some(_),
         has_invariant: invariant_terms.len() > 0,
       )
     },
@@ -4136,7 +4142,7 @@ fn fold_of(
       name: ended,
       domain: step_type,
       term: call(
-        function: "fold_until",
+        function:  "fold_until",
         arguments: [item_type, state.1, stopped, items, state.0, step],
       ),
       parts: None,
@@ -4148,18 +4154,18 @@ fn fold_of(
         name: "loop.returned",
         domain: call(function: option.0, arguments: [returned]),
         term: call(
-          function: "LoopStep.recursor",
+          function:  "LoopStep.recursor",
           arguments: [
             state.1,
             stopped,
             function_of(
               binders: [("_", step_type)],
-              body: call(function: option.0, arguments: [returned]),
+              body:    call(function: option.0, arguments: [returned]),
             ),
             function_of(binders: [("_", state.1)], body: Name("loop.returned")),
             function_of(
               binders: [("loop.value", returned)],
-              body: call(function: option.1, arguments: [returned, Name("loop.value")]),
+              body:    call(function: option.1, arguments: [returned, Name("loop.value")]),
             ),
             Name(ended),
           ],
@@ -4172,7 +4178,7 @@ fn fold_of(
     mut t,
     changed,
     term: call(
-      function: "LoopStep.recursor",
+      function:  "LoopStep.recursor",
       arguments: [
         state.1,
         stopped,
@@ -4340,14 +4346,14 @@ fn escape_starts(breaks, skips: Bool) -> []Entry {
 /// The integers from `start` up to below `end`, as a list.
 fn counted_range(start, end: NamedTerm) -> NamedTerm {
   call(
-    function: "Integer.range",
+    function:  "Integer.range",
     arguments: [
       start,
       call(
-        function: "Integer.to_natural",
+        function:  "Integer.to_natural",
         arguments: [
           call(
-            function: "Integer.add",
+            function:  "Integer.add",
             arguments: [end, call(function: "Integer.multiply", arguments: [Number(-1), start])],
           ),
         ],
@@ -4412,10 +4418,10 @@ fn repeat_of(
   taken_apart := rebound(mut t, changed, term: Name("repeat.state"))!
   step := function_of(
     binders: [("repeat.state", state.1)],
-    body: wrapped(
+    body:    wrapped(
       entries: taken_apart,
-      inner: bool_choice(subject: tested, result: step_type, yes: round, no: stop),
-      whole: step_type,
+      inner:   bool_choice(subject: tested, result: step_type, yes: round, no: stop),
+      whole:   step_type,
     ),
   )
   final := function_of(binders: [("repeat.final", state.1)], body: Name("repeat.final"))
@@ -4423,7 +4429,7 @@ fn repeat_of(
     mut t,
     changed,
     term: call(
-      function: "LoopStep.recursor",
+      function:  "LoopStep.recursor",
       arguments: [
         state.1,
         state.1,
@@ -4431,12 +4437,12 @@ fn repeat_of(
         final,
         final,
         call(
-          function: "repeat_until",
+          function:  "repeat_until",
           arguments: [
             state.1,
             state.1,
             call(
-              function: "successor",
+              function:  "successor",
               arguments: [call(function: "Integer.to_natural", arguments: [measure])],
             ),
             state.0,
@@ -4471,9 +4477,9 @@ fn entries_of(
       match mapping_loop(
         mut t,
         mut f,
-        first: statements[position],
+        first:  statements[position],
         second: statements[position + 1],
-        type_: made_type,
+        type_:  made_type,
       ) {
         Some(mapped) => {
           term := mapped!
@@ -4509,7 +4515,7 @@ fn entries_of(
                 f.next += size(ExpressionNode(given)).to_int()
                 pair := tuple_info(mut t, count: 2)!
                 call(
-                  function: "empty",
+                  function:  "empty",
                   arguments: [Applied { function: Name(pair.name), arguments }],
                 )
               } else {
@@ -5317,7 +5323,7 @@ fn recursive_value(
             parameters: items,
             motive: function_of(
               binders: [("_", parameters[position].1)],
-              body: for_all(binders: others, body: result),
+              body:    for_all(binders: others, body: result),
             ),
             subject: Name(parameters[position].0),
             arms: translated,
@@ -5379,13 +5385,13 @@ fn integer_recursive_value(
   t.integer_recursion = Some(IntegerRecursion { counted, base, step, again })
   Applied {
     function: call(
-      function: "Natural.recursor",
+      function:  "Natural.recursor",
       arguments: [
         function_of(binders: [("_", Name("Natural"))], body: every),
         function_of(binders: parameters, body: base),
         function_of(
           binders: [("recursion.count", Name("Natural")), (again, every)],
-          body: function_of(binders: parameters, body: step),
+          body:    function_of(binders: parameters, body: step),
         ),
         call(function: "Integer.to_natural", arguments: [Name(counted)]),
       ],
@@ -5464,15 +5470,15 @@ fn held_member_cases(
                 names: [],
                 body: function_of(
                   binders: others,
-                  body: call(function: "empty", arguments: [result]),
+                  body:    call(function: "empty", arguments: [result]),
                 ),
               },
               NamedArm {
                 names: ["each.head", "each.tail", "each.head.again", "each.tail.again"],
                 body: function_of(
                   binders: others,
-                  body: call(
-                    function: "prepend",
+                  body:    call(
+                    function:  "prepend",
                     arguments: [
                       result,
                       applied_to(name: "each.head.again", arguments: other_names),
@@ -5503,8 +5509,8 @@ fn held_member_cases(
                 names: ["each.value", "each.value.again"],
                 body: function_of(
                   binders: others,
-                  body: call(
-                    function: some,
+                  body:    call(
+                    function:  some,
                     arguments: [
                       result,
                       applied_to(name: "each.value.again", arguments: other_names),
@@ -5523,7 +5529,7 @@ fn held_member_cases(
               inductive: raw,
               motive: function_of(
                 binders: [("_", Name(raw))],
-                body: for_all(binders: others, body: held),
+                body:    for_all(binders: others, body: held),
               ),
               arms,
             },
@@ -5597,7 +5603,7 @@ fn proposition_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTe
       first := proposition(mut t, mut f, e: left)!
       second := proposition(mut t, mut f, e: right)!
       call(
-        function: "And",
+        function:  "And",
         arguments: [
           implies(condition: first, conclusion: second),
           implies(condition: second, conclusion: first),
@@ -5673,7 +5679,7 @@ fn refinements(
             key_home := key_module(index: t.index, key)
             refinements(
               mut t,
-              f: frame_of(module: found.0, path: key_home, definition: found.1.id),
+              f:     frame_of(module: found.0, path: key_home, definition: found.1.id),
               type_: value,
               name,
             )
@@ -5771,8 +5777,8 @@ fn dictionary(
     Contract { type_parameters, supercontracts, models, contracts, laws, methods } => {
       mut binders: [](String, NamedTerm) = []
       mut frame := frame_of(
-        module: found.0,
-        path: key_module(index: t.index, key),
+        module:     found.0,
+        path:       key_module(index: t.index, key),
         definition: found.1.id,
       )
       frame.self_name = name
@@ -5893,7 +5899,7 @@ fn fact_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! Pr
                 type_parameters: nodes,
                 parameters,
                 arguments,
-                result: None,
+                result:    None,
                 call_type: None,
               )!
               items = generic_arguments(
@@ -6004,7 +6010,7 @@ fn proof_inside(mut t: Translator, mut f: Frame, e: Expression) -> []Step ! Proo
               kernel_steps.Fact {
                 name: "condition.holds",
                 proof: call(
-                  function: "Integer.at_most_value_gives",
+                  function:  "Integer.at_most_value_gives",
                   arguments: arguments + [Name("condition")],
                 ),
               },
@@ -6014,7 +6020,7 @@ fn proof_inside(mut t: Translator, mut f: Frame, e: Expression) -> []Step ! Proo
               kernel_steps.Fact {
                 name: "condition.fails",
                 proof: call(
-                  function: "Integer.at_most_value_denies",
+                  function:  "Integer.at_most_value_denies",
                   arguments: arguments + [Name("condition")],
                 ),
               },
@@ -6026,7 +6032,7 @@ fn proof_inside(mut t: Translator, mut f: Frame, e: Expression) -> []Step ! Proo
               kernel_steps.Fact {
                 name: "condition.holds",
                 proof: call(
-                  function: "Integer.same_value_gives",
+                  function:  "Integer.same_value_gives",
                   arguments: arguments + [Name("condition")],
                 ),
               },
@@ -6265,8 +6271,8 @@ fn assert_made(mut t: Translator, key: Id, node: usize) -> Theorem ! ProofError 
         return unsupported(f"`{name}`, whose interface is not laid out one by one,")
       }
       found := statement_at(
-        node: ExpressionNode(given),
-        start: layout.body.to_int(),
+        node:   ExpressionNode(given),
+        start:  layout.body.to_int(),
         wanted: node.to_int(),
       ) or { return unsupported("an `assert … by` that is not found in its function") }
       match found.0 {
@@ -6295,7 +6301,7 @@ fn assert_made(mut t: Translator, key: Id, node: usize) -> Theorem ! ProofError 
             parameter := parameter_name(
               frame,
               parameter: parameters[position],
-              index: index.to_int(),
+              index:     index.to_int(),
             )
             mut frame.binders.insert(key: index.to_int(), value: parameter)
             domain := type_term(mut t, frame, type_: parameters[position].type_)!
@@ -6324,8 +6330,8 @@ fn assert_made(mut t: Translator, key: Id, node: usize) -> Theorem ! ProofError 
           statement := proposition(mut t, f: mut frame, e: condition)!
           steps := proof_steps(mut t, f: mut frame, e: written)!
           made := proven(
-            library: t.library,
-            name: f"{name}.assert{node}",
+            library:   t.library,
+            name:      f"{name}.assert{node}",
             statement: for_all(binders, body: statement),
             steps,
           )!
@@ -6386,10 +6392,10 @@ law translation_agrees_with_kernel(translator, after: Translator, key: Id, theor
   }
   holds check(
     environment: after.library.environment,
-    context: [],
-    term: proof_of(theorem),
-    expected: statement_of(theorem),
-    fuel: DEFAULT_FUEL,
+    context:     [],
+    term:        proof_of(theorem),
+    expected:    statement_of(theorem),
+    fuel:        DEFAULT_FUEL,
   ) is Ok
 
 /// A verdict is proven only when the law's theorem exists.
@@ -6515,12 +6521,12 @@ fn conversions_added(mut t: Translator, container: String, key: Id) -> () ! Proo
     ]
   }
   first := with_definition(
-    library: t.library,
-    name: outward,
+    library:   t.library,
+    name:      outward,
     statement: implies(condition: inside, conclusion: outside),
-    value: function_of(
+    value:     function_of(
       binders: [("inner", inside)],
-      body: MatchOn {
+      body:    MatchOn {
         others: [],
         inductive: name,
         parameters: [],
@@ -6531,12 +6537,12 @@ fn conversions_added(mut t: Translator, container: String, key: Id) -> () ! Proo
     ),
   )!
   second := with_definition(
-    library: first,
-    name: inward,
+    library:   first,
+    name:      inward,
     statement: implies(condition: outside, conclusion: inside),
-    value: function_of(
+    value:     function_of(
       binders: [("outer", outside)],
-      body: MatchOn {
+      body:    MatchOn {
         others: [],
         inductive: library_name,
         parameters: [held],
@@ -6547,14 +6553,14 @@ fn conversions_added(mut t: Translator, container: String, key: Id) -> () ! Proo
     ),
   )!
   third := proven(
-    library: second,
-    name: f"{name}.out_in",
+    library:   second,
+    name:      f"{name}.out_in",
     statement: for_all(
       binders: [("outer", outside)],
-      body: equals(
+      body:    equals(
         carrier: outside,
-        left: call(
-          function: outward,
+        left:    call(
+          function:  outward,
           arguments: [call(function: inward, arguments: [Name("outer")])],
         ),
         right: Name("outer"),
@@ -6563,14 +6569,14 @@ fn conversions_added(mut t: Translator, container: String, key: Id) -> () ! Proo
     steps: [kernel_steps.Match { subject: "outer", arms: outer_proofs }],
   )!
   fourth := proven(
-    library: third.0,
-    name: f"{name}.in_out",
+    library:   third.0,
+    name:      f"{name}.in_out",
     statement: for_all(
       binders: [("inner", inside)],
-      body: equals(
+      body:    equals(
         carrier: inside,
-        left: call(
-          function: inward,
+        left:    call(
+          function:  inward,
           arguments: [call(function: outward, arguments: [Name("inner")])],
         ),
         right: Name("inner"),
@@ -6740,8 +6746,8 @@ fn instance(
     inherited += dictionary(mut t, name: "Self", bound: above, with_laws)!.len().to_int()
     inherited_methods += dictionary(
       mut t,
-      name: "Self",
-      bound: above,
+      name:      "Self",
+      bound:     above,
       with_laws: false,
     )!.len().to_int()
     arguments += more
@@ -6785,7 +6791,7 @@ fn instance(
           }
           attempt := written_instance_proof(
             mut t,
-            home: entry.home,
+            home:   entry.home,
             stated: stated_id,
             statement,
             self_name: target_text,
@@ -6968,7 +6974,7 @@ fn instance_facts(mut t: Translator, used: Expression) -> []Step {
         match instance(
           t: mut attempt,
           bound,
-          type_: entry.target,
+          type_:     entry.target,
           with_laws: true,
           mut replaced,
           mut theorems,
@@ -7143,12 +7149,12 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
       attempt := if calls(node: ExpressionNode(given), key: text, table: t.index.table) {
         recursive_value(
           mut t,
-          f: mut frame,
-          own: text,
+          f:               mut frame,
+          own:             text,
           parameter_nodes: [node.to_int() for node in layout.parameters],
-          parameters: plain,
-          result: result_type,
-          body: given,
+          parameters:      plain,
+          result:          result_type,
+          body:            given,
         )
       } else {
         value(mut t, f: mut frame, e: given)
@@ -7174,10 +7180,10 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
       }
       mut t.taken.insert(key: text, value: taken)
       library := with_definition(
-        library: t.library,
-        name: name_,
+        library:   t.library,
+        name:      name_,
         statement: for_all(binders: used + plain, body: result_type),
-        value: function_of(binders: used + plain, body: translated),
+        value:     function_of(binders: used + plain, body: translated),
       )!
       t.library = library
       match recursion {
@@ -7185,12 +7191,12 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
           used_names := [Name(binder.0) for binder in used]
           (larger, equations) := integer_recursion_lemmas(
             library: t.library,
-            name: name_,
+            name:    name_,
             binders: used + plain,
             counted: parts.counted,
-            result: result_type,
-            base: parts.base,
-            step: substituted(
+            result:  result_type,
+            base:    parts.base,
+            step:    substituted(
               parts.step,
               replaced: Dict {
                 parts.again: Applied { function: Name(name_), arguments: used_names },
@@ -7246,8 +7252,8 @@ fn law_made(mut t: Translator, key: Id) -> Theorem ! ProofError {
   match found.1.form {
     Law { type_parameters, parameters, requires_: required, holds_: held, proof } => {
       mut frame := frame_of(
-        module: found.0,
-        path: key_module(index: t.index, key),
+        module:     found.0,
+        path:       key_module(index: t.index, key),
         definition: found.1.id,
       )
       mut binders: [](String, NamedTerm) = []
@@ -7302,7 +7308,7 @@ fn law_made(mut t: Translator, key: Id) -> Theorem ! ProofError {
           library: t.library,
           name,
           statement: for_all(binders, body: statement),
-          steps: written,
+          steps:     written,
         )!
       }
       t.library = result.0
@@ -7328,7 +7334,7 @@ fn by_integer_induction(
         library: t.library,
         name,
         statement: for_all(binders, body: statement),
-        steps: induction_steps(subject: parameter.0, binders, statement, steps),
+        steps:     induction_steps(subject: parameter.0, binders, statement, steps),
       ) {
         Ok(result) => {
           return result
@@ -7353,7 +7359,7 @@ fn induction_steps(
   names := [Name(binder.0) for binder in binders]
   motive := function_of(
     binders: [("induction.size", Name("Integer"))],
-    body: bounded_statement(subject, binders, statement, limit: size_),
+    body:    bounded_statement(subject, binders, statement, limit: size_),
   )
   [
     kernel_steps.Lemma {
@@ -7374,12 +7380,17 @@ fn induction_steps(
                 (
                   "induction.smaller.below",
                   at_most(
-                    left: plus(left: Name("induction.smaller"), right: Number(1)),
+                    left:  plus(left: Name("induction.smaller"), right: Number(1)),
                     right: size_,
                   ),
                 ),
               ],
-              body: bounded_statement(subject, binders, statement, limit: Name("induction.smaller")),
+              body: bounded_statement(
+                subject,
+                binders,
+                statement,
+                limit: Name("induction.smaller"),
+              ),
             ),
           ),
         ]
@@ -7405,7 +7416,7 @@ fn induction_steps(
             kernel_steps.Fact {
               name: "known",
               proof: call(
-                function: "induction.before",
+                function:  "induction.before",
                 arguments: [
                   Name(subject),
                   Name("induction.again.bound"),
@@ -7427,7 +7438,7 @@ fn induction_steps(
         kernel_steps.Fact {
           name: "known",
           proof: call(
-            function: "Integer.strong_induction",
+            function:  "Integer.strong_induction",
             arguments: [motive, Name("induction.step"), Name(subject)],
           ),
         },
@@ -7436,7 +7447,7 @@ fn induction_steps(
     kernel_steps.Fact {
       name: "known",
       proof: call(
-        function: "induction.whole",
+        function:  "induction.whole",
         arguments: names
           + [call(function: "Integer.less_equal_reflexive", arguments: [Name(subject)])],
       ),
@@ -7452,6 +7463,6 @@ fn bounded_statement(
 ) -> NamedTerm {
   for_all(
     binders: binders + [("induction.at", at_most(left: Name(subject), right: limit))],
-    body: statement,
+    body:    statement,
   )
 }

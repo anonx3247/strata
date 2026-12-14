@@ -166,18 +166,18 @@ pub type Declared = { pub definition: Definition, pub jobs: []BodyJob, pub nodes
 /// its signature. `method` is the function's place among its contract's or
 /// impl's methods, or None for a function of the module.
 pub type BodyJob = {
-  pub method: usize?,
-  pub body: WrittenExpression,
-  pub generics: []GenericBinder,
-  pub self_generic: Bool,
-  pub self_type: Type?,
-  pub in_contract: Id?,
-  pub locals: []LocalBinding,
-  pub result: Type,
-  pub is_proof: Bool, // a law's proof: its steps are stored, and it gives no value
-  pub law_: usize?, // the place, among an impl's proofs of laws, of the proof this is, or None
-  pub position: usize,
-  pub fixed_signature: Bool, // a contract's or an impl's method, whose signature is fixed: a capability it never uses is no problem
+  pub method:          usize?,
+  pub body:            WrittenExpression,
+  pub generics:        []GenericBinder,
+  pub self_generic:    Bool,
+  pub self_type:       Type?,
+  pub in_contract:     Id?,
+  pub locals:          []LocalBinding,
+  pub result:          Type,
+  pub is_proof:        Bool,   // a law's proof: its steps are stored, and it gives no value
+  pub law_:            usize?, // the place, among an impl's proofs of laws, of the proof this is, or None
+  pub position:        usize,
+  pub fixed_signature: Bool,   // a contract's or an impl's method, whose signature is fixed: a capability it never uses is no problem
 }
 
 /// A function's interface: its type parameters, parameters, result and
@@ -198,8 +198,8 @@ pub fn interface(mut state: State, written: WrittenDefinition, id: Id) -> Declar
         mut state,
         written,
         id,
-        public: written.public,
-        method: None,
+        public:     written.public,
+        method:     None,
         needs_body: true,
       )
       jobs := match signature.job {
@@ -215,22 +215,22 @@ pub fn interface(mut state: State, written: WrittenDefinition, id: Id) -> Declar
       require_no_leading_underscore(
         mut state,
         position: written.position,
-        what: "a constant",
-        name: written.name,
+        what:     "a constant",
+        name:     written.name,
       )
       typed := type_node(mut state, written: declared)
       allocator_contract := state.core.allocator_close.contract_
       is_allocator := implements_unchanged(
         mut state,
-        given: typed.type_,
+        given:  typed.type_,
         wanted: allocator_contract,
       )
       if is_allocator {
         require_snake_case(
           mut state,
           position: written.position,
-          what: "an allocator's constant",
-          name: written.name,
+          what:     "an allocator's constant",
+          name:     written.name,
         )
       } else {
         require_constant_case(mut state, position: written.position, name: written.name)
@@ -242,7 +242,7 @@ pub fn interface(mut state: State, written: WrittenDefinition, id: Id) -> Declar
           mut state,
           position: written.position,
           declared: typed.type_,
-          form: Hole { choices: [] },
+          form:     Hole { choices: [] },
         )
       }
       index := count_node(mut state)
@@ -263,21 +263,21 @@ pub fn interface(mut state: State, written: WrittenDefinition, id: Id) -> Declar
       require_snake_case(
         mut state,
         position: written.position,
-        what: "a function",
-        name: written.name,
+        what:     "a function",
+        name:     written.name,
       )
       if written.public {
         report(
           mut state,
           position: written.position,
-          message: f"an extern function can't be `pub`: wrap `{written.name}` in a function",
+          message:  f"an extern function can't be `pub`: wrap `{written.name}` in a function",
         )
       }
       if language != tree.C {
         not_built(
           mut state,
           position: written.position,
-          what: "an extern of a language other than C",
+          what:     "an extern of a language other than C",
         )
       }
       stored_parameters := parameters(mut state, written: written_parameters)
@@ -296,9 +296,9 @@ pub fn interface(mut state: State, written: WrittenDefinition, id: Id) -> Declar
       }
       stored_contracts := contracts(
         mut state,
-        written: written_contracts,
-        result: typed_result.type_,
-        result_names: [],
+        written:         written_contracts,
+        result:          typed_result.type_,
+        result_names:    [],
         assumed_allowed: true,
       )
       index := count_node(mut state)
@@ -350,18 +350,18 @@ fn function_interface(
       require_snake_case(
         mut state,
         position: written.position,
-        what: "a function",
-        name: written.name,
+        what:     "a function",
+        name:     written.name,
       )
       require_no_leading_underscore(
         mut state,
         position: written.position,
-        what: "a function",
-        name: written.name,
+        what:     "a function",
+        name:     written.name,
       )
       stored_type_parameters := type_parameters(
         mut state,
-        written: written_type_parameters,
+        written:  written_type_parameters,
         defaults: false,
       )
       stored_parameters := parameters(mut state, written: written_parameters)
@@ -374,7 +374,7 @@ fn function_interface(
               report(
                 mut state,
                 position: parameter.position,
-                message: f"`main` takes capabilities, which the runtime gives it, and at most one parameter of a type deriving `CommandLine`, its options: `{parameter.name}` is neither",
+                message:  f"`main` takes capabilities, which the runtime gives it, and at most one parameter of a type deriving `CommandLine`, its options: `{parameter.name}` is neither",
               )
             }
           }
@@ -407,7 +407,7 @@ fn function_interface(
       stored_contracts := contracts(
         mut state,
         written: written_contracts,
-        result: typed_result.type_,
+        result:  typed_result.type_,
         result_names,
         assumed_allowed: in_capability_code,
       )
@@ -487,13 +487,13 @@ fn function_interface(
               mut state,
               position: written.position,
               declared: declared_value,
-              form: Hole { choices: [] },
+              form:     Hole { choices: [] },
             ),
             value: make(
               mut state,
               position: written.position,
               declared: declared_value_2,
-              form: Hole { choices: [] },
+              form:     Hole { choices: [] },
             ),
           },
         },
@@ -530,14 +530,14 @@ fn type_parameters(
     require_upper_camel(
       mut state,
       position: parameter.position,
-      what: "a type parameter",
-      name: parameter.name,
+      what:     "a type parameter",
+      name:     parameter.name,
     )
     if state.generics.any(generic -> generic.name == parameter.name) {
       report(
         mut state,
         position: parameter.position,
-        message: f"`{parameter.name}` is already a type parameter here",
+        message:  f"`{parameter.name}` is already a type parameter here",
       )
     }
     start := state.next_node
@@ -547,7 +547,7 @@ fn type_parameters(
       mut state,
       position: parameter.position,
       declared: declared_value,
-      form: form_2,
+      form:     form_2,
     )
     mut stored_bounds: []Expression = []
     mut bounds: []Bound = []
@@ -568,7 +568,7 @@ fn type_parameters(
             mut state,
             position: bound.position,
             declared: kind_bound,
-            form: Global { key: kind },
+            form:     Global { key: kind },
           )
           mut stored_bounds.push(kind_node)
           mut bounds.push(if kind == record_kind {
@@ -587,7 +587,7 @@ fn type_parameters(
             report(
               mut state,
               position: bound.position,
-              message: "a record is no bound: a bound is a contract, a sum, or the kind `Record`",
+              message:  "a record is no bound: a bound is a contract, a sum, or the kind `Record`",
             )
           }
           mut stored_bounds.push(typed.expression)
@@ -628,7 +628,7 @@ fn type_parameters(
         not_built(
           mut state,
           position: parameter.position,
-          what: "a default for a type parameter outside a contract",
+          what:     "a default for a type parameter outside a contract",
         )
         None
       },
@@ -660,7 +660,7 @@ fn type_parameters(
 /// An expression with each `Local` of the binder `from` made one of `to`.
 fn rebound(expression: Expression, from, to: usize) -> Expression {
   changed := match walk.map_children(
-    node: walk.ExpressionNode(expression),
+    node:   walk.ExpressionNode(expression),
     change: child -> match child {
       walk.ExpressionNode(inner) => walk.ExpressionNode(rebound(expression: inner, from, to)),
       other => other,
@@ -684,14 +684,14 @@ fn value_parameter(mut state: State, parameter: WrittenTypeParameter) -> TypePar
   require_snake_case(
     mut state,
     position: parameter.position,
-    what: "a value parameter",
-    name: parameter.name,
+    what:     "a value parameter",
+    name:     parameter.name,
   )
   if state.generics.any(generic -> generic.name == parameter.name) {
     report(
       mut state,
       position: parameter.position,
-      message: f"`{parameter.name}` is already a type parameter here",
+      message:  f"`{parameter.name}` is already a type parameter here",
     )
   }
   if parameter.default is Some(_) {
@@ -706,7 +706,7 @@ fn value_parameter(mut state: State, parameter: WrittenTypeParameter) -> TypePar
       report(
         mut state,
         position: parameter.position,
-        message: f"a value parameter is declared with its type: `{parameter.name}: u8`",
+        message:  f"a value parameter is declared with its type: `{parameter.name}: u8`",
       )
       kind := kind_type(state)
       form := Global { key: state.core.type_of_types }
@@ -742,8 +742,8 @@ fn value_parameter(mut state: State, parameter: WrittenTypeParameter) -> TypePar
   }
   conditions := [rebound(
     expression: condition,
-    from: placeholder,
-    to: index,
+    from:       placeholder,
+    to:         index,
   ) for condition in elaborated]
   name_node(mut state, index, name: parameter.name)
   TypeParameter { type_: typed.expression, bounds: conditions, variance: Invariant, default: None }
@@ -772,7 +772,7 @@ fn named_sum(mut state: State, written: WrittenExpression) -> Typed? {
       report(
         mut state,
         position: written.position,
-        message: "a bound is a contract or a sum, and this type is neither",
+        message:  "a bound is a contract or a sum, and this type is neither",
       )
       None
     } else {
@@ -809,7 +809,7 @@ fn contract_use(mut state: State, written: WrittenExpression) -> ContractUse? {
         mut state,
         position: base.position,
         declared: declared_value,
-        form: Global { key: found.key },
+        form:     Global { key: found.key },
       )
       match written.form {
         WrittenBracket { items, .. } => {
@@ -827,7 +827,7 @@ fn contract_use(mut state: State, written: WrittenExpression) -> ContractUse? {
               mut state,
               position: written.position,
               declared: declared_value_2,
-              form: TypeApplication { generic, arguments: nodes },
+              form:     TypeApplication { generic, arguments: nodes },
             ),
             arguments,
           }
@@ -853,8 +853,8 @@ fn parameters(mut state: State, written: []WrittenParameter) -> []Parameter {
       require_snake_case(
         mut state,
         position: parameter.position,
-        what: "a parameter",
-        name: parameter.name,
+        what:     "a parameter",
+        name:     parameter.name,
       )
     }
     if parameter.name.byte_len() > 0 && Int(parameter.name.byte_at(0)) == 95 {
@@ -862,7 +862,7 @@ fn parameters(mut state: State, written: []WrittenParameter) -> []Parameter {
         report(
           mut state,
           position: parameter.position,
-          message: f"`{parameter.name}` is passed without its name: it comes before the parameters passed by name",
+          message:  f"`{parameter.name}` is passed without its name: it comes before the parameters passed by name",
         )
       }
     } else if !is_self {
@@ -881,7 +881,7 @@ fn parameters(mut state: State, written: []WrittenParameter) -> []Parameter {
             report(
               mut state,
               position: parameter.position,
-              message: "only `self`, the first parameter of a method, has no written type",
+              message:  "only `self`, the first parameter of a method, has no written type",
             )
           }
           declared_value := kind_type(state)
@@ -890,7 +890,7 @@ fn parameters(mut state: State, written: []WrittenParameter) -> []Parameter {
               mut state,
               position: parameter.position,
               declared: declared_value,
-              form: SelfType,
+              form:     SelfType,
             ),
             type_: declared,
           }
@@ -899,7 +899,7 @@ fn parameters(mut state: State, written: []WrittenParameter) -> []Parameter {
           report(
             mut state,
             position: parameter.position,
-            message: f"write the type of `{parameter.name}`",
+            message:  f"write the type of `{parameter.name}`",
           )
           declared_value_2 := kind_type(state)
           Typed {
@@ -907,7 +907,7 @@ fn parameters(mut state: State, written: []WrittenParameter) -> []Parameter {
               mut state,
               position: parameter.position,
               declared: declared_value_2,
-              form: Hole { choices: [] },
+              form:     Hole { choices: [] },
             ),
             type_: TypeNamed { key: state.core.never, arguments: [] },
           }
@@ -923,7 +923,7 @@ fn parameters(mut state: State, written: []WrittenParameter) -> []Parameter {
         report(
           mut state,
           position: parameter.position,
-          message: f"`{parameter.name}` is a capability: declare it `cap {parameter.name}`",
+          message:  f"`{parameter.name}` is a capability: declare it `cap {parameter.name}`",
         )
       }
     }
@@ -935,7 +935,7 @@ fn parameters(mut state: State, written: []WrittenParameter) -> []Parameter {
           mut state,
           position: parameter.position,
           declared: typed.type_,
-          form: Hole { choices: [] },
+          form:     Hole { choices: [] },
         )
       },
       None => None,
@@ -944,11 +944,11 @@ fn parameters(mut state: State, written: []WrittenParameter) -> []Parameter {
     index := count_node(mut state)
     bind_local(
       mut state,
-      position: parameter.position,
-      name: parameter.name,
-      binder: index,
-      declared: typed.type_,
-      mutable: parameter.mode == Mutable,
+      position:   parameter.position,
+      name:       parameter.name,
+      binder:     index,
+      declared:   typed.type_,
+      mutable:    parameter.mode == Mutable,
       capability: parameter.mode == Capability,
     )
     document(mut state, index, doc: parameter.doc)
@@ -977,7 +977,7 @@ fn contracts(
       report(
         mut state,
         position: clause.position,
-        message: "`assumed` is written only in capability code, the methods of an impl of a capability contract for a concrete type, and on an extern",
+        message:  "`assumed` is written only in capability code, the methods of an impl of a capability contract for a concrete type, and on an extern",
       )
     }
     mark := state.locals.len()
@@ -1039,8 +1039,8 @@ fn settle_context(mut _state: State) -> SettleContext {
   SettleContext {
     core: _state.core,
     slots: [without_left_out(
-      world: _state.world,
-      core: _state.core,
+      world:    _state.world,
+      core:     _state.core,
       declared: slot,
     ) for slot in slots],
     binders,
@@ -1096,7 +1096,7 @@ fn type_definition(mut state: State, written: WrittenDefinition, id: Id) -> Decl
       require_upper_camel(mut state, position: written.position, what: "a type", name: written.name)
       stored_type_parameters := type_parameters(
         mut state,
-        written: written_type_parameters,
+        written:  written_type_parameters,
         defaults: false,
       )
       stored_value := match value.form {
@@ -1106,7 +1106,7 @@ fn type_definition(mut state: State, written: WrittenDefinition, id: Id) -> Decl
             mut state,
             position: value.position,
             declared: declared_value,
-            form: Hole { choices: [] },
+            form:     Hole { choices: [] },
           )
           index_2 := state.next_node - 1
           name_node(mut state, index: index_2, name)
@@ -1114,15 +1114,15 @@ fn type_definition(mut state: State, written: WrittenDefinition, id: Id) -> Decl
         },
         WrittenRecordType { fields, open } => nominal_record(
           mut state,
-          position: value.position,
-          shared: [],
+          position:   value.position,
+          shared:     [],
           shared_ids: [],
           fields,
           open,
         ),
         WrittenSumType { members, shared } => sum_value(
           mut state,
-          position: value.position,
+          position:   value.position,
           definition: id,
           members,
           shared,
@@ -1131,8 +1131,8 @@ fn type_definition(mut state: State, written: WrittenDefinition, id: Id) -> Decl
           WrittenRecordType { fields, open } => {
             record := nominal_record(
               mut state,
-              position: base.position,
-              shared: [],
+              position:   base.position,
+              shared:     [],
               shared_ids: [],
               fields,
               open,
@@ -1154,7 +1154,7 @@ fn type_definition(mut state: State, written: WrittenDefinition, id: Id) -> Decl
                 mut state,
                 position: value.position,
                 declared: declared_value_2,
-                form: Refinement { base: record, predicate: condition },
+                form:     Refinement { base: record, predicate: condition },
               )
             } else {
               record
@@ -1179,7 +1179,7 @@ fn type_definition(mut state: State, written: WrittenDefinition, id: Id) -> Decl
               report(
                 mut state,
                 position: value.position,
-                message: "a type function's value is a `Type`, a `Record { fields }` or a `Sum { members }` (SPEC.md 6.7)",
+                message:  "a type function's value is a `Type`, a `Record { fields }` or a `Sum { members }` (SPEC.md 6.7)",
               )
             }
             computed.expression
@@ -1188,13 +1188,13 @@ fn type_definition(mut state: State, written: WrittenDefinition, id: Id) -> Decl
               mut state,
               position: value.position,
               declared: declared_type,
-              form: Hole { choices: [] },
+              form:     Hole { choices: [] },
             )
             make(
               mut state,
               position: value.position,
               declared: declared_type,
-              form: Block { statements: [], result: waiting },
+              form:     Block { statements: [], result: waiting },
             )
           }
         },
@@ -1203,7 +1203,7 @@ fn type_definition(mut state: State, written: WrittenDefinition, id: Id) -> Decl
             report(
               mut state,
               position: value.position,
-              message: f"`{written.name}` is only another name for a type that exists: add a `where`, or write `distinct type`",
+              message:  f"`{written.name}` is only another name for a type that exists: add a `where`, or write `distinct type`",
             )
           }
           type_node(mut state, written: value).expression
@@ -1238,7 +1238,7 @@ fn type_definition(mut state: State, written: WrittenDefinition, id: Id) -> Decl
             mut state,
             position: written.position,
             declared: unit(),
-            form: Tuple { elements: [] },
+            form:     Tuple { elements: [] },
           ),
         },
       },
@@ -1279,7 +1279,7 @@ fn nominal_record(
       report(
         mut state,
         position: field.position,
-        message: f"the field `{field.name}` is declared twice",
+        message:  f"the field `{field.name}` is declared twice",
       )
     }
     mut names.push(field.name)
@@ -1291,7 +1291,7 @@ fn nominal_record(
     mut state,
     position,
     declared: declared_value,
-    form: RecordType { fields: stored, open: false },
+    form:     RecordType { fields: stored, open: false },
   )
 }
 
@@ -1301,22 +1301,22 @@ fn field_node(mut state: State, field: WrittenField, id: Id) -> Field {
   require_no_leading_underscore(
     mut state,
     position: field.position,
-    what: "a field",
-    name: field.name,
+    what:     "a field",
+    name:     field.name,
   )
   typed := type_node(mut state, written: field.type_)
   if state.expressions && is_capability(mut state, declared: typed.type_) {
     report(
       mut state,
       position: field.position,
-      message: f"`{field.name}` is a capability: a named record can't hold one (capabilities are held in parameters and variables)",
+      message:  f"`{field.name}` is a capability: a named record can't hold one (capabilities are held in parameters and variables)",
     )
   }
   if state.expressions && type_holds(state, declared: typed.type_, key: state.core.owned) {
     not_built(
       mut state,
       position: field.position,
-      what: f"`{field.name}` holds an `Owned`, which goes only into a type declared owned (how a type is declared owned is not settled)",
+      what:     f"`{field.name}` holds an `Owned`, which goes only into a type declared owned (how a type is declared owned is not settled)",
     )
   }
   if state.expressions
@@ -1325,7 +1325,7 @@ fn field_node(mut state: State, field: WrittenField, id: Id) -> Field {
     report(
       mut state,
       position: field.position,
-      message: f"`{field.name}` holds a `Type`, `Field`, `Kind` or `Key`, a value only while compiling (SPEC.md 6.7): a type of the program can't hold one",
+      message:  f"`{field.name}` holds a `Type`, `Field`, `Kind` or `Key`, a value only while compiling (SPEC.md 6.7): a type of the program can't hold one",
     )
   }
   default: Expression? = match field.default {
@@ -1380,14 +1380,14 @@ fn sum_value(
                 shared,
                 shared_ids,
                 fields: [],
-                open: false,
+                open:   false,
               )
               declared_value := kind_type(state)
               make(
                 mut state,
                 position: member.position,
                 declared: declared_value,
-                form: Named { id, inner },
+                form:     Named { id, inner },
               )
             } else {
               declared_value_2 := kind_type(state)
@@ -1395,7 +1395,7 @@ fn sum_value(
                 mut state,
                 position: member.position,
                 declared: declared_value_2,
-                form: Atom { id },
+                form:     Atom { id },
               )
             },
             Some(written_payload) => {
@@ -1413,7 +1413,7 @@ fn sum_value(
                     report(
                       mut state,
                       position: member.position,
-                      message: f"`{name}` holds no record: with shared fields every member is a record",
+                      message:  f"`{name}` holds no record: with shared fields every member is a record",
                     )
                   }
                   if elements.len() == 1 {
@@ -1427,7 +1427,7 @@ fn sum_value(
                         mut state,
                         position: member.position,
                         declared: declared_value_3,
-                        form: Hole { choices: [] },
+                        form:     Hole { choices: [] },
                       )
                     }
                   } else {
@@ -1441,7 +1441,7 @@ fn sum_value(
                 mut state,
                 position: member.position,
                 declared: declared_value_4,
-                form: Named { id, inner },
+                form:     Named { id, inner },
               )
             },
           }
@@ -1455,7 +1455,7 @@ fn sum_value(
             report(
               mut state,
               position: member.position,
-              message: f"`{name}` is declared twice in this module",
+              message:  f"`{name}` is declared twice in this module",
             )
           }
           typed := type_node(
@@ -1470,7 +1470,7 @@ fn sum_value(
             mut state,
             position: member.position,
             declared: typed.type_,
-            shared: shared.len() > 0,
+            shared:   shared.len() > 0,
           )
           mut stored.push(typed.expression)
         }
@@ -1481,7 +1481,7 @@ fn sum_value(
           mut state,
           position: member.position,
           declared: typed.type_,
-          shared: shared.len() > 0,
+          shared:   shared.len() > 0,
         )
         mut stored.push(typed.expression)
       },
@@ -1562,8 +1562,8 @@ fn contract_definition(mut state: State, written: WrittenDefinition, id: Id) -> 
       require_upper_camel(
         mut state,
         position: written.position,
-        what: "a contract",
-        name: written.name,
+        what:     "a contract",
+        name:     written.name,
       )
       state.self_generic = true
       state.in_contract = Some(key)
@@ -1574,7 +1574,7 @@ fn contract_definition(mut state: State, written: WrittenDefinition, id: Id) -> 
         mut state,
         position: written.position,
         declared: declared_value,
-        form: form_2,
+        form:     form_2,
       )
       self_index := count_node(mut state)
       mut state.generics.push(
@@ -1585,7 +1585,7 @@ fn contract_definition(mut state: State, written: WrittenDefinition, id: Id) -> 
       ]
       for parameter in type_parameters(
         mut state,
-        written: written_type_parameters,
+        written:  written_type_parameters,
         defaults: true,
       ) {
         mut stored_type_parameters.push(parameter)
@@ -1621,8 +1621,8 @@ fn contract_definition(mut state: State, written: WrittenDefinition, id: Id) -> 
         require_snake_case(
           mut state,
           position: model.position,
-          what: "ghost state",
-          name: model.name,
+          what:     "ghost state",
+          name:     model.name,
         )
         model_id := draw_id(mut state, name: model.name)
         mut stored_models.push(
@@ -1639,15 +1639,15 @@ fn contract_definition(mut state: State, written: WrittenDefinition, id: Id) -> 
           _ => report(
             mut state,
             position: clause.position,
-            message: "a contract's own rule is an `ensures`: what every `mut` method keeps",
+            message:  "a contract's own rule is an `ensures`: what every `mut` method keeps",
           ),
         }
       }
       stored_contract_contracts := contracts(
         mut state,
-        written: written_contracts,
-        result: TypeGeneric { index: 0 },
-        result_names: [],
+        written:         written_contracts,
+        result:          TypeGeneric { index: 0 },
+        result_names:    [],
         assumed_allowed: false,
       )
       state.self_as_it = false
@@ -1657,9 +1657,9 @@ fn contract_definition(mut state: State, written: WrittenDefinition, id: Id) -> 
         mut stored_laws.push(
           law_interface(
             mut state,
-            written: stated,
-            id: law_id,
-            public: true,
+            written:     stated,
+            id:          law_id,
+            public:      true,
             in_contract: true,
           ).definition,
         )
@@ -1671,17 +1671,17 @@ fn contract_definition(mut state: State, written: WrittenDefinition, id: Id) -> 
           report(
             mut state,
             position: method.position,
-            message: f"the contract has two methods `{method.name}`",
+            message:  f"the contract has two methods `{method.name}`",
           )
         }
         mut names.push(method.name)
         method_id := draw_id(mut state, name: method.name)
         signature := function_interface(
           mut state,
-          written: method,
-          id: method_id,
-          public: written.public,
-          method: stored_methods.len(),
+          written:    method,
+          id:         method_id,
+          public:     written.public,
+          method:     stored_methods.len(),
           needs_body: false,
         )
         match signature.job {
@@ -1733,12 +1733,12 @@ fn law_interface(
       require_no_leading_underscore(
         mut state,
         position: written.position,
-        what: "a law",
-        name: written.name,
+        what:     "a law",
+        name:     written.name,
       )
       stored_type_parameters := type_parameters(
         mut state,
-        written: written_type_parameters,
+        written:  written_type_parameters,
         defaults: false,
       )
       stored_parameters := parameters(mut state, written: written_parameters)
@@ -1763,7 +1763,7 @@ fn law_interface(
           mut state,
           position: written.position,
           declared: declared_value,
-          form: Hole { choices: [] },
+          form:     Hole { choices: [] },
         )
       }
       state.result = None
@@ -1841,7 +1841,7 @@ fn law_interface(
               mut state,
               position: written.position,
               declared: declared_value_2,
-              form: Hole { choices: [] },
+              form:     Hole { choices: [] },
             ),
             proof: None,
           },
@@ -1858,7 +1858,7 @@ fn impl_definition(mut state: State, written: WrittenDefinition, id: Id) -> Decl
     WrittenImpl { type_parameters: written_type_parameters, contract_: implemented, target, models, laws, for_derives, methods } => {
       stored_type_parameters := type_parameters(
         mut state,
-        written: written_type_parameters,
+        written:  written_type_parameters,
         defaults: false,
       )
       impl_generics := stored_type_parameters.len()
@@ -1909,7 +1909,7 @@ fn impl_definition(mut state: State, written: WrittenDefinition, id: Id) -> Decl
             report(
               mut state,
               position: written.position,
-              message: "an impl is written in the package of its contract, of its target type or of a type among the contract's arguments",
+              message:  "an impl is written in the package of its contract, of its target type or of a type among the contract's arguments",
             )
           }
           match typed_target.type_ {
@@ -1918,7 +1918,7 @@ fn impl_definition(mut state: State, written: WrittenDefinition, id: Id) -> Decl
               report(
                 mut state,
                 position: written.position,
-                message: "a blanket impl is written in its contract's package",
+                message:  "a blanket impl is written in its contract's package",
               )
             },
             _ => (),
@@ -1928,7 +1928,7 @@ fn impl_definition(mut state: State, written: WrittenDefinition, id: Id) -> Decl
           report(
             mut state,
             position: written.position,
-            message: "a type's own methods are written in the type's module",
+            message:  "a type's own methods are written in the type's module",
           )
         },
       }
@@ -1946,7 +1946,7 @@ fn impl_definition(mut state: State, written: WrittenDefinition, id: Id) -> Decl
             report(
               mut state,
               position: written.position,
-              message: f"the impl gives no `ghost {declared_model.name} = …`",
+              message:  f"the impl gives no `ghost {declared_model.name} = …`",
             )
           }
         }
@@ -1969,7 +1969,7 @@ fn impl_definition(mut state: State, written: WrittenDefinition, id: Id) -> Decl
               }
               value := check(
                 mut state,
-                written: model.value,
+                written:  model.value,
                 expected: substitute(declared: declared_model.type_, arguments),
               )
               state.self_as_it = false
@@ -1982,7 +1982,7 @@ fn impl_definition(mut state: State, written: WrittenDefinition, id: Id) -> Decl
             report(
               mut state,
               position: model.position,
-              message: f"the contract declares no ghost state `{model.name}`",
+              message:  f"the contract declares no ghost state `{model.name}`",
             )
           }
         }
@@ -1994,7 +1994,7 @@ fn impl_definition(mut state: State, written: WrittenDefinition, id: Id) -> Decl
           proven,
           used,
           target: typed_target.type_,
-          place: stored_laws.len(),
+          place:  stored_laws.len(),
         ) {
           Some(found) => {
             mut stored_laws.push(LawProof { law_: found.law_, proof: None })
@@ -2010,7 +2010,7 @@ fn impl_definition(mut state: State, written: WrittenDefinition, id: Id) -> Decl
           report(
             mut state,
             position: method.position,
-            message: f"the impl has two methods `{method.name}`",
+            message:  f"the impl has two methods `{method.name}`",
           )
         }
         mut names.push(method.name)
@@ -2023,9 +2023,9 @@ fn impl_definition(mut state: State, written: WrittenDefinition, id: Id) -> Decl
         signature := function_interface(
           mut state,
           written: method,
-          id: method_id,
+          id:      method_id,
           public,
-          method: stored_methods.len(),
+          method:     stored_methods.len(),
           needs_body: true,
         )
         match signature.job {
@@ -2047,18 +2047,18 @@ fn impl_definition(mut state: State, written: WrittenDefinition, id: Id) -> Decl
           report(
             mut state,
             position: written.position,
-            message: "`Eq`, `Hash`, `Debug` and `Display` are built in for every type whose parts have them (SPEC.md 6.6): leave out the `derive`; a `Display` of the type's own is written as an impl",
+            message:  "`Eq`, `Hash`, `Debug` and `Display` are built in for every type whose parts have them (SPEC.md 6.6): leave out the `derive`; a `Display` of the type's own is written as an impl",
           )
         } else if !has_derived_impl(state, contract_key: derived_key) {
           report(
             mut state,
             position: written.position,
-            message: "this contract has no `derived impl` to derive it with (SPEC.md 6.6)",
+            message:  "this contract has no `derived impl` to derive it with (SPEC.md 6.6)",
           )
         } else if !has_derived_impl_of_kind(
           state,
           contract_key: derived_key,
-          target: typed_target.type_,
+          target:       typed_target.type_,
         ) {
           kind_name := if is_sum(state, declared: typed_target.type_) {
             "Sum"
@@ -2068,14 +2068,14 @@ fn impl_definition(mut state: State, written: WrittenDefinition, id: Id) -> Decl
           report(
             mut state,
             position: written.position,
-            message: f"this contract has no `derived impl` over `T: {kind_name}`, the kind of this type (SPEC.md 6.6)",
+            message:  f"this contract has no `derived impl` over `T: {kind_name}`, the kind of this type (SPEC.md 6.6)",
           )
         } else if state.expressions {
           require_fields_implement(
             mut state,
-            position: written.position,
+            position:     written.position,
             contract_key: derived_key,
-            target: typed_target.type_,
+            target:       typed_target.type_,
           )
         },
         None => (),
@@ -2084,10 +2084,10 @@ fn impl_definition(mut state: State, written: WrittenDefinition, id: Id) -> Decl
         match used {
           Some(used_contract) => check_impl(
             mut state,
-            position: written.position,
+            position:     written.position,
             contract_key: used_contract.key,
-            arguments: used_contract.arguments,
-            target: typed_target.type_,
+            arguments:    used_contract.arguments,
+            target:       typed_target.type_,
             impl_generics,
             methods: stored_methods,
           ),
@@ -2268,8 +2268,8 @@ fn check_impl(
                     } else if !types.unify(
                       mut solver,
                       world: state.world,
-                      core: state.core,
-                      left: given_parameter.type_,
+                      core:  state.core,
+                      left:  given_parameter.type_,
                       right: substitute(declared: parameter.type_, arguments: instantiation),
                     ) {
                       message := f"`{name}`'s parameter `{parameter.name}` is a `{show(state, declared: substitute(declared: parameter.type_, arguments: instantiation))}` in `{info.name}`, and a `{show(state, declared: given_parameter.type_)}` here"
@@ -2293,8 +2293,8 @@ fn check_impl(
               if !types.unify(
                 mut solver,
                 world: state.world,
-                core: state.core,
-                left: mine.result,
+                core:  state.core,
+                left:  mine.result,
                 right: substitute(declared: theirs.result, arguments: instantiation),
               ) {
                 message_2 := f"`{name}` gives a `{show(state, declared: substitute(declared: theirs.result, arguments: instantiation))}` in `{info.name}`, and a `{show(state, declared: mine.result)}` here"
@@ -2351,7 +2351,7 @@ fn crosses(state: State, declared: Type, is_result: Bool) -> Bool {
   match types.head(solver: state.solver, world: state.world, declared) {
     TypeNamed { key, arguments } => {
       if integer_type(
-        core: state.core,
+        core:     state.core,
         declared: types.head(solver: state.solver, world: state.world, declared),
       ) is Some(_)
         || state.core.floats.contains(key)
@@ -2407,8 +2407,8 @@ pub fn whole(mut state: State, written: WrittenDefinition, id: Id) -> Definition
       require_no_leading_underscore(
         mut state,
         position: written.position,
-        what: "a test",
-        name: written.name,
+        what:     "a test",
+        name:     written.name,
       )
       stored_parameters := parameters(mut state, written: written_parameters)
       index := count_node(mut state)
@@ -2477,7 +2477,7 @@ pub fn bodies(mut state: State, declared: Declared) -> Definition {
                   report(
                     mut state,
                     position: job.position,
-                    message: f"the capability `{binding.name}.{field.name}` is passed and never used: take it out of the record",
+                    message:  f"the capability `{binding.name}.{field.name}` is passed and never used: take it out of the record",
                   )
                 }
               }
@@ -2485,7 +2485,7 @@ pub fn bodies(mut state: State, declared: Declared) -> Definition {
             _ => report(
               mut state,
               position: job.position,
-              message: f"the capability `{binding.name}` is passed and never used: remove the parameter",
+              message:  f"the capability `{binding.name}` is passed and never used: remove the parameter",
             ),
           }
         }
@@ -2516,7 +2516,7 @@ fn law_proof_job(
     report(
       mut state,
       position: proven.position,
-      message: "a law is proven in an impl of the contract that states it",
+      message:  "a law is proven in an impl of the contract that states it",
     )
     return None
   }
@@ -2535,7 +2535,7 @@ fn law_proof_job(
     report(
       mut state,
       position: proven.position,
-      message: f"the contract states no law `{proven.name}`",
+      message:  f"the contract states no law `{proven.name}`",
     )
     return None
   }
@@ -2664,8 +2664,8 @@ fn implements_unchanged(mut state: State, given: Type, wanted: Id) -> Bool {
   at := types.mark(solver: mut state.solver)
   found := types.implements(
     solver: mut state.solver,
-    world: known,
-    core: core_keys,
+    world:  known,
+    core:   core_keys,
     given,
     wanted,
     wanted_arguments: [],

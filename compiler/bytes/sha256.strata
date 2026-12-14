@@ -6,16 +6,16 @@ use bytes.low_byte
 
 /// Sixteen words: a block of the message, a sixteenth of its schedule, or sixteen round constants.
 type Window = {
-  word_0: u32,
-  word_1: u32,
-  word_2: u32,
-  word_3: u32,
-  word_4: u32,
-  word_5: u32,
-  word_6: u32,
-  word_7: u32,
-  word_8: u32,
-  word_9: u32,
+  word_0:  u32,
+  word_1:  u32,
+  word_2:  u32,
+  word_3:  u32,
+  word_4:  u32,
+  word_5:  u32,
+  word_6:  u32,
+  word_7:  u32,
+  word_8:  u32,
+  word_9:  u32,
   word_10: u32,
   word_11: u32,
   word_12: u32,
@@ -221,83 +221,83 @@ fn round_constants() -> ([]u32) where it.len() == 64 {
 /// The next sixteen words of the schedule after `window`.
 fn expanded(window: Window) -> Window {
   word_0 := next_word(
-    early: window.word_1,
-    seventh: window.word_9,
-    late: window.word_14,
+    early:     window.word_1,
+    seventh:   window.word_9,
+    late:      window.word_14,
     sixteenth: window.word_0,
   )
   word_1 := next_word(
-    early: window.word_2,
-    seventh: window.word_10,
-    late: window.word_15,
+    early:     window.word_2,
+    seventh:   window.word_10,
+    late:      window.word_15,
     sixteenth: window.word_1,
   )
   word_2 := next_word(
-    early: window.word_3,
-    seventh: window.word_11,
-    late: word_0,
+    early:     window.word_3,
+    seventh:   window.word_11,
+    late:      word_0,
     sixteenth: window.word_2,
   )
   word_3 := next_word(
-    early: window.word_4,
-    seventh: window.word_12,
-    late: word_1,
+    early:     window.word_4,
+    seventh:   window.word_12,
+    late:      word_1,
     sixteenth: window.word_3,
   )
   word_4 := next_word(
-    early: window.word_5,
-    seventh: window.word_13,
-    late: word_2,
+    early:     window.word_5,
+    seventh:   window.word_13,
+    late:      word_2,
     sixteenth: window.word_4,
   )
   word_5 := next_word(
-    early: window.word_6,
-    seventh: window.word_14,
-    late: word_3,
+    early:     window.word_6,
+    seventh:   window.word_14,
+    late:      word_3,
     sixteenth: window.word_5,
   )
   word_6 := next_word(
-    early: window.word_7,
-    seventh: window.word_15,
-    late: word_4,
+    early:     window.word_7,
+    seventh:   window.word_15,
+    late:      word_4,
     sixteenth: window.word_6,
   )
   word_7 := next_word(early: window.word_8, seventh: word_0, late: word_5, sixteenth: window.word_7)
   word_8 := next_word(early: window.word_9, seventh: word_1, late: word_6, sixteenth: window.word_8)
   word_9 := next_word(
-    early: window.word_10,
-    seventh: word_2,
-    late: word_7,
+    early:     window.word_10,
+    seventh:   word_2,
+    late:      word_7,
     sixteenth: window.word_9,
   )
   word_10 := next_word(
-    early: window.word_11,
-    seventh: word_3,
-    late: word_8,
+    early:     window.word_11,
+    seventh:   word_3,
+    late:      word_8,
     sixteenth: window.word_10,
   )
   word_11 := next_word(
-    early: window.word_12,
-    seventh: word_4,
-    late: word_9,
+    early:     window.word_12,
+    seventh:   word_4,
+    late:      word_9,
     sixteenth: window.word_11,
   )
   word_12 := next_word(
-    early: window.word_13,
-    seventh: word_5,
-    late: word_10,
+    early:     window.word_13,
+    seventh:   word_5,
+    late:      word_10,
     sixteenth: window.word_12,
   )
   word_13 := next_word(
-    early: window.word_14,
-    seventh: word_6,
-    late: word_11,
+    early:     window.word_14,
+    seventh:   word_6,
+    late:      word_11,
     sixteenth: window.word_13,
   )
   word_14 := next_word(
-    early: window.word_15,
-    seventh: word_7,
-    late: word_12,
+    early:     window.word_15,
+    seventh:   word_7,
+    late:      word_12,
     sixteenth: window.word_14,
   )
   word_15 := next_word(early: word_0, seventh: word_8, late: word_13, sixteenth: window.word_15)
@@ -449,7 +449,7 @@ test the_standard_test_vectors {
   assert hexadecimal(
     sha256(
       repeated(
-        text: "abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu",
+        text:  "abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu",
         count: 1,
       ),
     ),

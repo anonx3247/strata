@@ -305,7 +305,7 @@ law arguments_in_order(
       Static { definition: called, .. } => strictly_increasing(
         [place_of(
           ids: known_of(dependencies + [stored]).parameters.get(called) or [],
-          id: argument.parameter,
+          id:  argument.parameter,
         ) for argument in arguments],
       ),
       _ => true,
@@ -330,7 +330,7 @@ law fields_in_order(
       tree.RecordLiteral { fields, .. } => strictly_increasing(
         [place_of(
           ids: known_of(dependencies + [stored]).fields.get(named) or [],
-          id: given.field,
+          id:  given.field,
         ) for given in fields],
       ),
       _ => true,
@@ -891,7 +891,7 @@ pub fn violations(dependencies: []Package, stored: Package) -> []String {
     for definition in module.module.definitions {
       for problem in definition_problems(
         known,
-        path: module.path,
+        path:   module.path,
         module: module.module,
         definition,
       ) {
@@ -919,15 +919,15 @@ fn known_of(_packages: []Package) -> Known {
           match node {
             DefinitionNode(inner) => match inner.form {
               Function { parameters: declared, .. } => mut parameters.insert(
-                key: inner.id,
+                key:   inner.id,
                 value: parameter_ids(declared),
               ),
               Extern { parameters: declared, .. } => mut parameters.insert(
-                key: inner.id,
+                key:   inner.id,
                 value: parameter_ids(declared),
               ),
               Law { parameters: declared, .. } => mut parameters.insert(
-                key: inner.id,
+                key:   inner.id,
                 value: parameter_ids(declared),
               ),
               TypeDefinition { value, .. } => match value.form {
@@ -949,7 +949,7 @@ fn known_of(_packages: []Package) -> Known {
             ExpressionNode(expression) => match expression.form {
               tree.Named { id, inner } => match inner.form {
                 tree.RecordType { fields: declared, .. } => mut fields.insert(
-                  key: id,
+                  key:   id,
                   value: field_ids(declared),
                 ),
                 _ => (),

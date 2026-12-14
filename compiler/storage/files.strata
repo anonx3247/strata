@@ -7,10 +7,10 @@ pub type SourcePackage = { pub name: String, pub modules: []SourceModule }
 
 /// A module's text, its path in its package, the folder its file sits in (from the package's folder), and the file it was read from.
 pub type SourceModule = {
-  pub path: ModulePath,
+  pub path:   ModulePath,
   pub folder: []String,
-  pub file: String,
-  pub text: String,
+  pub file:   String,
+  pub text:   String,
 }
 
 /// The package's name in a strata.toml's text: `name = "…"` of `[package]`,

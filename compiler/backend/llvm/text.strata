@@ -676,8 +676,8 @@ fn struct_out_lines(name, memory, block: String, layout: CLayout, mut lines: []S
     mut lines.push(f"  {name}.g{index} = getelementptr i8, ptr {memory}, i64 {leaf.offset}")
     mut lines.push(f"  {name}.v{index} = load {c_type_text(leaf.scalar)}, ptr {name}.g{index}")
     from_c_lines(
-      name: f"{name}.x{index}",
-      value: f"{name}.v{index}",
+      name:   f"{name}.x{index}",
+      value:  f"{name}.v{index}",
       scalar: leaf.scalar,
       mut lines,
     )
@@ -737,9 +737,9 @@ fn crossing_lines(name: String, crossing: Crossing, mut lines: []String) {
         mut declared.push("ptr")
         mut passed.push(f"ptr %q{index}.m")
         struct_out_lines(
-          name: f"%u{index}",
+          name:   f"%u{index}",
           memory: f"%q{index}.m",
-          block: f"%q{index}.b",
+          block:  f"%q{index}.b",
           layout,
           lines: mut after,
         )
@@ -829,7 +829,7 @@ pub fn declarations_text(program: Program) -> Declarations {
     for name in ["add", "sub", "mul"] {
       for width in ["i64", "i128"] {
         put_line(
-          out: mut declarations,
+          out:  mut declarations,
           line: f"declare \{ {width}, i1 \} @llvm.{sign}{name}.with.overflow.{width}({width}, {width})",
         )
       }
@@ -974,9 +974,9 @@ test stable_name_drops_store_numbers {
 
 /// The runs of functions each part holds, `parts` runs of the functions after core's page allocator's (`allocator_first`) and a last run of those, and the part and position of each function by its name.
 pub type Placement = {
-  pub runs: []PartRun,
-  pub owners: Dict[String, usize],
-  pub positions: Dict[String, usize],
+  pub runs:           []PartRun,
+  pub owners:         Dict[String, usize],
+  pub positions:      Dict[String, usize],
   pub allocator_last: Bool,
 }
 
@@ -1035,10 +1035,10 @@ pub type PartRun = { pub from: usize, pub to: usize, pub optimized: Bool = false
 
 /// What the part `run`, the `position`th, holds besides its functions: the text and integer constants its functions use, the functions of other parts it declares, those small enough to be copied into it (`available_externally`, by position), and whether `main` is in it.
 pub type PartContents = {
-  pub texts: []usize,
-  pub integers: []usize,
-  pub declared: []String,
-  pub shared: []usize,
+  pub texts:      []usize,
+  pub integers:   []usize,
+  pub declared:   []String,
+  pub shared:     []usize,
   pub holds_main: Bool,
 }
 
@@ -1147,10 +1147,10 @@ fn uses_of(function: Routine, mut texts, integers: Set[usize], mut called: Set[S
 
 /// The texts, integers and functions a function uses (`uses_of`), and whether it is copied into the parts that call it: small enough (`shared_size_limit`), or shared.
 pub type FunctionUses = {
-  pub texts: []usize,
+  pub texts:    []usize,
   pub integers: []usize,
-  pub called: []String,
-  pub small: Bool,
+  pub called:   []String,
+  pub small:    Bool,
   /// Whether the function is copied into every part that calls it, with the functions it calls (`Routine.shared`).
   pub everywhere: Bool,
 }

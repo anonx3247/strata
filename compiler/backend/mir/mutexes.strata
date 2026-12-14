@@ -40,7 +40,7 @@ pub fn mutexes_placed(program: Program) -> Program {
         routine_placed(
           routine,
           makers: taking_site,
-          whole: unbounded.contains(routine.name),
+          whole:  unbounded.contains(routine.name),
           mut site,
         ),
       )

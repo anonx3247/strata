@@ -39,6 +39,7 @@ use syntax.tree.{
 use syntax.program.{Package, PackageModule}
 use syntax.walk.{DefinitionNode, ParameterNode, TypeParameterNode, ClauseNode, size}
 use print.layout.{
+  Column,
   Document,
   Words,
   Sequence,
@@ -161,8 +162,8 @@ fn module_text(_site: Site) -> String {
     }
   }
   text := render(
-    document: Sequence(parts),
-    width: settings.width,
+    document:    Sequence(parts),
+    width:       settings.width,
     indentation: settings.indentation,
   )
   if text == "" {
@@ -248,9 +249,9 @@ fn top_level_form(site: Site, definition: Definition) -> Document {
   definition_form(
     site: inner,
     definition,
-    start: 0,
-    ordinal: 0,
-    starts: body_starts(definition),
+    start:     0,
+    ordinal:   0,
+    starts:    body_starts(definition),
     container: AtTopLevel,
   )
 }
@@ -289,8 +290,8 @@ fn definition_form(
       generics := type_parameters_form(
         site,
         type_parameters,
-        start: next,
-        skipped: 0,
+        start:             next,
+        skipped:           0,
         conditions_inside: true,
       )
       for type_parameter in type_parameters {
@@ -325,8 +326,8 @@ fn definition_form(
           parts += [
             Words(" "),
             block_form(
-              site: with_returns(site, returns),
-              part: placed(written, start: body_start(starts, ordinal)),
+              site:  with_returns(site, returns),
+              part:  placed(written, start: body_start(starts, ordinal)),
               place: Place {
                 ...anywhere(),
                 argument: match result.form {
@@ -407,7 +408,7 @@ fn definition_form(
         mut parts.push(
           type_form(
             site,
-            part: value_part,
+            part:  value_part,
             place: Place { ...anywhere(), in_type: true },
             value: true,
           ),
@@ -417,7 +418,7 @@ fn definition_form(
           Words(" "),
           type_form(
             site,
-            part: value_part,
+            part:  value_part,
             place: Place { ...anywhere(), in_type: true },
             value: true,
           ),
@@ -439,7 +440,7 @@ fn definition_form(
           joined(
             items: [type_operand(
               site,
-              part: bound,
+              part:  bound,
               place: Place { ...before_block(anywhere()), in_type: true },
               limit: 0,
             ) for bound in placed_in_order(items: supercontracts, start: next)],
@@ -458,7 +459,7 @@ fn definition_form(
               Words("ghost " + name_of_id(site, id: model_declaration.id) + ": "),
               type_document(
                 site,
-                part: placed(written: model_declaration.type_, start: next),
+                part:  placed(written: model_declaration.type_, start: next),
                 place: anywhere(),
               ),
             ],
@@ -476,8 +477,8 @@ fn definition_form(
           definition_form(
             site,
             definition: stated,
-            start: next,
-            ordinal: body_ordinal,
+            start:      next,
+            ordinal:    body_ordinal,
             starts,
             container: InContract,
           ),
@@ -490,8 +491,8 @@ fn definition_form(
           definition_form(
             site,
             definition: method,
-            start: next,
-            ordinal: body_ordinal,
+            start:      next,
+            ordinal:    body_ordinal,
             starts,
             container: InContract,
           ),
@@ -523,7 +524,7 @@ fn definition_form(
           parts += [
             type_operand(
               site,
-              part: placed(written: implemented_contract, start: next),
+              part:  placed(written: implemented_contract, start: next),
               place: head,
               limit: 0,
             ),
@@ -548,8 +549,8 @@ fn definition_form(
             [
               Words("ghost " + name_of_key(site, key: model_value.model) + " = "),
               expression(
-                site: with_self(site),
-                part: placed(written: model_value.value, start: next),
+                site:  with_self(site),
+                part:  placed(written: model_value.value, start: next),
                 place: anywhere(),
               ),
             ],
@@ -568,7 +569,10 @@ fn definition_form(
                   proof_form(
                     site,
                     part: law_proof_steps(
-                      part: placed(written: given, start: body_start(starts, ordinal: body_ordinal)),
+                      part: placed(
+                        written: given,
+                        start:   body_start(starts, ordinal: body_ordinal),
+                      ),
                     ),
                     place: anywhere(),
                   ),
@@ -590,8 +594,8 @@ fn definition_form(
           definition_form(
             site,
             definition: method,
-            start: next,
-            ordinal: body_ordinal,
+            start:      next,
+            ordinal:    body_ordinal,
             starts,
             container: inner,
           ),
@@ -620,7 +624,7 @@ fn definition_form(
         Words(" "),
         block_form(
           site,
-          part: placed(written: body, start: body_start(starts, ordinal)),
+          part:  placed(written: body, start: body_start(starts, ordinal)),
           place: anywhere(),
           lined: true,
         ),
@@ -636,8 +640,8 @@ fn definition_form(
         definition_form(
           site,
           definition: theirs,
-          start: start + span(DefinitionNode(ours)),
-          ordinal: ordinal + bodies_of(ours).len(),
+          start:      start + span(DefinitionNode(ours)),
+          ordinal:    ordinal + bodies_of(ours).len(),
           starts,
           container,
         ),
@@ -651,7 +655,7 @@ fn definition_form(
         Words(" = "),
         expression(
           site,
-          part: placed(written: value, start: start + expression_size(declared)),
+          part:  placed(written: value, start: start + expression_size(declared)),
           place: Place { ...anywhere(), untyped: true },
         ),
       ]
@@ -673,7 +677,7 @@ fn definition_form(
             Words("requires "),
             operand(
               site,
-              part: placed(written: condition, start: next),
+              part:  placed(written: condition, start: next),
               place: Place { ...anywhere(), chained: false },
               limit: 17,
             ),
@@ -690,7 +694,7 @@ fn definition_form(
           Block { .. } => block_form(site, part: held_part, place: anywhere(), lined: true),
           _ => operand(
             site,
-            part: held_part,
+            part:  held_part,
             place: Place { ...anywhere(), chained: false },
             limit: 17,
           ),
@@ -703,7 +707,7 @@ fn definition_form(
             Words("by "),
             proof_form(
               site,
-              part: placed(written: given, start: body_start(starts, ordinal)),
+              part:  placed(written: given, start: body_start(starts, ordinal)),
               place: anywhere(),
             ),
           ]
@@ -731,7 +735,7 @@ fn value_conditions(site: Site, type_parameters: []TypeParameter, start: usize) 
     if !is_core_global(site, written: type_parameter.type_, name: "Type") {
       conditions += [expression(
         site,
-        part: condition,
+        part:  condition,
         place: before_block(anywhere()),
       ) for condition in placed_in_order(
         items: type_parameter.bounds,
@@ -762,7 +766,7 @@ fn type_parameters_form(
         mut bounds.push(
           type_operand(
             site,
-            part: placed(written: type_parameter.type_, start: next),
+            part:  placed(written: type_parameter.type_, start: next),
             place: Place { ...anywhere(), in_type: true },
             limit: 1,
           ),
@@ -770,7 +774,7 @@ fn type_parameters_form(
       }
       bounds += [type_operand(
         site,
-        part: bound,
+        part:  bound,
         place: Place { ...anywhere(), in_type: true },
         limit: 0,
       ) for bound in placed_in_order(
@@ -787,7 +791,7 @@ fn type_parameters_form(
       if value_parameter && conditions_inside {
         conditions := [expression(
           site,
-          part: condition,
+          part:  condition,
           place: anywhere(),
         ) for condition in placed_in_order(
           items: type_parameter.bounds,
@@ -807,7 +811,7 @@ fn type_parameters_form(
             Words(" = "),
             type_document(
               site,
-              part: placed(written: default, start: default_start),
+              part:  placed(written: default, start: default_start),
               place: anywhere(),
             ),
           ]
@@ -885,7 +889,7 @@ fn parameters_form(site: Site, parameters: []PlacedParameter) -> Document {
           Words(mode_mark(item.parameter.mode) + name + ": "),
           type_document(
             site,
-            part: placed(written: item.parameter.type_, start: item.start),
+            part:  placed(written: item.parameter.type_, start: item.start),
             place: anywhere(),
           ),
         ]
@@ -898,7 +902,7 @@ fn parameters_form(site: Site, parameters: []PlacedParameter) -> Document {
               site,
               part: placed(
                 written: default,
-                start: item.start + expression_size(item.parameter.type_),
+                start:   item.start + expression_size(item.parameter.type_),
               ),
               place: anywhere(),
             ),
@@ -913,7 +917,9 @@ fn parameters_form(site: Site, parameters: []PlacedParameter) -> Document {
       match comments.get(0) {
         Some(only) => if comments.len() == 1 {
           mut items.push(Sequence(parts))
-          mut trailing.push(Words(", " + marked_line(marker: "//", text: only)))
+          mut trailing.push(
+            Sequence([Words(","), Column, Words(" " + marked_line(marker: "//", text: only))]),
+          )
         } else {
           mut items.push(Sequence(comment_lines(comments) + parts))
           mut trailing.push(Words(","))
@@ -1045,7 +1051,7 @@ fn clause_form(site: Site, clause: Clause, start: usize) -> Document {
         joined(
           items: [operand(
             site,
-            part: measure,
+            part:  measure,
             place: head,
             limit: 17,
           ) for measure in placed_in_order(items: measures, start)],
@@ -1073,10 +1079,10 @@ fn derived_for(site: Site, id: Id) -> []String {
             render(
               document: type_document(
                 site,
-                part: placed(written: implemented_contract, start: 0),
+                part:  placed(written: implemented_contract, start: 0),
                 place: anywhere(),
               ),
-              width: 1000000,
+              width:       1000000,
               indentation: 2,
             ),
           ),
@@ -1196,8 +1202,8 @@ pub fn print_definition(
 ) -> String {
   site := module_scope(module, program, settings)
   render(
-    document: top_level_form(site, definition),
-    width: settings.width,
+    document:    top_level_form(site, definition),
+    width:       settings.width,
     indentation: settings.indentation,
   )
 }

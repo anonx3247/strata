@@ -320,7 +320,7 @@ fn spread_instruction(
           mut values,
           mut added_kinds,
           mut instructions,
-          gives: Word,
+          gives:     Word,
           operation: ExtractWord { aggregate: value, word: part.word },
         )
         _ := added(
@@ -329,7 +329,7 @@ fn spread_instruction(
           mut values,
           mut added_kinds,
           mut instructions,
-          gives: Nothing,
+          gives:     Nothing,
           operation: Dup(word),
         )
       }
@@ -342,7 +342,7 @@ fn spread_instruction(
           mut values,
           mut added_kinds,
           mut instructions,
-          gives: Word,
+          gives:     Word,
           operation: ExtractWord { aggregate: value, word: part.word },
         )
         _ := added(
@@ -351,7 +351,7 @@ fn spread_instruction(
           mut values,
           mut added_kinds,
           mut instructions,
-          gives: Nothing,
+          gives:     Nothing,
           operation: Retain(word),
         )
       }
@@ -364,7 +364,7 @@ fn spread_instruction(
           mut values,
           mut added_kinds,
           mut instructions,
-          gives: Word,
+          gives:     Word,
           operation: ExtractWord { aggregate: value, word: part.word },
         )
         _ := added(
@@ -373,7 +373,7 @@ fn spread_instruction(
           mut values,
           mut added_kinds,
           mut instructions,
-          gives: Nothing,
+          gives:     Nothing,
           operation: Drop { value: word, release: part.release },
         )
       }
@@ -386,7 +386,7 @@ fn spread_instruction(
           mut values,
           mut added_kinds,
           mut instructions,
-          gives: Word,
+          gives:     Word,
           operation: ExtractWord { aggregate: value, word: part.word },
         )
         _ := added(
@@ -395,7 +395,7 @@ fn spread_instruction(
           mut values,
           mut added_kinds,
           mut instructions,
-          gives: Nothing,
+          gives:     Nothing,
           operation: Release { value: word, release: part.release },
         )
       }
@@ -408,7 +408,7 @@ fn spread_instruction(
           mut values,
           mut added_kinds,
           mut instructions,
-          gives: Word,
+          gives:     Word,
           operation: ExtractWord { aggregate: value, word: part.word },
         )
         _ := added(
@@ -417,7 +417,7 @@ fn spread_instruction(
           mut values,
           mut added_kinds,
           mut instructions,
-          gives: Nothing,
+          gives:     Nothing,
           operation: TakeOut { value: word, block, offset: offset + part.word },
         )
       }
@@ -430,7 +430,7 @@ fn spread_instruction(
         mut values,
         mut added_kinds,
         mut instructions,
-        gives: held,
+        gives:     held,
         operation: Assemble([value for _ in 0..words_held(held)]),
       )
       mut instructions.push(

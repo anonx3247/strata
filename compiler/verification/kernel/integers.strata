@@ -95,8 +95,8 @@ fn with_ring_lemmas(_library: Library) -> Library ! ProofError {
   zero := Number(0)
   one := Number(1)
   mut library := added(
-    library: _library,
-    name: "Integer.add_congruent",
+    library:   _library,
+    name:      "Integer.add_congruent",
     statement: for_all(
       binders: integers(["a", "a2", "b", "b2"])
         + [("first", same(left: a, right: a2)), ("second", same(left: b, right: b2))],
@@ -106,7 +106,7 @@ fn with_ring_lemmas(_library: Library) -> Library ! ProofError {
   )!
   library = added(
     library,
-    name: "Integer.multiply_congruent",
+    name:      "Integer.multiply_congruent",
     statement: for_all(
       binders: integers(["a", "a2", "b", "b2"])
         + [("first", same(left: a, right: a2)), ("second", same(left: b, right: b2))],
@@ -116,11 +116,11 @@ fn with_ring_lemmas(_library: Library) -> Library ! ProofError {
   )!
   library = added(
     library,
-    name: "Integer.add_left_commute",
+    name:      "Integer.add_left_commute",
     statement: for_all(
       binders: integers(["a", "b", "c"]),
-      body: same(
-        left: plus(left: a, right: plus(left: b, right: c)),
+      body:    same(
+        left:  plus(left: a, right: plus(left: b, right: c)),
         right: plus(left: b, right: plus(left: a, right: c)),
       ),
     ),
@@ -132,7 +132,7 @@ fn with_ring_lemmas(_library: Library) -> Library ! ProofError {
             value: plus(left: plus(left: a, right: b), right: c),
             proof: by_fact(
               turned(
-                left: plus(left: plus(left: a, right: b), right: c),
+                left:  plus(left: plus(left: a, right: b), right: c),
                 right: plus(left: a, right: plus(left: b, right: c)),
                 proof: call(function: "Integer.add_associative", arguments: [a, b, c]),
               ),
@@ -152,10 +152,10 @@ fn with_ring_lemmas(_library: Library) -> Library ! ProofError {
   )!
   library = added(
     library,
-    name: "Integer.zero_add",
+    name:      "Integer.zero_add",
     statement: for_all(
       binders: integers(["a"]),
-      body: same(left: plus(left: zero, right: a), right: a),
+      body:    same(left: plus(left: zero, right: a), right: a),
     ),
     steps: [
       Calc {
@@ -172,10 +172,10 @@ fn with_ring_lemmas(_library: Library) -> Library ! ProofError {
   )!
   library = added(
     library,
-    name: "Integer.one_multiply",
+    name:      "Integer.one_multiply",
     statement: for_all(
       binders: integers(["a"]),
-      body: same(left: times(left: one, right: a), right: a),
+      body:    same(left: times(left: one, right: a), right: a),
     ),
     steps: [
       Calc {
@@ -192,10 +192,10 @@ fn with_ring_lemmas(_library: Library) -> Library ! ProofError {
   )!
   library = added(
     library,
-    name: "Integer.zero_multiply",
+    name:      "Integer.zero_multiply",
     statement: for_all(
       binders: integers(["a"]),
-      body: same(left: times(left: zero, right: a), right: zero),
+      body:    same(left: times(left: zero, right: a), right: zero),
     ),
     steps: [
       Calc {
@@ -215,11 +215,11 @@ fn with_ring_lemmas(_library: Library) -> Library ! ProofError {
   )!
   added(
     library,
-    name: "Integer.distribute_right",
+    name:      "Integer.distribute_right",
     statement: for_all(
       binders: integers(["a", "b", "c"]),
-      body: same(
-        left: times(left: plus(left: a, right: b), right: c),
+      body:    same(
+        left:  times(left: plus(left: a, right: b), right: c),
         right: plus(left: times(left: a, right: c), right: times(left: b, right: c)),
       ),
     ),
@@ -231,7 +231,7 @@ fn with_ring_lemmas(_library: Library) -> Library ! ProofError {
             value: times(left: c, right: plus(left: a, right: b)),
             proof: by_fact(
               call(
-                function: "Integer.multiply_commutative",
+                function:  "Integer.multiply_commutative",
                 arguments: [plus(left: a, right: b), c],
               ),
             ),
@@ -267,17 +267,17 @@ fn with_normal_form_lemmas(_library: Library) -> Library ! ProofError {
   zero := Number(0)
   one := Number(1)
   mut library := added(
-    library: _library,
-    name: "Integer.add_same",
+    library:   _library,
+    name:      "Integer.add_same",
     statement: for_all(
       binders: integers(["k1", "k2", "x", "r1", "r2"]),
-      body: same(
+      body:    same(
         left: plus(
-          left: plus(left: times(left: k1, right: x), right: r1),
+          left:  plus(left: times(left: k1, right: x), right: r1),
           right: plus(left: times(left: k2, right: x), right: r2),
         ),
         right: plus(
-          left: times(left: plus(left: k1, right: k2), right: x),
+          left:  times(left: plus(left: k1, right: k2), right: x),
           right: plus(left: r1, right: r2),
         ),
       ),
@@ -285,18 +285,18 @@ fn with_normal_form_lemmas(_library: Library) -> Library ! ProofError {
     steps: [
       Calc {
         first: plus(
-          left: plus(left: times(left: k1, right: x), right: r1),
+          left:  plus(left: times(left: k1, right: x), right: r1),
           right: plus(left: times(left: k2, right: x), right: r2),
         ),
         links: [
           equal_to(
             value: plus(
-              left: times(left: k1, right: x),
+              left:  times(left: k1, right: x),
               right: plus(left: r1, right: plus(left: times(left: k2, right: x), right: r2)),
             ),
             proof: by_fact(
               call(
-                function: "Integer.add_associative",
+                function:  "Integer.add_associative",
                 arguments: [
                   times(left: k1, right: x),
                   r1,
@@ -307,13 +307,13 @@ fn with_normal_form_lemmas(_library: Library) -> Library ! ProofError {
           ),
           equal_to(
             value: plus(
-              left: times(left: k1, right: x),
+              left:  times(left: k1, right: x),
               right: plus(left: times(left: k2, right: x), right: plus(left: r1, right: r2)),
             ),
             proof: by_rewriting(
               [
                 call(
-                  function: "Integer.add_left_commute",
+                  function:  "Integer.add_left_commute",
                   arguments: [r1, times(left: k2, right: x), r2],
                 ),
               ],
@@ -321,21 +321,21 @@ fn with_normal_form_lemmas(_library: Library) -> Library ! ProofError {
           ),
           equal_to(
             value: plus(
-              left: plus(left: times(left: k1, right: x), right: times(left: k2, right: x)),
+              left:  plus(left: times(left: k1, right: x), right: times(left: k2, right: x)),
               right: plus(left: r1, right: r2),
             ),
             proof: by_fact(
               turned(
                 left: plus(
-                  left: plus(left: times(left: k1, right: x), right: times(left: k2, right: x)),
+                  left:  plus(left: times(left: k1, right: x), right: times(left: k2, right: x)),
                   right: plus(left: r1, right: r2),
                 ),
                 right: plus(
-                  left: times(left: k1, right: x),
+                  left:  times(left: k1, right: x),
                   right: plus(left: times(left: k2, right: x), right: plus(left: r1, right: r2)),
                 ),
                 proof: call(
-                  function: "Integer.add_associative",
+                  function:  "Integer.add_associative",
                   arguments: [
                     times(left: k1, right: x),
                     times(left: k2, right: x),
@@ -347,13 +347,13 @@ fn with_normal_form_lemmas(_library: Library) -> Library ! ProofError {
           ),
           equal_to(
             value: plus(
-              left: times(left: plus(left: k1, right: k2), right: x),
+              left:  times(left: plus(left: k1, right: k2), right: x),
               right: plus(left: r1, right: r2),
             ),
             proof: by_rewriting(
               [
                 turned(
-                  left: times(left: plus(left: k1, right: k2), right: x),
+                  left:  times(left: plus(left: k1, right: k2), right: x),
                   right: plus(left: times(left: k1, right: x), right: times(left: k2, right: x)),
                   proof: call(function: "Integer.distribute_right", arguments: [k1, k2, x]),
                 ),
@@ -366,10 +366,10 @@ fn with_normal_form_lemmas(_library: Library) -> Library ! ProofError {
   )!
   library = added(
     library,
-    name: "Integer.drop_zero",
+    name:      "Integer.drop_zero",
     statement: for_all(
       binders: integers(["x", "r"]),
-      body: same(left: plus(left: times(left: zero, right: x), right: r), right: r),
+      body:    same(left: plus(left: times(left: zero, right: x), right: r), right: r),
     ),
     steps: [
       Calc {
@@ -386,13 +386,13 @@ fn with_normal_form_lemmas(_library: Library) -> Library ! ProofError {
   )!
   library = added(
     library,
-    name: "Integer.scale_step",
+    name:      "Integer.scale_step",
     statement: for_all(
       binders: integers(["k", "k1", "x", "r"]),
-      body: same(
-        left: times(left: k, right: plus(left: times(left: k1, right: x), right: r)),
+      body:    same(
+        left:  times(left: k, right: plus(left: times(left: k1, right: x), right: r)),
         right: plus(
-          left: times(left: times(left: k, right: k1), right: x),
+          left:  times(left: times(left: k, right: k1), right: x),
           right: times(left: k, right: r),
         ),
       ),
@@ -403,7 +403,7 @@ fn with_normal_form_lemmas(_library: Library) -> Library ! ProofError {
         links: [
           equal_to(
             value: plus(
-              left: times(left: k, right: times(left: k1, right: x)),
+              left:  times(left: k, right: times(left: k1, right: x)),
               right: times(left: k, right: r),
             ),
             proof: by_fact(
@@ -412,13 +412,13 @@ fn with_normal_form_lemmas(_library: Library) -> Library ! ProofError {
           ),
           equal_to(
             value: plus(
-              left: times(left: times(left: k, right: k1), right: x),
+              left:  times(left: times(left: k, right: k1), right: x),
               right: times(left: k, right: r),
             ),
             proof: by_rewriting(
               [
                 turned(
-                  left: times(left: times(left: k, right: k1), right: x),
+                  left:  times(left: times(left: k, right: k1), right: x),
                   right: times(left: k, right: times(left: k1, right: x)),
                   proof: call(function: "Integer.multiply_associative", arguments: [k, k1, x]),
                 ),
@@ -431,10 +431,10 @@ fn with_normal_form_lemmas(_library: Library) -> Library ! ProofError {
   )!
   added(
     library,
-    name: "Integer.as_term",
+    name:      "Integer.as_term",
     statement: for_all(
       binders: integers(["x"]),
-      body: same(left: x, right: plus(left: times(left: one, right: x), right: zero)),
+      body:    same(left: x, right: plus(left: times(left: one, right: x), right: zero)),
     ),
     steps: [
       Calc {
@@ -444,7 +444,7 @@ fn with_normal_form_lemmas(_library: Library) -> Library ! ProofError {
             value: times(left: one, right: x),
             proof: by_fact(
               turned(
-                left: times(left: one, right: x),
+                left:  times(left: one, right: x),
                 right: x,
                 proof: call(function: "Integer.one_multiply", arguments: [x]),
               ),
@@ -454,7 +454,7 @@ fn with_normal_form_lemmas(_library: Library) -> Library ! ProofError {
             value: plus(left: times(left: one, right: x), right: zero),
             proof: by_fact(
               turned(
-                left: plus(left: times(left: one, right: x), right: zero),
+                left:  plus(left: times(left: one, right: x), right: zero),
                 right: times(left: one, right: x),
                 proof: call(function: "Integer.add_zero", arguments: [times(left: one, right: x)]),
               ),
@@ -475,8 +475,8 @@ fn with_order_lemmas(_library: Library) -> Library ! ProofError {
   a2 := Name("a2")
   b2 := Name("b2")
   mut library := added(
-    library: _library,
-    name: "Integer.less_equal_add_both",
+    library:   _library,
+    name:      "Integer.less_equal_add_both",
     statement: for_all(
       binders: integers(["a", "b", "c", "d"])
         + [("first", at_most(left: a, right: b)), ("second", at_most(left: c, right: d))],
@@ -512,7 +512,7 @@ fn with_order_lemmas(_library: Library) -> Library ! ProofError {
   )!
   library = added(
     library,
-    name: "Integer.less_equal_rewritten",
+    name:      "Integer.less_equal_rewritten",
     statement: for_all(
       binders: integers(["a", "a2", "b", "b2"])
         + [
@@ -526,10 +526,10 @@ fn with_order_lemmas(_library: Library) -> Library ! ProofError {
   )!
   added(
     library,
-    name: "Integer.equal_gives_less_equal",
+    name:      "Integer.equal_gives_less_equal",
     statement: for_all(
       binders: integers(["a", "b"]) + [("equal", same(left: a, right: b))],
-      body: at_most(left: a, right: b),
+      body:    at_most(left: a, right: b),
     ),
     steps: [
       Simplify { laws: [], once_only: false },
@@ -546,8 +546,8 @@ fn with_induction_lemmas(_library: Library) -> Library ! ProofError {
   j := Name("j")
   k := Name("k")
   added(
-    library: _library,
-    name: "Integer.strong_induction",
+    library:   _library,
+    name:      "Integer.strong_induction",
     statement: for_all(
       binders: [
         ("motive", implies_type()),
@@ -617,7 +617,7 @@ fn with_induction_lemmas(_library: Library) -> Library ! ProofError {
               Fact {
                 name: "known",
                 proof: call(
-                  function: "previous",
+                  function:  "previous",
                   arguments: [j, Name("j.bound"), Name("j.at_most")],
                 ),
               },
@@ -632,7 +632,7 @@ fn with_induction_lemmas(_library: Library) -> Library ! ProofError {
       Fact {
         name: "known",
         proof: call(
-          function: "Integer.recursor",
+          function:  "Integer.recursor",
           arguments: [
             function_of(binders: [("k", integer())], body: held_up_to(k)),
             Name("base"),

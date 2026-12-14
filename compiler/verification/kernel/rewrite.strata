@@ -31,12 +31,12 @@ use verification.kernel.names.{Library, ProofError, Goal, failed, refused_goal}
 
 /// One rewrite of a statement: `left == right` at `carrier`, proven by `equation`, and the statement with `left` replaced by the variable 0.
 pub type Rewrite = {
-  carrier: Term,
-  left: Term,
-  right: Term,
-  equation: Term,
+  carrier:    Term,
+  left:       Term,
+  right:      Term,
+  equation:   Term,
   abstracted: Term,
-  level: usize,
+  level:      usize,
 }
 
 /// A law usable for rewriting: its proof, how many variables it is for, the type of each (under the ones before it), and its left side with those variables as the innermost. A variable its left side doesn't hold is a hypothesis, found among the goal's.
@@ -380,12 +380,12 @@ fn folded_back(_term: Term, foldings: []Folding) -> Term? {
         mut unbound.push(None)
       }
       match matched(
-        pattern: folding.pattern,
-        subject: _term,
+        pattern:   folding.pattern,
+        subject:   _term,
         variables: folding.variables,
-        inner: 0,
-        domains: [],
-        bindings: unbound,
+        inner:     0,
+        domains:   [],
+        bindings:  unbound,
       ) {
         Some(bindings) => {
           mut result := Constant(folding.constant)
@@ -555,8 +555,8 @@ fn matched(
           pattern: body,
           subject: subject_body,
           variables,
-          inner: inner + 1,
-          domains: domains + [subject_domain],
+          inner:    inner + 1,
+          domains:  domains + [subject_domain],
           bindings: bindings_,
         )
       },
@@ -576,8 +576,8 @@ fn matched(
           pattern: body,
           subject: subject_body,
           variables,
-          inner: inner + 1,
-          domains: domains + [subject_domain],
+          inner:    inner + 1,
+          domains:  domains + [subject_domain],
           bindings: bindings_,
         )
       },
@@ -652,7 +652,7 @@ fn applied_to_binder(
   mut opened := lift(term: subject, amount: count, cutoff: 0)
   for position in 0..count {
     opened = replaced_variable(
-      term: opened,
+      term:  opened,
       index: binders[position] + count,
       value: Variable(count - 1 - position),
     )
@@ -690,7 +690,7 @@ fn replaced_variable(term: Term, index: usize, value: Term) -> Term {
     Pi { domain, body } => Pi {
       domain: replaced_variable(term: domain, index, value),
       body: replaced_variable(
-        term: body,
+        term:  body,
         index: index + 1,
         value: lift(term: value, amount: 1, cutoff: 0),
       ),
@@ -698,7 +698,7 @@ fn replaced_variable(term: Term, index: usize, value: Term) -> Term {
     Lambda { domain, body } => Lambda {
       domain: replaced_variable(term: domain, index, value),
       body: replaced_variable(
-        term: body,
+        term:  body,
         index: index + 1,
         value: lift(term: value, amount: 1, cutoff: 0),
       ),
@@ -721,9 +721,9 @@ fn instance(pattern: Pattern, subject: Term) -> ([]Term?)? {
     pattern: pattern.left,
     subject,
     variables: pattern.variables,
-    inner: 0,
-    domains: [],
-    bindings: unbound,
+    inner:     0,
+    domains:   [],
+    bindings:  unbound,
   )?
   mut arguments: []Term? = []
   for position in 0..pattern.variables {
@@ -975,9 +975,9 @@ pub fn hypothesis_instance(
   }
   goal := normalize_noting(
     environment: library.environment,
-    term: statement,
-    fuel: 1000,
-    noting: context,
+    term:        statement,
+    fuel:        1000,
+    noting:      context,
   ) except error { return None }
   mut variables: usize = 0
   mut domains: []Term = []
@@ -1013,8 +1013,8 @@ pub fn hypothesis_instance(
         ) except error { return None }
         premise := match weak_head(
           environment: library.environment,
-          term: partial_type,
-          fuel: DEFAULT_FUEL,
+          term:        partial_type,
+          fuel:        DEFAULT_FUEL,
         ) {
           Ok(Pi { domain, .. }) => domain,
           _ => {
@@ -1023,8 +1023,8 @@ pub fn hypothesis_instance(
         }
         normal := normalize(
           environment: library.environment,
-          term: premise,
-          fuel: 1000,
+          term:        premise,
+          fuel:        1000,
         ) except error { return None }
         mut found: Term? = None
         for fact in known {
@@ -1109,15 +1109,15 @@ pub fn simplified(
   wanted := Wanted { heads, patterns: general, closed }
   mut statement := normalize_noting(
     environment,
-    term: goal.statement,
-    fuel: 1000,
+    term:   goal.statement,
+    fuel:   1000,
     noting: goal.context,
   ) except error { return refused_goal(library, step: "simplify", goal, error) }
   level := sort_of(
     environment,
     context: goal.context,
-    term: goal.statement,
-    fuel: DEFAULT_FUEL,
+    term:    goal.statement,
+    fuel:    DEFAULT_FUEL,
   ) except error { return refused_goal(library, step: "simplify", goal, error) }
   mut hypotheses: [](Term, Term) = []
   mut hypotheses_read := false
@@ -1201,8 +1201,8 @@ pub fn rewrite_with(
   found_statement := infer(
     environment,
     context: goal.context,
-    term: equation,
-    fuel: DEFAULT_FUEL,
+    term:    equation,
+    fuel:    DEFAULT_FUEL,
   ) except error { return refused_goal(library, step: "simplify", goal, error) }
   normal := normalize(environment, term: found_statement, fuel: 1000) except error {
     return refused_goal(library, step: "simplify", goal, error)
@@ -1216,8 +1216,8 @@ pub fn rewrite_with(
       if sort_of(
         environment,
         context: goal.context + [sides.0],
-        term: body,
-        fuel: DEFAULT_FUEL,
+        term:    body,
+        fuel:    DEFAULT_FUEL,
       ) is Err {
         return Ok(None)
       }
@@ -1255,16 +1255,16 @@ pub fn rewritten(rewrites: []Rewrite, proof, symmetric: Term) -> Term {
       domain: rewrite.carrier,
       body: Lambda {
         domain: equal(
-          level: 0,
+          level:   0,
           carrier: lift(term: rewrite.carrier, amount: 1, cutoff: 0),
-          left: lift(term: rewrite.right, amount: 1, cutoff: 0),
-          right: Variable(0),
+          left:    lift(term: rewrite.right, amount: 1, cutoff: 0),
+          right:   Variable(0),
         ),
         body: lift(term: rewrite.abstracted, amount: 1, cutoff: 0),
       },
     }
     proof_ = apply(
-      function: EqualRecursor { level: 0, motive_level: rewrite.level },
+      function:  EqualRecursor { level: 0, motive_level: rewrite.level },
       arguments: [
         rewrite.carrier,
         rewrite.right,
@@ -1272,7 +1272,7 @@ pub fn rewritten(rewrites: []Rewrite, proof, symmetric: Term) -> Term {
         proof_,
         rewrite.left,
         apply(
-          function: symmetric,
+          function:  symmetric,
           arguments: [rewrite.carrier, rewrite.left, rewrite.right, rewrite.equation],
         ),
       ],

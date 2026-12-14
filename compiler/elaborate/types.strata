@@ -61,9 +61,9 @@ use elaborate.value_arguments.{left_out, is_left_out}
 /// through `logged` while a mark is open, so `undo` can take it back.
 pub type Solver = {
   pub bindings: []Type?,
-  pub integer: []Bool,
-  pub decimal: []Bool,
-  pub cyclic: Bool,
+  pub integer:  []Bool,
+  pub decimal:  []Bool,
+  pub cyclic:   Bool,
   /// The old value of each change made since the oldest open mark.
   log: []SolverChange,
   /// The marks not yet undone or committed.
@@ -428,7 +428,7 @@ pub fn fits(mut solver: Solver, world: World, core: CoreKeys, actual, expected: 
               world,
               core,
               key,
-              given: arguments,
+              given:  arguments,
               wanted: wanted_arguments,
             )
           },
@@ -616,7 +616,7 @@ pub fn unify(mut solver: Solver, world: World, core: CoreKeys, left, right: Type
             mut solver,
             world,
             core,
-            left: padded(core, items: arguments, length: other_arguments.len()),
+            left:  padded(core, items: arguments, length: other_arguments.len()),
             right: padded(core, items: other_arguments, length: arguments.len()),
           )
         }
@@ -639,7 +639,7 @@ pub fn unify(mut solver: Solver, world: World, core: CoreKeys, left, right: Type
         mut solver,
         world,
         core,
-        left: elements,
+        left:  elements,
         right: other_elements,
       ),
       _ => false,
@@ -719,7 +719,7 @@ pub fn instance_allowed(
             },
             DeriveBound { contract_: derived_contract } => if !derives(
               world,
-              declared: argument_head,
+              declared:     argument_head,
               contract_key: derived_contract,
             ) {
               return false
@@ -830,7 +830,7 @@ fn fits_plain(mut solver: Solver, world: World, core: CoreKeys, given, wanted: T
             world,
             core,
             key,
-            given: arguments,
+            given:  arguments,
             wanted: wanted_arguments,
           )
         }
@@ -951,7 +951,7 @@ pub fn implements(
           mut solver,
           world,
           core,
-          left: given,
+          left:  given,
           right: substitute(declared: implementation.target, arguments: instantiation),
         )
           && same_arguments(
@@ -966,7 +966,7 @@ pub fn implements(
             solver,
             world,
             core,
-            bounds: implementation.bounds,
+            bounds:    implementation.bounds,
             arguments: instantiation,
           ) {
           commit(mut solver, at)
@@ -984,22 +984,22 @@ pub fn implements(
           mut solver,
           world,
           core,
-          left: as_sum(world, declared: given),
+          left:  as_sum(world, declared: given),
           right: substitute(declared: implementation.target, arguments: wide_instantiation),
         )
           && same_arguments(
             mut solver,
             world,
             core,
-            given: implementation.arguments,
+            given:         implementation.arguments,
             instantiation: wide_instantiation,
-            wanted: wanted_arguments,
+            wanted:        wanted_arguments,
           )
           && instance_allowed(
             solver,
             world,
             core,
-            bounds: implementation.bounds,
+            bounds:    implementation.bounds,
             arguments: wide_instantiation,
           ) {
           commit(mut solver, at)
@@ -1034,7 +1034,7 @@ fn same_arguments(
         mut solver,
         world,
         core,
-        left: substitute(declared: argument, arguments: instantiation),
+        left:  substitute(declared: argument, arguments: instantiation),
         right: other,
       ) {
         return false
@@ -1135,7 +1135,7 @@ law variance_safe(solver: Solver, world: World, core: CoreKeys, generic: Id, low
     solver,
     world,
     core,
-    actual: TypeNamed { key: generic, arguments: [low] },
+    actual:   TypeNamed { key: generic, arguments: [low] },
     expected: TypeNamed { key: generic, arguments: [high] },
   )
 

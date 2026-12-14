@@ -80,7 +80,7 @@ use backend.mir.{
 law counted_balances(program: Program, routine: Routine)
   requires program.functions.contains(routine)
   holds counts_balance(
-    owning: owning_routines(counted_program(program)),
+    owning:  owning_routines(counted_program(program)),
     keeping: kept_parameters(program),
     routine: counted(results: result_kinds(program), keeping: kept_parameters(program), routine),
   )
@@ -111,7 +111,7 @@ law counting_keeps_the_work(program: Program, routine: Routine)
     before: without_copies(
       facts: complete_kinds(
         results: result_kinds(program),
-        kept: kept_parameters(program).get(routine.name) or { Set {} },
+        kept:    kept_parameters(program).get(routine.name) or { Set {} },
         routine,
       ),
       routine,
@@ -131,7 +131,7 @@ law dups_only_kept_holders(program: Program, routine: Routine)
   requires program.functions.contains(routine)
   holds passes_nothing_along(
     finished_routine(
-      parts: program.aggregate_parts,
+      parts:   program.aggregate_parts,
       routine: counted(results: result_kinds(program), keeping: kept_parameters(program), routine),
     ),
   )
@@ -147,7 +147,7 @@ law counts_only_blocks(program: Program, routine: Routine)
 law owned_never_counted(program: Program, routine: Routine)
   requires program.functions.contains(routine)
   holds holds_no_owned_twice(
-    owned: program.owned_releases,
+    owned:   program.owned_releases,
     routine: counted(results: result_kinds(program), keeping: kept_parameters(program), routine),
   )
 
@@ -155,11 +155,11 @@ law owned_never_counted(program: Program, routine: Routine)
 law owned_freed_once(program: Program, routine: Routine)
   requires program.functions.contains(routine)
   holds holds_no_owned_twice(
-    owned: program.owned_releases,
+    owned:   program.owned_releases,
     routine: counted(results: result_kinds(program), keeping: kept_parameters(program), routine),
   )
     && counts_balance(
-      owning: owning_routines(counted_program(program)),
+      owning:  owning_routines(counted_program(program)),
       keeping: kept_parameters(program),
       routine: counted(results: result_kinds(program), keeping: kept_parameters(program), routine),
     )
@@ -436,7 +436,7 @@ pub fn counted_program(
   finishes: Bool = false,
 ) -> Program {
   shared_across(
-    shared: _program,
+    shared:  _program,
     context: CountingContext {
       results: with_library_results(results: result_kinds(_program), library),
       library,
@@ -448,8 +448,8 @@ pub fn counted_program(
 
 /// What counting a program takes besides the program: the result kinds of the routines it calls, those of a library it calls, and whether each routine is finished too.
 type CountingContext = {
-  results: Dict[String, Kind],
-  library: Dict[String, LibraryRoutine],
+  results:  Dict[String, Kind],
+  library:  Dict[String, LibraryRoutine],
   finishes: Bool,
 }
 
@@ -465,10 +465,14 @@ law counted_program_finishes_each(program: Program, routine: Routine)
   requires program.functions.contains(routine)
   holds counted_program(program, finishes: true).functions.contains(
     finished_routine(
-      parts: program.aggregate_parts,
+      parts:   program.aggregate_parts,
       routine: routine_typed_after_counting(
-        parts: program.aggregate_parts,
-        routine: counted(results: result_kinds(program), keeping: kept_parameters(program), routine),
+        parts:   program.aggregate_parts,
+        routine: counted(
+          results: result_kinds(program),
+          keeping: kept_parameters(program),
+          routine,
+        ),
       ),
     ),
   )
@@ -512,16 +516,16 @@ fn counted_with(_program: Program, context: CountingContext) -> Program {
 
 /// What counting a routine takes from the whole program: its routines' result kinds, and the parameters each keeps.
 type Counting = {
-  results: Dict[String, Kind],
-  keeping: Dict[String, Set[ValueIndex]],
-  parts: Dict[String, []CountedWord],
+  results:  Dict[String, Kind],
+  keeping:  Dict[String, Set[ValueIndex]],
+  parts:    Dict[String, []CountedWord],
   finishes: Bool,
 }
 
 /// The program's routine `function`, at `position`, counted and typed after counting (`typed_after_counting`); with `counting.finishes`, finished too (`finished_routine`).
 fn counted_at(counting: Counting, position: usize, function: Routine) -> Routine {
   typed := routine_typed_after_counting(
-    parts: counting.parts,
+    parts:   counting.parts,
     routine: counted(results: counting.results, keeping: counting.keeping, routine: function),
   )
   if counting.finishes {
@@ -536,7 +540,7 @@ law counted_program_counts_each(program: Program, routine: Routine)
   requires program.functions.contains(routine)
   holds counted_program(program).functions.contains(
     routine_typed_after_counting(
-      parts: program.aggregate_parts,
+      parts:   program.aggregate_parts,
       routine: counted(results: result_kinds(program), keeping: kept_parameters(program), routine),
     ),
   )
@@ -571,8 +575,8 @@ fn always_borrowing(_program: Program) -> Set[String] {
 /// What a routine does with its parameters, whatever its callees keep, found in one walk of its blocks: the parameters it can never keep (one read outside the first block, or written to a slot not only lent it), those each block gives to a place, and the parameters each call argument is, which a block gives when the callee keeps that argument. `facts` and `direct` are the routine's with every parameter borrowed. The values that are a parameter are the reads of the slots it is written to, seen as any type.
 type HandOffs = {
   refused: IndexSet[ValueIndex],
-  given: []IndexSet[ValueIndex],
-  calls: []Handing,
+  given:   []IndexSet[ValueIndex],
+  calls:   []Handing,
   /// How each block ends (`block_ends`).
   ends: []BlockEnd = [],
 }
@@ -921,10 +925,10 @@ type Preparing = { results: Dict[String, Kind], borrowing: Set[String] }
 
 /// What finding the kept parameters needs of one routine: the routine without copies, its hand-offs, the parameters of callees it passes a value of no known kind (`unknown_arguments`), and its counted parameters that it does not refuse to keep.
 type Prepared = {
-  direct: Routine,
+  direct:    Routine,
   hand_offs: HandOffs,
-  unknown: Dict[String, Set[ValueIndex]],
-  held: []ValueIndex,
+  unknown:   Dict[String, Set[ValueIndex]],
+  held:      []ValueIndex,
 }
 
 /// `Prepared` for `routine`, at `position` in the program.
@@ -954,12 +958,12 @@ fn prepared(preparing: Preparing, position: usize, routine: Routine) -> Prepared
 
 /// What the pass knows of a routine before it rewrites it: each counted value's and slot's kind, the values that are never a block's address, the slots only lent a parameter, the slots whose address is taken, and the parameters the routine keeps.
 type Facts = {
-  kept: Set[ValueIndex],
+  kept:    Set[ValueIndex],
   results: Dict[String, Kind],
-  values: KindTable[ValueIndex],
-  slots: KindTable[SlotIndex],
-  lent: IndexSet[SlotIndex],
-  pinned: IndexSet[SlotIndex],
+  values:  KindTable[ValueIndex],
+  slots:   KindTable[SlotIndex],
+  lent:    IndexSet[SlotIndex],
+  pinned:  IndexSet[SlotIndex],
 }
 
 /// The kind of each value or slot of a routine, by its index: `Plain` where it has no counted kind; `counted` says which are counted, read with no kind taken out.
@@ -1654,23 +1658,23 @@ type Waiting = { value: ValueIndex, block: ValueIndex, offset: usize }
 
 /// A routine's blocks being rewritten, one at a time (`block` counts them from 1): the current block's instructions so far, the next value's index, the kinds of the values the pass made, the values the block holds and has not given away, those it gave away, and the drops it owes at its end. `part_blocks` and `part_offsets` say where each value read out of a held block was read; `waiting` lists the holders owed, `carried` and `slot_carried` the values and slots that go on one of them, by its index, and `settled` those already given. Each table is the routine's, reused for each block: an index is set in the current block when its stamp (`held`, `given`, `parts`, `carried_stamps`, `slot_carried_stamps`, `settled`) is `block`. The lists are the record's own fields, so that each is changed in place.
 type Rewrite = {
-  block: usize,
-  instructions: []Instruction,
-  values: usize,
-  made: Dict[ValueIndex, Kind],
-  holding: []ValueIndex,
-  held: []usize,
-  given: []usize,
-  drops: []Operation,
-  parts: []usize,
-  part_blocks: []usize,
-  part_offsets: []usize,
-  waiting: []Waiting,
-  carried_stamps: []usize,
-  carried: []usize,
+  block:               usize,
+  instructions:        []Instruction,
+  values:              usize,
+  made:                Dict[ValueIndex, Kind],
+  holding:             []ValueIndex,
+  held:                []usize,
+  given:               []usize,
+  drops:               []Operation,
+  parts:               []usize,
+  part_blocks:         []usize,
+  part_offsets:        []usize,
+  waiting:             []Waiting,
+  carried_stamps:      []usize,
+  carried:             []usize,
   slot_carried_stamps: []usize,
-  slot_carried: []usize,
-  settled: []usize,
+  slot_carried:        []usize,
+  settled:             []usize,
 }
 
 /// The tables for rewriting a routine of `values` values and `slots` slots, starting at value `values`.
@@ -2091,7 +2095,7 @@ fn counted_block(
                   facts,
                   mut r,
                   value: argument,
-                  sole: uses.number(argument, otherwise: 0) == 1,
+                  sole:  uses.number(argument, otherwise: 0) == 1,
                 )
               }
               at += 1
@@ -2341,25 +2345,25 @@ fn sample_instruction(defines: ValueIndex, operation: Operation) -> Instruction 
 /// Sample routines the laws are run on: a result kept in a slot and returned; a parameter kept, stored in a block and returned; a slot written on one path of two and read after both; a loop that writes a slot again each time round.
 fn sample_program() -> Program {
   make := sample_routine(
-    name: "make",
+    name:       "make",
     parameters: 0,
-    values: 1,
-    slots: 0,
-    blocks: [
+    values:     1,
+    slots:      0,
+    blocks:     [
       BasicBlock {
         instructions: [sample_instruction(defines: 0, operation: IntegerConstant(0))],
         end: ReturnValue(ValueIndex(0)),
       },
     ],
     counted_values: [],
-    gives: true,
+    gives:          true,
   )
   kept := sample_routine(
-    name: "kept",
+    name:       "kept",
     parameters: 0,
-    values: 2,
-    slots: 1,
-    blocks: [
+    values:     2,
+    slots:      1,
+    blocks:     [
       BasicBlock {
         instructions: [
           sample_instruction(defines: 0, operation: CallNamed { function: "make", arguments: [] }),
@@ -2370,14 +2374,14 @@ fn sample_program() -> Program {
       BasicBlock { instructions: [], end: Unreachable },
     ],
     counted_values: [],
-    gives: true,
+    gives:          true,
   )
   stored := sample_routine(
-    name: "stored",
+    name:       "stored",
     parameters: 2,
-    values: 7,
-    slots: 1,
-    blocks: [
+    values:     7,
+    slots:      1,
+    blocks:     [
       BasicBlock {
         instructions: [
           sample_instruction(defines: 2, operation: WriteSlot { slot: 0, value: 0 }),
@@ -2390,7 +2394,7 @@ fn sample_program() -> Program {
       },
     ],
     counted_values: [0],
-    gives: true,
+    gives:          true,
   )
   mut branch_blocks: []BasicBlock = []
   mut branch_blocks.push(
@@ -2426,13 +2430,13 @@ fn sample_program() -> Program {
     },
   )
   branches := sample_routine(
-    name: "branches",
-    parameters: 1,
-    values: 8,
-    slots: 1,
-    blocks: branch_blocks,
+    name:           "branches",
+    parameters:     1,
+    values:         8,
+    slots:          1,
+    blocks:         branch_blocks,
     counted_values: [5],
-    gives: false,
+    gives:          false,
   )
   Program {
     functions: [make, kept, stored, branches],
@@ -2471,11 +2475,11 @@ test the_balance_refuses_a_leak_and_a_drop_of_a_parameter {
   program := sample_program()
   owning := owning_routines(program)
   leak := sample_routine(
-    name: "leak",
+    name:       "leak",
     parameters: 0,
-    values: 2,
-    slots: 0,
-    blocks: [
+    values:     2,
+    slots:      0,
+    blocks:     [
       BasicBlock {
         instructions: [
           sample_instruction(defines: 0, operation: CallNamed { function: "make", arguments: [] }),
@@ -2485,15 +2489,15 @@ test the_balance_refuses_a_leak_and_a_drop_of_a_parameter {
       },
     ],
     counted_values: [0],
-    gives: false,
+    gives:          false,
   )
   assert !counts_balance(owning, keeping: Dict {}, routine: leak)
   taken := sample_routine(
-    name: "taken",
+    name:       "taken",
     parameters: 1,
-    values: 3,
-    slots: 0,
-    blocks: [
+    values:     3,
+    slots:      0,
+    blocks:     [
       BasicBlock {
         instructions: [
           sample_instruction(defines: 1, operation: IntegerConstant(0)),
@@ -2507,7 +2511,7 @@ test the_balance_refuses_a_leak_and_a_drop_of_a_parameter {
       },
     ],
     counted_values: [0],
-    gives: false,
+    gives:          false,
   )
   assert !counts_balance(owning, keeping: Dict {}, routine: taken)
   assert !drops_no_parameter(taken)
@@ -2522,9 +2526,9 @@ type Holders = { values: Set[ValueIndex], slots: Set[SlotIndex] }
 /// What `passed_along` looks up in a routine: how many block ends jump to each block, the pairs already taken out (by `place_key`), and, filled as asked, the blocks reached from each block (`reached_from`), and the writes of each slot (`slot_writes`).
 type PairIndex = {
   predecessors: []usize,
-  removed: Set[usize],
-  reached: Dict[usize, []Bool],
-  writes: ([]usize)?,
+  removed:      Set[usize],
+  reached:      Dict[usize, []Bool],
+  writes:       ([]usize)?,
 }
 
 /// What `slot_drops` looks up, gathered once for every `Dup` left to it: the places naming each slot one of them asks about, and those reading each value of their holders or taken out of those slots.

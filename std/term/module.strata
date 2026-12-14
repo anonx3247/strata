@@ -144,8 +144,8 @@ impl Terminal for SystemTerminal {
     mut sent: s64 = 0
     while sent < length {
       count: s64 = posix.write(
-        fd: 1,
-        buf: value_of(runtime_text_address(word_of(_text)) + sent),
+        fd:    1,
+        buf:   value_of(runtime_text_address(word_of(_text)) + sent),
         nbyte: match u64(length - sent) {
           Ok(size) => size,
           Err(_) => 0,

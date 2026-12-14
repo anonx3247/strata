@@ -81,8 +81,8 @@ pub fn pool() -> Pool {
   heap := heap_start(near: running, outer: running)
   _ := runtime_store(
     address: heap,
-    offset: HEAP_DEPTH,
-    value: runtime_load(address: running, offset: HEAP_DEPTH),
+    offset:  HEAP_DEPTH,
+    value:   runtime_load(address: running, offset: HEAP_DEPTH),
   )
   _ := runtime_store(address: heap, offset: HEAP_COUNTING, value: COUNTED_PLAIN)
   pool_linked(task_heap: runtime_load(address: running, offset: HEAP_FAMILY), pool: heap)
@@ -221,8 +221,8 @@ pub fn arena_taken(value, copy, release: s64) -> s64 {
   if count > 1 || release == 0 {
     _ := runtime_store(
       address: value - 8,
-      offset: 0,
-      value: runtime_load(address: value - 8, offset: 0) - ONE_HOLDER,
+      offset:  0,
+      value:   runtime_load(address: value - 8, offset: 0) - ONE_HOLDER,
     )
   } else {
     _ := jit_called_address(address: release, first: value, second: 0)
@@ -251,8 +251,8 @@ pub fn arena_left(scratch: Arena, value, copy, before, held: s64) -> s64 {
     place := runtime_allocate(3)
     _ := runtime_store(
       address: place,
-      offset: 0,
-      value: runtime_load(address: arena_heap, offset: HEAP_OUTER),
+      offset:  0,
+      value:   runtime_load(address: arena_heap, offset: HEAP_OUTER),
     )
     _ := runtime_store(address: place, offset: 1, value: arena_heap)
     _ := runtime_store(address: place, offset: 2, value: ARENA_LEAVE)
@@ -261,8 +261,8 @@ pub fn arena_left(scratch: Arena, value, copy, before, held: s64) -> s64 {
     if held != 0 && left == value {
       _ := runtime_store(
         address: value - 8,
-        offset: 0,
-        value: runtime_load(address: value - 8, offset: 0) - ONE_HOLDER,
+        offset:  0,
+        value:   runtime_load(address: value - 8, offset: 0) - ONE_HOLDER,
       )
     }
   }

@@ -20,8 +20,8 @@ pub fn allows(world: World, core: CoreKeys, declared: Type, value: Int) -> Bool 
           world,
           core,
           expression: predicate,
-          it_value: value,
-          bindings: [],
+          it_value:   value,
+          bindings:   [],
         )
           != Some(0),
         _ => true,
@@ -57,7 +57,7 @@ pub fn computed(
   computed_by(
     expression,
     it_value,
-    value_of: binder -> bound_value(bindings, binder),
+    value_of:   binder -> bound_value(bindings, binder),
     atom_value: key -> if key == core.true_atom {
       Some(1)
     } else if key == core.false_atom {

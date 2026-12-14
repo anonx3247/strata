@@ -26,8 +26,8 @@ pub fn command(
     return report_problems(problems: messages, cap console)
   }
   _ := load_current(
-    folder: options.folder,
-    name: around.name,
+    folder:       options.folder,
+    name:         around.name,
     dependencies: around.packages,
     cap disk,
   ) except messages {
@@ -45,9 +45,9 @@ pub fn command(
       return report_problems(problems: messages, cap console)
     }
     taken := fix_constructors.fix(
-      functions: builders,
-      folder: options.folder,
-      name: around.name,
+      functions:    builders,
+      folder:       options.folder,
+      name:         around.name,
       dependencies: around.packages,
       cap disk,
     ) except problem {
@@ -57,8 +57,8 @@ pub fn command(
       console.print(one.text())
     }
     load_current(
-      folder: options.folder,
-      name: around.name,
+      folder:       options.folder,
+      name:         around.name,
       dependencies: around.packages,
       cap disk,
     ) except left { return report_problems(problems: left, cap console) }

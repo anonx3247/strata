@@ -18,7 +18,7 @@ pub fn picks(options: Options, cap terminal: Terminal, cap process: Process) -> 
 /// given up or fzf cannot run.
 pub fn picked_line(lines: []String, preview: String, cap process: Process) -> String? {
   finished := process.run(
-    program: "/bin/sh",
+    program:   "/bin/sh",
     arguments: [
       "-c",
       "fzf --ansi --delimiter '  ' --preview \"$0\" --preview-window right,60%,wrap",

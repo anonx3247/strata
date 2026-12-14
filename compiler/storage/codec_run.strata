@@ -22,10 +22,10 @@ pub fn path_text(path: ModulePath) -> String {
 
 /// What names each module and top-level definition of a run, for writing and for reading.
 pub type RunNames = {
-  pub module_paths: []String,
+  pub module_paths:   []String,
   pub module_numbers: Dict[String, u32],
-  pub key_names: Dict[u64, String],
-  pub named_keys: Dict[String, u64],
+  pub key_names:      Dict[u64, String],
+  pub named_keys:     Dict[String, u64],
   /// Every name of `key_names`, a name two definitions of a module share too: what a store entry lists.
   pub every_name: Dict[u64, String],
 }

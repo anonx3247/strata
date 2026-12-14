@@ -100,8 +100,8 @@ pub fn missed(
         world_,
         subject,
         constructor: RecordConstructor,
-        arity: (fields_of(world: world_, declared: subject) or []).len(),
-        shape: ShapeFields { fields },
+        arity:       (fields_of(world: world_, declared: subject) or []).len(),
+        shape:       ShapeFields { fields },
       ) or []
       missed_under(
         world_,
@@ -310,9 +310,9 @@ fn missed_under(
   match missed(
     world_,
     core,
-    rows: specialized(world_, subject, constructor, arity, rows),
+    rows:   specialized(world_, subject, constructor, arity, rows),
     vector: given + rest_vector,
-    types: declared + rest_types,
+    types:  declared + rest_types,
   ) {
     Some(found) => Some(
       [constructor_text(world_, constructor, parts: found.take(arity))] + found.drop(arity),

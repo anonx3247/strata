@@ -32,13 +32,13 @@ pub noalloc fn word_hash() -> WordHash {
 /// Takes one word into each lane.
 pub noalloc fn take(mut _hash: WordHash, word: u64) {
   _hash.first = turned(
-    word: _hash.first.wrapping_add(word.wrapping_mul(PRIME_2)),
-    left: 31,
+    word:  _hash.first.wrapping_add(word.wrapping_mul(PRIME_2)),
+    left:  31,
     right: 33,
   ).wrapping_mul(PRIME_1)
   _hash.second = turned(
-    word: _hash.second ^ word.wrapping_mul(PRIME_4),
-    left: 27,
+    word:  _hash.second ^ word.wrapping_mul(PRIME_4),
+    left:  27,
     right: 37,
   ).wrapping_mul(PRIME_3)
   _hash.count = _hash.count.wrapping_add(1)

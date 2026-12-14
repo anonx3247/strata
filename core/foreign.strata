@@ -42,7 +42,7 @@ pub fn c_string_argument(_text: CString) -> String
   count := runtime_text_length(word_of(_text))
   made := runtime_text_new(count + 1)
   _ := runtime_copy_bytes(
-    to: runtime_text_address(made),
+    to:   runtime_text_address(made),
     from: runtime_text_address(word_of(_text)),
     count,
   )

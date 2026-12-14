@@ -59,13 +59,13 @@ use syntax.lex.is_word_byte
 /// process, and how many programs it has written.
 type Session = {
   definitions: []String,
-  folder: String,
-  strata: String,
-  core: String,
-  std: String,
-  runtime: String,
-  live: Live?,
-  programs: Int = 0,
+  folder:      String,
+  strata:      String,
+  core:        String,
+  std:         String,
+  runtime:     String,
+  live:        Live?,
+  programs:    Int = 0,
 }
 
 /// Core and std loaded once, with their modules' numbers, and the JIT the
@@ -155,9 +155,9 @@ fn started_live(
   ) except { return None }
   left_out := proven_checks(packages: dependencies.packages, files: dependencies.files, cap disk)
   program := live_program(
-    packages: dependencies.packages,
+    packages:     dependencies.packages,
     runtime_path: runtime,
-    output: folder + "/program",
+    output:       folder + "/program",
     left_out,
     cap disk,
     cap process,
@@ -169,10 +169,10 @@ fn started_live(
 /// with their first lines.
 fn names_of(options: Options, cap disk: Files, cap process: Process) -> []Completion {
   lines := found_lines(
-    options: Options { ...options, folder: core_folder_of(options, cap process) },
-    wanted: "",
+    options:  Options { ...options, folder: core_folder_of(options, cap process) },
+    wanted:   "",
     own_only: false,
-    paint: Paint { on: false },
+    paint:    Paint { on: false },
     cap disk,
     cap process,
   ) except { return [] }
@@ -369,7 +369,7 @@ fn ran(
     None => ["check", session.folder],
   }
   done := process.run(
-    program: session.strata,
+    program:   session.strata,
     arguments: arguments
       + ["--core", session.core, "--std", session.std, "--runtime", session.runtime],
     input: "",
@@ -406,7 +406,8 @@ fn ran_live(
     Err(problems) => return (false, report_lines(problems)),
   }
   numbering := numbered_modules(
-    paths: live.dependencies.modules.paths.drop(1) + [numbered_path(package: name, path: ["main"])],
+    paths: live.dependencies.modules.paths.drop(1)
+      + [numbered_path(package: name, path: ["main"])],
     main_package: name,
   )
   current := match load_read(parsed, dependencies: live.dependencies.direct, numbering: numbering) {
@@ -420,9 +421,9 @@ fn ran_live(
     return (true, [])
   }
   match live_run(
-    session: live.program,
+    session:  live.program,
     packages: live.dependencies.packages + [current.loaded.package],
-    entry: f"strata_repl_entry_{session.programs}",
+    entry:    f"strata_repl_entry_{session.programs}",
   ) {
     Ok(0) => (true, []),
     Ok(code) => (false, [f"the program stopped with code {code}"]),

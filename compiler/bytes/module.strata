@@ -293,7 +293,7 @@ pub law bool_round_trip(before: []u8, value: Bool, after: []u8)
 pub law fixed_written_holds(before: []u8, value: u64, width: usize, after: []u8)
   holds holds_fixed(
     bytes: before + fixed_bytes(value, width) + after,
-    at: before.len(),
+    at:    before.len(),
     value,
     width,
   )
@@ -578,7 +578,7 @@ test a_uint_is_refused_out_of_its_shortest_form_or_past_64_bits {
   assert read_unsigned(bytes: [255, 255, 255, 255, 255, 255, 255, 255, 255, 2], at: 0) is Err(_)
   assert read_unsigned(
     bytes: [255, 255, 255, 255, 255, 255, 255, 255, 255, 129, 0],
-    at: 0,
+    at:    0,
   ) is Err(_)
 }
 

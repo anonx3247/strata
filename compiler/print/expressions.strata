@@ -102,6 +102,7 @@ use syntax.tree.{
 }
 use syntax.walk.{ParameterNode, FieldNode, SelectArmNode, RaceArmNode, size}
 use print.layout.{
+  Column,
   Document,
   Words,
   Sequence,
@@ -215,18 +216,18 @@ use elaborate.value_arguments.is_value_type
 /// Where an expression stands, for what its place changes in how it is
 /// written.
 pub type Place = {
-  pub head: Bool, // between a keyword and its block: a `{` would start the block
-  pub in_type: Bool, // a place that holds a type
-  pub refined: Bool, // inside a refinement's predicate: `it` is the value refined
-  pub chained: Bool, // a pipe may be written here
-  pub proof: Bool, // inside a proof
+  pub head:     Bool, // between a keyword and its block: a `{` would start the block
+  pub in_type:  Bool, // a place that holds a type
+  pub refined:  Bool, // inside a refinement's predicate: `it` is the value refined
+  pub chained:  Bool, // a pipe may be written here
+  pub proof:    Bool, // inside a proof
   pub argument: Bool, // an argument of a call: a lambda's parameter types come from the callee
   // no `(e: T)` is written around the expression itself, under the setting
   // that writes every type: a pattern's literal, a constant's value
   pub untyped: Bool,
   // an argument whose parameter's type names a type parameter of the callee
   // that nothing else settles: the place expects no type
-  pub unsettled: Bool,
+  pub unsettled:        Bool,
   pub typed_parameters: Bool = false, // a lambda here writes its parameters' types: they settle a type parameter of the callee that nothing else does
   // the type the place expects, when it is known and closed: a constructor
   // inference puts back there is left out
@@ -263,7 +264,7 @@ law looser_operand_is_parenthesized(site: Site, part: Placed, place: Place, limi
       written_form(
         site,
         part,
-        place: inside(place),
+        place:   inside(place),
         reading: read(site, part, chained: place.chained),
       ),
     )
@@ -281,7 +282,7 @@ pub fn operand(site: Site, part: Placed, place: Place, limit: Int) -> Document
         written_form(
           site,
           part,
-          place: inside(place),
+          place:   inside(place),
           reading: read(site, part, chained: place.chained),
         ),
       )
@@ -304,7 +305,7 @@ pub fn operand(site: Site, part: Placed, place: Place, limit: Int) -> Document
     ) {
       return operand(
         site,
-        part: placed(written: value, start: part.start),
+        part:  placed(written: value, start: part.start),
         place: Place { ...place, expected: None },
         limit,
       )
@@ -342,7 +343,7 @@ fn written_form(site: Site, part: Placed, place: Place, reading: Reading) -> Doc
         Words(symbol),
         operand(
           site,
-          part: value,
+          part:  value,
           place: Place { ...of_operand(place), untyped: is_literal(value.written) },
           limit: 4,
         ),
@@ -365,7 +366,7 @@ fn written_form(site: Site, part: Placed, place: Place, reading: Reading) -> Doc
         postfix_base(site, part: base, place),
         listed(
           opening: "[",
-          items: [expression(site, part: key, place: inside(place)) for key in keys],
+          items:   [expression(site, part: key, place: inside(place)) for key in keys],
           closing: "]",
         ),
       ],
@@ -422,7 +423,7 @@ fn written_form(site: Site, part: Placed, place: Place, reading: Reading) -> Doc
             mut parts.push(
               block_form(
                 site,
-                part: body,
+                part:  body,
                 place: expecting(place: inside(place), expected: place.expected),
                 lined: false,
               ),
@@ -432,15 +433,15 @@ fn written_form(site: Site, part: Placed, place: Place, reading: Reading) -> Doc
             Some(tight) => mut parts.push(
               written_form(
                 site,
-                part: tight,
-                place: of_operand(place),
+                part:    tight,
+                place:   of_operand(place),
                 reading: read(site, part: tight, chained: false),
               ),
             ),
             None => mut parts.push(
               block_form(
                 site,
-                part: body,
+                part:  body,
                 place: expecting(place: inside(place), expected: place.expected),
                 lined: false,
               ),
@@ -468,7 +469,7 @@ fn written_form(site: Site, part: Placed, place: Place, reading: Reading) -> Doc
         Words("Dict "),
         spaced_listed(
           opening: "{",
-          items: [entry_form(site, entry, place) for entry in entries],
+          items:   [entry_form(site, entry, place) for entry in entries],
           closing: "}",
         ),
       ],
@@ -478,7 +479,7 @@ fn written_form(site: Site, part: Placed, place: Place, reading: Reading) -> Doc
         Words("Set "),
         spaced_listed(
           opening: "{",
-          items: [expression(site, part: element, place: inside(place)) for element in elements],
+          items:   [expression(site, part: element, place: inside(place)) for element in elements],
           closing: "}",
         ),
       ],
@@ -504,7 +505,7 @@ fn written_form(site: Site, part: Placed, place: Place, reading: Reading) -> Doc
         mut parts.push(
           operand(
             site,
-            part: clause.iterable,
+            part:  clause.iterable,
             place: Place { ...inside(place), chained: false },
             limit: 17,
           ),
@@ -584,9 +585,9 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
               Words(name),
               listed(
                 opening: "(",
-                items: [expression(
+                items:   [expression(
                   site,
-                  part: element,
+                  part:  element,
                   place: inside(place),
                 ) for element in placed_in_order(items: elements, start: part.start)],
                 closing: ")",
@@ -603,10 +604,10 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
             Words(name),
             listed(
               opening: "(",
-              items: [
+              items:   [
                 operand(
                   site,
-                  part: content,
+                  part:  content,
                   place: Place { ...inside(place), chained: false, argument: true },
                   limit: 18,
                 ),
@@ -635,7 +636,7 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
     MemberConstruct { member, payload } => {
       written_member := expression(
         site,
-        part: placed(written: member, start: part.start),
+        part:  placed(written: member, start: part.start),
         place: inside(place),
       )
       match payload {
@@ -644,10 +645,10 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
             written_member,
             listed(
               opening: "(",
-              items: [
+              items:   [
                 expression(
                   site,
-                  part: placed(written: given, start: part.start + expression_size(member)),
+                  part:  placed(written: given, start: part.start + expression_size(member)),
                   place: Place { ...inside(place), argument: true },
                 ),
               ],
@@ -660,7 +661,7 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
     },
     Tuple { elements } => listed(
       opening: "(",
-      items: [expression(site, part: element, place: inside(place)) for element in placed_in_order(
+      items:   [expression(site, part: element, place: inside(place)) for element in placed_in_order(
         items: elements,
         start: part.start,
       )],
@@ -668,11 +669,11 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
     ),
     ListLiteral { elements } => listed(
       opening: "[",
-      items: [expression(
+      items:   [expression(
         site,
-        part: element,
+        part:  element,
         place: expecting(
-          place: inside(place),
+          place:    inside(place),
           expected: element_type(site, expected: place.expected),
         ),
       ) for element in placed_in_order(items: elements, start: part.start)],
@@ -718,7 +719,7 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
         Words("match "),
         operand(
           site,
-          part: placed(written: subject, start: part.start),
+          part:  placed(written: subject, start: part.start),
           place: before_block(of_operand(place)),
           limit: 17,
         ),
@@ -751,7 +752,7 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
           Words("return "),
           operand(
             site,
-            part: placed(written: value, start: part.start),
+            part:  placed(written: value, start: part.start),
             place: Place { ...place, chained: true, argument: false, expected: site.returns },
             limit: 18,
           ),
@@ -772,40 +773,40 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
       site,
       place,
       symbol: "&&",
-      level: 14,
-      left: placed(written: left, start: part.start),
-      right: placed(written: right, start: part.start + expression_size(left)),
+      level:  14,
+      left:   placed(written: left, start: part.start),
+      right:  placed(written: right, start: part.start + expression_size(left)),
     ),
     Or { left, right } => infix_form(
       site,
       place,
       symbol: "||",
-      level: 15,
-      left: placed(written: left, start: part.start),
-      right: placed(written: right, start: part.start + expression_size(left)),
+      level:  15,
+      left:   placed(written: left, start: part.start),
+      right:  placed(written: right, start: part.start + expression_size(left)),
     ),
     Implies { left, right } => infix_form(
       site,
       place,
       symbol: "==>",
-      level: 16,
-      left: placed(written: left, start: part.start),
-      right: placed(written: right, start: part.start + expression_size(left)),
+      level:  16,
+      left:   placed(written: left, start: part.start),
+      right:  placed(written: right, start: part.start + expression_size(left)),
     ),
     Iff { left, right } => infix_form(
       site,
       place,
       symbol: "<=>",
-      level: 17,
-      left: placed(written: left, start: part.start),
-      right: placed(written: right, start: part.start + expression_size(left)),
+      level:  17,
+      left:   placed(written: left, start: part.start),
+      right:  placed(written: right, start: part.start + expression_size(left)),
     ),
     Not { value } => Sequence(
       [
         Words("!"),
         operand(
           site,
-          part: placed(written: value, start: part.start),
+          part:  placed(written: value, start: part.start),
           place: of_operand(place),
           limit: 4,
         ),
@@ -815,7 +816,7 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
       [
         operand(
           site,
-          part: placed(written: subject, start: part.start),
+          part:  placed(written: subject, start: part.start),
           place: of_operand(place),
           limit: 12,
         ),
@@ -828,7 +829,7 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
         Words("scope "),
         block_form(
           site,
-          part: placed(written: body, start: part.start),
+          part:  placed(written: body, start: part.start),
           place: inside(place),
           lined: true,
         ),
@@ -878,7 +879,7 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
       mut parts.push(Words(" "))
       spawned_task := operand(
         site,
-        part: placed(written: task, start: next),
+        part:  placed(written: task, start: next),
         place: Place { ...place, argument: false, untyped: true, expected: None },
         limit: 18,
       )
@@ -890,7 +891,7 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
         Words("await "),
         operand(
           site,
-          part: placed(written: tasks, start: part.start),
+          part:  placed(written: tasks, start: part.start),
           place: of_operand(place),
           limit: 2,
         ),
@@ -903,7 +904,7 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
         mut line := [
           operand(
             site,
-            part: placed(written: arm.operation, start: next),
+            part:  placed(written: arm.operation, start: next),
             place: of_operand(inside(place)),
             limit: 17,
           ),
@@ -938,7 +939,7 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
         mut line.push(
           operand(
             site,
-            part: placed(written: arm.task, start: next),
+            part:  placed(written: arm.task, start: next),
             place: of_operand(inside(place)),
             limit: 17,
           ),
@@ -973,9 +974,9 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
             [
               listed(
                 opening: "(",
-                items: [input_name(
+                items:   [input_name(
                   site,
-                  part: input,
+                  part:  input,
                   place: inside(place),
                 ) for input in placed_in_order(
                   items: inputs,
@@ -991,7 +992,7 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
           site,
           part: placed(
             written: body,
-            start: part.start + expression_size(allocator) + expressions_size(written: inputs),
+            start:   part.start + expression_size(allocator) + expressions_size(written: inputs),
           ),
           place: inside(place),
           lined: true,
@@ -1013,9 +1014,9 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
               [
                 listed(
                   opening: "(",
-                  items: [input_name(
+                  items:   [input_name(
                     site,
-                    part: input,
+                    part:  input,
                     place: inside(place),
                   ) for input in placed_in_order(items: inputs, start: part.start)],
                   closing: ")",
@@ -1028,7 +1029,7 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
             site,
             part: placed(
               written: body,
-              start: part.start + expressions_size(written: inputs) + bound,
+              start:   part.start + expressions_size(written: inputs) + bound,
             ),
             place: inside(place),
             lined: true,
@@ -1041,7 +1042,7 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
         Words("move "),
         operand(
           site,
-          part: placed(written: value, start: part.start),
+          part:  placed(written: value, start: part.start),
           place: of_operand(place),
           limit: 4,
         ),
@@ -1054,7 +1055,7 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
         Words("mock "),
         type_operand(
           site,
-          part: placed(written: mocked, start: part.start),
+          part:  placed(written: mocked, start: part.start),
           place: of_type(place),
           limit: 0,
         ),
@@ -1065,7 +1066,7 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
         Words("old "),
         operand(
           site,
-          part: placed(written: value, start: part.start),
+          part:  placed(written: value, start: part.start),
           place: of_operand(place),
           limit: 2,
         ),
@@ -1138,7 +1139,7 @@ fn lambda_form(
             Words(mode_mark(item.parameter.mode) + name + ": "),
             type_document(
               site,
-              part: placed(written: item.parameter.type_, start: item.start),
+              part:  placed(written: item.parameter.type_, start: item.start),
               place: inside(place),
             ),
           ],
@@ -1160,8 +1161,8 @@ fn lambda_form(
       head,
       Words(" -> "),
       operand(
-        site: with_returns(site, returns: None),
-        part: placed(written: body, start: body_start),
+        site:  with_returns(site, returns: None),
+        part:  placed(written: body, start: body_start),
         place: Place { ...place, in_type: false, chained: true, argument: false, expected: None },
         limit: 18,
       ),
@@ -1294,9 +1295,9 @@ pub fn type_form(site: Site, part: Placed, place: Place, value: Bool) -> Documen
     },
     TupleType { elements } => listed(
       opening: "(",
-      items: [type_document(
+      items:   [type_document(
         site,
-        part: element,
+        part:  element,
         place: inside(place),
       ) for element in placed_in_order(items: elements, start: part.start)],
       closing: ")",
@@ -1315,7 +1316,7 @@ pub fn type_form(site: Site, part: Placed, place: Place, value: Bool) -> Documen
             Forced,
             member_form(
               site,
-              part: member,
+              part:  member,
               place: Place { ...place, head: false },
               shared,
               last: position == parts.len(),
@@ -1332,10 +1333,10 @@ pub fn type_form(site: Site, part: Placed, place: Place, value: Bool) -> Documen
                     Words("with "),
                     fields_form(
                       site,
-                      fields: fields_before(fields, count: shared),
-                      open: false,
-                      start: first.start,
-                      place: Place { ...place, head: false },
+                      fields:   fields_before(fields, count: shared),
+                      open:     false,
+                      start:    first.start,
+                      place:    Place { ...place, head: false },
                       declared: true,
                     ),
                   ]
@@ -1373,7 +1374,7 @@ pub fn type_form(site: Site, part: Placed, place: Place, value: Bool) -> Documen
         [
           listed(
             opening: "(",
-            items: [function_type_parameter(site, item, place) for item in listed_parameters],
+            items:   [function_type_parameter(site, item, place) for item in listed_parameters],
             closing: ")",
           ),
           Words(" -> "),
@@ -1394,8 +1395,14 @@ pub fn type_form(site: Site, part: Placed, place: Place, value: Bool) -> Documen
         Words(" where "),
         operand(
           site,
-          part: placed(written: predicate, start: part.start + expression_size(base)),
-          place: Place { ...place, in_type: false, refined: true, chained: false, argument: false },
+          part:  placed(written: predicate, start: part.start + expression_size(base)),
+          place: Place {
+            ...place,
+            in_type: false,
+            refined: true,
+            chained: false,
+            argument: false,
+          },
           limit: 17,
         ),
       ],
@@ -1444,7 +1451,7 @@ pub fn type_form(site: Site, part: Placed, place: Place, value: Bool) -> Documen
             type_operand(site, part: placed(written: generic, start: part.start), place, limit: 0),
             listed(
               opening: "[",
-              items: [type_argument(site, part: argument, place) for argument in listed_arguments],
+              items:   [type_argument(site, part: argument, place) for argument in listed_arguments],
               closing: "]",
             ),
           ],
@@ -1482,7 +1489,9 @@ pub fn fields_form(
     comments := comments_of(site, index)
     mut commented.push(match comments.get(0) {
       Some(only) => if comments.len() == 1 {
-        Sequence([line.written, Words(", " + marked_line(marker: "//", text: only))])
+        Sequence(
+          [line.written, Words(","), Column, Words(" " + marked_line(marker: "//", text: only))],
+        )
       } else {
         Sequence(comment_lines(comments) + [line.written, Words(",")])
       },
@@ -1524,7 +1533,9 @@ pub fn field_line(
     text = "pub "
   }
   parts += [
-    Words(text + name_of_id_or_key(site, field) + ": "),
+    Words(text + name_of_id_or_key(site, field) + ":"),
+    Column,
+    Words(" "),
     type_document(site, part: placed(written: field.type_, start), place: inside(place)),
   ]
   match field.default {
@@ -1533,7 +1544,7 @@ pub fn field_line(
         Words(" = "),
         expression(
           site,
-          part: placed(written: default, start: start + expression_size(field.type_)),
+          part:  placed(written: default, start: start + expression_size(field.type_)),
           place: inside(place),
         ),
       ]
@@ -1618,9 +1629,9 @@ fn member_form(site: Site, part: Placed, place: Place, shared: usize, last: Bool
           mut parts.push(
             listed(
               opening: "(",
-              items: [type_document(
+              items:   [type_document(
                 site,
-                part: element,
+                part:  element,
                 place: inside(place),
               ) for element in placed_in_order(items: elements, start: part.start)],
               closing: ")",
@@ -1631,7 +1642,7 @@ fn member_form(site: Site, part: Placed, place: Place, shared: usize, last: Bool
             Words("("),
             type_document(
               site,
-              part: placed(written: inner, start: part.start),
+              part:  placed(written: inner, start: part.start),
               place: inside(place),
             ),
             Words(")"),
@@ -1642,7 +1653,7 @@ fn member_form(site: Site, part: Placed, place: Place, shared: usize, last: Bool
             Words("("),
             type_document(
               site,
-              part: placed(written: inner, start: part.start),
+              part:  placed(written: inner, start: part.start),
               place: inside(place),
             ),
             Words(")"),
@@ -1747,7 +1758,7 @@ fn function_type_parameter(site: Site, item: PlacedParameter, place: Place) -> D
   }
   written_type := type_document(
     site,
-    part: placed(written: item.parameter.type_, start: item.start),
+    part:  placed(written: item.parameter.type_, start: item.start),
     place: inside(place),
   )
   if is_position_name(name) {
@@ -1806,7 +1817,7 @@ fn record_literal_form(
             Words("..."),
             operand(
               site,
-              part: placed(written: spread, start: next),
+              part:  placed(written: spread, start: next),
               place: Place { ...inside(place), chained: false },
               limit: 17,
             ),
@@ -1834,7 +1845,7 @@ fn record_literal_form(
             Words(name + ": "),
             operand(
               site,
-              part: placed(written: field.value, start: next),
+              part:  placed(written: field.value, start: next),
               place: Place {
                 ...inside(place),
                 chained: false,
@@ -1881,7 +1892,7 @@ fn record_comprehension_form(
       Words(name + " { " + field_name + ": "),
       operand(
         site,
-        part: placed(written: value, start: value_start),
+        part:  placed(written: value, start: value_start),
         place: Place { ...inside(place), chained: false, argument: true },
         limit: 18,
       ),
@@ -1890,7 +1901,7 @@ fn record_comprehension_form(
       Words(" in "),
       operand(
         site,
-        part: placed(written: generator.iterable, start: iterable_start),
+        part:  placed(written: generator.iterable, start: iterable_start),
         place: Place { ...inside(place), chained: false, expected: None },
         limit: 17,
       ),
@@ -2160,8 +2171,8 @@ fn element_argument_form(site: Site, part: Placed, place: Place) -> Document? {
       }
       plain := without_types(site)
       copied_text := flat_text(
-        site: plain,
-        part: placed(written: copied, start: first_start + 1),
+        site:  plain,
+        part:  placed(written: copied, start: first_start + 1),
         place: inside(place),
       )
       second := statements.get(1)?
@@ -2222,8 +2233,8 @@ fn without_types(_site: Site) -> Site {
 /// An expression's text on one line.
 fn flat_text(site: Site, part: Placed, place: Place) -> String {
   render(
-    document: operand(site, part, place: Place { ...place, chained: false }, limit: 2),
-    width: 1000000,
+    document:    operand(site, part, place: Place { ...place, chained: false }, limit: 2),
+    width:       1000000,
     indentation: 2,
   )
 }
@@ -2232,8 +2243,8 @@ fn flat_text(site: Site, part: Placed, place: Place) -> String {
 fn keys_text(site: Site, keys: []Placed, around: Place) -> String {
   join(
     parts: [render(
-      document: expression(site, part: key, place: around),
-      width: 1000000,
+      document:    expression(site, part: key, place: around),
+      width:       1000000,
       indentation: 2,
     ) for key in keys],
     separator: ", ",
@@ -2259,7 +2270,7 @@ pub fn block_form(site: Site, part: Placed, place: Place, lined: Bool) -> Docume
       }
       value := expression(
         site,
-        part: placed(written: result, start: next),
+        part:  placed(written: result, start: next),
         place: Place {
           ...inside(place),
           proof: place.proof,
@@ -2338,7 +2349,7 @@ fn bare_statement(site: Site, statement: Statement, start: usize, place: Place) 
                   Words(" = "),
                   operand(
                     site,
-                    part: value_part,
+                    part:  value_part,
                     place: Place { ...around, argument: true, expected: closed_type(bound) },
                     limit: 18,
                   ),
@@ -2365,8 +2376,8 @@ fn bare_statement(site: Site, statement: Statement, start: usize, place: Place) 
       target_form := Sequence(
         [
           operand(
-            site: without_types(site),
-            part: target_part,
+            site:  without_types(site),
+            part:  target_part,
             place: Place { ...around, chained: false },
             limit: 2,
           ),
@@ -2393,7 +2404,7 @@ fn bare_statement(site: Site, statement: Statement, start: usize, place: Place) 
       }
       body_form := block_form(
         site,
-        part: placed(written: body, start: body_start),
+        part:  placed(written: body, start: body_start),
         place: around,
         lined: true,
       )
@@ -2408,7 +2419,7 @@ fn bare_statement(site: Site, statement: Statement, start: usize, place: Place) 
           Words("while "),
           operand(
             site,
-            part: placed(written: condition, start),
+            part:  placed(written: condition, start),
             place: before_block(Place { ...around, chained: false }),
             limit: 17,
           ),
@@ -2432,7 +2443,7 @@ fn bare_statement(site: Site, statement: Statement, start: usize, place: Place) 
           Words(" in "),
           operand(
             site,
-            part: placed(written: iterable, start: iterable_start),
+            part:  placed(written: iterable, start: iterable_start),
             place: before_block(Place { ...around, chained: false }),
             limit: 17,
           ),
@@ -2440,7 +2451,7 @@ fn bare_statement(site: Site, statement: Statement, start: usize, place: Place) 
           Words(" "),
           block_form(
             site,
-            part: placed(written: body, start: body_start),
+            part:  placed(written: body, start: body_start),
             place: around,
             lined: true,
           ),
@@ -2452,7 +2463,7 @@ fn bare_statement(site: Site, statement: Statement, start: usize, place: Place) 
         Words("assert "),
         operand(
           site,
-          part: placed(written: condition, start),
+          part:  placed(written: condition, start),
           place: Place { ...around, chained: false },
           limit: 17,
         ),
@@ -2463,7 +2474,7 @@ fn bare_statement(site: Site, statement: Statement, start: usize, place: Place) 
             Words(" by "),
             proof_form(
               site,
-              part: placed(written: given, start: start + expression_size(condition)),
+              part:  placed(written: given, start: start + expression_size(condition)),
               place: around,
             ),
           ]
@@ -2484,7 +2495,7 @@ fn bare_statement(site: Site, statement: Statement, start: usize, place: Place) 
               operand(site, part: set.base, place: Place { ...around, chained: false }, limit: 2),
               listed(
                 opening: "[",
-                items: [expression(site, part: key, place: around) for key in set.keys],
+                items:   [expression(site, part: key, place: around) for key in set.keys],
                 closing: "]",
               ),
               Words(" = "),
@@ -2525,7 +2536,7 @@ fn bare_statement(site: Site, statement: Statement, start: usize, place: Place) 
           joined(
             items: [operand(
               site,
-              part: used,
+              part:  used,
               place: Place { ...around, chained: false },
               limit: 17,
             ) for used in placed_in_order(items: laws, start)],
@@ -2537,7 +2548,7 @@ fn bare_statement(site: Site, statement: Statement, start: usize, place: Place) 
     },
     Fact { law_: used } => expression(
       site,
-      part: placed(written: used, start),
+      part:  placed(written: used, start),
       place: Place { ...around, proof: false },
     ),
     Unfold { functions } => Words(
@@ -2557,14 +2568,14 @@ fn bare_statement(site: Site, statement: Statement, start: usize, place: Place) 
         Words("lemma " + binder_name(site, index: start + statement_size(statement) - 1) + ": "),
         operand(
           site,
-          part: placed(written: condition, start),
+          part:  placed(written: condition, start),
           place: Place { ...around, chained: false },
           limit: 17,
         ),
         Words(" by "),
         proof_form(
           site,
-          part: placed(written: proof, start: start + expression_size(condition)),
+          part:  placed(written: proof, start: start + expression_size(condition)),
           place: around,
         ),
       ],
@@ -2573,7 +2584,7 @@ fn bare_statement(site: Site, statement: Statement, start: usize, place: Place) 
       mut lines := [
         expression(
           site,
-          part: placed(written: first, start),
+          part:  placed(written: first, start),
           place: Place { ...around, chained: false },
         ),
       ]
@@ -2587,7 +2598,7 @@ fn bare_statement(site: Site, statement: Statement, start: usize, place: Place) 
           Words(relation + " "),
           operand(
             site,
-            part: placed(written: step.value, start: next),
+            part:  placed(written: step.value, start: next),
             place: Place { ...around, chained: false },
             limit: 12,
           ),
@@ -3090,7 +3101,7 @@ pub fn pattern_form(site: Site, pattern: Pattern, start: usize, head: Bool) -> D
     ),
     LiteralPattern { value } => operand(
       site,
-      part: placed(written: value, start),
+      part:  placed(written: value, start),
       place: Place { ...anywhere(), head, chained: false, untyped: true },
       limit: 4,
     ),
@@ -3160,7 +3171,7 @@ pub fn pattern_form(site: Site, pattern: Pattern, start: usize, head: Bool) -> D
     TypeTest { tested, binding } => {
       tested_type := type_operand(
         site,
-        part: placed(written: tested, start),
+        part:  placed(written: tested, start),
         place: Place { ...of_type(anywhere()), head },
         limit: 2,
       )
@@ -3255,7 +3266,7 @@ fn loop_clauses(
   if decreasing.len() > 0 {
     measures := [operand(
       site,
-      part: measure,
+      part:  measure,
       place: head,
       limit: 17,
     ) for measure in placed_in_order(items: decreasing, start: next)]
@@ -3476,7 +3487,7 @@ fn if_form(
     Words("if "),
     operand(
       site,
-      part: placed(written: condition, start: part.start),
+      part:  placed(written: condition, start: part.start),
       place: before_block(of_operand(place)),
       limit: 17,
     ),
@@ -3498,7 +3509,7 @@ fn if_form(
           part: placed(written: otherwise, start: otherwise_start),
           place,
           condition: next_condition,
-          then: next_then,
+          then:      next_then,
           otherwise: next_otherwise,
         ),
       ]
@@ -3552,7 +3563,7 @@ pub fn arm_form(site: Site, arm: PlacedArm, place: Place) -> Document {
       mut parts.push(
         operand(
           site,
-          part: placed(written: condition, start: body_start),
+          part:  placed(written: condition, start: body_start),
           place: Place { ...place, chained: false, expected: None },
           limit: 17,
         ),
@@ -3582,7 +3593,7 @@ pub fn arm_form(site: Site, arm: PlacedArm, place: Place) -> Document {
           site,
           part: placed(
             written: generator.iterable,
-            start: generator_start + pattern_size(generator.pattern),
+            start:   generator_start + pattern_size(generator.pattern),
           ),
           place: Place { ...place, chained: false, expected: None },
           limit: 17,
@@ -3759,7 +3770,7 @@ fn infix_parts(site: Site, part: Placed) -> InfixParts? {
       Or { left, right } => node_infix(symbol: "||", level: 15, left, right, start: part.start),
       Implies { left, right } => node_infix(
         symbol: "==>",
-        level: 16,
+        level:  16,
         left,
         right,
         start: part.start,
@@ -3858,8 +3869,8 @@ fn argument_form(site: Site, argument: NamedArgument, place: Place) -> Document 
   } else if unsettled_literal && !site.settings.types && argument.value.written.type_ is Some(_) {
     annotated(
       site,
-      part: argument.value,
-      place: value_place,
+      part:         argument.value,
+      place:        value_place,
       written_type: argument.value.written.type_ or argument.value.written,
     )
   } else {
@@ -3873,7 +3884,7 @@ fn argument_form(site: Site, argument: NamedArgument, place: Place) -> Document 
   if is_positional(argument.name) || punned {
     Sequence([Words(mark), value])
   } else {
-    Sequence([Words(argument.name + ": " + mark), value])
+    Sequence([Words(argument.name + ":"), Column, Words(" " + mark), value])
   }
 }
 
@@ -4020,8 +4031,8 @@ pub fn constructor_left_out(site: Site, expected: Type, named: Id, value: Expres
       Some(stored) => match closed_type(stored) {
         Some(given) => fits_without_change(
           solver: empty_solver(),
-          world: site.world,
-          core: site.core,
+          world:  site.world,
+          core:   site.core,
           actual: given,
           expected,
         ),
@@ -4103,7 +4114,7 @@ fn accepted_at(site: Site, value: Expression, inner: Type) -> Bool {
     TypeNamed { key, arguments } => match site.world.types.get(key) {
       Some(info) => match info.shape {
         DistinctShape { underlying } => unrefined(
-          world: site.world,
+          world:    site.world,
           declared: substitute(declared: underlying, arguments),
         ),
         _ => wanted,
@@ -4123,17 +4134,17 @@ fn accepted_at(site: Site, value: Expression, inner: Type) -> Bool {
   match value.type_ {
     Some(stored) => match closed_type(stored) {
       Some(given) => fits_without_change(
-        solver: empty_solver(),
-        world: site.world,
-        core: site.core,
-        actual: given,
+        solver:   empty_solver(),
+        world:    site.world,
+        core:     site.core,
+        actual:   given,
         expected: inner,
       )
         || fits_without_change(
-          solver: empty_solver(),
-          world: site.world,
-          core: site.core,
-          actual: given,
+          solver:   empty_solver(),
+          world:    site.world,
+          core:     site.core,
+          actual:   given,
           expected: over,
         ),
       None => true,

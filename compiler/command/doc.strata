@@ -29,11 +29,11 @@ use print.settings.default_settings
 /// lines, and its interface as text (a function's signature and contracts,
 /// a type's value, a contract's methods), without a body.
 pub type DefinitionDoc = {
-  pub module: String,
-  pub name: String,
-  pub kind: String,
-  pub public: Bool,
-  pub doc: []String,
+  pub module:    String,
+  pub name:      String,
+  pub kind:      String,
+  pub public:    Bool,
+  pub doc:       []String,
   pub interface: String,
 }
 
@@ -351,7 +351,7 @@ pub fn doc_shown(
       member,
       world,
       selector: wanted,
-      prefix: dotted(member.path) + ".",
+      prefix:   dotted(member.path) + ".",
     ) {
       lines += show_definition(program, own, member, world, settings, definition, json)
       count += 1
@@ -413,7 +413,7 @@ pub fn command(
   json := options.flags.contains("--json")
   paint := paint_of(options, cap terminal, cap process)
   documented := doc_shown(
-    program: loaded.packages,
+    program:  loaded.packages,
     selector: options.extras.get(0),
     settings: settings_of(options),
     json,
@@ -441,8 +441,8 @@ integration test a_definitions_documentation_is_its_doc_its_interface_and_what_m
   core := stored_core(cap disk) except return
   text := "/// Twice a number.\nfn double(number: Int) -> Int\n  ensures it == number + number {\n  number + number\n}\n\nfn other() -> Int {\n  1\n}\n\n/// Doubling adds.\ntest doubling {\n  assert double(number: 2) == 4\n}\n"
   stored := elaborate_sources(
-    name: "sample",
-    sources: [Source { path: ["main"], text }],
+    name:         "sample",
+    sources:      [Source { path: ["main"], text }],
     dependencies: [core],
   )
   assert stored is Ok(_)

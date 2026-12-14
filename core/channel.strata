@@ -52,8 +52,8 @@ pub fn channel[T](capacity: Natural = 0) -> (Sender[T], Receiver[T]) {
   sender: Sender[T] = owned_of(
     runtime_channel_new(
       capacity: int_word(capacity),
-      reply: 0,
-      sender: end_record_made(),
+      reply:    0,
+      sender:   end_record_made(),
       receiver: receiver_end,
     ),
   )
@@ -79,8 +79,8 @@ impl[T] Sender[T] {
     }
     if runtime_channel_send(
       sender: word_of(self),
-      value: word_of(_value),
-      copy: copy_routine_of(_value),
+      value:  word_of(_value),
+      copy:   copy_routine_of(_value),
     )
       == 0 {
       ()
@@ -121,8 +121,8 @@ impl[T] Reply[T] {
     }
     _ := runtime_channel_send(
       sender: word_of(self),
-      value: word_of(_value),
-      copy: copy_routine_of(_value),
+      value:  word_of(_value),
+      copy:   copy_routine_of(_value),
     )
   }
 }

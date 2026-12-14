@@ -124,7 +124,7 @@ fn rename_in_place(mut routine: Routine, merged: Dict[String, String]) {
         if operation_names_merged(operation: instruction.operation, merged) {
           mut block.instructions.put(
             index: position,
-            item: Instruction {
+            item:  Instruction {
               ...instruction,
               operation: renamed_operation(operation: instruction.operation, rename),
             },
@@ -383,7 +383,7 @@ fn renamed_operation(operation: Operation, rename: (String) -> String) -> Operat
 /// Merging alike routines changes no result: a call of a routine runs code alike to the code of the routine it calls instead.
 law merging_keeps_results(program: Program, world: World, steps: Int where it >= 0)
   holds agree(
-    first: run(program: alike_merged(program), world, counts: Ignored, steps),
+    first:  run(program: alike_merged(program), world, counts: Ignored, steps),
     second: run(program, world, counts: Ignored, steps),
   )
   by ?proof_of_merging_keeps_results

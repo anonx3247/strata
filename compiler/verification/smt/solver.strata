@@ -334,7 +334,7 @@ pub fn ask(
 ) -> SolverAnswer {
   text := query_text(terms, assertions)
   match process.run(
-    program: solver,
+    program:   solver,
     arguments: [
       "-in",
       "-smt2",

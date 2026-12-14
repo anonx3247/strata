@@ -47,27 +47,27 @@ pub type Entry =
   /// A C function of the runtime, by its symbol.
   /// `home` is its definition; `trusted` marks core's runtime declarations, whose contracts are never checked (SPEC.md 11.1).
   | ForeignEntry {
-    pub symbol: String,
+    pub symbol:     String,
     pub parameters: usize,
-    pub waits: Bool,
-    pub home: Home,
-    pub trusted: Bool,
+    pub waits:      Bool,
+    pub home:       Home,
+    pub trusted:    Bool,
   }
   /// A contract's own method: a call of it is settled by the receiver's type when the function is compiled for its types.
   | ContractMethodEntry {
     pub implemented: Id,
-    pub name: String,
-    pub home: Home,
-    pub has_body: Bool,
+    pub name:        String,
+    pub home:        Home,
+    pub has_body:    Bool,
   }
   /// A type definition. Its values hold `tag` when it is a record, a tuple or `distinct`.
   | TypeEntry { pub module: ModulePath, pub definition: Definition, pub tag: Int }
   /// A member a sum declares over `inner`.
   | MemberEntry {
     pub module: ModulePath,
-    pub owner: Definition,
-    pub inner: Expression,
-    pub tag: Int,
+    pub owner:  Definition,
+    pub inner:  Expression,
+    pub tag:    Int,
   }
   /// A member a sum declares with no payload: its sum's definition, for its doc.
   | AtomEntry { pub module: ModulePath, pub owner: Definition, pub tag: Int }
@@ -83,17 +83,17 @@ pub type MadeType =
 
 /// An impl of a contract: the type it is for and its methods by name.
 pub type ImplEntry = {
-  pub home: Home,
+  pub home:      Home,
   pub contract_: Expression,
-  pub target: Expression,
-  pub methods: Dict[String, Id],
+  pub target:    Expression,
+  pub methods:   Dict[String, Id],
   /// A `derived impl`: it is for a type only when the type derives its contract (`derives`, SPEC.md 6.6).
   pub for_derives: Bool = false,
 }
 
 pub type Index = {
   /// The build's module numbers (SPEC.md 3.1): the path of a key's module.
-  pub table: Modules,
+  pub table:   Modules,
   pub entries: Dict[Id, Entry],
   pub modules: Dict[String, Module],
   /// The impls of each contract, by the contract's key.
@@ -263,7 +263,7 @@ fn add_type(
             mut index.named.insert(key: module_text(path) + "." + member_name, value: member_key)
             mut index.names.insert(key: member_key, value: member_name)
             mut index.entries.insert(
-              key: member_key,
+              key:   member_key,
               value: MemberEntry {
                 module: path,
                 owner: definition,
@@ -278,7 +278,7 @@ fn add_type(
             mut index.named.insert(key: module_text(path) + "." + member_name, value: member_key)
             mut index.names.insert(key: member_key, value: member_name)
             mut index.entries.insert(
-              key: member_key,
+              key:   member_key,
               value: AtomEntry {
                 module: path,
                 owner: definition,
@@ -353,7 +353,7 @@ fn add_impl(
         add_function(
           mut index,
           path,
-          key: method_key,
+          key:  method_key,
           name: prefix + method_name,
           parameters,
           body,
@@ -448,7 +448,7 @@ fn add_definition(
         match method.form {
           Function { body, .. } => {
             mut index.entries.insert(
-              key: method_key,
+              key:   method_key,
               value: ContractMethodEntry {
                 implemented: key,
                 name: method_name,
@@ -531,7 +531,7 @@ pub fn build_index(_packages: []Package) -> Index {
           _ => add_definition(
             mut index,
             mut tags,
-            path: item.path,
+            path:   item.path,
             source: item.module,
             definition,
           ),
@@ -546,7 +546,7 @@ pub fn build_index(_packages: []Package) -> Index {
           Impl { .. } => add_definition(
             mut index,
             mut tags,
-            path: item.path,
+            path:   item.path,
             source: item.module,
             definition,
           ),

@@ -127,7 +127,7 @@ fn at_most(terms: Terms, left, right: TermId, slack: Int) -> Formula
   requires has_term(terms, id: left) && has_term(terms, id: right) {
   AtMostZero {
     form: plus(
-      left: minus(left: linear_of(terms, id: left), right: linear_of(terms, id: right)),
+      left:  minus(left: linear_of(terms, id: left), right: linear_of(terms, id: right)),
       right: number(0 - slack),
     ),
   }
@@ -188,7 +188,7 @@ pub fn formula_of(terms: Terms, id: TermId) -> Formula
         Equal => if arguments.len() == 2 && terms.nodes[arguments[0]].sort == IntegerSort {
           IsZero {
             form: minus(
-              left: linear_of(terms, id: arguments[0]),
+              left:  linear_of(terms, id: arguments[0]),
               right: linear_of(terms, id: arguments[1]),
             ),
           }
@@ -198,7 +198,7 @@ pub fn formula_of(terms: Terms, id: TermId) -> Formula
         Distinct => if arguments.len() == 2 && terms.nodes[arguments[0]].sort == IntegerSort {
           NotZero {
             form: minus(
-              left: linear_of(terms, id: arguments[0]),
+              left:  linear_of(terms, id: arguments[0]),
               right: linear_of(terms, id: arguments[1]),
             ),
           }

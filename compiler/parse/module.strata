@@ -144,10 +144,10 @@ type Named = { name: String, form: WrittenDefinitionForm }
 /// What a function's signature holds while its contracts are read: a
 /// contract about one value moves into that value's type.
 type Signature = {
-  parameters: []WrittenParameter,
-  result: WrittenExpression,
+  parameters:   []WrittenParameter,
+  result:       WrittenExpression,
   result_names: []String,
-  contracts: []WrittenClause,
+  contracts:    []WrittenClause,
 }
 
 /// One part of a contract's condition, and the names it mentions.
@@ -346,7 +346,7 @@ fn parse_definition_form(mut _p: Parser) -> Named ! ParseError {
     parse_constant(mut _p)
   } else {
     unexpected(
-      p: _p,
+      p:        _p,
       expected: "a definition (`fn`, `type`, `contract`, `impl`, `test`, `extern`, `law` or `let`)",
     )
   }
@@ -476,8 +476,8 @@ fn parse_condition(
       requires_home(mentions: part.mentions, parameters: signature.parameters, in_contract)
     } else {
       ensures_home(
-        mentions: part.mentions,
-        parameters: signature.parameters,
+        mentions:     part.mentions,
+        parameters:   signature.parameters,
         result_names: signature.result_names,
       )
     }
@@ -494,7 +494,7 @@ fn parse_condition(
           Some(earlier) => Some(
             expression(
               position: earlier.position,
-              form: WrittenAnd { left: earlier, right: part.condition },
+              form:     WrittenAnd { left: earlier, right: part.condition },
             ),
           ),
           None => Some(part.condition),

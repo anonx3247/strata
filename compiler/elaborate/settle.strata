@@ -36,11 +36,11 @@ use elaborate.state.SettledTarget
 /// type parameter in scope, and the target found for each operator left for
 /// later.
 pub type SettleContext = {
-  pub core: CoreKeys,
-  pub slots: []Type,
-  pub binders: []usize,
+  pub core:         CoreKeys,
+  pub slots:        []Type,
+  pub binders:      []usize,
   pub self_generic: Bool,
-  pub targets: []SettledTarget?,
+  pub targets:      []SettledTarget?,
 }
 
 pub fn settle_definition(context: SettleContext, definition: Definition) -> Definition {
@@ -84,8 +84,8 @@ fn settle_form(context: SettleContext, form: ExpressionForm) -> ExpressionForm {
         None => None,
       } {
         Some(declared) => type_expression(
-          core: context.core,
-          binders: context.binders,
+          core:         context.core,
+          binders:      context.binders,
           self_generic: context.self_generic,
           declared,
         ).form,
@@ -142,8 +142,8 @@ fn settle_typed(context: SettleContext, typed: Expression?) -> Expression? {
           Some(declared) => settle_expression(
             context,
             expression: type_expression(
-              core: context.core,
-              binders: context.binders,
+              core:         context.core,
+              binders:      context.binders,
               self_generic: context.self_generic,
               declared,
             ),

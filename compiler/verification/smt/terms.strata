@@ -83,8 +83,8 @@ pub type FunctionDeclaration = { pub name: String, pub parameters: []Sort, pub r
 
 /// A store of terms: each distinct term once, at its id; the datatypes and functions the terms may name.
 pub type Terms = {
-  pub nodes: []Term,
-  pub ids: Dict[String, Int],
+  pub nodes:     []Term,
+  pub ids:       Dict[String, Int],
   pub datatypes: []DatatypeDeclaration,
   pub functions: []FunctionDeclaration,
 }
