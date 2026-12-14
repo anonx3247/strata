@@ -874,8 +874,8 @@ pub fn arena_input_block(value: s64, saved: s64 where it != 0) -> s64 {
   _ := runtime_store(address: saved, offset: 0, value: used + 2)
   _ := runtime_store(
     address: value - 8,
-    offset: 0,
-    value: header & 4294967295 | -4294967296 | HELD_TWICE_MARK,
+    offset:  0,
+    value:   header & 4294967295 | -4294967296 | HELD_TWICE_MARK,
   )
   1
 }

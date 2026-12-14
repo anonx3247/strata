@@ -10022,15 +10022,8 @@ fn lower_count_operation(
     f.builder.lends = true
     word(b: mut f.builder, operation: Same(value))
   } else if name == "held_once" {
-    routine := core_routine(
-      mut l,
-      name: "core:pages.held_once_word",
-      arguments: [],
-    )
-    word(
-      b: mut f.builder,
-      operation: CallNamed { function: routine, arguments: [value] },
-    )
+    routine := core_routine(mut l, name: "core:pages.held_once_word", arguments: [])
+    word(b: mut f.builder, operation: CallNamed { function: routine, arguments: [value] })
   } else {
     word(b: mut f.builder, operation: Take(value))
   }
@@ -13241,15 +13234,8 @@ fn lower_unique_instance(mut l: Lowering, instance: Instance, subject: Expressio
   slot := f.result_slot
   exit := f.exit_block
   effect(b: mut f.builder, operation: WriteSlot { slot, value: 0 })
-  held_once := core_routine(
-    mut l,
-    name: "core:pages.held_once_word",
-    arguments: [],
-  )
-  alone := word(
-    b: mut f.builder,
-    operation: CallNamed { function: held_once, arguments: [0] },
-  )
+  held_once := core_routine(mut l, name: "core:pages.held_once_word", arguments: [])
+  alone := word(b: mut f.builder, operation: CallNamed { function: held_once, arguments: [0] })
   bit := truth(b: mut f.builder, word: alone)
   shared := new_block(mut f.builder)
   end_block(
