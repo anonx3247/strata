@@ -27,9 +27,7 @@ fn distance(
   mut d: usize = 2
   mut diagonal: u16 = 2
   while d <= m + n
-    invariant before.len() == m + 17
-      && last.len() == m + 17
-      && current.len() == m + 17 {
+    invariant before.len() == m + 17 && last.len() == m + 17 && current.len() == m + 17 {
     low := if d > n {
       d - n
     } else {
@@ -46,9 +44,7 @@ fn distance(
     }
     mut i := low
     while i <= high
-      invariant before.len() == m + 17
-        && last.len() == m + 17
-        && current.len() == m + 17 {
+      invariant before.len() == m + 17 && last.len() == m + 17 && current.len() == m + 17 {
       count: usize = 8
       here := chunk(start: i, count)
       back := chunk(start: i - 1, count)
@@ -58,9 +54,7 @@ fn distance(
       corner := before[back]
       same: Mask[u16] = short[back].equal(reversed[across])
       cost := select_(mask: same, then: zeros, otherwise: ones)
-      current[here] = up.min(left).wrapping_add(ones).min(
-        corner.wrapping_add(cost),
-      )
+      current[here] = up.min(left).wrapping_add(ones).min(corner.wrapping_add(cost))
       i += count
     }
     if d <= m {
@@ -108,15 +102,9 @@ fn all_pairs(forward, backward: [][..]u16, lengths: []usize) -> usize {
       }
       m := lengths[s]
       n := lengths[l]
-      mut before: [..]u16 = filled_list(
-        count: m + 17,
-        item: (0: u16),
-      ).to_array()
+      mut before: [..]u16 = filled_list(count: m + 17, item: (0: u16)).to_array()
       mut last: [..]u16 = filled_list(count: m + 17, item: (0: u16)).to_array()
-      mut current: [..]u16 = filled_list(
-        count: m + 17,
-        item: (0: u16),
-      ).to_array()
+      mut current: [..]u16 = filled_list(count: m + 17, item: (0: u16)).to_array()
       if m == 0 {
         total += n
       } else if forward[s].len() == m + 8
@@ -125,7 +113,7 @@ fn all_pairs(forward, backward: [][..]u16, lengths: []usize) -> usize {
         && last.len() == m + 17
         && current.len() == m + 17 {
         found := distance(
-          short: forward[s],
+          short:    forward[s],
           reversed: backward[l],
           m,
           n,
@@ -140,12 +128,7 @@ fn all_pairs(forward, backward: [][..]u16, lengths: []usize) -> usize {
   total
 }
 
-fn main(
-  cap console: Console,
-  cap files: Files,
-  cap process: Process,
-  cap clock: Clock,
-) {
+fn main(cap console: Console, cap files: Files, cap process: Process, cap clock: Clock) {
   arguments := process.arguments()
   passes := arguments[0].parse_int() or 1
   text := files.read(arguments[1]) except {
