@@ -240,3 +240,35 @@ law square_of_sum(a, b: Int)
 law factors_rotate(a, b, c: Int)
   holds a * b * c == b * (a * c)
   by arithmetic
+
+/// A function that calls itself at its integer minus 1, read by the kernel as a recursion over that integer: `sum_to.zero` and `sum_to.step` are its equations.
+fn sum_to(n: Int) -> Int
+  decreases n {
+  if n <= 0 {
+    0
+  } else {
+    n + sum_to(n: n - 1)
+  }
+}
+
+law sum_to_three()
+  holds sum_to(n: 3) == 6
+  by simplify
+
+law sum_to_negative(n: Int)
+  requires n <= 0
+  holds sum_to(n) == 0
+  by simplify
+
+/// Induction over the integer with the function's step equation.
+law sum_to_at_least(n: Int)
+  requires n >= 0
+  holds sum_to(n) >= n
+  by {
+    if n <= 0 {
+      simplify
+    } else {
+      sum_to_at_least(n: n - 1)
+      simplify
+    }
+  }

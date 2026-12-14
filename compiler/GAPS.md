@@ -212,7 +212,7 @@ What the proofs wait for, in this order:
 
 ## Integer induction in the kernel (left after the first PR)
 
-- `while … decreases` is not read as a recursion over its measure (`translate.entries_of` refuses `While`); functions that call themselves at integers are not translated either. Only laws are.
+- A function that calls itself at an integer is translated only as `if n <= 0 { A } else { B }` with its calls at `n - 1` (SPEC.md 8.5, equations `f.zero`, `f.step`); other shapes (`n == 0`, `n - 2`, calls in statements before the `if`) are not. A `while … decreases` is read as `repeat_until` but gets no such equations.
 - A generic law that calls itself at an integer is refused.
 - In a proof, `if n == 0 { … } else { law(n: n - 1) }` gives the second branch no fact (`n != 0` is not linear): write `if n <= 0`.
 - The lexer's five laws (`lex_render`, `tokens_in_order`, `strings_round_trip`, `numbers_round_trip`, `layout_drops_only_newlines`) wait for the two points above.
