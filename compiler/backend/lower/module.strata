@@ -263,6 +263,7 @@ use backend.lower.narrow.{
   narrow,
   single,
   met,
+  joined_range,
   sum,
   difference,
   negated,
@@ -428,6 +429,10 @@ type Frame = {
   bounded_in: String? = None,
   /// The locals carried as narrow words too, by their binders.
   narrow: Dict[usize, NarrowLocal] = Dict {},
+  /// The ranges `mutable_range` supposes variables in while it reads the values assigned to one, by their binders.
+  supposed: Dict[usize, IntRange] = Dict {},
+  /// The block whose statement is being lowered.
+  open_block: OpenBlock? = None,
 }
 
 /// The blocks `first` to before `past`, made inside a loop that may run without bound.
@@ -7283,9 +7288,14 @@ fn lower_form(
       )
     },
     Block { statements, result } => {
+      outer := f.open_block
+      mut position: usize = 0
       for statement in statements {
+        f.open_block = Some(OpenBlock { statements, result, position })
         lower_statement(mut l, mut f, statement)
+        position += 1
       }
+      f.open_block = outer
       lower_expression(mut l, mut f, expression: result)
     },
     If { condition, then, otherwise } => {
@@ -10233,9 +10243,12 @@ fn known_range(l: Lowering, f: Frame, expression: Expression) -> IntRange? {
       Small(number) => single(value: number),
       _ => None,
     },
-    Local { binder } => return match narrow_local(f, binder) {
-      Some(local) => local.range,
-      None => refined_range(l, type_: expression.type_),
+    Local { binder } => return match f.supposed.get(binder) {
+      Some(supposed) => supposed,
+      None => match narrow_local(f, binder) {
+        Some(local) => local.range,
+        None => refined_range(l, type_: expression.type_),
+      },
     },
     _ => {},
   }
@@ -10475,11 +10488,10 @@ fn narrow_binding(
   f: Frame,
   pattern: Pattern,
   value: Expression,
+  binder: usize,
 ) -> IntRange? {
-  match pattern.form {
-    Binding { mutable } => if mutable {
-      return None
-    },
+  mutable := match pattern.form {
+    Binding { mutable } => mutable,
     _ => return None,
   }
   match pattern.type_ {
@@ -10492,7 +10504,333 @@ fn narrow_binding(
     },
     None => {},
   }
-  narrow_range(l, f, expression: value)
+  initial := narrow_range(l, f, expression: value)?
+  if mutable {
+    mutable_range(l, f, binder, initial)
+  } else {
+    initial
+  }
+}
+
+/// The statements of the block being lowered and the position of the statement being lowered: a `mut` binding's scope is the statements after it and the block's result.
+type OpenBlock = {
+  statements: []Statement,
+  result: Expression,
+  position: usize,
+}
+
+/// A value assigned to a `mut` variable, and the range a loop's condition keeps the variable in where the assignment runs, if one does (`scan_statement`).
+type Assigned = { value: Expression, guard: IntRange? }
+
+/// How many plain rounds `mutable_range` takes before it widens.
+let PLAIN_ROUNDS: usize = 3
+
+/// The range a `mut` variable bound to a value of range `initial` stays in over its scope, when it has one that fits a narrow word: every value assigned to it is in the range, given that the variable is in it (and in the guard of a loop's condition where one holds). `None` when the variable is changed any other way: lent to a `mut` parameter, or named in a lambda or a task.
+fn mutable_range(
+  l: Lowering,
+  f: Frame,
+  binder: usize,
+  initial: IntRange,
+) -> IntRange? {
+  block := f.open_block?
+  mut assigned: []Assigned = []
+  mut position := block.position + 1
+  while position < block.statements.len() {
+    statement := block.statements.get(position)?
+    if !scan_statement(l, binder, statement, guard: None, mut assigned) {
+      return None
+    }
+    position += 1
+  }
+  if !scan_node(l, binder, node: ExpressionNode(block.result), mut assigned) {
+    return None
+  }
+  mut range := initial
+  mut round: usize = 0
+  while round < PLAIN_ROUNDS {
+    next := assigned_hull(
+      l,
+      f,
+      binder,
+      supposed_range: range,
+      initial,
+      assigned,
+    )?
+    if next == range {
+      return range
+    }
+    range = next
+    round += 1
+  }
+  widened := IntRange {
+    low: if range.low < initial.low {
+      NARROW_LOW - 1
+    } else {
+      range.low
+    },
+    high: if range.high > initial.high {
+      NARROW_HIGH + 1
+    } else {
+      range.high
+    },
+  }
+  candidate := assigned_hull(
+    l,
+    f,
+    binder,
+    supposed_range: widened,
+    initial,
+    assigned,
+  )?
+  checked := assigned_hull(
+    l,
+    f,
+    binder,
+    supposed_range: candidate,
+    initial,
+    assigned,
+  )?
+  if checked == candidate {
+    candidate
+  } else {
+    None
+  }
+}
+
+/// The least range holding `initial` and every assigned value's range, the variable supposed in `supposed_range` (met with an assignment's guard); `None` when a value has no narrow range.
+fn assigned_hull(
+  l: Lowering,
+  f: Frame,
+  binder: usize,
+  supposed_range, initial: IntRange,
+  assigned: []Assigned,
+) -> IntRange? {
+  mut hull := initial
+  for item in assigned {
+    here := match item.guard {
+      Some(guard) => met(left: supposed_range, right: guard)?,
+      None => supposed_range,
+    }
+    mut supposed := f
+    mut supposed.supposed.insert(key: binder, value: here)
+    found := narrow_range(l, f: supposed, expression: item.value)?
+    hull = joined_range(left: hull, right: found)
+  }
+  hull
+}
+
+/// Adds the values a statement assigns to the variable `binder` to `assigned`, each with `guard` when it is the guard of the loop it runs in; false when the statement changes the variable another way.
+fn scan_statement(
+  l: Lowering,
+  binder: usize,
+  statement: Statement,
+  guard: IntRange?,
+  mut assigned: []Assigned,
+) -> Bool {
+  match statement {
+    Assign { place, value } => match place.form {
+      Local { binder: named } => if named == binder {
+        mut assigned.push(Assigned { value, guard })
+        return scan_node(l, binder, node: ExpressionNode(value), mut assigned)
+      },
+      _ => {},
+    },
+    While { condition, invariants, decreases_, body } => {
+      if !scan_node(l, binder, node: ExpressionNode(condition), mut assigned) {
+        return false
+      }
+      for clause in invariants + decreases_ {
+        if !scan_node(l, binder, node: ExpressionNode(clause), mut assigned) {
+          return false
+        }
+      }
+      upper := loop_guard(l, binder, condition)
+      match body.form {
+        Block { statements, result } => {
+          mut first := upper
+          for inner in statements {
+            if !scan_statement(
+              l,
+              binder,
+              statement: inner,
+              guard: first,
+              mut assigned,
+            ) {
+              return false
+            }
+            if assigns(binder, node: StatementNode(inner)) {
+              first = None
+            }
+          }
+          return scan_node(
+            l,
+            binder,
+            node: ExpressionNode(result),
+            mut assigned,
+          )
+        },
+        _ => return scan_node(
+          l,
+          binder,
+          node: ExpressionNode(body),
+          mut assigned,
+        ),
+      }
+    },
+    _ => {},
+  }
+  for child in children(StatementNode(statement)) {
+    if !scan_node(l, binder, node: child, mut assigned) {
+      return false
+    }
+  }
+  true
+}
+
+/// `scan_statement` for any node: a lambda or a task that names the variable, or a call that may lend it to a `mut` parameter, changes it in a way not scanned.
+fn scan_node(
+  l: Lowering,
+  binder: usize,
+  node: Node,
+  mut assigned: []Assigned,
+) -> Bool {
+  match node {
+    StatementNode(statement) => return scan_statement(
+      l,
+      binder,
+      statement,
+      guard: None,
+      mut assigned,
+    ),
+    ExpressionNode(expression) => match expression.form {
+      Lambda { .. } => return !names(binder, node),
+      Spawn { .. } => return !names(binder, node),
+      Call { target, arguments } => {
+        if !lends_nothing(l, binder, target, arguments) {
+          return false
+        }
+      },
+      _ => {},
+    },
+    _ => {},
+  }
+  for child in children(node) {
+    if !scan_node(l, binder, node: child, mut assigned) {
+      return false
+    }
+  }
+  true
+}
+
+/// Whether a call gives the variable `binder` to no `mut` parameter: a primitive's parameters never are, a function's and a method's are as declared, and any other call is taken to lend it when it is an argument.
+fn lends_nothing(
+  l: Lowering,
+  binder: usize,
+  target: Target,
+  arguments: []Argument,
+) -> Bool {
+  mut parameters: []Parameter = []
+  match target {
+    Static { definition, .. } => match entry_of(
+      index: l.index,
+      key: definition,
+    ) {
+      Some(PrimitiveEntry { .. }) => return true,
+      Some(FunctionEntry { home }) => {
+        parameters = (interface_at(home) or { return false }).parameters
+      },
+      Some(ContractMethodEntry { home, .. }) => {
+        parameters = (interface_at(home) or { return false }).parameters
+      },
+      _ => {},
+    },
+    _ => {},
+  }
+  for argument in arguments {
+    match argument.value.form {
+      Local { binder: named } => if named == binder {
+        mut lent := true
+        for parameter in parameters {
+          if parameter.id == Some(argument.parameter) {
+            lent = parameter.mode is Mutable
+          }
+        }
+        if lent {
+          return false
+        }
+      },
+      _ => {},
+    }
+  }
+  true
+}
+
+/// Whether an expression is the variable `binder`.
+fn names_only(binder: usize, expression: Expression) -> Bool {
+  match expression.form {
+    Local { binder: named } => named == binder,
+    _ => false,
+  }
+}
+
+/// Whether a node names the variable `binder` anywhere below it.
+fn names(binder: usize, node: Node) -> Bool {
+  match node {
+    ExpressionNode(expression) => match expression.form {
+      Local { binder: named } => if named == binder {
+        return true
+      },
+      _ => {},
+    },
+    _ => {},
+  }
+  children(node).any(child -> names(binder, node: child))
+}
+
+/// Whether a node assigns to the variable `binder` anywhere below it.
+fn assigns(binder: usize, node: Node) -> Bool {
+  match node {
+    StatementNode(Assign { place, .. }) => match place.form {
+      Local { binder: named } => if named == binder {
+        return true
+      },
+      _ => {},
+    },
+    _ => {},
+  }
+  children(node).any(child -> assigns(binder, node: child))
+}
+
+/// The range a loop's condition keeps the variable `binder` in at the start of its body, when the condition is `binder < e`, `binder <= e`, `e > binder` or `e >= binder` (or such a comparison `&&` more) and `e` has a literal upper bound: from one past the narrow words up to that bound.
+fn loop_guard(l: Lowering, binder: usize, condition: Expression) -> IntRange? {
+  match condition.form {
+    And { left, .. } => return loop_guard(l, binder, condition: left),
+    _ => {},
+  }
+  call := int_call(l, expression: condition)?
+  first := call.operands.get(0)?
+  second := call.operands.get(1)?
+  empty := new_frame(name: "", parameters: 0)
+  variable_first := names_only(binder, expression: first)
+  variable_second := names_only(binder, expression: second)
+  bound := if variable_first {
+    narrow_range(l, f: empty, expression: second)?
+  } else if variable_second {
+    narrow_range(l, f: empty, expression: first)?
+  } else {
+    return None
+  }
+  below := variable_first && call.method == "lt"
+    || variable_second && call.method == "gt"
+  at_most := variable_first && call.method == "le"
+    || variable_second && call.method == "ge"
+  if below {
+    IntRange { low: NARROW_LOW - 1, high: bound.high - 1 }
+  } else if at_most {
+    IntRange { low: NARROW_LOW - 1, high: bound.high }
+  } else {
+    None
+  }
 }
 
 /// Records that the variable the last pattern bound is carried as the narrow word in `slot` too, its value in `range`.
@@ -12902,7 +13240,7 @@ fn lower_statement(mut l: Lowering, mut f: Frame, statement: Statement) {
         _ := take(mut l)
         return
       }
-      narrowed := narrow_binding(l, f, pattern, value)
+      narrowed := narrow_binding(l, f, pattern, value, binder: start)
       mut narrow_slot: SlotIndex? = None
       lowered := match narrowed {
         Some(_) => {
@@ -12945,7 +13283,27 @@ fn lower_statement(mut l: Lowering, mut f: Frame, statement: Statement) {
     },
     Assign { place, value } => {
       skip(mut l, node: ExpressionNode(place))
-      lowered := lower_expression(mut l, mut f, expression: value)
+      narrowed := match place.form {
+        Local { binder } => narrow_local(f, binder),
+        _ => None,
+      }
+      lowered := match narrowed {
+        Some(local) => {
+          value_narrow := narrow_range(l, f, expression: value) is Some(_)
+          narrow_word := if value_narrow {
+            lower_narrow(mut l, mut f, expression: value)
+          } else {
+            whole := lower_expression(mut l, mut f, expression: value)
+            untagged(mut f, value: whole)
+          }
+          effect(
+            b: mut f.builder,
+            operation: WriteSlot { slot: local.slot, value: narrow_word },
+          )
+          typed_tagged(mut l, mut f, narrow_word)
+        },
+        None => lower_expression(mut l, mut f, expression: value),
+      }
       given := match place.type_ {
         Some(declared) => as_declared(mut l, mut f, value: lowered, declared),
         None => lowered,

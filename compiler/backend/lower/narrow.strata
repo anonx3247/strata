@@ -27,7 +27,7 @@ pub fn single(value: Int) -> IntRange {
 }
 
 /// The least range that holds both ranges.
-pub fn joined(left, right: IntRange) -> IntRange {
+pub fn joined_range(left, right: IntRange) -> IntRange {
   IntRange {
     low: if left.low < right.low {
       left.low
@@ -151,7 +151,7 @@ pub law negated_holds(range: IntRange, a: Int)
 /// A joined range holds what either range holds.
 pub law joined_holds(left, right: IntRange, a: Int)
   requires contains(range: left, value: a) || contains(range: right, value: a)
-  holds contains(range: joined(left, right), value: a)
+  holds contains(range: joined_range(left, right), value: a)
 
 /// What both ranges hold, their meeting holds.
 pub law met_holds(left, right: IntRange, a: Int)
