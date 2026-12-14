@@ -171,6 +171,13 @@ verdicts() {
   diff -u "$1/expected.txt" "$out/$name.txt" || return 1
 }
 
+# prover_hash: compiler/verification/prover_hash.strata holds the hash tools/prover-hash.sh
+# computes, so a change to the prover invalidates every kept verdict.
+prover_hash() {
+  grep -q "\"$("$root/tools/prover-hash.sh")\"" "$root/compiler/verification/prover_hash.strata" ||
+    { echo "stale: run tools/prover-hash.sh --write, then refresh each strata.proofs"; return 1; }
+}
+
 # example FOLDER: builds the program through LLVM, runs it with its
 # arguments, and compares what it prints and its exit code.
 example() {
@@ -699,6 +706,7 @@ for part in $parts; do
   case $part in
     check)
       step "core, std and compiler are in canonical form" in_form
+      step "the prover's hash is that of compiler/verification" prover_hash
       step "check core and std" run 4000 300 "$next" check "$root/examples/run/hello" --core "$core" --std "$std"
       for package in compiler; do
         step "check $package" run "$cap" 600 "$next" check "$root/$package" --core "$core" --std "$std"

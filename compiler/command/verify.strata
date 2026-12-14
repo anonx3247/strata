@@ -1,4 +1,4 @@
-//! `strata verify DIR [SELECTOR] [--rung static|z3|kernel|1|2|3] [--require proven] [--assumed] [--no-cache] [--retry-unknown] [--workers N] [--times] [--scripts] [--z3 PATH]`, and `--samples` for the prover's parts on sample terms (SPEC.md 14.4): walks each function and law of the package, sends each obligation up the ladder, prints a line for each as it is decided, then the count for each verdict. `strata.proofs` keeps each definition's verdicts for its code hash and the hashes of what its proofs read, unless `--no-cache`; it is written after each kernel proof and at the end. A kernel proof runs against `kernel_seconds()` and is kept as unknown when stopped; `--retry-unknown` asks every kept unknown again.
+//! `strata verify DIR [SELECTOR] [--rung static|z3|kernel|1|2|3] [--require proven] [--assumed] [--no-cache] [--retry-unknown] [--workers N] [--times] [--scripts] [--z3 PATH]`, and `--samples` for the prover's parts on sample terms (SPEC.md 14.4): walks each function and law of the package, sends each obligation up the ladder, prints a line for each as it is decided, then the count for each verdict. `strata.proofs` keeps each definition's verdicts for its code hash and the hashes of what its proofs read, unless `--no-cache`; it is written after each definition decided anew, so a stopped run keeps what it found. A kernel proof runs against `kernel_seconds()`, and one stopped by a time limit is not kept, so the next run asks it again; `--retry-unknown` asks every kept unknown again.
 
 use std.fs.Files
 use std.process.Process
@@ -34,6 +34,7 @@ use verification.smt.verdict.{
   NotEncoded,
   KeptUnknown,
   KernelTimedOut,
+  Kernel,
   Verdict,
 }
 use verification.smt.facts.{OriginStamp, origin_stamps}
@@ -47,6 +48,7 @@ use verification.proof_cache.{
   CachedFuzzed,
   CachedUnknown,
   empty_cache,
+  entry_for,
   prover_version,
   read_cache,
   write_cache,
@@ -648,6 +650,7 @@ pub fn verify_packages(
     mut kept_definitions.insert(key: entry.definition, value: entry)
   }
   mut reused: usize = 0
+  mut unsaved: usize = 0
   mut walk := start_walk(packages, hashing: keeps)
   if options.list_assumed {
     for line in assumed_lines(walk, package) {
@@ -871,6 +874,7 @@ pub fn verify_packages(
     mut decided: []Line = []
     mut asked_at: usize = 0
     mut used_kernel := false
+    mut kernel_reads: Dict[Int, []OriginStamp] = Dict {}
     for line in reached {
       doubt := match line.outcome.verdict {
         Refuted { .. } => match walk.soft.get(asked_at.to_int()) {
@@ -905,6 +909,31 @@ pub fn verify_packages(
         None => None,
       }
       if by_kernel || assert_node is Some {
+        standing := match stated.get(asked_at) {
+          Some(asked) => kernel_kept(
+            mut walk,
+            line,
+            entry: entry_for(
+              cache: item.cache,
+              definition: own_key,
+              node: asked.obligation.node,
+              part: asked.obligation.part,
+            ),
+          ),
+          None => None,
+        }
+        match standing {
+          Some(reads) => {
+            for read in reads {
+              mut walk.depends.insert(key: read.origin, value: read.stamp)
+            }
+            mut kernel_reads.insert(key: asked_at.to_int(), value: reads)
+            mut decided.push(line)
+            asked_at += 1
+            continue
+          },
+          None => (),
+        }
         used_kernel = true
         found: Translator ! ProofError = match translator {
           Some(kept) => kept,
@@ -932,11 +961,14 @@ pub fn verify_packages(
               Some(done) => Some(done.prover),
               None => Some(ready),
             }
+            mut read_stamps: []OriginStamp = []
             for read in reads {
               origin := "definition:" + key_text(read, table)
               stamp_now := current_hash(mut walk, origin)
               mut walk.depends.insert(key: origin, value: stamp_now)
+              mut read_stamps.push(OriginStamp { origin, stamp: stamp_now })
             }
+            mut kernel_reads.insert(key: asked_at.to_int(), value: read_stamps)
             translator = after
             if auto_first && !(proven is Proven { .. }) {
               mut decided.push(line)
@@ -983,12 +1015,13 @@ pub fn verify_packages(
       }
       asked_at += 1
     }
-    if keeps && !decided.any(line -> is_timeout(line.outcome.verdict)) {
+    timed_out := decided.any(line -> stopped(line.outcome.verdict))
+    if keeps {
       mut entries: []CachedVerdict = []
       mut place: usize = 0
       for line in decided {
         match stated.get(place) {
-          Some(asked) => {
+          Some(asked) => if !stopped(line.outcome.verdict) {
             (kind, rung, core) := kept_form(line.outcome.verdict)
             (what, named) := kind_code(line.kind)
             mut entries.push(
@@ -1003,7 +1036,8 @@ pub fn verify_packages(
                 kind,
                 rung,
                 core,
-                origins: origin_stamps(asked.obligation.facts),
+                origins: origin_stamps(asked.obligation.facts)
+                  + (kernel_reads.get(place.to_int()) or []),
               },
             )
           },
@@ -1019,17 +1053,23 @@ pub fn verify_packages(
       }
       replayed_entries += entries
       mut kept_entries.insert(key: own_key, value: entries)
-      mut kept_definitions.insert(
-        key: own_key,
-        value: CachedDefinition {
-          definition: own_key,
-          code_hash: walk.code,
-          stamp: walk.stamp,
-          depends,
-        },
-      )
+      unsaved += 1
+      if timed_out {
+        mut kept_definitions.remove(own_key)
+      } else {
+        mut kept_definitions.insert(
+          key: own_key,
+          value: CachedDefinition {
+            definition: own_key,
+            code_hash: walk.code,
+            stamp: walk.stamp,
+            depends,
+          },
+        )
+      }
     }
-    if keeps && used_kernel {
+    if keeps && (used_kernel || unsaved >= saved_every()) {
+      unsaved = 0
       match saved_cache(
         folder,
         definitions: kept_definitions,
@@ -1352,7 +1392,16 @@ fn saved_cache(
 ) -> () ! String {
   mut verdicts: []CachedVerdict = []
   mut kept: []CachedDefinition = []
-  for own_key in definitions.keys().sorted() {
+  mut keys := definitions.keys()
+  for own_key in entries.keys() {
+    if !definitions.contains(own_key) {
+      mut keys.push(own_key)
+    }
+  }
+  for own_key in keys.sorted() {
+    if !to_stable.contains(own_key) {
+      continue
+    }
     match definitions.get(own_key) {
       Some(definition) => mut kept.push(definition),
       None => (),
@@ -1369,6 +1418,41 @@ fn saved_cache(
     ),
     cap disk,
   )
+}
+
+/// Whether a verdict is a run stopped by a time limit, which is never kept: the next `verify` asks again.
+fn stopped(_verdict: Verdict) -> Bool {
+  is_timeout(_verdict) || _verdict is Unknown { reason: KernelTimedOut { .. } }
+}
+
+/// How many definitions decided anew `verify` keeps in memory before writing `strata.proofs`: one, so a run stopped part way keeps every verdict it found.
+fn saved_every() -> usize {
+  1
+}
+
+/// The definitions a kernel proof read, with their hashes now, when the line is that proof's verdict kept for this code (`FromCache`, by the kernel) and none of those definitions changed: then the kernel is not run again.
+fn kernel_kept(
+  mut walk: Walk,
+  line: Line,
+  entry: CachedVerdict?,
+) -> ([]OriginStamp)? {
+  if !(line.outcome.how is FromCache) {
+    return None
+  }
+  match line.outcome.verdict {
+    Proven { rung: Kernel, .. } => (),
+    _ => return None,
+  }
+  found := entry?
+  reads := [origin for origin in found.origins where origin.origin.starts_with(
+    "definition:",
+  )]
+  for read in reads {
+    if current_hash(mut walk, origin: read.origin) != read.stamp {
+      return None
+    }
+  }
+  reads
 }
 
 /// `strata verify FOLDER [SELECTOR] [--rung …] [--require proven] …`.
