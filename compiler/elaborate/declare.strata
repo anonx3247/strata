@@ -111,7 +111,7 @@ use elaborate.world.{
   MemberBound,
 }
 use elaborate.types.empty_solver
-use elaborate.builtin_keys.integer_type
+use elaborate.builtin_keys.{integer_type, is_built_in_contract}
 use elaborate.state.{
   require_no_leading_underscore,
   State,
@@ -1910,6 +1910,13 @@ fn impl_definition(mut state: State, written: WrittenDefinition, id: Id) -> Decl
               mut state,
               position: written.position,
               message:  "an impl is written in the package of its contract, of its target type or of a type among the contract's arguments",
+            )
+          }
+          if here.package != "core" && is_built_in_contract(world: state.world, key: contract_key) {
+            report(
+              mut state,
+              position: written.position,
+              message:  "`Eq`, `Hash`, `Debug` and `Ord` have built-in impls only (SPEC §6.6): `==` always compares parts; write a named function instead (`same_account(a, b)`, `xs.sort_by(…)`)",
             )
           }
           match typed_target.type_ {

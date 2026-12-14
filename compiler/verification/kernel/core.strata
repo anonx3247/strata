@@ -263,9 +263,21 @@ fn applied_to_variables(head: Term, count, offset: usize) -> Term
   result
 }
 
-/// `term` with every variable at or above `cutoff` raised by `amount`.
-pub fn lift(term: Term, amount, cutoff: usize) -> Term
-  ensures amount == 0 ==> it == term {
+/// Whether `term` has a variable at or above `cutoff` that no binder of `term` binds.
+pub fn reaches(term: Term, cutoff: usize) -> Bool {
+  match term {
+    Variable(index) => index >= cutoff,
+    Pi { domain, body } => reaches(term: domain, cutoff) || reaches(term: body, cutoff: cutoff + 1),
+    Lambda { domain, body } => reaches(term: domain, cutoff)
+      || reaches(term: body, cutoff: cutoff + 1),
+    Apply { function, argument } => reaches(term: function, cutoff)
+      || reaches(term: argument, cutoff),
+    _ => false,
+  }
+}
+
+/// `term` with every variable at or above `cutoff` raised by `amount`: the meaning of `lift`.
+pub fn shifted(term: Term, amount, cutoff: usize) -> Term {
   match term {
     Variable(index) => if index >= cutoff {
       Variable(index + amount)
@@ -273,45 +285,140 @@ pub fn lift(term: Term, amount, cutoff: usize) -> Term
       term
     },
     Pi { domain, body } => Pi {
-      domain: lift(term: domain, amount, cutoff),
-      body: lift(term: body, amount, cutoff: cutoff + 1),
+      domain: shifted(term: domain, amount, cutoff),
+      body: shifted(term: body, amount, cutoff: cutoff + 1),
     },
     Lambda { domain, body } => Lambda {
-      domain: lift(term: domain, amount, cutoff),
-      body: lift(term: body, amount, cutoff: cutoff + 1),
+      domain: shifted(term: domain, amount, cutoff),
+      body: shifted(term: body, amount, cutoff: cutoff + 1),
     },
     Apply { function, argument } => Apply {
-      function: lift(term: function, amount, cutoff),
-      argument: lift(term: argument, amount, cutoff),
+      function: shifted(term: function, amount, cutoff),
+      argument: shifted(term: argument, amount, cutoff),
     },
     _ => term,
   }
 }
 
-/// `body` with the variable `depth` replaced by `value` and every variable above it lowered by one. `value` is in the context outside that binder.
-pub fn instantiate(body, value: Term, depth: usize) -> Term {
+/// `shifted(term, amount, cutoff)`, or `None` when that is `term` itself, so that unchanged parts are shared, not copied.
+fn lift_changed(term: Term, amount, cutoff: usize) -> Term? {
+  match term {
+    Variable(index) => if index >= cutoff && amount != 0 {
+      Variable(index + amount)
+    } else {
+      None
+    },
+    Pi { domain, body } => {
+      domain_ := lift_changed(term: domain, amount, cutoff)
+      body_ := lift_changed(term: body, amount, cutoff: cutoff + 1)
+      if domain_ is None && body_ is None {
+        None
+      } else {
+        Pi { domain: domain_ or domain, body: body_ or body }
+      }
+    },
+    Lambda { domain, body } => {
+      domain_ := lift_changed(term: domain, amount, cutoff)
+      body_ := lift_changed(term: body, amount, cutoff: cutoff + 1)
+      if domain_ is None && body_ is None {
+        None
+      } else {
+        Lambda { domain: domain_ or domain, body: body_ or body }
+      }
+    },
+    Apply { function, argument } => {
+      function_ := lift_changed(term: function, amount, cutoff)
+      argument_ := lift_changed(term: argument, amount, cutoff)
+      if function_ is None && argument_ is None {
+        None
+      } else {
+        Apply { function: function_ or function, argument: argument_ or argument }
+      }
+    },
+    _ => None,
+  }
+}
+
+/// `term` with every variable at or above `cutoff` raised by `amount`.
+pub fn lift(term: Term, amount, cutoff: usize) -> Term
+  ensures amount == 0 ==> it == term {
+  if amount == 0 {
+    term
+  } else {
+    lift_changed(term, amount, cutoff) or term
+  }
+}
+
+/// `body` with the variable `depth` replaced by `value` and every variable above it lowered by one: the meaning of `instantiate`.
+pub fn substituted(body, value: Term, depth: usize) -> Term {
   match body {
     Variable(index) => if index == depth {
-      lift(term: value, amount: depth, cutoff: 0)
+      shifted(term: value, amount: depth, cutoff: 0)
     } else if index > depth {
       Variable(index - 1)
     } else {
       body
     },
     Pi { domain, body: body_ } => Pi {
-      domain: instantiate(body: domain, value, depth),
-      body: instantiate(body: body_, value, depth: depth + 1),
+      domain: substituted(body: domain, value, depth),
+      body: substituted(body: body_, value, depth: depth + 1),
     },
     Lambda { domain, body: body_ } => Lambda {
-      domain: instantiate(body: domain, value, depth),
-      body: instantiate(body: body_, value, depth: depth + 1),
+      domain: substituted(body: domain, value, depth),
+      body: substituted(body: body_, value, depth: depth + 1),
     },
     Apply { function, argument } => Apply {
-      function: instantiate(body: function, value, depth),
-      argument: instantiate(body: argument, value, depth),
+      function: substituted(body: function, value, depth),
+      argument: substituted(body: argument, value, depth),
     },
     _ => body,
   }
+}
+
+/// `substituted(body, value, depth)`, or `None` when that is `body` itself.
+fn instantiate_changed(body, value: Term, depth: usize) -> Term? {
+  match body {
+    Variable(index) => if index == depth {
+      lift(term: value, amount: depth, cutoff: 0)
+    } else if index > depth {
+      Variable(index - 1)
+    } else {
+      None
+    },
+    Pi { domain, body: body_ } => {
+      domain_ := instantiate_changed(body: domain, value, depth)
+      inner := instantiate_changed(body: body_, value, depth: depth + 1)
+      if domain_ is None && inner is None {
+        None
+      } else {
+        Pi { domain: domain_ or domain, body: inner or body_ }
+      }
+    },
+    Lambda { domain, body: body_ } => {
+      domain_ := instantiate_changed(body: domain, value, depth)
+      inner := instantiate_changed(body: body_, value, depth: depth + 1)
+      if domain_ is None && inner is None {
+        None
+      } else {
+        Lambda { domain: domain_ or domain, body: inner or body_ }
+      }
+    },
+    Apply { function, argument } => {
+      function_ := instantiate_changed(body: function, value, depth)
+      argument_ := instantiate_changed(body: argument, value, depth)
+      if function_ is None && argument_ is None {
+        None
+      } else {
+        Apply { function: function_ or function, argument: argument_ or argument }
+      }
+    },
+    _ => None,
+  }
+}
+
+/// `body` with the variable `depth` replaced by `value` and every variable above it lowered by one. `value` is in the context outside that binder.
+pub fn instantiate(body, value: Term, depth: usize) -> Term {
+  instantiate_changed(body, value, depth) or body
 }
 
 /// `left == right` at `carrier`, a type of `Sort(level)`.
@@ -1452,7 +1559,7 @@ law axioms_are_statements(axiom: IntegerAxiom)
 
 /// Instantiating a term lifted over the binder gives the term back.
 law instantiate_undoes_lift(term, value: Term)
-  holds instantiate(body: lift(term, amount: 1, cutoff: 0), value, depth: 0) == term
+  holds substituted(body: shifted(term, amount: 1, cutoff: 0), value, depth: 0) == term
   by instantiate_undoes_lift_at(term, value, depth: 0)
 
 /// A theorem proven where no oracle was admitted rests on no oracle.
@@ -1476,17 +1583,10 @@ law admit_keeps_constants(
 
 /// Instantiating a term lifted over the binder at `depth` gives the term back.
 law instantiate_undoes_lift_at(term, value: Term, depth: usize)
-  holds instantiate(body: lift(term, amount: 1, cutoff: depth), value, depth) == term
+  holds substituted(body: shifted(term, amount: 1, cutoff: depth), value, depth) == term
   by {
     match term {
-      Variable(index) => {
-        if index >= depth {
-          simplify
-          arithmetic
-        } else {
-          simplify
-        }
-      },
+      Variable(index) => simplify,
       Pi { domain, body } => {
         instantiate_undoes_lift_at(term: domain, value, depth)
         instantiate_undoes_lift_at(term: body, value, depth: depth + 1)
@@ -1500,6 +1600,78 @@ law instantiate_undoes_lift_at(term, value: Term, depth: usize)
       Apply { function, argument } => {
         instantiate_undoes_lift_at(term: function, value, depth)
         instantiate_undoes_lift_at(term: argument, value, depth)
+        simplify
+      },
+      _ => compute,
+    }
+  }
+
+/// Applying a term's head to its arguments gives the term back.
+law spine_rebuilds(term: Term)
+  holds apply(function: spine(term).0, arguments: spine(term).1) == term
+
+/// Lifting by 0 gives the term back.
+law lift_by_zero(term: Term, cutoff: usize)
+  holds lift(term, amount: 0, cutoff) == term
+  by {
+    unfold lift
+    simplify
+  }
+
+/// `lift` is `shifted`: it only shares the parts that do not change.
+law lift_is_shifted(term: Term, amount, cutoff: usize)
+  holds lift(term, amount, cutoff) == shifted(term, amount, cutoff)
+
+/// `instantiate` is `substituted`: it only shares the parts that do not change.
+law instantiate_is_substituted(body, value: Term, depth: usize)
+  holds instantiate(body, value, depth) == substituted(body, value, depth)
+
+/// Lifting a term with no variable at or above the cutoff gives the term back.
+law lift_keeps_unreached(term: Term, amount, cutoff: usize)
+  requires !reaches(term, cutoff)
+  holds shifted(term, amount, cutoff) == term
+  by {
+    match term {
+      Variable(index) => simplify,
+      Pi { domain, body } => {
+        lift_keeps_unreached(term: domain, amount, cutoff)
+        lift_keeps_unreached(term: body, amount, cutoff: cutoff + 1)
+        simplify
+      },
+      Lambda { domain, body } => {
+        lift_keeps_unreached(term: domain, amount, cutoff)
+        lift_keeps_unreached(term: body, amount, cutoff: cutoff + 1)
+        simplify
+      },
+      Apply { function, argument } => {
+        lift_keeps_unreached(term: function, amount, cutoff)
+        lift_keeps_unreached(term: argument, amount, cutoff)
+        simplify
+      },
+      _ => compute,
+    }
+  }
+
+/// Instantiating a term with no variable at or above the depth gives the term back.
+law instantiate_keeps_unreached(body, value: Term, depth: usize)
+  requires !reaches(term: body, cutoff: depth)
+  holds substituted(body, value, depth) == body
+  by {
+    match body {
+      Variable(index) => simplify,
+      Pi { domain, body: body_ } => {
+        instantiate_keeps_unreached(body: domain, value, depth)
+        instantiate_keeps_unreached(body: body_, value, depth: depth + 1)
+        simplify
+      },
+      Lambda { domain, body: body_ } => {
+        instantiate_keeps_unreached(body: domain, value, depth)
+        instantiate_keeps_unreached(body: body_, value, depth: depth + 1)
+        simplify
+      },
+      Apply { function, argument } => {
+        instantiate_keeps_unreached(body: function, value, depth)
+        instantiate_keeps_unreached(body: argument, value, depth)
         simplify
       },
       _ => compute,

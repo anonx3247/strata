@@ -109,6 +109,7 @@ use stored.index.{
   key_module,
   Index,
   FunctionEntry,
+  PrimitiveEntry,
   ImplEntry,
   Home,
   build_index,
@@ -252,6 +253,8 @@ pub type Translator = {
   integer_recursion: IntegerRecursion?,
   /// While a law is proven over the members it names: the key texts of every definition and member its definitions name, through any number of definitions. A sum then keeps only the members named, and one more member holding a value of an opaque type for the others (SPEC.md 8.5).
   named: Dict[String, Bool]?,
+  /// How each function uses memory, by its key text: 0 not at all, 1 it reads it, 2 it writes it (`memory_use`).
+  memory_uses: Dict[String, Int],
 }
 
 /// A function that calls itself at its integer parameter `counted` minus 1: its value when `counted <= 0`, and otherwise, with each call of itself as `again` at the same arguments.
@@ -422,6 +425,7 @@ pub fn translator_for(_packages: []Package) -> Translator ! ProofError {
     loop_refusals_of: Dict {},
     integer_recursion: None,
     named: None,
+    memory_uses: Dict {},
   }
 }
 
@@ -2523,8 +2527,29 @@ fn changing_call(
   arguments: []Argument,
   type_: Expression?,
 ) -> (NamedTerm, NamedTerm, []Changed) ! ProofError {
+  use_ := memory_use(mut t, key: definition)
+  if is_memory_write(t, key: definition) {
+    memory_ready(mut t)!
+    operands := values(mut t, mut f, arguments)!
+    if operands.len() != 3 {
+      return unsupported("a write to memory of another shape")
+    }
+    operation_name := if memory_primitive(t, key: definition) == "store" {
+      "Memory.store"
+    } else {
+      "Memory.store_zeros"
+    }
+    return Ok((
+      Name("trivial"),
+      call(function: operation_name, arguments: [Name(MEMORY)] + operands),
+      [memory_changed()],
+    ))
+  }
   name := function_added(mut t, key: definition)!
   mut changed: []Changed = []
+  if use_ == 2 {
+    mut changed.push(memory_changed())
+  }
   for position in mutable_positions(t, key: definition) {
     if position >= arguments.len() {
       return unsupported("a call that leaves out a `mut` argument")
@@ -2548,21 +2573,225 @@ fn changing_call(
   }
   items := call_items(mut t, f, definition, arguments, type_)!
   operands := values(mut t, mut f, arguments)!
+  memory := memory_operands(use_)
   (
-    Applied { function: Name(name), arguments: items + operands },
-    Applied { function: Name(after_name(name)), arguments: items + operands },
+    Applied { function: Name(name), arguments: items + memory + operands },
+    Applied { function: Name(after_name(name)), arguments: items + memory + operands },
     changed,
   )
 }
 
+/// The name of the memory the translation threads as a hidden variable: a function that reads memory takes it first among its parameters, and one that writes it gives its new value as a `mut` parameter does.
+let MEMORY: String = "memory"
+
+/// The memory as a variable a statement changes.
+fn memory_changed() -> Changed {
+  Changed { binder: -2, name: MEMORY, domain: Name("Memory") }
+}
+
+/// The memory a call passes before its arguments: none to a function that does not use it.
+fn memory_operands(use_: Int) -> []NamedTerm {
+  if use_ > 0 {
+    [Name(MEMORY)]
+  } else {
+    []
+  }
+}
+
+/// Which of core's memory operations a function is: "load", "store", "store_zeros", or "".
+fn memory_primitive(t: Translator, key: Id) -> String {
+  name := qualified(t, key)
+  if name == "core:runtime.runtime_load" {
+    "load"
+  } else if name == "core:runtime.runtime_store" {
+    "store"
+  } else if name == "core:runtime.runtime_store_zeros" {
+    "store_zeros"
+  } else {
+    ""
+  }
+}
+
+/// Whether a function is one of core's writes to memory.
+fn is_memory_write(t: Translator, key: Id) -> Bool {
+  primitive := memory_primitive(t, key)
+  primitive == "store" || primitive == "store_zeros"
+}
+
+/// How a function uses memory, through every function it calls: 2 when one of them writes it, else 1 when one reads it, else 0.
+fn memory_use(mut t: Translator, key: Id) -> Int {
+  text := key_text(key, table: t.index.table)
+  match t.memory_uses.get(text) {
+    Some(known) => {
+      return known
+    },
+    None => {},
+  }
+  mut most := 0
+  mut seen := [text]
+  mut waiting := [key]
+  while waiting.len() > 0 && most < 2 {
+    next := mut waiting.pop() or key
+    primitive := memory_primitive(t, key: next)
+    if primitive == "load" {
+      most = 1
+    } else if primitive != "" {
+      most = 2
+    } else {
+      for callee in callees(t, key: next) {
+        callee_text := key_text(callee, table: t.index.table)
+        if !seen.contains(callee_text) {
+          mut seen.push(callee_text)
+          mut waiting.push(callee)
+        }
+      }
+    }
+  }
+  mut t.memory_uses.insert(key: text, value: most)
+  most
+}
+
+/// The functions a function's body calls by name: none for a method of an impl, which the kernel reads at the level of its values (a list's `push`, a dict's `insert`), whatever memory its body touches.
+fn callees(t: Translator, key: Id) -> []Id {
+  mut called: []Id = []
+  match entry_of(index: t.index, key) {
+    Some(FunctionEntry { home }) => {
+      match home.top.form {
+        Impl { .. } => {
+          return []
+        },
+        _ => {},
+      }
+      shapes := interfaces(home.top)
+      if home.method < shapes.len() {
+        match shapes[home.method].body {
+          Some(body) => calls_in(node: ExpressionNode(body), mut called),
+          None => {},
+        }
+      }
+    },
+    _ => {},
+  }
+  called
+}
+
+/// The functions a node calls by name, each as often as it is called.
+fn calls_in(node: Node, mut called: []Id) {
+  match node {
+    ExpressionNode(expression) => match expression.form {
+      Call { target: Static { definition, .. }, .. } => {
+        mut called.push(definition)
+      },
+      _ => {},
+    },
+    _ => {},
+  }
+  for child in children(node) {
+    calls_in(node: child, mut called)
+  }
+}
+
+/// The library with memory, a function from addresses in bytes to the words there, and its reads and writes: `Memory.load m a o` is the word at `a` plus `o` words, `Memory.store m a o v` is `m` with `v` there, `Memory.store_zeros m a o c` is `m` with 0 at the `c` words from there.
+fn memory_ready(mut t: Translator) -> () ! ProofError {
+  if t.library.table.get("Memory.store_zeros") is Some(_) {
+    return ()
+  }
+  integer := Name("Integer")
+  memory := Name("Memory")
+  place := plus(
+    left:  Name("address"),
+    right: call(function: "Integer.multiply", arguments: [Number(8), Name("offset")]),
+  )
+  word := Name("word")
+  old_word := Applied { function: Name("old"), arguments: [word] }
+  t.library = with_definition(
+    library:   t.library,
+    name:      "Memory",
+    statement: Name("Type"),
+    value:     for_all(binders: [("_", integer)], body: integer),
+  )!
+  t.library = with_definition(
+    library:   t.library,
+    name:      "Memory.load",
+    statement: for_all(
+      binders: [("old", memory), ("address", integer), ("offset", integer)],
+      body:    integer,
+    ),
+    value:     function_of(
+      binders: [("old", memory), ("address", integer), ("offset", integer)],
+      body:    Applied { function: Name("old"), arguments: [place] },
+    ),
+  )!
+  t.library = with_definition(
+    library:   t.library,
+    name:      "Memory.store",
+    statement: for_all(
+      binders: [("old", memory), ("address", integer), ("offset", integer), ("value", integer)],
+      body:    memory,
+    ),
+    value:     function_of(
+      binders: [
+        ("old", memory),
+        ("address", integer),
+        ("offset", integer),
+        ("value", integer),
+        ("word", integer),
+      ],
+      body:    bool_choice(
+        subject: call(function: "Integer.same_value", arguments: [word, place]),
+        result:  integer,
+        yes:     Name("value"),
+        no:      old_word,
+      ),
+    ),
+  )!
+  t.library = with_definition(
+    library:   t.library,
+    name:      "Memory.store_zeros",
+    statement: for_all(
+      binders: [("old", memory), ("address", integer), ("offset", integer), ("count", integer)],
+      body:    memory,
+    ),
+    value:     function_of(
+      binders: [
+        ("old", memory),
+        ("address", integer),
+        ("offset", integer),
+        ("count", integer),
+        ("word", integer),
+      ],
+      body:    bool_choice(
+        subject: call(
+          function:  "Bool.and",
+          arguments: [
+            at_most_value(left: place, right: word),
+            at_most_value(
+              left:  plus(left: word, right: Number(1)),
+              right: plus(
+                left:  place,
+                right: call(function: "Integer.multiply", arguments: [Number(8), Name("count")]),
+              ),
+            ),
+          ],
+        ),
+        result:  integer,
+        yes:     Number(0),
+        no:      old_word,
+      ),
+    ),
+  )!
+  ()
+}
+
 /// The function and arguments of a call of a function with `mut` parameters, other than core's own operations on collections.
-fn changing_target(t: Translator, e: Expression) -> (Id, []Argument)? {
+fn changing_target(mut t: Translator, e: Expression) -> (Id, []Argument)? {
   match unmoved(e).form {
-    Call { target: Static { definition, .. }, arguments } => if mutable_positions(
+    Call { target: Static { definition, .. }, arguments } => if (mutable_positions(
       t,
       key: definition,
     ).len()
       > 0
+      || memory_use(mut t, key: definition) == 2)
       && !is_push(t, key: definition) {
       (definition, arguments)
     } else {
@@ -2999,7 +3228,13 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
           }
           return unsupported("a recursive call on a value that is no field of the matched one")
         }
-        if mutable_positions(t, key: definition).len() > 0 {
+        if memory_primitive(t, key: definition) == "load" {
+          memory_ready(mut t)!
+          operands := values(mut t, mut f, arguments)!
+          return call(function: "Memory.load", arguments: [Name(MEMORY)] + operands)
+        }
+        use_ := memory_use(mut t, key: definition)
+        if mutable_positions(t, key: definition).len() > 0 || use_ == 2 {
           if !f.may_return {
             return unsupported("a call that changes an argument inside an expression")
           }
@@ -3008,7 +3243,7 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
         name := function_added(mut t, key: definition)!
         items := call_items(mut t, f, definition, arguments, type_: e.type_)!
         operands := values(mut t, mut f, arguments)!
-        Applied { function: Name(name), arguments: items + operands }
+        Applied { function: Name(name), arguments: items + memory_operands(use_) + operands }
       },
       Bound { type_parameter, method } => {
         operator := operator_of(t, key: method)
@@ -3843,6 +4078,9 @@ fn changed_by(
           || dict_method(mut t, f, key: definition, arguments) == "insert" {
           note_changed(mut t, f, place: arguments[0].value, before, mut found)!
         } else {
+          if memory_use(mut t, key: definition) == 2 && !found.any(one -> one.name == MEMORY) {
+            mut found.push(memory_changed())
+          }
           for position in mutable_positions(t, key: definition) {
             if position < arguments.len() {
               note_changed(mut t, f, place: unmoved(arguments[position].value), before, mut found)!
@@ -4027,7 +4265,9 @@ fn effect_inside(
             _ => unsupported("an assignment to an item of a list that is no variable"),
           }
         }
-        if !is_push(t, key: definition) && mutable_positions(t, key: definition).len() > 0 {
+        if !is_push(t, key: definition)
+          && (mutable_positions(t, key: definition).len() > 0
+            || memory_use(mut t, key: definition) == 2) {
           (_, after, changed) := changing_call(mut t, mut f, definition, arguments, type_: e.type_)!
           return rebound(mut t, changed, term: after)
         }
@@ -4791,7 +5031,7 @@ fn repeat_of(
   changed_by(mut t, f, e: body, before: start, found: mut changed)!
   changed = changed.filter(one -> one.name != "loop.broken" && one.name != "loop.skipped")
   state := together(mut t, changed)!
-  f.next = start + 1
+  f.next = start
   tested := value(mut t, mut f, e: condition)!
   for hint in invariants {
     f.next += size(ExpressionNode(hint)).to_int()
@@ -4910,7 +5150,25 @@ fn entries_of(
       end := start + size(StatementNode(statements[position])).to_int()
       match statements[position] {
         Bind { pattern, value: given } => match pattern.form {
+          Wildcard where changing_target(mut t, e: given) is Some(_) => {
+            (definition, arguments) := changing_target(mut t, e: given) or {
+              return unsupported("a call that changes memory")
+            }
+            f.next += 1
+            (_, after, changed) := changing_call(
+              mut t,
+              mut f,
+              definition,
+              arguments,
+              type_: given.type_,
+            )!
+            entries += rebound(mut t, changed, term: after)!
+          },
           Binding { .. } => {
+            if changing_target(mut t, e: given) is Some((definition, _))
+              && is_memory_write(t, key: definition) {
+              return unsupported("a write to memory whose result is read")
+            }
             name := local_name(frame: f, index: f.next)
             mut f.binders.insert(key: f.next, value: name)
             f.next += 1
@@ -4918,7 +5176,7 @@ fn entries_of(
             if pattern.type_ is Some(_) {
               mut f.declared.insert(key: f.next - 1, value: domain)
             }
-            if changing_target(t, e: given) is Some((definition, arguments)) {
+            if changing_target(mut t, e: given) is Some((definition, arguments)) {
               (made, after, changed) := changing_call(
                 mut t,
                 mut f,
@@ -7469,6 +7727,17 @@ fn instance_facts(mut t: Translator, used: Expression) -> []Step {
   steps
 }
 
+/// The kernel's function for a primitive of core's `Int` that has one, by the name core declares it with.
+fn integer_primitive(_primitive: String) -> String? {
+  if _primitive == "Div.Int.div" {
+    "Integer.divide"
+  } else if _primitive == "Rem.Int.rem" {
+    "Integer.remainder"
+  } else {
+    None
+  }
+}
+
 /// Whether a term names `name`.
 fn mentions(_term: NamedTerm, name: String) -> Bool {
   match _term {
@@ -7506,6 +7775,16 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
   }
   home := match entry_of(index: t.index, key) {
     Some(FunctionEntry { home: found }) => found,
+    Some(PrimitiveEntry { name: primitive }) => {
+      match integer_primitive(primitive) {
+        Some(function) => {
+          return function
+        },
+        None => {
+          return unsupported(f"`{name}` ({primitive}), which is no function with a body,")
+        },
+      }
+    },
     _ => {
       return unsupported(f"`{name}`, which is no function with a body,")
     },
@@ -7595,9 +7874,31 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
         return unsupported(f"the method `{name}` of a collection")
       }
       mutable := mutable_places(parameters)
+      use_ := memory_use(mut t, key)
       recursive := calls(node: ExpressionNode(given), key: text, table: t.index.table)
       if mutable.len() > 0 && recursive {
         return unsupported(f"`{name}`, which calls itself and changes a parameter,")
+      }
+      if use_ > 0 && recursive {
+        return unsupported(f"`{name}`, which calls itself and uses memory,")
+      }
+      mut full := plain
+      mut changes: []Changed = []
+      if use_ > 0 {
+        memory_ready(mut t)!
+        full = [(MEMORY, Name("Memory"))] + plain
+      }
+      if use_ == 2 {
+        mut changes.push(memory_changed())
+      }
+      for position in mutable {
+        mut changes.push(
+          Changed {
+            binder: layout.parameters[position].to_int(),
+            name: plain[position].0,
+            domain: plain[position].1,
+          },
+        )
       }
       mut t.busy.push(text)
       outer_lemmas := t.loop_lemmas
@@ -7625,18 +7926,8 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
       recursion := t.integer_recursion
       t.integer_recursion = None
       t.loop_lemmas = []
-      after_attempt: NamedTerm ! ProofError = if mutable.len() > 0 && attempt is Ok(_) {
-        after_value(
-          mut t,
-          f:       start_frame,
-          body:    given,
-          changed: [Changed {
-            binder: layout.parameters[position].to_int(),
-            name: plain[position].0,
-            domain: plain[position].1,
-          } for position in mutable],
-          result:  result_type,
-        )
+      after_attempt: NamedTerm ! ProofError = if changes.len() > 0 && attempt is Ok(_) {
+        after_value(mut t, f: start_frame, body: given, changed: changes, result: result_type)
       } else {
         Name("trivial")
       }
@@ -7654,7 +7945,7 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
       for binder in binders {
         keep := binder.1 == Name("Type")
           || mentions(translated, name: binder.0)
-          || mutable.len() > 0 && mentions(after_translated, name: binder.0)
+          || changes.len() > 0 && mentions(after_translated, name: binder.0)
         mut taken.push(keep)
         if keep {
           mut used.push(binder)
@@ -7664,12 +7955,12 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
       library := with_definition(
         library:   t.library,
         name:      name_,
-        statement: for_all(binders: used + plain, body: result_type),
-        value:     function_of(binders: used + plain, body: translated),
+        statement: for_all(binders: used + full, body: result_type),
+        value:     function_of(binders: used + full, body: translated),
       )!
       t.library = library
-      if mutable.len() > 0 {
-        mutated := [plain[position].1 for position in mutable]
+      if changes.len() > 0 {
+        mutated := [one.domain for one in changes]
         after_type: NamedTerm = if mutated.len() == 1 {
           mutated[0]
         } else {
@@ -7681,8 +7972,8 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
         t.library = with_definition(
           library:   t.library,
           name:      after_name(name: name_),
-          statement: for_all(binders: used + plain, body: after_type),
-          value:     function_of(binders: used + plain, body: after_translated),
+          statement: for_all(binders: used + full, body: after_type),
+          value:     function_of(binders: used + full, body: after_translated),
         )!
         if after_lemmas.len() > 0 {
           mut t.library.loop_lemmas.insert(key: after_name(name: name_), value: after_lemmas)
@@ -7828,6 +8119,10 @@ fn law_made(mut t: Translator, key: Id) -> Theorem ! ProofError {
         None => {},
       }
       statement := proposition(mut t, f: mut frame, e: held)!
+      if mentions(statement, name: MEMORY)
+        || binders.any(binder -> mentions(binder.1, name: MEMORY)) {
+        binders = [(MEMORY, Name("Memory"))] + binders
+      }
       frame.next += 1
       frame.own = text
       mut t.busy.push(text)
