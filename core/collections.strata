@@ -1077,6 +1077,24 @@ fn changeable_array[T, size: usize?](mut array: [size]T)
   unshare(mut array)
 }
 
+/// `array[index] = element` written where the array is, for a caller that knows one place holds it (`held_once`): a column of a `ROA` written back through its row (core.simd).
+pub fn written_in_place[T](array: [..]T, index: usize, element: T)
+  requires index < array.len() {
+  stored(array, index: word_of(index), element)
+}
+
+/// `array[key] = value` of a chunk written where the array is, the lanes on stored, for a caller that knows one place holds it (`held_once`).
+pub fn chunk_written_in_place[S: MachineScalar](array: [..]S, key: Chunk, value: Vector[S])
+  requires key.end() <= array.len() {
+  address := element_address(array, index: key.start())
+  on: Mask[S] = if fills(value, count: key.count()) {
+    lanes_below(255)
+  } else {
+    lanes_below(key.count())
+  }
+  vector_store(address, on, value)
+}
+
 /// Puts an element at an index inside an array changeable where it is, letting go of the one it replaces.
 fn stored[T, size: usize?](array: [size]T, index: s64, element: T) {
   before := packed_load(buffer: elements_of(array), index)

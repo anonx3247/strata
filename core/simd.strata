@@ -1,8 +1,8 @@
 //! SIMD (SPEC.md 12.13): `Vector`, lanes of a machine number worked on lane by lane; `Mask`, what comparing two gives; and `Chunk`s, by which one loop covers an array a vector at a time. Each `?primitive` is LLVM's vector code, which the backend gives for the lanes' type.
 
 use errors.panic
-use runtime.{value_of, word_of}
-use collections.{Array, filled_list}
+use runtime.{value_of, word_of, held_once}
+use collections.{Array, filled_list, written_in_place, chunk_written_in_place}
 
 /// SIMD lanes of a machine number, LLVM's `<lanes x S>`. With `lanes` left out, the target's width for `S` (`width`): 128 bits on arm64. Lanes are integers of 8, 16, 32 or 64 bits, `f32` or `f64`.
 pub type Vector[S: MachineScalar, lanes: usize?] = ?primitive
@@ -554,6 +554,17 @@ impl[T: Record] Index[usize, T] for ROA[[..]T] {
     T { f: f.get(self)[key] for f in T.fields }
   }
   fn set(mut self, key: usize, value: T) {
+    mut each_written := true
+    for f in T.fields {
+      if held_once(self) && held_once(f.get(self)) && key < f.get(self).len() {
+        written_in_place(array: f.get(self), index: key, element: f.get(value))
+      } else {
+        each_written = false
+      }
+    }
+    if each_written {
+      return
+    }
     self = ROA[[..]T] { f: with_item(
       column: f.get(self),
       index:  key,
@@ -601,6 +612,17 @@ impl[T: Record[MachineScalar]] Index[Chunk, Lanes[T]] for ROA[[..]T] {
     Lanes[T] { f: f.get(self)[key] for f in T.fields }
   }
   fn set(mut self, key: Chunk, value: Lanes[T]) {
+    mut each_written := true
+    for f in T.fields {
+      if held_once(self) && held_once(f.get(self)) && key.end() <= f.get(self).len() {
+        chunk_written_in_place(array: f.get(self), key, value: f.get(value))
+      } else {
+        each_written = false
+      }
+    }
+    if each_written {
+      return
+    }
     self = ROA[[..]T] { f: with_lanes(
       column: f.get(self),
       at:     key,
