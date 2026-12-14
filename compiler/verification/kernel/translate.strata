@@ -5767,7 +5767,7 @@ fn decided(
   known: []Known,
   root: String,
   arms: [](Tested, NamedTerm),
-  from: Int,
+  from: Int where it >= 0,
   result: NamedTerm,
 ) -> NamedTerm ! ProofError {
   if from >= arms.len().to_int() {
@@ -5785,7 +5785,8 @@ fn tested(
   arms: [](Tested, NamedTerm),
   from: Int,
   result: NamedTerm,
-) -> NamedTerm ! ProofError {
+) -> NamedTerm ! ProofError
+  requires 0 <= from < arms.len().to_int() {
   if work.len() == 0 {
     return arms[from].1
   }
@@ -7930,7 +7931,8 @@ fn generic_arguments(
   generics: []TypeParameter,
   actuals: []Expression,
   with_laws: Bool,
-) -> []NamedTerm ! ProofError {
+) -> []NamedTerm ! ProofError
+  requires actuals.len() >= generics.len() {
   mut arguments: []NamedTerm = []
   for position in 0..generics.len() {
     actual := actuals[position]
