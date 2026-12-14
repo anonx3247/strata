@@ -609,7 +609,7 @@ pub fn span(_node: Node) -> usize {
 }
 
 /// The nodes of an expression.
-pub fn expression_size(_written: Expression) -> usize {
+pub fn expression_size(_written: Expression) -> usize where it >= 1 && it < 9223372036854775808 {
   size(ExpressionNode(_written))
 }
 
