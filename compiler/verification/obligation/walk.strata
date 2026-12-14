@@ -2249,6 +2249,27 @@ fn breaks(_node: Node) -> Bool {
   }
 }
 
+/// Whether the nodes at and below `node` hold a `while` or a `for`.
+fn holds_loop(node: Node) -> Bool {
+  match node {
+    StatementNode(statement) => match statement {
+      While { .. } => true,
+      For { .. } => true,
+      _ => children(node).any(child -> holds_loop(node: child)),
+    },
+    _ => children(node).any(child -> holds_loop(node: child)),
+  }
+}
+
+/// Whether a function states what it gives: an `ensures`, or a refinement on its result. A call of one whose body holds a loop is known by these alone (SPEC.md 8.3): the walk reads no loop of a callee's body.
+fn states_result(signature: Signature) -> Bool {
+  signature.contracts.any(clause -> clause.form is Ensures)
+    || match signature.result {
+      Some(result) => result.form is Refinement,
+      None => false,
+    }
+}
+
 /// Whether the nodes at and below `node` hold a loop or a call of `key`.
 fn loops_or_calls(node: Node, key: String, table: Modules) -> Bool {
   match node {
@@ -3214,7 +3235,8 @@ fn eval_call(
     Some(body) => if !is_primitive(body)
       && frame.depth < 2
       && layout.body is Some
-      && non_recursive(mut walk, key: name) {
+      && non_recursive(mut walk, key: name)
+      && !(holds_loop(node: ExpressionNode(body)) && states_result(signature)) {
       code := if walk.hashing {
         hashes_of(mut walk, module: placed.module, top: placed.top).1
       } else {

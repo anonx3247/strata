@@ -1158,6 +1158,10 @@ impl[T, n: usize] Finite for [n]T {
   }
 }
 
+/// An array `filled_array` makes holds `n` elements: known by `filled_array`'s result, not by its loop.
+law filled_length[T, n: usize](element: T)
+  holds length_of((filled_array(element): [n]T)) == word_of(n)
+
 /// An array of `n` elements holds `n` in its block's length (SPEC.md 12.6).
 law fixed_length[T, n: usize](array: [n]T)
   holds length_of(array) == word_of(n)
