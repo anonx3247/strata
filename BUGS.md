@@ -60,6 +60,8 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 ## Core and verify
 
+- [ ] **a kept verdict in `strata.proofs` outlives a change to the verifier.** A verdict is kept while the definitions its proof read are unchanged, but the key leaves out the compiler that decided it: after a change to the kernel's translation, `verify examples/laws` printed `unknown, as before (kept)` for 24 laws that the new compiler proves (and would keep a `proven` a changed encoder no longer gives). Deleting `examples/laws/strata.proofs` gave the right verdicts. Fix: put the verifier's version or a hash of its build in the key, so a changed encoder decides its obligations again. Where: compiler/verification (the proof cache). Confidence: sure (2026-12-14, #1484).
+
 - [ ] **the kernel times out on `loops.halving_eight`.** `strata verify examples/laws` gives `loops.halving_eight: unknown (timed out): the kernel was stopped after 30 s`, on main as built by the seed (2026-12-14), so `tools/check.sh kernel` fails. `halving_nine` on the same function is proven. Where: the kernel's evaluation of a `while` with a `break` (`repeat_of`). Confidence: sure.
 
 - [ ] **the kernel refuses a call that changes a `mut` argument inside a larger expression, and a function that calls itself and changes a parameter.** `y := 1 + f(mut x)` and `while g(mut x) { … }` are refused ("a call that changes an argument inside an expression"); a recursive function with a `mut` parameter is refused. A call in a statement's place, bound by `v := f(mut x)`, or in a function's last place is read (#1478). Where: compiler/verification/kernel/translate.strata (`changing_call`, `function_made`). Confidence: sure.
