@@ -51,6 +51,7 @@ use syntax.tree.{
   Implies,
   Iff,
   Not,
+  Is,
   It,
   RecordType,
   TupleType,
@@ -3518,6 +3519,21 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
               }
             },
           }
+        },
+      }
+    },
+    Is { subject, pattern } => {
+      matched := value(mut t, mut f, e: subject)!
+      domain := type_term(mut t, frame: f, type_: subject.type_ or subject)!
+      tested := read_pattern(mut t, mut f, pattern)!
+      all_conversions_ready(mut t)!
+      arms: [](Tested, NamedTerm) = [(tested, Name("true")), (Anything, Name("false"))]
+      match matched {
+        Name(root) => decided(t, known: [], root, arms, from: 0, result: Name("Bool")),
+        _ => {
+          root := f"matched{f.next}"
+          tree := decided(t, known: [], root, arms, from: 0, result: Name("Bool"))!
+          Applied { function: FunctionOf { name: root, domain, body: tree }, arguments: [matched] }
         },
       }
     },
