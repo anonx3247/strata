@@ -715,8 +715,9 @@ static void timer_settle(Carrier *c, int at) {
 
 static void timer_add(Carrier *c, Task *task) {
   if (c->timer_count == c->timer_room) {
+    size_t old_room = (size_t)c->timer_room;
     c->timer_room = c->timer_room ? c->timer_room * 2 : 16;
-    c->timers = realloc(c->timers, (size_t)c->timer_room * sizeof *c->timers);
+    c->timers = record_grown(c->timers, old_room * sizeof *c->timers, (size_t)c->timer_room * sizeof *c->timers);
   }
   task->timer_at = c->timer_count;
   c->timers[c->timer_count++] = task;
@@ -849,10 +850,13 @@ static void carrier_loop(void *given) {
   }
 }
 
+// The bytes of a carrier thread's stack for signals (`sigaltstack`).
+#define SIGNAL_STACK_BYTES ((size_t)1 << 16)
+
 static void carrier_thread_start(Carrier *c) {
   this_carrier = c;
-  c->signal_stack = malloc(1 << 16);
-  stack_t alternate = {.ss_sp = c->signal_stack, .ss_size = 1 << 16, .ss_flags = 0};
+  c->signal_stack = record_taken(SIGNAL_STACK_BYTES);
+  stack_t alternate = {.ss_sp = c->signal_stack, .ss_size = SIGNAL_STACK_BYTES, .ss_flags = 0};
   sigaltstack(&alternate, NULL);
 #ifdef STRATA_TSAN
   c->fiber = __tsan_get_current_fiber();
@@ -866,14 +870,15 @@ static void *carrier_thread(void *given) {
   // a thread of one task: that task has ended
   stack_t none = {.ss_flags = SS_DISABLE};
   sigaltstack(&none, NULL);
-  free(c->signal_stack);
+  record_given_back(c->signal_stack, SIGNAL_STACK_BYTES);
   close(c->poller);
 #if !defined(__APPLE__)
   close(c->wake_descriptor);
 #endif
-  free(c->timers);
+  record_given_back(c->timers, (size_t)c->timer_room * sizeof *c->timers);
   pthread_mutex_destroy(&c->lock);
-  free(c);
+  record_given_back(c, sizeof *c);
+  strata_thread_heaps_given_back(*(word *)main_heap.pages);
   return NULL;
 }
 
@@ -988,8 +993,9 @@ static void park(Task *me, pthread_mutex_t **locks, int count, int run_held, int
   pthread_mutex_unlock(&c->lock);
   if (on_virtual) {
     if (run.virtual_count == run.virtual_room) {
+      size_t old_room = (size_t)run.virtual_room;
       run.virtual_room = run.virtual_room ? run.virtual_room * 2 : 16;
-      run.virtual_timers = realloc(run.virtual_timers, (size_t)run.virtual_room * sizeof *run.virtual_timers);
+      run.virtual_timers = record_grown(run.virtual_timers, old_room * sizeof *run.virtual_timers, (size_t)run.virtual_room * sizeof *run.virtual_timers);
     }
     run.virtual_timers[run.virtual_count++] = me;
     me->in_virtual = 1;
@@ -2355,7 +2361,7 @@ word strata_task_spawn(word given, word closure, word result_copy, word result_r
   if (seeded) {
     c = &carriers[0];
   } else if (placement == -3) {
-    c = calloc(1, sizeof *c);
+    c = record_taken(sizeof *c);
     carrier_prepare(c, -1);
     c->own = 1;
     task->own_thread = 1;
@@ -2914,7 +2920,7 @@ static void tasks_start(void) {
     atexit(report_stalls);
   }
   carrier_count = cores < 1 ? 1 : (int)cores;
-  carriers = calloc((size_t)carrier_count, sizeof *carriers);
+  carriers = record_taken((size_t)carrier_count * sizeof *carriers);
   for (int index = 0; index < carrier_count; index++) carrier_prepare(&carriers[index], index);
   Carrier *first = &carriers[0];
   first->started = 1;

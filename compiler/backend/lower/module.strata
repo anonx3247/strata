@@ -8681,6 +8681,7 @@ fn allocator_requested(mut l: Lowering) {
     "strata_leaf_copied",
     "strata_record_taken",
     "strata_record_given_back",
+    "strata_thread_heaps_given_back",
   ] {
     _ := core_routine(mut l, name: "core:pages." + name, arguments: [])
   }

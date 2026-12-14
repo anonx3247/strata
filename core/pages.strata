@@ -1263,20 +1263,13 @@ fn record_pages(words: s64 where it > 0) -> s64 where it >= 1 {
   (words * 8 + PAGE_BYTES - 1) / PAGE_BYTES
 }
 
-/// A record of the task runtime (a task, a channel, a scope, a message's list, a frozen region…) of `words` words, zero: a block of the running thread's record heap, or pages of its own when it is big. Any thread gives it back (`strata_record_given_back`), with the same `words`.
+/// A record of the task runtime (a task, a channel, a scope, a message's list, a frozen region…) of `words` words, zero: a block of the running thread's record heap, or pages mapped for it alone when it is big, which need no heap. Any thread gives it back (`strata_record_given_back`), with the same `words`.
 pub fn strata_record_taken(words: s64) -> s64 {
   if words > RECORD_BLOCK_LIMIT_WORDS {
-    pages := record_pages(words)
-    run := if pages <= RUN_LIMIT_PAGES {
-      region := get(address: running_heap(), offset: HEAP_REGION)
-      run_take(region, pages)
-    } else {
-      runtime_map_pages(bytes: pages * PAGE_BYTES)
-    }
+    run := runtime_map_pages(bytes: record_pages(words) * PAGE_BYTES)
     if run == 0 {
       _ := runtime_panic(word_of("out of memory: no pages for a record"))
     }
-    zero_words(address: run, count: words)
     return run
   }
   near := running_heap()
@@ -1318,16 +1311,13 @@ pub fn strata_record_taken(words: s64) -> s64 {
   record
 }
 
-/// Gives back a record `strata_record_taken(words)` gave, from any thread: a block goes on its page's list of blocks freed by others, which its thread's heap takes back when it next allocates; pages go to the shared pool.
+/// Gives back a record `strata_record_taken(words)` gave, from any thread: a block goes on its page's list of blocks freed by others, which its thread's heap takes back when it next allocates; pages are unmapped. Neither needs a running heap.
 pub fn strata_record_given_back(record, words: s64) -> s64 {
   if words > RECORD_BLOCK_LIMIT_WORDS {
-    pages := record_pages(words)
-    if pages <= RUN_LIMIT_PAGES {
-      region := get(address: running_heap(), offset: HEAP_REGION)
-      pool_push(region, page: record, pages)
-    } else {
-      _ := runtime_unmap_pages(address: record, bytes: pages * PAGE_BYTES)
-    }
+    _ := runtime_unmap_pages(
+      address: record,
+      bytes: record_pages(words) * PAGE_BYTES,
+    )
     return 0
   }
   remote_push(page: page_of(block: record), slot: record.wrapping_sub(8))
@@ -1387,7 +1377,7 @@ pub let SITE_THREADS: s64 = 256
 
 extern c fn pthread_self() -> s64
 
-/// The heap of a table of heaps, one for each thread, for the running thread, made the first time with `counting`: `site_heaps`' and `arc_heap`'s. Only one thread allocates in each, with no lock, since nothing here polls; a block of it freed by another thread goes on its page's list of blocks freed by others.
+/// The heap of a table of heaps, one for each thread, for the running thread: a slot it holds, else one it claims, whose heap a thread that ended left (`strata_thread_heaps_given_back`), else a heap made with `counting`. The tables are `site_heaps`', `arc_heap`'s and the records' (`strata_record_taken`). Only one thread allocates in each, with no lock, since nothing here polls; a block of it freed by another thread goes on its page's list of blocks freed by others.
 pub fn thread_heap(table, counting: s64) -> s64 {
   thread := pthread_self()
   mut at := thread / 8 % SITE_THREADS
@@ -1408,6 +1398,10 @@ pub fn thread_heap(table, counting: s64) -> s64 {
         replacement: thread,
       )
         == 0 {
+      kept := get(address: table, offset: at * 2 + 1)
+      if kept != 0 {
+        return kept
+      }
       heap := heap_start(near: running_heap(), outer: 0)
       put(address: heap, offset: HEAP_COUNTING, value: counting)
       put(address: table, offset: at * 2 + 1, value: heap)
@@ -1417,6 +1411,78 @@ pub fn thread_heap(table, counting: s64) -> s64 {
     tried += 1
   }
   _ := runtime_panic(word_of("more threads than a table of heaps holds"))
+  0
+}
+
+/// Lets go of every slot the running thread holds in `table`: the slot keeps its heap, live blocks and all, for the next thread that claims it.
+fn thread_slots_given_back(table: s64) {
+  if table == 0 {
+    return
+  }
+  thread := pthread_self()
+  mut at: s64 = 0
+  while at < SITE_THREADS {
+    if runtime_atomic_load(address: table, offset: at * 2) == thread {
+      _ := runtime_atomic_exchange(address: table, offset: at * 2, value: 0)
+    }
+    at += 1
+  }
+}
+
+/// The slots of `table` that `thread` holds (0 for every thread: the slots any thread holds).
+fn thread_slots_held(table, thread: s64) -> s64 {
+  if table == 0 {
+    return 0
+  }
+  mut held: s64 = 0
+  mut at: s64 = 0
+  while at < SITE_THREADS {
+    owner := runtime_atomic_load(address: table, offset: at * 2)
+    if owner != 0 && (thread == 0 || owner == thread) {
+      held += 1
+    }
+    at += 1
+  }
+  held
+}
+
+/// A thread that gives its slots back holds none of them: the next threads may claim each one.
+law given_back_slots_are_free(table: s64)
+  requires table != 0
+  holds {
+    thread_slots_given_back(table)
+    thread_slots_held(table, thread: pthread_self()) == 0
+  }
+
+/// The slots of the region's table of record heaps held now: one for each thread that takes records and has not ended.
+pub fn record_heap_slots_held() -> s64 {
+  thread_slots_held(
+    table: runtime_atomic_load(
+      address: get(address: running_heap(), offset: HEAP_REGION),
+      offset: REGION_RECORD_HEAPS,
+    ),
+    thread: 0,
+  )
+}
+
+/// Called by a thread that ends, after its last allocation: its slots in the region's tables of heaps (the records', the `arc` heaps', each site's) go to the threads that come after, so no number of threads over a run fills a table.
+pub fn strata_thread_heaps_given_back(region: s64) -> s64 {
+  thread_slots_given_back(
+    table: runtime_atomic_load(address: region, offset: REGION_RECORD_HEAPS),
+  )
+  thread_slots_given_back(
+    table: runtime_atomic_load(address: region, offset: REGION_ARC_HEAPS),
+  )
+  mut slot: s64 = 0
+  while slot < MUTEX_HEAP_SLOTS {
+    thread_slots_given_back(
+      table: runtime_atomic_load(
+        address: region,
+        offset: REGION_MUTEX_HEAPS + slot,
+      ),
+    )
+    slot += 1
+  }
   0
 }
 

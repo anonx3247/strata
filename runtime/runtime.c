@@ -62,6 +62,7 @@ word strata_survey_undone(word record);
 word strata_leaf_copied(word value);
 word strata_record_taken(word words);
 word strata_record_given_back(word record, word words);
+word strata_thread_heaps_given_back(word region);
 // The task runtime's records (core.pages' `strata_record_taken`): `bytes` zero bytes, given back from any thread with the same `bytes`.
 #define RECORD_WORDS(bytes) ((word)(((bytes) + 7) / 8))
 #define record_taken(bytes) ((void *)strata_record_taken(RECORD_WORDS(bytes)))

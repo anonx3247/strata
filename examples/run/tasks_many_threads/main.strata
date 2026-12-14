@@ -1,0 +1,43 @@
+//! Tasks on threads of their own, batch after batch (SPEC.md 9.1, 9.9): each takes the task runtime's records (a scope, a channel, a task) on its thread, and gives its thread's slot in the table of record heaps back when it ends, so the slots held stay at the carriers' and the program's own, however many threads come and go.
+
+use std.io.Console
+
+extern c fn usleep(_microseconds: s64) -> s64
+
+fn echoed(value: Int) -> Int {
+  (sender, receiver) := channel(capacity: 1)
+  scope {
+    _ := spawn(on: Here) sender.send(value)
+  }
+  receiver.recv() or 0
+}
+
+/// Whether the slots held come down to at most `most` within a second: a thread gives its slot back just after its task ends.
+fn settled(most: Natural) -> Bool {
+  mut tries := 0
+  while record_threads() > most && tries < 1000 {
+    _ := usleep(1000)
+    tries += 1
+  }
+  record_threads() <= most
+}
+
+fn main(cap console: Console) {
+  most := carrier_count() + 1
+  mut total := 0
+  mut flat := true
+  for batch in 0..8 {
+    sums: []Int = scope {
+      tasks: []Task[Int] = [
+        (spawn(on: OwnThread) echoed(value: batch * 50 + at)) for at in 0..50
+      ]
+      await tasks
+    }
+    for sum in sums {
+      total += sum
+    }
+    flat = flat && settled(most)
+  }
+  console.print(f"400 tasks, each on a thread of its own: {total}")
+  console.print(f"the record heaps' slots held stayed at the carriers' and the program's: {flat}")
+}
