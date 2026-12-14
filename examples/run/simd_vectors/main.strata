@@ -1,19 +1,7 @@
 //! SIMD (SPEC.md 12.13): vectors worked on lane by lane, masks from comparisons, sums across lanes, and a loop over an array by chunks whose last one turns off the lanes past the end.
 
 use std.io.Console
-use core.simd.{
-  Vector,
-  Mask,
-  Chunks,
-  splat,
-  sum,
-  min_of,
-  max_of,
-  select_,
-  width,
-  chunks,
-  chunk,
-}
+use core.simd.{Vector, Mask, Chunks, splat, sum, min_of, max_of, select_, width, chunks, chunk}
 
 /// Adds `amount` to every element, a vector at a time.
 fn raise(mut values: [..]s32, amount: s32) {
@@ -33,12 +21,18 @@ fn chunks_like(values: [..]s32) -> Chunks[s32] {
 /// The sum of the elements, a vector at a time.
 fn total(values: [..]s32) -> s32 {
   mut running: Vector[s32] = splat(0)
-  mut steps := chunks_like(values)
-  while steps.len() > 0 {
-    c := mut steps.next() or chunk(start: 0, count: 0)
+  for c in chunks_like(values) {
     running += values[c]
   }
   sum(running)
+}
+
+/// A point's coordinates, each for a chunk of points.
+type Spread = { xs: Vector[f64], count: s32, ys: Vector[f64] }
+
+/// The points scaled by `factor`, the scalar on the left.
+fn scaled(spread: Spread, factor: f64) -> Spread {
+  Spread { xs: factor * spread.xs, count: spread.count, ys: factor * spread.ys }
 }
 
 /// The dot product of two arrays of the same length.
@@ -51,6 +45,22 @@ fn dot(left, right: [..]f64) -> f64
     running += left[c] * right[c]
   }
   sum(running)
+}
+
+/// Each element of `tops` divided by the one of `right`: the lanes past the end of the last chunk are off, and are not checked.
+fn quotients(mut tops: [..]f64, right: [..]f64)
+  requires tops.len() == right.len() {
+  for c in tops.chunks() {
+    tops[c] = tops[c] / right[c]
+    ()
+  }
+}
+
+/// The least of the first chunk's elements, its lanes off left out.
+fn least_of_first(values: ([..]s32) where it.len() > 0) -> s32 {
+  mut steps := chunks_like(values)
+  c := mut steps.next() or chunk(start: 0, count: 0)
+  min_of(values[c])
 }
 
 fn main(cap console: Console) {
@@ -77,4 +87,12 @@ fn main(cap console: Console) {
   left: []f64 = [1.0, 2.0, 3.0]
   right: []f64 = [4.0, 5.0, 6.0]
   console.print(f"dot {dot(left: left.to_array(), right: right.to_array())}")
+  spread := scaled(spread: Spread { xs: splat(1.5), count: 2, ys: splat(2.0) }, factor: 2.0)
+  console.print(f"spread {sum(spread.xs)} {sum(spread.ys)} {spread.count} {sum(1e1 - spread.xs)}")
+  mut tops := left.to_array()
+  quotients(mut tops, right: right.to_array())
+  three_listed: []s32 = [5, 6, 7]
+  console.print(
+    f"quotients {tops[0]} {tops[1]} {tops[2]} least {least_of_first(values: three_listed.to_array())}",
+  )
 }

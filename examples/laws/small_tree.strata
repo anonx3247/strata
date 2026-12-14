@@ -1,12 +1,12 @@
 //! A small tree shaped like the compiler's: types that hold each other, in lists and options, a `map_children` that changes a node's direct children, and its `map_identity`.
 
-type Expression = { form: Form, note: Option[Expression] }
+type Expression = { form: Form, note: Expression? }
 
 type Form =
   | Number { value: Int }
   | Negate { operand: Expression }
-  | Sum { terms: List[Expression] }
-  | Sequence { statements: List[Statement], result: Expression }
+  | Sum { terms: []Expression }
+  | Sequence { statements: []Statement, result: Expression }
 
 type Statement =
   | Evaluate { value: Expression }
@@ -23,42 +23,30 @@ fn through(change: (Node) -> Node, expression: Expression) -> Expression {
   }
 }
 
-fn through_statement(
-  change: (Node) -> Node,
-  statement: Statement,
-) -> Statement {
+fn through_statement(change: (Node) -> Node, statement: Statement) -> Statement {
   match change(StatementNode(statement)) {
     StatementNode(changed) => changed,
     _ => statement,
   }
 }
 
-fn through_optional(
-  change: (Node) -> Node,
-  item: Option[Expression],
-) -> Option[Expression] {
+fn through_optional(change: (Node) -> Node, item: Expression?) -> Expression? {
   match item {
     Some(expression) => through(change, expression),
     None => None,
   }
 }
 
-fn through_all(
-  change: (Node) -> Node,
-  items: List[Expression],
-) -> List[Expression] {
-  mut changed: List[Expression] = []
+fn through_all(change: (Node) -> Node, items: []Expression) -> []Expression {
+  mut changed: []Expression = []
   for item in items {
     mut changed.push(through(change, expression: item))
   }
   changed
 }
 
-fn through_statements(
-  change: (Node) -> Node,
-  items: List[Statement],
-) -> List[Statement] {
-  mut changed: List[Statement] = []
+fn through_statements(change: (Node) -> Node, items: []Statement) -> []Statement {
+  mut changed: []Statement = []
   for item in items {
     mut changed.push(through_statement(change, statement: item))
   }
@@ -68,9 +56,7 @@ fn through_statements(
 fn map_form(form: Form, change: (Node) -> Node) -> Form {
   match form {
     Number { value } => Number { value },
-    Negate { operand } => Negate {
-      operand: through(change, expression: operand),
-    },
+    Negate { operand } => Negate { operand: through(change, expression: operand) },
     Sum { terms } => Sum { terms: through_all(change, items: terms) },
     Sequence { statements, result } => Sequence {
       statements: through_statements(change, items: statements),
@@ -89,16 +75,14 @@ fn map_children(node: Node, change: (Node) -> Node) -> Node {
     ),
     StatementNode(statement) => StatementNode(
       match statement {
-        Evaluate { value } => Evaluate {
-          value: through(change, expression: value),
-        },
+        Evaluate { value } => Evaluate { value: through(change, expression: value) },
         Skip => Skip,
       },
     ),
   }
 }
 
-law through_optional_identity(_item: Option[Expression])
+law through_optional_identity(_item: Expression?)
   holds through_optional(change: child -> child, item: _item) == _item
   by {
     match _item {
@@ -106,7 +90,7 @@ law through_optional_identity(_item: Option[Expression])
     }
   }
 
-law through_all_identity(_items: List[Expression])
+law through_all_identity(_items: []Expression)
   holds through_all(change: child -> child, items: _items) == _items
   by {
     match _items {
@@ -118,7 +102,7 @@ law through_all_identity(_items: List[Expression])
     }
   }
 
-law through_statements_identity(_items: List[Statement])
+law through_statements_identity(_items: []Statement)
   holds through_statements(change: child -> child, items: _items) == _items
   by {
     match _items {

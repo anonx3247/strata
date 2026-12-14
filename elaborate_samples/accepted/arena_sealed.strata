@@ -5,19 +5,24 @@ fn doubled(value: Int) -> Int {
 }
 
 fn sealed(rows: List[Int], limit: Int) -> Int {
-  arena (rows, limit) {
+  mut scratch := arena()
+  result := scratch (rows, limit) {
     mut kept: List[Int] = []
     for row in rows {
       if row > limit {
         mut kept.push(row)
       }
     }
-    inner := arena (kept) {
+    mut inner := arena()
+    inner := inner (kept) {
       kept.len().to_int() * 10
     }
+    mut inner.close()
     scope {
       made: Task[Int] = spawn doubled(value: inner)
       await made
     }
   }
+  mut scratch.close()
+  result
 }

@@ -1,0 +1,8 @@
+// expect: `Eq`, `Hash`, `Debug` and `Ord` have built-in impls only
+type Account = { number: Int, owner: String }
+
+impl Eq for Account {
+  fn eq(self, other: Account) -> Bool {
+    self.number == other.number
+  }
+}

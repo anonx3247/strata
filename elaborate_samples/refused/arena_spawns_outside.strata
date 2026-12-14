@@ -5,9 +5,12 @@ fn one() -> Int {
 
 fn f() -> Int {
   scope {
-    arena {
+    mut scratch := arena()
+    result := scratch {
       made: Task[Int] = spawn one()
       0
     }
+    mut scratch.close()
+    result
   }
 }

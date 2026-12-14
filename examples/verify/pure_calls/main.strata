@@ -1,0 +1,23 @@
+//! A pure function read by its contract alone is one function of the logic: two calls with equal arguments give equal results.
+
+/// The sum of the numbers below `n`; recursive, so callers read it by its contract.
+fn below(n: Int) -> Int
+  decreases n {
+  if n <= 0 {
+    0
+  } else {
+    n - 1 + below(n: n - 1)
+  }
+}
+
+/// Equal arguments, equal results.
+fn twice(n: Int) -> Bool where it {
+  below(n) == below(n)
+}
+
+/// Refuted: other arguments may give other results.
+fn shifted(n: Int) -> Bool where it {
+  below(n) == below(n: n + 1)
+}
+
+fn main() {}

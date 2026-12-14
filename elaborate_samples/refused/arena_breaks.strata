@@ -1,9 +1,12 @@
 // expect: `break` can't leave an arena
 fn f() -> Int {
   while true {
-    arena {
+    mut scratch := arena()
+    result := scratch {
       break
     }
+    mut scratch.close()
+    result
   }
   0
 }

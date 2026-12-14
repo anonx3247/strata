@@ -1,0 +1,45 @@
+//! Inside an arena (SPEC.md 10.3), a list of 1,024 records, its block full, grown by one more, then every item taken out and written, for comparing builds by their instructions (`/usr/bin/time -l`). With `inserted` the last record goes in at the front, else at the end; both move the items of the list, held once, into its grown block, so each item stays held once and is written where it is: the two cost the same, with no copy of an item.
+
+use std.io.Console
+use std.process.Process
+
+type Point = { x: s64, y: s64 }
+
+/// The points 0 to 1,024, the last inserted at the front when `inserted`, else pushed; then each taken out and written, giving the sum of what was written.
+fn written(inserted: Bool) -> s64 {
+  mut points: []Point = []
+  for index in 0..1024 {
+    mut points.push(Point { x: index, y: 0 })
+  }
+  if inserted {
+    mut points.insert(index: 0, item: Point { x: 1024, y: 0 })
+  } else {
+    mut points.push(Point { x: 1024, y: 0 })
+  }
+  mut sum: s64 = 0
+  loop {
+    match mut points.pop() {
+      Some(found) => {
+        mut point := found
+        point.y = point.x
+        sum += point.y
+      },
+      None => break,
+    }
+  }
+  sum
+}
+
+fn main(cap console: Console, cap process: Process) {
+  inserted := process.arguments()[0] == "inserted"
+  mut total: s64 = 0
+  for round in 0..200 {
+    mut scratch := arena()
+    sum: s64 = scratch (inserted) {
+      written(inserted)
+    }
+    mut scratch.close()
+    total += sum
+  }
+  console.print(f"total: {total}")
+}

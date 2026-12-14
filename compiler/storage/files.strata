@@ -7,10 +7,10 @@ pub type SourcePackage = { pub name: String, pub modules: []SourceModule }
 
 /// A module's text, its path in its package, the folder its file sits in (from the package's folder), and the file it was read from.
 pub type SourceModule = {
-  pub path: ModulePath,
+  pub path:   ModulePath,
   pub folder: []String,
-  pub file: String,
-  pub text: String,
+  pub file:   String,
+  pub text:   String,
 }
 
 /// The package's name in a strata.toml's text: `name = "…"` of `[package]`,
@@ -43,16 +43,11 @@ fn package_setting(_toml, key: String) -> String? {
     entry := without_spaces(line)
     if entry.starts_with("[") {
       section = entry
-    } else if (section == "" || section == "[package]")
-      && entry.starts_with(key) {
-      rest := without_spaces(
-        entry.slice(from: key.byte_len(), to: entry.byte_len()),
-      )
+    } else if (section == "" || section == "[package]") && entry.starts_with(key) {
+      rest := without_spaces(entry.slice(from: key.byte_len(), to: entry.byte_len()))
       if rest.starts_with("=") {
         value := without_spaces(rest.slice(from: 1, to: rest.byte_len()))
-        if value.byte_len() >= 2
-          && value.starts_with("\"")
-          && value.ends_with("\"") {
+        if value.byte_len() >= 2 && value.starts_with("\"") && value.ends_with("\"") {
           return value.slice(from: 1, to: value.byte_len() - 1)
         }
       }
@@ -74,13 +69,9 @@ pub fn package_dependencies(_toml: String) -> []Dependency ! String {
     entry := without_spaces(line)
     if entry.starts_with("[") {
       section = entry
-    } else if section == "[dependencies]"
-      && entry != ""
-      && !entry.starts_with("#") {
+    } else if section == "[dependencies]" && entry != "" && !entry.starts_with("#") {
       dependency := dependency_of(entry) or {
-        return "`"
-          + entry
-          + "`: a dependency is written `name = { path = \"folder\" }`"
+        return "`" + entry + "`: a dependency is written `name = { path = \"folder\" }`"
       }
       for other in found {
         if other.name == dependency.name {
@@ -94,11 +85,7 @@ pub fn package_dependencies(_toml: String) -> []Dependency ! String {
 }
 
 /// A C library a package names in `[foreign]` (SPEC.md 11.2): its name, the header it is read from (a path from the package's folder, or a header the compiler finds, `sqlite3.h`), and the library to link, when one is named.
-pub type ForeignLibrary = {
-  pub name: String,
-  pub header: String,
-  pub link: String? = None,
-}
+pub type ForeignLibrary = { pub name: String, pub header: String, pub link: String? = None }
 
 /// The `[foreign]` of a strata.toml's text (SPEC.md 11.2): each
 /// `name = { c = "header.h", link = "library" }`, `link` left out for a
@@ -169,10 +156,7 @@ pub fn native_links(_toml: String) -> []String {
       if opening.len() < 2 {
         continue
       }
-      rest = entry.slice(
-        from: (opening.get(0) or "").byte_len() + 1,
-        to: entry.byte_len(),
-      )
+      rest = entry.slice(from: (opening.get(0) or "").byte_len() + 1, to: entry.byte_len())
       listing = true
     }
     pieces := rest.split("\"")
@@ -196,9 +180,7 @@ fn foreign_library_of(_entry: String) -> ForeignLibrary? {
     return None
   }
   name := without_spaces(before)
-  table := without_spaces(
-    _entry.slice(from: before.byte_len() + 1, to: _entry.byte_len()),
-  )
+  table := without_spaces(_entry.slice(from: before.byte_len() + 1, to: _entry.byte_len()))
   if name == "" || !table.starts_with("{") || !table.ends_with("}") {
     return None
   }
@@ -212,9 +194,7 @@ fn foreign_library_of(_entry: String) -> ForeignLibrary? {
     }
     key := without_spaces(pair[0])
     quoted := without_spaces(pair[1])
-    if quoted.byte_len() < 2
-      || !quoted.starts_with("\"")
-      || !quoted.ends_with("\"") {
+    if quoted.byte_len() < 2 || !quoted.starts_with("\"") || !quoted.ends_with("\"") {
       return None
     }
     value := quoted.slice(from: 1, to: quoted.byte_len() - 1)
@@ -245,9 +225,7 @@ fn dependency_of(_entry: String) -> Dependency? {
     return None
   }
   quoted := without_spaces(closing.slice(from: 0, to: closing.byte_len() - 1))
-  if quoted.byte_len() < 2
-    || !quoted.starts_with("\"")
-    || !quoted.ends_with("\"") {
+  if quoted.byte_len() < 2 || !quoted.starts_with("\"") || !quoted.ends_with("\"") {
     return None
   }
   Dependency { name, path: quoted.slice(from: 1, to: quoted.byte_len() - 1) }
@@ -257,8 +235,7 @@ fn dependency_of(_entry: String) -> Dependency? {
 fn without_spaces(_line: String) -> String {
   mut start: usize = 0
   mut end := _line.byte_len()
-  while start < end
-    && (Int(_line.byte_at(start)) == 32 || Int(_line.byte_at(start)) == 9) {
+  while start < end && (Int(_line.byte_at(start)) == 32 || Int(_line.byte_at(start)) == 9) {
     start += 1
   }
   while end > start
@@ -282,16 +259,9 @@ test a_packages_dependencies_are_read_from_its_strata_toml {
   toml := "[package]\nname = \"shop\"\n\n[dependencies]\nmoney = { path = \"../money\" }\n# a note\ntax={path=\"tax\"}\n"
   assert package_name(toml) == Some("shop")
   assert package_dependencies(toml)
-    == Ok(
-      [
-        Dependency { name: "money", path: "../money" },
-        Dependency { name: "tax", path: "tax" },
-      ],
-    )
+    == Ok([Dependency { name: "money", path: "../money" }, Dependency { name: "tax", path: "tax" }])
   assert package_dependencies("name = \"hello\"\n") == Ok([])
-  assert package_dependencies(
-    "[dependencies]\nmoney = \"../money\"\n",
-  ) is Err(_)
+  assert package_dependencies("[dependencies]\nmoney = \"../money\"\n") is Err(_)
   assert package_dependencies(
     "[dependencies]\na = { path = \"a\" }\na = { path = \"b\" }\n",
   ) is Err(_)
@@ -308,9 +278,7 @@ test foreign_libraries_are_read_from_a_strata_toml {
         ForeignLibrary { name: "strings", header: "strings.h" },
       ],
     )
-  assert package_foreign_libraries(
-    "[foreign]\nx = { rust = \"regex@1\" }\n",
-  ) is Err(_)
+  assert package_foreign_libraries("[foreign]\nx = { rust = \"regex@1\" }\n") is Err(_)
   assert !is_binding(toml)
   assert is_binding("[package]\nname = \"sqlite\"\nforeign = \"c\"\n")
 }
@@ -319,6 +287,11 @@ test foreign_libraries_are_read_from_a_strata_toml {
 /// a build's `-O0`: `code_generation = "O1"` in `[package]`.
 pub fn optimizes_code(_toml: String) -> Bool {
   package_setting(_toml, key: "code_generation") == Some("O1")
+}
+
+/// Whether a strata.toml's text asks for a build with no run-time check, proven or not: `checks = "none"` in `[package]` (SPEC.md 8.1). The default, `checks = "unproven"`, keeps each check verify did not prove.
+pub fn leaves_out_every_check(_toml: String) -> Bool {
+  package_setting(_toml, key: "checks") == Some("none")
 }
 
 /// The file of hot function names a strata.toml's text gives, relative to its package's folder: `hot_functions = "…"` in `[package]`. With it, `code_generation = "O1"` holds for the functions it names alone (one a line, as `stable_name` writes them), the others at `-O0`.
@@ -380,6 +353,8 @@ test code_generation_is_read_from_a_strata_toml {
   assert optimizes_code("[package]\nname = \"a\"\ncode_generation = \"O1\"\n")
   assert !optimizes_code("[package]\nname = \"a\"\n")
   assert !optimizes_code("[run]\ncode_generation = \"O1\"\n")
-  assert hot_functions_file("[package]\nhot_functions = \"hot.txt\"\n")
-    == Some("hot.txt")
+  assert hot_functions_file("[package]\nhot_functions = \"hot.txt\"\n") == Some("hot.txt")
+  assert leaves_out_every_check("[package]\nchecks = \"none\"\n")
+  assert !leaves_out_every_check("[package]\nchecks = \"unproven\"\n")
+  assert !leaves_out_every_check("[run]\nchecks = \"none\"\n")
 }

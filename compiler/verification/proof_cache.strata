@@ -22,30 +22,30 @@ pub type CachedKind =
 /// One obligation's verdict as kept: for which definition, code hash, stamp and node, by which rung (1 to 3, 4 for a run on generated values, 0 for none), with the names of the facts the solver used and the stamp each origin had.
 pub type CachedVerdict = {
   pub definition: String,
-  pub code_hash: String where is_hash(it),
-  pub stamp: String where is_hash(it),
-  pub node: usize,
-  pub part: Int where it >= 0,
-  pub what: Int where it >= 0,
-  pub named: String,
-  pub kind: CachedKind,
-  pub rung: Int where 0 <= it <= 4,
-  pub core: []String,
-  pub origins: []OriginStamp,
+  pub code_hash:  String where is_hash(it),
+  pub stamp:      String where is_hash(it),
+  pub node:       usize,
+  pub part:       Int where it >= 0,
+  pub what:       Int where it >= 0,
+  pub named:      String,
+  pub kind:       CachedKind,
+  pub rung:       Int where 0 <= it <= 4,
+  pub core:       []String,
+  pub origins:    []OriginStamp,
 }
 
 /// What a definition's verdicts were found with: its code hash, its stamp, and each thing its proofs read (a callee's contract or body, a type) with the hash that had. Every hash the same again means every verdict stands.
 pub type CachedDefinition = {
   pub definition: String,
-  pub code_hash: String where is_hash(it),
-  pub stamp: String where is_hash(it),
-  pub depends: []OriginStamp,
+  pub code_hash:  String where is_hash(it),
+  pub stamp:      String where is_hash(it),
+  pub depends:    []OriginStamp,
 }
 
 /// A package's proof cache.
 pub type ProofCache = {
-  pub prover: String,
-  pub verdicts: []CachedVerdict,
+  pub prover:      String,
+  pub verdicts:    []CachedVerdict,
   pub definitions: []CachedDefinition,
 }
 
@@ -68,7 +68,7 @@ type Reader = { bytes: []Int, at: usize }
 
 /// The version of this prover with the solver's budget: a cache made by another, or under another budget, is not read.
 pub fn prover_version() -> String {
-  f"next-prover 6, budget {default_budget()}"
+  f"next-prover 7, budget {default_budget()}"
 }
 
 /// A cache with no verdict.
@@ -148,8 +148,7 @@ fn write_hash(mut out: []Int, hash: String where is_hash(it)) {
   for place in 0..16 {
     if 2 * place + 1 < digits.len() {
       mut out.push(
-        hex_value(Int(digits[2 * place])).max(0) * 16
-          + hex_value(Int(digits[2 * place + 1])).max(0),
+        hex_value(Int(digits[2 * place])).max(0) * 16 + hex_value(Int(digits[2 * place + 1])).max(0),
       )
     }
   }
@@ -304,9 +303,7 @@ pub fn decode(_bytes: []Int) -> ProofCache ! CacheError {
     what := read_unsigned(mut reader)!
     named := read_text(mut reader)!
     kind_at := reader.at
-    kind := kind_of(read_unsigned(mut reader)!) or {
-      return NotCanonical { at: kind_at }
-    }
+    kind := kind_of(read_unsigned(mut reader)!) or { return NotCanonical { at: kind_at } }
     rung := read_unsigned(mut reader)!
     if rung > 4 {
       return NotCanonical { at: kind_at }
@@ -353,9 +350,7 @@ pub fn decode(_bytes: []Int) -> ProofCache ! CacheError {
       origin_stamp := read_hash(mut reader)!
       mut depends.push(OriginStamp { origin, stamp: origin_stamp })
     }
-    mut definitions.push(
-      CachedDefinition { definition, code_hash, stamp, depends },
-    )
+    mut definitions.push(CachedDefinition { definition, code_hash, stamp, depends })
   }
   if reader.at != _bytes.len() {
     return BytesLeftOver { at: reader.at }
@@ -364,16 +359,9 @@ pub fn decode(_bytes: []Int) -> ProofCache ! CacheError {
 }
 
 /// The entry kept for a definition's node.
-pub fn entry_for(
-  cache: ProofCache,
-  definition: String,
-  node: usize,
-  part: Int,
-) -> CachedVerdict? {
+pub fn entry_for(cache: ProofCache, definition: String, node: usize, part: Int) -> CachedVerdict? {
   cache.verdicts.find(
-    cached -> cached.definition == definition
-      && cached.node == node
-      && cached.part == part,
+    cached -> cached.definition == definition && cached.node == node && cached.part == part,
   )
 }
 
@@ -412,8 +400,7 @@ pub fn rekeyed(_cache: ProofCache, change: Dict[String, String]) -> ProofCache {
     verdicts: [CachedVerdict {
       ...verdict,
       definition: rekeyed_text(verdict.definition, change),
-      core: if verdict.kind == CachedProven
-        || verdict.kind == CachedProvenIfItEnds {
+      core: if verdict.kind == CachedProven || verdict.kind == CachedProvenIfItEnds {
         [rekeyed_text(fact, change) for fact in verdict.core]
       } else {
         verdict.core
@@ -429,14 +416,8 @@ pub fn rekeyed(_cache: ProofCache, change: Dict[String, String]) -> ProofCache {
 }
 
 /// An origin with its text rekeyed.
-fn rekeyed_origin(
-  origin: OriginStamp,
-  change: Dict[String, String],
-) -> OriginStamp {
-  OriginStamp {
-    origin: rekeyed_text(origin.origin, change),
-    stamp: origin.stamp,
-  }
+fn rekeyed_origin(origin: OriginStamp, change: Dict[String, String]) -> OriginStamp {
+  OriginStamp { origin: rekeyed_text(origin.origin, change), stamp: origin.stamp }
 }
 
 /// A text changed by `change` whole, or after its first `:`; else as it is.
@@ -479,16 +460,7 @@ law cache_exact(
   part: Int,
   origins: []OriginStamp,
 )
-  holds match look_up(
-    cache,
-    prover,
-    definition,
-    code_hash,
-    stamp,
-    node,
-    part,
-    origins,
-  ) {
+  holds match look_up(cache, prover, definition, code_hash, stamp, node, part, origins) {
     Reuse { entry } => entry.code_hash == code_hash
       && entry.stamp == stamp
       && cache.prover == prover
@@ -506,16 +478,7 @@ law replay_only_solver_proofs(
   part: Int,
   origins: []OriginStamp,
 )
-  holds match look_up(
-    cache,
-    prover,
-    definition,
-    code_hash,
-    stamp,
-    node,
-    part,
-    origins,
-  ) {
+  holds match look_up(cache, prover, definition, code_hash, stamp, node, part, origins) {
     Replay { entry, .. } => entry.kind == CachedProven && entry.rung == 2,
     _ => true,
   }
@@ -536,20 +499,13 @@ law recorded_is_found(cache: ProofCache, entry: CachedVerdict)
   holds {
     mut changed := cache
     record(cache: mut changed, entry)
-    entry_for(
-      cache: changed,
-      definition: entry.definition,
-      node: entry.node,
-      part: entry.part,
-    )
+    entry_for(cache: changed, definition: entry.definition, node: entry.node, part: entry.part)
       == Some(entry)
   }
 
 /// The proof cache of the package folder at `folder`: an empty one when the file is absent, unreadable, or another prover's.
 pub fn read_cache(folder, prover: String, cap disk: Files) -> ProofCache {
-  stored := disk.read_bytes(folder + "/strata.proofs") except {
-    return empty_cache(prover)
-  }
+  stored := disk.read_bytes(folder + "/strata.proofs") except { return empty_cache(prover) }
   match decode([Int(byte) for byte in stored]) {
     Ok(cache) => if cache.prover == prover {
       cache
@@ -561,11 +517,7 @@ pub fn read_cache(folder, prover: String, cap disk: Files) -> ProofCache {
 }
 
 /// Writes a package's proof cache beside its `strata.toml`.
-pub fn write_cache(
-  folder: String,
-  cache: ProofCache,
-  cap disk: Files,
-) -> () ! String {
+pub fn write_cache(folder: String, cache: ProofCache, cap disk: Files) -> () ! String {
   mut bytes: []u8 = []
   for byte in encode(cache) {
     mut bytes.push(u8(byte) except 0)
@@ -579,10 +531,7 @@ pub fn write_cache(
 /// Each key's text in this run (`ord:main#2`) and the text the proof cache
 /// keeps it under, by its name path (`ord:main#second`), so verdicts outlive
 /// the run's ids (SPEC.md 4.1).
-pub fn stable_key_texts(
-  packages: []Package,
-  table: Modules,
-) -> Dict[String, String] {
+pub fn stable_key_texts(packages: []Package, table: Modules) -> Dict[String, String] {
   mut texts: Dict[String, String] = Dict {}
   for (key, path) in key_names(packages) {
     run := key_text(key, table)
@@ -604,11 +553,7 @@ pub fn run_key_texts(packages: []Package) -> Dict[String, String] {
 }
 
 /// A package's proof cache, its keys those of this run of `packages`.
-pub fn read_run_cache(
-  folder, prover: String,
-  packages: []Package,
-  cap disk: Files,
-) -> ProofCache {
+pub fn read_run_cache(folder, prover: String, packages: []Package, cap disk: Files) -> ProofCache {
   cache := read_cache(folder, prover, cap disk)
   if cache.verdicts.len() == 0 && cache.definitions.len() == 0 {
     return cache

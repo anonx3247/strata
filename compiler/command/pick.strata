@@ -7,11 +7,7 @@ use command.line.{Options, core_folder_of, std_folder_of}
 
 /// Whether a command missing its target opens a picker: standard input and
 /// output are a terminal, and `STRATA_PICKER` is not `off`.
-pub fn picks(
-  options: Options,
-  cap terminal: Terminal,
-  cap process: Process,
-) -> Bool {
+pub fn picks(options: Options, cap terminal: Terminal, cap process: Process) -> Bool {
   !options.flags.contains("--json")
     && process.variable("STRATA_PICKER") != Some("off")
     && terminal.is_terminal()
@@ -20,19 +16,15 @@ pub fn picks(
 /// The line chosen among `lines` in `fzf` (`--ansi`, its preview the shell
 /// command `preview` with `{1}` the line's first field); None when it is
 /// given up or fzf cannot run.
-pub fn picked_line(
-  lines: []String,
-  preview: String,
-  cap process: Process,
-) -> String? {
+pub fn picked_line(lines: []String, preview: String, cap process: Process) -> String? {
   finished := process.run(
-    program: "/bin/sh",
+    program:   "/bin/sh",
     arguments: [
       "-c",
       "fzf --ansi --delimiter '  ' --preview \"$0\" --preview-window right,60%,wrap",
       preview,
     ],
-    input: joined(lines),
+    input:     joined(lines),
   ) except { return None }
   if finished.code != 0 {
     return None
@@ -54,16 +46,8 @@ pub fn first_field(_line: String) -> String {
 
 /// The options of a command given the target picked among its package's
 /// names, previewed by `strata COMMAND`; None when it is given up.
-pub fn with_picked_target(
-  options: Options,
-  lines: []String,
-  cap process: Process,
-) -> Options? {
-  chosen := picked_line(
-    lines,
-    preview: command_preview(options, cap process),
-    cap process,
-  )?
+pub fn with_picked_target(options: Options, lines: []String, cap process: Process) -> Options? {
+  chosen := picked_line(lines, preview: command_preview(options, cap process), cap process)?
   Options { ...options, extras: [first_field(chosen)] }
 }
 

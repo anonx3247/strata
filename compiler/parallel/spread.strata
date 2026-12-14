@@ -1,11 +1,7 @@
 //! Work spread over the carriers (SPEC.md 9): a list's items cut into many short runs of neighbours, each a task started as a carrier comes free; the results joined in the items' order.
 
 /// `work` given `context`, and each of `items` with its position, in the items' order (`spread_fold` keeping each result).
-pub fn spread[C, T, R](
-  context: C,
-  items: []T,
-  work: (C, usize, T) -> R,
-) -> []R {
+pub fn spread[C, T, R](context: C, items: []T, work: (C, usize, T) -> R) -> []R {
   mut results: []R = []
   spread_fold(context, items, work, into: mut results, combine: push_result)
   results
@@ -63,7 +59,12 @@ fn queued_fold[C, T, R, A](
   } else {
     length
   }
-  runs := (count + step - 1) / step
+  runs: usize = count / step
+    + if count % step == 0 {
+      0
+    } else {
+      1
+    }
   tasks := if runs < workers {
     runs
   } else {
@@ -93,17 +94,12 @@ fn queued_fold[C, T, R, A](
         None => match done.recv() {
           Some(arrived) => {
             match handles.get(arrived) {
-              Some(handle) => mut waiting.insert(
-                key: arrived,
-                value: taken_value(handle),
-              ),
+              Some(handle) => mut waiting.insert(key: arrived, value: taken_value(handle)),
               None => {},
             }
             started := handles.len()
             if started < runs {
-              mut handles.push(
-                spawn ran(context, items, work, finished, run: started, step),
-              )
+              mut handles.push(spawn ran(context, items, work, finished, run: started, step))
             }
           },
           None => {
@@ -127,9 +123,7 @@ pub fn run_queue(capacity: Natural) -> (Sender[usize], Receiver[usize]) {
 }
 
 /// The channel the workers send each run's results back on.
-pub fn runs_done[R](
-  capacity: Natural,
-) -> (Sender[RunDone[R]], Receiver[RunDone[R]]) {
+pub fn runs_done[R](capacity: Natural) -> (Sender[RunDone[R]], Receiver[RunDone[R]]) {
   channel(capacity)
 }
 
@@ -162,10 +156,7 @@ pub fn results_in_order[R](done: Receiver[RunDone[R]], runs: usize) -> []R {
         next += 1
       },
       None => match done.recv() {
-        Some(arrived) => mut waiting.insert(
-          key: arrived.run,
-          value: arrived.results,
-        ),
+        Some(arrived) => mut waiting.insert(key: arrived.run, value: arrived.results),
         None => {
           next = runs
         },
@@ -183,24 +174,15 @@ fn ran[C, T, R](
   finished: Sender[usize],
   run, step: usize,
 ) -> []R {
-  from := run * step
-  to := if from + step < items.len() {
-    from + step
-  } else {
-    items.len()
-  }
+  from := run.saturating_mul(step)
+  to := from.saturating_add(step).min(items.len())
   results := run_of(context, items, from, to, work)
   _ := finished.send(run)
   results
 }
 
 /// `work` given `context` and each item, with its position, from position `from` up to `to`.
-fn run_of[C, T, R](
-  context: C,
-  items: []T,
-  from, to: usize,
-  work: (C, usize, T) -> R,
-) -> []R {
+fn run_of[C, T, R](context: C, items: []T, from, to: usize, work: (C, usize, T) -> R) -> []R {
   mut results: []R = []
   for at in from..to {
     match items.get(at) {
@@ -234,12 +216,7 @@ fn push_result[R](mut results: []R, result: R) {
 }
 
 /// Spreading changes nothing but where the work runs: its results are the items' results, in their order.
-law spread_is_in_order[C, T, R](
-  context: C,
-  items: []T,
-  work: (C, usize, T) -> R,
-  at: usize,
-)
+law spread_is_in_order[C, T, R](context: C, items: []T, work: (C, usize, T) -> R, at: usize)
   requires at < items.len()
   holds spread(context, items, work).get(at)
     == match items.get(at) {
@@ -258,25 +235,9 @@ law queued_fold_is_sequential[C, T, R, A: Eq](
 )
   holds {
     mut queued := start
-    queued_fold(
-      context,
-      items,
-      work,
-      into: mut queued,
-      combine,
-      workers,
-      length,
-    )
+    queued_fold(context, items, work, into: mut queued, combine, workers, length)
     mut sequential := start
-    folded_run(
-      context,
-      items,
-      from: 0,
-      to: items.len(),
-      work,
-      into: mut sequential,
-      combine,
-    )
+    folded_run(context, items, from: 0, to: items.len(), work, into: mut sequential, combine)
     queued == sequential
   }
 
@@ -315,8 +276,5 @@ pub fn interleaved[T](parts: [][]T, count: usize) -> []T {
 /// Items cut into `step` strides and interleaved again are the items, in their order: work spread so comes back as if done one item after another, whatever the number of tasks.
 law strided_then_interleaved[T](items: []T, step: usize)
   requires step > 0
-  holds interleaved(
-    parts: [strided(items, first, step) for first in 0..step],
-    count: items.len(),
-  )
+  holds interleaved(parts: [strided(items, first, step) for first in 0..step], count: items.len())
     == items

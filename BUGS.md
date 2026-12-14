@@ -19,6 +19,9 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 - [ ] **`.value` of a `Ptr` reads memory.** `vector := calloc(…)` (a `Ptr`), then `vector.value.to_int()` lowers as a load of the word at offset 8 of the address the `Ptr` holds, not as the word itself (seen in `backend.llvm.jit.run_jit`, worked around by taking the address as a `u64` result).
 
+- [ ] **a `mut` array parameter pushed into a `mut` list parameter leaks.** `fn stored_away(mut a: [..]usize, mut into: [][..]usize) -> usize requires a.len() == 4 { a[0] = 3; mut into.push(a); a[1] = 4; into[0][1] }`, called as `mut c: [..]usize = filled_list(count: 4, item: (0: usize)).to_array(); mut lists: [][..]usize = []; console.print(f"{stored_away(a: mut c, into: mut lists)}")`, ends with 3 blocks live (`STRATA_MEMORY=1`). The same push and write in `main`, with no call, leaves none.
+  Where: compiler backend, counts of a `mut` array argument stored into another `mut` argument. Source: mut-unshared-2 PR. Confidence: sure (reproduced with the shared seed and origin/main 3089ef4f's core, 2026-12-14).
+
 - [ ] **an array of arrays of a fixed length leaks.** `row: [4]s64 = filled_array(element: 1); g: [3][4]s64 = filled_array(element: row); console.print(f"{g[0][1]}")` ends with 2 blocks live (`STRATA_MEMORY=1`), with the shared seed and origin/main's core as with this branch.
   Where: compiler backend, counts of a `[n]T` whose elements are `[m]U` (an inline array inside a boxed one). Source: next-fixed-array-filled PR. Confidence: sure.
 - [ ] **indexing a `[n]Bool` held in place gives LLVM text that does not compile.** `flags: [2]Bool = filled_array(element: true); console.print(f"{flags[0]}")` lowers `core:collections.at#…<core:numbers#1,core:types#9,2>` as taking an `i64` while passing the `[2 x i64]` aggregate (opt: "'%v' defined with type 'i64' but expected '[2 x i64]'"). `[2]s64`, `[2]f64`, `[3]u8` work (`inline_arrays`, `filled_arrays`).
@@ -43,6 +46,9 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 ## Elaborate
 
+- [ ] **`xs.sorted()` is accepted when the element type has no `Ord`.** `distinct type Index = usize` / `fn earlier(items: []Index) -> []Index { items.sorted() }` checks ("ok"), then `build` fails in the backend: "no impl of `Ord` gives `lt` for the type …, in strata$less<…>". `first < second` on two `Index` is refused correctly ("no impl of `Ord` takes `Index` and `Index`"); the gap is `List.sorted`, which has no bound on `T` (its doc: "bounds are not built yet") and which lowering turns into `sorted_by` with `<`. By SPEC §6.6 a distinct type has no `Ord`, so the checker should refuse the call. Needs bounds on a method of a generic type (`fn sorted(self) -> []T where T: Ord`), or the checker requiring `Ord` on `T` at a `sorted` call. Seen in #1488 (`mir` `kept: Set[ValueIndex]` sorted).
+  Where: compiler elaborate (method bounds), core/collections.strata `List.sorted`. Confidence: sure (reproduced with the shared seed, 2026-12-14).
+
 - [ ] **a law over `(0..8).any(at -> …)` with shifts gets the wrong node count.** `law l(word: u64) holds f(word) == (0..8).any(at -> (word >> (at * 8)) & 255 == 10)` stops `build` with "internal: `l` was given 25 node indices and has 27 nodes". A helper function with a loop in its place works (`compiler/package/ranges.strata`, `has_byte_ten`).
   Where: compiler elaborate, node numbering of a lambda in a law's `holds`. Source: front-range PR. Confidence: sure.
 
@@ -57,6 +63,25 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 ## Core and verify
 
+- [ ] **a law's walk inlines a callee whose body has a loop instead of using its proven result refinement.** `law fixed_length[T, n: usize](element: T) holds length_of((filled_array(element): [n]T)) == word_of(n)` stays unknown ("a form the encoder does not read (local: a local bound where the walk does not reach)"), though `filled_array` returns `([n]T) where length_of(it) == word_of(n)`, proven. The walk goes into `filled_array`'s body, whose loop it cannot follow, and does not fall back to the callee's contract. The same happens for `to_fixed_array`'s call of `to_array` ("a loop in a callee's body").
+  Where: compiler/verification/obligation/walk.strata, the call path (`frame.depth < 2` inlining). Source: arrays-one-block (#1443). Confidence: sure (reproduced with the compiler of #1443, 2026-12-14).
+
+- [ ] **the kernel times out on `loops.halving_eight`.** `strata verify examples/laws` gives `loops.halving_eight: unknown (timed out): the kernel was stopped after 30 s`, on main as built by the seed (2026-12-14), so `tools/check.sh kernel` fails. `halving_nine` on the same function is proven. Where: the kernel's evaluation of a `while` with a `break` (`repeat_of`). Confidence: sure.
+
+- [ ] **the kernel refuses a call that changes a `mut` argument inside a larger expression, and a function that calls itself and changes a parameter.** `y := 1 + f(mut x)` and `while g(mut x) { … }` are refused ("a call that changes an argument inside an expression"); a recursive function with a `mut` parameter is refused. A call in a statement's place, bound by `v := f(mut x)`, or in a function's last place is read (#1478). Where: compiler/verification/kernel/translate.strata (`changing_call`, `function_made`). Confidence: sure.
+
+- [ ] **a record that holds a list of itself has no datatype z3 accepts.** For `type Tree = { label: String, kids: []Tree }`, z3 refuses the declared datatype as "not well-founded": the list's sort is a sequence of `Tree`, and z3 takes no datatype through a sequence. Laws over such a record are unknown.
+  Where: compiler verification.smt.logic_sorts (the datatype declarations; a list of the type itself needs a datatype list of its own in the logic). Source: encoder-gaps-2. Confidence: sure (z3's message, 2026-12-14).
+
+- [ ] **`strata verify` can't select a method by name.** `strata verify core collections.Dict.remove`, `collections.remove`, `collections.swap_remove` and `collections.List.swap_remove` all match nothing (0 of each verdict, exit 0). Only top-level functions and laws are selected, so a changed method can be verified only by verifying its whole module.
+  Where: verify's selector matching (compiler/command/verify). Source: dict-in-place. Confidence: sure.
+
+- [ ] **a parked task holds 40 to 53 KB.** `runtime/tests/run.sh`'s `many` parks 100000 tasks on a channel under a 3000 MB cap, and is killed at 3555 MB. `MEASURE=1 STRATA_CARRIERS=4 TASKS=N test-plain many` (the test linked against each commit's own core, runtime and compiler seed) gives the same sizes before the tasks.c port and after it, so this is not a regression of #1414-#1430 or #1439:
+  - d6c152b96 (before #1414): 52.8 KB each at N=10000, 40.1 KB each at N=20000.
+  - f1680d6d3 (main, after #1439): 51.2 KB at 10000, 45.3 KB at 20000.
+  Before #1409 the tests did not link either (11 symbols undefined). A task's heap holds two or three pages (16384 to 24576 words) for three or four live blocks (`PAGE_WORDS_HELD` in `task_value_message`).
+  Where: core.pages (how many pages a new heap claims) or the task's stack. Confidence: sure about the sizes (measured 2026-12-14), not about the cause.
+
 - [ ] **kernel proofs of the compiler's syntax laws take over 30 s each.** `strata verify compiler` stops 31 laws at the kernel's 30 s limit (`kernel_seconds`) and keeps them as "unknown (timed out)": `storage.codec_run.tree_round_trip`, the twelve `syntax.sugar.*_reads_back` laws and eighteen `syntax.walk` laws (`through_identity`, `through_all_identity`, `through_optional_identity`, `map_statement_identity`, `map_pattern_identity`, `map_expression_identity`, `map_definition_identity`, `map_identity`, `through_kept`, `map_kept_agrees`, `map_append`, `optional_kept`, `definition_children_kept`, `expression_children_kept`, `pattern_children_kept`, `statement_children_kept`, `children_map_kept`, `map_children_maps`). Alone, `through_optional_identity` took 115 s and `compound_assignment_reads_back` over 30 s; a sample shows the time in `kernel.core.infer`, `instantiate` and `equal`, checking the large `syntax.written` and `syntax.tree` types each law reads. With no limit, the first law that reads them pays most of it and the laws after it reuse the translator: on 0.7.0, `propagate_error_reads_back` and `tree_round_trip` took about 86 s each and the other sugar laws under a second.
   Where: compiler/verification/kernel (translation of large recursive types and their recursors). Source: verify-cache PR. Confidence: sure (each times out alone; `--retry-unknown` asks them again).
 - [ ] **verify refutes `pages.poisoned` with a constant out of the s64 range.** `strata verify core pages` gives "pages.poisoned node 13, integer in range: refuted [z3] when pages.poisoned#3.parameter = 0, pages.poisoned#7.parameter = 0, core:pages#59#0.constant = 9223372036854775808". A constant of an `s64` can't be 2^63, and the loop is bounded by `at < total`, so the query lacks the constant's value or range. The check stays in the build.
@@ -65,3 +90,5 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
   Where: core/pages.strata `allocate_in`. Source: pages-refuted PR. Confidence: sure.
 - [ ] **`Ref.snapshot` and `Ref.mutate` can panic during the `Ref`'s own `mutate`.** verify refutes "panic unreachable" (memory.impl#72.snapshot node 33, mutate node 50) with a `Ref` whose state word is BUSY. This is the documented reentrancy panic: no contract can rule it out, so it stays a run-time panic until it becomes a Result or a static rule.
   Where: core/memory.strata `Ref`. Source: pages-refuted PR. Confidence: sure.
+
+- **The prover's sample test fails one check** (`verification.samples.the_provers_parts_pass_on_sample_terms`, `strata test compiler --integration`): "an `ensures` is proven outright only where termination is" fails, on main before #1447 too (it was `verify --samples`, which nothing ran).

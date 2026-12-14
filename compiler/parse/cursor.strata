@@ -49,27 +49,23 @@ use syntax.written.{ParseError, WrittenExpression}
 /// pipe step's `_` stands for. `mentions` collects the names read while
 /// `tracking`, and `renamed` is the name read as `it`.
 pub type Parser = {
-  pub source: String,
-  pub tokens: []Token,
-  pub at: usize,
-  pub comments: []PlacedComment,
-  pub claimed: usize,
-  pub orphans: []String,
-  pub head: Bool,
-  pub piped: WrittenExpression?,
+  pub source:     String,
+  pub tokens:     []Token,
+  pub at:         usize,
+  pub comments:   []PlacedComment,
+  pub claimed:    usize,
+  pub orphans:    []String,
+  pub head:       Bool,
+  pub piped:      WrittenExpression?,
   pub piped_used: Bool,
-  pub tracking: Bool,
-  pub mentions: []String,
-  pub renamed: String?,
+  pub tracking:   Bool,
+  pub mentions:   []String,
+  pub renamed:    String?,
 }
 
 /// A plain comment set aside: the index of the token it stands before, and
 /// whether a token comes before it with no line break kept between them.
-pub type PlacedComment = {
-  pub before: usize,
-  pub trailing: Bool,
-  pub text: String,
-}
+pub type PlacedComment = { pub before: usize, pub trailing: Bool, pub text: String }
 
 /// What the first item after an opening bracket holds at its own level:
 /// `=>`, an assignment (`=` or `:=`), and whether a line break ends it.
@@ -188,12 +184,7 @@ pub fn peek_at(p: Parser, offset: usize) -> Token {
   if index < p.tokens.len() {
     p.tokens.item(index)
   } else {
-    Token {
-      kind: End,
-      position: end_position(p),
-      length: 0,
-      space_before: true,
-    }
+    Token { kind: End, position: end_position(p), length: 0, space_before: true }
   }
 }
 
@@ -203,12 +194,7 @@ fn end_position(_p: Parser) -> usize {
   if _p.tokens.len() == 0 {
     0
   } else {
-    (_p.tokens.last() or Token {
-      kind: End,
-      position: 0,
-      length: 0,
-      space_before: true,
-    }).position
+    (_p.tokens.last() or Token { kind: End, position: 0, length: 0, space_before: true }).position
   }
 }
 
@@ -234,10 +220,7 @@ pub fn touching(_p: Parser) -> Bool {
 }
 
 /// Moves past the punctuation `mark`, which must be the current token.
-pub fn expect_punctuation(
-  mut p: Parser,
-  mark: PunctuationMark,
-) -> usize ! ParseError {
+pub fn expect_punctuation(mut p: Parser, mark: PunctuationMark) -> usize ! ParseError {
   if at_punctuation(p, mark) {
     position := here(p)
     advance(mut p)
@@ -253,11 +236,7 @@ pub fn at_punctuation(p: Parser, mark: PunctuationMark) -> Bool {
 }
 
 /// Whether the token `offset` places ahead is the punctuation `mark`.
-pub noalloc fn punctuation_ahead(
-  p: Parser,
-  offset: usize,
-  mark: PunctuationMark,
-) -> Bool {
+pub noalloc fn punctuation_ahead(p: Parser, offset: usize, mark: PunctuationMark) -> Bool {
   index := p.at + offset
   index < p.tokens.len()
     && match p.tokens.item(index).kind {
@@ -291,8 +270,7 @@ pub fn unexpected(p: Parser, expected: String) -> ParseError {
 /// characters.
 pub fn at_conflict(p: Parser, marker: String) -> Bool {
   token := peek(p)
-  token.kind is ConflictToken
-    && conflict_marker_text(source: p.source, token) == marker
+  token.kind is ConflictToken && conflict_marker_text(source: p.source, token) == marker
 }
 
 /// Whether the current token is any conflict marker.
@@ -349,11 +327,7 @@ pub fn at_keyword(p: Parser, word: KeywordName) -> Bool {
 }
 
 /// Whether the token `offset` places ahead is the keyword `word`.
-pub noalloc fn keyword_ahead(
-  p: Parser,
-  offset: usize,
-  word: KeywordName,
-) -> Bool {
+pub noalloc fn keyword_ahead(p: Parser, offset: usize, word: KeywordName) -> Bool {
   index := p.at + offset
   index < p.tokens.len()
     && match p.tokens.item(index).kind {
@@ -455,8 +429,7 @@ fn claim(mut p: Parser, limit: usize, with_trailing: Bool) -> []String {
       trailing: false,
       text: "",
     }
-    if comment.before < limit
-      || with_trailing && comment.before == limit && comment.trailing {
+    if comment.before < limit || with_trailing && comment.before == limit && comment.trailing {
       mut taken.push(comment.text)
       index += 1
     } else {
@@ -586,16 +559,12 @@ pub fn statement_operator(_p: Parser) -> PunctuationMark? {
 
 /// Whether a mark opens a bracket: `(`, `[` or `{`.
 pub noalloc fn is_opening(_mark: PunctuationMark) -> Bool {
-  _mark == MarkOpenParenthesis
-    || _mark == MarkOpenBracket
-    || _mark == MarkOpenBrace
+  _mark == MarkOpenParenthesis || _mark == MarkOpenBracket || _mark == MarkOpenBrace
 }
 
 /// Whether a mark closes a bracket: `)`, `]` or `}`.
 pub noalloc fn is_closing(_mark: PunctuationMark) -> Bool {
-  _mark == MarkCloseParenthesis
-    || _mark == MarkCloseBracket
-    || _mark == MarkCloseBrace
+  _mark == MarkCloseParenthesis || _mark == MarkCloseBracket || _mark == MarkCloseBrace
 }
 
 /// Leaves a head: inside brackets `{` reads as it does anywhere. Gives
@@ -622,10 +591,7 @@ pub fn punctuation_at(p: Parser, at: usize, mark: PunctuationMark) -> Bool {
 }
 
 /// Moves past the punctuation `mark`, which must be the current token.
-pub fn pass_punctuation(
-  mut p: Parser,
-  mark: PunctuationMark,
-) -> () ! ParseError {
+pub fn pass_punctuation(mut p: Parser, mark: PunctuationMark) -> () ! ParseError {
   if at_punctuation(p, mark) {
     advance(mut p)
     ()

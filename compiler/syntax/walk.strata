@@ -23,7 +23,6 @@ use syntax.tree.{
   Allocated,
   Alternatives,
   And,
-  Arena,
   Assert,
   Assign,
   Assume,
@@ -157,8 +156,7 @@ law through_optional_identity[T: Child](_item: T?)
   }
 
 law map_statement_identity(_statement: Statement)
-  holds map_statement(statement: _statement, change: child -> child)
-    == _statement
+  holds map_statement(statement: _statement, change: child -> child) == _statement
   by {
     match _statement {
       _ => simplify by through_identity, through_all_identity, through_optional_identity, all_held_through_identity,
@@ -178,8 +176,7 @@ law map_pattern_identity(_pattern: Pattern)
   }
 
 law map_expression_identity(_expression: Expression)
-  holds map_expression(expression: _expression, change: child -> child)
-    == _expression
+  holds map_expression(expression: _expression, change: child -> child) == _expression
   by {
     match _expression {
       { form, .. } => {
@@ -196,8 +193,7 @@ law map_expression_identity(_expression: Expression)
   }
 
 law map_definition_identity(_definition: Definition)
-  holds map_definition(definition: _definition, change: child -> child)
-    == _definition
+  holds map_definition(definition: _definition, change: child -> child) == _definition
   by {
     match _definition {
       { form, .. } => {
@@ -264,12 +260,8 @@ law map_identity(_node: Node)
 /// is left as it was.
 pub fn map_children(node: Node, change: (Node) -> Node) -> Node {
   match node {
-    DefinitionNode(definition) => DefinitionNode(
-      map_definition(definition, change),
-    ),
-    ExpressionNode(expression) => ExpressionNode(
-      map_expression(expression, change),
-    ),
+    DefinitionNode(definition) => DefinitionNode(map_definition(definition, change)),
+    ExpressionNode(expression) => ExpressionNode(map_expression(expression, change)),
     PatternNode(pattern) => PatternNode(map_pattern(pattern, change)),
     StatementNode(statement) => StatementNode(map_statement(statement, change)),
     ParameterNode(parameter) => ParameterNode(
@@ -329,25 +321,16 @@ pub fn map_children(node: Node, change: (Node) -> Node) -> Node {
       Clause {
         assumed_: clause.assumed_,
         form: match clause.form {
-          Requires { condition } => Requires {
-            condition: through(change, item: condition),
-          },
-          Ensures { condition } => Ensures {
-            condition: through(change, item: condition),
-          },
-          Decreases { measures } => Decreases {
-            measures: through_all(change, items: measures),
-          },
+          Requires { condition } => Requires { condition: through(change, item: condition) },
+          Ensures { condition } => Ensures { condition: through(change, item: condition) },
+          Decreases { measures } => Decreases { measures: through_all(change, items: measures) },
         },
       },
     ),
   }
 }
 
-fn map_definition(
-  definition: Definition,
-  change: (Node) -> Node,
-) -> Definition {
+fn map_definition(definition: Definition, change: (Node) -> Node) -> Definition {
   form := match definition.form {
     Function { type_parameters, parameters, result, contracts, body, noalloc_ } => Function {
       type_parameters: through_all(change, items: type_parameters),
@@ -447,10 +430,7 @@ fn through_all[T: Child](change: (Node) -> Node, items: []T) -> []T {
   changed
 }
 
-fn map_expression(
-  expression: Expression,
-  change: (Node) -> Node,
-) -> Expression {
+fn map_expression(expression: Expression, change: (Node) -> Node) -> Expression {
   form := match expression.form {
     Integer { value } => Integer { value },
     Decimal { digits, exponent } => Decimal { digits, exponent },
@@ -461,9 +441,7 @@ fn map_expression(
     SelfType => SelfType,
     Call { target, arguments } => {
       changed_target := match target {
-        Value { function } => Value {
-          function: through(change, item: function),
-        },
+        Value { function } => Value { function: through(change, item: function) },
         Static { definition, written_as } => Static { definition, written_as },
         Bound { type_parameter, method } => Bound { type_parameter, method },
         Dynamic { method } => Dynamic { method },
@@ -475,10 +453,7 @@ fn map_expression(
       parameters: through_all(change, items: parameters),
       body: through(change, item: body),
     },
-    Construct { named, value } => Construct {
-      named,
-      value: through(change, item: value),
-    },
+    Construct { named, value } => Construct { named, value: through(change, item: value) },
     RecordLiteral { base, fields } => {
       changed_base := through_optional(change, item: base)
       changed := all_held_through(change, items: fields)
@@ -495,20 +470,10 @@ fn map_expression(
       member: through(change, item: member),
       payload: through_optional(change, item: payload),
     },
-    Tuple { elements } => Tuple {
-      elements: through_all(change, items: elements),
-    },
-    ListLiteral { elements } => ListLiteral {
-      elements: through_all(change, items: elements),
-    },
-    FieldAccess { record, field } => FieldAccess {
-      record: through(change, item: record),
-      field,
-    },
-    TupleElement { tuple, index } => TupleElement {
-      tuple: through(change, item: tuple),
-      index,
-    },
+    Tuple { elements } => Tuple { elements: through_all(change, items: elements) },
+    ListLiteral { elements } => ListLiteral { elements: through_all(change, items: elements) },
+    FieldAccess { record, field } => FieldAccess { record: through(change, item: record), field },
+    TupleElement { tuple, index } => TupleElement { tuple: through(change, item: tuple), index },
     Block { statements, result } => {
       changed := through_all(change, items: statements)
       Block { statements: changed, result: through(change, item: result) }
@@ -564,11 +529,6 @@ fn map_expression(
       changed := through_all(change, items: arms)
       Race { arms: changed }
     },
-    Arena { inputs, size, body } => Arena {
-      inputs: through_all(change, items: inputs),
-      size: through_optional(change, item: size),
-      body: through(change, item: body),
-    },
     Allocated { allocator, inputs, body } => Allocated {
       allocator: through(change, item: allocator),
       inputs: through_all(change, items: inputs),
@@ -589,14 +549,10 @@ fn map_expression(
       changed := through_all(change, items: fields)
       RecordType { fields: changed, open }
     },
-    TupleType { elements } => TupleType {
-      elements: through_all(change, items: elements),
-    },
+    TupleType { elements } => TupleType { elements: through_all(change, items: elements) },
     Named { id, inner } => Named { id, inner: through(change, item: inner) },
     Atom { id } => Atom { id },
-    SumType { members } => SumType {
-      members: through_all(change, items: members),
-    },
+    SumType { members } => SumType { members: through_all(change, items: members) },
     FunctionType { parameters, result } => FunctionType {
       parameters: through_all(change, items: parameters),
       result: through(change, item: result),
@@ -618,13 +574,8 @@ fn map_pattern(pattern: Pattern, change: (Node) -> Node) -> Pattern {
   form := match pattern.form {
     Wildcard => Wildcard,
     Binding { mutable } => Binding { mutable },
-    LiteralPattern { value } => LiteralPattern {
-      value: through(change, item: value),
-    },
-    NamedPattern { named, inner } => NamedPattern {
-      named,
-      inner: through(change, item: inner),
-    },
+    LiteralPattern { value } => LiteralPattern { value: through(change, item: value) },
+    NamedPattern { named, inner } => NamedPattern { named, inner: through(change, item: inner) },
     RecordPattern { fields, rest } => {
       changed := all_held_through(change, items: fields)
       RecordPattern { fields: changed, rest }
@@ -633,9 +584,7 @@ fn map_pattern(pattern: Pattern, change: (Node) -> Node) -> Pattern {
       elements: through_all(change, items: elements),
       rest: through_optional(change, item: rest),
     },
-    TuplePattern { elements } => TuplePattern {
-      elements: through_all(change, items: elements),
-    },
+    TuplePattern { elements } => TuplePattern { elements: through_all(change, items: elements) },
     TypeTest { tested, binding } => TypeTest {
       tested: through(change, item: tested),
       binding: through_optional(change, item: binding),
@@ -681,16 +630,11 @@ fn map_statement(statement: Statement, change: (Node) -> Node) -> Statement {
     },
     Debug { value } => Debug { value: through(change, item: value) },
     Evaluate { value } => Evaluate { value: through(change, item: value) },
-    Simplify { laws, once_ } => Simplify {
-      laws: through_all(change, items: laws),
-      once_,
-    },
+    Simplify { laws, once_ } => Simplify { laws: through_all(change, items: laws), once_ },
     Fact { law_: used } => Fact { law_: through(change, item: used) },
     Unfold { functions } => Unfold { functions },
     Witness { value } => Witness { value: through(change, item: value) },
-    Assume { condition } => Assume {
-      condition: through_optional(change, item: condition),
-    },
+    Assume { condition } => Assume { condition: through_optional(change, item: condition) },
     Lemma { condition, proof } => Lemma {
       condition: through(change, item: condition),
       proof: through(change, item: proof),
@@ -854,14 +798,8 @@ pub fn children(_node: Node) -> []Node {
 /// Appends a node's `children`, in order, to `into`: the children with no list of their own.
 pub fn push_children(_node: Node, mut into: []Node) {
   match _node {
-    DefinitionNode(definition) => push_definition_children(
-      definition,
-      mut into,
-    ),
-    ExpressionNode(expression) => push_expression_children(
-      expression,
-      mut into,
-    ),
+    DefinitionNode(definition) => push_definition_children(definition, mut into),
+    ExpressionNode(expression) => push_expression_children(expression, mut into),
     PatternNode(pattern) => push_pattern_children(pattern, mut into),
     StatementNode(statement) => push_statement_children(statement, mut into),
     ParameterNode(parameter) => {
@@ -1067,11 +1005,6 @@ fn push_expression_children(_expression: Expression, mut into: []Node) {
     Await { tasks } => mut into.push(ExpressionNode(tasks)),
     Select { arms } => push_nodes(items: arms, mut into),
     Race { arms } => push_nodes(items: arms, mut into),
-    Arena { inputs, size, body } => {
-      push_nodes(items: inputs, mut into)
-      push_optional(item: size, mut into)
-      mut into.push(ExpressionNode(body))
-    },
     Allocated { allocator, inputs, body } => {
       mut into.push(ExpressionNode(allocator))
       push_nodes(items: inputs, mut into)
@@ -1131,10 +1064,7 @@ fn push_pattern_children(_pattern: Pattern, mut into: []Node) {
       mut into.push(ExpressionNode(member))
       mut into.push(PatternNode(payload))
     },
-    Alternatives { patterns: alternatives } => push_nodes(
-      items: alternatives,
-      mut into,
-    ),
+    Alternatives { patterns: alternatives } => push_nodes(items: alternatives, mut into),
   }
 }
 
@@ -1211,8 +1141,10 @@ law children_smaller(node, child: Node)
   requires children(node).contains(child)
   holds size(child) < size(node)
 
-/// The number of nodes in `node`: itself and everything below it.
-pub fn size(_node: Node) -> usize where it >= 1 {
+/// The number of nodes in `node`: itself and everything below it. Its
+/// upper bound is `syntax.number.size_within_store`: the nodes are items of
+/// their definition's list of nodes, whose length is below 2^63.
+pub fn size(_node: Node) -> usize where it >= 1 && it < 9223372036854775808 {
   mut total: usize = 1
   for child in children(_node) {
     total += size(child)
@@ -1462,10 +1394,7 @@ impl Holder for LawProof {
     optional_node(self.proof)
   }
   fn held_through(self, change: (Node) -> Node) -> LawProof {
-    LawProof {
-      law_: self.law_,
-      proof: through_optional(change, item: self.proof),
-    }
+    LawProof { law_: self.law_, proof: through_optional(change, item: self.proof) }
   }
 }
 
@@ -1480,10 +1409,7 @@ impl Holder for Argument {
     [self.value.node()]
   }
   fn held_through(self, change: (Node) -> Node) -> Argument {
-    Argument {
-      parameter: self.parameter,
-      value: through(change, item: self.value),
-    }
+    Argument { parameter: self.parameter, value: through(change, item: self.value) }
   }
 }
 
@@ -1513,10 +1439,7 @@ impl Holder for FieldPattern {
     [self.pattern.node()]
   }
   fn held_through(self, change: (Node) -> Node) -> FieldPattern {
-    FieldPattern {
-      field: self.field,
-      pattern: through(change, item: self.pattern),
-    }
+    FieldPattern { field: self.field, pattern: through(change, item: self.pattern) }
   }
 }
 

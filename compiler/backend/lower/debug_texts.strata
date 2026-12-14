@@ -30,8 +30,8 @@ pub fn debug_texts(_packages: []Package) -> Dict[String, String] {
       }
       if indices.len() > 0 {
         printed := print_definition(
-          module: member,
-          program: _packages,
+          module:   member,
+          program:  _packages,
           settings: default_settings(),
           definition,
         )
@@ -44,11 +44,7 @@ pub fn debug_texts(_packages: []Package) -> Dict[String, String] {
             "dbg"
           }
           mut texts.insert(
-            key: debug_key(
-              path: member.path,
-              definition: definition.id,
-              index: found,
-            ),
+            key:   debug_key(path: member.path, definition: definition.id, index: found),
             value: shown,
           )
           at += 1

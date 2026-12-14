@@ -7,11 +7,7 @@ type Tree[T] =
 fn mirror[T](_tree: Tree[T]) -> Tree[T] {
   match _tree {
     Leaf => Leaf,
-    Node { left, value, right } => Node {
-      left: mirror(right),
-      value,
-      right: mirror(left),
-    },
+    Node { left, value, right } => Node { left: mirror(right), value, right: mirror(left) },
   }
 }
 
@@ -240,3 +236,49 @@ law square_of_sum(a, b: Int)
 law factors_rotate(a, b, c: Int)
   holds a * b * c == b * (a * c)
   by arithmetic
+
+/// A product of two non-negative integers is non-negative, and so is a sum of such products.
+law products_natural(a, b, c: Int)
+  requires a >= 0 && b >= 0 && c >= 0
+  holds a * b + a * b * c >= 0
+  by arithmetic
+
+/// A record with a field that has a default.
+type Counter = { count: Int, step: Int = 1 }
+
+/// The kernel reads a left-out field as its default.
+law counter_step_default(count: Int)
+  holds Counter { count }.step == 1
+  by simplify
+
+/// A function that calls itself at its integer minus 1, read by the kernel as a recursion over that integer: `sum_to.zero` and `sum_to.step` are its equations.
+fn sum_to(n: Int) -> Int
+  decreases n {
+  if n <= 0 {
+    0
+  } else {
+    n + sum_to(n: n - 1)
+  }
+}
+
+law sum_to_three()
+  holds sum_to(n: 3) == 6
+  by simplify
+
+law sum_to_negative(n: Int)
+  requires n <= 0
+  holds sum_to(n) == 0
+  by simplify
+
+/// Induction over the integer with the function's step equation.
+law sum_to_at_least(n: Int)
+  requires n >= 0
+  holds sum_to(n) >= n
+  by {
+    if n <= 0 {
+      simplify
+    } else {
+      sum_to_at_least(n: n - 1)
+      simplify
+    }
+  }

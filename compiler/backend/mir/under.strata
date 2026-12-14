@@ -108,31 +108,19 @@ pub fn allocations_under(program: Program) -> Program {
   mut functions: []Routine = []
   mut wanted: []Wanted = []
   for routine in program.functions {
-    mut functions.push(
-      routine_marked(routine, initial: NOWHERE, by_name, marked, mut wanted),
-    )
+    mut functions.push(routine_marked(routine, initial: NOWHERE, by_name, marked, mut wanted))
   }
   mut made: Set[String] = Set {}
   while wanted.len() > 0 {
     next := mut wanted.pop() or Wanted { name: "", allocate: "", given: false }
-    copy_name := under_name(
-      name: next.name,
-      allocate: next.allocate,
-      given: next.given,
-    )
+    copy_name := under_name(name: next.name, allocate: next.allocate, given: next.given)
     if made.contains(copy_name) {
       continue
     }
     mut made.insert(copy_name)
     match by_name.get(next.name) {
       Some(routine) => {
-        mut copy := copy_under(
-          routine,
-          request: next,
-          by_name,
-          marked,
-          mut wanted,
-        )
+        mut copy := copy_under(routine, request: next, by_name, marked, mut wanted)
         copy.name = copy_name
         mut functions.push(copy)
       },
@@ -199,18 +187,12 @@ fn copy_under(
     marked,
     mut wanted,
   )
-  read := call(
-    defines: slot,
-    function: marked.slots.get(request.allocate) or "",
-    arguments: [],
-  )
+  read := call(defines: slot, function: marked.slots.get(request.allocate) or "", arguments: [])
   mut blocks: []BasicBlock = []
   mut index: usize = 0
   for block in marked_copy.blocks {
     if index == 0 {
-      mut blocks.push(
-        BasicBlock { instructions: [read] + block.instructions, end: block.end },
-      )
+      mut blocks.push(BasicBlock { instructions: [read] + block.instructions, end: block.end })
     } else {
       mut blocks.push(block)
     }
@@ -236,15 +218,10 @@ fn with_parameter(routine: Routine) -> Routine {
     for instruction in block.instructions {
       mut moved := instruction
       moved.defines = shifted(value: instruction.defines, first)
-      moved.operation = operation_shifted(
-        operation: instruction.operation,
-        first,
-      )
+      moved.operation = operation_shifted(operation: instruction.operation, first)
       mut instructions.push(moved)
     }
-    mut blocks.push(
-      BasicBlock { instructions, end: end_shifted(end: block.end, first) },
-    )
+    mut blocks.push(BasicBlock { instructions, end: end_shifted(end: block.end, first) })
   }
   mut kinds: []Kind = []
   mut index: usize = 0
@@ -324,14 +301,8 @@ fn operation_shifted(operation: Operation, first: usize) -> Operation {
       left: shifted(value: left, first),
       right: shifted(value: right, first),
     },
-    FloatRounded { value, format } => FloatRounded {
-      value: shifted(value, first),
-      format,
-    },
-    FloatFunction { value, function } => FloatFunction {
-      value: shifted(value, first),
-      function,
-    },
+    FloatRounded { value, format } => FloatRounded { value: shifted(value, first), format },
+    FloatFunction { value, function } => FloatFunction { value: shifted(value, first), function },
     BitWord(value) => BitWord(shifted(value, first)),
     OnVectors { operator, operands } => OnVectors {
       operator,
@@ -353,14 +324,8 @@ fn operation_shifted(operation: Operation, first: usize) -> Operation {
       offset,
       value: shifted(value, first),
     },
-    PartAddress { block, offset } => PartAddress {
-      block: shifted(value: block, first),
-      offset,
-    },
-    WriteSlot { slot, value } => WriteSlot {
-      slot,
-      value: shifted(value, first),
-    },
+    PartAddress { block, offset } => PartAddress { block: shifted(value: block, first), offset },
+    WriteSlot { slot, value } => WriteSlot { slot, value: shifted(value, first) },
     SwapSlot { slot, value } => SwapSlot { slot, value: shifted(value, first) },
     Same(value) => Same(shifted(value, first)),
     Take(value) => Take(shifted(value, first)),
@@ -382,10 +347,7 @@ fn operation_shifted(operation: Operation, first: usize) -> Operation {
     },
     Drop { value, release } => Drop { value: shifted(value, first), release },
     Retain(value) => Retain(shifted(value, first)),
-    Release { value, release } => Release {
-      value: shifted(value, first),
-      release,
-    },
+    Release { value, release } => Release { value: shifted(value, first), release },
     _ => operation,
   }
 }
@@ -393,16 +355,13 @@ fn operation_shifted(operation: Operation, first: usize) -> Operation {
 /// Whether a routine may be copied to allocate under an allocator: not the page allocator's own, nor the C runtime's, nor one whose counts are written by hand.
 fn copyable(routine: Routine) -> Bool {
   !routine.by_hand
+    && !routine.task_body
     && !routine.name.starts_with("strata_")
     && !routine.name.starts_with("core:pages.")
 }
 
 /// The region each block of a routine starts in: a forward walk from the first block through the markers, from `initial`, the one the routine runs in.
-fn blocks_under(
-  routine: Routine,
-  initial: Region,
-  marked: Marked,
-) -> Dict[usize, Region] {
+fn blocks_under(routine: Routine, initial: Region, marked: Marked) -> Dict[usize, Region] {
   mut starts: Dict[usize, Region] = Dict {}
   mut pending: []usize = [0]
   mut seen: Set[usize] = Set {}
@@ -414,10 +373,7 @@ fn blocks_under(
     }
     mut seen.insert(index)
     mut current := starts.get(index) or initial
-    block := routine.blocks.get(index) or BasicBlock {
-      instructions: [],
-      end: ReturnNothing,
-    }
+    block := routine.blocks.get(index) or BasicBlock { instructions: [], end: ReturnNothing }
     for instruction in block.instructions {
       current = after_marker(instruction, current, initial, addresses, marked)
     }
@@ -433,12 +389,12 @@ fn blocks_under(
 
 /// What a begin marker names after its allocation routine, by that routine: for an allocator with a heap of its own, whose allocation is its `allocate` method, the routine giving the address of the running allocator's word (its `mut self`), and the two a copy of a block held twice is made with around the allocation: the block's words, and the filling; for one without, the copier of a block held twice.
 type Marked = {
-  slots: Dict[String, String],
-  sizes: Dict[String, String],
-  fillers: Dict[String, String],
-  freers: Dict[String, String],
-  last_freers: Dict[String, String],
-  droppers: Dict[String, String],
+  slots:            Dict[String, String],
+  sizes:            Dict[String, String],
+  fillers:          Dict[String, String],
+  freers:           Dict[String, String],
+  last_freers:      Dict[String, String],
+  droppers:         Dict[String, String],
   closure_droppers: Dict[String, String],
 }
 
@@ -459,10 +415,7 @@ fn shared_routine(routine: Routine) -> Routine {
 }
 
 /// The routines the begin markers name (an allocator's allocation, its freers and their helpers) and those they call, transitively: what an allocation under an allocator runs, copied into every part so its calls are inlined.
-fn allocator_routines(
-  program: Program,
-  by_name: Dict[String, Routine],
-) -> Set[String] {
+fn allocator_routines(program: Program, by_name: Dict[String, Routine]) -> Set[String] {
   mut pending: []String = []
   for routine in program.functions {
     addresses := function_addresses(routine)
@@ -516,14 +469,8 @@ fn marker_routines(program: Program, position: usize) -> Dict[String, String] {
         match instruction.operation {
           CallNamed { function, arguments } => if function == UNDER_BEGIN {
             match (arguments.get(0), arguments.get(position)) {
-              (Some(first), Some(second)) => match (
-                addresses.get(first),
-                addresses.get(second),
-              ) {
-                (Some(allocate), Some(copier)) => mut copiers.insert(
-                  key: allocate,
-                  value: copier,
-                ),
+              (Some(first), Some(second)) => match (addresses.get(first), addresses.get(second)) {
+                (Some(allocate), Some(copier)) => mut copiers.insert(key: allocate, value: copier),
                 _ => {},
               },
               _ => {},
@@ -616,16 +563,15 @@ fn routine_marked(
         }
         mut instructions.push(gone)
       } else if allocate == ""
-        || freed_by_allocator(allocate, marked)
-          && late.contains(instruction.defines) {
+        || freed_by_allocator(allocate, marked) && late.contains(instruction.defines) {
         mut instructions.push(instruction)
       } else if instruction.operation is (CallNamed { function, arguments })
         && function == ALLOCATE
         && slot is Some(_) {
         mut instructions.push(
           call(
-            defines: instruction.defines,
-            function: allocate,
+            defines:   instruction.defines,
+            function:  allocate,
             arguments: [slot or ValueIndex(0)] + arguments,
           ),
         )
@@ -637,36 +583,21 @@ fn routine_marked(
         made := ValueIndex(values + 1)
         values += 2
         mut instructions.push(
-          call(
-            defines: size,
-            function: marked.sizes.get(allocate) or "",
-            arguments: [copied],
-          ),
+          call(defines: size, function: marked.sizes.get(allocate) or "", arguments: [copied]),
+        )
+        mut instructions.push(
+          call(defines: made, function: allocate, arguments: [slot or ValueIndex(0), size]),
         )
         mut instructions.push(
           call(
-            defines: made,
-            function: allocate,
-            arguments: [slot or ValueIndex(0), size],
-          ),
-        )
-        mut instructions.push(
-          call(
-            defines: instruction.defines,
-            function: marked.fillers.get(allocate) or "",
+            defines:   instruction.defines,
+            function:  marked.fillers.get(allocate) or "",
             arguments: [copied, made, size],
           ),
         )
       } else {
         mut instructions.push(
-          allocating_by(
-            instruction,
-            allocate,
-            slot,
-            by_name,
-            marked,
-            mut wanted,
-          ),
+          allocating_by(instruction, allocate, slot, by_name, marked, mut wanted),
         )
       }
       current = after
@@ -681,16 +612,8 @@ fn routine_marked(
 }
 
 /// A call of `function` defining the word `defines`.
-fn call(
-  defines: ValueIndex,
-  function: String,
-  arguments: []ValueIndex,
-) -> Instruction {
-  Instruction {
-    defines,
-    gives: Word,
-    operation: CallNamed { function, arguments },
-  }
+fn call(defines: ValueIndex, function: String, arguments: []ValueIndex) -> Instruction {
+  Instruction { defines, gives: Word, operation: CallNamed { function, arguments } }
 }
 
 /// The values an allocator's block makes that are let go of after it ends, but are not its value nor a copy of it: a temporary its routine holds until later. Their blocks are made outside the allocator, by the routine as it is, since nothing after the block gives back the allocator's.
@@ -743,8 +666,7 @@ let CLOSURE_DROP: String = "strata_drop_closure"
 fn has_marker(routine: Routine) -> Bool {
   routine.blocks.any(
     block -> block.instructions.any(
-      instruction -> instruction.operation is CallNamed { function, .. }
-        && function == UNDER_BEGIN,
+      instruction -> instruction.operation is CallNamed { function, .. } && function == UNDER_BEGIN,
     ),
   )
 }
@@ -763,12 +685,8 @@ fn allocating_by(
     CallNamed { function, arguments } => if function == ALLOCATE {
       changed.operation = CallNamed { function: allocate, arguments }
     } else if function == FREE && marked.freers.get(allocate) is Some(_) {
-      changed.operation = CallNamed {
-        function: marked.freers.get(allocate) or FREE,
-        arguments,
-      }
-    } else if function == FREE_LAST
-      && marked.last_freers.get(allocate) is Some(_) {
+      changed.operation = CallNamed { function: marked.freers.get(allocate) or FREE, arguments }
+    } else if function == FREE_LAST && marked.last_freers.get(allocate) is Some(_) {
       changed.operation = CallNamed {
         function: marked.last_freers.get(allocate) or FREE_LAST,
         arguments,
@@ -791,22 +709,16 @@ fn allocating_by(
         },
       }
     },
-    Unique { value, copy } => if copy.starts_with(UNIQUE_PREFIX)
-      && by_name.get(copy) is Some(_) {
+    Unique { value, copy } => if copy.starts_with(UNIQUE_PREFIX) && by_name.get(copy) is Some(_) {
       mut wanted.push(Wanted { name: copy, allocate, given: false })
-      changed.operation = Unique {
-        value,
-        copy: under_name(name: copy, allocate, given: false),
-      }
+      changed.operation = Unique { value, copy: under_name(name: copy, allocate, given: false) }
     },
     FunctionAddress(function) => if wants_copy(name: function, by_name)
       || freed_by_allocator(allocate, marked)
         && is_release(function)
         && by_name.get(function) is Some(_) {
       mut wanted.push(Wanted { name: function, allocate, given: false })
-      changed.operation = FunctionAddress(
-        under_name(name: function, allocate, given: false),
-      )
+      changed.operation = FunctionAddress(under_name(name: function, allocate, given: false))
     },
     Drop { value, release } => if release == CLOSURE_DROP
       && marked.closure_droppers.get(allocate) is Some(_) {
@@ -815,18 +727,12 @@ fn allocating_by(
         release: marked.closure_droppers.get(allocate) or CLOSURE_DROP,
       }
     } else if release == DROP && marked.droppers.get(allocate) is Some(_) {
-      changed.operation = Drop {
-        value,
-        release: marked.droppers.get(allocate) or DROP,
-      }
+      changed.operation = Drop { value, release: marked.droppers.get(allocate) or DROP }
     } else if freed_by_allocator(allocate, marked)
       && by_name.get(release) is Some(_)
       && is_release(release) {
       mut wanted.push(Wanted { name: release, allocate, given: false })
-      changed.operation = Drop {
-        value,
-        release: under_name(name: release, allocate, given: false),
-      }
+      changed.operation = Drop { value, release: under_name(name: release, allocate, given: false) }
     },
     Release { value, release } => if release == CLOSURE_DROP
       && marked.closure_droppers.get(allocate) is Some(_) {
@@ -835,10 +741,7 @@ fn allocating_by(
         release: marked.closure_droppers.get(allocate) or CLOSURE_DROP,
       }
     } else if release == DROP && marked.droppers.get(allocate) is Some(_) {
-      changed.operation = Release {
-        value,
-        release: marked.droppers.get(allocate) or DROP,
-      }
+      changed.operation = Release { value, release: marked.droppers.get(allocate) or DROP }
     } else if freed_by_allocator(allocate, marked)
       && by_name.get(release) is Some(_)
       && is_release(release) {

@@ -24,6 +24,7 @@ pub type ObligationKind =
   | Terminates
   | RequiresCanBeMet
   | EnsuresSaysSomething
+  | LanesHold
 
 /// The check a failed run stopped at, as far as the run says: an `assert` by its node, the `ensures` of a function, the refinement of its result (an `ensures` of the result alone is kept as one), or at a call's node the callee's `requires` or a refined parameter of it. `definition` is the key of the function the check is an obligation of.
 pub type FailedCheck =
@@ -46,8 +47,7 @@ pub fn may_be_of(
     AssertFailed { definition: where_, node: at } => where_ == definition
       && at == node
       && kind is Asserted,
-    EnsuresFailed { definition: where_ } => where_ == definition
-      && kind is EnsuresAtReturn,
+    EnsuresFailed { definition: where_ } => where_ == definition && kind is EnsuresAtReturn,
     ResultFailed { definition: where_ } => where_ == definition
       && (kind is EnsuresAtReturn || kind is RefinementGiven { .. }),
     RequiresFailed { definition: where_, node: at } => where_ == definition
@@ -68,11 +68,7 @@ law not_tied_is_of_none(definition: String, node: usize, kind: ObligationKind)
   holds !may_be_of(failed: NotTied, definition, node, kind)
 
 /// An obligation with its kind. `blocked` says why the encoder could not state its goal: it is then unknown, and no rung is asked.
-pub type Stated = {
-  pub kind: ObligationKind,
-  pub obligation: Obligation,
-  pub blocked: String?,
-}
+pub type Stated = { pub kind: ObligationKind, pub obligation: Obligation, pub blocked: String? }
 
 /// How a function's termination is known (SPEC.md 8.3), in the order it is tried.
 pub type Termination =
@@ -88,11 +84,7 @@ pub fn body_may_be_read(_termination: Termination) -> Bool {
 }
 
 /// The origin of what a call gives a proof: the callee's body when it may be read and the proof asks for it, else its contract.
-pub fn callee_origin(
-  callee: String,
-  termination: Termination,
-  wanted: Bool,
-) -> Origin {
+pub fn callee_origin(callee: String, termination: Termination, wanted: Bool) -> Origin {
   if wanted && body_may_be_read(termination) {
     CalleeBody { callee }
   } else {
@@ -131,15 +123,12 @@ pub fn kind_text(_kind: ObligationKind) -> String {
     Terminates => "termination",
     RequiresCanBeMet => "requires can be met",
     EnsuresSaysSomething => "ensures says something",
+    LanesHold => "lanes on hold",
   }
 }
 
 /// The verdict an obligation gets once its definition's termination is known: an `ensures` proven in a function not known to end is proven if it ends.
-pub fn final_verdict(
-  kind: ObligationKind,
-  verdict: Verdict,
-  ends: Bool,
-) -> Verdict {
+pub fn final_verdict(kind: ObligationKind, verdict: Verdict, ends: Bool) -> Verdict {
   if needs_the_end(kind) {
     with_termination(verdict, ends)
   } else {
@@ -161,16 +150,11 @@ pub fn vacuity_finding(kind: ObligationKind, verdict: Verdict) -> String? {
 
 /// A body is read only once its termination is proven.
 law unproven_bodies_stay_closed(callee: String, wanted: Bool)
-  holds callee_origin(callee, termination: NotProven, wanted)
-    == CalleeContract { callee }
+  holds callee_origin(callee, termination: NotProven, wanted) == CalleeContract { callee }
 
 /// An `ensures` is proven outright only in a function that ends.
 law ensures_needs_the_end(verdict: Verdict)
-  holds !(final_verdict(
-    kind: EnsuresAtReturn,
-    verdict,
-    ends: false,
-  ) is Proven { .. })
+  holds !(final_verdict(kind: EnsuresAtReturn, verdict, ends: false) is Proven { .. })
 
 /// A law proven from functions not known to end is proven if they end: a law never runs, so nothing else stands for their contracts.
 law a_law_needs_the_end(verdict: Verdict)
@@ -197,6 +181,7 @@ pub fn kind_code(_kind: ObligationKind) -> (Int, String) {
     Terminates => (15, ""),
     RequiresCanBeMet => (16, ""),
     EnsuresSaysSomething => (17, ""),
+    LanesHold => (18, ""),
   }
 }
 
@@ -238,6 +223,8 @@ pub fn kind_from(number: Int, named: String) -> ObligationKind? {
     RequiresCanBeMet
   } else if number == 17 {
     EnsuresSaysSomething
+  } else if number == 18 {
+    LanesHold
   } else {
     None
   }
@@ -245,13 +232,9 @@ pub fn kind_from(number: Int, named: String) -> ObligationKind? {
 
 /// A kind's code names the kind.
 law kind_codes_round_trip(kind: ObligationKind)
-  holds kind_from(number: kind_code(kind).0, named: kind_code(kind).1)
-    == Some(kind)
+  holds kind_from(number: kind_code(kind).0, named: kind_code(kind).1) == Some(kind)
 
 /// A vacuity check finds something only when it is proven: its goal follows from what says nothing.
-law an_unproven_vacuity_check_finds_nothing(
-  kind: ObligationKind,
-  verdict: Verdict,
-)
+law an_unproven_vacuity_check_finds_nothing(kind: ObligationKind, verdict: Verdict)
   requires !(verdict is Proven { .. })
   holds vacuity_finding(kind, verdict) == None

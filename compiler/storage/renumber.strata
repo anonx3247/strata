@@ -55,13 +55,7 @@ use syntax.walk.{
   map_children,
   children,
 }
-use storage.nodes.{
-  interface_children,
-  bodies,
-  declared_ids,
-  own_keys,
-  stored_type,
-}
+use storage.nodes.{interface_children, bodies, declared_ids, own_keys, stored_type}
 
 /// An id and where its name stands: the names around it, outermost first,
 /// then its own, joined by `.` (`Shape.Circle.radius`, `area.shape`). An impl
@@ -72,11 +66,7 @@ pub type Placed = { pub place: String, pub id: Id }
 /// What a module read from text became once it took its stored form's ids:
 /// the module, the old id of each drawn one, and the places whose ids are
 /// gone.
-pub type Kept = {
-  pub module: Module,
-  pub ids: Dict[Id, Id],
-  pub removed: []String,
-}
+pub type Kept = { pub module: Module, pub ids: Dict[Id, Id], pub removed: []String }
 
 /// The id a new name draws: it follows from the seed, the module and the
 /// place, is never 0 and is not among `taken`; it is taken then.
@@ -113,11 +103,7 @@ fn mixed(text: String, attempt: Int) -> Int {
 
 /// Every id a module's nodes declare, each once, with its place. `world`
 /// gives the names of the keys an impl's contract and target hold.
-pub fn placed_ids(
-  path: ModulePath,
-  module: Module,
-  world: Dict[Id, String],
-) -> []Placed {
+pub fn placed_ids(path: ModulePath, module: Module, world: Dict[Id, String]) -> []Placed {
   mut found: []Placed = []
   mut seen: Dict[Id, Bool] = Dict {}
   mut places: Dict[String, Int] = Dict {}
@@ -149,8 +135,8 @@ pub fn placed_ids(
         mut places,
         module,
         scope_: inner + ".{}",
-        top: "",
-        node: ExpressionNode(body),
+        top:    "",
+        node:   ExpressionNode(body),
       )
     }
   }
@@ -235,15 +221,7 @@ fn add_placed(
     first = false
   }
   for child in interface_children(node) {
-    add_placed(
-      mut found,
-      mut seen,
-      mut places,
-      module,
-      scope_: inner,
-      top: "",
-      node: child,
-    )
+    add_placed(mut found, mut seen, mut places, module, scope_: inner, top: "", node: child)
   }
 }
 
@@ -271,13 +249,7 @@ fn key_names(
   expression: Expression,
 ) -> String {
   mut names: []String = []
-  add_key_names(
-    mut names,
-    path,
-    module,
-    world,
-    node: ExpressionNode(expression),
-  )
+  add_key_names(mut names, path, module, world, node: ExpressionNode(expression))
   join(parts: names, separator: " ")
 }
 
@@ -365,7 +337,7 @@ pub fn kept_ids(
   for placed in new_places {
     if !ids.contains(placed.id) {
       mut ids.insert(
-        key: placed.id,
+        key:   placed.id,
         value: drawn(seed, path, module_id, place: placed.place, mut taken),
       )
     }
@@ -380,11 +352,7 @@ pub fn kept_ids(
 }
 
 /// A module with every id and key changed as `maps` says: the new id of each id, in any module. An id `maps` doesn't name stays.
-pub fn renumbered(
-  path: ModulePath,
-  module: Module,
-  maps: Dict[Id, Id],
-) -> Module {
+pub fn renumbered(path: ModulePath, module: Module, maps: Dict[Id, Id]) -> Module {
   own := maps
   mut types: Dict[Expression, Expression] = Dict {}
   for definition in module.definitions {
@@ -422,42 +390,25 @@ pub fn renumbered(
   mut local_names: Dict[NodeKey, String] = Dict {}
   for (key, name) in module.local_names.items() {
     mut local_names.insert(
-      key: NodeKey {
-        definition: new_id(id: key.definition, map: own),
-        node: key.node,
-      },
+      key:   NodeKey { definition: new_id(id: key.definition, map: own), node: key.node },
       value: name,
     )
   }
   mut docs: Dict[NodeKey, []String] = Dict {}
   for (key, lines) in module.docs.items() {
     mut docs.insert(
-      key: NodeKey {
-        definition: new_id(id: key.definition, map: own),
-        node: key.node,
-      },
+      key:   NodeKey { definition: new_id(id: key.definition, map: own), node: key.node },
       value: lines,
     )
   }
   mut comments: Dict[NodeKey, []String] = Dict {}
   for (key, lines) in module.comments.items() {
     mut comments.insert(
-      key: NodeKey {
-        definition: new_id(id: key.definition, map: own),
-        node: key.node,
-      },
+      key:   NodeKey { definition: new_id(id: key.definition, map: own), node: key.node },
       value: lines,
     )
   }
-  Module {
-    doc: module.doc,
-    imports,
-    definitions,
-    names,
-    local_names,
-    docs,
-    comments,
-  }
+  Module { doc: module.doc, imports, definitions, names, local_names, docs, comments }
 }
 
 /// The id an id becomes.
@@ -502,10 +453,7 @@ fn gather_types(
 }
 
 /// A type that is no node of a definition, changed: as `types` holds it.
-fn rekeyed_type(
-  stored: Expression?,
-  types: Dict[Expression, Expression],
-) -> Expression? {
+fn rekeyed_type(stored: Expression?, types: Dict[Expression, Expression]) -> Expression? {
   match stored {
     Some(found) => Some(types.get(found) or found),
     None => None,
@@ -519,10 +467,7 @@ fn rekeyed(
   maps: Dict[Id, Id],
   types: Dict[Expression, Expression],
 ) -> Node {
-  below := map_children(
-    node,
-    change: child -> rekeyed(node: child, path, maps, types),
-  )
+  below := map_children(node, change: child -> rekeyed(node: child, path, maps, types))
   own := maps
   match below {
     DefinitionNode(definition) => {
@@ -531,39 +476,21 @@ fn rekeyed(
           mut changed: []ModelDeclaration = []
           for model in models {
             mut changed.push(
-              ModelDeclaration {
-                id: new_id(id: model.id, map: own),
-                type_: model.type_,
-              },
+              ModelDeclaration { id: new_id(id: model.id, map: own), type_: model.type_ },
             )
           }
-          Contract {
-            type_parameters,
-            supercontracts,
-            models: changed,
-            contracts,
-            laws,
-            methods,
-          }
+          Contract { type_parameters, supercontracts, models: changed, contracts, laws, methods }
         },
         Impl { type_parameters, contract_: implemented, target, models, laws, derived_, for_derives, methods } => {
           mut changed: []ModelValue = []
           for model in models {
             mut changed.push(
-              ModelValue {
-                model: new_key(key: model.model, maps),
-                value: model.value,
-              },
+              ModelValue { model: new_key(key: model.model, maps), value: model.value },
             )
           }
           mut proofs: []LawProof = []
           for stated in laws {
-            mut proofs.push(
-              LawProof {
-                law_: new_key(key: stated.law_, maps),
-                proof: stated.proof,
-              },
-            )
+            mut proofs.push(LawProof { law_: new_key(key: stated.law_, maps), proof: stated.proof })
           }
           Impl {
             type_parameters,
@@ -582,11 +509,7 @@ fn rekeyed(
         _ => definition.form,
       }
       DefinitionNode(
-        Definition {
-          id: new_id(id: definition.id, map: own),
-          public: definition.public,
-          form,
-        },
+        Definition { id: new_id(id: definition.id, map: own), public: definition.public, form },
       )
     },
     ExpressionNode(expression) => {
@@ -596,73 +519,46 @@ fn rekeyed(
           mut changed: []Argument = []
           for argument in arguments {
             mut changed.push(
-              Argument {
-                parameter: new_key(key: argument.parameter, maps),
-                value: argument.value,
-              },
+              Argument { parameter: new_key(key: argument.parameter, maps), value: argument.value },
             )
           }
           Call { target: new_target(target, maps), arguments: changed }
         },
-        Construct { named, value } => Construct {
-          named: new_key(key: named, maps),
-          value,
-        },
+        Construct { named, value } => Construct { named: new_key(key: named, maps), value },
         RecordLiteral { base, fields } => {
           mut changed: []FieldValue = []
           for field in fields {
             mut changed.push(
-              FieldValue {
-                field: new_key(key: field.field, maps),
-                value: field.value,
-              },
+              FieldValue { field: new_key(key: field.field, maps), value: field.value },
             )
           }
           RecordLiteral { base, fields: changed }
         },
-        FieldAccess { record, field } => FieldAccess {
-          record,
-          field: new_key(key: field, maps),
-        },
+        FieldAccess { record, field } => FieldAccess { record, field: new_key(key: field, maps) },
         Named { id, inner } => Named { id: new_id(id, map: own), inner },
         Atom { id } => Atom { id: new_id(id, map: own) },
         _ => expression.form,
       }
-      ExpressionNode(
-        Expression {
-          type_: rekeyed_type(stored: expression.type_, types),
-          form,
-        },
-      )
+      ExpressionNode(Expression { type_: rekeyed_type(stored: expression.type_, types), form })
     },
     PatternNode(pattern) => {
       form := match pattern.form {
-        NamedPattern { named, inner } => NamedPattern {
-          named: new_key(key: named, maps),
-          inner,
-        },
+        NamedPattern { named, inner } => NamedPattern { named: new_key(key: named, maps), inner },
         RecordPattern { fields, rest } => {
           mut changed: []FieldPattern = []
           for field in fields {
             mut changed.push(
-              FieldPattern {
-                field: new_key(key: field.field, maps),
-                pattern: field.pattern,
-              },
+              FieldPattern { field: new_key(key: field.field, maps), pattern: field.pattern },
             )
           }
           RecordPattern { fields: changed, rest }
         },
         _ => pattern.form,
       }
-      PatternNode(
-        Pattern { type_: rekeyed_type(stored: pattern.type_, types), form },
-      )
+      PatternNode(Pattern { type_: rekeyed_type(stored: pattern.type_, types), form })
     },
     StatementNode(statement) => match statement {
-      Unfold { functions } => StatementNode(
-        Unfold { functions: new_keys(keys: functions, maps) },
-      ),
+      Unfold { functions } => StatementNode(Unfold { functions: new_keys(keys: functions, maps) }),
       Calc { first, steps } => {
         mut changed: []CalcStep = []
         for step in steps {

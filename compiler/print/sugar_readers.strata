@@ -80,12 +80,7 @@ use print.expressions.{synthesizes, integer_spelled_type}
 pub type Reading =
   // by its node alone
   | PlainForm
-  | Infix {
-    pub symbol: String,
-    pub level: Int,
-    pub left: Placed,
-    pub right: Placed,
-  }
+  | Infix { pub symbol: String, pub level: Int, pub left: Placed, pub right: Placed }
   | PrefixSign { pub symbol: String, pub value: Placed }
   // `a < b <= c`
   | Compared { pub operands: []Placed, pub symbols: []String }
@@ -93,29 +88,29 @@ pub type Reading =
   | RangeTo { pub end: Placed }
   | RangeFrom { pub begin: Placed }
   | Called {
-    pub callee: Callee,
-    pub receiver: Placed?,
-    pub marked: Bool,
+    pub callee:    Callee,
+    pub receiver:  Placed?,
+    pub marked:    Bool,
     pub arguments: []NamedArgument,
   }
   // `x!`, `x?`
   | Propagated { pub subject: Placed, pub sign: String, pub marked: Bool }
   // `x or …`, `x except …`
   | Handled {
-    pub subject: Placed,
-    pub keyword: String,
-    pub binder: String?,
+    pub subject:  Placed,
+    pub keyword:  String,
+    pub binder:   String?,
     pub fallback: Fallback,
-    pub marked: Bool,
+    pub marked:   Bool,
   }
   | Formatted { pub pieces: []FormatPiece }
   | DictLiteral { pub entries: []Placed }
   | SetLiteral { pub elements: []Placed }
   | Comprehension {
-    pub element: Placed,
-    pub clauses: []Clause,
+    pub element:   Placed,
+    pub clauses:   []Clause,
     pub condition: Placed?,
-    pub of_dict: Bool,
+    pub of_dict:   Bool,
   }
   | Piped { pub first: Placed, pub steps: []PipeStep }
 
@@ -129,12 +124,12 @@ pub type Callee =
 
 /// An argument with the name and mode of the parameter it is for.
 pub type NamedArgument = {
-  pub name: String,
-  pub mode: ParameterMode,
-  pub value: Placed,
-  pub expected: Type?, // the parameter's type, when the callee is known and the type is closed
-  pub open: Bool, // the parameter's type names a type parameter of the callee that no other argument's does
-  pub settled_by_result: Bool, // the callee's result names each of those type parameters, so the type the call's place expects settles them
+  pub name:               String,
+  pub mode:               ParameterMode,
+  pub value:              Placed,
+  pub expected:           Type?,        // the parameter's type, when the callee is known and the type is closed
+  pub open:               Bool,         // the parameter's type names a type parameter of the callee that no other argument's does
+  pub settled_by_result:  Bool,         // the callee's result names each of those type parameters, so the type the call's place expects settles them
   pub open_in_parameters: Bool = false, // one of those type parameters is named by a parameter's type of the function type the parameter's type is: a lambda given there settles it only by its own parameters' types
 }
 
@@ -169,11 +164,7 @@ pub type PlacedPattern = { pub pattern: Pattern, pub start: usize }
 /// value.
 pub type PipeStep = { pub name: String, pub arguments: []NamedArgument }
 
-pub type OperatorSign = {
-  pub symbol: String,
-  pub level: Int,
-  pub shape: OperatorShape,
-}
+pub type OperatorSign = { pub symbol: String, pub level: Int, pub shape: OperatorShape }
 
 /// How an operator of core is written.
 pub type OperatorShape =
@@ -189,9 +180,9 @@ pub type IndexSet = { pub base: Placed, pub keys: []Placed, pub value: Placed }
 /// a lambda of one plain parameter.
 type MethodOverLambda = {
   receiver: Placed,
-  binder: ClauseBinder,
-  name: String?, // the binder's name, when a program wrote one
-  body: Placed,
+  binder:   ClauseBinder,
+  name:     String?, // the binder's name, when a program wrote one
+  body:     Placed,
 }
 
 /// A match's subject and its two arms.
@@ -298,11 +289,7 @@ fn infix(symbol: String, level: Int) -> OperatorSign? {
 }
 
 /// The values of a call's arguments, placed.
-fn argument_values(
-  target: Target,
-  arguments: []Argument,
-  start: usize,
-) -> []Placed {
+fn argument_values(target: Target, arguments: []Argument, start: usize) -> []Placed {
   mut values: []Expression = []
   for argument in arguments {
     mut values.push(argument.value)
@@ -400,9 +387,7 @@ pub fn read(site: Site, part: Placed, chained: Bool) -> Reading {
     },
     Not { .. } => read_operator(site, part) or PlainForm,
     Construct { .. } => read_range(site, part) or PlainForm,
-    Match { .. } => read_propagated(site, part) or {
-      read_handled(site, part) or PlainForm
-    },
+    Match { .. } => read_propagated(site, part) or { read_handled(site, part) or PlainForm },
     And { .. } => read_compared(site, part) or PlainForm,
     Block { .. } => read_compared(site, part) or PlainForm,
     _ => PlainForm,
@@ -437,9 +422,7 @@ pub fn read_call(site: Site, part: Placed) -> Reading? {
             _ => (),
           }
           Called {
-            callee: NamedCallee(
-              function_name(site, target, key, called: part.written.type_),
-            ),
+            callee: NamedCallee(function_name(site, target, key, called: part.written.type_)),
             receiver: None,
             marked: false,
             arguments: named,
@@ -491,11 +474,7 @@ pub fn named_arguments(
         mut open.push(index)
       }
     }
-    in_parameters := lambda_generics(
-      site,
-      target,
-      parameter: argument.parameter,
-    )
+    in_parameters := lambda_generics(site, target, parameter: argument.parameter)
     mut named.push(NamedArgument {
       name,
       mode: match target {
@@ -515,10 +494,7 @@ pub fn named_arguments(
 }
 
 /// The mode of the parameter at `position` of a function value's type; plain when its type is not a function type.
-fn value_parameter_mode(
-  function: Expression,
-  position: usize,
-) -> ParameterMode {
+fn value_parameter_mode(function: Expression, position: usize) -> ParameterMode {
   match function.type_ {
     Some(type_) => match type_.form {
       FunctionType { parameters, .. } => match parameters.get(position) {
@@ -634,12 +610,7 @@ fn without_first(_arguments: []NamedArgument) -> []NamedArgument {
 /// type parameter's bound. An impl over `Signed[n]` or `Unsigned[n]` is
 /// named by the width in the call's type `called`: `s8`, `u32.checked`; so is
 /// a method of a core contract that takes no `self` (`u8.checked`).
-fn function_name(
-  site: Site,
-  target: Target,
-  key: Id,
-  called: Expression?,
-) -> String {
+fn function_name(site: Site, target: Target, key: Id, called: Expression?) -> String {
   match target {
     Static { definition, written_as } => {
       match signature_of(site, key: definition) {
@@ -664,9 +635,7 @@ fn function_name(
             }
           } else if signature.method && !takes_self(signature) {
             match signature.owner {
-              Some(contract_name) => return contract_name
-                + "."
-                + signature.name,
+              Some(contract_name) => return contract_name + "." + signature.name,
               None => (),
             }
           },
@@ -681,17 +650,12 @@ fn function_name(
         None => None,
       }
       match owner {
-        Some(contract_name) => if names_known_type(
-          declared: called,
-          binder: type_parameter,
-        ) {
+        Some(contract_name) => if names_known_type(declared: called, binder: type_parameter) {
           return contract_name + "." + name_of_key(site, key: method)
         },
         None => (),
       }
-      (local_name(site, index: type_parameter) or "Self")
-        + "."
-        + name_of_key(site, key: method)
+      (local_name(site, index: type_parameter) or "Self") + "." + name_of_key(site, key: method)
     },
     _ => written_name(site, key),
   }
@@ -749,8 +713,7 @@ fn is_conversion(site: Site, written_as: Id?) -> Bool {
     return false
   }
   match signature_of(site, key) {
-    Some(signature) => signature.owner == Some("Conversion")
-      && signature.name == "convert",
+    Some(signature) => signature.owner == Some("Conversion") && signature.name == "convert",
     None => false,
   }
 }
@@ -790,10 +753,7 @@ pub fn read_operator(site: Site, part: Placed) -> Reading? {
         IndexSetShape => None,
       }
     },
-    Not { value } => match read_operator(
-      site,
-      part: placed(written: value, start: part.start),
-    ) {
+    Not { value } => match read_operator(site, part: placed(written: value, start: part.start)) {
       Some(Infix { symbol, left, right, .. }) => if symbol == "==" {
         Infix { symbol: "!=", level: 13, left, right }
       } else {
@@ -814,16 +774,9 @@ pub fn read_range(site: Site, part: Placed) -> Reading? {
         if base is Some(_) {
           return None
         }
-        bounds := placed_in_order(
-          items: [field.value for field in fields],
-          start: part.start,
-        )
+        bounds := placed_in_order(items: [field.value for field in fields], start: part.start)
         match (bounds.get(0), bounds.get(1)) {
-          (Some(left), Some(right)) => if is_core(
-            site,
-            key: named,
-            name: "Range",
-          ) {
+          (Some(left), Some(right)) => if is_core(site, key: named, name: "Range") {
             Infix { symbol: "..", level: 11, left, right }
           } else if is_core(site, key: named, name: "RangeInclusive") {
             Infix { symbol: "..=", level: 11, left, right }
@@ -874,9 +827,7 @@ pub fn read_formatted(site: Site, part: Placed) -> Reading? {
             }
             match arguments.get(0) {
               Some(argument) => mut pieces.push(
-                ValuePiece(
-                  placed(written: argument.value, start: element.start),
-                ),
+                ValuePiece(placed(written: argument.value, start: element.start)),
               ),
               None => return None,
             }
@@ -896,9 +847,7 @@ fn core_call_argument(site: Site, part: Placed, name: String) -> Placed? {
   match part.written.form {
     Call { target, arguments } => match target {
       Static { definition, written_as } => {
-        if written_as != None
-          || !is_core(site, key: definition, name)
-          || arguments.len() != 1 {
+        if written_as != None || !is_core(site, key: definition, name) || arguments.len() != 1 {
           return None
         }
         match arguments.get(0) {
@@ -926,9 +875,7 @@ pub fn read_collection(site: Site, part: Placed) -> Reading? {
             _ => return None,
           }
         }
-        DictLiteral {
-          entries: placed_in_order(items: elements, start: list.start),
-        }
+        DictLiteral { entries: placed_in_order(items: elements, start: list.start) }
       },
       _ => match read_comprehension(site, part: list) {
         Some(Comprehension { element, clauses, condition, .. }) => match element.written.form {
@@ -961,8 +908,7 @@ pub fn read_comprehension(site: Site, part: Placed) -> Reading? {
     Some(outer) => return match read_comprehension(site, part: outer.body) {
       Some(Comprehension { element, clauses, condition, .. }) => Comprehension {
         element,
-        clauses: [Clause { binder: outer.binder, iterable: outer.receiver }]
-          + clauses,
+        clauses: [Clause { binder: outer.binder, iterable: outer.receiver }] + clauses,
         condition,
         of_dict: false,
       },
@@ -975,9 +921,7 @@ pub fn read_comprehension(site: Site, part: Placed) -> Reading? {
     Some(filtered) => if mapped.name != None && filtered.name == mapped.name {
       return Comprehension {
         element: mapped.body,
-        clauses: [
-          Clause { binder: mapped.binder, iterable: filtered.receiver },
-        ],
+        clauses: [Clause { binder: mapped.binder, iterable: filtered.receiver }],
         condition: filtered.body,
         of_dict: false,
       }
@@ -997,11 +941,7 @@ pub fn read_comprehension(site: Site, part: Placed) -> Reading? {
 }
 
 /// `receiver.method(x -> body)` for the method of that name.
-fn read_method_over_lambda(
-  site: Site,
-  part: Placed,
-  method: String,
-) -> MethodOverLambda? {
+fn read_method_over_lambda(site: Site, part: Placed, method: String) -> MethodOverLambda? {
   match read_call(site, part) {
     Some(Called { callee, receiver, marked, arguments }) => {
       if marked || arguments.len() != 1 || callee != NamedCallee(method) {
@@ -1021,8 +961,7 @@ fn read_method_over_lambda(
           if parameter.mode != Plain || parameter.default != None {
             return None
           }
-          parameter_index := argument.value.start
-            + expression_size(parameter.type_)
+          parameter_index := argument.value.start + expression_size(parameter.type_)
           body_part := placed(written: body, start: parameter_index + 1)
           match local_name(site, index: parameter_index) {
             Some(name) => MethodOverLambda {
@@ -1041,13 +980,11 @@ fn read_method_over_lambda(
                     Local { binder: used } => if used == parameter_index {
                       MethodOverLambda {
                         receiver: source,
-                        binder: PatternBinder(
-                          PlacedPattern { pattern, start: body_part.start },
-                        ),
+                        binder: PatternBinder(PlacedPattern { pattern, start: body_part.start }),
                         name: None,
                         body: placed(
                           written: result,
-                          start: body_part.start + pattern_size(pattern) + 2,
+                          start:   body_part.start + pattern_size(pattern) + 2,
                         ),
                       }
                     } else {
@@ -1075,7 +1012,7 @@ pub fn is_positional(_name: String) -> Bool {
 }
 
 /// The nodes of a pattern.
-pub fn pattern_size(_pattern: Pattern) -> usize {
+pub fn pattern_size(_pattern: Pattern) -> usize where it >= 1 && it < 9223372036854775808 {
   size(PatternNode(_pattern))
 }
 
@@ -1098,12 +1035,8 @@ pub fn read_piped(site: Site, part: Placed) -> Reading? {
         match arguments.get(0) {
           Some(first) => {
             inner_is_call := read_function_call(site, part: first.value) != None
-            if is_positional(first.name)
-              && first.mode == Plain
-              && inner_is_call {
-              mut steps_reversed.push(
-                PipeStep { name, arguments: without_first(arguments) },
-              )
+            if is_positional(first.name) && first.mode == Plain && inner_is_call {
+              mut steps_reversed.push(PipeStep { name, arguments: without_first(arguments) })
               current = first.value
             } else {
               going = false
@@ -1163,24 +1096,16 @@ pub fn read_propagated(site: Site, part: Placed) -> Reading?
   if is_unwrapping_arm(site, arm: first, constructor: "Ok") {
     binder := nameless_inner(
       site,
-      pattern: second.arm.pattern,
-      start: second.start,
+      pattern:     second.arm.pattern,
+      start:       second.start,
       constructor: "Err",
     )?
     match second.arm.body.form {
       Return { value } => match value.form {
-        Construct { named, value: passed } => if is_core(
-          site,
-          key: named,
-          name: "Err",
-        ) {
+        Construct { named, value: passed } => if is_core(site, key: named, name: "Err") {
           match passed.form {
             Local { binder: used } => if used == binder {
-              Propagated {
-                subject,
-                sign: "!",
-                marked: is_marked(site, subject),
-              }
+              Propagated { subject, sign: "!", marked: is_marked(site, subject) }
             } else {
               None
             },
@@ -1196,11 +1121,7 @@ pub fn read_propagated(site: Site, part: Placed) -> Reading?
   } else if is_unwrapping_arm(site, arm: first, constructor: "Some")
     && is_none_pattern(site, pattern: second.arm.pattern) {
     match second.arm.body.form {
-      Return { value } => if is_core_global(
-        site,
-        written: value,
-        name: "None",
-      ) {
+      Return { value } => if is_core_global(site, written: value, name: "None") {
         Propagated { subject, sign: "?", marked: is_marked(site, subject) }
       } else {
         None
@@ -1216,8 +1137,7 @@ pub fn read_propagated(site: Site, part: Placed) -> Reading?
 /// match starts.
 pub fn is_subject_of(subject, part: Placed) -> Bool {
   match part.written.form {
-    Match { subject: matched, .. } => subject.written == matched
-      && subject.start == part.start,
+    Match { subject: matched, .. } => subject.written == matched && subject.start == part.start,
     _ => false,
   }
 }
@@ -1253,9 +1173,7 @@ pub fn placed_arms(arms: []Arm, start: usize) -> []PlacedArm {
   mut parts: []PlacedArm = []
   mut next := start
   for arm in arms {
-    mut parts.push(
-      PlacedArm { arm, start: next, index: next + arm_size(arm) - 1 },
-    )
+    mut parts.push(PlacedArm { arm, start: next, index: next + arm_size(arm) - 1 })
     next += arm_size(arm)
   }
   parts
@@ -1272,12 +1190,7 @@ fn is_unwrapping_arm(site: Site, arm: PlacedArm, constructor: String) -> Bool {
   if arm.arm.condition != None {
     return false
   }
-  match nameless_inner(
-    site,
-    pattern: arm.arm.pattern,
-    start: arm.start,
-    constructor,
-  ) {
+  match nameless_inner(site, pattern: arm.arm.pattern, start: arm.start, constructor) {
     Some(binder) => unwrapped_local(arm.arm.body) == Some(binder),
     None => false,
   }
@@ -1286,21 +1199,11 @@ fn is_unwrapping_arm(site: Site, arm: PlacedArm, constructor: String) -> Bool {
 /// The inner binder of `Ok(v)`, `Some(v)` or `Err(e)`: the index of the
 /// pattern's binding when the pattern is core's constructor of that name
 /// over a binding no program wrote a name for.
-fn nameless_inner(
-  site: Site,
-  pattern: Pattern,
-  start: usize,
-  constructor: String,
-) -> usize? {
+fn nameless_inner(site: Site, pattern: Pattern, start: usize, constructor: String) -> usize? {
   match pattern.form {
-    NamedPattern { named, inner } => if is_core(
-      site,
-      key: named,
-      name: constructor,
-    ) {
+    NamedPattern { named, inner } => if is_core(site, key: named, name: constructor) {
       match inner.form {
-        Binding { mutable } => if !mutable
-          && local_name(site, index: start) == None {
+        Binding { mutable } => if !mutable && local_name(site, index: start) == None {
           start
         } else {
           None
@@ -1339,11 +1242,7 @@ fn is_marked(site: Site, subject: Placed) -> Bool {
 /// Whether a pattern is core's `None`.
 fn is_none_pattern(site: Site, pattern: Pattern) -> Bool {
   match pattern.form {
-    LiteralPattern { value } => is_core_global(
-      site,
-      written: value,
-      name: "None",
-    ),
+    LiteralPattern { value } => is_core_global(site, written: value, name: "None"),
     _ => false,
   }
 }
@@ -1419,12 +1318,8 @@ pub fn read_handled(site: Site, part: Placed) -> Reading?
             },
             None => match second.arm.body.form {
               Match { subject: inner_subject, name: inner_name, arms: inner_arms } => match inner_subject.form {
-                Local { binder: used } => if used == second.start
-                  && inner_name == None {
-                  stored_arms := placed_arms(
-                    arms: inner_arms,
-                    start: body_start + 1,
-                  )
+                Local { binder: used } => if used == second.start && inner_name == None {
+                  stored_arms := placed_arms(arms: inner_arms, start: body_start + 1)
                   written_arms := written_except_arms(site, arms: stored_arms)?
                   Handled {
                     subject,
@@ -1473,8 +1368,7 @@ fn written_except_arms(site: Site, arms: []PlacedArm) -> ([]PlacedArm)? {
   }
   last := arms.last() or { return arms }
   rest_binder: usize? = match last.arm.pattern.form {
-    Binding { mutable } => if !mutable
-      && local_name(site, index: last.start) == None {
+    Binding { mutable } => if !mutable && local_name(site, index: last.start) == None {
       last.start
     } else {
       None
@@ -1482,11 +1376,7 @@ fn written_except_arms(site: Site, arms: []PlacedArm) -> ([]PlacedArm)? {
     _ => None,
   }
   passes_on := match (rest_binder, last.arm.body.form) {
-    (Some(binder), Construct { named, value }) => is_core(
-      site,
-      key: named,
-      name: "Err",
-    )
+    (Some(binder), Construct { named, value }) => is_core(site, key: named, name: "Err")
       && unwrapped_local(value) == Some(binder)
       && last.arm.condition == None,
     _ => false,
@@ -1504,11 +1394,7 @@ fn written_except_arms(site: Site, arms: []PlacedArm) -> ([]PlacedArm)? {
           }
           mut written.push(
             PlacedArm {
-              arm: Arm {
-                pattern: arm.arm.pattern,
-                condition: arm.arm.condition,
-                body: value,
-              },
+              arm: Arm { pattern: arm.arm.pattern, condition: arm.arm.condition, body: value },
               start: arm.start,
               index: arm.index,
             },
@@ -1541,10 +1427,7 @@ pub fn read_compared(site: Site, part: Placed) -> Reading? {
               if mutable || local_name(site, index: next) != None {
                 return None
               }
-              mut bound.insert(
-                key: next,
-                value: placed(written: value, start: next + 1),
-              )
+              mut bound.insert(key: next, value: placed(written: value, start: next + 1))
             },
             _ => return None,
           },
@@ -1617,8 +1500,7 @@ pub fn statement_size(_statement: Statement) -> usize {
 /// comparison of core.
 fn comparisons_of(site: Site, part: Placed) -> ([]Reading)? {
   match read_operator(site, part) {
-    Some(Infix { symbol, level, left, right }) => if level == 13
-      && symbol != "!=" {
+    Some(Infix { symbol, level, left, right }) => if level == 13 && symbol != "!=" {
       return Some([Infix { symbol, level, left, right }])
     } else {
       return None
@@ -1627,10 +1509,7 @@ fn comparisons_of(site: Site, part: Placed) -> ([]Reading)? {
   }
   match part.written.form {
     And { left, right } => {
-      earlier := comparisons_of(
-        site,
-        part: placed(written: left, start: part.start),
-      )?
+      earlier := comparisons_of(site, part: placed(written: left, start: part.start))?
       last := comparisons_of(
         site,
         part: placed(written: right, start: part.start + expression_size(left)),
@@ -1673,10 +1552,7 @@ fn same_simple_operand(left, right: Expression) -> Bool {
 /// The level of a written form, from 1, the tightest, to 17 (SPEC.md
 /// section 2.5); 18 for a form that runs as far to the right as it can, so
 /// it is parenthesized as any operand.
-pub fn level_of(
-  reading: Reading,
-  written: Expression,
-) -> Int where 1 <= it <= 18 {
+pub fn level_of(reading: Reading, written: Expression) -> Int where 1 <= it <= 18 {
   match reading {
     Infix { level, .. } => if level >= 1 && level <= 17 {
       level
@@ -1782,9 +1658,7 @@ pub fn is_tight(site: Site, part: Placed) -> Bool {
       Break { .. } => true,
       Continue => true,
       Return { value } => is_unit(value),
-      Construct { named, value } => !starts_lowercase(
-        name_of_key(site, key: named),
-      )
+      Construct { named, value } => !starts_lowercase(name_of_key(site, key: named))
         && match value.form {
           RecordLiteral { .. } => true,
           _ => true,
@@ -1807,8 +1681,7 @@ pub fn is_tight(site: Site, part: Placed) -> Bool {
           ValueCallee(function) => is_tight_base(site, part: function),
         },
       },
-    Indexed { base, keys } => keys.len() == 1
-      && is_tight_base(site, part: base),
+    Indexed { base, keys } => keys.len() == 1 && is_tight_base(site, part: base),
     PrefixSign { symbol, value } => symbol == "-"
       && match value.written.form {
         Integer { .. } => true,

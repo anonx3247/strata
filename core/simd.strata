@@ -1,7 +1,8 @@
 //! SIMD (SPEC.md 12.13): `Vector`, lanes of a machine number worked on lane by lane; `Mask`, what comparing two gives; and `Chunk`s, by which one loop covers an array a vector at a time. Each `?primitive` is LLVM's vector code, which the backend gives for the lanes' type.
 
 use errors.panic
-use runtime.{value_of, word_of}
+use runtime.{value_of, word_of, held_once}
+use collections.{Array, filled_list, written_in_place, chunk_written_in_place}
 
 /// SIMD lanes of a machine number, LLVM's `<lanes x S>`. With `lanes` left out, the target's width for `S` (`width`): 128 bits on arm64. Lanes are integers of 8, 16, 32 or 64 bits, `f32` or `f64`.
 pub type Vector[S: MachineScalar, lanes: usize?] = ?primitive
@@ -12,7 +13,7 @@ pub type Mask[S: MachineScalar, lanes: usize?] = ?primitive
 /// The lane count of a vector's type: with `lanes` left out, the target's width for `S`, 128 bits over `S`'s width.
 pub fn width[S: MachineScalar, lanes: usize?](
   _vector: Vector[S, lanes],
-) -> usize {
+) -> usize where 0 < it < 256 {
   ?primitive
 }
 
@@ -22,10 +23,7 @@ pub fn splat[S: MachineScalar, lanes: usize?](_value: S) -> Vector[S, lanes] {
 }
 
 /// Whether `count` lanes are all of a vector's.
-pub fn fills[S: MachineScalar, lanes: usize?](
-  _vector: Vector[S, lanes],
-  count: usize,
-) -> Bool {
+pub fn fills[S: MachineScalar, lanes: usize?](_vector: Vector[S, lanes], count: usize) -> Bool {
   count == width(_vector)
 }
 
@@ -53,9 +51,7 @@ pub fn select_[S: MachineScalar, lanes: usize?](
 }
 
 /// The mask of the lanes below `count`: all on when `count` is the width or more.
-pub fn lanes_below[S: MachineScalar, lanes: usize?](
-  _count: usize,
-) -> Mask[S, lanes] {
+pub fn lanes_below[S: MachineScalar, lanes: usize?](_count: usize) -> Mask[S, lanes] {
   ?primitive
 }
 
@@ -97,34 +93,24 @@ fn vector_max[S: MachineScalar, lanes: usize?](
 }
 
 /// Whether a lane of `left + right` (`-`, `*`, `/`) breaks its type's obligation (SPEC.md 12.4): an integer lane out of range or divided by 0, a float lane not finite.
-fn vector_add_fails[S: MachineScalar, lanes: usize?](
-  _left, _right: Vector[S, lanes],
-) -> Bool {
+fn vector_add_fails[S: MachineScalar, lanes: usize?](_left, _right: Vector[S, lanes]) -> Bool {
   ?primitive
 }
 
-fn vector_sub_fails[S: MachineScalar, lanes: usize?](
-  _left, _right: Vector[S, lanes],
-) -> Bool {
+fn vector_sub_fails[S: MachineScalar, lanes: usize?](_left, _right: Vector[S, lanes]) -> Bool {
   ?primitive
 }
 
-fn vector_mul_fails[S: MachineScalar, lanes: usize?](
-  _left, _right: Vector[S, lanes],
-) -> Bool {
+fn vector_mul_fails[S: MachineScalar, lanes: usize?](_left, _right: Vector[S, lanes]) -> Bool {
   ?primitive
 }
 
-fn vector_div_fails[S: MachineScalar, lanes: usize?](
-  _left, _right: Vector[S, lanes],
-) -> Bool {
+fn vector_div_fails[S: MachineScalar, lanes: usize?](_left, _right: Vector[S, lanes]) -> Bool {
   ?primitive
 }
 
 /// Comparisons lane by lane.
-fn vector_less[S: MachineScalar, lanes: usize?](
-  _left, _right: Vector[S, lanes],
-) -> Mask[S, lanes] {
+fn vector_less[S: MachineScalar, lanes: usize?](_left, _right: Vector[S, lanes]) -> Mask[S, lanes] {
   ?primitive
 }
 
@@ -146,42 +132,29 @@ fn vector_not_equal[S: MachineScalar, lanes: usize?](
   ?primitive
 }
 
-fn vector_sqrt[S: MachineScalar, lanes: usize?](
-  _vector: Vector[S, lanes],
-) -> Vector[S, lanes] {
+fn vector_sqrt[S: MachineScalar, lanes: usize?](_vector: Vector[S, lanes]) -> Vector[S, lanes] {
   ?primitive
 }
 
-fn vector_abs[S: MachineScalar, lanes: usize?](
-  _vector: Vector[S, lanes],
-) -> Vector[S, lanes] {
+fn vector_abs[S: MachineScalar, lanes: usize?](_vector: Vector[S, lanes]) -> Vector[S, lanes] {
   ?primitive
 }
 
 /// The lane `index`, below the lane count.
-fn vector_lane[S: MachineScalar, lanes: usize?](
-  _vector: Vector[S, lanes],
-  _index: usize,
-) -> S {
+fn vector_lane[S: MachineScalar, lanes: usize?](_vector: Vector[S, lanes], _index: usize) -> S {
   ?primitive
 }
 
 /// Masks combined lane by lane.
-fn mask_and[S: MachineScalar, lanes: usize?](
-  _left, _right: Mask[S, lanes],
-) -> Mask[S, lanes] {
+fn mask_and[S: MachineScalar, lanes: usize?](_left, _right: Mask[S, lanes]) -> Mask[S, lanes] {
   ?primitive
 }
 
-fn mask_or[S: MachineScalar, lanes: usize?](
-  _left, _right: Mask[S, lanes],
-) -> Mask[S, lanes] {
+fn mask_or[S: MachineScalar, lanes: usize?](_left, _right: Mask[S, lanes]) -> Mask[S, lanes] {
   ?primitive
 }
 
-fn mask_inverted[S: MachineScalar, lanes: usize?](
-  _mask: Mask[S, lanes],
-) -> Mask[S, lanes] {
+fn mask_inverted[S: MachineScalar, lanes: usize?](_mask: Mask[S, lanes]) -> Mask[S, lanes] {
   ?primitive
 }
 
@@ -215,6 +188,121 @@ pub fn vector_store[S: MachineScalar, lanes: usize?](
 /// Stops the program for a lane that breaks its obligation.
 fn lane_fault() -> Never {
   panic("a vector operation's result is out of range in a lane")
+}
+
+/// `vector` with the lanes `on` turns off replaced by those of `fill`.
+fn filled_off[S: MachineScalar, lanes: usize?](
+  vector: Vector[S, lanes],
+  on: Mask[S, lanes],
+  fill: Vector[S, lanes],
+) -> Vector[S, lanes] {
+  select_(mask: on, then: vector, otherwise: fill)
+}
+
+/// `vector` with the lanes `on` turns off read as 0.
+fn zero_off[S: MachineScalar, lanes: usize?](
+  vector: Vector[S, lanes],
+  on: Mask[S, lanes],
+) -> Vector[S, lanes] {
+  zero: Vector[S, lanes] = splat(value_of(0))
+  filled_off(vector, on, fill: zero)
+}
+
+/// `left + right` whose obligation (SPEC.md 12.13) is checked on the lanes `on` turns on only: lowering calls it where it knows the operands come from chunks. The lanes off hold anything.
+fn add_on[S: MachineScalar, lanes: usize?](
+  left, right: Vector[S, lanes],
+  on: Mask[S, lanes],
+) -> Vector[S, lanes] {
+  if vector_add_fails(zero_off(vector: left, on), zero_off(vector: right, on)) {
+    lane_fault()
+  }
+  vector_add(left, right)
+}
+
+/// `left - right`, checked on the lanes on only.
+fn sub_on[S: MachineScalar, lanes: usize?](
+  left, right: Vector[S, lanes],
+  on: Mask[S, lanes],
+) -> Vector[S, lanes] {
+  if vector_sub_fails(zero_off(vector: left, on), zero_off(vector: right, on)) {
+    lane_fault()
+  }
+  vector_sub(left, right)
+}
+
+/// `left * right`, checked on the lanes on only.
+fn mul_on[S: MachineScalar, lanes: usize?](
+  left, right: Vector[S, lanes],
+  on: Mask[S, lanes],
+) -> Vector[S, lanes] {
+  if vector_mul_fails(zero_off(vector: left, on), zero_off(vector: right, on)) {
+    lane_fault()
+  }
+  vector_mul(left, right)
+}
+
+/// `left / right`, checked on the lanes on only: an off lane divides 0 by the first lane of `right`, on in every chunk, so no off lane divides by 0.
+fn div_on[S: MachineScalar, lanes: usize?](
+  left, right: Vector[S, lanes],
+  on: Mask[S, lanes],
+) -> Vector[S, lanes] {
+  first: Vector[S, lanes] = splat(vector_lane(right, 0))
+  divisor := filled_off(vector: right, on, fill: first)
+  if vector_div_fails(zero_off(vector: left, on), divisor) {
+    lane_fault()
+  }
+  vector_div(left, divisor)
+}
+
+/// `vector.sqrt()`, its lanes off read as 0 first.
+fn sqrt_on[S: MachineScalar, lanes: usize?](
+  vector: Vector[S, lanes],
+  on: Mask[S, lanes],
+) -> Vector[S, lanes] {
+  zero_off(vector, on).sqrt()
+}
+
+/// `sum(vector)` over the lanes on.
+fn sum_on[S: MachineScalar, lanes: usize?](vector: Vector[S, lanes], on: Mask[S, lanes]) -> S {
+  sum(zero_off(vector, on))
+}
+
+/// `min_of(vector)` over the lanes on: the lanes off read the greatest lane, which is never below the least on.
+fn min_of_on[S: MachineScalar, lanes: usize?](vector: Vector[S, lanes], on: Mask[S, lanes]) -> S {
+  greatest: Vector[S, lanes] = splat(max_of(vector))
+  min_of(filled_off(vector, on, fill: greatest))
+}
+
+/// `max_of(vector)` over the lanes on: the lanes off read the least lane.
+fn max_of_on[S: MachineScalar, lanes: usize?](vector: Vector[S, lanes], on: Mask[S, lanes]) -> S {
+  least: Vector[S, lanes] = splat(min_of(vector))
+  max_of(filled_off(vector, on, fill: least))
+}
+
+/// `left + right` whose lanes on verify proved in range (SPEC.md 12.13): no check. Lowering calls it at such an operation, `sub_proven`, `mul_proven` and `div_proven` likewise.
+fn add_proven[S: MachineScalar, lanes: usize?](left, right: Vector[S, lanes]) -> Vector[S, lanes] {
+  vector_add(left, right)
+}
+
+fn sub_proven[S: MachineScalar, lanes: usize?](left, right: Vector[S, lanes]) -> Vector[S, lanes] {
+  vector_sub(left, right)
+}
+
+fn mul_proven[S: MachineScalar, lanes: usize?](left, right: Vector[S, lanes]) -> Vector[S, lanes] {
+  vector_mul(left, right)
+}
+
+fn div_proven[S: MachineScalar, lanes: usize?](left, right: Vector[S, lanes]) -> Vector[S, lanes] {
+  vector_div(left, right)
+}
+
+/// `left / right` whose lanes on verify proved: the lanes off divide by 1, so none divides by 0. Only integer lanes are proven.
+fn div_proven_on[S: MachineScalar, lanes: usize?](
+  left, right: Vector[S, lanes],
+  on: Mask[S, lanes],
+) -> Vector[S, lanes] {
+  one: Vector[S, lanes] = splat(value_of(1))
+  vector_div(left, filled_off(vector: right, on, fill: one))
 }
 
 impl[S: MachineScalar, lanes: usize?] Add for Vector[S, lanes] {
@@ -278,6 +366,34 @@ impl[S: MachineScalar, lanes: usize?] Div[S] for Vector[S, lanes] {
   fn div(self, other: S) -> Vector[S, lanes] {
     filled: Vector[S, lanes] = splat(other)
     self / filled
+  }
+}
+
+impl[S: MachineScalar, lanes: usize?] Add[Vector[S, lanes], Vector[S, lanes]] for S {
+  fn add(self, other: Vector[S, lanes]) -> Vector[S, lanes] {
+    filled: Vector[S, lanes] = splat(self)
+    filled + other
+  }
+}
+
+impl[S: MachineScalar, lanes: usize?] Sub[Vector[S, lanes], Vector[S, lanes]] for S {
+  fn sub(self, other: Vector[S, lanes]) -> Vector[S, lanes] {
+    filled: Vector[S, lanes] = splat(self)
+    filled - other
+  }
+}
+
+impl[S: MachineScalar, lanes: usize?] Mul[Vector[S, lanes], Vector[S, lanes]] for S {
+  fn mul(self, other: Vector[S, lanes]) -> Vector[S, lanes] {
+    filled: Vector[S, lanes] = splat(self)
+    filled * other
+  }
+}
+
+impl[S: MachineScalar, lanes: usize?] Div[Vector[S, lanes], Vector[S, lanes]] for S {
+  fn div(self, other: Vector[S, lanes]) -> Vector[S, lanes] {
+    filled: Vector[S, lanes] = splat(self)
+    filled / other
   }
 }
 
@@ -372,7 +488,7 @@ impl[S: MachineScalar, lanes: usize?] BitOr for Mask[S, lanes] {
   }
 }
 
-/// Consecutive indices `start` to `start + count`, at most a vector's width: `xs[c]` reads the lanes of those (SPEC.md 12.13). Held as one word, `start * 256 + count`, so that a chunk is never a block.
+/// Consecutive indices `start` to `start + count`, at most a vector's width: `xs[c]` reads the lanes of those (SPEC.md 12.13). Held as one word, `start * 256 + count`, below 2^63, so that a chunk is never a block.
 pub type Chunk = ?primitive
 
 impl Chunk {
@@ -391,25 +507,28 @@ impl Chunk {
 }
 
 /// The chunk of `count` indices from `start`.
-pub fn chunk(
-  start: usize where it < 72057594037927936,
-  count: usize where it < 256,
-) -> Chunk {
+pub fn chunk(start: usize where it < 36028797018963968, count: usize where it < 256) -> Chunk {
   value_of(word_of(start * 256 + count))
 }
 
 /// A chunk's indices lie `offset` further, its lanes on kept: another row of a flat matrix.
 impl Add[usize] for Chunk {
-  fn add(self, other: usize) -> Chunk {
+  fn add(self, other: usize) -> Chunk
+    requires self.start() + other < 36028797018963968 {
     value_of(word_of(self) + word_of(other) * 256)
   }
 }
 
 /// The chunks that cover `0..length`, each `step` indices but perhaps the last, `step` the width of `S`.
-pub type Chunks[S: MachineScalar] = { next: usize, length: usize, step: usize }
+pub type Chunks[S: MachineScalar] = { next: usize, pub length: usize, step: usize } where it.length
+  < 36028797018963968
+  && 0 < it.step
+  && it.step < 256
 
 impl[S: MachineScalar] Iterator[Chunk] for Chunks[S] {
-  fn next(mut self) -> Chunk? {
+  /// Lemma `chunks_inside`, which verify takes for every chunk a `for` gets from `Chunks` (SPEC.md 12.13): a chunk given ends at most at `length`.
+  fn next(mut self) -> Chunk?
+    ensures end_of(given: it) <= old self.length {
     if self.next >= self.length {
       return None
     }
@@ -421,8 +540,15 @@ impl[S: MachineScalar] Iterator[Chunk] for Chunks[S] {
       self.step
     }
     self.next = start + count
-    made: Chunk = value_of(word_of(start * 256 + count))
-    made
+    chunk(start, count)
+  }
+}
+
+/// One past the last index of a chunk, 0 for none.
+fn end_of(given: Chunk?) -> usize {
+  match given {
+    Some(found) => found.start() + found.count(),
+    None => 0,
   }
 }
 
@@ -439,12 +565,175 @@ impl[S: MachineScalar] Finite for Chunks[S] {
 impl[S: MachineScalar] FiniteIterator[Chunk] for Chunks[S]
 
 /// The chunks of `S`'s width that cover `0..length`: every one full but perhaps the last, whose lanes past `length` are off. `S` comes from the type expected: `(simd.chunks(n): Chunks[f32])`.
-pub fn chunks[S: MachineScalar](length: usize) -> Chunks[S] {
+pub fn chunks[S: MachineScalar](length: usize where it < 36028797018963968) -> Chunks[S]
+  ensures it.length == length {
   sample: Vector[S] = splat(value_of(0))
   Chunks { next: 0, length, step: width(sample) }
 }
 
 /// The chunks that cover an array's indices (`chunks`, `S` the array's).
-pub fn chunks_of[S: MachineScalar](array: [..]S) -> Chunks[S] {
+pub fn chunks_of[S: MachineScalar](array: [..]S) -> Chunks[S]
+  ensures it.length == array.len() {
   chunks(length: array.len())
+}
+
+/// One chunk of rows of a record `T` of machine numbers (SPEC.md 12.13): the same record with each field a `Vector` of its type, `Lanes[Vec3]` being `{ x, y, z: Vector[f32] }`.
+pub type Lanes[T: Record] = Record {
+  fields: [Field { name: f.name, type_: Vector[f.type_], public: true } for f in T.fields],
+}
+
+/// A record of arrays (SPEC.md 12.13): for `A` an array of records, one column per field of its rows, each an array of that field's type. `ROA[[..]Vec3]` is `{ x, y, z: [..]f32 }`.
+pub type ROA[A] = Record {
+  fields: [Field {
+    name: f.name,
+    type_: Array[f.type_],
+    public: true,
+  } for row in A.parameters for f in row.fields],
+}
+
+/// `rows[i]`, the row `i`, and `rows[i] = row`, written field by field into the columns (SPEC.md 12.13).
+impl[T: Record] Index[usize, T] for ROA[[..]T] {
+  fn at(self, key: usize) -> T {
+    T { f: f.get(self)[key] for f in T.fields }
+  }
+  fn set(mut self, key: usize, value: T) {
+    mut each_written := true
+    for f in T.fields {
+      if held_once(self) && held_once(f.get(self)) && key < f.get(self).len() {
+        written_in_place(array: f.get(self), index: key, element: f.get(value))
+      } else {
+        each_written = false
+      }
+    }
+    if each_written {
+      return
+    }
+    self = ROA[[..]T] { f: with_item(
+      column: f.get(self),
+      index:  key,
+      item:   f.get(value),
+    ) for f in T.fields }
+  }
+}
+
+/// `column` with its element `index` replaced by `item`.
+fn with_item[S](column: [..]S, index: usize, item: S) -> [..]S {
+  mut changed := column
+  changed[index] = item
+  changed
+}
+
+impl[T: Record] ROA[[..]T] {
+  /// How many rows: every column's length (an invariant of the type).
+  pub fn len(self) -> usize {
+    for f in T.fields {
+      return f.get(self).len()
+    }
+    0
+  }
+}
+
+impl[T: Record[MachineScalar]] ROA[[..]T] {
+  /// The chunks that cover the rows, each `Lanes[T]`'s width: `for c in rows.chunks() { rows[c] … }`. Its `S` is a mark only: a chunk indexes any column.
+  pub fn chunks(self) -> Chunks[u8] {
+    zero: Lanes[T] = Lanes[T] { f: splat(value_of(0)) for f in T.fields }
+    mut step: usize = 1
+    for f in T.fields {
+      step = width(f.get(zero))
+    }
+    Chunks { next: 0, length: self.len(), step }
+  }
+  /// The rows a chunk at a time, to read: `rows.lanes().fold(…)`.
+  pub fn lanes(self) -> RowLanes[T] {
+    RowLanes { rows: self, steps: self.chunks() }
+  }
+}
+
+/// `rows[c]`, the chunk `c` of rows as `Lanes[T]` (lanes past the rows read 0), and `rows[c] = l`, writing the lanes on of each column back (SPEC.md 12.13).
+impl[T: Record[MachineScalar]] Index[Chunk, Lanes[T]] for ROA[[..]T] {
+  fn at(self, key: Chunk) -> Lanes[T] {
+    Lanes[T] { f: f.get(self)[key] for f in T.fields }
+  }
+  fn set(mut self, key: Chunk, value: Lanes[T]) {
+    mut each_written := true
+    for f in T.fields {
+      if held_once(self) && held_once(f.get(self)) && key.end() <= f.get(self).len() {
+        chunk_written_in_place(array: f.get(self), key, value: f.get(value))
+      } else {
+        each_written = false
+      }
+    }
+    if each_written {
+      return
+    }
+    self = ROA[[..]T] { f: with_lanes(
+      column: f.get(self),
+      at:     key,
+      lanes:  f.get(value),
+    ) for f in T.fields }
+  }
+}
+
+/// `column` with the lanes on of `at` replaced by those of `lanes`.
+fn with_lanes[S: MachineScalar](column: [..]S, at: Chunk, lanes: Vector[S]) -> [..]S {
+  mut changed := column
+  changed[at] = lanes
+  changed
+}
+
+/// The chunks of rows of a `ROA`, each a `Lanes[T]`: `rows.lanes()`.
+pub type RowLanes[T: Record[MachineScalar]] = { rows: ROA[[..]T], steps: Chunks[u8] }
+
+impl[T: Record[MachineScalar]] RowLanes[T] {
+  /// The chunks left combined from a first value, in order: `rows.lanes().fold(…)`.
+  pub fn fold[A](self, _start: A, _combine: (A, Lanes[T]) -> A) -> A {
+    mut total := _start
+    for c in self.steps {
+      total = _combine(total, self.rows[c])
+    }
+    total
+  }
+}
+
+impl[T: Record[MachineScalar]] Iterator[Lanes[T]] for RowLanes[T] {
+  fn next(mut self) -> Lanes[T]? {
+    c := mut self.steps.next()?
+    Some(self.rows[c])
+  }
+}
+
+/// Each chunk of rows replaced by `change` of it (SPEC.md 12.13).
+pub fn update[T: Record[MachineScalar]](mut rows: ROA[[..]T], change: (Lanes[T]) -> Lanes[T]) {
+  for c in rows.chunks() {
+    rows[c] = change(rows[c])
+    ()
+  }
+}
+
+/// A new column: `each` of each chunk of rows.
+pub fn map[T: Record[MachineScalar], S: MachineScalar](
+  rows: ROA[[..]T],
+  each: (Lanes[T]) -> Vector[S],
+) -> [..]S {
+  count := rows.len()
+  zeros: Vector[S] = splat(value_of(0))
+  mut column: [..]S = filled_list(count, item: vector_lane(zeros, 0)).to_array()
+  for c in rows.chunks() {
+    column[c] = each(rows[c])
+    ()
+  }
+  column
+}
+
+/// `combine` over the chunks of rows, from `start`.
+pub fn fold[T: Record[MachineScalar], A](
+  rows: ROA[[..]T],
+  start: A,
+  combine: (A, Lanes[T]) -> A,
+) -> A {
+  mut total := start
+  for c in rows.chunks() {
+    total = combine(total, rows[c])
+  }
+  total
 }

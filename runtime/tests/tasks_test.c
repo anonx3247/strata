@@ -655,12 +655,19 @@ static word held(word value) {
 
 static word made_list[2];
 
+// A text starting "three": 5 bytes, or with `large` 64 KiB, more than an eighth of the pages its heap holds, so the heap is given away rather than compacted.
+static word three(int large) {
+  static char bytes[1 << 16];
+  memcpy(bytes, "three", 5);
+  return text_of(bytes, large ? sizeof bytes : 5);
+}
+
 // [one, three, one], the first and third one block; with `PLAIN(c, 0)` a block left live beside it.
 static word makes_list(word c) {
   word one = text_of("one", 3);
   word list = strata_allocate(3);
   ((word *)list)[0] = held(one);
-  ((word *)list)[1] = text_of("three", 5);
+  ((word *)list)[1] = three(!PLAIN(c, 0));
   ((word *)list)[2] = one;
   if (PLAIN(c, 0)) strata_allocate(1);
   made_list[PLAIN(c, 0)] = list;
@@ -677,7 +684,7 @@ static void test_value_handed(void) {
   word taken = strata_task_take(alone);
   word awaited = strata_task_await(beside);
   word *list = (word *)taken;
-  printf("all its heap held: no copy %d, held once %d, one block %d, %.*s\n", taken == made_list[0], COUNT_OF(list) == 1, list[0] == list[2], (int)text_length(list[1]), text_bytes(list[1]));
+  printf("all its heap held: no copy %d, held once %d, one block %d, %.*s\n", taken == made_list[0], COUNT_OF(list) == 1, list[0] == list[2], 5, text_bytes(list[1]));
   printf("a block beside it: copied %d\n", awaited != made_list[1]);
   strata_drop(taken);
   strata_scope_end(scope);
@@ -688,7 +695,7 @@ static word makes_holding(word c) {
   for (word at = 0; at < PLAIN(c, 1); at++) strata_drop(text_of("garbage, freed before the end", 29));
   word list = strata_allocate(3);
   ((word *)list)[0] = held(PLAIN(c, 0));
-  ((word *)list)[1] = text_of("three", 5);
+  ((word *)list)[1] = three(PLAIN(c, 1) == 0);
   ((word *)list)[2] = held(PLAIN(c, 0));
   made_list[PLAIN(c, 1) != 0] = list;
   return list;
@@ -720,7 +727,7 @@ static void test_value_compacted(void) {
   strata_drop_closure(compacted_closure);
   word first = strata_task_take(handed), second = strata_task_take(compacted);
   word *a = (word *)first, *b = (word *)second;
-  printf("given: no copy %d, holds the capture %d; compacted: copied %d, holds the capture %d, held once %d, %.*s\n", first == made_list[0], a[0] == shared && a[2] == shared, second != made_list[1], b[0] == shared && b[2] == shared, COUNT_OF(b) == 1, (int)text_length(b[1]), text_bytes(b[1]));
+  printf("given: no copy %d, holds the capture %d; compacted: copied %d, holds the capture %d, held once %d, %.*s\n", first == made_list[0], a[0] == shared && a[2] == shared, second != made_list[1], b[0] == shared && b[2] == shared, COUNT_OF(b) == 1, 5, text_bytes(b[1]));
   printf("while shared: not counted by the tasks %d\n", IS_SHARED(COUNT_OF(shared)));
   strata_scope_end(scope);
   printf("after the scope: holders %lld\n", (long long)COUNT_OF(shared));
@@ -754,17 +761,6 @@ static void test_nested_sharing(void) {
 
 static void test_memory_regions(void) {
   word outside = text_of("kept", 4);
-  word arena = strata_arena_begin(0);
-  word inside = 0;
-  for (int at = 0; at < 1000; at++) {
-    if (inside) strata_drop(inside);
-    inside = text_of("made in the arena", 17);
-  }
-  word out = strata_arena_copy(arena, inside, (word)strata_copy_leaf);
-  strata_drop(inside);
-  strata_arena_end(arena);
-  printf("arena: %.*s, outside %.*s\n", (int)text_length(out), text_bytes(out), (int)text_length(outside), text_bytes(outside));
-  strata_drop(out);
   // a frozen list whose first and third elements are one block: copied once
   word shared = text_of("one", 3);
   word list = strata_allocate(3);

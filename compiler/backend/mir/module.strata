@@ -67,54 +67,6 @@ pub distinct type BlockIndex = usize
 /// The index of one of a function's slots: a value a function's blocks read and write, and whose address can be passed.
 pub distinct type SlotIndex = usize
 
-/// Indexes are ordered as their numbers.
-impl Ord for ValueIndex {
-  fn lt(self, other: ValueIndex) -> Bool {
-    self.value < other.value
-  }
-  fn le(self, other: ValueIndex) -> Bool {
-    self.value <= other.value
-  }
-  fn gt(self, other: ValueIndex) -> Bool {
-    self.value > other.value
-  }
-  fn ge(self, other: ValueIndex) -> Bool {
-    self.value >= other.value
-  }
-}
-
-/// Indexes are ordered as their numbers.
-impl Ord for BlockIndex {
-  fn lt(self, other: BlockIndex) -> Bool {
-    self.value < other.value
-  }
-  fn le(self, other: BlockIndex) -> Bool {
-    self.value <= other.value
-  }
-  fn gt(self, other: BlockIndex) -> Bool {
-    self.value > other.value
-  }
-  fn ge(self, other: BlockIndex) -> Bool {
-    self.value >= other.value
-  }
-}
-
-/// Indexes are ordered as their numbers.
-impl Ord for SlotIndex {
-  fn lt(self, other: SlotIndex) -> Bool {
-    self.value < other.value
-  }
-  fn le(self, other: SlotIndex) -> Bool {
-    self.value <= other.value
-  }
-  fn gt(self, other: SlotIndex) -> Bool {
-    self.value > other.value
-  }
-  fn ge(self, other: SlotIndex) -> Bool {
-    self.value >= other.value
-  }
-}
-
 /// An index is its own number in a dense table.
 impl Indexed for ValueIndex {
   fn position(self) -> usize {
@@ -197,11 +149,7 @@ pub type Operation =
   /// The word at `word` of an aggregate.
   | ExtractWord { pub aggregate: ValueIndex, pub word: usize }
   /// An aggregate with the word at `word` replaced by the word `value`.
-  | InsertWord {
-    pub aggregate: ValueIndex,
-    pub word: usize,
-    pub value: ValueIndex,
-  }
+  | InsertWord { pub aggregate: ValueIndex, pub word: usize, pub value: ValueIndex }
   /// The address of the program's text at `text`: a block of a header word, the length in bytes, and the bytes.
   | TextAddress(usize)
   /// The address of the program's integer at `integer`: an `Int` too large for a word, a block the program holds for its whole run.
@@ -209,23 +157,15 @@ pub type Operation =
   /// The address of the function `function`.
   | FunctionAddress(String)
   /// Arithmetic on two words, or two wide integers, that keeps the low bits of the operands' width.
-  | WordArithmetic {
-    pub operator: ArithmeticOperator,
-    pub left: ValueIndex,
-    pub right: ValueIndex,
-  }
+  | WordArithmetic { pub operator: ArithmeticOperator, pub left: ValueIndex, pub right: ValueIndex }
   /// A comparison of two words or of two wide integers, a bit.
-  | Compare {
-    pub comparison: Comparison,
-    pub left: ValueIndex,
-    pub right: ValueIndex,
-  }
+  | Compare { pub comparison: Comparison, pub left: ValueIndex, pub right: ValueIndex }
   /// Whether the exact result of an operation on two words (or two wide integers), signed or not, is outside the integers of that width and sign: a bit.
   | Overflows {
     pub operator: OverflowOperator,
-    pub signed: Bool,
-    pub left: ValueIndex,
-    pub right: ValueIndex,
+    pub signed:   Bool,
+    pub left:     ValueIndex,
+    pub right:    ValueIndex,
   }
   /// The double a word holds rounded to the float format `format` (16, 17 for bf16, 32), as the word of that value held as a double.
   | FloatRounded { pub value: ValueIndex, pub format: Int }
@@ -236,24 +176,16 @@ pub type Operation =
   /// An operation on vectors (`VectorOperator`), of `operands` in the order it names.
   | OnVectors { pub operator: VectorOperator, pub operands: []ValueIndex }
   /// The value at `address` plus `offset` units of `width`, of the type the instruction gives: a word, or a wide integer in two words.
-  | Load {
-    pub address: ValueIndex,
-    pub offset: usize,
-    pub width: MemoryWidth = Whole,
-  }
+  | Load { pub address: ValueIndex, pub offset: usize, pub width: MemoryWidth = Whole }
   /// Writes `value` (a word, or a wide integer in two words) at `address` plus `offset` units of `width`, where no value was held: a word of a block just allocated, or a place whose value was taken out.
   | Store {
     pub address: ValueIndex,
-    pub offset: usize,
-    pub value: ValueIndex,
-    pub width: MemoryWidth = Whole,
+    pub offset:  usize,
+    pub value:   ValueIndex,
+    pub width:   MemoryWidth = Whole,
   }
   /// Writes `value` (a word, a wide integer or an aggregate) at `address` plus `offset` words, and gives the value that was there, which the routine now holds. With an offset other than 0 the address is a block held once (the result of a `Unique`).
-  | Replace {
-    pub address: ValueIndex,
-    pub offset: usize,
-    pub value: ValueIndex,
-  }
+  | Replace { pub address: ValueIndex, pub offset: usize, pub value: ValueIndex }
   /// The address of the word at `offset` of a block held once (the result of a `Unique`): the place of a part, for a callee to change.
   | PartAddress { pub block: ValueIndex, pub offset: usize }
   /// The value in a slot, of the slot's type.
@@ -290,20 +222,12 @@ pub type Operation =
   | DropBy { pub value: ValueIndex, pub release: ValueIndex }
 
 /// An instruction: the value it defines, that value's type, and what it does.
-pub type Instruction = {
-  pub defines: ValueIndex,
-  pub gives: ValueType,
-  pub operation: Operation,
-}
+pub type Instruction = { pub defines: ValueIndex, pub gives: ValueType, pub operation: Operation }
 
 /// How a block ends.
 pub type Terminator =
   | Jump(BlockIndex)
-  | Branch {
-    pub condition: ValueIndex,
-    pub then: BlockIndex,
-    pub otherwise: BlockIndex,
-  }
+  | Branch { pub condition: ValueIndex, pub then: BlockIndex, pub otherwise: BlockIndex }
   | ReturnValue(ValueIndex)
   | ReturnNothing
   /// After a call that never returns.
@@ -312,12 +236,12 @@ pub type Terminator =
 pub type BasicBlock = { pub instructions: []Instruction, pub end: Terminator }
 
 pub type Routine = {
-  pub name: String,
+  pub name:       String,
   pub parameters: []ValueType,
-  pub result: ValueType,
+  pub result:     ValueType,
   /// How many values the function has: its parameters and what its instructions define.
   pub values: usize,
-  pub slots: usize,
+  pub slots:  usize,
   pub blocks: []BasicBlock,
   /// The kind of each value, by its index. A value past the list's end is `Plain`.
   pub value_kinds: []Kind,
@@ -341,14 +265,16 @@ pub type Routine = {
   pub bounded_in: String? = None,
   /// Whether the routine is copied into every part that calls it, whatever its size, so its calls may be inlined there: an allocator's own routines, which every allocation under it calls (SPEC.md 10.3).
   pub shared: Bool = false,
+  /// Whether the routine is a spawned task's body: it runs in a task of its own, under no allocator, so a block under an allocator that names it keeps it as it is (SPEC.md 10.3).
+  pub task_body: Bool = false,
 }
 
 /// A C function the program calls. What it gives is a plain word: code that knows the word holds a count says so with a `Take`. With a `crossing`, `name` is a routine taking and giving words that converts them to and from the C types of the function `crossing.symbol` (SPEC.md 11.1); without one, `name` is the C function, which takes and gives words.
 pub type ForeignFunction = {
-  pub name: String,
+  pub name:       String,
   pub parameters: []ValueType,
-  pub result: ValueType,
-  pub crossing: Crossing?,
+  pub result:     ValueType,
+  pub crossing:   Crossing?,
 }
 
 /// A C scalar type, as a foreign function's parameter or result has it.
@@ -402,11 +328,7 @@ pub fn struct_leaves(_struct: CStruct) -> []CScalar {
 }
 
 /// The C signature a foreign routine converts words to: one passing for each word it takes.
-pub type Crossing = {
-  pub symbol: String,
-  pub parameters: []CPassing,
-  pub result: CPassing,
-}
+pub type Crossing = { pub symbol: String, pub parameters: []CPassing, pub result: CPassing }
 
 /// A crossing passes nothing through a slot as its result.
 law result_is_no_slot(crossing: Crossing)
@@ -417,11 +339,11 @@ law result_is_no_slot(crossing: Crossing)
 /// A whole program. `entry` names the function `main` runs: it takes nothing and gives a word, the exit code.
 pub type Program = {
   pub functions: []Routine,
-  pub externs: []ForeignFunction,
-  pub texts: []String,
+  pub externs:   []ForeignFunction,
+  pub texts:     []String,
   /// The non-negative integers literals write that a word can't hold, each made once, before the program runs.
   pub integers: []Int,
-  pub entry: String,
+  pub entry:    String,
   /// The counted words of the aggregates of each counted kind, by the `release` the kind names: one holder of such an aggregate is one holder of each of those words.
   pub aggregate_parts: Dict[String, []CountedWord] = Dict {},
   /// The release routines of the kinds of `Owned` values (SPEC.md 10.7): such a value has one holder, is never given a second one, and is let go of once on every path.
@@ -434,18 +356,12 @@ pub type Program = {
 pub type CountedWord = { pub word: usize, pub release: String }
 
 /// What a callee takes and gives.
-pub type Signature = {
-  pub parameters: []ValueType,
-  pub result: ValueType,
-  pub result_kind: Kind,
-}
+pub type Signature = { pub parameters: []ValueType, pub result: ValueType, pub result_kind: Kind }
 
 impl Program {
   /// Whether `_test` holds of every instruction of every routine.
   pub fn all_instructions(self, _test: (Instruction) -> Bool) -> Bool {
-    self.functions.all(
-      function -> function.blocks.all(block -> block.instructions.all(_test)),
-    )
+    self.functions.all(function -> function.blocks.all(block -> block.instructions.all(_test)))
   }
 }
 
@@ -619,9 +535,7 @@ fn instruction_fits(
       && usable(function, defined, index: value, wanted: Wide),
     Assemble(values) => instruction.gives == Aggregate { words: values.len() }
       && values.len() >= 2
-      && values.all(
-        value -> usable(function, defined, index: value, wanted: Word),
-      ),
+      && values.all(value -> usable(function, defined, index: value, wanted: Word)),
     ExtractWord { aggregate, word } => instruction.gives == Word
       && word < words_held(type_of_value(function, defined, index: aggregate))
       && is_aggregate(type_of_value(function, defined, index: aggregate)),
@@ -630,12 +544,9 @@ fn instruction_fits(
       && is_aggregate(instruction.gives)
       && word < words_held(instruction.gives)
       && usable(function, defined, index: value, wanted: Word),
-    TextAddress(text) => instruction.gives == Word
-      && text < program.texts.len(),
-    IntegerAddress(integer) => instruction.gives == Word
-      && integer < program.integers.len(),
-    FunctionAddress(function_) => instruction.gives == Word
-      && signatures.contains(function_),
+    TextAddress(text) => instruction.gives == Word && text < program.texts.len(),
+    IntegerAddress(integer) => instruction.gives == Word && integer < program.integers.len(),
+    FunctionAddress(function_) => instruction.gives == Word && signatures.contains(function_),
     WordArithmetic { left, right, .. } => same_integers(
       function,
       defined,
@@ -663,24 +574,20 @@ fn instruction_fits(
       && usable(function, defined, index: value, wanted: Word),
     FloatFunction { value, .. } => instruction.gives == Word
       && usable(function, defined, index: value, wanted: Word),
-    BitWord(bit) => instruction.gives == Word
-      && usable(function, defined, index: bit, wanted: Bit),
+    BitWord(bit) => instruction.gives == Word && usable(function, defined, index: bit, wanted: Bit),
     OnVectors { operator, operands } => vector_operation_fits(
       operator,
-      operand_types: [type_of_value(
-        function,
-        defined,
-        index: operand,
-      ) for operand in operands],
-      gives: instruction.gives,
+      operand_types: [type_of_value(function, defined, index: operand) for operand in operands],
+      gives:         instruction.gives,
     ),
     Load { address, width, .. } => (is_integer_type(instruction.gives)
-      || is_aggregate(instruction.gives) && width == Whole)
+      || (is_aggregate(instruction.gives) || is_vector(instruction.gives)) && width == Whole)
       && usable(function, defined, index: address, wanted: Word),
     Store { address, value, width, .. } => instruction.gives == Nothing
       && usable(function, defined, index: address, wanted: Word)
       && (is_integer_type(type_of_value(function, defined, index: value))
-        || is_aggregate(type_of_value(function, defined, index: value))
+        || (is_aggregate(type_of_value(function, defined, index: value))
+          || is_vector(type_of_value(function, defined, index: value)))
           && width == Whole),
     Replace { address, value, .. } => is_held_type(instruction.gives)
       && usable(function, defined, index: address, wanted: Word)
@@ -691,18 +598,11 @@ fn instruction_fits(
       && slot.value < function.slots,
     WriteSlot { slot, value } => instruction.gives == Nothing
       && slot.value < function.slots
-      && usable(
-        function,
-        defined,
-        index: value,
-        wanted: slot_type(routine: function, slot),
-      ),
-    SwapSlot { slot, value } => instruction.gives
-      == slot_type(routine: function, slot)
+      && usable(function, defined, index: value, wanted: slot_type(routine: function, slot)),
+    SwapSlot { slot, value } => instruction.gives == slot_type(routine: function, slot)
       && slot.value < function.slots
       && usable(function, defined, index: value, wanted: instruction.gives),
-    SlotAddress(slot) => instruction.gives == Word
-      && slot.value < function.slots,
+    SlotAddress(slot) => instruction.gives == Word && slot.value < function.slots,
     Same(value) => is_held_type(instruction.gives)
       && usable(function, defined, index: value, wanted: instruction.gives),
     Take(value) => instruction.gives == Word
@@ -712,20 +612,11 @@ fn instruction_fits(
     Unique { value, copy } => instruction.gives == Word
       && usable(function, defined, index: value, wanted: Word)
       && takes_one_word(signatures, name: copy),
-    CallNamed { function: function_, arguments } => match signatures.get(
-      function_,
-    ) {
+    CallNamed { function: function_, arguments } => match signatures.get(function_) {
       Some(signature) => instruction.gives == signature.result
-        && all_usable(
-          function,
-          defined,
-          indices: arguments,
-          wanted: signature.parameters,
-        )
+        && all_usable(function, defined, indices: arguments, wanted: signature.parameters)
         && (!is_counted(signature.result_kind)
-          || is_counted(
-            value_kind(routine: function, value: instruction.defines),
-          )),
+          || is_counted(value_kind(routine: function, value: instruction.defines))),
       None => false,
     },
     CallAddress { address, arguments } => is_held_type(instruction.gives)
@@ -741,14 +632,11 @@ fn instruction_fits(
     Drop { value, release } => instruction.gives == Nothing
       && countable(function, defined, value)
       && is_counted(value_kind(routine: function, value))
-      && (takes_one_word(signatures, name: release)
-        || program.aggregate_parts.contains(release)),
-    Retain(value) => instruction.gives == Nothing
-      && countable(function, defined, value),
+      && (takes_one_word(signatures, name: release) || program.aggregate_parts.contains(release)),
+    Retain(value) => instruction.gives == Nothing && countable(function, defined, value),
     Release { value, release } => instruction.gives == Nothing
       && countable(function, defined, value)
-      && (takes_one_word(signatures, name: release)
-        || program.aggregate_parts.contains(release)),
+      && (takes_one_word(signatures, name: release) || program.aggregate_parts.contains(release)),
     DropBy { value, release } => instruction.gives == Nothing
       && usable(function, defined, index: value, wanted: Word)
       && usable(function, defined, index: release, wanted: Word),
@@ -820,22 +708,15 @@ pub fn vector_operation_fits(
       && count == 2
       && second == first
       && gives == mask_like(first),
-    VectorEqual | VectorNotEqual | VectorLess | VectorAtMost => is_number_vector(
-      first,
-    )
+    VectorEqual | VectorNotEqual | VectorLess | VectorAtMost => is_number_vector(first)
       && count == 2
       && second == first
       && gives == mask_like(first),
     SquareRoot => is_float_vector(gives) && count == 1 && first == gives,
     Absolute => is_number_vector(gives) && count == 1 && first == gives,
     Finite => is_float_vector(first) && count == 1 && gives == mask_like(first),
-    SumOf | MinimumOf | MaximumOf => is_number_vector(first)
-      && count == 1
-      && gives == Word,
-    AllOf | AnyOf => is_vector(first)
-      && mask_like(first) == first
-      && count == 1
-      && gives == Word,
+    SumOf | MinimumOf | MaximumOf => is_number_vector(first) && count == 1 && gives == Word,
+    AllOf | AnyOf => is_vector(first) && mask_like(first) == first && count == 1 && gives == Word,
     LaneSelect => is_vector(gives)
       && count == 3
       && first == mask_like(gives)
@@ -865,11 +746,7 @@ fn takes_one_word(signatures: Dict[String, Signature], name: String) -> Bool {
 }
 
 /// Whether a block's end names blocks of the function and values of the block with the types it takes.
-fn end_fits(
-  function: Routine,
-  defined: Dict[ValueIndex, ValueType],
-  end: Terminator,
-) -> Bool {
+fn end_fits(function: Routine, defined: Dict[ValueIndex, ValueType], end: Terminator) -> Bool {
   blocks := function.blocks.len()
   match end {
     Jump(block) => block.value < blocks,
@@ -894,7 +771,7 @@ pub fn signatures_of(_program: Program) -> Dict[String, Signature] {
   for function in _program.functions {
     if !signatures.contains(function.name) {
       mut signatures.insert(
-        key: function.name,
+        key:   function.name,
         value: Signature {
           parameters: function.parameters,
           result: function.result,
@@ -906,7 +783,7 @@ pub fn signatures_of(_program: Program) -> Dict[String, Signature] {
   for declared in _program.externs {
     if !signatures.contains(declared.name) {
       mut signatures.insert(
-        key: declared.name,
+        key:   declared.name,
         value: Signature {
           parameters: declared.parameters,
           result: declared.result,
@@ -930,29 +807,20 @@ law counted_aggregates_have_parts(
     && is_counted(value_kind(routine, value: instruction.defines))
   holds match value_kind(routine, value: instruction.defines) {
     Counted { release } => match program.aggregate_parts.get(release) {
-      Some(words) => words.all(
-        part -> part.word < words_held(instruction.gives),
-      ),
+      Some(words) => words.all(part -> part.word < words_held(instruction.gives)),
       None => false,
     },
     Plain => true,
   }
 
 /// Whether a value can be counted: a word, or an aggregate whose counted words are counted.
-fn countable(
-  function: Routine,
-  defined: Dict[ValueIndex, ValueType],
-  value: ValueIndex,
-) -> Bool {
+fn countable(function: Routine, defined: Dict[ValueIndex, ValueType], value: ValueIndex) -> Bool {
   usable(function, defined, index: value, wanted: Word)
     || is_aggregate(type_of_value(function, defined, index: value))
 }
 
 /// Whether an aggregate's kind is plain, or names counted words the program knows.
-fn aggregate_kind_known(
-  parts: Dict[String, []CountedWord],
-  kind: Kind,
-) -> Bool {
+fn aggregate_kind_known(parts: Dict[String, []CountedWord], kind: Kind) -> Bool {
   match kind {
     Counted { release } => parts.contains(release),
     Plain => true,
@@ -960,11 +828,7 @@ fn aggregate_kind_known(
 }
 
 /// `function_fits`, with the program's signatures already by name.
-fn fits_among(
-  program: Program,
-  signatures: Dict[String, Signature],
-  function: Routine,
-) -> Bool {
+fn fits_among(program: Program, signatures: Dict[String, Signature], function: Routine) -> Bool {
   if function.blocks.len() == 0 {
     return false
   }
@@ -972,20 +836,14 @@ fn fits_among(
   for block in function.blocks {
     mut defined: Dict[ValueIndex, ValueType] = Dict {}
     for instruction in block.instructions {
-      if !instruction_fits(
-        program,
-        signatures,
-        function,
-        defined,
-        instruction,
-      ) {
+      if !instruction_fits(program, signatures, function, defined, instruction) {
         return false
       }
       own := instruction.defines
       if is_aggregate(instruction.gives)
         && !aggregate_kind_known(
           parts: program.aggregate_parts,
-          kind: value_kind(routine: function, value: own),
+          kind:  value_kind(routine: function, value: own),
         ) {
         return false
       }
@@ -1019,15 +877,10 @@ pub fn successors(_end: Terminator) -> []BlockIndex {
 }
 
 /// What one instruction does to the slots that may hold a value: a counted value written to a counted slot is held, a plain one leaves the slot holding nothing, and a slot whose address is taken may be given a value by whoever has the address.
-fn held_step(
-  routine: Routine,
-  mut held: Dict[SlotIndex, Bool],
-  operation: Operation,
-) {
+fn held_step(routine: Routine, mut held: Dict[SlotIndex, Bool], operation: Operation) {
   match operation {
     WriteSlot { slot, value } => {
-      if is_counted(slot_kind(routine, slot))
-        && is_counted(value_kind(routine, value)) {
+      if is_counted(slot_kind(routine, slot)) && is_counted(value_kind(routine, value)) {
         mut held.insert(key: slot, value: true)
       }
     },
@@ -1064,9 +917,7 @@ fn held_at_starts(_routine: Routine) -> []Dict[SlotIndex, Bool] {
         held_step(routine: _routine, mut held, operation: instruction.operation)
       }
       for target in successors(block.end) {
-        mut known: Dict[SlotIndex, Bool] = starts.get(target.value) or {
-          Dict {}
-        }
+        mut known: Dict[SlotIndex, Bool] = starts.get(target.value) or { Dict {} }
         mut grew := false
         for slot in held.keys() {
           if may_hold(held, slot) && !may_hold(held: known, slot) {
@@ -1086,12 +937,7 @@ fn held_at_starts(_routine: Routine) -> []Dict[SlotIndex, Bool] {
 }
 
 /// Adds `change` to the holders a block has of a counted value.
-fn credit(
-  routine: Routine,
-  mut credits: Dict[ValueIndex, Int],
-  value: ValueIndex,
-  change: Int,
-) {
+fn credit(routine: Routine, mut credits: Dict[ValueIndex, Int], value: ValueIndex, change: Int) {
   if is_counted(value_kind(routine, value)) {
     now := (credits.get(value) or 0) + change
     mut credits.insert(key: value, value: now)
@@ -1288,8 +1134,7 @@ pub fn reads_value(_operation: Operation, value: ValueIndex) -> Bool {
     Truncate(read) => read == value,
     Assemble(values) => values.contains(value),
     ExtractWord { aggregate, .. } => aggregate == value,
-    InsertWord { aggregate, value: read, .. } => aggregate == value
-      || read == value,
+    InsertWord { aggregate, value: read, .. } => aggregate == value || read == value,
     FloatRounded { value: read, .. } => read == value,
     FloatFunction { value: read, .. } => read == value,
     BitWord(bit) => bit == value,
@@ -1305,8 +1150,7 @@ pub fn reads_value(_operation: Operation, value: ValueIndex) -> Bool {
     Move(read) => read == value,
     Unique { value: read, .. } => read == value,
     CallNamed { arguments, .. } => arguments.contains(value),
-    CallAddress { address, arguments } => address == value
-      || arguments.contains(value),
+    CallAddress { address, arguments } => address == value || arguments.contains(value),
     Dup(read) => read == value,
     TakeOut { value: read, block, .. } => read == value || block == value,
     Drop { value: read, .. } => read == value,
@@ -1338,8 +1182,7 @@ pub fn parameter_places(_routine: Routine) -> Set[SlotIndex] {
   for block in _routine.blocks {
     for instruction in block.instructions {
       match instruction.operation {
-        WriteSlot { slot, value } => if value.value
-          < _routine.parameters.len() {
+        WriteSlot { slot, value } => if value.value < _routine.parameters.len() {
           mut places.insert(slot)
         },
         _ => {},
@@ -1402,8 +1245,7 @@ pub fn well_formed(_program: Program) -> Bool {
     mut names.insert(declared.name)
   }
   match signature_of(program: _program, name: _program.entry) {
-    Some(signature) => signature.parameters.len() == 0
-      && signature.result == Word,
+    Some(signature) => signature.parameters.len() == 0 && signature.result == Word,
     None => false,
   }
 }
@@ -1415,8 +1257,7 @@ pub fn first_misfit(_program: Program) -> String? {
   signatures := signatures_of(_program)
   for function in _program.functions {
     if !fits_among(program: _program, signatures, function) {
-      return function.name
-        + misfit_place(program: _program, signatures, function)
+      return function.name + misfit_place(program: _program, signatures, function)
     }
     if !counts_balance(owning, keeping, routine: function) {
       return function.name + " (its counts do not balance)"
@@ -1435,13 +1276,7 @@ fn misfit_place(
   for block in function.blocks {
     mut defined: Dict[ValueIndex, ValueType] = Dict {}
     for instruction in block.instructions {
-      if !instruction_fits(
-        program,
-        signatures,
-        function,
-        defined,
-        instruction,
-      ) {
+      if !instruction_fits(program, signatures, function, defined, instruction) {
         return f", at v{instruction.defines.value}"
       }
       mut defined.insert(key: instruction.defines, value: instruction.gives)
@@ -1483,13 +1318,8 @@ pub fn called_names(_routine: Routine) -> []String {
 }
 
 /// Every name a well-formed program calls is one of its routines or foreign functions: so the LLVM text of it names only what it defines or declares.
-law calls_are_defined(
-  program: Program where well_formed(it),
-  routine: Routine,
-  name: String,
-)
-  requires program.functions.contains(routine)
-    && called_names(routine).contains(name)
+law calls_are_defined(program: Program where well_formed(it), routine: Routine, name: String)
+  requires program.functions.contains(routine) && called_names(routine).contains(name)
   holds signature_of(program, name) is Some
 
 /// In a well-formed program every routine fits: each value is defined once, before its uses in its block, with the type each use takes, and each block ends in one terminator that names blocks of the routine.
@@ -1501,7 +1331,7 @@ law routines_fit(program: Program where well_formed(it), routine: Routine)
 law routines_balance(program: Program where well_formed(it), routine: Routine)
   requires program.functions.contains(routine)
   holds counts_balance(
-    owning: owning_routines(program),
+    owning:  owning_routines(program),
     keeping: keeping_routines(program),
     routine,
   )
@@ -1518,10 +1348,7 @@ fn type_in(types: Dict[ValueIndex, ValueType], value: ValueIndex) -> ValueType {
 }
 
 /// A routine whose values lowering took for words given their types: a call's result the type its callee gives, a slot the type of a wide value written to it, a slot's value and a `Same` the type of what they read, the result the type of a wide value returned. Only words become wide integers or aggregates.
-fn settled_routine(
-  routine: Routine,
-  signatures: Dict[String, Signature],
-) -> Routine {
+fn settled_routine(routine: Routine, signatures: Dict[String, Signature]) -> Routine {
   mut types: Dict[ValueIndex, ValueType] = Dict {}
   mut position: usize = 0
   for parameter in routine.parameters {
@@ -1567,11 +1394,7 @@ fn settled_routine(
           mut types.insert(key: instruction.defines, value: gives)
         }
         mut instructions.push(
-          Instruction {
-            defines: instruction.defines,
-            gives,
-            operation: instruction.operation,
-          },
+          Instruction { defines: instruction.defines, gives, operation: instruction.operation },
         )
       }
       mut settled_blocks.push(BasicBlock { instructions, end: block.end })

@@ -4,6 +4,7 @@ use syntax.tree.numbered_path
 use syntax.sugar.{IntegerSpelling, integer_spelled}
 use syntax.tree.{
   Integer,
+  KnownType,
   AnyValue,
   Small,
   Module,
@@ -69,18 +70,15 @@ use elaborate.builtin_keys.{CoreKeys, find_builtin_keys}
 
 /// Where a definition is printed.
 pub type Site = {
-  pub module: PackageModule,
-  pub program: []Package,
-  pub settings: Settings,
-  pub definition: Id, // the top-level definition whose nodes are printed
-  pub parameters: Dict[
-    usize,
-    String,
-  ], // the name of each parameter that has an id, by its node's index
-  pub results: []String, // the names of the results, while a contract of their function is printed
-  pub world: World, // what elaboration knows of the modules read, and core's keys in it
-  pub core: CoreKeys,
-  pub returns: Type?, // the type a `return` gives, inside a function whose result type is closed
+  pub module:     PackageModule,
+  pub program:    []Package,
+  pub settings:   Settings,
+  pub definition: Id,                  // the top-level definition whose nodes are printed
+  pub parameters: Dict[usize, String], // the name of each parameter that has an id, by its node's index
+  pub results:    []String,            // the names of the results, while a contract of their function is printed
+  pub world:      World,               // what elaboration knows of the modules read, and core's keys in it
+  pub core:       CoreKeys,
+  pub returns:    Type?,               // the type a `return` gives, inside a function whose result type is closed
   // imported names the text must use: no type, constructor or receiver
   // form that leaves one of them unwritten is chosen
   pub kept: []Id,
@@ -90,20 +88,17 @@ pub type Site = {
   // binders written as a place: the nameless copy of an element passed to a
   // `mut` parameter
   pub written_as: Dict[usize, String],
-  pub tables: []ModuleTable, // each module read, at its module number
-  pub paths: []ModulePath, // each table's path, at its module number
-  pub nearby: []usize, // the module numbers of the module printed, the modules it imports and core's modules: where its keys point
+  pub tables:     []ModuleTable, // each module read, at its module number
+  pub paths:      []ModulePath,  // each table's path, at its module number
+  pub nearby:     []usize,       // the module numbers of the module printed, the modules it imports and core's modules: where its keys point
 }
 
 /// A module read, with its definitions found by id.
 pub type ModuleTable = {
-  pub path: ModulePath,
-  pub module: Module,
-  pub callees: Dict[Id, CalleePlace], // where each definition and method is
-  pub sum_declared: Dict[
-    Id,
-    Bool,
-  ], // for a named type or an atom: whether the type declaring it has no type parameter
+  pub path:         ModulePath,
+  pub module:       Module,
+  pub callees:      Dict[Id, CalleePlace], // where each definition and method is
+  pub sum_declared: Dict[Id, Bool],        // for a named type or an atom: whether the type declaring it has no type parameter
 }
 
 /// Where a definition is in its module: a top-level definition's position,
@@ -112,32 +107,32 @@ pub type CalleePlace = { pub definition: usize, pub method: usize? }
 
 /// How a reader wants code written (SPEC.md section 2.10).
 pub type Settings = {
-  pub short_option: Bool, // `T?` for `Option[T]`
-  pub short_list: Bool, // `[]T` for `List[T]`, `[..]T` for `Array[T]`
-  pub short_result: Bool, // `A ! E` for `Result[A, E]`
-  pub types: Bool, // every expression's type written, as `(e: T)`
-  pub core: Bool, // every sugar written as its core form
+  pub short_option:    Bool, // `T?` for `Option[T]`
+  pub short_list:      Bool, // `[]T` for `List[T]`, `[..]T` for `Array[T]`
+  pub short_result:    Bool, // `A ! E` for `Result[A, E]`
+  pub types:           Bool, // every expression's type written, as `(e: T)`
+  pub core:            Bool, // every sugar written as its core form
   pub conflict_blocks: Bool, // a conflict written as `?conflict { … }` rather than between markers
-  pub indentation: Int where it >= 0,
-  pub width: Int where it >= 1,
+  pub indentation:     Int where it >= 0,
+  pub width:           Int where it >= 1,
 }
 
 /// What a call's printed form needs of its callee.
 pub type Signature = {
-  pub name: String,
-  pub owner: String?, // the contract or the impl's contract the callee is a method of
-  pub parameters: []SignatureParameter,
-  pub generic: Bool,
-  pub settled_by_context: Bool, // a type parameter its result names and no parameter's type does: only the expected type settles it
-  pub method: Bool, // a method of a contract or an impl
-  pub target: String?, // the type an impl's method is for
+  pub name:               String,
+  pub owner:              String?, // the contract or the impl's contract the callee is a method of
+  pub parameters:         []SignatureParameter,
+  pub generic:            Bool,
+  pub settled_by_context: Bool,    // a type parameter its result names and no parameter's type does: only the expected type settles it
+  pub method:             Bool,    // a method of a contract or an impl
+  pub target:             String?, // the type an impl's method is for
 }
 
 /// A parameter of a callee.
 pub type SignatureParameter = {
-  pub key: Id,
-  pub name: String,
-  pub mode: ParameterMode,
+  pub key:         Id,
+  pub name:        String,
+  pub mode:        ParameterMode,
   pub has_default: Bool,
 }
 
@@ -145,7 +140,7 @@ pub type SignatureParameter = {
 pub fn default_settings() -> Settings where !it.core
   && !it.types
   && it.indentation == 2
-  && it.width == 80 {
+  && it.width == 100 {
   Settings {
     short_option: true,
     short_list: true,
@@ -154,16 +149,12 @@ pub fn default_settings() -> Settings where !it.core
     core: false,
     conflict_blocks: false,
     indentation: 2,
-    width: 80,
+    width: 100,
   }
 }
 
 /// The site of a module before any definition is entered.
-pub fn module_scope(
-  module: PackageModule,
-  program: []Package,
-  settings: Settings,
-) -> Site {
+pub fn module_scope(module: PackageModule, program: []Package, settings: Settings) -> Site {
   mut modules: []PackageModule = []
   mut listed := false
   for package in program {
@@ -247,9 +238,7 @@ fn module_number(tables: []ModuleTable, path: ModulePath) -> usize? {
 
 /// Whether two module paths are the same, comparing their lengths first.
 fn same_path(_path, other: ModulePath) -> Bool {
-  _path.path.len() == other.path.len()
-    && _path.package == other.package
-    && _path.path == other.path
+  _path.path.len() == other.path.len() && _path.package == other.package && _path.path == other.path
 }
 
 /// A module's table: each id it declares at the place it is declared, the
@@ -261,15 +250,11 @@ fn module_table(_module: PackageModule) -> ModuleTable {
   for definition in _module.module.definitions {
     add_place(
       mut callees,
-      id: definition.id,
+      id:    definition.id,
       place: CalleePlace { definition: position, method: None },
     )
     match definition.form {
-      Contract { methods, .. } => add_method_places(
-        mut callees,
-        methods,
-        position,
-      ),
+      Contract { methods, .. } => add_method_places(mut callees, methods, position),
       Impl { methods, .. } => add_method_places(mut callees, methods, position),
       TypeDefinition { type_parameters, value, .. } => {
         without := type_parameters.len() == 0
@@ -288,25 +273,16 @@ fn module_table(_module: PackageModule) -> ModuleTable {
     }
     position += 1
   }
-  ModuleTable {
-    path: _module.path,
-    module: _module.module,
-    callees,
-    sum_declared,
-  }
+  ModuleTable { path: _module.path, module: _module.module, callees, sum_declared }
 }
 
 /// Adds the places of a definition's methods.
-fn add_method_places(
-  mut callees: Dict[Id, CalleePlace],
-  methods: []Definition,
-  position: usize,
-) {
+fn add_method_places(mut callees: Dict[Id, CalleePlace], methods: []Definition, position: usize) {
   mut index: usize = 0
   for method in methods {
     add_place(
       mut callees,
-      id: method.id,
+      id:    method.id,
       place: CalleePlace { definition: position, method: index },
     )
     index += 1
@@ -358,10 +334,7 @@ pub fn definition_scope(site: Site, definition: Definition) -> Site {
   for node in nodes_in_order(definition) {
     match node {
       ParameterNode(parameter) => match parameter.id {
-        Some(id) => mut parameters.insert(
-          key: index,
-          value: name_of_id(site, id),
-        ),
+        Some(id) => mut parameters.insert(key: index, value: name_of_id(site, id)),
         None => (),
       },
       _ => (),
@@ -419,9 +392,7 @@ pub fn interface_children(_definition: Definition) -> []Node {
         mut nodes.push(TypeParameterNode(type_parameter))
       }
       match implemented {
-        Some(implemented_contract) => mut nodes.push(
-          ExpressionNode(implemented_contract),
-        ),
+        Some(implemented_contract) => mut nodes.push(ExpressionNode(implemented_contract)),
         None => (),
       }
       mut nodes.push(ExpressionNode(target))
@@ -633,7 +604,7 @@ pub fn span(_node: Node) -> usize {
 }
 
 /// The nodes of an expression.
-pub fn expression_size(_written: Expression) -> usize {
+pub fn expression_size(_written: Expression) -> usize where it >= 1 && it < 9223372036854775808 {
   size(ExpressionNode(_written))
 }
 
@@ -667,31 +638,20 @@ pub fn signature_of(site: Site, key: Id) -> Signature? {
   place := table.callees.get(key)?
   definition := table.module.definitions.get(place.definition)?
   match place.method {
-    None => signature_from(
-      site,
-      table,
-      key,
-      definition,
-      owner: None,
-      method: false,
-      target: None,
-    ),
+    None => signature_from(site, table, key, definition, owner: None, method: false, target: None),
     Some(index) => match definition.form {
       Contract { methods, .. } => signature_from(
         site,
         table,
         key,
         definition: methods.get(index)?,
-        owner: name_in_table(site, table, id: definition.id),
-        method: true,
-        target: None,
+        owner:      name_in_table(site, table, id: definition.id),
+        method:     true,
+        target:     None,
       ),
       Impl { methods, contract_: implemented, target, .. } => {
         owner := match implemented {
-          Some(implemented_contract) => global_name(
-            site,
-            written: implemented_contract,
-          ),
+          Some(implemented_contract) => global_name(site, written: implemented_contract),
           None => None,
         }
         signature_from(
@@ -744,10 +704,7 @@ fn signature_from(
 }
 
 /// Whether the result type refers to a binder no parameter's type refers to.
-fn result_names_its_own_binder(
-  parameters: []Parameter,
-  result: Expression,
-) -> Bool {
+fn result_names_its_own_binder(parameters: []Parameter, result: Expression) -> Bool {
   mut given: []NodeIndex = []
   for parameter in parameters {
     referred_binders(node: ParameterNode(parameter), found: mut given)
@@ -828,9 +785,7 @@ fn written_global(site: Site, written: Expression) -> String? {
         match arguments.get(0) {
           Some(argument) => match argument.form {
             Integer { value: Small(width) } => if width >= 1 && width <= 128 {
-              return integer_spelled(
-                spelling: IntegerSpelling { signed, width },
-              )
+              return integer_spelled(spelling: IntegerSpelling { signed, width })
             },
             _ => (),
           },
@@ -848,8 +803,7 @@ fn written_global(site: Site, written: Expression) -> String? {
 /// name otherwise.
 pub fn written_name(site: Site, key: Id) -> String {
   name := name_of_key(site, key)
-  if key_path(site, key) == site.module.path
-    || key_path(site, key).package == "core" {
+  if key_path(site, key) == site.module.path || key_path(site, key).package == "core" {
     return name
   }
   for imported in site.module.module.imports {
@@ -869,10 +823,7 @@ pub fn written_name(site: Site, key: Id) -> String {
   }
   for imported in site.module.module.imports {
     match imported {
-      WholeModule { module, alias } => match path_below(
-        outer: module,
-        inner: key_path(site, key),
-      ) {
+      WholeModule { module, alias } => match path_below(outer: module, inner: key_path(site, key)) {
         Some(rest) => return (alias or last_part(module)) + rest + "." + name,
         None => (),
       },
@@ -880,10 +831,7 @@ pub fn written_name(site: Site, key: Id) -> String {
         for entry in names {
           match entry {
             ImportedModule { name: below, alias } => match path_below(
-              outer: numbered_path(
-                package: module.package,
-                path: module.path + [below],
-              ),
+              outer: numbered_path(package: module.package, path: module.path + [below]),
               inner: key_path(site, key),
             ) {
               Some(rest) => return (alias or below) + rest + "." + name,
@@ -1081,6 +1029,7 @@ pub fn mentions_kept(site: Site, written: Expression) -> Bool {
 pub fn mentions_unnamed(site: Site, written: Expression) -> Bool {
   match written.form {
     Global { key } => !has_written_name(site, key),
+    KnownType { .. } => true,
     _ => {
       for child in children(ExpressionNode(written)) {
         match child {
@@ -1097,8 +1046,7 @@ pub fn mentions_unnamed(site: Site, written: Expression) -> Bool {
 
 /// Whether the module can write a key's name.
 fn has_written_name(site: Site, key: Id) -> Bool {
-  if key_path(site, key) == site.module.path
-    || key_path(site, key).package == "core" {
+  if key_path(site, key) == site.module.path || key_path(site, key).package == "core" {
     return true
   }
   for imported in site.module.module.imports {

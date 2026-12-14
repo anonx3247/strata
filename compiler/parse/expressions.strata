@@ -77,7 +77,6 @@ use syntax.written.{
   WrittenAwait,
   WrittenSelect,
   WrittenRace,
-  WrittenArena,
   WrittenAllocated,
   WrittenFrozen,
   WrittenMock,
@@ -224,7 +223,6 @@ use syntax.token.{
   PunctuationMark,
   keyword_text,
   token_text,
-  KeywordArena,
   KeywordArithmetic,
   KeywordAs,
   KeywordAssert,
@@ -391,10 +389,7 @@ pub fn parse_comparison(mut _p: Parser) -> WrittenExpression ! ParseError {
   mut result := first
   if accept_keyword(p: mut _p, word: KeywordIs) {
     tested := parse_pattern(mut _p)!
-    result = expression(
-      position,
-      form: WrittenIs { subject: first, pattern: tested },
-    )
+    result = expression(position, form: WrittenIs { subject: first, pattern: tested })
   } else {
     match comparison_at(_p) {
       None => return first,
@@ -449,11 +444,7 @@ pub fn parse_piped(mut _p: Parser) -> WrittenExpression ! ParseError {
     if _p.piped_used {
       left = step
     } else {
-      left = pipe_into(
-        value: left,
-        step,
-        parenthesized: parenthesized(p: _p, first),
-      )
+      left = pipe_into(value: left, step, parenthesized: parenthesized(p: _p, first))
     }
     _p.piped = outer
     _p.piped_used = outer_used
@@ -518,8 +509,7 @@ fn parse_prefix(mut _p: Parser) -> WrittenExpression ! ParseError {
   } else if accept_punctuation(p: mut _p, mark: MarkNot) {
     operand := parse_prefix(mut _p)!
     expression(position, form: WrittenNot { value: operand })
-  } else if at_keyword(p: _p, word: KeywordMut)
-    || at_keyword(p: _p, word: KeywordMove) {
+  } else if at_keyword(p: _p, word: KeywordMut) || at_keyword(p: _p, word: KeywordMove) {
     mark := mark_at(_p)
     advance(mut _p)
     if at_punctuation(p: _p, mark: MarkMinus)
@@ -558,10 +548,7 @@ fn mark_at(_p: Parser) -> ArgumentMark {
 
 /// `a ** b`, which groups to the right and takes a prefix operator on its
 /// right.
-fn parse_power(
-  mut p: Parser,
-  mark: ArgumentMark,
-) -> WrittenExpression ! ParseError {
+fn parse_power(mut p: Parser, mark: ArgumentMark) -> WrittenExpression ! ParseError {
   position := here(p)
   base := parse_postfix(mut p, mark)!
   if accept_punctuation(mut p, mark: MarkPower) {
@@ -575,10 +562,7 @@ fn parse_power(
 /// A postfix chain: a primary with its calls, indices, members and handlers.
 /// A `mark` written before it marks its last call: the chain up to its
 /// first handler, or all of it.
-pub fn parse_postfix(
-  mut p: Parser,
-  mark: ArgumentMark,
-) -> WrittenExpression ! ParseError {
+pub fn parse_postfix(mut p: Parser, mark: ArgumentMark) -> WrittenExpression ! ParseError {
   position := here(p)
   grouped := at_punctuation(p, mark: MarkOpenParenthesis)
   mut value := parse_primary(mut p, with_lambda: true)!
@@ -587,47 +571,30 @@ pub fn parse_postfix(
   loop {
     if at_punctuation(p, mark: MarkOpenParenthesis) && touching(p) {
       arguments := parse_arguments(mut p)!
-      value = expression(
-        position,
-        form: WrittenApply { function: value, arguments },
-      )
+      value = expression(position, form: WrittenApply { function: value, arguments })
     } else if at_punctuation(p, mark: MarkOpenBracket) && touching(p) {
       value = parse_bracket(mut p, position, base: value)!
     } else if at_punctuation(p, mark: MarkDot) {
       value = parse_member(mut p, position, base: value)!
     } else if at_punctuation(p, mark: MarkNot) && touching(p) {
       advance(mut p)
-      value = propagate_error(
-        position,
-        subject: marked(position, mark: pending, value),
-      )
+      value = propagate_error(position, subject: marked(position, mark: pending, value))
       pending = Unmarked
     } else if at_punctuation(p, mark: MarkQuestion) && touching(p) {
       advance(mut p)
-      value = propagate_none(
-        position,
-        subject: marked(position, mark: pending, value),
-      )
+      value = propagate_none(position, subject: marked(position, mark: pending, value))
       pending = Unmarked
-    } else if at_keyword(p, word: KeywordExcept)
-      || at_keyword(p, word: KeywordOr) {
-      value = parse_handler(
-        mut p,
-        position,
-        subject: marked(position, mark: pending, value),
-      )!
+    } else if at_keyword(p, word: KeywordExcept) || at_keyword(p, word: KeywordOr) {
+      value = parse_handler(mut p, position, subject: marked(position, mark: pending, value))!
       pending = Unmarked
     } else if (at_punctuation(p, mark: MarkOpenBrace) && !opens_fields(p)
       || at_punctuation(p, mark: MarkOpenParenthesis) && opens_inputs(p))
       && !p.head
       && names_an_allocator(written: value)
       && !(grouped && links == 0) {
-      inputs := parse_arena_inputs(mut p)!
+      inputs := parse_block_inputs(mut p)!
       body := parse_block(mut p)!
-      value = expression(
-        position,
-        form: WrittenAllocated { allocator: value, inputs, body },
-      )
+      value = expression(position, form: WrittenAllocated { allocator: value, inputs, body })
     } else if at_punctuation(p, mark: MarkOpenBrace)
       && !p.head
       && names_a_type(value)
@@ -643,10 +610,7 @@ pub fn parse_postfix(
 }
 
 /// A primary expression. A handler's tight operand takes no lambda.
-fn parse_primary(
-  mut p: Parser,
-  with_lambda: Bool,
-) -> WrittenExpression ! ParseError {
+fn parse_primary(mut p: Parser, with_lambda: Bool) -> WrittenExpression ! ParseError {
   token := peek(p)
   position := token.position
   match literal_of(token, source: p.source) {
@@ -663,19 +627,14 @@ fn parse_primary(
       for part in parts {
         match part {
           FormatText(text) => mut pieces.push(TextPiece(text)),
-          Interpolation(tokens) => mut pieces.push(
-            ValuePiece(parse_interpolation(mut p, tokens)!),
-          ),
+          Interpolation(tokens) => mut pieces.push(ValuePiece(parse_interpolation(mut p, tokens)!)),
         }
       }
       format_text(position, pieces)
     },
     HoleToken => {
       advance(mut p)
-      expression(
-        position,
-        form: WrittenHole { name: hole_name(source: p.source, token) },
-      )
+      expression(position, form: WrittenHole { name: hole_name(source: p.source, token) })
     },
     WildcardToken => match p.piped {
       Some(value) => if p.piped_used {
@@ -700,8 +659,7 @@ fn parse_primary(
       position,
       message: "a doc comment `///` must come before a definition, a field, a parameter or a member",
     },
-    Identifier => if with_lambda
-      && punctuation_ahead(p, offset: 1, mark: MarkArrow) {
+    Identifier => if with_lambda && punctuation_ahead(p, offset: 1, mark: MarkArrow) {
       parse_lambda(mut p)
     } else if (at_identifier(p, text: "Dict") || at_identifier(p, text: "Set"))
       && punctuation_ahead(p, offset: 1, mark: MarkOpenBrace)
@@ -719,12 +677,7 @@ fn parse_primary(
     },
     Keyword(word) => parse_keyword_form(mut p, word),
     Punctuation(mark) => if mark == MarkOpenParenthesis {
-      if with_lambda
-        && punctuation_at(
-          p,
-          at: matching_close(p, open: p.at) + 1,
-          mark: MarkArrow,
-        ) {
+      if with_lambda && punctuation_at(p, at: matching_close(p, open: p.at) + 1, mark: MarkArrow) {
         parse_lambda(mut p)
       } else {
         parse_parenthesized(mut p)
@@ -741,10 +694,7 @@ fn parse_primary(
 }
 
 /// The expression of an f-string's interpolation, from its own tokens.
-fn parse_interpolation(
-  mut p: Parser,
-  tokens: []Token,
-) -> WrittenExpression ! ParseError {
+fn parse_interpolation(mut p: Parser, tokens: []Token) -> WrittenExpression ! ParseError {
   mut inner := start(tokens, source: p.source)
   inner.tracking = p.tracking
   inner.renamed = p.renamed
@@ -828,12 +778,7 @@ fn parse_collection(mut _p: Parser) -> WrittenExpression ! ParseError {
       (clauses, condition) := parse_for_clauses(mut _p)!
       pass_punctuation(p: mut _p, mark: MarkCloseBrace)!
       _p.head = was
-      return dict_comprehension(
-        position,
-        entry: Entry { key, value },
-        clauses,
-        condition,
-      )
+      return dict_comprehension(position, entry: Entry { key, value }, clauses, condition)
     }
     mut entries.push(Entry { key, value })
     if !accept_punctuation(p: mut _p, mark: MarkComma) {
@@ -864,9 +809,7 @@ fn parse_expression_list(
 }
 
 /// The `for` clauses of a comprehension and its `where`.
-fn parse_for_clauses(
-  mut _p: Parser,
-) -> ([]ForClause, WrittenExpression?) ! ParseError {
+fn parse_for_clauses(mut _p: Parser) -> ([]ForClause, WrittenExpression?) ! ParseError {
   mut clauses: []ForClause = []
   while accept_keyword(p: mut _p, word: KeywordFor) {
     taken := parse_pattern(mut _p)!
@@ -889,10 +832,7 @@ fn mention(mut p: Parser, given: String) {
 }
 
 /// A form that starts with a keyword.
-fn parse_keyword_form(
-  mut p: Parser,
-  word: KeywordName,
-) -> WrittenExpression ! ParseError {
+fn parse_keyword_form(mut p: Parser, word: KeywordName) -> WrittenExpression ! ParseError {
   position := here(p)
   if word == KeywordSelf {
     advance(mut p)
@@ -909,10 +849,7 @@ fn parse_keyword_form(
     mention(mut p, given: "it")
     expression(position, form: WrittenIt)
   } else if word == KeywordTrue || word == KeywordFalse {
-    value := literal_of(peek(p), source: p.source) or name(
-      position,
-      text: keyword_text(word),
-    )
+    value := literal_of(peek(p), source: p.source) or name(position, text: keyword_text(word))
     advance(mut p)
     value
   } else if word == KeywordIf {
@@ -938,33 +875,21 @@ fn parse_keyword_form(
     tasks := parse_postfix(mut p, mark: Unmarked)!
     expression(position, form: WrittenAwait { tasks })
   } else if word == KeywordSpawn
-    || word == KeywordSupervised
-      && keyword_ahead(p, offset: 1, word: KeywordSpawn) {
+    || word == KeywordSupervised && keyword_ahead(p, offset: 1, word: KeywordSpawn) {
     parse_spawn(mut p)
   } else if word == KeywordScope {
     advance(mut p)
     body := parse_block(mut p)!
     expression(position, form: WrittenScope { body })
-  } else if word == KeywordArena {
-    advance(mut p)
-    inputs := parse_arena_inputs(mut p)!
-    mut size: WrittenExpression? = None
-    if at_identifier(p, text: "size") {
-      advance(mut p)
-      size = Some(parse_head(mut p)!)
-    }
-    body := parse_block(mut p)!
-    expression(position, form: WrittenArena { inputs, size, body })
   } else if word == KeywordFrozen {
     advance(mut p)
-    if !at_punctuation(p, mark: MarkOpenParenthesis)
-      && !at_punctuation(p, mark: MarkOpenBrace) {
+    if !at_punctuation(p, mark: MarkOpenParenthesis) && !at_punctuation(p, mark: MarkOpenBrace) {
       return ParseError {
         position: here(p),
         message: "`frozen` names what it freezes: `frozen (a, b) { … }` (SPEC.md 10.4)",
       }
     }
-    inputs := parse_arena_inputs(mut p)!
+    inputs := parse_block_inputs(mut p)!
     body := parse_block(mut p)!
     expression(position, form: WrittenFrozen { inputs, body })
   } else if word == KeywordSelect {
@@ -978,8 +903,8 @@ fn parse_keyword_form(
   }
 }
 
-/// The names an arena or an allocator's block reads, or a `frozen` block freezes (SPEC.md 10.3): `(a, b, …)`, each a name the body reads; none when the list is left out.
-fn parse_arena_inputs(mut p: Parser) -> []WrittenExpression ! ParseError {
+/// The names an allocator's block reads, or a `frozen` block freezes (SPEC.md 10.3): `(a, b, …)`, each a name the body reads; none when the list is left out.
+fn parse_block_inputs(mut p: Parser) -> []WrittenExpression ! ParseError {
   if !at_punctuation(p, mark: MarkOpenParenthesis) {
     return Ok([])
   }
@@ -987,10 +912,7 @@ fn parse_arena_inputs(mut p: Parser) -> []WrittenExpression ! ParseError {
   mut inputs: []WrittenExpression = []
   while !accept_punctuation(mut p, mark: MarkCloseParenthesis) {
     position := here(p)
-    given := expect_identifier(
-      mut p,
-      what: "the name of a value the block reads",
-    )!
+    given := expect_identifier(mut p, what: "the name of a value the block reads")!
     mut inputs.push(expression(position, form: WrittenName { name: given }))
     if !at_punctuation(p, mark: MarkCloseParenthesis) {
       pass_punctuation(mut p, mark: MarkComma)!
@@ -1031,9 +953,7 @@ fn parse_match(mut _p: Parser) -> WrittenExpression ! ParseError {
   subject := parse_head(mut _p)!
   mut given: String? = None
   if accept_keyword(p: mut _p, word: KeywordAs) {
-    given = Some(
-      expect_identifier(p: mut _p, what: "a name for the matched value")!,
-    )
+    given = Some(expect_identifier(p: mut _p, what: "a name for the matched value")!)
   }
   arms := parse_arms(mut _p)!
   expression(position, form: WrittenMatch { subject, name: given, arms })
@@ -1069,16 +989,7 @@ pub fn parse_arms(mut _p: Parser) -> []WrittenArm ! ParseError {
       generator = Some(WrittenArmGenerator { pattern: taken, iterable })
     }
     comments := above + comments_within(mut _p)
-    mut arms.push(
-      WrittenArm {
-        position,
-        comments,
-        pattern: matched,
-        condition,
-        body,
-        generator,
-      },
-    )
+    mut arms.push(WrittenArm { position, comments, pattern: matched, condition, body, generator })
     if !accept_punctuation(p: mut _p, mark: MarkComma)
       && !at_punctuation(p: _p, mark: MarkCloseBrace)
       && !(peek(_p).kind is Newline) {
@@ -1119,7 +1030,6 @@ pub fn starts_expression(_p: Parser) -> Bool {
       KeywordScope,
       KeywordSelect,
       KeywordRace,
-      KeywordArena,
       KeywordFrozen,
       KeywordMock,
       KeywordMut,
@@ -1214,9 +1124,7 @@ fn parse_select(mut _p: Parser) -> WrittenExpression ! ParseError {
     }
     pass_punctuation(p: mut _p, mark: MarkFatArrow)!
     body := parse_expression_here(mut _p)!
-    mut arms.push(
-      WrittenSelectArm { position: at, operation, binding: bound, body },
-    )
+    mut arms.push(WrittenSelectArm { position: at, operation, binding: bound, body })
     if !accept_punctuation(p: mut _p, mark: MarkComma)
       && !at_punctuation(p: _p, mark: MarkCloseBrace)
       && !(peek(_p).kind is Newline) {
@@ -1249,9 +1157,7 @@ fn parse_race(mut _p: Parser) -> WrittenExpression ! ParseError {
     }
     pass_punctuation(p: mut _p, mark: MarkFatArrow)!
     body := parse_expression_here(mut _p)!
-    mut arms.push(
-      WrittenRaceArm { position: at, supervised_, task, binding: bound, body },
-    )
+    mut arms.push(WrittenRaceArm { position: at, supervised_, task, binding: bound, body })
     if !accept_punctuation(p: mut _p, mark: MarkComma)
       && !at_punctuation(p: _p, mark: MarkCloseBrace)
       && !(peek(_p).kind is Newline) {
@@ -1286,10 +1192,7 @@ fn parse_parenthesized(mut _p: Parser) -> WrittenExpression ! ParseError {
     pass_punctuation(p: mut _p, mark: MarkCloseParenthesis)!
     _p.head = was
     if first.annotation is Some(_) {
-      return ParseError {
-        position,
-        message: "this expression already has a type written for it",
-      }
+      return ParseError { position, message: "this expression already has a type written for it" }
     }
     return WrittenExpression { ...first, annotation: annotation }
   }
@@ -1370,20 +1273,14 @@ fn type_starts(_p: Parser) -> Bool {
 /// ends in a lowercase name: `s64.filled` is `s64` and `filled`, and
 /// `[4]s64.filled` is `[4]s64` and `filled`. Types are capitalized or core's,
 /// so a lowercase last name is never one.
-fn member_after_type(
-  _written: WrittenExpression,
-) -> (WrittenExpression, String)? {
+fn member_after_type(_written: WrittenExpression) -> (WrittenExpression, String)? {
   match _written.form {
     WrittenMember { base, name: member } => if is_lowercase(member) {
       (base, member)
     } else {
       None
     },
-    WrittenBracket { base: generic, items } => match (
-      generic.form,
-      items.get(0),
-      items.get(1),
-    ) {
+    WrittenBracket { base: generic, items } => match (generic.form, items.get(0), items.get(1)) {
       (WrittenCore { item: CoreArray }, Some(element), Some(size)) => {
         (inner, member) := member_after_type(element)?
         (fixed_array_type(position: _written.position, inner, size), member)
@@ -1438,15 +1335,11 @@ fn parse_field_values(mut _p: Parser) -> []WrittenFieldValue ! ParseError {
             },
           )
         } else {
-          mut fields.push(
-            WrittenFieldGiven { position, name: given, value: value },
-          )
+          mut fields.push(WrittenFieldGiven { position, name: given, value: value })
         }
       } else {
         mention(p: mut _p, given)
-        mut fields.push(
-          WrittenFieldGiven { position, name: given, value: None },
-        )
+        mut fields.push(WrittenFieldGiven { position, name: given, value: None })
       }
     }
     if !accept_punctuation(p: mut _p, mark: MarkComma) {
@@ -1468,13 +1361,7 @@ fn parse_arguments(mut _p: Parser) -> []WrittenArgument ! ParseError {
     if accept_punctuation(p: mut _p, mark: MarkEllipsis) {
       value := parse_expression_here(mut _p)!
       mut arguments.push(
-        WrittenArgument {
-          position,
-          name: None,
-          mark: Unmarked,
-          spread: true,
-          value,
-        },
+        WrittenArgument { position, name: None, mark: Unmarked, spread: true, value },
       )
     } else {
       mut given: String? = None
@@ -1492,9 +1379,7 @@ fn parse_arguments(mut _p: Parser) -> []WrittenArgument ! ParseError {
         advance(mut _p)
       }
       value := parse_expression_here(mut _p)!
-      mut arguments.push(
-        WrittenArgument { position, name: given, mark, spread: false, value },
-      )
+      mut arguments.push(WrittenArgument { position, name: given, mark, spread: false, value })
     }
     if !accept_punctuation(p: mut _p, mark: MarkComma) {
       break
@@ -1519,9 +1404,7 @@ fn parse_bracket(
     p = as_values
     return expression(position, form: WrittenBracket { base, items: values! })
   }
-  record_follows := values is Ok(_)
-    && at_punctuation(p: as_values, mark: MarkOpenBrace)
-    && !p.head
+  record_follows := values is Ok(_) && at_punctuation(p: as_values, mark: MarkOpenBrace) && !p.head
   if values is Ok(_) && !record_follows {
     p = as_values
     return expression(position, form: WrittenBracket { base, items: values! })
@@ -1558,6 +1441,7 @@ fn names_an_allocator(written: WrittenExpression) -> Bool {
     WrittenName { name: given } => is_lowercase(given),
     WrittenMember { base, name: member } => is_lowercase(member)
       && names_an_allocator(written: base),
+    WrittenApply { function, .. } => names_an_allocator(written: function),
     _ => false,
   }
 }
@@ -1604,10 +1488,7 @@ fn parse_member(
       expression(position, form: WrittenTupleElement { tuple: base, index })
     },
     None => {
-      member := expect_identifier(
-        mut p,
-        what: "a name or a tuple index after `.`",
-      )!
+      member := expect_identifier(mut p, what: "a name or a tuple index after `.`")!
       expression(position, form: WrittenMember { base, name: member })
     },
   }
@@ -1628,11 +1509,7 @@ fn element_index(_p: Parser) -> usize? {
 }
 
 /// The value under a mark written before its chain.
-fn marked(
-  position: usize,
-  mark: ArgumentMark,
-  value: WrittenExpression,
-) -> WrittenExpression {
+fn marked(position: usize, mark: ArgumentMark, value: WrittenExpression) -> WrittenExpression {
   if mark == Unmarked {
     value
   } else {
@@ -1652,10 +1529,7 @@ fn parse_handler(
   if at_punctuation(p, mark: MarkOpenBrace) && !p.head {
     if first_item(p, open: p.at).arrow {
       if !catches {
-        return unexpected(
-          p,
-          expected: "a block or a value after `or`, which has no error to match",
-        )
+        return unexpected(p, expected: "a block or a value after `or`, which has no error to match")
       }
       arms := parse_arms(mut p)!
       handle_error_arms(position, subject, arms)
@@ -1693,12 +1567,7 @@ fn parse_handler(
       )
     }
     if catches {
-      handle_error(
-        position,
-        subject,
-        binder: None,
-        fallback: fallback_block(fallback),
-      )
+      handle_error(position, subject, binder: None, fallback: fallback_block(fallback))
     } else {
       handle_none(position, subject, fallback: fallback_block(fallback))
     }
@@ -1720,8 +1589,7 @@ fn binder_ahead(_p: Parser) -> Bool {
 /// members, a record of a named type, or a negative number.
 fn parse_tight(mut _p: Parser) -> WrittenExpression ! ParseError {
   position := here(_p)
-  if at_punctuation(p: _p, mark: MarkMinus)
-    && is_number(peek_at(p: _p, offset: 1)) {
+  if at_punctuation(p: _p, mark: MarkMinus) && is_number(peek_at(p: _p, offset: 1)) {
     advance(mut _p)
     number := parse_primary(p: mut _p, with_lambda: false)!
     return negated(position, value: number)
@@ -1732,10 +1600,7 @@ fn parse_tight(mut _p: Parser) -> WrittenExpression ! ParseError {
   loop {
     if at_punctuation(p: _p, mark: MarkOpenParenthesis) && touching(_p) {
       arguments := parse_arguments(mut _p)!
-      value = expression(
-        position,
-        form: WrittenApply { function: value, arguments },
-      )
+      value = expression(position, form: WrittenApply { function: value, arguments })
     } else if at_punctuation(p: _p, mark: MarkOpenBracket) && touching(_p) {
       value = parse_bracket(p: mut _p, position, base: value)!
     } else if at_punctuation(p: _p, mark: MarkDot) {
@@ -1838,9 +1703,7 @@ fn comparison_at(_p: Parser) -> (Operator, Int)? {
 }
 
 /// `[T: Eq + Hash = Default, N: s64]`, or nothing when no `[` stands here.
-pub fn parse_type_parameters(
-  mut _p: Parser,
-) -> []WrittenTypeParameter ! ParseError {
+pub fn parse_type_parameters(mut _p: Parser) -> []WrittenTypeParameter ! ParseError {
   mut parameters: []WrittenTypeParameter = []
   if !at_punctuation(p: _p, mark: MarkOpenBracket) {
     return parameters
@@ -1880,9 +1743,7 @@ pub fn parse_type_parameters(
     if accept_punctuation(p: mut _p, mark: MarkAssign) {
       default = Some(parse_type(mut _p)!)
     }
-    mut parameters.push(
-      WrittenTypeParameter { position, name: given, bounds, default },
-    )
+    mut parameters.push(WrittenTypeParameter { position, name: given, bounds, default })
     if !accept_punctuation(p: mut _p, mark: MarkComma) {
       break
     }
@@ -2002,11 +1863,7 @@ fn parse_type_atom(mut _p: Parser) -> WrittenExpression ! ParseError {
       unexpected(p: _p, expected: "a type")
     },
     Punctuation(mark) => if mark == MarkOpenParenthesis {
-      if punctuation_at(
-        p: _p,
-        at: matching_close(p: _p, open: _p.at) + 1,
-        mark: MarkArrow,
-      ) {
+      if punctuation_at(p: _p, at: matching_close(p: _p, open: _p.at) + 1, mark: MarkArrow) {
         parse_function_type(mut _p)
       } else {
         parse_tuple_type(mut _p)
@@ -2026,14 +1883,10 @@ pub fn parse_named_type(mut _p: Parser) -> WrittenExpression ! ParseError {
   position := here(_p)
   first := expect_identifier(p: mut _p, what: "a type's name")!
   mut value := name_or_integer(position, text: first)
-  while at_punctuation(p: _p, mark: MarkDot)
-    && identifier_ahead(p: _p, offset: 1) {
+  while at_punctuation(p: _p, mark: MarkDot) && identifier_ahead(p: _p, offset: 1) {
     advance(mut _p)
     member := expect_identifier(p: mut _p, what: "a name")!
-    value = expression(
-      position,
-      form: WrittenMember { base: value, name: member },
-    )
+    value = expression(position, form: WrittenMember { base: value, name: member })
   }
   if at_punctuation(p: _p, mark: MarkOpenBracket) && touching(_p) {
     advance(mut _p)
@@ -2045,9 +1898,7 @@ pub fn parse_named_type(mut _p: Parser) -> WrittenExpression ! ParseError {
 
 /// The arguments of a type application, after its `[` and through its `]`:
 /// each a type, or a value where its tokens are no whole type.
-pub fn parse_type_arguments(
-  mut _p: Parser,
-) -> []WrittenExpression ! ParseError {
+pub fn parse_type_arguments(mut _p: Parser) -> []WrittenExpression ! ParseError {
   was := enter(mut _p)
   mut items: []WrittenExpression = []
   while !at_punctuation(p: _p, mark: MarkCloseBracket) {
@@ -2082,8 +1933,7 @@ fn parse_function_type(mut _p: Parser) -> WrittenExpression ! ParseError {
     at := here(_p)
     mode := parse_mode(p: mut _p)
     mut given := f"_{parameters.len()}"
-    if identifier_ahead(p: _p, offset: 0)
-      && punctuation_ahead(p: _p, offset: 1, mark: MarkColon) {
+    if identifier_ahead(p: _p, offset: 0) && punctuation_ahead(p: _p, offset: 1, mark: MarkColon) {
       given = expect_identifier(p: mut _p, what: "a parameter's name")!
       advance(mut _p)
     }
@@ -2174,15 +2024,7 @@ pub fn parse_fields(mut _p: Parser) -> ([]WrittenField, Bool) ! ParseError {
     more := accept_punctuation(p: mut _p, mark: MarkComma)
     comments := above + comments_within(mut _p)
     mut fields.push(
-      WrittenField {
-        position,
-        name: given,
-        doc,
-        comments,
-        public,
-        type_: declared,
-        default,
-      },
+      WrittenField { position, name: given, doc, comments, public, type_: declared, default },
     )
     if !more {
       skip_newlines(mut _p)
@@ -2206,8 +2048,7 @@ pub fn parse_parameters(mut _p: Parser) -> []WrittenParameter ! ParseError {
     position := here(_p)
     mut group: []WrittenParameter = []
     if at_keyword(p: _p, word: KeywordSelf)
-      || at_keyword(p: _p, word: KeywordMut)
-        && keyword_ahead(p: _p, offset: 1, word: KeywordSelf) {
+      || at_keyword(p: _p, word: KeywordMut) && keyword_ahead(p: _p, offset: 1, word: KeywordSelf) {
       mode := parse_mode(p: mut _p)
       advance(mut _p)
       group = grouped_parameters(
@@ -2235,14 +2076,7 @@ pub fn parse_parameters(mut _p: Parser) -> []WrittenParameter ! ParseError {
       if accept_punctuation(p: mut _p, mark: MarkAssign) {
         default = Some(parse_expression_here(mut _p)!)
       }
-      group = grouped_parameters(
-        names,
-        doc,
-        comments: [],
-        declared: declared,
-        mode,
-        default,
-      )
+      group = grouped_parameters(names, doc, comments: [], declared: declared, mode, default)
     }
     more := accept_punctuation(p: mut _p, mark: MarkComma)
     comments := above + comments_within(mut _p)
@@ -2309,10 +2143,7 @@ pub fn parse_type_value(mut _p: Parser) -> WrittenExpression ! ParseError {
 
 /// One member after the `|` of a sum that declares its members: a name with
 /// a record, a tuple or one type, a name alone, or any other type.
-fn parse_type_member(
-  mut p: Parser,
-  doc: []String,
-) -> WrittenExpression ! ParseError {
+fn parse_type_member(mut p: Parser, doc: []String) -> WrittenExpression ! ParseError {
   above := comments_above(mut p)
   position := here(p)
   declares := identifier_ahead(p, offset: 0)
@@ -2321,10 +2152,7 @@ fn parse_type_member(
       && !peek_at(p, offset: 1).space_before)
   if !declares {
     if doc.len() > 0 {
-      return unexpected(
-        p,
-        expected: "the name of a member the sum declares, after its doc comment",
-      )
+      return unexpected(p, expected: "the name of a member the sum declares, after its doc comment")
     }
     member := parse_list_type(mut p)!
     leave_comments(mut p, comments: above)
@@ -2337,15 +2165,10 @@ fn parse_type_member(
   } else if at_punctuation(p, mark: MarkOpenBrace) {
     at := here(p)
     (fields, open) := parse_fields(mut p)!
-    payload = Some(
-      expression(position: at, form: WrittenRecordType { fields, open }),
-    )
+    payload = Some(expression(position: at, form: WrittenRecordType { fields, open }))
   }
   comments := above + comments_within(mut p)
-  expression(
-    position,
-    form: WrittenDeclared { name: given, doc, comments, payload },
-  )
+  expression(position, form: WrittenDeclared { name: given, doc, comments, payload })
 }
 
 /// The pattern with every binding in it mutable, as `mut` before a whole
@@ -2368,15 +2191,12 @@ pub fn mutable_pattern(_written: WrittenPattern) -> WrittenPattern {
       form: WrittenRecordPattern {
         named,
         fields: [match field.pattern {
-          Some(inner) => WrittenFieldPattern {
-            ...field,
-            pattern: mutable_pattern(inner),
-          },
+          Some(inner) => WrittenFieldPattern { ...field, pattern: mutable_pattern(inner) },
           None => WrittenFieldPattern {
             ...field,
             pattern: pattern(
               position: field.position,
-              form: WrittenBinding { name: field.name, mutable: true },
+              form:     WrittenBinding { name: field.name, mutable: true },
             ),
           },
         } for field in fields],
@@ -2395,15 +2215,11 @@ pub fn mutable_pattern(_written: WrittenPattern) -> WrittenPattern {
     },
     WrittenTuplePattern { elements } => WrittenPattern {
       ..._written,
-      form: WrittenTuplePattern {
-        elements: [mutable_pattern(inner) for inner in elements],
-      },
+      form: WrittenTuplePattern { elements: [mutable_pattern(inner) for inner in elements] },
     },
     WrittenAlternatives { patterns } => WrittenPattern {
       ..._written,
-      form: WrittenAlternatives {
-        patterns: [mutable_pattern(inner) for inner in patterns],
-      },
+      form: WrittenAlternatives { patterns: [mutable_pattern(inner) for inner in patterns] },
     },
     _ => _written,
   }
@@ -2448,8 +2264,7 @@ fn parse_alternative(mut _p: Parser) -> WrittenPattern ! ParseError {
     } else {
       parse_named_pattern(mut _p)
     },
-    Keyword(word) => if word == KeywordMut
-      && identifier_ahead(p: _p, offset: 1) {
+    Keyword(word) => if word == KeywordMut && identifier_ahead(p: _p, offset: 1) {
       advance(mut _p)
       given := expect_identifier(p: mut _p, what: "a name")!
       pattern(position, form: WrittenBinding { name: given, mutable: true })
@@ -2462,10 +2277,7 @@ fn parse_alternative(mut _p: Parser) -> WrittenPattern ! ParseError {
       match literal_of(number, source: _p.source) {
         Some(value) => if is_number(number) {
           advance(mut _p)
-          pattern(
-            position,
-            form: WrittenLiteralPattern { value: negated(position, value) },
-          )
+          pattern(position, form: WrittenLiteralPattern { value: negated(position, value) })
         } else {
           unexpected(p: _p, expected: "a number")
         },
@@ -2477,10 +2289,7 @@ fn parse_alternative(mut _p: Parser) -> WrittenPattern ! ParseError {
       parse_list_pattern(mut _p)
     } else if mark == MarkOpenBrace && !_p.head {
       (fields, rest) := parse_field_patterns(mut _p)!
-      pattern(
-        position,
-        form: WrittenRecordPattern { named: None, fields, rest },
-      )
+      pattern(position, form: WrittenRecordPattern { named: None, fields, rest })
     } else {
       unexpected(p: _p, expected: "a pattern")
     },
@@ -2492,21 +2301,15 @@ fn parse_alternative(mut _p: Parser) -> WrittenPattern ! ParseError {
 /// `false`.
 pub fn literal_of(_token: Token, source: String) -> WrittenExpression? {
   match _token.kind {
-    IntegerToken(value) => expression(
-      position: _token.position,
-      form: WrittenInteger { value },
-    ),
+    IntegerToken(value) => expression(position: _token.position, form: WrittenInteger { value }),
     DecimalToken { digits, exponent } => expression(
       position: _token.position,
-      form: WrittenDecimal { digits, exponent },
+      form:     WrittenDecimal { digits, exponent },
     ),
-    StringToken(value) => expression(
-      position: _token.position,
-      form: WrittenText { value },
-    ),
+    StringToken(value) => expression(position: _token.position, form: WrittenText { value }),
     RawStringToken => expression(
       position: _token.position,
-      form: WrittenText { value: raw_string_text(source, token: _token) },
+      form:     WrittenText { value: raw_string_text(source, token: _token) },
     ),
     Keyword(word) => if word == KeywordTrue {
       core(position: _token.position, item: CoreTrue)
@@ -2526,14 +2329,10 @@ fn parse_named_pattern(mut _p: Parser) -> WrittenPattern ! ParseError {
   first := expect_identifier(p: mut _p, what: "a name")!
   mut named := name(position, text: first)
   mut plain := true
-  while at_punctuation(p: _p, mark: MarkDot)
-    && identifier_ahead(p: _p, offset: 1) {
+  while at_punctuation(p: _p, mark: MarkDot) && identifier_ahead(p: _p, offset: 1) {
     advance(mut _p)
     member := expect_identifier(p: mut _p, what: "a name")!
-    named = expression(
-      position,
-      form: WrittenMember { base: named, name: member },
-    )
+    named = expression(position, form: WrittenMember { base: named, name: member })
     plain = false
   }
   if at_punctuation(p: _p, mark: MarkOpenBracket) && touching(_p) {
@@ -2557,10 +2356,7 @@ fn parse_named_pattern(mut _p: Parser) -> WrittenPattern ! ParseError {
 }
 
 /// Patterns separated by `,`, through the closing bracket `close`.
-fn parse_pattern_list(
-  mut p: Parser,
-  close: PunctuationMark,
-) -> []WrittenPattern ! ParseError {
+fn parse_pattern_list(mut p: Parser, close: PunctuationMark) -> []WrittenPattern ! ParseError {
   was := enter(mut p)
   mut patterns: []WrittenPattern = []
   while !at_punctuation(p, mark: close) {
@@ -2575,9 +2371,7 @@ fn parse_pattern_list(
 }
 
 /// `{ x, y: P, .. }`: the fields, and whether `..` leaves the rest out.
-fn parse_field_patterns(
-  mut _p: Parser,
-) -> ([]WrittenFieldPattern, Bool) ! ParseError {
+fn parse_field_patterns(mut _p: Parser) -> ([]WrittenFieldPattern, Bool) ! ParseError {
   pass_punctuation(p: mut _p, mark: MarkOpenBrace)!
   was := enter(mut _p)
   mut fields: []WrittenFieldPattern = []
@@ -2593,9 +2387,7 @@ fn parse_field_patterns(
     if accept_punctuation(p: mut _p, mark: MarkColon) {
       inner = Some(parse_pattern(mut _p)!)
     }
-    mut fields.push(
-      WrittenFieldPattern { position, name: given, pattern: inner },
-    )
+    mut fields.push(WrittenFieldPattern { position, name: given, pattern: inner })
     if !accept_punctuation(p: mut _p, mark: MarkComma) {
       break
     }
@@ -2646,12 +2438,7 @@ fn parse_list_pattern(mut _p: Parser) -> WrittenPattern ! ParseError {
       advance(mut _p)
       if identifier_ahead(p: _p, offset: 0) {
         given := expect_identifier(p: mut _p, what: "a name")!
-        rest = Some(
-          pattern(
-            position: at,
-            form: WrittenBinding { name: given, mutable: false },
-          ),
-        )
+        rest = Some(pattern(position: at, form: WrittenBinding { name: given, mutable: false }))
       } else {
         rest = Some(pattern(position: at, form: WrittenWildcard))
       }
@@ -2798,13 +2585,7 @@ fn parse_statement_form(mut _p: Parser) -> WrittenStatementForm ! ParseError {
     iterable := parse_head(mut _p)!
     (invariants, decreasing) := parse_loop_clauses(mut _p)!
     body := parse_block(mut _p)!
-    return WrittenFor {
-      pattern: taken,
-      iterable,
-      invariants,
-      decreases_: decreasing,
-      body,
-    }
+    return WrittenFor { pattern: taken, iterable, invariants, decreases_: decreasing, body }
   }
   if accept_keyword(p: mut _p, word: KeywordLoop) {
     body := parse_block(mut _p)!
@@ -2888,12 +2669,7 @@ fn parse_statement_form(mut _p: Parser) -> WrittenStatementForm ! ParseError {
     pass_punctuation(p: mut _p, mark: assigned)!
     value := parse_expression_here(mut _p)!
     return match compound_operator(assigned) {
-      Some(applied) => compound_assignment(
-        marked: mutable,
-        place,
-        applied,
-        value,
-      ),
+      Some(applied) => compound_assignment(marked: mutable, place, applied, value),
       None => WrittenAssign { marked: mutable, place, value },
     }
   }
@@ -2902,9 +2678,7 @@ fn parse_statement_form(mut _p: Parser) -> WrittenStatementForm ! ParseError {
 }
 
 /// The clauses of a loop: its invariants and what decreases.
-fn parse_loop_clauses(
-  mut _p: Parser,
-) -> ([]WrittenExpression, []WrittenExpression) ! ParseError {
+fn parse_loop_clauses(mut _p: Parser) -> ([]WrittenExpression, []WrittenExpression) ! ParseError {
   mut invariants: []WrittenExpression = []
   mut decreasing: []WrittenExpression = []
   loop {
@@ -2924,10 +2698,7 @@ fn parse_loop_clauses(
 
 /// A proof after `by`: one step, or a block of them. In a `calc`, a
 /// step's expression stops before a comparison.
-pub fn parse_proof(
-  mut p: Parser,
-  in_calc: Bool,
-) -> WrittenExpression ! ParseError {
+pub fn parse_proof(mut p: Parser, in_calc: Bool) -> WrittenExpression ! ParseError {
   if at_punctuation(p, mark: MarkOpenBrace) {
     parse_proof_block(mut p)
   } else {
@@ -2958,10 +2729,7 @@ fn parse_proof_block(mut _p: Parser) -> WrittenExpression ! ParseError {
 }
 
 /// A line of a proof, with its comments.
-fn parse_proof_line(
-  mut p: Parser,
-  in_calc: Bool,
-) -> WrittenStatement ! ParseError {
+fn parse_proof_line(mut p: Parser, in_calc: Bool) -> WrittenStatement ! ParseError {
   above := comments_above(mut p)
   position := here(p)
   form := parse_proof_form(mut p, in_calc)!
@@ -2985,9 +2753,7 @@ fn law_follows_comma(_p: Parser) -> Bool {
     } else {
       match ahead.kind {
         Punctuation(mark) => {
-          if mark == MarkOpenParenthesis
-            || mark == MarkOpenBracket
-            || mark == MarkOpenBrace {
+          if mark == MarkOpenParenthesis || mark == MarkOpenBracket || mark == MarkOpenBrace {
             depth += 1
           } else if mark == MarkCloseParenthesis || mark == MarkCloseBracket {
             depth -= 1
@@ -3013,10 +2779,7 @@ fn law_follows_comma(_p: Parser) -> Bool {
 }
 
 /// The form of the proof line at the current token.
-fn parse_proof_form(
-  mut p: Parser,
-  in_calc: Bool,
-) -> WrittenStatementForm ! ParseError {
+fn parse_proof_form(mut p: Parser, in_calc: Bool) -> WrittenStatementForm ! ParseError {
   position := here(p)
   if at_keyword(p, word: KeywordMatch) {
     value := parse_proof_match(mut p)!
@@ -3028,10 +2791,7 @@ fn parse_proof_form(
     pass_keyword(mut p, word: KeywordElse)!
     otherwise := parse_proof(mut p, in_calc: false)!
     return WrittenEvaluate {
-      value: expression(
-        position,
-        form: WrittenIf { condition, then, otherwise: otherwise },
-      ),
+      value: expression(position, form: WrittenIf { condition, then, otherwise: otherwise }),
     }
   }
   if accept_keyword(mut p, word: KeywordAssert) {
@@ -3058,18 +2818,12 @@ fn parse_proof_form(
     mut functions: []WrittenExpression = []
     loop {
       at := here(p)
-      mut function := name(
-        position: at,
-        text: expect_identifier(mut p, what: "a function's name")!,
-      )
+      mut function := name(position: at, text: expect_identifier(mut p, what: "a function's name")!)
       while at_punctuation(p, mark: MarkDot) && identifier_ahead(p, offset: 1) {
         advance(mut p)
         function = expression(
           position: at,
-          form: WrittenMember {
-            base: function,
-            name: expect_identifier(mut p, what: "a name")!,
-          },
+          form:     WrittenMember { base: function, name: expect_identifier(mut p, what: "a name")! },
         )
       }
       mut functions.push(function)
@@ -3134,15 +2888,7 @@ fn parse_proof_match(mut _p: Parser) -> WrittenExpression ! ParseError {
     pass_punctuation(p: mut _p, mark: MarkFatArrow)!
     body := parse_proof(p: mut _p, in_calc: false)!
     comments := above + comments_within(mut _p)
-    mut arms.push(
-      WrittenArm {
-        position: at,
-        comments,
-        pattern: matched,
-        condition: None,
-        body,
-      },
-    )
+    mut arms.push(WrittenArm { position: at, comments, pattern: matched, condition: None, body })
     if !accept_punctuation(p: mut _p, mark: MarkComma)
       && !at_punctuation(p: _p, mark: MarkCloseBrace)
       && !at_newline(_p) {
@@ -3155,10 +2901,7 @@ fn parse_proof_match(mut _p: Parser) -> WrittenExpression ! ParseError {
 }
 
 /// The expression of a proof step.
-fn parse_step_expression(
-  mut p: Parser,
-  in_calc: Bool,
-) -> WrittenExpression ! ParseError {
+fn parse_step_expression(mut p: Parser, in_calc: Bool) -> WrittenExpression ! ParseError {
   if in_calc {
     parse_piped(mut p)
   } else {
@@ -3189,7 +2932,7 @@ fn parse_calc(mut _p: Parser) -> WrittenStatementForm ! ParseError {
         mut steps.push(WrittenCalcStep { relation, value, proof })
       },
       None => return unexpected(
-        p: _p,
+        p:        _p,
         expected: "`==`, `<`, `<=`, `>` or `>=` and the next value of the chain",
       ),
     }

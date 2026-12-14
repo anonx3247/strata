@@ -1,6 +1,9 @@
 // expect: an arena sends nothing out: an input can't hold a channel's end or a task's handle
 fn f(results: Sender[Int]) -> Int {
-  arena (results) {
+  mut scratch := arena()
+  result := scratch (results) {
     1
   }
+  mut scratch.close()
+  result
 }

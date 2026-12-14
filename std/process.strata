@@ -34,12 +34,7 @@ pub contract Process: Capability {
   /// Ends the program with an exit code.
   fn exit(self, _code: Int) -> Never
   /// Runs a program with arguments and a text as its standard input, and waits for it.
-  fn run(
-    self,
-    program: String,
-    arguments: []String,
-    input: String,
-  ) -> Finished ! IoError
+  fn run(self, program: String, arguments: []String, input: String) -> Finished ! IoError
   /// `run`, for at most `milliseconds`: a program still running then is stopped, and the result is an error for which `stopped_at_its_limit` holds.
   fn run_within(
     self,
@@ -78,12 +73,7 @@ impl Process for SystemProcess {
   fn exit(self, _code: Int) -> Never {
     int_word(_code) |> runtime_exit |> value_of
   }
-  fn run(
-    self,
-    program: String,
-    arguments: []String,
-    input: String,
-  ) -> Finished ! IoError {
+  fn run(self, program: String, arguments: []String, input: String) -> Finished ! IoError {
     started(program, arguments, input)
   }
   fn run_within(
@@ -109,11 +99,7 @@ pub fn stopped_at_its_limit(_error: IoError) -> Bool {
 }
 
 /// Runs a program through the runtime, under the limit given to the runtime before, if any.
-fn started(
-  program: String,
-  arguments: []String,
-  input: String,
-) -> Finished ! IoError {
+fn started(program: String, arguments: []String, input: String) -> Finished ! IoError {
   _ := runtime_run_argument(word_of(program))
   for argument in arguments {
     _ := runtime_run_argument(word_of(argument))

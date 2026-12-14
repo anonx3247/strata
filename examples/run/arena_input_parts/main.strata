@@ -7,13 +7,15 @@ fn main(cap console: Console) {
   mut total := 0
   mut round := 0
   while round < 1000 {
-    total += arena (names) {
+    mut scratch := arena()
+    total += scratch (names) {
       mut kept: []String = []
       for name in names {
         mut kept.push(name)
       }
       kept.len().to_int()
     }
+    mut scratch.close()
     round += 1
   }
   console.print(f"{total} {names[0]}")

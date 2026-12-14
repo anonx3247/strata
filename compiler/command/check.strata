@@ -31,14 +31,7 @@ pub fn run_check(
   cap disk: Files,
 ) -> Int {
   checked(
-    current: load_current(
-      folder,
-      name,
-      dependencies,
-      store,
-      lazy: true,
-      cap disk,
-    ),
+    current: load_current(folder, name, dependencies, store, lazy: true, cap disk),
     dependencies,
     json,
     store,
@@ -70,10 +63,7 @@ fn checked(
   files := loaded.loaded.files
   if json {
     console.print(
-      "{\"package\": "
-        + json_text(files.name)
-        + f", \"modules\": {files.texts.len()}"
-        + "}",
+      "{\"package\": " + json_text(files.name) + f", \"modules\": {files.texts.len()}" + "}",
     )
   } else {
     for line in unused_of(package: loaded.loaded.package) {
@@ -82,11 +72,7 @@ fn checked(
     console.print(f"ok: {files.texts.len()} modules")
   }
   match store {
-    Some(kept) => keep_new(
-      store: kept,
-      packages: dependencies + [loaded.loaded.package],
-      cap disk,
-    ),
+    Some(kept) => keep_new(store: kept, packages: dependencies + [loaded.loaded.package], cap disk),
     None => (),
   }
   0
@@ -109,17 +95,12 @@ pub fn command(
 ) -> Int {
   json := options.flags.contains("--json")
   if reads_core_or_std(options, cap process) {
-    around := load_around(
-      options,
-      lazy: true,
-      cap disk,
-      cap process,
-    ) except messages {
+    around := load_around(options, lazy: true, cap disk, cap process) except messages {
       return report_problems(problems: messages, cap console)
     }
     return run_check(
-      folder: options.folder,
-      name: around.name,
+      folder:       options.folder,
+      name:         around.name,
       dependencies: around.packages,
       json,
       store: store_of(options, cap disk, cap process),
@@ -127,28 +108,21 @@ pub fn command(
       cap disk,
     )
   }
-  (around_now, read_now) := around_and_read(
-    options,
-    lazy: true,
-    cap disk,
-    cap process,
-  )
-  around := around_now except messages {
-    return report_problems(problems: messages, cap console)
-  }
+  (around_now, read_now) := around_and_read(options, lazy: true, cap disk, cap process)
+  around := around_now except messages { return report_problems(problems: messages, cap console) }
   store := store_of(options, cap disk, cap process)
   checked(
-    current: match read_now {
+    current:      match read_now {
       Ok(parsed) => match store {
         Some(kept) => load_read_stored(
           parsed,
           dependencies: around.packages,
-          store: kept,
-          lazy: true,
+          store:        kept,
+          lazy:         true,
           cap disk,
         ),
         None => load_read(
-          parsed: parsed_now(parsed) except problems {
+          parsed:       parsed_now(parsed) except problems {
             return report_problems(problems, cap console)
           },
           dependencies: around.packages,

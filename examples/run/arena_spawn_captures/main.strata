@@ -15,7 +15,8 @@ fn spread(rounds: Int) -> Int {
   mut round := 0
   while round < rounds {
     now := round
-    total += arena (now) {
+    mut scratch := arena()
+    total += scratch (now) {
       words := [f"word {now}", f"other {now}", "plain"]
       scope {
         first: Task[Int] = spawn summed(words, from: 0)
@@ -23,6 +24,7 @@ fn spread(rounds: Int) -> Int {
         await first + await second
       }
     }
+    mut scratch.close()
     round += 1
   }
   total

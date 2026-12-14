@@ -1,0 +1,24 @@
+//! One arena used for many blocks (SPEC.md 10.3): each block's end resets its pages and the next block takes them again, so its peak is one block's, about 1 MB of pages here, not the sum of 1000 blocks' (near 1 GB).
+
+use std.io.Console
+
+fn main(cap console: Console) {
+  mut scratch := arena()
+  mut total: s64 = 0
+  mut round: s64 = 0
+  while round < 1000 {
+    last := scratch (round) {
+      mut made: []s64 = []
+      mut at: s64 = 0
+      while at < 50000 {
+        mut made.push(at + round)
+        at += 1
+      }
+      made.get(49999) or 0
+    }
+    total += last
+    round += 1
+  }
+  mut scratch.close()
+  console.print(f"the last items' sum: {total}")
+}

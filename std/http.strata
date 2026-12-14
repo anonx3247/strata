@@ -8,22 +8,17 @@ use core.channel.Deadline
 pub type Header = { pub name: String, pub value: String }
 
 /// A request: its method, its path, its headers and its body.
-pub type Request = {
-  pub method: String,
-  pub path: String,
-  pub headers: []Header,
-  pub body: String,
-}
+pub type Request = { pub method: String, pub path: String, pub headers: []Header, pub body: String }
 
 /// A response: its status, its headers and its body.
 pub type Response = { pub status: Int, pub headers: []Header, pub body: String }
 
 /// The bounds a server holds each request to: the bytes of its head and of its body, the time to read it and to write its response, and how many connections `serve` takes before it returns (none: no end).
 pub type Limits = {
-  pub head_bytes: Int where it > 0,
-  pub body_bytes: Int where it >= 0,
-  pub read_time: Duration,
-  pub write_time: Duration,
+  pub head_bytes:  Int where it > 0,
+  pub body_bytes:  Int where it >= 0,
+  pub read_time:   Duration,
+  pub write_time:  Duration,
   pub connections: Int?,
 }
 
@@ -39,22 +34,14 @@ pub fn default_limits() -> Limits {
 }
 
 /// A route: requests with this method and path go to its handler.
-pub type Route = {
-  pub method: String,
-  pub path: String,
-  pub handler: (Request) -> Response,
-}
+pub type Route = { pub method: String, pub path: String, pub handler: (Request) -> Response }
 
 /// The routes of a server, tried in order.
 pub type Router = { pub routes: []Route }
 
 /// A response with a status and a text body, and no other header.
 pub fn text_response(status: Int, body: String) -> Response {
-  Response {
-    status,
-    headers: [Header { name: "Content-Type", value: "text/plain" }],
-    body,
-  }
+  Response { status, headers: [Header { name: "Content-Type", value: "text/plain" }], body }
 }
 
 /// The reason phrase of a status.
@@ -78,10 +65,7 @@ impl Router {
         return route.handler(request)
       }
     }
-    text_response(
-      status: 404,
-      body: f"no route for {request.method} {request.path}",
-    )
+    text_response(status: 404, body: f"no route for {request.method} {request.path}")
   }
 }
 
@@ -117,18 +101,9 @@ fn unread_response(_error: HttpError) -> Response {
   match _error {
     HeadTooLarge => text_response(status: 413, body: "the head is too large"),
     BodyTooLarge => text_response(status: 413, body: "the body is too large"),
-    EndedInHead => text_response(
-      status: 400,
-      body: "the connection ended in the head",
-    ),
-    EndedInBody => text_response(
-      status: 400,
-      body: "the connection ended in the body",
-    ),
-    LengthNotANumber => text_response(
-      status: 400,
-      body: "the length is not a number",
-    ),
+    EndedInHead => text_response(status: 400, body: "the connection ended in the head"),
+    EndedInBody => text_response(status: 400, body: "the connection ended in the body"),
+    LengthNotANumber => text_response(status: 400, body: "the length is not a number"),
     TimedOut => text_response(status: 408, body: "the request took too long"),
     _ => text_response(status: 400, body: "the request could not be read"),
   }
@@ -145,10 +120,7 @@ fn headers_of(_lines: []String) -> []Header {
       parts := line.split(":")
       if parts.len() >= 2 {
         name := parts[0].trimmed()
-        value := line.slice(
-          from: parts[0].byte_len() + 1,
-          to: line.byte_len(),
-        ).trimmed()
+        value := line.slice(from: parts[0].byte_len() + 1, to: line.byte_len()).trimmed()
         mut headers.push(Header { name, value })
       }
     }
@@ -198,7 +170,7 @@ fn read_message(
   while body.byte_len().to_int() < length {
     more := match net.read(
       connection,
-      most: length - body.byte_len().to_int(),
+      most:  length - body.byte_len().to_int(),
       until: Some(until),
     ) {
       Ok(text_) => text_,
@@ -220,8 +192,7 @@ fn written(first: String, headers: []Header, body: String) -> String {
       text_ += f"{header.name}: {header.value}\r\n"
     }
   }
-  text_
-    + f"Content-Length: {body.byte_len()}\r\nConnection: close\r\n\r\n{body}"
+  text_ + f"Content-Length: {body.byte_len()}\r\nConnection: close\r\n\r\n{body}"
 }
 
 /// Sends a request to a port of a host and gives its response, reading and writing until a deadline.
@@ -234,9 +205,9 @@ pub fn request(
 ) -> Response ! HttpError {
   connection := net.connect(host, port)!
   sent := written(
-    first: f"{request.method} {request.path} HTTP/1.1",
+    first:   f"{request.method} {request.path} HTTP/1.1",
     headers: [Header { name: "Host", value: host }] + request.headers,
-    body: request.body,
+    body:    request.body,
   )
   match net.write(connection, text: sent, until: Some(until)) {
     Ok(_) => {},
@@ -245,13 +216,7 @@ pub fn request(
       return problem
     },
   }
-  read := read_message(
-    connection,
-    head_bytes: 65536,
-    body_bytes: 67108864,
-    until,
-    cap net,
-  )
+  read := read_message(connection, head_bytes: 65536, body_bytes: 67108864, until, cap net)
   net.close(connection)
   message := match read {
     Ok(message) => message,
@@ -284,6 +249,16 @@ pub fn get(
 }
 
 /// Serves one connection: reads its request under the limits, runs the router's handler in a supervised task, in an arena with the request and the router as its inputs (SPEC.md 10.3), and writes the response, 500 when the handler panicked.
+/// The router's response to a request, its work done in an arena of its own (SPEC.md 10.3).
+fn handled_in_arena(router: Router, request: Request) -> Response {
+  mut scratch := arena()
+  response: Response = scratch (router, request) {
+    router.handle(request)
+  }
+  mut scratch.close()
+  response
+}
+
 fn serve_connection(
   connection: Connection,
   router: Router,
@@ -295,7 +270,7 @@ fn serve_connection(
     connection,
     head_bytes: limits.head_bytes,
     body_bytes: limits.body_bytes,
-    until: clock.after(limits.read_time),
+    until:      clock.after(limits.read_time),
     cap net,
   )
   response: Response = match read {
@@ -303,10 +278,7 @@ fn serve_connection(
     Ok(message) => {
       words := message.lines[0].split(" ")
       if words.len() != 3 {
-        text_response(
-          status: 400,
-          body: "the request line is not `METHOD PATH VERSION`",
-        )
+        text_response(status: 400, body: "the request line is not `METHOD PATH VERSION`")
       } else {
         request := Request {
           method: words[0],
@@ -315,17 +287,12 @@ fn serve_connection(
           body: message.body,
         }
         scope {
-          handled: Task[Response ! Panic] = supervised spawn arena (
-            router,
-            request,
-          ) {
-            router.handle(request)
-          }
+          handled: Task[Response ! Panic] = supervised spawn handled_in_arena(router, request)
           match await handled {
             Ok(response) => response,
             Err(failure) => text_response(
               status: 500,
-              body: f"the handler panicked: {failure.message}",
+              body:   f"the handler panicked: {failure.message}",
             ),
           }
         }
@@ -334,10 +301,10 @@ fn serve_connection(
   }
   _ := net.write(
     connection,
-    text: written(
-      first: f"HTTP/1.1 {response.status} {reason(response.status)}",
+    text:  written(
+      first:   f"HTTP/1.1 {response.status} {reason(response.status)}",
       headers: response.headers,
-      body: response.body,
+      body:    response.body,
     ),
     until: Some(clock.after(limits.write_time)),
   )

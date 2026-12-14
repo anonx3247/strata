@@ -27,21 +27,29 @@ fn held_twice(_first: []Int) -> ([]Int, []Int) {
 
 fn main(cap console: Console) {
   size := 200000
-  length: Int = arena (size) {
+  mut growing := arena()
+  length: Int = growing (size) {
     grown(size)
   }
-  bytes: Int = arena (size) {
+  mut growing.close()
+  mut writing := arena()
+  bytes: Int = writing (size) {
     written(size)
   }
-  both: ([]Int, []Int) = arena {
+  mut writing.close()
+  mut pushing := arena()
+  both: ([]Int, []Int) = pushing {
     mut start: []Int = []
     mut start.push(1)
     kept := start
     mut start.push(2)
     (kept, start)
   }
-  called: ([]Int, []Int) = arena {
+  mut pushing.close()
+  mut calling := arena()
+  called: ([]Int, []Int) = calling {
     held_twice([1, 2])
   }
+  mut calling.close()
   console.print(f"{length} {bytes} {both.0.len()} {both.1.len()} {called.0.len()} {called.1.len()}")
 }

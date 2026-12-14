@@ -1,6 +1,8 @@
-//! Types as keys: a structural hash and an equality of types within one build, without writing them as text.
+//! Types as keys: a canonical form of a type, whose built-in equality is `same_type` within one build.
 
 use syntax.tree.{
+  Id,
+  NodeIndex,
   Expression,
   Local,
   KnownType,
@@ -15,78 +17,50 @@ use syntax.tree.{
   SumType,
 }
 
-/// A type as the key of a dict or a set: two are equal when their types are the same type within one build (`same_type`).
-pub type TypeIdentity = {
-  pub type_: Expression,
-  /// `identity_number(type_)`.
-  pub number: u64,
-}
+/// A type as the key of a dict or a set: its canonical form, which drops what `same_type` ignores (refinements, field defaults, spans), so the built-in `==` on two is `same_type` on their types.
+pub type TypeIdentity =
+  | NamedType { pub key: Id }
+  | AppliedType { pub generic: TypeIdentity, pub arguments: []TypeIdentity }
+  | TupleIdentity { pub elements: []TypeIdentity }
+  | SumIdentity { pub members: []TypeIdentity }
+  | FunctionIdentity { pub parameters: []TypeIdentity, pub result: TypeIdentity }
+  | RecordIdentity { pub fields: []FieldIdentity }
+  | LocalIdentity { pub binder: NodeIndex }
+  | KnownIdentity { pub binder: NodeIndex }
+  | SmallIntegerIdentity { pub value: Int }
+  | UnknownType
+
+/// A record type's field in a `TypeIdentity`: its id and its type's identity.
+pub type FieldIdentity = { pub id: Id, pub type_: TypeIdentity }
+
+law identity_is_same_type(first, second: Expression)
+  holds (identity_of(first) == identity_of(second)) == same_type(first, second)
 
 /// The key of a type in a dict or a set.
 pub fn identity_of(_type: Expression) -> TypeIdentity {
-  TypeIdentity { type_: _type, number: identity_number(_type) }
-}
-
-impl Eq for TypeIdentity {
-  fn eq(self, other: TypeIdentity) -> Bool {
-    self.number == other.number
-      && same_type(first: self.type_, second: other.type_)
-  }
-}
-
-impl Hash for TypeIdentity {
-  fn hash(self) -> u64 {
-    self.number
-  }
-}
-
-law identity_number_agrees(first, second: Expression)
-  requires same_type(first, second)
-  holds identity_number(first) == identity_number(second)
-
-/// A hash of a type, the same for the same type (`same_type`).
-pub fn identity_number(_type: Expression) -> u64 {
   match _type.form {
-    Global { key } => mixed(mixed(1, u64(key.module_id)), u64(key.id)),
-    TypeApplication { generic, arguments } => mixed_all(
-      mixed(2, identity_number(generic)),
-      types: arguments,
-    ),
-    TupleType { elements } => mixed_all(3, types: elements),
-    SumType { members } => mixed_all(4, types: members),
-    FunctionType { parameters, result } => mixed(
-      mixed_all(5, types: [parameter.type_ for parameter in parameters]),
-      identity_number(result),
-    ),
-    RecordType { fields, .. } => {
-      mut number: u64 = 6
-      for field in fields {
-        number = mixed(number, u64(field.id.module_id))
-          |> mixed(u64(field.id.id))
-          |> mixed(identity_number(field.type_))
-      }
-      number
+    Refinement { base, .. } => identity_of(base),
+    Global { key } => NamedType { key },
+    TypeApplication { generic, arguments } => AppliedType {
+      generic: identity_of(generic),
+      arguments: [identity_of(argument) for argument in arguments],
     },
-    Refinement { base, .. } => identity_number(base),
-    Local { binder } => mixed(7, u64(binder)),
-    KnownType { binder } => mixed(10, u64(binder)),
-    Integer { value: Small(number) } => mixed(8, number.hash()),
-    _ => 9,
+    TupleType { elements } => TupleIdentity {
+      elements: [identity_of(element) for element in elements],
+    },
+    SumType { members } => SumIdentity { members: [identity_of(member) for member in members] },
+    FunctionType { parameters, result } => FunctionIdentity {
+      parameters: [identity_of(parameter.type_) for parameter in parameters],
+      result: identity_of(result),
+    },
+    RecordType { fields, .. } => RecordIdentity {
+      fields: [FieldIdentity { id: field.id, type_: identity_of(field.type_) } for field in fields],
+    },
+    Local { binder } => LocalIdentity { binder },
+    KnownType { binder } => KnownIdentity { binder },
+    Integer { value: Small(number) } => SmallIntegerIdentity { value: number },
+    _ => UnknownType,
   }
-}
-
-/// A step of FNV-1a over 64-bit words.
-fn mixed(_number, _word: u64) -> u64 {
-  (_number ^ _word).wrapping_mul(1099511628211)
-}
-
-/// `mixed` with the identity number of each type in order, then their count.
-fn mixed_all(_number: u64, types: []Expression) -> u64 {
-  mut result := _number
-  for item in types {
-    result = mixed(result, identity_number(item))
-  }
-  mixed(result, u64(types.len()))
 }
 
 /// Whether two types are the same type, within one build: `type_identity` agrees (`same_type_is_identity`).
@@ -94,23 +68,22 @@ pub fn same_type(first, second: Expression) -> Bool {
   match (first.form, second.form) {
     (Refinement { base, .. }, _) => same_type(first: base, second),
     (_, Refinement { base, .. }) => same_type(first, second: base),
-    (Global { key: first_key }, Global { key: second_key }) => first_key
-      == second_key,
+    (Global { key: first_key }, Global { key: second_key }) => first_key == second_key,
     (TypeApplication { generic: first_generic, arguments: first_arguments }, TypeApplication { generic: second_generic, arguments: second_arguments }) => same_type(
-      first: first_generic,
+      first:  first_generic,
       second: second_generic,
     )
       && same_types(first: first_arguments, second: second_arguments),
     (TupleType { elements: first_elements }, TupleType { elements: second_elements }) => same_types(
-      first: first_elements,
+      first:  first_elements,
       second: second_elements,
     ),
     (SumType { members: first_members }, SumType { members: second_members }) => same_types(
-      first: first_members,
+      first:  first_members,
       second: second_members,
     ),
     (FunctionType { parameters: first_parameters, result: first_result }, FunctionType { parameters: second_parameters, result: second_result }) => same_types(
-      first: [parameter.type_ for parameter in first_parameters],
+      first:  [parameter.type_ for parameter in first_parameters],
       second: [parameter.type_ for parameter in second_parameters],
     )
       && same_type(first: first_result, second: second_result),

@@ -3,7 +3,8 @@
 use std.io.Console
 
 fn squares(count: Int) -> Int {
-  arena (count) size kibibytes(64) {
+  mut scratch := arena(size: kibibytes(64))
+  result := scratch (count) {
     mut made: []Int = []
     mut at := 0
     while at < count {
@@ -12,6 +13,8 @@ fn squares(count: Int) -> Int {
     }
     made.len().to_int()
   }
+  mut scratch.close()
+  result
 }
 
 fn main(cap console: Console) {

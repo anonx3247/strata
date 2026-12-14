@@ -15,7 +15,7 @@ use runtime.{
   runtime_channel_new,
   runtime_channel_send,
   runtime_channel_receive,
-  runtime_arena_copy,
+  runtime_heap_copy,
   copy_routine_of,
   runtime_atomic_load,
   runtime_atomic_store,
@@ -155,8 +155,8 @@ fn cell_made(value: s64) -> s64 where it != 0 {
   _ := runtime_store(address: block, offset: CELL_VALUE, value)
   _ := runtime_store(
     address: block - 8,
-    offset: 0,
-    value: runtime_load(address: block - 8, offset: 0) & 4294967295 | CELL_COUNT,
+    offset:  0,
+    value:   runtime_load(address: block - 8, offset: 0) & 4294967295 | CELL_COUNT,
   )
   block
 }
@@ -170,16 +170,14 @@ pub fn atomic[T: AtomicWord](_value: T) -> Atomic[T] {
 impl[T: AtomicWord] Atomic[T] {
   /// The value now.
   pub fn load(self) -> T {
-    value_of(
-      runtime_atomic_load(address: word_of(self.cell), offset: CELL_VALUE),
-    )
+    value_of(runtime_atomic_load(address: word_of(self.cell), offset: CELL_VALUE))
   }
   /// Makes `_value` the value.
   pub fn store(self, _value: T) {
     _ := runtime_atomic_store(
       address: word_of(self.cell),
-      offset: CELL_VALUE,
-      value: word_of(_value),
+      offset:  CELL_VALUE,
+      value:   word_of(_value),
     )
   }
   /// Makes `_value` the value, and gives the value it replaced.
@@ -187,8 +185,8 @@ impl[T: AtomicWord] Atomic[T] {
     value_of(
       runtime_atomic_exchange(
         address: word_of(self.cell),
-        offset: CELL_VALUE,
-        value: word_of(_value),
+        offset:  CELL_VALUE,
+        value:   word_of(_value),
       ),
     )
   }
@@ -196,9 +194,9 @@ impl[T: AtomicWord] Atomic[T] {
   pub fn compare_swap(self, expected, replacement: T) -> Bool {
     before := word_of(expected)
     runtime_atomic_compare_exchange(
-      address: word_of(self.cell),
-      offset: CELL_VALUE,
-      expected: before,
+      address:     word_of(self.cell),
+      offset:      CELL_VALUE,
+      expected:    before,
       replacement: word_of(replacement),
     )
       == before
@@ -220,25 +218,19 @@ impl[T: AtomicWord + MachineInteger] Atomic[T] {
   pub fn add(self, _amount: T) -> T {
     address := word_of(self.cell)
     if T.width() == 64 {
-      return value_of(
-        runtime_atomic_add(
-          address,
-          offset: CELL_VALUE,
-          amount: word_of(_amount),
-        ),
-      )
+      return value_of(runtime_atomic_add(address, offset: CELL_VALUE, amount: word_of(_amount)))
     }
     mut before := runtime_atomic_load(address, offset: CELL_VALUE)
     loop {
       sum := wrapped_word(
-        word: before.wrapping_add(word_of(_amount)),
-        width: int_word(T.width()),
+        word:   before.wrapping_add(word_of(_amount)),
+        width:  int_word(T.width()),
         signed: T.is_signed(),
       )
       found := runtime_atomic_compare_exchange(
         address,
-        offset: CELL_VALUE,
-        expected: before,
+        offset:      CELL_VALUE,
+        expected:    before,
         replacement: sum,
       )
       if found == before {
@@ -266,9 +258,7 @@ law swap_gives_before[T: AtomicWord + Eq](start, given: T)
   }
 
 /// A `compare_swap` writes exactly when it finds the value it expects.
-law compare_swap_writes_when_expected[T: AtomicWord + Eq](
-  start, expected, replacement: T,
-)
+law compare_swap_writes_when_expected[T: AtomicWord + Eq](start, expected, replacement: T)
   holds {
     held := atomic(start)
     written := held.compare_swap(expected, replacement)
@@ -331,20 +321,20 @@ impl[T] Handle for Atomic[T] {
 /// A value several tasks change, one task at a time (SPEC.md 10.8): a handle to a cell (`MutexToken`). The value lives in a heap of its own, no task's: the task holding the lock allocates there, so a `lock` copies in only what its body captures and copies out only its result. A copy for another task holds the same cell once more.
 pub type Mutex[T] = { cell: MutexToken[T] }
 
-/// A `Mutex`'s cell, held by every copy of the `Mutex` and counted with atomic adds: the lock's state (`MUTEX_LOCKED`, the waiting tasks counted in `MUTEX_WAITER`s, `MUTEX_POISONED`), the holders (`CELL_HOLDERS`), the `Mutex`'s heap as three words `strata_arena_copy` reads as a heap to copy into directly (pages, unused, `MUTEX_COPY`), the value in a buffer of one element in that heap, the waking channel's one sender (in that heap, no task's end), three words of the same kind for the heap of the task holding the lock, and the waking channel's one receiver (as the sender), and for a `Mutex` of a site whose `Mutex`es share heaps the table of those heaps (`site_heaps`; else 0), whose heap for the locking thread is its heap while it is locked. Its last release lets go of the value and the ends, and ends a heap of its own (`mutex_released`).
+/// A `Mutex`'s cell, held by every copy of the `Mutex` and counted with atomic adds: the lock's state (`MUTEX_LOCKED`, the waiting tasks counted in `MUTEX_WAITER`s, `MUTEX_POISONED`), the holders (`CELL_HOLDERS`), the `Mutex`'s heap as three words `strata_heap_copy` reads as a heap to copy into directly (pages, unused, `MUTEX_COPY`), the value in a buffer of one element in that heap, the waking channel's one sender (in that heap, no task's end), three words of the same kind for the heap of the task holding the lock, and the waking channel's one receiver (as the sender), and for a `Mutex` of a site whose `Mutex`es share heaps the table of those heaps (`site_heaps`; else 0), whose heap for the locking thread is its heap while it is locked. Its last release lets go of the value and the ends, and ends a heap of its own (`mutex_released`).
 pub type MutexToken[T] = {
-  state: s64,
-  holders: s64,
-  heap: s64,
-  heap_unused: s64,
-  heap_mark: s64,
-  value: Buffer[T],
-  sender: s64,
-  locker_heap: s64,
+  state:         s64,
+  holders:       s64,
+  heap:          s64,
+  heap_unused:   s64,
+  heap_mark:     s64,
+  value:         Buffer[T],
+  sender:        s64,
+  locker_heap:   s64,
   locker_unused: s64,
-  locker_mark: s64,
-  receiver: s64,
-  site_heaps: s64,
+  locker_mark:   s64,
+  receiver:      s64,
+  site_heaps:    s64,
 }
 
 /// The word of a `Mutex`'s block its cell is in: a record's fields follow its first word. A `lock` reads it as a word, so a panic in its body leaves no holder of it counted.
@@ -374,7 +364,7 @@ let MUTEX_LOCKER: s64 = 8
 /// The word of a `Mutex`'s cell holding the receiver of its waking channel, which waiting tasks receive on.
 let MUTEX_RECEIVER: s64 = 11
 
-/// The third word of a heap's three in a `Mutex`'s cell: `strata_arena_copy` copies into it directly (the C runtime's `MUTEX_COPY`).
+/// The third word of a heap's three in a `Mutex`'s cell: `strata_heap_copy` copies into it directly (the C runtime's `MUTEX_COPY`).
 let MUTEX_COPY: s64 = -1
 
 /// The times a `lock` tries a held lock again before it waits parked.
@@ -420,12 +410,7 @@ pub fn mutex[T](_value: T) -> Mutex[T] {
 /// A new `Mutex` holding `_value`, copied into its heap: one of its own for `site` 0, else the heap the `Mutex`es of `site` share.
 fn mutex_at[T](_value: T, site: s64 where it >= 0) -> Mutex[T] {
   receiver := end_record_made()
-  sender := runtime_channel_new(
-    capacity: 1,
-    reply: 0,
-    sender: end_record_made(),
-    receiver,
-  )
+  sender := runtime_channel_new(capacity: 1, reply: 0, sender: end_record_made(), receiver)
   block := cell_allocate(words: MUTEX_WORDS)
   mut word: s64 = 0
   while word < MUTEX_WORDS {
@@ -434,8 +419,8 @@ fn mutex_at[T](_value: T, site: s64 where it >= 0) -> Mutex[T] {
   }
   _ := runtime_store(
     address: block - 8,
-    offset: 0,
-    value: runtime_load(address: block - 8, offset: 0) & 4294967295 | CELL_COUNT,
+    offset:  0,
+    value:   runtime_load(address: block - 8, offset: 0) & 4294967295 | CELL_COUNT,
   )
   _ := runtime_store(address: block, offset: CELL_HOLDERS, value: 1)
   heap := if site == 0 {
@@ -447,23 +432,11 @@ fn mutex_at[T](_value: T, site: s64 where it >= 0) -> Mutex[T] {
   }
   _ := runtime_store(address: block, offset: MUTEX_HEAP, value: heap)
   _ := runtime_store(address: block, offset: MUTEX_HEAP + 2, value: MUTEX_COPY)
-  _ := runtime_store(
-    address: block,
-    offset: MUTEX_LOCKER + 2,
-    value: MUTEX_COPY,
-  )
+  _ := runtime_store(address: block, offset: MUTEX_LOCKER + 2, value: MUTEX_COPY)
   before := heap_switched(heap)
   mutex_filled(block, value: _value)
-  _ := runtime_store(
-    address: block,
-    offset: MUTEX_SENDER,
-    value: end_moved(end: sender),
-  )
-  _ := runtime_store(
-    address: block,
-    offset: MUTEX_RECEIVER,
-    value: end_moved(end: receiver),
-  )
+  _ := runtime_store(address: block, offset: MUTEX_SENDER, value: end_moved(end: sender))
+  _ := runtime_store(address: block, offset: MUTEX_RECEIVER, value: end_moved(end: receiver))
   _ := heap_switched(heap: before)
   end_unlinked(end: sender)
   end_unlinked(end: receiver)
@@ -485,16 +458,10 @@ fn mutex_filled[T](block: s64 where it != 0, value: T) {
     value: copied_into(value, place: block.wrapping_add(MUTEX_HEAP * 8)),
   )
   retain(buffer)
-  _ := runtime_store(
-    address: block,
-    offset: MUTEX_VALUE,
-    value: word_of(buffer),
-  )
+  _ := runtime_store(address: block, offset: MUTEX_VALUE, value: word_of(buffer))
 }
 
-extern c fn strata_resource_hold(
-  value, close, record: s64,
-) -> s64 where it == 0 || it == 1
+extern c fn strata_resource_hold(value, close, record: s64) -> s64 where it == 0 || it == 1
 
 /// Has the running task close `value` by the routine `close` when it ends (SPEC.md 9.3), its entry a block of the task's own heap: 1, or 0 when it holds it already.
 pub fn resource_held(value, close: s64) -> s64 {
@@ -510,16 +477,8 @@ pub fn resource_held(value, close: s64) -> s64 {
 fn end_moved(end: s64 where it != 0) -> s64 where it != 0 {
   moved := runtime_allocate(END_WORDS)
   _ := runtime_copy_words(to: moved, from: end, count: END_WORDS)
-  _ := runtime_store(
-    address: moved,
-    offset: END_BEFORE,
-    value: moved + END_BEFORE * 8,
-  )
-  _ := runtime_store(
-    address: moved,
-    offset: END_AFTER,
-    value: moved + END_BEFORE * 8,
-  )
+  _ := runtime_store(address: moved, offset: END_BEFORE, value: moved + END_BEFORE * 8)
+  _ := runtime_store(address: moved, offset: END_AFTER, value: moved + END_BEFORE * 8)
   moved
 }
 
@@ -538,10 +497,10 @@ fn copied_into[V](value: V, place: s64 where it != 0) -> V {
   if copy == 0 {
     return value
   }
-  owned_of(runtime_arena_copy(arena_: place, value: word_of(value), copy))
+  owned_of(runtime_heap_copy(place, value: word_of(value), copy))
 }
 
-/// The third word of a heap's three that `strata_arena_copy` reads as sealing a value for `arc` in place (the C runtime's `ARC_SEAL`).
+/// The third word of a heap's three that `strata_heap_copy` reads as sealing a value for `arc` in place (the C runtime's `ARC_SEAL`).
 let ARC_SEAL: s64 = -2
 
 /// `_value` with every block it reaches counted atomically where it is (SPEC.md 10.5), held once more: what `arc { body }` gives. A block counted so already is not gone into; a frozen one is copied into the running thread's `arc` heap; a heap holding a block counted so gives its pages to an `arc` heap when it ends (`heap_end`).
@@ -554,7 +513,7 @@ pub fn arc_sealed[T](_value: T) -> T {
   _ := runtime_store(address: place, offset: 0, value: arc_heap())
   _ := runtime_store(address: place, offset: 1, value: 0)
   _ := runtime_store(address: place, offset: 2, value: ARC_SEAL)
-  _ := runtime_arena_copy(arena_: place, value: word_of(_value), copy)
+  _ := runtime_heap_copy(place, value: word_of(_value), copy)
   _ := runtime_free(place)
   _value
 }
@@ -565,24 +524,19 @@ impl[T] Mutex[T] {
     handle := word_of(self)
     block := runtime_load(address: handle, offset: MUTEX_CELL_WORD)
     if runtime_atomic_compare_exchange(
-      address: block,
-      offset: MUTEX_STATE,
-      expected: 0,
+      address:     block,
+      offset:      MUTEX_STATE,
+      expected:    0,
       replacement: MUTEX_LOCKED,
     )
       != 0 {
-      mutex_waited(
-        block,
-        receiver: runtime_load(address: block, offset: MUTEX_RECEIVER),
-      )
+      mutex_waited(block, receiver: runtime_load(address: block, offset: MUTEX_RECEIVER))
     }
     table := runtime_load(address: block, offset: MUTEX_SITE_HEAPS)
     if table != 0 {
       return site_locked_run(block, table, body: _body)
     }
-    before := heap_switched(
-      heap: runtime_load(address: block, offset: MUTEX_HEAP),
-    )
+    before := heap_switched(heap: runtime_load(address: block, offset: MUTEX_HEAP))
     _ := runtime_store(address: block, offset: MUTEX_LOCKER, value: before)
     result := locked_run(block, body: _body)
     _ := heap_switched(heap: before)
@@ -592,18 +546,9 @@ impl[T] Mutex[T] {
 }
 
 /// The rest of a `lock` of a `Mutex` of a site's shared heaps (`site_heaps`), once locked: the body runs in the locking thread's heap of the site, and the task's own heap names the `Mutex`'s cell while it does, for the C runtime to poison it if the task ends there.
-fn site_locked_run[T, R](
-  block, table: s64 where it != 0,
-  body: (mut T) -> R,
-) -> R {
-  _ := runtime_store(
-    address: block,
-    offset: MUTEX_HEAP,
-    value: site_heap(table),
-  )
-  before := heap_switched(
-    heap: runtime_load(address: block, offset: MUTEX_HEAP),
-  )
+fn site_locked_run[T, R](block, table: s64 where it != 0, body: (mut T) -> R) -> R {
+  _ := runtime_store(address: block, offset: MUTEX_HEAP, value: site_heap(table))
+  before := heap_switched(heap: runtime_load(address: block, offset: MUTEX_HEAP))
   _ := runtime_store(address: block, offset: MUTEX_LOCKER, value: before)
   family := runtime_load(address: before, offset: HEAP_FAMILY)
   _ := runtime_store(address: family, offset: HEAP_MUTEX_CELL, value: block)
@@ -619,9 +564,9 @@ fn mutex_waited(block, receiver: s64 where it != 0) {
   mut tries: s64 = 0
   while tries < MUTEX_SPINS {
     if runtime_atomic_compare_exchange(
-      address: block,
-      offset: MUTEX_STATE,
-      expected: 0,
+      address:     block,
+      offset:      MUTEX_STATE,
+      expected:    0,
       replacement: MUTEX_LOCKED,
     )
       == 0 {
@@ -629,11 +574,7 @@ fn mutex_waited(block, receiver: s64 where it != 0) {
     }
     tries += 1
   }
-  mut state := runtime_atomic_add(
-    address: block,
-    offset: MUTEX_STATE,
-    amount: MUTEX_WAITER,
-  )
+  mut state := runtime_atomic_add(address: block, offset: MUTEX_STATE, amount: MUTEX_WAITER)
     + MUTEX_WAITER
   loop {
     if state & MUTEX_POISONED != 0 {
@@ -641,9 +582,9 @@ fn mutex_waited(block, receiver: s64 where it != 0) {
     }
     if state & MUTEX_LOCKED == 0 {
       found := runtime_atomic_compare_exchange(
-        address: block,
-        offset: MUTEX_STATE,
-        expected: state,
+        address:     block,
+        offset:      MUTEX_STATE,
+        expected:    state,
         replacement: state - MUTEX_WAITER + MUTEX_LOCKED,
       )
       if found == state {
@@ -654,11 +595,7 @@ fn mutex_waited(block, receiver: s64 where it != 0) {
       if runtime_channel_receive(receiver) != 1 {
         panic("a `Mutex` whose holder panicked while it held it")
       }
-      before := runtime_atomic_add(
-        address: block,
-        offset: MUTEX_STATE,
-        amount: 0 - MUTEX_WOKEN,
-      )
+      before := runtime_atomic_add(address: block, offset: MUTEX_STATE, amount: 0 - MUTEX_WOKEN)
       state = before - MUTEX_WOKEN
     }
   }
@@ -675,8 +612,8 @@ fn mutex_unlocked(block: s64 where it != 0) {
       state - MUTEX_LOCKED
     }
     found := runtime_atomic_compare_exchange(
-      address: block,
-      offset: MUTEX_STATE,
+      address:  block,
+      offset:   MUTEX_STATE,
       expected: state,
       replacement,
     )
@@ -684,8 +621,8 @@ fn mutex_unlocked(block: s64 where it != 0) {
       if waking {
         _ := runtime_channel_send(
           sender: runtime_load(address: block, offset: MUTEX_SENDER),
-          value: 0,
-          copy: 0,
+          value:  0,
+          copy:   0,
         )
       }
       return
@@ -696,13 +633,8 @@ fn mutex_unlocked(block: s64 where it != 0) {
 
 /// Runs a body on a locked `Mutex`'s value, in the `Mutex`'s heap: the body copied in (what it captures), its value copied out into the locking task's heap. Each value it makes in between is let go of before it returns, in that heap.
 fn locked_run[T, R](block: s64 where it != 0, body: (mut T) -> R) -> R {
-  copied_body := copied_into(
-    value: body,
-    place: block.wrapping_add(MUTEX_HEAP * 8),
-  )
-  buffer: Buffer[T] = value_of(
-    runtime_load(address: block, offset: MUTEX_VALUE),
-  )
+  copied_body := copied_into(value: body, place: block.wrapping_add(MUTEX_HEAP * 8))
+  buffer: Buffer[T] = value_of(runtime_load(address: block, offset: MUTEX_VALUE))
   taken: T = packed_load(buffer, index: 0)
   mut current: T = owned_of(word_of(taken))
   result: R = copied_body(mut current)
@@ -714,12 +646,8 @@ fn locked_run[T, R](block: s64 where it != 0, body: (mut T) -> R) -> R {
 pub fn mutex_released[T](block: s64 where it != 0) -> s64 {
   heap := runtime_load(address: block, offset: MUTEX_HEAP)
   value: Buffer[T] = value_of(runtime_load(address: block, offset: MUTEX_VALUE))
-  sender: Sender[s64] = owned_of(
-    runtime_load(address: block, offset: MUTEX_SENDER),
-  )
-  receiver: Receiver[s64] = value_of(
-    runtime_load(address: block, offset: MUTEX_RECEIVER),
-  )
+  sender: Sender[s64] = owned_of(runtime_load(address: block, offset: MUTEX_SENDER))
+  receiver: Receiver[s64] = value_of(runtime_load(address: block, offset: MUTEX_RECEIVER))
   _ := runtime_store(address: block, offset: MUTEX_VALUE, value: 0)
   _ := runtime_store(address: block, offset: MUTEX_SENDER, value: 0)
   _ := runtime_store(address: block, offset: MUTEX_RECEIVER, value: 0)
@@ -836,13 +764,12 @@ law weak_reaches_its_ref[T](held: Ref[T])
 law blocks_one_counter(run: Run, counted: Block, at, later: Time)
   requires !is_cell(run, block: counted)
   holds if mutex_of(run, block: counted) == 0 {
-    counting_thread(run, block: counted, at)
-      == counting_thread(run, block: counted, at: later)
+    counting_thread(run, block: counted, at) == counting_thread(run, block: counted, at: later)
   } else {
     holds_lock(
       run,
       thread: counting_thread(run, block: counted, at),
-      lock: MutexLock(mutex_of(run, block: counted)),
+      lock:   MutexLock(mutex_of(run, block: counted)),
       at,
     )
   }
@@ -864,8 +791,7 @@ law arenas_closed(run: Run, region: ArenaId, outside, within: Block, at: Time)
 
 /// An arena's body writes nothing outside it.
 law arena_sealed(run: Run, region: ArenaId, outside: Block, at: Time)
-  requires arena_running(run, arena_: region, at)
-    && !inside(run, block: outside, arena_: region)
+  requires arena_running(run, arena_: region, at) && !inside(run, block: outside, arena_: region)
   holds !written_by(run, block: outside, arena_: region, at)
 
 /// No block made in an arena is ever counted.
@@ -875,8 +801,7 @@ law arena_counts_nothing(run: Run, region: ArenaId, made: Block, at: Time)
 
 /// Frozen blocks reach only frozen and static blocks.
 law frozen_closed(run: Run, shared, target: Block, at: Time)
-  requires is_frozen(run, block: shared)
-    && points_to(run, from: shared, to: target, at)
+  requires is_frozen(run, block: shared) && points_to(run, from: shared, to: target, at)
   holds is_frozen(run, block: target) || is_static(run, block: target)
 
 /// SPEC.md 10.8 `weak_never_keeps`: a `Weak` never keeps a value alive: its link reads 0 once the `Ref`'s block is freed.
@@ -911,7 +836,7 @@ law freezing_keeps_values[T: Eq](value: T, run: Run, original: Block, at: Time)
       }
     }
 
-/// The counts an arena's inputs had before it began (SPEC.md 10.3), in a block of the arena's own: how many words are used, the room, and the buffer of pairs (a block, its count).
+/// The counts an arena's inputs had before its block began (SPEC.md 10.3), in a block given back by `arena_inputs_restore`: how many words are used, the room, and the buffer of pairs (a block, its count).
 pub fn arena_inputs_start() -> s64 {
   saved := runtime_allocate(3)
   _ := runtime_store(address: saved, offset: 0, value: 0)
@@ -926,7 +851,11 @@ pub fn arena_input_block(value: s64, saved: s64 where it != 0) -> s64 {
     return 0
   }
   header := runtime_load(address: value - 8, offset: 0)
-  if header >> 32 <= 0 {
+  // a block of an outer arena, or one it placed, is held twice until the block ends, so `held_once_word` leaves it unchanged
+  never_counted_own := header >> 32 == -1
+    && header & HELD_TWICE_MARK == 0
+    && (header & PLACED_MARK != 0 || header >> 16 & 255 != 0)
+  if header >> 32 <= 0 && !never_counted_own {
     return 0
   }
   used := runtime_load(address: saved, offset: 0)
@@ -935,6 +864,7 @@ pub fn arena_input_block(value: s64, saved: s64 where it != 0) -> s64 {
   if used + 2 > room >= 0 && room <= 1000000000000 {
     larger := runtime_allocate(room * 2)
     _ := runtime_copy_words(to: larger, from: buffer, count: used)
+    _ := runtime_free(buffer)
     _ := runtime_store(address: saved, offset: 1, value: room * 2)
     _ := runtime_store(address: saved, offset: 2, value: larger)
     buffer = larger
@@ -944,11 +874,16 @@ pub fn arena_input_block(value: s64, saved: s64 where it != 0) -> s64 {
   _ := runtime_store(address: saved, offset: 0, value: used + 2)
   _ := runtime_store(
     address: value - 8,
-    offset: 0,
-    value: header & 4294967295 | -4294967296,
+    offset:  0,
+    value:   header & 4294967295 | -4294967296 | HELD_TWICE_MARK,
   )
   1
 }
+
+/// The header bits `held_once_word` reads: held twice (24) and placed (25).
+let HELD_TWICE_MARK: s64 = 16777216
+
+let PLACED_MARK: s64 = 33554432
 
 /// Gives each block an arena's inputs reach the count it had before the arena began.
 pub fn arena_inputs_restore(saved: s64 where it != 0) -> s64 {
@@ -960,10 +895,12 @@ pub fn arena_inputs_restore(saved: s64 where it != 0) -> s64 {
     block := runtime_load(address: buffer, offset: at)
     _ := runtime_store(
       address: block - 8,
-      offset: 0,
-      value: runtime_load(address: buffer, offset: at + 1),
+      offset:  0,
+      value:   runtime_load(address: buffer, offset: at + 1),
     )
     at += 2
   }
+  _ := runtime_free(buffer)
+  _ := runtime_free(saved)
   0
 }

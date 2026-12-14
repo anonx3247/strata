@@ -1,0 +1,42 @@
+//! Lane obligations proven on the lanes on (SPEC.md 12.13): sums that fit, a division by a divisor no lane on holds as 0, and one that may overflow, left checked.
+
+use core.simd.{Vector, splat, select_}
+
+/// The mean of two arrays, element by element, rounding toward 0: each half fits, so their sum does.
+fn means(mut tops: [..]s32, bottoms: [..]s32)
+  requires tops.len() == bottoms.len() {
+  n := tops.len()
+  for c in tops.chunks()
+    invariant tops.len() == n == bottoms.len() {
+    halves: Vector[s32] = splat(2)
+    tops[c] = tops[c] / halves + bottoms[c] / halves
+    ()
+  }
+}
+
+/// Each element divided by itself where it is not 0, else by 1.
+fn ones(mut values: [..]s32) {
+  n := values.len()
+  for c in values.chunks()
+    invariant values.len() == n {
+    zero: Vector[s32] = splat(0)
+    one: Vector[s32] = splat(1)
+    read := values[c]
+    divisor := select_(mask: read.equal(zero), then: one, otherwise: read)
+    values[c] = read / divisor
+    ()
+  }
+}
+
+/// Each element doubled: a lane may overflow, so the check stays.
+fn doubled(mut values: [..]s32) {
+  n := values.len()
+  for c in values.chunks()
+    invariant values.len() == n {
+    values[c] = values[c] + values[c]
+    ()
+  }
+}
+
+/// Nothing to run: the proofs are the sample.
+fn main() {}

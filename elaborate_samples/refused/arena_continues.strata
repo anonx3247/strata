@@ -1,9 +1,12 @@
 // expect: `continue` can't leave an arena
 fn f(rows: List[Int]) -> Int {
   for row in rows {
-    arena {
+    mut scratch := arena()
+    result := scratch {
       continue
     }
+    mut scratch.close()
+    result
   }
   0
 }

@@ -1,0 +1,43 @@
+//! Chunk bounds proven (SPEC.md 12.13): `xs[c]` and `xs[c] = v` inside a `for` over chunks, over a given `Chunks`, and at a chunk made by `chunk`.
+
+use core.simd.{Vector, Chunks, chunk, chunks}
+
+/// Doubles each element.
+fn doubled(mut xs: [..]u32) {
+  n := xs.len()
+  for c in xs.chunks()
+    invariant xs.len() == n {
+    v := xs[c]
+    xs[c] = v.wrapping_add(v)
+    ()
+  }
+}
+
+/// Adds `ys` into `xs`.
+fn added(mut xs: [..]u32, ys: [..]u32)
+  requires xs.len() == ys.len() {
+  for c in xs.chunks()
+    invariant xs.len() == ys.len() {
+    xs[c] = xs[c].wrapping_add(ys[c])
+    ()
+  }
+}
+
+/// The chunk of 4 from 8 reads inside an array of 12.
+fn fixed(xs: ([..]u32) where it.len() == 12) -> Vector[u32] {
+  xs[chunk(start: 8, count: 4)]
+}
+
+/// Doubles each element, over chunks made apart.
+fn doubled_apart(mut xs: [..]u32) {
+  n := xs.len()
+  cs: Chunks[u32] = chunks(length: n)
+  for c in cs
+    invariant xs.len() == n {
+    xs[c] = xs[c].wrapping_add(xs[c])
+    ()
+  }
+}
+
+/// Nothing to run: the proofs are the sample.
+fn main() {}

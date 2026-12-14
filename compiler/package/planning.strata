@@ -19,30 +19,16 @@ use syntax.lex.line_column
 use print.print_module_beside
 use print.settings.{default_settings, module_scope}
 use storage.store.PackageFiles
-use package.loading.{
-  folder_among,
-  written_module,
-  elaborate_among,
-  settled_package,
-  located,
-}
+use package.loading.{folder_among, written_module, elaborate_among, settled_package, located}
 
 /// A change to one module: the text given for it, and the definitions and
 /// imports to remove (`NAME`, or `use a.b`).
-pub type Change = {
-  pub module: ModulePath,
-  pub text: String,
-  pub removals: []String,
-}
+pub type Change = { pub module: ModulePath, pub text: String, pub removals: []String }
 
 /// What an edit would write: each changed module as elaborated, the
 /// canonical text of each, and the places whose ids are gone, each as
 /// `module: place`.
-pub type Planned = {
-  pub modules: []PackageModule,
-  pub texts: []Printed,
-  pub removed: []String,
-}
+pub type Planned = { pub modules: []PackageModule, pub texts: []Printed, pub removed: []String }
 
 /// A module's canonical text (SPEC.md 2.10).
 pub type Printed = { pub module: ModulePath, pub text: String }
@@ -50,10 +36,10 @@ pub type Printed = { pub module: ModulePath, pub text: String }
 /// A module being changed: its file, where its text as it is now ends in
 /// the text read (the text given comes after), and both texts.
 type Draft = {
-  path: ModulePath,
-  file: String,
-  before: String,
-  given: String,
+  path:    ModulePath,
+  file:    String,
+  before:  String,
+  given:   String,
   written: WrittenModule,
 }
 
@@ -229,19 +215,12 @@ fn merged(
 
 /// A problem at its place: in the text given for a changed module
 /// (`<input>`), in that module as it was, or in another module's text.
-fn placed_problem(
-  drafts: []Draft,
-  sources: []SourceModule,
-  problem: Problem,
-) -> Report {
+fn placed_problem(drafts: []Draft, sources: []SourceModule, problem: Problem) -> Report {
   for draft in drafts {
     if draft.path == problem.module {
       start := draft.before.byte_len() + 1
       if problem.position >= start {
-        place := line_column(
-          text: draft.given,
-          position: problem.position - start,
-        )
+        place := line_column(text: draft.given, position: problem.position - start)
         return Located {
           file: "<input>",
           line: place.line,
@@ -263,10 +242,10 @@ fn placed_problem(
   for source in sources {
     if source.path == problem.module {
       return located(
-        module: source,
+        module:   source,
         position: problem.position,
-        message: problem.message,
-        kind: problem.kind,
+        message:  problem.message,
+        kind:     problem.kind,
       )
     }
   }
@@ -291,21 +270,10 @@ type Narrow = { planned: Planned, changed: []PackageModule, whole: []Package }
 /// A plan with the canonical text of each module it changed.
 fn printed(_plan: Narrow) -> Planned {
   mut texts: []Printed = []
-  first := _plan.changed.get(0) or {
-    return Planned { ..._plan.planned, texts }
-  }
-  site := module_scope(
-    module: first,
-    program: _plan.whole,
-    settings: default_settings(),
-  )
+  first := _plan.changed.get(0) or { return Planned { ..._plan.planned, texts } }
+  site := module_scope(module: first, program: _plan.whole, settings: default_settings())
   for member in _plan.changed {
-    mut texts.push(
-      Printed {
-        module: member.path,
-        text: print_module_beside(site, module: member),
-      },
-    )
+    mut texts.push(Printed { module: member.path, text: print_module_beside(site, module: member) })
   }
   Planned { ..._plan.planned, texts }
 }
@@ -342,10 +310,7 @@ fn plan_with(
     }
     padded := " ".repeat(before.byte_len().to_int()) + "\n" + change.text
     given := written_module(padded) except found {
-      place := line_column(
-        text: change.text,
-        position: found.position - before.byte_len() - 1,
-      )
+      place := line_column(text: change.text, position: found.position - before.byte_len() - 1)
       return Err(
         [
           Located {
@@ -358,22 +323,14 @@ fn plan_with(
       )
     }
     written := merged(
-      earlier: held,
+      earlier:      held,
       earlier_text: before,
       given,
       given_text: padded,
-      removals: change.removals,
-    ) except problem {
-      return Err([Unplaced { message: f"{dotted(change.module)}: {problem}" }])
-    }
+      removals:   change.removals,
+    ) except problem { return Err([Unplaced { message: f"{dotted(change.module)}: {problem}" }]) }
     mut drafts.push(
-      Draft {
-        path: change.module,
-        file: file_name,
-        before,
-        given: change.text,
-        written,
-      },
+      Draft { path: change.module, file: file_name, before, given: change.text, written },
     )
   }
   mut modules: []WrittenPackageModule = []
@@ -400,15 +357,7 @@ fn plan_with(
   for source in files.texts {
     if !is_changed(changes, path: source.path) {
       written := written_module(source.text) except found {
-        return Err(
-          [
-            located(
-              module: source,
-              position: found.position,
-              message: found.message,
-            ),
-          ],
-        )
+        return Err([located(module: source, position: found.position, message: found.message)])
       }
       mut modules.push(
         WrittenPackageModule {
@@ -423,7 +372,7 @@ fn plan_with(
   }
   elaborated := elaborate_among(
     written: WrittenPackage { name: files.name, modules },
-    stored: [],
+    stored:  [],
     dependencies,
   ) except problems {
     mut messages: []Report = []
@@ -432,14 +381,8 @@ fn plan_with(
     }
     return messages
   }
-  settled := settled_package(
-    fresh: elaborated,
-    around: dependencies,
-    stored: earlier,
-    seed,
-  )
-  whole := dependencies
-    + [Package { name: files.name, modules: settled.modules }]
+  settled := settled_package(fresh: elaborated, around: dependencies, stored: earlier, seed)
+  whole := dependencies + [Package { name: files.name, modules: settled.modules }]
   mut removed: []String = []
   for gone in settled.removed {
     mut removed.push(dotted(gone.module) + ": " + gone.place)
@@ -450,9 +393,5 @@ fn plan_with(
       mut changed.push(member)
     }
   }
-  Narrow {
-    planned: Planned { modules: changed, texts: [], removed },
-    changed,
-    whole,
-  }
+  Narrow { planned: Planned { modules: changed, texts: [], removed }, changed, whole }
 }

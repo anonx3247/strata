@@ -37,9 +37,9 @@ pub type Outcome =
 
 /// A routine being run: the word of each value defined so far, the address of the block of its slots, and the block and instruction it is at.
 pub type Activation = {
-  pub values: Dict[Int, usize],
-  pub slots: Int,
-  pub block: usize,
+  pub values:      Dict[Int, usize],
+  pub slots:       Int,
+  pub block:       usize,
   pub instruction: Int,
 }
 
@@ -77,12 +77,7 @@ pub fn run_call(
 }
 
 /// A program's entry run from an empty memory, for at most `steps` instructions.
-pub fn run(
-  program: Program,
-  world: World,
-  counts: Counts,
-  steps: Int where it >= 0,
-) -> Outcome {
+pub fn run(program: Program, world: World, counts: Counts, steps: Int where it >= 0) -> Outcome {
   ?run
 }
 
@@ -92,23 +87,15 @@ pub fn agree(first, second: Outcome) -> Bool {
 }
 
 /// A run that follows the counts never reads or writes a freed block (SPEC.md 10.8, `no_dangling`, for a counted program).
-law counted_never_stuck_on_freed(
-  program: CountedProgram,
-  world: World,
-  steps: Int where it >= 0,
-)
+law counted_never_stuck_on_freed(program: CountedProgram, world: World, steps: Int where it >= 0)
   requires !(run(program, world, counts: Ignored, steps) is Stuck)
   holds !(run(program, world, counts: Followed, steps) is Stuck)
   by ?proof_of_counted_never_stuck_on_freed
 
 /// Counts change no result (SPEC.md 10.8, `memory_invisible`, for a counted program): the run that follows them and the run that ignores them agree.
-law counts_are_invisible(
-  program: CountedProgram,
-  world: World,
-  steps: Int where it >= 0,
-)
+law counts_are_invisible(program: CountedProgram, world: World, steps: Int where it >= 0)
   holds agree(
-    first: run(program, world, counts: Followed, steps),
+    first:  run(program, world, counts: Followed, steps),
     second: run(program, world, counts: Ignored, steps),
   )
   by ?proof_of_counts_are_invisible

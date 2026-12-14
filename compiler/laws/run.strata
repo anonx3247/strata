@@ -38,12 +38,7 @@ pub fn has_type(value: Value, declared: Expression) -> Bool {
 }
 
 /// SPEC.md 6.12 `values_have_their_types`: a value has its node's type.
-law values_have_their_types(
-  run: Run,
-  definition: Definition,
-  node: usize,
-  declared: Expression,
-)
+law values_have_their_types(run: Run, definition: Definition, node: usize, declared: Expression)
   requires evaluates(run, definition, node)
     && match nodes(definition).get(node) {
       Some(found) => stored_type(found) == Some(declared),
@@ -68,10 +63,9 @@ pub fn value_of(run: Run, definition: Definition, binder, at: usize) -> Value {
 
 /// SPEC.md 6.12 `narrowing_holds`: a narrowed variable holds a value of the narrowed type where the narrowing holds.
 law narrowing_holds(run: Run, definition: Definition, binder, at: usize)
-  requires narrowed(definition, binder, at)
-    && evaluates(run, definition, node: at)
+  requires narrowed(definition, binder, at) && evaluates(run, definition, node: at)
   holds has_type(
-    value: value_of(run, definition, binder, at),
+    value:    value_of(run, definition, binder, at),
     declared: narrowed_type(definition, binder, at),
   )
 
@@ -81,14 +75,9 @@ pub fn call(packages: []Package, function: Id, arguments: []Value) -> Value {
 }
 
 /// SPEC.md 7.8 `pure_is_deterministic`: equal arguments give equal results to a function shown as pure.
-law pure_is_deterministic(
-  packages: []Package,
-  function: Id,
-  first, second: []Value,
-)
+law pure_is_deterministic(packages: []Package, function: Id, first, second: []Value)
   requires pure_functions(packages).contains(function) && first == second
-  holds call(packages, function, arguments: first)
-    == call(packages, function, arguments: second)
+  holds call(packages, function, arguments: first) == call(packages, function, arguments: second)
 
 /// Whether the variable bound at a node is `mut`.
 pub fn is_mutable(definition: Definition, binder: Int) -> Bool {
@@ -96,22 +85,12 @@ pub fn is_mutable(definition: Definition, binder: Int) -> Bool {
 }
 
 /// The value the variable bound at `binder` holds at a moment of a run.
-pub fn value_when(
-  run: Run,
-  definition: Definition,
-  binder: Int,
-  when: Moment,
-) -> Value {
+pub fn value_when(run: Run, definition: Definition, binder: Int, when: Moment) -> Value {
   ?value_when
 }
 
 /// SPEC.md 7.8 `values_never_change`: a value bound once never changes.
-law values_never_change(
-  run: Run,
-  definition: Definition,
-  binder: Int,
-  at, later: Moment,
-)
+law values_never_change(run: Run, definition: Definition, binder: Int, at, later: Moment)
   requires at.at <= later.at && !is_mutable(definition, binder)
   holds value_when(run, definition, binder, when: at)
     == value_when(run, definition, binder, when: later)
@@ -133,43 +112,28 @@ pub fn panics_at(run: Run, definition: Definition, node: usize) -> Bool {
 
 /// SPEC.md 7.8 `floats_stay_finite`: a float operation gives a finite value or panics.
 law floats_stay_finite(run: Run, definition: Definition, node: usize)
-  requires is_float_operation(definition, node)
-    && evaluates(run, definition, node)
-  holds is_finite(value_at(run, definition, node))
-    || panics_at(run, definition, node)
+  requires is_float_operation(definition, node) && evaluates(run, definition, node)
+  holds is_finite(value_at(run, definition, node)) || panics_at(run, definition, node)
 
 /// Whether the argument at a place of the call at a node is given to a `mut` parameter.
-pub fn is_mutable_argument(
-  definition: Definition,
-  call, argument: usize,
-) -> Bool {
+pub fn is_mutable_argument(definition: Definition, call, argument: usize) -> Bool {
   ?is_mutable_argument
 }
 
 /// What the place a `mut` argument names holds once the call has returned.
-pub fn after_call(
-  run: Run,
-  definition: Definition,
-  call, argument: usize,
-) -> Value {
+pub fn after_call(run: Run, definition: Definition, call, argument: usize) -> Value {
   ?after_call
 }
 
 /// What the callee's parameter held when the call returned.
-pub fn at_return(
-  run: Run,
-  definition: Definition,
-  call, argument: usize,
-) -> Value {
+pub fn at_return(run: Run, definition: Definition, call, argument: usize) -> Value {
   ?at_return
 }
 
 /// SPEC.md 7.8 `in_place`: a `mut` argument holds what the callee left in it.
 law in_place(run: Run, definition: Definition, call, argument: usize)
-  requires is_mutable_argument(definition, call, argument)
-    && evaluates(run, definition, node: call)
-  holds after_call(run, definition, call, argument)
-    == at_return(run, definition, call, argument)
+  requires is_mutable_argument(definition, call, argument) && evaluates(run, definition, node: call)
+  holds after_call(run, definition, call, argument) == at_return(run, definition, call, argument)
 
 /// Whether a run reaches the node of a kept verdict's obligation.
 pub fn reaches(run: Run, entry: CachedVerdict) -> Bool {
@@ -202,13 +166,8 @@ law proven_is_true(packages: []Package, entry: CachedVerdict, input: Input)
   holds condition_holds(run: run_on(packages, input), entry)
 
 /// The prover is sound under termination: a verdict `proven if it ends` means the obligation holds for every input its function ends on.
-law proven_if_it_ends_is_true(
-  packages: []Package,
-  entry: CachedVerdict,
-  input: Input,
-)
-  requires entry.kind == CachedProvenIfItEnds
-    && ends(run: run_on(packages, input), entry)
+law proven_if_it_ends_is_true(packages: []Package, entry: CachedVerdict, input: Input)
+  requires entry.kind == CachedProvenIfItEnds && ends(run: run_on(packages, input), entry)
   holds condition_holds(run: run_on(packages, input), entry)
 
 /// What a run of the compiled program, with its counted memory, gives for an input.

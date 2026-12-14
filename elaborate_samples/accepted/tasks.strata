@@ -114,9 +114,11 @@ fn in_arena(requests: List[List[Int]]) -> Int {
   mut served := 0
   for request in requests {
     if request.len() > 0 {
-      served += arena (request) {
+      mut scratch := arena()
+      served += scratch (request) {
         sum(request)
       }
+      mut scratch.close()
     }
   }
   served

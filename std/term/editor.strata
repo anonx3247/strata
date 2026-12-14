@@ -25,20 +25,16 @@ use term.keys.{
 pub type Completion = { pub text: String, pub description: String }
 
 /// The completion menu shown under the buffer: its choices, the one selected, and where the word it replaces starts.
-pub type Menu = {
-  pub items: []Completion,
-  pub selected: usize,
-  pub word_start: usize,
-}
+pub type Menu = { pub items: []Completion, pub selected: usize, pub word_start: usize }
 
 /// What a line editor holds. `cursor` is an index into `characters`, each one code point; `history_at` is `history.len()` while the buffer is not one of the history's, and `draft` the buffer put aside to walk the history.
 pub type Editor = {
   pub characters: []String,
-  pub cursor: usize,
-  pub history: []String,
+  pub cursor:     usize,
+  pub history:    []String,
   pub history_at: usize,
-  pub draft: []String,
-  pub menu: Menu?,
+  pub draft:      []String,
+  pub menu:       Menu?,
 }
 
 /// What the program reading lines does after a key.
@@ -105,10 +101,7 @@ pub fn inserted(editor: Editor, text: String) -> Editor {
     ...editor,
     characters: editor.characters.slice(from: 0, to: editor.cursor)
       + added
-      + editor.characters.slice(
-        from: editor.cursor,
-        to: editor.characters.len(),
-      ),
+      + editor.characters.slice(from: editor.cursor, to: editor.characters.len()),
     cursor: editor.cursor + added.len(),
     menu: None,
   }
@@ -123,10 +116,7 @@ pub fn backspaced(_editor: Editor) -> Editor {
   Editor {
     ...editor,
     characters: editor.characters.slice(from: 0, to: editor.cursor - 1)
-      + editor.characters.slice(
-        from: editor.cursor,
-        to: editor.characters.len(),
-      ),
+      + editor.characters.slice(from: editor.cursor, to: editor.characters.len()),
     cursor: editor.cursor - 1,
     menu: None,
   }
@@ -141,10 +131,7 @@ pub fn deleted(_editor: Editor) -> Editor {
   Editor {
     ...editor,
     characters: editor.characters.slice(from: 0, to: editor.cursor)
-      + editor.characters.slice(
-        from: editor.cursor + 1,
-        to: editor.characters.len(),
-      ),
+      + editor.characters.slice(from: editor.cursor + 1, to: editor.characters.len()),
     menu: None,
   }
 }
@@ -187,18 +174,12 @@ pub fn line_end(characters: []String, at: usize) -> usize {
 
 /// The cursor at the start of its line.
 pub fn moved_home(_editor: Editor) -> Editor {
-  Editor {
-    ..._editor,
-    cursor: line_start(characters: _editor.characters, at: _editor.cursor),
-  }
+  Editor { ..._editor, cursor: line_start(characters: _editor.characters, at: _editor.cursor) }
 }
 
 /// The cursor at the end of its line.
 pub fn moved_end(_editor: Editor) -> Editor {
-  Editor {
-    ..._editor,
-    cursor: line_end(characters: _editor.characters, at: _editor.cursor),
-  }
+  Editor { ..._editor, cursor: line_end(characters: _editor.characters, at: _editor.cursor) }
 }
 
 /// The cursor on the line above, at the same column or its end; the history's previous entry on the first line.
@@ -220,8 +201,7 @@ pub fn moved_down(_editor: Editor) -> Editor {
   if end >= editor.characters.len() {
     return history_next(editor)
   }
-  column := editor.cursor -
-    line_start(characters: editor.characters, at: editor.cursor)
+  column := editor.cursor - line_start(characters: editor.characters, at: editor.cursor)
   below_end := line_end(characters: editor.characters, at: end + 1)
   Editor { ...editor, cursor: (end + 1 + column).min(below_end) }
 }
@@ -296,7 +276,7 @@ pub fn word_at_cursor(_editor: Editor) -> String {
   concat(
     _editor.characters.slice(
       from: word_start(_editor),
-      to: _editor.cursor.min(_editor.characters.len()),
+      to:   _editor.cursor.min(_editor.characters.len()),
     ),
   )
 }
@@ -311,10 +291,7 @@ pub fn killed_line_start(_editor: Editor) -> Editor {
   Editor {
     ...editor,
     characters: editor.characters.slice(from: 0, to: start)
-      + editor.characters.slice(
-        from: editor.cursor,
-        to: editor.characters.len(),
-      ),
+      + editor.characters.slice(from: editor.cursor, to: editor.characters.len()),
     cursor: start,
     menu: None,
   }
@@ -351,10 +328,7 @@ pub fn killed_word(_editor: Editor) -> Editor {
   Editor {
     ...editor,
     characters: editor.characters.slice(from: 0, to: start)
-      + editor.characters.slice(
-        from: editor.cursor,
-        to: editor.characters.len(),
-      ),
+      + editor.characters.slice(from: editor.cursor, to: editor.characters.len()),
     cursor: start,
     menu: None,
   }
@@ -384,10 +358,7 @@ pub fn accepted(editor: Editor, menu: Menu) -> Editor {
     ...editor,
     characters: editor.characters.slice(from: 0, to: menu.word_start)
       + added
-      + editor.characters.slice(
-        from: editor.cursor,
-        to: editor.characters.len(),
-      ),
+      + editor.characters.slice(from: editor.cursor, to: editor.characters.len()),
     cursor: menu.word_start + added.len(),
     menu: None,
   }
@@ -431,14 +402,8 @@ pub fn step(editor: Editor, key: Key) -> (Editor, Action) {
 /// A key while the completion menu is open: Tab, arrows move in it, Enter takes the selected choice, Escape closes it, any other key closes it and acts as without it.
 fn menu_step(editor: Editor, menu: Menu, key: Key) -> (Editor, Action) {
   match key {
-    Tab | Right | Down => (
-      Editor { ...editor, menu: menu_moved(menu, forward: true) },
-      Continue,
-    ),
-    BackTab | Left | Up => (
-      Editor { ...editor, menu: menu_moved(menu, forward: false) },
-      Continue,
-    ),
+    Tab | Right | Down => (Editor { ...editor, menu: menu_moved(menu, forward: true) }, Continue),
+    BackTab | Left | Up => (Editor { ...editor, menu: menu_moved(menu, forward: false) }, Continue),
     Enter => (accepted(editor, menu), Continue),
     Escape => (Editor { ...editor, menu: None }, Continue),
     _ => plain_step(editor: Editor { ...editor, menu: None }, key),
@@ -522,12 +487,7 @@ law inserted_at_cursor(editor: Editor, text: String)
   holds text_of(inserted(editor, text))
     == concat(editor.characters.slice(from: 0, to: editor.cursor))
       + concat(characters_of(text))
-      + concat(
-        editor.characters.slice(
-          from: editor.cursor,
-          to: editor.characters.len(),
-        ),
-      )
+      + concat(editor.characters.slice(from: editor.cursor, to: editor.characters.len()))
 
 /// Moving left then right comes back, away from the start.
 law left_then_right(editor: Editor)

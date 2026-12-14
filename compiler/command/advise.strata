@@ -11,25 +11,18 @@ use storage.files.SourceModule
 use package.planning.dotted
 use backend.lower.lower_program
 use backend.mir.count.counted_program
-use backend.mir.advice.{
-  Finding,
-  advice,
-  short_name,
-  happening_text,
-  cause_text,
-  fix_text,
-}
+use backend.mir.advice.{Finding, advice, short_name, happening_text, cause_text, fix_text}
 use print.highlight.highlighted
 use command.edit.json_text
 use command.line.{Options, load, report_problems, mistaken, paint_of, shown}
 
 /// Where a finding's routine is written: its module, its definition, the file and the line of the definition, and the line of the change it names (the definition's line when no line names it).
 pub type Place = {
-  pub module: String,
+  pub module:     String,
   pub definition: String,
-  pub file: String,
-  pub line: usize,
-  pub text: String,
+  pub file:       String,
+  pub line:       usize,
+  pub text:       String,
 }
 
 /// A finding with its place, one for each definition, block and slot: the instances of a generic routine give one.
@@ -51,10 +44,7 @@ pub fn command(
         None
       },
       None => {
-        return mistaken(
-          messages: ["strata advise: `--top` takes a positive number"],
-          cap console,
-        )
+        return mistaken(messages: ["strata advise: `--top` takes a positive number"], cap console)
       },
     },
     None => None,
@@ -86,8 +76,7 @@ pub fn command(
   for finding in advice(program: counted_program(lowered), prefix) {
     if finding.routine.contains(options.filter) {
       place := place_of(texts, finding)
-      key := f"{place.file}:{place.line} {finding.changed_by} "
-        + happening_text(finding.happening)
+      key := f"{place.file}:{place.line} {finding.changed_by} " + happening_text(finding.happening)
       if !seen.contains(key) {
         mut seen.insert(key)
         mut placed.push(Placed { finding, place })
@@ -127,8 +116,7 @@ pub fn finding_lines(placed: Placed, paint: Paint) -> []String {
     f"{finding.cost}  {place.file}:{place.line}  {place.module}.{place.definition}: "
       + happening_text(finding.happening)
       + loop_text(finding.loop_depth),
-    "    why: "
-      + cause_text(cause: finding.cause, changed_by: finding.changed_by),
+    "    why: " + cause_text(cause: finding.cause, changed_by: finding.changed_by),
     "    fix: " + fix_text(finding.fix),
     f"    {place.line}: " + highlighted(place.text.trimmed(), paint),
   ]
@@ -170,9 +158,7 @@ pub fn finding_json(placed: Placed) -> String {
     + ", \"loop_depth\": "
     + f"{finding.loop_depth}"
     + ", \"why\": "
-    + json_text(
-      cause_text(cause: finding.cause, changed_by: finding.changed_by),
-    )
+    + json_text(cause_text(cause: finding.cause, changed_by: finding.changed_by))
     + ", \"fix\": "
     + json_text(fix_text(finding.fix))
     + ", \"code\": "
@@ -196,10 +182,7 @@ pub fn place_of(texts: []SourceModule, finding: Finding) -> Place {
   source := best or {
     return Place {
       module: if after_package.byte_len() > definition.byte_len() {
-        after_package.slice(
-          from: 0,
-          to: after_package.byte_len() - definition.byte_len() - 1,
-        )
+        after_package.slice(from: 0, to: after_package.byte_len() - definition.byte_len() - 1)
       } else {
         after_package
       },
@@ -212,23 +195,14 @@ pub fn place_of(texts: []SourceModule, finding: Finding) -> Place {
   found := line_in(
     text: source.text,
     definition,
-    called: finding.changed_by,
+    called:        finding.changed_by,
     earlier_calls: finding.earlier_calls,
   )
-  Place {
-    module: dotted(source.path),
-    definition,
-    file: source.file,
-    line: found.0,
-    text: found.1,
-  }
+  Place { module: dotted(source.path), definition, file: source.file, line: found.0, text: found.1 }
 }
 
 /// The line, numbered from 1, that declares `definition` (`fn definition`), or the line after it, before the next top-level line, that makes the call of `called` with `earlier_calls` calls of it before (the last such line when there are fewer); (0, "") when no line declares it.
-pub fn line_in(
-  text, definition, called: String,
-  earlier_calls: usize,
-) -> (usize, String) {
+pub fn line_in(text, definition, called: String, earlier_calls: usize) -> (usize, String) {
   mut seen: usize = 0
   mut declared: (usize, String) = (0, "")
   mut number: usize = 0
@@ -254,11 +228,8 @@ pub fn line_in(
   declared
 }
 
-/// Whether a line calls `name`: `name(` with no name byte before it, or for `arena` the start of an arena (`arena {`, `arena (`).
+/// Whether a line calls `name`: `name(` with no name byte before it. An arena's findings are named `arena`: the line that makes it, `arena()`.
 fn calls(line, name: String) -> Bool {
-  if name == "arena" {
-    return starts(line, written: "arena {") || starts(line, written: "arena (")
-  }
   starts(line, written: name + "(")
 }
 
@@ -277,6 +248,5 @@ fn starts(line, written: String) -> Bool {
 
 /// Whether a line declares the function `definition`.
 fn declares(line, definition: String) -> Bool {
-  line.contains("fn " + definition + "(")
-    || line.contains("fn " + definition + "[")
+  line.contains("fn " + definition + "(") || line.contains("fn " + definition + "[")
 }

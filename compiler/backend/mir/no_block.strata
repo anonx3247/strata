@@ -58,7 +58,6 @@ fn foreign_without_block(_name: String) -> Bool {
     || _name == "strata_drop"
     || _name == "strata_drop_closure"
     || _name == "strata_resource_drop"
-    || _name == "strata_held_once"
     || _name == "strata_heap_now"
     || _name == "strata_panic"
     || _name == "strata_fail"
@@ -99,23 +98,13 @@ fn instruction_reach(
     } else if foreign_without_block(function) {
       (None, None)
     } else {
-      (
-        Some(
-          f"calls the foreign function `{function}`, which may make a block",
-        ),
-        None,
-      )
+      (Some(f"calls the foreign function `{function}`, which may make a block"), None)
     },
     CallAddress { .. } => (
-      Some(
-        "calls through an address (a closure or a contract value), which may make a block",
-      ),
+      Some("calls through an address (a closure or a contract value), which may make a block"),
       None,
     ),
-    Unique { .. } => (
-      Some("copies a block held more than once (to change it in place)"),
-      None,
-    ),
+    Unique { .. } => (Some("copies a block held more than once (to change it in place)"), None),
     _ => (None, None),
   }
 }
@@ -157,7 +146,7 @@ pub fn allocating_routines(program: Program) -> Dict[String, Allocation] {
   for routine in program.functions {
     reach := routine_reach(routine, routines)
     for callee in reach.callees {
-      mut listed := callers.get(callee) or []
+      mut listed := mut callers.swap(key: callee, value: []) or []
       mut listed.push(routine.name)
       mut callers.insert(key: callee, value: listed)
     }

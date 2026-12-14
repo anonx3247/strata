@@ -15,18 +15,20 @@ pub fn with_made_types(index: Index) -> Index {
   mut pending: []Expression = []
   for module in index.modules.values() {
     for definition in module.definitions {
-      applications_in(
-        index,
-        node: DefinitionNode(definition),
-        found: mut pending,
-      )
+      applications_in(index, node: DefinitionNode(definition), found: mut pending)
     }
   }
+  made_from(index, applications: pending)
+}
+
+/// The index with the types made by the applications in `pending` and by those in the types they make, each computed once; an application naming a type parameter is skipped.
+pub fn made_from(index: Index, applications: []Expression) -> Index {
   mut made := index
+  mut pending := applications
   while pending.len() > 0 {
     applied := mut pending.pop() or { return made }
     known := identity_of(applied)
-    if made.made.contains(known) {
+    if made.made.contains(known) || !is_closed(type_: applied) {
       continue
     }
     function := match applied.form {
@@ -46,20 +48,12 @@ pub fn with_made_types(index: Index) -> Index {
         match type_ {
           MadeRecord(fields) => {
             for field in fields {
-              applications_in(
-                index: made,
-                node: ExpressionNode(field.type_),
-                found: mut pending,
-              )
+              applications_in(index: made, node: ExpressionNode(field.type_), found: mut pending)
             }
           },
           MadeSum(members) => {
             for member in members {
-              applications_in(
-                index: made,
-                node: ExpressionNode(member),
-                found: mut pending,
-              )
+              applications_in(index: made, node: ExpressionNode(member), found: mut pending)
             }
           },
         }
@@ -90,11 +84,7 @@ fn applications_in(index: Index, node: Node, mut found: []Expression) {
         mut found.push(expression)
       }
       match expression.type_ {
-        Some(declared) => applications_in(
-          index,
-          node: ExpressionNode(declared),
-          mut found,
-        ),
+        Some(declared) => applications_in(index, node: ExpressionNode(declared), mut found),
         None => (),
       }
     },
@@ -105,14 +95,48 @@ fn applications_in(index: Index, node: Node, mut found: []Expression) {
   }
 }
 
+/// Adds to `found` each type function applied under a node, whatever its arguments: in generic code, to be made once the type parameters are known.
+pub fn open_applications_in(index: Index, node: Node, mut found: []Expression) {
+  match node {
+    ExpressionNode(expression) => {
+      if applies_type_function(index, expression) {
+        mut found.push(expression)
+      }
+      match expression.type_ {
+        Some(declared) => open_applications_in(index, node: ExpressionNode(declared), mut found),
+        None => (),
+      }
+    },
+    _ => (),
+  }
+  for child in children(node) {
+    open_applications_in(index, node: child, mut found)
+  }
+}
+
+/// Whether an expression applies a type function to arguments.
+fn applies_type_function(index: Index, expression: Expression) -> Bool {
+  match expression.form {
+    TypeApplication { generic, .. } => match generic.form {
+      Global { key } => match entry_of(index, key) {
+        Some(TypeEntry { definition, .. }) => match definition.form {
+          TypeDefinition { value, .. } => is_type_function_value(value),
+          _ => false,
+        },
+        _ => false,
+      },
+      _ => false,
+    },
+    _ => false,
+  }
+}
+
 /// Whether an expression applies a type function to arguments that name no type parameter, or names one whose parameters are all optional value parameters left out (SPEC.md 6.7).
 fn is_made_application(index: Index, expression: Expression) -> Bool {
   match expression.form {
     Global { key } => match entry_of(index, key) {
       Some(TypeEntry { definition, .. }) => match definition.form {
-        TypeDefinition { value, type_parameters, .. } => is_type_function_value(
-          value,
-        )
+        TypeDefinition { value, type_parameters, .. } => is_type_function_value(value)
           && type_parameters.len() > 0,
         _ => false,
       },

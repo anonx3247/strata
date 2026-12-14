@@ -1,0 +1,71 @@
+//! Functions that change a `mut` parameter, read by the kernel: a call gives its `mut` arguments the values they end the function with.
+
+fn bump(mut _count: Int, amount: Int) {
+  _count += amount
+}
+
+fn bumped_twice(_start: Int) -> Int {
+  mut n := _start
+  bump(mut n, amount: 2)
+  bump(mut n, amount: 3)
+  n
+}
+
+law bumped_twice_adds()
+  holds bumped_twice(4) == 9
+  by simplify
+
+fn raise_to(mut _value: Int, low: Int) -> Bool {
+  if _value >= low {
+    return false
+  }
+  _value = low
+  true
+}
+
+fn raised(_start: Int) -> Int {
+  mut held := _start
+  changed := raise_to(mut held, low: 0)
+  if changed {
+    held + 100
+  } else {
+    held
+  }
+}
+
+law raised_negative()
+  holds raised(-5) == 100
+  by simplify
+
+law raised_positive()
+  holds raised(7) == 7
+  by simplify
+
+fn exchange(mut first, second: Int) {
+  kept := first
+  first = second
+  second = kept
+}
+
+fn exchanged_difference(_a, _b: Int) -> Int {
+  mut first := _a
+  mut second := _b
+  exchange(mut first, mut second)
+  first - second
+}
+
+law exchanged_difference_flips()
+  holds exchanged_difference(1, 5) == 4
+  by simplify
+
+fn bumped_in_loop(_count: Int) -> Int {
+  mut total := 0
+  for i in 0.._count {
+    bump(mut total, amount: i)
+  }
+  total
+}
+
+law bumped_in_loop_four()
+  holds bumped_in_loop(4) == 6
+  by simplify

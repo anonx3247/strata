@@ -9,9 +9,9 @@ pub type LexError = { pub position: usize, pub message: String }
 /// starts and its length in bytes), and whether space, a newline or a
 /// comment comes directly before it.
 pub type Token = {
-  pub kind: TokenKind,
-  pub position: usize,
-  pub length: usize,
+  pub kind:         TokenKind,
+  pub position:     usize,
+  pub length:       usize,
   pub space_before: Bool,
 }
 
@@ -99,7 +99,6 @@ pub type KeywordName =
   | KeywordSelect
   | KeywordRace
   | KeywordSupervised
-  | KeywordArena
   | KeywordFrozen
   | KeywordRequires
   | KeywordEnsures
@@ -225,7 +224,6 @@ pub noalloc fn keyword_text(_word: KeywordName) -> String {
     KeywordSelect => "select",
     KeywordRace => "race",
     KeywordSupervised => "supervised",
-    KeywordArena => "arena",
     KeywordFrozen => "frozen",
     KeywordRequires => "requires",
     KeywordEnsures => "ensures",
@@ -302,14 +300,8 @@ pub noalloc fn punctuation_text(_mark: PunctuationMark) -> String {
 
 /// Whether the bytes of `text` from `start` up to `end` are those of
 /// `expected`.
-pub noalloc fn span_is(
-  text: String,
-  start, end: usize,
-  expected: String,
-) -> Bool {
-  if end < start
-    || end > text.byte_len()
-    || end - start != expected.byte_len() {
+pub noalloc fn span_is(text: String, start, end: usize, expected: String) -> Bool {
+  if end < start || end > text.byte_len() || end - start != expected.byte_len() {
     return false
   }
   mut index: usize = 0
@@ -333,17 +325,8 @@ pub fn token_text(source: String, token: Token) -> String {
 }
 
 /// Whether the text a token spans is `expected`.
-pub noalloc fn token_is(
-  source: String,
-  token: Token,
-  expected: String,
-) -> Bool {
-  span_is(
-    text: source,
-    start: token.position,
-    end: token.position + token.length,
-    expected,
-  )
+pub noalloc fn token_is(source: String, token: Token, expected: String) -> Bool {
+  span_is(text: source, start: token.position, end: token.position + token.length, expected)
 }
 
 /// The byte at a position, or 0 past the end of the text.
@@ -548,9 +531,6 @@ pub fn keyword_of(source: String, start, end: usize) -> KeywordName? {
   if size == 5 && first == 97 {
     if span_is(text: source, start, end, expected: "await") {
       return KeywordAwait
-    }
-    if span_is(text: source, start, end, expected: "arena") {
-      return KeywordArena
     }
     return None
   }

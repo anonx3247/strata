@@ -10,18 +10,18 @@ use stored.evaluate.{made_type, unevaluated_text}
 pub type World = {
   pub modules: []ModulePath,
   /// The build's module numbers (SPEC.md 3.1): the path of a key's module.
-  pub table: Modules,
-  pub module_names: Dict[ModulePath, Dict[String, Entry]],
-  pub types: Dict[Id, TypeInfo],
-  pub members: Dict[Id, MemberInfo],
-  pub functions: Dict[Id, FunctionInfo],
-  pub contracts: Dict[Id, ContractInfo],
-  pub constants: Dict[Id, ConstantInfo],
-  pub impls: []ImplInfo,
-  pub names: Dict[Id, String],
-  pub own_methods: Dict[String, []OwnMethod],
+  pub table:            Modules,
+  pub module_names:     Dict[ModulePath, Dict[String, Entry]],
+  pub types:            Dict[Id, TypeInfo],
+  pub members:          Dict[Id, MemberInfo],
+  pub functions:        Dict[Id, FunctionInfo],
+  pub contracts:        Dict[Id, ContractInfo],
+  pub constants:        Dict[Id, ConstantInfo],
+  pub impls:            []ImplInfo,
+  pub names:            Dict[Id, String],
+  pub own_methods:      Dict[String, []OwnMethod],
   pub contract_methods: Dict[String, []ContractMethodName],
-  pub impls_of: Dict[Id, []usize],
+  pub impls_of:         Dict[Id, []usize],
   /// For each named type looked into: whether its values hold a function, its type arguments left out (`holds_function_within`).
   pub function_holders: Dict[Id, Bool],
   /// For each named type looked into: the named types its values hold, its type arguments left out (`held_keys_within`).
@@ -55,16 +55,16 @@ pub type EntryKind =
   | LawEntry
 
 pub type TypeInfo = {
-  pub key: Id,
-  pub name: String,
-  pub public: Bool,
-  pub generics: usize,
+  pub key:       Id,
+  pub name:      String,
+  pub public:    Bool,
+  pub generics:  usize,
   pub variances: []tree.Variance,
-  pub bounds: [][]Bound,
+  pub bounds:    [][]Bound,
   /// Each parameter's type: core's `Type` for a type parameter, the value's type for a value parameter.
   pub parameter_types: []Type,
-  pub distinct_: Bool,
-  pub shape: TypeShape,
+  pub distinct_:       Bool,
+  pub shape:           TypeShape,
 }
 
 /// What a type parameter's type must be: one that implements a contract with
@@ -72,7 +72,8 @@ pub type TypeInfo = {
 /// members (SPEC.md 6.7).
 pub type Bound =
   | ContractBound { pub contract_: Id, pub arguments: []Type }
-  | RecordBound { pub type_: Type }
+  /// A record with these fields; with `fields`, each field's type implements that contract (`T: Record[MachineScalar]`, SPEC.md 6.6).
+  | RecordBound { pub type_: Type, pub fields: Id? = None }
   /// The kind `Sum` (SPEC.md 6.7): the parameter is a sum type, the whole sum rather than one of its members.
   | SumBound
   /// A sum as a bound: the parameter is one of `members`, never the sum. A written sum's members are read one level deep (`A | (B | C)` has the members `A` and `B | C`), a named sum's are its flattened ones.
@@ -113,10 +114,10 @@ pub type RecordField = { pub id: Id, pub name: String, pub type_: Type }
 /// A function type's parameter: `id` is the id derived from `name`
 /// (`structural_id`).
 pub type FunctionParameter = {
-  pub id: Id,
-  pub name: String,
+  pub id:    Id,
+  pub name:  String,
   pub type_: Type,
-  pub mode: ParameterMode,
+  pub mode:  ParameterMode,
 }
 
 pub type TypeShape =
@@ -132,21 +133,21 @@ pub type TypeShape =
   | FunctionShape { pub value: Expression }
 
 pub type FieldInfo = {
-  pub key: Id,
-  pub name: String,
-  pub public: Bool,
-  pub type_: Type,
+  pub key:         Id,
+  pub name:        String,
+  pub public:      Bool,
+  pub type_:       Type,
   pub has_default: Bool,
 }
 
 /// A type or an atom declared in a sum. Its type arguments are its sum's.
 pub type MemberInfo = {
-  pub key: Id,
-  pub name: String,
-  pub public: Bool,
-  pub sum: Id,
+  pub key:      Id,
+  pub name:     String,
+  pub public:   Bool,
+  pub sum:      Id,
   pub generics: usize,
-  pub payload: Payload,
+  pub payload:  Payload,
 }
 
 pub type Payload =
@@ -156,23 +157,23 @@ pub type Payload =
   | WrapperPayload { pub inner: Type }
 
 pub type FunctionInfo = {
-  pub key: Id,
-  pub name: String,
-  pub public: Bool,
-  pub generics: usize,
-  pub bounds: [][]Bound, // the bounds of each type parameter
+  pub key:        Id,
+  pub name:       String,
+  pub public:     Bool,
+  pub generics:   usize,
+  pub bounds:     [][]Bound, // the bounds of each type parameter
   pub parameters: []ParameterInfo,
-  pub result: Type,
-  pub has_self: Bool,
-  pub has_body: Bool,
-  pub home: FunctionHome,
+  pub result:     Type,
+  pub has_self:   Bool,
+  pub has_body:   Bool,
+  pub home:       FunctionHome,
 }
 
 pub type ParameterInfo = {
-  pub key: Id,
-  pub name: String,
-  pub type_: Type,
-  pub mode: ParameterMode,
+  pub key:         Id,
+  pub name:        String,
+  pub type_:       Type,
+  pub mode:        ParameterMode,
   pub has_default: Bool,
 }
 
@@ -188,15 +189,15 @@ pub type Supercontract = { pub contract_: Id, pub arguments: []Type }
 /// A contract. Its first type parameter is `Self`; `defaults` has one entry for
 /// each type parameter.
 pub type ContractInfo = {
-  pub key: Id,
-  pub name: String,
-  pub public: Bool,
-  pub generics: usize,
-  pub defaults: []Type?,
+  pub key:            Id,
+  pub name:           String,
+  pub public:         Bool,
+  pub generics:       usize,
+  pub defaults:       []Type?,
   pub supercontracts: []Supercontract,
-  pub methods: []MethodName,
-  pub laws: []MethodName,
-  pub models: []ModelInfo, // the ghost state the contract declares
+  pub methods:        []MethodName,
+  pub laws:           []MethodName,
+  pub models:         []ModelInfo, // the ghost state the contract declares
 }
 
 pub type MethodName = { pub name: String, pub key: Id }
@@ -204,23 +205,18 @@ pub type MethodName = { pub name: String, pub key: Id }
 /// A contract's ghost state: `ghost name: T`.
 pub type ModelInfo = { pub name: String, pub key: Id, pub type_: Type }
 
-pub type ConstantInfo = {
-  pub key: Id,
-  pub name: String,
-  pub public: Bool,
-  pub type_: Type,
-}
+pub type ConstantInfo = { pub key: Id, pub name: String, pub public: Bool, pub type_: Type }
 
 /// An impl. `arguments` are the contract's type arguments after `Self`.
 pub type ImplInfo = {
-  pub key: Id,
-  pub module: ModulePath,
-  pub generics: usize,
-  pub bounds: [][]Bound,
+  pub key:       Id,
+  pub module:    ModulePath,
+  pub generics:  usize,
+  pub bounds:    [][]Bound,
   pub contract_: Id?,
   pub arguments: []Type,
-  pub target: Type,
-  pub methods: []MethodName,
+  pub target:    Type,
+  pub methods:   []MethodName,
   /// A `derived impl`: it applies only to the types that derive its contract (SPEC.md 6.6).
   pub for_derives: Bool,
 }
@@ -269,9 +265,7 @@ pub fn holds_function_within(world: World, declared: Type, seen: []Id) -> Bool {
       member -> holds_function_within(world, declared: member, seen),
     ),
     TypeNamed { key, arguments } => {
-      if arguments.any(
-        argument -> holds_function_within(world, declared: argument, seen),
-      ) {
+      if arguments.any(argument -> holds_function_within(world, declared: argument, seen)) {
         return true
       }
       match world.function_holders.get(key) {
@@ -282,9 +276,7 @@ pub fn holds_function_within(world: World, declared: Type, seen: []Id) -> Bool {
         return false
       }
       inner := seen + [key]
-      named_parts(world, key).any(
-        part -> holds_function_within(world, declared: part, seen: inner),
-      )
+      named_parts(world, key).any(part -> holds_function_within(world, declared: part, seen: inner))
     },
     _ => false,
   }
@@ -315,11 +307,7 @@ pub fn named_parts(world: World, key: Id) -> []Type {
 }
 
 /// Adds to `found` the keys of the named types a type holds: itself, a type argument, a field, an element or a member's contents, as `infer.type_holds` looks for them. `seen` holds the named types already looked into.
-pub fn held_keys_within(
-  world: World,
-  declared: Type,
-  mut found, seen: Set[Id],
-) {
+pub fn held_keys_within(world: World, declared: Type, mut found, seen: Set[Id]) {
   whole := unrefined(world, declared)
   match whole {
     TypeNamed { key, arguments } => {
@@ -366,12 +354,7 @@ pub fn held_keys_within(
       }
       match world.members.get(key) {
         Some(member) => match member.payload {
-          WrapperPayload { inner } => held_keys_within(
-            world,
-            declared: inner,
-            mut found,
-            mut seen,
-          ),
+          WrapperPayload { inner } => held_keys_within(world, declared: inner, mut found, mut seen),
           _ => (),
         },
         None => {
@@ -409,12 +392,7 @@ pub fn record_held_types(mut _world: World, keys: []Id) {
     mut _world.function_holders.insert(key, value: holds_one)
     mut found: Set[Id] = Set {}
     mut seen: Set[Id] = Set {}
-    held_keys_within(
-      world: _world,
-      declared: TypeNamed { key, arguments: [] },
-      mut found,
-      mut seen,
-    )
+    held_keys_within(world: _world, declared: TypeNamed { key, arguments: [] }, mut found, mut seen)
     mut _world.held_keys.insert(key, value: found)
     match _world.types.get(key) {
       Some(info) => match info.shape {
@@ -422,10 +400,7 @@ pub fn record_held_types(mut _world: World, keys: []Id) {
         SumShape { .. } => {
           mut _world.unrefined_types.insert(key)
           if info.generics == 0 {
-            match flattened_members(
-              world: _world,
-              declared: TypeNamed { key, arguments: [] },
-            ) {
+            match flattened_members(world: _world, declared: TypeNamed { key, arguments: [] }) {
               Some(flat) => mut _world.flattened_sums.insert(key, value: flat),
               None => (),
             }
@@ -477,11 +452,7 @@ pub fn named_capability(world: World, capability, key: Id) -> Bool {
   }
   for implementation in world.impls {
     match implementation.contract_ {
-      Some(implemented) => if contract_under_capability(
-        world,
-        capability,
-        key: implemented,
-      ) {
+      Some(implemented) => if contract_under_capability(world, capability, key: implemented) {
         match implementation.target {
           TypeNamed { key: target_key, .. } => if target_key == key {
             return true
@@ -499,10 +470,7 @@ pub fn named_capability(world: World, capability, key: Id) -> Bool {
 pub fn record_capability_types(mut _world: World, capability: Id) {
   mut contracts: Dict[Id, Bool] = Dict {}
   for key in _world.contracts.keys() {
-    mut contracts.insert(
-      key,
-      value: contract_under_capability(world: _world, capability, key),
-    )
+    mut contracts.insert(key, value: contract_under_capability(world: _world, capability, key))
   }
   _world.capability_contracts = contracts
   mut types: Dict[Id, Bool] = Dict {}
@@ -514,9 +482,7 @@ pub fn record_capability_types(mut _world: World, capability: Id) {
   }
   for implementation in _world.impls {
     match (implementation.contract_, implementation.target) {
-      (Some(implemented), TypeNamed { key, .. }) => if contracts.get(
-        implemented,
-      ) or false {
+      (Some(implemented), TypeNamed { key, .. }) => if contracts.get(implemented) or false {
         mut types.insert(key, value: true)
       },
       _ => (),
@@ -533,11 +499,7 @@ pub fn record_capability_types(mut _world: World, capability: Id) {
 /// Whether a type's shape is a handle's, `distinct type H = Ptr` over core's `Ptr` (SPEC.md 11.2): a foreign object's handle is a capability.
 pub fn is_handle_shape(world: World, shape: TypeShape) -> Bool {
   match shape {
-    DistinctShape { underlying: TypeNamed { key, .. } } => module_of(
-      world,
-      key,
-    ).package
-      == "core"
+    DistinctShape { underlying: TypeNamed { key, .. } } => module_of(world, key).package == "core"
       && match world.types.get(key) {
         Some(info) => info.name == "Ptr",
         None => false,
@@ -555,16 +517,14 @@ pub fn index_methods(mut _world: World) {
   for implementation in _world.impls {
     match implementation.contract_ {
       Some(implemented) => {
-        mut known := of_contract.get(implemented) or []
+        mut known := mut of_contract.swap(key: implemented, value: []) or []
         mut known.push(position)
         mut of_contract.insert(key: implemented, value: known)
       },
       None => {
         for method in implementation.methods {
-          mut known := own.get(method.name) or []
-          mut known.push(
-            OwnMethod { implementation: position, method: method.key },
-          )
+          mut known := mut own.swap(key: method.name, value: []) or []
+          mut known.push(OwnMethod { implementation: position, method: method.key })
           mut own.insert(key: method.name, value: known)
         }
       },
@@ -574,10 +534,8 @@ pub fn index_methods(mut _world: World) {
   mut by_name: Dict[String, []ContractMethodName] = Dict {}
   for implemented in _world.contracts.values() {
     for method in implemented.methods {
-      mut known := by_name.get(method.name) or []
-      mut known.push(
-        ContractMethodName { contract_: implemented.key, method: method.key },
-      )
+      mut known := mut by_name.swap(key: method.name, value: []) or []
+      mut known.push(ContractMethodName { contract_: implemented.key, method: method.key })
       mut by_name.insert(key: method.name, value: known)
     }
   }
@@ -607,10 +565,7 @@ fn settle_member_bounds(mut _world: World) {
       Some(info) => {
         mut _world.types.insert(
           key,
-          value: TypeInfo {
-            ...info,
-            bounds: member_bounds(world: _world, bounds: info.bounds),
-          },
+          value: TypeInfo { ...info, bounds: member_bounds(world: _world, bounds: info.bounds) },
         )
       },
       None => (),
@@ -637,10 +592,7 @@ fn member_bounds(world: World, bounds: [][]Bound) -> [][]Bound {
       match bound {
         ContractBound { contract_: key, arguments } => {
           if arguments.len() == 0 && !world.contracts.contains(key) {
-            match flattened_members(
-              world,
-              declared: TypeNamed { key, arguments: [] },
-            ) {
+            match flattened_members(world, declared: TypeNamed { key, arguments: [] }) {
               Some(members) => mut each.push(MemberBound { members }),
               None => mut each.push(bound),
             }
@@ -704,11 +656,7 @@ fn flattened_within(world: World, declared: Type, inside: []Id) -> ([]Type)? {
           SumShape { members } => {
             mut flat: []Type = []
             for member in substitute_all(declared: members, arguments) {
-              match flattened_within(
-                world,
-                declared: member,
-                inside: inside + [key],
-              ) {
+              match flattened_within(world, declared: member, inside: inside + [key]) {
                 Some(inner) => {
                   for item in inner {
                     mut flat.push(item)
@@ -784,12 +732,8 @@ pub fn substitute(declared: Type, arguments: []Type) -> Type {
       }
       TypeRecord { fields: changed, open }
     },
-    TypeTuple { elements } => TypeTuple {
-      elements: substitute_all(declared: elements, arguments),
-    },
-    TypeSum { members } => TypeSum {
-      members: substitute_all(declared: members, arguments),
-    },
+    TypeTuple { elements } => TypeTuple { elements: substitute_all(declared: elements, arguments) },
+    TypeSum { members } => TypeSum { members: substitute_all(declared: members, arguments) },
     TypeFunction { parameters, result } => {
       mut changed: []FunctionParameter = []
       for parameter in parameters {
@@ -802,10 +746,7 @@ pub fn substitute(declared: Type, arguments: []Type) -> Type {
           },
         )
       }
-      TypeFunction {
-        parameters: changed,
-        result: substitute(declared: result, arguments),
-      }
+      TypeFunction { parameters: changed, result: substitute(declared: result, arguments) }
     },
     TypeRefined { base, source } => TypeRefined {
       base: substitute(declared: base, arguments),
@@ -845,11 +786,7 @@ pub fn fields_of(world: World, declared: Type) -> ([]FieldInfo)? {
     TypeNamed { key, arguments } => match world.types.get(key) {
       Some(info) => match info.shape {
         RecordShape { fields } => substitute_fields(fields, arguments),
-        FunctionShape { .. } => match made_shape(
-          world,
-          function: key,
-          arguments,
-        ) {
+        FunctionShape { .. } => match made_shape(world, function: key, arguments) {
           Ok(RecordShape { fields }) => fields,
           _ => None,
         },
@@ -885,12 +822,7 @@ pub fn fields_of(world: World, declared: Type) -> ([]FieldInfo)? {
 fn substitute_fields(fields: []FieldInfo, arguments: []Type) -> []FieldInfo {
   mut changed: []FieldInfo = []
   for field in fields {
-    mut changed.push(
-      FieldInfo {
-        ...field,
-        type_: substitute(declared: field.type_, arguments),
-      },
-    )
+    mut changed.push(FieldInfo { ...field, type_: substitute(declared: field.type_, arguments) })
   }
   changed
 }
@@ -936,8 +868,7 @@ law names_of_one_derived_id_are_refused(
   first, second: String,
   table: Dict[Id, String],
 )
-  requires first != second
-    && with_derived_name(names, id, name: first) == Ok(table)
+  requires first != second && with_derived_name(names, id, name: first) == Ok(table)
   holds with_derived_name(table, id, name: second) == Err(first)
 
 /// Whether two modules are the same.
@@ -973,11 +904,7 @@ pub fn made_key(function: Id, arguments: []Type) -> String? {
 }
 
 /// The shape the type function `function` makes for `arguments`: from `made` when it was applied so before, else computed by the evaluator over `index`. An error says why it can't be.
-pub fn made_shape(
-  world: World,
-  function: Id,
-  arguments: []Type,
-) -> TypeShape ! String {
+pub fn made_shape(world: World, function: Id, arguments: []Type) -> TypeShape ! String {
   known := made_key(function, arguments) or {
     return "a type function's arguments must be known types"
   }
@@ -991,16 +918,12 @@ pub fn made_shape(
   mut stored_arguments: []Expression = []
   for argument in arguments {
     mut stored_arguments.push(
-      stored_of(declared: argument) or {
-        return "a type function's arguments must be known types"
-      },
+      stored_of(declared: argument) or { return "a type function's arguments must be known types" },
     )
   }
-  made := made_type(
-    index,
-    function,
-    arguments: stored_arguments,
-  ) except reason { return unevaluated_text(reason) }
+  made := made_type(index, function, arguments: stored_arguments) except reason {
+    return unevaluated_text(reason)
+  }
   match made {
     MadeRecord(fields) => {
       mut infos: []FieldInfo = []
@@ -1023,9 +946,7 @@ pub fn made_shape(
       mut read: []Type = []
       for member in members {
         mut read.push(
-          closed_type(member) or {
-            return "a member made by a type function is not a known type"
-          },
+          closed_type(member) or { return "a member made by a type function is not a known type" },
         )
       }
       SumShape { members: read }
@@ -1045,10 +966,7 @@ fn stored_of(declared: Type) -> Expression? {
       for argument in arguments {
         mut stored.push(stored_of(declared: argument)?)
       }
-      Expression {
-        type_: None,
-        form: tree.TypeApplication { generic, arguments: stored },
-      }
+      Expression { type_: None, form: tree.TypeApplication { generic, arguments: stored } }
     },
     TypeValue { value } => Expression {
       type_: None,

@@ -26,7 +26,7 @@ pub type TreeWriter = {
 /// What a tree is read from: the bytes, where reading is, and what finds the keys of the current run by path and name.
 pub type TreeReader = {
   pub bytes: []u8,
-  pub at: usize,
+  pub at:    usize,
   /// The module whose tree is read, in the current run.
   pub own_module: u32,
   /// The module number of each module of the current run, by its path as text.
@@ -75,9 +75,7 @@ pub fn put_number(mut writer: TreeWriter, value: u64) {
 
 /// Reads a whole number.
 pub fn take_number(mut reader: TreeReader) -> u64 ! TreeDecodeError {
-  read := read_unsigned(bytes: reader.bytes, at: reader.at) except {
-    return EndOfBytes
-  }
+  read := read_unsigned(bytes: reader.bytes, at: reader.at) except { return EndOfBytes }
   reader.at = read.next
   read.value
 }
@@ -101,9 +99,7 @@ pub fn take_text(mut reader: TreeReader) -> String ! TreeDecodeError {
     return EndOfBytes
   }
   end := reader.at + length
-  text := text_of_bytes(reader.bytes.slice(from: reader.at, to: end)) except {
-    return InvalidText
-  }
+  text := text_of_bytes(reader.bytes.slice(from: reader.at, to: end)) except { return InvalidText }
   reader.at = end
   text
 }
@@ -193,9 +189,7 @@ pub fn take_key(mut reader: TreeReader) -> (u32, u32) ! TreeDecodeError {
   path := take_text(mut reader)!
   if form == 1 {
     name := take_text(mut reader)!
-    packed := reader.named_keys.get(named_key_text(path, name)) or {
-      return UnknownName
-    }
+    packed := reader.named_keys.get(named_key_text(path, name)) or { return UnknownName }
     return (
       u32(packed / 4294967296) except { return UnknownName },
       u32(packed % 4294967296) except { return UnknownName },
@@ -214,7 +208,7 @@ pub fn put_key_table(mut writer: TreeWriter, keys: []u64) {
     put_whole_key(
       mut writer,
       module_id: u32(packed / 4294967296) except 0,
-      id: u32(packed % 4294967296) except 0,
+      id:        u32(packed % 4294967296) except 0,
     )
   }
 }
@@ -461,9 +455,7 @@ derived impl[T: Sum] TreeDecode for T {
       i => match m.kind {
         AtomKind => m,
         WrapperKind => m(TreeDecode.decode(mut reader)!),
-        RecordKind { fields } => m { f: TreeDecode.decode(
-          mut reader,
-        )! for f in fields },
+        RecordKind { fields } => m { f: TreeDecode.decode(mut reader)! for f in fields },
         BuiltinKind => TreeDecode.decode(mut reader)!,
       } for (i, m) in T.members.enumerate(),
       _ => Err(UnknownPlace),

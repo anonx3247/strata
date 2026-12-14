@@ -42,9 +42,9 @@ use package.tree_store.{
 /// the text modules for the places of their problems, and the conflicts git
 /// left in them.
 pub type Loaded = {
-  pub files: PackageFiles,
-  pub package: Package,
-  pub source: SourcePackage,
+  pub files:     PackageFiles,
+  pub package:   Package,
+  pub source:    SourcePackage,
   pub conflicts: []Report,
 }
 
@@ -53,9 +53,9 @@ pub type ReadPackage = { pub written: WrittenPackage, pub conflicts: []Report }
 
 /// A package's files and their texts parsed, before it is elaborated.
 pub type Parsed = {
-  pub files: PackageFiles,
+  pub files:  PackageFiles,
   pub source: SourcePackage,
-  pub read: ReadPackage,
+  pub read:   ReadPackage,
   /// Whether `read` holds the texts parsed: not when the store held the package, which is then read from there.
   pub parsed: Bool = true,
   /// The hash of the files, when the run uses the store.
@@ -89,7 +89,7 @@ pub fn load_parsed(
   source := parsed.source
   elaborated := elaborate_among(
     written: parsed.read.written,
-    stored: [],
+    stored:  [],
     dependencies,
     numbering,
   ) except problems {
@@ -99,12 +99,7 @@ pub fn load_parsed(
     }
     return messages
   }
-  Loaded {
-    files: parsed.files,
-    package: elaborated,
-    source,
-    conflicts: parsed.read.conflicts,
-  }
+  Loaded { files: parsed.files, package: elaborated, source, conflicts: parsed.read.conflicts }
 }
 
 /// The folder a module's file sits in, among the modules of its package: its
@@ -136,11 +131,7 @@ pub fn paths_of(_modules: []PackageModule) -> []ModulePath {
 /// each at its place. The modules are read apart, spread over the carriers;
 /// problems and conflicts come in the modules' order.
 pub fn written_package(_source: SourcePackage) -> ReadPackage ! []Report {
-  read: []ReadModule = spread(
-    context: (),
-    items: _source.modules,
-    work: read_module_text,
-  )
+  read: []ReadModule = spread(context: (), items: _source.modules, work: read_module_text)
   mut messages: []Report = []
   mut modules: []WrittenPackageModule = []
   mut conflicts: []Report = []
@@ -149,35 +140,23 @@ pub fn written_package(_source: SourcePackage) -> ReadPackage ! []Report {
       mut conflicts.push(found)
     }
     match one.outcome {
-      Ok(written) => mut modules.push(
-        WrittenPackageModule { ...written, text: source.text },
-      ),
+      Ok(written) => mut modules.push(WrittenPackageModule { ...written, text: source.text }),
       Err(found) => mut messages.push(found),
     }
   }
   if messages.len() > 0 {
     return messages
   }
-  ReadPackage {
-    written: WrittenPackage { name: _source.name, modules },
-    conflicts,
-  }
+  ReadPackage { written: WrittenPackage { name: _source.name, modules }, conflicts }
 }
 
 /// A module's text read alone: the conflicts git left in it, and the module
 /// parsed or the problem at its place.
-pub type ReadModule = {
-  pub conflicts: []Report,
-  pub outcome: WrittenPackageModule ! Report,
-}
+pub type ReadModule = { pub conflicts: []Report, pub outcome: WrittenPackageModule ! Report }
 
 /// One module's text lexed once and parsed (`written_package`'s work); its
 /// text is left out, which `written_package` holds already.
-fn read_module_text(
-  nothing: (),
-  at: usize,
-  module: SourceModule,
-) -> ReadModule {
+fn read_module_text(nothing: (), at: usize, module: SourceModule) -> ReadModule {
   tokens := lex(module.text) except found {
     return ReadModule {
       conflicts: [],
@@ -190,16 +169,9 @@ fn read_module_text(
   }
   outcome := match parsed_module(tokens, source: module.text) {
     Ok(written) => Ok(
-      WrittenPackageModule {
-        path: module.path,
-        folder: module.folder,
-        text: "",
-        module: written,
-      },
+      WrittenPackageModule { path: module.path, folder: module.folder, text: "", module: written },
     ),
-    Err(found) => Err(
-      located(module, position: found.position, message: found.message),
-    ),
+    Err(found) => Err(located(module, position: found.position, message: found.message)),
   }
   ReadModule { conflicts, outcome }
 }
@@ -218,10 +190,7 @@ pub fn written_module(_text: String) -> WrittenModule ! Problem {
 
 /// A module's tokens, as `lex` gives them for `source`, parsed, or the
 /// first problem, at its offset.
-pub fn parsed_module(
-  _tokens: []Token,
-  source: String,
-) -> WrittenModule ! Problem {
+pub fn parsed_module(_tokens: []Token, source: String) -> WrittenModule ! Problem {
   match parse_module(_tokens, source) {
     Ok(written) => written,
     Err(found) => Problem {
@@ -248,8 +217,7 @@ pub fn elaborate_among(
   }
   elaborate_package(
     written,
-    dependencies: dependencies
-      + [Package { name: written.name, modules: stored }],
+    dependencies: dependencies + [Package { name: written.name, modules: stored }],
     numbering,
   )
 }
@@ -278,35 +246,21 @@ pub fn elaborate_into(
     ],
   }
   elaborated := elaborate_among(
-    written: package,
-    stored: others,
+    written:      package,
+    stored:       others,
     dependencies: around,
-    numbering: modules_of(
-      around
-        + [Package { name: stored.path.package, modules: others + [stored] }],
+    numbering:    modules_of(
+      around + [Package { name: stored.path.package, modules: others + [stored] }],
     ),
   )!
   context := around + [Package { name: stored.path.package, modules: others }]
-  settled := settled_package(
-    fresh: elaborated,
-    around: context,
-    stored: Some([stored]),
-    seed,
-  )
+  settled := settled_package(fresh: elaborated, around: context, stored: Some([stored]), seed)
   for member in settled.modules {
     if member.path == stored.path {
       return member
     }
   }
-  Err(
-    [
-      Problem {
-        module: stored.path,
-        position: 0,
-        message: "the text holds no module",
-      },
-    ],
-  )
+  Err([Problem { module: stored.path, position: 0, message: "the text holds no module" }])
 }
 
 /// The name of every key these packages' modules name.
@@ -341,9 +295,7 @@ pub fn settled_package(
   seed: String,
 ) -> Settled {
   fresh_world := names_world(around + [fresh])
-  stored_world := names_world(
-    around + [Package { name: fresh.name, modules: stored or [] }],
-  )
+  stored_world := names_world(around + [Package { name: fresh.name, modules: stored or [] }])
   mut maps: Dict[Id, Id] = Dict {}
   mut removed: []Removed = []
   for member in fresh.modules {
@@ -354,9 +306,9 @@ pub fn settled_package(
       }
     }
     kept := kept_ids(
-      path: member.path,
+      path:      member.path,
       module_id: member.module_id,
-      fresh: member.module,
+      fresh:     member.module,
       fresh_world,
       stored: earlier,
       stored_world,
@@ -389,13 +341,7 @@ pub fn located(
   kind: ProblemKind = Other,
 ) -> Report {
   place := line_column(text: module.text, position)
-  Located {
-    file: module.file,
-    line: place.line,
-    column: place.column,
-    message,
-    kind,
-  }
+  Located { file: module.file, line: place.line, column: place.column, message, kind }
 }
 
 /// A problem as a message at its place in its module's file.
@@ -405,16 +351,12 @@ pub fn problem_text(source: SourcePackage, problem: Problem) -> Report {
       return located(
         module,
         position: problem.position,
-        message: problem.message,
-        kind: problem.kind,
+        message:  problem.message,
+        kind:     problem.kind,
       )
     }
   }
-  Unplaced {
-    message: join(parts: problem.module.path, separator: ".")
-      + ": "
-      + problem.message,
-  }
+  Unplaced { message: join(parts: problem.module.path, separator: ".") + ": " + problem.message }
 }
 
 /// `parsed`, its texts parsed now when they were left for the store.
@@ -466,19 +408,9 @@ pub fn load_parsed_stored(
     None => (),
   }
   decoded := all_decoded(packages: dependencies) or {
-    return Err(
-      [
-        Unplaced {
-          message: "a store entry does not read back: remove " + store.folder,
-        },
-      ],
-    )
+    return Err([Unplaced { message: "a store entry does not read back: remove " + store.folder }])
   }
-  loaded := load_parsed(
-    parsed: parsed_now(parsed)!,
-    dependencies: decoded,
-    numbering,
-  )!
+  loaded := load_parsed(parsed: parsed_now(parsed)!, dependencies: decoded, numbering)!
   if loaded.conflicts.len() > 0 {
     return loaded
   }
