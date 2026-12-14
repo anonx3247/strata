@@ -3815,6 +3815,9 @@ fn changed_by(
           Evaluate { value: inner } => {
             changed_by(mut t, f, e: inner, before, mut found)!
           },
+          Bind { value: given, .. } => {
+            changed_by(mut t, f, e: given, before, mut found)!
+          },
           For { body, .. } => {
             changed_by(mut t, f, e: body, before, mut found)!
           },
