@@ -14838,12 +14838,12 @@ fn lower_pending(mut _l: Lowering) {
       needs_tag: Set {},
       made: Set {},
     }
-    _l = spread_fold(
+    spread_fold(
       context,
       items: wave,
       work: lower_apart,
-      start: _l,
-      combine: merged,
+      into: mut _l,
+      combine: merge_lowered,
     )
   }
   fold_found(mut _l)
@@ -14885,13 +14885,6 @@ fn lower_apart(
     confused: l.confused,
     needs_tag: l.needs_tag,
   }
-}
-
-/// `l` with what an instance lowered apart gives merged in (`merge_lowered`): the root task merges each instance while the carriers lower the ones after it.
-fn merged(l: Lowering, lowered: InstanceLowered) -> Lowering {
-  mut merging := l
-  merge_lowered(l: mut merging, lowered)
-  merging
 }
 
 /// Adds what an instance lowered apart gives to the program: its routines with their texts and integers numbered after the program's, the C functions and instances not yet there, in its order.
