@@ -1,7 +1,7 @@
 //! SIMD over columns (SPEC.md 12.13): a record of arrays (`ROA`), one column per field, worked on a chunk at a time, and `Lanes`, one chunk of rows.
 
 use std.io.Console
-use core.simd.{Vector, ROA, Lanes, splat, sum}
+use core.simd.{Vector, ROA, Lanes, splat, sum, update, map, fold}
 
 type Vec3 = { x: f32, y: f32, z: f32 }
 
@@ -24,6 +24,29 @@ fn length_squared(p: Lanes[Vec3]) -> Vector[f32] {
   p.x * p.x + p.y * p.y + p.z * p.z
 }
 
+/// Turns every point a quarter turn about the z axis, a chunk at a time.
+fn quarter_turn(mut points: ROA[[..]Vec3]) {
+  for c in points.chunks() {
+    p := points[c]
+    points[c] = Lanes { x: 0.0 - p.y, y: p.x, z: p.z }
+  }
+}
+
+/// The sum of every point's squared length.
+fn total_squared(points: ROA[[..]Vec3]) -> f32 {
+  zero: Vector[f32] = splat(0.0)
+  totals := points.lanes().fold(
+    zero,
+    (total: Vector[f32], p: Lanes[Vec3]) -> total + length_squared(p),
+  )
+  sum(totals)
+}
+
+/// The chunk of points with `x` doubled.
+fn doubled_x(p: Lanes[Vec3]) -> Lanes[Vec3] {
+  Lanes { x: p.x * 2.0, y: p.y, z: p.z }
+}
+
 fn main(cap console: Console) {
   xs: []f32 = [1.0, 2.0, 3.0, 4.0, 5.0]
   ones: []f32 = [1.0, 1.0, 1.0, 1.0, 1.0]
@@ -42,6 +65,18 @@ fn main(cap console: Console) {
   points[1] = Vec3 { x: 0.5, y: 0.25, z: 0.125 }
   middle := points[1]
   console.print(f"rows {points.len()}, row 1 {middle.x} {middle.y} {points.z[1]}")
+  quarter_turn(mut points)
+  console.print(f"turned {points.x[0]} {points.y[0]} {points[4].x}")
+  console.print(f"total squared {total_squared(points)}")
+  update(rows: mut points, change: doubled_x)
+  lengths := map(rows: points, each: length_squared)
+  console.print(f"doubled x {points.x[0]}, lengths {lengths[0]} {lengths[4]}")
+  z_total := fold(
+    rows: points,
+    start: (0.0: f32),
+    combine: (total: f32, p: Lanes[Vec3]) -> total + sum(p.z),
+  )
+  console.print(f"z total {z_total}")
   p: Lanes[Vec3] = Lanes { x: splat(1.0), y: splat(2.0), z: splat(3.0) }
   console.print(f"length squared {sum(length_squared(p))}")
 }

@@ -18,11 +18,17 @@ pub fn with_made_types(index: Index) -> Index {
       applications_in(index, node: DefinitionNode(definition), found: mut pending)
     }
   }
+  made_from(index, applications: pending)
+}
+
+/// The index with the types made by the applications in `pending` and by those in the types they make, each computed once; an application naming a type parameter is skipped.
+pub fn made_from(index: Index, applications: []Expression) -> Index {
   mut made := index
+  mut pending := applications
   while pending.len() > 0 {
     applied := mut pending.pop() or { return made }
     known := identity_of(applied)
-    if made.made.contains(known) {
+    if made.made.contains(known) || !is_closed(type_: applied) {
       continue
     }
     function := match applied.form {
@@ -86,6 +92,46 @@ fn applications_in(index: Index, node: Node, mut found: []Expression) {
   }
   for child in children(node) {
     applications_in(index, node: child, mut found)
+  }
+}
+
+/// Adds to `found` each type function applied under a node, whatever its arguments: in generic code, to be made once the type parameters are known.
+pub fn open_applications_in(index: Index, node: Node, mut found: []Expression) {
+  match node {
+    ExpressionNode(expression) => {
+      if applies_type_function(index, expression) {
+        mut found.push(expression)
+      }
+      match expression.type_ {
+        Some(declared) => open_applications_in(
+          index,
+          node: ExpressionNode(declared),
+          mut found,
+        ),
+        None => (),
+      }
+    },
+    _ => (),
+  }
+  for child in children(node) {
+    open_applications_in(index, node: child, mut found)
+  }
+}
+
+/// Whether an expression applies a type function to arguments.
+fn applies_type_function(index: Index, expression: Expression) -> Bool {
+  match expression.form {
+    TypeApplication { generic, .. } => match generic.form {
+      Global { key } => match entry_of(index, key) {
+        Some(TypeEntry { definition, .. }) => match definition.form {
+          TypeDefinition { value, .. } => is_type_function_value(value),
+          _ => false,
+        },
+        _ => false,
+      },
+      _ => false,
+    },
+    _ => false,
   }
 }
 

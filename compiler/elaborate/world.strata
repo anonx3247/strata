@@ -72,7 +72,8 @@ pub type TypeInfo = {
 /// members (SPEC.md 6.7).
 pub type Bound =
   | ContractBound { pub contract_: Id, pub arguments: []Type }
-  | RecordBound { pub type_: Type }
+  /// A record with these fields; with `fields`, each field's type implements that contract (`T: Record[MachineScalar]`, SPEC.md 6.6).
+  | RecordBound { pub type_: Type, pub fields: Id? = None }
   /// The kind `Sum` (SPEC.md 6.7): the parameter is a sum type, the whole sum rather than one of its members.
   | SumBound
   /// A sum as a bound: the parameter is one of `members`, never the sum. A written sum's members are read one level deep (`A | (B | C)` has the members `A` and `B | C`), a named sum's are its flattened ones.

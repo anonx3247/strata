@@ -382,3 +382,4 @@ Each module goes through every stage (parse, elaborate, lower, count, LLVM text)
 - Tasks kept between lines, and output shown as it is printed.
 - A debugger in the same interface: attach to a running program; at a breakpoint run code, print values, read globals, change code, then continue.
 - The same highlighting across the REPL, the debugger, `strata` output and the site.
+- Bounds over a record's fields as a `where` read by the checker (user, 2026-12-14): `fn f[T: Record where T.fields.all(f -> f.type_ is MachineScalar)]`, any condition over `T.fields` a bound the body may rely on. `T: Record[C]` (built, SPEC.md 6.6) is its special case and would become sugar for it.

@@ -113,7 +113,16 @@ use syntax.program.{Package, Problem}
 use storage.hashes.definitions_hash
 use bytes.sha256.hexadecimal
 use syntax.computed.computed_by
-use syntax.walk.{Node, size, children, ExpressionNode, PatternNode, StatementNode, ParameterNode}
+use syntax.walk.{
+  Node,
+  size,
+  children,
+  ExpressionNode,
+  PatternNode,
+  StatementNode,
+  ParameterNode,
+  DefinitionNode,
+}
 use backend.mir.{
   called_names,
   ValueIndex,
@@ -319,7 +328,7 @@ use stored.evaluate.{
   literal as literal_of,
 }
 use syntax.bounds.Bounds
-use stored.made.with_made_types
+use stored.made.{with_made_types, made_from, open_applications_in}
 use stored.index.{
   key_module,
   Index,
@@ -12356,6 +12365,24 @@ fn know_optional_values(mut l: Lowering, layout: FunctionLayout, interface: Inte
   }
 }
 
+/// Makes the types the type functions applied in an instance's definition make for its type arguments (`ROA[[..]T]` with `T` known), where they were not made yet: those over type parameters are known only per instance.
+fn make_applied_types(mut l: Lowering, instance: Instance) {
+  if l.index.made.len() == 0 || l.bindings.len() == 0 {
+    return
+  }
+  mut written: []Expression = []
+  open_applications_in(
+    index: l.index,
+    node: DefinitionNode(instance.home.top),
+    found: mut written,
+  )
+  if written.len() == 0 {
+    return
+  }
+  pending := [concrete(l, type_: application) for application in written]
+  l.index = made_from(index: l.index, applications: pending)
+}
+
 /// A function compiled for its instance's type arguments: its `requires` and its parameters' refinements checked on entry (SPEC.md 7.6: at the call, after the arguments are evaluated), its `ensures` before it returns. An unchecked instance leaves the checks on entry out: the calls that reach it proved them.
 fn lower_function_instance(mut l: Lowering, instance: Instance) {
   enter(mut l, instance)
@@ -12377,6 +12404,7 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
     position += 1
   }
   know_optional_values(mut l, layout, interface)
+  make_applied_types(mut l, instance)
   match instance.home.top.form {
     Impl { target, .. } => {
       l.self_type = without_names(

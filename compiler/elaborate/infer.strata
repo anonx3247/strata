@@ -432,7 +432,7 @@ pub fn finish_types(mut _state: State) -> []Type {
         world.ContractBound { contract_: implemented, .. } => _state.world.names.get(
           implemented,
         ) or "?",
-        world.RecordBound { type_: declared } => if is_record_kind(declared) {
+        world.RecordBound { type_: declared, .. } => if is_record_kind(declared) {
           "Record"
         } else {
           show(state: _state, declared)
@@ -703,14 +703,35 @@ fn meets(mut state: State, declared: Type, bound: world.Bound, depth: Int) -> Bo
       TypeVariable { .. } => true,
       _ => flattened_members(world: state.world, declared: subject) is Some(_),
     },
-    world.RecordBound { type_: wanted } => {
+    world.RecordBound { type_: wanted, fields } => {
       match subject {
         TypeGeneric { index } => if is_record_kind(declared: wanted) {
           return generic_is_record(state, index)
+            && (fields is None || generic_fields_bound(state, index) == fields)
         },
         _ => (),
       }
-      would_fit(mut state, actual: subject, expected: wanted)
+      if !would_fit(mut state, actual: subject, expected: wanted) {
+        return false
+      }
+      match fields {
+        Some(implemented) => {
+          for field in world.fields_of(world: state.world, declared: subject)
+            or [] {
+            field_bound := bound_named(state, key: implemented)
+            if !meets(
+              mut state,
+              declared: field.type_,
+              bound: field_bound,
+              depth: depth + 1,
+            ) {
+              return false
+            }
+          }
+          true
+        },
+        None => true,
+      }
     },
     world.ContractBound { contract_: implemented, .. } => match subject {
       TypeVariable { .. } => true,
@@ -1888,7 +1909,7 @@ fn apply_type_function(mut state: State, position: usize, function: Id, argument
 fn generic_is_record(state: State, index: usize) -> Bool {
   match state.generics.get(index) {
     Some(generic) => generic.bounds.any(bound -> match bound {
-      world.RecordBound { type_: declared } => is_record_kind(declared),
+      world.RecordBound { type_: declared, .. } => is_record_kind(declared),
       _ => false,
     }),
     None => false,
@@ -2959,7 +2980,7 @@ fn field_access(mut state: State, position: usize, subject: Typed, name: String)
         Some(generic) => {
           for bound in generic.bounds {
             match bound {
-              world.RecordBound { type_: declared } => {
+              world.RecordBound { type_: declared, .. } => {
                 bounded = declared
               },
               world.ContractBound { .. } => (),
@@ -5149,7 +5170,10 @@ fn derived_contract(state: State) -> Id? {
 fn known_type_parameter(mut state: State, binder: usize, name: String, member_of: Type?) -> Type {
   bounds: []world.Bound = match derived_contract(state) {
     Some(contract_) => [world.ContractBound { contract_, arguments: [] }],
-    None => [],
+    None => match field_contract(state) {
+      Some(named) => [bound_named(state, key: named)],
+      None => [],
+    },
   }
   mut index: usize = 0
   mut changed: []GenericBinder = []
@@ -10834,5 +10858,48 @@ fn is_named(subject: Type, key: Id) -> Bool {
   match subject {
     TypeNamed { key: named, .. } => named == key,
     _ => false,
+  }
+}
+
+/// The contract every field of a type parameter bound by `Record[C]` implements, for the first such parameter in scope: the bound a field's type has in plain generic code (SPEC.md 6.6).
+fn field_contract(state: State) -> Id? {
+  for generic in state.generics {
+    for bound in generic.bounds {
+      match bound {
+        world.RecordBound { fields: Some(contract_), .. } => return contract_,
+        _ => {},
+      }
+    }
+  }
+  None
+}
+
+/// The field contract of the type parameter `index`'s `Record[C]` bound, if it has one.
+fn generic_fields_bound(state: State, index: usize) -> Id? {
+  match state.generics.get(index) {
+    Some(generic) => {
+      for bound in generic.bounds {
+        match bound {
+          world.RecordBound { fields: Some(contract_), .. } => return contract_,
+          _ => {},
+        }
+      }
+      None
+    },
+    None => None,
+  }
+}
+
+/// The bound a name written in `Record[C]` stands for: a contract's, or a sum's members (`MachineScalar`).
+fn bound_named(state: State, key: Id) -> world.Bound {
+  if state.world.contracts.get(key) is Some(_) {
+    world.ContractBound { contract_: key, arguments: [] }
+  } else {
+    world.MemberBound {
+      members: flattened_members(
+        world: state.world,
+        declared: TypeNamed { key, arguments: [] },
+      ) or [],
+    }
   }
 }

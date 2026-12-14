@@ -2,7 +2,7 @@
 
 use errors.panic
 use runtime.{value_of, word_of}
-use collections.Array
+use collections.{Array, filled_list}
 
 /// SIMD lanes of a machine number, LLVM's `<lanes x S>`. With `lanes` left out, the target's width for `S` (`width`): 128 bits on arm64. Lanes are integers of 8, 16, 32 or 64 bits, `f32` or `f64`.
 pub type Vector[S: MachineScalar, lanes: usize?] = ?primitive
@@ -579,4 +579,100 @@ impl[T: Record] ROA[[..]T] {
     }
     0
   }
+}
+
+impl[T: Record[MachineScalar]] ROA[[..]T] {
+  /// The chunks that cover the rows, each `Lanes[T]`'s width: `for c in rows.chunks() { rows[c] … }`. Its `S` is a mark only: a chunk indexes any column.
+  pub fn chunks(self) -> Chunks[u8] {
+    zero: Lanes[T] = Lanes[T] { f: splat(value_of(0)) for f in T.fields }
+    mut step: usize = 1
+    for f in T.fields {
+      step = width(f.get(zero))
+    }
+    Chunks { next: 0, length: self.len(), step }
+  }
+  /// The rows a chunk at a time, to read: `rows.lanes().fold(…)`.
+  pub fn lanes(self) -> RowLanes[T] {
+    RowLanes { rows: self, steps: self.chunks() }
+  }
+}
+
+/// `rows[c]`, the chunk `c` of rows as `Lanes[T]` (lanes past the rows read 0), and `rows[c] = l`, writing the lanes on of each column back (SPEC.md 12.13).
+impl[T: Record[MachineScalar]] Index[Chunk, Lanes[T]] for ROA[[..]T] {
+  fn at(self, key: Chunk) -> Lanes[T] {
+    Lanes[T] { f: f.get(self)[key] for f in T.fields }
+  }
+  fn set(mut self, key: Chunk, value: Lanes[T]) {
+    self = ROA[[..]T] { f: with_lanes(column: f.get(self), at: key, lanes: f.get(value)) for f in T.fields }
+  }
+}
+
+/// `column` with the lanes on of `at` replaced by those of `lanes`.
+fn with_lanes[S: MachineScalar](
+  column: [..]S,
+  at: Chunk,
+  lanes: Vector[S],
+) -> [..]S {
+  mut changed := column
+  changed[at] = lanes
+  changed
+}
+
+/// The chunks of rows of a `ROA`, each a `Lanes[T]`: `rows.lanes()`.
+pub type RowLanes[T: Record[MachineScalar]] = {
+  rows: ROA[[..]T],
+  steps: Chunks[u8],
+}
+
+impl[T: Record[MachineScalar]] RowLanes[T] {
+  /// The chunks left combined from a first value, in order: `rows.lanes().fold(…)`.
+  pub fn fold[A](self, _start: A, _combine: (A, Lanes[T]) -> A) -> A {
+    mut total := _start
+    for c in self.steps {
+      total = _combine(total, self.rows[c])
+    }
+    total
+  }
+}
+
+impl[T: Record[MachineScalar]] Iterator[Lanes[T]] for RowLanes[T] {
+  fn next(mut self) -> Lanes[T]? {
+    c := mut self.steps.next()?
+    self.rows[c]
+  }
+}
+
+/// Each chunk of rows replaced by `change` of it (SPEC.md 12.13).
+pub fn update[T: Record[MachineScalar]](
+  mut rows: ROA[[..]T],
+  change: (Lanes[T]) -> Lanes[T],
+) {
+  for c in rows.chunks() {
+    rows[c] = change(rows[c])
+  }
+}
+
+/// A new column: `each` of each chunk of rows.
+pub fn map[T: Record[MachineScalar], S: MachineScalar](
+  rows: ROA[[..]T],
+  each: (Lanes[T]) -> Vector[S],
+) -> [..]S {
+  mut column := filled_list(count: rows.len(), item: (value_of(0): S)).to_array()
+  for c in rows.chunks() {
+    column[c] = each(rows[c])
+  }
+  column
+}
+
+/// `combine` over the chunks of rows, from `start`.
+pub fn fold[T: Record[MachineScalar], A](
+  rows: ROA[[..]T],
+  start: A,
+  combine: (A, Lanes[T]) -> A,
+) -> A {
+  mut total := start
+  for c in rows.chunks() {
+    total = combine(total, rows[c])
+  }
+  total
 }

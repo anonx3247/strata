@@ -561,6 +561,54 @@ fn type_parameters(
       } else {
         None
       }
+      match bound.form {
+        WrittenBracket { base, items } => if names_kind(
+          mut state,
+          written: base,
+          kind: record_kind,
+        )
+          && items.len() == 1 {
+          field_contract := match (items.get(0) or base).form {
+            WrittenName { name } => match find_global(mut state, name) {
+              Some(entry) => entry.key,
+              None => record_kind,
+            },
+            _ => record_kind,
+          }
+          kind_bound := kind_type(state)
+          kind_node := make(
+            mut state,
+            position: base.position,
+            declared: kind_bound,
+            form: Global { key: record_kind },
+          )
+          contract_node := make(
+            mut state,
+            position: (items.get(0) or base).position,
+            declared: kind_bound,
+            form: Global { key: field_contract },
+          )
+          mut stored_bounds.push(
+            make(
+              mut state,
+              position: bound.position,
+              declared: kind_bound,
+              form: TypeApplication {
+                generic: kind_node,
+                arguments: [contract_node],
+              },
+            ),
+          )
+          mut bounds.push(
+            RecordBound {
+              type_: TypeRecord { fields: [], open: true },
+              fields: Some(field_contract),
+            },
+          )
+          continue
+        },
+        _ => {},
+      }
       match named_kind {
         Some(kind) => {
           kind_bound := kind_type(state)
