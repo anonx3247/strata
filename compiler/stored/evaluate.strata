@@ -1843,6 +1843,9 @@ fn type_read(e: Evaluation, read: Expression, field: Id) -> Flow {
       Err(reason) => Stopped(reason),
     }
   }
+  if declared_name_of(e, key: field) == "parameters" {
+    return Gave(type_arguments_value(e, read))
+  }
   key := match read.form {
     Global { key } => key,
     TypeApplication { generic, arguments } => match head_key(generic) {
@@ -1901,6 +1904,24 @@ fn type_read(e: Evaluation, read: Expression, field: Id) -> Flow {
     other => return Stopped(NotYet { what: f"the read `{other}` of a type" }),
   }
   Gave(given)
+}
+
+/// `T.parameters`: the type arguments `T` is applied to, its value arguments left out (`[..]Vec3` gives `[Vec3]`); none for a type applied to nothing.
+fn type_arguments_value(e: Evaluation, read: Expression) -> Value {
+  mut types: []Value = []
+  match read.form {
+    TypeApplication { arguments, .. } => {
+      for argument in arguments {
+        if !(argument.form is Integer { .. }) {
+          mut types.push(
+            Value { type_: type_of_types(e), form: TypeValue(argument) },
+          )
+        }
+      }
+    },
+    _ => {},
+  }
+  core_list(e, element: "Type", values: types)
 }
 
 /// A read of a type a type function makes for `arguments` (`Patch[T]` in generic code, `T` known, SPEC.md 6.7): its `name`, `fields` and `kind`, as of the record or sum it makes.
