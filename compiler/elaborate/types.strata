@@ -144,35 +144,47 @@ fn close_mark(mut solver: Solver) {
 /// The changes made since `at`, each with the value it gave: what `replay`
 /// makes again on the solver as it was at the mark.
 pub fn changes_since(solver: Solver, at: usize) -> []SolverChange {
-  added := solver.log.slice(from: at, to: solver.log.len()).filter(
-    change -> change is VariableAdded { .. },
-  )
-  mut next_variable := solver.bindings.len() - added.len()
+  mut added: usize = 0
+  mut place := at
+  while place < solver.log.len() {
+    if solver.log.get(place) is Some(VariableAdded { .. }) {
+      added += 1
+    }
+    place += 1
+  }
+  mut next_variable := solver.bindings.len() - added
   mut made: []SolverChange = []
-  for change in solver.log.slice(from: at, to: solver.log.len()) {
-    mut made.push(match change {
-      BindingChange { index, .. } => BindingChange {
-        index,
-        value: solver.bindings.get(index) or None,
+  place = at
+  while place < solver.log.len() {
+    match solver.log.get(place) {
+      Some(change) => {
+        mut made.push(match change {
+          BindingChange { index, .. } => BindingChange {
+            index,
+            value: solver.bindings.get(index) or None,
+          },
+          IntegerChange { index, .. } => IntegerChange {
+            index,
+            value: solver.integer.get(index) or false,
+          },
+          DecimalChange { index, .. } => DecimalChange {
+            index,
+            value: solver.decimal.get(index) or false,
+          },
+          CyclicChange { .. } => CyclicChange { value: solver.cyclic },
+          VariableAdded { .. } => {
+            variable := next_variable
+            next_variable += 1
+            VariableAdded {
+              integer: solver.integer.get(variable) or false,
+              decimal: solver.decimal.get(variable) or false,
+            }
+          },
+        })
       },
-      IntegerChange { index, .. } => IntegerChange {
-        index,
-        value: solver.integer.get(index) or false,
-      },
-      DecimalChange { index, .. } => DecimalChange {
-        index,
-        value: solver.decimal.get(index) or false,
-      },
-      CyclicChange { .. } => CyclicChange { value: solver.cyclic },
-      VariableAdded { .. } => {
-        variable := next_variable
-        next_variable += 1
-        VariableAdded {
-          integer: solver.integer.get(variable) or false,
-          decimal: solver.decimal.get(variable) or false,
-        }
-      },
-    })
+      None => (),
+    }
+    place += 1
   }
   made
 }
