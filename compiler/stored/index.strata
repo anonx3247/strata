@@ -18,6 +18,7 @@ use syntax.tree.{
   Extern,
   TypeDefinition,
   Contract,
+  Law,
   Impl,
   Constant,
   Test,
@@ -514,9 +515,29 @@ fn add_definition(
         },
       )
     },
+    Law { .. } => {},
     _ => {},
   }
 }
+
+/// Indexing a law adds no entry: a law is checked, never compiled.
+law laws_are_not_indexed(
+  index: Index,
+  tags: Tags,
+  path: ModulePath,
+  source: Module,
+  definition: Definition,
+)
+  requires match definition.form {
+    Law { .. } => true,
+    _ => false,
+  }
+  holds {
+    mut after := index
+    mut kept := tags
+    add_definition(index: mut after, tags: mut kept, path, source, definition)
+    after.entries == index.entries
+  }
 
 /// The index of a program's packages.
 pub fn build_index(_packages: []Package) -> Index {
