@@ -208,10 +208,7 @@ pub fn interface_children(_node: Node) -> []Node {
 /// Appends a node's `interface_children`, in order, to `into`.
 pub fn push_interface_children(_node: Node, mut into: []Node) {
   match _node {
-    DefinitionNode(definition) => push_definition_children(
-      definition,
-      nodes: mut into,
-    ),
+    DefinitionNode(definition) => push_definition_children(definition, nodes: mut into),
     _ => push_children(_node, mut into),
   }
 }

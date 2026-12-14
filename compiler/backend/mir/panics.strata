@@ -18,9 +18,7 @@ use backend.mir.model.{World, Ignored, run, agree}
 /// A program whose routines each keep one panic block per text (`routine_panics_merged`).
 pub fn panics_merged(program: Program) -> Program {
   mut merged := program
-  merged.functions = [routine_panics_merged(
-    routine,
-  ) for routine in program.functions]
+  merged.functions = [routine_panics_merged(routine) for routine in program.functions]
   merged
 }
 
@@ -89,11 +87,7 @@ fn redirected_end(end: Terminator, target: Dict[usize, usize]) -> Terminator {
 }
 
 /// Merging panic blocks changes no result: a jump to a panic block of a text panics with that text, wherever the block is.
-law merging_panics_keeps_results(
-  program: Program,
-  world: World,
-  steps: Int where it >= 0,
-)
+law merging_panics_keeps_results(program: Program, world: World, steps: Int where it >= 0)
   holds agree(
     first: run(program: panics_merged(program), world, counts: Ignored, steps),
     second: run(program, world, counts: Ignored, steps),

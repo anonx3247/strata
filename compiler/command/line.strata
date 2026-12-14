@@ -16,13 +16,7 @@ use storage.files.{
 }
 use foreign.binding.cached_binding
 use syntax.program.{Package, Problem, Report, Unplaced}
-use package.current.{
-  load_package,
-  load_current,
-  load_read,
-  read_current,
-  load_read_stored,
-}
+use package.current.{load_package, load_current, load_read, read_current, load_read_stored}
 use package.tree_store.{Store, machine_store}
 use package.loading.Parsed
 use print.settings.{Settings, default_settings}
@@ -122,10 +116,7 @@ pub fn parse_options(_arguments: []String) -> Options ! Refusal {
     reports: [],
   }
   command.put_into(name: "", doc: "", mut options) except problem {
-    return Mistaken {
-      message: f"strata {options.command}: {problem}",
-      usage: "",
-    }
+    return Mistaken { message: f"strata {options.command}: {problem}", usage: "" }
   }
   if options.command == "repl" && options.folder == "" {
     options.folder = "."
@@ -814,9 +805,7 @@ type Command =
 
 /// The level `--level` or `-l` asks for.
 pub fn level_of(_options: Options) -> Int? {
-  written := _options.values.get("--level") or {
-    _options.values.get("-l") or ""
-  }
+  written := _options.values.get("--level") or { _options.values.get("-l") or "" }
   if written == "0" {
     0
   } else if written == "1" {
@@ -830,9 +819,7 @@ pub fn level_of(_options: Options) -> Int? {
 
 /// The kinds `--kind` or `-k` asks for, comma-separated.
 pub fn kinds_of(_options: Options) -> []String {
-  written := _options.values.get("--kind") or {
-    _options.values.get("-k") or ""
-  }
+  written := _options.values.get("--kind") or { _options.values.get("-k") or "" }
   if written == "" {
     []
   } else {
@@ -843,11 +830,7 @@ pub fn kinds_of(_options: Options) -> []String {
 /// Whether a command colours what it prints (SPEC.md 14.1): at a terminal
 /// with `NO_COLOR` unset and `TERM` not `dumb`, anywhere with `FORCE_COLOR`,
 /// never with `--json`.
-pub fn paint_of(
-  _options: Options,
-  cap terminal: Terminal,
-  cap process: Process,
-) -> Paint {
+pub fn paint_of(_options: Options, cap terminal: Terminal, cap process: Process) -> Paint {
   Paint {
     on: !_options.flags.contains("--json")
       && colors_for(
@@ -873,9 +856,7 @@ pub fn shown(
   if lines.len() == 0 {
     return 0
   }
-  pager := process.variable("STRATA_PAGER") or {
-    process.variable("PAGER") or "less -FRX"
-  }
+  pager := process.variable("STRATA_PAGER") or { process.variable("PAGER") or "less -FRX" }
   if terminal.output_is_terminal()
     && !options.flags.contains("--no-pager")
     && !options.flags.contains("--json")
@@ -905,14 +886,8 @@ pub fn settings_of(_options: Options) -> Settings {
     types: _options.flags.contains("--types"),
     core: _options.flags.contains("--as-core"),
     conflict_blocks: chosen.conflict_blocks,
-    indentation: at_least(
-      written: _options.values.get("--indent"),
-      least: 0,
-    ) or chosen.indentation,
-    width: at_least(
-      written: _options.values.get("--width"),
-      least: 1,
-    ) or chosen.width,
+    indentation: at_least(written: _options.values.get("--indent"), least: 0) or chosen.indentation,
+    width: at_least(written: _options.values.get("--width"), least: 1) or chosen.width,
   }
 }
 
@@ -1003,13 +978,7 @@ pub fn load_dependencies(
     mut packages.push(std_package.package)
     mut files.push(std_package.files)
     if same_folder(left: options.folder, right: std_folder) {
-      return Dependencies {
-        sources,
-        packages,
-        direct: packages,
-        files,
-        modules,
-      }
+      return Dependencies { sources, packages, direct: packages, files, modules }
     }
   }
   given := packages
@@ -1031,11 +1000,7 @@ pub fn load_dependencies(
 }
 
 /// The numbers of the modules a command in `options.folder` reads (SPEC.md 3.1): core's, std's when its folder is there, those of each package listed from the command's package down, and the package's own, its `main` 0.
-fn numbering_for(
-  options: Options,
-  core_folder, std_folder: String,
-  cap disk: Files,
-) -> Modules {
+fn numbering_for(options: Options, core_folder, std_folder: String, cap disk: Files) -> Modules {
   mut paths: []ModulePath = []
   mut seen := [normal_path(core_folder)]
   paths += module_paths(folder: core_folder, name: "core", cap disk) except []
@@ -1055,28 +1020,17 @@ fn numbering_for(
   paths += module_paths(folder: options.folder, name: None, cap disk) except []
   numbered_modules(
     paths,
-    main_package: name_of(
-      folder: options.folder,
-      name: None,
-      cap disk,
-    ) except "",
+    main_package: name_of(folder: options.folder, name: None, cap disk) except "",
   )
 }
 
 /// Adds the paths of the modules of each package the package in `folder` lists, and of those they list, each folder once; a foreign library's binding adds its root module's path whether or not it was generated yet, so its number is the same on the run that generates it.
-fn listed_paths(
-  folder: String,
-  mut seen: []String,
-  mut paths: []ModulePath,
-  cap disk: Files,
-) {
+fn listed_paths(folder: String, mut seen: []String, mut paths: []ModulePath, cap disk: Files) {
   toml := disk.read(folder + "/strata.toml") except return
   mut listed := package_dependencies(toml) except []
   libraries := package_foreign_libraries(toml) except []
   for library in libraries {
-    mut listed.push(
-      Dependency { name: library.name, path: ".strata/foreign/" + library.name },
-    )
+    mut listed.push(Dependency { name: library.name, path: ".strata/foreign/" + library.name })
     mut paths.push(numbered_path(package: library.name, path: []))
   }
   for dependency in listed {
@@ -1110,9 +1064,7 @@ fn load_listed(
   file := folder + "/strata.toml"
   toml := match disk.read(file) {
     Ok(text) => text,
-    Err(problem) => return Err(
-      [Unplaced { message: file + ": " + problem.message }],
-    ),
+    Err(problem) => return Err([Unplaced { message: file + ": " + problem.message }]),
   }
   mut listed := package_dependencies(toml) except problem {
     return Err([Unplaced { message: file + ": " + problem }])
@@ -1123,20 +1075,10 @@ fn load_listed(
   for library in libraries {
     _ := cached_binding(folder, library, cap disk, cap process) except problem {
       return Err(
-        [
-          Unplaced {
-            message: file
-              + ": the foreign library `"
-              + library.name
-              + "`: "
-              + problem,
-          },
-        ],
+        [Unplaced { message: file + ": the foreign library `" + library.name + "`: " + problem }],
       )
     }
-    mut listed.push(
-      Dependency { name: library.name, path: ".strata/foreign/" + library.name },
-    )
+    mut listed.push(Dependency { name: library.name, path: ".strata/foreign/" + library.name })
   }
   own := package_name(toml) or ""
   chain_ := chain + [folder]
@@ -1146,22 +1088,13 @@ fn load_listed(
       return Err(
         [
           Unplaced {
-            message: file
-              + ": `"
-              + dependency.name
-              + "` is every package's: it is not listed",
+            message: file + ": `" + dependency.name + "` is every package's: it is not listed",
           },
         ],
       )
     }
     if dependency.name == own {
-      return Err(
-        [
-          Unplaced {
-            message: file + ": the package `" + own + "` lists itself",
-          },
-        ],
-      )
+      return Err([Unplaced { message: file + ": the package `" + own + "` lists itself" }])
     }
     if disk.exists(folder + "/" + dependency.name + ".strata")
       || disk.is_folder(folder + "/" + dependency.name)
@@ -1272,20 +1205,11 @@ fn load_listed(
           Ok(text) => text,
           Err(_) => "",
         }
-        made_package := Package {
-          ...made.package,
-          binding: is_binding(their_settings),
-        }
+        made_package := Package { ...made.package, binding: is_binding(their_settings) }
         mut sources.push(made.source)
         mut packages.push(made_package)
         mut files.push(made.files)
-        mut known.push(
-          Known {
-            folder: folder_,
-            name: dependency.name,
-            package: made_package,
-          },
-        )
+        mut known.push(Known { folder: folder_, name: dependency.name, package: made_package })
         made_package
       },
     }
@@ -1318,11 +1242,7 @@ pub fn normal_path(_path: String) -> String {
 /// name when it is core's or std's (they have no strata.toml yet): nothing
 /// for core, core for std, both for any other. Those read from the store are
 /// left not decoded when `lazy` (`load_dependencies`).
-pub type Around = {
-  pub name: String?,
-  pub packages: []Package,
-  pub dependencies: Dependencies?,
-}
+pub type Around = { pub name: String?, pub packages: []Package, pub dependencies: Dependencies? }
 
 pub fn load_around(
   options: Options,
@@ -1334,10 +1254,7 @@ pub fn load_around(
   if same_folder(left: options.folder, right: core_folder) {
     return Around { name: "core", packages: [], dependencies: None }
   }
-  if same_folder(
-    left: options.folder,
-    right: std_folder_of(options, cap process),
-  ) {
+  if same_folder(left: options.folder, right: std_folder_of(options, cap process)) {
     core := load_package(
       folder: core_folder,
       name: "core",
@@ -1349,18 +1266,12 @@ pub fn load_around(
     return Around { name: "std", packages: [core.package], dependencies: None }
   }
   dependencies := load_dependencies(options, lazy, cap disk, cap process)!
-  Around {
-    name: None,
-    packages: dependencies.direct,
-    dependencies: dependencies,
-  }
+  Around { name: None, packages: dependencies.direct, dependencies: dependencies }
 }
 
 /// The folder of core a command reads.
 pub fn core_folder_of(options: Options, cap process: Process) -> String {
-  options.core or {
-    process.variable("STRATA_CORE") or home_path(name: "core", cap process)
-  }
+  options.core or { process.variable("STRATA_CORE") or home_path(name: "core", cap process) }
 }
 
 /// The folder of std a command reads.
@@ -1377,10 +1288,7 @@ pub fn std_folder_of(options: Options, cap process: Process) -> String {
 /// loads with no other package.
 pub fn reads_core_or_std(options: Options, cap process: Process) -> Bool {
   same_folder(left: options.folder, right: core_folder_of(options, cap process))
-    || same_folder(
-      left: options.folder,
-      right: std_folder_of(options, cap process),
-    )
+    || same_folder(left: options.folder, right: std_folder_of(options, cap process))
 }
 
 /// `load_around`, and the package in the command's folder read and parsed
@@ -1405,17 +1313,12 @@ pub fn around_and_read(
 }
 
 /// The store a command uses: the machine's (`tree_store.machine_store`), unless `--no-store` or `STRATA_STORE=off`.
-pub fn store_of(
-  options: Options,
-  cap disk: Files,
-  cap process: Process,
-) -> Store? {
+pub fn store_of(options: Options, cap disk: Files, cap process: Process) -> Store? {
   match options.found_store {
     Some(found) => return found,
     None => (),
   }
-  if options.flags.contains("--no-store")
-    || process.variable("STRATA_STORE") == Some("off") {
+  if options.flags.contains("--no-store") || process.variable("STRATA_STORE") == Some("off") {
     None
   } else {
     machine_store(cap disk, cap process)
@@ -1423,11 +1326,7 @@ pub fn store_of(
 }
 
 /// `options` with their store found (`store_of`), for the calls after to take.
-pub fn with_store(
-  options: Options,
-  cap disk: Files,
-  cap process: Process,
-) -> Options {
+pub fn with_store(options: Options, cap disk: Files, cap process: Process) -> Options {
   Options { ...options, found_store: store_of(options, cap disk, cap process) }
 }
 
@@ -1446,11 +1345,7 @@ pub fn without_slash(_path: String) -> String {
 
 /// Core and std, then the program's package against them: the program's
 /// package is read and parsed while they load.
-pub fn load(
-  options: Options,
-  cap disk: Files,
-  cap process: Process,
-) -> LoadedProgram ! []Report {
+pub fn load(options: Options, cap disk: Files, cap process: Process) -> LoadedProgram ! []Report {
   if reads_core_or_std(options, cap process) {
     around := load_around(options, cap disk, cap process)!
     program := load_current(
@@ -1468,9 +1363,7 @@ pub fn load(
   }
   (around_now, read_now) := around_and_read(options, cap disk, cap process)
   around := around_now!
-  dependencies := around.dependencies or {
-    load_dependencies(options, cap disk, cap process)!
-  }
+  dependencies := around.dependencies or { load_dependencies(options, cap disk, cap process)! }
   program := match store_of(options, cap disk, cap process) {
     Some(store) => load_read_stored(
       parsed: read_now!,
@@ -1511,15 +1404,10 @@ pub fn name_start(_path: String) -> usize {
 }
 
 /// The backend's problems as messages, each after its module's file.
-pub fn problem_messages(
-  loaded: LoadedProgram,
-  problems: []Problem,
-) -> []Report {
+pub fn problem_messages(loaded: LoadedProgram, problems: []Problem) -> []Report {
   mut messages: []Report = []
   for problem in problems {
-    mut found := join(parts: problem.module.path, separator: ".")
-      + ": "
-      + problem.message
+    mut found := join(parts: problem.module.path, separator: ".") + ": " + problem.message
     for source in loaded.sources {
       for module in source.modules {
         if module.path == problem.module {

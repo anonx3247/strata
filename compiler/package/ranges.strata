@@ -11,10 +11,7 @@ use package.loading.written_module
 
 /// A module's imports and some of its definitions, as the whole module's
 /// parse gives them.
-pub type WrittenPieces = {
-  pub imports: []WrittenImport,
-  pub definitions: []WrittenDefinition,
-}
+pub type WrittenPieces = { pub imports: []WrittenImport, pub definitions: []WrittenDefinition }
 
 /// Where each top-level definition's lines start, in their order: the first
 /// line after the code before it, so the blank lines and comments above a
@@ -31,8 +28,7 @@ pub fn definition_starts(_text: String) -> []usize {
   while line < length {
     end := line_end(text: _text, from: line)
     first := _text.byte_at(line)
-    if is_word_start(first)
-      && !begins_with(text: _text, at: line, word: "use ") {
+    if is_word_start(first) && !begins_with(text: _text, at: line, word: "use ") {
       if !derive_open {
         mut starts.push(after_code)
       }
@@ -52,10 +48,7 @@ pub fn definition_starts(_text: String) -> []usize {
 /// neighbours: a run of chosen neighbours is lexed and parsed as one text.
 /// A problem when a part does not parse alone as the definitions its lines
 /// start: then the whole module is to be parsed.
-pub fn written_pieces(
-  _text: String,
-  chosen: []usize,
-) -> WrittenPieces ! Problem {
+pub fn written_pieces(_text: String, chosen: []usize) -> WrittenPieces ! Problem {
   starts := definition_starts(_text)
   header_end := starts.first() or _text.byte_len()
   header := parsed_lines(text: _text, from: 0, to: header_end)!
@@ -72,9 +65,7 @@ pub fn written_pieces(
       last += 1
       next += 1
     }
-    from := starts.get(first) or {
-      return apart_problem(position: _text.byte_len())
-    }
+    from := starts.get(first) or { return apart_problem(position: _text.byte_len()) }
     to := starts.get(last + 1) or _text.byte_len()
     run := parsed_lines(text: _text, from, to)!
     if run.imports.len() > 0 || run.definitions.len() != last + 1 - first {
@@ -170,8 +161,7 @@ fn next_line(text: String, end: usize) -> usize {
 
 /// Whether `word` is written at `at`.
 fn begins_with(text: String, at: usize, word: String) -> Bool {
-  at + word.byte_len() <= text.byte_len()
-    && text.slice(from: at, to: at + word.byte_len()) == word
+  at + word.byte_len() <= text.byte_len() && text.slice(from: at, to: at + word.byte_len()) == word
 }
 
 /// Whether the line holds code: something besides blanks, and it isn't a
@@ -194,8 +184,7 @@ fn is_code_line(text: String, from, to: usize) -> Bool {
 
 /// Whether the line is a `derive … for` whose definition is on the next line.
 fn is_derive_line(text: String, from, to: usize) -> Bool {
-  (begins_with(text, at: from, word: "derive ")
-    || begins_with(text, at: from, word: "pub derive "))
+  (begins_with(text, at: from, word: "derive ") || begins_with(text, at: from, word: "pub derive "))
     && to >= from + 4
     && text.slice(from: to - 4, to) == " for"
 }
@@ -209,10 +198,7 @@ law definition_starts_agree(_text: String)
     Ok(whole) => {
       starts := definition_starts(_text)
       starts.len() == whole.definitions.len()
-        && (0..starts.len()).all(at -> match (
-          starts.get(at),
-          whole.definitions.get(at),
-        ) {
+        && (0..starts.len()).all(at -> match (starts.get(at), whole.definitions.get(at)) {
           (Some(start), Some(definition)) => start <= definition.position
             && match starts.get(at + 1) {
               Some(next) => definition.position < next,
@@ -231,8 +217,7 @@ law pieces_are_the_whole_parse(_text: String, chosen: []usize)
     (Ok(pieces), Ok(whole)) => pieces.imports == whole.imports
       && pieces.definitions.len() == chosen.len()
       && (0..chosen.len()).all(at -> match chosen.get(at) {
-        Some(place) => pieces.definitions.get(at)
-          == whole.definitions.get(place),
+        Some(place) => pieces.definitions.get(at) == whole.definitions.get(place),
         None => false,
       }),
     _ => true,

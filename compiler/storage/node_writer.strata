@@ -129,14 +129,7 @@ use syntax.tree.{
   Auto,
 }
 use bytes.zigzag
-use bytes.word_hash.{
-  WordHash,
-  word_hash,
-  take,
-  take_text,
-  take_bytes,
-  bytes_words,
-}
+use bytes.word_hash.{WordHash, word_hash, take, take_text, take_bytes, bytes_words}
 use syntax.walk.{
   Node,
   DefinitionNode,
@@ -174,24 +167,12 @@ pub type Own = {
 
 /// A writer of hashed forms for a module at `own`.
 pub fn hashed_writer(_own: Own) -> Writer {
-  Writer {
-    hash: word_hash(),
-    own: _own,
-    recording: false,
-    words: [],
-    problem: None,
-  }
+  Writer { hash: word_hash(), own: _own, recording: false, words: [], problem: None }
 }
 
 /// A writer of hashed forms for a module at `own` that keeps each word.
 pub fn recording_writer(_own: Own) -> Writer {
-  Writer {
-    hash: word_hash(),
-    own: _own,
-    recording: true,
-    words: [],
-    problem: None,
-  }
+  Writer { hash: word_hash(), own: _own, recording: true, words: [], problem: None }
 }
 
 /// Takes one word into the hash, and keeps it while recording.
@@ -303,10 +284,7 @@ fn write_own(mut writer: Writer, node: Node) {
     },
     ArmNode(arm) => {
       put(mut writer, value: node_tag(node))
-      put_flags(
-        mut writer,
-        flags: [arm.condition is Some(_), arm.generator is Some(_)],
-      )
+      put_flags(mut writer, flags: [arm.condition is Some(_), arm.generator is Some(_)])
     },
     ClauseNode(clause) => match clause.form {
       Requires { .. } => {
@@ -339,20 +317,14 @@ fn write_definition(mut writer: Writer, definition: Definition) {
   put(mut writer, value: definition_tag(definition))
   match definition.form {
     Function { type_parameters, parameters, contracts, body, noalloc_, .. } => {
-      put_flags(
-        mut writer,
-        flags: [definition.public, body is Some(_), noalloc_],
-      )
+      put_flags(mut writer, flags: [definition.public, body is Some(_), noalloc_])
       put_id(mut writer, id: definition.id)
       put(mut writer, value: type_parameters.len())
       put(mut writer, value: parameters.len())
       put(mut writer, value: contracts.len())
     },
     Extern { language, blocking_, pure_: is_pure, parameters, contracts, symbol, .. } => {
-      put_flags(
-        mut writer,
-        flags: [definition.public, blocking_, is_pure, symbol != None],
-      )
+      put_flags(mut writer, flags: [definition.public, blocking_, is_pure, symbol != None])
       put_id(mut writer, id: definition.id)
       put(mut writer, value: language_position(language))
       match symbol {
@@ -411,10 +383,7 @@ fn write_definition(mut writer: Writer, definition: Definition) {
       put_id(mut writer, id: definition.id)
     },
     Law { type_parameters, parameters, requires_: required, proof, .. } => {
-      put_flags(
-        mut writer,
-        flags: [definition.public, required is Some(_), proof is Some(_)],
-      )
+      put_flags(mut writer, flags: [definition.public, required is Some(_), proof is Some(_)])
       put_id(mut writer, id: definition.id)
       put(mut writer, value: type_parameters.len())
       put(mut writer, value: parameters.len())
@@ -666,10 +635,7 @@ fn write_expression(mut writer: Writer, expression: Expression) {
     Break { loops } => {
       put_head(mut writer, tag, typed)
       if loops < 1 || loops >= 4294967296 {
-        fail(
-          mut writer,
-          message: "a break leaves no loop, or more than 32 bits count",
-        )
+        fail(mut writer, message: "a break leaves no loop, or more than 32 bits count")
       }
       put(mut writer, value: loops)
     },
@@ -836,10 +802,7 @@ fn put_number(mut writer: Writer, number: LiteralNumber) {
     Large(content) => {
       put(mut writer, value: 1)
       if !is_large(content) {
-        fail(
-          mut writer,
-          message: "a large number is below 2^64 or ends with a zero byte",
-        )
+        fail(mut writer, message: "a large number is below 2^64 or ends with a zero byte")
       }
       put_bytes_words(mut writer, content)
     },
@@ -874,12 +837,7 @@ pub fn put_text(mut writer: Writer, text: String) {
 }
 
 /// Writes the tag, the flags and the type of an expression or pattern.
-fn put_flagged_head(
-  mut writer: Writer,
-  tag: usize,
-  flags: []Bool,
-  typed: Expression?,
-) {
+fn put_flagged_head(mut writer: Writer, tag: usize, flags: []Bool, typed: Expression?) {
   put(mut writer, value: tag)
   put_flags(mut writer, flags)
   put_typed(mut writer, typed)
@@ -891,12 +849,7 @@ fn write_pattern(mut writer: Writer, pattern: Pattern) {
   tag := pattern_tag(pattern.form)
   match pattern.form {
     Wildcard => put_head(mut writer, tag, typed),
-    Binding { mutable } => put_flagged_head(
-      mut writer,
-      tag,
-      flags: [mutable],
-      typed,
-    ),
+    Binding { mutable } => put_flagged_head(mut writer, tag, flags: [mutable], typed),
     LiteralPattern { .. } => put_head(mut writer, tag, typed),
     NamedPattern { named, .. } => {
       put_head(mut writer, tag, typed)

@@ -343,8 +343,7 @@ fn memory_access_lines(_name: String) -> ([]String)? {
   if _name == "strata_atomic_compare_exchange" {
     return Some(
       [
-        head
-          + "(i64 %address, i64 %offset, i64 %expected, i64 %replacement) alwaysinline {",
+        head + "(i64 %address, i64 %offset, i64 %expected, i64 %replacement) alwaysinline {",
         pointer,
         word_place,
         "  %r = cmpxchg ptr %p, i64 %expected, i64 %replacement seq_cst seq_cst",
@@ -427,11 +426,7 @@ fn words_only_definition(line, symbol: String) -> ([]String)? {
       head := f"declare i64 {global_name(symbol)}("
       parameters := line.replace(old_: head, new: "")
       if line.starts_with(head)
-        && parameters.replace(old_: "i64, ", new: "").replace(
-          old_: "i64)",
-          new: "",
-        )
-          == "" {
+        && parameters.replace(old_: "i64, ", new: "").replace(old_: "i64)", new: "") == "" {
         defined
       } else {
         None
@@ -493,9 +488,7 @@ fn to_c_lines(name, word: String, scalar: CScalar, mut lines: []String) {
       mut lines.push(f"  {name} = bitcast i64 {word} to double")
     } else {
       mut lines.push(f"  {name}.d = bitcast i64 {word} to double")
-      mut lines.push(
-        f"  {name} = fptrunc double {name}.d to {c_type_text(scalar)}",
-      )
+      mut lines.push(f"  {name} = fptrunc double {name}.d to {c_type_text(scalar)}")
     },
     CBrainFloat => {
       mut lines.push(f"  {name}.d = bitcast i64 {word} to double")
@@ -519,9 +512,7 @@ fn from_c_lines(name, value: String, scalar: CScalar, mut lines: []String) {
     CFloat { width } => if width == 64 {
       mut lines.push(f"  {name} = bitcast double {value} to i64")
     } else {
-      mut lines.push(
-        f"  {name}.d = fpext {c_type_text(scalar)} {value} to double",
-      )
+      mut lines.push(f"  {name}.d = fpext {c_type_text(scalar)} {value} to double")
       mut lines.push(f"  {name} = bitcast double {name}.d to i64")
     },
     CBrainFloat => {
@@ -539,9 +530,7 @@ fn c_result_text(_scalar: CScalar) -> String {
   if extension == "" {
     c_type_text(_scalar)
   } else {
-    extension.slice(from: 1, to: extension.byte_len())
-      + " "
-      + c_type_text(_scalar)
+    extension.slice(from: 1, to: extension.byte_len()) + " " + c_type_text(_scalar)
   }
 }
 
@@ -608,9 +597,7 @@ fn c_layout(_struct: CStruct) -> CLayout {
         nested := c_layout(inner)
         offset = rounded_up(offset, alignment: nested.alignment)
         for leaf in nested.leaves {
-          mut leaves.push(
-            PlacedLeaf { offset: offset + leaf.offset, scalar: leaf.scalar },
-          )
+          mut leaves.push(PlacedLeaf { offset: offset + leaf.offset, scalar: leaf.scalar })
         }
         offset += nested.size
         if nested.alignment > alignment {
@@ -628,8 +615,7 @@ fn homogeneous_float(layout: CLayout) -> CScalar? {
     Some(leaf) => leaf.scalar,
     None => return None,
   }
-  if !(first is CFloat { .. } || first is CBrainFloat)
-    || layout.leaves.len() > 4 {
+  if !(first is CFloat { .. } || first is CBrainFloat) || layout.leaves.len() > 4 {
     return None
   }
   if layout.leaves.all(leaf -> leaf.scalar == first) {
@@ -660,10 +646,7 @@ fn struct_registers(layout: CLayout) -> String? {
 fn struct_result_registers(layout: CLayout) -> String? {
   match homogeneous_float(layout) {
     Some(scalar) => {
-      types := join(
-        parts: [c_type_text(scalar) for _ in layout.leaves],
-        separator: ", ",
-      )
+      types := join(parts: [c_type_text(scalar) for _ in layout.leaves], separator: ", ")
       return f"\{ {types} \}"
     },
     None => {},
@@ -674,54 +657,31 @@ fn struct_result_registers(layout: CLayout) -> String? {
 /// The lines that make the C struct `memory` (an `alloca`) from the block of leaves at the word `word`.
 fn struct_in_lines(name, word: String, layout: CLayout, mut lines: []String) {
   mut lines.push(f"  {name}.b = inttoptr i64 {word} to ptr")
-  mut lines.push(
-    f"  {name}.m = alloca [{rounded_up(layout.size, alignment: 16)} x i8], align 16",
-  )
+  mut lines.push(f"  {name}.m = alloca [{rounded_up(layout.size, alignment: 16)} x i8], align 16")
   mut index := 0
   for leaf in layout.leaves {
-    mut lines.push(
-      f"  {name}.wa{index} = getelementptr i64, ptr {name}.b, i64 {index}",
-    )
+    mut lines.push(f"  {name}.wa{index} = getelementptr i64, ptr {name}.b, i64 {index}")
     mut lines.push(f"  {name}.w{index} = load i64, ptr {name}.wa{index}")
-    to_c_lines(
-      name: f"{name}.c{index}",
-      word: f"{name}.w{index}",
-      scalar: leaf.scalar,
-      mut lines,
-    )
-    mut lines.push(
-      f"  {name}.f{index} = getelementptr i8, ptr {name}.m, i64 {leaf.offset}",
-    )
-    mut lines.push(
-      f"  store {c_type_text(leaf.scalar)} {name}.c{index}, ptr {name}.f{index}",
-    )
+    to_c_lines(name: f"{name}.c{index}", word: f"{name}.w{index}", scalar: leaf.scalar, mut lines)
+    mut lines.push(f"  {name}.f{index} = getelementptr i8, ptr {name}.m, i64 {leaf.offset}")
+    mut lines.push(f"  store {c_type_text(leaf.scalar)} {name}.c{index}, ptr {name}.f{index}")
     index += 1
   }
 }
 
 /// The lines that copy the leaves of the C struct at `memory` into the block of leaves at the pointer `block`.
-fn struct_out_lines(
-  name, memory, block: String,
-  layout: CLayout,
-  mut lines: []String,
-) {
+fn struct_out_lines(name, memory, block: String, layout: CLayout, mut lines: []String) {
   mut index := 0
   for leaf in layout.leaves {
-    mut lines.push(
-      f"  {name}.g{index} = getelementptr i8, ptr {memory}, i64 {leaf.offset}",
-    )
-    mut lines.push(
-      f"  {name}.v{index} = load {c_type_text(leaf.scalar)}, ptr {name}.g{index}",
-    )
+    mut lines.push(f"  {name}.g{index} = getelementptr i8, ptr {memory}, i64 {leaf.offset}")
+    mut lines.push(f"  {name}.v{index} = load {c_type_text(leaf.scalar)}, ptr {name}.g{index}")
     from_c_lines(
       name: f"{name}.x{index}",
       value: f"{name}.v{index}",
       scalar: leaf.scalar,
       mut lines,
     )
-    mut lines.push(
-      f"  {name}.o{index} = getelementptr i64, ptr {block}, i64 {index}",
-    )
+    mut lines.push(f"  {name}.o{index} = getelementptr i64, ptr {block}, i64 {index}")
     mut lines.push(f"  store i64 {name}.x{index}, ptr {name}.o{index}")
     index += 1
   }
@@ -742,34 +702,18 @@ fn crossing_lines(name: String, crossing: Crossing, mut lines: []String) {
       ByValue(scalar) => {
         mut declared.push(c_type_text(scalar) + c_extension_text(scalar))
         to_c_lines(name: f"%p{index}", word, scalar, lines: mut before)
-        mut passed.push(
-          f"{c_type_text(scalar)}{c_extension_text(scalar)} %p{index}",
-        )
+        mut passed.push(f"{c_type_text(scalar)}{c_extension_text(scalar)} %p{index}")
       },
       ThroughSlot(scalar) => {
         mut declared.push("ptr")
         mut before.push(f"  %s{index} = inttoptr i64 {word} to ptr")
         mut before.push(f"  %t{index} = alloca {c_type_text(scalar)}")
         mut before.push(f"  %w{index} = load i64, ptr %s{index}")
-        to_c_lines(
-          name: f"%i{index}",
-          word: f"%w{index}",
-          scalar,
-          lines: mut before,
-        )
-        mut before.push(
-          f"  store {c_type_text(scalar)} %i{index}, ptr %t{index}",
-        )
+        to_c_lines(name: f"%i{index}", word: f"%w{index}", scalar, lines: mut before)
+        mut before.push(f"  store {c_type_text(scalar)} %i{index}, ptr %t{index}")
         mut passed.push(f"ptr %t{index}")
-        mut after.push(
-          f"  %o{index} = load {c_type_text(scalar)}, ptr %t{index}",
-        )
-        from_c_lines(
-          name: f"%b{index}",
-          value: f"%o{index}",
-          scalar,
-          lines: mut after,
-        )
+        mut after.push(f"  %o{index} = load {c_type_text(scalar)}, ptr %t{index}")
+        from_c_lines(name: f"%b{index}", value: f"%o{index}", scalar, lines: mut after)
         mut after.push(f"  store i64 %b{index}, ptr %s{index}")
       },
       StructByValue(given) => {
@@ -821,9 +765,7 @@ fn crossing_lines(name: String, crossing: Crossing, mut lines: []String) {
       register_type := registers or ""
       mut call_line: []String = []
       if registers is None {
-        mut lines.push(
-          f"declare void {symbol}({join(parts: [sret] + declared, separator: ", ")})",
-        )
+        mut lines.push(f"declare void {symbol}({join(parts: [sret] + declared, separator: ", ")})")
         mut call_line.push(
           f"  call void {symbol}({join(parts: [sret + " %rm"] + passed, separator: ", ")})",
         )
@@ -836,13 +778,7 @@ fn crossing_lines(name: String, crossing: Crossing, mut lines: []String) {
         f"define internal i64 {global_name(name)}({join(parts: words, separator: ", ")}) alwaysinline \{",
       )
       lines += result_lines + before + call_line + after
-      struct_out_lines(
-        name: "%y",
-        memory: "%rm",
-        block: "%rb",
-        layout,
-        mut lines,
-      )
+      struct_out_lines(name: "%y", memory: "%rm", block: "%rb", layout, mut lines)
       mut lines.push("  ret i64 0")
       mut lines.push("}")
       return
@@ -853,9 +789,7 @@ fn crossing_lines(name: String, crossing: Crossing, mut lines: []String) {
     ByValue(scalar) => c_result_text(scalar),
     _ => "void",
   }
-  mut lines.push(
-    f"declare {result_type} {symbol}({join(parts: declared, separator: ", ")})",
-  )
+  mut lines.push(f"declare {result_type} {symbol}({join(parts: declared, separator: ", ")})")
   mut lines.push(
     f"define internal i64 {global_name(name)}({join(parts: words, separator: ", ")}) alwaysinline \{",
   )
@@ -902,10 +836,7 @@ pub fn declarations_text(program: Program) -> Declarations {
     }
   }
   for function in ["sqrt", "floor", "ceil"] {
-    put_line(
-      out: mut declarations,
-      line: f"declare double @llvm.{function}.f64(double)",
-    )
+    put_line(out: mut declarations, line: f"declare double @llvm.{function}.f64(double)")
   }
   put_line(out: mut declarations, line: "declare void @strata_dup(i64)")
   for line in count_lines() {
@@ -949,8 +880,7 @@ pub fn declarations_text(program: Program) -> Declarations {
           put_line(out: mut declarations, line)
         }
       },
-      None => if declared.name != "strata.poll"
-        && !declared_symbols.contains(declared.name) {
+      None => if declared.name != "strata.poll" && !declared_symbols.contains(declared.name) {
         mut declared_symbols.insert(declared.name)
         match memory_access_lines(declared.name) {
           Some(lines) => {
@@ -968,10 +898,7 @@ pub fn declarations_text(program: Program) -> Declarations {
 }
 
 /// The routines of core's page allocator (`core:pages.…`) first, then those named in `hot` (`is_hot`), then the others, each group in its order.
-pub fn allocator_ahead(
-  functions: []Routine,
-  hot: Set[String] = Set {},
-) -> []Routine {
+pub fn allocator_ahead(functions: []Routine, hot: Set[String] = Set {}) -> []Routine {
   mut ahead: []Routine = []
   mut warm: []Routine = []
   mut behind: []Routine = []
@@ -1002,8 +929,7 @@ pub fn allocator_first(functions: []Routine) -> usize {
 fn hot_count(functions: []Routine, hot: Set[String]) -> usize {
   mut count: usize = 0
   for function in functions {
-    if !function.name.starts_with("core:pages.")
-      && is_hot(name: function.name, hot) {
+    if !function.name.starts_with("core:pages.") && is_hot(name: function.name, hot) {
       count += 1
     }
   }
@@ -1015,9 +941,7 @@ pub fn is_hot(name: String, hot: Set[String]) -> Bool {
   hot.len() > 0
     && (hot.contains(stable_name(name))
       || name.ends_with("$shared")
-        && hot.contains(
-          stable_name(name: name.slice(from: 0, to: name.byte_len() - 7)),
-        ))
+        && hot.contains(stable_name(name: name.slice(from: 0, to: name.byte_len() - 7))))
 }
 
 /// `name` without the store numbers (`#` and its digits) that tell apart definitions of one name, so a list of names outlives renumbering.
@@ -1057,11 +981,7 @@ pub type Placement = {
 }
 
 /// Where the functions `functions` (in `allocator_ahead`'s order with `hot`) go: with `parts` at least 1, in runs cut after each function whose name ends a run (`ends_run`), so a function added, removed or changed moves no other run's bounds, and after the last of `hot`, whose runs are `optimized`; then a last run of core's page allocator's.
-pub fn placement_of(
-  functions: []Routine,
-  parts: usize,
-  hot: Set[String] = Set {},
-) -> Placement {
+pub fn placement_of(functions: []Routine, parts: usize, hot: Set[String] = Set {}) -> Placement {
   mut runs: []PartRun = []
   count := functions.len()
   rest := allocator_first(functions)
@@ -1070,9 +990,7 @@ pub fn placement_of(
     mut from := rest
     for at in rest..count {
       match functions.get(at) {
-        Some(function) => if at + 1 == count
-          || at + 1 == hot_end
-          || ends_run(name: function.name) {
+        Some(function) => if at + 1 == count || at + 1 == hot_end || ends_run(name: function.name) {
           mut runs.push(PartRun { from, to: at + 1, optimized: at < hot_end })
           from = at + 1
         },
@@ -1113,11 +1031,7 @@ fn run_length() -> u64 {
 }
 
 /// The functions of a part: those from position `from` up to `to`; `optimized` when they are the hot functions, whose code is generated at `-O1`.
-pub type PartRun = {
-  pub from: usize,
-  pub to: usize,
-  pub optimized: Bool = false,
-}
+pub type PartRun = { pub from: usize, pub to: usize, pub optimized: Bool = false }
 
 /// What the part `run`, the `position`th, holds besides its functions: the text and integer constants its functions use, the functions of other parts it declares, those small enough to be copied into it (`available_externally`, by position), and whether `main` is in it.
 pub type PartContents = {
@@ -1214,11 +1128,7 @@ pub fn part_contents(
 }
 
 /// The texts and integers `function` takes the address of, and the functions it calls or takes the address of, added to `texts`, `integers` and `called`.
-fn uses_of(
-  function: Routine,
-  mut texts, integers: Set[usize],
-  mut called: Set[String],
-) {
+fn uses_of(function: Routine, mut texts, integers: Set[usize], mut called: Set[String]) {
   for block in function.blocks {
     for instruction in block.instructions {
       match instruction.operation {
@@ -1255,8 +1165,7 @@ pub fn function_uses(function: Routine) -> FunctionUses {
     texts: texts.to_list(),
     integers: integers.to_list(),
     called: called.to_list(),
-    small: function.shared
-      || instruction_count(function) <= shared_size_limit(),
+    small: function.shared || instruction_count(function) <= shared_size_limit(),
     everywhere: function.shared,
   }
 }
@@ -1317,9 +1226,7 @@ pub noalloc fn hashed(_text: String) -> HashedText {
 
 /// The hash of a text whose hash is `before`, followed by `piece`'s text.
 pub fn followed_by(before: TextHash, piece: HashedText) -> TextHash {
-  TextHash {
-    hash: before.hash.wrapping_mul(piece.power).wrapping_add(piece.hash.hash),
-  }
+  TextHash { hash: before.hash.wrapping_mul(piece.power).wrapping_add(piece.hash.hash) }
 }
 
 /// Hashing a text piece by piece gives its hash as a whole.

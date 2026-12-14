@@ -49,12 +49,7 @@ pub type NodeLines = { pub node: NodeIndex, pub lines: []String }
 /// then the bodies'. A node's type comes after the node's children and
 /// before the node's own ids. An id met again keeps its first place.
 pub fn id_table(_definitions: []Definition) -> IdTable {
-  mut table := IdTable {
-    ids: [],
-    owners: [],
-    positions: Dict {},
-    seen_types: Dict {},
-  }
+  mut table := IdTable { ids: [], owners: [], positions: Dict {}, seen_types: Dict {} }
   for definition in _definitions {
     owner := table.positions.get(definition.id) or table.ids.len()
     add_id(mut table, id: definition.id, owner)
@@ -83,12 +78,7 @@ fn add_ids(mut table: IdTable, node: Node, owner: usize) {
 }
 
 /// `add_ids`, with `pending` a list of nodes shared by the whole walk: the node's children are pushed on its end.
-fn add_ids_below(
-  mut table: IdTable,
-  node: Node,
-  owner: usize,
-  mut pending: []Node,
-) {
+fn add_ids_below(mut table: IdTable, node: Node, owner: usize, mut pending: []Node) {
   start := pending.len()
   push_interface_children(node, into: mut pending)
   end := pending.len()
@@ -122,14 +112,10 @@ pub fn module_texts(_module: Module) -> []DefinitionTexts ! EncodeError {
     mut counts.push(definition_node_count(definition))
     mut texts.push(DefinitionTexts { local_names: [], docs: [], comments: [] })
   }
-  unknown := EncodeError {
-    message: "a name, doc or comment is of a node no definition has",
-  }
+  unknown := EncodeError { message: "a name, doc or comment is of a node no definition has" }
   for (key, name) in _module.local_names.items() {
     place := places.get(key.definition) or texts.len()
-    if place >= texts.len()
-      || place >= counts.len()
-      || key.node >= counts[place] {
+    if place >= texts.len() || place >= counts.len() || key.node >= counts[place] {
       return unknown
     }
     texts[place] = DefinitionTexts {
@@ -143,33 +129,23 @@ pub fn module_texts(_module: Module) -> []DefinitionTexts ! EncodeError {
   }
   for (key, lines) in _module.docs.items() {
     place := places.get(key.definition) or texts.len()
-    if place >= texts.len()
-      || place >= counts.len()
-      || key.node >= counts[place] {
+    if place >= texts.len() || place >= counts.len() || key.node >= counts[place] {
       return unknown
     }
     texts[place] = DefinitionTexts {
       ...texts[place],
-      docs: with_lines(
-        all: texts[place].docs,
-        added: NodeLines { node: key.node, lines },
-      ),
+      docs: with_lines(all: texts[place].docs, added: NodeLines { node: key.node, lines }),
     }
     ()
   }
   for (key, lines) in _module.comments.items() {
     place := places.get(key.definition) or texts.len()
-    if place >= texts.len()
-      || place >= counts.len()
-      || key.node >= counts[place] {
+    if place >= texts.len() || place >= counts.len() || key.node >= counts[place] {
       return unknown
     }
     texts[place] = DefinitionTexts {
       ...texts[place],
-      comments: with_lines(
-        all: texts[place].comments,
-        added: NodeLines { node: key.node, lines },
-      ),
+      comments: with_lines(all: texts[place].comments, added: NodeLines { node: key.node, lines }),
     }
     ()
   }

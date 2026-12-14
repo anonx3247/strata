@@ -129,9 +129,7 @@ type ReadContext = {
 
 /// The key of a type of core's module `types` named `name`, once the world holds its names.
 fn core_types_key(world: World, name: String) -> Id? {
-  match world.module_names.get(
-    numbered_path(package: "core", path: ["types"]),
-  ) {
+  match world.module_names.get(numbered_path(package: "core", path: ["types"])) {
     Some(names) => match names.get(name) {
       Some(entry) => entry.key,
       None => None,
@@ -173,11 +171,7 @@ pub fn entries_of(path: ModulePath, module: Module) -> Dict[String, Entry] {
               match declared {
                 Some(id) => mut entries.insert(
                   key: module.names.get(id) or "",
-                  value: Entry {
-                    key: id,
-                    public: definition.public,
-                    kind: MemberEntry,
-                  },
+                  value: Entry { key: id, public: definition.public, kind: MemberEntry },
                 ),
                 None => (),
               }
@@ -208,11 +202,7 @@ pub fn entries_of(path: ModulePath, module: Module) -> Dict[String, Entry] {
 /// Puts what each definition of a module is in the world, in place of what
 /// was read of the module before. Gives what could not be read, each with its
 /// definition's name.
-pub fn read_module(
-  mut world: World,
-  path: ModulePath,
-  module: Module,
-) -> []String {
+pub fn read_module(mut world: World, path: ModulePath, module: Module) -> []String {
   mut kept: []ImplInfo = []
   for implementation in world.impls {
     if implementation.module != path {
@@ -254,11 +244,7 @@ fn read_definition(
     option: core_types_key(world, name: "Option"),
   }
   match definition.form {
-    Function { .. } => match function_info(
-      context: base,
-      definition,
-      home: FreeFunction,
-    )! {
+    Function { .. } => match function_info(context: base, definition, home: FreeFunction)! {
       Some(info) => mut world.functions.insert(key, value: info),
       None => (),
     },
@@ -266,9 +252,7 @@ fn read_definition(
       generics := type_parameters.len()
       shape: TypeShape = match value.form {
         Hole { .. } => PrimitiveShape,
-        RecordType { fields, .. } => RecordShape {
-          fields: stored_fields(context: base, fields)!,
-        },
+        RecordType { fields, .. } => RecordShape { fields: stored_fields(context: base, fields)! },
         TupleType { elements } => TupleShape {
           elements: stored_types(context: base, expressions: elements)!,
         },
@@ -282,14 +266,9 @@ fn read_definition(
                     fields: stored_fields(context: base, fields)!,
                   },
                   TupleType { elements } => TuplePayload {
-                    elements: stored_types(
-                      context: base,
-                      expressions: elements,
-                    )!,
+                    elements: stored_types(context: base, expressions: elements)!,
                   },
-                  _ => WrapperPayload {
-                    inner: stored_type(context: base, expression: inner)!,
-                  },
+                  _ => WrapperPayload { inner: stored_type(context: base, expression: inner)! },
                 }
                 member_key := id
                 mut world.members.insert(
@@ -303,12 +282,7 @@ fn read_definition(
                     payload,
                   },
                 )
-                mut read.push(
-                  TypeNamed {
-                    key: member_key,
-                    arguments: generic_arguments(generics),
-                  },
-                )
+                mut read.push(TypeNamed { key: member_key, arguments: generic_arguments(generics) })
               },
               Atom { id } => {
                 member_key := id
@@ -323,16 +297,9 @@ fn read_definition(
                     payload: AtomPayload,
                   },
                 )
-                mut read.push(
-                  TypeNamed {
-                    key: member_key,
-                    arguments: generic_arguments(generics),
-                  },
-                )
+                mut read.push(TypeNamed { key: member_key, arguments: generic_arguments(generics) })
               },
-              _ => mut read.push(
-                stored_type(context: base, expression: member)!,
-              ),
+              _ => mut read.push(stored_type(context: base, expression: member)!),
             }
           }
           SumShape { members: read }
@@ -341,30 +308,22 @@ fn read_definition(
           RecordType { fields, .. } => RecordShape {
             fields: stored_fields(context: base, fields)!,
           },
-          _ => RefinementShape {
-            base: stored_type(context: base, expression: refined)!,
-          },
+          _ => RefinementShape { base: stored_type(context: base, expression: refined)! },
         },
         Block { .. } | RecordLiteral { .. } | Construct { .. } | If { .. } | Match { .. } => FunctionShape {
           value,
         },
         _ => if is_distinct {
-          DistinctShape {
-            underlying: stored_type(context: base, expression: value)!,
-          }
+          DistinctShape { underlying: stored_type(context: base, expression: value)! }
         } else {
-          RefinementShape {
-            base: stored_type(context: base, expression: value)!,
-          }
+          RefinementShape { base: stored_type(context: base, expression: value)! }
         },
       }
       mut variances: []tree.Variance = []
       mut parameter_types: []Type = []
       for parameter in type_parameters {
         mut variances.push(parameter.variance)
-        mut parameter_types.push(
-          stored_type(context: base, expression: parameter.type_)!,
-        )
+        mut parameter_types.push(stored_type(context: base, expression: parameter.type_)!)
       }
       mut world.types.insert(
         key,
@@ -375,10 +334,7 @@ fn read_definition(
           generics,
           variances,
           bounds: bounds_of(
-            ReadContext {
-              ...base,
-              binders: all_binders.slice(from: 0, to: generics),
-            },
+            ReadContext { ...base, binders: all_binders.slice(from: 0, to: generics) },
           )!,
           parameter_types,
           distinct_: is_distinct,
@@ -396,9 +352,7 @@ fn read_definition(
       mut defaults: []Type? = []
       for type_parameter in type_parameters {
         match type_parameter.default {
-          Some(default) => mut defaults.push(
-            Some(stored_type(context, expression: default)!),
-          ),
+          Some(default) => mut defaults.push(Some(stored_type(context, expression: default)!)),
           None => mut defaults.push(None),
         }
       }
@@ -414,9 +368,7 @@ fn read_definition(
               for argument in written {
                 mut given.push(stored_type(context, expression: argument)!)
               }
-              mut parents.push(
-                Supercontract { contract_: parent, arguments: given },
-              )
+              mut parents.push(Supercontract { contract_: parent, arguments: given })
             },
             _ => (),
           },
@@ -480,10 +432,7 @@ fn read_definition(
     },
     Impl { type_parameters, contract_: implemented, target, methods, derived_, for_derives, .. } => {
       generics := type_parameters.len()
-      outer := ReadContext {
-        ...base,
-        binders: all_binders.slice(from: 0, to: generics),
-      }
+      outer := ReadContext { ...base, binders: all_binders.slice(from: 0, to: generics) }
       target_type := stored_type(context: outer, expression: target)!
       context := ReadContext { ...outer, self_type: target_type }
       mut implemented_key: Id? = None
@@ -562,19 +511,11 @@ fn read_definition(
         type_: stored_type(context: base, expression: declared)!,
       },
     ),
-    Extern { .. } => match function_info(
-      context: base,
-      definition,
-      home: FreeFunction,
-    )! {
+    Extern { .. } => match function_info(context: base, definition, home: FreeFunction)! {
       Some(info) => mut world.functions.insert(key, value: info),
       None => (),
     },
-    Law { .. } => match function_info(
-      context: base,
-      definition,
-      home: FreeFunction,
-    )! {
+    Law { .. } => match function_info(context: base, definition, home: FreeFunction)! {
       Some(info) => mut world.functions.insert(key, value: info),
       None => (),
     },
@@ -613,14 +554,7 @@ fn function_info(
       ),
     ),
     Law { parameters, .. } => Ok(
-      Some(
-        signature_info(
-          context,
-          definition,
-          parameters,
-          result: TypeTuple { elements: [] },
-        )!,
-      ),
+      Some(signature_info(context, definition, parameters, result: TypeTuple { elements: [] })!),
     ),
     Function { parameters, result, body, .. } => {
       mut read: []ParameterInfo = []
@@ -756,12 +690,8 @@ fn stored_type(context: ReadContext, expression: Expression) -> Type ! String {
       }
       TypeRecord { fields: read, open }
     },
-    TupleType { elements } => TypeTuple {
-      elements: stored_types(context, expressions: elements)!,
-    },
-    SumType { members } => TypeSum {
-      members: stored_types(context, expressions: members)!,
-    },
+    TupleType { elements } => TypeTuple { elements: stored_types(context, expressions: elements)! },
+    SumType { members } => TypeSum { members: stored_types(context, expressions: members)! },
     FunctionType { parameters, result } => {
       mut read: []FunctionParameter = []
       mut position := 0
@@ -780,10 +710,7 @@ fn stored_type(context: ReadContext, expression: Expression) -> Type ! String {
         )
         position += 1
       }
-      TypeFunction {
-        parameters: read,
-        result: stored_type(context, expression: result)!,
-      }
+      TypeFunction { parameters: read, result: stored_type(context, expression: result)! }
     },
     Refinement { base, .. } => TypeRefined {
       base: stored_type(context, expression: base)!,
@@ -793,10 +720,7 @@ fn stored_type(context: ReadContext, expression: Expression) -> Type ! String {
   }
 }
 
-fn stored_types(
-  context: ReadContext,
-  expressions: []Expression,
-) -> []Type ! String {
+fn stored_types(context: ReadContext, expressions: []Expression) -> []Type ! String {
   mut read: []Type = []
   for expression in expressions {
     mut read.push(stored_type(context, expression)!)
@@ -820,40 +744,26 @@ fn bounds_of(_context: ReadContext) -> [][]Bound ! String {
             for bound in parameter.bounds {
               match bound.form {
                 Global { key } => if Some(key) == _context.record_kind {
-                  mut bounds.push(
-                    RecordBound { type_: TypeRecord { fields: [], open: true } },
-                  )
+                  mut bounds.push(RecordBound { type_: TypeRecord { fields: [], open: true } })
                 } else if Some(key) == _context.sum_kind {
                   mut bounds.push(SumBound)
                 } else {
-                  mut bounds.push(
-                    ContractBound { contract_: key, arguments: [] },
-                  )
+                  mut bounds.push(ContractBound { contract_: key, arguments: [] })
                 },
                 TypeApplication { generic, arguments } => match generic.form {
                   Global { key } => mut bounds.push(
                     ContractBound {
                       contract_: key,
-                      arguments: stored_types(
-                        context: _context,
-                        expressions: arguments,
-                      )!,
+                      arguments: stored_types(context: _context, expressions: arguments)!,
                     },
                   ),
                   _ => return "a bound that is no contract",
                 },
                 RecordType { .. } => mut bounds.push(
-                  RecordBound {
-                    type_: stored_type(context: _context, expression: bound)!,
-                  },
+                  RecordBound { type_: stored_type(context: _context, expression: bound)! },
                 ),
                 SumType { members } => mut bounds.push(
-                  MemberBound {
-                    members: stored_types(
-                      context: _context,
-                      expressions: members,
-                    )!,
-                  },
+                  MemberBound { members: stored_types(context: _context, expressions: members)! },
                 ),
                 _ => mut bounds.push(
                   ConditionBound { condition: bound, binders: _context.binders },
@@ -874,21 +784,16 @@ fn bounds_of(_context: ReadContext) -> [][]Bound ! String {
 /// Whether a type parameter's type makes it a value parameter that is not optional (SPEC.md 6.7): of a named type other than core's `Type` and `Option`.
 fn is_present_value(context: ReadContext, declared: Expression) -> Bool {
   match declared.form {
-    Global { key } => Some(key) != context.type_of_types
-      && Some(key) != context.option,
+    Global { key } => Some(key) != context.type_of_types && Some(key) != context.option,
     TypeApplication { generic, .. } => match generic.form {
-      Global { key } => Some(key) != context.type_of_types
-        && Some(key) != context.option,
+      Global { key } => Some(key) != context.type_of_types && Some(key) != context.option,
       _ => false,
     },
     _ => false,
   }
 }
 
-fn stored_fields(
-  context: ReadContext,
-  fields: []Field,
-) -> []FieldInfo ! String {
+fn stored_fields(context: ReadContext, fields: []Field) -> []FieldInfo ! String {
   mut read: []FieldInfo = []
   for field in fields {
     mut read.push(
@@ -929,11 +834,7 @@ fn read_methods(
     binders := all_binders.slice(from: 0, to: outer)
       + all_binders.slice(from: cursor, to: cursor + own)
     cursor += own
-    match function_info(
-      context: ReadContext { ...context, binders },
-      definition: method,
-      home,
-    )! {
+    match function_info(context: ReadContext { ...context, binders }, definition: method, home)! {
       Some(info) => {
         mut world.functions.insert(key: info.key, value: info)
         mut read.push(MethodName { name: info.name, key: info.key })

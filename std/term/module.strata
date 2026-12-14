@@ -64,11 +64,7 @@ pub type RawMode = { saved: s64 }
 impl Resource for RawMode {
   fn close(self) {
     if self.saved != 0 {
-      _ := tcsetattr(
-        descriptor: 0,
-        action: AFTER_OUTPUT,
-        settings: value_of(self.saved),
-      )
+      _ := tcsetattr(descriptor: 0, action: AFTER_OUTPUT, settings: value_of(self.saved))
       _ := runtime_free(self.saved)
     }
   }
@@ -97,9 +93,7 @@ impl Terminal for SystemTerminal {
   }
   fn page(self, _text, pager: CString) -> () ! IoError {
     posix := TheLinkedPosix
-    stream := popen(command: pager, mode: "w") or {
-      return last_error(cap posix)
-    }
+    stream := popen(command: pager, mode: "w") or { return last_error(cap posix) }
     _ := fputs(text: _text, stream)
     _ := pclose(stream)
     ()
@@ -114,11 +108,7 @@ impl Terminal for SystemTerminal {
     raw := runtime_allocate(SETTINGS_WORDS)
     _ := runtime_copy_bytes(to: raw, from: saved, count: SETTINGS_WORDS * 8)
     cfmakeraw(value_of(raw))
-    code := tcsetattr(
-      descriptor: 0,
-      action: AFTER_OUTPUT,
-      settings: value_of(raw),
-    )
+    code := tcsetattr(descriptor: 0, action: AFTER_OUTPUT, settings: value_of(raw))
     _ := runtime_free(raw)
     if code != 0 {
       _ := runtime_free(saved)
@@ -133,11 +123,7 @@ impl Terminal for SystemTerminal {
     mut count: s64 = -1
     while count < 0 {
       _ := runtime_descriptor_wait(descriptor: 0, writing: 0, until: -1)
-      count = posix.read(
-        argument_0: 0,
-        argument_1: value_of(buffer),
-        nbyte: 256,
-      )
+      count = posix.read(argument_0: 0, argument_1: value_of(buffer), nbyte: 256)
       if count < 0 {
         failure := last_error(cap posix)
         if failure.code != 4 && failure.code != 35 {
@@ -180,10 +166,7 @@ impl Terminal for SystemTerminal {
 }
 
 /// Writes commands to a terminal, with their escape codes.
-pub fn write_commands(
-  _commands: []Command,
-  cap terminal: Terminal,
-) -> () ! IoError {
+pub fn write_commands(_commands: []Command, cap terminal: Terminal) -> () ! IoError {
   terminal.write(rendered(_commands, paint: Paint { on: true }))
 }
 
@@ -194,17 +177,11 @@ pub type KeyReader = { pub pending: []u8 }
 pub let NEW_READER: KeyReader = KeyReader { pending: [] }
 
 /// The next key from a terminal in raw mode, `None` at the end of its input.
-pub fn next_key(
-  mut reader: KeyReader,
-  cap terminal: Terminal,
-) -> Key? ! IoError {
+pub fn next_key(mut reader: KeyReader, cap terminal: Terminal) -> Key? ! IoError {
   loop {
     match decoded(reader.pending) {
       Complete { key, used } => {
-        reader.pending = reader.pending.slice(
-          from: used,
-          to: reader.pending.len(),
-        )
+        reader.pending = reader.pending.slice(from: used, to: reader.pending.len())
         return Ok(Some(key))
       },
       _ => {
@@ -223,22 +200,13 @@ pub fn next_key(
 pub type Size = { pub rows: Int, pub columns: Int }
 
 /// The size of a terminal in raw mode, measured: the cursor sent to the far corner, its position asked for, and put back. Keys read meanwhile are dropped.
-pub fn measured_size(
-  mut reader: KeyReader,
-  cap terminal: Terminal,
-) -> Size ! IoError {
+pub fn measured_size(mut reader: KeyReader, cap terminal: Terminal) -> Size ! IoError {
   terminal.write("\u{1b}7\u{1b}[999;999H\u{1b}[6n\u{1b}8")!
   loop {
     match next_key(mut reader, cap terminal)! {
-      Some(CursorReport { row, column }) => return Size {
-        rows: row,
-        columns: column,
-      },
+      Some(CursorReport { row, column }) => return Size { rows: row, columns: column },
       Some(_) => {},
-      None => return IoError {
-        code: 0,
-        message: "the terminal did not report its size",
-      },
+      None => return IoError { code: 0, message: "the terminal did not report its size" },
     }
   }
   Size { rows: 24, columns: 80 }

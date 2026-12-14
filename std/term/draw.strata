@@ -17,10 +17,7 @@ use term.style.{
 use term.editor.{Editor, Menu, characters_of}
 
 /// How an editor is drawn: the prompt of each line of the buffer (by its number from 0), and the highlighter of its text.
-pub type View = {
-  pub prompt: (usize) -> []Span,
-  pub highlight: (String) -> []Span,
-}
+pub type View = { pub prompt: (usize) -> []Span, pub highlight: (String) -> []Span }
 
 /// Where the last drawing left the cursor: its row counted from the drawing's first row.
 pub type Drawn = { pub cursor_row: usize }
@@ -83,10 +80,7 @@ pub fn bracket_pair(_editor: Editor) -> (usize, usize)? {
   match matching_bracket(characters: _editor.characters, at: _editor.cursor) {
     Some(other) => (_editor.cursor, other),
     None => if _editor.cursor > 0 {
-      match matching_bracket(
-        characters: _editor.characters,
-        at: _editor.cursor - 1,
-      ) {
+      match matching_bracket(characters: _editor.characters, at: _editor.cursor - 1) {
         Some(other) => (_editor.cursor - 1, other),
         None => None,
       }
@@ -117,11 +111,7 @@ pub fn width_of(_spans: []Span) -> usize {
 }
 
 /// Characters with a style each, as spans, joining neighbours of one style; from `from` to `to`.
-fn spans_between(
-  characters: []String,
-  styles: []Style,
-  from, to: usize,
-) -> []Span {
+fn spans_between(characters: []String, styles: []Style, from, to: usize) -> []Span {
   mut out: []Span = []
   mut at := from
   while at < to {
@@ -137,11 +127,7 @@ fn spans_between(
 }
 
 /// The commands that draw an editor over its last drawing, and where they leave the cursor. The editor's region is cleared from its first row down, then drawn: each line of the buffer after its prompt, then the menu's choices on one row, the selected one reversed, and its description dimmed under them.
-pub fn drawn(
-  editor: Editor,
-  view: View,
-  previous: Drawn,
-) -> ([]Command, Drawn) {
+pub fn drawn(editor: Editor, view: View, previous: Drawn) -> ([]Command, Drawn) {
   mut commands: []Command = [
     HideCursor,
     MoveUp { count: previous.cursor_row },
@@ -154,10 +140,7 @@ pub fn drawn(
       for at in [first, second] {
         if at < styles.len() {
           old_style := styles[at]
-          mut styles.put(
-            index: at,
-            item: Style { ...old_style, bold: true, underline: true },
-          )
+          mut styles.put(index: at, item: Style { ...old_style, bold: true, underline: true })
         }
       }
     },
@@ -174,12 +157,7 @@ pub fn drawn(
       for span in prompt {
         mut commands.push(Write { span })
       }
-      for span in spans_between(
-        characters: editor.characters,
-        styles,
-        from: line_start,
-        to: at,
-      ) {
+      for span in spans_between(characters: editor.characters, styles, from: line_start, to: at) {
         mut commands.push(Write { span })
       }
       if editor.cursor >= line_start && editor.cursor <= at {
@@ -221,9 +199,7 @@ fn menu_commands(_menu: Menu) -> []Command {
     } else {
       PLAIN
     }
-    mut commands.push(
-      Write { span: Span { text: " " + item.text + " ", style } },
-    )
+    mut commands.push(Write { span: Span { text: " " + item.text + " ", style } })
     mut commands.push(Write { span: Span { text: " ", style: PLAIN } })
     index += 1
   }
@@ -233,12 +209,7 @@ fn menu_commands(_menu: Menu) -> []Command {
     None => "",
   }
   mut commands.push(
-    Write {
-      span: Span {
-        text: "└ " + description,
-        style: Style { ...PLAIN, dim: true },
-      },
-    },
+    Write { span: Span { text: "└ " + description, style: Style { ...PLAIN, dim: true } } },
   )
   commands
 }
@@ -246,11 +217,7 @@ fn menu_commands(_menu: Menu) -> []Command {
 /// The commands that leave the region of the editor as it was entered, its menu cleared: the cursor at the start of the row under its last.
 pub fn finished(editor: Editor, previous: Drawn) -> []Command {
   rows := editor.characters.filter(character -> character == "\n").len()
-  [
-    MoveDown { count: rows - previous.cursor_row.min(rows) },
-    NewLine,
-    ClearBelow,
-  ]
+  [MoveDown { count: rows - previous.cursor_row.min(rows) }, NewLine, ClearBelow]
 }
 
 /// A bracket's match matches it back.

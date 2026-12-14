@@ -20,14 +20,7 @@ use syntax.tree.{
   Named,
   Refinement,
 }
-use syntax.walk.{
-  size,
-  ExpressionNode,
-  ParameterNode,
-  TypeParameterNode,
-  ClauseNode,
-  FieldNode,
-}
+use syntax.walk.{size, ExpressionNode, ParameterNode, TypeParameterNode, ClauseNode, FieldNode}
 
 /// A function among its definition's nodes: the node of each type parameter (an impl's first, then its own) and of each parameter, the first node of each parameter's type, of its default (None with none), of the result type and of each contract, and the first node of its body.
 pub type FunctionLayout = {
@@ -122,9 +115,7 @@ fn methods_interfaces(_methods: []Definition) -> []Interface {
   for method in _methods {
     match method.form {
       Function { type_parameters, parameters, result, contracts, body, .. } => {
-        mut found.push(
-          Interface { type_parameters, parameters, result, contracts, body },
-        )
+        mut found.push(Interface { type_parameters, parameters, result, contracts, body })
       },
       _ => {},
     }
@@ -153,9 +144,7 @@ pub fn interfaces(_top: Definition) -> []Interface {
       for method in methods {
         match method.form {
           Function { type_parameters, parameters, result, contracts, body, .. } => {
-            mut found.push(
-              Interface { type_parameters, parameters, result, contracts, body },
-            )
+            mut found.push(Interface { type_parameters, parameters, result, contracts, body })
           },
           _ => {},
         }
@@ -194,13 +183,7 @@ fn test_layout(_parameters: []Parameter) -> FunctionLayout {
 pub fn callable_interfaces(_top: Definition) -> []Interface {
   match _top.form {
     Extern { parameters, result, contracts, .. } => [
-      Interface {
-        type_parameters: [],
-        parameters,
-        result,
-        contracts,
-        body: None,
-      },
+      Interface { type_parameters: [], parameters, result, contracts, body: None },
     ],
     _ => interfaces(_top),
   }
@@ -327,11 +310,7 @@ pub fn impl_type_parameters(_top: Definition) -> []usize {
 }
 
 /// A field's type as written in a definition: the type, its first node, and the field's default, whose nodes follow the type's.
-pub type PlacedType = {
-  pub declared: Expression,
-  pub start: usize,
-  pub default: Expression?,
-}
+pub type PlacedType = { pub declared: Expression, pub start: usize, pub default: Expression? }
 
 /// The first node of a type definition's value.
 pub fn type_value_start(_top: Definition) -> usize {
@@ -346,22 +325,14 @@ pub fn type_value_start(_top: Definition) -> usize {
   }
 }
 
-fn place_fields(
-  type_: Expression,
-  start: usize,
-  mut found: Dict[Id, PlacedType],
-) {
+fn place_fields(type_: Expression, start: usize, mut found: Dict[Id, PlacedType]) {
   match type_.form {
     RecordType { fields, .. } => {
       mut next := start
       for field in fields {
         mut found.insert(
           key: field.id,
-          value: PlacedType {
-            declared: field.type_,
-            start: next,
-            default: field.default,
-          },
+          value: PlacedType { declared: field.type_, start: next, default: field.default },
         )
         next += size(FieldNode(field))
       }

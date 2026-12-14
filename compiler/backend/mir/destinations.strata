@@ -43,11 +43,7 @@ pub fn ends_arena(function: String) -> Bool {
 let ALLOCATOR_END: String = "strata_under_end"
 
 /// What the analysis knows of the program's routines: by name, which of each one's parameters may reach its result (`result_flows`), and those whose answer is being worked out.
-type Flows = {
-  by_name: Dict[String, Routine],
-  memo: Dict[String, []Bool],
-  visiting: Set[String],
-}
+type Flows = { by_name: Dict[String, Routine], memo: Dict[String, []Bool], visiting: Set[String] }
 
 /// Which parameters of the routine `name` may reach its result: those the values its returns reach include, by `reaching_closed` with no parameter assumed to reach. A routine of no known body, or one whose answer is being worked out (a recursion), may pass any.
 fn result_flows(name: String, mut flows: Flows) -> []Bool {
@@ -133,11 +129,7 @@ pub fn destinations_placed(program: Program) -> Program {
         mut clone := routine_placed(
           routine,
           builders,
-          reaching: found.reaching.get(name) or reaching_of(
-            routine,
-            with_result: true,
-            mut flows,
-          ),
+          reaching: found.reaching.get(name) or reaching_of(routine, with_result: true, mut flows),
           mut wanted,
         )
         clone.name = placed_name(name)
@@ -148,9 +140,7 @@ pub fn destinations_placed(program: Program) -> Program {
   }
   mut placed := program
   placed.functions = functions
-  if !placed.externs.any(
-    external -> external.name == "strata_allocate_result",
-  ) {
+  if !placed.externs.any(external -> external.name == "strata_allocate_result") {
     mut placed.externs.push(
       ForeignFunction {
         name: "strata_allocate_result",
@@ -227,11 +217,7 @@ fn has_arena(routine: Routine) -> Bool {
 type Found = { reaching: Dict[String, Reaching], builders: Set[String] }
 
 /// The routines whose result an arena's value reaches, through calls kept from the arena routines on: each one's reaching, computed once; and the builders among them, the least fixed point of making, or having such a callee make, a block their result reaches.
-fn kept_callees(
-  program: Program,
-  by_name: Dict[String, Routine],
-  mut flows: Flows,
-) -> Found {
+fn kept_callees(program: Program, by_name: Dict[String, Routine], mut flows: Flows) -> Found {
   mut reaching: Dict[String, Reaching] = Dict {}
   mut pending: []String = []
   for routine in program.functions {
@@ -277,11 +263,7 @@ fn kept_callees(
 }
 
 /// Pushes the callees of a routine whose result is in `reaching`, and the functions it takes the address of (a lambda a placed routine makes builds what it is given to, as `map`'s).
-fn kept_calls_pushed(
-  routine: Routine,
-  reaching: Reaching,
-  mut pending: []String,
-) {
+fn kept_calls_pushed(routine: Routine, reaching: Reaching, mut pending: []String) {
   for block in routine.blocks {
     for instruction in block.instructions {
       if instruction.operation is (CallNamed { function, .. })
@@ -305,26 +287,20 @@ fn keeps_arena(function: String) -> Bool {
 
 /// Whether a call's result reaches, or one of its arguments does: what the callee stores through it is then part of what reaches.
 fn call_kept(instruction: Instruction, reaching: Reaching) -> Bool {
-  if instruction.operation is (CallNamed { function, .. })
-    && keeps_arena(function) {
+  if instruction.operation is (CallNamed { function, .. }) && keeps_arena(function) {
     return false
   }
   if reaching.values.contains(instruction.defines) {
     return true
   }
   if instruction.operation is (CallNamed { function, arguments }) {
-    return !ends_arena(function)
-      && arguments.any(argument -> reaching.values.contains(argument))
+    return !ends_arena(function) && arguments.any(argument -> reaching.values.contains(argument))
   }
   false
 }
 
 /// Whether a routine makes, or calls a builder for, a block in `reaching`.
-fn builds_result(
-  routine: Routine,
-  reaching: Reaching,
-  builders: Set[String],
-) -> Bool {
+fn builds_result(routine: Routine, reaching: Reaching, builders: Set[String]) -> Bool {
   for block in routine.blocks {
     for instruction in block.instructions {
       match instruction.operation {
@@ -345,11 +321,7 @@ fn builds_result(
 }
 
 /// The values and slots of a routine that reach an arena's value, or what it returns when `with_result`: a backward fixed point from those roots, through copies of a value, the words of an aggregate, stores into a block that reaches, and slots.
-fn reaching_of(
-  routine: Routine,
-  with_result: Bool,
-  mut flows: Flows,
-) -> Reaching {
+fn reaching_of(routine: Routine, with_result: Bool, mut flows: Flows) -> Reaching {
   mut reaching := Reaching { values: index_set(), slots: index_set() }
   for block in routine.blocks {
     match block.end {
@@ -365,8 +337,7 @@ fn reaching_of(
     }
     for instruction in block.instructions {
       match instruction.operation {
-        CallNamed { function, arguments } => if ends_arena(function)
-          && arguments.len() > 1 {
+        CallNamed { function, arguments } => if ends_arena(function) && arguments.len() > 1 {
           mut reaching.values.insert(arguments[1])
         } else if function == ALLOCATOR_END && arguments.len() > 0 {
           mut reaching.values.insert(arguments[0])
@@ -436,11 +407,7 @@ pub fn values_reaching(
 }
 
 /// Adds what an instruction's own reaching makes reach; whether anything was added.
-fn reached_through(
-  instruction: Instruction,
-  mut reaching: Reaching,
-  mut flows: Flows,
-) -> Bool {
+fn reached_through(instruction: Instruction, mut reaching: Reaching, mut flows: Flows) -> Bool {
   defined := reaching.values.contains(instruction.defines)
   mut values: []ValueIndex = []
   mut slots: []SlotIndex = []
@@ -517,18 +484,13 @@ fn reached_through(
         mut slots.push(slot)
       }
     },
-    Store { address, offset: _, value, width: _ } => if reaching.values.contains(
-      address,
-    ) {
+    Store { address, offset: _, value, width: _ } => if reaching.values.contains(address) {
       mut values.push(value)
     },
-    Replace { address, offset: _, value } => if reaching.values.contains(
-      address,
-    ) {
+    Replace { address, offset: _, value } => if reaching.values.contains(address) {
       mut values.push(value)
     },
-    CallNamed { function, arguments } => if !ends_arena(function)
-      && function != ALLOCATOR_END {
+    CallNamed { function, arguments } => if !ends_arena(function) && function != ALLOCATOR_END {
       if arguments.any(argument -> reaching.values.contains(argument)) {
         for argument in arguments {
           mut values.push(argument)
@@ -575,23 +537,16 @@ fn routine_placed(
     for instruction in block.instructions {
       if instruction.operation is (CallNamed { function, arguments })
         && call_kept(instruction, reaching) {
-        if function == ALLOCATE
-          && reaching.values.contains(instruction.defines) {
+        if function == ALLOCATE && reaching.values.contains(instruction.defines) {
           mut placed := instruction
-          placed.operation = CallNamed {
-            function: "strata_allocate_result",
-            arguments,
-          }
+          placed.operation = CallNamed { function: "strata_allocate_result", arguments }
           mut instructions.push(placed)
           continue
         }
         if builders.contains(function) {
           mut wanted.push(function)
           mut placed := instruction
-          placed.operation = CallNamed {
-            function: placed_name(name: function),
-            arguments,
-          }
+          placed.operation = CallNamed { function: placed_name(name: function), arguments }
           mut instructions.push(placed)
           continue
         }
@@ -605,8 +560,7 @@ fn routine_placed(
         mut instructions.push(placed)
         continue
       }
-      if instruction.operation is FunctionAddress(function)
-        && builders.contains(function) {
+      if instruction.operation is FunctionAddress(function) && builders.contains(function) {
         mut wanted.push(function)
         mut placed := instruction
         placed.operation = FunctionAddress(placed_name(name: function))

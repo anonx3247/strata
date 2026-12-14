@@ -119,19 +119,13 @@ pub fn failed_check(_said: String) -> FailedCheck {
       if message.contains("a `requires` of ") {
         return RequiresFailed { definition, node }
       }
-      if message.contains(
-        "a value is outside its refined type: an argument of ",
-      ) {
+      if message.contains("a value is outside its refined type: an argument of ") {
         return ArgumentFailed { definition, node }
       }
     } else if tag.ends_with(" ensures") {
-      return EnsuresFailed {
-        definition: tag.slice(from: 0, to: tag.byte_len() - 8),
-      }
+      return EnsuresFailed { definition: tag.slice(from: 0, to: tag.byte_len() - 8) }
     } else if tag.ends_with(" result") {
-      return ResultFailed {
-        definition: tag.slice(from: 0, to: tag.byte_len() - 7),
-      }
+      return ResultFailed { definition: tag.slice(from: 0, to: tag.byte_len() - 7) }
     } else {
       parts := tag.split(" assert ")
       if parts.len() == 2 {
@@ -307,25 +301,15 @@ fn position_of(tests: []LoweredTest, name: String) -> usize? {
 }
 
 /// Runs the test at a position for at most `limit` milliseconds.
-fn ran(
-  output: String,
-  found: usize?,
-  limit: Int where it > 0,
-  cap process: Process,
-) -> Ran {
-  position := found or {
-    return Ended { code: 1, said: "the test was not built" }
-  }
+fn ran(output: String, found: usize?, limit: Int where it > 0, cap process: Process) -> Ran {
+  position := found or { return Ended { code: 1, said: "the test was not built" } }
   match process.run_within(
     program: program_path(output),
     arguments: [position.text()],
     input: "",
     milliseconds: limit,
   ) {
-    Ok(finished) => Ended {
-      code: finished.code,
-      said: finished.output + finished.errors,
-    },
+    Ok(finished) => Ended { code: finished.code, said: finished.output + finished.errors },
     Err(problem) => if stopped_at_its_limit(problem) {
       Stopped
     } else {
@@ -370,9 +354,7 @@ pub fn fuzz(
           runs,
           seed,
         ) {
-          Ok(made) => mut prepared.push(
-            Prepared { target, driver: made, tied: false },
-          ),
+          Ok(made) => mut prepared.push(Prepared { target, driver: made, tied: false }),
           Err(reason) => mut found.push(
             finding(
               key: target.key,
@@ -397,14 +379,7 @@ pub fn fuzz(
       mut modules.push(member)
     } else {
       mut modules.push(
-        with_tests(
-          files,
-          dependencies,
-          member,
-          prepared: here,
-          mut ready,
-          mut found,
-        ),
+        with_tests(files, dependencies, member, prepared: here, mut ready, mut found),
       )
     }
   }
@@ -442,12 +417,7 @@ pub fn fuzz(
   }
   for each in ready {
     prefix := "fuzzed_" + each.driver.name
-    together := ran(
-      output,
-      found: position_of(tests, name: prefix + "_run"),
-      limit,
-      cap process,
-    )
+    together := ran(output, found: position_of(tests, name: prefix + "_run"), limit, cap process)
     clean := match together {
       Ended { code, .. } => code == 0,
       Stopped => false,
