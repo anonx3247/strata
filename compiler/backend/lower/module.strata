@@ -171,6 +171,7 @@ use backend.mir.{
   Truncate,
   TextAddress,
   IntegerAddress,
+  StaticBlock,
   FunctionAddress,
   WordArithmetic,
   Compare,
@@ -7184,15 +7185,21 @@ fn lower_form(
       element := type_arguments(concrete(l, type_: expression.type_))
       values := lower_operands(mut l, mut f, expressions: elements)
       if values.len() == 0 {
-        empty := core_routine(
-          mut l,
-          name: "core:collections.empty_list",
-          arguments: element,
-        )
-        word(
-          b: mut f.builder,
-          operation: CallNamed { function: empty, arguments: [] },
-        )
+        list_type := concrete(l, type_: expression.type_)
+        match static_empty_list(l, list_type) {
+          Some(words) => word(b: mut f.builder, operation: StaticBlock(words)),
+          None => {
+            empty := core_routine(
+              mut l,
+              name: "core:collections.empty_list",
+              arguments: element,
+            )
+            word(
+              b: mut f.builder,
+              operation: CallNamed { function: empty, arguments: [] },
+            )
+          },
+        }
       } else {
         made := core_routine(
           mut l,
@@ -8816,6 +8823,23 @@ fn scope_slot(_f: Frame) -> SlotIndex? {
     Some(_) => found,
     None => _f.written_in_scope,
   }
+}
+
+/// The words of the list of no items of `list_type` as a block of the program's data: its tag, then a zero for each of its fields, each a word. None when the list is not held in a block of one word per field.
+fn static_empty_list(l: Lowering, list_type: Expression) -> ([]Int)? {
+  if !(machine_type(l, type_: list_type) is Word) {
+    return None
+  }
+  (fields, tag) := match built_record_fields(l, record: list_type) {
+    Some(found) => found,
+    None => return None,
+  }
+  for field in fields {
+    if !(machine_type(l, type_: field.declared) is Word) {
+      return None
+    }
+  }
+  [tag] + [0 for _ in fields]
 }
 
 /// The routine a supervised task's panic is made a value by: core's `panicked`, which gives `Err(Panic { message, trace })` from the addresses and lengths of the runtime's message and trace.
