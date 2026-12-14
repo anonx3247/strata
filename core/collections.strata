@@ -1120,9 +1120,7 @@ fn fixed_store[T, n: usize](mut array: [n]T, index: s64, element: T) {
 }
 
 /// An array of `n` elements of a `[..]T` of `n` elements, sharing its block. The backend gives its own code where the array's elements are held in place: a copy of them.
-fn fixed_of[T, n: usize](
-  array: ([..]T) where length_of(it) == word_of(n),
-) -> ([n]T) where length_of(it) == word_of(n) {
+fn fixed_of[T, n: usize](array: [..]T) -> ([n]T) where length_of(it) == length_of(array) {
   made: [n]T = value_of(word_of(array))
   length_written(array: made, count: length_of(array))
   made
