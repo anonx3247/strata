@@ -944,10 +944,7 @@ fn with_append_places(library: Library) -> Library ! ProofError {
         ("ys", items),
         ("place", integer()),
         ("fallback", item),
-        (
-          "at",
-          equals(carrier: integer(), left: place, right: counted(list: xs)),
-        ),
+        ("at", equals(carrier: integer(), left: place, right: counted(list: xs))),
       ],
       body: equals(
         carrier: item,
@@ -955,12 +952,7 @@ fn with_append_places(library: Library) -> Library ! ProofError {
         right: read(list: ys, at: Number(0)),
       ),
     ),
-    steps: [
-      Simplify {
-        laws: [Name("at"), Name("List.at_or_append_first")],
-        once_only: false,
-      },
-    ],
+    steps: [Simplify { laws: [Name("at"), Name("List.at_or_append_first")], once_only: false }],
   )
 }
 

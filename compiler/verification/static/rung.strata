@@ -1801,8 +1801,7 @@ fn row_cells(names: []String, row, column: usize) -> []Bool
   if column <= 0 {
     []
   } else {
-    row_cells(names, row, column: column - 1)
-      + [cell(names, row, column: column - 1)]
+    row_cells(names, row, column: column - 1) + [cell(names, row, column: column - 1)]
   }
 }
 
@@ -1820,10 +1819,7 @@ law row_cells_count(names: []String, row, column: usize)
 
 /// The last of a row's cells up to `column` is the cell at `column - 1`.
 law row_cells_last(names: []String, row, column, place: usize)
-  requires row < names.len()
-    && column <= names.len()
-    && 0 < column
-    && column - 1 == place
+  requires row < names.len() && column <= names.len() && 0 < column && column - 1 == place
   holds row_cells(names, row, column)[place] == cell(names, row, column: place)
   by {
     row_cells_count(names, row, column: column - 1)
@@ -1833,8 +1829,7 @@ law row_cells_last(names: []String, row, column, place: usize)
 /// A row's cells up to `column` keep the cells before `column - 1`.
 law row_cells_keep(names: []String, row, column, place: usize)
   requires row < names.len() && column <= names.len() && place + 1 < column
-  holds row_cells(names, row, column)[place]
-    == row_cells(names, row, column: column - 1)[place]
+  holds row_cells(names, row, column)[place] == row_cells(names, row, column: column - 1)[place]
   by {
     row_cells_count(names, row, column: column - 1)
     simplify
