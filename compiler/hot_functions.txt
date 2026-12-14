@@ -344,7 +344,6 @@ strata:storage.nodes.stored_type
 strata:stored.evaluate.is_compile_time_type
 strata:stored.evaluate.members_written
 strata:stored.identity.eq
-strata:stored.identity.identity_number
 strata:stored.identity.identity_of
 strata:stored.identity.same_type
 strata:stored.identity.same_types

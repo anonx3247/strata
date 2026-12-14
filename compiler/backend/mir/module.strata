@@ -67,54 +67,6 @@ pub distinct type BlockIndex = usize
 /// The index of one of a function's slots: a value a function's blocks read and write, and whose address can be passed.
 pub distinct type SlotIndex = usize
 
-/// Indexes are ordered as their numbers.
-impl Ord for ValueIndex {
-  fn lt(self, other: ValueIndex) -> Bool {
-    self.value < other.value
-  }
-  fn le(self, other: ValueIndex) -> Bool {
-    self.value <= other.value
-  }
-  fn gt(self, other: ValueIndex) -> Bool {
-    self.value > other.value
-  }
-  fn ge(self, other: ValueIndex) -> Bool {
-    self.value >= other.value
-  }
-}
-
-/// Indexes are ordered as their numbers.
-impl Ord for BlockIndex {
-  fn lt(self, other: BlockIndex) -> Bool {
-    self.value < other.value
-  }
-  fn le(self, other: BlockIndex) -> Bool {
-    self.value <= other.value
-  }
-  fn gt(self, other: BlockIndex) -> Bool {
-    self.value > other.value
-  }
-  fn ge(self, other: BlockIndex) -> Bool {
-    self.value >= other.value
-  }
-}
-
-/// Indexes are ordered as their numbers.
-impl Ord for SlotIndex {
-  fn lt(self, other: SlotIndex) -> Bool {
-    self.value < other.value
-  }
-  fn le(self, other: SlotIndex) -> Bool {
-    self.value <= other.value
-  }
-  fn gt(self, other: SlotIndex) -> Bool {
-    self.value > other.value
-  }
-  fn ge(self, other: SlotIndex) -> Bool {
-    self.value >= other.value
-  }
-}
-
 /// An index is its own number in a dense table.
 impl Indexed for ValueIndex {
   fn position(self) -> usize {

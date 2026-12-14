@@ -150,7 +150,7 @@ pub fn symbols_text(program: Program) -> String {
       "0"
     }
     kept := join(
-      parts:     [f"{position.value}" for position in function.kept.to_list().sorted()],
+      parts:     [f"{position}" for position in [kept.value for kept in function.kept.to_list()].sorted()],
       separator: ",",
     )
     parameters := join(
