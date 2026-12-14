@@ -5027,7 +5027,7 @@ fn list_field(
   list_buffer(mut walk, mut frame, record, whole)
 }
 
-/// A field of a value the logic gives no fields: an unknown, the same one at each read of one unknown value, with the facts of the field's type without its refinements (PROVER_GAPS.md 30).
+/// A field of a value the logic gives no fields: an unknown, the same one at each read of one unknown value, with the facts of the field's type without its refinements.
 fn field_of_unread(
   mut walk: Walk,
   mut frame: Frame,

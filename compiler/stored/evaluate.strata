@@ -154,7 +154,7 @@ pub type FieldOfValue = { pub field: Id, pub value: Value }
 
 /// Why an expression has no value while compiling.
 pub type Unevaluated =
-  /// The evaluator has no rule for it yet: the constant is computed when the program runs, as before (compiler/GAPS.md).
+  /// The evaluator has no rule for it yet: the constant is computed when the program runs, as before.
   | NotYet { pub what: String }
   /// It needs the outside world: a capability or a foreign function (SPEC.md 7.7).
   | NeedsOutside { pub what: String }

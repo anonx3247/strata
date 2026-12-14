@@ -2172,7 +2172,7 @@ fn drawn_world(mut state: Int) -> World {
   World { integers, flags, makers }
 }
 
-/// Rung 1's laws that have no kernel proof yet (SPEC.md 8.11, GAPS.md) on generated facts, goals and worlds: until they are proven this run is what checks them.
+/// Rung 1's laws that have no kernel proof yet (SPEC.md 8.11) on generated facts, goals and worlds: until they are proven this run is what checks them.
 test rung_one_laws_hold_on_generated_cases {
   mut state := 7
   // with_fact_keeps_worlds, closed_keeps_worlds, proves_is_sound
