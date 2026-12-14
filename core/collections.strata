@@ -432,6 +432,23 @@ fn fill_slot(slots: Buffer[s64] where word_of(it) != 0, hash, index: s64) {
   _ := runtime_store(address: table, offset: 1, value: runtime_load(address: table, offset: 1) + 1)
 }
 
+/// A key whose first slot is free takes that slot: it holds the key's place plus 1 after `fill_slot`.
+law fill_slot_takes_free_slot(slots: Buffer[s64], hash, index: s64)
+  requires word_of(slots) != 0
+    && hash >= 0
+    && runtime_load(address: word_of(slots), offset: 0) > 0
+    && runtime_load(
+      address: word_of(slots),
+      offset:  hash % runtime_load(address: word_of(slots), offset: 0) + HEADER_WORDS,
+    )
+      == 0
+  holds {
+    room := runtime_load(address: word_of(slots), offset: 0)
+    fill_slot(slots, hash, index)
+    runtime_load(address: word_of(slots), offset: hash % room + HEADER_WORDS) == index + 1
+  }
+  by simplify
+
 /// A new table of `room` slots holding the place of each of `keys`, made beside the keys' buffer (`allocate_beside`).
 fn table_of[T](keys: []T, room: s64 where it >= 0 && it <= 9223372036854775805) -> Buffer[s64] {
   made := allocate_beside(block: word_of(keys), words: room + HEADER_WORDS)
