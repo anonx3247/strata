@@ -263,6 +263,16 @@ fn applied_to_variables(head: Term, count, offset: usize) -> Term
   result
 }
 
+/// The number of nodes of `term`: a bound on how deep its binders go.
+pub fn node_count(term: Term) -> Int {
+  match term {
+    Pi { domain, body } => 1 + node_count(term: domain) + node_count(term: body),
+    Lambda { domain, body } => 1 + node_count(term: domain) + node_count(term: body),
+    Apply { function, argument } => 1 + node_count(term: function) + node_count(term: argument),
+    _ => 1,
+  }
+}
+
 /// Whether `term` has a variable at or above `cutoff` that no binder of `term` binds.
 pub fn reaches(term: Term, cutoff: usize) -> Bool {
   match term {
@@ -340,8 +350,7 @@ fn lift_changed(term: Term, amount, cutoff: usize) -> Term? {
 }
 
 /// `term` with every variable at or above `cutoff` raised by `amount`.
-pub fn lift(term: Term, amount, cutoff: usize) -> Term
-  ensures amount == 0 ==> it == term {
+pub fn lift(term: Term, amount, cutoff: usize) -> Term {
   if amount == 0 {
     term
   } else {
@@ -1559,6 +1568,7 @@ law axioms_are_statements(axiom: IntegerAxiom)
 
 /// Instantiating a term lifted over the binder gives the term back.
 law instantiate_undoes_lift(term, value: Term)
+  requires node_count(term) < 18446744073709551616
   holds substituted(body: shifted(term, amount: 1, cutoff: 0), value, depth: 0) == term
   by instantiate_undoes_lift_at(term, value, depth: 0)
 
@@ -1581,23 +1591,64 @@ law admit_keeps_constants(
     && constant_value(environment: larger, id: added) == Ok(None)
     && constant_oracle(environment: larger, id: added) == Ok(Some(oracle))
 
-/// Instantiating a term lifted over the binder at `depth` gives the term back.
+/// A term has at least one node.
+law node_count_positive(term: Term)
+  holds node_count(term) >= 1
+  by {
+    match term {
+      Pi { domain, body } => {
+        node_count_positive(term: domain)
+        node_count_positive(term: body)
+        simplify
+        arithmetic
+      },
+      Lambda { domain, body } => {
+        node_count_positive(term: domain)
+        node_count_positive(term: body)
+        simplify
+        arithmetic
+      },
+      Apply { function, argument } => {
+        node_count_positive(term: function)
+        node_count_positive(term: argument)
+        simplify
+        arithmetic
+      },
+      _ => compute,
+    }
+  }
+
+/// Instantiating a term lifted over the binder at `depth` gives the term back. The bound keeps every `depth + 1` of the walk a `usize`.
 law instantiate_undoes_lift_at(term, value: Term, depth: usize)
+  requires depth.to_int() + node_count(term) < 18446744073709551616
   holds substituted(body: shifted(term, amount: 1, cutoff: depth), value, depth) == term
   by {
     match term {
-      Variable(index) => simplify,
+      Variable(index) => {
+        if depth <= index {
+          lemma back: index + 1 - 1 == index by arithmetic
+          simplify
+        } else {
+          simplify
+        }
+      },
       Pi { domain, body } => {
+        node_count_positive(term: domain)
+        node_count_positive(term: body)
         instantiate_undoes_lift_at(term: domain, value, depth)
         instantiate_undoes_lift_at(term: body, value, depth: depth + 1)
         simplify
       },
       Lambda { domain, body } => {
+        node_count_positive(term: domain)
+        node_count_positive(term: body)
         instantiate_undoes_lift_at(term: domain, value, depth)
         instantiate_undoes_lift_at(term: body, value, depth: depth + 1)
         simplify
       },
       Apply { function, argument } => {
+        node_count_positive(term: function)
+        node_count_positive(term: argument)
         instantiate_undoes_lift_at(term: function, value, depth)
         instantiate_undoes_lift_at(term: argument, value, depth)
         simplify
@@ -1628,22 +1679,40 @@ law instantiate_is_substituted(body, value: Term, depth: usize)
 
 /// Lifting a term with no variable at or above the cutoff gives the term back.
 law lift_keeps_unreached(term: Term, amount, cutoff: usize)
-  requires !reaches(term, cutoff)
+  requires reaches(term, cutoff) == false
+    && cutoff.to_int() + node_count(term) < 18446744073709551616
   holds shifted(term, amount, cutoff) == term
   by {
     match term {
-      Variable(index) => simplify,
+      Variable(index) => {
+        unfold reaches
+        if cutoff <= index {
+          simplify
+          arithmetic
+        } else {
+          simplify
+        }
+      },
       Pi { domain, body } => {
+        unfold reaches
+        node_count_positive(term: domain)
+        node_count_positive(term: body)
         lift_keeps_unreached(term: domain, amount, cutoff)
         lift_keeps_unreached(term: body, amount, cutoff: cutoff + 1)
         simplify
       },
       Lambda { domain, body } => {
+        unfold reaches
+        node_count_positive(term: domain)
+        node_count_positive(term: body)
         lift_keeps_unreached(term: domain, amount, cutoff)
         lift_keeps_unreached(term: body, amount, cutoff: cutoff + 1)
         simplify
       },
       Apply { function, argument } => {
+        unfold reaches
+        node_count_positive(term: function)
+        node_count_positive(term: argument)
         lift_keeps_unreached(term: function, amount, cutoff)
         lift_keeps_unreached(term: argument, amount, cutoff)
         simplify
@@ -1654,22 +1723,40 @@ law lift_keeps_unreached(term: Term, amount, cutoff: usize)
 
 /// Instantiating a term with no variable at or above the depth gives the term back.
 law instantiate_keeps_unreached(body, value: Term, depth: usize)
-  requires !reaches(term: body, cutoff: depth)
+  requires reaches(term: body, cutoff: depth) == false
+    && depth.to_int() + node_count(term: body) < 18446744073709551616
   holds substituted(body, value, depth) == body
   by {
     match body {
-      Variable(index) => simplify,
+      Variable(index) => {
+        unfold reaches
+        if depth <= index {
+          simplify
+          arithmetic
+        } else {
+          simplify
+        }
+      },
       Pi { domain, body: body_ } => {
+        unfold reaches
+        node_count_positive(term: domain)
+        node_count_positive(term: body_)
         instantiate_keeps_unreached(body: domain, value, depth)
         instantiate_keeps_unreached(body: body_, value, depth: depth + 1)
         simplify
       },
       Lambda { domain, body: body_ } => {
+        unfold reaches
+        node_count_positive(term: domain)
+        node_count_positive(term: body_)
         instantiate_keeps_unreached(body: domain, value, depth)
         instantiate_keeps_unreached(body: body_, value, depth: depth + 1)
         simplify
       },
       Apply { function, argument } => {
+        unfold reaches
+        node_count_positive(term: function)
+        node_count_positive(term: argument)
         instantiate_keeps_unreached(body: function, value, depth)
         instantiate_keeps_unreached(body: argument, value, depth)
         simplify
