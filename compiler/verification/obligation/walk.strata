@@ -804,10 +804,66 @@ fn made(
   expression: Expression,
   node: usize?,
 ) -> Int {
-  match apply(terms: mut walk.logic.terms, operator, arguments) {
+  fitted := fitted_arguments(mut walk, operator, arguments)
+  match apply(terms: mut walk.logic.terms, operator, arguments: fitted) {
     Ok(term) => term,
     Err(error) => unread(mut walk, frame, expression, node, role: "value: " + refusal_name(error)),
   }
+}
+
+/// The arguments of an operator, each atom read at its own sort lifted to the sort of a sum the operator expects in its place (`as_member`): a constructor's field, or the sort the other sides of `=`, `distinct` or the branches of `ite` share.
+fn fitted_arguments(mut walk: Walk, operator: Operator, arguments: []Int) -> []Int {
+  expected := expected_sorts(walk, operator, arguments)
+  mut fitted: []Int = []
+  for position in 0..arguments.len() {
+    given := arguments[position]
+    lifted := match expected.get(position) {
+      Some(Some(sort)) => if sort_at(walk, term: given) == sort {
+        given
+      } else {
+        as_member(mut walk, term: given, sort) or given
+      },
+      _ => given,
+    }
+    mut fitted.push(lifted)
+  }
+  fitted
+}
+
+/// The sort an operator expects at each place of its arguments, where it is one sort known apart from the atoms given: None at a place with no such sort.
+fn expected_sorts(walk: Walk, operator: Operator, arguments: []Int) -> []Sort? {
+  match operator {
+    smt_terms.Construct { datatype, constructor } => {
+      declared := datatype_named(terms: walk.logic.terms, name: datatype) or { return [] }
+      found := declared.constructors.find(candidate -> candidate.name == constructor) or {
+        return []
+      }
+      [Some(field.sort) for field in found.fields]
+    },
+    smt_terms.Equal => shared_sorts(walk, arguments, first: 0),
+    smt_terms.Distinct => shared_sorts(walk, arguments, first: 0),
+    smt_terms.IfThenElse => shared_sorts(walk, arguments, first: 1),
+    _ => [],
+  }
+}
+
+/// For the places from `first` on, the sort of the first argument there that is no atom; None before `first`, and everywhere when every argument there is an atom.
+fn shared_sorts(walk: Walk, arguments: []Int, first: usize) -> []Sort? {
+  mut shared: Sort? = None
+  for position in first..arguments.len() {
+    if shared is None && walk.atoms.get(arguments[position]) is None {
+      shared = Some(sort_at(walk, term: arguments[position]))
+    }
+  }
+  mut sorts: []Sort? = []
+  for position in 0..arguments.len() {
+    mut sorts.push(if position < first {
+      None
+    } else {
+      shared
+    })
+  }
+  sorts
 }
 
 /// The kind of an operator named by the logic, without the datatype and constructor it names.
@@ -1418,6 +1474,78 @@ fn has_constructor(walk: Walk, datatype, constructor: String) -> Bool {
     ),
     None => false,
   }
+}
+
+/// The values of a record literal's fields in the order its constructor declares them: a field the literal leaves out is read from the spread value (`{ ...spread, … }`) when it has one of the same datatype, else takes its declared default. A field with neither is left out, so the constructor refuses the count.
+fn in_declared_order(
+  mut walk: Walk,
+  mut frame: Frame,
+  datatype, constructor: String,
+  named: Id,
+  given_by_field: Dict[String, Int],
+  spread: Int?,
+) -> []Int {
+  same_spread: Int? = match spread {
+    Some(whole) => if datatype_at(walk, term: whole) == Some(datatype) {
+      whole
+    } else {
+      None
+    },
+    None => None,
+  }
+  declaration := datatype_named(terms: walk.logic.terms, name: datatype) or { return [] }
+  declared := declaration.constructors.find(candidate -> candidate.name == constructor) or {
+    return []
+  }
+  defaults := declared_field_defaults(walk, named)
+  mut found: []Int = []
+  for field in declared.fields {
+    match given_by_field.get(field.name) {
+      Some(given) => mut found.push(given),
+      None => match same_spread {
+        Some(whole) => match apply(
+          terms:     mut walk.logic.terms,
+          operator:  smt_terms.FieldOf { datatype, constructor, field: field.name },
+          arguments: [whole],
+        ) {
+          Ok(read) => mut found.push(read),
+          Err(_) => (),
+        },
+        None => match defaults.get(field.name) {
+          Some(default) => mut found.push(
+            eval(mut walk, mut frame, expression: default, start: None),
+          ),
+          None => (),
+        },
+      },
+    }
+  }
+  found
+}
+
+/// The default of each field of a record type or a sum's member that declares one, by the field's id.
+fn declared_field_defaults(walk: Walk, named: Id) -> Dict[String, Expression] {
+  shape := match entry_of(index: walk.logic.index, key: named) {
+    Some(lower_index.TypeEntry { definition, .. }) => match definition.form {
+      TypeDefinition { value, .. } => value,
+      _ => return Dict {},
+    },
+    Some(lower_index.MemberEntry { inner, .. }) => inner,
+    _ => return Dict {},
+  }
+  mut defaults: Dict[String, Expression] = Dict {}
+  match unrefined(shape).form {
+    tree.RecordType { fields, .. } => {
+      for field in fields {
+        match field.default {
+          Some(default) => mut defaults.insert(key: f"{field.id}", value: default),
+          None => (),
+        }
+      }
+    },
+    _ => (),
+  }
+  defaults
 }
 
 /// The constructor a key names among a datatype's: a member declared in the sum, or a type declared elsewhere that the sum lists.
@@ -3995,7 +4123,7 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
           datatype,
           constructor: f"{key.id}",
         ) {
-          return made(
+          atom := made(
             mut walk,
             frame,
             operator:  smt_terms.Construct { datatype, constructor: f"{key.id}" },
@@ -4003,6 +4131,8 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
             expression,
             node,
           )
+          mut walk.atoms.insert(key: atom, value: key)
+          return atom
         },
         _ => (),
       }
@@ -4079,9 +4209,17 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
         )
       }
       parts := match value.form {
-        RecordLiteral { base, fields } => if base is None {
+        RecordLiteral { base, fields } => {
           mut next := start
-          mut found: []Int = []
+          spread: Int? = match base {
+            Some(spread_value) => {
+              whole := eval(mut walk, mut frame, expression: spread_value, start: next)
+              next = past(next, count: size(ExpressionNode(spread_value)))
+              whole
+            },
+            None => None,
+          }
+          mut given_by_field: Dict[String, Int] = Dict {}
           for field in fields {
             given := eval(mut walk, mut frame, expression: field.value, start: next)
             match declared_field_type(walk, whole: expression.type_, named, field: field.field) {
@@ -4096,12 +4234,18 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
               ),
               None => (),
             }
-            mut found.push(given)
+            mut given_by_field.insert(key: f"{field.field}", value: given)
             next = past(next, count: size(ExpressionNode(field.value)))
           }
-          found
-        } else {
-          [eval(mut walk, mut frame, expression: value, start)]
+          in_declared_order(
+            mut walk,
+            mut frame,
+            datatype,
+            constructor,
+            named,
+            given_by_field,
+            spread,
+          )
         },
         Tuple { elements } => {
           mut next := start
