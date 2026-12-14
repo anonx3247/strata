@@ -70,7 +70,7 @@ use syntax.tree.{
 }
 use syntax.tree
 use syntax.program.Package
-use elaborate.purity.ref_writers
+use elaborate.purity.{ref_writers, pure_functions}
 use syntax.walk.{
   size,
   children,
@@ -222,6 +222,8 @@ pub type Walk = {
   pub no:      Int,
   /// The functions that may write a `Ref` (`ref_writers`), by key text.
   pub ref_writers: Set[String],
+  /// The pure functions (`pure_functions`), by key text: two calls of one with equal arguments give equal results (SPEC.md 8.3).
+  pub pure_callees: Set[String],
   /// How many writes that may reach a `Ref` the walk has passed: a snapshot is the same between two of them (SPEC.md 10.6).
   pub ref_epoch: Int,
 }
@@ -290,6 +292,10 @@ pub fn start_walk(packages: []Package, hashing: Bool) -> Walk {
     }
   }
   keys := find_logic_keys(index)
+  mut pure_callees: Set[String] = Set {}
+  for key in pure_functions(packages) {
+    mut pure_callees.insert(key_text(key, table: index.table))
+  }
   mut writers: Set[String] = Set {}
   match keys.ref_mutate {
     Some(mutate) => {
@@ -339,6 +345,7 @@ pub fn start_walk(packages: []Package, hashing: Bool) -> Walk {
     yes,
     no,
     ref_writers: writers,
+    pure_callees,
     ref_epoch: 0,
   }
 }
@@ -2673,10 +2680,9 @@ fn eval_call(
   mut result := result_unknown(mut walk, frame, expression, node, role: shown_role)
   pure_callee := match placed.function.form {
     Extern { pure_: pure_extern, .. } => pure_extern,
-    _ => by_contract,
+    _ => by_contract || walk.pure_callees.contains(name),
   }
-  if by_contract
-    && pure_callee
+  if pure_callee
     && signature.type_parameters.len() == 0
     && signature.parameters.all(
       parameter -> parameter.mode != Mutable && parameter.mode != tree.Capability,
