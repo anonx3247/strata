@@ -157,6 +157,8 @@ pub type Operation =
   | TextAddress(usize)
   /// The address of the program's integer at `integer`: an `Int` too large for a word, a block the program holds for its whole run.
   | IntegerAddress(usize)
+  /// The address of a block of the words `words` after a header word that is never counted: the program's data, never freed nor changed.
+  | StaticBlock([]Int)
   /// The address of the function `function`.
   | FunctionAddress(String)
   /// Arithmetic on two words, or two wide integers, that keeps the low bits of the operands' width.
@@ -571,6 +573,7 @@ fn instruction_fits(
       && text < program.texts.len(),
     IntegerAddress(integer) => instruction.gives == Word
       && integer < program.integers.len(),
+    StaticBlock(_) => instruction.gives == Word,
     FunctionAddress(function_) => instruction.gives == Word
       && signatures.contains(function_),
     WordArithmetic { left, right, .. } => same_integers(

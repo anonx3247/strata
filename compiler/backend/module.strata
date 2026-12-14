@@ -141,7 +141,7 @@ pub fn build_llvm(
     Some(found) => written_stamp(stamp: found, output, cap disk),
     None => {},
   }
-  Some(finished)
+  Ok(Some(finished))
 }
 
 /// The key of a build of `packages` as `build_llvm` makes it: the SHA-256, in hexadecimal, of every package's store key (`definitions_hash` when read from no store), the running compiler's identity, the runtime's sources, the linker's settings and the options; "" when the runtime cannot be read.

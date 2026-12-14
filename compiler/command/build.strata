@@ -458,7 +458,7 @@ fn built_with_runtime(
   }
   store := store_of(options, cap disk, cap process)
   mut kept_program: Program? = None
-  code := frozen (loaded) {
+  code: Int = frozen (loaded) {
     scope {
       storing: Task[()] = spawn kept(store, packages: loaded.packages, cap disk)
       build_through_llvm(
