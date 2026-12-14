@@ -49,7 +49,6 @@ use backend.mir.{
   IntegerConstant,
   TextAddress,
   IntegerAddress,
-  StaticBlock,
   FunctionAddress,
   WordArithmetic,
   Compare,
@@ -1350,29 +1349,6 @@ fn instruction_value(
       global: place.integers.get(
         numbered(numbers: place.integer_numbers, at: integer),
       ) or poison(types.pointer),
-    ),
-    StaticBlock(words) => block_address(
-      place,
-      global: constant_global(
-        module: place.module,
-        name: "static",
-        initial: constant_struct(
-          context: place.types.context,
-          values: [
-            constant_integer(
-              integer: place.types.word,
-              value: -4294967296 + Int(words.len()),
-            ),
-          ]
-            + [constant_integer(
-              integer: place.types.word,
-              value,
-            ) for value in words],
-        ),
-        linkage: PrivateLinkage,
-        alignment: 8,
-        unnamed: true,
-      ),
     ),
     FunctionAddress(function) => {
       found := function_in(module: place.module, name: llvm_name(function))

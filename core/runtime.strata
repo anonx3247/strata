@@ -52,6 +52,11 @@ pub fn owned_here(_block: s64 where it != 0) -> Bool {
   count > 0 || count == -1 && header & 50266112 != 0
 }
 
+/// Whether the block at `_block` is counted with one holder: the high half of its header word, before it, is 1. A test with no call, before `held_once`'s.
+pub fn counted_once(_block: s64 where it != 0) -> Bool {
+  strata_load(address: _block, offset: -1) >> 32 == 1
+}
+
 /// The value a word holds, with the count the word came with: what the runtime just made, or what was taken out of raw memory. The backend gives its code.
 pub fn owned_of[T](_word: s64) -> T {
   value_of(_word)

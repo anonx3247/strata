@@ -1,4 +1,4 @@
-in the pool before growing: 10
-in the pool after growing: 11
+in the pool before growing: 7
+in the pool after growing: 8
 live after dropping: 0
 closed

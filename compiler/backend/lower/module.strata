@@ -172,7 +172,6 @@ use backend.mir.{
   Truncate,
   TextAddress,
   IntegerAddress,
-  StaticBlock,
   FunctionAddress,
   WordArithmetic,
   Compare,
@@ -813,18 +812,10 @@ fn released_kind(mut l: Lowering, type_: Expression) -> Kind {
   Counted { release }
 }
 
-/// The type `Buffer[T]` of core: the block a list keeps its items in.
-fn buffer_type(l: Lowering, element: []Expression) -> Expression {
-  match core_key(index: l.index, name: "core:collections.Buffer") {
-    Some(key) => Expression {
-      type_: None,
-      form: TypeApplication {
-        generic: Expression { type_: None, form: Global { key } },
-        arguments: element,
-      },
-    },
-    None => unknown_type(),
-  }
+/// Whether a type is core's `List[T]` or `Buffer[T]`: one block of a count of items, a room and the items, its release letting go of the items up to the count.
+fn holds_items(l: Lowering, type_: Expression) -> Bool {
+  is_core(l, type_, name: "core:collections.List")
+    || is_core(l, type_, name: "core:collections.Buffer")
 }
 
 /// The type the release routine `release` is of, when a type asked for it.
@@ -1053,7 +1044,7 @@ fn find_kind(mut l: Lowering, type_: Expression) -> Kind {
             RecordType { .. } => {
               if inline_record(l, type_) {
                 held_record_kind(mut l, type_)
-              } else if is_core(l, type_, name: "core:collections.Buffer")
+              } else if holds_items(l, type_)
                 && !(kind_of(
                   mut l,
                   given: type_arguments(type_).get(0) or unknown_type(),
@@ -1111,6 +1102,10 @@ fn kind_of(mut l: Lowering, given: Expression) -> Kind {
       return found
     },
     None => {},
+  }
+  // a list's kind asks its item's, which may hold the list: counted until found
+  if holds_items(l, type_) {
+    mut l.kinds.insert(key, value: released_kind(mut l, type_))
   }
   kind := find_kind(mut l, type_)
   mut l.kinds.insert(key, value: kind)
@@ -2119,10 +2114,13 @@ fn word_wrapper_of(l: Lowering, member: Id, payload: Expression) -> Wrapper {
   InBlock
 }
 
-/// Whether every value of a type is the address of a block: a text, and a named record or tuple of at least one field, `distinct` or not. A record or tuple written in place is a member's own fields, never a payload of its own.
+/// Whether every value of a type is the address of a block: a text, and a named record or tuple of at least one field, `distinct` or not, but a list or a buffer, whose word 0 holds no items. A record or tuple written in place is a member's own fields, never a payload of its own.
 fn always_block(l: Lowering, type_: Expression) -> Bool {
   if is_core(l, type_, name: "core:text.String") {
     return true
+  }
+  if holds_items(l, type_) {
+    return false
   }
   if inline_record(l, type_) {
     return false
@@ -3294,7 +3292,7 @@ fn request_function(
   )
 }
 
-/// The operations of core whose code holds no count operation of their type parameters' values and calls no method of them: a list's `len` and `item`, `empty_list`, `list_of_block`, `grown`, a dict's and a set's `len`. Their code for one type argument is their code for any other whose values are counted alike (`counting_class`), names of instances aside.
+/// The operations of core whose code holds no count operation of their type parameters' values and calls no method of them: a list's `len` and `item`, `empty_list`, `grown`, a dict's and a set's `len`. Their code for one type argument is their code for any other whose values are counted alike (`counting_class`), names of instances aside.
 fn ignores_type_arguments(l: Lowering, key: Id, home: Home) -> Bool {
   if module_text(home.module) != "core:collections" {
     return false
@@ -3312,7 +3310,7 @@ fn ignores_type_arguments(l: Lowering, key: Id, home: Home) -> Bool {
         && (is_core(l, type_: target, name: "core:collections.Dict")
           || is_core(l, type_: target, name: "core:collections.Set"))
     },
-    _ => ["empty_list", "list_of_block", "grown"].contains(name),
+    _ => ["empty_list", "grown"].contains(name),
   }
 }
 
@@ -7207,28 +7205,11 @@ fn lower_form(
     ListLiteral { elements } => {
       element := type_arguments(concrete(l, type_: expression.type_))
       values := lower_operands(mut l, mut f, expressions: elements)
+      list_type := concrete(l, type_: expression.type_)
       if values.len() == 0 {
-        list_type := concrete(l, type_: expression.type_)
-        match static_empty_list(l, list_type) {
-          Some(words) => word(b: mut f.builder, operation: StaticBlock(words)),
-          None => {
-            empty := core_routine(
-              mut l,
-              name: "core:collections.empty_list",
-              arguments: element,
-            )
-            word(
-              b: mut f.builder,
-              operation: CallNamed { function: empty, arguments: [] },
-            )
-          },
-        }
+        none := constant(b: mut f.builder, value: 0)
+        typed(mut l, mut f, value: none, type_: list_type)
       } else {
-        made := core_routine(
-          mut l,
-          name: "core:collections.list_of_block",
-          arguments: element,
-        )
         held := list_item(mut l, item: element.get(0) or unknown_type())
         block := allocate(
           mut l,
@@ -7268,12 +7249,7 @@ fn lower_form(
           }
         }
         taken := word(b: mut f.builder, operation: Take(block))
-        buffers := buffer_type(l, element)
-        buffer := typed(mut l, mut f, value: taken, type_: buffers)
-        word(
-          b: mut f.builder,
-          operation: CallNamed { function: made, arguments: [buffer, count] },
-        )
+        typed(mut l, mut f, value: taken, type_: list_type)
       }
     },
     FieldAccess { record, field } => {
@@ -8328,7 +8304,7 @@ fn may_hold_ref(mut l: Lowering, release: String, mut seen: []String) -> Bool {
   if is_core(l, type_: subject, name: "core:memory.Ref") {
     return true
   }
-  if is_core(l, type_: subject, name: "core:collections.Buffer") {
+  if holds_items(l, type_: subject) {
     return match kind_of(
       mut l,
       given: type_arguments(subject).get(0) or unknown_type(),
@@ -8863,23 +8839,6 @@ fn scope_slot(_f: Frame) -> SlotIndex? {
     Some(_) => found,
     None => _f.written_in_scope,
   }
-}
-
-/// The words of the list of no items of `list_type` as a block of the program's data: its tag, then a zero for each of its fields, each a word. None when the list is not held in a block of one word per field.
-fn static_empty_list(l: Lowering, list_type: Expression) -> ([]Int)? {
-  if !(machine_type(l, type_: list_type) is Word) {
-    return None
-  }
-  (fields, tag) := match built_record_fields(l, record: list_type) {
-    Some(found) => found,
-    None => return None,
-  }
-  for field in fields {
-    if !(machine_type(l, type_: field.declared) is Word) {
-      return None
-    }
-  }
-  [tag] + [0 for _ in fields]
 }
 
 /// The routine a supervised task's panic is made a value by: core's `panicked`, which gives `Err(Panic { message, trace })` from the addresses and lengths of the runtime's message and trace.
@@ -14873,7 +14832,7 @@ fn lower_release_instance(
       operation: CallNamed { function: emptied, arguments: [0] },
     )
   }
-  if is_core(l, type_: subject, name: "core:collections.Buffer") {
+  if holds_items(l, type_: subject) {
     match kind_of(
       mut l,
       given: type_arguments(subject).get(0) or unknown_type(),
@@ -14965,7 +14924,7 @@ fn holds_nothing_counted(mut l: Lowering, subject: Expression) -> Bool {
   if is_core(l, type_: subject, name: "core:memory.Ref") {
     return false
   }
-  if is_core(l, type_: subject, name: "core:collections.Buffer") {
+  if holds_items(l, type_: subject) {
     element := kind_of(
       mut l,
       given: type_arguments(subject).get(0) or unknown_type(),
@@ -15173,7 +15132,7 @@ fn lower_copy_instance(
       operation: Store { address: 0, offset: 1, value: nothing },
     )
     end_block(b: mut f.builder, end: Jump(after), next: after)
-  } else if is_core(l, type_: subject, name: "core:collections.Buffer") {
+  } else if holds_items(l, type_: subject) {
     match kind_of(
       mut l,
       given: type_arguments(subject).get(0) or unknown_type(),
@@ -15398,7 +15357,7 @@ fn lower_walk_instance(
   )
   none_found := constant(b: mut f.builder, value: 0)
   effect(b: mut f.builder, operation: WriteSlot { slot, value: none_found })
-  if is_core(l, type_: subject, name: "core:collections.Buffer") {
+  if holds_items(l, type_: subject) {
     match kind_of(
       mut l,
       given: type_arguments(subject).get(0) or unknown_type(),
@@ -16674,7 +16633,7 @@ fn shareable(mut l: Lowering, release: String, mut seen: []String) -> Bool {
   if is_core(l, type_: subject, name: "core:memory.Owned") {
     return false
   }
-  if is_core(l, type_: subject, name: "core:collections.Buffer") {
+  if holds_items(l, type_: subject) {
     return match kind_of(
       mut l,
       given: type_arguments(subject).get(0) or unknown_type(),
