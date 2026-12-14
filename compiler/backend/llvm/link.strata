@@ -18,11 +18,11 @@ pub fn toolchain(cap process: Process) -> String {
   llvm := "LLVM version " + llvm_version()
   release_clang := first_line_holding(
     output: answer(program: llvm_clang(cap process), arguments: ["--version"], cap process),
-    word: "version",
+    word:   "version",
   )
   system_clang := first_line_holding(
     output: answer(program: "clang", arguments: ["--version"], cap process),
-    word: "version",
+    word:   "version",
   )
   sdk := answer(program: "xcrun", arguments: ["--show-sdk-version"], cap process).trimmed()
   f"{llvm}; {release_clang}; {system_clang}; SDK {sdk}"
@@ -102,12 +102,12 @@ pub fn link(
   })
   if release {
     problem := module_object(
-      part: module_plan(plan, position: 0),
+      part:         module_plan(plan, position: 0),
       bitcode_path: runtime,
-      object_path: output + ".whole.o",
-      passes: whole_program_passes(),
-      generation: CodeGeneration { level: 1, fast_selection: true },
-      dump_path: if emits_llvm {
+      object_path:  output + ".whole.o",
+      passes:       whole_program_passes(),
+      generation:   CodeGeneration { level: 1, fast_selection: true },
+      dump_path:    if emits_llvm {
         output + ".ll"
       } else {
         ""
@@ -154,7 +154,7 @@ pub fn link(
             },
             fast_selection: !optimized,
           },
-          dump_path: if emits_llvm {
+          dump_path:  if emits_llvm {
             path
           } else {
             ""
@@ -418,9 +418,9 @@ pub fn runtime_object(
   }
   partial := cached + "." + hexadecimal(text_hash(output).take(8))
   match process.run(
-    program: compiler,
+    program:   compiler,
     arguments: arguments + ["-o", partial, runtime_path],
-    input: "",
+    input:     "",
   ) {
     Ok(finished) => if finished.code != 0 {
       return Err("clang: " + finished.errors)
@@ -452,15 +452,15 @@ pub fn library_object(
     for at in 0..count {
       optimized := plan.allocator_last && at + 1 == count
       mut handles.push(spawn module_object(
-        part: module_plan(plan, position: at),
+        part:         module_plan(plan, position: at),
         bitcode_path: "",
-        object_path: paths.get(at) or "",
-        passes: if optimized {
+        object_path:  paths.get(at) or "",
+        passes:       if optimized {
           "default<O2>"
         } else {
           always_on_passes()
         },
-        generation: CodeGeneration {
+        generation:   CodeGeneration {
           level: if optimized {
             2
           } else {

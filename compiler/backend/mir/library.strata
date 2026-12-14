@@ -37,11 +37,11 @@ pub type LibraryRoutine = { pub signature: Signature, pub lends: Bool, pub kept:
 /// What a program lowered against a library takes from it: its routines by name, and the layouts it was lowered with (the `layouts` file).
 pub type LibraryFacts = {
   pub routines: Dict[String, LibraryRoutine],
-  pub boxed: Set[String],
+  pub boxed:    Set[String],
   /// Record definitions by `key_text`: `core:collections#12`.
-  pub tagged: Set[String],
+  pub tagged:          Set[String],
   pub aggregate_parts: Dict[String, []CountedWord],
-  pub owned_releases: Set[String],
+  pub owned_releases:  Set[String],
 }
 
 fn type_text(_type: ValueType) -> String {
@@ -150,16 +150,16 @@ pub fn symbols_text(program: Program) -> String {
       "0"
     }
     kept := join(
-      parts: [f"{position.value}" for position in function.kept.to_list().sorted()],
+      parts:     [f"{position.value}" for position in function.kept.to_list().sorted()],
       separator: ",",
     )
     parameters := join(
-      parts: [type_text(parameter) for parameter in function.parameters],
+      parts:     [type_text(parameter) for parameter in function.parameters],
       separator: ",",
     )
     mut lines.push(
       join(
-        parts: [function.name, parameters, type_text(function.result), kind, lends, kept],
+        parts:     [function.name, parameters, type_text(function.result), kind, lends, kept],
         separator: "\t",
       ),
     )
@@ -229,7 +229,7 @@ pub fn library_facts(symbols, layouts: String) -> LibraryFacts ! String {
       }
     }
     mut routines.insert(
-      key: fields.get(0) or "",
+      key:   fields.get(0) or "",
       value: LibraryRoutine {
         signature: Signature { parameters, result, result_kind },
         lends: (fields.get(4) or "") == "1",

@@ -37,15 +37,15 @@ pub fn difference(names: RunNames, placed: PackageModule) -> String {
         (Some(written), Some(back)) => {
           dump_names: Dict[Id, String] = Dict {}
           lines := definition_lines(
-            names: dump_names,
-            path: placed.path,
-            module: before,
+            names:      dump_names,
+            path:       placed.path,
+            module:     before,
             definition: written,
           )
           lines_back := definition_lines(
-            names: dump_names,
-            path: placed.path,
-            module: before,
+            names:      dump_names,
+            path:       placed.path,
+            module:     before,
             definition: back,
           )
           for line in 0..lines.len() {
@@ -93,8 +93,8 @@ pub fn command(
     return report_problems(problems: messages, cap console)
   }
   current := load_current(
-    folder: options.folder,
-    name: around.name,
+    folder:       options.folder,
+    name:         around.name,
     dependencies: around.packages,
     cap disk,
   ) except problems {

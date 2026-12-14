@@ -266,8 +266,8 @@ pub fn refusal_failures(_folder: String, cap disk: Files) -> []String {
 pub fn lines_for(text, name: String, cap disk: Files) -> []String {
   core := stored_core(cap disk) except { return ["core does not elaborate"] }
   match elaborate_sources(
-    name: "sample",
-    sources: [Source { path: ["main"], text }],
+    name:         "sample",
+    sources:      [Source { path: ["main"], text }],
     dependencies: [core],
   ) {
     Ok(stored) => lines_of(packages: [core], stored, name),
@@ -426,7 +426,7 @@ integration test the_refused_samples_are_refused_with_the_problem_each_expects(c
 /// the accepted package samples elaborate: folders, their own modules, prefixes, submodule imports
 integration test the_accepted_package_samples_elaborate(cap disk: Files) {
   failures := package_sample_failures(
-    folder: "../elaborate_samples/packages_accepted",
+    folder:  "../elaborate_samples/packages_accepted",
     refused: false,
     cap disk,
   )
@@ -438,7 +438,7 @@ integration test the_refused_package_samples_are_refused_with_the_problem_each_e
   cap disk: Files,
 ) {
   failures := package_sample_failures(
-    folder: "../elaborate_samples/packages_refused",
+    folder:  "../elaborate_samples/packages_refused",
     refused: true,
     cap disk,
   )
@@ -737,43 +737,43 @@ integration test subtyping_is_reflexive_and_transitive_on_types_over_core_spec_m
   assert fits_without_change(
     solver,
     world,
-    core: keys,
-    actual: samples.get(7) or option,
+    core:     keys,
+    actual:   samples.get(7) or option,
     expected: option,
   )
   assert !fits_without_change(
     solver,
     world,
-    core: keys,
-    actual: option,
+    core:     keys,
+    actual:   option,
     expected: samples.get(7) or option,
   )
   assert fits_without_change(
     solver,
     world,
-    core: keys,
-    actual: plain(keys.true_atom),
+    core:     keys,
+    actual:   plain(keys.true_atom),
     expected: plain(keys.bool),
   )
   assert !fits_without_change(
     solver,
     world,
-    core: keys,
-    actual: plain(keys.bool),
+    core:     keys,
+    actual:   plain(keys.bool),
     expected: plain(keys.true_atom),
   )
   assert fits_without_change(
     solver,
     world,
-    core: keys,
-    actual: samples.get(17) or option,
+    core:     keys,
+    actual:   samples.get(17) or option,
     expected: plain(keys.bool),
   )
   assert fits_without_change(
     solver,
     world,
-    core: keys,
-    actual: plain(keys.bool),
+    core:     keys,
+    actual:   plain(keys.bool),
     expected: samples.get(17) or option,
   )
 }
@@ -810,8 +810,8 @@ integration test a_unifier_unifies_and_the_occurs_check_refuses_a_type_that_hold
   assert unified(
     solver,
     world,
-    core: keys,
-    left: list_of_first,
+    core:  keys,
+    left:  list_of_first,
     right: TypeNamed { key: keys.list, arguments: [list_of_first] },
   ) is None
   assert unified(solver, world, core: keys, left: machine_integer, right: text) is None
@@ -847,9 +847,9 @@ integration test exhaustiveness_is_exact_on_small_sums_spec_md_6_5(cap disk: Fil
   some_no := member(key: keys.some, parts: [no])
   none := member(key: keys.none, parts: [])
   assert uncovered(
-    world_: world,
-    core: keys,
-    arms: [some_yes, some_no, none],
+    world_:  world,
+    core:    keys,
+    arms:    [some_yes, some_no, none],
     subject: option,
   ) is None
   assert uncovered(world_: world, core: keys, arms: [some_yes, none], subject: option)
@@ -857,9 +857,9 @@ integration test exhaustiveness_is_exact_on_small_sums_spec_md_6_5(cap disk: Fil
   assert uncovered(world_: world, core: keys, arms: [some_yes, some_no], subject: option)
     == Some("None")
   assert uncovered(
-    world_: world,
-    core: keys,
-    arms: [member(key: keys.some, parts: [ShapeAny])],
+    world_:  world,
+    core:    keys,
+    arms:    [member(key: keys.some, parts: [ShapeAny])],
     subject: option,
   )
     == Some("None")
@@ -869,22 +869,22 @@ integration test exhaustiveness_is_exact_on_small_sums_spec_md_6_5(cap disk: Fil
     parts: [_left, _right],
   }
   assert uncovered(
-    world_: world,
-    core: keys,
-    arms: [pair_of(yes, ShapeAny), pair_of(no, yes), pair_of(no, no)],
+    world_:  world,
+    core:    keys,
+    arms:    [pair_of(yes, ShapeAny), pair_of(no, yes), pair_of(no, no)],
     subject: both,
   ) is None
   assert uncovered(
-    world_: world,
-    core: keys,
-    arms: [pair_of(yes, ShapeAny), pair_of(ShapeAny, yes)],
+    world_:  world,
+    core:    keys,
+    arms:    [pair_of(yes, ShapeAny), pair_of(ShapeAny, yes)],
     subject: both,
   )
     == Some("(False, False)")
   assert uncovered(
-    world_: world,
-    core: keys,
-    arms: [pair_of(yes, yes), pair_of(no, no)],
+    world_:  world,
+    core:    keys,
+    arms:    [pair_of(yes, yes), pair_of(no, no)],
     subject: both,
   ) is Some(_)
 }
@@ -894,8 +894,8 @@ integration test the_checks_of_the_laws_find_a_tree_that_breaks_them(cap disk: F
   core := stored_core(cap disk) except panic("core does not elaborate")
   text := "fn double(value: s64) -> s64 {\n  value + value\n}\n"
   stored := elaborate_sources(
-    name: "sample",
-    sources: [Source { path: ["main"], text }],
+    name:         "sample",
+    sources:      [Source { path: ["main"], text }],
     dependencies: [core],
   ) except panic("the sample does not elaborate")
   assert violations(dependencies: [core], stored) == []
@@ -1019,8 +1019,8 @@ integration test purity_follows_the_stored_calls_spec_md_6_9(cap disk: Files) {
   std := stored_std(core, cap disk) except panic("std does not elaborate")
   text := "use std.io.{Console}\n\nextern c pure fn cbrt(_x: f64) -> f64\n\nextern c fn poke(_x: s32) -> s32\n\nfn double(_x: Int) -> Int {\n  _x + _x\n}\n\nfn quadruple(_x: Int) -> Int {\n  double(double(_x))\n}\n\nfn root(_x: f64) -> f64 {\n  cbrt(_x)\n}\n\nfn poked() -> s32 {\n  poke(1)\n}\n\nfn through() -> s32 {\n  poked()\n}\n\nfn say(cap console: Console) {\n  console.print(\"hi\")\n}\n"
   stored := elaborate_sources(
-    name: "sample",
-    sources: [Source { path: ["main"], text }],
+    name:         "sample",
+    sources:      [Source { path: ["main"], text }],
     dependencies: [core, std],
   ) except lines { panic("the sample does not elaborate:\n" + join(parts: lines, separator: "\n")) }
   mut names: []String = []
@@ -1041,8 +1041,8 @@ integration test only_the_loader_reads_module_text(cap disk: Files) {
   core := stored_core(cap disk) except panic("core does not elaborate")
   std := stored_std(core, cap disk) except panic("std does not elaborate")
   compiler := load_package(
-    folder: ".",
-    name: None,
+    folder:       ".",
+    name:         None,
     dependencies: [core, std],
     cap disk,
   ) except lines {

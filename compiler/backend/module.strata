@@ -249,7 +249,7 @@ pub fn run_llvm_jit(
   }
   counted := finished_program(
     lowered,
-    library: library_routines,
+    library:    library_routines,
     checks_mir: checks_mir && library_path == "",
   ) except problems { return problems }
   parts := match usize(carrier_count()) {
@@ -275,7 +275,7 @@ pub fn run_llvm_jit(
     runtime_path,
     output,
     task_stack,
-    bitcode_with: None,
+    bitcode_with:           None,
     emulated_thread_locals: true,
     cap disk,
     cap process,
@@ -483,7 +483,7 @@ fn write_and_link(
           program: allocations_under(program: destinations_placed(program: counted)),
         ),
       ),
-      hot: name -> is_hot(name, hot: hot_set),
+      hot:     name -> is_hot(name, hot: hot_set),
     ),
   )
   plan := build_plan(
@@ -493,7 +493,7 @@ fn write_and_link(
     } else {
       parts
     },
-    hot: hot_set,
+    hot:   hot_set,
   )
   mut llvm_paths: []String = []
   for position in 0..plan.parts {
@@ -578,8 +578,8 @@ fn finished_routines(program: Program) -> Program {
   mut finished := program
   finished.functions = spread(
     context: program.aggregate_parts,
-    items: program.functions,
-    work: finished_at,
+    items:   program.functions,
+    work:    finished_at,
   )
   finished
 }
@@ -657,18 +657,18 @@ pub fn live_program(
   runtime := runtime_object(
     runtime_path,
     output,
-    task_stack: 0,
-    bitcode_with: None,
+    task_stack:             0,
+    bitcode_with:           None,
     emulated_thread_locals: true,
     cap disk,
     cap process,
   )!
   archive := clang_runtime_archive(cap disk, cap process)!
   live := started_live_jit(
-    objects: [library.object, runtime],
+    objects:         [library.object, runtime],
     support_archive: archive,
-    libraries: [],
-    name: program_path_of(output),
+    libraries:       [],
+    name:            program_path_of(output),
   )!
   LiveProgram { live, library, left_out }
 }
@@ -683,11 +683,11 @@ pub fn live_run(session: LiveProgram, packages: []Package, entry: String) -> Int
   facts := session.library.facts
   own := match lower_program(
     packages,
-    left_out: session.left_out,
+    left_out:          session.left_out,
     checks_invariants: false,
-    release: false,
-    debug: false,
-    library: facts,
+    release:           false,
+    debug:             false,
+    library:           facts,
   ) {
     Ok(found) => found,
     Err(problems) => return reports_of(problems),
@@ -703,7 +703,7 @@ pub fn live_run(session: LiveProgram, packages: []Package, entry: String) -> Int
   )
   plan := build_plan(
     with_library_declared(program: entry_renamed(program: finished, entry), library: facts),
-    parts: 0,
+    parts:            0,
     shares_instances: true,
   )
   match entry_called(live: session.live, parts: [module_plan(plan, position: 0)], entry) {

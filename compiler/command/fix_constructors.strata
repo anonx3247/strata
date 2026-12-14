@@ -49,10 +49,10 @@ impl Display for TakenOut {
 
 /// A function to take out: its key, the literal its body is, the id of the parameter each binder of the literal is, by the binder's index, the parameters' ids in the order the literal holds them, and whether it has type parameters.
 type Builder = {
-  key: Id,
+  key:     Id,
   literal: Expression,
   binders: Dict[usize, Id],
-  order: []Id,
+  order:   []Id,
   generic: Bool,
 }
 
@@ -253,7 +253,7 @@ fn without_builder(member: PackageModule, made: Builder, program: []Package) -> 
         module = with_name(
           module,
           path: member.path,
-          key: named,
+          key:  named,
           home: path_of(modules: modules_of(program), module_id: named.module_id),
           name: name_in(program, key: named),
         )

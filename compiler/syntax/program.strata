@@ -7,15 +7,15 @@ use syntax.written.WrittenModule
 pub type WrittenPackage = { pub name: String, pub modules: []WrittenPackageModule }
 
 pub type WrittenPackageModule = {
-  pub path: ModulePath,
+  pub path:   ModulePath,
   pub folder: []String, // the folder its file sits in, from the package's folder
-  pub text: String,
+  pub text:   String,
   pub module: WrittenModule,
 }
 
 /// A package of stored modules; `binding` when it is a foreign library's binding (SPEC.md 11.2), whose capabilities the runtime gives `main`.
 pub type Package = {
-  pub name: String,
+  pub name:    String,
   pub modules: []PackageModule,
   pub binding: Bool = false,
   /// Its place in the store (`package.tree_store`), when the run uses one.
@@ -26,17 +26,17 @@ pub type Package = {
 
 /// A store entry read but not decoded: its bytes, where each module's part is in them, each module's named keys (name, number in its module), and what renumbers its keys into the run.
 pub type PendingEntry = {
-  pub bytes: []u8,
-  pub parts: [](usize, usize),
-  pub own_names: [][](String, u64),
+  pub bytes:          []u8,
+  pub parts:          [](usize, usize),
+  pub own_names:      [][](String, u64),
   pub module_numbers: Dict[String, u32],
-  pub named_keys: Dict[String, u64],
+  pub named_keys:     Dict[String, u64],
 }
 
 /// A package's place in the store: the hash of its files, which names its entry, its key (that hash and its dependencies' keys), and whether this run read it from there.
 pub type StoreMark = {
   pub files_hash: []u8,
-  pub key: []u8,
+  pub key:        []u8,
   pub from_store: Bool,
   /// What `check` warns of its members not used (`elaborate.unused_members`), as its entry keeps it.
   pub unused: []String = [],
@@ -47,10 +47,10 @@ pub type PackageModule = { pub path: ModulePath, pub module_id: u32, pub module:
 
 /// Something wrong at a byte offset of a module's text.
 pub type Problem = {
-  pub module: ModulePath,
+  pub module:   ModulePath,
   pub position: usize,
-  pub message: String,
-  pub kind: ProblemKind = Other,
+  pub message:  String,
+  pub kind:     ProblemKind = Other,
 }
 
 /// What a command can act on in a problem: a function `check` refuses because it only builds a value from its parameters (SPEC.md 6.4), or any other.
@@ -77,11 +77,11 @@ pub fn module_place(_parts: []String) -> ModulePlace {
 /// A problem as a command reports it: at a line and a column of a file (each counted from 1), or with no place.
 pub type Report =
   | Located {
-    pub file: String,
-    pub line: usize,
-    pub column: usize,
+    pub file:    String,
+    pub line:    usize,
+    pub column:  usize,
     pub message: String,
-    pub kind: ProblemKind = Other,
+    pub kind:    ProblemKind = Other,
   }
   | Unplaced { pub message: String }
 

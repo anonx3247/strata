@@ -69,7 +69,7 @@ pub fn command(
           for line in naming_lines(
             texts,
             module: member.path,
-            place: definition_place(path: member.path, module: member.module, world, definition),
+            place:  definition_place(path: member.path, module: member.module, world, definition),
             word,
           ) {
             mut lines.push(f"  {line.0}: " + highlighted(line.1, paint))

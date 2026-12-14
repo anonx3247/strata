@@ -2196,7 +2196,7 @@ pub fn mutable_pattern(_written: WrittenPattern) -> WrittenPattern {
             ...field,
             pattern: pattern(
               position: field.position,
-              form: WrittenBinding { name: field.name, mutable: true },
+              form:     WrittenBinding { name: field.name, mutable: true },
             ),
           },
         } for field in fields],
@@ -2304,12 +2304,12 @@ pub fn literal_of(_token: Token, source: String) -> WrittenExpression? {
     IntegerToken(value) => expression(position: _token.position, form: WrittenInteger { value }),
     DecimalToken { digits, exponent } => expression(
       position: _token.position,
-      form: WrittenDecimal { digits, exponent },
+      form:     WrittenDecimal { digits, exponent },
     ),
     StringToken(value) => expression(position: _token.position, form: WrittenText { value }),
     RawStringToken => expression(
       position: _token.position,
-      form: WrittenText { value: raw_string_text(source, token: _token) },
+      form:     WrittenText { value: raw_string_text(source, token: _token) },
     ),
     Keyword(word) => if word == KeywordTrue {
       core(position: _token.position, item: CoreTrue)
@@ -2823,7 +2823,7 @@ fn parse_proof_form(mut p: Parser, in_calc: Bool) -> WrittenStatementForm ! Pars
         advance(mut p)
         function = expression(
           position: at,
-          form: WrittenMember { base: function, name: expect_identifier(mut p, what: "a name")! },
+          form:     WrittenMember { base: function, name: expect_identifier(mut p, what: "a name")! },
         )
       }
       mut functions.push(function)
@@ -2932,7 +2932,7 @@ fn parse_calc(mut _p: Parser) -> WrittenStatementForm ! ParseError {
         mut steps.push(WrittenCalcStep { relation, value, proof })
       },
       None => return unexpected(
-        p: _p,
+        p:        _p,
         expected: "`==`, `<`, `<=`, `>` or `>=` and the next value of the chain",
       ),
     }

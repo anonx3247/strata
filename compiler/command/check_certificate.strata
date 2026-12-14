@@ -39,7 +39,7 @@ pub fn certified_checks(certificate: Certificate, packages: []Package) -> Set[St
   for definition in by_definition.keys() {
     for check in checks_left_out(
       definition,
-      found: by_definition.get(definition) or [],
+      found:             by_definition.get(definition) or [],
       checks_invariants: certificate.checks_invariants,
     ) {
       mut left_out.insert(check)
@@ -112,14 +112,14 @@ pub fn command(
   }
   settings := disk.read(options.folder + "/strata.toml") except ""
   match build_llvm(
-    packages: loaded.packages,
+    packages:     loaded.packages,
     runtime_path: runtime,
     output,
-    left_out: certified_checks(certificate, packages: loaded.packages),
-    task_stack: task_stack(settings),
+    left_out:          certified_checks(certificate, packages: loaded.packages),
+    task_stack:        task_stack(settings),
     checks_invariants: certificate.checks_invariants,
-    libraries: linked_libraries(settings),
-    release: true,
+    libraries:         linked_libraries(settings),
+    release:           true,
     cap disk,
     cap process,
   ) {
@@ -131,7 +131,7 @@ pub fn command(
   }
   found := differences(
     certificate,
-    tools: toolchain(cap process),
+    tools:       toolchain(cap process),
     definitions: definition_hashes(packages: loaded.packages),
     executable,
   )
@@ -146,13 +146,13 @@ pub fn command(
     own := certificate_of_package(certificate, package: package.name)
     if own.proofs.len() > 0 {
       replays += verify_packages(
-        packages: loaded.packages.take(position + 1),
-        files: loaded.files.take(position + 1),
-        folder: package.folder,
+        packages:  loaded.packages.take(position + 1),
+        files:     loaded.files.take(position + 1),
+        folder:    package.folder,
         arguments: [],
-        seed: 0,
+        seed:      0,
         runtime,
-        quiet: true,
+        quiet:       true,
         certificate: own,
         cap console,
         cap disk,

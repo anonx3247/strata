@@ -74,11 +74,11 @@ fn build_through_llvm(
   release := options.flags.contains("--release")
   if release && !options.flags.contains("--no-verify") {
     _ := verify_packages(
-      packages: loaded.packages,
-      files: loaded.files,
-      folder: options.folder,
+      packages:  loaded.packages,
+      files:     loaded.files,
+      folder:    options.folder,
       arguments: [],
-      seed: 0,
+      seed:      0,
       runtime,
       quiet: options.flags.contains("--json"),
       cap console,
@@ -91,8 +91,8 @@ fn build_through_llvm(
     Set {}
   } else {
     proven_checks(
-      packages: loaded.packages,
-      files: loaded.files,
+      packages:          loaded.packages,
+      files:             loaded.files,
       checks_invariants: options.flags.contains("--check-invariants"),
       cap disk,
     )
@@ -109,17 +109,17 @@ fn build_through_llvm(
       )
     }
     return match run_llvm_jit(
-      packages: loaded.packages,
+      packages:     loaded.packages,
       runtime_path: runtime,
       output,
       left_out,
-      arguments: [program_path(output)] + options.rest,
-      task_stack: task_stack(settings),
+      arguments:         [program_path(output)] + options.rest,
+      task_stack:        task_stack(settings),
       checks_invariants: options.flags.contains("--check-invariants"),
-      checks_mir: options.flags.contains("--check-mir")
+      checks_mir:        options.flags.contains("--check-mir")
         || (process.variable("STRATA_CHECK_MIR") or "") != "",
-      libraries: linked_libraries(settings),
-      debug: options.flags.contains("--debug"),
+      libraries:         linked_libraries(settings),
+      debug:             options.flags.contains("--debug"),
       cap disk,
       cap process,
     ) {
@@ -138,24 +138,24 @@ fn build_through_llvm(
     None => [],
   }
   match build_llvm(
-    packages: loaded.packages,
+    packages:     loaded.packages,
     runtime_path: runtime,
     output,
     left_out,
-    task_stack: task_stack(settings),
+    task_stack:        task_stack(settings),
     checks_invariants: options.flags.contains("--check-invariants"),
-    checks_mir: options.flags.contains("--check-mir")
+    checks_mir:        options.flags.contains("--check-mir")
       || (process.variable("STRATA_CHECK_MIR") or "") != "",
-    libraries: linked_libraries(settings),
+    libraries:         linked_libraries(settings),
     release,
     optimizes_code: optimizes_code(settings) && hot_functions.len() == 0,
-    hot_functions: if optimizes_code(settings) {
+    hot_functions:  if optimizes_code(settings) {
       hot_functions
     } else {
       []
     },
-    debug: options.flags.contains("--debug"),
-    emits_llvm: options.flags.contains("--emit-llvm"),
+    debug:          options.flags.contains("--debug"),
+    emits_llvm:     options.flags.contains("--emit-llvm"),
     cap disk,
     cap process,
   ) {
@@ -168,9 +168,9 @@ fn build_through_llvm(
     if options.flags.contains("--certify") {
       match certify(
         packages: loaded.packages,
-        files: loaded.files,
+        files:    loaded.files,
         output,
-        tools: toolchain(cap process),
+        tools:             toolchain(cap process),
         checks_invariants: options.flags.contains("--check-invariants"),
         cap disk,
       ) {
@@ -184,9 +184,9 @@ fn build_through_llvm(
     process.run(program: program_path(output), arguments: options.rest, input: "")
   } else {
     process.run(
-      program: "/usr/bin/env",
+      program:   "/usr/bin/env",
       arguments: options.reports + [program_path(output)] + options.rest,
-      input: "",
+      input:     "",
     )
   }
   match ran {
@@ -262,8 +262,8 @@ fn dump_mir(options: Options, loaded: LoadedProgram, cap console: Console, cap d
     Set {}
   } else {
     proven_checks(
-      packages: loaded.packages,
-      files: loaded.files,
+      packages:          loaded.packages,
+      files:             loaded.files,
       checks_invariants: options.flags.contains("--check-invariants"),
       cap disk,
     )
@@ -354,8 +354,8 @@ fn warmed_runtime(options: Options, cap disk: Files, cap process: Process) {
     }
     _ := runtime_object(
       runtime_path: runtime_path(options, cap process),
-      output: options.output or { options.folder + "/.strata/program" } + ".warming",
-      task_stack: task_stack(settings),
+      output:       options.output or { options.folder + "/.strata/program" } + ".warming",
+      task_stack:   task_stack(settings),
       bitcode_with: None,
       cap disk,
       cap process,
@@ -383,8 +383,8 @@ fn built_with_runtime(
   }
   if options.command == "precompile" {
     left_out := proven_checks(
-      packages: loaded.packages,
-      files: loaded.files,
+      packages:          loaded.packages,
+      files:             loaded.files,
       checks_invariants: false,
       cap disk,
     )

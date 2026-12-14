@@ -247,7 +247,7 @@ fn made(context: Context, type_: Expression, place: Place, mut state: State) -> 
         place: Place {
           ...place,
           bounds: both(
-            first: place.bounds,
+            first:  place.bounds,
             second: bounds_of(name: key -> context.names.get(key) or "", predicate),
           ),
           depth: deeper,
@@ -511,10 +511,10 @@ type Callee = { function: Id, parameter: Id, written_as: Id? }
 
 /// What generated literals are built from: core's members and functions, the negation of each integer type, every name, and each type definition by its key.
 type Context = {
-  table: Modules,
-  names: Dict[Id, String],
-  types: Dict[Id, Definition],
-  members: Dict[String, Id],
+  table:     Modules,
+  names:     Dict[Id, String],
+  types:     Dict[Id, Definition],
+  members:   Dict[String, Id],
   functions: Dict[String, Callee],
   negations: Dict[Id, Callee],
 }
@@ -546,7 +546,7 @@ fn context_of(program: []Package) -> Context {
             match parameters.get(0) {
               Some(first) => match first.id {
                 Some(id) => mut functions.insert(
-                  key: name,
+                  key:   name,
                   value: Callee { function: key, parameter: id, written_as: None },
                 ),
                 None => (),
@@ -586,7 +586,7 @@ fn context_of(program: []Package) -> Context {
                     Function { parameters, .. } => match parameters.get(0) {
                       Some(first) => match first.id {
                         Some(id) => mut negations.insert(
-                          key: numeric,
+                          key:   numeric,
                           value: Callee { function: method.id, parameter: id, written_as: negate },
                         ),
                         None => (),
@@ -829,12 +829,12 @@ fn applied(
 /// An expression as the printer writes it on one line, in the site of a definition.
 fn shown(site: Site, value: Expression) -> String {
   render(
-    document: expressions.expression(
+    document:    expressions.expression(
       site,
-      part: Placed { written: value, start: 0 },
+      part:  Placed { written: value, start: 0 },
       place: expressions.anywhere(),
     ),
-    width: 1000000,
+    width:       1000000,
     indentation: site.settings.indentation,
   )
 }

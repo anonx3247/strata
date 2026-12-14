@@ -354,10 +354,10 @@ type Underlying = { key: Id, underlying: Type }
 /// runs, and the changes matching the receiver's type made to the solver,
 /// taken back until it is chosen.
 type MethodChoice = {
-  info: FunctionInfo,
+  info:          FunctionInfo,
   instantiation: []Type,
-  target: Target,
-  changes: []SolverChange,
+  target:        Target,
+  changes:       []SolverChange,
 }
 
 /// A contract a type is known to implement, with its type arguments after
@@ -404,16 +404,16 @@ pub fn finish_types(mut _state: State) -> []Type {
   for obligation in _state.obligations {
     match obligation.bound {
       world.ConditionBound { condition, binders } => if !condition_allows(
-        state: _state,
+        state:  _state,
         solver: _state.solver,
         condition,
         binders,
         instantiation: obligation.instantiation,
       ) {
         report(
-          state: mut _state,
+          state:    mut _state,
           position: obligation.position,
-          message: f"`{obligation.callee}` is called with values its `where` refuses",
+          message:  f"`{obligation.callee}` is called with values its `where` refuses",
         )
       },
       _ => (),
@@ -458,7 +458,7 @@ pub fn finish_types(mut _state: State) -> []Type {
           count += 1
         }
         choices := impls_taking(
-          state: mut _state,
+          state:  mut _state,
           method: deferred.method,
           target: operand,
           operands,
@@ -494,9 +494,9 @@ pub fn finish_types(mut _state: State) -> []Type {
       unknown = true
       position_2 := _state.slot_positions.get(index) or 0
       report(
-        state: mut _state,
+        state:    mut _state,
         position: position_2,
-        message: "write the type here: it could not be inferred",
+        message:  "write the type here: it could not be inferred",
       )
     }
     mut slots.push(found)
@@ -683,8 +683,8 @@ fn meets(mut state: State, declared: Type, bound: world.Bound, depth: Int) -> Bo
     world.ConditionBound { .. } => true,
     world.PresentBound => !is_left_out(core: state.core, declared: subject),
     world.DeriveBound { contract_: derived_contract } => types.derives(
-      world: state.world,
-      declared: subject,
+      world:        state.world,
+      declared:     subject,
       contract_key: derived_contract,
     ),
     world.MemberBound { members } => is_one_member(mut state, subject, members),
@@ -737,7 +737,7 @@ fn meets(mut state: State, declared: Type, bound: world.Bound, depth: Int) -> Bo
               met := targets(
                 mut state,
                 receiver: subject,
-                target: substitute(declared: implementation.target, arguments: instantiation),
+                target:   substitute(declared: implementation.target, arguments: instantiation),
               )
                 && (depth > 2
                   || bounds_met(
@@ -842,7 +842,7 @@ fn bound_contracts(mut state: State, index: usize) -> []BoundContract {
           world.ContractBound { contract_: implemented, arguments } => {
             for above in contract_chain(
               state,
-              start: implemented,
+              start:   implemented,
               subject: TypeGeneric { index },
               arguments,
             ) {
@@ -909,7 +909,7 @@ fn contract_chain(state: State, start: Id, subject: Type, arguments: []Type) -> 
                 BoundContract {
                   contract_: parent.contract_,
                   arguments: [substitute(
-                    declared: written,
+                    declared:  written,
                     arguments: own,
                   ) for written in parent.arguments],
                 },
@@ -944,17 +944,17 @@ fn targets(mut state: State, receiver, target: Type) -> Bool {
   at := types.mark(solver: mut state.solver)
   if types.unify(
     solver: mut state.solver,
-    world: known,
-    core: core_keys,
-    left: receiver,
-    right: target,
+    world:  known,
+    core:   core_keys,
+    left:   receiver,
+    right:  target,
   ) {
     types.commit(solver: mut state.solver, at)
     return true
   }
   types.undo(solver: mut state.solver, to: at)
   wide := as_sum(
-    world: known,
+    world:    known,
     declared: head(solver: state.solver, world: known, declared: receiver),
   )
   types.unify(solver: mut state.solver, world: known, core: core_keys, left: wide, right: target)
@@ -1047,7 +1047,7 @@ fn impls_taking(
             mut taken := targets(
               mut state,
               receiver: target,
-              target: substitute(declared: implementation.target, arguments: instantiation),
+              target:   substitute(declared: implementation.target, arguments: instantiation),
             )
               && info.parameters.len() == operands.len()
             mut keys: []Id = []
@@ -1057,10 +1057,10 @@ fn impls_taking(
               if taken {
                 operand := operands.get(index) or target
                 taken = types.fits(
-                  solver: mut state.solver,
-                  world: known,
-                  core: core_keys,
-                  actual: operand,
+                  solver:   mut state.solver,
+                  world:    known,
+                  core:     core_keys,
+                  actual:   operand,
                   expected: substitute(declared: parameter.type_, arguments: instantiation),
                 )
               }
@@ -1085,10 +1085,10 @@ fn impls_taking(
                 match wanted {
                   Some(declared_wanted) => if fitted {
                     fitted = types.fits(
-                      solver: mut state.solver,
-                      world: known,
-                      core: core_keys,
-                      actual: operands.get(operand_place) or target,
+                      solver:   mut state.solver,
+                      world:    known,
+                      core:     core_keys,
+                      actual:   operands.get(operand_place) or target,
                       expected: declared_wanted,
                     )
                   },
@@ -1100,9 +1100,9 @@ fn impls_taking(
               if fitted
                 && bounds_met(
                   mut state,
-                  bounds: implementation.bounds,
+                  bounds:        implementation.bounds,
                   instantiation: backwards,
-                  depth: 0,
+                  depth:         0,
                 ) {
                 mut found.push(
                   ImplChoice {
@@ -1304,7 +1304,7 @@ fn literal(
   match expected {
     Some(wanted) => match top(state, declared: wanted) {
       TypeNamed { key, .. } => match integer_type(
-        core: state.core,
+        core:     state.core,
         declared: top(state, declared: wanted),
       ) {
         Some(integer) => {
@@ -1554,7 +1554,7 @@ pub fn type_node(mut state: State, written: WrittenExpression) -> Typed {
           report(
             mut state,
             position: field.position,
-            message: f"the field `{field.name}` is written twice",
+            message:  f"the field `{field.name}` is written twice",
           )
         }
         require_snake_case(mut state, position: field.position, what: "a field", name: field.name)
@@ -1563,7 +1563,7 @@ pub fn type_node(mut state: State, written: WrittenExpression) -> Typed {
           not_built(
             mut state,
             position: field.position,
-            what: "a default in a structural record type",
+            what:     "a default in a structural record type",
           )
         }
         id := remember_structural(mut state, position: field.position, name: field.name)
@@ -1576,7 +1576,7 @@ pub fn type_node(mut state: State, written: WrittenExpression) -> Typed {
           mut state,
           position,
           declared: kind,
-          form: RecordType { fields: nodes, open },
+          form:     RecordType { fields: nodes, open },
         ),
         type_: TypeRecord { fields: declared, open },
       }
@@ -1593,7 +1593,7 @@ pub fn type_node(mut state: State, written: WrittenExpression) -> Typed {
             refuse(
               mut state,
               position: member.position,
-              message: f"`{name}` is declared here: a sum declares its members only in a type definition",
+              message:  f"`{name}` is declared here: a sum declares its members only in a type definition",
             )
           } else {
             type_node(
@@ -1611,7 +1611,7 @@ pub fn type_node(mut state: State, written: WrittenExpression) -> Typed {
           TypeGeneric { .. } => report(
             mut state,
             position: member.position,
-            message: "a type parameter in a sum is wrapped: write a member that holds it, `Replace(T)`",
+            message:  "a type parameter in a sum is wrapped: write a member that holds it, `Replace(T)`",
           ),
           _ => (),
         }
@@ -1640,7 +1640,7 @@ pub fn type_node(mut state: State, written: WrittenExpression) -> Typed {
           None => refuse(
             mut state,
             position: parameter.position,
-            message: "a function type's parameter has a type",
+            message:  "a function type's parameter has a type",
           ),
         }
         id := remember_structural(mut state, position: parameter.position, name)
@@ -1657,7 +1657,7 @@ pub fn type_node(mut state: State, written: WrittenExpression) -> Typed {
           mut state,
           position,
           declared: kind,
-          form: FunctionType { parameters: nodes, result: typed_result.expression },
+          form:     FunctionType { parameters: nodes, result: typed_result.expression },
         ),
         type_: TypeFunction { parameters: declared, result: typed_result.type_ },
       }
@@ -1678,7 +1678,7 @@ pub fn type_node(mut state: State, written: WrittenExpression) -> Typed {
         mut state,
         position,
         declared: kind,
-        form: Refinement { base: typed.expression, predicate: condition },
+        form:     Refinement { base: typed.expression, predicate: condition },
       )
       Typed { expression: source, type_: TypeRefined { base: typed.type_, source } }
     },
@@ -1772,7 +1772,7 @@ fn named_type(mut state: State, written: WrittenExpression, items: []WrittenExpr
   for item in items {
     typed := value_argument(
       mut state,
-      written: item,
+      written:        item,
       parameter_type: parameter_types.get(nodes.len()),
     )
     mut nodes.push(typed.expression)
@@ -1823,7 +1823,7 @@ fn named_type(mut state: State, written: WrittenExpression, items: []WrittenExpr
       mut state,
       position,
       declared: kind,
-      form: TypeApplication { generic, arguments: nodes },
+      form:     TypeApplication { generic, arguments: nodes },
     ),
     type_: TypeNamed { key: entry.key, arguments },
   }
@@ -1954,7 +1954,7 @@ fn applied_type_value(
     mut state,
     position: base.position,
     declared: kind,
-    form: Global { key: entry.key },
+    form:     Global { key: entry.key },
   )
   mut arguments: []Expression = []
   for item in items {
@@ -1969,7 +1969,7 @@ fn applied_type_value(
       mut state,
       position,
       declared: kind,
-      form: TypeApplication { generic, arguments },
+      form:     TypeApplication { generic, arguments },
     ),
     type_: kind,
   }
@@ -2353,8 +2353,8 @@ fn infer_form(mut state: State, written: WrittenExpression, expected: Type?) -> 
                 branch_type(
                   mut state,
                   position: element.position,
-                  first: earlier,
-                  second: typed.type_,
+                  first:    earlier,
+                  second:   typed.type_,
                 ),
               ),
               None => Some(typed.type_),
@@ -2369,7 +2369,7 @@ fn infer_form(mut state: State, written: WrittenExpression, expected: Type?) -> 
           mut state,
           position,
           declared: whole,
-          form: ListLiteral { elements: nodes },
+          form:     ListLiteral { elements: nodes },
         ),
         type_: whole,
       }
@@ -2399,8 +2399,8 @@ fn infer_form(mut state: State, written: WrittenExpression, expected: Type?) -> 
                 mut state,
                 position,
                 subject_written: new_subject,
-                name: new_name,
-                arms: new_arms,
+                name:            new_name,
+                arms:            new_arms,
                 expected,
               ),
               _ => matching(mut state, position, subject_written: subject, name, arms, expected),
@@ -2452,7 +2452,7 @@ fn infer_form(mut state: State, written: WrittenExpression, expected: Type?) -> 
           mut state,
           position,
           declared: declared_value,
-          form: Return { value: returned },
+          form:     Return { value: returned },
         ),
         type_: never(state),
       }
@@ -2507,7 +2507,7 @@ fn infer_form(mut state: State, written: WrittenExpression, expected: Type?) -> 
           mut state,
           position,
           declared: typed.type_,
-          form: Old { value: typed.expression },
+          form:     Old { value: typed.expression },
         ),
         type_: typed.type_,
       }
@@ -2570,7 +2570,7 @@ fn infer_form(mut state: State, written: WrittenExpression, expected: Type?) -> 
           mut state,
           position,
           declared: typed.type_,
-          form: Mock { mocked: typed.expression },
+          form:     Mock { mocked: typed.expression },
         ),
         type_: typed.type_,
       }
@@ -3009,7 +3009,7 @@ fn field_access(mut state: State, position: usize, subject: Typed, name: String)
               mut state,
               position,
               declared: field.type_,
-              form: FieldAccess { record: subject.expression, field: field.key },
+              form:     FieldAccess { record: subject.expression, field: field.key },
             ),
             type_: field.type_,
           }
@@ -3050,7 +3050,7 @@ fn field_access(mut state: State, position: usize, subject: Typed, name: String)
               mut state,
               position,
               declared: field.type_,
-              form: FieldAccess { record: subject.expression, field: field.key },
+              form:     FieldAccess { record: subject.expression, field: field.key },
             ),
             type_: field.type_,
           }
@@ -3068,7 +3068,7 @@ fn field_access(mut state: State, position: usize, subject: Typed, name: String)
           mut state,
           position,
           declared: over.underlying,
-          form: FieldAccess { record: subject.expression, field: structural_key("value") },
+          form:     FieldAccess { record: subject.expression, field: structural_key("value") },
         ),
         type_: over.underlying,
       }
@@ -3082,7 +3082,7 @@ fn field_access(mut state: State, position: usize, subject: Typed, name: String)
           mut state,
           position,
           declared: model.type_,
-          form: FieldAccess { record: subject.expression, field: model.key },
+          form:     FieldAccess { record: subject.expression, field: model.key },
         ),
         type_: model.type_,
       },
@@ -3132,8 +3132,8 @@ fn ghost_of(mut state: State, declared: Type, name: String) -> world.ModelInfo? 
           && meets(
             mut state,
             declared: subject,
-            bound: world.ContractBound { contract_: contract_info.key, arguments: [] },
-            depth: 0,
+            bound:    world.ContractBound { contract_: contract_info.key, arguments: [] },
+            depth:    0,
           ) {
           mut candidates.push(contract_info.key)
         }
@@ -3538,9 +3538,9 @@ fn call_value(
         position,
         info,
         instantiation: [],
-        target: Value { function: callee.expression },
-        receiver: None,
-        call_mark: Unmarked,
+        target:        Value { function: callee.expression },
+        receiver:      None,
+        call_mark:     Unmarked,
         arguments,
       )
     },
@@ -3668,24 +3668,24 @@ fn call_function(
             report(
               mut state,
               position: argument.position,
-              message: f"the arguments are written in the order of the parameters: `{parameter.name}` comes earlier",
+              message:  f"the arguments are written in the order of the parameters: `{parameter.name}` comes earlier",
             )
           }
           last_written = source
           match check_mark(
             mut state,
             position: argument.position,
-            mode: parameter.mode,
-            mark: argument.mark,
-            value: argument.value,
-            name: parameter.name,
+            mode:     parameter.mode,
+            mark:     argument.mark,
+            value:    argument.value,
+            name:     parameter.name,
           ) {
             Some(binder) => {
               if changed.contains(binder) {
                 report(
                   mut state,
                   position: argument.position,
-                  message: "two `mut` arguments of one call can't be the same variable",
+                  message:  "two `mut` arguments of one call can't be the same variable",
                 )
               }
               mut changed.push(binder)
@@ -3708,7 +3708,7 @@ fn call_function(
             Some(inner) => owned_lent_value(
               mut state,
               position: argument.value.position,
-              typed: typed_argument,
+              typed:    typed_argument,
               inner,
               expected: declared,
               given,
@@ -3716,7 +3716,7 @@ fn call_function(
             None => {
               checked := coerce(
                 mut state,
-                typed: typed_argument,
+                typed:    typed_argument,
                 expected: declared,
                 position: argument.value.position,
               )
@@ -3742,7 +3742,7 @@ fn call_function(
                 WrittenName { name } => match find_local(state, name) {
                   Some(binding) => {
                     for field in fields_of(
-                      world: state.world,
+                      world:    state.world,
                       declared: top(state, declared: binding.type_),
                     ) or [] {
                       if field.name == parameter.name && spread_value is None {
@@ -3750,7 +3750,7 @@ fn call_function(
                           report(
                             mut state,
                             position: argument.position,
-                            message: f"`{parameter.name}` is a `mut` or `cap` parameter: a spread can't give it",
+                            message:  f"`{parameter.name}` is a `mut` or `cap` parameter: a spread can't give it",
                           )
                         }
                         record := local_value(mut state, position: argument.position, binding)
@@ -3759,14 +3759,14 @@ fn call_function(
                             mut state,
                             position: argument.position,
                             declared: field.type_,
-                            form: FieldAccess { record: record.expression, field: field.key },
+                            form:     FieldAccess { record: record.expression, field: field.key },
                           ),
                           type_: field.type_,
                         }
                         spread_value = Some(
                           coerce(
                             mut state,
-                            typed: typed_value,
+                            typed:    typed_value,
                             expected: declared,
                             position: argument.position,
                           ),
@@ -3777,13 +3777,13 @@ fn call_function(
                   None => report(
                     mut state,
                     position: argument.position,
-                    message: f"no variable `{name}` is in scope",
+                    message:  f"no variable `{name}` is in scope",
                   ),
                 },
                 _ => not_built(
                   mut state,
                   position: argument.position,
-                  what: "a spread of a value that is no variable",
+                  what:     "a spread of a value that is no variable",
                 ),
               }
             }
@@ -3835,7 +3835,7 @@ fn call_function(
       mut state,
       position,
       declared: result,
-      form: Call { target, arguments: values },
+      form:     Call { target, arguments: values },
     ),
     type_: result,
   }
@@ -3872,7 +3872,7 @@ pub fn coerce(mut state: State, typed: Typed, expected: Type, position: usize) -
         mut state,
         position,
         declared: wanted,
-        form: Construct { named: over.key, value: typed.expression },
+        form:     Construct { named: over.key, value: typed.expression },
       )
     },
     None => (),
@@ -3903,7 +3903,7 @@ pub fn coerce(mut state: State, typed: Typed, expected: Type, position: usize) -
               mut state,
               position,
               declared: wrapping.inner,
-              form: Construct { named: over.key, value },
+              form:     Construct { named: over.key, value },
             )
           },
           None => (),
@@ -3919,7 +3919,7 @@ pub fn coerce(mut state: State, typed: Typed, expected: Type, position: usize) -
         mut state,
         position,
         declared: TypeNamed { key: wrapping.key, arguments },
-        form: Construct { named: wrapping.key, value },
+        form:     Construct { named: wrapping.key, value },
       )
     }
   }
@@ -4242,7 +4242,7 @@ fn record(
         return refuse(
           mut state,
           position: written_name.position,
-          message: "no such record type or member is in scope",
+          message:  "no such record type or member is in scope",
         )
       }
       generics := generics_of(state, key: entry.key)
@@ -4340,14 +4340,14 @@ fn record(
           not_built(
             mut state,
             position: spread_position,
-            what: "a spread in a structural record with no type to take",
+            what:     "a spread in a structural record with no type to take",
           )
         }
         if base is Some(_) || values.len() > 0 {
           report(
             mut state,
             position: spread_position,
-            message: "`...` comes first in a record, and once",
+            message:  "`...` comes first in a record, and once",
           )
         }
         base = Some(check(mut state, written: value, expected: own))
@@ -4371,7 +4371,7 @@ fn record(
               report(
                 mut state,
                 position: field_position,
-                message: f"a structural record's fields are written in name order: `{name}` comes before `{earlier.name}`",
+                message:  f"a structural record's fields are written in name order: `{name}` comes before `{earlier.name}`",
               )
             }
           }
@@ -4388,7 +4388,7 @@ fn record(
                 report(
                   mut state,
                   position: field_position,
-                  message: f"fields are written in the order the type declares them: `{name}` comes earlier",
+                  message:  f"fields are written in the order the type declares them: `{name}` comes earlier",
                 )
               }
               last_place = place
@@ -4397,7 +4397,7 @@ fn record(
                 report(
                   mut state,
                   position: field_position,
-                  message: f"the field `{name}` is private to module `{home}`",
+                  message:  f"the field `{name}` is private to module `{home}`",
                 )
               }
               name_made_field(mut state, position: field_position, field)
@@ -4440,7 +4440,7 @@ fn record(
     mut state,
     position,
     declared: own,
-    form: RecordLiteral { base, fields: values },
+    form:     RecordLiteral { base, fields: values },
   )
   match named_key {
     Some(key) => Typed {
@@ -4448,7 +4448,7 @@ fn record(
         mut state,
         position,
         declared: own,
-        form: Construct { named: key, value: literal_node },
+        form:     Construct { named: key, value: literal_node },
       ),
       type_: own,
     },
@@ -4490,7 +4490,7 @@ fn apply_entry(
           position,
           info,
           instantiation,
-          target: Static { definition: entry.key, written_as: None },
+          target:   Static { definition: entry.key, written_as: None },
           receiver: None,
           call_mark,
           arguments,
@@ -4521,8 +4521,8 @@ fn apply_entry(
           position,
           info,
           instantiation: instantiation_2,
-          target: Static { definition: entry.key, written_as: None },
-          receiver: None,
+          target:        Static { definition: entry.key, written_as: None },
+          receiver:      None,
           call_mark,
           arguments,
         )
@@ -4547,7 +4547,7 @@ fn construct_member(
       report(
         mut state,
         position: argument.position,
-        message: "a constructor's arguments are written bare",
+        message:  "a constructor's arguments are written bare",
       )
     }
   }
@@ -4572,7 +4572,7 @@ fn construct_member(
         value = Some(
           check(
             mut state,
-            written: argument.value,
+            written:  argument.value,
             expected: substitute(declared: inner, arguments: instantiation),
           ),
         )
@@ -4583,7 +4583,7 @@ fn construct_member(
             mut state,
             position,
             declared: own,
-            form: Construct { named: member.key, value: held },
+            form:     Construct { named: member.key, value: held },
           ),
           type_: own,
         },
@@ -4609,7 +4609,7 @@ fn construct_member(
           mut state,
           position,
           declared: own,
-          form: Construct { named: member.key, value: whole },
+          form:     Construct { named: member.key, value: whole },
         ),
         type_: own,
       }
@@ -4683,8 +4683,8 @@ fn type_call(
           definition: choice.definition,
           written_as,
           parameters: choice.parameters,
-          operands: [value],
-          result: choice.result,
+          operands:   [value],
+          result:     choice.result,
         )
       }
     }
@@ -4702,7 +4702,7 @@ fn type_call(
         value = Some(
           check(
             mut state,
-            written: argument.value,
+            written:  argument.value,
             expected: substitute(declared: underlying, arguments: instantiation),
           ),
         )
@@ -4713,7 +4713,7 @@ fn type_call(
             mut state,
             position,
             declared: own,
-            form: Construct { named: key, value: held },
+            form:     Construct { named: key, value: held },
           ),
           type_: own,
         },
@@ -4735,7 +4735,7 @@ fn type_call(
           mut state,
           position,
           declared: own,
-          form: Construct { named: key, value: whole },
+          form:     Construct { named: key, value: whole },
         ),
         type_: own,
       }
@@ -4769,7 +4769,7 @@ fn call_of(
       mut state,
       position,
       declared: result,
-      form: Call { target: Static { definition, written_as: written_as }, arguments },
+      form:     Call { target: Static { definition, written_as: written_as }, arguments },
     ),
     type_: result,
   }
@@ -4836,7 +4836,7 @@ fn methods_of(mut state: State, receiver: Type, name: String, only: Id?) -> []Me
                   at := types.mark(solver: mut state.solver)
                   of_contract := bound_instantiation(
                     solver: mut state.solver,
-                    info: contract_info,
+                    info:   contract_info,
                     subject,
                     through,
                   )
@@ -4875,7 +4875,7 @@ fn methods_of(mut state: State, receiver: Type, name: String, only: Id?) -> []Me
                     at := types.mark(solver: mut state.solver)
                     of_contract := bound_instantiation(
                       solver: mut state.solver,
-                      info: contract_info,
+                      info:   contract_info,
                       subject,
                       through: above,
                     )
@@ -4917,7 +4917,7 @@ fn methods_of(mut state: State, receiver: Type, name: String, only: Id?) -> []Me
             if targets(
               mut state,
               receiver: subject,
-              target: substitute(declared: implementation.target, arguments: instantiation),
+              target:   substitute(declared: implementation.target, arguments: instantiation),
             )
               && bounds_met(mut state, bounds: implementation.bounds, instantiation, depth: 0) {
               mut found.push(
@@ -4950,7 +4950,7 @@ fn methods_of(mut state: State, receiver: Type, name: String, only: Id?) -> []Me
                   if targets(
                     mut state,
                     receiver: subject,
-                    target: substitute(declared: implementation.target, arguments: instantiation),
+                    target:   substitute(declared: implementation.target, arguments: instantiation),
                   )
                     && bounds_met(
                       mut state,
@@ -4977,7 +4977,7 @@ fn methods_of(mut state: State, receiver: Type, name: String, only: Id?) -> []Me
                 Some(info) => {
                   impl_arguments := fresh_in(
                     solver: mut state.solver,
-                    count: implementation.generics,
+                    count:  implementation.generics,
                   )
                   target := substitute(declared: implementation.target, arguments: impl_arguments)
                   if info.has_body && targets(mut state, receiver: subject, target) {
@@ -5213,8 +5213,8 @@ fn member_construct(
   } else if arguments.len() == 1 {
     payload_type := known_type_parameter(
       mut state,
-      binder: member_node,
-      name: "the member's payload",
+      binder:    member_node,
+      name:      "the member's payload",
       member_of: None,
     )
     mut built: Expression? = None
@@ -5234,7 +5234,7 @@ fn member_construct(
       mut state,
       position,
       declared: member_type,
-      form: MemberConstruct { member: member.expression, payload },
+      form:     MemberConstruct { member: member.expression, payload },
     ),
     type_: member_type,
   }
@@ -5268,7 +5268,7 @@ fn record_comprehension(
         return refuse(
           mut state,
           position: written_name.position,
-          message: f"`{name}` is a value here: a record is built from a list of fields under a type parameter or a member known while compiling",
+          message:  f"`{name}` is a value here: a record is built from a list of fields under a type parameter or a member known while compiling",
         )
       },
       None => {
@@ -5298,15 +5298,15 @@ fn record_comprehension(
           report(
             mut state,
             position: field_position,
-            message: f"a field comprehension names its field by the variable it binds: `{bound_name}: value for {bound_name} in …`",
+            message:  f"a field comprehension names its field by the variable it binds: `{bound_name}: value for {bound_name} in …`",
           )
         }
         stored_generator := arm_generator(mut state, generator)
         field_type := match find_local(state, name: bound_name) {
           Some(binding) => known_type_parameter(
             mut state,
-            binder: binding.binder,
-            name: "the field's type",
+            binder:    binding.binder,
+            name:      "the field's type",
             member_of: None,
           ),
           None => fresh_types(mut state, count: 1)[0],
@@ -5318,7 +5318,7 @@ fn record_comprehension(
               mut state,
               position,
               declared: own,
-              form: RecordComprehension { generator: stored_generator, value: checked },
+              form:     RecordComprehension { generator: stored_generator, value: checked },
             ),
             type_: own,
           },
@@ -5361,8 +5361,8 @@ fn field_get(
   }
   field_type := known_type_parameter(
     mut state,
-    binder: field_binder,
-    name: "the field's type",
+    binder:    field_binder,
+    name:      "the field's type",
     member_of: None,
   )
   choices := methods_of(mut state, receiver: receiver.type_, name: "get", only)
@@ -5371,10 +5371,10 @@ fn field_get(
     called := call_function(
       mut state,
       position,
-      info: choice.info,
+      info:          choice.info,
       instantiation: choice.instantiation,
-      target: choice.target,
-      receiver: receiver,
+      target:        choice.target,
+      receiver:      receiver,
       call_mark,
       arguments,
     )
@@ -5410,10 +5410,10 @@ fn method_call(
       _ := call_function(
         state: mut trial,
         position,
-        info: choice.info,
+        info:          choice.info,
         instantiation: choice.instantiation,
-        target: choice.target,
-        receiver: receiver,
+        target:        choice.target,
+        receiver:      receiver,
         call_mark,
         arguments,
       )
@@ -5441,10 +5441,10 @@ fn method_call(
         return call_function(
           mut state,
           position,
-          info: choice.info,
+          info:          choice.info,
           instantiation: choice.instantiation,
-          target: choice.target,
-          receiver: receiver,
+          target:        choice.target,
+          receiver:      receiver,
           call_mark,
           arguments,
         )
@@ -5491,10 +5491,10 @@ fn method_call(
     called := call_function(
       mut state,
       position,
-      info: choice.info,
+      info:          choice.info,
       instantiation: choice.instantiation,
-      target: choice.target,
-      receiver: receiver,
+      target:        choice.target,
+      receiver:      receiver,
       call_mark,
       arguments,
     )
@@ -5688,8 +5688,8 @@ fn operator_call(
                   None => 0,
                 }
                 of_contract := bound_instantiation(
-                  solver: mut state.solver,
-                  info: contract_info,
+                  solver:  mut state.solver,
+                  info:    contract_info,
                   subject: first,
                   through,
                 )
@@ -5704,8 +5704,11 @@ fn operator_call(
                         parameter: parameter.key,
                         value: coerce(
                           mut state,
-                          typed: operand,
-                          expected: substitute(declared: parameter.type_, arguments: instantiation),
+                          typed:    operand,
+                          expected: substitute(
+                            declared:  parameter.type_,
+                            arguments: instantiation,
+                          ),
                           position,
                         ),
                       },
@@ -5721,7 +5724,7 @@ fn operator_call(
                       mut state,
                       position,
                       declared: result,
-                      form: Call {
+                      form:     Call {
                         target: Bound { type_parameter: binder, method: method.method },
                         arguments,
                       },
@@ -5789,7 +5792,7 @@ fn operator_call(
         mut state,
         position,
         declared: result,
-        form: Call { target: Static { definition: id, written_as: method.method }, arguments },
+        form:     Call { target: Static { definition: id, written_as: method.method }, arguments },
       ),
       type_: result,
     }
@@ -5877,10 +5880,10 @@ fn operator_call(
     value_3 := state.core
     if types.joined(
       solver: mut state.solver,
-      world: value_2,
-      core: value_3,
-      left: first,
-      right: second,
+      world:  value_2,
+      core:   value_3,
+      left:   first,
+      right:  second,
     ) is None {
       message_2 := f"`==` compares two values of one type, and these are `{show(state, declared: first)}` and `{show(state, declared: second)}`"
       return refuse(mut state, position, message: message_2)
@@ -5958,7 +5961,7 @@ fn holds_function(state: State, solver: Solver, declared: Type, seen: []Id) -> B
           state,
           solver,
           declared: substitute(declared: part, arguments),
-          seen: inner,
+          seen:     inner,
         ),
       )
     },
@@ -6004,10 +6007,10 @@ fn chosen_by_expected(
     called := call_function(
       mut state,
       position,
-      info: choice.info,
+      info:          choice.info,
       instantiation: choice.instantiation,
-      target: choice.target,
-      receiver: None,
+      target:        choice.target,
+      receiver:      None,
       call_mark,
       arguments,
     )
@@ -6037,10 +6040,10 @@ fn static_call(
     return call_function(
       mut state,
       position,
-      info: choice.info,
+      info:          choice.info,
       instantiation: choice.instantiation,
-      target: choice.target,
-      receiver: None,
+      target:        choice.target,
+      receiver:      None,
       call_mark,
       arguments,
     )
@@ -6195,7 +6198,7 @@ fn lambda(
         None => refuse(
           mut state,
           position: parameter.position,
-          message: f"write the type of `{parameter.name}`: nothing here says what this lambda takes",
+          message:  f"write the type of `{parameter.name}`: nothing here says what this lambda takes",
         ),
       },
     }
@@ -6205,7 +6208,7 @@ fn lambda(
           report(
             mut state,
             position: parameter.position,
-            message: "this parameter's mark differs from the expected function type's",
+            message:  "this parameter's mark differs from the expected function type's",
           )
         }
         wanted_parameter.mode
@@ -6216,18 +6219,18 @@ fn lambda(
       report(
         mut state,
         position: parameter.position,
-        message: "a lambda's parameter has no default",
+        message:  "a lambda's parameter has no default",
       )
     }
     mut nodes.push(Parameter { id: None, type_: typed.expression, mode, default: None })
     index := count_node(mut state)
     bind_local(
       mut state,
-      position: parameter.position,
-      name: parameter.name,
-      binder: index,
-      declared: typed.type_,
-      mutable: mode == Mutable,
+      position:   parameter.position,
+      name:       parameter.name,
+      binder:     index,
+      declared:   typed.type_,
+      mutable:    mode == Mutable,
       capability: mode == Capability,
     )
     if is_written_name(parameter.name) {
@@ -6285,7 +6288,7 @@ fn lambda(
       mut state,
       position,
       declared: whole,
-      form: Lambda { parameters: nodes, body: value.expression },
+      form:     Lambda { parameters: nodes, body: value.expression },
     ),
     type_: whole,
   }
@@ -6346,7 +6349,7 @@ fn synthesized(mut state: State, position: usize, declared: Type) -> Expression 
         mut state,
         position,
         declared: kind,
-        form: FunctionType { parameters: nodes, result: inner_result },
+        form:     FunctionType { parameters: nodes, result: inner_result },
       )
     },
     TypeRefined { source, .. } => {
@@ -6423,10 +6426,10 @@ fn element_type(mut state: State, position: usize, iterable: Type) -> Type {
         core_keys := state.core
         unifying := types.unify(
           solver: mut state.solver,
-          world: known,
-          core: core_keys,
-          left: subject,
-          right: substitute(declared: implementation.target, arguments: instantiation),
+          world:  known,
+          core:   core_keys,
+          left:   subject,
+          right:  substitute(declared: implementation.target, arguments: instantiation),
         )
         if !unifying {
           types.undo(solver: mut state.solver, to: at)
@@ -6456,10 +6459,10 @@ fn branch_type(mut state: State, position: usize, first, second: Type) -> Type {
   value_2 := state.core
   types.joined(
     solver: mut state.solver,
-    world: value,
-    core: value_2,
-    left: first,
-    right: second,
+    world:  value,
+    core:   value_2,
+    left:   first,
+    right:  second,
   ) or {
     message := f"the branches give a `{show(state, declared: first)}` and a `{show(state, declared: second)}`: write the type they share"
     report(mut state, position, message)
@@ -6527,7 +6530,7 @@ fn block(
       mut state,
       position,
       declared: value.type_,
-      form: Block { statements: stored, result: value.expression },
+      form:     Block { statements: stored, result: value.expression },
     ),
     type_: value.type_,
   }
@@ -6542,7 +6545,7 @@ fn statement_node(mut state: State, written: WrittenStatement) -> Statement {
         report(
           mut state,
           position: pattern.position,
-          message: "a binding's pattern can't fail: bind a name, a tuple or a record, or use `match`",
+          message:  "a binding's pattern can't fail: bind a name, a tuple or a record, or use `match`",
         )
         1
       }
@@ -6588,7 +6591,7 @@ fn statement_node(mut state: State, written: WrittenStatement) -> Statement {
         report(
           mut state,
           position: pattern.position,
-          message: "a `Type`, `Field`, `Kind` or `Key` is a value only while compiling (SPEC.md 6.7): a variable that changes can't hold one",
+          message:  "a `Type`, `Field`, `Kind` or `Key` is a value only while compiling (SPEC.md 6.7): a variable that changes can't hold one",
         )
       }
       owned_copied(mut state, value)
@@ -6638,7 +6641,7 @@ fn statement_node(mut state: State, written: WrittenStatement) -> Statement {
         report(
           mut state,
           position: pattern.position,
-          message: "a loop's pattern can't fail: bind a name, a tuple or a record",
+          message:  "a loop's pattern can't fail: bind a name, a tuple or a record",
         )
         1
       }
@@ -6729,7 +6732,7 @@ fn statement_node(mut state: State, written: WrittenStatement) -> Statement {
           None => report(
             mut state,
             position: function.position,
-            message: "`unfold` names a function in scope",
+            message:  "`unfold` names a function in scope",
           ),
         }
       }
@@ -6760,7 +6763,7 @@ fn statement_node(mut state: State, written: WrittenStatement) -> Statement {
             report(
               mut state,
               position: step.value.position,
-              message: "a `calc` step relates by `==`, `<`, `<=`, `>` or `>=`",
+              message:  "a `calc` step relates by `==`, `<`, `<=`, `>` or `>=`",
             )
             no_key()
           },
@@ -6785,9 +6788,9 @@ fn statement_node(mut state: State, written: WrittenStatement) -> Statement {
         mut state,
         position,
         name,
-        binder: index,
-        declared: unit(),
-        mutable: false,
+        binder:     index,
+        declared:   unit(),
+        mutable:    false,
         capability: false,
       )
     },
@@ -6851,7 +6854,7 @@ fn late_pattern(
     report(
       mut state,
       position: written.position,
-      message: "internal: a binding pattern's node count differs from the one reserved for it",
+      message:  "internal: a binding pattern's node count differs from the one reserved for it",
     )
   }
   state.next_node = after
@@ -6883,7 +6886,7 @@ fn pattern_node(
               mut state,
               position,
               tested: typed.type_,
-              node: typed.expression,
+              node:   typed.expression,
               expected,
             )
           },
@@ -6899,7 +6902,11 @@ fn pattern_node(
               return constant_pattern(
                 mut state,
                 position,
-                value: WrittenExpression { position, annotation: None, form: WrittenName { name } },
+                value: WrittenExpression {
+                  position,
+                  annotation: None,
+                  form: WrittenName { name },
+                },
                 expected,
               )
             }
@@ -6964,7 +6971,7 @@ fn pattern_node(
                 held = Some(
                   pattern_node(
                     mut state,
-                    written: argument,
+                    written:  argument,
                     expected: substitute(declared: inner, arguments: instantiation),
                     binds,
                   ),
@@ -6976,7 +6983,7 @@ fn pattern_node(
                     mut state,
                     position,
                     declared: own,
-                    form: NamedPattern { named: member.key, inner: inner_result.pattern },
+                    form:     NamedPattern { named: member.key, inner: inner_result.pattern },
                   ).pattern
                   PatternResult {
                     pattern,
@@ -7015,7 +7022,7 @@ fn pattern_node(
                 mut state,
                 position,
                 declared: own,
-                form: NamedPattern { named: member.key, inner: whole.pattern },
+                form:     NamedPattern { named: member.key, inner: whole.pattern },
               ).pattern
               PatternResult {
                 pattern,
@@ -7068,7 +7075,7 @@ fn pattern_node(
                 mut state,
                 position,
                 declared: own,
-                form: NamedPattern { named: entry.key, inner: whole.pattern },
+                form:     NamedPattern { named: entry.key, inner: whole.pattern },
               ).pattern
               PatternResult { pattern, shape: whole.shape, matched: own }
             },
@@ -7133,21 +7140,21 @@ fn pattern_node(
               report(
                 mut state,
                 position: field_pattern.position,
-                message: f"the field `{field.name}` is private to module `{home}`",
+                message:  f"the field `{field.name}` is private to module `{home}`",
               )
             }
             inner := match field_pattern.pattern {
               Some(inner_written) => pattern_node(
                 mut state,
-                written: inner_written,
+                written:  inner_written,
                 expected: field.type_,
                 binds,
               ),
               None => binding_pattern(
                 mut state,
                 position: field_pattern.position,
-                name: field_pattern.name,
-                mutable: false,
+                name:     field_pattern.name,
+                mutable:  false,
                 expected: field.type_,
               ),
             }
@@ -7172,7 +7179,7 @@ fn pattern_node(
         mut state,
         position,
         declared: own,
-        form: RecordPattern { fields: stored, rest },
+        form:     RecordPattern { fields: stored, rest },
       ).pattern
       match member_key {
         Some(key) => {
@@ -7180,7 +7187,7 @@ fn pattern_node(
             mut state,
             position,
             declared: own,
-            form: NamedPattern { named: key, inner: record_pattern },
+            form:     NamedPattern { named: key, inner: record_pattern },
           ).pattern
           PatternResult {
             pattern,
@@ -7246,7 +7253,7 @@ fn pattern_node(
             mut state,
             position,
             declared: expected,
-            form: ListPattern { elements: stored, rest: stored_rest },
+            form:     ListPattern { elements: stored, rest: stored_rest },
           ).pattern
           PatternResult {
             pattern,
@@ -7274,7 +7281,7 @@ fn pattern_node(
         mut state,
         position,
         declared: typed.type_,
-        form: TypeTest { tested: typed.expression, binding: bound.pattern },
+        form:     TypeTest { tested: typed.expression, binding: bound.pattern },
       ).pattern
       PatternResult {
         pattern,
@@ -7304,7 +7311,7 @@ fn pattern_node(
             report(
               mut state,
               position: alternative.position,
-              message: "each alternative binds the same variables",
+              message:  "each alternative binds the same variables",
             )
           }
           for binding in bound {
@@ -7322,7 +7329,7 @@ fn pattern_node(
               report(
                 mut state,
                 position: alternative.position,
-                message: f"`{binding.name}` is bound here and not by the first alternative",
+                message:  f"`{binding.name}` is bound here and not by the first alternative",
               )
             }
           }
@@ -7346,7 +7353,7 @@ fn pattern_node(
         mut state,
         position,
         declared: expected,
-        form: Alternatives { patterns: stored },
+        form:     Alternatives { patterns: stored },
       ).pattern
       PatternResult { pattern, shape: ShapeEither { options: shapes }, matched: whole }
     },
@@ -7405,7 +7412,7 @@ fn constant_pattern(
     mut state,
     position,
     declared: matched,
-    form: LiteralPattern { value: stored },
+    form:     LiteralPattern { value: stored },
   ).pattern
   PatternResult { pattern, shape, matched }
 }
@@ -7451,7 +7458,7 @@ fn tested_pattern(
     mut state,
     position,
     declared: tested,
-    form: TypeTest { tested: node, binding: None },
+    form:     TypeTest { tested: node, binding: None },
   ).pattern
   PatternResult { pattern, shape: shape_of_type(state, declared: tested), matched: tested }
 }
@@ -7508,7 +7515,7 @@ fn binding_pattern(
     mut state,
     position,
     name,
-    binder: made.index,
+    binder:   made.index,
     declared: expected,
     mutable,
     capability: false,
@@ -7558,7 +7565,7 @@ fn tuple_pattern(
   for element in elements {
     inner := pattern_node(
       mut state,
-      written: element,
+      written:  element,
       expected: declared.get(stored.len()) or unit(),
       binds,
     )
@@ -7570,7 +7577,7 @@ fn tuple_pattern(
     mut state,
     position,
     declared: whole,
-    form: TuplePattern { elements: stored },
+    form:     TuplePattern { elements: stored },
   ).pattern
   PatternResult {
     pattern,
@@ -7646,7 +7653,7 @@ fn assignment(
       read := operator_call(
         state: mut trial,
         position,
-        method: state.core.index_at,
+        method:   state.core.index_at,
         operands: [subject, key],
       )
       given := if trial.problems.len() == state.problems.len() {
@@ -7779,7 +7786,7 @@ fn condition(mut state: State, written: WrittenExpression) -> Conditioned {
         mut state,
         position,
         declared: truth,
-        form: Is { subject: typed.expression, pattern: found.pattern },
+        form:     Is { subject: typed.expression, pattern: found.pattern },
       )
       mut when_true: []Fact = []
       mut when_false: []Fact = []
@@ -7804,7 +7811,7 @@ fn condition(mut state: State, written: WrittenExpression) -> Conditioned {
           mut state,
           position,
           declared: truth,
-          form: Not { value: inner.expression },
+          form:     Not { value: inner.expression },
         ),
         when_true: inner.when_false,
         when_false: inner.when_true,
@@ -7821,7 +7828,7 @@ fn condition(mut state: State, written: WrittenExpression) -> Conditioned {
           mut state,
           position,
           declared: truth,
-          form: And { left: first.expression, right: second.expression },
+          form:     And { left: first.expression, right: second.expression },
         ),
         when_true: first.when_true + second.when_true,
         when_false: [],
@@ -7841,7 +7848,7 @@ fn condition(mut state: State, written: WrittenExpression) -> Conditioned {
           mut state,
           position,
           declared: truth,
-          form: Or { left: first.expression, right: second.expression },
+          form:     Or { left: first.expression, right: second.expression },
         ),
         when_true: [],
         when_false: first.when_false + second.when_false,
@@ -7860,7 +7867,7 @@ fn condition(mut state: State, written: WrittenExpression) -> Conditioned {
           mut state,
           position,
           declared: truth,
-          form: Implies { left: first.expression, right: second.expression },
+          form:     Implies { left: first.expression, right: second.expression },
         ),
         when_true: [],
         when_false: [],
@@ -7874,7 +7881,7 @@ fn condition(mut state: State, written: WrittenExpression) -> Conditioned {
           mut state,
           position,
           declared: truth,
-          form: Iff { left: first.expression, right: second.expression },
+          form:     Iff { left: first.expression, right: second.expression },
         ),
         when_true: [],
         when_false: [],
@@ -8078,7 +8085,7 @@ fn rest_of_errors(_whole: WrittenExpression) -> WrittenExpression? {
               condition: None,
               body: wrapped_in(
                 value: written(position, form: WrittenName { name: "0rest" }),
-                item: CoreErr,
+                item:  CoreErr,
               ),
             },
           )
@@ -8109,7 +8116,7 @@ fn rest_of_errors(_whole: WrittenExpression) -> WrittenExpression? {
 fn wrapped_in(value: WrittenExpression, item: CoreItem) -> WrittenExpression {
   written(
     position: value.position,
-    form: WrittenApply {
+    form:     WrittenApply {
       function: written(position: value.position, form: WrittenCore { item }),
       arguments: [
         WrittenArgument {
@@ -8146,8 +8153,8 @@ fn matching(
       binding_pattern(
         mut state,
         position,
-        name: given,
-        mutable: false,
+        name:     given,
+        mutable:  false,
         expected: subject.type_,
       ).pattern,
     ),
@@ -8202,8 +8209,8 @@ fn matching(
               generated_payload_pattern(
                 mut state,
                 position: pattern_written.position,
-                name: written_name,
-                payload: arguments[0],
+                name:     written_name,
+                payload:  arguments[0],
                 expected: matched_against,
               )
             } else {
@@ -8215,7 +8222,7 @@ fn matching(
             generated_member_pattern(
               mut state,
               position: pattern_written.position,
-              name: written_name,
+              name:     written_name,
               expected: matched_against,
             )
           } else {
@@ -8239,7 +8246,7 @@ fn matching(
           mut state,
           position: arm.position,
           declared: subject.type_,
-          form: Wildcard,
+          form:     Wildcard,
         ).pattern
         PatternResult { pattern, shape: ShapeAny, matched: subject.type_ }
       },
@@ -8249,16 +8256,16 @@ fn matching(
       && stored_generator is None
       && !is_never(state, declared: subject.type_)
       && !reachable(
-        world_: state.world,
-        core: state.core,
-        before: rows,
-        arm: found.shape,
+        world_:  state.world,
+        core:    state.core,
+        before:  rows,
+        arm:     found.shape,
         subject: subject_type,
       ) {
       report(
         mut state,
         position: arm.position,
-        message: "no value reaches this arm: the arms before it match everything it does",
+        message:  "no value reaches this arm: the arms before it match everything it does",
       )
     }
     match binder {
@@ -8353,7 +8360,7 @@ fn matching(
       mut state,
       position,
       declared: whole,
-      form: Match { subject: subject.expression, name: stored_name, arms: stored },
+      form:     Match { subject: subject.expression, name: stored_name, arms: stored },
     ),
     type_: whole,
   }
@@ -8421,8 +8428,8 @@ fn generated_member_expected(mut state: State, arm_mark: usize, wanted: Type?) -
   match member {
     Some(binding) => known_type_parameter(
       mut state,
-      binder: binding.binder,
-      name: binding.name,
+      binder:    binding.binder,
+      name:      binding.name,
       member_of: sum,
     ),
     None => wanted,
@@ -8458,7 +8465,7 @@ fn arm_generator(mut state: State, generator: WrittenArmGenerator) -> ArmGenerat
     report(
       mut state,
       position: generator.pattern.position,
-      message: "an arm comprehension's pattern can't fail: bind a name, a tuple or a record",
+      message:  "an arm comprehension's pattern can't fail: bind a name, a tuple or a record",
     )
     1
   }
@@ -8503,7 +8510,7 @@ fn generated_member_pattern(
     mut state,
     position,
     declared: matched,
-    form: TypeTest { tested: read.expression, binding: None },
+    form:     TypeTest { tested: read.expression, binding: None },
   ).pattern
   PatternResult { pattern, shape: ShapeAny, matched }
 }
@@ -8522,15 +8529,15 @@ fn generated_payload_pattern(
   }
   read := infer(
     mut state,
-    written: WrittenExpression { position, annotation: None, form: WrittenName { name } },
+    written:  WrittenExpression { position, annotation: None, form: WrittenName { name } },
     expected: None,
   )
   member_node := state.next_node - 1
   matched := known_type_parameter(mut state, binder: local.binder, name, member_of: expected)
   payload_type := known_type_parameter(
     mut state,
-    binder: member_node,
-    name: "the member's payload",
+    binder:    member_node,
+    name:      "the member's payload",
     member_of: None,
   )
   inner := pattern_node(mut state, written: payload, expected: payload_type, binds: false)
@@ -8538,7 +8545,7 @@ fn generated_payload_pattern(
     mut state,
     position,
     declared: matched,
-    form: MemberPayload { member: read.expression, payload: inner.pattern },
+    form:     MemberPayload { member: read.expression, payload: inner.pattern },
   ).pattern
   PatternResult { pattern, shape: ShapeAny, matched }
 }
@@ -8835,7 +8842,12 @@ fn spawned(
       mut state,
       position,
       declared,
-      form: tree.Spawn { supervised_: is_supervised, stack: stack_, on: on_, task: body.expression },
+      form: tree.Spawn {
+        supervised_: is_supervised,
+        stack: stack_,
+        on: on_,
+        task: body.expression,
+      },
     ),
     type_: declared,
   }
@@ -8938,7 +8950,7 @@ fn selected(mut state: State, position: usize, arms: []WrittenSelectArm, expecte
       report(
         mut state,
         position: arm.position,
-        message: f"a `select` arm is a `recv`, a `send` or a clock's `after`, and this gives a `{shown}`",
+        message:  f"a `select` arm is a `recv`, a `send` or a clock's `after`, and this gives a `{shown}`",
       )
     }
     if is_deadline && arm.binding is Some(_) {
@@ -8948,7 +8960,7 @@ fn selected(mut state: State, position: usize, arms: []WrittenSelectArm, expecte
       report(
         mut state,
         position: arm.position,
-        message: "a `send` arm binds what the send gave: `… as sent => …`",
+        message:  "a `send` arm binds what the send gave: `… as sent => …`",
       )
     }
     binding := match arm.binding {
@@ -9169,7 +9181,7 @@ fn allocator_block(
     report(
       mut state,
       position: allocator.position,
-      message: "an allocator made in a block's head is closed when the block ends, and this one keeps the block's value in it: make it before, `mut p := pool()`, and close it when its value is no longer used (SPEC.md 10.3)",
+      message:  "an allocator made in a block's head is closed when the block ends, and this one keeps the block's value in it: make it before, `mut p := pool()`, and close it when its value is no longer used (SPEC.md 10.3)",
     )
   }
   if state.arenas.len() > 0 && !arena_heap {
@@ -9188,7 +9200,7 @@ fn allocator_block(
         Some(why) => report(
           mut state,
           position: input.position,
-          message: f"an arena's input can't hold {why}",
+          message:  f"an arena's input can't hold {why}",
         ),
         None => (),
       }
@@ -9196,7 +9208,7 @@ fn allocator_block(
         report(
           mut state,
           position: input.position,
-          message: "an arena sends nothing out: an input can't hold a channel's end or a task's handle (SPEC.md 10.3)",
+          message:  "an arena sends nothing out: an input can't hold a channel's end or a task's handle (SPEC.md 10.3)",
         )
       }
     }
@@ -9390,7 +9402,7 @@ fn frozen_stays(mut state: State, written: WrittenExpression, how: String) {
         report(
           mut state,
           position: written.position,
-          message: f"`{binding.name}` is frozen: it can't leave its `frozen` block, and here it would {how}",
+          message:  f"`{binding.name}` is frozen: it can't leave its `frozen` block, and here it would {how}",
         )
       }
     }
@@ -9414,13 +9426,13 @@ fn frozen_block(
       report(
         mut state,
         position: input.position,
-        message: "a value that holds an `Atomic` or a `Mutex` can't be frozen: a frozen value is not counted, so its cell would never be let go of (SPEC.md 10.8)",
+        message:  "a value that holds an `Atomic` or a `Mutex` can't be frozen: a frozen value is not counted, so its cell would never be let go of (SPEC.md 10.8)",
       )
     } else if holds_end_or_handle(state, declared: given.type_) {
       report(
         mut state,
         position: input.position,
-        message: "a value that holds a channel's end or a task's handle can't be frozen",
+        message:  "a value that holds a channel's end or a task's handle can't be frozen",
       )
     }
     match input.form {
@@ -9443,17 +9455,17 @@ fn frozen_block(
       mut state,
       position,
       declared: frozen_type,
-      form: Binding { mutable: false },
+      form:     Binding { mutable: false },
     )
     bind_local(
       mut state,
       position,
       name,
-      binder: made.index,
-      declared: frozen_type,
-      mutable: false,
+      binder:     made.index,
+      declared:   frozen_type,
+      mutable:    false,
       capability: false,
-      freezing: true,
+      freezing:   true,
     )
     if is_written_name(name) {
       name_node(mut state, index: made.index, name)
@@ -9474,7 +9486,7 @@ fn frozen_block(
       report(
         mut state,
         position: body.position,
-        message: f"`{name}` is frozen: it can't leave its `frozen` block, and here it would be the block's value",
+        message:  f"`{name}` is frozen: it can't leave its `frozen` block, and here it would be the block's value",
       )
     }
   }
@@ -9506,7 +9518,7 @@ fn has_duty(mut state: State, declared: Type) -> Bool {
   if holds_key(
     state,
     declared: subject,
-    key: state.core.sender,
+    key:      state.core.sender,
     mut seen,
     opaque: [state.core.reply, state.core.mutex],
   ) {
@@ -9863,12 +9875,12 @@ fn owned_lent(
     Value { .. } => report(
       mut state,
       position: value.position,
-      message: f"a function value is called: whether it keeps `{parameter.name}` is not known, so it counts as kept: write `move {name}` to give `{name}` away",
+      message:  f"a function value is called: whether it keeps `{parameter.name}` is not known, so it counts as kept: write `move {name}` to give `{name}` away",
     ),
     _ => report(
       mut state,
       position: value.position,
-      message: f"`{info.name}` is called through a contract or a type parameter: whether it keeps `{parameter.name}` is not known, so it counts as kept: write `move {name}` to give `{name}` away",
+      message:  f"`{info.name}` is called through a contract or a type parameter: whether it keeps `{parameter.name}` is not known, so it counts as kept: write `move {name}` to give `{name}` away",
     ),
   }
 }
@@ -9882,7 +9894,7 @@ fn owned_copied(mut state: State, value: WrittenExpression) {
           report(
             mut state,
             position: value.position,
-            message: f"`{name}` is `Owned`: write `move {name}` to give it away",
+            message:  f"`{name}` is `Owned`: write `move {name}` to give it away",
           )
         }
       },
@@ -9972,7 +9984,7 @@ fn after_call(
           if holds_key(
             state,
             declared: sent,
-            key: state.core.sender,
+            key:      state.core.sender,
             mut seen,
             opaque: [state.core.reply, state.core.mutex, state.core.mutex_token],
           ) {
@@ -10166,14 +10178,14 @@ fn has_zero(state: State, declared: Type, depth: Int) -> Bool {
               || has_zero(
                 state,
                 declared: substitute(declared: field.type_, arguments),
-                depth: depth + 1,
+                depth:    depth + 1,
               ),
           ),
           TupleShape { elements } => elements.all(
             element -> has_zero(
               state,
               declared: substitute(declared: element, arguments),
-              depth: depth + 1,
+              depth:    depth + 1,
             ),
           ),
           _ => false,
@@ -10293,7 +10305,7 @@ law sender_holds_sender(state: State, arguments: []Type)
   holds type_holds(
     state,
     declared: TypeNamed { key: state.core.sender, arguments },
-    key: state.core.sender,
+    key:      state.core.sender,
   )
 
 /// SPEC.md 11.4 `resource_duty_met`: a value whose type implements `Resource` carries the duty to close it, the one `close_duty_met` follows to every way out of its block.
@@ -10302,7 +10314,7 @@ law resource_duty_met(state: State, declared: Type)
     TypeNamed { key, .. } => key != state.core.reply
       && implements_unchanged(
         state,
-        declared: top(state, declared),
+        declared:  top(state, declared),
         contract_: state.core.resource_close.contract_,
       ),
     _ => false,
@@ -10314,7 +10326,7 @@ law allocator_duty_met(state: State, declared: Type)
   requires match top(state, declared) {
     TypeNamed { .. } => implements_unchanged(
       state,
-      declared: top(state, declared),
+      declared:  top(state, declared),
       contract_: state.core.allocator_close.contract_,
     ),
     _ => false,
@@ -10351,7 +10363,7 @@ law no_sender_in_messages(
       parameter -> type_holds(
         state,
         declared: substitute(declared: parameter.type_, arguments: instantiation),
-        key: state.core.sender,
+        key:      state.core.sender,
       ),
     )
   holds {
@@ -10361,7 +10373,7 @@ law no_sender_in_messages(
       position,
       info,
       instantiation,
-      target: Static { definition, written_as: None },
+      target:   Static { definition, written_as: None },
       receiver: receiver,
       values,
     )
@@ -10382,7 +10394,7 @@ fn moved_value(
       mut state,
       position,
       declared: typed.type_,
-      form: tree.Move { value: typed.expression },
+      form:     tree.Move { value: typed.expression },
     ),
     type_: typed.type_,
   }
@@ -10613,7 +10625,7 @@ fn array_literal(
   }
   listed := infer(
     mut state,
-    written: WrittenExpression { position, annotation: None, form: WrittenList { elements } },
+    written:  WrittenExpression { position, annotation: None, form: WrittenList { elements } },
     expected: list_type,
   )
   mut name := "to_array"
@@ -10640,7 +10652,7 @@ fn array_literal(
     position,
     receiver: listed,
     name,
-    only: None,
+    only:      None,
     call_mark: Unmarked,
     arguments: [],
   )
@@ -10737,7 +10749,7 @@ fn frozen_stored_outside(mut state: State, target: LocalBinding, value: WrittenE
     report(
       mut state,
       position: value.position,
-      message: f"`{name}` is frozen: it can't leave its `frozen` block, and here it would be stored in `{target.name}`, made outside the block",
+      message:  f"`{name}` is frozen: it can't leave its `frozen` block, and here it would be stored in `{target.name}`, made outside the block",
     )
   }
 }

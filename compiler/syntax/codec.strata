@@ -26,7 +26,7 @@ pub type TreeWriter = {
 /// What a tree is read from: the bytes, where reading is, and what finds the keys of the current run by path and name.
 pub type TreeReader = {
   pub bytes: []u8,
-  pub at: usize,
+  pub at:    usize,
   /// The module whose tree is read, in the current run.
   pub own_module: u32,
   /// The module number of each module of the current run, by its path as text.
@@ -208,7 +208,7 @@ pub fn put_key_table(mut writer: TreeWriter, keys: []u64) {
     put_whole_key(
       mut writer,
       module_id: u32(packed / 4294967296) except 0,
-      id: u32(packed % 4294967296) except 0,
+      id:        u32(packed % 4294967296) except 0,
     )
   }
 }

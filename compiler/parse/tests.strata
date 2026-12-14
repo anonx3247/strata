@@ -253,7 +253,7 @@ test handlers_take_one_tight_operand {
   assert same(left: "tx.send(v) except return", right: "tx.send(v) except { return }")
   assert same(left: "next() or break", right: "next() or { break }")
   assert same(
-    left: "x except Header { module, entries: [] }",
+    left:  "x except Header { module, entries: [] }",
     right: "x except { Header { module, entries: [] } }",
   )
   assert refused("x or a + b") != ""
@@ -295,11 +295,11 @@ test pipes_are_nested_calls {
 /// values made of parts
 test values_made_of_parts {
   assert same(
-    left: "[x * x for x in xs where x > 0]",
+    left:  "[x * x for x in xs where x > 0]",
     right: "xs.filter(x -> x > 0).map(x -> x * x)",
   )
   assert same(
-    left: "[(a, b) for a in xs for b in ys]",
+    left:  "[(a, b) for a in xs for b in ys]",
     right: "xs.flat_map(a -> ys.map(b -> (a, b)))",
   )
   assert same(left: "(x)", right: "x")
@@ -307,7 +307,7 @@ test values_made_of_parts {
     == built(
       dict_literal(
         position: 0,
-        entries: [
+        entries:  [
           Entry {
             key: expression(position: 0, form: WrittenText { value: "a" }),
             value: expression(position: 0, form: WrittenInteger { value: Small(1) }),
@@ -371,15 +371,15 @@ test statements {
 /// contracts about one value are refinements
 test contracts_about_one_value_are_refinements {
   assert same_module(
-    left: "fn f(divisor: s64) -> s64\n  requires divisor != 0\n  ensures it >= 0 {\n  1\n}",
+    left:  "fn f(divisor: s64) -> s64\n  requires divisor != 0\n  ensures it >= 0 {\n  1\n}",
     right: "fn f(divisor: s64 where it != 0) -> s64 where it >= 0 {\n  1\n}",
   )
   assert same_module(
-    left: "fn f(a: s64, b: s64) -> s64\n  requires a > 0 && a <= b && b < 9 {\n  1\n}",
+    left:  "fn f(a: s64, b: s64) -> s64\n  requires a > 0 && a <= b && b < 9 {\n  1\n}",
     right: "fn f(a: s64 where it > 0, b: s64 where it < 9) -> s64\n  requires a <= b {\n  1\n}",
   )
   assert same_module(
-    left: "fn f(_n: s64, d: s64) -> (q: s64, r: s64)\n  ensures r >= 0 {\n  (1, 2)\n}",
+    left:  "fn f(_n: s64, d: s64) -> (q: s64, r: s64)\n  ensures r >= 0 {\n  (1, 2)\n}",
     right: "fn f(_n: s64, d: s64) -> (q: s64, r: s64 where it >= 0) {\n  (1, 2)\n}",
   )
   assert module_shape("fn push(mut xs: List[s64])\n  requires len(xs) < 9 {\n}").contains(
@@ -396,7 +396,7 @@ test contracts_about_one_value_are_refinements {
   )
   assert problem_of("fn f(a: s64) -> s64\n  requires 1 < 2 {\n  a\n}") != ""
   assert same_module(
-    left: "fn clamp(_x, lo, hi: s64) {\n}",
+    left:  "fn clamp(_x, lo, hi: s64) {\n}",
     right: "fn clamp(_x: s64, lo: s64, hi: s64) {\n}",
   )
 }

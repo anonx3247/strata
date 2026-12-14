@@ -349,7 +349,7 @@ pub fn record_fields(index: Index, source: Module, type_: Expression) -> ([]Reco
                 _ => (),
               }
               bindings := bindings_of(
-                nodes: type_definition_parameters(definition),
+                nodes:     type_definition_parameters(definition),
                 arguments: type_arguments(type_),
               )
               names := names_of(index, module)
@@ -376,9 +376,9 @@ pub fn record_fields(index: Index, source: Module, type_: Expression) -> ([]Reco
           },
           MemberEntry { module, owner, inner, .. } => match inner.form {
             RecordType { fields, .. } => fields_of(
-              names: names_of(index, module),
+              names:    names_of(index, module),
               bindings: bindings_of(
-                nodes: type_definition_parameters(owner),
+                nodes:     type_definition_parameters(owner),
                 arguments: type_arguments(type_),
               ),
               fields,
@@ -413,19 +413,19 @@ pub fn payload_type(index: Index, type_: Expression, key: Id) -> Expression? {
     Some(entry) => match entry {
       MemberEntry { owner, inner, .. } => substituted(
         bindings: bindings_of(
-          nodes: type_definition_parameters(owner),
+          nodes:     type_definition_parameters(owner),
           arguments: type_arguments(type_),
         ),
-        type_: inner,
+        type_:    inner,
       ),
       TypeEntry { definition, .. } => match definition.form {
         TypeDefinition { value, .. } => made_value(index, type_) or Some(
           substituted(
             bindings: bindings_of(
-              nodes: type_definition_parameters(definition),
+              nodes:     type_definition_parameters(definition),
               arguments: type_arguments(type_),
             ),
-            type_: value,
+            type_:    value,
           ),
         ),
         _ => None,
@@ -543,7 +543,7 @@ pub fn bind_type_parameters(
               Some(other) => bind_type_parameters(
                 nodes,
                 declared: argument,
-                actual: other,
+                actual:   other,
                 mut found,
               ),
               None => {},
@@ -576,7 +576,7 @@ pub fn bind_type_parameters(
             Some(other) => bind_type_parameters(
               nodes,
               declared: parameter.type_,
-              actual: other.type_,
+              actual:   other.type_,
               mut found,
             ),
             None => {},
@@ -624,10 +624,10 @@ pub fn without_names(index: Index, type_: Expression) -> Expression {
                 index,
                 type_: substituted(
                   bindings: bindings_of(
-                    nodes: type_definition_parameters(definition),
+                    nodes:     type_definition_parameters(definition),
                     arguments: type_arguments(plain),
                   ),
-                  type_: base,
+                  type_:    base,
                 ),
               ),
             }
@@ -647,7 +647,7 @@ pub fn refined_bounds(index: Index, type_: Expression) -> Bounds {
   open := Bounds { low: None, high: None, apart: [] }
   match type_.form {
     Refinement { base, predicate } => both(
-      first: refined_bounds(index, type_: base),
+      first:  refined_bounds(index, type_: base),
       second: bounds_of(name: key -> name_of(index, key), predicate),
     ),
     _ => match head_key(type_) {
@@ -661,10 +661,10 @@ pub fn refined_bounds(index: Index, type_: Expression) -> Bounds {
               index,
               type_: substituted(
                 bindings: bindings_of(
-                  nodes: type_definition_parameters(definition),
+                  nodes:     type_definition_parameters(definition),
                   arguments: type_arguments(type_),
                 ),
-                type_: value,
+                type_:    value,
               ),
             )
           },
@@ -679,11 +679,11 @@ pub fn refined_bounds(index: Index, type_: Expression) -> Bounds {
 
 /// Where a field's value sits in its record's block (SPEC.md 10.2): the whole word `word` when `width` is 64, else `width` bits of it from bit `bit`, read back sign-extended when `signed`. With `inline`, the record has no block: its value is its words from word 1 on (one word, or an aggregate of several), and the field is read from that value. With `aggregate`, the field is a record held inline in `width / 64` whole words.
 pub type FieldSlot = {
-  pub word: usize,
-  pub bit: usize,
-  pub width: usize,
-  pub signed: Bool,
-  pub inline: Bool = false,
+  pub word:      usize,
+  pub bit:       usize,
+  pub width:     usize,
+  pub signed:    Bool,
+  pub inline:    Bool = false,
   pub aggregate: Bool = false,
 }
 

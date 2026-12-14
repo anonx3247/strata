@@ -150,19 +150,19 @@ use storage.nodes.push_interface_children
 /// and, while `recording`, each word taken, in order (what the hash is the
 /// hash of, for the laws of `storage.hashes`).
 pub type Writer = {
-  pub hash: WordHash,
-  pub own: Own,
+  pub hash:      WordHash,
+  pub own:       Own,
   pub recording: Bool,
-  pub words: []u64,
-  pub problem: String?,
+  pub words:     []u64,
+  pub problem:   String?,
 }
 
 /// The module whose definitions a writer writes: its path, its number in the build, the build's numbers, by which a key of another module is written with its module's path, and each key's name path, by which a key is written (SPEC.md 4.1).
 pub type Own = {
-  pub path: ModulePath,
+  pub path:      ModulePath,
   pub module_id: u32,
-  pub table: Modules,
-  pub names: Dict[Id, []String] = Dict {},
+  pub table:     Modules,
+  pub names:     Dict[Id, []String] = Dict {},
 }
 
 /// A writer of hashed forms for a module at `own`.

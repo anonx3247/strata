@@ -38,29 +38,29 @@ use verification.obligation.{
 
 /// What `verify` was asked: the one rung allowed to decide, whether every verdict must be proven, whether to list what is assumed, the solver's path.
 pub type Options = {
-  pub rung: Rung?,
+  pub rung:           Rung?,
   pub require_proven: Bool,
-  pub list_assumed: Bool,
-  pub z3: String?,
+  pub list_assumed:   Bool,
+  pub z3:             String?,
 }
 
 /// One obligation's line: where, what, its verdict and how it was reached, and a vacuity finding when there is one.
 pub type Line = {
   pub definition: String,
-  pub node: usize,
-  pub kind: ObligationKind,
-  pub outcome: Outcome,
-  pub finding: String?,
+  pub node:       usize,
+  pub kind:       ObligationKind,
+  pub outcome:    Outcome,
+  pub finding:    String?,
 }
 
 /// How many obligations got each verdict.
 pub type Counts = {
-  pub proven: usize,
+  pub proven:            usize,
   pub proven_if_it_ends: usize,
-  pub refuted: usize,
-  pub fuzzed: usize,
-  pub unknown: usize,
-  pub failed_proofs: usize,
+  pub refuted:           usize,
+  pub fuzzed:            usize,
+  pub unknown:           usize,
+  pub failed_proofs:     usize,
 }
 
 /// The options among a command's arguments: `--rung static|z3|kernel`, `--require proven`, `--assumed`, `--z3 PATH`.
@@ -153,7 +153,7 @@ pub fn with_the_end(lines: []Line, callees_end: Bool) -> []Line {
       verdict: match line.outcome.verdict {
         Proven { rung: Kernel, .. } => line.outcome.verdict,
         _ => final_verdict(
-          kind: line.kind,
+          kind:    line.kind,
           verdict: match line.outcome.verdict {
             ProvenIfItEnds { rung, core } => Proven { rung, core, facts_contradict: false },
             other => other,

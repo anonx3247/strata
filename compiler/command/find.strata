@@ -18,13 +18,13 @@ use command.line.{Options, failed, paint_of, core_folder_of, std_folder_of, show
 /// A definition as its text shows it: its name, kind, first line of code,
 /// first line of doc, and where it is.
 type Found = {
-  name: String,
-  module: String,
-  kind: String,
+  name:      String,
+  module:    String,
+  kind:      String,
   signature: String,
-  doc: String,
-  file: String,
-  line: Int,
+  doc:       String,
+  file:      String,
+  line:      Int,
 }
 
 /// The keywords that start a definition with a name.

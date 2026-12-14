@@ -22,30 +22,30 @@ pub type CachedKind =
 /// One obligation's verdict as kept: for which definition, code hash, stamp and node, by which rung (1 to 3, 4 for a run on generated values, 0 for none), with the names of the facts the solver used and the stamp each origin had.
 pub type CachedVerdict = {
   pub definition: String,
-  pub code_hash: String where is_hash(it),
-  pub stamp: String where is_hash(it),
-  pub node: usize,
-  pub part: Int where it >= 0,
-  pub what: Int where it >= 0,
-  pub named: String,
-  pub kind: CachedKind,
-  pub rung: Int where 0 <= it <= 4,
-  pub core: []String,
-  pub origins: []OriginStamp,
+  pub code_hash:  String where is_hash(it),
+  pub stamp:      String where is_hash(it),
+  pub node:       usize,
+  pub part:       Int where it >= 0,
+  pub what:       Int where it >= 0,
+  pub named:      String,
+  pub kind:       CachedKind,
+  pub rung:       Int where 0 <= it <= 4,
+  pub core:       []String,
+  pub origins:    []OriginStamp,
 }
 
 /// What a definition's verdicts were found with: its code hash, its stamp, and each thing its proofs read (a callee's contract or body, a type) with the hash that had. Every hash the same again means every verdict stands.
 pub type CachedDefinition = {
   pub definition: String,
-  pub code_hash: String where is_hash(it),
-  pub stamp: String where is_hash(it),
-  pub depends: []OriginStamp,
+  pub code_hash:  String where is_hash(it),
+  pub stamp:      String where is_hash(it),
+  pub depends:    []OriginStamp,
 }
 
 /// A package's proof cache.
 pub type ProofCache = {
-  pub prover: String,
-  pub verdicts: []CachedVerdict,
+  pub prover:      String,
+  pub verdicts:    []CachedVerdict,
   pub definitions: []CachedDefinition,
 }
 

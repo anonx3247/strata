@@ -184,9 +184,9 @@ pub fn seed_of(given: String?, cap process: Process) -> String {
   match given {
     Some(given_) => given_,
     None => match process.run(
-      program: "od",
+      program:   "od",
       arguments: ["-An", "-N8", "-tu8", "/dev/urandom"],
-      input: "",
+      input:     "",
     ) {
       Ok(finished) => {
         drawn := trimmed(finished.output)
@@ -273,13 +273,13 @@ pub fn command(
   }
   run_edit(
     folder: options.folder,
-    name: around.name,
+    name:   around.name,
     module,
-    removals: options.removals,
-    with_text: options.flags.contains("--text"),
-    seed: seed_of(given: options.values.get("--seed"), cap process),
+    removals:     options.removals,
+    with_text:    options.flags.contains("--text"),
+    seed:         seed_of(given: options.values.get("--seed"), cap process),
     dependencies: around.packages,
-    json: options.flags.contains("--json"),
+    json:         options.flags.contains("--json"),
     cap console,
     cap disk,
     cap process,

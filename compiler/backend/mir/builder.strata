@@ -37,19 +37,19 @@ use backend.mir.{
 
 /// A function being built. `instructions` are those of the open block, `current`. `kinds` holds the kind of each counted value; the others are plain.
 pub type Builder = {
-  pub name: String,
-  pub parameters: usize,
-  pub values: usize,
-  pub slots: usize,
-  pub blocks: usize,
-  pub current: BlockIndex,
+  pub name:         String,
+  pub parameters:   usize,
+  pub values:       usize,
+  pub slots:        usize,
+  pub blocks:       usize,
+  pub current:      BlockIndex,
   pub instructions: []Instruction,
-  pub done: Dict[BlockIndex, BasicBlock],
-  pub kinds: IndexDict[ValueIndex, Kind],
-  pub result_kind: Kind,
-  pub by_hand: Bool,
-  pub lends: Bool = false,
-  pub uncounted: Set[usize] = Set {}, // the blocks of an arena's body, which count nothing
+  pub done:         Dict[BlockIndex, BasicBlock],
+  pub kinds:        IndexDict[ValueIndex, Kind],
+  pub result_kind:  Kind,
+  pub by_hand:      Bool,
+  pub lends:        Bool = false,
+  pub uncounted:    Set[usize] = Set {}, // the blocks of an arena's body, which count nothing
   /// The type of each value that is not a word.
   pub types: IndexDict[ValueIndex, ValueType] = index_dict(),
   /// The type of each slot that holds no word.

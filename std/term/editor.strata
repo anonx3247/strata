@@ -30,11 +30,11 @@ pub type Menu = { pub items: []Completion, pub selected: usize, pub word_start: 
 /// What a line editor holds. `cursor` is an index into `characters`, each one code point; `history_at` is `history.len()` while the buffer is not one of the history's, and `draft` the buffer put aside to walk the history.
 pub type Editor = {
   pub characters: []String,
-  pub cursor: usize,
-  pub history: []String,
+  pub cursor:     usize,
+  pub history:    []String,
   pub history_at: usize,
-  pub draft: []String,
-  pub menu: Menu?,
+  pub draft:      []String,
+  pub menu:       Menu?,
 }
 
 /// What the program reading lines does after a key.
@@ -276,7 +276,7 @@ pub fn word_at_cursor(_editor: Editor) -> String {
   concat(
     _editor.characters.slice(
       from: word_start(_editor),
-      to: _editor.cursor.min(_editor.characters.len()),
+      to:   _editor.cursor.min(_editor.characters.len()),
     ),
   )
 }

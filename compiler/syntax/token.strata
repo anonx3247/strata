@@ -9,9 +9,9 @@ pub type LexError = { pub position: usize, pub message: String }
 /// starts and its length in bytes), and whether space, a newline or a
 /// comment comes directly before it.
 pub type Token = {
-  pub kind: TokenKind,
-  pub position: usize,
-  pub length: usize,
+  pub kind:         TokenKind,
+  pub position:     usize,
+  pub length:       usize,
   pub space_before: Bool,
 }
 

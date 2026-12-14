@@ -182,8 +182,8 @@ fn part(text: String, from: s64 where 0 <= it, to: s64) -> String
   requires from <= to <= length_of(text) {
   copy := runtime_text_new(to - from)
   _ := runtime_copy_bytes(
-    to: runtime_text_address(copy),
-    from: bytes_of(text) + from,
+    to:    runtime_text_address(copy),
+    from:  bytes_of(text) + from,
     count: to - from,
   )
   owned_of(copy)
@@ -199,8 +199,8 @@ pub fn joined_pair(first, second: String) -> String {
   joined := runtime_text_new(first_ + second_)
   _ := runtime_copy_bytes(to: runtime_text_address(joined), from: bytes_of(first), count: first_)
   _ := runtime_copy_bytes(
-    to: runtime_text_address(joined) + first_,
-    from: bytes_of(second),
+    to:    runtime_text_address(joined) + first_,
+    from:  bytes_of(second),
     count: second_,
   )
   owned_of(joined)
@@ -272,16 +272,16 @@ impl TextBuilder {
       grown := allocate_beside(block: word_of(self.block), words: 2 + (room + 7) / 8)
       _ := runtime_store(address: grown, offset: 1, value: room)
       _ := runtime_copy_bytes(
-        to: runtime_text_address(grown),
-        from: bytes_of(self.block),
+        to:    runtime_text_address(grown),
+        from:  bytes_of(self.block),
         count: self.length,
       )
       self.block = owned_of(grown)
       self.room = room
     }
     _ := runtime_copy_bytes(
-      to: bytes_of(self.block) + self.length,
-      from: bytes_of(_text),
+      to:    bytes_of(self.block) + self.length,
+      from:  bytes_of(_text),
       count: added,
     )
     self.length = total

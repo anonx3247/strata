@@ -222,7 +222,7 @@ pub fn stored_package(
         continue
       }
       mut named_keys.insert(
-        key: named_key_text(path: text, name: own_name),
+        key:   named_key_text(path: text, name: own_name),
         value: u64(number) * 4294967296 + own_id,
       )
     }
@@ -311,7 +311,7 @@ fn decoded_part(context: (RunNames, []u8), position: usize, part: EntryPart) -> 
   decoded_module(
     names,
     module_id: part.module_id,
-    bytes: bytes.slice(from: part.from, to: part.to),
+    bytes:     bytes.slice(from: part.from, to: part.to),
   ) except { return None }
 }
 

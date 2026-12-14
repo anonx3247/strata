@@ -122,7 +122,7 @@ fn operators_of(program: []Package) -> Operators {
                     }
                   }
                   mut found.insert(
-                    key: name,
+                    key:   name,
                     value: Method {
                       function: method.id,
                       parameters: keys,
@@ -245,11 +245,11 @@ fn condition_candidates(operators: Operators, condition: Expression, mut found: 
             operators,
             name: "le",
             left,
-            right: operation(
+            right:  operation(
               operators,
-              name: "add",
-              left: right,
-              right: number_like(operand: right, number: 1),
+              name:   "add",
+              left:   right,
+              right:  number_like(operand: right, number: 1),
               result: right.type_,
             ) or return,
             result: truth,
@@ -267,11 +267,11 @@ fn condition_candidates(operators: Operators, condition: Expression, mut found: 
             operators,
             name: "ge",
             left,
-            right: operation(
+            right:  operation(
               operators,
-              name: "sub",
-              left: right,
-              right: number_like(operand: right, number: 1),
+              name:   "sub",
+              left:   right,
+              right:  number_like(operand: right, number: 1),
               result: right.type_,
             ) or return,
             result: truth,
@@ -339,9 +339,9 @@ fn loop_candidates(operators: Operators, ordered: []Node, statement: Statement) 
       mut found,
       candidate: operation(
         operators,
-        name: "ge",
-        left: variable,
-        right: number_like(operand: variable, number: 0),
+        name:   "ge",
+        left:   variable,
+        right:  number_like(operand: variable, number: 0),
         result: truth,
       ),
     )
@@ -400,7 +400,7 @@ fn loops_of(operators: Operators, functions: []Placed, top: Definition) -> []Loo
     match placed.function.form {
       Function { body, .. } => match body {
         Some(code) => loops_under(
-          node: ExpressionNode(code),
+          node:  ExpressionNode(code),
           start: body_start(placed) or 0,
           mut found,
         ),
@@ -568,12 +568,12 @@ fn sizes(_expressions: []Expression) -> usize {
 /// An expression of a definition as the printer writes it on one line.
 fn shown(site: Site, value: Expression) -> String {
   render(
-    document: expressions.expression(
+    document:    expressions.expression(
       site,
-      part: PrintPlaced { written: value, start: 0 },
+      part:  PrintPlaced { written: value, start: 0 },
       place: expressions.anywhere(),
     ),
-    width: 1000000,
+    width:       1000000,
     indentation: site.settings.indentation,
   )
 }
@@ -705,15 +705,15 @@ fn search(
   mut nodes_found: [][]Int = []
   for placed in functions_of(
     walk,
-    package: tried_package,
-    module: changed_module,
-    top: with_candidates,
+    package:  tried_package,
+    module:   changed_module,
+    top:      with_candidates,
     selector: "",
   ) {
     match placed.function.form {
       Function { body, .. } => match body {
         Some(code) => invariant_nodes(
-          node: ExpressionNode(code),
+          node:  ExpressionNode(code),
           start: body_start(placed) or 0,
           found: mut nodes_found,
         ),
@@ -746,8 +746,8 @@ fn search(
     functions_of(
       walk,
       package: tried_package,
-      module: changed_module,
-      top: with_candidates,
+      module:  changed_module,
+      top:     with_candidates,
       selector,
     ),
   )
@@ -822,8 +822,8 @@ pub fn command(
     return report_problems(problems: messages, cap console)
   }
   loaded := load_package(
-    folder: options.folder,
-    name: around.name,
+    folder:       options.folder,
+    name:         around.name,
     dependencies: around.packages,
     cap disk,
   ) except messages { return report_problems(problems: messages, cap console) }
@@ -877,13 +877,13 @@ pub fn command(
       }
       place := f"{join(parts: module.path.path, separator: ".")}.{shown_name}"
       site := definition_scope(
-        site: module_scope(module, program, settings: default_settings()),
+        site:       module_scope(module, program, settings: default_settings()),
         definition: top,
       )
       found := search(
         settings,
         dependencies: around.packages,
-        package: loaded.package,
+        package:      loaded.package,
         module,
         top,
         selector,
@@ -919,9 +919,9 @@ pub fn command(
             definition,
           )
           match edit_under_lock(
-            folder: options.folder,
-            name: around.name,
-            changes: [Change { module: module.path, text: given, removals: [] }],
+            folder:       options.folder,
+            name:         around.name,
+            changes:      [Change { module: module.path, text: given, removals: [] }],
             dependencies: around.packages,
             seed,
             cap disk,
@@ -987,7 +987,7 @@ fn looping(_functions: []Placed) -> []Placed {
     match placed.function.form {
       Function { body, .. } => match body {
         Some(code) => invariant_nodes(
-          node: ExpressionNode(code),
+          node:  ExpressionNode(code),
           start: 0,
           found: mut clause_nodes,
         ),

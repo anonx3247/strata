@@ -12,11 +12,11 @@ pub type Color =
 pub type Style = {
   pub foreground: Color,
   pub background: Color,
-  pub bold: Bool,
-  pub dim: Bool,
-  pub italic: Bool,
-  pub underline: Bool,
-  pub reverse: Bool,
+  pub bold:       Bool,
+  pub dim:        Bool,
+  pub italic:     Bool,
+  pub underline:  Bool,
+  pub reverse:    Bool,
 }
 
 /// Text as the terminal shows it by default.

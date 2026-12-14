@@ -41,61 +41,61 @@ pub type CoreKeys = {
   pub type_kind: Id,
   /// `MemberKind`: the kind of a member a sum declares, `Kind` without `SumKind`.
   pub member_kind: Id,
-  pub type_field: Id,
+  pub type_field:  Id,
   /// `Record` and `Sum`: what a type function's value makes; `Record` is also the kind bound `T: Record`.
   pub record_kind: Id,
-  pub sum_kind: Id,
+  pub sum_kind:    Id,
   /// `Key`: what `t.key` and `f.key` read (SPEC.md 12.10), a value only while compiling as `Type` is.
-  pub key_type: Id,
-  pub never: Id,
-  pub bool: Id,
-  pub true_atom: Id,
+  pub key_type:   Id,
+  pub never:      Id,
+  pub bool:       Id,
+  pub true_atom:  Id,
   pub false_atom: Id,
-  pub option: Id,
-  pub some: Id,
-  pub none: Id,
-  pub result: Id,
-  pub ok: Id,
-  pub err: Id,
-  pub string: Id,
+  pub option:     Id,
+  pub some:       Id,
+  pub none:       Id,
+  pub result:     Id,
+  pub ok:         Id,
+  pub err:        Id,
+  pub string:     Id,
   /// `CString`, a text C reads NUL-terminated (SPEC.md 12.11).
   pub c_string: Id,
   /// `ForeignError`, the error of an extern returning a `Result` (SPEC.md 12.11).
   pub foreign_error: Id,
-  pub list: Id,
+  pub list:          Id,
   /// `Array[T]`, written `[..]T` (SPEC.md 12.6).
-  pub array: Id,
-  pub dict: Id,
-  pub set: Id,
-  pub range_type: Id,
-  pub signed_integer: Id, // `Signed[n]`: the signed machine integers of width `n`
-  pub unsigned_integer: Id, // `Unsigned[n]`
-  pub usize: Id, // `usize`: distinct from `Unsigned[64]`
-  pub int: Id, // `Int`: an integer of any size
-  pub real: Id, // `Real`: an exact rational
-  pub floats: []Id,
+  pub array:                Id,
+  pub dict:                 Id,
+  pub set:                  Id,
+  pub range_type:           Id,
+  pub signed_integer:       Id,             // `Signed[n]`: the signed machine integers of width `n`
+  pub unsigned_integer:     Id,             // `Unsigned[n]`
+  pub usize:                Id,             // `usize`: distinct from `Unsigned[64]`
+  pub int:                  Id,             // `Int`: an integer of any size
+  pub real:                 Id,             // `Real`: an exact rational
+  pub floats:               []Id,
   pub range_inclusive_type: Id,
-  pub range_to_type: Id,
-  pub range_from_type: Id,
-  pub debug_text: OperatorMethod,
-  pub capability: Id, // the contract every capability contract is under
-  pub iterable: Id, // `Iterable` and `Iterator`: what `for` goes through
-  pub iterator: Id,
-  pub hash: OperatorMethod,
-  pub task: Id, // tasks and channels (SPEC.md 12.8)
-  pub panic_type: Id,
-  pub placement: Id,
-  pub bytes: Id, // a size of memory: a spawn's stack
-  pub sender: Id,
-  pub receiver: Id,
-  pub reply: Id,
-  pub deadline: Id,
-  pub no_receiver: Id,
-  pub resource_close: OperatorMethod, // `Resource.close`: what a value with a duty is closed by
-  pub allocator_close: OperatorMethod, // `Allocator.close`: an allocator carries the duty to close it too (SPEC.md 10.3)
-  pub own_heap: Id, // `OwnHeap`: an allocator whose block switches the running heap; one without is called for each block (SPEC.md 10.3)
-  pub sealed_heap: Id, // `SealedHeap`: an allocator whose block is sealed and whose value leaves it, an arena (SPEC.md 10.3)
-  pub owned: Id, // `Owned`: a value moved, never copied
+  pub range_to_type:        Id,
+  pub range_from_type:      Id,
+  pub debug_text:           OperatorMethod,
+  pub capability:           Id,             // the contract every capability contract is under
+  pub iterable:             Id,             // `Iterable` and `Iterator`: what `for` goes through
+  pub iterator:             Id,
+  pub hash:                 OperatorMethod,
+  pub task:                 Id,             // tasks and channels (SPEC.md 12.8)
+  pub panic_type:           Id,
+  pub placement:            Id,
+  pub bytes:                Id,             // a size of memory: a spawn's stack
+  pub sender:               Id,
+  pub receiver:             Id,
+  pub reply:                Id,
+  pub deadline:             Id,
+  pub no_receiver:          Id,
+  pub resource_close:       OperatorMethod, // `Resource.close`: what a value with a duty is closed by
+  pub allocator_close:      OperatorMethod, // `Allocator.close`: an allocator carries the duty to close it too (SPEC.md 10.3)
+  pub own_heap:             Id,             // `OwnHeap`: an allocator whose block switches the running heap; one without is called for each block (SPEC.md 10.3)
+  pub sealed_heap:          Id,             // `SealedHeap`: an allocator whose block is sealed and whose value leaves it, an arena (SPEC.md 10.3)
+  pub owned:                Id,             // `Owned`: a value moved, never copied
   /// `Ref` and `Weak` (SPEC.md 10.6): handles with identity, with no `==` or hash, that don't cross tasks.
   pub reference: Id,
   /// `Mutex` (SPEC.md 10.8): holds a channel's ends, and carries no duty to close: the last copy let go of closes them.
@@ -103,37 +103,37 @@ pub type CoreKeys = {
   /// `Atomic` (SPEC.md 10.8), and the functions that make an `Atomic` and a `Mutex`: what can't be frozen nor made in an arena.
   pub atomic: Id,
   /// `MutexToken`: a `Mutex`'s value with its channel's one sender, the one message that may hold a `Sender`.
-  pub mutex_token: Id,
-  pub make_atomic: Id,
-  pub make_mutex: Id,
-  pub weak: Id,
-  pub add: OperatorMethod,
-  pub subtract: OperatorMethod,
-  pub multiply: OperatorMethod,
-  pub divide: OperatorMethod,
-  pub remainder: OperatorMethod,
-  pub power: OperatorMethod,
-  pub negate: OperatorMethod,
-  pub equal: OperatorMethod,
-  pub less: OperatorMethod,
-  pub less_or_equal: OperatorMethod,
-  pub greater: OperatorMethod,
+  pub mutex_token:      Id,
+  pub make_atomic:      Id,
+  pub make_mutex:       Id,
+  pub weak:             Id,
+  pub add:              OperatorMethod,
+  pub subtract:         OperatorMethod,
+  pub multiply:         OperatorMethod,
+  pub divide:           OperatorMethod,
+  pub remainder:        OperatorMethod,
+  pub power:            OperatorMethod,
+  pub negate:           OperatorMethod,
+  pub equal:            OperatorMethod,
+  pub less:             OperatorMethod,
+  pub less_or_equal:    OperatorMethod,
+  pub greater:          OperatorMethod,
   pub greater_or_equal: OperatorMethod,
-  pub bit_and: OperatorMethod,
-  pub bit_or: OperatorMethod,
-  pub bit_xor: OperatorMethod,
-  pub shift_left: OperatorMethod,
-  pub shift_right: OperatorMethod,
-  pub index_at: OperatorMethod,
-  pub index_set: OperatorMethod,
-  pub display_text: OperatorMethod,
-  pub convert: OperatorMethod,
-  pub concat: Id,
-  pub dict_function: Id,
-  pub set_function: Id,
-  pub panic: Id,
-  pub out_of_range: Id,
-  pub missing: []String,
+  pub bit_and:          OperatorMethod,
+  pub bit_or:           OperatorMethod,
+  pub bit_xor:          OperatorMethod,
+  pub shift_left:       OperatorMethod,
+  pub shift_right:      OperatorMethod,
+  pub index_at:         OperatorMethod,
+  pub index_set:        OperatorMethod,
+  pub display_text:     OperatorMethod,
+  pub convert:          OperatorMethod,
+  pub concat:           Id,
+  pub dict_function:    Id,
+  pub set_function:     Id,
+  pub panic:            Id,
+  pub out_of_range:     Id,
+  pub missing:          []String,
 }
 
 /// A machine integer type: `width` bits wide, signed or not.
@@ -158,17 +158,17 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
     lookup(world: _world, module: "numbers", name: "f64", mut missing),
   ]
   range_inclusive_type := lookup(
-    world: _world,
+    world:  _world,
     module: "collections",
-    name: "RangeInclusive",
+    name:   "RangeInclusive",
     mut missing,
   )
   range_to_type := lookup(world: _world, module: "collections", name: "RangeTo", mut missing)
   range_from_type := lookup(world: _world, module: "collections", name: "RangeFrom", mut missing)
   debug_text := find_method(
-    world: _world,
+    world:  _world,
     module: "text",
-    name: "Debug",
+    name:   "Debug",
     method: "debug",
     mut missing,
   )
@@ -186,16 +186,16 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
   deadline := lookup(world: _world, module: "channel", name: "Deadline", mut missing)
   no_receiver := lookup(world: _world, module: "channel", name: "NoReceiver", mut missing)
   resource_close := find_method(
-    world: _world,
+    world:  _world,
     module: "resource",
-    name: "Resource",
+    name:   "Resource",
     method: "close",
     mut missing,
   )
   allocator_close := find_method(
-    world: _world,
+    world:  _world,
     module: "allocator",
-    name: "Allocator",
+    name:   "Allocator",
     method: "close",
     mut missing,
   )
@@ -247,24 +247,24 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
   less_or_equal := find_method(world: _world, module: "ops", name: "Ord", method: "le", mut missing)
   greater := find_method(world: _world, module: "ops", name: "Ord", method: "gt", mut missing)
   greater_or_equal := find_method(
-    world: _world,
+    world:  _world,
     module: "ops",
-    name: "Ord",
+    name:   "Ord",
     method: "ge",
     mut missing,
   )
   bit_and := find_method(
-    world: _world,
+    world:  _world,
     module: "ops",
-    name: "BitAnd",
+    name:   "BitAnd",
     method: "bit_and",
     mut missing,
   )
   bit_or := find_method(world: _world, module: "ops", name: "BitOr", method: "bit_or", mut missing)
   bit_xor := find_method(
-    world: _world,
+    world:  _world,
     module: "ops",
-    name: "BitXor",
+    name:   "BitXor",
     method: "bit_xor",
     mut missing,
   )
@@ -273,16 +273,16 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
   index_at := find_method(world: _world, module: "ops", name: "Index", method: "at", mut missing)
   index_set := find_method(world: _world, module: "ops", name: "Index", method: "set", mut missing)
   display_text := find_method(
-    world: _world,
+    world:  _world,
     module: "text",
-    name: "Display",
+    name:   "Display",
     method: "text",
     mut missing,
   )
   convert := find_method(
-    world: _world,
+    world:  _world,
     module: "numbers",
-    name: "Conversion",
+    name:   "Conversion",
     method: "convert",
     mut missing,
   )

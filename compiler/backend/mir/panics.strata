@@ -89,7 +89,7 @@ fn redirected_end(end: Terminator, target: Dict[usize, usize]) -> Terminator {
 /// Merging panic blocks changes no result: a jump to a panic block of a text panics with that text, wherever the block is.
 law merging_panics_keeps_results(program: Program, world: World, steps: Int where it >= 0)
   holds agree(
-    first: run(program: panics_merged(program), world, counts: Ignored, steps),
+    first:  run(program: panics_merged(program), world, counts: Ignored, steps),
     second: run(program, world, counts: Ignored, steps),
   )
   by ?proof_of_merging_panics_keeps_results

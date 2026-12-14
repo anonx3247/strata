@@ -45,9 +45,9 @@ pub fn preprocessed_headers(
     input
   }
   preprocessed := process.run(
-    program: "clang",
+    program:   "clang",
     arguments: ["-E", "-C", "-x", "c", source],
-    input: given,
+    input:     given,
   ) except problem { return f"clang can't be run: {problem.message}" }
   if preprocessed.code != 0 {
     return preprocessed.errors
@@ -68,9 +68,9 @@ pub fn header_binding(
   source := read.source
   given := read.given
   defines := process.run(
-    program: "clang",
+    program:   "clang",
     arguments: ["-E", "-dM", "-x", "c", source],
-    input: given,
+    input:     given,
   ) except problem { return Err(f"clang can't be run: {problem.message}") }
   mut own := ""
   mut markers: []String = []

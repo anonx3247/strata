@@ -8,23 +8,23 @@ use storage.hashes.definition_hashes
 
 /// A certificate: the executable's SHA-256, the compiler's version and hash, the versions of the tools that built it (LLVM, clang, the SDK), whether it was built with `--check-invariants` (its checks of loop invariants kept), the code hash of every definition compiled in, the proofs, and the checks left to run.
 pub type Certificate = {
-  pub executable: []u8,
-  pub compiler_version: String,
-  pub compiler_hash: String,
-  pub toolchain: String,
+  pub executable:        []u8,
+  pub compiler_version:  String,
+  pub compiler_hash:     String,
+  pub toolchain:         String,
   pub checks_invariants: Bool,
-  pub definitions: [][]u8,
-  pub proofs: []CertifiedProof,
-  pub unproven: []Unproven,
+  pub definitions:       [][]u8,
+  pub proofs:            []CertifiedProof,
+  pub unproven:          []Unproven,
 }
 
 /// Which obligation: the definition's key and code hash, the node, the part among the node's obligations, and what it is (its number in the proof cache), which says the check it stands for.
 pub type Obligation = {
   pub definition: String,
-  pub code_hash: String,
-  pub node: usize,
-  pub part: Int where it >= 0,
-  pub what: Int where it >= 0,
+  pub code_hash:  String,
+  pub node:       usize,
+  pub part:       Int where it >= 0,
+  pub what:       Int where it >= 0,
 }
 
 /// One obligation's proof: which obligation, the evidence.

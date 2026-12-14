@@ -66,7 +66,7 @@ fn read_folder(
         read_folder(
           folder: file,
           inside: inside + [name],
-          depth: depth - 1,
+          depth:  depth - 1,
           texts,
           mut files,
           cap disk,
@@ -75,7 +75,7 @@ fn read_folder(
     } else if name.ends_with(".strata") {
       path := numbered_path(
         package: files.name,
-        path: module_path(inside, stem: name.slice(from: 0, to: name.byte_len() - 7)),
+        path:    module_path(inside, stem: name.slice(from: 0, to: name.byte_len() - 7)),
       )
       if !texts {
         mut files.texts.push(SourceModule { path, folder: inside, file, text: "" })

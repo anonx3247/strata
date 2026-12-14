@@ -118,7 +118,7 @@ pub fn verdict_text(_verdict: Verdict) -> String {
     ProvenIfItEnds { rung, .. } => f"proven if it ends [{rung_text(rung)}]",
     Refuted { rung, model } => {
       values := join(
-        parts: [if value.name == "" {
+        parts:     [if value.name == "" {
           value.value
         } else {
           f"{value.name} = {value.value}"

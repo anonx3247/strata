@@ -42,9 +42,9 @@ use package.tree_store.{
 /// the text modules for the places of their problems, and the conflicts git
 /// left in them.
 pub type Loaded = {
-  pub files: PackageFiles,
-  pub package: Package,
-  pub source: SourcePackage,
+  pub files:     PackageFiles,
+  pub package:   Package,
+  pub source:    SourcePackage,
   pub conflicts: []Report,
 }
 
@@ -53,9 +53,9 @@ pub type ReadPackage = { pub written: WrittenPackage, pub conflicts: []Report }
 
 /// A package's files and their texts parsed, before it is elaborated.
 pub type Parsed = {
-  pub files: PackageFiles,
+  pub files:  PackageFiles,
   pub source: SourcePackage,
-  pub read: ReadPackage,
+  pub read:   ReadPackage,
   /// Whether `read` holds the texts parsed: not when the store held the package, which is then read from there.
   pub parsed: Bool = true,
   /// The hash of the files, when the run uses the store.
@@ -89,7 +89,7 @@ pub fn load_parsed(
   source := parsed.source
   elaborated := elaborate_among(
     written: parsed.read.written,
-    stored: [],
+    stored:  [],
     dependencies,
     numbering,
   ) except problems {
@@ -246,10 +246,10 @@ pub fn elaborate_into(
     ],
   }
   elaborated := elaborate_among(
-    written: package,
-    stored: others,
+    written:      package,
+    stored:       others,
     dependencies: around,
-    numbering: modules_of(
+    numbering:    modules_of(
       around + [Package { name: stored.path.package, modules: others + [stored] }],
     ),
   )!
@@ -306,9 +306,9 @@ pub fn settled_package(
       }
     }
     kept := kept_ids(
-      path: member.path,
+      path:      member.path,
       module_id: member.module_id,
-      fresh: member.module,
+      fresh:     member.module,
       fresh_world,
       stored: earlier,
       stored_world,
@@ -351,8 +351,8 @@ pub fn problem_text(source: SourcePackage, problem: Problem) -> Report {
       return located(
         module,
         position: problem.position,
-        message: problem.message,
-        kind: problem.kind,
+        message:  problem.message,
+        kind:     problem.kind,
       )
     }
   }

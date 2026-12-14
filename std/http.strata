@@ -15,10 +15,10 @@ pub type Response = { pub status: Int, pub headers: []Header, pub body: String }
 
 /// The bounds a server holds each request to: the bytes of its head and of its body, the time to read it and to write its response, and how many connections `serve` takes before it returns (none: no end).
 pub type Limits = {
-  pub head_bytes: Int where it > 0,
-  pub body_bytes: Int where it >= 0,
-  pub read_time: Duration,
-  pub write_time: Duration,
+  pub head_bytes:  Int where it > 0,
+  pub body_bytes:  Int where it >= 0,
+  pub read_time:   Duration,
+  pub write_time:  Duration,
   pub connections: Int?,
 }
 
@@ -170,7 +170,7 @@ fn read_message(
   while body.byte_len().to_int() < length {
     more := match net.read(
       connection,
-      most: length - body.byte_len().to_int(),
+      most:  length - body.byte_len().to_int(),
       until: Some(until),
     ) {
       Ok(text_) => text_,
@@ -205,9 +205,9 @@ pub fn request(
 ) -> Response ! HttpError {
   connection := net.connect(host, port)!
   sent := written(
-    first: f"{request.method} {request.path} HTTP/1.1",
+    first:   f"{request.method} {request.path} HTTP/1.1",
     headers: [Header { name: "Host", value: host }] + request.headers,
-    body: request.body,
+    body:    request.body,
   )
   match net.write(connection, text: sent, until: Some(until)) {
     Ok(_) => {},
@@ -270,7 +270,7 @@ fn serve_connection(
     connection,
     head_bytes: limits.head_bytes,
     body_bytes: limits.body_bytes,
-    until: clock.after(limits.read_time),
+    until:      clock.after(limits.read_time),
     cap net,
   )
   response: Response = match read {
@@ -292,7 +292,7 @@ fn serve_connection(
             Ok(response) => response,
             Err(failure) => text_response(
               status: 500,
-              body: f"the handler panicked: {failure.message}",
+              body:   f"the handler panicked: {failure.message}",
             ),
           }
         }
@@ -301,10 +301,10 @@ fn serve_connection(
   }
   _ := net.write(
     connection,
-    text: written(
-      first: f"HTTP/1.1 {response.status} {reason(response.status)}",
+    text:  written(
+      first:   f"HTTP/1.1 {response.status} {reason(response.status)}",
       headers: response.headers,
-      body: response.body,
+      body:    response.body,
     ),
     until: Some(clock.after(limits.write_time)),
   )

@@ -95,20 +95,20 @@ pub fn same_type(first, second: Expression) -> Bool {
     (_, Refinement { base, .. }) => same_type(first, second: base),
     (Global { key: first_key }, Global { key: second_key }) => first_key == second_key,
     (TypeApplication { generic: first_generic, arguments: first_arguments }, TypeApplication { generic: second_generic, arguments: second_arguments }) => same_type(
-      first: first_generic,
+      first:  first_generic,
       second: second_generic,
     )
       && same_types(first: first_arguments, second: second_arguments),
     (TupleType { elements: first_elements }, TupleType { elements: second_elements }) => same_types(
-      first: first_elements,
+      first:  first_elements,
       second: second_elements,
     ),
     (SumType { members: first_members }, SumType { members: second_members }) => same_types(
-      first: first_members,
+      first:  first_members,
       second: second_members,
     ),
     (FunctionType { parameters: first_parameters, result: first_result }, FunctionType { parameters: second_parameters, result: second_result }) => same_types(
-      first: [parameter.type_ for parameter in first_parameters],
+      first:  [parameter.type_ for parameter in first_parameters],
       second: [parameter.type_ for parameter in second_parameters],
     )
       && same_type(first: first_result, second: second_result),

@@ -103,7 +103,7 @@ fn whole(mut terms: Terms, name: String) -> TermId ! TermError {
   unknown(
     mut terms,
     standing: Standing { definition: "sample.f", node: 0, role: name },
-    sort: IntegerSort,
+    sort:     IntegerSort,
   )
 }
 
@@ -186,9 +186,9 @@ fn wrong_sorts_are_refused() -> Bool {
     && apply(terms: mut store, operator: Not, arguments: [x]) is Err(_)
     && apply(terms: mut store, operator: Add, arguments: [x, 99]) is Err(_)
     && unknown(
-      terms: mut store,
+      terms:    mut store,
       standing: Standing { definition: "sample.f", node: 0, role: "x" },
-      sort: BooleanSort,
+      sort:     BooleanSort,
     ) is Err(_)
 }
 
@@ -267,7 +267,7 @@ fn solver_verdicts(
         },
         Err(_) => check(
           mut failed,
-          label: "the query's terms are made",
+          label:  "the query's terms are made",
           passed: false,
           cap console,
         ),
@@ -277,19 +277,19 @@ fn solver_verdicts(
   }
   check(
     mut failed,
-    label: "an answer that is cut is no verdict",
+    label:  "an answer that is cut is no verdict",
     passed: read_answer("unsat\n(a b") is Failed { .. },
     cap console,
   )
   check(
     mut failed,
-    label: "`unsat` with no core is no proof",
+    label:  "`unsat` with no core is no proof",
     passed: read_answer("unsat\n") is Failed { .. },
     cap console,
   )
   check(
     mut failed,
-    label: "an error is never a yes",
+    label:  "an error is never a yes",
     passed: !is_proven(
       verdict_of(answer: read_answer("(error \"no\")"), goal: goal_name(), budget: 10),
     ),
@@ -316,8 +316,8 @@ fn cache_sample(mut terms: Terms, clause: Int, other: String) -> Obligation ! Te
   natural := against(
     mut terms,
     operator: GreaterEqual,
-    left: w,
-    right: if other == stamp("5") {
+    left:     w,
+    right:    if other == stamp("5") {
       0
     } else {
       1
@@ -397,26 +397,26 @@ fn cache_story(
     mut failed,
     settings,
     mut cache,
-    label: "first asked in full, proven by two of five facts",
+    label:    "first asked in full, proven by two of five facts",
     expected: outcome -> match outcome.verdict {
       Proven { core, .. } => core.len() == 2 && outcome.how == ByFullQuery { fell_back: None },
       _ => false,
     },
-    clause: 0,
-    other: stamp("5"),
+    clause:   0,
+    other:    stamp("5"),
     cap console,
     cap process,
   )
   written := encode(cache)
   check(
     mut failed,
-    label: "the cache's bytes read back as the cache",
+    label:  "the cache's bytes read back as the cache",
     passed: decode(written) == Ok(cache),
     cap console,
   )
   check(
     mut failed,
-    label: "a cut cache is refused",
+    label:  "a cut cache is refused",
     passed: decode(written.take(written.len().to_int() - 1)) is Err(_),
     cap console,
   )
@@ -426,13 +426,13 @@ fn cache_story(
       cache = read_cache(folder, prover: settings.prover, cap disk)
       check(
         mut failed,
-        label: f"kept in {folder}/strata.proofs and read back",
+        label:  f"kept in {folder}/strata.proofs and read back",
         passed: saved is Ok(_) && cache.verdicts.len() == 1,
         cap console,
       )
       check(
         mut failed,
-        label: "another prover's cache is not read",
+        label:  "another prover's cache is not read",
         passed: read_cache(folder, prover: "another prover", cap disk).verdicts.len() == 0,
         cap console,
       )
@@ -443,10 +443,10 @@ fn cache_story(
     mut failed,
     settings,
     mut cache,
-    label: "the same code hash and stamp: the kept verdict, no solver",
+    label:    "the same code hash and stamp: the kept verdict, no solver",
     expected: outcome -> is_proven(outcome.verdict) && outcome.how == FromCache,
-    clause: 0,
-    other: stamp("5"),
+    clause:   0,
+    other:    stamp("5"),
     cap console,
     cap process,
   )
@@ -454,10 +454,10 @@ fn cache_story(
     mut failed,
     settings,
     mut cache,
-    label: "a callee it did not use changed: its core and that callee's fact",
+    label:    "a callee it did not use changed: its core and that callee's fact",
     expected: outcome -> is_proven(outcome.verdict) && outcome.how == ByCore { sent: 3, of: 5 },
-    clause: 0,
-    other: stamp("6"),
+    clause:   0,
+    other:    stamp("6"),
     cap console,
     cap process,
   )
@@ -465,10 +465,10 @@ fn cache_story(
     mut failed,
     settings,
     mut cache,
-    label: "the callee it used changed: its core and the new contract",
+    label:    "the callee it used changed: its core and the new contract",
     expected: outcome -> is_proven(outcome.verdict) && outcome.how == ByCore { sent: 2, of: 5 },
-    clause: 1,
-    other: stamp("6"),
+    clause:   1,
+    other:    stamp("6"),
     cap console,
     cap process,
   )
@@ -476,14 +476,14 @@ fn cache_story(
     mut failed,
     settings,
     mut cache,
-    label: "the core no longer proves it: the full query, refuted",
+    label:    "the core no longer proves it: the full query, refuted",
     expected: outcome -> outcome.verdict is Refuted { .. }
       && match outcome.how {
         ByFullQuery { fell_back } => fell_back is Some(_),
         _ => false,
       },
-    clause: 2,
-    other: stamp("6"),
+    clause:   2,
+    other:    stamp("6"),
     cap console,
     cap process,
   )
@@ -557,7 +557,7 @@ fn static_sample(mut terms: Terms, which: Int) -> (String, Obligation) ! TermErr
     items := unknown(
       mut terms,
       standing: Standing { definition: "sample.f", node: 0, role: "items" },
-      sort: SequenceSort { element: IntegerSort },
+      sort:     SequenceSort { element: IntegerSort },
     )!
     length := apply(mut terms, operator: SequenceLength, arguments: [items])!
     if which == 6 {
@@ -596,16 +596,16 @@ fn static_sample(mut terms: Terms, which: Int) -> (String, Obligation) ! TermErr
     shape := unknown(
       mut terms,
       standing: Standing { definition: "sample.f", node: 0, role: "shape" },
-      sort: DatatypeSort { name: "sample.Shape" },
+      sort:     DatatypeSort { name: "sample.Shape" },
     )!
     round := apply(
       mut terms,
-      operator: IsConstructor { datatype: "sample.Shape", constructor: "Circle" },
+      operator:  IsConstructor { datatype: "sample.Shape", constructor: "Circle" },
       arguments: [shape],
     )!
     dot := apply(
       mut terms,
-      operator: IsConstructor { datatype: "sample.Shape", constructor: "Dot" },
+      operator:  IsConstructor { datatype: "sample.Shape", constructor: "Dot" },
       arguments: [shape],
     )!
     goal := apply(mut terms, operator: Not, arguments: [dot])!
@@ -618,7 +618,7 @@ fn static_sample(mut terms: Terms, which: Int) -> (String, Obligation) ! TermErr
     flag := unknown(
       mut terms,
       standing: Standing { definition: "sample.f", node: 0, role: "ready" },
-      sort: BooleanSort,
+      sort:     BooleanSort,
     )!
     large := against(mut terms, operator: Greater, left: x, right: 5)!
     rule := apply(mut terms, operator: Implies, arguments: [flag, large])!
@@ -711,7 +711,7 @@ fn static_beside_solver(
         mut cache := empty_cache(settings.prover)
         second := decide(
           settings: Settings { ...settings, only: Solver },
-          terms: mut store,
+          terms:    mut store,
           mut cache,
           obligation,
           cap process,
@@ -733,7 +733,7 @@ fn static_beside_solver(
             }
             check(
               mut failed,
-              label: f"{name}: {mine}; z3: {verdict_text(outcome.verdict)}",
+              label:  f"{name}: {mine}; z3: {verdict_text(outcome.verdict)}",
               passed: agree,
               cap console,
             )
@@ -746,7 +746,7 @@ fn static_beside_solver(
   }
   check(
     mut failed,
-    label: f"rung 1 decided {decided} of {static_sample_count()}",
+    label:  f"rung 1 decided {decided} of {static_sample_count()}",
     passed: decided == 12,
     cap console,
   )
@@ -759,14 +759,14 @@ fn one_rung_alone(mut failed: Int, settings: Settings, cap console: Console, cap
   match static_sample(terms: mut store, which: 12) {
     Ok(sample) => match decide(
       settings: Settings { ...settings, only: Static },
-      terms: mut store,
+      terms:    mut store,
       mut cache,
       obligation: sample.1,
       cap process,
     ) {
       Ok(outcome) => check(
         mut failed,
-        label: "with rung 1 alone, what it passes up is unknown",
+        label:  "with rung 1 alone, what it passes up is unknown",
         passed: outcome.verdict is Unknown { .. } && cache.verdicts.len() == 0,
         cap console,
       ),
@@ -860,7 +860,7 @@ fn verify_story(
   }
   lines := verify_stated(
     settings: Settings { ...settings, only: options.rung },
-    terms: mut store,
+    terms:    mut store,
     mut cache,
     stated,
     callees_end: true,
@@ -873,20 +873,20 @@ fn verify_story(
   if options.rung is None {
     check(
       mut failed,
-      label: "an `ensures` is proven outright only where termination is",
+      label:  "an `ensures` is proven outright only where termination is",
       passed: counts.proven == 4 && counts.proven_if_it_ends == 1 && counts.unknown == 1,
       cap console,
     )
     check(
       mut failed,
-      label: "a `requires` no value meets is found",
+      label:  "a `requires` no value meets is found",
       passed: counts.refuted == 1,
       cap console,
     )
   }
   check(
     mut failed,
-    label: "`--require proven` accepts nothing but proven",
+    label:  "`--require proven` accepts nothing but proven",
     passed: !accepted(counts, options: Options { ...options, require_proven: true }),
     cap console,
   )
@@ -907,13 +907,13 @@ integration test the_provers_parts_pass_on_sample_terms(
   console.print("terms: hash-consed, printed once")
   check(
     mut failed,
-    label: "equal terms get one id, one hash in any order, and are printed once",
+    label:  "equal terms get one id, one hash in any order, and are printed once",
     passed: terms_are_shared(),
     cap console,
   )
   check(
     mut failed,
-    label: "a term of the wrong sorts is refused",
+    label:  "a term of the wrong sorts is refused",
     passed: wrong_sorts_are_refused(),
     cap console,
   )

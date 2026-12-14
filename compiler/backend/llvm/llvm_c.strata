@@ -936,7 +936,7 @@ pub fn struct_type(context: LlvmContext, elements: []LlvmType) -> LlvmType {
   match u32(pointers.len()) {
     Ok(count) => LlvmType {
       pointer: llvm_struct_type_in_context(
-        context: context.pointer,
+        context:  context.pointer,
         elements: pointers.to_array(),
         count,
         packed: 0,
@@ -952,7 +952,7 @@ pub fn function_type(result: LlvmType, parameters: []LlvmType) -> LlvmType {
   match u32(pointers.len()) {
     Ok(count) => LlvmType {
       pointer: llvm_function_type(
-        result: result.pointer,
+        result:     result.pointer,
         parameters: pointers.to_array(),
         count,
         variadic: 0,
@@ -1010,8 +1010,8 @@ pub fn constant_wide(integer: LlvmType, value: Int) -> LlvmValue {
   LlvmValue {
     pointer: llvm_const_int_of_arbitrary_precision(
       integer_type: integer.pointer,
-      count: 2,
-      words: words.to_array(),
+      count:        2,
+      words:        words.to_array(),
     ),
   }
 }
@@ -1031,7 +1031,7 @@ pub fn constant_bytes(context: LlvmContext, text: String) -> LlvmValue {
     pointer: llvm_const_string_in_context2(
       context: context.pointer,
       text,
-      length: text.byte_len(),
+      length:      text.byte_len(),
       no_null_end: 1,
     ),
   }
@@ -1044,7 +1044,7 @@ pub fn constant_struct(context: LlvmContext, values: []LlvmValue) -> LlvmValue {
     Ok(count) => LlvmValue {
       pointer: llvm_const_struct_in_context(
         context: context.pointer,
-        values: pointers.to_array(),
+        values:  pointers.to_array(),
         count,
         packed: 0,
       ),
@@ -1059,8 +1059,8 @@ pub fn constant_array(element: LlvmType, values: []LlvmValue) -> LlvmValue {
   LlvmValue {
     pointer: llvm_const_array2(
       element: element.pointer,
-      values: pointers.to_array(),
-      length: u64(pointers.len()),
+      values:  pointers.to_array(),
+      length:  u64(pointers.len()),
     ),
   }
 }
@@ -1146,10 +1146,10 @@ pub fn enum_attribute(context: LlvmContext, name: String) -> LlvmAttribute {
 pub fn string_attribute(context: LlvmContext, key, value: String) -> LlvmAttribute {
   LlvmAttribute {
     pointer: llvm_create_string_attribute(
-      c: context.pointer,
-      k: key,
+      c:        context.pointer,
+      k:        key,
       k_length: u32(key.byte_len()) except 0,
-      v: value,
+      v:        value,
       v_length: u32(value.byte_len()) except 0,
     ),
   }
@@ -1184,10 +1184,10 @@ pub fn position_at_end(builder: LlvmBuilder, block: LlvmBlock) {
 pub fn binary(builder: LlvmBuilder, opcode: s32, left, right: LlvmValue) -> LlvmValue {
   LlvmValue {
     pointer: llvm_build_bin_op(
-      b: builder.pointer,
-      op: opcode,
-      lhs: left.pointer,
-      rhs: right.pointer,
+      b:    builder.pointer,
+      op:   opcode,
+      lhs:  left.pointer,
+      rhs:  right.pointer,
       name: "",
     ),
   }
@@ -1198,10 +1198,10 @@ pub fn integer_compare(builder: LlvmBuilder, predicate: s32, left, right: LlvmVa
   LlvmValue {
     pointer: llvm_build_i_cmp(
       argument_0: builder.pointer,
-      op: predicate,
-      lhs: left.pointer,
-      rhs: right.pointer,
-      name: "",
+      op:         predicate,
+      lhs:        left.pointer,
+      rhs:        right.pointer,
+      name:       "",
     ),
   }
 }
@@ -1211,10 +1211,10 @@ pub fn float_compare(builder: LlvmBuilder, predicate: s32, left, right: LlvmValu
   LlvmValue {
     pointer: llvm_build_f_cmp(
       argument_0: builder.pointer,
-      op: predicate,
-      lhs: left.pointer,
-      rhs: right.pointer,
-      name: "",
+      op:         predicate,
+      lhs:        left.pointer,
+      rhs:        right.pointer,
+      name:       "",
     ),
   }
 }
@@ -1223,11 +1223,11 @@ pub fn float_compare(builder: LlvmBuilder, predicate: s32, left, right: LlvmValu
 pub fn cast(builder: LlvmBuilder, opcode: s32, value: LlvmValue, target: LlvmType) -> LlvmValue {
   LlvmValue {
     pointer: llvm_build_cast(
-      b: builder.pointer,
-      op: opcode,
-      val: value.pointer,
+      b:       builder.pointer,
+      op:      opcode,
+      val:     value.pointer,
       dest_ty: target.pointer,
-      name: "",
+      name:    "",
     ),
   }
 }
@@ -1237,10 +1237,10 @@ pub fn insert_value(builder: LlvmBuilder, aggregate, value: LlvmValue, index: In
   LlvmValue {
     pointer: llvm_build_insert_value(
       argument_0: builder.pointer,
-      agg_val: aggregate.pointer,
-      elt_val: value.pointer,
-      index: u32(index) except 0,
-      name: "",
+      agg_val:    aggregate.pointer,
+      elt_val:    value.pointer,
+      index:      u32(index) except 0,
+      name:       "",
     ),
   }
 }
@@ -1255,9 +1255,9 @@ pub fn extract_element(builder: LlvmBuilder, vector, index: LlvmValue) -> LlvmVa
   LlvmValue {
     pointer: llvm_build_extract_element(
       builder: builder.pointer,
-      vector: vector.pointer,
-      index: index.pointer,
-      name: "",
+      vector:  vector.pointer,
+      index:   index.pointer,
+      name:    "",
     ),
   }
 }
@@ -1267,10 +1267,10 @@ pub fn insert_element(builder: LlvmBuilder, vector, element, index: LlvmValue) -
   LlvmValue {
     pointer: llvm_build_insert_element(
       builder: builder.pointer,
-      vector: vector.pointer,
+      vector:  vector.pointer,
       element: element.pointer,
-      index: index.pointer,
-      name: "",
+      index:   index.pointer,
+      name:    "",
     ),
   }
 }
@@ -1280,10 +1280,10 @@ pub fn select_value(builder: LlvmBuilder, condition, then, otherwise: LlvmValue)
   LlvmValue {
     pointer: llvm_build_select(
       argument_0: builder.pointer,
-      if_: condition.pointer,
-      then: then.pointer,
-      else_: otherwise.pointer,
-      name: "",
+      if_:        condition.pointer,
+      then:       then.pointer,
+      else_:      otherwise.pointer,
+      name:       "",
     ),
   }
 }
@@ -1293,9 +1293,9 @@ pub fn extract_value(builder: LlvmBuilder, aggregate: LlvmValue, index: Int) -> 
   LlvmValue {
     pointer: llvm_build_extract_value(
       argument_0: builder.pointer,
-      agg_val: aggregate.pointer,
-      index: u32(index) except 0,
-      name: "",
+      agg_val:    aggregate.pointer,
+      index:      u32(index) except 0,
+      name:       "",
     ),
   }
 }
@@ -1308,10 +1308,10 @@ pub fn load(
   alignment: Int = 0,
 ) -> LlvmValue {
   loaded := llvm_build_load2(
-    argument_0: builder.pointer,
-    ty: type_.pointer,
+    argument_0:  builder.pointer,
+    ty:          type_.pointer,
     pointer_val: address.pointer,
-    name: "",
+    name:        "",
   )
   if alignment > 0 {
     llvm_set_alignment(v: loaded, bytes: u32(alignment) except 8)
@@ -1337,11 +1337,11 @@ pub fn element_address(
   LlvmValue {
     pointer: llvm_build_gep2(
       builder: builder.pointer,
-      unit: unit.pointer,
+      unit:    unit.pointer,
       pointer: pointer.pointer,
       indices: indices.to_array(),
-      count: 1,
-      name: "",
+      count:   1,
+      name:    "",
     ),
   }
 }
@@ -1364,10 +1364,10 @@ pub fn call(
   match u32(pointers.len()) {
     Ok(count) => LlvmValue {
       pointer: llvm_build_call2(
-        builder: builder.pointer,
+        builder:       builder.pointer,
         function_type: type_.pointer,
-        function: function.pointer,
-        arguments: pointers.to_array(),
+        function:      function.pointer,
+        arguments:     pointers.to_array(),
         count,
         name: "",
       ),
@@ -1383,9 +1383,9 @@ pub fn jump(builder: LlvmBuilder, target: LlvmBlock) {
 pub fn branch(builder: LlvmBuilder, condition: LlvmValue, then, otherwise: LlvmBlock) {
   _ := llvm_build_cond_br(
     argument_0: builder.pointer,
-    if_: condition.pointer,
-    then: then.pointer,
-    else_: otherwise.pointer,
+    if_:        condition.pointer,
+    then:       then.pointer,
+    else_:      otherwise.pointer,
   )
 }
 
