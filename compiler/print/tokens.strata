@@ -130,12 +130,7 @@ fn reads_as_fraction(tokens: []Token, index: usize) -> Bool {
 
 /// Whether two tokens written with nothing between them would read as
 /// other tokens, given their texts.
-fn would_join(
-  previous: TokenKind,
-  previous_text: String,
-  kind: TokenKind,
-  text: String,
-) -> Bool {
+fn would_join(previous: TokenKind, previous_text: String, kind: TokenKind, text: String) -> Bool {
   if previous_text == "" || text == "" {
     return false
   }
@@ -151,10 +146,7 @@ fn would_join(
     return true
   }
   if previous is Punctuation(_) {
-    if last == 63
-      && is_word_start(first)
-      && !(kind is Keyword(_))
-      && !(kind is WildcardToken) {
+    if last == 63 && is_word_start(first) && !(kind is Keyword(_)) && !(kind is WildcardToken) {
       return true
     }
     if kind is Punctuation(_) {
@@ -172,11 +164,7 @@ fn would_join(
 
 /// One token of `source` in its canonical form.
 fn render_token(source: String, token: Token) -> String {
-  render_tokens(
-    source,
-    tokens: [Token { ...token, space_before: false }],
-    leading: false,
-  )
+  render_tokens(source, tokens: [Token { ...token, space_before: false }], leading: false)
 }
 
 /// Tokens as text. With `leading`, a space is written before the first
@@ -207,8 +195,7 @@ fn render_tokens(source: String, tokens: []Token, leading: Bool) -> String {
       _ => render_plain(source, token),
     }
     if index == 0 {
-      if leading
-        && (token.space_before || token.kind == Punctuation(MarkOpenBrace)) {
+      if leading && (token.space_before || token.kind == Punctuation(MarkOpenBrace)) {
         text += " "
       }
     } else if is_comment(previous) {
@@ -307,18 +294,9 @@ fn render_plain(source: String, token: Token) -> String {
     StringToken(value) => render_string(value),
     RawStringToken => "r\"" + raw_string_text(source, token) + "\"",
     FormatStringToken(_) => "",
-    ModuleDocToken => render_comment(
-      marker: "//!",
-      text: comment_text(source, token),
-    ),
-    DocCommentToken => render_comment(
-      marker: "///",
-      text: comment_text(source, token),
-    ),
-    CommentToken => render_comment(
-      marker: "//",
-      text: comment_text(source, token),
-    ),
+    ModuleDocToken => render_comment(marker: "//!", text: comment_text(source, token)),
+    DocCommentToken => render_comment(marker: "///", text: comment_text(source, token)),
+    CommentToken => render_comment(marker: "//", text: comment_text(source, token)),
     Punctuation(mark) => punctuation_text(mark),
     Newline => "\n",
     End => "",
@@ -427,10 +405,7 @@ pub fn render_decimal(digits: LiteralNumber, exponent: Int) -> String {
     } else {
       0
     }
-    length := count
-      + point
-      + 1
-      + integer_text(scale + count - split).byte_len().to_int()
+    length := count + point + 1 + integer_text(scale + count - split).byte_len().to_int()
     if length < best_length {
       best_length = length
       best_split = split
@@ -447,18 +422,12 @@ pub fn render_decimal(digits: LiteralNumber, exponent: Int) -> String {
     return whole + fraction + "e" + integer_text(scale + count - best_split)
   }
   if scale >= 0 {
-    return digits_text(written[0..count])
-      + repeated(text: "0", count: scale)
-      + ".0"
+    return digits_text(written[0..count]) + repeated(text: "0", count: scale) + ".0"
   }
   if 0 - scale < count {
-    return digits_text(written[0..count + scale])
-      + "."
-      + digits_text(written[count + scale..count])
+    return digits_text(written[0..count + scale]) + "." + digits_text(written[count + scale..count])
   }
-  "0."
-    + repeated(text: "0", count: 0 - scale - count)
-    + digits_text(written[0..count])
+  "0." + repeated(text: "0", count: 0 - scale - count) + digits_text(written[0..count])
 }
 
 /// A small integer in decimal, with `-` when negative.
@@ -514,8 +483,7 @@ pub fn renders_back(_text: String) -> Bool {
     Ok(tokens) => {
       rendered := render(tokens, source: _text)
       match lex(rendered) {
-        Ok(again) => spelled(again, source: rendered)
-          == spelled(tokens, source: _text),
+        Ok(again) => spelled(again, source: rendered) == spelled(tokens, source: _text),
         Err(_) => false,
       }
     },
@@ -555,9 +523,7 @@ fn laws_hold(_text: String) -> Bool {
 }
 
 /// the laws of section 1.11 hold over the examples
-integration test the_laws_of_section_1_11_hold_over_the_examples(
-  cap disk: Files,
-) {
+integration test the_laws_of_section_1_11_hold_over_the_examples(cap disk: Files) {
   names := disk.list("../examples") except []
   assert names.len() >= 6
   for name in names {
@@ -615,8 +581,7 @@ test render_writes_an_f_strings_interpolations {
 test render_writes_each_token_in_its_canonical_form {
   assert render_of("x  :=  0x1F+1_000 // hi") == "x := 31+1000 // hi"
   assert render_of("f(a, // c\n b)\n///x") == "f(a, // c\nb)\n/// x"
-  assert render_of("\"a\\u{41}\\u{7F}\\u{FEFF}\\{\"")
-    == "\"aA\\u{7f}\\u{feff}{\""
+  assert render_of("\"a\\u{41}\\u{7F}\\u{FEFF}\\{\"") == "\"aA\\u{7f}\\u{feff}{\""
   assert render_decimal(digits: Small(15), exponent: -1) == "1.5"
   assert render_decimal(digits: Small(1), exponent: 2) == "1e2"
   assert render_decimal(digits: Small(1), exponent: 0) == "1.0"
@@ -633,12 +598,7 @@ test render_writes_each_token_in_its_canonical_form {
 test render_parts_an_integer_from_a_fraction_it_never_had {
   tokens := lex("0x1.5") except []
   assert kinds_of("0x1.5")
-    == [
-      IntegerToken(Small(1)),
-      Punctuation(MarkDot),
-      IntegerToken(Small(5)),
-      End,
-    ]
+    == [IntegerToken(Small(1)), Punctuation(MarkDot), IntegerToken(Small(5)), End]
   assert forces_some_space(tokens, source: "0x1.5")
   assert render(tokens, source: "0x1.5") == "1 .5"
 }
@@ -673,36 +633,14 @@ test a_number_literals_value_survives_rendering {
     Small(4611686018427387904),
     Small(18446744073709551615),
     Large([0, 0, 0, 0, 0, 0, 0, 0, 1]),
-    Large(
-      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20],
-    ),
-    Large(
-      [
-        255,
-        255,
-        255,
-        255,
-        255,
-        255,
-        255,
-        255,
-        255,
-        255,
-        255,
-        255,
-        255,
-        255,
-        255,
-        255,
-      ],
-    ),
+    Large([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]),
+    Large([255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255]),
   ]
   for number in numbers {
     assert is_canonical_number(number)
     assert literal_value(render_number(number)) == Some(number)
   }
-  assert render_number(Large([0, 0, 0, 0, 0, 0, 0, 0, 1]))
-    == "18446744073709551616"
+  assert render_number(Large([0, 0, 0, 0, 0, 0, 0, 0, 1])) == "18446744073709551616"
   decimals := [
     "1.5",
     "1e2",

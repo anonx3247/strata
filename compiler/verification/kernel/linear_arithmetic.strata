@@ -40,20 +40,20 @@ type Linear = { terms: []LinearTerm, constant: Int }
 
 /// The lemmas of the base library the procedure builds its terms from.
 type Tools = {
-  symmetric: Term,
-  transitive: Term,
-  add_congruent: Term,
+  symmetric:          Term,
+  transitive:         Term,
+  add_congruent:      Term,
   multiply_congruent: Term,
-  distribute_right: Term,
-  add_left_commute: Term,
-  add_same: Term,
-  drop_zero: Term,
-  scale_step: Term,
-  zero_multiply: Term,
-  as_term: Term,
-  add_both: Term,
-  rewritten: Term,
-  equal_gives: Term,
+  distribute_right:   Term,
+  add_left_commute:   Term,
+  add_same:           Term,
+  drop_zero:          Term,
+  scale_step:         Term,
+  zero_multiply:      Term,
+  as_term:            Term,
+  add_both:           Term,
+  rewritten:          Term,
+  equal_gives:        Term,
 }
 
 /// A hypothesis `left <= right` with its proof.
@@ -65,12 +65,7 @@ type Constraint = { form: Linear, combination: []Int }
 fn tool(library: Library, name: String, goal: Goal) -> Term ! ProofError {
   match library.table.get(name) {
     Some(term) => term,
-    None => failed(
-      library,
-      step: "arithmetic",
-      goal,
-      reason: f"the library has no `{name}`",
-    ),
+    None => failed(library, step: "arithmetic", goal, reason: f"the library has no `{name}`"),
   }
 }
 
@@ -113,10 +108,7 @@ fn same(_term: Term) -> Term {
 
 /// `first: a == b` and `second: b == c` give `a == c`.
 fn joined(tools: Tools, a, b, c, first, second: Term) -> Term {
-  apply(
-    function: tools.transitive,
-    arguments: [Integer, a, b, c, first, second],
-  )
+  apply(function: tools.transitive, arguments: [Integer, a, b, c, first, second])
 }
 
 /// The term a form stands for: `k1 * x1 + (k2 * x2 + (… + constant))`.
@@ -124,10 +116,7 @@ fn rendered(form: Linear, atoms: []Term) -> Term {
   mut result := IntegerLiteral(form.constant)
   for term in form.terms.reversed() {
     result = add(
-      left: multiply(
-        left: IntegerLiteral(term.coefficient),
-        right: atoms[term.atom],
-      ),
+      left:  multiply(left: IntegerLiteral(term.coefficient), right: atoms[term.atom]),
       right: result,
     )
   }
@@ -156,24 +145,18 @@ fn merged(tools: Tools, atoms: []Term, left, right: Linear) -> (Linear, Term) {
     || right.terms.len() > 0 && right.terms[0].atom < left.terms[0].atom
   if take_right {
     first := right.terms[0]
-    head := multiply(
-      left: IntegerLiteral(first.coefficient),
-      right: atoms[first.atom],
-    )
+    head := multiply(left: IntegerLiteral(first.coefficient), right: atoms[first.atom])
     tail := rendered(form: rest_of(right), atoms)
     (inner, inner_proof) := merged(tools, atoms, left, right: rest_of(right))
     inner_term := rendered(form: inner, atoms)
     proof := joined(
       tools,
-      a: add(left: left_term, right: right_term),
-      b: add(left: head, right: add(left: left_term, right: tail)),
-      c: add(left: head, right: inner_term),
-      first: apply(
-        function: tools.add_left_commute,
-        arguments: [left_term, head, tail],
-      ),
+      a:      add(left: left_term, right: right_term),
+      b:      add(left: head, right: add(left: left_term, right: tail)),
+      c:      add(left: head, right: inner_term),
+      first:  apply(function: tools.add_left_commute, arguments: [left_term, head, tail]),
       second: apply(
-        function: tools.add_congruent,
+        function:  tools.add_congruent,
         arguments: [
           head,
           head,
@@ -187,10 +170,7 @@ fn merged(tools: Tools, atoms: []Term, left, right: Linear) -> (Linear, Term) {
     return (with_first(term: first, form: inner), proof)
   }
   first := left.terms[0]
-  head := multiply(
-    left: IntegerLiteral(first.coefficient),
-    right: atoms[first.atom],
-  )
+  head := multiply(left: IntegerLiteral(first.coefficient), right: atoms[first.atom])
   tail := rendered(form: rest_of(left), atoms)
   take_left := right.terms.len() == 0 || first.atom < right.terms[0].atom
   if take_left {
@@ -198,15 +178,12 @@ fn merged(tools: Tools, atoms: []Term, left, right: Linear) -> (Linear, Term) {
     inner_term := rendered(form: inner, atoms)
     proof := joined(
       tools,
-      a: add(left: left_term, right: right_term),
-      b: add(left: head, right: add(left: tail, right: right_term)),
-      c: add(left: head, right: inner_term),
-      first: apply(
-        function: Axiom(AddAssociative),
-        arguments: [head, tail, right_term],
-      ),
+      a:      add(left: left_term, right: right_term),
+      b:      add(left: head, right: add(left: tail, right: right_term)),
+      c:      add(left: head, right: inner_term),
+      first:  apply(function: Axiom(AddAssociative), arguments: [head, tail, right_term]),
       second: apply(
-        function: tools.add_congruent,
+        function:  tools.add_congruent,
         arguments: [
           head,
           head,
@@ -222,22 +199,17 @@ fn merged(tools: Tools, atoms: []Term, left, right: Linear) -> (Linear, Term) {
   other := right.terms[0]
   atom := atoms[first.atom]
   other_tail := rendered(form: rest_of(right), atoms)
-  (inner, inner_proof) := merged(
-    tools,
-    atoms,
-    left: rest_of(left),
-    right: rest_of(right),
-  )
+  (inner, inner_proof) := merged(tools, atoms, left: rest_of(left), right: rest_of(right))
   inner_term := rendered(form: inner, atoms)
   coefficient := first.coefficient + other.coefficient
   both := multiply(left: IntegerLiteral(coefficient), right: atom)
   proof := joined(
     tools,
-    a: add(left: left_term, right: right_term),
-    b: add(left: both, right: add(left: tail, right: other_tail)),
-    c: add(left: both, right: inner_term),
-    first: apply(
-      function: tools.add_same,
+    a:      add(left: left_term, right: right_term),
+    b:      add(left: both, right: add(left: tail, right: other_tail)),
+    c:      add(left: both, right: inner_term),
+    first:  apply(
+      function:  tools.add_same,
       arguments: [
         IntegerLiteral(first.coefficient),
         IntegerLiteral(other.coefficient),
@@ -247,7 +219,7 @@ fn merged(tools: Tools, atoms: []Term, left, right: Linear) -> (Linear, Term) {
       ],
     ),
     second: apply(
-      function: tools.add_congruent,
+      function:  tools.add_congruent,
       arguments: [
         both,
         both,
@@ -259,34 +231,23 @@ fn merged(tools: Tools, atoms: []Term, left, right: Linear) -> (Linear, Term) {
     ),
   )
   if coefficient != 0 {
-    return (
-      with_first(
-        term: LinearTerm { atom: first.atom, coefficient },
-        form: inner,
-      ),
-      proof,
-    )
+    return (with_first(term: LinearTerm { atom: first.atom, coefficient }, form: inner), proof)
   }
   (
     inner,
     joined(
       tools,
-      a: add(left: left_term, right: right_term),
-      b: add(left: both, right: inner_term),
-      c: inner_term,
-      first: proof,
+      a:      add(left: left_term, right: right_term),
+      b:      add(left: both, right: inner_term),
+      c:      inner_term,
+      first:  proof,
       second: apply(function: tools.drop_zero, arguments: [atom, inner_term]),
     ),
   )
 }
 
 /// A form times `factor`, and the proof that `factor` times its term equals the product's term.
-fn scaled(
-  tools: Tools,
-  atoms: []Term,
-  factor: Int,
-  form: Linear,
-) -> (Linear, Term) {
+fn scaled(tools: Tools, atoms: []Term, factor: Int, form: Linear) -> (Linear, Term) {
   term := rendered(form, atoms)
   if factor == 0 {
     return (
@@ -305,29 +266,18 @@ fn scaled(
   tail := rendered(form: rest_of(form), atoms)
   (inner, inner_proof) := scaled(tools, atoms, factor, form: rest_of(form))
   inner_term := rendered(form: inner, atoms)
-  head := multiply(
-    left: IntegerLiteral(factor * first.coefficient),
-    right: atom,
-  )
+  head := multiply(left: IntegerLiteral(factor * first.coefficient), right: atom)
   proof := joined(
     tools,
-    a: multiply(left: IntegerLiteral(factor), right: term),
-    b: add(
-      left: head,
-      right: multiply(left: IntegerLiteral(factor), right: tail),
-    ),
-    c: add(left: head, right: inner_term),
-    first: apply(
-      function: tools.scale_step,
-      arguments: [
-        IntegerLiteral(factor),
-        IntegerLiteral(first.coefficient),
-        atom,
-        tail,
-      ],
+    a:      multiply(left: IntegerLiteral(factor), right: term),
+    b:      add(left: head, right: multiply(left: IntegerLiteral(factor), right: tail)),
+    c:      add(left: head, right: inner_term),
+    first:  apply(
+      function:  tools.scale_step,
+      arguments: [IntegerLiteral(factor), IntegerLiteral(first.coefficient), atom, tail],
     ),
     second: apply(
-      function: tools.add_congruent,
+      function:  tools.add_congruent,
       arguments: [
         head,
         head,
@@ -340,10 +290,7 @@ fn scaled(
   )
   (
     with_first(
-      term: LinearTerm {
-        atom: first.atom,
-        coefficient: factor * first.coefficient,
-      },
+      term: LinearTerm { atom: first.atom, coefficient: factor * first.coefficient },
       form: inner,
     ),
     proof,
@@ -363,10 +310,7 @@ fn atom_form(tools: Tools, term: Term, mut atoms: []Term) -> (Linear, Term) {
     atoms.len() - 1
   }
   (
-    Linear {
-      terms: [LinearTerm { atom: position, coefficient: 1 }],
-      constant: 0,
-    },
+    Linear { terms: [LinearTerm { atom: position, coefficient: 1 }], constant: 0 },
     apply(function: tools.as_term, arguments: [term]),
   )
 }
@@ -375,10 +319,7 @@ fn atom_form(tools: Tools, term: Term, mut atoms: []Term) -> (Linear, Term) {
 fn normalized(tools: Tools, term: Term, mut atoms: []Term) -> (Linear, Term) {
   (head, arguments) := spine(term)
   match head {
-    IntegerLiteral(value) => (
-      Linear { terms: [], constant: value },
-      same(term),
-    ),
+    IntegerLiteral(value) => (Linear { terms: [], constant: value }, same(term)),
     IntegerAdd => {
       if arguments.len() != 2 {
         return atom_form(tools, term, mut atoms)
@@ -392,19 +333,12 @@ fn normalized(tools: Tools, term: Term, mut atoms: []Term) -> (Linear, Term) {
         sum,
         joined(
           tools,
-          a: term,
-          b: add(left: left_term, right: right_term),
-          c: rendered(form: sum, atoms),
-          first: apply(
-            function: tools.add_congruent,
-            arguments: [
-              arguments[0],
-              left_term,
-              arguments[1],
-              right_term,
-              left_proof,
-              right_proof,
-            ],
+          a:      term,
+          b:      add(left: left_term, right: right_term),
+          c:      rendered(form: sum, atoms),
+          first:  apply(
+            function:  tools.add_congruent,
+            arguments: [arguments[0], left_term, arguments[1], right_term, left_proof, right_proof],
           ),
           second: sum_proof,
         ),
@@ -419,21 +353,16 @@ fn normalized(tools: Tools, term: Term, mut atoms: []Term) -> (Linear, Term) {
       left_term := rendered(form: left, atoms)
       right_term := rendered(form: right, atoms)
       if left.terms.len() == 0 {
-        (product, product_proof) := scaled(
-          tools,
-          atoms,
-          factor: left.constant,
-          form: right,
-        )
+        (product, product_proof) := scaled(tools, atoms, factor: left.constant, form: right)
         return (
           product,
           joined(
             tools,
-            a: term,
-            b: multiply(left: left_term, right: right_term),
-            c: rendered(form: product, atoms),
-            first: apply(
-              function: tools.multiply_congruent,
+            a:      term,
+            b:      multiply(left: left_term, right: right_term),
+            c:      rendered(form: product, atoms),
+            first:  apply(
+              function:  tools.multiply_congruent,
               arguments: [
                 arguments[0],
                 left_term,
@@ -448,31 +377,26 @@ fn normalized(tools: Tools, term: Term, mut atoms: []Term) -> (Linear, Term) {
         )
       }
       if right.terms.len() == 0 {
-        (product, product_proof) := scaled(
-          tools,
-          atoms,
-          factor: right.constant,
-          form: left,
-        )
+        (product, product_proof) := scaled(tools, atoms, factor: right.constant, form: left)
         swapped := multiply(left: arguments[1], right: arguments[0])
         return (
           product,
           joined(
             tools,
-            a: term,
-            b: swapped,
-            c: rendered(form: product, atoms),
-            first: apply(
-              function: Axiom(MultiplyCommutative),
+            a:      term,
+            b:      swapped,
+            c:      rendered(form: product, atoms),
+            first:  apply(
+              function:  Axiom(MultiplyCommutative),
               arguments: [arguments[0], arguments[1]],
             ),
             second: joined(
               tools,
-              a: swapped,
-              b: multiply(left: right_term, right: left_term),
-              c: rendered(form: product, atoms),
-              first: apply(
-                function: tools.multiply_congruent,
+              a:      swapped,
+              b:      multiply(left: right_term, right: left_term),
+              c:      rendered(form: product, atoms),
+              first:  apply(
+                function:  tools.multiply_congruent,
                 arguments: [
                   arguments[1],
                   right_term,
@@ -492,19 +416,12 @@ fn normalized(tools: Tools, term: Term, mut atoms: []Term) -> (Linear, Term) {
         product,
         joined(
           tools,
-          a: term,
-          b: multiply(left: left_term, right: right_term),
-          c: rendered(form: product, atoms),
-          first: apply(
-            function: tools.multiply_congruent,
-            arguments: [
-              arguments[0],
-              left_term,
-              arguments[1],
-              right_term,
-              left_proof,
-              right_proof,
-            ],
+          a:      term,
+          b:      multiply(left: left_term, right: right_term),
+          c:      rendered(form: product, atoms),
+          first:  apply(
+            function:  tools.multiply_congruent,
+            arguments: [arguments[0], left_term, arguments[1], right_term, left_proof, right_proof],
           ),
           second: product_proof,
         ),
@@ -523,22 +440,22 @@ fn flipped(tools: Tools, a, b, first: Term) -> Term {
 fn multiply_left_commute(tools: Tools, a, b, c: Term) -> Term {
   joined(
     tools,
-    a: multiply(left: a, right: multiply(left: b, right: c)),
-    b: multiply(left: multiply(left: a, right: b), right: c),
-    c: multiply(left: b, right: multiply(left: a, right: c)),
-    first: flipped(
+    a:      multiply(left: a, right: multiply(left: b, right: c)),
+    b:      multiply(left: multiply(left: a, right: b), right: c),
+    c:      multiply(left: b, right: multiply(left: a, right: c)),
+    first:  flipped(
       tools,
-      a: multiply(left: multiply(left: a, right: b), right: c),
-      b: multiply(left: a, right: multiply(left: b, right: c)),
+      a:     multiply(left: multiply(left: a, right: b), right: c),
+      b:     multiply(left: a, right: multiply(left: b, right: c)),
       first: apply(function: Axiom(MultiplyAssociative), arguments: [a, b, c]),
     ),
     second: joined(
       tools,
-      a: multiply(left: multiply(left: a, right: b), right: c),
-      b: multiply(left: multiply(left: b, right: a), right: c),
-      c: multiply(left: b, right: multiply(left: a, right: c)),
-      first: apply(
-        function: tools.multiply_congruent,
+      a:      multiply(left: multiply(left: a, right: b), right: c),
+      b:      multiply(left: multiply(left: b, right: a), right: c),
+      c:      multiply(left: b, right: multiply(left: a, right: c)),
+      first:  apply(
+        function:  tools.multiply_congruent,
         arguments: [
           multiply(left: a, right: b),
           multiply(left: b, right: a),
@@ -581,46 +498,29 @@ fn factor_place(factor: Term, mut atoms: []Term) -> usize {
 }
 
 /// The product of two monomials as one monomial, its factors by rising place, nested to the right, and the proof that `left * right` equals it.
-fn monomial_product(
-  tools: Tools,
-  mut atoms: []Term,
-  left, right: Term,
-) -> (Term, Term)
+fn monomial_product(tools: Tools, mut atoms: []Term, left, right: Term) -> (Term, Term)
   decreases left, right {
   product := multiply(left, right)
   match split_monomial(left) {
     Some((first, rest)) => {
-      (inner, inner_proof) := monomial_product(
-        tools,
-        mut atoms,
-        left: rest,
-        right,
-      )
-      (whole, whole_proof) := monomial_product(
-        tools,
-        mut atoms,
-        left: first,
-        right: inner,
-      )
+      (inner, inner_proof) := monomial_product(tools, mut atoms, left: rest, right)
+      (whole, whole_proof) := monomial_product(tools, mut atoms, left: first, right: inner)
       moved := multiply(left: first, right: multiply(left: rest, right))
       (
         whole,
         joined(
           tools,
-          a: product,
-          b: moved,
-          c: whole,
-          first: apply(
-            function: Axiom(MultiplyAssociative),
-            arguments: [first, rest, right],
-          ),
+          a:      product,
+          b:      moved,
+          c:      whole,
+          first:  apply(function: Axiom(MultiplyAssociative), arguments: [first, rest, right]),
           second: joined(
             tools,
-            a: moved,
-            b: multiply(left: first, right: inner),
-            c: whole,
-            first: apply(
-              function: tools.multiply_congruent,
+            a:      moved,
+            b:      multiply(left: first, right: inner),
+            c:      whole,
+            first:  apply(
+              function:  tools.multiply_congruent,
               arguments: [
                 first,
                 first,
@@ -643,36 +543,25 @@ fn monomial_product(
             return (product, same(product))
           }
           swapped := multiply(left: right, right: left)
-          (
-            swapped,
-            apply(
-              function: Axiom(MultiplyCommutative),
-              arguments: [left, right],
-            ),
-          )
+          (swapped, apply(function: Axiom(MultiplyCommutative), arguments: [left, right]))
         },
         Some((first, rest)) => {
           if place <= factor_place(factor: first, mut atoms) {
             return (product, same(product))
           }
-          (inner, inner_proof) := monomial_product(
-            tools,
-            mut atoms,
-            left,
-            right: rest,
-          )
+          (inner, inner_proof) := monomial_product(tools, mut atoms, left, right: rest)
           whole := multiply(left: first, right: inner)
           moved := multiply(left: first, right: multiply(left, right: rest))
           (
             whole,
             joined(
               tools,
-              a: product,
-              b: moved,
-              c: whole,
-              first: multiply_left_commute(tools, a: left, b: first, c: rest),
+              a:      product,
+              b:      moved,
+              c:      whole,
+              first:  multiply_left_commute(tools, a: left, b: first, c: rest),
               second: apply(
-                function: tools.multiply_congruent,
+                function:  tools.multiply_congruent,
                 arguments: [
                   first,
                   first,
@@ -691,50 +580,30 @@ fn monomial_product(
 }
 
 /// An atom times a form, and the proof that the atom times the form's term equals the product's term.
-fn atom_times_form(
-  tools: Tools,
-  mut atoms: []Term,
-  atom: Term,
-  form: Linear,
-) -> (Linear, Term) {
+fn atom_times_form(tools: Tools, mut atoms: []Term, atom: Term, form: Linear) -> (Linear, Term) {
   form_term := rendered(form, atoms)
   product := multiply(left: atom, right: form_term)
   (alone, alone_proof) := atom_form(tools, term: atom, mut atoms)
   alone_term := rendered(form: alone, atoms)
   if form.terms.len() == 0 {
     constant := IntegerLiteral(form.constant)
-    (scaled_, scaled_proof) := scaled(
-      tools,
-      atoms,
-      factor: form.constant,
-      form: alone,
-    )
+    (scaled_, scaled_proof) := scaled(tools, atoms, factor: form.constant, form: alone)
     return (
       scaled_,
       joined(
         tools,
-        a: product,
-        b: multiply(left: constant, right: atom),
-        c: rendered(form: scaled_, atoms),
-        first: apply(
-          function: Axiom(MultiplyCommutative),
-          arguments: [atom, constant],
-        ),
+        a:      product,
+        b:      multiply(left: constant, right: atom),
+        c:      rendered(form: scaled_, atoms),
+        first:  apply(function: Axiom(MultiplyCommutative), arguments: [atom, constant]),
         second: joined(
           tools,
-          a: multiply(left: constant, right: atom),
-          b: multiply(left: constant, right: alone_term),
-          c: rendered(form: scaled_, atoms),
-          first: apply(
-            function: tools.multiply_congruent,
-            arguments: [
-              constant,
-              constant,
-              atom,
-              alone_term,
-              same(constant),
-              alone_proof,
-            ],
+          a:      multiply(left: constant, right: atom),
+          b:      multiply(left: constant, right: alone_term),
+          c:      rendered(form: scaled_, atoms),
+          first:  apply(
+            function:  tools.multiply_congruent,
+            arguments: [constant, constant, atom, alone_term, same(constant), alone_proof],
           ),
           second: scaled_proof,
         ),
@@ -746,44 +615,29 @@ fn atom_times_form(
   other := atoms[first.atom]
   head := multiply(left: factor, right: other)
   tail := rendered(form: rest_of(form), atoms)
-  (monomial, monomial_proof) := monomial_product(
-    tools,
-    mut atoms,
-    left: atom,
-    right: other,
-  )
+  (monomial, monomial_proof) := monomial_product(tools, mut atoms, left: atom, right: other)
   (single, single_proof) := atom_form(tools, term: monomial, mut atoms)
   single_term := rendered(form: single, atoms)
-  (head_form, head_proof) := scaled(
-    tools,
-    atoms,
-    factor: first.coefficient,
-    form: single,
-  )
+  (head_form, head_proof) := scaled(tools, atoms, factor: first.coefficient, form: single)
   head_term := rendered(form: head_form, atoms)
-  (rest, rest_proof) := atom_times_form(
-    tools,
-    mut atoms,
-    atom,
-    form: rest_of(form),
-  )
+  (rest, rest_proof) := atom_times_form(tools, mut atoms, atom, form: rest_of(form))
   rest_term := rendered(form: rest, atoms)
   (sum, sum_proof) := merged(tools, atoms, left: head_form, right: rest)
   head_product := multiply(left: atom, right: head)
   moved := multiply(left: factor, right: multiply(left: atom, right: other))
   head_chain := joined(
     tools,
-    a: head_product,
-    b: moved,
-    c: head_term,
-    first: multiply_left_commute(tools, a: atom, b: factor, c: other),
+    a:      head_product,
+    b:      moved,
+    c:      head_term,
+    first:  multiply_left_commute(tools, a: atom, b: factor, c: other),
     second: joined(
       tools,
-      a: moved,
-      b: multiply(left: factor, right: single_term),
-      c: head_term,
-      first: apply(
-        function: tools.multiply_congruent,
+      a:      moved,
+      b:      multiply(left: factor, right: single_term),
+      c:      head_term,
+      first:  apply(
+        function:  tools.multiply_congruent,
         arguments: [
           factor,
           factor,
@@ -792,10 +646,10 @@ fn atom_times_form(
           same(factor),
           joined(
             tools,
-            a: multiply(left: atom, right: other),
-            b: monomial,
-            c: single_term,
-            first: monomial_proof,
+            a:      multiply(left: atom, right: other),
+            b:      monomial,
+            c:      single_term,
+            first:  monomial_proof,
             second: single_proof,
           ),
         ],
@@ -808,20 +662,17 @@ fn atom_times_form(
     sum,
     joined(
       tools,
-      a: product,
-      b: split,
-      c: rendered(form: sum, atoms),
-      first: apply(
-        function: Axiom(Distributive),
-        arguments: [atom, head, tail],
-      ),
+      a:      product,
+      b:      split,
+      c:      rendered(form: sum, atoms),
+      first:  apply(function: Axiom(Distributive), arguments: [atom, head, tail]),
       second: joined(
         tools,
-        a: split,
-        b: add(left: head_term, right: rest_term),
-        c: rendered(form: sum, atoms),
-        first: apply(
-          function: tools.add_congruent,
+        a:      split,
+        b:      add(left: head_term, right: rest_term),
+        c:      rendered(form: sum, atoms),
+        first:  apply(
+          function:  tools.add_congruent,
           arguments: [
             head_product,
             head_term,
@@ -838,11 +689,7 @@ fn atom_times_form(
 }
 
 /// The product of two forms, and the proof that the product of their terms equals its term: each term of `left` times `right`, added.
-fn form_product(
-  tools: Tools,
-  mut atoms: []Term,
-  left, right: Linear,
-) -> (Linear, Term) {
+fn form_product(tools: Tools, mut atoms: []Term, left, right: Linear) -> (Linear, Term) {
   left_term := rendered(form: left, atoms)
   right_term := rendered(form: right, atoms)
   product := multiply(left: left_term, right: right_term)
@@ -854,97 +701,64 @@ fn form_product(
   atom := atoms[first.atom]
   head := multiply(left: factor, right: atom)
   tail := rendered(form: rest_of(left), atoms)
-  (rest, rest_proof) := form_product(
-    tools,
-    mut atoms,
-    left: rest_of(left),
-    right,
-  )
+  (rest, rest_proof) := form_product(tools, mut atoms, left: rest_of(left), right)
   rest_term := rendered(form: rest, atoms)
-  (times_atom, times_atom_proof) := atom_times_form(
-    tools,
-    mut atoms,
-    atom,
-    form: right,
-  )
+  (times_atom, times_atom_proof) := atom_times_form(tools, mut atoms, atom, form: right)
   times_atom_term := rendered(form: times_atom, atoms)
-  (head_form, head_proof) := scaled(
-    tools,
-    atoms,
-    factor: first.coefficient,
-    form: times_atom,
-  )
+  (head_form, head_proof) := scaled(tools, atoms, factor: first.coefficient, form: times_atom)
   head_term := rendered(form: head_form, atoms)
   (sum, sum_proof) := merged(tools, atoms, left: head_form, right: rest)
   split := add(
-    left: multiply(left: head, right: right_term),
+    left:  multiply(left: head, right: right_term),
     right: multiply(left: tail, right: right_term),
   )
   regrouped := add(
-    left: multiply(
-      left: factor,
-      right: multiply(left: atom, right: right_term),
-    ),
+    left:  multiply(left: factor, right: multiply(left: atom, right: right_term)),
     right: multiply(left: tail, right: right_term),
   )
   (
     sum,
     joined(
       tools,
-      a: product,
-      b: split,
-      c: rendered(form: sum, atoms),
-      first: apply(
-        function: tools.distribute_right,
-        arguments: [head, tail, right_term],
-      ),
+      a:      product,
+      b:      split,
+      c:      rendered(form: sum, atoms),
+      first:  apply(function: tools.distribute_right, arguments: [head, tail, right_term]),
       second: joined(
         tools,
-        a: split,
-        b: regrouped,
-        c: rendered(form: sum, atoms),
-        first: apply(
-          function: tools.add_congruent,
+        a:      split,
+        b:      regrouped,
+        c:      rendered(form: sum, atoms),
+        first:  apply(
+          function:  tools.add_congruent,
           arguments: [
             multiply(left: head, right: right_term),
-            multiply(
-              left: factor,
-              right: multiply(left: atom, right: right_term),
-            ),
+            multiply(left: factor, right: multiply(left: atom, right: right_term)),
             multiply(left: tail, right: right_term),
             multiply(left: tail, right: right_term),
-            apply(
-              function: Axiom(MultiplyAssociative),
-              arguments: [factor, atom, right_term],
-            ),
+            apply(function: Axiom(MultiplyAssociative), arguments: [factor, atom, right_term]),
             same(multiply(left: tail, right: right_term)),
           ],
         ),
         second: joined(
           tools,
-          a: regrouped,
-          b: add(left: head_term, right: rest_term),
-          c: rendered(form: sum, atoms),
-          first: apply(
-            function: tools.add_congruent,
+          a:      regrouped,
+          b:      add(left: head_term, right: rest_term),
+          c:      rendered(form: sum, atoms),
+          first:  apply(
+            function:  tools.add_congruent,
             arguments: [
-              multiply(
-                left: factor,
-                right: multiply(left: atom, right: right_term),
-              ),
+              multiply(left: factor, right: multiply(left: atom, right: right_term)),
               head_term,
               multiply(left: tail, right: right_term),
               rest_term,
               joined(
                 tools,
-                a: multiply(
-                  left: factor,
-                  right: multiply(left: atom, right: right_term),
-                ),
-                b: multiply(left: factor, right: times_atom_term),
-                c: head_term,
-                first: apply(
-                  function: tools.multiply_congruent,
+                a:      multiply(left: factor, right: multiply(left: atom, right: right_term)),
+                b:      multiply(left: factor, right: times_atom_term),
+                c:      head_term,
+                first:  apply(
+                  function:  tools.multiply_congruent,
                   arguments: [
                     factor,
                     factor,
@@ -976,14 +790,11 @@ fn ring_equal(tools: Tools, left, right: Term, mut atoms: []Term) -> Term? {
   middle := rendered(form: left_, atoms)
   joined(
     tools,
-    a: left,
-    b: middle,
-    c: right,
-    first: left_proof,
-    second: apply(
-      function: tools.symmetric,
-      arguments: [Integer, right, middle, right_proof],
-    ),
+    a:      left,
+    b:      middle,
+    c:      right,
+    first:  left_proof,
+    second: apply(function: tools.symmetric, arguments: [Integer, right, middle, right_proof]),
   )
 }
 
@@ -1011,19 +822,14 @@ fn combined(
   mut combination: []Int = []
   for index in 0..first.combination.len() {
     mut combination.push(
-      first_times * first.combination[index]
-        + second_times * second.combination[index],
+      first_times * first.combination[index] + second_times * second.combination[index],
     )
   }
   Constraint { form, combination }
 }
 
 /// A combination of the constraints whose form is a negative constant, found by eliminating each atom between the constraints where it counts positively and those where it counts negatively.
-fn refutation(
-  tools: Tools,
-  atoms: []Term,
-  constraints: []Constraint,
-) -> Constraint? {
+fn refutation(tools: Tools, atoms: []Term, constraints: []Constraint) -> Constraint? {
   mut current := constraints
   for atom in 0..atoms.len() {
     mut next: []Constraint = []
@@ -1045,9 +851,9 @@ fn refutation(
           combined(
             tools,
             atoms,
-            first: upper,
-            first_times: 0 - coefficient_of(form: lower.form, atom),
-            second: lower,
+            first:        upper,
+            first_times:  0 - coefficient_of(form: lower.form, atom),
+            second:       lower,
             second_times: coefficient_of(form: upper.form, atom),
           ),
         )
@@ -1101,10 +907,7 @@ fn bounded(
   mut constraints: []Constraint = []
   for index in 0..bounds.len() {
     mut constraints.push(
-      Constraint {
-        form: forms[index],
-        combination: unit_combination(size, position: index),
-      },
+      Constraint { form: forms[index], combination: unit_combination(size, position: index) },
     )
   }
   (negated_right, _) := scaled(tools, atoms, factor: -1, form: right_)
@@ -1141,7 +944,7 @@ fn bounded(
           lower := multiply(left: IntegerLiteral(times), right: bound.left)
           upper := multiply(left: IntegerLiteral(times), right: bound.right)
           multiple := apply(
-            function: Axiom(LessEqualMultiply),
+            function:  Axiom(LessEqualMultiply),
             arguments: [
               bound.left,
               bound.right,
@@ -1151,7 +954,7 @@ fn bounded(
             ],
           )
           proof = apply(
-            function: tools.add_both,
+            function:  tools.add_both,
             arguments: [lower, upper, lower_sum, upper_sum, multiple, proof],
           )
           lower_sum = add(left: lower, right: lower_sum)
@@ -1160,36 +963,36 @@ fn bounded(
       }
       if factor > 0 {
         shift := add(
-          left: multiply(left: IntegerLiteral(factor), right: left),
+          left:  multiply(left: IntegerLiteral(factor), right: left),
           right: multiply(left: IntegerLiteral(-1), right: lower_sum),
         )
         shifted := apply(
-          function: Axiom(LessEqualAdd),
+          function:  Axiom(LessEqualAdd),
           arguments: [lower_sum, upper_sum, shift, proof],
         )
         scaled_left := multiply(left: IntegerLiteral(factor), right: left)
         scaled_right := multiply(left: IntegerLiteral(factor), right)
         match ring_equal(
           tools,
-          left: scaled_left,
+          left:  scaled_left,
           right: add(left: lower_sum, right: shift),
           mut atoms,
         ) {
           Some(left_equal) => match ring_equal(
             tools,
-            left: scaled_right,
+            left:  scaled_right,
             right: add(left: upper_sum, right: shift),
             mut atoms,
           ) {
             Some(right_equal) => apply(
-              function: Axiom(LessEqualCancel),
+              function:  Axiom(LessEqualCancel),
               arguments: [
                 left,
                 right,
                 IntegerLiteral(factor),
                 LiteralLessEqual { left: 1, right: factor },
                 apply(
-                  function: tools.rewritten,
+                  function:  tools.rewritten,
                   arguments: [
                     add(left: lower_sum, right: shift),
                     scaled_left,
@@ -1219,32 +1022,23 @@ fn bounded(
       } else {
         shift := multiply(left: IntegerLiteral(-1), right: lower_sum)
         shifted := apply(
-          function: Axiom(LessEqualAdd),
+          function:  Axiom(LessEqualAdd),
           arguments: [lower_sum, upper_sum, shift, proof],
         )
         zero := IntegerLiteral(0)
         negative := IntegerLiteral(found.form.constant)
-        match ring_equal(
-          tools,
-          left: zero,
-          right: add(left: lower_sum, right: shift),
-          mut atoms,
-        ) {
+        match ring_equal(tools, left: zero, right: add(left: lower_sum, right: shift), mut atoms) {
           Some(left_equal) => match ring_equal(
             tools,
-            left: negative,
+            left:  negative,
             right: add(left: upper_sum, right: shift),
             mut atoms,
           ) {
             Some(right_equal) => apply(
-              function: LiteralNotLessEqual {
-                left: 0,
-                right: found.form.constant,
-                level: 0,
-              },
+              function:  LiteralNotLessEqual { left: 0, right: found.form.constant, level: 0 },
               arguments: [
                 apply(
-                  function: tools.rewritten,
+                  function:  tools.rewritten,
                   arguments: [
                     add(left: lower_sum, right: shift),
                     zero,
@@ -1329,19 +1123,13 @@ fn natural_products(tools: Tools, terms: []Term, bounds: []Bound) -> []Bound {
     right_proof := natural_proof(term: factors[1], bounds, found) or continue
     zero_product := multiply(left: factors[0], right: IntegerLiteral(0))
     multiple := apply(
-      function: Axiom(LessEqualMultiply),
-      arguments: [
-        IntegerLiteral(0),
-        factors[1],
-        factors[0],
-        left_proof,
-        right_proof,
-      ],
+      function:  Axiom(LessEqualMultiply),
+      arguments: [IntegerLiteral(0), factors[1], factors[0], left_proof, right_proof],
     )
     mut found.push(
       Bound {
         proof: apply(
-          function: tools.rewritten,
+          function:  tools.rewritten,
           arguments: [
             zero_product,
             IntegerLiteral(0),
@@ -1349,12 +1137,9 @@ fn natural_products(tools: Tools, terms: []Term, bounds: []Bound) -> []Bound {
             product,
             flipped(
               tools,
-              a: zero_product,
-              b: IntegerLiteral(0),
-              first: apply(
-                function: Axiom(MultiplyZero),
-                arguments: [factors[0]],
-              ),
+              a:     zero_product,
+              b:     IntegerLiteral(0),
+              first: apply(function: Axiom(MultiplyZero), arguments: [factors[0]]),
             ),
             same(product),
             multiple,
@@ -1414,11 +1199,7 @@ fn is_literal(_term: Term) -> Bool {
 pub fn linear(library: Library, goal: Goal) -> Term ! ProofError {
   environment := library.environment
   tools := tools_of(library, goal)!
-  statement := normalize(
-    environment,
-    term: goal.statement,
-    fuel: 1000,
-  ) except error {
+  statement := normalize(environment, term: goal.statement, fuel: 1000) except error {
     return refused_goal(library, step: "arithmetic", goal, error)
   }
   size := goal.context.len()
@@ -1429,9 +1210,7 @@ pub fn linear(library: Library, goal: Goal) -> Term ! ProofError {
       environment,
       term: lift(term: goal.context[index], amount: size - index, cutoff: 0),
       fuel: 1000,
-    ) except error {
-      return refused_goal(library, step: "arithmetic", goal, error)
-    }
+    ) except error { return refused_goal(library, step: "arithmetic", goal, error) }
     proof := Variable(size - 1 - index)
     mut seen_terms.push(hypothesis)
     (head, arguments) := spine(hypothesis)
@@ -1443,10 +1222,7 @@ pub fn linear(library: Library, goal: Goal) -> Term ! ProofError {
         if sides.0 == Integer {
           mut bounds.push(
             Bound {
-              proof: apply(
-                function: tools.equal_gives,
-                arguments: [sides.1, sides.2, proof],
-              ),
+              proof: apply(function: tools.equal_gives, arguments: [sides.1, sides.2, proof]),
               left: sides.1,
               right: sides.2,
             },
@@ -1454,14 +1230,11 @@ pub fn linear(library: Library, goal: Goal) -> Term ! ProofError {
           mut bounds.push(
             Bound {
               proof: apply(
-                function: tools.equal_gives,
+                function:  tools.equal_gives,
                 arguments: [
                   sides.2,
                   sides.1,
-                  apply(
-                    function: tools.symmetric,
-                    arguments: [Integer, sides.1, sides.2, proof],
-                  ),
+                  apply(function: tools.symmetric, arguments: [Integer, sides.1, sides.2, proof]),
                 ],
               ),
               left: sides.2,
@@ -1478,49 +1251,20 @@ pub fn linear(library: Library, goal: Goal) -> Term ! ProofError {
   mut atoms: []Term = []
   (head, arguments) := spine(statement)
   if head == LessEqual && arguments.len() == 2 {
-    return bounded(
-      library,
-      goal,
-      tools,
-      bounds,
-      left: arguments[0],
-      right: arguments[1],
-      mut atoms,
-    )
+    return bounded(library, goal, tools, bounds, left: arguments[0], right: arguments[1], mut atoms)
   }
   match equality_sides(statement) {
     Some(sides) => {
       if sides.0 != Integer {
-        return failed(
-          library,
-          step: "arithmetic",
-          goal,
-          reason: "the goal is not about integers",
-        )
+        return failed(library, step: "arithmetic", goal, reason: "the goal is not about integers")
       }
       match ring_equal(tools, left: sides.1, right: sides.2, mut atoms) {
         Some(proof) => proof,
         None => {
-          below := bounded(
-            library,
-            goal,
-            tools,
-            bounds,
-            left: sides.1,
-            right: sides.2,
-            mut atoms,
-          )!
-          above := bounded(
-            library,
-            goal,
-            tools,
-            bounds,
-            left: sides.2,
-            right: sides.1,
-            mut atoms,
-          )!
+          below := bounded(library, goal, tools, bounds, left: sides.1, right: sides.2, mut atoms)!
+          above := bounded(library, goal, tools, bounds, left: sides.2, right: sides.1, mut atoms)!
           apply(
-            function: Axiom(LessEqualAntisymmetric),
+            function:  Axiom(LessEqualAntisymmetric),
             arguments: [sides.1, sides.2, below, above],
           )
         },

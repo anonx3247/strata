@@ -1,13 +1,7 @@
 //! The backend's passes in the order they run, from one place: each takes a program at one stage and gives it at the next (`mir_stages`), and changes no result (`mir_model`).
 
 use backend.mir.Program
-use backend.mir.stages.{
-  Stage,
-  TranslatedStage,
-  CountedStage,
-  TranslatedProgram,
-  at_stage,
-}
+use backend.mir.stages.{Stage, TranslatedStage, CountedStage, TranslatedProgram, at_stage}
 use backend.mir.model.{World, Ignored, run, agree}
 use backend.mir.count.counted_program
 use backend.mir.parts.spread_aggregate_counts
@@ -93,12 +87,7 @@ law pass_keeps_results(
 )
   requires pass_names().contains(pass)
   holds agree(
-    first: run(
-      program: program_after(translated, pass),
-      world,
-      counts: Ignored,
-      steps,
-    ),
+    first:  run(program: program_after(translated, pass), world, counts: Ignored, steps),
     second: run(program: translated, world, counts: Ignored, steps),
   )
   by ?proof_of_pass_keeps_results
@@ -106,8 +95,5 @@ law pass_keeps_results(
 /// Each pass gives the stage it says.
 law pass_reaches_stage(translated: TranslatedProgram, pass: String)
   requires pass_names().contains(pass)
-  holds at_stage(
-    program: program_after(translated, pass),
-    stage: stage_after(pass),
-  )
+  holds at_stage(program: program_after(translated, pass), stage: stage_after(pass))
   by ?proof_of_pass_reaches_stage

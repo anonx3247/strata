@@ -98,10 +98,8 @@ pub fn clipped(number: Int, bounds: Bounds) -> Int {
 /// A clipped number lies in bounds that hold a number. It replaces a test of `clipped` on sample bounds.
 law clipped_is_within(number, low, high: Int)
   requires low <= high
-  holds low
-    <= clipped(number, bounds: Bounds { low: low, high: high, apart: [] })
-    && clipped(number, bounds: Bounds { low: low, high: high, apart: [] })
-      <= high
+  holds low <= clipped(number, bounds: Bounds { low: low, high: high, apart: [] })
+    && clipped(number, bounds: Bounds { low: low, high: high, apart: [] }) <= high
 
 /// An integer in the bounds: an end or zero three times in ten, a far one once in ten, else one near an end.
 fn whole(mut state: State, bounds: Bounds) -> Int {
@@ -228,31 +226,19 @@ fn machine_range(_name: String) -> Bounds? {
 }
 
 /// A value of a type, or why none is made.
-fn made(
-  context: Context,
-  type_: Expression,
-  place: Place,
-  mut state: State,
-) -> Made ! String {
+fn made(context: Context, type_: Expression, place: Place, mut state: State) -> Made ! String {
   if place.depth > 8 {
     return "a type nested too deep"
   }
   deeper := place.depth + 1
   match type_.form {
     SumType { members } => {
-      pick := match usize(
-        below(mut state, bound: members.len().max(1).to_int()),
-      ) {
+      pick := match usize(below(mut state, bound: members.len().max(1).to_int())) {
         Ok(pick) => pick,
         Err(_) => 0,
       }
       chosen := members.get(pick) or { return "a sum with no member" }
-      made(
-        context,
-        type_: chosen,
-        place: Place { ...place, depth: deeper },
-        mut state,
-      )
+      made(context, type_: chosen, place: Place { ...place, depth: deeper }, mut state)
     },
     Refinement { base, predicate } => {
       inner := made(
@@ -261,20 +247,14 @@ fn made(
         place: Place {
           ...place,
           bounds: both(
-            first: place.bounds,
-            second: bounds_of(
-              name: key -> context.names.get(key) or "",
-              predicate,
-            ),
+            first:  place.bounds,
+            second: bounds_of(name: key -> context.names.get(key) or "", predicate),
           ),
           depth: deeper,
         },
         mut state,
       )!
-      guard := match with_it(
-        node: ExpressionNode(predicate),
-        value: inner.value,
-      ) {
+      guard := match with_it(node: ExpressionNode(predicate), value: inner.value) {
         ExpressionNode(expression) => expression,
         _ => predicate,
       }
@@ -283,22 +263,11 @@ fn made(
     TupleType { elements } => {
       match elements.get(0) {
         Some(only) => if elements.len() == 1 {
-          return made(
-            context,
-            type_: only,
-            place: Place { ...place, depth: deeper },
-            mut state,
-          )
+          return made(context, type_: only, place: Place { ...place, depth: deeper }, mut state)
         },
         None => (),
       }
-      parts := made_each(
-        context,
-        types: elements,
-        home: place.home,
-        depth: deeper,
-        mut state,
-      )!
+      parts := made_each(context, types: elements, home: place.home, depth: deeper, mut state)!
       Made {
         value: Expression { type_: type_, form: Tuple { elements: parts.0 } },
         guards: parts.1,
@@ -323,10 +292,7 @@ fn made(
           type_: type_,
           form: Construct {
             named,
-            value: Expression {
-              type_: type_,
-              form: RecordLiteral { base: None, fields: values },
-            },
+            value: Expression { type_: type_, form: RecordLiteral { base: None, fields: values } },
           },
         },
         guards,
@@ -342,13 +308,7 @@ fn made(
           mut state,
         ),
         TupleType { elements } => {
-          parts := made_each(
-            context,
-            types: elements,
-            home: place.home,
-            depth: deeper,
-            mut state,
-          )!
+          parts := made_each(context, types: elements, home: place.home, depth: deeper, mut state)!
           value := match parts.0.get(0) {
             Some(only) => if parts.0.len() == 1 {
               only
@@ -358,10 +318,7 @@ fn made(
             None => Expression { type_: inner, form: Tuple { elements: [] } },
           }
           Made {
-            value: Expression {
-              type_: type_,
-              form: Construct { named: key, value },
-            },
+            value: Expression { type_: type_, form: Construct { named: key, value } },
             guards: parts.1,
           }
         },
@@ -373,10 +330,7 @@ fn made(
             mut state,
           )!
           Made {
-            value: Expression {
-              type_: type_,
-              form: Construct { named: key, value: part.value },
-            },
+            value: Expression { type_: type_, form: Construct { named: key, value: part.value } },
             guards: part.guards,
           }
         },
@@ -388,9 +342,7 @@ fn made(
     },
     Global { key } => named_value(context, key, type_, place, mut state),
     TypeApplication { generic, arguments } => {
-      key := global_key(generic) or {
-        return "no generator for a type of this form"
-      }
+      key := global_key(generic) or { return "no generator for a type of this form" }
       if spelled_integer(context, type_) is Some(_) {
         return named_value(context, key, type_, place, mut state)
       }
@@ -408,11 +360,7 @@ fn head_of(definition: Definition) -> Head ! String {
     } else {
       Head { parameters, result, contracts }
     },
-    Extern { parameters, result, contracts, .. } => Head {
-      parameters,
-      result,
-      contracts,
-    },
+    Extern { parameters, result, contracts, .. } => Head { parameters, result, contracts },
     _ => return "it is no function",
   }
   for parameter in head.parameters {
@@ -469,10 +417,7 @@ pub fn driver(
   name := module.module.names.get(definition.id) or { return "it has no name" }
   head := head_of(definition)!
   context := context_of(program)
-  site := definition_scope(
-    site: module_scope(module, program, settings),
-    definition,
-  )
+  site := definition_scope(site: module_scope(module, program, settings), definition)
   mut names: []String = []
   for parameter in head.parameters {
     mut names.push(match parameter.id {
@@ -484,26 +429,12 @@ pub fn driver(
   key := definition.id
   mut code := ""
   callee := if foreign {
-    code = kept_text(
-      module,
-      program,
-      settings,
-      key,
-      head,
-      name: prefix + "_kept",
-    )
-      + "\n\n"
+    code = kept_text(module, program, settings, key, head, name: prefix + "_kept") + "\n\n"
     prefix + "_kept"
   } else {
     name
   }
-  meets := match meets_text(
-    module,
-    program,
-    settings,
-    head,
-    name: prefix + "_meets",
-  ) {
+  meets := match meets_text(module, program, settings, head, name: prefix + "_meets") {
     Some(text) => {
       code = code + text + "\n\n"
       prefix + "_meets"
@@ -564,13 +495,11 @@ pub fn driver(
 fn kept_apart(number: Int, bounds: Bounds) -> Int {
   for step in 0..bounds.apart.len().to_int() + 1 {
     above := number + step
-    if !bounds.apart.contains(above)
-      && clipped(number: above, bounds) == above {
+    if !bounds.apart.contains(above) && clipped(number: above, bounds) == above {
       return above
     }
     below_ := number - step
-    if !bounds.apart.contains(below_)
-      && clipped(number: below_, bounds) == below_ {
+    if !bounds.apart.contains(below_) && clipped(number: below_, bounds) == below_ {
       return below_
     }
   }
@@ -582,10 +511,10 @@ type Callee = { function: Id, parameter: Id, written_as: Id? }
 
 /// What generated literals are built from: core's members and functions, the negation of each integer type, every name, and each type definition by its key.
 type Context = {
-  table: Modules,
-  names: Dict[Id, String],
-  types: Dict[Id, Definition],
-  members: Dict[String, Id],
+  table:     Modules,
+  names:     Dict[Id, String],
+  types:     Dict[Id, Definition],
+  members:   Dict[String, Id],
   functions: Dict[String, Callee],
   negations: Dict[Id, Callee],
 }
@@ -608,10 +537,7 @@ fn context_of(program: []Package) -> Context {
             mut types.insert(key, value: definition)
             if package.name == "core" {
               for id in member_ids(value) {
-                mut members.insert(
-                  key: member.module.names.get(id) or "",
-                  value: id,
-                )
+                mut members.insert(key: member.module.names.get(id) or "", value: id)
               }
             }
           },
@@ -620,20 +546,15 @@ fn context_of(program: []Package) -> Context {
             match parameters.get(0) {
               Some(first) => match first.id {
                 Some(id) => mut functions.insert(
-                  key: name,
-                  value: Callee {
-                    function: key,
-                    parameter: id,
-                    written_as: None,
-                  },
+                  key:   name,
+                  value: Callee { function: key, parameter: id, written_as: None },
                 ),
                 None => (),
               },
               None => (),
             }
           },
-          Contract { methods, .. } => if package.name == "core"
-            && name == "Neg" {
+          Contract { methods, .. } => if package.name == "core" && name == "Neg" {
             for method in methods {
               if member.module.names.get(method.id) == Some("neg") {
                 negate = Some(method.id)
@@ -665,12 +586,8 @@ fn context_of(program: []Package) -> Context {
                     Function { parameters, .. } => match parameters.get(0) {
                       Some(first) => match first.id {
                         Some(id) => mut negations.insert(
-                          key: numeric,
-                          value: Callee {
-                            function: method.id,
-                            parameter: id,
-                            written_as: negate,
-                          },
+                          key:   numeric,
+                          value: Callee { function: method.id, parameter: id, written_as: negate },
                         ),
                         None => (),
                       },
@@ -688,14 +605,7 @@ fn context_of(program: []Package) -> Context {
       }
     }
   }
-  Context {
-    table: modules_of(program),
-    names,
-    types,
-    members,
-    functions,
-    negations,
-  }
+  Context { table: modules_of(program), names, types, members, functions, negations }
 }
 
 /// The ids of a sum type's members.
@@ -734,20 +644,11 @@ fn global_key(_written: Expression) -> Id? {
 
 /// Open bounds at a depth, for a part of a value.
 fn part_place(home: ModulePath, depth: Int) -> Place {
-  Place {
-    named: None,
-    home,
-    bounds: Bounds { low: None, high: None, apart: [] },
-    depth,
-  }
+  Place { named: None, home, bounds: Bounds { low: None, high: None, apart: [] }, depth }
 }
 
 /// The literal of an integer of a type: a negative one is `Neg.neg` of its size.
-fn integer(
-  context: Context,
-  number: Int,
-  type_: Expression,
-) -> Expression ! String {
+fn integer(context: Context, number: Int, type_: Expression) -> Expression ! String {
   if number >= 0 {
     return Expression { type_: type_, form: Integer { value: Small(number) } }
   }
@@ -757,17 +658,11 @@ fn integer(
   Expression {
     type_: type_,
     form: Call {
-      target: Static {
-        definition: negation.function,
-        written_as: negation.written_as,
-      },
+      target: Static { definition: negation.function, written_as: negation.written_as },
       arguments: [
         Argument {
           parameter: negation.parameter,
-          value: Expression {
-            type_: type_,
-            form: Integer { value: Small(0 - number) },
-          },
+          value: Expression { type_: type_, form: Integer { value: Small(0 - number) } },
         },
       ],
     },
@@ -783,20 +678,13 @@ fn member_value(
 ) -> Expression ! String {
   key := context.members.get(name) or { return f"core has no `{name}`" }
   match value {
-    Some(inner) => Expression {
-      type_: type_,
-      form: Construct { named: key, value: inner },
-    },
+    Some(inner) => Expression { type_: type_, form: Construct { named: key, value: inner } },
     None => Expression { type_: type_, form: Global { key } },
   }
 }
 
 /// A call of core's `set` or `dict` on a list.
-fn collection(
-  context: Context,
-  name: String,
-  list, type_: Expression,
-) -> Expression ! String {
+fn collection(context: Context, name: String, list, type_: Expression) -> Expression ! String {
   callee := context.functions.get(name) or { return f"core has no `{name}`" }
   Expression {
     type_: type_,
@@ -823,10 +711,7 @@ fn named_value(
   }
   match machine_range(name) {
     Some(range) => {
-      number := whole(
-        mut state,
-        bounds: both(first: place.bounds, second: range),
-      )
+      number := whole(mut state, bounds: both(first: place.bounds, second: range))
       return Made { value: integer(context, number, type_)!, guards: [] }
     },
     None => (),
@@ -837,10 +722,7 @@ fn named_value(
     } else {
       "True"
     }
-    return Made {
-      value: member_value(context, name: truth, value: None, type_)!,
-      guards: [],
-    }
+    return Made { value: member_value(context, name: truth, value: None, type_)!, guards: [] }
   }
   if name == "String" {
     return Made {
@@ -848,9 +730,7 @@ fn named_value(
       guards: [],
     }
   }
-  definition := context.types.get(key) or {
-    return f"no generator for `{name}`"
-  }
+  definition := context.types.get(key) or { return f"no generator for `{name}`" }
   match definition.form {
     TypeDefinition { distinct_, type_parameters, value } => if distinct_
       || type_parameters.len() > 0 {
@@ -894,27 +774,16 @@ fn applied(
     mut guards: []Expression = []
     mut at := 0
     while at < count {
-      parts := made_each(
-        context,
-        types: arguments,
-        home: place.home,
-        depth: deeper,
-        mut state,
-      )!
+      parts := made_each(context, types: arguments, home: place.home, depth: deeper, mut state)!
       if name == "Dict" {
-        mut values.push(
-          Expression { type_: type_, form: Tuple { elements: parts.0 } },
-        )
+        mut values.push(Expression { type_: type_, form: Tuple { elements: parts.0 } })
       } else {
         values += parts.0
       }
       guards += parts.1
       at += 1
     }
-    listed := Expression {
-      type_: type_,
-      form: ListLiteral { elements: values },
-    }
+    listed := Expression { type_: type_, form: ListLiteral { elements: values } }
     value := if name == "List" {
       listed
     } else if name == "Set" {
@@ -926,18 +795,9 @@ fn applied(
   }
   if name == "Option" {
     if below(mut state, bound: 4) == 0 {
-      return Made {
-        value: member_value(context, name: "None", value: None, type_)!,
-        guards: [],
-      }
+      return Made { value: member_value(context, name: "None", value: None, type_)!, guards: [] }
     }
-    parts := made_each(
-      context,
-      types: arguments,
-      home: place.home,
-      depth: deeper,
-      mut state,
-    )!
+    parts := made_each(context, types: arguments, home: place.home, depth: deeper, mut state)!
     inner := parts.0.get(0) or { return "an `Option` without its type" }
     return Made {
       value: member_value(context, name: "Some", value: inner, type_)!,
@@ -951,13 +811,7 @@ fn applied(
     } else {
       arguments.get(0)
     } or { return "a `Result` without its two types" }
-    parts := made_each(
-      context,
-      types: [part],
-      home: place.home,
-      depth: deeper,
-      mut state,
-    )!
+    parts := made_each(context, types: [part], home: place.home, depth: deeper, mut state)!
     inner := parts.0.get(0) or { return "a `Result` without its two types" }
     wrapper := if side == 0 {
       "Err"
@@ -975,12 +829,12 @@ fn applied(
 /// An expression as the printer writes it on one line, in the site of a definition.
 fn shown(site: Site, value: Expression) -> String {
   render(
-    document: expressions.expression(
+    document:    expressions.expression(
       site,
-      part: Placed { written: value, start: 0 },
+      part:  Placed { written: value, start: 0 },
       place: expressions.anywhere(),
     ),
-    width: 1000000,
+    width:       1000000,
     indentation: site.settings.indentation,
   )
 }
@@ -1026,9 +880,7 @@ fn kept_text(
           parameter: parameter_id,
           value: Expression {
             type_: parameter.type_,
-            form: Local {
-              binder: node_index((indices.get(parameter_id) or 0).to_int()),
-            },
+            form: Local { binder: node_index((indices.get(parameter_id) or 0).to_int()) },
           },
         },
       ),
@@ -1045,20 +897,14 @@ fn kept_text(
       contracts: promised(head.contracts),
       body: Expression {
         type_: head.result,
-        form: Call {
-          target: Static { definition: key, written_as: None },
-          arguments,
-        },
+        form: Call { target: Static { definition: key, written_as: None }, arguments },
       },
     },
   }
   mut names := module.module.names
   mut names.insert(key: id, value: name)
   print_definition(
-    module: PackageModule {
-      ...module,
-      module: Module { ...module.module, names },
-    },
+    module: PackageModule { ...module, module: Module { ...module.module, names } },
     program,
     settings,
     definition: wrapper,
@@ -1084,19 +930,13 @@ fn meets_text(
   truth := first.type_?
   mut body := first
   for at in 1..conditions.len() {
-    body = Expression {
-      type_: truth,
-      form: And { left: body, right: conditions[at] },
-    }
+    body = Expression { type_: truth, form: And { left: body, right: conditions[at] } }
   }
   id := unused_id(module)
   mut names := module.module.names
   mut names.insert(key: id, value: name)
   print_definition(
-    module: PackageModule {
-      ...module,
-      module: Module { ...module.module, names },
-    },
+    module: PackageModule { ...module, module: Module { ...module.module, names } },
     program,
     settings,
     definition: Definition {

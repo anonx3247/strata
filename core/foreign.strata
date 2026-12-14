@@ -38,20 +38,15 @@ pub type ForeignError =
 
 /// The bytes of a `CString` argument: the text with a NUL added, which the backend passes by its bytes' address and drops after the call.
 pub fn c_string_argument(_text: CString) -> String
-  ensures runtime_text_length(word_of(it))
-    == runtime_text_length(word_of(_text)) + 1 {
+  ensures runtime_text_length(word_of(it)) == runtime_text_length(word_of(_text)) + 1 {
   count := runtime_text_length(word_of(_text))
   made := runtime_text_new(count + 1)
   _ := runtime_copy_bytes(
-    to: runtime_text_address(made),
+    to:   runtime_text_address(made),
     from: runtime_text_address(word_of(_text)),
     count,
   )
-  _ := runtime_store_byte(
-    address: runtime_text_address(made),
-    offset: count,
-    value: 0,
-  )
+  _ := runtime_store_byte(address: runtime_text_address(made), offset: count, value: 0)
   owned_of(made)
 }
 
@@ -69,16 +64,9 @@ fn c_length(_address: s64 where it != 0) -> s64 where it >= 0 {
 }
 
 /// The text of `length` bytes at an address C gave, copied; the offset of its first byte that isn't UTF-8 instead, when there is one.
-fn copied_text(
-  address: s64 where it != 0,
-  length: s64 where it >= 0,
-) -> String ! InvalidUtf8 {
+fn copied_text(address: s64 where it != 0, length: s64 where it >= 0) -> String ! InvalidUtf8 {
   made := runtime_text_new(length)
-  _ := runtime_copy_bytes(
-    to: runtime_text_address(made),
-    from: address,
-    count: length,
-  )
+  _ := runtime_copy_bytes(to: runtime_text_address(made), from: address, count: length)
   text: String = owned_of(made)
   bad := runtime_utf8_fault(made)
   if bad >= 0 {

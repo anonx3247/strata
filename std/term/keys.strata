@@ -121,10 +121,7 @@ fn escape_decoded(bytes: ([]u8) where it.len() > 0) -> Decoded {
     }
     return match final_key(bytes[2]) {
       Some(key) => Complete { key, used: 3 },
-      None => Complete {
-        key: Unknown { bytes: bytes.slice(from: 0, to: 3) },
-        used: 3,
-      },
+      None => Complete { key: Unknown { bytes: bytes.slice(from: 0, to: 3) }, used: 3 },
     }
   }
   Complete { key: Escape, used: 1 }
@@ -183,10 +180,7 @@ fn control_sequence_decoded(bytes: []u8) -> Decoded {
     } else if byte >= 64 && byte <= 126 {
       return sequence_key(bytes, numbers, final: byte, used: at + 1)
     } else {
-      return Complete {
-        key: Unknown { bytes: bytes.slice(from: 0, to: at + 1) },
-        used: at + 1,
-      }
+      return Complete { key: Unknown { bytes: bytes.slice(from: 0, to: at + 1) }, used: at + 1 }
     }
     at += 1
   }
@@ -194,38 +188,24 @@ fn control_sequence_decoded(bytes: []u8) -> Decoded {
 }
 
 /// The key of a whole control sequence: its numbers, its final byte, and its length.
-fn sequence_key(
-  bytes: []u8,
-  numbers: []Int,
-  final: u8,
-  used: usize,
-) -> Decoded {
+fn sequence_key(bytes: []u8, numbers: []Int, final: u8, used: usize) -> Decoded {
   if final == 126 && numbers[0] == 200 {
     return pasted(bytes, from: used)
   }
   if final == 117 {
     return match reported_key(numbers) {
       Some(key) => Complete { key, used },
-      None => Complete {
-        key: Unknown { bytes: bytes.slice(from: 0, to: used) },
-        used,
-      },
+      None => Complete { key: Unknown { bytes: bytes.slice(from: 0, to: used) }, used },
     }
   }
   if final == 126 && numbers.len() == 3 && numbers[0] == 27 {
     return match reported_key(numbers: [numbers[2], numbers[1]]) {
       Some(key) => Complete { key, used },
-      None => Complete {
-        key: Unknown { bytes: bytes.slice(from: 0, to: used) },
-        used,
-      },
+      None => Complete { key: Unknown { bytes: bytes.slice(from: 0, to: used) }, used },
     }
   }
   if final == 82 && numbers.len() == 2 {
-    return Complete {
-      key: CursorReport { row: numbers[0], column: numbers[1] },
-      used,
-    }
+    return Complete { key: CursorReport { row: numbers[0], column: numbers[1] }, used }
   }
   found := if final == 126 {
     tilde_key(numbers[0])
@@ -234,10 +214,7 @@ fn sequence_key(
   }
   match found {
     Some(key) => Complete { key, used },
-    None => Complete {
-      key: Unknown { bytes: bytes.slice(from: 0, to: used) },
-      used,
-    },
+    None => Complete { key: Unknown { bytes: bytes.slice(from: 0, to: used) }, used },
   }
 }
 
@@ -334,10 +311,7 @@ pub fn round_trips(_key: Key) -> Bool {
       && sequence_length(text.byte_at(0)) == text.byte_len()
       && text.byte_at(0) >= 32
       && text.byte_at(0) != 127,
-    Control { letter } => letter >= 97
-      && letter <= 122
-      && letter != 105
-      && letter != 109,
+    Control { letter } => letter >= 97 && letter <= 122 && letter != 105 && letter != 109,
     Paste { text } => !text.contains(PASTE_END),
     CursorReport { row, column } => row >= 0 && column >= 0,
     Unknown { .. } => false,
@@ -348,14 +322,12 @@ pub fn round_trips(_key: Key) -> Bool {
 /// Decoding a key's encoding gives the key, from all of its bytes.
 law decoded_encoded(_key: Key)
   requires round_trips(_key)
-  holds decoded(encoded(_key))
-    == Complete { key: _key, used: encoded(_key).len() }
+  holds decoded(encoded(_key)) == Complete { key: _key, used: encoded(_key).len() }
 
 /// What follows a key's bytes does not change it, but after an Escape, which a terminal sends alone.
 law decoded_ignores_the_rest(key: Key, rest: []u8)
   requires round_trips(key) && key != Escape
-  holds decoded(encoded(key) + rest)
-    == Complete { key, used: encoded(key).len() }
+  holds decoded(encoded(key) + rest) == Complete { key, used: encoded(key).len() }
 
 /// A key decoded uses some bytes, and no more than there are.
 law decoded_uses_bytes(bytes: []u8)

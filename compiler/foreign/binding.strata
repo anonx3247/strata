@@ -5,13 +5,7 @@ use std.process.{Process, program_identity}
 use bytes.sha256.hexadecimal
 use bytes.word_hash.text_hash
 use storage.files.ForeignLibrary
-use foreign.c_header.{
-  CConstant,
-  c_tokens,
-  c_declarations,
-  defined_constants,
-  binding_text,
-}
+use foreign.c_header.{CConstant, c_tokens, c_declarations, defined_constants, binding_text}
 
 /// The header's file name, the part of its path after the last `/`.
 pub fn file_name(_path: String) -> String {
@@ -19,11 +13,7 @@ pub fn file_name(_path: String) -> String {
 }
 
 /// How clang reads `header`'s headers, separated by `,`: `source`, the one header's path when it is a single file in `folder`, else `-`, with `given` the `#include` lines clang reads from its input; and `text`, what the preprocessor gives with comments kept, every header each includes among it. Else why clang can't read them.
-pub type PreprocessedHeaders = {
-  pub source: String,
-  pub given: String,
-  pub text: String,
-}
+pub type PreprocessedHeaders = { pub source: String, pub given: String, pub text: String }
 
 /// `header`'s headers through clang's preprocessor, each a file in `folder` or else as the compiler finds it (`#include <header>`).
 pub fn preprocessed_headers(
@@ -55,9 +45,9 @@ pub fn preprocessed_headers(
     input
   }
   preprocessed := process.run(
-    program: "clang",
+    program:   "clang",
     arguments: ["-E", "-C", "-x", "c", source],
-    input: given,
+    input:     given,
   ) except problem { return f"clang can't be run: {problem.message}" }
   if preprocessed.code != 0 {
     return preprocessed.errors
@@ -78,9 +68,9 @@ pub fn header_binding(
   source := read.source
   given := read.given
   defines := process.run(
-    program: "clang",
+    program:   "clang",
     arguments: ["-E", "-dM", "-x", "c", source],
-    input: given,
+    input:     given,
   ) except problem { return Err(f"clang can't be run: {problem.message}") }
   mut own := ""
   mut markers: []String = []
@@ -95,18 +85,13 @@ pub fn header_binding(
         return Err(f"{named}: clang doesn't find it")
       }
     }
-    own += disk.read(path) except problem {
-      return Err(f"{path} can't be read: {problem.message}")
-    }
+    own += disk.read(path) except problem { return Err(f"{path} can't be read: {problem.message}") }
   }
-  constants := defined_constants(
-    defines.output,
-  ).filter(constant -> match constant {
+  constants := defined_constants(defines.output).filter(constant -> match constant {
     CConstant { name, .. } => own.contains("define " + name),
     _ => false,
   })
-  declarations := c_declarations(tokens: c_tokens(read.text), headers: markers)
-    + constants
+  declarations := c_declarations(tokens: c_tokens(read.text), headers: markers) + constants
   Ok(binding_text(declarations, library, c_bindings, only))
 }
 
@@ -132,20 +117,12 @@ pub fn binding_settings(library: String) -> String {
 }
 
 /// Writes a binding package in `folder`: its strata.toml and its root module.
-pub fn write_binding_package(
-  folder, library, text: String,
-  cap disk: Files,
-) -> () ! String {
+pub fn write_binding_package(folder, library, text: String, cap disk: Files) -> () ! String {
   if !disk.is_folder(folder) {
-    disk.make_folder(folder) except problem {
-      return f"{folder} can't be made: {problem.message}"
-    }
+    disk.make_folder(folder) except problem { return f"{folder} can't be made: {problem.message}" }
   }
   settings_path := folder + "/strata.toml"
-  disk.write(
-    path: settings_path,
-    text: binding_settings(library),
-  ) except problem {
+  disk.write(path: settings_path, text: binding_settings(library)) except problem {
     return f"{settings_path} can't be written: {problem.message}"
   }
   module_path := folder + "/module.strata"
@@ -163,12 +140,7 @@ pub fn cached_binding(
 ) -> String ! String {
   bindings := folder + "/.strata/foreign"
   place := bindings + "/" + library.name
-  preprocessed := preprocessed_headers(
-    header: library.header,
-    folder,
-    cap disk,
-    cap process,
-  )!
+  preprocessed := preprocessed_headers(header: library.header, folder, cap disk, cap process)!
   c_bindings_path := folder + "/c_bindings/" + library.name + ".strata"
   c_bindings := if disk.exists(c_bindings_path) {
     disk.read(c_bindings_path) except ""
@@ -177,13 +149,7 @@ pub fn cached_binding(
   }
   stamp := hexadecimal(
     text_hash(
-      library.header
-        + "\n"
-        + preprocessed.text
-        + "\n"
-        + c_bindings
-        + "\n"
-        + f"{program_identity()}",
+      library.header + "\n" + preprocessed.text + "\n" + c_bindings + "\n" + f"{program_identity()}",
     ),
   )
   stamp_path := place + "/stamp"

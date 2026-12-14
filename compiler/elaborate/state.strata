@@ -24,75 +24,71 @@ use elaborate.builtin_keys.CoreKeys
 use elaborate.types.{Solver, empty_solver, fresh}
 
 pub type State = {
-  pub world: World,
-  pub core: CoreKeys,
-  pub module_scope: ModuleScope,
-  pub problems: []Problem,
-  pub expressions: Bool, // false while the interfaces are read a first time, for their types alone
-  pub scratch: Bool, // true while a type is elaborated only for its meaning: no name or comment is recorded
-  pub module_id: u32, // the number of the module at hand in the build (SPEC.md 3.1)
-  pub next_id: Int,
-  pub names: Dict[Id, String],
-  pub local_names: Dict[NodeKey, String],
-  pub docs: Dict[NodeKey, []String],
-  pub comments: Dict[NodeKey, []String],
-  pub definition: Id,
-  pub next_node: usize,
-  pub slots: []Type,
-  pub slot_positions: []usize,
-  pub solver: Solver,
-  pub generics: []GenericBinder,
-  pub self_generic: Bool,
-  pub self_type: Type?,
-  pub in_contract: Id?,
-  pub locals: []LocalBinding,
-  pub lambda_depth: Int,
-  pub loops: usize,
-  pub result: Type?,
-  pub it_type: Type?,
-  pub result_names: []String,
-  pub literals: []PendingLiteral,
-  pub deferred: []DeferredOperator,
-  pub sends: []PendingSend,
-  pub exit_facts: []Fact,
-  pub capability_type: Bool, // true while a `cap` parameter's type is read: a contract may be named there
-  pub targets: []SettledTarget?,
-  pub slots_checked: usize,
-  pub member_owner: Dict[Id, Id],
-  pub uncovered: []usize, // the byte offsets of the matches found not to cover their subject
-  pub obligations: []Obligation, // the bounds a call's type arguments must meet, checked once they are found
-  pub used_capabilities: []usize, // the binders of the capabilities used so far
-  pub in_test: Bool,
-  pub capability_code: Bool = false, // true in an impl of a capability contract for a concrete type, the one place `assumed` is written
-  pub in_clause: Bool, // true in a contract or a law, where ghost state is read
-  pub self_as_it: Bool, // true where `self` is the value a contract's rule or an impl's ghost value is about: an `It` node
-  pub used_fields: []String,
-  pub scopes: Int, // the `scope` blocks, task bodies and arenas open around the code at hand
-  pub task_depth: Int,
-  pub loops_around_task: usize, // the loops open around the innermost task's body, where it was spawned
-  pub arenas: []OpenArena, // the arenas open around the code at hand, the outermost first
-  pub frozen_names: []FrozenName, // the names `frozen … as name` binds, each with the scopes open where it was bound
-  pub owned_lends: []OwnedLend, // the calls given an `Owned` variable with no `move`: each is refused once the callee is known to keep that parameter (SPEC.md 10.7)
-  pub lock_bodies: []LockBody = [], // the `Mutex` `lock` bodies and allocators' blocks: each is refused once a function it calls is known to wait on another task (SPEC.md 10.8, 10.3)
-  pub linear: []Linear, // the values that are closed or moved once: what each path does with them is followed
-  pub lambda_scopes: Int, // the scopes open where the innermost lambda starts, whether a task was spawned in its body into a scope around it, and whether the lambda at hand is an argument of a call
-  pub lambda_spawns: Bool,
-  pub argument_lambda: Bool,
-  pub named_lambda: Bool = false, // the lambda at hand is bound to a name, whether the last lambda spawned into a scope around it, the binders of such lambdas, and whether the name at hand is a call's argument
-  pub lambda_spawned: Bool = false,
-  pub spawning_names: []usize = [],
-  pub argument_name: Bool = false,
-  pub task_serial: Int, // the task bodies numbered as they are met, the one at hand (0: no task), and the capabilities lent to tasks
-  pub current_task: Int,
-  pub lent: []Lent,
+  pub world:             World,
+  pub core:              CoreKeys,
+  pub module_scope:      ModuleScope,
+  pub problems:          []Problem,
+  pub expressions:       Bool,            // false while the interfaces are read a first time, for their types alone
+  pub scratch:           Bool,            // true while a type is elaborated only for its meaning: no name or comment is recorded
+  pub module_id:         u32,             // the number of the module at hand in the build (SPEC.md 3.1)
+  pub next_id:           Int,
+  pub names:             Dict[Id, String],
+  pub local_names:       Dict[NodeKey, String],
+  pub docs:              Dict[NodeKey, []String],
+  pub comments:          Dict[NodeKey, []String],
+  pub definition:        Id,
+  pub next_node:         usize,
+  pub slots:             []Type,
+  pub slot_positions:    []usize,
+  pub solver:            Solver,
+  pub generics:          []GenericBinder,
+  pub self_generic:      Bool,
+  pub self_type:         Type?,
+  pub in_contract:       Id?,
+  pub locals:            []LocalBinding,
+  pub lambda_depth:      Int,
+  pub loops:             usize,
+  pub result:            Type?,
+  pub it_type:           Type?,
+  pub result_names:      []String,
+  pub literals:          []PendingLiteral,
+  pub deferred:          []DeferredOperator,
+  pub sends:             []PendingSend,
+  pub exit_facts:        []Fact,
+  pub capability_type:   Bool,            // true while a `cap` parameter's type is read: a contract may be named there
+  pub targets:           []SettledTarget?,
+  pub slots_checked:     usize,
+  pub member_owner:      Dict[Id, Id],
+  pub uncovered:         []usize,         // the byte offsets of the matches found not to cover their subject
+  pub obligations:       []Obligation,    // the bounds a call's type arguments must meet, checked once they are found
+  pub used_capabilities: []usize,         // the binders of the capabilities used so far
+  pub in_test:           Bool,
+  pub capability_code:   Bool = false,    // true in an impl of a capability contract for a concrete type, the one place `assumed` is written
+  pub in_clause:         Bool,            // true in a contract or a law, where ghost state is read
+  pub self_as_it:        Bool,            // true where `self` is the value a contract's rule or an impl's ghost value is about: an `It` node
+  pub used_fields:       []String,
+  pub scopes:            Int,             // the `scope` blocks, task bodies and arenas open around the code at hand
+  pub task_depth:        Int,
+  pub loops_around_task: usize,           // the loops open around the innermost task's body, where it was spawned
+  pub arenas:            []OpenArena,     // the arenas open around the code at hand, the outermost first
+  pub frozen_names:      []FrozenName,    // the names `frozen … as name` binds, each with the scopes open where it was bound
+  pub owned_lends:       []OwnedLend,     // the calls given an `Owned` variable with no `move`: each is refused once the callee is known to keep that parameter (SPEC.md 10.7)
+  pub lock_bodies:       []LockBody = [], // the `Mutex` `lock` bodies and allocators' blocks: each is refused once a function it calls is known to wait on another task (SPEC.md 10.8, 10.3)
+  pub linear:            []Linear,        // the values that are closed or moved once: what each path does with them is followed
+  pub lambda_scopes:     Int,             // the scopes open where the innermost lambda starts, whether a task was spawned in its body into a scope around it, and whether the lambda at hand is an argument of a call
+  pub lambda_spawns:     Bool,
+  pub argument_lambda:   Bool,
+  pub named_lambda:      Bool = false,    // the lambda at hand is bound to a name, whether the last lambda spawned into a scope around it, the binders of such lambdas, and whether the name at hand is a call's argument
+  pub lambda_spawned:    Bool = false,
+  pub spawning_names:    []usize = [],
+  pub argument_name:     Bool = false,
+  pub task_serial:       Int,             // the task bodies numbered as they are met, the one at hand (0: no task), and the capabilities lent to tasks
+  pub current_task:      Int,
+  pub lent:              []Lent,
 }
 
 /// An arena open around the code (SPEC.md 10.3): the binders its inputs name, the `scope` blocks open where it starts, and whether it is the block of an allocator with no heap of its own, sealed as an arena is.
-pub type OpenArena = {
-  pub inputs: []usize,
-  pub scopes: Int,
-  pub allocator: Bool = false,
-}
+pub type OpenArena = { pub inputs: []usize, pub scopes: Int, pub allocator: Bool = false }
 
 /// A name a `frozen` block binds: it can't leave the block.
 pub type FrozenName = { pub binder: usize, pub scopes: Int }
@@ -103,47 +99,39 @@ pub type Lent = { pub binder: usize, pub task: Int, pub scopes: Int }
 /// A variable whose value is given up once (SPEC.md 9.3, 10.7): one with the duty to close it, or an `Owned` one. `gone` is the byte offset where it was closed, moved or given to a task.
 /// A call given an `Owned` variable, with no `move`, for a parameter of a function known by its key: refused when that function keeps the parameter (SPEC.md 10.7).
 /// A body that must not wait on another task: a `Mutex`'s `lock` body (SPEC.md 10.8) or an allocator's block (SPEC.md 10.3); where it is, the functions it calls or names, what it is called in a message and the section that says why.
-pub type LockBody = {
-  pub position: usize,
-  pub calls: []Id,
-  pub form: String,
-  pub section: String,
-}
+pub type LockBody = { pub position: usize, pub calls: []Id, pub form: String, pub section: String }
 
 pub type OwnedLend = {
-  pub callee: Id,
-  pub parameter: Id,
-  pub position: usize,
-  pub callee_name: String,
+  pub callee:         Id,
+  pub parameter:      Id,
+  pub position:       usize,
+  pub callee_name:    String,
   pub parameter_name: String,
-  pub argument: String,
+  pub argument:       String,
 }
 
 pub type Linear = {
-  pub binder: usize,
-  pub name: String,
-  pub duty: Bool,
-  pub gone: usize?,
-  pub loops: usize,
-  pub local: usize,
-  pub given: Bool = false, // its last use was a task's capture, outside any loop of this block: the task has it
+  pub binder:   usize,
+  pub name:     String,
+  pub duty:     Bool,
+  pub gone:     usize?,
+  pub loops:    usize,
+  pub local:    usize,
+  pub given:    Bool = false, // its last use was a task's capture, outside any loop of this block: the task has it
   pub answered: Bool = false, // a `Reply`, given up by its `send`
-  pub copy_in: Int = 0, // 0: the variable itself; a task's number: that task's copy of a captured variable; -1: a parameter, borrowed. A copy is given up by its `close` alone (SPEC.md 9.3).
+  pub copy_in:  Int = 0,      // 0: the variable itself; a task's number: that task's copy of a captured variable; -1: a parameter, borrowed. A copy is given up by its `close` alone (SPEC.md 9.3).
 }
 
 /// The names a module sees (SPEC.md 5.3): its own, its imports', and core's.
 pub type ModuleScope = {
-  pub path: ModulePath,
-  pub own: Dict[String, Entry],
-  pub imported: Dict[String, ImportedEntry],
-  pub aliases: Dict[String, ModuleAlias],
-  pub prelude: Dict[String, Entry],
-  pub law_: []usize,
-  pub used_names: []String = [], // the names brought in by imports that were used
-  pub reached: [](
-    ModulePath,
-    usize,
-  ) = [], // the modules a name before a `.` reached, each with where it was written
+  pub path:       ModulePath,
+  pub own:        Dict[String, Entry],
+  pub imported:   Dict[String, ImportedEntry],
+  pub aliases:    Dict[String, ModuleAlias],
+  pub prelude:    Dict[String, Entry],
+  pub law_:       []usize,
+  pub used_names: []String = [],              // the names brought in by imports that were used
+  pub reached:    [](ModulePath, usize) = [], // the modules a name before a `.` reached, each with where it was written
 }
 
 /// A name an import brings in, and the import it came from.
@@ -155,7 +143,7 @@ pub type ModuleAlias = { pub module: ModulePath, pub source: usize? }
 
 /// A type parameter in scope, at its index among the definition's.
 pub type GenericBinder = {
-  pub name: String,
+  pub name:   String,
   pub binder: usize,
   pub bounds: []world.Bound,
   /// A value parameter's type: the parameter is then a value in expressions (SPEC.md 6.7).
@@ -170,16 +158,16 @@ pub type GenericBinder = {
 /// `original` the type it was bound with. A `narrowing` entry repeats an
 /// earlier binder with a narrower type.
 pub type LocalBinding = {
-  pub name: String,
-  pub binder: usize,
-  pub type_: Type,
-  pub original: Type,
-  pub mutable: Bool,
-  pub capability: Bool,
-  pub depth: Int,
-  pub narrowing: Bool,
-  pub task: Int, // how many task bodies and how many `scope` blocks enclosed the binder
-  pub scopes: Int,
+  pub name:          String,
+  pub binder:        usize,
+  pub type_:         Type,
+  pub original:      Type,
+  pub mutable:       Bool,
+  pub capability:    Bool,
+  pub depth:         Int,
+  pub narrowing:     Bool,
+  pub task:          Int,   // how many task bodies and how many `scope` blocks enclosed the binder
+  pub scopes:        Int,
   pub arenas_around: usize, // how many arenas enclosed the binder
 }
 
@@ -187,8 +175,8 @@ pub type LocalBinding = {
 /// it is.
 pub type PendingLiteral = {
   pub position: usize,
-  pub type_: Type,
-  pub value: tree.LiteralNumber,
+  pub type_:    Type,
+  pub value:    tree.LiteralNumber,
   pub negative: Bool,
 }
 
@@ -200,8 +188,8 @@ pub type PendingSend = { pub position: usize, pub receiver: Type }
 /// yet: its impl is found once it is.
 pub type DeferredOperator = {
   pub position: usize,
-  pub method: builtin_keys.OperatorMethod,
-  pub operand: Type,
+  pub method:   builtin_keys.OperatorMethod,
+  pub operand:  Type,
   pub operands: usize,
 }
 
@@ -213,10 +201,10 @@ pub type SettledTarget = { pub definition: Id, pub parameters: []Id }
 
 /// A type argument of a call and a bound of its type parameter.
 pub type Obligation = {
-  pub position: usize,
-  pub type_: Type,
-  pub bound: world.Bound,
-  pub callee: String,
+  pub position:      usize,
+  pub type_:         Type,
+  pub bound:         world.Bound,
+  pub callee:        String,
   pub instantiation: []Type,
 }
 
@@ -350,11 +338,7 @@ pub fn report(mut state: State, position: usize, message: String) {
 
 /// Puts a structural field's or a function type's parameter's name in the
 /// module's names under its derived id, and gives that id (SPEC.md 3.4).
-pub fn remember_structural(
-  mut state: State,
-  position: usize,
-  name: String,
-) -> Id {
+pub fn remember_structural(mut state: State, position: usize, name: String) -> Id {
   id := structural_id(name)
   remember_derived(mut state, position, id, name)
   id
@@ -362,12 +346,7 @@ pub fn remember_structural(
 
 /// Puts a name in the module's names under the id derived from it. A second
 /// name of the same id is a problem naming both (SPEC.md 3.4).
-pub fn remember_derived(
-  mut state: State,
-  position: usize,
-  id: Id,
-  name: String,
-) {
+pub fn remember_derived(mut state: State, position: usize, id: Id, name: String) {
   match with_derived_name(state.names, id, name) {
     Ok(table) => {
       state.names = table
@@ -399,10 +378,7 @@ pub fn make_pattern(
   form: PatternForm,
 ) -> MadePattern {
   index := count_node(mut state)
-  MadePattern {
-    pattern: Pattern { type_: slot(mut state, position, declared), form },
-    index,
-  }
+  MadePattern { pattern: Pattern { type_: slot(mut state, position, declared), form }, index }
 }
 
 /// The index of a node that holds no type, as it is made.
@@ -419,10 +395,7 @@ fn slot(mut state: State, position: usize, declared: Type) -> Expression? {
   number := state.slots.len() + 1
   mut state.slots.push(declared)
   mut state.slot_positions.push(position)
-  Expression {
-    type_: None,
-    form: Atom { id: Id { module_id: NO_MODULE, id: wrap_u32(number) } },
-  }
+  Expression { type_: None, form: Atom { id: Id { module_id: NO_MODULE, id: wrap_u32(number) } } }
 }
 
 /// Records the name of the node at `index`: a binder with no id, or a hole.
@@ -473,8 +446,7 @@ pub fn bind_local(
         position,
         message: f"`{name}` is already a variable here; a new variable can't take its name",
       )
-    } else if state.module_scope.imported.contains(name)
-      || is_import_alias(state, name) {
+    } else if state.module_scope.imported.contains(name) || is_import_alias(state, name) {
       report(
         mut state,
         position,
@@ -620,9 +592,7 @@ pub fn narrow(mut state: State, fact: Fact) {
     index -= 1
     match state.locals.get(index) {
       Some(binding) => if binding.binder == fact.binder {
-        mut state.locals.push(
-          LocalBinding { ...binding, type_: fact.narrowed, narrowing: true },
-        )
+        mut state.locals.push(LocalBinding { ...binding, type_: fact.narrowed, narrowing: true })
         return
       },
       None => (),
@@ -651,29 +621,16 @@ pub fn leave_scope(mut state: State, count: usize) {
 
 /// Reports a type, contract, member or type parameter whose name isn't in
 /// `UpperCamel`. Core alone may declare a lowercase type: its machine types.
-pub fn require_upper_camel(
-  mut state: State,
-  position: usize,
-  what, name: String,
-) {
+pub fn require_upper_camel(mut state: State, position: usize, what, name: String) {
   require_not_built_in(mut state, position, what, name)
-  if !is_upper_camel(name)
-    && !(state.module_scope.path.package == "core" && is_snake_case(name)) {
-    report(
-      mut state,
-      position,
-      message: f"{what} is named in UpperCamel: `{to_upper_camel(name)}`",
-    )
+  if !is_upper_camel(name) && !(state.module_scope.path.package == "core" && is_snake_case(name)) {
+    report(mut state, position, message: f"{what} is named in UpperCamel: `{to_upper_camel(name)}`")
   }
 }
 
 /// Reports a binder or definition outside core that takes the name of a
 /// built-in type or of one of core's collections (SPEC.md 1.3).
-pub fn require_not_built_in(
-  mut state: State,
-  position: usize,
-  what, name: String,
-) {
+pub fn require_not_built_in(mut state: State, position: usize, what, name: String) {
   if state.module_scope.path.package != "core" && is_built_in_type_name(name) {
     report(
       mut state,
@@ -740,9 +697,7 @@ pub fn to_upper_camel(_name: String) -> String {
     } else if is_lower(byte) && raise {
       text += String.from_code_point(byte - 32) or ""
       raise = false
-    } else if is_lower(byte)
-      || is_upper(byte)
-      || is_digit_byte(byte) && text != "" {
+    } else if is_lower(byte) || is_upper(byte) || is_digit_byte(byte) && text != "" {
       text += String.from_code_point(byte) or ""
       raise = false
     }
@@ -757,18 +712,10 @@ pub fn to_upper_camel(_name: String) -> String {
 
 /// Reports a function, method, parameter, field or test whose name isn't in
 /// `snake_case`.
-pub fn require_snake_case(
-  mut state: State,
-  position: usize,
-  what, name: String,
-) {
+pub fn require_snake_case(mut state: State, position: usize, what, name: String) {
   require_not_built_in(mut state, position, what, name)
   if !is_snake_case(name) {
-    report(
-      mut state,
-      position,
-      message: f"{what} is named in snake_case: `{to_snake_case(name)}`",
-    )
+    report(mut state, position, message: f"{what} is named in snake_case: `{to_snake_case(name)}`")
   }
 }
 
@@ -841,7 +788,7 @@ pub fn find_in_module(
 /// A type as a message writes it.
 pub fn show(state: State, declared: Type) -> String {
   types.type_text(
-    world: state.world,
+    world:    state.world,
     generics: generic_names(state),
     declared: types.settled(solver: state.solver, declared),
   )
@@ -860,11 +807,7 @@ pub fn generic_names(_state: State) -> []String {
 /// `Global` whose key is in the deferred module and names the slot that holds
 /// the type. A machine integer type is always one `Global`, so the node count
 /// is right, and `settle` puts the type's key in.
-pub fn deferred_type(
-  mut state: State,
-  position: usize,
-  kind, declared: Type,
-) -> Expression {
+pub fn deferred_type(mut state: State, position: usize, kind, declared: Type) -> Expression {
   mut state.slots.push(declared)
   mut state.slot_positions.push(position)
   number := state.slots.len()
@@ -872,29 +815,18 @@ pub fn deferred_type(
     mut state,
     position,
     declared: kind,
-    form: Global {
-      key: Id { module_id: DEFERRED_MODULE, id: wrap_u32(number) },
-    },
+    form:     Global { key: Id { module_id: DEFERRED_MODULE, id: wrap_u32(number) } },
   )
 }
 
 /// Makes an expression node of a type.
-pub fn make(
-  mut state: State,
-  position: usize,
-  declared: Type,
-  form: ExpressionForm,
-) -> Expression {
+pub fn make(mut state: State, position: usize, declared: Type, form: ExpressionForm) -> Expression {
   state.next_node += 1
   Expression { type_: slot(mut state, position, declared), form }
 }
 
 /// Reports a field or a local variable named with a leading `_`. A trailing `_` escapes a keyword and means nothing else.
-pub fn require_no_leading_underscore(
-  mut state: State,
-  position: usize,
-  what, name: String,
-) {
+pub fn require_no_leading_underscore(mut state: State, position: usize, what, name: String) {
   if name.byte_len() > 1 && Int(name.byte_at(0)) == 95 {
     report(
       mut state,

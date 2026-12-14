@@ -58,11 +58,7 @@ fn has_constants(modules: []PackageModule) -> Bool {
 }
 
 /// The byte offset of the value of the constant with this name as written in its module, or 0.
-fn value_position(
-  written: WrittenPackage,
-  path: ModulePath,
-  name: String,
-) -> usize {
+fn value_position(written: WrittenPackage, path: ModulePath, name: String) -> usize {
   for module in written.modules {
     if module.path == path {
       for definition in module.module.definitions {

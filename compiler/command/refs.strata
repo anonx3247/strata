@@ -29,10 +29,7 @@ pub fn command(
   cap terminal: Terminal,
 ) -> Int {
   selector := options.extras.get(0) or {
-    return mistaken(
-      messages: ["strata refs: `strata refs FOLDER MODULE.NAME`"],
-      cap console,
-    )
+    return mistaken(messages: ["strata refs: `strata refs FOLDER MODULE.NAME`"], cap console)
   }
   paint := paint_of(options, cap terminal, cap process)
   loaded := load(options, cap disk, cap process) except messages {
@@ -63,12 +60,7 @@ pub fn command(
       if uses {
         place := dotted(member.path)
           + "."
-          + definition_place(
-            path: member.path,
-            module: member.module,
-            world,
-            definition,
-          )
+          + definition_place(path: member.path, module: member.module, world, definition)
         count += 1
         if used_by {
           mut lines.push(place)
@@ -77,12 +69,7 @@ pub fn command(
           for line in naming_lines(
             texts,
             module: member.path,
-            place: definition_place(
-              path: member.path,
-              module: member.module,
-              world,
-              definition,
-            ),
+            place:  definition_place(path: member.path, module: member.module, world, definition),
             word,
           ) {
             mut lines.push(f"  {line.0}: " + highlighted(line.1, paint))
@@ -99,25 +86,14 @@ pub fn command(
 
 /// The definition a selector names, `module.place`, in any package of the
 /// program; a method's place may leave out its impl's contract.
-fn target_of(
-  program: []Package,
-  world: Dict[Id, String],
-  selector: String,
-) -> Target? {
+fn target_of(program: []Package, world: Dict[Id, String], selector: String) -> Target? {
   for package in program {
     for member in package.modules {
       prefix := dotted(member.path) + "."
       if selector.starts_with(prefix) {
-        place := selector.slice(
-          from: prefix.byte_len(),
-          to: selector.byte_len(),
-        )
+        place := selector.slice(from: prefix.byte_len(), to: selector.byte_len())
         mut loose: Target? = None
-        for placed in placed_ids(
-          path: member.path,
-          module: member.module,
-          world,
-        ) {
+        for placed in placed_ids(path: member.path, module: member.module, world) {
           if placed.place == place {
             return Target { module: member.path, id: placed.id }
           }
@@ -153,11 +129,7 @@ fn last_word(_selector: String) -> String {
 /// The lines, with their numbers from 1, of a definition's text in its
 /// module's file that hold `word` as a whole name. The definition is found
 /// by its first line's name; none for an impl's.
-fn naming_lines(
-  texts: []SourceModule,
-  module: ModulePath,
-  place, word: String,
-) -> [](Int, String) {
+fn naming_lines(texts: []SourceModule, module: ModulePath, place, word: String) -> [](Int, String) {
   mut out: [](Int, String) = []
   own_name := last_word(place)
   for source in texts {
@@ -204,8 +176,7 @@ fn holds_word(line, word: String) -> Bool {
   while from + length <= line.byte_len() {
     if line.slice(from, to: from + length) == word {
       before := from == 0 || !is_word_byte(line.byte_at(from - 1))
-      after := from + length == line.byte_len()
-        || !is_word_byte(line.byte_at(from + length))
+      after := from + length == line.byte_len() || !is_word_byte(line.byte_at(from + length))
       if before && after {
         return true
       }

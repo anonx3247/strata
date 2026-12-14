@@ -21,10 +21,10 @@ pub fn command(
   }
   checking := options.flags.contains("--check")
   reprinted := format_package(
-    folder: options.folder,
-    name: around.name,
+    folder:       options.folder,
+    name:         around.name,
     dependencies: around.packages,
-    write: !checking,
+    write:        !checking,
     cap disk,
   ) except problems { return report_problems(problems, cap console) }
   for module in reprinted {

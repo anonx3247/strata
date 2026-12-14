@@ -1,2 +1,2 @@
-# The tests of this package that fail today (GAPS.md says why). check.sh
+# The tests of this package that fail today. check.sh
 # fails when the failing tests are not exactly these.

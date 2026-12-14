@@ -23,11 +23,11 @@ use verification.fuzz.cases.{Driver, driver}
 
 /// A function to fuzz: its key and its name in reports, where it is, and whether it is an extern.
 pub type Target = {
-  pub key: String, // // Fuzzing's runs (SPEC.md 8.2): a package's open functions built as tests on generated values, and what each run found.
-  pub name: String,
-  pub module: ModulePath,
+  pub key:        String, // // Fuzzing's runs (SPEC.md 8.2): a package's open functions built as tests on generated values, and what each run found.
+  pub name:       String,
+  pub module:     ModulePath,
   pub definition: Definition,
-  pub foreign: Bool,
+  pub foreign:    Bool,
 }
 
 /// How a target's fuzzing ended: every case ran with no failure, a case failed, or it was not run.
@@ -38,10 +38,10 @@ pub type Ending =
 
 /// What fuzzing found for a target, and the line that says so; for a failed case, the call that failed and the check it stopped at.
 pub type Found = {
-  pub key: String,
+  pub key:    String,
   pub ending: Ending,
-  pub line: String,
-  pub case: String,
+  pub line:   String,
+  pub case:   String,
   pub failed: FailedCheck,
 }
 
@@ -119,19 +119,13 @@ pub fn failed_check(_said: String) -> FailedCheck {
       if message.contains("a `requires` of ") {
         return RequiresFailed { definition, node }
       }
-      if message.contains(
-        "a value is outside its refined type: an argument of ",
-      ) {
+      if message.contains("a value is outside its refined type: an argument of ") {
         return ArgumentFailed { definition, node }
       }
     } else if tag.ends_with(" ensures") {
-      return EnsuresFailed {
-        definition: tag.slice(from: 0, to: tag.byte_len() - 8),
-      }
+      return EnsuresFailed { definition: tag.slice(from: 0, to: tag.byte_len() - 8) }
     } else if tag.ends_with(" result") {
-      return ResultFailed {
-        definition: tag.slice(from: 0, to: tag.byte_len() - 7),
-      }
+      return ResultFailed { definition: tag.slice(from: 0, to: tag.byte_len() - 7) }
     } else {
       parts := tag.split(" assert ")
       if parts.len() == 2 {
@@ -267,9 +261,9 @@ fn with_tests(
           if refused.len() == 0 || refused.contains(at) {
             mut found.push(
               finding(
-                key: each.target.key,
+                key:    each.target.key,
                 ending: NotFuzzed,
-                line: f"{each.target.name}: not fuzzed: its cases were refused: {reason}",
+                line:   f"{each.target.name}: not fuzzed: its cases were refused: {reason}",
               ),
             )
           } else {
@@ -285,9 +279,9 @@ fn with_tests(
   for each in waiting {
     mut found.push(
       finding(
-        key: each.target.key,
+        key:    each.target.key,
         ending: NotFuzzed,
-        line: f"{each.target.name}: not fuzzed: its cases were refused",
+        line:   f"{each.target.name}: not fuzzed: its cases were refused",
       ),
     )
   }
@@ -307,25 +301,15 @@ fn position_of(tests: []LoweredTest, name: String) -> usize? {
 }
 
 /// Runs the test at a position for at most `limit` milliseconds.
-fn ran(
-  output: String,
-  found: usize?,
-  limit: Int where it > 0,
-  cap process: Process,
-) -> Ran {
-  position := found or {
-    return Ended { code: 1, said: "the test was not built" }
-  }
+fn ran(output: String, found: usize?, limit: Int where it > 0, cap process: Process) -> Ran {
+  position := found or { return Ended { code: 1, said: "the test was not built" } }
   match process.run_within(
-    program: program_path(output),
-    arguments: [position.text()],
-    input: "",
+    program:      program_path(output),
+    arguments:    [position.text()],
+    input:        "",
     milliseconds: limit,
   ) {
-    Ok(finished) => Ended {
-      code: finished.code,
-      said: finished.output + finished.errors,
-    },
+    Ok(finished) => Ended { code: finished.code, said: finished.output + finished.errors },
     Err(problem) => if stopped_at_its_limit(problem) {
       Stopped
     } else {
@@ -366,18 +350,16 @@ pub fn fuzz(
           program: packages,
           settings,
           definition: target.definition,
-          foreign: target.foreign,
+          foreign:    target.foreign,
           runs,
           seed,
         ) {
-          Ok(made) => mut prepared.push(
-            Prepared { target, driver: made, tied: false },
-          ),
+          Ok(made) => mut prepared.push(Prepared { target, driver: made, tied: false }),
           Err(reason) => mut found.push(
             finding(
-              key: target.key,
+              key:    target.key,
               ending: NotFuzzed,
-              line: f"{target.name}: not fuzzed: {reason}",
+              line:   f"{target.name}: not fuzzed: {reason}",
             ),
           ),
         }
@@ -397,14 +379,7 @@ pub fn fuzz(
       mut modules.push(member)
     } else {
       mut modules.push(
-        with_tests(
-          files,
-          dependencies,
-          member,
-          prepared: here,
-          mut ready,
-          mut found,
-        ),
+        with_tests(files, dependencies, member, prepared: here, mut ready, mut found),
       )
     }
   }
@@ -414,8 +389,8 @@ pub fn fuzz(
   output := files.folder + "/.strata/fuzz"
   built := match disk.make_folder(files.folder + "/.strata") {
     Ok(_) => build_tests_llvm(
-      packages: dependencies + [Package { name: own.name, modules }],
-      filter: "fuzzed_",
+      packages:     dependencies + [Package { name: own.name, modules }],
+      filter:       "fuzzed_",
       integration_: false,
       runtime_path: runtime,
       output,
@@ -432,9 +407,9 @@ pub fn fuzz(
     for each in ready {
       mut found.push(
         finding(
-          key: each.target.key,
+          key:    each.target.key,
           ending: NotFuzzed,
-          line: f"{each.target.name}: not fuzzed: its cases were not built: {reason}",
+          line:   f"{each.target.name}: not fuzzed: its cases were not built: {reason}",
         ),
       )
     }
@@ -442,12 +417,7 @@ pub fn fuzz(
   }
   for each in ready {
     prefix := "fuzzed_" + each.driver.name
-    together := ran(
-      output,
-      found: position_of(tests, name: prefix + "_run"),
-      limit,
-      cap process,
-    )
+    together := ran(output, found: position_of(tests, name: prefix + "_run"), limit, cap process)
     clean := match together {
       Ended { code, .. } => code == 0,
       Stopped => false,
@@ -455,9 +425,9 @@ pub fn fuzz(
     if clean {
       mut found.push(
         finding(
-          key: each.target.key,
+          key:    each.target.key,
           ending: RanClean,
-          line: f"{each.target.name}: fuzzed: {runs} cases from seed {seed}, no failure",
+          line:   f"{each.target.name}: fuzzed: {runs} cases from seed {seed}, no failure",
         ),
       )
       continue
@@ -491,9 +461,9 @@ pub fn fuzz(
             settled = true
             mut found.push(
               finding(
-                key: each.target.key,
+                key:    each.target.key,
                 ending: NotFuzzed,
-                line: f"{each.target.name}: not fuzzed: a case ran longer than {limit} ms (case {number + 1} of {runs}, seed {seed}): {case}",
+                line:   f"{each.target.name}: not fuzzed: a case ran longer than {limit} ms (case {number + 1} of {runs}, seed {seed}): {case}",
               ),
             )
           },
@@ -503,9 +473,9 @@ pub fn fuzz(
     }
     if !settled {
       mut found.push(finding(
-        key: each.target.key,
+        key:    each.target.key,
         ending: NotFuzzed,
-        line: if together is Stopped {
+        line:   if together is Stopped {
           f"{each.target.name}: not fuzzed: its {runs} cases together ran longer than {limit} ms"
         } else {
           f"{each.target.name}: not fuzzed: none of {runs} generated cases met its `requires`"

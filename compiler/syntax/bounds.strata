@@ -1,19 +1,6 @@
 //! The interval a refinement states of `it`: the conjuncts comparing `it` with an integer literal (SPEC.md 6.4). Fuzzing generates in it; layout holds a refined integer in the smallest width it needs.
 
-use syntax.tree.{
-  Id,
-  Expression,
-  Integer,
-  Small,
-  It,
-  Call,
-  Static,
-  And,
-  Not,
-  Or,
-  Implies,
-  Iff,
-}
+use syntax.tree.{Id, Expression, Integer, Small, It, Call, Static, And, Not, Or, Implies, Iff}
 use syntax.walk.{ExpressionNode, children}
 
 /// The closed range an integer is generated in, and the numbers in it that are left out; an end left open is `None`.
@@ -158,7 +145,7 @@ pub fn conjunct_bounds(name: (Id) -> String, predicate: Expression) -> Bounds {
   open := Bounds { low: None, high: None, apart: [] }
   match predicate.form {
     And { left, right } => both(
-      first: conjunct_bounds(name, predicate: left),
+      first:  conjunct_bounds(name, predicate: left),
       second: conjunct_bounds(name, predicate: right),
     ),
     Not { value } => match compared(name, comparison: value) {
@@ -177,10 +164,7 @@ pub fn conjunct_bounds(name: (Id) -> String, predicate: Expression) -> Bounds {
 }
 
 /// A comparison of `it` with a number, as `it OPERATOR number`.
-pub fn compared(
-  name: (Id) -> String,
-  comparison: Expression,
-) -> (String, Int)? {
+pub fn compared(name: (Id) -> String, comparison: Expression) -> (String, Int)? {
   operator := method_name(name, written: comparison)
   if !is_comparison(operator) {
     return None

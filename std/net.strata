@@ -73,19 +73,9 @@ pub contract Net: Capability {
   /// The next connection a listener gets, waiting at most until a deadline.
   fn accept(self, listener: Listener, until: Deadline?) -> Connection ! NetError
   /// The next bytes a connection gets, at most `most`, waiting at most until a deadline: empty at the connection's end.
-  fn read(
-    self,
-    connection: Connection,
-    most: Int,
-    until: Deadline?,
-  ) -> String ! NetError
+  fn read(self, connection: Connection, most: Int, until: Deadline?) -> String ! NetError
   /// Sends a text whole, waiting at most until a deadline.
-  fn write(
-    self,
-    connection: Connection,
-    text: String,
-    until: Deadline?,
-  ) -> () ! NetError
+  fn write(self, connection: Connection, text: String, until: Deadline?) -> () ! NetError
   /// Closes a connection.
   fn close(self, _connection: Connection)
   /// Closes a listener.
@@ -304,9 +294,7 @@ impl Net for SystemNet {
     hints.ai_family = ADDRESS_FAMILY_IPV4
     hints.ai_socktype = STREAM_SOCKET
     mut list := null_pointer()
-    code := s64(
-      posix.getaddrinfo(node: _host, service: "0", mut hints, result: mut list),
-    )
+    code := s64(posix.getaddrinfo(node: _host, service: "0", mut hints, result: mut list))
     if code != 0 {
       return lookup_error(code, cap posix)
     }
@@ -314,11 +302,7 @@ impl Net for SystemNet {
     mut entry := list
     while word_of(entry) != 0 {
       mut info := empty_address_info()
-      _ := posix.copy_address_info(
-        destination: mut info,
-        source: entry,
-        count: ADDRESS_INFO_SIZE,
-      )
+      _ := posix.copy_address_info(destination: mut info, source: entry, count: ADDRESS_INFO_SIZE)
       place := word_of(info.ai_addr)
       if place != 0 {
         mut bytes: s64 = 0
@@ -344,11 +328,7 @@ impl Net for SystemNet {
     addresses := self.lookup(host)!
     descriptor := new_socket(cap posix)!
     mut target := socket_address(address: addresses[0], port)
-    code := posix.connect(
-      descriptor: c_descriptor(descriptor),
-      address: mut target,
-      length: 16,
-    )
+    code := posix.connect(descriptor: c_descriptor(descriptor), address: mut target, length: 16)
     if code != 0 {
       failure := last_error(cap posix)
       _ := posix.close(c_descriptor(descriptor))
@@ -370,14 +350,8 @@ impl Net for SystemNet {
     )
     _ := runtime_free(one)
     mut place := socket_address(address: addresses[0], port)
-    if posix.bind(
-      argument_0: c_descriptor(descriptor),
-      argument_1: mut place,
-      argument_2: 16,
-    )
-      != 0
-      || posix.listen(argument_0: c_descriptor(descriptor), argument_1: 128)
-        != 0 {
+    if posix.bind(argument_0: c_descriptor(descriptor), argument_1: mut place, argument_2: 16) != 0
+      || posix.listen(argument_0: c_descriptor(descriptor), argument_1: 128) != 0 {
       failure := last_error(cap posix)
       _ := posix.close(c_descriptor(descriptor))
       return failure
@@ -392,16 +366,12 @@ impl Net for SystemNet {
     given := byte_of(place.sa_data_0) * 256 + byte_of(place.sa_data_1)
     Listener { descriptor, port: int_of(given) }
   }
-  fn accept(
-    self,
-    listener: Listener,
-    until: Deadline?,
-  ) -> Connection ! NetError {
+  fn accept(self, listener: Listener, until: Deadline?) -> Connection ! NetError {
     posix := TheLinkedPosix
     if runtime_descriptor_wait(
       descriptor: listener.descriptor,
-      writing: 0,
-      until: until_time(until),
+      writing:    0,
+      until:      until_time(until),
     )
       == 0 {
       return TimedOut
@@ -420,12 +390,7 @@ impl Net for SystemNet {
     without_sigpipe(accepted, cap posix)
     Connection { descriptor: s64(accepted) }
   }
-  fn read(
-    self,
-    connection: Connection,
-    most: Int,
-    until: Deadline?,
-  ) -> String ! NetError {
+  fn read(self, connection: Connection, most: Int, until: Deadline?) -> String ! NetError {
     posix := TheLinkedPosix
     room := if int_word(most) > 0 {
       int_word(most)
@@ -437,8 +402,8 @@ impl Net for SystemNet {
     while count < 0 {
       if runtime_descriptor_wait(
         descriptor: connection.descriptor,
-        writing: 0,
-        until: until_time(until),
+        writing:    0,
+        until:      until_time(until),
       )
         == 0 {
         _ := runtime_free(buffer)
@@ -466,12 +431,7 @@ impl Net for SystemNet {
     text_: String = owned_of(made)
     text_
   }
-  fn write(
-    self,
-    connection: Connection,
-    text: String,
-    until: Deadline?,
-  ) -> () ! NetError {
+  fn write(self, connection: Connection, text: String, until: Deadline?) -> () ! NetError {
     posix := TheLinkedPosix
     length := runtime_text_length(word_of(text))
     mut sent: s64 = 0
@@ -491,8 +451,8 @@ impl Net for SystemNet {
         }
         if runtime_descriptor_wait(
           descriptor: connection.descriptor,
-          writing: 1,
-          until: until_time(until),
+          writing:    1,
+          until:      until_time(until),
         )
           == 0 {
           return TimedOut

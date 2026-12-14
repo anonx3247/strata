@@ -31,15 +31,7 @@ use syntax.tree.{
   Binding,
 }
 use syntax.program.Package
-use syntax.walk.{
-  Node,
-  DefinitionNode,
-  ExpressionNode,
-  PatternNode,
-  StatementNode,
-  children,
-  size,
-}
+use syntax.walk.{Node, DefinitionNode, ExpressionNode, PatternNode, StatementNode, children, size}
 use syntax.number.{nodes, parents, parameter_indices}
 use elaborate.world.{
   World,
@@ -55,15 +47,13 @@ use elaborate.world.{
 
 /// The functions of a package and its dependencies, by key, each with the top-level definition it is in; and what is found so far.
 pub type Keeping = {
-  pub world: World,
-  pub homes: Dict[Id, Definition],
-  pub numbered: Dict[Id, []Node],
-  pub owners: Dict[Id, []usize?],
-  pub found: Dict[Id, Bool],
-  pub judging: Set[Id],
-  pub retaining: Set[
-    Id,
-  ], // core's `runtime.retain` and `collections.item_store`: holders of their arguments, written by hand
+  pub world:     World,
+  pub homes:     Dict[Id, Definition],
+  pub numbered:  Dict[Id, []Node],
+  pub owners:    Dict[Id, []usize?],
+  pub found:     Dict[Id, Bool],
+  pub judging:   Set[Id],
+  pub retaining: Set[Id], // core's `runtime.retain` and `collections.item_store`: holders of their arguments, written by hand
 }
 
 /// The functions these packages define, none judged yet.
@@ -76,19 +66,12 @@ pub fn keeping_of(world: World, packages: []Package) -> Keeping {
         name := module.module.names.get(definition.id)
         if module.path.package == "core"
           && (module.path.path == ["runtime"] && name == Some("retain")
-            || module.path.path == ["collections"]
-              && name == Some("item_store")) {
+            || module.path.path == ["collections"] && name == Some("item_store")) {
           mut retaining.insert(definition.id)
         }
         match definition.form {
-          Function { .. } => mut homes.insert(
-            key: definition.id,
-            value: definition,
-          ),
-          Extern { .. } => mut homes.insert(
-            key: definition.id,
-            value: definition,
-          ),
+          Function { .. } => mut homes.insert(key: definition.id, value: definition),
+          Extern { .. } => mut homes.insert(key: definition.id, value: definition),
           Contract { methods, .. } => {
             for method in methods {
               mut homes.insert(key: method.id, value: definition)
@@ -188,19 +171,11 @@ fn built_in_keeps(keeping: Keeping, function, parameter: Id) -> Bool {
 
 fn mentions_generic(_declared: Type) -> Bool {
   match _declared {
-    TypeNamed { arguments, .. } => arguments.any(
-      argument -> mentions_generic(argument),
-    ),
-    TypeRecord { fields, .. } => fields.any(
-      field -> mentions_generic(field.type_),
-    ),
-    TypeTuple { elements } => elements.any(
-      element -> mentions_generic(element),
-    ),
+    TypeNamed { arguments, .. } => arguments.any(argument -> mentions_generic(argument)),
+    TypeRecord { fields, .. } => fields.any(field -> mentions_generic(field.type_)),
+    TypeTuple { elements } => elements.any(element -> mentions_generic(element)),
     TypeSum { members } => members.any(member -> mentions_generic(member)),
-    TypeFunction { parameters, result } => parameters.any(
-      each -> mentions_generic(each.type_),
-    )
+    TypeFunction { parameters, result } => parameters.any(each -> mentions_generic(each.type_))
       || mentions_generic(result),
     TypeRefined { base, .. } => mentions_generic(base),
     TypeGeneric { .. } => true,
@@ -246,13 +221,8 @@ fn body_keeps(
     changed = false
     for at in first..last + 1 {
       match ordered.get(at) {
-        Some(StatementNode(Bind { pattern, value })) => if has_carrier(
-          carriers,
-          value,
-        ) {
-          statement_start := at
-            + 1 -
-            size(StatementNode(Bind { pattern, value }))
+        Some(StatementNode(Bind { pattern, value })) => if has_carrier(carriers, value) {
+          statement_start := at + 1 - size(StatementNode(Bind { pattern, value }))
           pattern_end := statement_start + size(PatternNode(pattern))
           for inside in statement_start..pattern_end {
             match ordered.get(inside) {
@@ -267,14 +237,9 @@ fn body_keeps(
             }
           }
         },
-        Some(StatementNode(Assign { place, value })) => if has_carrier(
-          carriers,
-          value,
-        ) {
+        Some(StatementNode(Assign { place, value })) => if has_carrier(carriers, value) {
           match root(place) {
-            Some(rooted) => if rooted >= first
-              && rooted <= last
-              && !carriers.contains(rooted) {
+            Some(rooted) => if rooted >= first && rooted <= last && !carriers.contains(rooted) {
               mut carriers.insert(rooted)
               changed = true
             },
@@ -307,12 +272,7 @@ fn body_keeps(
           mut place: usize = 0
           for argument in arguments {
             if has_carrier(carriers, value: argument.value)
-              && call_keeps(
-                mut keeping,
-                target,
-                place,
-                parameter: argument.parameter,
-              ) {
+              && call_keeps(mut keeping, target, place, parameter: argument.parameter) {
               return true
             }
             place += 1
@@ -320,10 +280,7 @@ fn body_keeps(
         },
         _ => (),
       },
-      Some(StatementNode(Assign { place, value })) => if has_carrier(
-        carriers,
-        value,
-      ) {
+      Some(StatementNode(Assign { place, value })) => if has_carrier(carriers, value) {
         match root(place) {
           Some(rooted) => if rooted < first || rooted > last {
             return true
@@ -338,18 +295,9 @@ fn body_keeps(
 }
 
 /// Whether a call keeps the argument at `place`: a static callee by its body; any other is not known and keeps it, but for its receiver.
-fn call_keeps(
-  mut keeping: Keeping,
-  target: Target,
-  place: usize,
-  parameter: Id,
-) -> Bool {
+fn call_keeps(mut keeping: Keeping, target: Target, place: usize, parameter: Id) -> Bool {
   match target {
-    Static { definition, .. } => keeps(
-      mut keeping,
-      function: definition,
-      parameter,
-    ),
+    Static { definition, .. } => keeps(mut keeping, function: definition, parameter),
     _ => place > 0,
   }
 }
@@ -375,18 +323,12 @@ fn has_carrier(carriers: Set[usize], value: Expression) -> Bool {
       None => false,
     }
       || fields.any(field -> has_carrier(carriers, value: field.value)),
-    Tuple { elements } => elements.any(
-      element -> has_carrier(carriers, value: element),
-    ),
-    ListLiteral { elements } => elements.any(
-      element -> has_carrier(carriers, value: element),
-    ),
+    Tuple { elements } => elements.any(element -> has_carrier(carriers, value: element)),
+    ListLiteral { elements } => elements.any(element -> has_carrier(carriers, value: element)),
     Block { result, .. } => has_carrier(carriers, value: result),
     If { then, otherwise, .. } => has_carrier(carriers, value: then)
       || has_carrier(carriers, value: otherwise),
-    Match { arms, .. } => arms.any(
-      arm -> has_carrier(carriers, value: arm.body),
-    ),
+    Match { arms, .. } => arms.any(arm -> has_carrier(carriers, value: arm.body)),
     Scope { body } => has_carrier(carriers, value: body),
     Lambda { body, .. } => mentions(carriers, node: ExpressionNode(body)),
     _ => false,

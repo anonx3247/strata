@@ -48,30 +48,30 @@ use verification.smt.terms.{
 
 /// Core's keys the logic gives a meaning of its own, found once.
 pub type LogicKeys = {
-  pub bool: Id?,
-  pub true_atom: Id?,
-  pub false_atom: Id?,
-  pub int: Id?,
-  pub string: Id?,
-  pub list: Id?,
-  pub list_len: Id?,
-  pub list_item: Id?,
-  pub list_push: Id?,
-  pub byte_len: Id?,
-  pub panic: Id?,
-  pub eq_contract: Id?,
+  pub bool:           Id?,
+  pub true_atom:      Id?,
+  pub false_atom:     Id?,
+  pub int:            Id?,
+  pub string:         Id?,
+  pub list:           Id?,
+  pub list_len:       Id?,
+  pub list_item:      Id?,
+  pub list_push:      Id?,
+  pub byte_len:       Id?,
+  pub panic:          Id?,
+  pub eq_contract:    Id?,
   pub index_contract: Id?,
   /// `Ref.snapshot` and `Ref.mutate` (SPEC.md 10.6): a snapshot is the same until the next write.
   pub ref_snapshot: Id?,
-  pub ref_mutate: Id?,
+  pub ref_mutate:   Id?,
 }
 
 /// What the encoder of types works on: the program's index, core's keys, and the terms, where it declares datatypes.
 pub type Logic = {
-  pub index: Index,
-  pub keys: LogicKeys,
-  pub terms: Terms,
-  pub range_name: String,
+  pub index:                Index,
+  pub keys:                 LogicKeys,
+  pub terms:                Terms,
+  pub range_name:           String,
   pub range_inclusive_name: String,
   /// The type definitions whose shape or refinement a sort was made from, by key text.
   pub touched: Dict[String, Id],
@@ -80,10 +80,7 @@ pub type Logic = {
 /// The start of the name of each datatype made from core's generic type of a name, written whole (`core_key`): its key and the bracket that opens its arguments. A text no name starts with when core has no such type.
 pub fn generic_name_start(index: Index, name: String) -> String {
   match core_key(index, name) {
-    Some(key) => type_key(
-      Expression { type_: None, form: Global { key } },
-      table: index.table,
-    )
+    Some(key) => type_key(Expression { type_: None, form: Global { key } }, table: index.table)
       + "<",
     None => "no such type",
   }
@@ -152,10 +149,7 @@ fn payload_fields(mut logic: Logic, payload: Expression) -> []FieldDeclaration {
     RecordType { fields: declared, .. } => {
       for field in declared {
         mut fields.push(
-          FieldDeclaration {
-            name: f"{field.id}",
-            sort: sort_of(mut logic, type_: field.type_),
-          },
+          FieldDeclaration { name: f"{field.id}", sort: sort_of(mut logic, type_: field.type_) },
         )
       }
     },
@@ -163,17 +157,12 @@ fn payload_fields(mut logic: Logic, payload: Expression) -> []FieldDeclaration {
       mut place := 0
       for element in elements {
         mut fields.push(
-          FieldDeclaration {
-            name: f"{place}",
-            sort: sort_of(mut logic, type_: element),
-          },
+          FieldDeclaration { name: f"{place}", sort: sort_of(mut logic, type_: element) },
         )
         place += 1
       }
     },
-    _ => mut fields.push(
-      FieldDeclaration { name: "0", sort: sort_of(mut logic, type_: payload) },
-    ),
+    _ => mut fields.push(FieldDeclaration { name: "0", sort: sort_of(mut logic, type_: payload) }),
   }
   fields
 }
@@ -187,7 +176,7 @@ fn declare_shape(mut logic: Logic, name: String, shape: Expression) -> Sort {
     return DatatypeSort { name }
   }
   _ := declare_datatype(
-    terms: mut logic.terms,
+    terms:       mut logic.terms,
     declaration: DatatypeDeclaration {
       name,
       constructors: [ConstructorDeclaration { name: "pending", fields: [] }],
@@ -200,12 +189,7 @@ fn declare_shape(mut logic: Logic, name: String, shape: Expression) -> Sort {
         fields := match member.form {
           Named { inner, .. } => payload_fields(mut logic, payload: inner),
           Atom { .. } => [],
-          _ => [
-            FieldDeclaration {
-              name: "0",
-              sort: sort_of(mut logic, type_: member),
-            },
-          ],
+          _ => [FieldDeclaration { name: "0", sort: sort_of(mut logic, type_: member) }],
         }
         mut constructors.push(
           ConstructorDeclaration {
@@ -235,12 +219,7 @@ fn declare_shape(mut logic: Logic, name: String, shape: Expression) -> Sort {
 }
 
 /// The sort of the values of a type named by a key, with its type arguments.
-fn named_sort(
-  mut logic: Logic,
-  key: Id,
-  arguments: []Expression,
-  whole: Expression,
-) -> Sort {
+fn named_sort(mut logic: Logic, key: Id, arguments: []Expression, whole: Expression) -> Sort {
   logic_table := logic.index.table
   if Some(key) == logic.keys.bool {
     return BooleanSort
@@ -248,8 +227,7 @@ fn named_sort(
   if Some(key) == logic.keys.int
     || machine_integer(index: logic.index, type_: whole) is Some(_)
     || Some(key) == core_key(index: logic.index, name: "core:numbers.Signed")
-    || Some(key)
-      == core_key(index: logic.index, name: "core:numbers.Unsigned") {
+    || Some(key) == core_key(index: logic.index, name: "core:numbers.Unsigned") {
     return IntegerSort
   }
   if Some(key) == logic.keys.string {
@@ -257,58 +235,44 @@ fn named_sort(
   }
   if Some(key) == logic.keys.list {
     return match arguments.first() {
-      Some(element) => SequenceSort {
-        element: sort_of(mut logic, type_: element),
-      },
-      None => UninterpretedSort {
-        name: "type " + type_key(whole, table: logic_table),
-      },
+      Some(element) => SequenceSort { element: sort_of(mut logic, type_: element) },
+      None => UninterpretedSort { name: "type " + type_key(whole, table: logic_table) },
     }
   }
   match entry_of(index: logic.index, key) {
     Some(TypeEntry { definition, .. }) => match definition.form {
       TypeDefinition { value, .. } => {
-        mut logic.touched.insert(
-          key: key_text(key, table: logic_table),
-          value: key,
-        )
+        mut logic.touched.insert(key: key_text(key, table: logic_table), value: key)
         mut bindings: Dict[usize, Expression] = Dict {}
         mut place: usize = 0
         for parameter in type_definition_parameters(definition) {
           match arguments.get(place) {
-            Some(argument) => mut bindings.insert(
-              key: parameter,
-              value: argument,
-            ),
+            Some(argument) => mut bindings.insert(key: parameter, value: argument),
             None => (),
           }
           place += 1
         }
         match value.form {
-          Hole { .. } => UninterpretedSort {
-            name: "type " + type_key(whole, table: logic_table),
-          },
+          Hole { .. } => UninterpretedSort { name: "type " + type_key(whole, table: logic_table) },
           RecordType { .. } => declare_shape(
             mut logic,
-            name: type_key(whole, table: logic_table),
+            name:  type_key(whole, table: logic_table),
             shape: substituted(bindings, type_: value),
           ),
           SumType { .. } => declare_shape(
             mut logic,
-            name: type_key(whole, table: logic_table),
+            name:  type_key(whole, table: logic_table),
             shape: substituted(bindings, type_: value),
           ),
           TupleType { .. } => declare_shape(
             mut logic,
-            name: type_key(whole, table: logic_table),
+            name:  type_key(whole, table: logic_table),
             shape: substituted(bindings, type_: value),
           ),
           _ => sort_of(mut logic, type_: substituted(bindings, type_: value)),
         }
       },
-      _ => UninterpretedSort {
-        name: "type " + type_key(whole, table: logic_table),
-      },
+      _ => UninterpretedSort { name: "type " + type_key(whole, table: logic_table) },
     },
     Some(MemberEntry { module, owner, .. }) => {
       sum := Expression { type_: None, form: Global { key: owner.id } }
@@ -317,16 +281,11 @@ fn named_sort(
       } else {
         sort_of(
           mut logic,
-          type_: Expression {
-            type_: None,
-            form: TypeApplication { generic: sum, arguments },
-          },
+          type_: Expression { type_: None, form: TypeApplication { generic: sum, arguments } },
         )
       }
     },
-    _ => UninterpretedSort {
-      name: "type " + type_key(whole, table: logic_table),
-    },
+    _ => UninterpretedSort { name: "type " + type_key(whole, table: logic_table) },
   }
 }
 
@@ -337,38 +296,25 @@ pub fn sort_of(mut logic: Logic, type_: Expression) -> Sort {
   found := match plain.form {
     Global { key } => named_sort(mut logic, key, arguments: [], whole: plain),
     TypeApplication { .. } => match head_key(plain) {
-      Some(key) => named_sort(
-        mut logic,
-        key,
-        arguments: type_arguments(plain),
-        whole: plain,
-      ),
-      None => UninterpretedSort {
-        name: "type " + type_key(plain, table: logic_table),
-      },
+      Some(key) => named_sort(mut logic, key, arguments: type_arguments(plain), whole: plain),
+      None => UninterpretedSort { name: "type " + type_key(plain, table: logic_table) },
     },
     TupleType { elements } => if elements.len() == 0 {
       BooleanSort
     } else {
-      declare_shape(
-        mut logic,
-        name: type_key(plain, table: logic_table),
-        shape: plain,
-      )
+      declare_shape(mut logic, name: type_key(plain, table: logic_table), shape: plain)
     },
     RecordType { .. } => declare_shape(
       mut logic,
-      name: type_key(plain, table: logic_table),
+      name:  type_key(plain, table: logic_table),
       shape: plain,
     ),
     SumType { .. } => declare_shape(
       mut logic,
-      name: type_key(plain, table: logic_table),
+      name:  type_key(plain, table: logic_table),
       shape: plain,
     ),
-    _ => UninterpretedSort {
-      name: "type " + type_key(plain, table: logic_table),
-    },
+    _ => UninterpretedSort { name: "type " + type_key(plain, table: logic_table) },
   }
   match found {
     UninterpretedSort { name } => if is_symbol_text(name) {
@@ -441,4 +387,142 @@ pub fn type_definition_of(index: Index, key: Id) -> Definition? {
 /// Whether a key names an atom of a sum.
 pub fn is_atom(index: Index, key: Id) -> Bool {
   entry_of(index, key) is Some(AtomEntry { .. })
+}
+
+/// Whether `==` on a type is the logic's equality of its sort: `Bool`, the integers and `String` by core's own `Eq`, a list when its items' is, and a record, sum or tuple with no `Eq` of its own when each field's is (the structural impl, SPEC.md 6.6). `seen` holds the types being read, taken as structural while their other fields are read; a type nested past `limit` is not.
+pub fn equality_is_structural(logic: Logic, type_: Expression, seen: []String, limit: usize) -> Bool
+  decreases limit {
+  if limit == 0 {
+    return false
+  }
+  plain := unrefined(type_)
+  (key, arguments) := match plain.form {
+    Global { key } => (key, []),
+    TypeApplication { .. } => match head_key(plain) {
+      Some(head) => (head, type_arguments(plain)),
+      None => return false,
+    },
+    TupleType { elements } => return elements.len() == 0
+      || shape_is_structural(logic, shape: plain, seen, limit: limit - 1),
+    RecordType { .. } => return shape_is_structural(logic, shape: plain, seen, limit: limit - 1),
+    SumType { .. } => return shape_is_structural(logic, shape: plain, seen, limit: limit - 1),
+    _ => return false,
+  }
+  if Some(key) == logic.keys.bool
+    || Some(key) == logic.keys.int
+    || Some(key) == logic.keys.string
+    || machine_integer(index: logic.index, type_: plain) is Some(_)
+    || Some(key) == core_key(index: logic.index, name: "core:numbers.Signed")
+    || Some(key) == core_key(index: logic.index, name: "core:numbers.Unsigned") {
+    return true
+  }
+  if Some(key) == logic.keys.list {
+    return match arguments.first() {
+      Some(element) => equality_is_structural(logic, type_: element, seen, limit: limit - 1),
+      None => false,
+    }
+  }
+  name := type_key(plain, table: logic.index.table)
+  if seen.contains(name) {
+    return true
+  }
+  if has_own_equality(logic, key) {
+    return false
+  }
+  match entry_of(index: logic.index, key) {
+    Some(TypeEntry { definition, .. }) => match definition.form {
+      TypeDefinition { value, .. } => {
+        mut bindings: Dict[usize, Expression] = Dict {}
+        mut place: usize = 0
+        for parameter in type_definition_parameters(definition) {
+          match arguments.get(place) {
+            Some(argument) => mut bindings.insert(key: parameter, value: argument),
+            None => (),
+          }
+          place += 1
+        }
+        body := substituted_members(bindings, type_: value)
+        match body.form {
+          RecordType { .. } => shape_is_structural(
+            logic,
+            shape: body,
+            seen:  seen + [name],
+            limit: limit - 1,
+          ),
+          SumType { .. } => shape_is_structural(
+            logic,
+            shape: body,
+            seen:  seen + [name],
+            limit: limit - 1,
+          ),
+          TupleType { .. } => shape_is_structural(
+            logic,
+            shape: body,
+            seen:  seen + [name],
+            limit: limit - 1,
+          ),
+          _ => equality_is_structural(logic, type_: body, seen: seen + [name], limit: limit - 1),
+        }
+      },
+      _ => false,
+    },
+    Some(MemberEntry { owner, .. }) => {
+      sum := Expression { type_: None, form: Global { key: owner.id } }
+      whole := if arguments.len() == 0 {
+        sum
+      } else {
+        Expression { type_: None, form: TypeApplication { generic: sum, arguments } }
+      }
+      equality_is_structural(logic, type_: whole, seen, limit: limit - 1)
+    },
+    Some(AtomEntry { .. }) => true,
+    _ => false,
+  }
+}
+
+/// Whether `==` on a record, sum or tuple shape is the logic's equality: each field's is, as `equality_is_structural`.
+fn shape_is_structural(logic: Logic, shape: Expression, seen: []String, limit: usize) -> Bool
+  decreases limit {
+  if limit == 0 {
+    return false
+  }
+  match shape.form {
+    RecordType { fields, .. } => fields.all(
+      field -> equality_is_structural(logic, type_: field.type_, seen, limit: limit - 1),
+    ),
+    TupleType { elements } => elements.all(
+      element -> equality_is_structural(logic, type_: element, seen, limit: limit - 1),
+    ),
+    SumType { members } => members.all(member -> match member.form {
+      Atom { .. } => true,
+      Named { inner, .. } => equality_is_structural(logic, type_: inner, seen, limit: limit - 1),
+      _ => equality_is_structural(logic, type_: member, seen, limit: limit - 1),
+    }),
+    _ => false,
+  }
+}
+
+/// `substituted`, reaching the payload of each named member of a sum too.
+fn substituted_members(bindings: Dict[usize, Expression], type_: Expression) -> Expression {
+  match type_.form {
+    SumType { members } => Expression {
+      type_: type_.type_,
+      form: SumType {
+        members: [match member.form {
+          Named { id, inner } => Expression {
+            type_: member.type_,
+            form: Named { id, inner: substituted(bindings, type_: inner) },
+          },
+          _ => substituted(bindings, type_: member),
+        } for member in members],
+      },
+    },
+    _ => substituted(bindings, type_),
+  }
+}
+
+/// Whether a type named by `key` has an `Eq` impl of its own, which replaces the structural one.
+fn has_own_equality(logic: Logic, key: Id) -> Bool {
+  contract_ := logic.keys.eq_contract or { return false }
+  (logic.index.impls.get(contract_) or []).any(entry -> head_key(entry.target) == Some(key))
 }

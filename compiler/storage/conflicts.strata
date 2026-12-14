@@ -8,11 +8,7 @@ use syntax.program.{Report, Located}
 
 /// A conflict in a text: the line of its first marker, and the text of
 /// each side.
-pub type ConflictPlace = {
-  pub line: usize,
-  pub ours: String,
-  pub theirs: String,
-}
+pub type ConflictPlace = { pub line: usize, pub ours: String, pub theirs: String }
 
 /// The conflicts of a text, in order; none for a text the lexer refuses.
 pub fn conflicts_in(_text: String) -> []ConflictPlace {
@@ -39,9 +35,7 @@ pub fn conflicts_of(_tokens: []Token, source: String) -> []ConflictPlace {
           if ours_end == None {
             ours_end = Some(token.position)
           }
-          theirs_start = Some(
-            after_line(text: source, position: token.position),
-          )
+          theirs_start = Some(after_line(text: source, position: token.position))
         } else if marker == ">>>>>>>" {
           match (start, theirs_start) {
             (Some(opened), Some(theirs_from)) => {
@@ -50,7 +44,7 @@ pub fn conflicts_of(_tokens: []Token, source: String) -> []ConflictPlace {
                   line: line_column(text: source, position: opened).line,
                   ours: source.slice(
                     from: after_line(text: source, position: opened),
-                    to: ours_end or opened,
+                    to:   ours_end or opened,
                   ),
                   theirs: source.slice(from: theirs_from, to: token.position),
                 },

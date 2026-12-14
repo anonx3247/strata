@@ -1,4 +1,4 @@
-//! A lambda that spawns, kept by a callee past the end of the scope it was written in (SPEC.md 9.1): the checker doesn't refuse it yet (GAPS.md), so its `spawn` stops the program with a panic that names the problem.
+//! A lambda that spawns, kept by a callee past the end of the scope it was written in (SPEC.md 9.1): the checker doesn't refuse it yet, so its `spawn` stops the program with a panic that names the problem.
 
 use std.io.Console
 

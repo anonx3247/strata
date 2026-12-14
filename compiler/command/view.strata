@@ -120,12 +120,7 @@ pub fn run_view(
       mut found: []Selected = []
       for member in own.modules {
         prefix := dotted(member.path) + "."
-        for definition in selected_in(
-          member,
-          world,
-          selector: selector_,
-          prefix,
-        ) {
+        for definition in selected_in(member, world, selector: selector_, prefix) {
           mut found.push(Selected { module: member, definition: definition })
         }
       }
@@ -174,13 +169,7 @@ pub fn selected_in(
   }
   mut found: []Definition = []
   for definition in member.module.definitions {
-    if definition_place(
-      path: member.path,
-      module: member.module,
-      world,
-      definition,
-    )
-      == wanted {
+    if definition_place(path: member.path, module: member.module, world, definition) == wanted {
       mut found.push(definition)
     }
   }
@@ -283,9 +272,7 @@ fn show_module(
 ) -> []String {
   if level >= 2 && kinds.len() == 0 && !json {
     return [
-      print_module(module: member, program, settings)
-        |> without_last_newline
-        |> highlighted(paint),
+      print_module(module: member, program, settings) |> without_last_newline |> highlighted(paint),
     ]
   }
   world := names_world(program)
@@ -326,12 +313,7 @@ fn show_definition(
   pure_keys: []Id,
   paint: Paint,
 ) -> []String {
-  name := definition_place(
-    path: member.path,
-    module: member.module,
-    world,
-    definition,
-  )
+  name := definition_place(path: member.path, module: member.module, world, definition)
   kind := kind_of(definition)
   is_pure := kind == "fn" && pure_keys.contains(definition.id)
   text := if level <= 0 {
@@ -485,22 +467,16 @@ pub fn command(
     None => (),
   }
   viewed := run_view(
-    program: loaded.packages,
+    program:  loaded.packages,
     selector: options.extras.get(0),
-    level: level_of(options),
-    kinds: kinds_of(options),
+    level:    level_of(options),
+    kinds:    kinds_of(options),
     settings: settings_of(options),
-    json: options.flags.contains("--json"),
+    json:     options.flags.contains("--json"),
     paint,
     cap console,
   )
-  shown_code := shown(
-    lines: viewed.lines,
-    options,
-    cap console,
-    cap process,
-    cap terminal,
-  )
+  shown_code := shown(lines: viewed.lines, options, cap console, cap process, cap terminal)
   if viewed.code != 0 {
     viewed.code
   } else {
@@ -519,7 +495,7 @@ fn module_text(options: Options, cap disk: Files) -> String? {
   name := package_name(toml)?
   file := module_file(
     folder: options.folder,
-    path: numbered_path(package: name, path: selector.split(".")),
+    path:   numbered_path(package: name, path: selector.split(".")),
     cap disk,
   )
   if !disk.exists(file) {
@@ -549,7 +525,7 @@ fn written_definition(options: Options, cap disk: Files) -> String? {
   name := parts.last()?
   file := module_file(
     folder: options.folder,
-    path: numbered_path(package, path: parts.take(parts.len() - 1)),
+    path:   numbered_path(package, path: parts.take(parts.len() - 1)),
     cap disk,
   )
   if !disk.exists(file) {
@@ -581,17 +557,9 @@ fn declared_name(_piece: String) -> String? {
         words = words.drop(1)
       }
       keyword := words.first()?
-      if ![
-        "fn",
-        "type",
-        "distinct",
-        "contract",
-        "trait",
-        "law",
-        "lemma",
-        "let",
-        "test",
-      ].contains(keyword) {
+      if !["fn", "type", "distinct", "contract", "trait", "law", "lemma", "let", "test"].contains(
+        keyword,
+      ) {
         return None
       }
       word := words.get(1)?
@@ -617,8 +585,7 @@ fn without_blank_end(_text: String) -> String {
     start += 1
   }
   mut end := _text.byte_len()
-  while end > 0
-    && (_text.byte_at(end - 1) == 10 || _text.byte_at(end - 1) == 32) {
+  while end > 0 && (_text.byte_at(end - 1) == 10 || _text.byte_at(end - 1) == 32) {
     end -= 1
   }
   if end <= start {
@@ -639,9 +606,7 @@ fn split_view(
   cap console: Console,
   cap disk: Files,
 ) -> Int {
-  own := program.last() or {
-    return failed(messages: ["strata view: no package"], cap console)
-  }
+  own := program.last() or { return failed(messages: ["strata view: no package"], cap console) }
   mut written := 0
   for member in own.modules {
     mut is_folder := member.path.path.len() == 0
@@ -658,23 +623,15 @@ fn split_view(
       place + ".strata"
     }
     parts := file.split("/")
-    match disk.make_folder(
-      join(parts: parts.take(parts.len().to_int() - 1), separator: "/"),
-    ) {
+    match disk.make_folder(join(parts: parts.take(parts.len().to_int() - 1), separator: "/")) {
       Ok(_) => (),
       Err(problem) => return failed(messages: [problem.message], cap console),
     }
-    match disk.write(
-      path: file,
-      text: print_module(module: member, program, settings),
-    ) {
+    match disk.write(path: file, text: print_module(module: member, program, settings)) {
       Ok(_) => {
         written += 1
       },
-      Err(problem) => return failed(
-        messages: [file + ": " + problem.message],
-        cap console,
-      ),
+      Err(problem) => return failed(messages: [file + ": " + problem.message], cap console),
     }
   }
   console.print(f"{written} modules of {own.name} under {folder}")

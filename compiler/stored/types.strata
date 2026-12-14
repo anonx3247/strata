@@ -71,10 +71,7 @@ fn substituted_all(
 }
 
 /// `type` with each type parameter replaced by what `bindings` gives its node, and each refinement by its base.
-pub fn substituted(
-  bindings: Dict[usize, Expression],
-  type_: Expression,
-) -> Expression {
+pub fn substituted(bindings: Dict[usize, Expression], type_: Expression) -> Expression {
   substituted_in(bindings, self_type: None, type_)
 }
 
@@ -101,6 +98,7 @@ noalloc fn changes_in_substitution(_type: Expression) -> Bool {
     TypeApplication { arguments, .. } => any_changes(types: arguments),
     TupleType { elements } => any_changes(types: elements),
     SumType { members } => any_changes(types: members),
+    Named { inner, .. } => changes_in_substitution(inner),
     FunctionType { parameters, result } => {
       for parameter in parameters {
         if changes_in_substitution(parameter.type_) {
@@ -158,15 +156,11 @@ fn substituted_walk(
     },
     TupleType { elements } => Expression {
       type_: type_.type_,
-      form: TupleType {
-        elements: substituted_all(bindings, self_type, types: elements),
-      },
+      form: TupleType { elements: substituted_all(bindings, self_type, types: elements) },
     },
     SumType { members } => Expression {
       type_: type_.type_,
-      form: SumType {
-        members: substituted_all(bindings, self_type, types: members),
-      },
+      form: SumType { members: substituted_all(bindings, self_type, types: members) },
     },
     FunctionType { parameters, result } => {
       mut changed: []Parameter = []
@@ -174,11 +168,7 @@ fn substituted_walk(
         mut changed.push(
           Parameter {
             id: parameter.id,
-            type_: substituted_walk(
-              bindings,
-              self_type,
-              type_: parameter.type_,
-            ),
+            type_: substituted_walk(bindings, self_type, type_: parameter.type_),
             mode: parameter.mode,
             default: parameter.default,
           },
@@ -204,16 +194,13 @@ fn substituted_walk(
           },
         )
       }
-      Expression {
-        type_: type_.type_,
-        form: RecordType { fields: changed, open },
-      }
+      Expression { type_: type_.type_, form: RecordType { fields: changed, open } }
     },
-    Refinement { base, .. } => substituted_walk(
-      bindings,
-      self_type,
-      type_: base,
-    ),
+    Named { id, inner } => Expression {
+      type_: type_.type_,
+      form: Named { id, inner: substituted_walk(bindings, self_type, type_: inner) },
+    },
+    Refinement { base, .. } => substituted_walk(bindings, self_type, type_: base),
     _ => type_,
   }
 }
@@ -237,8 +224,7 @@ pub fn type_identity(_type: Expression) -> String {
 }
 
 law same_type_is_identity(first, second: Expression)
-  holds same_type(first, second)
-    == (type_identity(first) == type_identity(second))
+  holds same_type(first, second) == (type_identity(first) == type_identity(second))
 
 /// A type as text, each named type written by `key_name`.
 pub fn type_key_naming(_type: Expression, key_name: (Id) -> String) -> String {
@@ -248,19 +234,14 @@ pub fn type_key_naming(_type: Expression, key_name: (Id) -> String) -> String {
       + "<"
       + joined_keys(types: arguments, key_name)
       + ">",
-    TupleType { elements } => "("
-      + joined_keys(types: elements, key_name)
-      + ")",
+    TupleType { elements } => "(" + joined_keys(types: elements, key_name) + ")",
     SumType { members } => "sum(" + joined_keys(types: members, key_name) + ")",
     FunctionType { parameters, result } => {
       mut taken: []Expression = []
       for parameter in parameters {
         mut taken.push(parameter.type_)
       }
-      "fn("
-        + joined_keys(types: taken, key_name)
-        + ")"
-        + type_key_naming(result, key_name)
+      "fn(" + joined_keys(types: taken, key_name) + ")" + type_key_naming(result, key_name)
     },
     RecordType { fields, .. } => {
       mut parts: []String = []
@@ -287,10 +268,7 @@ pub fn type_arguments(_type: Expression) -> []Expression {
 }
 
 /// What `bindings` of a definition's type parameters a type's arguments give.
-fn bindings_of(
-  nodes: []usize,
-  arguments: []Expression,
-) -> Dict[usize, Expression] {
+fn bindings_of(nodes: []usize, arguments: []Expression) -> Dict[usize, Expression] {
   mut bindings: Dict[usize, Expression] = Dict {}
   mut position: usize = 0
   for node in nodes {
@@ -306,11 +284,7 @@ fn bindings_of(
 }
 
 /// A field of a record's block: the word after the block's first holds the first field.
-pub type RecordField = {
-  pub id: Id,
-  pub name: String,
-  pub declared: Expression,
-}
+pub type RecordField = { pub id: Id, pub name: String, pub declared: Expression }
 
 /// Each of `fields` with its name in `names` and its type with `bindings` put in, in declared order.
 pub fn fields_of(
@@ -360,16 +334,10 @@ fn names_of(index: Index, module: ModulePath) -> Dict[Id, String] {
 }
 
 /// The fields of the record a type's values are, in the order their block holds them. A sum gives the fields of its first record member, where its shared fields sit as in every member. `source` is the module the type is read in, which names a structural record's fields.
-pub fn record_fields(
-  index: Index,
-  source: Module,
-  type_: Expression,
-) -> ([]RecordField)? {
+pub fn record_fields(index: Index, source: Module, type_: Expression) -> ([]RecordField)? {
   match type_.form {
     Refinement { base, .. } => record_fields(index, source, type_: base),
-    RecordType { fields, .. } => by_name(
-      fields_of(names: source.names, bindings: Dict {}, fields),
-    ),
+    RecordType { fields, .. } => by_name(fields_of(names: source.names, bindings: Dict {}, fields)),
     _ => match head_key(type_) {
       Some(key) => match entry_of(index, key) {
         Some(entry) => match entry {
@@ -386,7 +354,7 @@ pub fn record_fields(
                 _ => (),
               }
               bindings := bindings_of(
-                nodes: type_definition_parameters(definition),
+                nodes:     type_definition_parameters(definition),
                 arguments: type_arguments(type_),
               )
               names := names_of(index, module)
@@ -413,9 +381,9 @@ pub fn record_fields(
           },
           MemberEntry { module, owner, inner, .. } => match inner.form {
             RecordType { fields, .. } => fields_of(
-              names: names_of(index, module),
+              names:    names_of(index, module),
               bindings: bindings_of(
-                nodes: type_definition_parameters(owner),
+                nodes:     type_definition_parameters(owner),
                 arguments: type_arguments(type_),
               ),
               fields,
@@ -432,12 +400,7 @@ pub fn record_fields(
 }
 
 /// The word of a record's block that holds the field `field`, counted from the block's first word.
-pub fn field_offset(
-  index: Index,
-  source: Module,
-  type_: Expression,
-  field: Id,
-) -> usize? {
+pub fn field_offset(index: Index, source: Module, type_: Expression, field: Id) -> usize? {
   fields := record_fields(index, source, type_)?
   mut position: usize = 1
   for field_ in fields {
@@ -455,19 +418,19 @@ pub fn payload_type(index: Index, type_: Expression, key: Id) -> Expression? {
     Some(entry) => match entry {
       MemberEntry { owner, inner, .. } => substituted(
         bindings: bindings_of(
-          nodes: type_definition_parameters(owner),
+          nodes:     type_definition_parameters(owner),
           arguments: type_arguments(type_),
         ),
-        type_: inner,
+        type_:    inner,
       ),
       TypeEntry { definition, .. } => match definition.form {
         TypeDefinition { value, .. } => made_value(index, type_) or Some(
           substituted(
             bindings: bindings_of(
-              nodes: type_definition_parameters(definition),
+              nodes:     type_definition_parameters(definition),
               arguments: type_arguments(type_),
             ),
-            type_: value,
+            type_:    value,
           ),
         ),
         _ => None,
@@ -533,19 +496,13 @@ pub fn tags_of(index: Index, type_: Expression) -> []Int {
                       Named { id, .. } => {
                         tags += tags_of(
                           index,
-                          type_: Expression {
-                            type_: None,
-                            form: Global { key: id },
-                          },
+                          type_: Expression { type_: None, form: Global { key: id } },
                         )
                       },
                       Atom { id } => {
                         tags += tags_of(
                           index,
-                          type_: Expression {
-                            type_: None,
-                            form: Global { key: id },
-                          },
+                          type_: Expression { type_: None, form: Global { key: id } },
                         )
                       },
                       _ => {
@@ -577,18 +534,11 @@ pub fn bind_type_parameters(
 ) {
   match declared.form {
     Local { binder } => {
-      if nodes.contains(binder)
-        && !found.contains(binder)
-        && !(actual.form is Hole) {
+      if nodes.contains(binder) && !found.contains(binder) && !(actual.form is Hole) {
         mut found.insert(key: binder, value: actual)
       }
     },
-    Refinement { base, .. } => bind_type_parameters(
-      nodes,
-      declared: base,
-      actual,
-      mut found,
-    ),
+    Refinement { base, .. } => bind_type_parameters(nodes, declared: base, actual, mut found),
     TypeApplication { generic, arguments } => match actual.form {
       TypeApplication { generic: given, arguments: given_arguments } => {
         if same_type(first: generic, second: given) {
@@ -598,7 +548,7 @@ pub fn bind_type_parameters(
               Some(other) => bind_type_parameters(
                 nodes,
                 declared: argument,
-                actual: other,
+                actual:   other,
                 mut found,
               ),
               None => {},
@@ -607,12 +557,7 @@ pub fn bind_type_parameters(
           }
         }
       },
-      Refinement { base, .. } => bind_type_parameters(
-        nodes,
-        declared,
-        actual: base,
-        mut found,
-      ),
+      Refinement { base, .. } => bind_type_parameters(nodes, declared, actual: base, mut found),
       _ => {},
     },
     TupleType { elements } => match actual.form {
@@ -620,12 +565,7 @@ pub fn bind_type_parameters(
         mut position: usize = 0
         for element in elements {
           match given.get(position) {
-            Some(other) => bind_type_parameters(
-              nodes,
-              declared: element,
-              actual: other,
-              mut found,
-            ),
+            Some(other) => bind_type_parameters(nodes, declared: element, actual: other, mut found),
             None => {},
           }
           position += 1
@@ -641,19 +581,14 @@ pub fn bind_type_parameters(
             Some(other) => bind_type_parameters(
               nodes,
               declared: parameter.type_,
-              actual: other.type_,
+              actual:   other.type_,
               mut found,
             ),
             None => {},
           }
           position += 1
         }
-        bind_type_parameters(
-          nodes,
-          declared: result,
-          actual: given_result,
-          mut found,
-        )
+        bind_type_parameters(nodes, declared: result, actual: given_result, mut found)
       },
       _ => {},
     },
@@ -665,10 +600,7 @@ pub fn bind_type_parameters(
 fn headed_by_refinement_name(index: Index, type_: Expression) -> Bool {
   match type_.form {
     Global { key } => index.refinement_names.contains(key),
-    TypeApplication { generic, .. } => headed_by_refinement_name(
-      index,
-      type_: generic,
-    ),
+    TypeApplication { generic, .. } => headed_by_refinement_name(index, type_: generic),
     Refinement { base, .. } => headed_by_refinement_name(index, type_: base),
     _ => false,
   }
@@ -697,10 +629,10 @@ pub fn without_names(index: Index, type_: Expression) -> Expression {
                 index,
                 type_: substituted(
                   bindings: bindings_of(
-                    nodes: type_definition_parameters(definition),
+                    nodes:     type_definition_parameters(definition),
                     arguments: type_arguments(plain),
                   ),
-                  type_: base,
+                  type_:    base,
                 ),
               ),
             }
@@ -720,7 +652,7 @@ pub fn refined_bounds(index: Index, type_: Expression) -> Bounds {
   open := Bounds { low: None, high: None, apart: [] }
   match type_.form {
     Refinement { base, predicate } => both(
-      first: refined_bounds(index, type_: base),
+      first:  refined_bounds(index, type_: base),
       second: bounds_of(name: key -> name_of(index, key), predicate),
     ),
     _ => match head_key(type_) {
@@ -734,10 +666,10 @@ pub fn refined_bounds(index: Index, type_: Expression) -> Bounds {
               index,
               type_: substituted(
                 bindings: bindings_of(
-                  nodes: type_definition_parameters(definition),
+                  nodes:     type_definition_parameters(definition),
                   arguments: type_arguments(type_),
                 ),
-                type_: value,
+                type_:    value,
               ),
             )
           },
@@ -752,11 +684,11 @@ pub fn refined_bounds(index: Index, type_: Expression) -> Bounds {
 
 /// Where a field's value sits in its record's block (SPEC.md 10.2): the whole word `word` when `width` is 64, else `width` bits of it from bit `bit`, read back sign-extended when `signed`. With `inline`, the record has no block: its value is its words from word 1 on (one word, or an aggregate of several), and the field is read from that value. With `aggregate`, the field is a record held inline in `width / 64` whole words.
 pub type FieldSlot = {
-  pub word: usize,
-  pub bit: usize,
-  pub width: usize,
-  pub signed: Bool,
-  pub inline: Bool = false,
+  pub word:      usize,
+  pub bit:       usize,
+  pub width:     usize,
+  pub signed:    Bool,
+  pub inline:    Bool = false,
   pub aggregate: Bool = false,
 }
 
@@ -772,12 +704,7 @@ pub fn pack_slots(_kinds: []IntegerKind?) -> []FieldSlot
       Some(narrow) => if narrow.width >= 64 {
         words := (narrow.width + 63) / 64
         mut slots.push(
-          FieldSlot {
-            word: next_word,
-            bit: 0,
-            width: narrow.width,
-            signed: narrow.signed == 1,
-          },
+          FieldSlot { word: next_word, bit: 0, width: narrow.width, signed: narrow.signed == 1 },
         )
         next_word += words
       } else {
@@ -806,9 +733,7 @@ pub fn pack_slots(_kinds: []IntegerKind?) -> []FieldSlot
         mut used_bits.put(index: chosen, item: filled)
       },
       None => {
-        mut slots.push(
-          FieldSlot { word: next_word, bit: 0, width: 64, signed: false },
-        )
+        mut slots.push(FieldSlot { word: next_word, bit: 0, width: 64, signed: false })
         next_word += 1
       },
     }
@@ -839,11 +764,7 @@ law slot_within_word(kinds: []IntegerKind?, position: usize)
 law narrow_fields_share_one_word(kinds: []IntegerKind)
   requires kinds.len() > 0
     && kinds.all(kind -> kind.width < 64)
-    && kinds.fold(
-      start: 0,
-      combine: (total: usize, kind: IntegerKind) -> total + kind.width,
-    )
-      <= 64
+    && kinds.fold(start: 0, combine: (total: usize, kind: IntegerKind) -> total + kind.width) <= 64
   holds slot_words(pack_slots([Some(kind) for kind in kinds])) == 1
 
 law slots_of_prefix_stay(kinds, more: []IntegerKind?, position: usize)
@@ -853,8 +774,7 @@ law slots_of_prefix_stay(kinds, more: []IntegerKind?, position: usize)
 /// The id derived from a structural field's or a function type's parameter's
 /// name: the first 4 bytes of the name's word hash (`text_hash`), the next 4 when those are
 /// 0, with the top bit set, which no id drawn by counting has; in `STRUCTURAL_MODULE`.
-pub fn structural_id(_name: String) -> Id where it.module_id
-  == STRUCTURAL_MODULE
+pub fn structural_id(_name: String) -> Id where it.module_id == STRUCTURAL_MODULE
   && it.id >= 2147483648 {
   digest := text_hash(_name)
   first := four_bytes(digest, offset: 0)

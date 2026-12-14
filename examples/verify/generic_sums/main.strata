@@ -1,0 +1,18 @@
+//! A generic sum's payload has its argument's sort in the logic, so a match on it is read.
+
+type Maybe[T] =
+  | Some { value: T }
+  | Nothing
+
+fn value_or(m: Maybe[Int], fallback: Int) -> Int {
+  match m {
+    Some { value } => value,
+    Nothing => fallback,
+  }
+}
+
+/// The payload comes back.
+law given_back(x: Int)
+  holds value_or(m: Some { value: x }, fallback: 0) == x
+
+fn main() {}

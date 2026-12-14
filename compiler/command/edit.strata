@@ -9,14 +9,7 @@ use std.fs.Files
 use std.process.Process
 use syntax.tree.numbered_path
 use syntax.program.{Package, Report, Located, Unplaced}
-use storage.store.{
-  FileText,
-  name_of,
-  write_texts,
-  module_file,
-  lock_package,
-  unlock_package,
-}
+use storage.store.{FileText, name_of, write_texts, module_file, lock_package, unlock_package}
 use command.line.{Options, load_around, mistaken, report_problems}
 use package.current.load_current
 use package.planning.{Change, Planned, plan}
@@ -66,20 +59,11 @@ fn edit_once(
 ) -> Planned ! []Report {
   current := load_current(folder, name, dependencies, cap disk)!
   files := current.loaded.files
-  planned := plan(
-    files,
-    changes,
-    earlier: current.loaded.package.modules,
-    dependencies,
-    seed,
-  )!
+  planned := plan(files, changes, earlier: current.loaded.package.modules, dependencies, seed)!
   mut texts: []FileText = []
   for printed in planned.texts {
     mut texts.push(
-      FileText {
-        file: module_file(folder, path: printed.module, cap disk),
-        text: printed.text,
-      },
+      FileText { file: module_file(folder, path: printed.module, cap disk), text: printed.text },
     )
   }
   write_texts(folder, texts, removed: [], cap disk) except problem {
@@ -200,9 +184,9 @@ pub fn seed_of(given: String?, cap process: Process) -> String {
   match given {
     Some(given_) => given_,
     None => match process.run(
-      program: "od",
+      program:   "od",
       arguments: ["-An", "-N8", "-tu8", "/dev/urandom"],
-      input: "",
+      input:     "",
     ) {
       Ok(finished) => {
         drawn := trimmed(finished.output)
@@ -255,17 +239,11 @@ pub fn run_edit(
     ""
   } else {
     disk.read("/dev/stdin") except problem {
-      console.print_error(
-        "strata edit: the definitions are piped in: " + problem.message,
-      )
+      console.print_error("strata edit: the definitions are piped in: " + problem.message)
       return 2
     }
   }
-  change := Change {
-    module: numbered_path(package, path: module.split(".")),
-    text,
-    removals,
-  }
+  change := Change { module: numbered_path(package, path: module.split(".")), text, removals }
   done := edit_under_lock(
     folder,
     name,
@@ -286,9 +264,7 @@ pub fn command(
 ) -> Int {
   module := options.extras.get(0) or {
     return mistaken(
-      messages: [
-        "strata edit: which module? `strata edit FOLDER MODULE < text`",
-      ],
+      messages: ["strata edit: which module? `strata edit FOLDER MODULE < text`"],
       cap console,
     )
   }
@@ -297,13 +273,13 @@ pub fn command(
   }
   run_edit(
     folder: options.folder,
-    name: around.name,
+    name:   around.name,
     module,
-    removals: options.removals,
-    with_text: options.flags.contains("--text"),
-    seed: seed_of(given: options.values.get("--seed"), cap process),
+    removals:     options.removals,
+    with_text:    options.flags.contains("--text"),
+    seed:         seed_of(given: options.values.get("--seed"), cap process),
     dependencies: around.packages,
-    json: options.flags.contains("--json"),
+    json:         options.flags.contains("--json"),
     cap console,
     cap disk,
     cap process,

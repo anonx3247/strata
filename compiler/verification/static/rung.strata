@@ -22,8 +22,8 @@ pub type Formula =
 /// A value for each variable: 0, `false` and no variant for the ones it leaves out.
 pub type World = {
   pub integers: Dict[String, Int],
-  pub flags: Dict[String, Bool],
-  pub makers: Dict[String, String],
+  pub flags:    Dict[String, Bool],
+  pub makers:   Dict[String, String],
 }
 
 /// What rung 1 answers: proven, refuted in a world it checked, or passed up.
@@ -52,15 +52,15 @@ type Placed =
 
 /// What the facts give: the variables (the first, with no name, stands for zero) and the place of each name, for each two the largest their difference may be, the forms known at most zero and known nonzero, the Booleans, the variants, and the choices still open.
 type Known = {
-  names: []String,
-  places: Dict[String, usize],
-  bound: []Limit,
-  has: []Bool,
-  forms: []Sum,
-  nonzero: []Sum,
-  flags: Dict[String, Bool],
-  makers: Dict[String, []String],
-  choices: [][]Branch,
+  names:         []String,
+  places:        Dict[String, usize],
+  bound:         []Limit,
+  has:           []Bool,
+  forms:         []Sum,
+  nonzero:       []Sum,
+  flags:         Dict[String, Bool],
+  makers:        Dict[String, []String],
+  choices:       [][]Branch,
   contradiction: Bool,
 }
 
@@ -104,13 +104,7 @@ fn inserted(part: Part, parts: []Part) -> []Part {
       if part.coefficient + head.coefficient == 0 {
         rest
       } else {
-        [
-          Part {
-            variable: head.variable,
-            coefficient: part.coefficient + head.coefficient,
-          },
-        ]
-          + rest
+        [Part { variable: head.variable, coefficient: part.coefficient + head.coefficient }] + rest
       }
     } else if part.variable < head.variable {
       [part] + parts
@@ -310,9 +304,7 @@ fn sum_plus(left, right: Sum) -> Sum {
       b := right.slots[j]
       if a.place == b.place {
         if a.coefficient + b.coefficient != 0 {
-          mut slots.push(
-            Slot { place: a.place, coefficient: a.coefficient + b.coefficient },
-          )
+          mut slots.push(Slot { place: a.place, coefficient: a.coefficient + b.coefficient })
         }
         i += 1
         j += 1
@@ -335,9 +327,7 @@ fn sum_scaled(form: Sum, times: s128) -> Sum {
   }
   mut slots: []Slot = []
   for slot in form.slots {
-    mut slots.push(
-      Slot { place: slot.place, coefficient: slot.coefficient * times },
-    )
+    mut slots.push(Slot { place: slot.place, coefficient: slot.coefficient * times })
   }
   Sum { constant: form.constant * times, slots }
 }
@@ -352,18 +342,14 @@ fn sum_value(names: []String, form: Sum, world: World) -> Int {
   mut total := Int(form.constant)
   for slot in form.slots {
     if slot.place < names.len() {
-      total += Int(slot.coefficient)
-        * integer_in(world, name: names[slot.place])
+      total += Int(slot.coefficient) * integer_in(world, name: names[slot.place])
     }
   }
   total
 }
 
 /// The largest magnitudes among a formula's numbers: its coefficients and its constants.
-type Magnitudes = {
-  coefficient: Int where it >= 0,
-  constant: Int where it >= 0,
-}
+type Magnitudes = { coefficient: Int where it >= 0, constant: Int where it >= 0 }
 
 /// The largest magnitudes of `magnitudes` and a form's numbers.
 fn form_magnitudes(magnitudes: Magnitudes, form: Linear) -> Magnitudes {
@@ -453,14 +439,8 @@ fn placed_of(places: Dict[String, usize], formula: Formula) -> Placed {
       None => PlacedUnread,
     },
     Flag { variable: name, value } => PlacedFlag { variable: name, value },
-    MadeBy { variable: name, variants, among } => PlacedMadeBy {
-      variable: name,
-      variants,
-      among,
-    },
-    Both { parts } => PlacedBoth {
-      parts: [placed_of(places, formula: part) for part in parts],
-    },
+    MadeBy { variable: name, variants, among } => PlacedMadeBy { variable: name, variants, among },
+    Both { parts } => PlacedBoth { parts: [placed_of(places, formula: part) for part in parts] },
     Either { parts } => PlacedEither {
       parts: [placed_of(places, formula: part) for part in parts],
     },
@@ -473,28 +453,18 @@ fn placed_negated(_formula: Placed) -> Placed {
   match _formula {
     PlacedTruth { value } => PlacedTruth { value: !value },
     PlacedAtMostZero { sum } => PlacedAtMostZero {
-      sum: sum_plus(
-        left: sum_scaled(form: sum, times: -1),
-        right: sum_number(1),
-      ),
+      sum: sum_plus(left: sum_scaled(form: sum, times: -1), right: sum_number(1)),
     },
     PlacedIsZero { sum } => PlacedNotZero { sum },
     PlacedNotZero { sum } => PlacedIsZero { sum },
-    PlacedFlag { variable: name, value } => PlacedFlag {
-      variable: name,
-      value: !value,
-    },
+    PlacedFlag { variable: name, value } => PlacedFlag { variable: name, value: !value },
     PlacedMadeBy { variable: name, variants, among } => PlacedMadeBy {
       variable: name,
       variants: among.filter(variant -> !variants.contains(variant)),
       among,
     },
-    PlacedBoth { parts } => PlacedEither {
-      parts: [placed_negated(part) for part in parts],
-    },
-    PlacedEither { parts } => PlacedBoth {
-      parts: [placed_negated(part) for part in parts],
-    },
+    PlacedBoth { parts } => PlacedEither { parts: [placed_negated(part) for part in parts] },
+    PlacedEither { parts } => PlacedBoth { parts: [placed_negated(part) for part in parts] },
     PlacedUnread => PlacedUnread,
   }
 }
@@ -506,8 +476,7 @@ fn placed_holds(names: []String, formula: Placed, world: World) -> Bool? {
     PlacedAtMostZero { sum } => sum_value(names, form: sum, world) <= 0,
     PlacedIsZero { sum } => sum_value(names, form: sum, world) == 0,
     PlacedNotZero { sum } => sum_value(names, form: sum, world) != 0,
-    PlacedFlag { variable: name, value } => (world.flags.get(name) or false)
-      == value,
+    PlacedFlag { variable: name, value } => (world.flags.get(name) or false) == value,
     PlacedMadeBy { variable: name, variants, among } => {
       maker := world.makers.get(name)?
       if !among.contains(maker) {
@@ -565,8 +534,7 @@ fn nothing_known(_names: []String) -> Known {
     invariant bound.len() == row * count && has.len() == row * count {
     mut places.insert(key: _names[row], value: row)
     for column in 0..count
-      invariant bound.len() == row * count + column
-        && has.len() == row * count + column {
+      invariant bound.len() == row * count + column && has.len() == row * count + column {
       below_words := column == 0 && row != 0 && is_length(_names[row])
       mut bound.push(Limit {
         most: if below_words {
@@ -575,9 +543,7 @@ fn nothing_known(_names: []String) -> Known {
           0
         },
       })
-      mut has.push(
-        row == column || row == 0 && is_length(_names[column]) || below_words,
-      )
+      mut has.push(row == column || row == 0 && is_length(_names[column]) || below_words)
     }
   }
   Known {
@@ -616,9 +582,7 @@ fn with_difference(known: Known, high, low: usize, limit: s128) -> Known
 fn tightened(known: Known, high, low: usize, limit: s128) -> Known
   requires high < known.names.len() && low < known.names.len() {
   count := known.names.len()
-  if count * count > known.bound.len()
-    || count * count > known.has.len()
-    || known.contradiction {
+  if count * count > known.bound.len() || count * count > known.has.len() || known.contradiction {
     return known
   }
   at := high * count + low
@@ -660,12 +624,7 @@ fn tightened(known: Known, high, low: usize, limit: s128) -> Known
 }
 
 /// `known` with one more difference bound: closed again when `keep_closed`, else set alone.
-fn bounded_by(
-  known: Known,
-  high, low: usize,
-  limit: s128,
-  keep_closed: Bool,
-) -> Known {
+fn bounded_by(known: Known, high, low: usize, limit: s128, keep_closed: Bool) -> Known {
   if high >= known.names.len() || low >= known.names.len() {
     return known
   }
@@ -684,26 +643,23 @@ fn with_form(known: Known, form: Sum, keep_closed: Bool) -> Known {
     Known { ...known, forms: known.forms + [form] }
   }
   if form.slots.len() == 0 {
-    return Known {
-      ...known_,
-      contradiction: known_.contradiction || form.constant > 0,
-    }
+    return Known { ...known_, contradiction: known_.contradiction || form.constant > 0 }
   }
   if form.slots.len() == 1 {
     slot := form.slots[0]
     if slot.coefficient > 0 {
       return bounded_by(
         known: known_,
-        high: slot.place,
-        low: 0,
+        high:  slot.place,
+        low:   0,
         limit: (0 - form.constant) / slot.coefficient,
         keep_closed,
       )
     }
     return bounded_by(
       known: known_,
-      high: 0,
-      low: slot.place,
+      high:  0,
+      low:   slot.place,
       limit: (0 - form.constant) / (0 - slot.coefficient),
       keep_closed,
     )
@@ -717,16 +673,16 @@ fn with_form(known: Known, form: Sum, keep_closed: Bool) -> Known {
     if first.coefficient > 0 {
       return bounded_by(
         known: known_,
-        high: first.place,
-        low: second.place,
+        high:  first.place,
+        low:   second.place,
         limit: (0 - form.constant) / first.coefficient,
         keep_closed,
       )
     }
     return bounded_by(
       known: known_,
-      high: second.place,
-      low: first.place,
+      high:  second.place,
+      low:   first.place,
       limit: (0 - form.constant) / second.coefficient,
       keep_closed,
     )
@@ -737,21 +693,17 @@ fn with_form(known: Known, form: Sum, keep_closed: Bool) -> Known {
 /// `known`, with a kept fact taken in, its difference bounds closed again when `keep_closed`. A choice is kept for later; what the pass does not read says nothing.
 fn with_placed(known: Known, fact: Placed, keep_closed: Bool) -> Known {
   match fact {
-    PlacedTruth { value } => Known {
-      ...known,
-      contradiction: known.contradiction || !value,
-    },
+    PlacedTruth { value } => Known { ...known, contradiction: known.contradiction || !value },
     PlacedAtMostZero { sum } => with_form(known, form: sum, keep_closed),
     PlacedIsZero { sum } => with_form(
       known: with_form(known, form: sum, keep_closed),
-      form: sum_scaled(form: sum, times: -1),
+      form:  sum_scaled(form: sum, times: -1),
       keep_closed,
     ),
     PlacedNotZero { sum } => Known {
       ...known,
       nonzero: known.nonzero + [sum],
-      contradiction: known.contradiction
-        || sum.slots.len() == 0 && sum.constant == 0,
+      contradiction: known.contradiction || sum.slots.len() == 0 && sum.constant == 0,
     },
     PlacedFlag { variable: name, value } => {
       mut flags := known.flags
@@ -767,11 +719,7 @@ fn with_placed(known: Known, fact: Placed, keep_closed: Bool) -> Known {
       before := makers.get(name) or among
       left := before.filter(variant -> variants.contains(variant))
       mut makers.insert(key: name, value: left)
-      Known {
-        ...known,
-        makers,
-        contradiction: known.contradiction || left.len() == 0,
-      }
+      Known { ...known, makers, contradiction: known.contradiction || left.len() == 0 }
     },
     PlacedBoth { parts } => {
       mut known_ := known
@@ -782,8 +730,7 @@ fn with_placed(known: Known, fact: Placed, keep_closed: Bool) -> Known {
     },
     PlacedEither { parts } => Known {
       ...known,
-      choices: known.choices
-        + [[Branch { part, negation: placed_negated(part) } for part in parts]],
+      choices: known.choices + [[Branch { part, negation: placed_negated(part) } for part in parts]],
     },
     PlacedUnread => known,
   }
@@ -791,11 +738,7 @@ fn with_placed(known: Known, fact: Placed, keep_closed: Bool) -> Known {
 
 /// `known`, with a fact taken in. A choice is kept for later; what the pass does not read says nothing.
 fn with_fact(known: Known, fact: Formula) -> Known {
-  with_placed(
-    known,
-    fact: placed_of(places: known.places, formula: fact),
-    keep_closed: false,
-  )
+  with_placed(known, fact: placed_of(places: known.places, formula: fact), keep_closed: false)
 }
 
 /// `known`, with every difference bound that follows from two others through a third variable. A variable below itself is a contradiction: the closure stops at the end of the round that finds one, which keeps every bound within twice the longest path.
@@ -818,8 +761,7 @@ fn closed(_known: Known) -> Known {
       if has[high * count + through] {
         for low in 0..count {
           if has[through * count + low] {
-            limit := bound[high * count + through].most
-              + bound[through * count + low].most
+            limit := bound[high * count + through].most + bound[through * count + low].most
             at := high * count + low
             if !has[at] || limit < bound[at].most {
               bound[at] = Limit { most: limit }
@@ -839,10 +781,7 @@ fn closed(_known: Known) -> Known {
 /// The most a variable may be.
 fn upper_bound(known: Known, place: usize) -> s128? {
   at := place * known.names.len()
-  if place < known.names.len()
-    && at < known.has.len()
-    && at < known.bound.len()
-    && known.has[at] {
+  if place < known.names.len() && at < known.has.len() && at < known.bound.len() && known.has[at] {
     known.bound[at].most
   } else {
     None
@@ -873,35 +812,23 @@ fn sharpened(_known: Known) -> Known {
         excluded := (0 - form.constant) / slot.coefficient
         if upper_bound(known: alone, place) == Some(excluded) {
           alone = bounded_by(
-            known: alone,
-            high: place,
-            low: 0,
-            limit: excluded - 1,
+            known:       alone,
+            high:        place,
+            low:         0,
+            limit:       excluded - 1,
             keep_closed: false,
           )
-          known = bounded_by(
-            known,
-            high: place,
-            low: 0,
-            limit: excluded - 1,
-            keep_closed: true,
-          )
+          known = bounded_by(known, high: place, low: 0, limit: excluded - 1, keep_closed: true)
         }
         if lower_bound(known: alone, place) == Some(excluded) {
           alone = bounded_by(
-            known: alone,
-            high: 0,
-            low: place,
-            limit: 0 - excluded - 1,
+            known:       alone,
+            high:        0,
+            low:         place,
+            limit:       0 - excluded - 1,
             keep_closed: false,
           )
-          known = bounded_by(
-            known,
-            high: 0,
-            low: place,
-            limit: 0 - excluded - 1,
-            keep_closed: true,
-          )
+          known = bounded_by(known, high: 0, low: place, limit: 0 - excluded - 1, keep_closed: true)
         }
       }
     }
@@ -925,8 +852,7 @@ fn multiple_of(goal, fact: Sum) -> s128 where it >= 1 {
 
 /// Whether a form bounds one variable with a coefficient of 1 or -1: its range holds all it says, so it is kept out of the forms combined.
 fn is_plain_bound(form: Sum) -> Bool {
-  form.slots.len() == 1
-    && (form.slots[0].coefficient == 1 || form.slots[0].coefficient == -1)
+  form.slots.len() == 1 && (form.slots[0].coefficient == 1 || form.slots[0].coefficient == -1)
 }
 
 /// The most steps of closure the pass takes for one query, each closure the cube of the variable count; past it the solver decides.
@@ -967,11 +893,7 @@ fn slot_upper(known: Known, place: usize, coefficient: s128) -> s128? {
 }
 
 /// Whether the ranges, or one difference bound, give `goal - times * first - second <= 0`: read in one pass over the three forms, without building that form.
-fn difference_bounded(
-  known: Known,
-  goal, first, second: Sum,
-  times: s128,
-) -> Bool {
+fn difference_bounded(known: Known, goal, first, second: Sum, times: s128) -> Bool {
   mut total := goal.constant - times * first.constant - second.constant
   mut open := false
   mut slots: usize = 0
@@ -983,12 +905,7 @@ fn difference_bounded(
   mut j: usize = 0
   mut k: usize = 0
   while i < goal.slots.len() || j < first.slots.len() || k < second.slots.len()
-    decreases goal.slots.len() -
-      i
-      + first.slots.len() -
-      j
-      + second.slots.len() -
-      k {
+    decreases goal.slots.len() - i + first.slots.len() - j + second.slots.len() - k {
     mut place: usize = 0
     mut found := false
     if i < goal.slots.len() {
@@ -1049,10 +966,7 @@ fn difference_bounded(
   } else {
     high_place * count + low_place
   }
-  if low_place >= count
-    || high_place >= count
-    || at >= known.has.len()
-    || at >= known.bound.len() {
+  if low_place >= count || high_place >= count || at >= known.has.len() || at >= known.bound.len() {
     return false
   }
   if low_coefficient > 0 {
@@ -1065,22 +979,16 @@ fn difference_bounded(
 /// Whether what is known gives `form <= 0`: by ranges and differences, or after taking away a multiple of one known form, or two known forms.
 fn proves_at_most_zero(known: Known, form: Sum) -> Bool {
   nothing := sum_number(0)
-  if difference_bounded(
-    known,
-    goal: form,
-    first: nothing,
-    second: nothing,
-    times: 1,
-  ) {
+  if difference_bounded(known, goal: form, first: nothing, second: nothing, times: 1) {
     return true
   }
   for fact in known.forms {
     if difference_bounded(
       known,
-      goal: form,
-      first: fact,
+      goal:   form,
+      first:  fact,
       second: nothing,
-      times: multiple_of(goal: form, fact),
+      times:  multiple_of(goal: form, fact),
     ) {
       return true
     }
@@ -1110,28 +1018,17 @@ fn proves_placed(known: Known, formula: Placed) -> Bool {
       && proves_at_most_zero(known, form: sum_scaled(form: sum, times: -1)),
     PlacedNotZero { sum } => {
       opposite := sum_scaled(form: sum, times: -1)
-      proves_at_most_zero(
-        known,
-        form: sum_plus(left: sum, right: sum_number(1)),
-      )
-        || proves_at_most_zero(
-          known,
-          form: sum_plus(left: opposite, right: sum_number(1)),
-        )
+      proves_at_most_zero(known, form: sum_plus(left: sum, right: sum_number(1)))
+        || proves_at_most_zero(known, form: sum_plus(left: opposite, right: sum_number(1)))
         || known.nonzero.any(other -> other == sum || other == opposite)
     },
-    PlacedFlag { variable: name, value } => known.flags.get(name)
-      == Some(value),
+    PlacedFlag { variable: name, value } => known.flags.get(name) == Some(value),
     PlacedMadeBy { variable: name, variants, among } => {
       possible := known.makers.get(name) or among
       possible.all(variant -> variants.contains(variant))
     },
-    PlacedBoth { parts } => parts.all(
-      part -> proves_placed(known, formula: part),
-    ),
-    PlacedEither { parts } => parts.any(
-      part -> proves_placed(known, formula: part),
-    ),
+    PlacedBoth { parts } => parts.all(part -> proves_placed(known, formula: part)),
+    PlacedEither { parts } => parts.any(part -> proves_placed(known, formula: part)),
     PlacedUnread => false,
   }
 }
@@ -1146,16 +1043,12 @@ fn forcing_choices(_known: Known) -> (Known, Bool) {
   mut known := _known
   mut changed := false
   for branches in _known.choices {
-    left := branches.filter(
-      branch -> !proves_placed(known, formula: branch.negation),
-    )
+    left := branches.filter(branch -> !proves_placed(known, formula: branch.negation))
     if left.len() == 0 {
       known = Known { ...known, contradiction: true }
       changed = true
     } else if left.len() == 1 {
-      known = sharpened(
-        with_placed(known, fact: left[0].part, keep_closed: true),
-      )
+      known = sharpened(with_placed(known, fact: left[0].part, keep_closed: true))
       changed = true
     }
   }
@@ -1238,11 +1131,7 @@ pub fn lengths_are_natural(_world: World) -> Bool {
 }
 
 /// Whether every fact holds in a world and the goal does not.
-pub fn is_counterexample(
-  facts: []Formula,
-  goal: Formula,
-  world: World,
-) -> Bool {
+pub fn is_counterexample(facts: []Formula, goal: Formula, world: World) -> Bool {
   lengths_are_natural(world)
     && facts.all(fact -> holds_in(formula: fact, world) == Some(true))
     && holds_in(formula: goal, world) == Some(false)
@@ -1262,14 +1151,13 @@ fn variables_of(facts: []Formula, goal: Formula) -> []String {
 pub fn static_answer(facts: []Formula, goal: Formula) -> StaticAnswer {
   names := variables_of(facts, goal)
   count := names.len().to_int()
-  closures := 3
-    + 2 * (choice_count(facts) + choice_count(facts: [negated(goal)]))
+  closures := 3 + 2 * (choice_count(facts) + choice_count(facts: [negated(goal)]))
   if count > variable_limit()
     || count * count * count * closures > work_limit()
     || !fits_words(
       magnitudes: all_magnitudes(
         magnitudes: Magnitudes { coefficient: 0, constant: 0 },
-        formulas: facts + [goal],
+        formulas:   facts + [goal],
       ),
     ) {
     return PassedUp
@@ -1284,11 +1172,7 @@ pub fn static_answer(facts: []Formula, goal: Formula) -> StaticAnswer {
     return StaticProven { facts_contradict: false }
   }
   against := finished(
-    with_placed(
-      known: base,
-      fact: placed_negated(placed_goal),
-      keep_closed: true,
-    ),
+    with_placed(known: base, fact: placed_negated(placed_goal), keep_closed: true),
   )
   if against.contradiction {
     return StaticProven { facts_contradict: false }
@@ -1431,10 +1315,7 @@ law filtered_contains(among, variants: []String, maker: String)
 
 /// The form `negated` gives `AtMostZero` has the value one minus the form's.
 law negated_form_value(form: Linear, world: World)
-  holds value_in(
-    form: plus(left: scaled(form, times: -1), right: number(1)),
-    world,
-  )
+  holds value_in(form: plus(left: scaled(form, times: -1), right: number(1)), world)
     == 1 - value_in(form, world)
   by {
     plus_adds(left: scaled(form, times: -1), right: number(1), world)
@@ -1459,13 +1340,10 @@ law plus_adds(left, right: Linear, world: World)
     == left.constant
       + right.constant
       + value_in(
-        form: Linear {
-          constant: 0,
-          parts: merged(left: left.parts, right: right.parts),
-        },
+        form: Linear { constant: 0, parts: merged(left: left.parts, right: right.parts) },
         world,
       ) by value_starts(
-      parts: merged(left: left.parts, right: right.parts),
+      parts:    merged(left: left.parts, right: right.parts),
       constant: left.constant + right.constant,
       world,
     )
@@ -1476,14 +1354,8 @@ law plus_adds(left, right: Linear, world: World)
       merged_adds(left: left.parts, right: right.parts, world)
       arithmetic
     }
-    == value_in(
-      form: Linear { constant: left.constant, parts: left.parts },
-      world,
-    )
-      + value_in(
-        form: Linear { constant: right.constant, parts: right.parts },
-        world,
-      ) by {
+    == value_in(form: Linear { constant: left.constant, parts: left.parts }, world)
+      + value_in(form: Linear { constant: right.constant, parts: right.parts }, world) by {
       value_starts(parts: left.parts, constant: left.constant, world)
       value_starts(parts: right.parts, constant: right.constant, world)
       arithmetic
@@ -1493,10 +1365,7 @@ law plus_adds(left, right: Linear, world: World)
 
 /// Merging parts adds their values.
 law merged_adds(left, right: []Part, world: World)
-  holds value_in(
-    form: Linear { constant: 0, parts: merged(left, right) },
-    world,
-  )
+  holds value_in(form: Linear { constant: 0, parts: merged(left, right) }, world)
     == value_in(form: Linear { constant: 0, parts: left }, world)
       + value_in(form: Linear { constant: 0, parts: right }, world)
   by {
@@ -1506,13 +1375,7 @@ law merged_adds(left, right: []Part, world: World)
         arithmetic
       },
       [head, ..rest] => calc {
-        value_in(
-          form: Linear {
-            constant: 0,
-            parts: merged(left: [head] + rest, right),
-          },
-          world,
-        )
+        value_in(form: Linear { constant: 0, parts: merged(left: [head] + rest, right) }, world)
         == value_in(
           form: Linear {
             constant: 0,
@@ -1524,11 +1387,7 @@ law merged_adds(left, right: []Part, world: World)
           + value_in(
             form: Linear { constant: 0, parts: merged(left: rest, right) },
             world,
-          ) by inserted_adds(
-          parts: merged(left: rest, right),
-          part: head,
-          world,
-        )
+          ) by inserted_adds(parts: merged(left: rest, right), part: head, world)
         == head.coefficient * integer_in(world, name: head.variable)
           + value_in(form: Linear { constant: 0, parts: rest }, world)
           + value_in(form: Linear { constant: 0, parts: right }, world) by {
@@ -1539,9 +1398,8 @@ law merged_adds(left, right: []Part, world: World)
           + value_in(form: Linear { constant: 0, parts: right }, world) by {
           value_step(constant: 0, head, rest, world)
           value_starts(
-            parts: rest,
-            constant: 0
-              + head.coefficient * integer_in(world, name: head.variable),
+            parts:    rest,
+            constant: 0 + head.coefficient * integer_in(world, name: head.variable),
             world,
           )
           arithmetic
@@ -1552,10 +1410,7 @@ law merged_adds(left, right: []Part, world: World)
 
 /// Inserting a part adds its value.
 law inserted_adds(parts: []Part, part: Part, world: World)
-  holds value_in(
-    form: Linear { constant: 0, parts: inserted(part, parts) },
-    world,
-  )
+  holds value_in(form: Linear { constant: 0, parts: inserted(part, parts) }, world)
     == part.coefficient * integer_in(world, name: part.variable)
       + value_in(form: Linear { constant: 0, parts }, world)
   by {
@@ -1569,47 +1424,27 @@ law inserted_adds(parts: []Part, part: Part, world: World)
           if part.coefficient + head.coefficient == 0 {
             calc {
               value_in(
-                form: Linear {
-                  constant: 0,
-                  parts: inserted(part, parts: [head] + rest),
-                },
+                form: Linear { constant: 0, parts: inserted(part, parts: [head] + rest) },
                 world,
               )
-              == value_in(
-                form: Linear { constant: 0, parts: rest },
-                world,
-              ) by simplify
-              == (part.coefficient + head.coefficient)
-                * integer_in(world, name: head.variable)
-                + value_in(
-                  form: Linear { constant: 0, parts: rest },
-                  world,
-                ) by {
+              == value_in(form: Linear { constant: 0, parts: rest }, world) by simplify
+              == (part.coefficient + head.coefficient) * integer_in(world, name: head.variable)
+                + value_in(form: Linear { constant: 0, parts: rest }, world) by {
                 simplify
                 arithmetic
               }
               == part.coefficient * integer_in(world, name: head.variable)
                 + head.coefficient * integer_in(world, name: head.variable)
-                + value_in(
-                  form: Linear { constant: 0, parts: rest },
-                  world,
-                ) by arithmetic
+                + value_in(form: Linear { constant: 0, parts: rest }, world) by arithmetic
               == part.coefficient * integer_in(world, name: part.variable)
                 + head.coefficient * integer_in(world, name: head.variable)
-                + value_in(
-                  form: Linear { constant: 0, parts: rest },
-                  world,
-                ) by simplify
+                + value_in(form: Linear { constant: 0, parts: rest }, world) by simplify
               == part.coefficient * integer_in(world, name: part.variable)
-                + value_in(
-                  form: Linear { constant: 0, parts: [head] + rest },
-                  world,
-                ) by {
+                + value_in(form: Linear { constant: 0, parts: [head] + rest }, world) by {
                 value_step(constant: 0, head, rest, world)
                 value_starts(
-                  parts: rest,
-                  constant: 0
-                    + head.coefficient * integer_in(world, name: head.variable),
+                  parts:    rest,
+                  constant: 0 + head.coefficient * integer_in(world, name: head.variable),
                   world,
                 )
                 arithmetic
@@ -1618,10 +1453,7 @@ law inserted_adds(parts: []Part, part: Part, world: World)
           } else {
             calc {
               value_in(
-                form: Linear {
-                  constant: 0,
-                  parts: inserted(part, parts: [head] + rest),
-                },
+                form: Linear { constant: 0, parts: inserted(part, parts: [head] + rest) },
                 world,
               )
               == value_in(
@@ -1637,15 +1469,11 @@ law inserted_adds(parts: []Part, part: Part, world: World)
                 },
                 world,
               ) by simplify
-              == (part.coefficient + head.coefficient)
-                * integer_in(world, name: head.variable)
-                + value_in(
-                  form: Linear { constant: 0, parts: rest },
-                  world,
-                ) by {
+              == (part.coefficient + head.coefficient) * integer_in(world, name: head.variable)
+                + value_in(form: Linear { constant: 0, parts: rest }, world) by {
                 value_step(
                   constant: 0,
-                  head: Part {
+                  head:     Part {
                     variable: head.variable,
                     coefficient: part.coefficient + head.coefficient,
                   },
@@ -1653,7 +1481,7 @@ law inserted_adds(parts: []Part, part: Part, world: World)
                   world,
                 )
                 value_starts(
-                  parts: rest,
+                  parts:    rest,
                   constant: 0
                     + (part.coefficient + head.coefficient)
                       * integer_in(world, name: head.variable),
@@ -1663,26 +1491,16 @@ law inserted_adds(parts: []Part, part: Part, world: World)
               }
               == part.coefficient * integer_in(world, name: head.variable)
                 + head.coefficient * integer_in(world, name: head.variable)
-                + value_in(
-                  form: Linear { constant: 0, parts: rest },
-                  world,
-                ) by arithmetic
+                + value_in(form: Linear { constant: 0, parts: rest }, world) by arithmetic
               == part.coefficient * integer_in(world, name: part.variable)
                 + head.coefficient * integer_in(world, name: head.variable)
-                + value_in(
-                  form: Linear { constant: 0, parts: rest },
-                  world,
-                ) by simplify
+                + value_in(form: Linear { constant: 0, parts: rest }, world) by simplify
               == part.coefficient * integer_in(world, name: part.variable)
-                + value_in(
-                  form: Linear { constant: 0, parts: [head] + rest },
-                  world,
-                ) by {
+                + value_in(form: Linear { constant: 0, parts: [head] + rest }, world) by {
                 value_step(constant: 0, head, rest, world)
                 value_starts(
-                  parts: rest,
-                  constant: 0
-                    + head.coefficient * integer_in(world, name: head.variable),
+                  parts:    rest,
+                  constant: 0 + head.coefficient * integer_in(world, name: head.variable),
                   world,
                 )
                 arithmetic
@@ -1693,10 +1511,7 @@ law inserted_adds(parts: []Part, part: Part, world: World)
           if part.variable < head.variable {
             calc {
               value_in(
-                form: Linear {
-                  constant: 0,
-                  parts: inserted(part, parts: [head] + rest),
-                },
+                form: Linear { constant: 0, parts: inserted(part, parts: [head] + rest) },
                 world,
               )
               == value_in(
@@ -1704,15 +1519,11 @@ law inserted_adds(parts: []Part, part: Part, world: World)
                 world,
               ) by simplify
               == part.coefficient * integer_in(world, name: part.variable)
-                + value_in(
-                  form: Linear { constant: 0, parts: [head] + rest },
-                  world,
-                ) by {
+                + value_in(form: Linear { constant: 0, parts: [head] + rest }, world) by {
                 value_step(constant: 0, head: part, rest: [head] + rest, world)
                 value_starts(
-                  parts: [head] + rest,
-                  constant: 0
-                    + part.coefficient * integer_in(world, name: part.variable),
+                  parts:    [head] + rest,
+                  constant: 0 + part.coefficient * integer_in(world, name: part.variable),
                   world,
                 )
                 arithmetic
@@ -1721,60 +1532,38 @@ law inserted_adds(parts: []Part, part: Part, world: World)
           } else {
             calc {
               value_in(
-                form: Linear {
-                  constant: 0,
-                  parts: inserted(part, parts: [head] + rest),
-                },
+                form: Linear { constant: 0, parts: inserted(part, parts: [head] + rest) },
                 world,
               )
               == value_in(
-                form: Linear {
-                  constant: 0,
-                  parts: [head] + inserted(part, parts: rest),
-                },
+                form: Linear { constant: 0, parts: [head] + inserted(part, parts: rest) },
                 world,
               ) by simplify
               == head.coefficient * integer_in(world, name: head.variable)
                 + value_in(
-                  form: Linear {
-                    constant: 0,
-                    parts: inserted(part, parts: rest),
-                  },
+                  form: Linear { constant: 0, parts: inserted(part, parts: rest) },
                   world,
                 ) by {
-                value_step(
-                  constant: 0,
-                  head,
-                  rest: inserted(part, parts: rest),
-                  world,
-                )
+                value_step(constant: 0, head, rest: inserted(part, parts: rest), world)
                 value_starts(
-                  parts: inserted(part, parts: rest),
-                  constant: 0
-                    + head.coefficient * integer_in(world, name: head.variable),
+                  parts:    inserted(part, parts: rest),
+                  constant: 0 + head.coefficient * integer_in(world, name: head.variable),
                   world,
                 )
                 arithmetic
               }
               == head.coefficient * integer_in(world, name: head.variable)
                 + part.coefficient * integer_in(world, name: part.variable)
-                + value_in(
-                  form: Linear { constant: 0, parts: rest },
-                  world,
-                ) by {
+                + value_in(form: Linear { constant: 0, parts: rest }, world) by {
                 inserted_adds(parts: rest, part, world)
                 arithmetic
               }
               == part.coefficient * integer_in(world, name: part.variable)
-                + value_in(
-                  form: Linear { constant: 0, parts: [head] + rest },
-                  world,
-                ) by {
+                + value_in(form: Linear { constant: 0, parts: [head] + rest }, world) by {
                 value_step(constant: 0, head, rest, world)
                 value_starts(
-                  parts: rest,
-                  constant: 0
-                    + head.coefficient * integer_in(world, name: head.variable),
+                  parts:    rest,
+                  constant: 0 + head.coefficient * integer_in(world, name: head.variable),
                   world,
                 )
                 arithmetic
@@ -1788,8 +1577,7 @@ law inserted_adds(parts: []Part, part: Part, world: World)
 
 /// The value of a scaled form is the value scaled.
 law scaled_scales(form: Linear, times: Int, world: World)
-  holds value_in(form: scaled(form, times), world)
-    == times * value_in(form, world)
+  holds value_in(form: scaled(form, times), world) == times * value_in(form, world)
   by {
     if times == 0 {
       simplify
@@ -1808,13 +1596,9 @@ law scaled_scales(form: Linear, times: Int, world: World)
           world,
         ) by simplify
         == form.constant * times
-          + times
-            * value_in(
-              form: Linear { constant: 0, parts: form.parts },
-              world,
-            ) by {
+          + times * value_in(form: Linear { constant: 0, parts: form.parts }, world) by {
           value_starts(
-            parts: [Part {
+            parts:    [Part {
               variable: part.variable,
               coefficient: part.coefficient * times,
             } for part in form.parts],
@@ -1824,16 +1608,8 @@ law scaled_scales(form: Linear, times: Int, world: World)
           scaled_parts_scale(parts: form.parts, times, world)
           arithmetic
         }
-        == times
-          * value_in(
-            form: Linear { constant: form.constant, parts: form.parts },
-            world,
-          ) by {
-          simplify by value_starts(
-            parts: form.parts,
-            constant: form.constant,
-            world,
-          )
+        == times * value_in(form: Linear { constant: form.constant, parts: form.parts }, world) by {
+          simplify by value_starts(parts: form.parts, constant: form.constant, world)
           arithmetic
         }
         == times * value_in(form, world) by simplify
@@ -1846,8 +1622,7 @@ law value_step(constant: Int, head: Part, rest: []Part, world: World)
   holds value_in(form: Linear { constant, parts: [head] + rest }, world)
     == value_in(
       form: Linear {
-        constant: constant
-          + head.coefficient * integer_in(world, name: head.variable),
+        constant: constant + head.coefficient * integer_in(world, name: head.variable),
         parts: rest,
       },
       world,
@@ -1865,45 +1640,34 @@ law value_starts(parts: []Part, constant: Int, world: World)
         value_in(form: Linear { constant, parts: [head] + rest }, world)
         == value_in(
           form: Linear {
-            constant: constant
-              + head.coefficient * integer_in(world, name: head.variable),
+            constant: constant + head.coefficient * integer_in(world, name: head.variable),
             parts: rest,
           },
           world,
         ) by value_step(constant, head, rest, world)
         == constant
           + head.coefficient * integer_in(world, name: head.variable)
-          + value_in(
-            form: Linear { constant: 0, parts: rest },
-            world,
-          ) by value_starts(
-          parts: rest,
-          constant: constant
-            + head.coefficient * integer_in(world, name: head.variable),
+          + value_in(form: Linear { constant: 0, parts: rest }, world) by value_starts(
+          parts:    rest,
+          constant: constant + head.coefficient * integer_in(world, name: head.variable),
           world,
         )
         == constant
           + value_in(
             form: Linear {
-              constant: 0
-                + head.coefficient * integer_in(world, name: head.variable),
+              constant: 0 + head.coefficient * integer_in(world, name: head.variable),
               parts: rest,
             },
             world,
           ) by {
           value_starts(
-            parts: rest,
-            constant: 0
-              + head.coefficient * integer_in(world, name: head.variable),
+            parts:    rest,
+            constant: 0 + head.coefficient * integer_in(world, name: head.variable),
             world,
           )
           arithmetic
         }
-        == constant
-          + value_in(
-            form: Linear { constant: 0, parts: [head] + rest },
-            world,
-          ) by {
+        == constant + value_in(form: Linear { constant: 0, parts: [head] + rest }, world) by {
           value_step(constant: 0, head, rest, world)
           arithmetic
         }
@@ -1940,10 +1704,7 @@ law scaled_parts_scale(parts: []Part, times: Int, world: World)
         )
         == value_in(
           form: Linear {
-            constant: 0
-              + head.coefficient
-                * times
-                * integer_in(world, name: head.variable),
+            constant: 0 + head.coefficient * times * integer_in(world, name: head.variable),
             parts: [Part {
               variable: part.variable,
               coefficient: part.coefficient * times,
@@ -1963,33 +1724,29 @@ law scaled_parts_scale(parts: []Part, times: Int, world: World)
             },
             world,
           ) by value_starts(
-          parts: [Part {
+          parts:    [Part {
             variable: part.variable,
             coefficient: part.coefficient * times,
           } for part in rest],
-          constant: 0
-            + head.coefficient * times * integer_in(world, name: head.variable),
+          constant: 0 + head.coefficient * times * integer_in(world, name: head.variable),
           world,
         )
         == head.coefficient * times * integer_in(world, name: head.variable)
-          + times
-            * value_in(form: Linear { constant: 0, parts: rest }, world) by {
+          + times * value_in(form: Linear { constant: 0, parts: rest }, world) by {
           scaled_parts_scale(parts: rest, times, world)
           arithmetic
         }
         == times
           * value_in(
             form: Linear {
-              constant: 0
-                + head.coefficient * integer_in(world, name: head.variable),
+              constant: 0 + head.coefficient * integer_in(world, name: head.variable),
               parts: rest,
             },
             world,
           ) by {
           simplify by value_starts(
-            parts: rest,
-            constant: 0
-              + head.coefficient * integer_in(world, name: head.variable),
+            parts:    rest,
+            constant: 0 + head.coefficient * integer_in(world, name: head.variable),
             world,
           )
           arithmetic
@@ -2012,9 +1769,7 @@ law with_fact_keeps_worlds(known: Known, fact: Formula, world: World)
 
 /// What is known proves only what holds in every world within it.
 law proves_is_sound(known: Known, goal: Formula, world: World)
-  requires agrees(known, world)
-    && names_placed(known)
-    && proves(known, formula: goal)
+  requires agrees(known, world) && names_placed(known) && proves(known, formula: goal)
   holds holds_in(formula: goal, world) != Some(false)
 
 /// What is known before any fact has a bound and a flag for each pair of names.
@@ -2030,6 +1785,183 @@ law nothing_known_sized(names: []String)
 law nothing_known_agrees(names: []String, world: World)
   requires lengths_are_natural(world) && (names.len() == 0 || names[0] == "")
   holds agrees(known: nothing_known(names), world)
+
+/// Whether `nothing_known(names)` bounds the difference of the names at `row` and `column`.
+fn cell(names: []String, row, column: usize) -> Bool
+  requires row < names.len() && column < names.len() {
+  row == column
+    || row == 0 && is_length(names[column])
+    || column == 0 && row != 0 && is_length(names[row])
+}
+
+/// The cells of `row` in `nothing_known(names)`, up to `column`.
+fn row_cells(names: []String, row, column: usize) -> []Bool
+  requires row < names.len() && column <= names.len()
+  decreases column {
+  if column <= 0 {
+    []
+  } else {
+    row_cells(names, row, column: column - 1) + [cell(names, row, column: column - 1)]
+  }
+}
+
+law row_cells_count(names: []String, row, column: usize)
+  requires row < names.len() && column <= names.len()
+  holds row_cells(names, row, column).len() == column
+  by {
+    if column <= 0 {
+      simplify
+    } else {
+      row_cells_count(names, row, column: column - 1)
+      simplify
+    }
+  }
+
+/// The last of a row's cells up to `column` is the cell at `column - 1`.
+law row_cells_last(names: []String, row, column, place: usize)
+  requires row < names.len() && column <= names.len() && 0 < column && column - 1 == place
+  holds row_cells(names, row, column)[place] == cell(names, row, column: place)
+  by {
+    row_cells_count(names, row, column: column - 1)
+    simplify
+  }
+
+/// A row's cells up to `column` keep the cells before `column - 1`.
+law row_cells_keep(names: []String, row, column, place: usize)
+  requires row < names.len() && column <= names.len() && place + 1 < column
+  holds row_cells(names, row, column)[place] == row_cells(names, row, column: column - 1)[place]
+  by {
+    row_cells_count(names, row, column: column - 1)
+    simplify
+  }
+
+/// Each of a row's cells up to `column` is the cell at its place.
+law row_cells_at(names: []String, row, column, place: usize)
+  requires row < names.len() && column <= names.len() && place < column
+  holds row_cells(names, row, column)[place] == cell(names, row, column: place)
+  by {
+    if place + 1 < column {
+      row_cells_keep(names, row, column, place)
+      row_cells_at(names, row, column: column - 1, place)
+      simplify
+    } else {
+      row_cells_last(names, row, column, place)
+      simplify
+    }
+  }
+
+/// The cells of `nothing_known(names)`'s first `rows` rows, row by row.
+fn grid_cells(names: []String, rows: usize) -> []Bool
+  requires rows <= names.len()
+  decreases rows {
+  if rows <= 0 {
+    []
+  } else {
+    grid_cells(names, rows: rows - 1) + row_cells(names, row: rows - 1, column: names.len())
+  }
+}
+
+law grid_cells_count(names: []String, rows: usize)
+  requires rows <= names.len() && names.len() <= 18446744073709551615
+  holds Int(grid_cells(names, rows).len()) == Int(rows) * Int(names.len())
+  by {
+    if rows <= 0 {
+      product_natural(left: Int(rows), right: Int(names.len()))
+      scaled_at_most(low: Int(rows), high: 0, times: Int(names.len()))
+      simplify
+      arithmetic
+    } else {
+      grid_cells_count(names, rows: rows - 1)
+      lemma below: rows - 1 < names.len() by arithmetic
+      row_cells_count(names, row: rows - 1, column: names.len())
+      simplify
+      arithmetic
+    }
+  }
+
+law product_natural(left, right: Int)
+  requires 0 <= left && 0 <= right
+  holds 0 <= left * right
+  by arithmetic
+
+law scaled_at_most(low, high, times: Int)
+  requires 0 <= times && low <= high
+  holds times * low <= times * high
+  by {
+    product_natural(left: times, right: high - low)
+    arithmetic
+  }
+
+/// An element of two lists joined, past the first list, is the second list's element at the rest of the place.
+law appended_at(first, second: []Bool, offset: usize)
+  requires offset < second.len()
+  holds (first + second)[Int(first.len()) + Int(offset)] == second[offset]
+  by {
+    match first {
+      [] => {
+        simplify
+        arithmetic
+      },
+      [_, ..rest] => {
+        appended_at(first: rest, second, offset)
+        lemma back: 1 + rest.len() + offset - 1 == rest.len() + offset by arithmetic
+        simplify
+      },
+    }
+  }
+
+/// The grid's cells keep those of the rows before its last.
+law grid_cells_keep(names: []String, rows, place: usize)
+  requires rows <= names.len()
+    && names.len() <= 18446744073709551615
+    && 0 < rows
+    && Int(place) < (Int(rows) - 1) * Int(names.len())
+  holds grid_cells(names, rows)[place] == grid_cells(names, rows: rows - 1)[place]
+  by {
+    grid_cells_count(names, rows: rows - 1)
+    simplify
+  }
+
+/// The grid's cells in its last row are that row's cells.
+law grid_cells_last(names: []String, rows, row, column: usize)
+  requires rows <= names.len()
+    && names.len() <= 18446744073709551615
+    && 0 < rows
+    && rows - 1 == row
+    && column < names.len()
+  holds grid_cells(names, rows)[Int(row) * Int(names.len()) + Int(column)]
+    == cell(names, row, column)
+  by {
+    grid_cells_count(names, rows: rows - 1)
+    row_cells_count(names, row: rows - 1, column: names.len())
+    appended_at(
+      first:  grid_cells(names, rows: rows - 1),
+      second: row_cells(names, row: rows - 1, column: names.len()),
+      offset: column,
+    )
+    row_cells_at(names, row: rows - 1, column: names.len(), place: column)
+    simplify
+  }
+
+/// Each of the grid's cells is the cell at its row and column.
+law grid_cells_at(names: []String, rows, row, column: usize)
+  requires rows <= names.len()
+    && names.len() <= 18446744073709551615
+    && row < rows
+    && column < names.len()
+  holds grid_cells(names, rows)[Int(row) * Int(names.len()) + Int(column)]
+    == cell(names, row, column)
+  by {
+    if row + 1 < rows {
+      scaled_at_most(low: Int(row) + 1, high: Int(rows) - 1, times: Int(names.len()))
+      grid_cells_keep(names, rows, place: row * names.len() + column)
+      grid_cells_at(names, rows: rows - 1, row, column)
+      simplify
+    } else {
+      grid_cells_last(names, rows, row, column)
+      simplify
+    }
+  }
 
 /// Whether the first of `known`'s names is `""`, the one that stands for zero, and each name has its own position in `places`.
 fn names_placed(known: Known) -> Bool {
@@ -2064,20 +1996,15 @@ fn agrees(known: Known, world: World) -> Bool {
   }
   !known.contradiction
     && known.forms.all(form -> sum_value(names: known.names, form, world) <= 0)
-    && known.nonzero.all(
-      form -> sum_value(names: known.names, form, world) != 0,
-    )
-    && known.flags.items().all(
-      entry -> (world.flags.get(entry.0) or false) == entry.1,
-    )
+    && known.nonzero.all(form -> sum_value(names: known.names, form, world) != 0)
+    && known.flags.items().all(entry -> (world.flags.get(entry.0) or false) == entry.1)
     && known.makers.items().all(entry -> match world.makers.get(entry.0) {
       Some(maker) => entry.1.contains(maker),
       None => false,
     })
     && known.choices.all(
       branches -> branches.any(
-        branch -> placed_holds(names: known.names, formula: branch.part, world)
-          != Some(false),
+        branch -> placed_holds(names: known.names, formula: branch.part, world) != Some(false),
       ),
     )
 }
@@ -2165,14 +2092,11 @@ fn drawn_world(mut state: Int) -> World {
     mut flags.insert(key: name, value: drawn(mut state, bound: 2) == 0)
   }
   mut makers: Dict[String, String] = Dict {}
-  mut makers.insert(
-    key: "m",
-    value: ["A", "B", "C"][drawn(mut state, bound: 3)],
-  )
+  mut makers.insert(key: "m", value: ["A", "B", "C"][drawn(mut state, bound: 3)])
   World { integers, flags, makers }
 }
 
-/// Rung 1's laws that have no kernel proof yet (SPEC.md 8.11, GAPS.md) on generated facts, goals and worlds: until they are proven this run is what checks them.
+/// Rung 1's laws that have no kernel proof yet (SPEC.md 8.11) on generated facts, goals and worlds: until they are proven this run is what checks them.
 test rung_one_laws_hold_on_generated_cases {
   mut state := 7
   // with_fact_keeps_worlds, closed_keeps_worlds, proves_is_sound
@@ -2229,8 +2153,7 @@ test rung_one_laws_hold_on_generated_cases {
 /// A length's value in a world whose lengths are natural is a `usize`.
 law length_value_natural(world: World, name: String)
   requires lengths_are_natural(world) && is_length(name)
-  holds integer_in(world, name) >= 0
-    && integer_in(world, name) <= LARGEST_LENGTH
+  holds integer_in(world, name) >= 0 && integer_in(world, name) <= LARGEST_LENGTH
   by {
     unfold integer_in, lengths_are_natural
     if name == "" {

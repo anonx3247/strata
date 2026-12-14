@@ -28,17 +28,7 @@ use runtime.{
 }
 use numbers.int_word
 use pages.{growth_heap, slot_words}
-use simd.{
-  Vector,
-  Mask,
-  Chunk,
-  Chunks,
-  chunks,
-  lanes_below,
-  vector_load,
-  vector_store,
-  fills,
-}
+use simd.{Vector, Mask, Chunk, Chunks, chunks, lanes_below, vector_load, vector_store, fills}
 use allocator.arena
 
 /// The block an array keeps its elements in, and a list's block seen as its items (`items_of`): the count of items written, its room, then the items, `item_bits` bits each, item `i` from bit `i` times that on. A table of a dict is one of plain words: its room, the count of slots filled, then the slots. A buffer is made and read through the runtime, never as a record; the word 0 is no buffer.
@@ -169,10 +159,7 @@ fn tapered_room(
 }
 
 /// The bytes that hold the first `count` items of `width` bits each: the last one cut through when it ends inside a byte. A count of `MEMORY_BOUND` or more, which no buffer holds, gives `MEMORY_BOUND`.
-fn item_bytes(
-  count: s64 where it >= 0,
-  width: s64 where 1 <= it <= 128,
-) -> s64 {
+fn item_bytes(count: s64 where it >= 0, width: s64 where 1 <= it <= 128) -> s64 {
   if count >= MEMORY_BOUND {
     return MEMORY_BOUND
   }
@@ -269,9 +256,7 @@ pub fn list_with_room[T](room: usize) -> []T {
     return empty_list()
   }
   no_buffer: Buffer[T] = value_of(0)
-  buffer := runtime_allocate(
-    buffer_words(room: items, width: item_bits(no_buffer)),
-  )
+  buffer := runtime_allocate(buffer_words(room: items, width: item_bits(no_buffer)))
   _ := runtime_store(address: buffer, offset: 0, value: 0)
   _ := runtime_store(address: buffer, offset: 1, value: items)
   owned_of(buffer)
@@ -288,10 +273,7 @@ pub fn filled_list[T](count: usize, item: T) -> []T
 }
 
 /// The `count` bytes at `address` as a list, copied in one move.
-pub fn list_of_bytes(
-  address: s64 where it != 0,
-  count: s64 where 0 <= it < MEMORY_BOUND,
-) -> []u8
+pub fn list_of_bytes(address: s64 where it != 0, count: s64 where 0 <= it < MEMORY_BOUND) -> []u8
   ensures it.len() == value_of(count) {
   if count == 0 {
     return empty_list()
@@ -309,8 +291,8 @@ pub fn store_list_bytes(_bytes: []u8, address: s64 where it != 0) {
     return
   }
   _ := runtime_copy_bytes(
-    to: address,
-    from: word_of(_bytes) + HEADER_WORDS * 8,
+    to:    address,
+    from:  word_of(_bytes) + HEADER_WORDS * 8,
     count: count_of(_bytes),
   )
 }
@@ -327,32 +309,19 @@ pub fn append_bytes_at(
   }
   start := count_of(bytes)
   mut bytes.make_room(total: start + count)
-  _ := runtime_copy_bytes(
-    to: word_of(bytes) + HEADER_WORDS * 8 + start,
-    from: address,
-    count,
-  )
+  _ := runtime_copy_bytes(to: word_of(bytes) + HEADER_WORDS * 8 + start, from: address, count)
   mut bytes.set_length(start + count)
 }
 
 /// The eight bytes of a list from `offset` on as one word, the first the lowest: a list holds its bytes one after another (`item_bits`).
 pub fn bytes_word(bytes: []u8, offset: usize) -> u64
   requires offset + 8 <= bytes.len() {
-  value_of(
-    runtime_load(
-      address: word_of(bytes) + HEADER_WORDS * 8 + word_of(offset),
-      offset: 0,
-    ),
-  )
+  value_of(runtime_load(address: word_of(bytes) + HEADER_WORDS * 8 + word_of(offset), offset: 0))
 }
 
 /// The dict of no entries.
 pub fn empty_dict[K, V]() -> Dict[K, V] {
-  DictOf {
-    held_keys: empty_list(),
-    held_values: empty_list(),
-    table: value_of(0),
-  }
+  DictOf { held_keys: empty_list(), held_values: empty_list(), table: value_of(0) }
 }
 
 /// The set of no items.
@@ -384,11 +353,7 @@ fn retain_item[T](_like: []T, item: T) {
 }
 
 /// A list of the first `count` items of `list` in a block of its own with room for `room`, each item with one more holder; a room of 0 gives the list of no items.
-fn copied[T](
-  list: []T,
-  count: s64,
-  room: s64 where it >= 0 && it <= 9223372036854775805,
-) -> []T {
+fn copied[T](list: []T, count: s64, room: s64 where it >= 0 && it <= 9223372036854775805) -> []T {
   if room == 0 {
     return empty_list()
   }
@@ -396,8 +361,8 @@ fn copied[T](
   buffer := runtime_allocate(buffer_words(room, width))
   if count > 0 {
     _ := runtime_copy_bytes(
-      to: buffer + HEADER_WORDS * 8,
-      from: word_of(list) + HEADER_WORDS * 8,
+      to:    buffer + HEADER_WORDS * 8,
+      from:  word_of(list) + HEADER_WORDS * 8,
       count: item_bytes(count, width),
     )
   }
@@ -423,19 +388,12 @@ pub fn allocate_beside(block, words: s64 where it >= 0) -> s64 {
 }
 
 /// The `count` items of `list`, held once, moved to a block of its own with room for `room`: the items keep their counts, and the old block, emptied, holds none. The new block is made beside the old one (`allocate_beside`).
-fn grown[T](
-  list: []T,
-  count: s64,
-  room: s64 where it >= 0 && it <= 9223372036854775805,
-) -> []T {
+fn grown[T](list: []T, count: s64, room: s64 where it >= 0 && it <= 9223372036854775805) -> []T {
   width := item_bits(items_of(list))
-  buffer := allocate_beside(
-    block: word_of(list),
-    words: buffer_words(room, width),
-  )
+  buffer := allocate_beside(block: word_of(list), words: buffer_words(room, width))
   _ := runtime_copy_bytes(
-    to: buffer + HEADER_WORDS * 8,
-    from: word_of(list) + HEADER_WORDS * 8,
+    to:    buffer + HEADER_WORDS * 8,
+    from:  word_of(list) + HEADER_WORDS * 8,
     count: item_bytes(count, width),
   )
   _ := runtime_store(address: buffer, offset: 0, value: count)
@@ -444,37 +402,30 @@ fn grown[T](
   owned_of(buffer)
 }
 
-/// Puts the place `index` of a key in a table of places, at the first free slot from the key's hash. The table's first word is its room, its second how many slots are filled; a slot holds 0 or a place plus 1.
+/// Puts the place `index` of a key in a table of places, at the first free slot from the key's hash, looking at most at every slot once. The table's first word is its room, its second how many slots are filled; a slot holds 0 or a place plus 1.
 fn fill_slot(slots: Buffer[s64] where word_of(it) != 0, hash, index: s64) {
   table := word_of(slots)
   room := runtime_load(address: table, offset: 0)
   mut at := hash % room
-  while runtime_load(address: table, offset: at + HEADER_WORDS) != 0 {
+  mut tried: s64 = 0
+  while tried < room && runtime_load(address: table, offset: at + HEADER_WORDS) != 0
+    decreases room - tried {
     at = (at + 1) % room
+    tried += 1
   }
-  _ := runtime_store(
-    address: table,
-    offset: at + HEADER_WORDS,
-    value: index + 1,
-  )
-  _ := runtime_store(
-    address: table,
-    offset: 1,
-    value: runtime_load(address: table, offset: 1) + 1,
-  )
+  _ := runtime_store(address: table, offset: at + HEADER_WORDS, value: index + 1)
+  _ := runtime_store(address: table, offset: 1, value: runtime_load(address: table, offset: 1) + 1)
 }
 
 /// A new table of `room` slots holding the place of each of `keys`, made beside the keys' buffer (`allocate_beside`).
-fn table_of[T](
-  keys: []T,
-  room: s64 where it >= 0 && it <= 9223372036854775805,
-) -> Buffer[s64] {
+fn table_of[T](keys: []T, room: s64 where it >= 0 && it <= 9223372036854775805) -> Buffer[s64] {
   made := allocate_beside(block: word_of(keys), words: room + HEADER_WORDS)
   _ := runtime_store(address: made, offset: 0, value: room)
   _ := runtime_store_zeros(address: made, offset: 1, count: room + 1)
   table: Buffer[s64] = owned_of(made)
+  count := count_of(keys)
   mut at: s64 = 0
-  while at < count_of(keys)
+  while at < count
     invariant at >= 0 {
     key := item_load(buffer: items_of(keys), index: at)
     fill_slot(slots: table, hash: hash_of(key), index: at)
@@ -492,13 +443,15 @@ fn place_of[T](keys: []T, slots: Buffer[s64], key: T) -> s64 {
   room := runtime_load(address: table, offset: 0)
   mut at := hash_of(key) % room
   mut held := runtime_load(address: table, offset: at + HEADER_WORDS)
-  while held != 0 {
-    if held <= count_of(keys)
-      && same_value(left: keys.item(value_of(held - 1)), right: key) {
+  mut tried: s64 = 0
+  while tried < room && held != 0
+    decreases room - tried {
+    if held <= count_of(keys) && same_value(left: keys.item(value_of(held - 1)), right: key) {
       return held - 1
     }
     at = (at + 1) % room
     held = runtime_load(address: table, offset: at + HEADER_WORDS)
+    tried += 1
   }
   -1
 }
@@ -542,8 +495,7 @@ impl[T] []T {
   /// Adds an item at the end: where the list is when its block may be changed there (`changeable`) and has room, else in a block grown from it (held once) or copied from it.
   pub fn push(mut self, _item: T) {
     count := count_of(self)
-    if !changeable(self)
-      || runtime_load(address: word_of(self), offset: 1) == count {
+    if !changeable(self) || runtime_load(address: word_of(self), offset: 1) == count {
       room: s64 = if count < 4 {
         8
       } else if count < TAPER_ROOM {
@@ -572,17 +524,14 @@ impl[T] []T {
     width := item_bits(items_of(self))
     if count * width % 8 == 0 {
       _ := runtime_copy_bytes(
-        to: word_of(self) + HEADER_WORDS * 8 + count * width / 8,
-        from: word_of(_items) + HEADER_WORDS * 8,
+        to:    word_of(self) + HEADER_WORDS * 8 + count * width / 8,
+        from:  word_of(_items) + HEADER_WORDS * 8,
         count: item_bytes(count: added, width),
       )
       mut at: s64 = 0
       while at < added
         invariant at >= 0 {
-        retain_item(
-          _items,
-          item: item_load(buffer: items_of(_items), index: at),
-        )
+        retain_item(_items, item: item_load(buffer: items_of(_items), index: at))
         at += 1
       }
     } else {
@@ -598,13 +547,9 @@ impl[T] []T {
     mut self.set_length(count + added)
   }
   /// Makes the list's block its own, with room for `total` items: grown or copied when it is not.
-  fn make_room(
-    mut self,
-    total: s64 where it >= 0 && it <= 4611686018427387903,
-  ) {
+  fn make_room(mut self, total: s64 where it >= 0 && it <= 4611686018427387903) {
     count := count_of(self)
-    if !changeable(self)
-      || runtime_load(address: word_of(self), offset: 1) < total {
+    if !changeable(self) || runtime_load(address: word_of(self), offset: 1) < total {
       room: s64 = if total < 8 {
         8
       } else if total >= count * 2 {
@@ -661,8 +606,9 @@ impl[T] []T {
       _ := runtime_fail(1)
     }
     mut made: []T = empty_list()
+    count := count_of(self)
     mut at: s64 = 0
-    while at < count_of(self)
+    while at < count
       invariant at >= 0 {
       if at == index_ {
         mut made.push(item)
@@ -670,7 +616,7 @@ impl[T] []T {
       mut made.push(item_load(buffer: items_of(self), index: at))
       at += 1
     }
-    if index_ == count_of(self) {
+    if index_ == count {
       mut made.push(item)
     }
     self = made
@@ -682,8 +628,9 @@ impl[T] []T {
       _ := runtime_fail(1)
     }
     mut made: []T = empty_list()
+    count := count_of(self)
     mut at: s64 = 0
-    while at < count_of(self)
+    while at < count
       invariant at >= 0 {
       if at != index_ {
         mut made.push(item_load(buffer: items_of(self), index: at))
@@ -903,11 +850,7 @@ impl[T] Add for []T {
     if count_of(self) == 0 {
       return other
     }
-    mut made := copied(
-      list: self,
-      count: count_of(self),
-      room: count_of(self) + count_of(other),
-    )
+    mut made := copied(list: self, count: count_of(self), room: count_of(self) + count_of(other))
     for item in other {
       mut made.push(item)
     }
@@ -950,11 +893,7 @@ impl[K, V] Dict[K, V] {
       mut self.held_values.put(index: value_of(found), item: value)
     } else {
       table := table_with_room(keys: self.held_keys, table: self.table)
-      fill_slot(
-        slots: table,
-        hash: hash_of(key),
-        index: count_of(self.held_keys),
-      )
+      fill_slot(slots: table, hash: hash_of(key), index: count_of(self.held_keys))
       mut self.held_keys.push(key)
       mut self.held_values.push(value)
       self.table = table
@@ -1026,9 +965,7 @@ impl[T] Set[T] {
     }
   }
   pub fn remove(mut self, _item: T) {
-    self = set(
-      self.items.filter(other -> !same_value(left: other, right: _item)),
-    )
+    self = set(self.items.filter(other -> !same_value(left: other, right: _item)))
   }
   /// The values of either set.
   pub fn union(self, _other: Set[T]) -> Set[T] {
@@ -1264,7 +1201,7 @@ impl[T, n: usize] Eq for [n]T {
     while at < word_of(n)
       invariant at >= 0 {
       if !same_value(
-        left: fixed_load(array: self, index: at),
+        left:  fixed_load(array: self, index: at),
         right: fixed_load(array: other, index: at),
       ) {
         return false
@@ -1438,10 +1375,7 @@ impl[K, V] Eq for Dict[K, V] {
     for key in self.held_keys {
       match other.place(key) {
         Some(place) => {
-          if !same_value(
-            left: self.held_values.item(at),
-            right: other.held_values.item(place),
-          ) {
+          if !same_value(left: self.held_values.item(at), right: other.held_values.item(place)) {
             return false
           }
         },
@@ -1518,9 +1452,7 @@ law append_associative[T](a, b, c: []T)
 /// SPEC.md 12.13 `sorted_permutes`: sorting keeps every element, and only those.
 law sorted_permutes[T: Ord](xs: []T)
   holds xs.sorted().len() == xs.len()
-    && xs.all(
-      x -> xs.sorted().filter(y -> y == x).len() == xs.filter(y -> y == x).len(),
-    )
+    && xs.all(x -> xs.sorted().filter(y -> y == x).len() == xs.filter(y -> y == x).len())
 
 /// SPEC.md 12.13 `append_len`: concatenation keeps lengths.
 law append_len[T](a, b: []T)
@@ -1547,8 +1479,7 @@ law range_len(a, b: Int)
 /// SPEC.md 10.5: a push writes in place only into a block the running task owns (`owned_here`); onto a list whose block a scope shares with its tasks, or a frozen or static one, it writes into a block of its own, and the list it came from keeps its items.
 law push_into_owned_only[T](list: []T, item: T)
   requires list.len() > 0 && !owned_here(word_of(list))
-  holds word_of(list.pushed(item)) != word_of(list)
-    && list.pushed(item).len() == list.len() + 1
+  holds word_of(list.pushed(item)) != word_of(list) && list.pushed(item).len() == list.len() + 1
 
 /// SPEC.md 10.3: a push inside an arena, in place on the arena's own blocks, gives the list a copy would.
 law push_in_arena_as_copied[T: Eq](list: []T, item: T)
@@ -1566,15 +1497,12 @@ law push_in_arena_as_copied[T: Eq](list: []T, item: T)
 /// SPEC.md 10.5: a dict's table is filled in place only when the running task owns it (`owned_here`).
 law table_filled_only_if_owned[K, V](d: Dict[K, V], key: K, value: V)
   requires word_of(d.table) != 0 && !owned_here(word_of(d.table))
-  holds word_of(d.inserted(key, value).table) != word_of(d.table)
-    || d.contains(key)
+  holds word_of(d.inserted(key, value).table) != word_of(d.table) || d.contains(key)
 
 /// SPEC.md 12.6, 7.2: a dict's items come in an order that depends on its contents alone: two equal dicts give the same keys, values and items.
 law equal_dicts_same_order[K: Hash, V](a, b: Dict[K, V])
   requires a == b
-  holds a.keys() == b.keys()
-    && a.values() == b.values()
-    && a.items() == b.items()
+  holds a.keys() == b.keys() && a.values() == b.values() && a.items() == b.items()
 
 /// SPEC.md 12.6, 7.2: two equal sets give their values in the same order.
 law equal_sets_same_order[T: Hash](a, b: Set[T])
@@ -1615,10 +1543,7 @@ fn merged[T](_less: (T, T) -> Bool, left, right: []T) -> []T {
 
 /// `sorted_by` orders: no item of the result is less than the one before it.
 law sorted_by_ordered[T](xs: []T, less: (T, T) -> Bool)
-  holds (1..xs.len()).all(at -> match (
-    xs.sorted_by(less).get(at - 1),
-    xs.sorted_by(less).get(at),
-  ) {
+  holds (1..xs.len()).all(at -> match (xs.sorted_by(less).get(at - 1), xs.sorted_by(less).get(at)) {
     (Some(before), Some(after)) => !less(after, before),
     _ => true,
   })

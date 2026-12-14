@@ -143,18 +143,14 @@ pub type ValueForm =
   /// A type, as the stored expression that names it: a value only while compiling (SPEC.md 6.7).
   | TypeValue(Expression)
   /// A lambda with the locals it captured where it was made: its nodes start at `start`.
-  | LambdaValue {
-    pub lambda: Expression,
-    pub start: usize,
-    pub captured: Dict[usize, Value],
-  }
+  | LambdaValue { pub lambda: Expression, pub start: usize, pub captured: Dict[usize, Value] }
 
 /// A record value's field.
 pub type FieldOfValue = { pub field: Id, pub value: Value }
 
 /// Why an expression has no value while compiling.
 pub type Unevaluated =
-  /// The evaluator has no rule for it yet: the constant is computed when the program runs, as before (compiler/GAPS.md).
+  /// The evaluator has no rule for it yet: the constant is computed when the program runs, as before.
   | NotYet { pub what: String }
   /// It needs the outside world: a capability or a foreign function (SPEC.md 7.7).
   | NeedsOutside { pub what: String }
@@ -174,13 +170,13 @@ type Flow =
 
 /// The state of an evaluation: the index of the program, the locals of the function being run by binder, and what is left of the budget.
 type Evaluation = {
-  index: Index,
-  locals: Dict[usize, Value],
-  steps: Int,
-  depth: Int,
-  true_key: Id?,
+  index:     Index,
+  locals:    Dict[usize, Value],
+  steps:     Int,
+  depth:     Int,
+  true_key:  Id?,
   false_key: Id?,
-  bool_key: Id?,
+  bool_key:  Id?,
   /// The type arguments of the instance being lowered, by the nodes of its type parameters: a type parameter read as a value is its argument.
   types: Dict[usize, Expression] = Dict {},
 }
@@ -215,11 +211,7 @@ pub fn evaluate_constant(index: Index, home: Home) -> Expression ! Unevaluated {
   match home.top.form {
     Constant { type_: declared, value } => {
       mut e := new_evaluation(index)
-      given := match evaluate(
-        mut e,
-        expression: value,
-        start: constant_value_start(home.top),
-      ) {
+      given := match evaluate(mut e, expression: value, start: constant_value_start(home.top)) {
         Gave(found) => found,
         Returned(found) => found,
         Stopped(reason) => return reason,
@@ -233,11 +225,7 @@ pub fn evaluate_constant(index: Index, home: Home) -> Expression ! Unevaluated {
 }
 
 /// The value of a closed expression whose nodes start at `start`: none of its locals are bound outside it.
-pub fn evaluate_closed(
-  index: Index,
-  expression: Expression,
-  start: usize,
-) -> Value ! Unevaluated {
+pub fn evaluate_closed(index: Index, expression: Expression, start: usize) -> Value ! Unevaluated {
   mut e := new_evaluation(index)
   match evaluate(mut e, expression, start) {
     Gave(found) => found,
@@ -269,32 +257,20 @@ pub fn literal(index: Index, value: Value) -> Expression ! Unevaluated {
     },
     TextValue(text_) => Text { value: text_ },
     AtomValue(key) => Global { key },
-    MemberValue { named, payload } => Construct {
-      named,
-      value: literal(index, value: payload)!,
-    },
+    MemberValue { named, payload } => Construct { named, value: literal(index, value: payload)! },
     RecordValue { fields } => {
       mut written: []FieldValue = []
       for field in fields {
         mut written.push(
-          FieldValue {
-            field: field.field,
-            value: literal(index, value: field.value)!,
-          },
+          FieldValue { field: field.field, value: literal(index, value: field.value)! },
         )
       }
       RecordLiteral { base: None, fields: written }
     },
-    TupleValue(elements) => Tuple {
-      elements: literals(index, values: elements)!,
-    },
-    ListValue(elements) => ListLiteral {
-      elements: literals(index, values: elements)!,
-    },
+    TupleValue(elements) => Tuple { elements: literals(index, values: elements)! },
+    ListValue(elements) => ListLiteral { elements: literals(index, values: elements)! },
     TypeValue(type_) => type_.form,
-    LambdaValue { .. } => return NotYet {
-      what: "a function as a constant's value",
-    },
+    LambdaValue { .. } => return NotYet { what: "a function as a constant's value" },
   }
   Expression { type_: value.type_, form }
 }
@@ -330,10 +306,7 @@ fn negative_literal(index: Index, value: Value) -> Expression ! Unevaluated {
   method := neg_method(index) or {
     return NotYet { what: "a negative number, with no `Neg.neg` in core" }
   }
-  positive := Expression {
-    type_: value.type_,
-    form: Integer { value: literal_number(0 - number) },
-  }
+  positive := Expression { type_: value.type_, form: Integer { value: literal_number(0 - number) } }
   Expression {
     type_: value.type_,
     form: Call {
@@ -349,9 +322,7 @@ type MethodAndReceiver = { method: Id, receiver: Id }
 /// Core's `Neg.neg` and its `self`.
 fn neg_method(index: Index) -> MethodAndReceiver? {
   contract_key := core_key(index, name: "core:ops.Neg")?
-  module := index.modules.get(
-    module_text(key_module(index, key: contract_key)),
-  )?
+  module := index.modules.get(module_text(key_module(index, key: contract_key)))?
   for definition in module.definitions {
     if definition.id == contract_key {
       match definition.form {
@@ -360,10 +331,7 @@ fn neg_method(index: Index) -> MethodAndReceiver? {
           match first.form {
             Function { parameters, .. } => {
               receiver := parameters.get(0)?
-              return MethodAndReceiver {
-                method: first.id,
-                receiver: receiver.id?,
-              }
+              return MethodAndReceiver { method: first.id, receiver: receiver.id? }
             },
             _ => {},
           }
@@ -446,27 +414,17 @@ fn evaluate(mut e: Evaluation, expression: Expression, start: usize) -> Flow {
   match expression.form {
     Integer { value } => match value {
       Small(number) => Gave(
-        Value {
-          type_: expression.type_ or expression,
-          form: IntegerValue(number),
-        },
+        Value { type_: expression.type_ or expression, form: IntegerValue(number) },
       ),
       Large(bytes) => {
         mut number := 0
         for byte in bytes.reversed() {
           number = number * 256 + Int(byte)
         }
-        Gave(
-          Value {
-            type_: expression.type_ or expression,
-            form: IntegerValue(number),
-          },
-        )
+        Gave(Value { type_: expression.type_ or expression, form: IntegerValue(number) })
       },
     },
-    Text { value } => Gave(
-      Value { type_: expression.type_ or expression, form: TextValue(value) },
-    ),
+    Text { value } => Gave(Value { type_: expression.type_ or expression, form: TextValue(value) }),
     Local { binder } => match e.locals.get(binder) {
       Some(found) => Gave(found),
       None => match e.types.get(binder) {
@@ -479,67 +437,27 @@ fn evaluate(mut e: Evaluation, expression: Expression, start: usize) -> Flow {
             },
           },
         ),
-        None => Stopped(
-          NotYet { what: "a variable bound outside the expression" },
-        ),
+        None => Stopped(NotYet { what: "a variable bound outside the expression" }),
       },
     },
     Global { key } => global(mut e, expression, key),
-    Call { target, arguments } => call(
-      mut e,
-      expression,
-      target,
-      arguments,
-      starts,
-    ),
-    Construct { named, value } => match evaluate(
-      mut e,
-      expression: value,
-      start: first,
-    ) {
+    Call { target, arguments } => call(mut e, expression, target, arguments, starts),
+    Construct { named, value } => match evaluate(mut e, expression: value, start: first) {
       Gave(payload) => Gave(
-        Value {
-          type_: expression.type_ or expression,
-          form: MemberValue { named, payload },
-        },
+        Value { type_: expression.type_ or expression, form: MemberValue { named, payload } },
       ),
       other => other,
     },
-    RecordLiteral { base, fields } => record(
-      mut e,
-      expression,
-      base,
-      fields,
-      starts,
-    ),
-    Tuple { elements } => match all_values(
-      mut e,
-      expressions: elements,
-      starts,
-    ) {
-      Ok(values) => Gave(
-        Value {
-          type_: expression.type_ or expression,
-          form: TupleValue(values),
-        },
-      ),
+    RecordLiteral { base, fields } => record(mut e, expression, base, fields, starts),
+    Tuple { elements } => match all_values(mut e, expressions: elements, starts) {
+      Ok(values) => Gave(Value { type_: expression.type_ or expression, form: TupleValue(values) }),
       Err(flow) => flow,
     },
-    ListLiteral { elements } => match all_values(
-      mut e,
-      expressions: elements,
-      starts,
-    ) {
-      Ok(values) => Gave(
-        Value { type_: expression.type_ or expression, form: ListValue(values) },
-      ),
+    ListLiteral { elements } => match all_values(mut e, expressions: elements, starts) {
+      Ok(values) => Gave(Value { type_: expression.type_ or expression, form: ListValue(values) }),
       Err(flow) => flow,
     },
-    FieldAccess { record, field } => match evaluate(
-      mut e,
-      expression: record,
-      start: first,
-    ) {
+    FieldAccess { record, field } => match evaluate(mut e, expression: record, start: first) {
       Gave(found) => match found.form {
         TypeValue(read) => type_read(e, read, field),
         _ => match field_of(record: found, field) {
@@ -559,30 +477,20 @@ fn evaluate(mut e: Evaluation, expression: Expression, start: usize) -> Flow {
       },
       other => other,
     },
-    TupleElement { tuple, index } => match evaluate(
-      mut e,
-      expression: tuple,
-      start: first,
-    ) {
+    TupleElement { tuple, index } => match evaluate(mut e, expression: tuple, start: first) {
       Gave(found) => match found.form {
         TupleValue(elements) => match elements.get(index) {
           Some(value) => Gave(value),
           None => Stopped(Panicked { what: "a tuple element past its end" }),
         },
-        _ => Stopped(
-          NotYet { what: "a tuple element of a value that is not a tuple" },
-        ),
+        _ => Stopped(NotYet { what: "a tuple element of a value that is not a tuple" }),
       },
       other => other,
     },
     Block { statements, result } => {
       mut position: usize = 0
       for statement in statements {
-        match run_statement(
-          mut e,
-          statement,
-          start: starts.get(position) or start,
-        ) {
+        match run_statement(mut e, statement, start: starts.get(position) or start) {
           Gave(_) => {},
           other => return other,
         }
@@ -590,11 +498,7 @@ fn evaluate(mut e: Evaluation, expression: Expression, start: usize) -> Flow {
       }
       evaluate(mut e, expression: result, start: starts.get(position) or start)
     },
-    If { condition, then, otherwise } => match condition_of(
-      mut e,
-      condition,
-      start: first,
-    ) {
+    If { condition, then, otherwise } => match condition_of(mut e, condition, start: first) {
       Ok(true_) => if true_ {
         evaluate(mut e, expression: then, start: starts.get(1) or start)
       } else {
@@ -610,12 +514,7 @@ fn evaluate(mut e: Evaluation, expression: Expression, start: usize) -> Flow {
       mut position: usize = 1
       match name {
         Some(pattern) => {
-          match matches(
-            mut e,
-            pattern,
-            start: starts.get(1) or start,
-            value: given,
-          ) {
+          match matches(mut e, pattern, start: starts.get(1) or start, value: given) {
             Ok(_) => {},
             Err(reason) => return Stopped(reason),
           }
@@ -626,13 +525,7 @@ fn evaluate(mut e: Evaluation, expression: Expression, start: usize) -> Flow {
       written_members := members_written(arms)
       for arm in arms {
         arm_start := starts.get(position) or start
-        match run_arm(
-          mut e,
-          arm,
-          start: arm_start,
-          value: given,
-          written_members,
-        ) {
+        match run_arm(mut e, arm, start: arm_start, value: given, written_members) {
           Some(flow) => return flow,
           None => {},
         }
@@ -646,11 +539,7 @@ fn evaluate(mut e: Evaluation, expression: Expression, start: usize) -> Flow {
     },
     Break { loops } => Broke(loops),
     Continue => Continued,
-    And { left, right } => match condition_of(
-      mut e,
-      condition: left,
-      start: first,
-    ) {
+    And { left, right } => match condition_of(mut e, condition: left, start: first) {
       Ok(true_) => if true_ {
         evaluate(mut e, expression: right, start: starts.get(1) or start)
       } else {
@@ -658,11 +547,7 @@ fn evaluate(mut e: Evaluation, expression: Expression, start: usize) -> Flow {
       },
       Err(flow) => flow,
     },
-    Or { left, right } => match condition_of(
-      mut e,
-      condition: left,
-      start: first,
-    ) {
+    Or { left, right } => match condition_of(mut e, condition: left, start: first) {
       Ok(true_) => if true_ {
         truth_value(e, true_: true, type_: expression.type_)
       } else {
@@ -670,11 +555,7 @@ fn evaluate(mut e: Evaluation, expression: Expression, start: usize) -> Flow {
       },
       Err(flow) => flow,
     },
-    Implies { left, right } => match condition_of(
-      mut e,
-      condition: left,
-      start: first,
-    ) {
+    Implies { left, right } => match condition_of(mut e, condition: left, start: first) {
       Ok(true_) => if true_ {
         evaluate(mut e, expression: right, start: starts.get(1) or start)
       } else {
@@ -682,21 +563,9 @@ fn evaluate(mut e: Evaluation, expression: Expression, start: usize) -> Flow {
       },
       Err(flow) => flow,
     },
-    Iff { left, right } => match condition_of(
-      mut e,
-      condition: left,
-      start: first,
-    ) {
-      Ok(true_) => match condition_of(
-        mut e,
-        condition: right,
-        start: starts.get(1) or start,
-      ) {
-        Ok(other) => truth_value(
-          e,
-          true_: true_ == other,
-          type_: expression.type_,
-        ),
+    Iff { left, right } => match condition_of(mut e, condition: left, start: first) {
+      Ok(true_) => match condition_of(mut e, condition: right, start: starts.get(1) or start) {
+        Ok(other) => truth_value(e, true_: true_ == other, type_: expression.type_),
         Err(flow) => flow,
       },
       Err(flow) => flow,
@@ -705,17 +574,8 @@ fn evaluate(mut e: Evaluation, expression: Expression, start: usize) -> Flow {
       Ok(true_) => truth_value(e, true_: !true_, type_: expression.type_),
       Err(flow) => flow,
     },
-    Is { subject, pattern } => match evaluate(
-      mut e,
-      expression: subject,
-      start: first,
-    ) {
-      Gave(found) => match matches(
-        mut e,
-        pattern,
-        start: starts.get(1) or start,
-        value: found,
-      ) {
+    Is { subject, pattern } => match evaluate(mut e, expression: subject, start: first) {
+      Gave(found) => match matches(mut e, pattern, start: starts.get(1) or start, value: found) {
         Ok(true_) => truth_value(e, true_, type_: expression.type_),
         Err(reason) => Stopped(reason),
       },
@@ -748,25 +608,16 @@ fn applied_type(
   mut written: []Expression = []
   mut place: usize = 1
   for argument in arguments {
-    given := match evaluate(
-      mut e,
-      expression: argument,
-      start: starts.get(place) or 0,
-    ) {
+    given := match evaluate(mut e, expression: argument, start: starts.get(place) or 0) {
       Gave(found) => found,
       other => return other,
     }
     match given.form {
       TypeValue(type_) => mut written.push(type_),
       IntegerValue(number) => mut written.push(
-        Expression {
-          type_: argument.type_,
-          form: Integer { value: Small(number) },
-        },
+        Expression { type_: argument.type_, form: Integer { value: Small(number) } },
       ),
-      _ => return Stopped(
-        NotYet { what: "a type argument that is neither a type nor an integer" },
-      ),
+      _ => return Stopped(NotYet { what: "a type argument that is neither a type nor an integer" }),
     }
     place += 1
   }
@@ -784,11 +635,7 @@ fn applied_type(
 }
 
 /// The values of expressions evaluated in order, each starting at its own entry of `starts`.
-fn all_values(
-  mut e: Evaluation,
-  expressions: []Expression,
-  starts: []usize,
-) -> []Value ! Flow {
+fn all_values(mut e: Evaluation, expressions: []Expression, starts: []usize) -> []Value ! Flow {
   mut values: []Value = []
   mut position: usize = 0
   for expression in expressions {
@@ -802,11 +649,7 @@ fn all_values(
 }
 
 /// The truth of a condition, or how its evaluation stopped.
-fn condition_of(
-  mut e: Evaluation,
-  condition: Expression,
-  start: usize,
-) -> Bool ! Flow {
+fn condition_of(mut e: Evaluation, condition: Expression, start: usize) -> Bool ! Flow {
   match evaluate(mut e, expression: condition, start) {
     Gave(found) => match truth_of(e, value: found) {
       Some(true_) => true_,
@@ -847,9 +690,7 @@ fn record(
           RecordValue { fields: copied } => {
             values = without_key(e, fields: copied)
           },
-          _ => return Stopped(
-            NotYet { what: "an update of a value that is not a record" },
-          ),
+          _ => return Stopped(NotYet { what: "an update of a value that is not a record" }),
         },
         other => return other,
       }
@@ -858,31 +699,18 @@ fn record(
     None => {},
   }
   for field in fields {
-    given := match evaluate(
-      mut e,
-      expression: field.value,
-      start: starts.get(position) or 0,
-    ) {
+    given := match evaluate(mut e, expression: field.value, start: starts.get(position) or 0) {
       Gave(found) => found,
       other => return other,
     }
     values = with_field(fields: values, field: field.field, value: given)
     position += 1
   }
-  Gave(
-    Value {
-      type_: expression.type_ or expression,
-      form: RecordValue { fields: values },
-    },
-  )
+  Gave(Value { type_: expression.type_ or expression, form: RecordValue { fields: values } })
 }
 
 /// The fields with `field` set to `value`, added last when it is not there.
-fn with_field(
-  fields: []FieldOfValue,
-  field: Id,
-  value: Value,
-) -> []FieldOfValue {
+fn with_field(fields: []FieldOfValue, field: Id, value: Value) -> []FieldOfValue {
   mut changed: []FieldOfValue = []
   mut found := false
   for item in fields {
@@ -913,10 +741,7 @@ fn global(mut e: Evaluation, expression: Expression, key: Id) -> Flow {
         Value { type_: expression.type_ or expression, form: AtomValue(key) },
       ),
       TypeEntry { .. } => Gave(
-        Value {
-          type_: expression.type_ or expression,
-          form: TypeValue(expression),
-        },
+        Value { type_: expression.type_ or expression, form: TypeValue(expression) },
       ),
       ConstantEntry { home } => match home.top.form {
         Constant { value, .. } => {
@@ -926,11 +751,7 @@ fn global(mut e: Evaluation, expression: Expression, key: Id) -> Flow {
           saved := e.locals
           e.locals = Dict {}
           e.depth += 1
-          flow := evaluate(
-            mut e,
-            expression: value,
-            start: constant_value_start(home.top),
-          )
+          flow := evaluate(mut e, expression: value, start: constant_value_start(home.top))
           e.depth -= 1
           e.locals = saved
           match flow {
@@ -938,13 +759,9 @@ fn global(mut e: Evaluation, expression: Expression, key: Id) -> Flow {
             other => other,
           }
         },
-        _ => Stopped(
-          NotYet { what: "a constant whose definition was not found" },
-        ),
+        _ => Stopped(NotYet { what: "a constant whose definition was not found" }),
       },
-      _ => Stopped(
-        NotYet { what: f"`{name_of(index: e.index, key)}` as a value" },
-      ),
+      _ => Stopped(NotYet { what: f"`{name_of(index: e.index, key)}` as a value" }),
     },
     None => Stopped(NotYet { what: "a definition the program does not hold" }),
   }
@@ -981,14 +798,7 @@ fn run_arm(
 ) -> Flow? {
   starts := child_starts(node: ArmNode(arm), start)
   match arm.generator {
-    Some(generator) => run_generated_arm(
-      mut e,
-      arm,
-      generator,
-      starts,
-      value,
-      written_members,
-    ),
+    Some(generator) => run_generated_arm(mut e, arm, generator, starts, value, written_members),
     None => run_arm_from(mut e, arm, starts, first: 0, value),
   }
 }
@@ -1003,11 +813,7 @@ fn run_generated_arm(
   written_members: []Id,
 ) -> Flow? {
   start := starts.get(0) or 0
-  listed := match evaluate(
-    mut e,
-    expression: generator.iterable,
-    start: starts.get(1) or start,
-  ) {
+  listed := match evaluate(mut e, expression: generator.iterable, start: starts.get(1) or start) {
     Gave(found) => found,
     other => return other,
   }
@@ -1029,11 +835,7 @@ fn run_generated_arm(
     }
     match matches(mut e, pattern: generator.pattern, start, value: item) {
       Ok(taken) => if !taken {
-        return Stopped(
-          NotYet {
-            what: "an arm comprehension's pattern that does not take an item",
-          },
-        )
+        return Stopped(NotYet { what: "an arm comprehension's pattern that does not take an item" })
       },
       Err(reason) => return Stopped(reason),
     }
@@ -1047,13 +849,7 @@ fn run_generated_arm(
 }
 
 /// An arm's pattern, condition and body, the first of them at `starts[first]`.
-fn run_arm_from(
-  mut e: Evaluation,
-  arm: Arm,
-  starts: []usize,
-  first: usize,
-  value: Value,
-) -> Flow? {
+fn run_arm_from(mut e: Evaluation, arm: Arm, starts: []usize, first: usize, value: Value) -> Flow? {
   start := starts.get(first) or 0
   match matches(mut e, pattern: arm.pattern, start, value) {
     Ok(true_) => if !true_ {
@@ -1064,11 +860,7 @@ fn run_arm_from(
   mut position := first + 1
   match arm.condition {
     Some(condition) => {
-      match condition_of(
-        mut e,
-        condition,
-        start: starts.get(position) or start,
-      ) {
+      match condition_of(mut e, condition, start: starts.get(position) or start) {
         Ok(true_) => if !true_ {
           return None
         },
@@ -1082,12 +874,7 @@ fn run_arm_from(
 }
 
 /// Whether the value matches the pattern; its bindings are bound when it does.
-fn matches(
-  mut e: Evaluation,
-  pattern: Pattern,
-  start: usize,
-  value: Value,
-) -> Bool ! Unevaluated {
+fn matches(mut e: Evaluation, pattern: Pattern, start: usize, value: Value) -> Bool ! Unevaluated {
   node := PatternNode(pattern)
   starts := child_starts(node, start)
   first := starts.get(0) or start
@@ -1097,11 +884,7 @@ fn matches(
       mut e.locals.insert(key: own_node(node, start), value)
       true
     },
-    LiteralPattern { value: written } => match evaluate(
-      mut e,
-      expression: written,
-      start: first,
-    ) {
+    LiteralPattern { value: written } => match evaluate(mut e, expression: written, start: first) {
       Gave(found) => same(left: found, right: value),
       Stopped(reason) => reason,
       _ => NotYet { what: "a pattern's value that leaves" },
@@ -1113,8 +896,7 @@ fn matches(
         false
       },
       AtomValue(held) => held == named,
-      RecordValue { .. } | TupleValue(_) => if head_key(value.type_)
-        == Some(named) {
+      RecordValue { .. } | TupleValue(_) => if head_key(value.type_) == Some(named) {
         matches(mut e, pattern: inner, start: first, value)
       } else {
         NotYet { what: "a named pattern on a record of another name" }
@@ -1125,15 +907,13 @@ fn matches(
       mut position: usize = 0
       for field in fields {
         held := field_of(record: value, field: field.field) or {
-          return NotYet {
-            what: "a record pattern on a field left to its default",
-          }
+          return NotYet { what: "a record pattern on a field left to its default" }
         }
         if !matches(
           mut e,
           pattern: field.pattern,
-          start: starts.get(position) or start,
-          value: held,
+          start:   starts.get(position) or start,
+          value:   held,
         )! {
           return false
         }
@@ -1151,8 +931,8 @@ fn matches(
           if !matches(
             mut e,
             pattern: element,
-            start: starts.get(position) or start,
-            value: held.get(position) or value,
+            start:   starts.get(position) or start,
+            value:   held.get(position) or value,
           )! {
             return false
           }
@@ -1164,8 +944,7 @@ fn matches(
     },
     ListPattern { elements, rest } => match value.form {
       ListValue(held) => {
-        if held.len() < elements.len()
-          || rest is None && held.len() != elements.len() {
+        if held.len() < elements.len() || rest is None && held.len() != elements.len() {
           return false
         }
         mut position: usize = 0
@@ -1173,8 +952,8 @@ fn matches(
           if !matches(
             mut e,
             pattern: element,
-            start: starts.get(position) or start,
-            value: held.get(position) or value,
+            start:   starts.get(position) or start,
+            value:   held.get(position) or value,
           )! {
             return false
           }
@@ -1191,8 +970,8 @@ fn matches(
             matches(
               mut e,
               pattern: left,
-              start: starts.get(position) or start,
-              value: Value { type_: value.type_, form: ListValue(remaining) },
+              start:   starts.get(position) or start,
+              value:   Value { type_: value.type_, form: ListValue(remaining) },
             )
           },
           None => true,
@@ -1207,9 +986,7 @@ fn matches(
       wanted := match evaluate(mut e, expression: tested, start: first) {
         Gave(found) => match found.form {
           TypeValue(named) => head_key(named),
-          _ => return NotYet {
-            what: "a member test on a value that is not a type",
-          },
+          _ => return NotYet { what: "a member test on a value that is not a type" },
         },
         Stopped(reason) => return reason,
         _ => return NotYet { what: "a member test whose type leaves" },
@@ -1224,24 +1001,14 @@ fn matches(
         return false
       }
       match binding {
-        Some(bound) => matches(
-          mut e,
-          pattern: bound,
-          start: starts.get(1) or start,
-          value,
-        ),
+        Some(bound) => matches(mut e, pattern: bound, start: starts.get(1) or start, value),
         None => true,
       }
     },
     Alternatives { patterns } => {
       mut position: usize = 0
       for alternative in patterns {
-        if matches(
-          mut e,
-          pattern: alternative,
-          start: starts.get(position) or start,
-          value,
-        )! {
+        if matches(mut e, pattern: alternative, start: starts.get(position) or start, value)! {
           return true
         }
         position += 1
@@ -1257,8 +1024,7 @@ pub fn same(left, right: Value) -> Bool {
     (IntegerValue(a), IntegerValue(b)) => a == b,
     (TextValue(a), TextValue(b)) => a == b,
     (AtomValue(a), AtomValue(b)) => a == b,
-    (MemberValue { named: a, payload: p }, MemberValue { named: b, payload: q }) => a
-      == b
+    (MemberValue { named: a, payload: p }, MemberValue { named: b, payload: q }) => a == b
       && same(left: p, right: q),
     (RecordValue { fields: a }, RecordValue { fields: b }) => {
       if a.len() != b.len() {
@@ -1299,11 +1065,7 @@ fn all_same(left, right: []Value) -> Bool {
 }
 
 /// Runs a statement: `Gave` the unit value when it ends normally.
-fn run_statement(
-  mut e: Evaluation,
-  statement: Statement,
-  start: usize,
-) -> Flow {
+fn run_statement(mut e: Evaluation, statement: Statement, start: usize) -> Flow {
   if !step(mut e) {
     return Stopped(TooLong)
   }
@@ -1314,15 +1076,13 @@ fn run_statement(
     Bind { pattern, value } => match evaluate(
       mut e,
       expression: value,
-      start: starts.get(1) or start,
+      start:      starts.get(1) or start,
     ) {
       Gave(found) => match matches(mut e, pattern, start: first, value: found) {
         Ok(true_) => if true_ {
           Gave(unit(e))
         } else {
-          Stopped(
-            Panicked { what: "a binding's pattern did not take the value" },
-          )
+          Stopped(Panicked { what: "a binding's pattern did not take the value" })
         },
         Err(reason) => Stopped(reason),
       },
@@ -1331,7 +1091,7 @@ fn run_statement(
     Assign { place, value } => match evaluate(
       mut e,
       expression: value,
-      start: starts.get(1) or start,
+      start:      starts.get(1) or start,
     ) {
       Gave(found) => match assign(mut e, place, value: found) {
         Ok(_) => Gave(unit(e)),
@@ -1358,11 +1118,7 @@ fn run_statement(
     },
     For { pattern, iterable, body, .. } => {
       body_start := last_start(starts, start)
-      items := match evaluate(
-        mut e,
-        expression: iterable,
-        start: starts.get(1) or start,
-      ) {
+      items := match evaluate(mut e, expression: iterable, start: starts.get(1) or start) {
         Gave(found) => match items_of(e, iterable: found) {
           Ok(listed) => listed,
           Err(reason) => return Stopped(reason),
@@ -1372,9 +1128,7 @@ fn run_statement(
       for item in items {
         match matches(mut e, pattern, start: first, value: item) {
           Ok(true_) => if !true_ {
-            return Stopped(
-              Panicked { what: "a `for` pattern did not take an item" },
-            )
+            return Stopped(Panicked { what: "a `for` pattern did not take an item" })
           },
           Err(reason) => return Stopped(reason),
         }
@@ -1386,11 +1140,7 @@ fn run_statement(
       }
       Gave(unit(e))
     },
-    Assert { condition, .. } => match condition_of(
-      mut e,
-      condition,
-      start: first,
-    ) {
+    Assert { condition, .. } => match condition_of(mut e, condition, start: first) {
       Ok(true_) => if true_ {
         Gave(unit(e))
       } else {
@@ -1399,11 +1149,7 @@ fn run_statement(
       Err(flow) => flow,
     },
     Debug { .. } => Stopped(NeedsOutside { what: "`debug`" }),
-    Evaluate { value } => match evaluate(
-      mut e,
-      expression: value,
-      start: first,
-    ) {
+    Evaluate { value } => match evaluate(mut e, expression: value, start: first) {
       Gave(_) => Gave(unit(e)),
       other => other,
     },
@@ -1478,9 +1224,7 @@ fn items_of(e: Evaluation, iterable: Value) -> []Value ! Unevaluated {
           }
           items
         },
-        _ => NotYet {
-          what: f"a `for` over a `{kind}` of values that are not integers",
-        },
+        _ => NotYet { what: f"a `for` over a `{kind}` of values that are not integers" },
       }
     },
     _ => NotYet { what: "a `for` over this kind of value" },
@@ -1488,11 +1232,7 @@ fn items_of(e: Evaluation, iterable: Value) -> []Value ! Unevaluated {
 }
 
 /// Sets a place, a variable or a field of one, to the value.
-fn assign(
-  mut e: Evaluation,
-  place: Expression,
-  value: Value,
-) -> () ! Unevaluated {
+fn assign(mut e: Evaluation, place: Expression, value: Value) -> () ! Unevaluated {
   match place.form {
     Local { binder } => {
       mut e.locals.insert(key: binder, value)
@@ -1522,24 +1262,16 @@ fn assign(
                   named,
                   payload: Value {
                     type_: payload.type_,
-                    form: RecordValue {
-                      fields: with_field(fields, field, value),
-                    },
+                    form: RecordValue { fields: with_field(fields, field, value) },
                   },
                 },
               },
             )!,
-            _ => return NotYet {
-              what: "a field set on a value that is not a record",
-            },
+            _ => return NotYet { what: "a field set on a value that is not a record" },
           },
-          _ => return NotYet {
-            what: "a field set on a value that is not a record",
-          },
+          _ => return NotYet { what: "a field set on a value that is not a record" },
         },
-        None => return NotYet {
-          what: "a field set through a place other than a variable's field",
-        },
+        None => return NotYet { what: "a field set through a place other than a variable's field" },
       }
     },
     _ => return NotYet { what: "an assignment to this kind of place" },
@@ -1556,19 +1288,13 @@ fn call(
   definition := match target {
     Static { definition, .. } => definition,
     _ => return Stopped(
-      NotYet {
-        what: "a call of a method chosen by a bound or of a function value",
-      },
+      NotYet { what: "a call of a method chosen by a bound or of a function value" },
     ),
   }
   mut values: []Value = []
   mut position: usize = 0
   for argument in arguments {
-    match evaluate(
-      mut e,
-      expression: argument.value,
-      start: starts.get(position) or 0,
-    ) {
+    match evaluate(mut e, expression: argument.value, start: starts.get(position) or 0) {
       Gave(found) => mut values.push(found),
       other => return other,
     }
@@ -1619,15 +1345,9 @@ fn call(
         ),
         None => Stopped(NotYet { what: "a member called with no payload" }),
       },
-      _ => Stopped(
-        NotYet {
-          what: f"a call of `{name_of(index: e.index, key: definition)}`",
-        },
-      ),
+      _ => Stopped(NotYet { what: f"a call of `{name_of(index: e.index, key: definition)}`" }),
     },
-    None => Stopped(
-      NotYet { what: "a call of a definition the program does not hold" },
-    ),
+    None => Stopped(NotYet { what: "a call of a definition the program does not hold" }),
   }
   match result {
     Returned(found) => Gave(found),
@@ -1713,9 +1433,7 @@ fn core_list_method(
       mut pairs.push(
         Value {
           type_: pair,
-          form: TupleValue(
-            [Value { type_: place_type, form: IntegerValue(place) }, item],
-          ),
+          form: TupleValue([Value { type_: place_type, form: IntegerValue(place) }, item]),
         },
       )
       place += 1
@@ -1753,9 +1471,7 @@ fn core_list_method(
       _ => return None,
     }
     match item {
-      Some(found) => Gave(
-        Value { type_, form: MemberValue { named: some, payload: found } },
-      ),
+      Some(found) => Gave(Value { type_, form: MemberValue { named: some, payload: found } }),
       None => Gave(Value { type_, form: AtomValue(none) }),
     }
   } else if method == "push" {
@@ -1775,11 +1491,7 @@ fn core_list_method(
 }
 
 /// Runs a lambda value on arguments: its parameters bound to them over the locals it captured.
-fn apply_lambda(
-  mut e: Evaluation,
-  function: Value,
-  arguments: []Value,
-) -> Flow {
+fn apply_lambda(mut e: Evaluation, function: Value, arguments: []Value) -> Flow {
   (lambda, start, captured) := match function.form {
     LambdaValue { lambda, start, captured } => (lambda, start, captured),
     _ => return Stopped(NotYet { what: "a call of a value that is no lambda" }),
@@ -1798,10 +1510,7 @@ fn apply_lambda(
   mut frame := captured
   mut position: usize = 0
   for parameter in parameters {
-    binder := own_node(
-      node: ParameterNode(parameter),
-      start: starts.get(position) or 0,
-    )
+    binder := own_node(node: ParameterNode(parameter), start: starts.get(position) or 0)
     match arguments.get(position) {
       Some(argument) => mut frame.insert(key: binder, value: argument),
       None => (),
@@ -1811,11 +1520,7 @@ fn apply_lambda(
   saved := e.locals
   e.locals = frame
   e.depth += 1
-  flow := evaluate(
-    mut e,
-    expression: body,
-    start: starts.get(parameters.len()) or start,
-  )
+  flow := evaluate(mut e, expression: body, start: starts.get(parameters.len()) or start)
   e.depth -= 1
   e.locals = saved
   match flow {
@@ -1825,21 +1530,14 @@ fn apply_lambda(
 }
 
 /// Runs a function with a body: its parameters bound to the values, in a frame of its own.
-fn run_function(
-  mut e: Evaluation,
-  home: Home,
-  arguments: []Argument,
-  values: []Value,
-) -> Flow {
+fn run_function(mut e: Evaluation, home: Home, arguments: []Argument, values: []Value) -> Flow {
   interface := interfaces(home.top).get(home.method) or {
     return Stopped(NotYet { what: "a function whose definition was not found" })
   }
   layout := function_layouts(home.top).get(home.method) or {
     return Stopped(NotYet { what: "a function whose definition was not found" })
   }
-  body := interface.body or {
-    return Stopped(NotYet { what: "a function with no body" })
-  }
+  body := interface.body or { return Stopped(NotYet { what: "a function with no body" }) }
   if e.depth >= depth_limit() {
     return Stopped(TooLong)
   }
@@ -1863,9 +1561,7 @@ fn run_function(
     }
     match given {
       Some(found) => mut frame.insert(key: node, value: found),
-      None => return Stopped(
-        NotYet { what: "a call that leaves a parameter to its default" },
-      ),
+      None => return Stopped(NotYet { what: "a call that leaves a parameter to its default" }),
     }
     position += 1
   }
@@ -1877,9 +1573,7 @@ fn run_function(
   e.locals = saved
   match flow {
     Returned(found) => Gave(found),
-    Broke(_) | Continued => Stopped(
-      NotYet { what: "a `break` or `continue` outside a loop" },
-    ),
+    Broke(_) | Continued => Stopped(NotYet { what: "a `break` or `continue` outside a loop" }),
     other => other,
   }
 }
@@ -1909,16 +1603,8 @@ fn contract_method(
     }
     nodes := impl_type_parameters(candidate.home.top)
     mut found: Dict[usize, Expression] = Dict {}
-    bind_type_parameters(
-      nodes,
-      declared: candidate.target,
-      actual: subject,
-      mut found,
-    )
-    if type_key(
-      substituted(bindings: found, type_: candidate.target),
-      table: e.index.table,
-    )
+    bind_type_parameters(nodes, declared: candidate.target, actual: subject, mut found)
+    if type_key(substituted(bindings: found, type_: candidate.target), table: e.index.table)
       == type_key(subject, table: e.index.table) {
       match candidate.methods.get(name) {
         Some(method) => match entry_of(index: e.index, key: method) {
@@ -1926,17 +1612,13 @@ fn contract_method(
             FunctionEntry { home: method_home } => {
               return run_function(
                 mut e,
-                home: method_home,
+                home:      method_home,
                 arguments: aligned(arguments, home: method_home),
                 values,
               )
             },
             PrimitiveEntry { name: written } => {
-              primitive_name := primitive_for_subject(
-                index: e.index,
-                written,
-                subject,
-              )
+              primitive_name := primitive_for_subject(index: e.index, written, subject)
               return primitive(
                 e,
                 name: primitive_name,
@@ -1978,9 +1660,7 @@ fn aligned(arguments: []Argument, home: Home) -> []Argument {
   for argument in arguments {
     match interface.parameters.get(position) {
       Some(parameter) => match parameter.id {
-        Some(id) => mut renamed.push(
-          Argument { parameter: id, value: argument.value },
-        ),
+        Some(id) => mut renamed.push(Argument { parameter: id, value: argument.value }),
         None => mut renamed.push(argument),
       },
       None => mut renamed.push(argument),
@@ -2025,12 +1705,7 @@ fn text_method(e: Evaluation, name: String, values: []Value) -> Flow? {
 }
 
 /// One of core's integer primitives on integer values: `Add.s64.add`, `Ord.Int.lt`, `.u8.wrapping_add`.
-fn primitive(
-  e: Evaluation,
-  name: String,
-  values: []Value,
-  result_type: Expression,
-) -> Flow {
+fn primitive(e: Evaluation, name: String, values: []Value, result_type: Expression) -> Flow {
   parts := name.split(".")
   if parts.len() != 3 {
     return Stopped(NotYet { what: f"the primitive `{name}`" })
@@ -2040,9 +1715,7 @@ fn primitive(
   kind: IntegerKind? = if type_name == "Int" {
     None
   } else {
-    integer_kind(type_name) or {
-      return Stopped(NotYet { what: f"the primitive `{name}`" })
-    }
+    integer_kind(type_name) or { return Stopped(NotYet { what: f"the primitive `{name}`" }) }
   }
   first := values.get(0) or {
     return Stopped(NotYet { what: f"the primitive `{name}` with no operand" })
@@ -2050,18 +1723,14 @@ fn primitive(
   a := match first.form {
     IntegerValue(found) => found,
     _ => return Stopped(
-      NotYet {
-        what: f"the primitive `{name}` on a value that is not an integer",
-      },
+      NotYet { what: f"the primitive `{name}` on a value that is not an integer" },
     ),
   }
   b := match values.get(1) {
     Some(second) => match second.form {
       IntegerValue(found) => found,
       _ => return Stopped(
-        NotYet {
-          what: f"the primitive `{name}` on a value that is not an integer",
-        },
+        NotYet { what: f"the primitive `{name}` on a value that is not an integer" },
       ),
     },
     None => 0,
@@ -2140,11 +1809,7 @@ fn primitive(
       high := low + span - 1
       if computed < low || computed > high {
         if !wrapping {
-          return Stopped(
-            Panicked {
-              what: f"`{name}` gives {computed}, outside `{type_name}`",
-            },
-          )
+          return Stopped(Panicked { what: f"`{name}` gives {computed}, outside `{type_name}`" })
         }
         wrapped := low + (computed - low) % span
         return Gave(Value { type_, form: IntegerValue(wrapped) })
@@ -2188,9 +1853,7 @@ fn type_read(e: Evaluation, read: Expression, field: Id) -> Flow {
       },
       None => return made_type_read(e, generic, arguments, field),
     },
-    _ => return Stopped(
-      NotYet { what: "a read of a type applied to arguments" },
-    ),
+    _ => return Stopped(NotYet { what: "a read of a type applied to arguments" }),
   }
   if key_module(index: e.index, key).package == "core" {
     return core_type_read(e, key, field)
@@ -2204,9 +1867,7 @@ fn type_read(e: Evaluation, read: Expression, field: Id) -> Flow {
           docs = declared_docs(e, module, definition)
           value
         },
-        _ => return Stopped(
-          NotYet { what: "a type whose definition was not found" },
-        ),
+        _ => return Stopped(NotYet { what: "a type whose definition was not found" }),
       },
       MemberEntry { module, owner, inner, .. } => {
         docs = declared_docs(e, module, definition: owner)
@@ -2227,38 +1888,26 @@ fn type_read(e: Evaluation, read: Expression, field: Id) -> Flow {
     },
     None => return Stopped(NotYet { what: "a type the program does not hold" }),
   }
-  fields := fields_of_type(
-    e,
-    module: key_module(index: e.index, key),
-    value,
-    docs,
-  ) except reason { return Stopped(reason) }
+  fields := fields_of_type(e, module: key_module(index: e.index, key), value, docs) except reason {
+    return Stopped(reason)
+  }
   given := match declared_name_of(e, key: field) {
     "name" => core_text(e, text_: declared_name_of(e, key)),
     "doc" => core_text(e, text_: docs.get(key) or ""),
     "parameters" => core_list(e, element: "Type", values: []),
     "fields" => fields,
     "members" => members_of_type(e, value),
-    "kind" => kind_of_type(e, value, fields, origin) except reason {
-      return Stopped(reason)
-    },
+    "kind" => kind_of_type(e, value, fields, origin) except reason { return Stopped(reason) },
     other => return Stopped(NotYet { what: f"the read `{other}` of a type" }),
   }
   Gave(given)
 }
 
 /// A read of a type a type function makes for `arguments` (`Patch[T]` in generic code, `T` known, SPEC.md 6.7): its `name`, `fields` and `kind`, as of the record or sum it makes.
-fn made_type_read(
-  e: Evaluation,
-  generic: Expression,
-  arguments: []Expression,
-  field: Id,
-) -> Flow {
+fn made_type_read(e: Evaluation, generic: Expression, arguments: []Expression, field: Id) -> Flow {
   function := match generic.form {
     Global { key } => key,
-    _ => return Stopped(
-      NotYet { what: "a read of a type applied to arguments" },
-    ),
+    _ => return Stopped(NotYet { what: "a read of a type applied to arguments" }),
   }
   value := match made_type(index: e.index, function, arguments) {
     Ok(MadeRecord(made)) => Expression {
@@ -2273,10 +1922,7 @@ fn made_type_read(
         open: false,
       },
     },
-    Ok(MadeSum(members)) => Expression {
-      type_: None,
-      form: SumType { members },
-    },
+    Ok(MadeSum(members)) => Expression { type_: None, form: SumType { members } },
     Err(_) => return Stopped(
       NotYet {
         what: "a read of a type applied to arguments that are not types a type function takes",
@@ -2284,38 +1930,27 @@ fn made_type_read(
     ),
   }
   key_field := view_key_field(e) except reason { return Stopped(reason) }
-  doc_field := view_field(e, name: "doc") except reason {
-    return Stopped(reason)
-  }
+  doc_field := view_field(e, name: "doc") except reason { return Stopped(reason) }
   mut field_values: []Value = []
   match made_type(index: e.index, function, arguments) {
     Ok(MadeRecord(made)) => {
       for made_field in made {
         read := core_record(
           e,
-          name: "Field",
+          name:   "Field",
           values: [
             core_text(e, text_: made_field.name),
-            Value {
-              type_: type_of_types(e),
-              form: TypeValue(made_field.type_),
-            },
+            Value { type_: type_of_types(e), form: TypeValue(made_field.type_) },
             truth_value_of(e, true_: made_field.public),
           ],
         ) except reason { return Stopped(reason) }
         keyed := with_key(
           read,
           key_field,
-          key: key_value(e, key: made_field.id) except reason {
-            return Stopped(reason)
-          },
+          key: key_value(e, key: made_field.id) except reason { return Stopped(reason) },
         )
         mut field_values.push(
-          with_key(
-            read: keyed,
-            key_field: doc_field,
-            key: core_text(e, text_: ""),
-          ),
+          with_key(read: keyed, key_field: doc_field, key: core_text(e, text_: "")),
         )
       }
     },
@@ -2328,12 +1963,9 @@ fn made_type_read(
     "parameters" => core_list(e, element: "Type", values: []),
     "fields" => fields,
     "members" => members_of_type(e, value),
-    "kind" => kind_of_type(
-      e,
-      value,
-      fields,
-      origin: DeclaredType,
-    ) except reason { return Stopped(reason) },
+    "kind" => kind_of_type(e, value, fields, origin: DeclaredType) except reason {
+      return Stopped(reason)
+    },
     other => return Stopped(NotYet { what: f"the read `{other}` of a type" }),
   }
   Gave(given)
@@ -2358,7 +1990,7 @@ fn fields_of_type(
       for field in fields {
         read := core_record(
           e,
-          name: "Field",
+          name:   "Field",
           values: [
             core_text(e, text_: names.get(field.id) or ""),
             Value { type_: type_of_types(e), form: TypeValue(field.type_) },
@@ -2368,9 +2000,9 @@ fn fields_of_type(
         keyed := with_key(read, key_field, key: key_value(e, key: field.id)!)
         mut values.push(
           with_key(
-            read: keyed,
+            read:      keyed,
             key_field: doc_field,
-            key: core_text(e, text_: docs.get(field.id) or ""),
+            key:       core_text(e, text_: docs.get(field.id) or ""),
           ),
         )
       }
@@ -2387,19 +2019,11 @@ fn members_of_type(e: Evaluation, value: Expression) -> Value {
     SumType { members } => {
       for member in members {
         named := match member.form {
-          Named { id, .. } => Expression {
-            type_: type_of_types(e),
-            form: Global { key: id },
-          },
-          Atom { id } => Expression {
-            type_: type_of_types(e),
-            form: Global { key: id },
-          },
+          Named { id, .. } => Expression { type_: type_of_types(e), form: Global { key: id } },
+          Atom { id } => Expression { type_: type_of_types(e), form: Global { key: id } },
           _ => member,
         }
-        mut values.push(
-          Value { type_: type_of_types(e), form: TypeValue(named) },
-        )
+        mut values.push(Value { type_: type_of_types(e), form: TypeValue(named) })
       }
     },
     _ => (),
@@ -2417,25 +2041,16 @@ fn kind_of_type(
   kind_type := core_type(e, name: "Kind")!
   match origin {
     AtomMember => return core_atom_of_kind(e, kind_type, name: "AtomKind"),
-    WrapperMember => return core_atom_of_kind(
-      e,
-      kind_type,
-      name: "WrapperKind",
-    ),
+    WrapperMember => return core_atom_of_kind(e, kind_type, name: "WrapperKind"),
     CoreType => return core_atom_of_kind(e, kind_type, name: "BuiltinKind"),
     DeclaredType => {},
   }
   match value.form {
-    RecordType { .. } => core_member(
-      e,
-      sum: kind_type,
-      member: "RecordKind",
-      payload: fields,
-    ),
+    RecordType { .. } => core_member(e, sum: kind_type, member: "RecordKind", payload: fields),
     SumType { .. } => core_member(
       e,
-      sum: kind_type,
-      member: "SumKind",
+      sum:     kind_type,
+      member:  "SumKind",
       payload: members_of_type(e, value),
     ),
     _ => core_atom_of_kind(e, kind_type, name: "BuiltinKind"),
@@ -2454,11 +2069,7 @@ type ReadType =
   | AtomMember
 
 /// The atom `name` of core's `Kind`.
-fn core_atom_of_kind(
-  e: Evaluation,
-  kind_type: Expression,
-  name: String,
-) -> Value ! Unevaluated {
+fn core_atom_of_kind(e: Evaluation, kind_type: Expression, name: String) -> Value ! Unevaluated {
   match core_key(index: e.index, name: "core:types." + name) {
     Some(atom) => Value { type_: kind_type, form: AtomValue(atom) },
     None => NotYet { what: f"core's `{name}`" },
@@ -2476,7 +2087,7 @@ fn core_type_read(e: Evaluation, key, field: Id) -> Flow {
     "members" => core_list(e, element: "Type", values: []),
     "kind" => kind_of_type(
       e,
-      value: empty,
+      value:  empty,
       fields: core_list(e, element: "Field", values: []),
       origin: CoreType,
     ) except reason { return Stopped(reason) },
@@ -2549,20 +2160,12 @@ fn core_list(e: Evaluation, element: String, values: []Value) -> Value {
 }
 
 /// A value of the record core's module `types` declares as `name`, its fields given in their written order.
-fn core_record(
-  e: Evaluation,
-  name: String,
-  values: []Value,
-) -> Value ! Unevaluated {
+fn core_record(e: Evaluation, name: String, values: []Value) -> Value ! Unevaluated {
   core_record_in(e, name: "core:types." + name, values)
 }
 
 /// A value of the record core's module `module` declares as `name`, its fields given in their written order.
-fn core_record_in(
-  e: Evaluation,
-  name: String,
-  values: []Value,
-) -> Value ! Unevaluated {
+fn core_record_in(e: Evaluation, name: String, values: []Value) -> Value ! Unevaluated {
   type_ := match core_key(index: e.index, name) {
     Some(key) => Expression { type_: type_of_types(e), form: Global { key } },
     None => return NotYet { what: f"core's `{name}`" },
@@ -2584,11 +2187,7 @@ fn core_record_in(
   Value {
     type_,
     form: RecordValue {
-      fields: zipped_fields(
-        module: key_module(index: e.index, key),
-        declared,
-        values,
-      )!,
+      fields: zipped_fields(module: key_module(index: e.index, key), declared, values)!,
     },
   }
 }
@@ -2614,9 +2213,9 @@ fn core_member(
     type_: inner,
     form: RecordValue {
       fields: zipped_fields(
-        module: key_module(index: e.index, key: named),
+        module:   key_module(index: e.index, key: named),
         declared: inner,
-        values: [payload],
+        values:   [payload],
       )!,
     },
   }
@@ -2638,9 +2237,7 @@ fn zipped_fields(
       mut at: usize = 0
       for field in fields {
         match values.get(at) {
-          Some(value) => mut zipped.push(
-            FieldOfValue { field: field.id, value },
-          ),
+          Some(value) => mut zipped.push(FieldOfValue { field: field.id, value }),
           None => (),
         }
         at += 1
@@ -2665,11 +2262,7 @@ pub fn is_type_function_value(value: Expression) -> Bool {
 }
 
 /// The type the type function `function` makes for `arguments` (SPEC.md 6.7): its value evaluated with each type parameter bound to its argument, read as a `Record` or a `Sum`.
-pub fn made_type(
-  index: Index,
-  function: Id,
-  arguments: []Expression,
-) -> MadeType ! Unevaluated {
+pub fn made_type(index: Index, function: Id, arguments: []Expression) -> MadeType ! Unevaluated {
   definition := match entry_of(index, key: function) {
     Some(entry) => match entry {
       TypeEntry { definition, .. } => definition,
@@ -2679,9 +2272,7 @@ pub fn made_type(
   }
   value := match definition.form {
     TypeDefinition { value, .. } => value,
-    _ => return NotYet {
-      what: "a type function whose definition was not found",
-    },
+    _ => return NotYet { what: "a type function whose definition was not found" },
   }
   mut e := new_evaluation(index)
   parameters := match definition.form {
@@ -2691,11 +2282,7 @@ pub fn made_type(
   mut place: usize = 0
   for node in type_definition_parameters(definition) {
     match parameters.get(place) {
-      Some(parameter) => match optional_value(
-        index,
-        parameter,
-        argument: arguments.get(place),
-      ) {
+      Some(parameter) => match optional_value(index, parameter, argument: arguments.get(place)) {
         Some(known) => mut e.locals.insert(key: node, value: known),
         None => match arguments.get(place) {
           Some(argument) => mut e.types.insert(key: node, value: argument),
@@ -2706,11 +2293,7 @@ pub fn made_type(
     }
     place += 1
   }
-  given := match evaluate(
-    mut e,
-    expression: value,
-    start: type_value_start(definition),
-  ) {
+  given := match evaluate(mut e, expression: value, start: type_value_start(definition)) {
     Gave(found) => found,
     Returned(found) => found,
     Stopped(reason) => return reason,
@@ -2720,11 +2303,7 @@ pub fn made_type(
 }
 
 /// The value an optional value parameter (`size: usize?`, SPEC.md 6.7) reads for its argument: `Some(n)` for an argument `n`, `None` for one left out. None when the parameter is no optional value parameter.
-pub fn optional_value(
-  index: Index,
-  parameter: TypeParameter,
-  argument: Expression?,
-) -> Value? {
+pub fn optional_value(index: Index, parameter: TypeParameter, argument: Expression?) -> Value? {
   option_key := core_key(index, name: "core:types.Option")?
   some_key := core_key(index, name: "core:types.Some")?
   none_key := core_key(index, name: "core:types.None")?
@@ -2766,20 +2345,14 @@ fn made_of(e: Evaluation, value: Value) -> MadeType ! Unevaluated {
     RecordValue { fields } => match fields.get(0) {
       Some(only) => match only.value.form {
         ListValue(items) => items,
-        _ => return NotYet {
-          what: "a type function's value that holds no list",
-        },
+        _ => return NotYet { what: "a type function's value that holds no list" },
       },
-      None => return NotYet {
-        what: "a type function's value that holds no list",
-      },
+      None => return NotYet { what: "a type function's value that holds no list" },
     },
     TypeValue(_) => return NotYet {
       what: "a type function whose value is a `Type` (only `Record` and `Sum` are made)",
     },
-    _ => return NotYet {
-      what: "a type function's value that is no `Record` or `Sum`",
-    },
+    _ => return NotYet { what: "a type function's value that is no `Record` or `Sum`" },
   }
   if made == "Sum" {
     mut members: []Expression = []
@@ -2830,10 +2403,7 @@ fn made_of(e: Evaluation, value: Value) -> MadeType ! Unevaluated {
 }
 
 /// What is known while compiling in the code being lowered (SPEC.md 6.7): the values of locals, by their binders, and the type arguments, by the nodes of the type parameters.
-pub type Known = {
-  pub locals: Dict[usize, Value],
-  pub types: Dict[usize, Expression],
-}
+pub type Known = { pub locals: Dict[usize, Value], pub types: Dict[usize, Expression] }
 
 fn known_evaluation(index: Index, known: Known) -> Evaluation {
   mut e := new_evaluation(index)
@@ -2900,16 +2470,9 @@ pub fn is_compile_time_type(index: Index, type_: Expression) -> Bool {
         _ => false,
       }
     },
-    TypeApplication { generic, arguments } => is_compile_time_type(
-      index,
-      type_: generic,
-    )
-      || arguments.any(
-        argument -> is_compile_time_type(index, type_: argument),
-      ),
-    TupleType { elements } => elements.any(
-      element -> is_compile_time_type(index, type_: element),
-    ),
+    TypeApplication { generic, arguments } => is_compile_time_type(index, type_: generic)
+      || arguments.any(argument -> is_compile_time_type(index, type_: argument)),
+    TupleType { elements } => elements.any(element -> is_compile_time_type(index, type_: element)),
     _ => false,
   }
 }
@@ -2926,23 +2489,17 @@ pub fn value_text(table: Modules, value: Value) -> String {
       + ")",
     RecordValue { fields } => "{"
       + join(
-        parts: [key_text(field.field, table)
+        parts:     [key_text(field.field, table)
           + "="
           + value_text(table, value: field.value) for field in fields],
         separator: ",",
       )
       + "}",
     TupleValue(elements) => "("
-      + join(
-        parts: [value_text(table, value: element) for element in elements],
-        separator: ",",
-      )
+      + join(parts: [value_text(table, value: element) for element in elements], separator: ",")
       + ")",
     ListValue(elements) => "["
-      + join(
-        parts: [value_text(table, value: element) for element in elements],
-        separator: ",",
-      )
+      + join(parts: [value_text(table, value: element) for element in elements], separator: ",")
       + "]",
     TypeValue(type_) => type_key(type_, table),
     LambdaValue { lambda, start, .. } => f"lambda{start}:{type_key(lambda, table)}",
@@ -2952,24 +2509,15 @@ pub fn value_text(table: Modules, value: Value) -> String {
 /// A key as a value of core's `Key` (SPEC.md 3.1, 12.10): its module's package and path, and its id.
 fn key_value(e: Evaluation, key: Id) -> Value ! Unevaluated {
   text_type := match core_key(index: e.index, name: "core:text.String") {
-    Some(found) => Expression {
-      type_: type_of_types(e),
-      form: Global { key: found },
-    },
+    Some(found) => Expression { type_: type_of_types(e), form: Global { key: found } },
     None => return NotYet { what: "core's `String`" },
   }
-  path := [core_text(e, text_: part) for part in key_module(
-    index: e.index,
-    key,
-  ).path]
+  path := [core_text(e, text_: part) for part in key_module(index: e.index, key).path]
   list_type := match core_key(index: e.index, name: "core:collections.List") {
     Some(found) => Expression {
       type_: type_of_types(e),
       form: TypeApplication {
-        generic: Expression {
-          type_: type_of_types(e),
-          form: Global { key: found },
-        },
+        generic: Expression { type_: type_of_types(e), form: Global { key: found } },
         arguments: [text_type],
       },
     },
@@ -2977,23 +2525,20 @@ fn key_value(e: Evaluation, key: Id) -> Value ! Unevaluated {
   }
   module := core_record_in(
     e,
-    name: "core:keys.ModulePath",
+    name:   "core:keys.ModulePath",
     values: [
       core_text(e, text_: key_module(index: e.index, key).package),
       Value { type_: list_type, form: ListValue(path) },
     ],
   )!
   id_type := match core_key(index: e.index, name: "core:keys.Id") {
-    Some(found) => Expression {
-      type_: type_of_types(e),
-      form: Global { key: found },
-    },
+    Some(found) => Expression { type_: type_of_types(e), form: Global { key: found } },
     None => return NotYet { what: "core's `Id`" },
   }
   core_member_in(
     e,
     module: "keys",
-    sum: "Key",
+    sum:    "Key",
     member: "Defined",
     values: [module, Value { type_: id_type, form: IntegerValue(Int(key.id)) }],
   )
@@ -3010,17 +2555,11 @@ fn type_key_value(e: Evaluation, type_: Expression) -> Value ! Unevaluated {
         mut values.push(argument_value(e, argument)!)
       }
       argument_type := core_type_in(e, name: "core:keys.Argument")!
-      list_type := match core_key(
-        index: e.index,
-        name: "core:collections.List",
-      ) {
+      list_type := match core_key(index: e.index, name: "core:collections.List") {
         Some(found) => Expression {
           type_: type_of_types(e),
           form: TypeApplication {
-            generic: Expression {
-              type_: type_of_types(e),
-              form: Global { key: found },
-            },
+            generic: Expression { type_: type_of_types(e), form: Global { key: found } },
             arguments: [argument_type],
           },
         },
@@ -3029,7 +2568,7 @@ fn type_key_value(e: Evaluation, type_: Expression) -> Value ! Unevaluated {
       core_member_in(
         e,
         module: "keys",
-        sum: "Key",
+        sum:    "Key",
         member: "Made",
         values: [function, Value { type_: list_type, form: ListValue(values) }],
       )
@@ -3045,21 +2584,16 @@ fn argument_value(e: Evaluation, argument: Expression) -> Value ! Unevaluated {
       Small(number) => core_member_in(
         e,
         module: "keys",
-        sum: "Argument",
+        sum:    "Argument",
         member: "ValueArgument",
-        values: [
-          Value {
-            type_: argument.type_ or argument,
-            form: IntegerValue(number),
-          },
-        ],
+        values: [Value { type_: argument.type_ or argument, form: IntegerValue(number) }],
       ),
       Large(_) => NotYet { what: "a made type's large integer argument" },
     },
     _ => core_member_in(
       e,
       module: "keys",
-      sum: "Argument",
+      sum:    "Argument",
       member: "TypeArgument",
       values: [type_key_value(e, type_: argument)!],
     ),
@@ -3096,15 +2630,13 @@ fn core_member_in(
       type_: inner,
       form: RecordValue {
         fields: zipped_fields(
-          module: key_module(index: e.index, key: named),
+          module:   key_module(index: e.index, key: named),
           declared: inner,
           values,
         )!,
       },
     },
-    _ => values.get(0) or {
-      return NotYet { what: f"core's `{member}` with no value" }
-    },
+    _ => values.get(0) or { return NotYet { what: f"core's `{member}` with no value" } },
   }
   Value { type_: sum_type, form: MemberValue { named, payload } }
 }
@@ -3123,11 +2655,7 @@ fn is_view_field(e: Evaluation, field: Id, name: String) -> Bool {
 }
 
 /// The `///` text of a type definition, of each member it declares and of each field, by key (`number.declared_docs`).
-fn declared_docs(
-  e: Evaluation,
-  module: ModulePath,
-  definition: Definition,
-) -> Dict[Id, String] {
+fn declared_docs(e: Evaluation, module: ModulePath, definition: Definition) -> Dict[Id, String] {
   match e.index.modules.get(module_text(module)) {
     Some(source) => declared_docs_of(module: source, definition),
     None => Dict {},
@@ -3168,9 +2696,7 @@ fn with_key(read: Value, key_field: Id, key: Value) -> Value {
   match read.form {
     RecordValue { fields } => Value {
       type_: read.type_,
-      form: RecordValue {
-        fields: with_field(fields, field: key_field, value: key),
-      },
+      form: RecordValue { fields: with_field(fields, field: key_field, value: key) },
     },
     _ => read,
   }

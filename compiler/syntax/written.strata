@@ -3,8 +3,8 @@
 use syntax.tree.{LiteralNumber, ForeignLanguage, ParameterMode, Procedure}
 
 pub type WrittenModule = {
-  pub doc: []String,
-  pub imports: []WrittenImport,
+  pub doc:         []String,
+  pub imports:     []WrittenImport,
   pub definitions: []WrittenDefinition,
 }
 
@@ -12,34 +12,30 @@ pub type WrittenModule = {
 /// `use a.b as c`, or `use a.b.{x, y as z}`.
 pub type WrittenImport = {
   pub position: usize,
-  pub path: []String,
-  pub alias: String?,
-  pub names: ([]WrittenImportedName)?,
+  pub path:     []String,
+  pub alias:    String?,
+  pub names:    ([]WrittenImportedName)?,
 }
 
-pub type WrittenImportedName = {
-  pub position: usize,
-  pub name: String,
-  pub alias: String?,
-}
+pub type WrittenImportedName = { pub position: usize, pub name: String, pub alias: String? }
 
 /// A definition as written. An impl's `name` is empty.
 pub type WrittenDefinition = {
   pub position: usize,
-  pub name: String,
-  pub public: Bool,
-  pub doc: []String,
+  pub name:     String,
+  pub public:   Bool,
+  pub doc:      []String,
   pub comments: []String,
-  pub derives: []WrittenExpression,
-  pub form: WrittenDefinitionForm,
+  pub derives:  []WrittenExpression,
+  pub form:     WrittenDefinitionForm,
 }
 
 /// An expression as written, at its byte offset. `annotation` is the type
 /// written for it, `(e: T)`.
 pub type WrittenExpression = {
-  pub position: usize,
+  pub position:   usize,
   pub annotation: WrittenExpression?,
-  pub form: WrittenExpressionForm,
+  pub form:       WrittenExpressionForm,
 }
 
 pub type WrittenExpressionForm =
@@ -53,49 +49,27 @@ pub type WrittenExpressionForm =
   // `base.name`: a field, a method, a module's name
   | WrittenMember { pub base: WrittenExpression, pub name: String }
   // `function(arguments)`: a call, a method call, a constructor, a conversion
-  | WrittenApply {
-    pub function: WrittenExpression,
-    pub arguments: []WrittenArgument,
-  }
+  | WrittenApply { pub function: WrittenExpression, pub arguments: []WrittenArgument }
   // `base[items]`: an index or a type application
-  | WrittenBracket {
-    pub base: WrittenExpression,
-    pub items: []WrittenExpression,
-  }
+  | WrittenBracket { pub base: WrittenExpression, pub items: []WrittenExpression }
   // an operator that is a call of one of core's contracts or range functions
-  | WrittenOperator {
-    pub operator: Operator,
-    pub operands: []WrittenExpression,
-  }
+  | WrittenOperator { pub operator: Operator, pub operands: []WrittenExpression }
   // a definition of core that a sugar's core form names
   | WrittenCore { pub item: CoreItem }
   // prefix `mut e` or `move e`
   | WrittenMarked { pub mark: ArgumentMark, pub value: WrittenExpression }
-  | WrittenLambda {
-    pub parameters: []WrittenParameter,
-    pub body: WrittenExpression,
-  }
-  | WrittenRecord {
-    pub named: WrittenExpression?,
-    pub fields: []WrittenFieldValue,
-  }
+  | WrittenLambda { pub parameters: []WrittenParameter, pub body: WrittenExpression }
+  | WrittenRecord { pub named: WrittenExpression?, pub fields: []WrittenFieldValue }
   | WrittenTuple { pub elements: []WrittenExpression }
   | WrittenList { pub elements: []WrittenExpression }
   | WrittenTupleElement { pub tuple: WrittenExpression, pub index: usize }
-  | WrittenBlock {
-    pub statements: []WrittenStatement,
-    pub result: WrittenExpression?,
-  }
+  | WrittenBlock { pub statements: []WrittenStatement, pub result: WrittenExpression? }
   | WrittenIf {
     pub condition: WrittenExpression,
-    pub then: WrittenExpression,
+    pub then:      WrittenExpression,
     pub otherwise: WrittenExpression?,
   }
-  | WrittenMatch {
-    pub subject: WrittenExpression,
-    pub name: String?,
-    pub arms: []WrittenArm,
-  }
+  | WrittenMatch { pub subject: WrittenExpression, pub name: String?, pub arms: []WrittenArm }
   | WrittenReturn { pub value: WrittenExpression? }
   | WrittenBreak { pub loops: usize }
   | WrittenContinue
@@ -108,46 +82,34 @@ pub type WrittenExpressionForm =
   | WrittenScope { pub body: WrittenExpression }
   | WrittenSpawn {
     pub supervised_: Bool,
-    pub stack: WrittenExpression?,
-    pub on: WrittenExpression?,
-    pub task: WrittenExpression,
+    pub stack:       WrittenExpression?,
+    pub on:          WrittenExpression?,
+    pub task:        WrittenExpression,
   }
   | WrittenAwait { pub tasks: WrittenExpression }
   | WrittenSelect { pub arms: []WrittenSelectArm }
   | WrittenRace { pub arms: []WrittenRaceArm }
   | WrittenAllocated {
     pub allocator: WrittenExpression,
-    pub inputs: []WrittenExpression,
-    pub body: WrittenExpression,
+    pub inputs:    []WrittenExpression,
+    pub body:      WrittenExpression,
   }
-  | WrittenFrozen {
-    pub inputs: []WrittenExpression,
-    pub body: WrittenExpression,
-  }
+  | WrittenFrozen { pub inputs: []WrittenExpression, pub body: WrittenExpression }
   | WrittenMock { pub mocked: WrittenExpression }
   | WrittenOld { pub value: WrittenExpression }
   | WrittenRecordType { pub fields: []WrittenField, pub open: Bool }
   | WrittenTupleType { pub elements: []WrittenExpression }
   // `| A { … } | B(T) | C with { … }`, or `A | B`: each member a type, or a `WrittenDeclared`
-  | WrittenSumType {
-    pub members: []WrittenExpression,
-    pub shared: []WrittenField,
-  }
+  | WrittenSumType { pub members: []WrittenExpression, pub shared: []WrittenField }
   // a member a sum declares: a record, a tuple or one type under a name, or with no payload an atom (or a type in scope: `elaborate` decides)
   | WrittenDeclared {
-    pub name: String,
-    pub doc: []String,
+    pub name:     String,
+    pub doc:      []String,
     pub comments: []String,
-    pub payload: WrittenExpression?,
+    pub payload:  WrittenExpression?,
   }
-  | WrittenFunctionType {
-    pub parameters: []WrittenParameter,
-    pub result: WrittenExpression,
-  }
-  | WrittenRefinement {
-    pub base: WrittenExpression,
-    pub predicate: WrittenExpression,
-  }
+  | WrittenFunctionType { pub parameters: []WrittenParameter, pub result: WrittenExpression }
+  | WrittenRefinement { pub base: WrittenExpression, pub predicate: WrittenExpression }
   | WrittenHole { pub name: String }
   // the sides of a conflict git left in the text: ours, theirs, then the
   // base when git wrote it (SPEC.md 4.9)
@@ -157,10 +119,10 @@ pub type WrittenExpressionForm =
 /// or `...value`.
 pub type WrittenArgument = {
   pub position: usize,
-  pub name: String?,
-  pub mark: ArgumentMark,
-  pub spread: Bool,
-  pub value: WrittenExpression,
+  pub name:     String?,
+  pub mark:     ArgumentMark,
+  pub spread:   Bool,
+  pub value:    WrittenExpression,
 }
 
 pub type ArgumentMark =
@@ -219,62 +181,51 @@ pub type CoreItem =
 /// with no type.
 pub type WrittenParameter = {
   pub position: usize,
-  pub name: String,
-  pub doc: []String,
+  pub name:     String,
+  pub doc:      []String,
   pub comments: []String,
-  pub type_: WrittenExpression?,
-  pub mode: ParameterMode,
-  pub default: WrittenExpression?,
+  pub type_:    WrittenExpression?,
+  pub mode:     ParameterMode,
+  pub default:  WrittenExpression?,
 }
 
 pub type WrittenFieldValue =
   // `name: value`, or the pun `name`
-  | WrittenFieldGiven {
-    pub position: usize,
-    pub name: String,
-    pub value: WrittenExpression?,
-  }
+  | WrittenFieldGiven { pub position: usize, pub name: String, pub value: WrittenExpression? }
   // `...value`
   | WrittenFieldSpread { pub position: usize, pub value: WrittenExpression }
   // `name: value for name in list`, one field for each `Field` of a list known while compiling
   | WrittenFieldGenerated {
-    pub position: usize,
-    pub name: String,
-    pub value: WrittenExpression,
+    pub position:  usize,
+    pub name:      String,
+    pub value:     WrittenExpression,
     pub generator: WrittenArmGenerator,
   }
 
 pub type WrittenStatement = {
   pub position: usize,
   pub comments: []String,
-  pub form: WrittenStatementForm,
+  pub form:     WrittenStatementForm,
 }
 
 pub type WrittenStatementForm =
   | WrittenBind { pub pattern: WrittenPattern, pub value: WrittenExpression }
   // `place = value`; `marked` when written with `mut` (a part of a value changes)
-  | WrittenAssign {
-    pub marked: Bool,
-    pub place: WrittenExpression,
-    pub value: WrittenExpression,
-  }
+  | WrittenAssign { pub marked: Bool, pub place: WrittenExpression, pub value: WrittenExpression }
   | WrittenWhile {
-    pub condition: WrittenExpression,
+    pub condition:  WrittenExpression,
     pub invariants: []WrittenExpression,
     pub decreases_: []WrittenExpression,
-    pub body: WrittenExpression,
+    pub body:       WrittenExpression,
   }
   | WrittenFor {
-    pub pattern: WrittenPattern,
-    pub iterable: WrittenExpression,
+    pub pattern:    WrittenPattern,
+    pub iterable:   WrittenExpression,
     pub invariants: []WrittenExpression,
     pub decreases_: []WrittenExpression,
-    pub body: WrittenExpression,
+    pub body:       WrittenExpression,
   }
-  | WrittenAssert {
-    pub condition: WrittenExpression,
-    pub proof: WrittenExpression?,
-  }
+  | WrittenAssert { pub condition: WrittenExpression, pub proof: WrittenExpression? }
   | WrittenDebug { pub value: WrittenExpression }
   | WrittenEvaluate { pub value: WrittenExpression }
   | WrittenSimplify { pub laws: []WrittenExpression, pub once_: Bool }
@@ -283,17 +234,17 @@ pub type WrittenStatementForm =
   | WrittenWitness { pub value: WrittenExpression }
   | WrittenAssume { pub condition: WrittenExpression? }
   | WrittenLemma {
-    pub name: String,
+    pub name:      String,
     pub condition: WrittenExpression,
-    pub proof: WrittenExpression,
+    pub proof:     WrittenExpression,
   }
   | WrittenCalc { pub first: WrittenExpression, pub steps: []WrittenCalcStep }
   | WrittenDecide { pub procedure: Procedure }
 
 pub type WrittenPattern = {
-  pub position: usize,
+  pub position:   usize,
   pub annotation: WrittenExpression?,
-  pub form: WrittenPatternForm,
+  pub form:       WrittenPatternForm,
 }
 
 pub type WrittenPatternForm =
@@ -302,20 +253,14 @@ pub type WrittenPatternForm =
   | WrittenBinding { pub name: String, pub mutable: Bool }
   | WrittenLiteralPattern { pub value: WrittenExpression }
   // `Some(x)`, `Pair(a, b)`
-  | WrittenNamedPattern {
-    pub named: WrittenExpression,
-    pub arguments: []WrittenPattern,
-  }
+  | WrittenNamedPattern { pub named: WrittenExpression, pub arguments: []WrittenPattern }
   // `Circle { r }`, `{ x, y: p, .. }`
   | WrittenRecordPattern {
-    pub named: WrittenExpression?,
+    pub named:  WrittenExpression?,
     pub fields: []WrittenFieldPattern,
-    pub rest: Bool,
+    pub rest:   Bool,
   }
-  | WrittenListPattern {
-    pub elements: []WrittenPattern,
-    pub rest: WrittenPattern?,
-  }
+  | WrittenListPattern { pub elements: []WrittenPattern, pub rest: WrittenPattern? }
   | WrittenTuplePattern { pub elements: []WrittenPattern }
   // `e: NotFound`
   | WrittenTypeTest { pub name: String, pub tested: WrittenExpression }
@@ -323,136 +268,125 @@ pub type WrittenPatternForm =
 
 pub type WrittenFieldPattern = {
   pub position: usize,
-  pub name: String,
-  pub pattern: WrittenPattern?,
+  pub name:     String,
+  pub pattern:  WrittenPattern?,
 }
 
 pub type WrittenCalcStep = {
   pub relation: Operator,
-  pub value: WrittenExpression,
-  pub proof: WrittenExpression?,
+  pub value:    WrittenExpression,
+  pub proof:    WrittenExpression?,
 }
 
 /// A match arm; with no pattern it is a `where` arm.
 pub type WrittenArm = {
-  pub position: usize,
-  pub comments: []String,
-  pub pattern: WrittenPattern?,
+  pub position:  usize,
+  pub comments:  []String,
+  pub pattern:   WrittenPattern?,
   pub condition: WrittenExpression?,
-  pub body: WrittenExpression,
+  pub body:      WrittenExpression,
   pub generator: WrittenArmGenerator? = None,
 }
 
 /// The `for pattern in iterable` of an arm comprehension.
-pub type WrittenArmGenerator = {
-  pub pattern: WrittenPattern,
-  pub iterable: WrittenExpression,
-}
+pub type WrittenArmGenerator = { pub pattern: WrittenPattern, pub iterable: WrittenExpression }
 
 pub type WrittenSelectArm = {
-  pub position: usize,
+  pub position:  usize,
   pub operation: WrittenExpression,
-  pub binding: WrittenPattern?,
-  pub body: WrittenExpression,
+  pub binding:   WrittenPattern?,
+  pub body:      WrittenExpression,
 }
 
 pub type WrittenRaceArm = {
-  pub position: usize,
+  pub position:    usize,
   pub supervised_: Bool,
-  pub task: WrittenExpression,
-  pub binding: WrittenPattern?,
-  pub body: WrittenExpression,
+  pub task:        WrittenExpression,
+  pub binding:     WrittenPattern?,
+  pub body:        WrittenExpression,
 }
 
 pub type WrittenField = {
   pub position: usize,
-  pub name: String,
-  pub doc: []String,
+  pub name:     String,
+  pub doc:      []String,
   pub comments: []String,
-  pub public: Bool,
-  pub type_: WrittenExpression,
-  pub default: WrittenExpression?,
+  pub public:   Bool,
+  pub type_:    WrittenExpression,
+  pub default:  WrittenExpression?,
 }
 
 pub type WrittenDefinitionForm =
   | WrittenFunction {
     pub type_parameters: []WrittenTypeParameter,
-    pub parameters: []WrittenParameter,
-    pub result: WrittenExpression,
-    pub result_names: []String,
-    pub contracts: []WrittenClause,
-    pub body: WrittenExpression?,
+    pub parameters:      []WrittenParameter,
+    pub result:          WrittenExpression,
+    pub result_names:    []String,
+    pub contracts:       []WrittenClause,
+    pub body:            WrittenExpression?,
     /// Marked `noalloc` (SPEC.md 10.10): checked to make no block.
     pub noalloc_: Bool = false,
   }
   | WrittenExtern {
-    pub language: ForeignLanguage,
-    pub blocking_: Bool,
-    pub pure_: Bool,
+    pub language:   ForeignLanguage,
+    pub blocking_:  Bool,
+    pub pure_:      Bool,
     pub parameters: []WrittenParameter,
-    pub result: WrittenExpression,
-    pub contracts: []WrittenClause,
+    pub result:     WrittenExpression,
+    pub contracts:  []WrittenClause,
     /// The C symbol when it isn't the extern's name: `zlibVersion` for `zlib_version` (SPEC.md 11.2).
     pub symbol: String? = None,
   }
   | WrittenTypeDefinition {
-    pub distinct_: Bool,
+    pub distinct_:       Bool,
     pub type_parameters: []WrittenTypeParameter,
-    pub value: WrittenExpression,
+    pub value:           WrittenExpression,
   }
   | WrittenContract {
     pub type_parameters: []WrittenTypeParameter,
-    pub supercontracts: []WrittenExpression,
-    pub models: []WrittenModelDeclaration,
-    pub contracts: []WrittenClause,
-    pub laws: []WrittenDefinition,
-    pub methods: []WrittenDefinition,
+    pub supercontracts:  []WrittenExpression,
+    pub models:          []WrittenModelDeclaration,
+    pub contracts:       []WrittenClause,
+    pub laws:            []WrittenDefinition,
+    pub methods:         []WrittenDefinition,
   }
   | WrittenImpl {
     pub type_parameters: []WrittenTypeParameter,
-    pub contract_: WrittenExpression?,
-    pub target: WrittenExpression,
-    pub models: []WrittenModelValue,
-    pub laws: []WrittenLawProof,
+    pub contract_:       WrittenExpression?,
+    pub target:          WrittenExpression,
+    pub models:          []WrittenModelValue,
+    pub laws:            []WrittenLawProof,
     /// Written `derived impl` (SPEC.md 6.6).
     pub for_derives: Bool,
-    pub methods: []WrittenDefinition,
+    pub methods:     []WrittenDefinition,
   }
   | WrittenTest {
     pub integration_: Bool,
-    pub parameters: []WrittenParameter,
-    pub body: WrittenExpression,
+    pub parameters:   []WrittenParameter,
+    pub body:         WrittenExpression,
   }
-  | WrittenConstant {
-    pub type_: WrittenExpression,
-    pub value: WrittenExpression,
-  }
+  | WrittenConstant { pub type_: WrittenExpression, pub value: WrittenExpression }
   | WrittenLaw {
     pub type_parameters: []WrittenTypeParameter,
-    pub parameters: []WrittenParameter,
-    pub requires_: WrittenExpression?,
-    pub holds_: WrittenExpression,
-    pub proof: WrittenExpression?,
+    pub parameters:      []WrittenParameter,
+    pub requires_:       WrittenExpression?,
+    pub holds_:          WrittenExpression,
+    pub proof:           WrittenExpression?,
   }
 
 /// Whether a type parameter's name makes it a value parameter (SPEC.md 6.7): `snake_case`, so its first character is no capital.
 pub fn is_value_parameter_name(_name: String) -> Bool {
-  _name.byte_len() > 0
-    && !(Int(_name.byte_at(0)) >= 65 && Int(_name.byte_at(0)) <= 90)
+  _name.byte_len() > 0 && !(Int(_name.byte_at(0)) >= 65 && Int(_name.byte_at(0)) <= 90)
 }
 
 pub type WrittenTypeParameter = {
   pub position: usize,
-  pub name: String,
-  pub bounds: []WrittenExpression,
-  pub default: WrittenExpression?,
+  pub name:     String,
+  pub bounds:   []WrittenExpression,
+  pub default:  WrittenExpression?,
 }
 
-pub type WrittenClause = {
-  pub position: usize,
-  pub assumed_: Bool,
-  pub form: WrittenClauseForm,
-}
+pub type WrittenClause = { pub position: usize, pub assumed_: Bool, pub form: WrittenClauseForm }
 
 pub type WrittenClauseForm =
   | WrittenRequires { pub condition: WrittenExpression }
@@ -461,22 +395,14 @@ pub type WrittenClauseForm =
 
 pub type WrittenModelDeclaration = {
   pub position: usize,
-  pub name: String,
-  pub doc: []String,
-  pub type_: WrittenExpression,
+  pub name:     String,
+  pub doc:      []String,
+  pub type_:    WrittenExpression,
 }
 
-pub type WrittenModelValue = {
-  pub position: usize,
-  pub name: String,
-  pub value: WrittenExpression,
-}
+pub type WrittenModelValue = { pub position: usize, pub name: String, pub value: WrittenExpression }
 
-pub type WrittenLawProof = {
-  pub position: usize,
-  pub name: String,
-  pub proof: WrittenExpression,
-}
+pub type WrittenLawProof = { pub position: usize, pub name: String, pub proof: WrittenExpression }
 
 /// The first error in a token list, at its byte offset.
 pub type ParseError = { pub position: usize, pub message: String }
