@@ -1,0 +1,162 @@
+//! Ranges of `Int` values known while compiling: lowering carries an `Int` whose range lies in `NARROW_LOW..=NARROW_HIGH` as the machine word of its value, a narrow word, instead of the small `Int` word `2w + 1`.
+
+/// The integers from `low` to `high`, both included.
+pub type IntRange = { pub low: Int, pub high: Int }
+
+/// The least integer a narrow word holds: the least whose small `Int` word `2w + 1` fits 64 signed bits.
+pub let NARROW_LOW: Int = -4611686018427387904
+
+/// The greatest integer a narrow word holds.
+pub let NARROW_HIGH: Int = 4611686018427387903
+
+/// Whether a range's integers all fit a narrow word.
+pub fn narrow(range: IntRange) -> Bool {
+  NARROW_LOW <= range.low
+    && range.low <= range.high
+    && range.high <= NARROW_HIGH
+}
+
+/// Whether a range holds an integer.
+pub fn contains(range: IntRange, value: Int) -> Bool {
+  range.low <= value <= range.high
+}
+
+/// The range of one integer.
+pub fn single(value: Int) -> IntRange {
+  IntRange { low: value, high: value }
+}
+
+/// The least range that holds both ranges.
+pub fn joined(left, right: IntRange) -> IntRange {
+  IntRange {
+    low: if left.low < right.low {
+      left.low
+    } else {
+      right.low
+    },
+    high: if left.high > right.high {
+      left.high
+    } else {
+      right.high
+    },
+  }
+}
+
+/// The integers both ranges hold, or `None` when there are none.
+pub fn met(left, right: IntRange) -> IntRange? {
+  low := if left.low > right.low {
+    left.low
+  } else {
+    right.low
+  }
+  high := if left.high < right.high {
+    left.high
+  } else {
+    right.high
+  }
+  if low > high {
+    return None
+  }
+  IntRange { low, high }
+}
+
+/// The range of `a + b` for `a` in `left` and `b` in `right`.
+pub fn sum(left, right: IntRange) -> IntRange {
+  IntRange { low: left.low + right.low, high: left.high + right.high }
+}
+
+/// The range of `a - b` for `a` in `left` and `b` in `right`.
+pub fn difference(left, right: IntRange) -> IntRange {
+  IntRange { low: left.low - right.high, high: left.high - right.low }
+}
+
+/// The range of `-a` for `a` in `range`.
+pub fn negated(range: IntRange) -> IntRange {
+  IntRange { low: -range.high, high: -range.low }
+}
+
+/// The range of `a * b` for `a` in `left` and `b` in `right`: from the least to the greatest product of their ends.
+pub fn product_range(left, right: IntRange) -> IntRange {
+  corners := [
+    left.low * right.low,
+    left.low * right.high,
+    left.high * right.low,
+    left.high * right.high,
+  ]
+  mut low := left.low * right.low
+  mut high := low
+  for corner in corners {
+    if corner < low {
+      low = corner
+    }
+    if corner > high {
+      high = corner
+    }
+  }
+  IntRange { low, high }
+}
+
+/// The narrow word of an integer a narrow word holds: the integer itself as a machine word.
+pub fn narrow_word(value: Int where NARROW_LOW <= it <= NARROW_HIGH) -> s64 {
+  s64(value) except 0
+}
+
+/// The small `Int` word of a narrow word, `2w + 1`: what lowering gives where the value is used as an `Int`.
+pub fn tagged_word(
+  word: s64 where NARROW_LOW <= Int(it) && Int(it) <= NARROW_HIGH,
+) -> s64 {
+  word * 2 + 1
+}
+
+/// The narrow word of a small `Int` word: its bits above the lowest.
+pub fn untagged_word(word: s64) -> s64 {
+  word >> 1
+}
+
+/// A narrow word stands for the `Int` it replaces: its `to_int` is that `Int`.
+pub law narrow_word_is_the_int(value: Int)
+  requires NARROW_LOW <= value <= NARROW_HIGH
+  holds narrow_word(value).to_int() == value
+
+/// Tagging a narrow word and taking the tag off again gives the word back.
+pub law untag_after_tag(word: s64)
+  requires NARROW_LOW <= Int(word) && Int(word) <= NARROW_HIGH
+  holds untagged_word(word: tagged_word(word)) == word
+
+/// A tagged narrow word is a small `Int` word: its lowest bit is set.
+pub law tagged_is_small(word: s64)
+  requires NARROW_LOW <= Int(word) && Int(word) <= NARROW_HIGH
+  holds tagged_word(word) % 2 != 0
+
+/// The range of a sum holds the sum.
+pub law sum_holds(left, right: IntRange, a, b: Int)
+  requires contains(range: left, value: a) && contains(range: right, value: b)
+  holds contains(range: sum(left, right), value: a + b)
+
+/// The range of a difference holds the difference.
+pub law difference_holds(left, right: IntRange, a, b: Int)
+  requires contains(range: left, value: a) && contains(range: right, value: b)
+  holds contains(range: difference(left, right), value: a - b)
+
+/// The range of a product holds the product.
+pub law product_holds(left, right: IntRange, a, b: Int)
+  requires contains(range: left, value: a) && contains(range: right, value: b)
+  holds contains(range: product_range(left, right), value: a * b)
+
+/// The range of a negation holds the negation.
+pub law negated_holds(range: IntRange, a: Int)
+  requires contains(range, value: a)
+  holds contains(range: negated(range), value: -a)
+
+/// A joined range holds what either range holds.
+pub law joined_holds(left, right: IntRange, a: Int)
+  requires contains(range: left, value: a) || contains(range: right, value: a)
+  holds contains(range: joined(left, right), value: a)
+
+/// What both ranges hold, their meeting holds.
+pub law met_holds(left, right: IntRange, a: Int)
+  requires contains(range: left, value: a) && contains(range: right, value: a)
+  holds match met(left, right) {
+    Some(both) => contains(range: both, value: a),
+    None => false,
+  }

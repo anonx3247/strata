@@ -255,6 +255,18 @@ use backend.mir.count.counted_program
 use backend.mir.under.{UNDER_BEGIN, UNDER_END}
 use backend.mir.library.{LibraryFacts, library_externs}
 use backend.lower.debug_texts.{debug_key, debug_texts}
+use backend.lower.narrow.{
+  IntRange,
+  NARROW_LOW,
+  NARROW_HIGH,
+  narrow,
+  single,
+  met,
+  sum,
+  difference,
+  negated,
+  product_range,
+}
 use stored.evaluate.{
   evaluate_constant,
   is_refused,
@@ -413,6 +425,8 @@ type Frame = {
   looped_blocks: []LoopedBlocks = [],
   /// For a lambda run a bounded number of times each time its writer runs: the writer's routine.
   bounded_in: String? = None,
+  /// The locals carried as narrow words too, by their binders.
+  narrow: Dict[usize, NarrowLocal] = Dict {},
 }
 
 /// The blocks `first` to before `past`, made inside a loop that may run without bound.
@@ -6297,7 +6311,10 @@ fn lower_expression(
     None => {},
   }
   lent_before := f.lent_back.len()
-  value := lower_form(mut l, mut f, expression)
+  value := match narrow_form(mut l, mut f, expression) {
+    Some(narrowed) => narrowed,
+    None => lower_form(mut l, mut f, expression),
+  }
   if f.lent_back.len() > lent_before {
     write_back_lent(mut l, mut f, first: lent_before)
   }
@@ -10103,6 +10120,362 @@ fn numbers_call(
   word(b: mut f.builder, operation: CallNamed { function: routine, arguments })
 }
 
+/// A call of one of `Int`'s primitives: the method (`add`, `lt`, …) and its operands in the order of its parameters.
+type IntCall = { method: String, operands: []Expression }
+
+/// A local carried as a narrow word beside its `Int` word (`backend.lower.narrow`): the slot of the narrow word, the slot of the variable that holds the `Int` word, and the range its value stays in.
+type NarrowLocal = { slot: SlotIndex, shadows: SlotIndex, range: IntRange }
+
+/// The methods of `Int` whose result's range follows from their operands' ranges.
+let NARROW_ARITHMETIC: []String = ["add", "sub", "mul", "neg"]
+
+/// The comparisons of `Int` that compare narrow words as they are.
+let NARROW_COMPARISONS: []String = ["lt", "le", "gt", "ge", "eq"]
+
+/// Whether an expression's type is `Int`.
+fn int_typed(l: Lowering, expression: Expression) -> Bool {
+  is_core(
+    l,
+    type_: concrete(l, type_: expression.type_),
+    name: "core:numbers.Int",
+  )
+}
+
+/// The call of `Int`'s primitive an expression is, if it is one.
+fn int_call(l: Lowering, expression: Expression) -> IntCall? {
+  match expression.form {
+    Call { target, arguments } => match target {
+      Static { definition, .. } => match entry_of(
+        index: l.index,
+        key: definition,
+      ) {
+        Some(PrimitiveEntry { name: written }) => {
+          parts := written.split(".")
+          if parts.len() != 3 || (parts.get(1) or "") != "Int" {
+            return None
+          }
+          mut operands: []Expression = []
+          for argument in arguments {
+            mut operands.push(argument.value)
+          }
+          IntCall { method: parts.get(2) or "", operands }
+        },
+        _ => None,
+      },
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
+/// The narrow local a binder names in the frame, while its variable is still the one the narrow word shadows.
+fn narrow_local(f: Frame, binder: usize) -> NarrowLocal? {
+  local := f.narrow.get(binder)?
+  match f.variables.get(binder) {
+    Some(SlotVariable { slot }) => if slot == local.shadows {
+      return local
+    },
+    _ => {},
+  }
+  None
+}
+
+/// The range of an `Int` expression whose values all fit a narrow word, where lowering knows one: a literal, a narrow local, a value of a refinement with literal bounds, and `+`, `-`, `*` and negation of those.
+fn narrow_range(l: Lowering, f: Frame, expression: Expression) -> IntRange? {
+  if !int_typed(l, expression) {
+    return None
+  }
+  found := known_range(l, f, expression)?
+  if narrow(range: found) {
+    found
+  } else {
+    None
+  }
+}
+
+/// The range of an `Int` expression as `narrow_range` reads it, which may not fit a narrow word.
+fn known_range(l: Lowering, f: Frame, expression: Expression) -> IntRange? {
+  match expression.form {
+    Integer { value } => return match value {
+      Small(number) => single(value: number),
+      _ => None,
+    },
+    Local { binder } => return match narrow_local(f, binder) {
+      Some(local) => local.range,
+      None => refined_range(l, type_: expression.type_),
+    },
+    _ => {},
+  }
+  call := int_call(l, expression)?
+  if !NARROW_ARITHMETIC.contains(call.method) {
+    return None
+  }
+  first := narrow_range(l, f, expression: call.operands.get(0)?)?
+  if call.method == "neg" {
+    return negated(range: first)
+  }
+  second := narrow_range(l, f, expression: call.operands.get(1)?)?
+  if call.method == "add" {
+    sum(left: first, right: second)
+  } else if call.method == "sub" {
+    difference(left: first, right: second)
+  } else {
+    product_range(left: first, right: second)
+  }
+}
+
+/// The range a refinement of `Int` keeps its values in when its predicate is a conjunction of comparisons of `it` with integer literals; a side the predicate leaves open is one past the narrow words, so the range is not narrow.
+fn refined_range(l: Lowering, type_: Expression?) -> IntRange? {
+  given := type_?
+  match given.form {
+    Refinement { base, predicate } => {
+      if !is_core(
+        l,
+        type_: concrete(l, type_: base),
+        name: "core:numbers.Int",
+      ) {
+        return None
+      }
+      bounded(
+        l,
+        predicate,
+        range: IntRange { low: NARROW_LOW - 1, high: NARROW_HIGH + 1 },
+      )
+    },
+    _ => None,
+  }
+}
+
+/// A range met with the bounds a refinement's predicate puts on `it` (`refined_range`).
+fn bounded(l: Lowering, predicate: Expression, range: IntRange) -> IntRange? {
+  match predicate.form {
+    And { left, right } => {
+      return bounded(
+        l,
+        predicate: right,
+        range: bounded(l, predicate: left, range)?,
+      )
+    },
+    _ => {},
+  }
+  call := int_call(l, expression: predicate)?
+  first := call.operands.get(0)?
+  second := call.operands.get(1)?
+  method := call.method
+  if first.form is It {
+    limit := literal_integer(expression: second)?
+    return met(
+      left: range,
+      right: comparison_range(method, limit, it_first: true)?,
+    )
+  }
+  if second.form is It {
+    limit := literal_integer(expression: first)?
+    return met(
+      left: range,
+      right: comparison_range(method, limit, it_first: false)?,
+    )
+  }
+  None
+}
+
+/// The integers `it` may be when `it` compared with `limit` by `method` holds, `it` the first operand or the second; the side left open is one past the narrow words.
+fn comparison_range(method: String, limit: Int, it_first: Bool) -> IntRange? {
+  open_low := NARROW_LOW - 1
+  open_high := NARROW_HIGH + 1
+  below := method == "lt" && it_first || method == "gt" && !it_first
+  at_most := method == "le" && it_first || method == "ge" && !it_first
+  above := method == "gt" && it_first || method == "lt" && !it_first
+  at_least := method == "ge" && it_first || method == "le" && !it_first
+  if below {
+    IntRange { low: open_low, high: limit - 1 }
+  } else if at_most {
+    IntRange { low: open_low, high: limit }
+  } else if above {
+    IntRange { low: limit + 1, high: open_high }
+  } else if at_least {
+    IntRange { low: limit, high: open_high }
+  } else if method == "eq" {
+    single(value: limit)
+  } else {
+    None
+  }
+}
+
+/// The narrow word of an `Int` expression `narrow_range` gives a range for; its nodes, its own included, are taken.
+fn lower_narrow(
+  mut l: Lowering,
+  mut f: Frame,
+  expression: Expression,
+) -> ValueIndex {
+  start := l.next
+  match expression.form {
+    Integer { value } => match value {
+      Small(number) => {
+        skip(mut l, node: ExpressionNode(expression))
+        return constant(b: mut f.builder, value: number)
+      },
+      _ => {},
+    },
+    Local { binder } => match narrow_local(f, binder) {
+      Some(local) => {
+        skip(mut l, node: ExpressionNode(expression))
+        return read_slot(mut f, slot: local.slot)
+      },
+      None => {},
+    },
+    _ => {},
+  }
+  call := int_call(l, expression) or {
+    whole := lower_expression(mut l, mut f, expression)
+    return untagged(mut f, value: whole)
+  }
+  if !NARROW_ARITHMETIC.contains(call.method) {
+    whole := lower_expression(mut l, mut f, expression)
+    return untagged(mut f, value: whole)
+  }
+  mut slots: []SlotIndex = []
+  for operand in call.operands {
+    operand_word := lower_narrow(mut l, mut f, expression: operand)
+    mut slots.push(kept(mut f, value: operand_word))
+  }
+  l.next = start + size(ExpressionNode(expression))
+  first := read_slot(mut f, slot: slots.get(0) or SlotIndex(0))
+  if call.method == "neg" {
+    zero := constant(b: mut f.builder, value: 0)
+    return operate(mut f, operator: WrappingSubtract, left: zero, right: first)
+  }
+  second := read_slot(mut f, slot: slots.get(1) or SlotIndex(0))
+  operator: ArithmeticOperator = if call.method == "add" {
+    WrappingAdd
+  } else if call.method == "sub" {
+    WrappingSubtract
+  } else {
+    WrappingMultiply
+  }
+  operate(mut f, operator, left: first, right: second)
+}
+
+/// An `Int` arithmetic or comparison whose operands have narrow ranges, as code on narrow words: the `Int` word of the result, or the `Bool` of the comparison. `None`, with nothing lowered, for any other expression. The expression's own node is left for `lower_expression` to take.
+fn narrow_form(
+  mut l: Lowering,
+  mut f: Frame,
+  expression: Expression,
+) -> ValueIndex? {
+  call := int_call(l, expression)?
+  start := l.next
+  own := start + size(ExpressionNode(expression)) - 1
+  if NARROW_ARITHMETIC.contains(call.method) {
+    _ := narrow_range(l, f, expression)?
+    narrow_word := lower_narrow(mut l, mut f, expression)
+    l.next = own
+    return tagged(mut f, narrow_word)
+  }
+  if !NARROW_COMPARISONS.contains(call.method) || call.operands.len() != 2 {
+    return None
+  }
+  first := call.operands.get(0)?
+  second := call.operands.get(1)?
+  _ := narrow_range(l, f, expression: first)?
+  _ := narrow_range(l, f, expression: second)?
+  first_word := lower_narrow(mut l, mut f, expression: first)
+  left_slot := kept(mut f, value: first_word)
+  right_word := lower_narrow(mut l, mut f, expression: second)
+  left_word := read_slot(mut f, slot: left_slot)
+  l.next = own
+  bit := if call.method == "lt" {
+    compare(mut f, comparison: LessSigned, left: left_word, right: right_word)
+  } else if call.method == "le" {
+    compare(
+      mut f,
+      comparison: LessOrEqualSigned,
+      left: left_word,
+      right: right_word,
+    )
+  } else if call.method == "gt" {
+    compare(mut f, comparison: LessSigned, left: right_word, right: left_word)
+  } else if call.method == "ge" {
+    compare(
+      mut f,
+      comparison: LessOrEqualSigned,
+      left: right_word,
+      right: left_word,
+    )
+  } else {
+    compare(mut f, comparison: Equal, left: left_word, right: right_word)
+  }
+  word(b: mut f.builder, operation: BitWord(bit))
+}
+
+/// The `Int` word of a narrow word: `2w + 1`.
+fn tagged(mut f: Frame, narrow_word: ValueIndex) -> ValueIndex {
+  doubled := operate(
+    mut f,
+    operator: WrappingAdd,
+    left: narrow_word,
+    right: narrow_word,
+  )
+  one := constant(b: mut f.builder, value: 1)
+  operate(mut f, operator: OrBits, left: doubled, right: one)
+}
+
+/// The narrow word of an `Int` word whose value fits one: its bits above the lowest.
+fn untagged(mut f: Frame, value: ValueIndex) -> ValueIndex {
+  one := constant(b: mut f.builder, value: 1)
+  operate(mut f, operator: ShiftRightSigned, left: value, right: one)
+}
+
+/// The `Int` word of a narrow word, typed as an `Int`, for a variable to hold.
+fn typed_tagged(
+  mut l: Lowering,
+  mut f: Frame,
+  narrow_word: ValueIndex,
+) -> ValueIndex {
+  int_ := core_type(l, name: "core:numbers.Int", arguments: [])
+  whole := tagged(mut f, narrow_word)
+  typed(mut l, mut f, value: whole, type_: int_)
+}
+
+/// The range a binding's variable is carried in as a narrow word, when it is: a name bound once (not `mut`) to an `Int` with a narrow range.
+fn narrow_binding(
+  l: Lowering,
+  f: Frame,
+  pattern: Pattern,
+  value: Expression,
+) -> IntRange? {
+  match pattern.form {
+    Binding { mutable } => if mutable {
+      return None
+    },
+    _ => return None,
+  }
+  match pattern.type_ {
+    Some(declared) => if !is_core(
+      l,
+      type_: concrete(l, type_: declared),
+      name: "core:numbers.Int",
+    ) {
+      return None
+    },
+    None => {},
+  }
+  narrow_range(l, f, expression: value)
+}
+
+/// Records that the variable the last pattern bound is carried as the narrow word in `slot` too, its value in `range`.
+fn note_narrow(mut f: Frame, slot: SlotIndex, range: IntRange) {
+  binder := f.bound.last() or return
+  match f.variables.get(binder) {
+    Some(SlotVariable { slot: shadows }) => {
+      mut f.narrow.insert(
+        key: binder,
+        value: NarrowLocal { slot, shadows, range },
+      )
+    },
+    _ => {},
+  }
+}
+
 /// The code of a method of `Int` on its operands (swapped already for `gt` and `ge`): when both are small words, inline code for the methods that have it, which goes to the call of `routine` when its result is not a small word; else that call. A division checks its divisor first.
 fn lower_int(
   mut l: Lowering,
@@ -10823,6 +11196,60 @@ fn lower_arguments(
   lower_operands(mut l, mut f, expressions)
 }
 
+/// For a call of core's `at` or `set` of a list or an array whose key is an `Int` with a narrow range of no negative integers: the key's parameter. The call then takes the instance for `usize` keys, given the narrow word.
+fn narrow_index(
+  l: Lowering,
+  f: Frame,
+  key: Id,
+  interface: Interface,
+  arguments: []Argument,
+) -> Id? {
+  name := l.index.names.get(key)?
+  if name != "at" && name != "set"
+    || !in_core_module(index: l.index, key, module: "collections") {
+    return None
+  }
+  receiver := interface.parameters.get(0)?.id?
+  key_parameter := interface.parameters.get(1)?.id?
+  for argument in arguments {
+    if argument.parameter == receiver
+      && is_core(
+        l,
+        type_: concrete(l, type_: argument.value.type_),
+        name: "core:collections.Dict",
+      ) {
+      return None
+    }
+    if argument.parameter == key_parameter {
+      range := narrow_range(l, f, expression: argument.value)?
+      if range.low < 0 {
+        return None
+      }
+      return key_parameter
+    }
+  }
+  None
+}
+
+/// A call's arguments with the one for the parameter `key` typed `usize`, for `narrow_index`.
+fn index_arguments(l: Lowering, arguments: []Argument, key: Id) -> []Argument {
+  index_type := core_type(l, name: "core:numbers.usize", arguments: [])
+  mut typed_arguments: []Argument = []
+  for argument in arguments {
+    if argument.parameter == key {
+      mut typed_arguments.push(
+        Argument {
+          parameter: argument.parameter,
+          value: Expression { type_: index_type, form: argument.value.form },
+        },
+      )
+    } else {
+      mut typed_arguments.push(argument)
+    }
+  }
+  typed_arguments
+}
+
 /// A call of a function with a body: its arguments in parameter order, a default for each left out, the address of the place for each `mut` parameter.
 fn lower_function_call(
   mut l: Lowering,
@@ -10848,12 +11275,16 @@ fn lower_function_call(
       return skip_type(mut l, mut f, expression)
     },
   }
+  narrow_key := narrow_index(l, f, key, interface, arguments)
   type_arguments_given := call_type_arguments(
     l,
     home,
     layout,
     interface,
-    arguments,
+    arguments: match narrow_key {
+      Some(id) => index_arguments(l, arguments, key: id),
+      None => arguments,
+    },
     result: expression.type_,
   )
   mut known_arguments: Dict[usize, KnownValue] = Dict {}
@@ -10932,6 +11363,9 @@ fn lower_function_call(
           }
           nothing := constant(b: mut f.builder, value: 0)
           slot = Some(kept(mut f, value: nothing))
+        } else if narrow_key is Some(_) && parameter.id == narrow_key {
+          narrow_word := lower_narrow(mut l, mut f, expression: expression_)
+          slot = Some(kept(mut f, value: narrow_word))
         } else if !(parameter.mode is Mutable)
           && (late.get(position) or false) {
           skip(mut l, node: ExpressionNode(expression_))
@@ -12433,13 +12867,30 @@ fn lower_statement(mut l: Lowering, mut f: Frame, statement: Statement) {
         _ := take(mut l)
         return
       }
-      lowered := lower_expression(mut l, mut f, expression: value)
+      narrowed := narrow_binding(l, f, pattern, value)
+      mut narrow_slot: SlotIndex? = None
+      lowered := match narrowed {
+        Some(_) => {
+          narrow_word := lower_narrow(mut l, mut f, expression: value)
+          narrow_slot = Some(kept(mut f, value: narrow_word))
+          typed_tagged(mut l, mut f, narrow_word)
+        },
+        None => lower_expression(mut l, mut f, expression: value),
+      }
       bound := match pattern.type_ {
         Some(declared) => as_declared(mut l, mut f, value: lowered, declared),
         None => lowered,
       }
       slot := kept(mut f, value: bound)
       bind_pattern(mut l, mut f, slot, pattern, start)
+      match narrowed {
+        Some(range) => note_narrow(
+          mut f,
+          slot: narrow_slot or SlotIndex(0),
+          range,
+        ),
+        None => {},
+      }
       match pattern.type_ {
         Some(declared) => {
           if pattern.form is Binding {
@@ -12650,14 +13101,28 @@ fn lower_for(
   subject := concrete(l, type_: iterable.type_)
   iterable_start := l.next
   ends := range_ends(l, iterable)
+  inclusive := same_key(
+    left: head_key(subject),
+    right: core_key(index: l.index, name: "core:collections.RangeInclusive"),
+  )
+  counted := narrow_counter(l, f, pattern, ends, inclusive)
+  narrow_count := counted is Some(_)
   mut whole := ValueIndex(0)
   mut first_end_slot := SlotIndex(0)
   mut last_end := ValueIndex(0)
   match ends {
     Some(written) => {
-      first_end := lower_expression(mut l, mut f, expression: written.first)
+      first_end := if narrow_count {
+        lower_narrow(mut l, mut f, expression: written.first)
+      } else {
+        lower_expression(mut l, mut f, expression: written.first)
+      }
       first_end_slot = kept(mut f, value: first_end)
-      last_end = lower_expression(mut l, mut f, expression: written.last)
+      last_end = if narrow_count {
+        lower_narrow(mut l, mut f, expression: written.last)
+      } else {
+        lower_expression(mut l, mut f, expression: written.last)
+      }
       l.next = iterable_start + size(ExpressionNode(iterable))
       whole = constant(b: mut f.builder, value: 0)
     },
@@ -12693,7 +13158,7 @@ fn lower_for(
       ),
       name: "core:numbers.Int",
     ) {
-      int_counter = true
+      int_counter = !narrow_count
     }
     first := if ends is Some(_) {
       read_slot(mut f, slot: first_end_slot)
@@ -12861,7 +13326,7 @@ fn lower_for(
   check_invariants(mut l, mut f, invariants, start: invariants_start)
   now := read_slot(mut f, slot: counter)
   bound := read_slot(mut f, slot: limit)
-  more := if int_counter {
+  more := if int_counter && !narrow_count {
     below := lower_int(
       mut l,
       mut f,
@@ -12900,8 +13365,16 @@ fn lower_for(
     )
     current = typed_read(mut l, mut f, value: lent_item, type_: pattern.type_)
   }
+  narrow_position := kept(mut f, value: current)
+  if narrow_count {
+    current = typed_tagged(mut l, mut f, narrow_word: current)
+  }
   element := kept(mut f, value: current)
   bind_pattern(mut l, mut f, slot: element, pattern, start)
+  match counted {
+    Some(range) => note_narrow(mut f, slot: narrow_position, range),
+    None => {},
+  }
   mut f.loops.push(
     Loop { continue_to: advance, break_to: after, regions: f.regions.len() },
   )
@@ -12938,6 +13411,38 @@ fn counter_step(
     b: mut f.builder,
     operation: WordArithmetic { operator: WrappingAdd, left: value, right: one },
   )
+}
+
+/// The range of a `for`'s counter carried as a narrow word: for a name bound once over a range literal of `Int`s whose ends have narrow ranges. The counter then compares and steps as a machine word.
+fn narrow_counter(
+  l: Lowering,
+  f: Frame,
+  pattern: Pattern,
+  ends: RangeEnds?,
+  inclusive: Bool,
+) -> IntRange? {
+  match pattern.form {
+    Binding { mutable } => if mutable {
+      return None
+    },
+    _ => return None,
+  }
+  written := ends?
+  first := narrow_range(l, f, expression: written.first)?
+  last := narrow_range(l, f, expression: written.last)?
+  high := if inclusive {
+    last.high
+  } else {
+    last.high - 1
+  }
+  IntRange {
+    low: first.low,
+    high: if high < first.low {
+      first.low
+    } else {
+      high
+    },
+  }
 }
 
 /// A range's two ends as written, when `iterable` is a literal `a..b` or `a..=b` (no base): a `for` over it counts from them and never builds the range.
