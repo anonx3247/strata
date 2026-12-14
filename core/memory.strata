@@ -15,7 +15,7 @@ use runtime.{
   runtime_channel_new,
   runtime_channel_send,
   runtime_channel_receive,
-  runtime_arena_copy,
+  runtime_heap_copy,
   copy_routine_of,
   runtime_atomic_load,
   runtime_atomic_store,
@@ -331,7 +331,7 @@ impl[T] Handle for Atomic[T] {
 /// A value several tasks change, one task at a time (SPEC.md 10.8): a handle to a cell (`MutexToken`). The value lives in a heap of its own, no task's: the task holding the lock allocates there, so a `lock` copies in only what its body captures and copies out only its result. A copy for another task holds the same cell once more.
 pub type Mutex[T] = { cell: MutexToken[T] }
 
-/// A `Mutex`'s cell, held by every copy of the `Mutex` and counted with atomic adds: the lock's state (`MUTEX_LOCKED`, the waiting tasks counted in `MUTEX_WAITER`s, `MUTEX_POISONED`), the holders (`CELL_HOLDERS`), the `Mutex`'s heap as three words `strata_arena_copy` reads as a heap to copy into directly (pages, unused, `MUTEX_COPY`), the value in a buffer of one element in that heap, the waking channel's one sender (in that heap, no task's end), three words of the same kind for the heap of the task holding the lock, and the waking channel's one receiver (as the sender), and for a `Mutex` of a site whose `Mutex`es share heaps the table of those heaps (`site_heaps`; else 0), whose heap for the locking thread is its heap while it is locked. Its last release lets go of the value and the ends, and ends a heap of its own (`mutex_released`).
+/// A `Mutex`'s cell, held by every copy of the `Mutex` and counted with atomic adds: the lock's state (`MUTEX_LOCKED`, the waiting tasks counted in `MUTEX_WAITER`s, `MUTEX_POISONED`), the holders (`CELL_HOLDERS`), the `Mutex`'s heap as three words `strata_heap_copy` reads as a heap to copy into directly (pages, unused, `MUTEX_COPY`), the value in a buffer of one element in that heap, the waking channel's one sender (in that heap, no task's end), three words of the same kind for the heap of the task holding the lock, and the waking channel's one receiver (as the sender), and for a `Mutex` of a site whose `Mutex`es share heaps the table of those heaps (`site_heaps`; else 0), whose heap for the locking thread is its heap while it is locked. Its last release lets go of the value and the ends, and ends a heap of its own (`mutex_released`).
 pub type MutexToken[T] = {
   state: s64,
   holders: s64,
@@ -374,7 +374,7 @@ let MUTEX_LOCKER: s64 = 8
 /// The word of a `Mutex`'s cell holding the receiver of its waking channel, which waiting tasks receive on.
 let MUTEX_RECEIVER: s64 = 11
 
-/// The third word of a heap's three in a `Mutex`'s cell: `strata_arena_copy` copies into it directly (the C runtime's `MUTEX_COPY`).
+/// The third word of a heap's three in a `Mutex`'s cell: `strata_heap_copy` copies into it directly (the C runtime's `MUTEX_COPY`).
 let MUTEX_COPY: s64 = -1
 
 /// The times a `lock` tries a held lock again before it waits parked.
@@ -538,10 +538,10 @@ fn copied_into[V](value: V, place: s64 where it != 0) -> V {
   if copy == 0 {
     return value
   }
-  owned_of(runtime_arena_copy(arena_: place, value: word_of(value), copy))
+  owned_of(runtime_heap_copy(place, value: word_of(value), copy))
 }
 
-/// The third word of a heap's three that `strata_arena_copy` reads as sealing a value for `arc` in place (the C runtime's `ARC_SEAL`).
+/// The third word of a heap's three that `strata_heap_copy` reads as sealing a value for `arc` in place (the C runtime's `ARC_SEAL`).
 let ARC_SEAL: s64 = -2
 
 /// `_value` with every block it reaches counted atomically where it is (SPEC.md 10.5), held once more: what `arc { body }` gives. A block counted so already is not gone into; a frozen one is copied into the running thread's `arc` heap; a heap holding a block counted so gives its pages to an `arc` heap when it ends (`heap_end`).
@@ -554,7 +554,7 @@ pub fn arc_sealed[T](_value: T) -> T {
   _ := runtime_store(address: place, offset: 0, value: arc_heap())
   _ := runtime_store(address: place, offset: 1, value: 0)
   _ := runtime_store(address: place, offset: 2, value: ARC_SEAL)
-  _ := runtime_arena_copy(arena_: place, value: word_of(_value), copy)
+  _ := runtime_heap_copy(place, value: word_of(_value), copy)
   _ := runtime_free(place)
   _value
 }
@@ -911,7 +911,7 @@ law freezing_keeps_values[T: Eq](value: T, run: Run, original: Block, at: Time)
       }
     }
 
-/// The counts an arena's inputs had before it began (SPEC.md 10.3), in a block of the arena's own: how many words are used, the room, and the buffer of pairs (a block, its count).
+/// The counts an arena's inputs had before its block began (SPEC.md 10.3), in a block given back by `arena_inputs_restore`: how many words are used, the room, and the buffer of pairs (a block, its count).
 pub fn arena_inputs_start() -> s64 {
   saved := runtime_allocate(3)
   _ := runtime_store(address: saved, offset: 0, value: 0)
@@ -935,6 +935,7 @@ pub fn arena_input_block(value: s64, saved: s64 where it != 0) -> s64 {
   if used + 2 > room >= 0 && room <= 1000000000000 {
     larger := runtime_allocate(room * 2)
     _ := runtime_copy_words(to: larger, from: buffer, count: used)
+    _ := runtime_free(buffer)
     _ := runtime_store(address: saved, offset: 1, value: room * 2)
     _ := runtime_store(address: saved, offset: 2, value: larger)
     buffer = larger
@@ -965,5 +966,7 @@ pub fn arena_inputs_restore(saved: s64 where it != 0) -> s64 {
     )
     at += 2
   }
+  _ := runtime_free(buffer)
+  _ := runtime_free(saved)
   0
 }

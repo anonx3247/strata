@@ -72,7 +72,6 @@ let KEYWORDS: []String = [
   "select",
   "race",
   "supervised",
-  "arena",
   "frozen",
   "requires",
   "ensures",

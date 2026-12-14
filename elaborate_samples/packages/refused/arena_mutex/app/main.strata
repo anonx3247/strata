@@ -1,8 +1,10 @@
 //! Making a `Mutex` in an arena: refused (SPEC.md 10.8).
 
 fn main() {
-  _ := arena {
+  mut scratch := arena()
+  _ := scratch {
     total := mutex(0)
     total.lock(mut count -> count)
   }
+  mut scratch.close()
 }

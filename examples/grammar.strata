@@ -247,12 +247,15 @@ fn tasks(urls: List[String], pool: Pool) -> List[Page] {
 }
 
 fn memory(big: Table) -> s64 {
-  arena (big) {
+  mut scratch := arena()
+  result := scratch (big) {
     scratch := build(big)
     frozen (scratch) {
       total(scratch)
     }
   }
+  mut scratch.close()
+  result
 }
 
 contract Area {

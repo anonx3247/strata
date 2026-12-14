@@ -10,9 +10,9 @@ None of them makes an allocation cheaper. An arena's and a pool's blocks come fr
 
 | | arena | pool | your own allocator |
 |---|---|---|---|
-| form | `arena (inputs) { body }` | `p { body }`, `p (inputs) { body }` | `a { body }`, `a (inputs) { body }` |
+| form | `a := arena()`, then `a (inputs) { body }` | `p { body }`, `p (inputs) { body }` | `a { body }`, `a (inputs) { body }` |
 | counted | no | yes | yes |
-| freed | all at once when the body ends | each block when its count reaches zero | each block by your `free`, when its count reaches zero |
+| freed | all at once when it closes | each block when its count reaches zero | each block by your `free`, when its count reaches zero |
 | the value that leaves | any value | any value, kept in the pool | any value, built on the task's heap |
 | saves | the counting and the frees | scattered memory | what your allocator does |
 | costs | the walk over the value at the end | a call to `Pool.allocate` per block | a direct call per block; in release builds, about the task heap's cost |
@@ -24,22 +24,24 @@ None of them makes an allocation cheaper. An arena's and a pool's blocks come fr
 ## Arenas
 
 ```strata
-length: Int = arena (size) {
+mut growing := arena()
+length: Int = growing (size) {
   grown(size)
 }
+mut growing.close()
 ```
 
-From `examples/run/arena_in_place`. The body sees only the variables named in its parentheses, read-only. It can't change anything outside, send, lock, or `return` out of it. Everything it makes goes into a heap of its own.
+From `examples/run/arena_in_place`. An arena is an allocator value, as a pool is: `arena()` makes one, `a (inputs) { body }` runs a body under it, and `mut a.close()` gives its memory back. The body sees only the variables named in its parentheses, read-only. It can't change anything outside, send, lock, or `return` out of it.
 
-**How it is built.** The arena's heap takes 64 KiB pages from the shared page pools and gives them all back in one step at its end. Its blocks keep their count word but are never counted: inside the body there are no count operations on them and no frees. A list grown by `push` in a loop grows in place.
+**How it is built.** The arena's heap takes 64 KiB pages from the shared page pools and gives them all back in one step when it closes. There is no heap switch: each allocation of the body, and of the functions it calls, calls `Arena.allocate` directly, in copies of those functions made for the arena. Its blocks keep their count word but are never counted: inside the body there are no count operations on them and no frees. A list grown by `push` in a loop grows in place. Code that has no copy for the arena, a call through a closure value, allocates on the task's heap instead; `strata advise` lists those calls.
 
-**Destinations.** The value the body gives back is not copied out. The compiler finds each allocation whose block reaches the value, and makes that block in the arena's outer heap from the start: the task's heap, or the enclosing arena's. At the end, one walk over the value counts those blocks, and any of them the value doesn't reach is freed. A block the compiler can't follow to the value (one read from an input, a call through a value, a block made by the C runtime) is copied out when the arena ends; `strata advise` lists each such place and why.
+**Destinations.** The value the body gives back is not copied out. The compiler finds each allocation whose block reaches the value, and makes that block in the arena's outer heap from the start: the task's heap, or the enclosing arena's. At the end of the block, one walk over the value counts those blocks, and any of them the value doesn't reach is freed. A block the compiler can't follow to the value (one read from an input, a call through a value, a block made by the C runtime) is copied out when the block ends; `strata advise` lists each such place and why.
 
 **What it costs.**
 - About 2,200 instructions for an arena that returns a number.
 - One walk over the value at the end. A tree built in an arena took 4.88 G instructions, against 5.94 G when the value was copied out.
-- Memory isn't given back until the body ends, so an arena is not for a long-lived loop.
-- `arena (…) size mebibytes(8) { … }` counts the words the body takes and panics past that size.
+- Memory isn't given back until the arena closes, so an arena is not for a long-lived loop.
+- `limited_arena(size: mebibytes(8))` counts the words its blocks take and panics past that size.
 
 ## Pools
 
@@ -131,8 +133,8 @@ From `examples/run/arc_shared`. The value is counted atomically and lives in a h
 
 - `a (x, y) { body }` names what the body reads, as an arena's list does: the body sees only those variables, read-only, and changes nothing outside. Write the `(` apart from the name: `a(x)` is a call.
 
-- The body can't wait or leave: no `await`, `spawn`, `select`, `race`, no arena or other allocator block inside it, and no `return`, `?`, `!`, `break` or `continue` out of it. A function it calls may open a block of its own.
-- An allocator block can't open inside an arena.
+- The body can't wait or leave: no `await`, `spawn`, `select`, `race`, no arena or other allocator block inside it, and no `return`, `?`, `!`, `break` or `continue` out of it. A function it calls may open a block of its own. An arena's body may wait, and may open another arena.
+- An allocator block other than an arena's can't open inside an arena.
 - A task can't capture an allocator: its memory belongs to its task.
 - Closing an allocator is a duty, as closing a `Resource` is.
 

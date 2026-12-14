@@ -5,12 +5,15 @@ use std.io.Console
 type Box = { names: []String, made: Set[String], seen: Dict[String, Int] }
 
 fn grown(context: Box, at: usize) -> usize {
-  arena (context, at) {
+  mut scratch := arena()
+  result := scratch (context, at) {
     mut box := context
     mut box.made.insert(f"made {at}")
     mut box.seen.insert(key: f"seen {at}", value: 1)
     box.names.len() + box.made.len() + box.seen.len()
   }
+  mut scratch.close()
+  result
 }
 
 fn main(cap console: Console) {

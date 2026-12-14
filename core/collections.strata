@@ -39,6 +39,7 @@ use simd.{
   vector_store,
   fills,
 }
+use allocator.arena
 
 /// The block an array keeps its elements in, and a list's block seen as its items (`items_of`): the count of items written, its room, then the items, `item_bits` bits each, item `i` from bit `i` times that on. A table of a dict is one of plain words: its room, the count of slots filled, then the slots. A buffer is made and read through the runtime, never as a record; the word 0 is no buffer.
 pub type Buffer[T] = { first: T }
@@ -1561,11 +1562,13 @@ law push_into_owned_only[T](list: []T, item: T)
 /// SPEC.md 10.3: a push inside an arena, in place on the arena's own blocks, gives the list a copy would.
 law push_in_arena_as_copied[T: Eq](list: []T, item: T)
   holds {
-    pushed: []T = arena (list, item) {
+    mut scratch := arena()
+    pushed: []T = scratch (list, item) {
       mut made := list
       mut made.push(item)
       made
     }
+    mut scratch.close()
     pushed == list.pushed(item)
   }
 

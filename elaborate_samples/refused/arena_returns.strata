@@ -1,9 +1,11 @@
 // expect: `return` can't leave an arena
 fn f(flag: Bool) -> Int {
-  arena (flag) {
+  mut scratch := arena()
+  scratch (flag) {
     if flag {
       return 1
     }
   }
+  mut scratch.close()
   0
 }

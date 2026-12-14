@@ -137,7 +137,6 @@ use syntax.written.{
   WrittenAwait,
   WrittenSelect,
   WrittenRace,
-  WrittenArena,
   WrittenFrozen,
   WrittenAllocated,
   WrittenMock,
@@ -3038,14 +3037,6 @@ fn infer_form(
     WrittenAwait { tasks } => awaited(mut state, position, tasks),
     WrittenSelect { arms } => selected(mut state, position, arms, expected),
     WrittenRace { arms } => raced(mut state, position, arms, expected),
-    WrittenArena { inputs, size, body } => arena_block(
-      mut state,
-      position,
-      inputs,
-      size,
-      body,
-      expected,
-    ),
     WrittenAllocated { allocator, inputs, body } => allocator_block(
       mut state,
       position,
@@ -6515,7 +6506,6 @@ fn lock_body_scan(
         tree.Spawn { .. } => "`spawn`",
         tree.Select { .. } => "`select`",
         tree.Race { .. } => "`race`",
-        tree.Arena { .. } => "open an arena",
         tree.Allocated { .. } => "open an allocator's block",
         Return { .. } => if inside_lambda {
           ""
@@ -10647,82 +10637,6 @@ fn raced(
   }
 }
 
-/// `arena (a, b) size s { body }` (SPEC.md 10.3): the body's value, which leaves by copy; the size, a `Bytes`, is read outside the arena.
-fn arena_block(
-  mut state: State,
-  position: usize,
-  inputs: []WrittenExpression,
-  size: WrittenExpression?,
-  body: WrittenExpression,
-  expected: Type?,
-) -> Typed {
-  checked_size: Expression? = match size {
-    Some(given) => {
-      bytes_type := named(state.core.bytes)
-      check(mut state, written: given, expected: bytes_type)
-    },
-    None => None,
-  }
-  mut read: []Expression = []
-  mut binders: []usize = []
-  for input in inputs {
-    given := infer(mut state, written: input, expected: None)
-    match refused_under(state, counted: false, declared: given.type_) {
-      Some(why) => report(
-        mut state,
-        position: input.position,
-        message: f"an arena's input can't hold {why}",
-      ),
-      None => (),
-    }
-    if holds_end_or_handle(state, declared: given.type_) {
-      report(
-        mut state,
-        position: input.position,
-        message: "an arena sends nothing out: an input can't hold a channel's end or a task's handle (SPEC.md 10.3)",
-      )
-    }
-    match given.expression.form {
-      Local { binder } => mut binders.push(binder),
-      _ => (),
-    }
-    mut read.push(given.expression)
-  }
-  saved_loops := state.loops
-  state.loops = 0
-  mut state.arenas.push(OpenArena { inputs: binders, scopes: state.scopes })
-  typed := infer(mut state, written: body, expected)
-  state.arenas = state.arenas.take(state.arenas.len() - 1)
-  state.loops = saved_loops
-  value := match expected {
-    Some(wanted) => coerce(
-      mut state,
-      typed,
-      expected: wanted,
-      position: body.position,
-    ),
-    None => typed.expression,
-  }
-  declared := expected or typed.type_
-  if refused_under(state, counted: false, declared) is Some(_)
-    || makes_cell(state, node: walk.ExpressionNode(value)) {
-    report(
-      mut state,
-      position,
-      message: "an arena can't make an `Atomic` or a `Mutex`, nor give one: an arena's blocks are not counted, so the cell's holder would never be let go of (SPEC.md 10.8); make it before the arena",
-    )
-  }
-  Typed {
-    expression: make(
-      mut state,
-      position,
-      declared,
-      form: tree.Arena { inputs: read, size: checked_size, body: value },
-    ),
-    type_: declared,
-  }
-}
-
 /// Whether a type holds a `Ref` or a `Weak` outside a `Mutex` (SPEC.md 10.6, 10.8): no `==`, no hash, and it doesn't cross tasks. One inside a `Mutex` stays in the `Mutex`'s heap.
 fn holds_identity(state: State, declared: Type) -> Bool {
   holds_outside_mutex(state, declared, key: state.core.reference)
@@ -10757,7 +10671,7 @@ fn refused_under(state: State, counted: Bool, declared: Type) -> String? {
   }
 }
 
-/// `allocator { body }` or `allocator (inputs) { body }` (SPEC.md 10.3): the body run with each allocation made by the allocator's `allocate`. The body can't wait on another task nor jump out, nor open another allocator's block, and doesn't run inside an arena; under an allocator with no heap of its own it is sealed as an arena and gives a value that holds no block. With inputs, the body reads only them, read-only, as an arena's does.
+/// `allocator { body }` or `allocator (inputs) { body }` (SPEC.md 10.3): the body run with each allocation made by the allocator's `allocate`. The body can't wait on another task nor jump out, nor open another allocator's block, and doesn't run inside an arena; under an allocator with no heap of its own it is sealed as an arena and gives a value that holds no block. With inputs, the body reads only them, read-only, as an arena's does. Under an arena (`SealedHeap`) the body is sealed, reads only its inputs, may wait, and may run inside another arena.
 fn allocator_block(
   mut state: State,
   position: usize,
@@ -10766,17 +10680,9 @@ fn allocator_block(
   body: WrittenExpression,
   expected: Type?,
 ) -> Typed {
-  if state.arenas.len() > 0 {
-    report(
-      mut state,
-      position,
-      message: "an allocator's block can't run inside an arena: an arena writes nothing outside it and counts nothing, so a counted allocator's blocks can't be made from it (SPEC.md 10.3)",
-    )
-  }
   given := infer(mut state, written: allocator, expected: None)
   given_type := top(state, declared: given.type_)
   allocator_contract := state.core.allocator_close.contract_
-  own_heap_contract := state.core.own_heap
   if !implements(
     mut state,
     declared: given_type,
@@ -10785,33 +10691,64 @@ fn allocator_block(
     message_ := f"a block runs under an allocator, a value whose type implements `Allocator`, and `{show(state, declared: given.type_)}` doesn't (SPEC.md 10.3)"
     report(mut state, position: allocator.position, message: message_)
   }
+  own_heap_contract := state.core.own_heap
+  sealed_heap_contract := state.core.sealed_heap
   own_heap := implements(
     mut state,
     declared: given_type,
     contract_: own_heap_contract,
   )
+  arena_heap := implements(
+    mut state,
+    declared: given_type,
+    contract_: sealed_heap_contract,
+  )
+  if state.arenas.len() > 0 && !arena_heap {
+    report(
+      mut state,
+      position,
+      message: "an allocator's block can't run inside an arena: an arena writes nothing outside it and counts nothing, so a counted allocator's blocks can't be made from it (SPEC.md 10.3)",
+    )
+  }
   mut read: []Expression = []
   mut binders: []usize = []
   for input in inputs {
     named := infer(mut state, written: input, expected: None)
+    if arena_heap {
+      match refused_under(state, counted: false, declared: named.type_) {
+        Some(why) => report(
+          mut state,
+          position: input.position,
+          message: f"an arena's input can't hold {why}",
+        ),
+        None => (),
+      }
+      if holds_end_or_handle(state, declared: named.type_) {
+        report(
+          mut state,
+          position: input.position,
+          message: "an arena sends nothing out: an input can't hold a channel's end or a task's handle (SPEC.md 10.3)",
+        )
+      }
+    }
     match named.expression.form {
       Local { binder } => mut binders.push(binder),
       _ => (),
     }
     mut read.push(named.expression)
   }
-  sealed := !own_heap || inputs.len() > 0
+  sealed := arena_heap || !own_heap || inputs.len() > 0
   saved_loops := state.loops
   state.loops = 0
   if sealed {
     mut state.arenas.push(OpenArena {
-      inputs: if inputs.len() > 0 {
+      inputs: if inputs.len() > 0 || arena_heap {
         binders
       } else {
         [binding.binder for binding in state.locals]
       },
       scopes: state.scopes,
-      allocator: true,
+      allocator: !arena_heap,
     })
   }
   typed := infer(mut state, written: body, expected)
@@ -10829,31 +10766,47 @@ fn allocator_block(
     None => typed.expression,
   }
   declared := expected or typed.type_
-  mut found: []String = []
-  mut calls: []Id = []
-  lock_body_scan(
-    node: walk.ExpressionNode(value),
-    inside_lambda: false,
-    mut found,
-    mut calls,
-  )
-  for what in found {
-    report(
-      mut state,
-      position,
-      message: f"an allocator's block can't {what}: the allocator is the running one until the block ends, which nothing waits for nor skips (SPEC.md 10.3); do it before or after the block",
+  if arena_heap {
+    if refused_under(state, counted: false, declared) is Some(_)
+      || makes_cell(state, node: walk.ExpressionNode(value)) {
+      report(
+        mut state,
+        position,
+        message: "an arena can't make an `Atomic` or a `Mutex`, nor give one: an arena's blocks are not counted, so the cell's holder would never be let go of (SPEC.md 10.8); make it before the arena",
+      )
+    }
+  } else {
+    mut found: []String = []
+    mut calls: []Id = []
+    lock_body_scan(
+      node: walk.ExpressionNode(value),
+      inside_lambda: false,
+      mut found,
+      mut calls,
     )
-  }
-  mut state.lock_bodies.push(
-    LockBody { position, calls, form: "an allocator's block", section: "10.3" },
-  )
-  match refused_under(state, counted: own_heap, declared) {
-    Some(why) => report(
-      mut state,
-      position,
-      message: f"an allocator's block can't give {why}",
-    ),
-    None => (),
+    for what in found {
+      report(
+        mut state,
+        position,
+        message: f"an allocator's block can't {what}: the allocator is the running one until the block ends, which nothing waits for nor skips (SPEC.md 10.3); do it before or after the block",
+      )
+    }
+    mut state.lock_bodies.push(
+      LockBody {
+        position,
+        calls,
+        form: "an allocator's block",
+        section: "10.3",
+      },
+    )
+    match refused_under(state, counted: own_heap, declared) {
+      Some(why) => report(
+        mut state,
+        position,
+        message: f"an allocator's block can't give {why}",
+      ),
+      None => (),
+    }
   }
   Typed {
     expression: make(
@@ -10912,7 +10865,7 @@ fn arena_reads(mut state: State, position: usize, binding: LocalBinding) {
       report(
         mut state,
         position,
-        message: f"an arena reads only what it names: write `{binding.name}` among its inputs, `arena (…, {binding.name})` (SPEC.md 10.3)",
+        message: f"an arena reads only what it names: write `{binding.name}` among its inputs, `a (…, {binding.name})` (SPEC.md 10.3)",
       )
       return
     }

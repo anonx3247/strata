@@ -185,8 +185,14 @@ pub let HEAP_HOLDS_ARC: s64 = 68
 /// The address of `drop_closure_under` for the allocator in `HEAP_UNDER`: what a closure it made, put aside when release routines run too deep, is released by later. 0 when none.
 pub let HEAP_UNDER_DROP: s64 = 69
 
+/// In a task's heap, the heap of the arena whose block runs (SPEC.md 10.3), innermost first: 0 when none.
+pub let HEAP_ARENA: s64 = 72
+
+/// In an arena's heap, the heap its value goes to when a block of it ends: its task's, or the arena around it.
+pub let HEAP_OUTER: s64 = 73
+
 /// The words of a heap.
-let HEAP_WORDS: s64 = 72
+let HEAP_WORDS: s64 = 74
 
 /// The region, its first page: the address of its first page never used, and its end.
 let REGION_BUMP: s64 = 0
@@ -1731,13 +1737,20 @@ pub fn heap_live_blocks(heap: s64) -> s64 {
 
 /// `words` words for a block that builds an arena's value: in the arena's outer heap, never counted until the arena's end counts what its value holds, and listed in the arena's placed list; outside an arena as `strata_allocate`.
 pub fn strata_allocate_result(words: s64) -> s64 {
-  heap := running_heap()
-  if heap == 0 || words < 0 {
+  running := running_heap()
+  if running == 0 || words < 0 {
     _ := runtime_panic(word_of("allocating with no heap"))
+  }
+  heap := get(
+    address: get(address: running, offset: HEAP_TASK),
+    offset: HEAP_ARENA,
+  )
+  if heap == 0 {
+    return allocate_in(heap: running, words, packed: false)
   }
   destination := get(address: heap, offset: HEAP_DESTINATION)
   if destination == 0 {
-    return allocate_in(heap, words, packed: false)
+    return allocate_in(heap: running, words, packed: false)
   }
   mut placed := destination
   if destination < 0 {
@@ -2102,6 +2115,33 @@ fn in_program_image(value: s64) -> Bool {
 /// A block a freed block's word reached: the task panics.
 fn freed_block_used() {
   _ := runtime_panic(word_of("a block is used after it was freed"))
+}
+
+/// 1 when one place holds the block at `value`, whose count is not 1: a block of the running arena (`HEAP_ARENA`, SPEC.md 10.3) or one it placed, that no second place took (`HELD_TWICE_BIT`); else 0.
+pub fn arena_held_once(value: s64) -> s64 {
+  if !is_block(value) || value < 0 {
+    return 0
+  }
+  header := header_word(value)
+  count := header >> 32
+  if count == FREED_COUNT >> 32 {
+    freed_block_used()
+  }
+  if count != -1 || header & HELD_TWICE_BIT != 0 {
+    return 0
+  }
+  if header & PLACED_BIT != 0 {
+    return 1
+  }
+  depth := depth_of(header)
+  running := get(address: task_heap(), offset: HEAP_ARENA)
+  if depth != 0
+    && running != 0
+    && depth == get(address: running, offset: HEAP_DEPTH) {
+    1
+  } else {
+    0
+  }
 }
 
 /// The walk under way on the running thread.

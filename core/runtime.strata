@@ -1,6 +1,8 @@
 //! The C runtime's declarations (SPEC.md 11.1, 12.12): what every built-in of core is written over. Each C function is an `extern c` with its contracts, and the function `runtime_…` of the same name wraps it for core's other modules. Every one takes and gives words, as compiled code holds values.
 //! A C function that never returns (`strata_panic`, `strata_fail`, `strata_exit`) ensures `it != it`, a result no value meets: nothing after its call is reached.
-//! This module refers to `core.numbers` for the word type `s64` and for `Int`, and to nothing that refers back to it.
+//! This module refers to `core.numbers` for the word type `s64` and for `Int`, and to `core.pages` for `arena_held_once`.
+
+use pages.arena_held_once
 
 /// A value as the word compiled code holds it.
 pub fn word_of[T](_value: T) -> s64 {
@@ -27,8 +29,6 @@ pub fn held_once[T](_value: T) -> Bool {
   word_of(_value) != word_of(_value)
 }
 
-extern c fn strata_held_once(_value: s64) -> s64
-
 /// Whether `_value` is a block whose count is 1: `held_once`'s common case, read inline.
 pub fn runtime_counted_once(_value: s64) -> Bool {
   _value & 1 == 0
@@ -36,12 +36,12 @@ pub fn runtime_counted_once(_value: s64) -> Bool {
     && strata_load(address: _value, offset: -1) >> 32 == 1
 }
 
-/// `held_once`'s code: 1 when one place holds the block at `_value`, read from its count when that is 1, else the runtime's answer (an arena's block, a placed one); 0 for a word that is no block.
+/// `held_once`'s code: 1 when one place holds the block at `_value`, read from its count when that is 1, else `arena_held_once`'s (an arena's block, a placed one); 0 for a word that is no block.
 pub fn runtime_held_once(_value: s64) -> s64 {
   if runtime_counted_once(_value) {
     1
   } else {
-    strata_held_once(_value)
+    arena_held_once(value: _value)
   }
 }
 
@@ -818,28 +818,11 @@ pub fn runtime_time_virtual() -> s64 {
   strata_time_virtual()
 }
 
-extern c fn strata_arena_begin(size: s64 where it >= 0) -> s64 where it != 0
+extern c fn strata_heap_copy(place: s64 where it != 0, value, copy: s64) -> s64
 
-/// Opens an arena in the running task (10.3): what the task makes until its end goes to a heap of its own, of `size` bytes at most (0: no size).
-pub fn runtime_arena_begin(size: s64 where it >= 0) -> s64 {
-  strata_arena_begin(size)
-}
-
-extern c fn strata_arena_copy(
-  arena_: s64 where it != 0,
-  value, copy: s64,
-) -> s64
-
-/// A value copied to the heap around an arena, held by the caller: how a value leaves (10.8 `arenas_closed`).
-pub fn runtime_arena_copy(arena_: s64 where it != 0, value, copy: s64) -> s64 {
-  strata_arena_copy(arena_, value, copy)
-}
-
-extern c fn strata_arena_end(_arena: s64 where it != 0) -> s64 where it == 0
-
-/// Frees an arena's heap. Nothing outside points into it.
-pub fn runtime_arena_end(_arena: s64 where it != 0) -> s64 {
-  strata_arena_end(_arena)
+/// A value copied into the heap whose three words are at `place` (its pages, a word for the mode, the mode), held by the caller.
+pub fn runtime_heap_copy(place: s64 where it != 0, value, copy: s64) -> s64 {
+  strata_heap_copy(place, value, copy)
 }
 
 extern c fn strata_freeze(value, copy: s64) -> s64 where it != 0

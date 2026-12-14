@@ -284,6 +284,16 @@ pub fn get(
 }
 
 /// Serves one connection: reads its request under the limits, runs the router's handler in a supervised task, in an arena with the request and the router as its inputs (SPEC.md 10.3), and writes the response, 500 when the handler panicked.
+/// The router's response to a request, its work done in an arena of its own (SPEC.md 10.3).
+fn handled_in_arena(router: Router, request: Request) -> Response {
+  mut scratch := arena()
+  response: Response = scratch (router, request) {
+    router.handle(request)
+  }
+  mut scratch.close()
+  response
+}
+
 fn serve_connection(
   connection: Connection,
   router: Router,
@@ -315,12 +325,10 @@ fn serve_connection(
           body: message.body,
         }
         scope {
-          handled: Task[Response ! Panic] = supervised spawn arena (
+          handled: Task[Response ! Panic] = supervised spawn handled_in_arena(
             router,
             request,
-          ) {
-            router.handle(request)
-          }
+          )
           match await handled {
             Ok(response) => response,
             Err(failure) => text_response(

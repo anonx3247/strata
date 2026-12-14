@@ -31,23 +31,29 @@ fn main(cap console: Console, cap process: Process) {
   mut total: s64 = 0
   if what == "tree" {
     for round in 0..20 {
-      tree: Tree = arena (round) {
+      mut scratch := arena()
+      tree: Tree = scratch (round) {
         built(low: 0, high: 100000 + round)
       }
+      mut scratch.close()
       total += size(tree)
     }
   } else if what == "number" {
     for round in 0..1000000 {
-      n: s64 = arena (round) {
+      mut scratch := arena()
+      n: s64 = scratch (round) {
         round * 2
       }
+      mut scratch.close()
       total += n
     }
   } else {
     for round in 0..1000000 {
-      xs: []s64 = arena (round) {
+      mut scratch := arena()
+      xs: []s64 = scratch (round) {
         [round]
       }
+      mut scratch.close()
       total += xs[0]
     }
   }

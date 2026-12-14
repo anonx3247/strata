@@ -6,7 +6,8 @@ fn lengths(rounds: Int) -> Int {
   mut total := 0
   mut round := 0
   while round < rounds {
-    total += arena (round) {
+    mut scratch := arena()
+    total += scratch (round) {
       mut rows: [][]String = []
       mut at := 0
       while at < 50 {
@@ -19,6 +20,7 @@ fn lengths(rounds: Int) -> Int {
       }
       sum
     }
+    mut scratch.close()
     round += 1
   }
   total
@@ -27,7 +29,8 @@ fn lengths(rounds: Int) -> Int {
 fn first_long(rounds: Int) -> String {
   mut round := 0
   while round < rounds {
-    found: String = arena (round) {
+    mut scratch := arena()
+    found: String = scratch (round) {
       mut names: []String = []
       mut at := 0
       while at < 50 {
@@ -42,6 +45,7 @@ fn first_long(rounds: Int) -> String {
       }
       first
     }
+    mut scratch.close()
     if found != "" {
       return found
     }
@@ -54,7 +58,8 @@ fn rounds_until(limit: Int) -> Int {
   mut seen := 0
   mut round := 0
   loop {
-    seen += arena (round) {
+    mut scratch := arena()
+    seen += scratch (round) {
       mut names: []String = []
       mut at := 0
       while at < 50 {
@@ -69,6 +74,7 @@ fn rounds_until(limit: Int) -> Int {
       }
       long
     }
+    mut scratch.close()
     if seen > limit {
       break
     }

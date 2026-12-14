@@ -77,10 +77,11 @@ enum { WALK_REACHED = 24, WALK_OWNED = 27, WALK_SHARED = 30, WALK_HELD = 33, WAL
 enum { WALK_COPY, WALK_SURVEY, WALK_FREEZE, WALK_FREEZE_LEAVE, WALK_COMPACT, WALK_ARC_SEAL };
 #define REGION_IMAGE_START 26
 #define REGION_IMAGE_END 27
-__attribute__((weak_import)) word strata_staging_start(word arena, word outer);
 __attribute__((weak_import)) word strata_block_heap(word block);
-__attribute__((weak_import)) word strata_placed_freed(word arena);
 #define HEAP_DESTINATION 63
+// core.pages' HEAP_ARENA (in a task's heap, the running arena's heap, 0 for none) and HEAP_DEPTH (an arena's depth).
+#define HEAP_ARENA 72
+#define HEAP_DEPTH_WORD 2
 #include <pthread.h>
 word strata_heap_key;
 #define strata_heap ((word)pthread_getspecific((pthread_key_t)strata_heap_key))
@@ -687,19 +688,6 @@ word strata_drop_closure(word value) {
 static void drop_by(word value, word release) {
   if (!release || !is_block(value)) return;
   ((word (*)(word))release)(value);
-}
-
-// 1 when one place holds a block, so that it can be changed where it is: its count is 1, or it is a block of the
-// running arena that no second place took (10.3).
-word strata_held_once(word value) {
-  if (!is_block(value)) return 0;
-  int32_t count = COUNT_OF(value);
-  if (count == FREED) freed_block_used(value);
-  if (count == 1) return 1;
-  if (count != IMMORTAL) return 0;
-  uint32_t header = HEADER_OF(value);
-  if (header & HELD_TWICE) return 0;
-  return (header & PLACED) || (DEPTH_OF(header) != 0 && DEPTH_OF(header) == now()->heap->depth);
 }
 
 static word text_length(word text) { return ((word *)text)[1]; }

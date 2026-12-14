@@ -20,7 +20,7 @@ use backend.mir.{
   is_counted,
   successors,
 }
-use backend.mir.destinations.values_reaching
+use backend.mir.destinations.{values_reaching, ends_arena}
 
 /// What a finding says happens.
 pub type Happening =
@@ -30,6 +30,8 @@ pub type Happening =
   | HeldTwice
   /// A block an arena's value reaches is copied out when the arena ends, since it was not built in the arena's outer heap (SPEC.md 10.3).
   | CopiedOutOfArena
+  /// A block made inside an arena's block goes to the task's heap, since the code making it has no copy for the arena (SPEC.md 10.3).
+  | MadeOutsideArena
 
 /// Why it happens.
 pub type Cause =
@@ -49,6 +51,8 @@ pub type Cause =
   | CalledThroughValue
   /// The block is made by a routine the destinations pass doesn't place, named: the C runtime's, or one whose counts are written by hand.
   | MadeUnplaced { pub function: String }
+  /// The block is made by a call through a value inside the arena's block: the routine called has no copy that allocates in the arena.
+  | AllocatedThroughValue
 
 /// What would avoid it.
 pub type Fix =
@@ -64,6 +68,8 @@ pub type Fix =
   | BuildInside
   /// Call the routine by its name, so the destinations pass can make a placed copy of it.
   | CallByName
+  /// Call the routine by its name, so its copy for the arena allocates in the arena.
+  | CallDirectly
 
 /// One place a routine copies a value or holds it twice. `changed_by` names the routine a `CopiedOnWrite` change calls (`push`, `insert`, …); `slot` is the slot the value is held in.
 pub type Finding = {
@@ -93,6 +99,7 @@ pub fn weight(_happening: Happening) -> Int {
     CopiedOnWrite => 64,
     HeldTwice => 1,
     CopiedOutOfArena => 64,
+    MadeOutsideArena => 8,
   }
 }
 
@@ -129,6 +136,7 @@ pub fn fix_for(_cause: Cause) -> Fix {
     ReadFromInput => BuildInside,
     CalledThroughValue => CallByName,
     MadeUnplaced { .. } => BuildInside,
+    AllocatedThroughValue => CallDirectly,
   }
 }
 
@@ -248,16 +256,13 @@ pub fn routine_findings(routine: Routine, lending: Set[String]) -> []Finding {
   found
 }
 
-/// The extern that ends an arena with its value: a block of the value that is not placed is copied out by it (SPEC.md 10.3).
-let ARENA_COPY: String = "strata_arena_copy"
-
-/// The places where an arena of a routine copies out a block its value reaches, each with why the destinations pass did not build it in the outer heap: a block read from an input (made before the arena), the result of a call through a value, or one made by a routine that is not placed.
+/// The places where an arena of a routine copies out a block its value reaches, and where a call through a value inside it makes a block on the task's heap, each with why the destinations pass did not build it in the outer heap: a block read from an input (made before the arena), the result of a call through a value, or one made by a routine that is not placed.
 pub fn arena_copies(routine: Routine, program: Program) -> []Finding {
   mut roots: []ValueIndex = []
   for block in routine.blocks {
     for instruction in block.instructions {
       if instruction.operation is (CallNamed { function, arguments })
-        && function == ARENA_COPY
+        && ends_arena(function)
         && arguments.len() > 1 {
         mut roots.push(arguments[1])
       }
@@ -297,7 +302,7 @@ pub fn arena_copies(routine: Routine, program: Program) -> []Finding {
             Some(CallAddress { .. }) => CalledThroughValue,
             Some(CallNamed { function, .. }) => if function != "strata_allocate"
               && !placeable.contains(function)
-              && !function.starts_with("strata_arena_") {
+              && !function.starts_with("core:allocator.arena_") {
               MadeUnplaced { function }
             } else {
               None
@@ -333,6 +338,37 @@ pub fn arena_copies(routine: Routine, program: Program) -> []Finding {
     }
     block_index += 1
   }
+  // a call through a value inside the block makes its counted result on the task's heap
+  block_index = 0
+  for block in routine.blocks {
+    for instruction in block.instructions {
+      value := instruction.defines
+      if inside.contains(value)
+        && instruction.operation is (CallAddress { .. })
+        && routine.value_kinds.get(value.position()) is Some(Counted { .. }) {
+        key := f"{block_index} through a value"
+        if !seen.contains(key) {
+          mut seen.insert(key)
+          depth := depths.get(block_index) or 0
+          mut found.push(
+            Finding {
+              routine: routine.name,
+              block: block_index,
+              slot: 0,
+              happening: MadeOutsideArena,
+              cause: AllocatedThroughValue,
+              fix: CallDirectly,
+              changed_by: "arena",
+              earlier_calls: 0,
+              loop_depth: depth,
+              cost: cost(happening: MadeOutsideArena, loop_depth: depth),
+            },
+          )
+        }
+      }
+    }
+    block_index += 1
+  }
   for root in roots {
     if outside.contains(root) {
       depth := depths.get(0) or 0
@@ -355,7 +391,7 @@ pub fn arena_copies(routine: Routine, program: Program) -> []Finding {
   found
 }
 
-/// The values a routine defines inside an arena's body: those of its uncounted blocks, and in a block that ends an arena (it calls `ARENA_COPY`, after the body's last uncounted block) those defined before that call.
+/// The values a routine defines inside an arena's body: those of its uncounted blocks, and in a block that ends an arena (it calls `arena_left`, after the body's last uncounted block) those defined before that call.
 fn made_inside(_routine: Routine) -> Set[ValueIndex] {
   mut inside: Set[ValueIndex] = Set {}
   mut block_index: usize = 0
@@ -368,7 +404,7 @@ fn made_inside(_routine: Routine) -> Set[ValueIndex] {
       mut before: []ValueIndex = []
       for instruction in block.instructions {
         if instruction.operation is (CallNamed { function, .. })
-          && function == ARENA_COPY {
+          && ends_arena(function) {
           for value in before {
             mut inside.insert(value)
           }
@@ -815,6 +851,7 @@ pub fn happening_text(_happening: Happening) -> String {
     CopiedOnWrite => "copy on write",
     HeldTwice => "held twice",
     CopiedOutOfArena => "copied out of an arena",
+    MadeOutsideArena => "made on the task's heap inside an arena",
   }
 }
 
@@ -834,6 +871,7 @@ pub fn cause_text(cause: Cause, changed_by: String) -> String {
     ReadFromInput => "the arena's value holds one of its inputs, or a part read out of one: it was made before the arena, so it is copied out when the arena ends",
     CalledThroughValue => "the arena's value holds the result of a call through a value, which destinations can't follow: it is made in the arena and copied out when the arena ends",
     MadeUnplaced { function } => f"the arena's value holds a block `{function}` makes, which destinations don't place: it is made in the arena and copied out when the arena ends",
+    AllocatedThroughValue => "a call through a value inside the arena's block makes a block: the routine called has no copy for the arena, so the block is made and counted on the task's heap",
   }
 }
 
@@ -846,5 +884,6 @@ pub fn fix_text(_fix: Fix) -> String {
     BorrowInstead => "borrow it where it is, or take it out of its block (`swap`) before changing it and put it back",
     BuildInside => "build the value inside the arena, or use what it holds after the arena instead of giving it as the arena's value",
     CallByName => "call the routine by its name, so a placed copy of it builds the value in the outer heap",
+    CallDirectly => "call the routine by its name, so its copy for the arena allocates in the arena",
   }
 }

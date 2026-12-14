@@ -254,11 +254,8 @@ pub fn line_in(
   declared
 }
 
-/// Whether a line calls `name`: `name(` with no name byte before it, or for `arena` the start of an arena (`arena {`, `arena (`).
+/// Whether a line calls `name`: `name(` with no name byte before it. An arena's findings are named `arena`: the line that makes it, `arena()`.
 fn calls(line, name: String) -> Bool {
-  if name == "arena" {
-    return starts(line, written: "arena {") || starts(line, written: "arena (")
-  }
   starts(line, written: name + "(")
 }
 

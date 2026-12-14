@@ -1,16 +1,19 @@
-//! Arenas inside each other (SPEC.md 10.3): each names what it reads, and its value leaves by copy into the enclosing arena or the task's heap. The loop around an arena decides when to stop; the arena only computes.
+//! Arenas inside each other (SPEC.md 10.3): each names what it reads, and its value goes to the enclosing arena or the task's heap. The loop around an arena decides when to stop; the arena only computes.
 
 use std.io.Console
 
 fn first_above(rows: [][]Int, limit: Int) -> []Int {
   for row in rows {
-    found: []Int = arena (row, limit) {
+    mut outer := arena()
+    found: []Int = outer (row, limit) {
       mut hit: []Int = []
       for cell in row {
         if hit.len() == 0 {
-          squares: []Int = arena (cell) {
+          mut inner := arena()
+          squares: []Int = inner (cell) {
             [cell * cell, cell]
           }
+          mut inner.close()
           if squares[0] > limit {
             hit = squares
           }
@@ -18,6 +21,7 @@ fn first_above(rows: [][]Int, limit: Int) -> []Int {
       }
       hit
     }
+    mut outer.close()
     if found.len() > 0 {
       return found
     }
@@ -42,10 +46,12 @@ fn main(cap console: Console) {
     if rounds == 2 {
       continue
     }
-    length: Int = arena (names, rounds) {
+    mut scratch := arena()
+    length: Int = scratch (names, rounds) {
       label := f"{names[0]} {names[1]} {rounds}"
       label.byte_len().to_int()
     }
+    mut scratch.close()
     mut lengths.push(length)
   }
   console.print(

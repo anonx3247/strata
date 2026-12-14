@@ -36,9 +36,11 @@ fn main(cap console: Console) {
   }
   mut kept.push(first)
   console.print(f"{tables.len()} {kept.len()}")
-  result := arena (first) {
+  mut scratch := arena()
+  result := scratch (first) {
     grown(first, rounds: 3)
   }
+  mut scratch.close()
   console.print(f"{result.items} {first.items}")
   console.print(f"{grown(second, rounds: 2).items} {second.items}")
 }

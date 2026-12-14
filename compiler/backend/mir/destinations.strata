@@ -33,8 +33,10 @@ use backend.mir.{
 /// The allocation that `destinations_placed` places in the arena's outer heap.
 let ALLOCATE: String = "strata_allocate"
 
-/// The extern that ends an arena with its value: its second argument is the value.
-let ARENA_COPY: String = "strata_arena_copy"
+/// Whether a routine is core's `arena_left`, which ends an arena's block with its value, its second argument (SPEC.md 10.3): a block of the value that is not placed is copied out by it.
+pub fn ends_arena(function: String) -> Bool {
+  function.starts_with("core:allocator.arena_left")
+}
 
 /// The extern that ends an allocator's block (SPEC.md 10.3): for one with no heap of its own, its argument is the block's value, whose blocks are placed in the task's heap as an arena's are in its outer heap.
 let ALLOCATOR_END: String = "strata_under_end"
@@ -79,9 +81,7 @@ type Reaching = { values: IndexSet[ValueIndex], slots: IndexSet[SlotIndex] }
 
 /// The program with each arena's value-building allocations made by `strata_allocate_result`, and the placed copies of the result builders its value reaches through calls.
 pub fn destinations_placed(program: Program) -> Program {
-  if !program.externs.any(
-    external -> external.name == ARENA_COPY || external.name == ALLOCATOR_END,
-  ) {
+  if !program.externs.any(external -> external.name == ALLOCATOR_END) {
     return program
   }
   mut by_name: Dict[String, Routine] = Dict {}
@@ -204,7 +204,7 @@ fn placeable(routine: Routine) -> Bool {
 /// Whether an instruction ends an arena, or an allocator's block, with its value.
 fn ends_with_value(instruction: Instruction) -> Bool {
   match instruction.operation {
-    CallNamed { function, arguments } => function == ARENA_COPY
+    CallNamed { function, arguments } => ends_arena(function)
       || function == ALLOCATOR_END && arguments.len() > 0,
     _ => false,
   }
@@ -297,11 +297,16 @@ fn kept_calls_pushed(
 
 /// Whether a call's result reaches, or one of its arguments does: what the callee stores through it is then part of what reaches.
 fn call_kept(instruction: Instruction, reaching: Reaching) -> Bool {
+  if instruction.operation is (CallNamed { function, .. })
+    && ends_arena(function) {
+    return false
+  }
   if reaching.values.contains(instruction.defines) {
     return true
   }
-  if instruction.operation is (CallNamed { arguments, .. }) {
-    return arguments.any(argument -> reaching.values.contains(argument))
+  if instruction.operation is (CallNamed { function, arguments }) {
+    return !ends_arena(function)
+      && arguments.any(argument -> reaching.values.contains(argument))
   }
   false
 }
@@ -352,7 +357,7 @@ fn reaching_of(
     }
     for instruction in block.instructions {
       match instruction.operation {
-        CallNamed { function, arguments } => if function == ARENA_COPY
+        CallNamed { function, arguments } => if ends_arena(function)
           && arguments.len() > 1 {
           mut reaching.values.insert(arguments[1])
         } else if function == ALLOCATOR_END && arguments.len() > 0 {
@@ -498,7 +503,7 @@ fn reached_through(
     ) {
       mut values.push(value)
     },
-    CallNamed { function, arguments } => if function != ARENA_COPY
+    CallNamed { function, arguments } => if !ends_arena(function)
       && function != ALLOCATOR_END {
       if arguments.any(argument -> reaching.values.contains(argument)) {
         for argument in arguments {
