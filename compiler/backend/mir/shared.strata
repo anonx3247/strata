@@ -216,7 +216,7 @@ fn addresses_of(names: []String, columns: Columns) -> []String {
 
 /// Whether `count` routines of `size` instructions each are fewer instructions as one body and `count` instances that pass `parameters` addresses.
 fn worth_sharing(size, count, parameters: usize) -> Bool {
-  size + count * (parameters + 2) < size * count
+  Int(size) + Int(count) * (Int(parameters) + 2) < Int(size) * Int(count)
 }
 
 /// How many instructions a routine has.

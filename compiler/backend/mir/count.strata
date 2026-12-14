@@ -2570,7 +2570,7 @@ fn uses_from(keys: []usize, places: []Place) -> Uses {
 
 /// The places of `key` in `_uses`.
 fn uses_of(_uses: Uses, key: usize) -> []Place {
-  if key + 1 >= _uses.starts.len() {
+  if key >= _uses.starts.len().saturating_sub(1) {
     return []
   }
   _uses.places.slice(from: _uses.starts.item(key), to: _uses.starts.item(key + 1))
