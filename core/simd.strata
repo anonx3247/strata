@@ -556,8 +556,8 @@ impl[T: Record] Index[usize, T] for ROA[[..]T] {
   fn set(mut self, key: usize, value: T) {
     self = ROA[[..]T] { f: with_item(
       column: f.get(self),
-      index: key,
-      item: f.get(value),
+      index:  key,
+      item:   f.get(value),
     ) for f in T.fields }
   }
 }
@@ -603,8 +603,8 @@ impl[T: Record[MachineScalar]] Index[Chunk, Lanes[T]] for ROA[[..]T] {
   fn set(mut self, key: Chunk, value: Lanes[T]) {
     self = ROA[[..]T] { f: with_lanes(
       column: f.get(self),
-      at: key,
-      lanes: f.get(value),
+      at:     key,
+      lanes:  f.get(value),
     ) for f in T.fields }
   }
 }

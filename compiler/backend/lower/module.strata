@@ -6986,7 +6986,7 @@ fn function_value(
             set_parameter_type(
               mut b,
               position: position + 1,
-              type_: machine_type(l, type_: substituted(bindings, type_: parameter.type_)),
+              type_:    machine_type(l, type_: substituted(bindings, type_: parameter.type_)),
             )
           }
           position += 1

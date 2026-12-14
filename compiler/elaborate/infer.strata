@@ -5335,8 +5335,8 @@ fn record_comprehension(
           Some(binding) => {
             own_field := known_type_parameter(
               mut state,
-              binder: binding.binder,
-              name: "the field's type",
+              binder:    binding.binder,
+              name:      "the field's type",
               member_of: None,
             )
             made_field_type(state, record: own, field_type: own_field) or own_field
@@ -10887,7 +10887,7 @@ fn bound_named(state: State, key: Id) -> world.Bound {
   } else {
     world.MemberBound {
       members: flattened_members(
-        world: state.world,
+        world:    state.world,
         declared: TypeNamed { key, arguments: [] },
       ) or [],
     }
