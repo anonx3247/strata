@@ -28,7 +28,17 @@ use runtime.{
 }
 use numbers.int_word
 use pages.{growth_heap, slot_words}
-use simd.{Vector, Mask, Chunk, Chunks, chunks, lanes_below, vector_load, vector_store, fills}
+use simd.{
+  Vector,
+  Mask,
+  Chunk,
+  Chunks,
+  chunks,
+  lanes_below,
+  vector_load,
+  vector_store,
+  fills,
+}
 
 /// The block an array keeps its elements in, and a list's block seen as its items (`items_of`): the count of items written, its room, then the items, `item_bits` bits each, item `i` from bit `i` times that on. A table of a dict is one of plain words: its room, the count of slots filled, then the slots. A buffer is made and read through the runtime, never as a record; the word 0 is no buffer.
 pub type Buffer[T] = { first: T }

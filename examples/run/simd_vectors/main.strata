@@ -64,6 +64,7 @@ fn quotients(mut tops: [..]f64, right: [..]f64)
   requires tops.len() == right.len() {
   for c in tops.chunks() {
     tops[c] = tops[c] / right[c]
+    ()
   }
 }
 
@@ -104,6 +105,7 @@ fn main(cap console: Console) {
   )
   console.print(
     f"spread {sum(spread.xs)} {sum(spread.ys)} {spread.count} {sum(1e1 - spread.xs)}",
+  )
   mut tops := left.to_array()
   quotients(mut tops, right: right.to_array())
   three_listed: []s32 = [5, 6, 7]
