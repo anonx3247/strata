@@ -2581,6 +2581,38 @@ fn changing_call(
   )
 }
 
+/// A value as the word that holds it, or a word as the value it holds: the integer itself for an integer type. Another value's word is `Runtime.word_of`, declared, of which nothing is known (a function into the integers, so declaring it proves nothing false); a word as a value of another type is refused, as such a function could make a value of an empty type.
+fn word_cast(
+  mut t: Translator,
+  mut f: Frame,
+  to_word: Bool,
+  given: Expression,
+  type_: Expression?,
+) -> NamedTerm ! ProofError {
+  held := if to_word {
+    given.type_
+  } else {
+    type_
+  }
+  operand := value(mut t, mut f, e: given)!
+  if is_integer(mut t, frame: f, type_: held) {
+    return operand
+  }
+  if !to_word {
+    return unsupported("a word read as a value of a type other than an integer")
+  }
+  domain := type_term(mut t, frame: f, type_: held or given)!
+  if t.library.table.get("Runtime.word_of") is None {
+    t.library = with_admitted(
+      library:   t.library,
+      oracle:    "the runtime's words",
+      name:      "Runtime.word_of",
+      statement: for_all(binders: [("T", Name("Type")), ("_", Name("T"))], body: Name("Integer")),
+    )!
+  }
+  call(function: "Runtime.word_of", arguments: [domain, operand])
+}
+
 /// The name of the memory the translation threads as a hidden variable: a function that reads memory takes it first among its parameters, and one that writes it gives its new value as a `mut` parameter does.
 let MEMORY: String = "memory"
 
@@ -3227,6 +3259,10 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
             }
           }
           return unsupported("a recursive call on a value that is no field of the matched one")
+        }
+        cast := qualified(t, key: definition)
+        if (cast == "core:runtime.word_of" || cast == "core:runtime.value_of") && arguments.len() == 1 {
+          return word_cast(mut t, mut f, to_word: cast == "core:runtime.word_of", given: arguments[0].value, type_: e.type_)
         }
         if memory_primitive(t, key: definition) == "load" {
           memory_ready(mut t)!
@@ -7727,6 +7763,38 @@ fn instance_facts(mut t: Translator, used: Expression) -> []Step {
   steps
 }
 
+/// The library with a machine integer's `/` (`remainder` false) or `%`, which round toward zero: Euclid's for a dividend of at least 0, and the negation of Euclid's at the negated dividend otherwise. Its name.
+fn truncated_ready(mut t: Translator, remainder: Bool) -> String ! ProofError {
+  (name, euclid) := if remainder {
+    ("Integer.truncated_remainder", "Integer.remainder")
+  } else {
+    ("Integer.truncated_divide", "Integer.divide")
+  }
+  if t.library.table.get(name) is Some(_) {
+    return name
+  }
+  integer := Name("Integer")
+  negated := call(function: "Integer.multiply", arguments: [Number(-1), Name("dividend")])
+  t.library = with_definition(
+    library:   t.library,
+    name,
+    statement: for_all(binders: [("dividend", integer), ("divisor", integer)], body: integer),
+    value:     function_of(
+      binders: [("dividend", integer), ("divisor", integer)],
+      body:    bool_choice(
+        subject: at_most_value(left: Number(0), right: Name("dividend")),
+        result:  integer,
+        yes:     call(function: euclid, arguments: [Name("dividend"), Name("divisor")]),
+        no:      call(
+          function:  "Integer.multiply",
+          arguments: [Number(-1), call(function: euclid, arguments: [negated, Name("divisor")])],
+        ),
+      ),
+    ),
+  )!
+  name
+}
+
 /// The kernel's function for a primitive of core's `Int` that has one, by the name core declares it with.
 fn integer_primitive(_primitive: String) -> String? {
   if _primitive == "Div.Int.div" {
@@ -7776,6 +7844,9 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
   home := match entry_of(index: t.index, key) {
     Some(FunctionEntry { home: found }) => found,
     Some(PrimitiveEntry { name: primitive }) => {
+      if primitive == "Div..div" || primitive == "Rem..rem" {
+        return truncated_ready(mut t, remainder: primitive == "Rem..rem")
+      }
       match integer_primitive(primitive) {
         Some(function) => {
           return function
