@@ -73,6 +73,7 @@ use verification.kernel.rewrite.{
   lowered,
 }
 use verification.kernel.linear_arithmetic.linear
+use verification.kernel.oracle.{nonlinear_question, answer_name}
 
 /// One line of a proof.
 pub type Step =
@@ -706,12 +707,24 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
           None => direct,
         }
       },
-      Nonlinear => failed(
-        library,
-        step: "nonlinear",
-        goal,
-        reason: "the Z3 oracle is not connected to this kernel yet",
-      ),
+      Nonlinear => {
+        question := nonlinear_question(library, goal) or {
+          return failed(library, step: "nonlinear", goal, reason: "the goal is not about integers")
+        }
+        match library.table.get(answer_name(query: question.query)) {
+          Some(answer) => {
+            size := goal.context.len()
+            apply(
+              function:  answer,
+              arguments: [Variable(size - 1 - position) for position in 0..size],
+            )
+          },
+          None => ProofError {
+            ...failed(library, step: "nonlinear", goal, reason: "Z3 has not answered"),
+            question: question,
+          },
+        }
+      },
       Bits => failed(
         library,
         step: "bits",
@@ -2354,6 +2367,27 @@ pub fn step_decide(_procedure: Int) -> Step {
 }
 
 /// A fact with each leading condition that linear arithmetic proves from the goal's hypotheses met: a law's `requires` about integers is no longer the caller's to state.
+/// A hypothesis of `goal` that states `statement`, as a variable of the goal's context.
+fn hypothesis_for(library: Library, goal: Goal, statement: Term) -> Term? {
+  size := goal.context.len()
+  for position in 0..size {
+    distance := size - position
+    stated := lift(term: goal.context[position], amount: distance, cutoff: 0)
+    match convertible(
+      environment: library.environment,
+      left:        stated,
+      right:       statement,
+      fuel:        DEFAULT_FUEL,
+    ) {
+      Ok(true) => {
+        return Variable(distance - 1)
+      },
+      _ => (),
+    }
+  }
+  None
+}
+
 fn conditions_met(library: Library, goal: Goal, term, statement: Term) -> (Term, Term) {
   mut proof := term
   mut current := statement
@@ -2373,6 +2407,14 @@ fn conditions_met(library: Library, goal: Goal, term, statement: Term) -> (Term,
     match reduced {
       Pi { domain, body } => {
         conclusion := lowered(term: body, depth: 1, inner: 0) or { return (proof, current) }
+        match hypothesis_for(library, goal, statement: domain) {
+          Some(found) => {
+            proof = Apply { function: proof, argument: found }
+            current = conclusion
+            continue
+          },
+          None => (),
+        }
         (head, _) := spine(domain)
         (order, _) := spine(less_equal(left: IntegerLiteral(0), right: IntegerLiteral(0)))
         if head != order {

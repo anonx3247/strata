@@ -114,7 +114,16 @@ pub type Library = {
 }
 
 /// Why a proof or a definition was refused: the step that failed, the goal it was given, and the reason.
-pub type ProofError = { pub step: String, pub goal: String, pub reason: String }
+pub type ProofError = {
+  pub step:   String,
+  pub goal:   String,
+  pub reason: String,
+  /// The question the `nonlinear` step waits on Z3's answer to, when that is why it failed.
+  pub question: OracleQuestion? = None,
+}
+
+/// A goal asked of Z3: the SMT-LIB query, and the statement its `unsat` answer proves, closed over the goal's context.
+pub type OracleQuestion = { pub query: String, pub statement: Term }
 
 /// The call of the name `function` with `arguments`.
 pub fn call(function: String, arguments: []NamedTerm) -> NamedTerm {
