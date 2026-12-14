@@ -1,8 +1,8 @@
 //! The C runtime's declarations (SPEC.md 11.1, 12.12): what every built-in of core is written over. Each C function is an `extern c` with its contracts, and the function `runtime_…` of the same name wraps it for core's other modules. Every one takes and gives words, as compiled code holds values.
 //! A C function that never returns (`strata_panic`, `strata_fail`, `strata_exit`) ensures `it != it`, a result no value meets: nothing after its call is reached.
-//! This module refers to `core.numbers` for the word type `s64` and for `Int`, and to `core.pages` for `arena_held_once`.
+//! This module refers to `core.numbers` for the word type `s64` and for `Int`, and to `core.pages` for `held_once_word`.
 
-use pages.arena_held_once
+use pages.held_once_word
 
 /// A value as the word compiled code holds it.
 pub fn word_of[T](_value: T) -> s64 {
@@ -34,13 +34,9 @@ pub fn runtime_counted_once(_value: s64) -> Bool {
   _value & 1 == 0 && _value >= 1048576 && strata_load(address: _value, offset: -1) >> 32 == 1
 }
 
-/// `held_once`'s code: 1 when one place holds the block at `_value`, read from its count when that is 1, else `arena_held_once`'s (an arena's block, a placed one); 0 for a word that is no block.
+/// `held_once`'s code: 1 when one place holds the block at `_value`, read from its count when that is 1, else `held_once_word`'s (an arena's block, a placed one); 0 for a word that is no block.
 pub fn runtime_held_once(_value: s64) -> s64 {
-  if runtime_counted_once(_value) {
-    1
-  } else {
-    arena_held_once(value: _value)
-  }
+  held_once_word(value: _value)
 }
 
 /// Whether the running task may change the block at `_block` where it is: a block it counts (the high half of its header word, before it, is positive) or one of an arena of its own (never counted, its depth not 0 or its placed bit set, bit 25). A block a scope shares with its tasks (SPEC.md 10.5), a frozen block and a static one are copied before a change.
