@@ -146,8 +146,7 @@ pub fn allocating_routines(program: Program) -> Dict[String, Allocation] {
   for routine in program.functions {
     reach := routine_reach(routine, routines)
     for callee in reach.callees {
-      mut listed := callers.get(callee) or []
-      mut callers.insert(key: callee, value: [])
+      mut listed := mut callers.swap(key: callee, value: []) or []
       mut listed.push(routine.name)
       mut callers.insert(key: callee, value: listed)
     }

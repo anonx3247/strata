@@ -455,7 +455,7 @@ fn read_definition(
       }
       match (derived_, target_type) {
         (Some(contract_key), TypeNamed { key: type_key, .. }) => {
-          mut contracts := world.derives.get(type_key) or []
+          mut contracts := mut world.derives.swap(key: type_key, value: []) or []
           if !contracts.contains(contract_key) {
             mut contracts.push(contract_key)
           }

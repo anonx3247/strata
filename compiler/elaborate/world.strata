@@ -517,13 +517,13 @@ pub fn index_methods(mut _world: World) {
   for implementation in _world.impls {
     match implementation.contract_ {
       Some(implemented) => {
-        mut known := of_contract.get(implemented) or []
+        mut known := mut of_contract.swap(key: implemented, value: []) or []
         mut known.push(position)
         mut of_contract.insert(key: implemented, value: known)
       },
       None => {
         for method in implementation.methods {
-          mut known := own.get(method.name) or []
+          mut known := mut own.swap(key: method.name, value: []) or []
           mut known.push(OwnMethod { implementation: position, method: method.key })
           mut own.insert(key: method.name, value: known)
         }
@@ -534,7 +534,7 @@ pub fn index_methods(mut _world: World) {
   mut by_name: Dict[String, []ContractMethodName] = Dict {}
   for implemented in _world.contracts.values() {
     for method in implemented.methods {
-      mut known := by_name.get(method.name) or []
+      mut known := mut by_name.swap(key: method.name, value: []) or []
       mut known.push(ContractMethodName { contract_: implemented.key, method: method.key })
       mut by_name.insert(key: method.name, value: known)
     }

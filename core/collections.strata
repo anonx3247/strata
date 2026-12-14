@@ -42,13 +42,30 @@ fn items_of[T](_list: []T) -> Buffer[T] {
   word_of(_list) |> value_of |> lent
 }
 
-/// How many items a _list holds: its block's first word.
-fn count_of[T](_list: []T) -> s64 {
-  if word_of(_list) == 0 {
+/// How many items a _list holds: `block_count` of its word. The backend gives its code.
+fn count_of[T](_list: []T) -> s64 where 0 <= it < MEMORY_BOUND
+  ensures value_of(it) == _list.len() {
+  ?primitive
+}
+
+/// The count of items of the list block at `_block`: its first word; 0 for the word 0.
+fn block_count(_block: s64) -> s64 {
+  if _block == 0 {
     0
   } else {
-    runtime_load(address: word_of(_list), offset: 0)
+    runtime_load(address: _block, offset: 0)
   }
+}
+
+/// Sets the length of a list whose block is its own (`make_room`), to items written there: `store_count` on its word. The backend gives its code.
+fn set_count[T](mut _list: []T, _total: s64 where it >= 0)
+  ensures _list.len() == value_of(_total) {
+  ?primitive
+}
+
+/// Writes `_total` as the count of items of the list block at `_block`, which is not the word 0.
+fn store_count(_block, _total: s64) {
+  _ := runtime_store(address: _block, offset: 0, value: _total)
 }
 
 /// Whether a _list's block may be changed where it is: one place holds it (`counted_once`, else the runtime's `held_once`) and the running task owns it.
@@ -308,7 +325,7 @@ pub fn append_bytes_at(
   start := count_of(bytes)
   mut bytes.make_room(total: start + count)
   _ := runtime_copy_bytes(to: word_of(bytes) + HEADER_WORDS * 8 + start, from: address, count)
-  mut bytes.set_length(start + count)
+  set_count(mut bytes, start + count)
 }
 
 /// The eight bytes of a list from `offset` on as one word, the first the lowest: a list holds its bytes one after another (`item_bits`).
@@ -470,6 +487,71 @@ fn table_with_room[T](keys: []T, table: Buffer[s64]) -> Buffer[s64] {
   table_of(keys, room)
 }
 
+/// Whether a table of places may be changed where it is: the running task owns it, one place holds it, and `filled` of its slots are filled, each naming one of the keys.
+fn table_changeable(table: Buffer[s64], filled: s64) -> Bool {
+  word_of(table) != 0
+    && owned_here(word_of(table))
+    && (counted_once(word_of(table)) || held_once(table))
+    && runtime_load(address: word_of(table), offset: 1) == filled
+}
+
+/// The slot of a table that holds the place `place`, looking from the first slot of `hash` at most at every slot once; -1 when none does.
+fn slot_of(table: s64 where it != 0, hash: s64 where it >= 0, place: s64) -> s64 {
+  room := runtime_load(address: table, offset: 0)
+  if room <= 0 {
+    return -1
+  }
+  mut at := hash % room
+  mut tried: s64 = 0
+  while tried < room
+    decreases room - tried {
+    if runtime_load(address: table, offset: at + HEADER_WORDS) == place + 1 {
+      return at
+    }
+    at = (at + 1) % room
+    tried += 1
+  }
+  -1
+}
+
+/// Takes a key, whose hash is `hash`, out of the table of `keys`, which `swap_remove` has just taken it out of at `place`: the slot naming the old last place, `count_of(keys)`, names `place` now, and the key's slot is emptied by backward-shift deletion: each filled slot after it, up to an empty one, moves back into the empty slot when that lies on its probe path from its key's first slot. The table must be one `table_changeable` allows with the keys before the take.
+fn take_slot[T](keys: []T, table: s64 where it != 0, hash: s64 where it >= 0, place: s64) {
+  room := runtime_load(address: table, offset: 0)
+  if room <= 0 {
+    return
+  }
+  count := count_of(keys)
+  mut hole := slot_of(table, hash, place)
+  if place != count {
+    moved := slot_of(table, hash: hash_of(keys.item(value_of(place))), place: count)
+    if moved >= 0 {
+      _ := runtime_store(address: table, offset: moved + HEADER_WORDS, value: place + 1)
+    }
+  }
+  if hole < 0 {
+    return
+  }
+  _ := runtime_store(address: table, offset: hole + HEADER_WORDS, value: 0)
+  _ := runtime_store(address: table, offset: 1, value: runtime_load(address: table, offset: 1) - 1)
+  mut at := (hole + 1) % room
+  mut held := runtime_load(address: table, offset: at + HEADER_WORDS)
+  mut tried: s64 = 0
+  while tried < room && held != 0
+    decreases room - tried {
+    if held >= 1 && held <= count {
+      first: s64 = hash_of(keys.item(value_of(held - 1))) % room
+      if (at - first + room) % room >= (at - hole + room) % room {
+        _ := runtime_store(address: table, offset: hole + HEADER_WORDS, value: held)
+        _ := runtime_store(address: table, offset: at + HEADER_WORDS, value: 0)
+        hole = at
+      }
+    }
+    at = (at + 1) % room
+    held = runtime_load(address: table, offset: at + HEADER_WORDS)
+    tried += 1
+  }
+}
+
 impl[T] Finite for []T {
   /// The number of items.
   fn len(self) -> usize {
@@ -491,7 +573,8 @@ impl[T] []T {
     made
   }
   /// Adds an item at the end: where the list is when its block may be changed there (`changeable`) and has room, else in a block grown from it (held once) or copied from it.
-  pub fn push(mut self, _item: T) {
+  pub fn push(mut self, _item: T)
+    ensures self.len() == old self.len() + 1 {
     count := count_of(self)
     if !changeable(self) || runtime_load(address: word_of(self), offset: 1) == count {
       room: s64 = if count < 4 {
@@ -508,7 +591,7 @@ impl[T] []T {
       }
     }
     item_store(buffer: items_of(self), index: count, value: _item)
-    _ := runtime_store(address: word_of(self), offset: 0, value: count + 1)
+    set_count(mut self, count + 1)
   }
   /// Adds the items of `_items` at the end, in order: their bytes moved in one copy when the list ends on a byte, else item by item.
   pub fn append(mut self, _items: []T)
@@ -542,7 +625,7 @@ impl[T] []T {
         at += 1
       }
     }
-    mut self.set_length(count + added)
+    set_count(mut self, count + added)
   }
   /// Makes the list's block its own, with room for `total` items: grown or copied when it is not.
   fn make_room(mut self, total: s64 where it >= 0 && it <= 4611686018427387903) {
@@ -563,10 +646,6 @@ impl[T] []T {
         self = copied(list: self, count, room)
       }
     }
-  }
-  /// Sets the length of a list whose block `make_room` made its own, to items written there.
-  fn set_length(mut self, _total: s64) {
-    _ := runtime_store(address: word_of(self), offset: 0, value: _total)
   }
   /// Takes the last item off, if there is one: where the list is when its block may be changed there, else from a copy of the others.
   pub fn pop(mut self) -> T? {
@@ -614,7 +693,7 @@ impl[T] []T {
         count: item_bytes(count: count - index_, width),
       )
       item_store(buffer: items_of(self), index: index_, value: item)
-      mut self.set_length(count + 1)
+      set_count(mut self, count + 1)
       return
     }
     mut made: []T = empty_list()
@@ -649,7 +728,7 @@ impl[T] []T {
         from:  to + width / 8,
         count: item_bytes(count: count - index_ - 1, width),
       )
-      mut self.set_length(count - 1)
+      set_count(mut self, count - 1)
       release(taken)
       return
     }
@@ -664,6 +743,17 @@ impl[T] []T {
       at += 1
     }
     self = made
+  }
+  /// Takes the item at an index out, the last item moved to its place: where the list is when its block may be changed there (`put`, `pop`), else in a copy.
+  pub fn swap_remove(mut self, _index: usize)
+    requires _index < self.len()
+    ensures self.len() == old self.len() - 1 {
+    last := self.len() - 1
+    if _index != last {
+      moved := self.item(last)
+      mut self.put(index: _index, item: moved)
+    }
+    _ := mut self.pop()
   }
   /// The item at an index, if the list has one there.
   pub fn get(self, _index: usize) -> T? {
@@ -754,16 +844,17 @@ impl[T] []T {
     for item_ in self {
       mut runs.push([item_])
     }
-    while runs.len() > 1 {
-      mut paired: [][]T = empty_list()
+    while runs.len() > 1
+      decreases runs.len() {
+      mut paired: [][]T = []
       mut at: usize = 0
-      while at < runs.len() {
-        match runs.get(at) {
-          Some(left) => match runs.get(at + 1) {
-            Some(right) => mut paired.push(merged(_less, left, right)),
-            None => mut paired.push(left),
-          },
-          None => {},
+      while at < runs.len()
+        invariant paired.len() * 2 == at && at <= runs.len() + 1
+        decreases runs.len() + 1 - at {
+        if at + 1 < runs.len() {
+          mut paired.push(merged(_less, left: runs.item(at), right: runs.item(at + 1)))
+        } else {
+          mut paired.push(runs.item(at))
         }
         at += 2
       }
@@ -931,20 +1022,30 @@ impl[K, V] Dict[K, V] {
     mut made.insert(key, value)
     made
   }
+  /// Sets a key's value, adding the key when the dict lacks it, and gives the value it had: taken out, so that, held once, it changes where it is before it is put back.
+  pub fn swap(mut self, key: K, value: V) -> V? {
+    found := place_of(keys: self.held_keys, slots: self.table, key)
+    if found < 0 {
+      mut self.insert(key, value)
+      return None
+    }
+    before: V? = self.held_values.get(value_of(found))
+    mut self.held_values.put(index: value_of(found), item: value)
+    before
+  }
+  /// Takes a key out, with its value: the last entry moves to its place (`swap_remove`), and the table changes where it is (`take_slot`) when it may (`table_changeable`), else is made again.
   pub fn remove(mut self, _key: K) {
-    match self.place(_key) {
-      Some(at) => {
-        mut keys := self.held_keys
-        mut values := self.held_values
-        mut keys.remove(at)
-        mut values.remove(at)
-        self = DictOf {
-          held_keys: keys,
-          held_values: values,
-          table: table_with_room(keys, table: value_of(0)),
-        }
-      },
-      None => {},
+    found := place_of(keys: self.held_keys, slots: self.table, key: _key)
+    if found < 0 || found >= count_of(self.held_keys) {
+      return
+    }
+    filled := count_of(self.held_keys)
+    mut self.held_keys.swap_remove(value_of(found))
+    mut self.held_values.swap_remove(value_of(found))
+    if table_changeable(table: self.table, filled) {
+      take_slot(keys: self.held_keys, table: word_of(self.table), hash: hash_of(_key), place: found)
+    } else {
+      self.table = table_with_room(keys: self.held_keys, table: value_of(0))
     }
   }
   pub fn keys(self) -> []K {
@@ -990,15 +1091,30 @@ impl[T] Set[T] {
       self.table = table
     }
   }
+  /// Takes a value out: the last value moves to its place (`swap_remove`), and the table changes where it is (`take_slot`) when it may (`table_changeable`), else is made again.
   pub fn remove(mut self, _item: T) {
-    self = set(self.items.filter(other -> !same_value(left: other, right: _item)))
+    found := place_of(keys: self.items, slots: self.table, key: _item)
+    if found < 0 || found >= count_of(self.items) {
+      return
+    }
+    filled := count_of(self.items)
+    mut self.items.swap_remove(value_of(found))
+    if table_changeable(table: self.table, filled) {
+      take_slot(keys: self.items, table: word_of(self.table), hash: hash_of(_item), place: found)
+    } else {
+      self.table = table_with_room(keys: self.items, table: value_of(0))
+    }
+  }
+  /// Adds the values of `_other`, where the set is when it may be changed there.
+  pub fn insert_all(mut self, _other: Set[T]) {
+    for item in _other.items {
+      mut self.insert(item)
+    }
   }
   /// The values of either set.
   pub fn union(self, _other: Set[T]) -> Set[T] {
     mut made := self
-    for item in _other.items {
-      mut made.insert(item)
-    }
+    mut made.insert_all(_other)
     made
   }
   /// The values of both sets.
@@ -1540,6 +1656,35 @@ law insert_then_get[K: Hash, V](d: Dict[K, V], k, other: K, v: V)
       d.get(other)
     }
 
+/// `swap` gives the value `get` gave, and leaves the dict `inserted` gives.
+law swap_as_get_then_insert[K: Hash, V](d: Dict[K, V], key: K, value: V)
+  holds {
+    mut changed := d
+    before := mut changed.swap(key, value)
+    before == d.get(key) && changed == d.inserted(key, value)
+  }
+
+/// A dict a key is removed from holds no value for it, and the same values for the other keys.
+law remove_then_get[K: Hash, V](d: Dict[K, V], key, other: K)
+  holds {
+    mut changed := d
+    mut changed.remove(key)
+    changed.get(other)
+      == if other == key {
+        None
+      } else {
+        d.get(other)
+      }
+  }
+
+/// A set a value is removed from lacks it, and holds the others it held.
+law set_remove_then_contains[T: Hash](s: Set[T], item, other: T)
+  holds {
+    mut changed := s
+    mut changed.remove(item)
+    changed.contains(other) == (other != item && s.contains(other))
+  }
+
 /// SPEC.md 12.13 `range_len`: a range has as many elements as its bounds say.
 law range_len(a, b: Int)
   requires a <= b
@@ -1593,31 +1738,25 @@ law equal_sets_same_order[T: Hash](a, b: Set[T])
 
 /// `left` and `right`, each in the order `less` gives, merged into one in that order; of two equal items the one of `left` comes first.
 fn merged[T](_less: (T, T) -> Bool, left, right: []T) -> []T {
-  mut made: []T = empty_list()
+  mut made: []T = []
   mut from_left: usize = 0
   mut from_right: usize = 0
-  while from_left < left.len() || from_right < right.len() {
-    match left.get(from_left) {
-      Some(first) => match right.get(from_right) {
-        Some(second) => if _less(second, first) {
-          mut made.push(second)
-          from_right += 1
-        } else {
-          mut made.push(first)
-          from_left += 1
-        },
-        None => {
-          mut made.push(first)
-          from_left += 1
-        },
-      },
-      None => match right.get(from_right) {
-        Some(second) => {
-          mut made.push(second)
-          from_right += 1
-        },
-        None => {},
-      },
+  while from_left < left.len() || from_right < right.len()
+    invariant from_left <= left.len() && from_right <= right.len()
+    decreases left.len() + right.len() - from_left - from_right {
+    from_the_left := if from_right >= right.len() {
+      true
+    } else if from_left >= left.len() {
+      false
+    } else {
+      !_less(right.item(from_right), left.item(from_left))
+    }
+    if from_the_left {
+      mut made.push(left.item(from_left))
+      from_left += 1
+    } else {
+      mut made.push(right.item(from_right))
+      from_right += 1
     }
   }
   made
@@ -1704,11 +1843,15 @@ impl[K: Indexed] IndexSet[K] {
     }
   }
   /// The keys of either set.
+  /// Adds the keys of `_other`, where the set is when it may be changed there.
+  pub fn insert_all(mut self, _other: IndexSet[K]) {
+    for item in _other.items {
+      mut self.insert(item)
+    }
+  }
   pub fn union(self, _other: IndexSet[K]) -> IndexSet[K] {
     mut made := self
-    for item in _other.items {
-      mut made.insert(item)
-    }
+    mut made.insert_all(_other)
     made
   }
   /// The keys of both sets.
