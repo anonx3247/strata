@@ -2017,19 +2017,23 @@ fn package_problems(
         mut solver := types.empty_solver()
         left_instances := member_instances(mut solver, implementation: left)
         right_instances := member_instances(mut solver, implementation: right)
-        same := left_instances.any(
-          left_arguments -> right_instances.any(
-            right_arguments -> instances_meet(
-              solver,
-              world,
-              core,
-              left,
-              right,
-              left_arguments,
-              right_arguments,
-            ),
-          ),
-        )
+        mut same := false
+        for left_arguments in left_instances {
+          for right_arguments in right_instances {
+            if !same
+              && instances_meet(
+                mut solver,
+                world,
+                core,
+                left,
+                right,
+                left_arguments,
+                right_arguments,
+              ) {
+              same = true
+            }
+          }
+        }
         if same {
           contract_name := implemented_name(world, implementation: right)
           mut problems.push(
@@ -2412,9 +2416,31 @@ fn member_instances(
   instances
 }
 
-/// Whether two impls, each with its type arguments, apply to one type: their targets and their contracts' arguments unify.
+/// Whether two impls, each with its type arguments, apply to one type: their targets and their contracts' arguments unify. The solver is left as it was.
 fn instances_meet(
-  solver: types.Solver,
+  mut solver: types.Solver,
+  world: World,
+  core: CoreKeys,
+  left, right: ImplInfo,
+  left_arguments, right_arguments: []Type,
+) -> Bool {
+  at := types.mark(mut solver)
+  meeting := heads_meet(
+    mut solver,
+    world,
+    core,
+    left,
+    right,
+    left_arguments,
+    right_arguments,
+  )
+  types.undo(mut solver, to: at)
+  meeting
+}
+
+/// `instances_meet`, leaving in the solver what unifying the heads found.
+fn heads_meet(
+  mut solver: types.Solver,
   world: World,
   core: CoreKeys,
   left, right: ImplInfo,
@@ -2423,9 +2449,8 @@ fn instances_meet(
   if left.arguments.len() != right.arguments.len() {
     return false
   }
-  mut trial := solver
   if !types.unify(
-    solver: mut trial,
+    mut solver,
     world,
     core,
     left: substitute(declared: left.target, arguments: left_arguments),
@@ -2437,7 +2462,7 @@ fn instances_meet(
   for argument in left.arguments {
     other := right.arguments.get(place) or argument
     if !types.unify(
-      solver: mut trial,
+      mut solver,
       world,
       core,
       left: substitute(declared: argument, arguments: left_arguments),
@@ -2448,7 +2473,7 @@ fn instances_meet(
     place += 1
   }
   conditions_meet(
-    solver: trial,
+    solver,
     world,
     core,
     left,
@@ -2631,14 +2656,16 @@ fn targets_unify(world: World, core: CoreKeys, left, right: ImplInfo) -> Bool {
   right_instances := member_instances(mut solver, implementation: right)
   for left_arguments in left_instances {
     for right_arguments in right_instances {
-      mut trial := solver
-      if types.unify(
-        solver: mut trial,
+      at := types.mark(mut solver)
+      unifying := types.unify(
+        mut solver,
         world,
         core,
         left: substitute(declared: left.target, arguments: left_arguments),
         right: substitute(declared: right.target, arguments: right_arguments),
-      ) {
+      )
+      types.undo(mut solver, to: at)
+      if unifying {
         return true
       }
     }
