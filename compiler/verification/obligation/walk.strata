@@ -1461,7 +1461,7 @@ fn named_refinement_claims(
 
 /// Whether a type parameter stands for a value the logic reads: of a machine integer type, or an option of one (`n: usize`, `size: usize?`).
 fn reads_value(walk: Walk, type_parameter: TypeParameter) -> Bool {
-  declared := type_parameter.type_
+  declared := unrefined(type_parameter.type_)
   machine_integer(index: walk.logic.index, type_: declared) is Some
     || type_arguments(declared).len() == 1
       && head_key(declared) is Some
@@ -1619,6 +1619,12 @@ fn mentions_binder(type_: Expression, binder: Int) -> Bool {
   }
 }
 
+/// The first node of a type parameter's type, from the parameter's binder: its type is its first part.
+fn type_parameter_type_start(binder: Int, type_parameter: TypeParameter) -> usize? {
+  first := binder + 1 - size(TypeParameterNode(type_parameter)).to_int()
+  binder_node(first)
+}
+
 /// Gives a callee's value type parameters (`n` of `[n]T`) the values the call's types give them, read in the caller's frame: from each parameter's type against its argument's, and the result's against the call's.
 fn bind_type_parameters(
   mut walk: Walk,
@@ -1627,6 +1633,7 @@ fn bind_type_parameters(
   signature: Signature,
   arguments: []Argument,
   expression: Expression,
+  node: usize?,
 ) {
   read := type_parameter_binders(placed).filter(entry -> reads_value(walk, type_parameter: entry.1))
   if read.len() == 0 {
@@ -1668,7 +1675,18 @@ fn bind_type_parameters(
         type_parameter,
         argument: actual,
       ) {
-        Some(term) => mut callee.env.insert(key: binder, value: term),
+        Some(term) => {
+          mut callee.env.insert(key: binder, value: term)
+          oblige_type(
+            mut walk,
+            frame,
+            reader: callee,
+            type_:  type_parameter.type_,
+            start:  type_parameter_type_start(binder, type_parameter),
+            value:  term,
+            node,
+          )
+        },
         None => (),
       },
       None => (),
@@ -1720,7 +1738,7 @@ fn declared_field_type(walk: Walk, whole: Expression?, named, field: Id) -> Expr
   }
 }
 
-/// States what a type says of a value as obligations at a node. A value `passed` to a parameter is not obliged to the refinement of a type its own definition makes (`refines_own_record`): it holds it where it was made.
+/// States what a type says of a value as obligations at a node. A value `passed` on (to a parameter, a binding or a field) and not being made is not obliged to the refinement of a type its own definition makes (`refines_own_record`): it holds it where it was made.
 fn oblige_type(
   mut walk: Walk,
   frame, reader: Frame,
@@ -3032,7 +3050,16 @@ fn eval_call(
     }
     place += 1
   }
-  bind_type_parameters(mut walk, mut frame, mut callee, placed, signature, arguments, expression)
+  bind_type_parameters(
+    mut walk,
+    mut frame,
+    mut callee,
+    placed,
+    signature,
+    arguments,
+    expression,
+    node,
+  )
   callee.before = callee.env
   place = 0
   for parameter in signature.parameters {
@@ -5362,6 +5389,7 @@ fn run(mut walk: Walk, mut frame: Frame, statement: Statement, start: usize?) {
       match pattern.type_ {
         Some(declared) => if pattern.form is (Binding { .. }) {
           if value.type_ != Some(declared) {
+            held := !walk.being_made.contains(term)
             oblige_type(
               mut walk,
               frame:  given,
@@ -5370,6 +5398,7 @@ fn run(mut walk: Walk, mut frame: Frame, statement: Statement, start: usize?) {
               start:  None,
               value:  term,
               node,
+              passed: held,
             )
           }
           take_type_facts(mut walk, mut frame, type_: declared, start: None, value: term)
@@ -5386,15 +5415,19 @@ fn run(mut walk: Walk, mut frame: Frame, statement: Statement, start: usize?) {
       )
       match place.form {
         FieldAccess { .. } => match place.type_ {
-          Some(declared) => oblige_type(
-            mut walk,
-            frame,
-            reader: frame,
-            type_:  declared,
-            start:  None,
-            value:  term,
-            node,
-          ),
+          Some(declared) => {
+            held := !walk.being_made.contains(term)
+            oblige_type(
+              mut walk,
+              frame,
+              reader: frame,
+              type_:  declared,
+              start:  None,
+              value:  term,
+              node,
+              passed: held,
+            )
+          },
           None => (),
         },
         _ => (),
@@ -6725,7 +6758,13 @@ pub fn walk_function(mut walk: Walk, placed: Placed) {
       sort := sort_of(logic: mut walk.logic, type_: type_parameter.type_)
       value := fresh(mut walk, frame, node: binder_node(binder), role: "parameter", sort)
       mut frame.env.insert(key: binder, value)
-      take_type_facts(mut walk, mut frame, type_: type_parameter.type_, start: None, value)
+      take_type_facts(
+        mut walk,
+        mut frame,
+        type_: type_parameter.type_,
+        start: type_parameter_type_start(binder, type_parameter),
+        value,
+      )
     }
   }
   frame.before = frame.env

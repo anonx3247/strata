@@ -1321,7 +1321,9 @@ fn fixed_of[T, n: usize](
 }
 
 /// An array of `n` elements, each `element`, `n` and `T` from the type expected: where that type is written already (a field, a parameter, an annotated binding), `[n]T.filled` without writing it again. The backend gives its own code where the array's elements are held in place.
-pub fn filled_array[T, n: usize](element: T) -> ([n]T) where length_of(it) == word_of(n) {
+pub fn filled_array[T, n: (usize where it.to_int() < MEMORY_BOUND.to_int())](
+  element: T,
+) -> ([n]T) where length_of(it) == word_of(n) {
   made: [n]T = blank_array(count: word_of(n))
   mut at: s64 = 0
   while at < word_of(n)
@@ -1333,11 +1335,14 @@ pub fn filled_array[T, n: usize](element: T) -> ([n]T) where length_of(it) == wo
   made
 }
 
-impl[T, n: usize] [n]T {
+impl[T, n: (usize where it.to_int() < MEMORY_BOUND.to_int())] [n]T {
   /// An array of `n` elements, each `element` (`filled_elements`), `n` from the type: `[4]s64.filled(element: 0)`.
   pub fn filled(element: T) -> ([n]T) where it.len() == n {
     filled_array(element)
   }
+}
+
+impl[T, n: usize] [n]T {
   /// The element at an index inside the array.
   pub fn element(self, _index: usize where it < n) -> T {
     fixed_load(array: self, index: word_of(_index))
