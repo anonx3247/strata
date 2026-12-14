@@ -390,13 +390,16 @@ fn grown[T](list: []T, count: s64, room: s64 where it >= 0 && it <= 922337203685
   owned_of(buffer)
 }
 
-/// Puts the place `index` of a key in a table of places, at the first free slot from the key's hash. The table's first word is its room, its second how many slots are filled; a slot holds 0 or a place plus 1.
+/// Puts the place `index` of a key in a table of places, at the first free slot from the key's hash, looking at most at every slot once. The table's first word is its room, its second how many slots are filled; a slot holds 0 or a place plus 1.
 fn fill_slot(slots: Buffer[s64] where word_of(it) != 0, hash, index: s64) {
   table := word_of(slots)
   room := runtime_load(address: table, offset: 0)
   mut at := hash % room
-  while runtime_load(address: table, offset: at + HEADER_WORDS) != 0 {
+  mut tried: s64 = 0
+  while tried < room && runtime_load(address: table, offset: at + HEADER_WORDS) != 0
+    decreases room - tried {
     at = (at + 1) % room
+    tried += 1
   }
   _ := runtime_store(address: table, offset: at + HEADER_WORDS, value: index + 1)
   _ := runtime_store(address: table, offset: 1, value: runtime_load(address: table, offset: 1) + 1)
@@ -408,8 +411,9 @@ fn table_of[T](keys: []T, room: s64 where it >= 0 && it <= 9223372036854775805) 
   _ := runtime_store(address: made, offset: 0, value: room)
   _ := runtime_store_zeros(address: made, offset: 1, count: room + 1)
   table: Buffer[s64] = owned_of(made)
+  count := count_of(keys)
   mut at: s64 = 0
-  while at < count_of(keys)
+  while at < count
     invariant at >= 0 {
     key := item_load(buffer: items_of(keys), index: at)
     fill_slot(slots: table, hash: hash_of(key), index: at)
@@ -427,12 +431,15 @@ fn place_of[T](keys: []T, slots: Buffer[s64], key: T) -> s64 {
   room := runtime_load(address: table, offset: 0)
   mut at := hash_of(key) % room
   mut held := runtime_load(address: table, offset: at + HEADER_WORDS)
-  while held != 0 {
+  mut tried: s64 = 0
+  while tried < room && held != 0
+    decreases room - tried {
     if held <= count_of(keys) && same_value(left: keys.item(value_of(held - 1)), right: key) {
       return held - 1
     }
     at = (at + 1) % room
     held = runtime_load(address: table, offset: at + HEADER_WORDS)
+    tried += 1
   }
   -1
 }
@@ -587,8 +594,9 @@ impl[T] []T {
       _ := runtime_fail(1)
     }
     mut made: []T = empty_list()
+    count := count_of(self)
     mut at: s64 = 0
-    while at < count_of(self)
+    while at < count
       invariant at >= 0 {
       if at == index_ {
         mut made.push(item)
@@ -596,7 +604,7 @@ impl[T] []T {
       mut made.push(item_load(buffer: items_of(self), index: at))
       at += 1
     }
-    if index_ == count_of(self) {
+    if index_ == count {
       mut made.push(item)
     }
     self = made
@@ -608,8 +616,9 @@ impl[T] []T {
       _ := runtime_fail(1)
     }
     mut made: []T = empty_list()
+    count := count_of(self)
     mut at: s64 = 0
-    while at < count_of(self)
+    while at < count
       invariant at >= 0 {
       if at != index_ {
         mut made.push(item_load(buffer: items_of(self), index: at))

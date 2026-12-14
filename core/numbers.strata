@@ -1138,7 +1138,9 @@ law euclidean(a: Int, b: Int where it != 0)
 pub fn gcd(_a, _b: Int) -> Natural {
   mut left := _a.abs()
   mut right := _b.abs()
-  while right != 0 {
+  while right != 0
+    invariant left >= 0 && right >= 0
+    decreases right {
     rest := left % right
     left = right
     right = rest
@@ -1185,11 +1187,15 @@ impl Display for Real {
     mut twos := 0
     mut fives := 0
     mut rest := self.denominator
-    while rest % 2 == 0 {
+    while rest % 2 == 0
+      invariant rest > 0
+      decreases rest {
       rest /= 2
       twos += 1
     }
-    while rest % 5 == 0 {
+    while rest % 5 == 0
+      invariant rest > 0
+      decreases rest {
       rest /= 5
       fives += 1
     }
@@ -1208,8 +1214,10 @@ impl Display for Real {
       return f"{sign}{shifted}.0"
     }
     mut fraction := f"{shifted % unit}"
-    while fraction.byte_len().to_int() < places {
+    mut missing := places - fraction.byte_len().to_int()
+    while missing > 0 {
       fraction = "0" + fraction
+      missing -= 1
     }
     f"{sign}{shifted / unit}.{fraction}"
   }
@@ -1473,10 +1481,12 @@ fn float_text[T: Float](_value: T) -> String {
     return f"{shortest}"
   }
   mut power := 0
-  while size >= tenth_power(power + 1) {
+  while power < 400 && size >= tenth_power(power + 1)
+    decreases 400 - power {
     power += 1
   }
-  while size < tenth_power(power) {
+  while power > -400 && size < tenth_power(power)
+    decreases power + 400 {
     power -= 1
   }
   mantissa := f"{shortest * tenth_power(-power)}"
@@ -1591,7 +1601,9 @@ fn scaled_double(_mantissa, _exponent: Int) -> s64 {
   }
   mut size := _mantissa.abs()
   mut exponent := _exponent
-  while size < 2 ** 52 {
+  while size < 2 ** 52
+    invariant size > 0
+    decreases 2 ** 52 - size {
     size *= 2
     exponent -= 1
   }
@@ -3136,7 +3148,11 @@ pub fn int_decimal_groups(_value: Int) -> SignedLimbs {
   form := int_limbs(_value)
   mut left := form.limbs
   mut groups: []u64 = []
-  while left.len() > 0 {
+  passes := form.limbs.len().to_int() * 3 + 1
+  mut passed := 0
+  while passed < passes && left.len() > 0
+    decreases passes - passed {
+    passed += 1
     (quotient, rest) := divide_by_half_limb(left, divisor: 1000000000)
     mut groups.push(rest)
     left = quotient

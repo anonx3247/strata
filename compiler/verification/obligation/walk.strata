@@ -185,7 +185,7 @@ pub type Walk = {
   /// The code hash and the stamp of the definition walked last.
   pub code: String,
   pub stamp: String,
-  pub ends_plainly: Dict[String, Bool],
+  pub non_recursive: Dict[String, Bool],
   /// The list each loop item of the definition being walked was taken from: the item is a part of the list.
   pub items: Dict[Int, Int],
   /// Whether a function is in a group of mutually recursive functions, by key text.
@@ -312,7 +312,7 @@ pub fn start_walk(packages: []Package, hashing: Bool) -> Walk {
     depends: Dict {},
     code: no_hash(),
     stamp: no_hash(),
-    ends_plainly: Dict {},
+    non_recursive: Dict {},
     items: Dict {},
     in_group: Dict {},
     same_size_callees: Dict {},
@@ -601,7 +601,10 @@ fn layout_of(_placed: Placed) -> Layout {
   mut contracts: []usize = []
   for clause in signature.contracts {
     mut contracts.push(next)
-    next += size(ClauseNode(clause))
+    next += match (_placed.function.form, clause.form) {
+      (Law { .. }, Requires { condition }) => size(ExpressionNode(condition)),
+      _ => size(ClauseNode(clause)),
+    }
   }
   mut body: usize? = None
   match _placed.function.form {
@@ -1865,33 +1868,29 @@ fn leads_to(mut walk: Walk, from, to: String) -> Bool {
   false
 }
 
-/// Whether a function ends with no proof needed: its body has no loop, and it calls only functions that end so, never one that is being asked about (itself, or one that calls back). The first rung of termination (SPEC.md 8.3): a body is read in a proof only once this, or a proof, says it ends.
-fn ends_plainly(mut walk: Walk, key: String, mut asking: []String) -> Bool {
-  match walk.ends_plainly.get(key) {
+/// Whether a proof may read a function's body: it is non-recursive (SPEC.md 8.3), so its body has no `while` loop and no call leads back to it. A call in the body is known by its callee's contract, or by its callee's body under this same rule, so the function ends wherever its callees do.
+fn non_recursive(mut walk: Walk, key: String) -> Bool {
+  match walk.non_recursive.get(key) {
     Some(known) => return known,
     None => (),
-  }
-  if asking.contains(key) {
-    return false
   }
   placed := walk.places.get(key) or { return true }
   body := match signature_of(placed.function) {
     Some(signature) => signature.body or { return true },
     None => return true,
   }
-  mut asking.push(key)
-  mut ends := !loops_or_calls(node: ExpressionNode(body), key, table: walk.logic.index.table)
-  if ends {
+  mut readable := !loops_or_calls(node: ExpressionNode(body), key, table: walk.logic.index.table)
+  if readable {
     mut callees: []String = []
     called(node: ExpressionNode(body), found: mut callees, table: walk.logic.index.table)
     for callee in callees {
-      if ends && !ends_plainly(mut walk, key: callee, mut asking) {
-        ends = false
+      if readable && leads_to(mut walk, from: callee, to: key) {
+        readable = false
       }
     }
   }
-  mut walk.ends_plainly.insert(key, value: ends)
-  ends
+  mut walk.non_recursive.insert(key, value: readable)
+  readable
 }
 
 /// What core's primitive of a name is in the logic, for integer operands: the operator, and whether a zero divisor must be ruled out. A name with no type (`Ord..gt`) is of an impl over `FixedWidth`.
@@ -2507,13 +2506,12 @@ fn eval_call(
       None => (),
     }
   }
-  mut asking: []String = []
   mut changed_inside: Dict[usize, Int] = Dict {}
   match signature.body {
     Some(body) => if !is_primitive(body)
       && frame.depth < 2
       && layout.body is Some
-      && ends_plainly(mut walk, key: name, mut asking) {
+      && non_recursive(mut walk, key: name) {
       code := if walk.hashing {
         hashes_of(mut walk, module: placed.module, top: placed.top).1
       } else {
