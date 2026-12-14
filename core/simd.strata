@@ -10,7 +10,9 @@ pub type Vector[S: MachineScalar, lanes: usize?] = ?primitive
 pub type Mask[S: MachineScalar, lanes: usize?] = ?primitive
 
 /// The lane count of a vector's type: with `lanes` left out, the target's width for `S`, 128 bits over `S`'s width.
-pub fn width[S: MachineScalar, lanes: usize?](_vector: Vector[S, lanes]) -> usize {
+pub fn width[S: MachineScalar, lanes: usize?](
+  _vector: Vector[S, lanes],
+) -> usize where 0 < it < 256 {
   ?primitive
 }
 
@@ -459,7 +461,7 @@ impl[S: MachineScalar, lanes: usize?] BitOr for Mask[S, lanes] {
   }
 }
 
-/// Consecutive indices `start` to `start + count`, at most a vector's width: `xs[c]` reads the lanes of those (SPEC.md 12.13). Held as one word, `start * 256 + count`, so that a chunk is never a block.
+/// Consecutive indices `start` to `start + count`, at most a vector's width: `xs[c]` reads the lanes of those (SPEC.md 12.13). Held as one word, `start * 256 + count`, below 2^63, so that a chunk is never a block.
 pub type Chunk = ?primitive
 
 impl Chunk {
@@ -478,22 +480,28 @@ impl Chunk {
 }
 
 /// The chunk of `count` indices from `start`.
-pub fn chunk(start: usize where it < 72057594037927936, count: usize where it < 256) -> Chunk {
+pub fn chunk(start: usize where it < 36028797018963968, count: usize where it < 256) -> Chunk {
   value_of(word_of(start * 256 + count))
 }
 
 /// A chunk's indices lie `offset` further, its lanes on kept: another row of a flat matrix.
 impl Add[usize] for Chunk {
-  fn add(self, other: usize) -> Chunk {
+  fn add(self, other: usize) -> Chunk
+    requires self.start() + other < 36028797018963968 {
     value_of(word_of(self) + word_of(other) * 256)
   }
 }
 
 /// The chunks that cover `0..length`, each `step` indices but perhaps the last, `step` the width of `S`.
-pub type Chunks[S: MachineScalar] = { next: usize, length: usize, step: usize }
+pub type Chunks[S: MachineScalar] = { next: usize, pub length: usize, step: usize } where it.length
+  < 36028797018963968
+  && 0 < it.step
+  && it.step < 256
 
 impl[S: MachineScalar] Iterator[Chunk] for Chunks[S] {
-  fn next(mut self) -> Chunk? {
+  /// Lemma `chunks_inside`, which verify takes for every chunk a `for` gets from `Chunks` (SPEC.md 12.13): a chunk given ends at most at `length`.
+  fn next(mut self) -> Chunk?
+    ensures it is Some(c) ==> c.start() + c.count() <= self.length {
     if self.next >= self.length {
       return None
     }
@@ -523,12 +531,14 @@ impl[S: MachineScalar] Finite for Chunks[S] {
 impl[S: MachineScalar] FiniteIterator[Chunk] for Chunks[S]
 
 /// The chunks of `S`'s width that cover `0..length`: every one full but perhaps the last, whose lanes past `length` are off. `S` comes from the type expected: `(simd.chunks(n): Chunks[f32])`.
-pub fn chunks[S: MachineScalar](length: usize) -> Chunks[S] {
+pub fn chunks[S: MachineScalar](length: usize where it < 36028797018963968) -> Chunks[S]
+  ensures it.length == length {
   sample: Vector[S] = splat(value_of(0))
   Chunks { next: 0, length, step: width(sample) }
 }
 
 /// The chunks that cover an array's indices (`chunks`, `S` the array's).
-pub fn chunks_of[S: MachineScalar](array: [..]S) -> Chunks[S] {
+pub fn chunks_of[S: MachineScalar](array: [..]S) -> Chunks[S]
+  ensures it.length == array.len() {
   chunks(length: array.len())
 }

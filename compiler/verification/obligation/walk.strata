@@ -93,6 +93,7 @@ use stored.index.{
   build_index,
   head_key,
   name_of,
+  core_key,
 }
 use stored.types.{unrefined, type_arguments, substituted}
 use stored.layout.type_definition_parameters
@@ -1328,7 +1329,9 @@ fn type_claims(
         Some(kind) => {
           mut claims.push(range_claim(mut walk, kind, value))
         },
-        None => {
+        None => if Some(key) == core_key(index: walk.logic.index, name: "core:simd.Chunk") {
+          mut claims.push(range_claim(mut walk, kind: IntegerKind { width: 63, signed: 0 }, value))
+        } else {
           for claim in named_refinement_claims(mut walk, mut frame, key, value) {
             mut claims.push(claim)
           }
@@ -2459,6 +2462,9 @@ fn eval_call(
           },
           _ => (),
         }
+        if is_chunk(walk, expression: arguments[0].value) || is_chunk(walk, expression) {
+          return values[0]
+        }
         if primitive == "word_of" && stands_for_one_value(walk, term: values[0]) {
           read := f"{values[0]} word"
           match walk.read_once.get(read) {
@@ -3022,6 +3028,17 @@ fn applied(mut walk: Walk, callee: String, arguments: []Int, result: Sort) -> In
 }
 
 /// The machine integer type of an expression, when it has one. A word holds a value of a signed type, or of an unsigned one under 64 bits, as itself: `word_of` from such a type to `s64`, and `value_of` to `s64`, are the value.
+/// Whether an expression is a `simd.Chunk`, whose word the logic holds as an integer (SPEC.md 12.13): `word_of` and `value_of` between it and an integer are that integer.
+fn is_chunk(walk: Walk, expression: Expression) -> Bool {
+  match expression.type_ {
+    Some(type_) => match unrefined(type_).form {
+      Global { key } => Some(key) == core_key(index: walk.logic.index, name: "core:simd.Chunk"),
+      _ => false,
+    },
+    None => false,
+  }
+}
+
 fn machine_integer_of(walk: Walk, expression: Expression) -> IntegerKind? {
   machine_integer(index: walk.logic.index, type_: unrefined(expression.type_?))
 }
@@ -5194,13 +5211,22 @@ fn run_loop(
     }
   }
   match statement {
-    For { pattern, .. } => {
+    For { pattern, iterable, .. } => {
       sort := match pattern.type_ {
         Some(declared) => sort_of(logic: mut walk.logic, type_: declared),
         None => BooleanSort,
       }
       item := fresh(mut walk, frame, node, role: "item", sort)
-      take_item_facts(mut walk, mut frame, iterated, item, node)
+      of_chunks := match iterable.type_ {
+        Some(declared) => head_key(unrefined(declared))
+          == core_key(index: walk.logic.index, name: "core:simd.Chunks"),
+        None => false,
+      }
+      if of_chunks {
+        take_chunk_facts(mut walk, mut frame, iterated, chunk: item, node)
+      } else {
+        take_item_facts(mut walk, mut frame, iterated, item, node)
+      }
       match pattern.type_ {
         Some(declared) => take_type_facts(
           mut walk,
@@ -5471,6 +5497,57 @@ fn take_item_facts(mut walk: Walk, mut frame: Frame, iterated, item: Int, node: 
       take_fact(mut walk, mut frame, origin, stamp: code, term: high)
     },
     _ => (),
+  }
+}
+
+/// The facts of a chunk a `for` over `simd.Chunks` gives (SPEC.md 12.13): its word is `start * 256 + count` with `count` below 256, and `start + count` is at most the iterator's `length`, `Chunks`'s second field. Lemma (core.simd `chunks_inside`): `Chunks.next` gives only such chunks.
+fn take_chunk_facts(mut walk: Walk, mut frame: Frame, iterated, chunk: Int, node: usize?) {
+  origin := origin_at(frame, node)
+  code := frame.code
+  if iterated < 0 || sort_at(walk, term: chunk) != IntegerSort {
+    return
+  }
+  datatype := match sort_at(walk, term: iterated) {
+    DatatypeSort { name } => name,
+    _ => return,
+  }
+  declaration := datatype_named(terms: walk.logic.terms, name: datatype) or return
+  whole := declaration.constructors.first() or return
+  length_field := whole.fields.get(1) or return
+  length := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.FieldOf { datatype, constructor: whole.name, field: length_field.name },
+    arguments: [iterated],
+  ) except return
+  start := fresh(mut walk, frame, node, role: "chunk start", sort: IntegerSort)
+  count := fresh(mut walk, frame, node, role: "chunk count", sort: IntegerSort)
+  zero := integer(terms: mut walk.logic.terms, value: 0)
+  word_base := integer(terms: mut walk.logic.terms, value: 256)
+  shifted := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.Multiply,
+    arguments: [start, word_base],
+  ) except return
+  word := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.Add,
+    arguments: [shifted, count],
+  ) except return
+  end := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.Add,
+    arguments: [start, count],
+  ) except return
+  claims: [](Operator, Int, Int) = [
+    (smt_terms.Equal, chunk, word),
+    (smt_terms.LessEqual, zero, start),
+    (smt_terms.LessEqual, zero, count),
+    (smt_terms.Less, count, word_base),
+    (smt_terms.LessEqual, end, length),
+  ]
+  for (operator, left, right) in claims {
+    term := apply(terms: mut walk.logic.terms, operator, arguments: [left, right]) except walk.yes
+    take_fact(mut walk, mut frame, origin, stamp: code, term)
   }
 }
 
