@@ -1460,7 +1460,7 @@ http = { git = "https://example.org/http.git", tag = "v1.2.0" }
 - A package's root folder may have a `module.strata` too: it is the module named by the package's name alone, what `use money` reaches.
 - `[foreign]` names foreign libraries, which are dependencies too: a C library, a Rust crate, a Python module or a TypeScript package (section 11.2).
 - `core` and `std` are packages every package has without declaring them.
-- **`strata.toml`'s sections:** `[package]` (`name`, `code_generation = "O1"`, section 14.5, and `core = "PATH"` and `std = "PATH"`, the folders of core and std the package is read against, relative to its folder: the compiler's own package sets `core = "../core"`; `--core` and `--std` on the command line come before them, and they come before `$STRATA_CORE`, `$STRATA_STD` and a release's own), `[dependencies]` (section 5.1), `[foreign]` (section 11.2; each library's C bindings in `c_bindings/NAME.strata`), `[native]` (C sources and `link` libraries, section 11.1), `[run]` (`task_stack`, section 9.10). No other section is read.
+- **`strata.toml`'s sections:** `[package]` (`name`, `code_generation = "O1"`, section 14.5, `checks = "unproven" | "none"`, section 7.6, and `core = "PATH"` and `std = "PATH"`, the folders of core and std the package is read against, relative to its folder: the compiler's own package sets `core = "../core"`; `--core` and `--std` on the command line come before them, and they come before `$STRATA_CORE`, `$STRATA_STD` and a release's own), `[dependencies]` (section 5.1), `[foreign]` (section 11.2; each library's C bindings in `c_bindings/NAME.strata`), `[native]` (C sources and `link` libraries, section 11.1), `[run]` (`task_stack`, section 9.10). No other section is read.
 - A program starts at `fn main` in the module `main` (`main.strata`) of its package.
 
 ### 5.2 Imports
@@ -1936,6 +1936,17 @@ Every condition the program states or the language implies (section 8 lists them
 
 `assumed` contracts are never checked: they are trusted, and `verify` tests them (section 8).
 
+**Builds with no checks** (user, 2026-12-14). `checks = "none"` in `[package]` of the program's strata.toml, or `build --unchecked` (`run --unchecked`), builds the program, and core and std for it, as if `verify` had proven every obligation (section 8.1). The default, `checks = "unproven"`, keeps the check of each obligation not proven. The rule: a check that exists only because its obligation is unproven is left out, whatever its kind; the program then runs as the proof would have let it, and where the obligation is in fact false:
+
+- an integer operation on a machine integer type wraps (two's complement); `Int` and `Real` hold every value, so nothing changes for them;
+- a division by zero, and the signed division of the least value by −1, have no defined result (LLVM's `sdiv`, `udiv`, `srem`, `urem`);
+- an index out of range reads or writes outside the value: memory safety is lost there, as in C;
+- a `requires` (a call goes to the callee's copy with no checks on entry), `ensures`, refinement or `where` (at a call, a return, a binding, a construction), a type's own invariant, an `assert` and a loop invariant are not noticed, and the code after runs on values that break them; a float that is not finite goes on as a NaN or an infinity;
+- a SIMD lane's obligation and a chunk's (section 12.13) are not checked;
+- `panic(message)`, a `match` or a binding's pattern that meets a value it does not take, and a `select` or `race` with no outcome are unreachable in the LLVM sense: reaching one has no defined behaviour.
+
+What stays is what is no proof obligation: reference counts and the copies sharing makes, allocation and memory running out, a task's stack overflowing, a deadlock, I/O results (failures are values), a mock's method that was called, and a fixed arena's size (its obligation is not built yet, section 10). A build with no checks has no certificate (section 8.8): `--certify` refuses it.
+
 ### 7.7 Compile time and debugging
 
 - Code evaluated while compiling runs with this section's meaning. It has no capability, so it can't reach the outside world, and it must end: a type function is proven to terminate (section 6.7), and other compile-time code that runs too long is an error where it is written.
@@ -1964,9 +1975,9 @@ law values_never_change(run: Run, x: Binding, at: Time, later: Time)
 law floats_stay_finite(run: Run, op: Operation where is_float(it))
   holds is_finite(result(run, op)) || panics_at(run, op)
 
-// a check is left out of the compiled code only when it is proven
-law checks_removed_only_when_proven(d: Definition, check: NodeIndex)
-  requires !compiled_check(d, check)
+// a check is left out of the compiled code only when it is proven, or the build leaves out every check
+law checks_removed_only_when_proven(build: Build, d: Definition, check: NodeIndex)
+  requires !compiled_check(build, d, check) && build.checks == Unproven
   holds proven(d, check)
 
 // a mut argument holds what the callee left in it
@@ -2000,6 +2011,8 @@ What `verify` proves, how, and what a verdict means. Every condition a program s
 - **A law or an `assert` rests on its walk.** The walk takes each obligation it passes as a fact, so a law or an `assert` is proven only when every other obligation of its own definition is proven (vacuity checks and termination aside, which the verdicts above read). Otherwise it takes the verdict of the first one that is not: refuted when that one is refuted, else unknown, naming it. A law the kernel proves stays proven: the kernel reads the definitions, not the walk's facts (section 8.5).
 - **Correctness is total.** A function's `ensures` proven means: it holds, and the function ends. A function whose termination isn't proven gets the verdict "proven if it ends", which `--require proven` doesn't accept.
 - **Outside the logic** (`verify` makes no obligation): a capability's own effects, a non-`pure` extern's `ensures` (callers' proofs trust them, and each call checks them after it returns, section 11.1), and the conditions the checker decides at edit (types, exhaustiveness, the duty to close).
+
+- **Verdicts and compiled checks.** A build compiles the check of each obligation not proven and leaves out the others (section 7.6). With `checks = "none"` (or `--unchecked`) it compiles none: verdicts still say what is proven, but an unproven obligation is then trusted as `assumed` is, unchecked.
 
 `assumed` is written only in capability code, where a contract states what the outside world does. An `assumed` contract is trusted and never checked; `verify --assumed` lists every one.
 
