@@ -216,7 +216,8 @@ pub fn apply(function: Term, arguments: []Term) -> Term {
 }
 
 /// The head of a chain of applications, and its arguments in order.
-pub fn spine(_term: Term) -> (Term, []Term) {
+pub fn spine(_term: Term) -> (Term, []Term)
+  ensures apply(function: it.0, arguments: it.1) == _term {
   mut current := _term
   mut reversed: []Term = []
   mut going := true
@@ -339,7 +340,8 @@ fn lift_changed(term: Term, amount, cutoff: usize) -> Term? {
 }
 
 /// `term` with every variable at or above `cutoff` raised by `amount`.
-pub fn lift(term: Term, amount, cutoff: usize) -> Term {
+pub fn lift(term: Term, amount, cutoff: usize) -> Term
+  ensures amount == 0 ==> it == term {
   if amount == 0 {
     term
   } else {
