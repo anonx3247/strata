@@ -4978,15 +4978,10 @@ fn equal_values(
   }
 }
 
-/// The definition a named refinement is, when a type names one: `Natural`, a record declared with a `where`.
+/// The definition a named refinement is, when a type names one: `Natural`, a record declared with a `where`. An array's refinement (its length is its `n`) is an obligation of its makers, `filled_array` and `fixed_of`, which `verify` proves: no array has a check of its own.
 fn refinement_home(l: Lowering, declared: Expression) -> Home? {
   key := head_key(declared)?
-  if in_core_module(index: l.index, key, module: "collections")
-    && inline_array_length(
-      l,
-      type_: without_names(index: l.index, type_: concrete(l, type_: declared)),
-    )
-      > 0 {
+  if is_core(l, type_: declared, name: "core:collections.Array") {
     return None
   }
   match entry_of(index: l.index, key)? {

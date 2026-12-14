@@ -234,6 +234,10 @@ pub type Walk = {
   pub ref_writers: Set[String],
   /// How many writes that may reach a `Ref` the walk has passed: a snapshot is the same between two of them (SPEC.md 10.6).
   pub ref_epoch: Int,
+  /// The types whose own refinement is being read, by key text: a type's refinement that reads a value of the type (`Array`'s `length_of(it)`) takes no claim of that type again.
+  pub refining: []String,
+  /// The results of calls whose result's type parameter no parameter's type writes (`value_of`, `owned_of`), in the definition being walked: values being made, which hold no refinement of their type yet.
+  pub being_made: Set[Int],
 }
 
 /// What lane `k` of a vector is, from lane `k` of the vectors and masks it is made of (SPEC.md 12.13): the lane law of the `simd` operation that made it.
@@ -375,6 +379,8 @@ pub fn start_walk(packages: []Package, hashing: Bool) -> Walk {
     no,
     ref_writers: writers,
     ref_epoch: 0,
+    refining: [],
+    being_made: Set {},
   }
 }
 
@@ -1351,7 +1357,13 @@ fn type_claims(
       },
       None => match head_key(type_) {
         Some(key) => {
-          for claim in named_refinement_claims(mut walk, mut frame, key, value) {
+          for claim in named_refinement_claims(
+            mut walk,
+            mut frame,
+            key,
+            arguments: type_arguments(type_),
+            value,
+          ) {
             mut claims.push(claim)
           }
         },
@@ -1366,7 +1378,7 @@ fn type_claims(
         None => if Some(key) == core_key(index: walk.logic.index, name: "core:simd.Chunk") {
           mut claims.push(range_claim(mut walk, kind: IntegerKind { width: 63, signed: 0 }, value))
         } else {
-          for claim in named_refinement_claims(mut walk, mut frame, key, value) {
+          for claim in named_refinement_claims(mut walk, mut frame, key, arguments: [], value) {
             mut claims.push(claim)
           }
         },
@@ -1382,6 +1394,7 @@ fn named_refinement_claims(
   mut walk: Walk,
   mut frame: Frame,
   key: Id,
+  arguments: []Expression,
   value: Int,
 ) -> [](Origin, Int, Bool) {
   mut claims: [](Origin, Int, Bool) = []
@@ -1389,11 +1402,14 @@ fn named_refinement_claims(
     Some(definition) => match definition.form {
       TypeDefinition { type_parameters, value: value_, .. } => match value_.form {
         Refinement { .. } => {
+          name := key_text(key, table: walk.logic.index.table)
+          if walk.refining.contains(name) {
+            return claims
+          }
           mut start_: usize = 0
           for type_parameter in type_parameters {
             start_ += size(TypeParameterNode(type_parameter))
           }
-          name := key_text(key, table: walk.logic.index.table)
           stamp := interface_stamp(mut walk, key: name)
           mut inner := frame_for(
             caller: frame,
@@ -1403,13 +1419,26 @@ fn named_refinement_claims(
             stamp,
             at: 0,
           )
-          for claim in type_claims(
-            mut walk,
-            frame: mut inner,
-            type_: value_,
-            start: start_,
-            value,
-          ) {
+          mut place: usize = 0
+          for binder in type_definition_parameters(definition) {
+            match type_parameters.get(place) {
+              Some(type_parameter) => match type_argument_term(
+                mut walk,
+                mut frame,
+                type_parameter,
+                argument: arguments.get(place),
+              ) {
+                Some(term) => mut inner.env.insert(key: binder.to_int(), value: term),
+                None => (),
+              },
+              None => (),
+            }
+            place += 1
+          }
+          mut walk.refining.push(name)
+          found := type_claims(mut walk, frame: mut inner, type_: value_, start: start_, value)
+          walk.refining = walk.refining.filter(refined -> refined != name)
+          for claim in found {
             mut claims.push((
               if claim.2 {
                 claim.0
@@ -1430,9 +1459,230 @@ fn named_refinement_claims(
   claims
 }
 
+/// Whether a type parameter stands for a value the logic reads: of a machine integer type, or an option of one (`n: usize`, `size: usize?`).
+fn reads_value(walk: Walk, type_parameter: TypeParameter) -> Bool {
+  declared := type_parameter.type_
+  machine_integer(index: walk.logic.index, type_: declared) is Some
+    || type_arguments(declared).len() == 1
+      && head_key(declared) is Some
+      && head_key(declared) == head_key_of_option(walk)
+      && machine_integer(index: walk.logic.index, type_: type_arguments(declared)[0]) is Some
+}
+
+/// The key of core's option type, the type `Some` is a member of.
+fn head_key_of_option(walk: Walk) -> Id? {
+  some := walk.logic.keys.some_member?
+  match entry_of(index: walk.logic.index, key: some) {
+    Some(lower_index.MemberEntry { owner, .. }) => owner.id,
+    _ => None,
+  }
+}
+
+/// The term a value type parameter is given by a type argument read in `frame`: the argument's value, made `Some` of it where the parameter is an option, and `None` for an option left out. None when the parameter reads no value (`reads_value`) or the argument gives none.
+fn type_argument_term(
+  mut walk: Walk,
+  mut frame: Frame,
+  type_parameter: TypeParameter,
+  argument: Expression?,
+) -> Int? {
+  if !reads_value(walk, type_parameter) {
+    return None
+  }
+  sort := sort_of(logic: mut walk.logic, type_: type_parameter.type_)
+  given := match argument {
+    Some(expression) => Some(eval(mut walk, mut frame, expression, start: None)),
+    None => None,
+  }
+  datatype := match sort {
+    DatatypeSort { name } => name,
+    _ => return given,
+  }
+  match given {
+    Some(term) => if sort_at(walk, term) == sort {
+      term
+    } else {
+      constructor := constructor_of(walk, datatype, named: walk.logic.keys.some_member?)?
+      match apply(
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.Construct { datatype, constructor },
+        arguments: [term],
+      ) {
+        Ok(made_value) => made_value,
+        Err(_) => None,
+      }
+    },
+    None => {
+      constructor := atom_constructor(walk, datatype, key: walk.logic.keys.none_atom?)?
+      match apply(
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.Construct { datatype, constructor },
+        arguments: [],
+      ) {
+        Ok(made_value) => made_value,
+        Err(_) => None,
+      }
+    },
+  }
+}
+
+/// The binder of each type parameter of a placed function, with the parameter: its impl's, then its own.
+fn type_parameter_binders(placed: Placed) -> [](Int, TypeParameter) {
+  mut found: [](Int, TypeParameter) = []
+  match placed.top.form {
+    Impl { type_parameters, .. } => if placed.start != 0 {
+      mut next: usize = 0
+      for type_parameter in type_parameters {
+        next += size(TypeParameterNode(type_parameter))
+        mut found.push(((next - 1).to_int(), type_parameter))
+      }
+    },
+    _ => (),
+  }
+  match signature_of(placed.function) {
+    Some(signature) => {
+      mut next := placed.start
+      for type_parameter in signature.type_parameters {
+        next += size(TypeParameterNode(type_parameter))
+        mut found.push(((next - 1).to_int(), type_parameter))
+      }
+    },
+    None => (),
+  }
+  found
+}
+
+/// The type a declared type gives each of `binders` where `actual` is the declared type made concrete: each binder written at a place of `declared` where `actual` writes a type or a value, or None where `actual` leaves that argument out (`size` of `[..]T`).
+fn type_bindings(declared, actual: Expression, binders: []Int, mut found: Dict[Int, Expression?]) {
+  match (declared.form, actual.form) {
+    (Local { binder }, _) => if binders.contains(binder.to_int())
+      && found.get(binder.to_int()) is None {
+      mut found.insert(key: binder.to_int(), value: Some(actual))
+    },
+    (Refinement { base, .. }, _) => type_bindings(declared: base, actual, binders, mut found),
+    (_, Refinement { base, .. }) => type_bindings(declared, actual: base, binders, mut found),
+    (TypeApplication { arguments: declared_arguments, .. }, TypeApplication { arguments: actual_arguments, .. }) => {
+      mut place: usize = 0
+      for argument in declared_arguments {
+        match actual_arguments.get(place) {
+          Some(given) => type_bindings(declared: argument, actual: given, binders, mut found),
+          None => match argument.form {
+            Local { binder } => if binders.contains(binder.to_int())
+              && found.get(binder.to_int()) is None {
+              mut found.insert(key: binder.to_int(), value: None)
+            },
+            _ => (),
+          },
+        }
+        place += 1
+      }
+    },
+    (tree.TupleType { elements: declared_elements }, tree.TupleType { elements: actual_elements }) => {
+      mut place: usize = 0
+      for element in declared_elements {
+        match actual_elements.get(place) {
+          Some(given) => type_bindings(declared: element, actual: given, binders, mut found),
+          None => (),
+        }
+        place += 1
+      }
+    },
+    _ => (),
+  }
+}
+
+/// Whether each type parameter of a function is written in its parameters' or its result's types: then the sorts of a call's arguments and result tell its instance, and one function of the logic stands for all calls with those sorts.
+fn sorted_by_interface(placed: Placed, signature: Signature) -> Bool {
+  mut written := [parameter.type_ for parameter in signature.parameters]
+  match signature.result {
+    Some(result) => mut written.push(result),
+    None => (),
+  }
+  type_parameter_binders(placed).all(
+    entry -> written.any(type_ -> mentions_binder(type_, binder: entry.0)),
+  )
+}
+
+/// Whether a type writes the type parameter of a binder.
+fn mentions_binder(type_: Expression, binder: Int) -> Bool {
+  match type_.form {
+    Local { binder: written } => written.to_int() == binder,
+    Refinement { base, .. } => mentions_binder(type_: base, binder),
+    TypeApplication { arguments, .. } => arguments.any(
+      argument -> mentions_binder(type_: argument, binder),
+    ),
+    tree.TupleType { elements } => elements.any(element -> mentions_binder(type_: element, binder)),
+    tree.FunctionType { parameters, result } => parameters.any(
+      parameter -> mentions_binder(type_: parameter.type_, binder),
+    )
+      || mentions_binder(type_: result, binder),
+    _ => false,
+  }
+}
+
+/// Gives a callee's value type parameters (`n` of `[n]T`) the values the call's types give them, read in the caller's frame: from each parameter's type against its argument's, and the result's against the call's.
+fn bind_type_parameters(
+  mut walk: Walk,
+  mut frame, callee: Frame,
+  placed: Placed,
+  signature: Signature,
+  arguments: []Argument,
+  expression: Expression,
+) {
+  read := type_parameter_binders(placed).filter(entry -> reads_value(walk, type_parameter: entry.1))
+  if read.len() == 0 {
+    return
+  }
+  binders := [entry.0 for entry in read]
+  mut found: Dict[Int, Expression?] = Dict {}
+  match (signature.result, expression.type_) {
+    (Some(declared), Some(actual)) => type_bindings(
+      declared: own_type(placed, type_: declared),
+      actual,
+      binders,
+      mut found,
+    ),
+    _ => (),
+  }
+  for parameter in signature.parameters {
+    match parameter.id {
+      Some(id) => match arguments.find(argument -> argument.parameter == id) {
+        Some(argument) => match argument.value.type_ {
+          Some(actual) => type_bindings(
+            declared: own_type(placed, type_: parameter.type_),
+            actual,
+            binders,
+            mut found,
+          ),
+          None => (),
+        },
+        None => (),
+      },
+      None => (),
+    }
+  }
+  for (binder, type_parameter) in read {
+    match found.get(binder) {
+      Some(actual) => match type_argument_term(
+        mut walk,
+        mut frame,
+        type_parameter,
+        argument: actual,
+      ) {
+        Some(term) => mut callee.env.insert(key: binder, value: term),
+        None => (),
+      },
+      None => (),
+    }
+  }
+}
+
 /// Takes what a type says of a value as facts.
 fn take_type_facts(mut walk: Walk, mut frame: Frame, type_: Expression, start: usize?, value: Int) {
+  being_made := walk.being_made.contains(value)
   for claim in type_claims(mut walk, mut frame, type_, start, value) {
+    if being_made && claim.0 is TypeRefinement {
+      continue
+    }
     stamp := frame.stamp
     take_fact(mut walk, mut frame, origin: claim.0, stamp, term: claim.1)
   }
@@ -1470,7 +1720,7 @@ fn declared_field_type(walk: Walk, whole: Expression?, named, field: Id) -> Expr
   }
 }
 
-/// States what a type says of a value as obligations at a node.
+/// States what a type says of a value as obligations at a node. A value `passed` to a parameter is not obliged to the refinement of a type its own definition makes (`refines_own_record`): it holds it where it was made.
 fn oblige_type(
   mut walk: Walk,
   frame, reader: Frame,
@@ -1478,9 +1728,14 @@ fn oblige_type(
   start: usize?,
   value: Int,
   node: usize?,
+  passed: Bool = false,
 ) {
   mut reader_ := reader
+  held_where_made := passed && refines_own_record(walk, type_: unrefined(type_))
   for claim in type_claims(mut walk, frame: mut reader_, type_, start, value) {
+    if held_where_made && claim.0 is TypeRefinement {
+      continue
+    }
     kind: ObligationKind = if claim.2 {
       IntegerInRange
     } else {
@@ -2559,6 +2814,9 @@ fn eval_call(
               key:   term,
               value: f"the result of {primitive}, known by its contract alone",
             )
+            if primitive == "value_of" {
+              mut walk.being_made.insert(term)
+            }
             match expression.type_ {
               Some(declared) => take_type_facts(
                 mut walk,
@@ -2774,6 +3032,7 @@ fn eval_call(
     }
     place += 1
   }
+  bind_type_parameters(mut walk, mut frame, mut callee, placed, signature, arguments, expression)
   callee.before = callee.env
   place = 0
   for parameter in signature.parameters {
@@ -2793,6 +3052,7 @@ fn eval_call(
             start:  layout.parameter_types[place],
             value:  term,
             node,
+            passed: true,
           )
           if !stated_whole {
             oblige_constant(
@@ -2898,7 +3158,7 @@ fn eval_call(
     _ => by_contract || walk.pure_callees.contains(name),
   }
   if pure_callee
-    && signature.type_parameters.len() == 0
+    && sorted_by_interface(placed, signature)
     && signature.parameters.all(
       parameter -> parameter.mode != Mutable && parameter.mode != tree.Capability,
     ) {
@@ -2910,6 +3170,17 @@ fn eval_call(
       },
       None => (),
     }
+  }
+  match signature.result {
+    Some(declared) => match declared.form {
+      Local { binder } => if !signature.parameters.any(
+        parameter -> mentions_binder(type_: parameter.type_, binder: binder.to_int()),
+      ) {
+        mut walk.being_made.insert(result)
+      },
+      _ => (),
+    },
+    None => (),
   }
   mut changed_inside: Dict[usize, Int] = Dict {}
   match signature.body {
@@ -6399,6 +6670,7 @@ pub fn walk_function(mut walk: Walk, placed: Placed) {
   walk.self_calls = []
   walk.stated = []
   walk.gaps = Dict {}
+  walk.being_made = Set {}
   first := 0
   walk.first_of_definition = first
   walk.made_unknowns = 0
@@ -6447,6 +6719,14 @@ pub fn walk_function(mut walk: Walk, placed: Placed) {
       mut frame.env.insert(key: layout.parameters[place], value)
     }
     place += 1
+  }
+  for (binder, type_parameter) in type_parameter_binders(placed) {
+    if reads_value(walk, type_parameter) {
+      sort := sort_of(logic: mut walk.logic, type_: type_parameter.type_)
+      value := fresh(mut walk, frame, node: binder_node(binder), role: "parameter", sort)
+      mut frame.env.insert(key: binder, value)
+      take_type_facts(mut walk, mut frame, type_: type_parameter.type_, start: None, value)
+    }
   }
   frame.before = frame.env
   place = 0

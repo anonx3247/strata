@@ -74,7 +74,10 @@ fn changeable[T](_list: []T) -> Bool {
 }
 
 /// An array (SPEC.md 12.6): `[..]T` (`size` left out) has a length known while running, `[n]T` (`size` is `Some(n)`) exactly `n` elements: its makers `filled_array` and `fixed_of` ensure a block's length is `n`. One block in `Buffer`'s layout: the count of elements written, the length, then the elements packed at their own size (`packed_size`); the word 0 is the array of no elements. A part `a[i..j]` is a copy in a block of its own. Made and read through the runtime, never as a record.
-pub type Array[T, size: usize?] = { first: T }
+pub type Array[T, size: usize?] = { first: T } where match size {
+  Some(n) => length_of(it) == word_of(n),
+  None => true,
+}
 
 /// An array's block as its elements, lent: what `packed_load` and `packed_store` read and write.
 fn elements_of[T, size: usize?](_array: [size]T) -> Buffer[T] {
@@ -204,7 +207,13 @@ pub fn packed_store[T](buffer: Buffer[T], index: s64, value: T) {
 }
 
 /// An array of `count` elements in a block of its own, not written: each to be stored before it is read.
-fn blank_array[T, size: usize?](count: s64 where 0 <= it < MEMORY_BOUND) -> [size]T
+fn blank_array[T, size: usize?](
+  count: s64 where 0 <= it < MEMORY_BOUND
+    && match size {
+      Some(n) => it == word_of(n),
+      None => true,
+    },
+) -> [size]T
   ensures length_of(it) == count {
   if count == 0 {
     none: [size]T = value_of(0)
@@ -1303,7 +1312,9 @@ fn fixed_store[T, n: usize](mut array: [n]T, index: s64, element: T) {
 }
 
 /// An array of `n` elements of a `[..]T` of `n` elements, sharing its block. The backend gives its own code where the array's elements are held in place: a copy of them.
-fn fixed_of[T, n: usize](array: [..]T) -> ([n]T) where length_of(it) == length_of(array) {
+fn fixed_of[T, n: usize](
+  array: ([..]T) where length_of(it) == word_of(n),
+) -> ([n]T) where length_of(it) == length_of(array) {
   made: [n]T = value_of(word_of(array))
   length_written(array: made, count: length_of(array))
   made
