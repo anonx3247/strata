@@ -19,6 +19,9 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 - [ ] **`.value` of a `Ptr` reads memory.** `vector := calloc(…)` (a `Ptr`), then `vector.value.to_int()` lowers as a load of the word at offset 8 of the address the `Ptr` holds, not as the word itself (seen in `backend.llvm.jit.run_jit`, worked around by taking the address as a `u64` result).
 
+- [ ] **a `mut` array parameter pushed into a `mut` list parameter leaks.** `fn stored_away(mut a: [..]usize, mut into: [][..]usize) -> usize requires a.len() == 4 { a[0] = 3; mut into.push(a); a[1] = 4; into[0][1] }`, called as `mut c: [..]usize = filled_list(count: 4, item: (0: usize)).to_array(); mut lists: [][..]usize = []; console.print(f"{stored_away(a: mut c, into: mut lists)}")`, ends with 3 blocks live (`STRATA_MEMORY=1`). The same push and write in `main`, with no call, leaves none.
+  Where: compiler backend, counts of a `mut` array argument stored into another `mut` argument. Source: mut-unshared-2 PR. Confidence: sure (reproduced with the shared seed and origin/main 3089ef4f's core, 2026-12-14).
+
 - [ ] **an array of arrays of a fixed length leaks.** `row: [4]s64 = filled_array(element: 1); g: [3][4]s64 = filled_array(element: row); console.print(f"{g[0][1]}")` ends with 2 blocks live (`STRATA_MEMORY=1`), with the shared seed and origin/main's core as with this branch.
   Where: compiler backend, counts of a `[n]T` whose elements are `[m]U` (an inline array inside a boxed one). Source: next-fixed-array-filled PR. Confidence: sure.
 - [ ] **indexing a `[n]Bool` held in place gives LLVM text that does not compile.** `flags: [2]Bool = filled_array(element: true); console.print(f"{flags[0]}")` lowers `core:collections.at#…<core:numbers#1,core:types#9,2>` as taking an `i64` while passing the `[2 x i64]` aggregate (opt: "'%v' defined with type 'i64' but expected '[2 x i64]'"). `[2]s64`, `[2]f64`, `[3]u8` work (`inline_arrays`, `filled_arrays`).
