@@ -1078,16 +1078,20 @@ fn changeable_array[T, size: usize?](mut array: [size]T)
 }
 
 /// `unshare` on entering a function whose `mut` parameter `array` stays unshared (SPEC.md 10.1, a `mut` array parameter): lowering calls it once, before the body, and each `array[index] = element` in the body then takes `put_in_place`.
-fn unshare_parameter[T](mut array: [..]T)
+fn unshare_parameter[T, size: usize?](mut array: [size]T)
   ensures length_of(array) == old length_of(array) {
   unshare(mut array)
 }
 
 /// `array[index] = element` for a `mut` parameter that `unshare_parameter` made changeable where it is and that its function shares with nothing: no test of its counts.
-fn put_in_place[T](mut array: [..]T, index: usize, element: T)
-  requires index < array.len()
+fn put_in_place[T, I: Integer, size: usize?](
+  mut array: [size]T,
+  index: I where 0 <= it.to_int(),
+  element: T,
+)
+  requires index.to_int() < length_of(array).to_int()
   ensures length_of(array) == old length_of(array) {
-  stored(array, index: word_of(index), element)
+  stored(array, index: word_of(index.as_index()), element)
 }
 
 /// Puts an element at an index inside an array changeable where it is, letting go of the one it replaces.
@@ -1319,14 +1323,21 @@ impl[S: MachineScalar] Index[Chunk, Vector[S]] for [..]S {
     requires key.end() <= self.len()
     ensures self.len() == old self.len() {
     changeable_array(array: mut self)
-    address := element_address(array: self, index: key.start())
-    on: Mask[S] = if fills(value, count: key.count()) {
-      lanes_below(255)
-    } else {
-      lanes_below(key.count())
-    }
-    vector_store(address, on, value)
+    chunk_stored(array: mut self, key, value)
   }
+}
+
+/// `array[key] = value` of a chunk inside an array changeable where it is: the lanes on stored. Lowering calls it for a `mut` parameter that `unshare_parameter` made changeable where it is and that its function shares with nothing, with no test of counts.
+fn chunk_stored[S: MachineScalar](mut array: [..]S, key: Chunk, value: Vector[S])
+  requires key.end() <= array.len()
+  ensures array.len() == old array.len() {
+  address := element_address(array, index: key.start())
+  on: Mask[S] = if fills(value, count: key.count()) {
+    lanes_below(255)
+  } else {
+    lanes_below(key.count())
+  }
+  vector_store(address, on, value)
 }
 
 impl[I: Integer, T] Index[Range[I], [..]T] for [..]T {
